@@ -138,6 +138,7 @@ impl From<tokio::task::JoinError> for WorkerError {
 type Result<T> = std::result::Result<T, WorkerError>;
 
 const MOST_TURNS: &str = "most_turns";
+const AGENTS_OFF: &str = "agents_off";
 
 #[derive(Clone, Debug)]
 pub enum Update {
@@ -372,6 +373,8 @@ struct Shared {
     signed_out: Mutex<HashSet<ProfileId>>,
     quotas: Mutex<BTreeMap<ProfileId, Vec<Reading>>>,
     sign_ins: Mutex<HashMap<ProfileId, u64>>,
+    agents_off: Mutex<BTreeSet<ProfileId>>,
+    were_told_its_off: Mutex<BTreeSet<ProfileId>>,
     starting: Mutex<OneAtATime<ThreadId>>,
     knows_accounts: AtomicBool,
     without_account: Mutex<HashSet<ThreadId>>,
@@ -394,6 +397,10 @@ impl Repos for Shared {
 }
 
 impl Shared {
+    fn agent_is_off(&self, profile: ProfileId) -> bool {
+        self.agents_off.lock().unwrap().contains(&profile)
+    }
+
     fn habitat(self: &Arc<Self>, thread: ThreadId, local: &Local) -> Arc<dyn Habitat> {
         match &local.lives_in {
             LivesIn::Host => Arc::new(Host::new(thread, self.clone(), local)),
@@ -599,6 +606,7 @@ impl Worker {
         let (updates, _) = broadcast::channel(1024);
         let threads = store.reads().all()?;
         let advanced = store.advanced()?;
+        let agents_off = store.setting(AGENTS_OFF)?;
         let running = Arc::<Threads>::default();
         let shared = Arc::new(Shared {
             reader: store.reader()?.map(Aside::new),
@@ -616,6 +624,8 @@ impl Worker {
             signed_out: Mutex::default(),
             quotas: Mutex::default(),
             sign_ins: Mutex::default(),
+            agents_off: Mutex::new(agents_off),
+            were_told_its_off: Mutex::default(),
             starting: Mutex::default(),
             knows_accounts: AtomicBool::default(),
             without_account: Mutex::default(),
@@ -1426,6 +1436,41 @@ impl Worker {
         let all = self.all().unwrap_or_default().into_iter();
         let its = all.filter(|(_, (_, summary))| profiles.contains(&summary.profile));
         self.tell(its.map(|(thread, _)| thread), || Command::Ready);
+    }
+
+    pub fn profiles_in_use(&self) -> BTreeSet<ProfileId> {
+        let all = self.all().unwrap_or_default().into_values();
+        all.map(|(_, summary)| summary.profile).collect()
+    }
+
+    pub fn agent_is_off(&self, profile: ProfileId) -> bool {
+        self.shared.agent_is_off(profile)
+    }
+
+    pub fn agents_are_off(&self, profiles: BTreeSet<ProfileId>) {
+        let before = {
+            let mut off = self.shared.agents_off.lock().unwrap();
+            std::mem::replace(&mut *off, profiles.clone())
+        };
+        if profiles != before {
+            let saved = self.set_setting(AGENTS_OFF, &profiles);
+            log_error("couldn't save which agents are off", saved);
+        }
+        let told = {
+            let mut told = self.shared.were_told_its_off.lock().unwrap();
+            std::mem::replace(&mut *told, profiles.clone())
+        };
+        if profiles.is_empty() {
+            return;
+        }
+        let has_to_stop = |summary: &Summary| {
+            let is_new = !told.contains(&summary.profile);
+            profiles.contains(&summary.profile) && (is_new || summary.now().is_in_a_turn())
+        };
+        let all = self.all().unwrap_or_default().into_iter();
+        let its = all.filter(|(_, (_, summary))| has_to_stop(summary));
+        let its = its.map(|(thread, _)| thread);
+        self.tell(its, || Command::Interrupt(WaitsForYou::AgentOff));
     }
 
     pub fn knows_accounts(&self) {

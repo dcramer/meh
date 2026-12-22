@@ -1,6 +1,6 @@
 use super::{
     archiving::archives_along, catches_up, changing::changes_there, deleting::went, delivering,
-    follow, was_left,
+    follow, turned_off::stops_there, was_left,
 };
 use crate::{
     gateway::{
@@ -160,6 +160,10 @@ fn lists_together(core: &mut Core, all: &[Said]) -> Result<()> {
     let there: BTreeSet<_> = there.map(|said| said.listed.worker).collect();
     for device in there {
         changes_there(&mut view, device);
+    }
+    let on: BTreeSet<_> = all.iter().map(|said| said.listed.worker).collect();
+    for device in on {
+        stops_there(&mut view, device);
     }
     for said in all {
         if said.is_as_wanted || started.contains(&said.thread) {

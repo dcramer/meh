@@ -144,7 +144,7 @@ export class LineView implements ItemView {
   }
 
   #resume(): HTMLButtonElement {
-    this.#button ??= el("button", { class: "button", onclick: ({ currentTarget }) => {
+    this.#button ??= el("button", { class: "button resume", onclick: ({ currentTarget }) => {
       const button = currentTarget as HTMLButtonElement;
       button.disabled = true;
       setTimeout(() => (button.disabled = false), TRY_AGAIN_MS);

@@ -1,4 +1,7 @@
-use meh_link::api::{Index, threads};
+use meh_link::{
+    api::{Index, threads},
+    place,
+};
 use meh_proto::id::ThreadId;
 use serde::Serialize;
 
@@ -14,10 +17,20 @@ pub enum Held {
         most: u32,
         ahead: usize,
     },
+    AgentOff {
+        words: String,
+        can_turn_on: bool,
+    },
 }
 
 pub fn of(index: &Index, thread: ThreadId) -> Option<Held> {
     let listed = index.threads.get(&thread)?;
+    let profile = listed.summary.profile;
+    let is_archived = listed.summary.archived.is_some();
+    if let Some(words) = place::why_off(index, listed.worker, profile).filter(|_| !is_archived) {
+        let can_turn_on = !index.state.has_its_agent_on(profile);
+        return Some(Held::AgentOff { words, can_turn_on });
+    }
     let held = listed.there.held?;
     let device = index.state.devices.get(&listed.worker)?.name.clone();
     Some(match held {
@@ -34,7 +47,12 @@ pub fn of(index: &Index, thread: ThreadId) -> Option<Held> {
 mod tests {
     use super::*;
     use crate::sidebar::tests::Bench;
-    use meh_link::{keys::DeviceKey, pairing::DeviceKind, shared::Device};
+    use meh_link::{
+        keys::DeviceKey,
+        pairing::DeviceKind,
+        shared::{Device, Profile},
+    };
+    use meh_proto::profile::{Account, Harness};
     use meh_testing::Pretend as _;
 
     fn device() -> Device {
@@ -76,5 +94,19 @@ mod tests {
             shown(threads::Held::Limit { most: 1, ahead: 2 }),
             Some(limit)
         );
+        let profile = Profile {
+            name: "Codex".into(),
+            harness: Harness::Codex,
+            account: Account::unknown_key(),
+            group: None,
+        };
+        let its = bench.index.threads[&thread].summary.profile;
+        bench.index.state.profiles.insert(its, profile);
+        bench.turn_off(Harness::Codex);
+        let off = Held::AgentOff {
+            words: "Codex is off".to_owned(),
+            can_turn_on: true,
+        };
+        assert_eq!(of(&bench.index, thread), Some(off), "that's what to change");
     }
 }

@@ -13,6 +13,7 @@ pub fn waits_for_you(why: WaitsForYou) -> String {
         WaitsForYou::CutOff => "It kept being cut off".to_owned(),
         WaitsForYou::NoRoom => "The disk was full".to_owned(),
         WaitsForYou::Archived => "It was archived".to_owned(),
+        WaitsForYou::AgentOff => "Its agent was turned off".to_owned(),
         WaitsForYou::Unknown => "It was held".to_owned(),
     };
     format!("{what}, so now it waits for you.")

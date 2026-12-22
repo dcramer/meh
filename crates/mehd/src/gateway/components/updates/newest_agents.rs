@@ -110,7 +110,7 @@ fn used(view: &View) -> BTreeSet<Harness> {
         workers.any(|info| info.agents.versions.contains_key(of.name()))
     };
     let is_used = |of: &Harness| has_a_profile.contains(of) || is_installed(of);
-    Harness::ALL.into_iter().filter(is_used).collect()
+    index.state.agents_on().filter(is_used).collect()
 }
 
 pub fn follow(view: &mut View) {

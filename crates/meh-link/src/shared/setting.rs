@@ -7,6 +7,7 @@ use meh_proto::{
     extension::{API, ExtensionId, is_own},
     hlc::Stamp,
     id::{ConnectorId, DeviceId, ProfileId, ProjectId},
+    profile::Harness,
 };
 use std::collections::BTreeMap;
 
@@ -213,8 +214,31 @@ impl State {
     }
 
     pub fn github_is_off(&self) -> bool {
-        let kept = self.extensions.get(GITHUB);
-        self.extensions_off.contains(GITHUB) && kept.is_some_and(|kept| kept.is_known_to(API))
+        self.is_turned_off(GITHUB)
+    }
+
+    pub fn agent_is_off(&self, agent: Harness) -> bool {
+        self.is_turned_off(agent.slug())
+    }
+
+    pub fn has_its_agent_on(&self, id: ProfileId) -> bool {
+        let its = self.profiles.get(&id);
+        its.is_none_or(|its| !self.agent_is_off(its.harness))
+    }
+
+    pub fn agents_on(&self) -> impl Iterator<Item = Harness> {
+        let all = Harness::ALL.into_iter();
+        all.filter(|agent| !self.agent_is_off(*agent))
+    }
+
+    pub fn profiles_on(&self) -> impl Iterator<Item = (&ProfileId, &Profile)> {
+        let all = self.profiles.iter();
+        all.filter(|(_, its)| !self.agent_is_off(its.harness))
+    }
+
+    fn is_turned_off(&self, id: &str) -> bool {
+        let kept = self.extensions.get(id);
+        self.extensions_off.contains(id) && kept.is_some_and(|kept| kept.is_known_to(API))
     }
 
     pub fn has_on(&self, id: &str) -> bool {

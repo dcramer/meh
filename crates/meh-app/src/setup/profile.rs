@@ -9,7 +9,9 @@ use crate::{
 use gpui_kit::{component::input::InputState, *};
 use meh_client::{
     harness::{By, CHATGPT, about},
-    now_ms, words,
+    now_ms,
+    sidebar::Page,
+    words,
 };
 use meh_desktop::{browser::Door, setup};
 use meh_link::{
@@ -144,14 +146,15 @@ impl Shell {
             (At::New(Some(project)), Some(on)) => place::sign_in_at(&hub.index, project, on),
             _ => self.worker(cx),
         };
-        let worker = here.or(gateway).filter(|id| is_online(id, hub));
-        let worker = worker.or_else(|| {
-            hub.index
-                .workers
-                .keys()
-                .copied()
-                .find(|id| is_online(id, hub))
-        });
+        let runs_one = |id: &DeviceId| {
+            let mut all = Harness::ALL.into_iter();
+            is_online(id, hub) && all.any(|agent| place::runs_agent(&hub.index, *id, agent))
+        };
+        let all = || hub.index.workers.keys().copied();
+        let worker = here.or(gateway).filter(runs_one);
+        let worker = worker
+            .or_else(|| all().find(runs_one))
+            .or_else(|| all().find(|id| is_online(id, hub)));
         match worker {
             Some(worker) => self.add_profile_on(worker, window, cx),
             None => self.cant(NOWHERE, cx),
@@ -164,6 +167,16 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.add_profile_for(worker, None, window, cx);
+    }
+
+    fn add_profile_for(
+        &mut self,
+        worker: DeviceId,
+        agent: Option<Harness>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let index = &self.hub.read(cx).index;
         let group = match self.at {
             At::New(Some(project)) => index.state.projects.get(&project),
@@ -171,9 +184,14 @@ impl Shell {
         }
         .and_then(|project| project.group.clone());
         let its = index.device(worker);
-        let mut all = Harness::ALL.into_iter();
-        let used = all.find(|harness| its.presence(*harness) == Presence::Here);
-        let adding = Adding::new(worker, used.unwrap_or(Harness::ALL[0]));
+        let used = |harness: &Harness| its.presence(*harness) == Presence::Here;
+        let on = Harness::ALL.into_iter();
+        let mut on = on.filter(|agent| place::runs_agent(index, worker, *agent));
+        let first = agent.or_else(|| on.clone().find(used));
+        let Some(first) = first.or_else(|| on.next()) else {
+            return self.go(At::Settings(Page::Extensions), window, cx);
+        };
+        let adding = Adding::new(worker, first);
         self.setup = Some(Setup::profile(adding, group, window, cx));
         self.over = None;
         self.let_go_of_page(cx);
@@ -195,12 +213,12 @@ impl Shell {
 
     pub fn sign_in_to(&mut self, profile: ProfileId, window: &mut Window, cx: &mut Context<Self>) {
         let index = &self.hub.read(cx).index;
-        let could = |id: &DeviceId| {
-            place::could_use(&index.state, *id, profile) && index.device(*id).is_online()
-        };
+        let could =
+            |id: &DeviceId| place::could_run(index, *id, profile) && index.device(*id).is_online();
         let gateway = self.link(cx).map(|link| link.paired().gateway);
         let worker = self
             .worker(cx)
+            .filter(could)
             .or(gateway.filter(could))
             .or_else(|| index.workers.keys().copied().find(could));
         match worker {
@@ -755,12 +773,26 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let now = adding.harness;
-        let agents = Harness::ALL.map(|harness| {
+        let index = &self.hub.read(cx).index;
+        let runs_on = |agent: Harness| {
+            let is_there = |id: &DeviceId| index.device(*id).is_online();
+            let others = index.workers.keys().copied().filter(is_there);
+            let mut all = std::iter::once(adding.worker).chain(others);
+            all.find(|id| place::runs_agent(index, *id, agent))
+        };
+        let on = Harness::ALL.into_iter();
+        let on = on.filter_map(|agent| Some((agent, runs_on(agent)?)));
+        let on: Vec<_> = on.collect();
+        let worker = adding.worker;
+        let agents = on.into_iter().map(|(harness, on)| {
             segment(harness.name(), harness.name(), now == harness, cx)
                 .flex_row_reverse()
                 .gap(px(8.))
                 .child(ui::agent(harness, &look(cx)))
-                .on_click(cx.listener(move |shell, _, _, cx| {
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    if on != worker {
+                        return shell.add_profile_for(on, Some(harness), window, cx);
+                    }
                     if let Some(adding) = shell.adding() {
                         adding.harness = harness;
                     }

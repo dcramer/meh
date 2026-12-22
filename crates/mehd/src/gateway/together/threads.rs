@@ -10,6 +10,7 @@ mod sending;
 mod starting;
 #[cfg(test)]
 mod tests;
+mod turned_off;
 
 pub use answering::answer_question;
 pub use archiving::{archive_thread, restore_thread};
@@ -29,6 +30,7 @@ pub use sending::{
     send_message, send_paused, sends_or_holds, streams_files, use_panel,
 };
 pub use starting::{start_thread, starts, waits_for_a_check};
+pub use turned_off::{refuses_what_waits, stops_there};
 
 use crate::gateway::{
     Result, Step, View,
@@ -68,6 +70,7 @@ pub fn routes() -> Routes {
 
 fn catches_up(view: &mut View, device: DeviceId) {
     archiving::archives_there(view, device);
+    turned_off::stops_there(view, device);
     changing::changes_there(view, device);
     marking::hears_what_it_missed(view, device);
     delivering::delivers_there(view, device);

@@ -8,7 +8,7 @@ use crate::{
         components::{notifications, threads},
         shared::{
             access::Caller,
-            api::{Reached, where_it_runs},
+            api::{Reached, may_go_on, where_it_runs},
         },
     },
     now_ms,
@@ -32,6 +32,7 @@ pub async fn answer_question(
     let goes = gateway.with(|core| {
         let view = core.view();
         let device = where_it_runs(&view, thread)?;
+        may_go_on(&view, thread)?;
         let goes = Goes {
             device,
             hears_once: hears_once(&view, device),

@@ -75,6 +75,9 @@ impl Desk {
             return Ok(());
         };
         let profile = worker.summary(thread).map_err(say)?.profile;
+        if worker.agent_is_off(profile) {
+            return Ok(());
+        }
         let title = self.catalog().title(profile, &asked).await?;
         worker.suggest_title(thread, title).await.map_err(say)
     }

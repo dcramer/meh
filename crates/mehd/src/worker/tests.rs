@@ -82,6 +82,7 @@ struct Script {
     gone: Vec<String>,
     panics: usize,
     wont_stop: bool,
+    fails_to_stop: bool,
     has_no_accounts: bool,
     names_threads: bool,
     titles: Vec<Option<String>>,
@@ -438,6 +439,9 @@ impl RunnerSession for FakeSession {
         self.panic_if_told_to();
         if self.0.lock().unwrap().say.is_none() {
             return Box::pin(async { Ok(InterruptOutcome::Failed("it's gone".into())) });
+        }
+        if self.0.lock().unwrap().fails_to_stop {
+            return Box::pin(async { Ok(InterruptOutcome::Failed("it's stuck".into())) });
         }
         if !self.0.lock().unwrap().wont_stop {
             self.say(finished(TurnEnd::Interrupted));

@@ -207,6 +207,7 @@ export const hosts: Host[] = [
 export const held: Held[] = [
   {"by":"away","device":"desk"},
   {"by":"limit","device":"desk","most":1,"ahead":1},
+  {"by":"agent_off","words":"Codex is off","can_turn_on":true},
 ];
 
 export const tells: Tell[] = [

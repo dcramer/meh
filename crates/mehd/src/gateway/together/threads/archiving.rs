@@ -123,7 +123,7 @@ async fn does_whats_wanted(gateway: Gateway, on: DeviceId) -> Did {
         Ok((now == Some(*wanted)).then(|| wanted.order(thread)))
     };
     let did = |thread, wanted: &Wanted| gateway.with(|core| has_done(core, thread, Some(*wanted)));
-    threads::tells_each(&gateway, on, owed, order, did).await
+    threads::tells_each(&gateway, (None, on), owed, order, did).await
 }
 
 fn wants(core: &mut Core, during: While, all: Vec<(ThreadId, Wanted)>) -> Result<()> {

@@ -197,7 +197,7 @@ fn of_page(index: &Index, page: Page) -> Preview {
     };
     let list: Vec<_> = match page {
         Page::General => return says("The theme, notifications and diagnostics."),
-        Page::Extensions => return says("Panels beside a thread, yours and meh's."),
+        Page::Extensions => return says("Your agents, and what else is on."),
         Page::Advanced => return says("How much is kept on disk, and how far agents go."),
         Page::Devices => {
             let devices = index.workers.keys();
@@ -213,9 +213,9 @@ fn of_page(index: &Index, page: Page) -> Preview {
             devices.collect()
         }
         Page::Profiles => {
-            let profiles = state.profiles.values();
+            let profiles = state.profiles_on();
             let profiles =
-                profiles.map(|its| near("settings", &its.name, its.harness.name().into()));
+                profiles.map(|(_, its)| near("settings", &its.name, its.harness.name().into()));
             profiles.collect()
         }
         Page::Projects => {

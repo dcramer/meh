@@ -16,6 +16,7 @@ use gpui_kit::{
     *,
 };
 use meh_client::{
+    agents::turning_on,
     attached,
     blocks::decode,
     column::Column,
@@ -377,6 +378,19 @@ impl Shell {
         }
         let (worker, summary) = (listed.worker, listed.summary.clone());
         let profile = summary.profile;
+        if let Some(why) = place::why_off(&hub.index, worker, profile) {
+            let Some(change) = turning_on(&hub.index, profile) else {
+                return self.cant(why, cx);
+            };
+            return self.confirm(
+                why,
+                "Your message is still here.",
+                "Turn on",
+                then(move |shell, _, cx| shell.change(change.clone(), cx)),
+                window,
+                cx,
+            );
+        }
         let kind = hub.index.lives_in(thread).unwrap_or_default();
         if !waits_on_the_gateway && !habitat::is_signed_in_on(&hub.index, kind, worker, profile) {
             if let Err(why) = habitat::suits_device(&hub.index, kind, worker) {

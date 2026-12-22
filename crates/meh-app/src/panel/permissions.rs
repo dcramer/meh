@@ -7,13 +7,17 @@ use crate::{
 };
 use gains::Gain;
 use gpui_kit::*;
-use meh_client::words;
+use meh_client::{harness::about, words};
 use meh_extensions::Extension;
 use meh_link::api::extensions::OfferedExtension;
-use meh_proto::extension::{API, Account, Command, Commands, Needs, Reads, Scopes};
+use meh_proto::{
+    extension::{API, Account, Agent, Command, Commands, Needs, Reads, Scopes},
+    profile::Harness,
+};
 use serde::Deserialize as _;
 use serde_json::Value;
 
+const RUNS_A_PROGRAM: &str = "Run a program on your devices";
 const COLUMN: Pixels = px(220.);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,6 +29,7 @@ struct Runs {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Wants {
     brings: Vec<Gain>,
+    agent: Option<Harness>,
     scopes: Scopes,
     runs: Option<Runs>,
     account: Option<Account>,
@@ -35,8 +40,11 @@ pub struct Wants {
 
 impl From<&Extension> for Wants {
     fn from(it: &Extension) -> Self {
+        let agent = it.is.agent.as_ref().and_then(Agent::harness);
+        let brings = Gain::all(it.brings.clone(), it.is.needs).into_iter();
         Self {
-            brings: Gain::all(it.brings.clone(), it.is.needs),
+            brings: brings.chain(agent.map(Gain::Plan)).collect(),
+            agent,
             scopes: it.is.scopes.clone(),
             runs: it.program.as_ref().map(|program| Runs {
                 command: program.words(),
@@ -75,6 +83,7 @@ impl Wants {
         let scopes = scopes.filter(|_| is_known);
         scopes.map(|scopes| Self {
             brings,
+            agent: None,
             scopes,
             runs,
             account,
@@ -91,6 +100,9 @@ impl Wants {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Permission {
+    RunsOnDevices,
+    SignsIn(Harness),
+    UsesKeys,
     SignIn(Account),
     Command(String, Command),
     SendsThreads(String),
@@ -107,6 +119,7 @@ impl Permission {
     fn all(it: &Wants) -> Vec<Self> {
         let Wants {
             brings: _,
+            agent,
             scopes,
             runs,
             account,
@@ -130,6 +143,9 @@ impl Permission {
             let account = account.as_ref().filter(|_| is);
             account.map(|its| its.signs_in_at().to_owned())
         };
+        if let Some(agent) = agent {
+            all.extend([Self::RunsOnDevices, Self::SignsIn(*agent), Self::UsesKeys]);
+        }
         all.extend(account.clone().map(Self::SignIn));
         all.extend(
             commands
@@ -161,6 +177,9 @@ impl From<&Permission> for Says {
                     false => says.which(format!("It's also used at {}", words::all(&also))),
                 }
             }
+            Permission::RunsOnDevices => Self::new("square-terminal", RUNS_A_PROGRAM),
+            Permission::SignsIn(agent) => Self::new("log-in", about(*agent).signs_in),
+            Permission::UsesKeys => Self::new("key", "Use the keys you choose for it"),
             Permission::Command(name, _) => {
                 Self::new("terminal", format!("Give your agents the {name} command"))
                     .which("It can do anything your sign-in can".to_owned())
@@ -176,7 +195,7 @@ impl From<&Permission> for Says {
             Permission::Program(Runs {
                 is_on_the_device, ..
             }) => {
-                let says = Self::new("square-terminal", "Run a program on your devices");
+                let says = Self::new("square-terminal", RUNS_A_PROGRAM);
                 match is_on_the_device {
                     true => says.which("Apps your agents run on it aren't sandboxed".to_owned()),
                     false => says,
@@ -368,6 +387,7 @@ mod tests {
             "Sign in to acme.dev and read from your account: It's also used at eu.acme.dev and mcp.acme.dev"
         );
         let wants = |hosts| Wants {
+            agent: None,
             brings: vec![],
             scopes: Scopes::default(),
             runs: None,
@@ -384,6 +404,7 @@ mod tests {
 
     fn said(scopes: &Scopes, runs: Option<Runs>) -> Vec<String> {
         all_of(&Wants {
+            agent: None,
             brings: vec![],
             scopes: scopes.clone(),
             runs,
@@ -402,6 +423,7 @@ mod tests {
     #[test]
     fn where_your_threads_are_sent_is_a_row_of_its_own() {
         let wants = |sends_threads| Wants {
+            agent: None,
             brings: vec![],
             scopes: Scopes::default(),
             runs: None,
@@ -420,6 +442,7 @@ mod tests {
             ["Sign in to acme.dev and read from your account"]
         );
         let writes = Wants {
+            agent: None,
             settings_writes: true,
             ..wants(false)
         };
@@ -443,6 +466,7 @@ mod tests {
     #[test]
     fn a_command_says_that_it_can_do_all_you_can_and_another_version_is_new() {
         let wants = |commands| Wants {
+            agent: None,
             brings: vec![],
             scopes: Scopes::default(),
             runs: None,
@@ -482,6 +506,7 @@ mod tests {
         );
         let server = "toy".to_owned();
         let brings = Brings {
+            agent: false,
             tools: Some(Tools { server, host: None }),
             screens: true,
             panel: true,
@@ -489,6 +514,7 @@ mod tests {
             page_of_account: true,
         };
         let all = Permissions::of(Wants {
+            agent: None,
             brings: Gain::all(brings, None),
             scopes,
             runs: runs("node server.mjs"),
@@ -529,6 +555,7 @@ mod tests {
     #[test]
     fn what_an_update_adds_or_changes_is_marked_in_both() {
         let it = |say: bool, command: &str, screens: bool| Wants {
+            agent: None,
             brings: Gain::all(
                 Brings {
                     screens,

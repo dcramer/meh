@@ -17,7 +17,8 @@ impl Actor {
     }
 
     pub(super) fn tries_the_newer_sign_in(&mut self) -> bool {
-        let is_over = self.unsaved.is_none() && self.process.is_gone();
+        let is_over =
+            self.unsaved.is_none() && self.process.is_gone() && !self.is_stopped_by_its_agent();
         let tries = is_over && self.summary.sign_in.is_some() && self.has_a_newer_sign_in();
         if tries {
             self.tries_again = true;

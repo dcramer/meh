@@ -540,10 +540,13 @@ pub(crate) mod tests {
             Archived, Awaited, BackgroundTask, Checks, CutOff, Event, EventKind, ModelChoice,
             PrState, PrStatus, PullRequest, Wait, WakeUp,
         },
+        extension::{Kept, Package},
         id::{DeviceId, ProfileId, QuestionId, WaitId},
+        profile::Harness,
         thread::Summary,
     };
     use meh_testing::Pretend as _;
+    use serde_json::json;
 
     pub fn summary(title: &str) -> Summary {
         let created = EventKind::Created {
@@ -593,6 +596,15 @@ pub(crate) mod tests {
                 project,
                 next: 1,
             }
+        }
+
+        pub fn turn_off(&mut self, agent: Harness) {
+            let its = json!({"api": 5, "agent": {"in_meh": agent.slug()}});
+            let manifest = json!({"extensions": {"tools.meh": its}}).to_string();
+            let kept = Kept::without_files(&Package::new(manifest, ""));
+            let state = &mut self.index.state;
+            state.extensions.insert(agent.slug().to_owned(), kept);
+            state.extensions_off.insert(agent.slug().to_owned());
         }
 
         pub fn another_project(&mut self, name: &str) -> ProjectId {

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "antigravity",
+  "description": "With a Google plan, Google Cloud or a Gemini key",
+  "homepage": "https://antigravity.google/",
+  "extensions": {
+    "tools.meh": {
+      "api": 5,
+      "name": "Antigravity",
+      "icon": "agent-antigravity",
+      "agent": { "in_meh": "antigravity" }
+    }
+  }
+}

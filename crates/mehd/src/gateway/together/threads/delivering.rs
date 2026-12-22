@@ -2,13 +2,14 @@ use super::{
     reported::asks_again,
     sending::{GIVES_UP_AFTER, hears_once, is_restarting, knows_edits},
     starting::{can_start, starts_it},
+    turned_off::is_off,
 };
 use crate::{
     gateway::{
         Core, Gateway, GatewayError, Keep, Result, Step, View, While,
         base::work::{Did, Failed, Next},
         components::threads::{self, wakes},
-        shared::api::{Reached, where_it_runs},
+        shared::api::{Reached, may_go_on, where_it_runs},
     },
     lifted::put_back,
 };
@@ -62,10 +63,18 @@ pub fn delivers(view: &mut View, thread: ThreadId) {
         return;
     };
     let is_paused = threads::next_to_pause(view, thread).is_some() && knows_edits(view, on);
-    let has_news = is_paused || threads::next_to_go(view, thread).is_some();
-    if has_news || threads::has_answers(view, thread) {
+    let is_off = is_off(view, thread);
+    let first = match is_off {
+        true => threads::first_in_line(view, thread),
+        false => threads::next_to_go(view, thread),
+    };
+    if is_paused || first.is_some() || threads::has_answers(view, thread) {
         let key = Key::new(Kind::HeldMessages, thread.to_string());
-        wakes(view, key, on, move |gateway| delivers_all(gateway, thread));
+        let does = move |gateway| delivers_all(gateway, thread);
+        match is_off {
+            true => threads::runs(view, key, does),
+            false => wakes(view, key, on, does),
+        }
     }
 }
 
@@ -108,6 +117,14 @@ fn is_there(view: &View, thread: ThreadId) -> Option<DeviceId> {
 
 fn next(core: &mut Core, thread: ThreadId, there: Option<MessageId>) -> Result<Option<Goes>> {
     let view = core.view();
+    let refused = may_go_on(&view, thread).err();
+    let refused = refused.and_then(|off| for_good(&off));
+    if let Some((why, its)) = refused.zip(threads::first_in_line(&view, thread)) {
+        core.save(While::ItMoves, Keep::ForSure, |step| {
+            threads::was_refused(step, &its, why)
+        })?;
+        return next(core, thread, there);
+    }
     let Some(on) = is_there(&view, thread) else {
         return Ok(None);
     };
@@ -275,6 +292,15 @@ struct Answers {
 
 fn next_answer(core: &mut Core, thread: ThreadId) -> Result<Option<Answers>> {
     let view = core.view();
+    if let Err(off) = may_go_on(&view, thread) {
+        let all = threads::waiting_answers(view.index(), thread).to_vec();
+        for its in all {
+            core.save(While::ItMoves, Keep::ForSure, |step| {
+                threads::answer_was_refused(step, thread, &its, for_good(&off))
+            })?;
+        }
+        return Ok(None);
+    }
     let Some(on) = is_there(&view, thread) else {
         return Ok(None);
     };

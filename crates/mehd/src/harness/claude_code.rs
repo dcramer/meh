@@ -117,6 +117,10 @@ fn whose(folder: &Path) -> Value {
 pub struct OnDevice;
 
 impl super::OnDevice for OnDevice {
+    fn extension(&self) -> &'static str {
+        include_str!("../../../meh-extensions/extensions/claude/plugin.json")
+    }
+
     fn oldest(&self) -> Version {
         KEEPS_TO_ONE_ACCOUNT_AND_SAYS_A_SESSION_IS_GONE
     }

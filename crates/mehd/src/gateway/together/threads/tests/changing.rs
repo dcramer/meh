@@ -35,7 +35,7 @@ impl Home {
         pin_thread(self.gateway.clone(), self.someone(), asked)
     }
 
-    fn renames(&self, title: &str) -> impl Future<Output = Result<()>> + Send + use<> {
+    pub(super) fn renames(&self, title: &str) -> impl Future<Output = Result<()>> + Send + use<> {
         let (thread, title) = (self.start.id, title.into());
         let asked = RenameThread {
             thread,

@@ -205,6 +205,10 @@ impl Status {
         matches!(self.does, Does::Starting | Does::InLine)
     }
 
+    pub fn ends_its_pause_by_itself(&self) -> bool {
+        matches!(self.does, Does::Paused | Does::CutOff) && self.goes_on_ms.is_some()
+    }
+
     pub fn is_over(&self) -> bool {
         matches!(self.needs, None | Some(Needs::Message))
             && matches!(self.does, Does::Nothing | Does::Archived)

@@ -11,8 +11,8 @@ pub use live::{Goes, Listener, Sent, Software, event, once, stream};
 #[cfg(test)]
 pub use relay::ToThread;
 pub use relay::{
-    DeviceRelay, LINKS_AGAIN_WITHIN, Reached, Relay, ThreadRelay, Words, asks, asks_about,
-    comes_back, relayed, tells, where_it_runs, words,
+    DeviceRelay, LINKS_AGAIN_WITHIN, Reached, Relay, ThreadRelay, Words, agent_is_on, asks,
+    asks_about, comes_back, may_go_on, relayed, tells, where_it_runs, words,
 };
 use room::Place;
 pub use room::{Room, if_theres_room};

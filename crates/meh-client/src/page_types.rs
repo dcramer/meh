@@ -502,6 +502,10 @@ fn held() -> Vec<Held> {
             most: 1,
             ahead: 1,
         },
+        Held::AgentOff {
+            words: "Codex is off".to_owned(),
+            can_turn_on: true,
+        },
     ]
 }
 

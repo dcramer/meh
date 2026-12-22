@@ -9,7 +9,7 @@ use meh_link::{
     api::{Index, agents::Presence, profiles::SignedInAccount},
     pairing::DeviceKind,
     place,
-    shared::Profile,
+    shared::{Profile, State},
 };
 use meh_proto::{
     id::{DeviceId, ProfileId},
@@ -29,7 +29,7 @@ const CALLBACK_DONE: &str = "<!doctype html><meta charset=utf-8><meta name=color
 <p>That's all meh needed. Go back to it, and close this tab.";
 
 pub fn list(index: &Index) -> Vec<Value> {
-    let mut profiles: Vec<_> = index.state.profiles.iter().collect();
+    let mut profiles: Vec<_> = index.state.profiles_on().collect();
     profiles.sort_by_key(|(_, profile)| profile.name.to_lowercase());
     profiles
         .into_iter()
@@ -41,9 +41,9 @@ pub fn groups(index: &Index) -> Vec<String> {
     place::groups(&index.state).into_iter().collect()
 }
 
-pub fn agent_choices() -> Vec<Value> {
-    Harness::ALL
-        .into_iter()
+pub fn agent_choices(state: &State) -> Vec<Value> {
+    state
+        .agents_on()
         .map(|harness| {
             let info = about(harness);
             let ways: Vec<Value> = info
@@ -218,7 +218,7 @@ fn devices_for(
         .devices
         .iter()
         .filter(|(device_id, device)| {
-            device.kind == DeviceKind::Computer && place::could_use(&index.state, **device_id, id)
+            device.kind == DeviceKind::Computer && place::could_run(index, **device_id, id)
         })
         .map(|(device_id, device)| (*device_id, device))
         .collect();

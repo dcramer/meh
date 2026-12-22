@@ -1,7 +1,13 @@
 use super::offers::Offer;
 pub use crate::gateway::shared::sign_ins::App;
-use crate::gateway::shared::sign_ins::{BuiltIn, WithASecret};
-use meh_proto::extension::{CODE, Kept, Package};
+use crate::{
+    gateway::shared::sign_ins::{BuiltIn, WithASecret},
+    harness::on_device,
+};
+use meh_proto::{
+    extension::{CODE, Kept, Package},
+    profile::Harness,
+};
 
 const SENTRYS: &str = "MEH_SENTRY_APP";
 const GITHUBS: &str = "MEH_GITHUB_APP";
@@ -62,7 +68,12 @@ fn github(apps: &Apps) -> Offer {
 
 pub(super) fn all(apps: &Apps) -> Vec<Offer> {
     let [sentry] = packages!["sentry"["mcp.json", "tools.meh/main.ts"]];
-    vec![github(apps), shipped(sentry, SENTRYS, &apps.sentry)]
+    let agents = Harness::ALL.iter().map(|agent| {
+        let package = Package::new(on_device(*agent).extension(), "");
+        Offer::shipped(package).expect("a test reads what ships")
+    });
+    let others = [github(apps), shipped(sentry, SENTRYS, &apps.sentry)];
+    agents.chain(others).collect()
 }
 
 #[cfg(test)]
@@ -78,7 +89,11 @@ mod tests {
             github: App::read("c1 hush"),
         };
         let account = |offer: &Offer| Kept::without_files(&offer.package).account().unwrap();
-        let both = all(&apps).into_iter().zip(all(&Apps::default()));
+        let with_one = |apps| {
+            let all = all(apps).into_iter();
+            all.filter(|it| Kept::without_files(&it.package).account().is_some())
+        };
+        let both = with_one(&apps).zip(with_one(&Apps::default()));
         let both = both.map(|(with, without)| {
             assert_eq!(with.id, without.id);
             assert_ne!(with.mark, without.mark);
@@ -99,6 +114,25 @@ mod tests {
             ["sentry", "Sentry", "sentry"],
         ];
         assert_eq!(both, named);
+    }
+
+    #[test]
+    fn every_agent_has_an_extension_that_is_named_and_drawn_like_it() {
+        let all = all(&Apps::default()).into_iter();
+        let agents = all.filter_map(|offer| {
+            let kept = Kept::without_files(&offer.package);
+            let agent = kept.agent()?;
+            offer.package.is_all_known().unwrap();
+            assert!(offer.package.fits() && kept.runs_on_devices());
+            let shown = offer.shown(Yours::Current);
+            assert!(shown.brings.agent && !shown.about.is_empty());
+            Some((agent, [shown.extension, shown.name, shown.icon]))
+        });
+        let named = |of: Harness| {
+            let (id, name) = (of.slug().to_owned(), of.name().to_owned());
+            (of, [id, name, format!("agent-{}", of.slug())])
+        };
+        assert_eq!(agents.collect::<Vec<_>>(), Harness::ALL.map(named));
     }
 
     #[test]

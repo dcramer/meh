@@ -1444,7 +1444,8 @@ impl Actor {
 
     fn resume_in(&self) -> Option<Duration> {
         let pause = self.summary.pause().filter(|pause| pause.goes_on)?;
-        let may_resume = !self.is_behind() && self.account_is_ready();
+        let may_resume =
+            !self.is_behind() && self.account_is_ready() && !self.is_stopped_by_its_agent();
         may_resume.then(|| Duration::from_millis(pause.until_ms.saturating_sub(now_ms())))
     }
 

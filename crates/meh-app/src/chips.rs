@@ -20,6 +20,7 @@ use meh_proto::{event::ModelChoice, id::ProfileId, profile::Harness};
 const GAP: f32 = 4.;
 const SQUARE: f32 = 28.;
 const PADDING: f32 = 8.;
+pub const NO_AGENT_IS_ON: &str = "No agent is on";
 const GETTING_READY: &str = "Getting your agents ready";
 
 #[derive(Clone, Copy)]
@@ -210,10 +211,14 @@ impl Shell {
             None if self.is_getting_agents_ready(cx) => {
                 chips.push(Chip::new("profile", Lead::None, GETTING_READY.into()));
             }
+            None if hub.index.state.agents_on().next().is_none() => {
+                let words = NO_AGENT_IS_ON.to_owned();
+                chips.push(Chip::new("profile", Lead::None, words).opens(Kind::Profiles));
+            }
             None => {
                 let words = "Sign in to an agent".to_owned();
                 let mut chip = Chip::new("profile", Lead::None, words).opens(Kind::Profiles);
-                chip.signs_in = hub.index.state.profiles.is_empty();
+                chip.signs_in = hub.index.state.profiles_on().next().is_none();
                 chip.open_ended &= !chip.signs_in;
                 chips.push(chip);
             }

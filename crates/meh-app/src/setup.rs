@@ -1338,8 +1338,9 @@ impl Shell {
             }
             return lines;
         }
-        let used = Harness::ALL
-            .into_iter()
+        let state = &self.hub.read(cx).index.state;
+        let used = state
+            .agents_on()
             .filter(|harness| its.presence(*harness) != Presence::Absent);
         let used: Vec<_> = used.collect();
         if used.is_empty() {

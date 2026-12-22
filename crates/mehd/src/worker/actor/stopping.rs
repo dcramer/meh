@@ -10,6 +10,7 @@ use crate::{
     },
     worker::{Result, WorkerError},
 };
+use meh_link::api::ThreadCommand;
 use meh_proto::{
     event::{Archived, EventKind},
     thread::{Stored, WaitsForYou},
@@ -30,6 +31,10 @@ impl Actor {
         }
         let is_about_to = is_running || is_starting || self.summary.as_stored().due;
         let runs_beside = !is_running && !self.summary.background.is_empty();
+        if why == WaitsForYou::AgentOff {
+            self.wont_go_on_by_itself()?;
+            self.drop_what_it_planned().await;
+        }
         if !is_about_to && !runs_beside {
             return self.stop_what_it_left(None).await;
         }
@@ -47,6 +52,7 @@ impl Actor {
                     return Ok(());
                 }
                 InterruptOutcome::MustEnd => {}
+                InterruptOutcome::Failed(_) if why == WaitsForYou::AgentOff => {}
                 InterruptOutcome::NotRunning => {
                     self.keep(before);
                     return Err(WorkerError::NotRunning);
@@ -75,6 +81,25 @@ impl Actor {
         self.happened(change);
         self.stops_the_rest = true;
         self.look_soon(false);
+        Ok(())
+    }
+
+    pub(super) fn is_stopped_by_its_agent(&self) -> bool {
+        self.shared.agent_is_off(self.summary.profile)
+            || self.local.hold.why() == Some(WaitsForYou::AgentOff)
+    }
+
+    fn wont_go_on_by_itself(&mut self) -> Result<()> {
+        let asked = ThreadCommand::DontResume { until_ms: None };
+        if let Some(wont) = asked.changes(&self.summary) {
+            self.log(wont)?;
+        }
+        let its = &self.summary;
+        let has_plans = !its.waits.is_empty() || !its.wake_ups.is_empty() || its.sign_in.is_some();
+        if has_plans && !self.is_running() {
+            self.hold(WaitsForYou::AgentOff, &[]);
+            self.look_soon(false);
+        }
         Ok(())
     }
 
@@ -214,7 +239,11 @@ impl Actor {
     }
 
     pub(super) async fn drop_what_it_planned(&mut self) {
-        let is_held = self.local.hold.why() == Some(WaitsForYou::OutOfTurns);
+        let is_held = self
+            .local
+            .hold
+            .why()
+            .is_some_and(|why| why.drops_its_plans());
         let is_at_it = self.is_running() || self.summary.waits_for_its_background();
         if !is_held || is_at_it || self.summary.wake_ups.is_empty() {
             return;

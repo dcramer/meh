@@ -35,7 +35,7 @@ pub fn profile_for_chats(index: &Index) -> Option<ProfileId> {
     let state = &index.state;
     let chats = yours(index).filter(|listed| state.is_for_chats(listed.project));
     let mut profiles = chats.chain(yours(index)).map(|its| its.summary.profile);
-    profiles.find(|profile| state.chats_of(*profile).is_some())
+    profiles.find(|id| state.chats_of(*id).is_some() && state.has_its_agent_on(*id))
 }
 
 pub fn each<T: PartialEq>(index: &Index, of: impl Fn(&Listed) -> T) -> Vec<T> {

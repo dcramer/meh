@@ -219,5 +219,5 @@ async fn does_whats_changed(gateway: Gateway, on: DeviceId) -> Did {
         })
     };
     let did = |thread, changed: &Changed| gateway.with(|core| did_change(core, thread, changed));
-    threads::tells_each(&gateway, on, owed, order, did).await
+    threads::tells_each(&gateway, (None, on), owed, order, did).await
 }

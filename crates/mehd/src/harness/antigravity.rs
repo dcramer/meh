@@ -37,6 +37,10 @@ const ONE_PROCESS_LEAVES_ANOTHERS_THREADS_ALONE: Version = Version::new(1, 5, 28
 pub struct OnDevice;
 
 impl OnDeviceTrait for OnDevice {
+    fn extension(&self) -> &'static str {
+        include_str!("../../../meh-extensions/extensions/antigravity/plugin.json")
+    }
+
     fn oldest(&self) -> Version {
         ONE_PROCESS_LEAVES_ANOTHERS_THREADS_ALONE
     }

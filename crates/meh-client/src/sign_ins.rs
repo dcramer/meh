@@ -20,8 +20,7 @@ impl Row {
 
 fn on_which(index: &Index, profile: ProfileId, on: Option<DeviceId>) -> String {
     let mut could = index.workers.keys();
-    let has_others =
-        could.any(|id| Some(*id) != on && place::could_use(&index.state, *id, profile));
+    let has_others = could.any(|id| Some(*id) != on && place::could_run(index, *id, profile));
     match on.filter(|_| has_others) {
         Some(on) => format!(" on {}", index.state.device_name(on)),
         None => String::new(),

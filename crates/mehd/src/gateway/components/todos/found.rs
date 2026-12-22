@@ -44,7 +44,7 @@ fn has_looked(index: &Index, device: DeviceId) -> bool {
 
 fn could_have(index: &Index, profile: ProfileId) -> impl Iterator<Item = DeviceId> {
     let devices = index.workers.keys().copied();
-    devices.filter(move |id| has_looked(index, *id) && place::could_use(&index.state, *id, profile))
+    devices.filter(move |id| has_looked(index, *id) && place::could_run(index, *id, profile))
 }
 
 fn of_devices(index: &Index, found: &mut Found) {
@@ -53,7 +53,7 @@ fn of_devices(index: &Index, found: &mut Found) {
             continue;
         }
         let refused = info.agents.refused.iter();
-        let refused = refused.filter(|its| place::could_use(&index.state, *device, **its));
+        let refused = refused.filter(|its| place::could_run(index, *device, **its));
         for to in refused.filter_map(|its| to(index, *its, *device)) {
             found.entry(What::SignIn(to)).or_default();
         }
@@ -69,7 +69,8 @@ fn of_threads(index: &Index, found: &mut Found) {
     for listed in index.threads.values() {
         let waits = listed.status.needs == Some(Needs::SignIn)
             && listed.summary.archived.is_none()
-            && index.device(listed.worker).is_online();
+            && index.device(listed.worker).is_online()
+            && place::could_run(index, listed.worker, listed.summary.profile);
         let Some(to) = to(index, listed.summary.profile, listed.worker).filter(|_| waits) else {
             continue;
         };
@@ -215,7 +216,8 @@ pub(super) fn was_just_asked(index: &Index, what: What) -> bool {
 
 fn of_agents(index: &Index, found: &mut Found) {
     for failed_on in index.workers.keys().copied() {
-        for agent in Harness::ALL {
+        let here = |agent: &Harness| place::runs_agent(index, failed_on, *agent);
+        for agent in Harness::ALL.into_iter().filter(here) {
             if let AgentIs::Failing { .. } = agent_is(index, failed_on, agent) {
                 found
                     .entry(What::FailedAgent { failed_on, agent })

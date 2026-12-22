@@ -1,4 +1,5 @@
 use crate::{
+    chips::NO_AGENT_IS_ON,
     logos,
     look::look,
     over::{Line, Sits, below, then},
@@ -11,6 +12,7 @@ use meh_client::{
     compose::{self, Place, ProjectChoice},
     extensions, harness, limits,
     models::{Effort, Menu, NOT_LISTED_YET, Offer},
+    sidebar::Page,
     usage, words,
 };
 use meh_link::{
@@ -129,6 +131,15 @@ impl Shell {
             return vec![];
         };
         let hub = self.hub.read(cx);
+        if hub.index.state.agents_on().next().is_none() {
+            let turn_on = Line {
+                icon: Some("puzzle"),
+                ..Line::new("Turn one on…", |shell, window, cx| {
+                    shell.go(At::Settings(Page::Extensions), window, cx);
+                })
+            };
+            return below(vec![Line::note(NO_AGENT_IS_ON)], vec![turn_on]);
+        }
         let now = meh_client::now_ms();
         let on = self.composer.start().on.as_ref();
         let place = match on {

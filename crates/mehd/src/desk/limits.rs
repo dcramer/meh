@@ -45,6 +45,9 @@ impl Desk {
     }
 
     async fn look_at_limits(&self, profile: ProfileId) -> bool {
+        if self.worker().agent_is_off(profile) {
+            return false;
+        }
         match self.catalog().limits(profile).await {
             Ok(None) => return false,
             Ok(Some(readings)) => self.report(Report::Quota { profile, readings }),

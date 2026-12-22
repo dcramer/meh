@@ -102,7 +102,7 @@ fn for_any_model(readings: &[Reading], now_ms: u64) -> Vec<&Reading> {
 fn needs_sign_in(index: &Index, profile: ProfileId) -> bool {
     let workers = index.workers.iter();
     let mut could = workers
-        .filter(|(id, _)| place::could_use(&index.state, **id, profile))
+        .filter(|(id, _)| place::could_run(index, **id, profile))
         .peekable();
     could.peek().is_some() && could.all(|(_, info)| !info.is_signed_in_somehow(profile))
 }

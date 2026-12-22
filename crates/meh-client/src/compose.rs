@@ -554,8 +554,8 @@ pub fn candidates(
     let state = &index.state;
     let allowed: Vec<_> = match state.is_for_chats(project) {
         true => {
-            let all = state.profiles.keys();
-            all.filter_map(|id| Some((*id, state.chats_of(*id)?)))
+            let on = state.profiles_on();
+            on.filter_map(|(id, _)| Some((*id, state.chats_of(*id)?)))
                 .collect()
         }
         false => {
@@ -563,10 +563,16 @@ pub fn candidates(
             allowed.map(|id| (id, project)).collect()
         }
     };
-    let hidden = state.profiles.len() - allowed.len();
+    let there = on.and_then(|on| place::may(index, project, on).ok());
+    let is_off_there = |id: ProfileId| {
+        let mut there = there.iter().flatten().peekable();
+        there.peek().is_some() && there.all(|on| place::why_off(index, *on, id).is_some())
+    };
+    let hidden = state.profiles_on().count() - allowed.len();
     let last = recent::profile(index, project);
     let mut candidates: Vec<_> = allowed
         .into_iter()
+        .filter(|(id, _)| !is_off_there(*id))
         .map(|(id, project)| {
             let profile = &index.state.profiles[&id];
             Candidate {
@@ -608,17 +614,22 @@ pub fn is_signed_in_at(index: &Index, project: ProjectId, profile: ProfileId, on
 mod tests {
     use super::*;
     use crate::{
+        agents::{turning_on, would_stop},
         models::tests::{chosen, model},
         sidebar::tests::Bench,
     };
     use meh_link::{
-        api::{AgentFailure, AgentsThere, ProjectsThere, WorkerInfo, devices::DeviceState},
+        api::{
+            AgentFailure, AgentsThere, ProjectsThere, WorkerInfo, devices::DeviceState,
+            extensions::RunsOn, settings::Change,
+        },
         habitat::Sandboxes,
         keys::DeviceKey,
         pairing::DeviceKind,
         shared::{Device, Profile, Project},
     };
     use meh_proto::{profile::Account, quota::Reading};
+    use meh_testing::Pretend as _;
 
     const NOW: u64 = 1_797_300_000_000;
 
@@ -868,6 +879,60 @@ mod tests {
             Some(said[0]),
             "so it can't say to wait"
         );
+    }
+
+    #[test]
+    fn an_agent_thats_off_is_offered_nowhere_and_not_counted_as_hidden() {
+        let mut bench = Bench::new();
+        let project = bench.project;
+        let work = add_profile(&mut bench, 1, "Work");
+        let codex = add_profile(&mut bench, 2, "Codex");
+        let its = bench.index.state.profiles.get_mut(&codex).unwrap();
+        its.harness = Harness::Codex;
+        bench.turn_off(Harness::ClaudeCode);
+        let (offered, hidden) = candidates(&bench.index, project, None, NOW);
+        let offered: Vec<_> = offered.iter().map(|it| it.profile).collect();
+        assert_eq!((offered, hidden), (vec![codex], 0));
+        let start = Start::usual(&bench.index, project, None);
+        assert_eq!(start.profile, Some(codex));
+        let (on, off) = (codex, work);
+        assert!(turning_on(&bench.index, on).is_none() && turning_on(&bench.index, off).is_some());
+        let its = bench.thread("Fix it", |summary| summary.pretend("running", true));
+        bench.index.threads.get_mut(&its).unwrap().summary.profile = work;
+        let agents: Vec<_> = bench.index.state.agents_on().collect();
+        assert_eq!(agents, [Harness::Codex, Harness::Antigravity]);
+
+        bench.index.state.extensions_off.clear();
+        let extension = |of: Harness| of.slug().to_owned();
+        let turned_off = |of| Change::TurnExtension {
+            extension: extension(of),
+            on: false,
+        };
+        let only_on = |devices| Change::ExtensionRunsOn {
+            extension: extension(Harness::ClaudeCode),
+            runs_on: RunsOn::Only { devices },
+        };
+        let [there, far] =
+            ["there", "far"].map(|name| add_computer(&mut bench, name, WorkerInfo::default()));
+        bench.index.threads.get_mut(&its).unwrap().worker = there;
+        let stops = |change: Change| would_stop(&bench.index, &change, NOW);
+        assert_eq!(stops(turned_off(Harness::ClaudeCode)), 1);
+        assert_eq!(stops(turned_off(Harness::Codex)), 0);
+        assert_eq!(
+            [stops(only_on([].into())), stops(only_on([there].into()))],
+            [1, 0]
+        );
+
+        let only = RunsOn::Only {
+            devices: [there].into(),
+        };
+        let runs_on = &mut bench.index.state.runs_on;
+        runs_on.insert(extension(Harness::ClaudeCode), only);
+        let offers = |id| {
+            let (all, _) = candidates(&bench.index, project, Some(&Where::Computer { id }), NOW);
+            all.iter().any(|it| it.profile == work)
+        };
+        assert!(offers(there) && !offers(far));
     }
 
     #[test]

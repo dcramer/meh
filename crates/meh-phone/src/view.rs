@@ -228,7 +228,7 @@ pub fn build(
         .collect();
     let profiles = profiles::list(index);
     let groups = profiles::groups(index);
-    let agent_choices = profiles::agent_choices();
+    let agent_choices = profiles::agent_choices(&index.state);
     json!({
         "heard": "view",
         "synced": synced,

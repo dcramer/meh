@@ -12,7 +12,9 @@ use crate::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_client::{compose, harness, limits, sidebar::Page, sign_ins, usage::DAYS_SHOWN, words};
+use meh_client::{
+    agents::turning_on, compose, harness, limits, sidebar::Page, sign_ins, usage::DAYS_SHOWN, words,
+};
 use meh_link::{
     api::{
         profiles::RemoveProfile,
@@ -39,8 +41,8 @@ impl Shell {
     ) -> Vec<AnyElement> {
         let add = ui::button("add-profile", "Add profile", Weight::Main, cx)
             .on_click(cx.listener(|shell, _, window, cx| shell.add_profile(window, cx)));
-        let profiles = self.hub.read(cx).index.state.profiles.clone().into_known();
-        let mut profiles: Vec<_> = profiles.into_iter().collect();
+        let profiles = self.hub.read(cx).index.state.profiles_on();
+        let mut profiles: Vec<_> = profiles.map(|(id, its)| (*id, its.clone())).collect();
         profiles.sort_by_key(|(_, profile)| profile.name.to_lowercase());
         let search = self.search_page(Page::Profiles, profiles.len(), window, cx);
         profiles.retain(|(_, profile)| {
@@ -196,12 +198,53 @@ impl Shell {
             .lead(big_logo(profile.harness, cx))
             .about(ui::quiet(who, cx).text_size(ui::CONTROL));
         let mut content = vec![head.action(more).render()];
+        content.extend(self.why_its_off(id, cx));
         content.extend(sign_in);
         content.extend(self.render_limits_of(id, &profile, cx));
         content.push(self.render_used(id, cx));
         content.push(group([self.group_row(Grouped::Profile(id), cx)]));
         content.extend(self.render_agent(profile.harness, cx));
         content
+    }
+
+    fn why_its_off(&self, id: ProfileId, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let index = &self.hub.read(cx).index;
+        let change = turning_on(index, id)?;
+        let agent = index.state.profiles.get(&id)?.harness.name();
+        let turn_on = ui::button("turn-on", "Turn on", Weight::Plain, cx)
+            .on_click(cx.listener(move |shell, _, _, cx| shell.change(change.clone(), cx)));
+        let row = Row::new(format!("{agent} is off")).lead(needs_you(cx));
+        Some(group([row.control(turn_on).render(cx)]))
+    }
+
+    pub(super) fn profiles_of(&self, agent: Harness, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let index = &self.hub.read(cx).index;
+        let (is_off, now) = (index.state.agent_is_off(agent), meh_client::now_ms());
+        let its = index.state.profiles.iter();
+        let mut its: Vec<_> = its.filter(|(_, its)| its.harness == agent).collect();
+        its.sort_by_key(|(_, its)| its.name.to_lowercase());
+        let rows = its.into_iter().map(|(id, its)| {
+            let (id, seen) = (*id, index.profile(*id, now));
+            let says = match (is_off, seen.needs_sign_in) {
+                (true, _) => format!("{} is off", agent.name()),
+                (false, true) => "Not signed in".to_owned(),
+                (false, false) => words::room(seen.room_with(""), now),
+            };
+            Row::new(its.name.clone())
+                .lead(big_logo(agent, cx))
+                .detail(words::account(agent, &its.account))
+                .show_some(its.group.clone().map(|group| ui::tag(group, true, cx)))
+                .state(says, cx)
+                .opens(
+                    SharedString::from(format!("profile-{id}")),
+                    cx.listener(move |shell, _, window, cx| {
+                        shell.go(At::Profile(id), window, cx);
+                    }),
+                )
+                .render(cx)
+        });
+        let rows: Vec<_> = rows.collect();
+        (!rows.is_empty()).then(|| section("Profiles", rows))
     }
 
     fn render_limits_of(

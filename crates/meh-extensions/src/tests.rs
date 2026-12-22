@@ -966,9 +966,12 @@ fn all_that_meh_ships_and_every_example_can_be_kept() {
         kept,
         [
             "own:android-emulator",
+            "own:antigravity",
             "own:blender",
             "own:browser",
             "own:changes",
+            "own:claude",
+            "own:codex",
             "own:coverage",
             "own:files",
             "own:github",

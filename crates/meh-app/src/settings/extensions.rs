@@ -14,23 +14,25 @@ use crate::{
     names::Named as _,
     over::then,
     panel::{Listed, Permissions, Stands, Wants, in_words},
-    rows::{Head, Row, group, section},
+    rows::{Head, Row, section},
     shell::{At, Shell},
     ui::{self, Weight},
     update_ring,
 };
 use gpui_kit::*;
 use meh_client::{
-    devices::Shows, extensions::devices::in_the_list, known::Is, link::needs_a_newer_mehd,
-    underway::has_updated,
+    agents::would_stop, devices::Shows, extensions::devices::in_the_list, known::Is,
+    link::needs_a_newer_mehd, underway::has_updated, words,
 };
 use meh_link::api::{
     extensions::{CheckExtension, OfferedExtension, Yours},
+    settings::Change,
     updates::Of,
 };
 use meh_proto::{
     extension::{ExtensionId, Needs, is_own},
     id::DeviceId,
+    profile::Harness,
 };
 
 const NEEDS_A_NEWER_MEH: &str = "Update meh to use this";
@@ -46,17 +48,22 @@ impl Shell {
     pub fn render_extensions(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let marks = self.marks_experimental_ones(cx);
         let listed = self.listed_extensions(cx).into_iter();
-        let rows = listed.map(|it| self.render_extension(it, &marks, cx));
-        let rows: Vec<_> = rows.collect();
+        let (mut agents, others): (Vec<_>, Vec<_>) = listed.partition(|it| it.agent.is_some());
+        agents.sort_by_key(|it| Harness::ALL.iter().position(|of| Some(*of) == it.agent));
+        let mut rows = |those: Vec<Listed>| -> Vec<_> {
+            let rows = those.into_iter();
+            rows.map(|it| self.render_extension(it, &marks, cx))
+                .collect()
+        };
+        let (agents, others) = (rows(agents), rows(others));
         let kept = &self.hub.read(cx).index.state.extensions;
         let has_own = kept.keys().any(|id| is_own(id));
         let offered = self.hub.read(cx).offered_extensions();
         let new = offered.answer.as_deref().map(|known| to_add(known, kept));
         let new = new.unwrap_or_default().into_iter();
-        let more: Vec<_> = new
-            .map(|offer| self.render_offered_extension(offer, &marks, cx))
-            .collect();
-        let more = (!more.is_empty()).then(|| section("More from meh", more));
+        let more = new.map(|offer| self.render_offered_extension(offer, &marks, cx));
+        let others: Vec<_> = others.into_iter().chain(more).collect();
+        let agents = (!agents.is_empty()).then(|| section("Agents", agents));
         let trouble = match (&offered.answer, &offered.is) {
             (Some(_), Is::Unreachable) => None,
             (_, is) => self.hub.read(cx).why_not(is),
@@ -70,8 +77,9 @@ impl Shell {
             Some(all) => head.action(all),
             None => head,
         };
-        let all = [head.render(), group(rows)].into_iter();
-        all.chain(more).chain(trouble).chain(how).collect()
+        let all = [head.render()].into_iter().chain(agents);
+        let all = all.chain([section("Panels and tools", others)]);
+        all.chain(trouble).chain(how).collect()
     }
 
     fn why_it_stands_idle(&self, stands: &Stands, cx: &App) -> Option<String> {
@@ -99,7 +107,10 @@ impl Shell {
         let why = self.why_it_stands_idle(&it.stands, cx);
         let says = id.filter(|_| why.is_none());
         let says = says.and_then(|id| in_the_list(index, id));
-        let row = Row::new(it.name).in_brief().a_thing().dimmed(is_off);
+        let row = Row::new(it.name.clone())
+            .in_brief()
+            .a_thing()
+            .dimmed(is_off);
         let row = match why {
             Some(why) => row.icon("puzzle", cx).detail(why).refused(true),
             None => row
@@ -124,7 +135,52 @@ impl Shell {
             ),
             None => row,
         };
-        row.render(cx)
+        let works = it.stands == Stands::Works;
+        let switch = works.then(|| self.switch_of(it.id, it.name, cx));
+        row.show_some(switch).render(cx)
+    }
+
+    fn switch_of(&self, id: String, name: String, cx: &mut Context<Self>) -> Stateful<Div> {
+        let on = !self.hub.read(cx).index.state.extensions_off.contains(&id);
+        let key = SharedString::from(format!("turn-{id}"));
+        ui::switch(key, name.clone(), on, cx).on_click(cx.listener(move |shell, _, window, cx| {
+            cx.stop_propagation();
+            shell.turn_extension(id.clone(), &name, !on, window, cx);
+        }))
+    }
+
+    fn turn_extension(
+        &mut self,
+        extension: String,
+        name: &str,
+        on: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let asks = format!("Turn off {name}?");
+        self.change_agents(Change::TurnExtension { extension, on }, asks, window, cx);
+    }
+
+    fn change_agents(
+        &mut self,
+        change: Change,
+        asks: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let stops = would_stop(&self.hub.read(cx).index, &change, meh_client::now_ms());
+        if stops == 0 {
+            return self.change(change, cx);
+        }
+        let threads = words::count(stops as u64, "working thread");
+        self.confirm(
+            asks,
+            format!("{threads} will stop. Nothing is lost, and you can go on once it's on again."),
+            "Turn off",
+            then(move |shell, _, cx| shell.change(change.clone(), cx)),
+            window,
+            cx,
+        );
     }
 
     fn signs_of(

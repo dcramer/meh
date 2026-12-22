@@ -111,5 +111,5 @@ async fn deletes(gateway: Gateway, on: DeviceId) -> Did {
         Ok(Some((delete.into(), EACH_WITHIN)))
     };
     let its_report_settles_it = |_, &(): &()| Ok(());
-    tells_each(&gateway, on, owed, order, its_report_settles_it).await
+    tells_each(&gateway, (None, on), owed, order, its_report_settles_it).await
 }

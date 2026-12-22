@@ -67,6 +67,7 @@ pub fn one_that_takes(what: AlsoTakes) -> Harness {
 
 pub trait OnDevice: Sync {
     fn oldest(&self) -> Version;
+    fn extension(&self) -> &'static str;
     fn source(&self) -> Source;
     fn needs_sidecar(&self) -> bool {
         false

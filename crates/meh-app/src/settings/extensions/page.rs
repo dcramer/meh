@@ -48,6 +48,7 @@ impl Shell {
             .below(self.at, &cx.weak_entity(), cx);
         let head = match site {
             Some(site) => head.about(ui::quiet(site, cx)),
+            None if listed.agent.is_some() => head.about(ui::quiet(listed.about.clone(), cx)),
             None => head,
         };
         let head = head.action(self.what_you_can_do(id, &listed.name, &listed.stands, cx));
@@ -61,6 +62,7 @@ impl Shell {
             content.push(group(rows.chain(used_at(&account, cx))));
         }
         content.extend(self.render_runs_on(id, cx));
+        content.extend(listed.agent.and_then(|agent| self.profiles_of(agent, cx)));
         content.extend(self.render_its_view(id, window, cx));
         content.extend(self.where_threads_go(id, cx));
         content.extend(self.opens_its_page(id, cx));
@@ -89,15 +91,8 @@ impl Shell {
     ) -> Div {
         let update = self.take_update_button(id.as_str(), cx);
         let more = is_own(id.as_str()).then(|| self.more_of_extension(id, name.to_owned(), cx));
-        let is_off = &self.hub.read(cx).index.state.extensions_off;
-        let on = !is_off.contains(id.as_str());
-        let switch = (*stands == Stands::Works).then(|| {
-            let turn = cx.listener(move |shell, _, _, cx| {
-                let extension = id.to_string();
-                shell.change(Change::TurnExtension { extension, on: !on }, cx);
-            });
-            ui::switch("turn", name.to_owned(), on, cx).on_click(turn)
-        });
+        let switch =
+            (*stands == Stands::Works).then(|| self.switch_of(id.to_string(), name.to_owned(), cx));
         div()
             .flex()
             .flex_none()

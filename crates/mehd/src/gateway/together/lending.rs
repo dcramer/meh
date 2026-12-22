@@ -24,7 +24,7 @@ fn has_a_use_for(view: &View, worker: DeviceId) -> Lend {
     let index = view.index();
     let profiles = index.state.profiles.iter();
     let profiles: Vec<_> = profiles
-        .filter(|(id, _)| place::could_use(&index.state, worker, **id))
+        .filter(|(id, _)| place::could_run(index, worker, **id))
         .collect();
     let keys = profiles.iter();
     let keys = keys.filter_map(|(id, profile)| key_of(**id, profile));

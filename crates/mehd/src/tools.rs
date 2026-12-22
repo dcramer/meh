@@ -135,6 +135,7 @@ pub fn state(status: &Status) -> &'static str {
     match status.held.filter(|_| is_at_rest) {
         Some(WaitsForYou::YouStoppedIt) => return "stopped by the person, and waits for them",
         Some(WaitsForYou::OutOfTurns) => return "used up its turns, and waits for the person",
+        Some(WaitsForYou::AgentOff) => return "its agent is off, and it waits for the person",
         Some(
             WaitsForYou::AThreadStoppedIt
             | WaitsForYou::Failed
@@ -816,6 +817,7 @@ fn sent(waits_for_you: Option<WaitsForYou>) -> String {
     let why = match why {
         WaitsForYou::OutOfTurns => "The thread used up its turns without them",
         WaitsForYou::YouStoppedIt => "They stopped the thread",
+        WaitsForYou::AgentOff => "They turned the thread's agent off",
         WaitsForYou::AThreadStoppedIt
         | WaitsForYou::Failed
         | WaitsForYou::CutOff
@@ -1078,7 +1080,7 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start, call_id: Option<&str
                 name.eq_ignore_ascii_case(wanted) || format!("{id}") == *wanted
             };
             let found = state.profiles.iter().find(|(its, profile)| {
-                place::allows(&state, id, **its) && named((its, &profile.name))
+                place::is_for(&state, id, **its) && named((its, &profile.name))
             });
             let missing = || {
                 let why = format!("this project has no profile called {wanted}");

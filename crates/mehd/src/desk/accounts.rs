@@ -143,6 +143,7 @@ impl Desk {
         let agents = self.0.catalog.agents();
         agents.is_none_or(|agents| agents.installed.contains(&of))
             && held.chosen.get(&of) != Some(&false)
+            && !held.state.agent_is_off(of)
     }
 
     pub async fn look_for_accounts(&self) -> Vec<FoundAccount> {
@@ -259,7 +260,8 @@ impl Desk {
                 .copied()
                 .unwrap_or_else(|| signed_in(*of))
         };
-        Harness::ALL.into_iter().filter(used).collect()
+        let on = |of: &Harness| !held.state.agent_is_off(*of);
+        Harness::ALL.into_iter().filter(on).filter(used).collect()
     }
 
     pub fn use_agent(&self, harness: Harness, on: bool) {

@@ -685,6 +685,15 @@ export function scenes(now: number): Record<string, Scene> {
       ] as Line[], now),
       held: { by: "away", device: "linux-02" },
     },
+    agentOff: {
+      ...scene("Fix the burst test", [
+        [32, { kind: "user_message", id: "m1", device: DESK, content: text("Why does the burst test fail now and then?") }],
+        [32, { kind: "turn_started" }],
+        [30, { kind: "agent_message", id: "m2", content: text("It counts refreshes before the last one is in. I'll wait for all of them.") }],
+        [30, { kind: "turn_finished", outcome: "interrupted", usage }],
+      ] as Line[], now),
+      held: { by: "agent_off", words: "Antigravity is off", can_turn_on: true },
+    },
     limited: {
       ...scene("Rename the plan", [
         [1, { kind: "user_message", id: "m1", device: DESK, content: text("Rename Plan to Subscription everywhere.") }],

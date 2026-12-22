@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Brings {
+    pub agent: bool,
     pub tools: Option<Tools>,
     pub screens: bool,
     pub panel: bool,
@@ -30,6 +31,7 @@ impl Package {
         let ours = ours_in(&self.manifest).ok();
         let server = self.server().ok().flatten();
         Brings {
+            agent: ours.as_ref().is_some_and(|it| it.agent.is_some()),
             tools: server.map(|server| match server {
                 Server::Program(it) => Tools {
                     server: it.name,
@@ -72,6 +74,7 @@ mod tests {
             .insert(SERVERS.to_owned(), servers.to_string().into());
         let server = "toy".to_owned();
         let all = Brings {
+            agent: false,
             tools: Some(Tools { server, host: None }),
             screens: true,
             panel: false,

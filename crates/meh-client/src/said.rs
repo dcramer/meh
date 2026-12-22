@@ -81,6 +81,7 @@ pub enum Said {
     DontResume,
     Resume,
     SignIn,
+    TurnOn,
     EditMessage {
         message: MessageId,
         text: String,
@@ -243,6 +244,7 @@ impl Said {
             | Self::OpenScreen { .. }
             | Self::OpenLink { .. }
             | Self::SignIn
+            | Self::TurnOn
             | Self::BeginEdit { .. }
             | Self::LeaveEdit { .. }
             | Self::ChangeLimit

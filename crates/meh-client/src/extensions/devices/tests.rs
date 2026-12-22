@@ -143,7 +143,7 @@ fn the_list_says_one_thing_and_names_those_that_can_run_it() {
     bench.only(&[]);
     assert_eq!(bench.list(), "No device");
     bench.index.state.extensions_off.insert(PHONE.to_owned());
-    assert_eq!(bench.list(), "Off");
+    assert_eq!(bench.list(), "", "its switch says so");
 
     let ready = Works::Ready;
     let some = Bench::new(&[("atlas", "linux", ready), ("forge", "linux", lacks())]);

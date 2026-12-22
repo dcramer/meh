@@ -1,13 +1,19 @@
 use crate::{devices::Shows, limits::capital, todos::can_update_agent, words};
 use meh_link::{
     api::{
-        Index, NewestAgent, NewestAgents,
+        Index, Listed, NewestAgent, NewestAgents,
         agents::{AgentState, AgentUpdate},
+        settings::Change,
         todos::What,
     },
+    place,
     release::Version,
+    shared::setting::Setting as _,
 };
-use meh_proto::{id::DeviceId, profile::Harness};
+use meh_proto::{
+    id::{DeviceId, ProfileId},
+    profile::Harness,
+};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -210,10 +216,32 @@ fn place(index: &Index, agents: &OnDevices) -> String {
     }
 }
 
+pub fn would_stop(index: &Index, change: &Change, now: u64) -> usize {
+    let mut after = index.clone();
+    if change.apply(&mut after.state, now).is_err() {
+        return 0;
+    }
+    let is_off = |index, its: &Listed| place::why_off(index, its.worker, its.summary.profile);
+    let working = index.threads.values().filter(|its| its.status.is_busy());
+    let stops = working.filter(|its| is_off(index, its).is_none() && is_off(&after, its).is_some());
+    stops.count()
+}
+
+pub fn turning_on(index: &Index, profile: ProfileId) -> Option<Change> {
+    let agent = index.state.profiles.get(&profile)?.harness;
+    index
+        .state
+        .agent_is_off(agent)
+        .then(|| Change::TurnExtension {
+            extension: agent.slug().to_owned(),
+            on: true,
+        })
+}
+
 pub fn overall(index: &Index) -> Option<Overall> {
     let mut steps = BTreeMap::<Step, OnDevices>::new();
     let mut has_agents = false;
-    for of in Harness::ALL {
+    for of in index.state.agents_on() {
         for (device, its) in states(index, of) {
             has_agents |= its.version.is_some();
             if let Some(step) = Step::of(index, device, of, &its) {

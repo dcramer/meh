@@ -78,6 +78,10 @@ fn api_inside() -> String {
 pub struct OnDevice;
 
 impl super::OnDevice for OnDevice {
+    fn extension(&self) -> &'static str {
+        include_str!("../../../meh-extensions/extensions/codex/plugin.json")
+    }
+
     fn oldest(&self) -> Version {
         Version::new(0, 150, 0)
     }

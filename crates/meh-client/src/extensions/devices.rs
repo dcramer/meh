@@ -45,7 +45,7 @@ impl Says {
 
 pub fn in_the_list(index: &Index, id: ExtensionId) -> Option<Says> {
     if index.state.extensions_off.contains(id.as_str()) {
-        return Some(Says::quietly("Off"));
+        return None;
     }
     if let Some(says) = its_account(index, id) {
         return Some(says);
@@ -75,6 +75,10 @@ fn its_account(index: &Index, id: ExtensionId) -> Option<Says> {
 
 fn where_it_runs(index: &Index, id: ExtensionId, state: &ExtensionState) -> Option<String> {
     let runs_on = state.runs_on.as_ref()?;
+    let kept = index.state.extensions.get(id.as_str())?;
+    if kept.is_an_agent() && *runs_on == RunsOn::Every {
+        return None;
+    }
     let needs = needs(index, id);
     let could_run = |its: &OnDevice| !matches!(its.is, ExtensionOn::CantRun { .. });
     if let Some(needs) = needs.filter(|_| !state.on.values().any(could_run)) {

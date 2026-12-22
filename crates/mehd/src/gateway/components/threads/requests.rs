@@ -1,6 +1,7 @@
 use super::{files, following::follow_thread, reading, screens, terminals::follow_terminal};
 use crate::gateway::shared::api::{Routes, ThreadRelay};
 use meh_link::api::{
+    SuggestionAct,
     terminals::{CloseTerminal, FollowTerminal, ResizeTerminal, TypeInTerminal},
     threads::{
         ActOnSuggestion, CallInlineApp, FetchFromPort, FollowThread, GiveSecret, KeepThread,
@@ -34,10 +35,8 @@ macro_rules! relays {
 }
 
 relays![
-    ActOnSuggestion,
     CallInlineApp waits FOR_LONG_WORK,
     FetchFromPort,
-    GiveSecret,
     KeepThread,
     LetTrialRun,
     ListPanels,
@@ -52,8 +51,22 @@ relays![
     WatchFolder waits FOR_SOMETHING_NEW,
 ];
 
+impl ThreadRelay for GiveSecret {
+    fn needs_its_agent(&self) -> bool {
+        true
+    }
+}
+
+impl ThreadRelay for ActOnSuggestion {
+    fn needs_its_agent(&self) -> bool {
+        self.act != SuggestionAct::Dismiss
+    }
+}
+
 pub fn routes() -> Routes {
     relays()
+        .relay::<ActOnSuggestion, _>()
+        .relay::<GiveSecret, _>()
         .on(reading::list_threads)
         .on(reading::get_thread)
         .on(reading::search_titles)

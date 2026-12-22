@@ -997,6 +997,21 @@ test("a thread in line says how many start before it, and leads to the limit", a
   assert.equal(await tab.run(`return ${line}.hidden`), true);
 });
 
+test("a thread whose agent is off says so, and turns it on where that can be turned on", async () => {
+  const { tab, scene } = await host.open("agentOff");
+  const said = () => tab.run<string>(`return document.querySelector(".held").innerText.replace(/\\s+/g, " ").trim()`);
+  assert.equal(await said(), "Antigravity is off Turn on");
+  const canResume = () => tab.run<boolean>(`return document.querySelector(".resume").checkVisibility()`);
+  assert.equal(await canResume(), false, "it can't go on yet");
+  await tab.run(`${button("Turn on")}.click()`);
+  assert.deepEqual((await calls(tab)).map((call) => call.call), ["turnOn"]);
+  const there = { by: "agent_off", words: "Antigravity is off on atlas", can_turn_on: false };
+  await tab.run(`meh.hear({ tell: "held", thread: ${JSON.stringify(scene.thread)}, held: ${JSON.stringify(there)} }); ${frame}`);
+  assert.equal(await said(), "Antigravity is off on atlas");
+  await tab.run(`meh.hear({ tell: "held", thread: ${JSON.stringify(scene.thread)}, held: null }); ${frame}`);
+  assert.equal(await canResume(), true);
+});
+
 test("a page the agent shows says where it is, and opens beside the conversation", async () => {
   const { tab } = await host.open("pages");
   const cards = await tab.run<string[]>("return [...document.querySelectorAll('.card-button')].map((card) => card.innerText.replace(/\\s+/g, ' ').trim())");

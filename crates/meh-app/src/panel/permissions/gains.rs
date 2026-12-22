@@ -1,8 +1,14 @@
 use super::Says;
-use meh_proto::extension::{Brings, Needs, Tools};
+use meh_client::harness::about;
+use meh_proto::{
+    extension::{Brings, Needs, Tools},
+    profile::Harness,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Gain {
+    Agent,
+    Plan(Harness),
     Tools { server: String, runs: Runs },
     Screens,
     Panel,
@@ -30,6 +36,7 @@ impl Runs {
 impl Gain {
     pub fn all(brings: Brings, needs: Option<Needs>) -> Vec<Self> {
         let Brings {
+            agent,
             tools,
             screens,
             panel,
@@ -44,7 +51,8 @@ impl Gain {
                 (None, None) => Runs::Everywhere,
             },
         });
-        let mut all: Vec<_> = tools.into_iter().collect();
+        let agent = agent.then_some(Self::Agent);
+        let mut all: Vec<_> = agent.into_iter().chain(tools).collect();
         all.extend(screens.then_some(Self::Screens));
         all.extend(panel.then_some(Self::Panel));
         all.extend(page.then_some(Self::Page));
@@ -56,6 +64,9 @@ impl Gain {
 impl From<&Gain> for Says {
     fn from(it: &Gain) -> Self {
         match it {
+            Gain::Agent => Self::new("bot", "An agent"),
+            Gain::Plan(agent) => Self::new("key", format!("Your {}", about(*agent).plan))
+                .which(format!("Only in {}", agent.name())),
             Gain::Tools { server, runs } => Self::new("wrench", "Tools for your agents")
                 .which(format!("The MCP server {server}, {}", runs.words())),
             Gain::Screens => Self::new("app-window", "Live screens")
@@ -90,6 +101,7 @@ mod tests {
             Some(Tools { server, host })
         };
         let all = Brings {
+            agent: true,
             tools: tools(None),
             screens: true,
             panel: true,
@@ -103,11 +115,14 @@ mod tests {
             "A page: For each project",
             "A page: Across all your projects",
         ];
-        assert_eq!(said(&all, Some(Needs::Mac)), [&[mac], &more[..]].concat());
-        assert!(said(&all, None)[0].ends_with("on your devices"));
+        assert_eq!(
+            said(&all, Some(Needs::Mac)),
+            [&["An agent", mac], &more[..]].concat()
+        );
+        assert!(said(&all, None)[1].ends_with("on your devices"));
         let tools = tools(Some("mcp.sentry.dev".to_owned()));
         let far = Brings { tools, ..all };
-        assert!(said(&far, Some(Needs::Mac))[0].ends_with("phone, at mcp.sentry.dev"));
+        assert!(said(&far, Some(Needs::Mac))[1].ends_with("phone, at mcp.sentry.dev"));
         assert!(said(&Brings::default(), None).is_empty());
     }
 }

@@ -46,7 +46,8 @@ fn most(of: Kind) -> Option<usize> {
         | Kind::HeldMessages
         | Kind::Archiving
         | Kind::Changes
-        | Kind::Tidying => None,
+        | Kind::Tidying
+        | Kind::TurnedOff => None,
     }
 }
 

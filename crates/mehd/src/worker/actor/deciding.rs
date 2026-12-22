@@ -83,6 +83,7 @@ impl Actor {
             has_session: local.session.is_some(),
             has_place: self.slot.is_some(),
             account: self.account(),
+            is_agent_off: self.shared.agent_is_off(self.summary.profile),
         }
     }
 

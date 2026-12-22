@@ -1,4 +1,7 @@
-use crate::folder::{Found, Look, Seen, Watched};
+use crate::{
+    folder::{Found, Look, Seen, Watched},
+    profile::Harness,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
@@ -22,7 +25,7 @@ pub const MANIFEST: &str = "plugin.json";
 pub const CODE: &str = "tools.meh/main.ts";
 pub const TYPES: &str = "tools.meh/meh.d.ts";
 pub const SERVERS: &str = "mcp.json";
-pub const API: u32 = 4;
+pub const API: u32 = 5;
 
 const SINCE_ACCOUNTS: u32 = 2;
 const SINCE_WHO: u32 = 3;
@@ -30,6 +33,7 @@ const SINCE_COMMANDS: u32 = 3;
 const SINCE_WRITES: u32 = 3;
 const SINCE_ACCOUNT_PAGES: u32 = 3;
 const SINCE_ON_DEVICE: u32 = 4;
+const SINCE_AGENTS: u32 = 5;
 const OWN: &str = "own:";
 const LONGEST_NAME: usize = 40;
 const LARGEST_NOTE: usize = 1024;
@@ -213,6 +217,18 @@ pub struct Page {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Agent {
+    pub in_meh: String,
+}
+
+impl Agent {
+    pub fn harness(&self) -> Option<Harness> {
+        self.in_meh.parse().ok()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(from = "Said")]
 pub struct Ours {
     pub api: u32,
@@ -229,6 +245,7 @@ pub struct Ours {
     pub sends_threads: bool,
     pub commands: Commands,
     pub on_device: bool,
+    pub agent: Option<Agent>,
     is_named: bool,
     shown_as: Panel,
     others: BTreeMap<String, Value>,
@@ -267,6 +284,8 @@ struct Said {
     commands: Commands,
     #[serde(default)]
     on_device: bool,
+    #[serde(default)]
+    agent: Option<Agent>,
     #[serde(flatten)]
     others: BTreeMap<String, Value>,
 }
@@ -290,6 +309,7 @@ impl From<Said> for Ours {
             sends_threads,
             commands,
             on_device,
+            agent,
             others,
         } = said;
         let is_named = name.is_some() || icon.is_some();
@@ -336,6 +356,7 @@ impl From<Said> for Ours {
             sends_threads,
             commands,
             on_device,
+            agent,
             is_named,
             others,
         }
@@ -396,6 +417,12 @@ impl Ours {
         }
         if self.api < SINCE_ON_DEVICE && self.on_device {
             return Err(needs_api("on_device", SINCE_ON_DEVICE));
+        }
+        if self.api < SINCE_AGENTS && self.agent.is_some() {
+            return Err(needs_api("agent", SINCE_AGENTS));
+        }
+        if self.agent.as_ref().is_some_and(|it| it.harness().is_none()) {
+            return Err(format!("{MANIFEST}: agent: this meh has no such agent"));
         }
         command::are_named(&self.commands).map_err(|why| format!("{MANIFEST}: {why}"))?;
         if !self.commands.is_empty() && self.account.is_none() {
@@ -634,9 +661,14 @@ impl Package {
 
     pub fn can_be_yours(&self) -> Result<(), String> {
         self.is_all_known()?;
-        if self.runs_on_the_device() {
+        let ours = ours_in(&self.manifest)?;
+        let only_mehs = [
+            (ours.on_device, "on_device"),
+            (ours.agent.is_some(), "agent"),
+        ];
+        if let Some((_, field)) = only_mehs.into_iter().find(|(has_it, _)| *has_it) {
             return Err(format!(
-                "{MANIFEST}: on_device is only for extensions that come with meh"
+                "{MANIFEST}: {field} is only for extensions that come with meh"
             ));
         }
         if !self.uses_its_account()? {
@@ -766,6 +798,18 @@ impl Kept {
         service.and_then(word).is_some()
     }
 
+    pub fn agent(&self) -> Option<Harness> {
+        ours_in(&self.manifest).ok()?.agent?.harness()
+    }
+
+    pub fn is_an_agent(&self) -> bool {
+        ours_in(&self.manifest).is_ok_and(|ours| ours.agent.is_some())
+    }
+
+    pub fn runs_on_devices(&self) -> bool {
+        self.has_program || self.is_an_agent()
+    }
+
     pub fn is_known_to(&self, api: u32) -> bool {
         ours_in(&self.manifest).is_ok_and(|ours| ours.api <= api)
     }
@@ -779,6 +823,9 @@ impl Kept {
     #[must_use]
     pub fn as_known_to(&self, api: u32) -> Option<Self> {
         let ours = ours_in(&self.manifest).ok()?;
+        if api < SINCE_AGENTS && ours.agent.is_some() {
+            return None;
+        }
         let has_a_newer_page = api < SINCE_ACCOUNT_PAGES && ours.page_of_its_account().is_some();
         let mut manifest: Value = serde_json::from_str(&self.manifest).ok()?;
         let ours = manifest["extensions"]["tools.meh"].as_object_mut()?;
@@ -1163,6 +1210,28 @@ mod tests {
         let kept = Kept::without_files(&its(3, true)).with_files_of(&its(3, true));
         let older = kept.as_known_to(2).unwrap();
         assert!(older.has_settings() && !ours_in(&older.manifest).unwrap().settings_writes);
+    }
+
+    #[test]
+    fn only_one_from_meh_brings_an_agent_and_only_one_that_meh_has() {
+        let brings = |api: u32, agent: &str| {
+            let its = json!({"api": api, "agent": {"in_meh": agent}});
+            Package::new(json!({"extensions": {"tools.meh": its}}).to_string(), "")
+        };
+        let codex = brings(5, "codex");
+        assert_eq!(codex.is_all_known(), Ok(()));
+        assert!(codex.brings().agent);
+        let why = codex.can_be_yours().unwrap_err();
+        assert!(why.contains("come with meh"), "{why}");
+        let why = brings(4, "codex").is_all_known().unwrap_err();
+        assert!(why.contains(r#""api": 5"#), "{why}");
+        let why = brings(5, "clippy").is_all_known().unwrap_err();
+        assert!(why.contains("no such agent"), "{why}");
+        let kept = Kept::without_files(&codex).with_files_of(&codex);
+        assert_eq!(kept.agent(), Some(Harness::Codex));
+        assert!(kept.runs_on_devices() && !kept.has_program);
+        assert_eq!(kept.as_known_to(4), None);
+        assert_eq!(kept.as_known_to(5).unwrap().agent(), kept.agent());
     }
 
     #[test]

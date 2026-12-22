@@ -7,6 +7,8 @@ pub struct About {
     pub site: &'static Site,
     pub accounts: Accounts,
     pub limits_elsewhere: &'static str,
+    pub plan: &'static str,
+    pub signs_in: &'static str,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +98,8 @@ const CLAUDE_CODE: About = About {
         signed_in_nameless: None,
     },
     limits_elsewhere: "Claude on the web and on other devices uses the same limits, and shows up here after this profile's next reply.",
+    plan: "Claude plan",
+    signs_in: "Sign in to claude.ai on each device",
 };
 
 const CODEX: About = About {
@@ -123,6 +127,8 @@ const CODEX: About = About {
         signed_in_nameless: None,
     },
     limits_elsewhere: "Codex on the web and on other devices uses the same limits, and shows up here after this profile's next reply.",
+    plan: "ChatGPT plan",
+    signs_in: "Sign in to chatgpt.com",
 };
 
 const ANTIGRAVITY: About = About {
@@ -155,6 +161,8 @@ const ANTIGRAVITY: About = About {
         signed_in_nameless: Some("Signed in with Google"),
     },
     limits_elsewhere: "Antigravity on other devices uses the same limits, and shows up here after this profile's next reply.",
+    plan: "Google plan or Google Cloud",
+    signs_in: "Sign in to google.com on each device",
 };
 
 pub fn agent_icon(harness: Harness) -> String {

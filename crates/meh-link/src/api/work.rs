@@ -27,6 +27,7 @@ pub enum Kind {
     Archiving,
     Changes,
     Tidying,
+    TurnedOff,
     Unknown,
 }
 
@@ -56,6 +57,7 @@ impl Kind {
             Self::Archiving => "archiving",
             Self::Changes => "changes",
             Self::Tidying => "tidying",
+            Self::TurnedOff => "turned_off",
             Self::Unknown => "",
         }
     }

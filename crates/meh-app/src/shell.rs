@@ -34,6 +34,7 @@ use coming::{By, Coming};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
+    agents::turning_on,
     blocks::{self, Clip},
     board::Problem,
     compose, connectors,
@@ -1023,6 +1024,14 @@ impl Shell {
                 let threads = &self.hub.read(cx).index.threads;
                 if let Some(profile) = threads.get(&thread).map(|it| it.summary.profile) {
                     self.sign_in_to(profile, window, cx);
+                }
+            }
+            Wants::TurnOn => {
+                let index = &self.hub.read(cx).index;
+                let listed = index.threads.get(&thread);
+                let turns_on = listed.and_then(|it| turning_on(index, it.summary.profile));
+                if let Some(change) = turns_on {
+                    self.change(change, cx);
                 }
             }
             Wants::ChangeLimit => {

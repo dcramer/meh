@@ -60,7 +60,7 @@ where
 
 pub async fn tells_each<T>(
     gateway: &Gateway,
-    on: DeviceId,
+    (by, on): (Option<DeviceId>, DeviceId),
     owed: Vec<(ThreadId, T)>,
     order: impl Fn(ThreadId, &T) -> Result<Option<(What, Duration)>>,
     did: impl Fn(ThreadId, &T) -> Result<()>,
@@ -70,7 +70,7 @@ pub async fn tells_each<T>(
         let Some((what, within)) = order(thread, &its)? else {
             continue;
         };
-        match gateway.reaches(None, on, what, within).await {
+        match gateway.reaches(by, on, what, within).await {
             Reached::Not | Reached::Lost => return Ok(Next::Never),
             Reached::Answered(Err(why)) if !leaves_nothing_to_do(&why) => {
                 tracing::warn!("exception.message" = %why, "gen_ai.conversation.id" = %thread, "a device couldn't do yet what's owed to a thread");

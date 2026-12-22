@@ -165,7 +165,10 @@ pub fn offered(index: &Index, project: ProjectId, profile: ProfileId, on: &Where
     };
     let could_run = place::may(index, project, on).unwrap_or_default();
     let could_run = could_run.into_iter();
-    let could_run = could_run.filter(|id| place::can_start(index, *id, project).is_ok());
+    let could_run = could_run.filter(|id| {
+        place::can_start(index, *id, project).is_ok()
+            && place::why_off(index, *id, profile).is_none()
+    });
     let said_it: BTreeSet<_> = could_run.filter(|id| models.said_by.contains(id)).collect();
     if said_it.is_empty() {
         let whole = models.all.iter().map(|its| &its.model);

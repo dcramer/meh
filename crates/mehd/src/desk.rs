@@ -1065,6 +1065,7 @@ impl Desk {
             log_error("couldn't save which profiles there are", saved);
             held.known_profiles = known;
         }
+        self.0.worker.agents_are_off(self.profiles_off(&state));
         self.follow_skills(&state);
         self.0.here.forget_whats_off(&state);
         let github_is_off = state.github_is_off();
@@ -1112,6 +1113,20 @@ impl Desk {
                 desk.look_for(&missing),
             )
         });
+    }
+
+    fn profiles_off(&self, state: &State) -> BTreeSet<ProfileId> {
+        if state.agents_on().count() == Harness::ALL.len() {
+            return BTreeSet::new();
+        }
+        let agent_of = |id: &ProfileId| match state.profiles.get(id) {
+            Some(its) => Some(its.harness),
+            None => self.catalog().harness(*id),
+        };
+        let mut all = self.0.worker.profiles_in_use();
+        all.extend(state.profiles.keys());
+        all.retain(|id| agent_of(id).is_some_and(|agent| state.agent_is_off(agent)));
+        all
     }
 
     async fn asked_of_thread(

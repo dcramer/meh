@@ -1,4 +1,6 @@
-use super::{archiving::comes_back_for, changing::changes_there, delivering};
+use super::{
+    archiving::comes_back_for, changing::changes_there, delivering, turned_off::may_start,
+};
 use crate::{
     gateway::{
         Core, Gateway, GatewayError, Keep, Result, Step, View, While,
@@ -8,7 +10,9 @@ use crate::{
         },
         shared::{
             access::Caller,
-            api::{LINKS_AGAIN_WITHIN, Reached, comes_back, tells, where_it_runs, words},
+            api::{
+                LINKS_AGAIN_WITHIN, Reached, comes_back, may_go_on, tells, where_it_runs, words,
+            },
             devices::is_up_to_date,
         },
         together::devices::COMES_BACK_WITHIN,
@@ -292,6 +296,7 @@ struct Goes {
 fn goes(core: &mut Core, thread: ThreadId, sent: &Sent, parcel: Option<&Parcel>) -> Result<Goes> {
     let view = core.view();
     if let Some(its) = threads::starting(&view, thread) {
+        may_start(&view, &its)?;
         return match parcel {
             Some(_) => Err(where_it_runs(&view, thread)
                 .err()
@@ -306,6 +311,7 @@ fn goes(core: &mut Core, thread: ThreadId, sent: &Sent, parcel: Option<&Parcel>)
     }
     let to = where_it_runs(&view, thread)?;
     is_up_to_date(&view.index().state, to)?;
+    may_go_on(&view, thread)?;
     may_get(view.index(), to, parcel)?;
     let is_away = !view.has_said_hello(to);
     if parcel.is_some() && is_away && !is_restarting(&view, to) {
@@ -543,6 +549,7 @@ pub async fn leave_edit(gateway: Gateway, caller: Caller, asked: LeaveEdit) -> R
 
 pub async fn send_paused(gateway: Gateway, caller: Caller, asked: SendPaused) -> Result<()> {
     let (SendPaused { thread, message }, by) = (asked, caller.device());
+    gateway.with(|core| may_go_on(&core.view(), thread))?;
     let change = |step: &mut Step| threads::send_paused(step, thread, message, by);
     if changes_held(&gateway, &caller, &asked, message, true, change)?.is_some() {
         return Ok(());

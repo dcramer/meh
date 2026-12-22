@@ -37,6 +37,7 @@ export type Call =
   | { "call": "dontResume" }
   | { "call": "resume" }
   | { "call": "signIn" }
+  | { "call": "turnOn" }
   | { "call": "editMessage", message: Id, text: string }
   | { "call": "removeMessage", message: Id }
   | { "call": "beginEdit", message: Id }
@@ -136,7 +137,10 @@ export type EventKind =
 
 export type FileChange = { path: string, added: number, removed: number };
 
-export type Held = { "by": "away", device: string } | { "by": "limit", device: string, most: number, ahead: number };
+export type Held =
+  | { "by": "away", device: string }
+  | { "by": "limit", device: string, most: number, ahead: number }
+  | { "by": "agent_off", words: string, can_turn_on: boolean };
 
 export type Host = { platform: Platform, hasPanel: boolean, hasSettings: boolean, isRounded: boolean, frames: string };
 

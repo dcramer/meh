@@ -12,6 +12,7 @@ use meh_proto::{
     folder::{Found, Watched},
     id::{ProjectId, ThreadId},
     pr::PULL_REQUEST_PANEL,
+    profile::Harness,
     remote::github_repository,
     ui::{Glance, Tab as Plugin, View},
 };
@@ -306,6 +307,7 @@ pub struct Listed {
     pub about: String,
     pub brings_tools: bool,
     pub is_experimental: bool,
+    pub agent: Option<Harness>,
     pub stands: Stands,
 }
 
@@ -318,6 +320,7 @@ impl Listed {
             about: it.about.clone(),
             brings_tools: it.brings.tools.is_some(),
             is_experimental: it.is_experimental,
+            agent: None,
             stands: Stands::Works,
         }
     }
@@ -341,6 +344,7 @@ impl Listed {
                 .to_owned(),
             brings_tools: package.is_some_and(|its| its.brings().tools.is_some()),
             is_experimental: is_experimental(&kept.manifest),
+            agent: kept.agent(),
             stands: match is_broken {
                 _ if kept.mark.is_empty() => Stands::NeedsANewerGateway,
                 _ if is_newer => Stands::NeedsANewerMeh,

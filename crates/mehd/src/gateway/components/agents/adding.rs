@@ -25,6 +25,7 @@ use meh_link::{
         for_worker::{FindAccounts, SetKey, UseAgent, UseAgentPlatform},
         profiles::{AddProfile, GetAccounts, ProfileSource, SignedInAccount},
     },
+    place,
     shared::Profile,
 };
 use meh_proto::{
@@ -59,6 +60,9 @@ pub(super) fn is_wanted(
 ) -> Result<()> {
     gateway.with(|core| {
         core.act(caller, Keep::ForSure, |step| {
+            if let Some(why) = place::why_agent_is_off(step.index(), Some(device), agent) {
+                return Err(Failure::from(why).into());
+            }
             is_set_up_again(step, device, agent)
         })
     })

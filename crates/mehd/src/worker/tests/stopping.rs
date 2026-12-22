@@ -421,3 +421,110 @@ async fn an_interrupted_turn_ends_before_its_thread_is_archived() {
         EventKind::Archived { .. }
     ));
 }
+
+#[tokio::test]
+async fn turning_its_agent_off_stops_the_turn_and_only_a_person_starts_the_next() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    let profile = bench.worker.summary(thread).unwrap().profile;
+    bench.worker.agents_are_off([profile].into());
+    bench
+        .until(|kind| *kind == finished(TurnEnd::Interrupted))
+        .await;
+    bench.is_settled().await;
+
+    bench.say_as_a_person(thread, "two").await;
+    bench.is_settled().await;
+    let summary = bench.worker.summary(thread).unwrap();
+    assert_eq!(summary.waits_for_you, Some(WaitsForYou::AgentOff));
+    bench.worker.agents_are_off(BTreeSet::new());
+    bench.is_settled().await;
+    assert_eq!(bench.fake.heard(), ["send one"], "it goes on when asked");
+
+    bench.say_as_a_person(thread, "three").await;
+    bench.started().await;
+    assert_eq!(bench.fake.heard().pop().unwrap(), "send two+three");
+}
+
+#[tokio::test]
+async fn an_agent_that_cant_be_stopped_is_ended_once_its_off() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.fake.0.lock().unwrap().fails_to_stop = true;
+    let profile = bench.worker.summary(thread).unwrap().profile;
+    bench.worker.agents_are_off([profile].into());
+    bench
+        .until(|kind| *kind == finished(TurnEnd::Interrupted))
+        .await;
+    bench.is_settled().await;
+    assert!(!bench.worker.summary(thread).unwrap().as_stored().running);
+}
+
+#[tokio::test]
+async fn a_thread_at_its_limit_doesnt_go_on_by_itself_after_its_agent_was_off() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.fake.say(EventKind::Paused {
+        window: "w".into(),
+        until_ms: now_ms() + 60_000,
+        auto_resume: true,
+        tries_again: false,
+        cut_off: None,
+    });
+    bench.fake.say(finished(TurnEnd::Interrupted));
+    bench
+        .until(|kind| matches!(kind, EventKind::Paused { .. }))
+        .await;
+    bench.is_settled().await;
+    let profile = bench.worker.summary(thread).unwrap().profile;
+    bench.worker.agents_are_off([profile].into());
+    bench.worker.agents_are_off(BTreeSet::new());
+    bench.is_settled().await;
+    let its = bench.worker.summary(thread).unwrap();
+    assert!(!its.pause().unwrap().goes_on);
+}
+
+#[tokio::test]
+async fn a_limit_that_comes_as_its_agent_is_turned_off_doesnt_start_it_again() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.fake.0.lock().unwrap().wont_stop = true;
+    let profile = bench.worker.summary(thread).unwrap().profile;
+    bench.worker.agents_are_off([profile].into());
+    bench.fake.say(EventKind::Paused {
+        window: "w".into(),
+        until_ms: now_ms(),
+        auto_resume: true,
+        tries_again: false,
+        cut_off: None,
+    });
+    bench.fake.say(finished(TurnEnd::Interrupted));
+    bench
+        .until(|kind| matches!(kind, EventKind::Paused { .. }))
+        .await;
+    bench.is_settled().await;
+    bench.worker.agents_are_off(BTreeSet::new());
+    bench.is_settled().await;
+    assert_eq!(bench.fake.heard(), ["send one"]);
+}
+
+#[tokio::test]
+async fn an_agent_stays_off_over_a_restart_without_a_gateway() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.fake.say(finished(TurnEnd::Finished));
+    bench.is_settled().await;
+    let profile = bench.worker.summary(thread).unwrap().profile;
+    bench.worker.agents_are_off([profile].into());
+    bench.is_settled().await;
+    bench.restart();
+    bench.say_as_a_person(thread, "two").await;
+    bench.is_settled().await;
+    assert!(bench.worker.agent_is_off(profile));
+    assert_eq!(bench.fake.heard(), ["send one"]);
+}

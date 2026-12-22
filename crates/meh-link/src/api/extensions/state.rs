@@ -101,7 +101,7 @@ impl ExtensionOn {
 impl ExtensionState {
     pub(in crate::api) fn of(index: &Index, id: &str) -> Self {
         let kept = index.state.extensions.get(id);
-        let Some(kept) = kept.filter(|kept| kept.has_program) else {
+        let Some(kept) = kept.filter(|kept| kept.runs_on_devices()) else {
             return Self::default();
         };
         let workers = index.workers.iter().filter(|(device, _)| {

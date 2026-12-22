@@ -69,13 +69,22 @@ pub fn follow(view: &mut View) {
 }
 
 pub fn without_newer(state: &mut shared::State, knows: u32) {
-    let kept = state.extensions.iter_mut();
-    for (id, kept) in kept.filter(|(_, kept)| !kept.is_known_to(knows)) {
+    let (off, runs_on) = (&mut state.extensions_off, &mut state.runs_on);
+    state.extensions.retain(|id, kept| {
+        if kept.is_known_to(knows) {
+            return true;
+        }
+        if kept.is_an_agent() {
+            off.remove(id);
+            runs_on.remove(id);
+            return false;
+        }
         match kept.as_known_to(knows) {
             Some(older) => *kept = older,
-            None => drop(state.extensions_off.insert(id.clone())),
+            None => drop(off.insert(id.clone())),
         }
-    }
+        true
+    });
 }
 
 pub fn only_the_chosen(state: &mut shared::State, index: &Index, worker: DeviceId) {
@@ -87,7 +96,11 @@ pub fn only_the_chosen(state: &mut shared::State, index: &Index, worker: DeviceI
     };
     let mut threads = index.threads.values();
     let has_threads = threads.any(|listed| listed.worker == worker);
-    for id in place::not_chosen(index, worker) {
+    let not_chosen = place::not_chosen(index, worker).into_iter();
+    let not_chosen: Vec<_> = not_chosen
+        .filter(|id| state.extensions.contains_key(id))
+        .collect();
+    for id in not_chosen {
         let checks = |kept: &Kept| ours_in(&kept.manifest).is_ok_and(|ours| ours.checks);
         if let Some(kept) = state.extensions.get_mut(&id)
             && !(has_threads && (had_it(&id, kept) || !checks(kept)))

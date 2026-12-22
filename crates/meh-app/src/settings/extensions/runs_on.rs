@@ -11,6 +11,7 @@ use meh_client::{
     extensions::devices::{Choice, Device, Does, Mark, Says, Where},
     system::{System, device_icon},
 };
+use meh_link::api::settings::Change;
 use meh_proto::{extension::ExtensionId, id::DeviceId};
 
 const LONGEST: Pixels = px(230.);
@@ -81,8 +82,8 @@ impl Shell {
         };
         let line = |choice: Choice| {
             let change = choice.change;
-            let choose = move |shell: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
-                shell.change(change.clone(), cx);
+            let choose = move |shell: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                shell.change_where(id, change.clone(), window, cx);
             };
             Line {
                 on: choice.is_on,
@@ -97,6 +98,19 @@ impl Shell {
         lines.push(Line::default());
         lines.push(line(its.only));
         self.show_menu(at, lines, window, cx);
+    }
+
+    fn change_where(
+        &mut self,
+        id: ExtensionId,
+        change: Change,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut listed = self.listed_extensions(cx).into_iter();
+        let name = listed.find(|it| it.id == id.as_str()).map(|it| it.name);
+        let asks = format!("Turn off {} there?", name.unwrap_or_default());
+        self.change_agents(change, asks, window, cx);
     }
 
     pub(super) fn device_rows(
@@ -157,8 +171,8 @@ impl Shell {
                     .cursor_pointer()
                     .rounded(px(6.))
                     .ring(look.focus)
-                    .on_click(cx.listener(move |shell, _, _, cx| {
-                        shell.change(change.clone(), cx);
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        shell.change_where(id, change.clone(), window, cx);
                     }))
             }
         };

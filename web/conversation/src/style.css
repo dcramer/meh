@@ -129,7 +129,9 @@ button.file:hover { background: color-mix(in srgb, var(--chip), var(--text) 10%)
 .line .button { height: 26px; margin: -3px 0 -3px 6px; }
 .held .held-by { color: var(--text); }
 .held .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-.held .button { margin: 0; }
+.held .acts .button { margin: 0; }
+.held .needs-you { margin-top: 3px; }
+main:has(> .agent-off:not([hidden])) .resume { display: none; }
 .line .code { margin: 8px 0 0; }
 
 .act, .step-line { font-size: var(--control); line-height: 20px; color: var(--quiet); border-radius: 4px; }

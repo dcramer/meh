@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 
 pub fn said(index: &Index, seen: &Seen<UsageKept>, why_not: Option<String>, now: u64) -> Value {
     let known = seen.answer.as_deref();
-    let mut profiles: Vec<_> = index.state.profiles.iter().collect();
+    let mut profiles: Vec<_> = index.state.profiles_on().collect();
     profiles.sort_by_key(|(_, profile)| profile.name.to_lowercase());
     let used: Vec<_> = profiles
         .iter()

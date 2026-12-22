@@ -14,6 +14,7 @@ pub struct Thread {
     pub has_session: bool,
     pub has_place: bool,
     pub account: Account,
+    pub is_agent_off: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -210,6 +211,7 @@ pub fn may_show_its_question(thread: &Thread) -> bool {
 
 fn settle_the_doubt(thread: &Thread, can_be_asked: bool, is_put_off: bool) -> Next {
     match thread.account {
+        _ if thread.is_agent_off => Next::Rest,
         _ if !can_be_asked => Next::AskItsSession,
         Account::Ready => Next::AskItsSession,
         Account::Unknown => Next::Wait,
@@ -220,7 +222,7 @@ fn settle_the_doubt(thread: &Thread, can_be_asked: bool, is_put_off: bool) -> Ne
 
 fn go_mid_turn(thread: &Thread, takes_more: bool) -> Next {
     let items = what_may_go(thread);
-    let goes = takes_more && thread.waits_for_you.is_none();
+    let goes = takes_more && thread.waits_for_you.is_none() && !thread.is_agent_off;
     if goes && items.iter().any(|item| item.goes_mid_turn()) {
         return Next::Steer { items: ids(&items) };
     }
@@ -244,6 +246,13 @@ fn start(thread: &Thread) -> Next {
         };
     }
     let mut items = what_may_go(thread);
+    if thread.is_agent_off && has_begun {
+        return Next::Wait;
+    }
+    if thread.is_agent_off {
+        let (why, items) = (WaitsForYou::AgentOff, ids(&items));
+        return Next::Hold { why, items };
+    }
     if waits_for_you.is_some() {
         items.retain(|item| matches!(item.what, What::GoOn | What::Lost));
     }

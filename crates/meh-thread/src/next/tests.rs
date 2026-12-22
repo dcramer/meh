@@ -14,7 +14,7 @@ const LISTENING: State = State::Working { takes_more: true };
 const BUSY: State = State::Working { takes_more: false };
 const STARTING: State = State::Starting { in_a_turn: false };
 const STARTING_IN_A_TURN: State = State::Starting { in_a_turn: true };
-const REASONS: [WaitsForYou; 8] = [
+const REASONS: [WaitsForYou; 9] = [
     YouStoppedIt,
     WaitsForYou::AThreadStoppedIt,
     Failed,
@@ -22,6 +22,7 @@ const REASONS: [WaitsForYou; 8] = [
     NoRoom,
     WaitsForYou::Archived,
     OutOfTurns,
+    WaitsForYou::AgentOff,
     WaitsForYou::Unknown,
 ];
 
@@ -39,6 +40,7 @@ fn with<const N: usize>(items: [Item; N]) -> Thread {
         has_session: true,
         has_place: true,
         account: Account::Ready,
+        is_agent_off: false,
     }
 }
 
@@ -311,4 +313,36 @@ fn a_thread_is_about_to_start_only_if_whats_waiting_starts_it() {
         let does_start = matches!(next(&thread), Next::Start { .. });
         assert_eq!(does_start, expected == Coming::Starts, "{thread:?}");
     }
+}
+
+#[test]
+fn nothing_starts_or_goes_on_while_its_agent_is_off() {
+    let off = |thread: Thread| Thread {
+        is_agent_off: true,
+        ..thread
+    };
+    let held = |id: &str| Next::Hold {
+        why: WaitsForYou::AgentOff,
+        items: vec![id.to_owned()],
+    };
+    check([
+        ("your message", off(with([yours()])), held("yours")),
+        ("an answer", off(with([answer()])), held("answer")),
+        ("a turn cut off", off(with([go_on()])), held("go on")),
+        ("nothing", off(with([])), Rest),
+        (
+            "a turn that's about to begin",
+            Thread {
+                state: State::Prepared,
+                ..off(with([yours()]))
+            },
+            Wait,
+        ),
+    ]);
+    let listens = Thread {
+        state: LISTENING,
+        ..with([yours()])
+    };
+    assert_eq!(next(&listens), steer(["yours"]));
+    assert_ne!(next(&off(listens)), steer(["yours"]));
 }

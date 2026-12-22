@@ -36,9 +36,9 @@ pub use files::{described, enclosed};
 pub use following::follow_thread;
 pub use following::has_news;
 pub use held::{
-    Written, Wrote, attached, begin_edit, edit, forget_writers, has_ahead, has_to_change_first,
-    held, hold, is_as_wanted, is_paused, leave_edit, next_to_go, next_to_pause, remove,
-    seen_by_now, send_paused, was_refused, with_held,
+    Written, Wrote, attached, begin_edit, edit, first_in_line, forget_writers, has_ahead,
+    has_to_change_first, held, hold, is_as_wanted, is_paused, leave_edit, next_to_go,
+    next_to_pause, remove, seen_by_now, send_paused, was_refused, with_held,
 };
 pub use listing::{
     Left, Listing, Said, device_is, folders_are, folders_on, forget, is_listed, is_read, join,

@@ -95,11 +95,14 @@ pub(super) fn is_kept_back(index: &Index, its: &HeldMessage) -> bool {
 }
 
 pub fn next_to_go(view: &View, thread: ThreadId) -> Option<HeldMessage> {
+    first_in_line(view, thread).filter(|_| !has_to_change_first(view, thread))
+}
+
+pub fn first_in_line(view: &View, thread: ThreadId) -> Option<HeldMessage> {
     let index = view.index();
     let mut all = of(index, thread).iter();
     let first = all.find(|its| its.why.is_none() && !is_kept_back(index, its))?;
-    let is_ready = first.edits.is_empty();
-    (is_ready && !has_to_change_first(view, thread)).then(|| first.clone())
+    first.edits.is_empty().then(|| first.clone())
 }
 
 fn those_behind_wait_for_what_wasnt_sent(all: &mut [HeldMessage]) {

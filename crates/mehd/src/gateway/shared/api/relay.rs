@@ -5,8 +5,9 @@ use meh_link::{
         Endpoint, ForThread, Index, PutAway, TerminalChunk, What, for_worker::WorkerCommand, order,
         threads::AsksAThread,
     },
+    place,
 };
-use meh_proto::id::{DeviceId, ThreadId};
+use meh_proto::id::{DeviceId, ProfileId, ThreadId};
 use serde_json::Value;
 use std::time::Duration;
 
@@ -65,6 +66,10 @@ impl Says<()> for Option<TerminalChunk> {
 
 pub trait ThreadRelay: AsksAThread<Command: Asks<Reply: Says<Self::Answer>>> {
     const WAITS: Duration = USUAL_WAIT;
+
+    fn needs_its_agent(&self) -> bool {
+        false
+    }
 }
 
 pub struct ToThread;
@@ -77,6 +82,9 @@ impl<R: ThreadRelay> Relay<ToThread> for R {
     }
 
     fn device(&self, view: &View) -> Result<DeviceId> {
+        if self.needs_its_agent() {
+            may_go_on(view, self.thread())?;
+        }
         where_it_runs(view, self.thread())
     }
 
@@ -207,6 +215,20 @@ pub fn where_it_runs(view: &View, thread: ThreadId) -> Result<DeviceId> {
         }
         None => Err(GatewayError::NoThread),
     }
+}
+
+pub fn agent_is_on(view: &View, on: Option<DeviceId>, profile: ProfileId) -> Result<()> {
+    let index = view.index();
+    let its = index.state.profiles.get(&profile);
+    let why = its.and_then(|its| place::why_agent_is_off(index, on, its.harness));
+    why.map_or(Ok(()), |why| Err(Failure::from(why).into()))
+}
+
+pub fn may_go_on(view: &View, thread: ThreadId) -> Result<()> {
+    let its = view.index().threads.get(&thread);
+    its.map_or(Ok(()), |its| {
+        agent_is_on(view, Some(its.worker), its.summary.profile)
+    })
 }
 
 pub async fn asks_about<R>(

@@ -134,6 +134,7 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "waiting", scene: "waiting", height: 760 },
   { name: "starting", scene: "starting", height: 560 },
   { name: "held-away", scene: "held", height: 560 },
+  { name: "agent-off", scene: "agentOff", height: 560 },
   { name: "limited", scene: "limited", height: 560 },
   { name: "background", scene: "background", height: 560, do: printsNow },
   { name: "background-open", scene: "background", height: 560, do: `${isSilent}; document.querySelector(".task .title").click()` },

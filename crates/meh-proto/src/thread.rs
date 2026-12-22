@@ -46,6 +46,7 @@ pub enum WaitsForYou {
     NoRoom,
     Archived,
     OutOfTurns,
+    AgentOff,
     #[serde(other)]
     Unknown,
 }
@@ -53,7 +54,7 @@ pub enum WaitsForYou {
 impl WaitsForYou {
     pub fn needs_a_person(self) -> bool {
         match self {
-            Self::YouStoppedIt | Self::OutOfTurns => true,
+            Self::YouStoppedIt | Self::OutOfTurns | Self::AgentOff => true,
             Self::AThreadStoppedIt
             | Self::Failed
             | Self::CutOff
@@ -64,7 +65,20 @@ impl WaitsForYou {
     }
 
     pub fn is_news_to_you(self) -> bool {
-        self.needs_a_person() && self != Self::YouStoppedIt
+        self == Self::OutOfTurns
+    }
+
+    pub fn drops_its_plans(self) -> bool {
+        match self {
+            Self::OutOfTurns | Self::AgentOff => true,
+            Self::YouStoppedIt
+            | Self::AThreadStoppedIt
+            | Self::Failed
+            | Self::CutOff
+            | Self::NoRoom
+            | Self::Archived
+            | Self::Unknown => false,
+        }
     }
 }
 

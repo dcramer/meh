@@ -2320,6 +2320,9 @@ impl Actor {
                     }));
                 }
             }
+            Wants::TurnOn => {
+                self.is_elsewhere("Turn it on on your computer, under Settings, then Extensions");
+            }
             Wants::ChangeLimit => {
                 self.is_elsewhere("Change it on your computer, under Settings, then Devices");
             }

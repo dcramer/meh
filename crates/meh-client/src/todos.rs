@@ -146,8 +146,7 @@ pub fn can_update_agent(index: &Index, agent: Harness, devices: &[DeviceId]) -> 
 fn of_profile(index: &Index, profile: ProfileId, on: &[DeviceId]) -> Option<(Logo, String)> {
     let its = index.state.profiles.get(&profile)?;
     let mut could = index.workers.keys();
-    let has_others =
-        could.any(|id| !on.contains(id) && place::could_use(&index.state, *id, profile));
+    let has_others = could.any(|id| !on.contains(id) && place::could_run(index, *id, profile));
     let place = match on {
         [only] if has_others => format!(" on {}", index.state.device_name(*only)),
         [] | [_] => String::new(),

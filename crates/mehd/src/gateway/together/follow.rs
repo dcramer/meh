@@ -30,7 +30,11 @@ pub fn tell_settings(view: &mut View, workers: Vec<DeviceId>) {
 
 pub fn settings(view: &mut View) {
     let linked = view.linked();
-    tell_settings(view, linked);
+    tell_settings(view, linked.clone());
+    for worker in linked {
+        its_threads::stops_there(view, worker);
+    }
+    its_threads::refuses_what_waits(view);
     view.devices_mut().have_changed();
     skills::follow(view);
 }

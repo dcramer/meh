@@ -30,6 +30,9 @@ impl Shell {
 
     pub(super) fn render_agent(&self, of: Harness, cx: &mut Context<Self>) -> Option<AnyElement> {
         let index = &self.hub.read(cx).index;
+        if index.state.agent_is_off(of) {
+            return None;
+        }
         let standing = agents::standing(index, of, meh_client::now_ms())?;
         let is_waiting = self.fields.asked_agent == Some(of);
         let button = standing.act.map(|act| {
