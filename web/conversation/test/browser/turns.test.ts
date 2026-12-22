@@ -508,6 +508,27 @@ test("a stopped turn goes on when you ask it to, and asks once", async () => {
   assert.equal(await tab.run(`return ${resume} === undefined`), true);
 });
 
+test("nothing moves between stop and send and the message, and it never offers to resume", async () => {
+  const { tab, scene } = await host.open("queue");
+  const tell = teller(tab, scene);
+  const seen = () => tab.run<[string[], [boolean, boolean][]]>(`return [
+    [...document.querySelectorAll(".log button")].map((b) => b.textContent).filter((said) => said === "Resume"),
+    [...document.querySelectorAll('.tray button[title="Stop and send all"]')].map((b) => [b.hidden, b.disabled]),
+  ]`);
+  const shown = (disabled: boolean) => Array(3).fill([false, disabled]);
+  assert.deepEqual(await seen(), [[], shown(false)]);
+  await tell({ kind: "turn_finished", outcome: "interrupted", usage }, { is_about_to_start: true });
+  assert.deepEqual(await seen(), [[], shown(true)]);
+  const lines = () => tab.run<[string, number][]>("return [...document.querySelectorAll('.entry.line')].filter((line) => !line.hidden).map((line) => [line.innerText.trim(), line.getBoundingClientRect().top])");
+  const before = await lines();
+  assert.equal(before.at(-1)![0], "Starting.");
+  await tell({ kind: "turn_started" });
+  assert.deepEqual([await seen(), await lines()], [[[], shown(true)], before]);
+  await tell({ kind: "delivered", messages: ["q1", "q2", "q3"] });
+  assert.deepEqual(await seen(), [[], []]);
+  assert.equal((await lines()).at(-1)![0], "Thinking.");
+});
+
 test("the end of the conversation clears the tray, however tall it gets", async () => {
   const { tab } = await host.open("queue");
   const clear = () => tab.run<number>("return document.querySelector('.tray').getBoundingClientRect().top - document.querySelector('.turn:last-child').lastElementChild.getBoundingClientRect().bottom");

@@ -4,7 +4,7 @@ mod queue;
 
 pub use queue::{Known, follow};
 
-use super::{Result, Store, StoreError, news, read_local, read_summary};
+use super::{Local, Result, Store, StoreError, news, read_local, read_summary};
 use meh_link::api::Finished;
 use meh_proto::{
     content::Block,
@@ -12,7 +12,7 @@ use meh_proto::{
     id::{MessageId, QuestionId, ThreadId},
     thread::{Summary, WaitsForYou},
 };
-use meh_thread::{Coming, PrNews, Seen, What, coming};
+use meh_thread::{Coming, Hold, PrNews, Seen, What, coming};
 use rusqlite::{Connection, Row, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -225,13 +225,36 @@ fn whats_held(
         summary.store_due(false);
         return Ok(None);
     }
-    let hold = read_local(db, thread)?.hold;
+    let hold = hold_after_the_stop(db, thread, read_local(db, thread)?, &items)?;
     let coming = coming(&items, hold.why(), hold.next_turn_is_free);
     summary.store_due(coming == Coming::Starts);
     Ok(match coming {
         Coming::Held(why) => Some(why),
         _ => None,
     })
+}
+
+fn hold_after_the_stop(
+    db: &Connection,
+    thread: ThreadId,
+    local: Local,
+    items: &[meh_thread::Item],
+) -> Result<Hold> {
+    let Local {
+        mut hold,
+        began_with,
+        ..
+    } = local;
+    if !hold.is_stopping() {
+        return Ok(hold);
+    }
+    let mut query = db.prepare_cached(
+        "SELECT id FROM inbox WHERE thread = ?1 AND state = 'handed' AND handover = ?2",
+    )?;
+    let began_it = query.query_map(params![thread.to_string(), began_with], |row| row.get(0))?;
+    hold.stays(began_it.collect::<rusqlite::Result<Vec<String>>>()?);
+    hold.is_over(items);
+    Ok(hold)
 }
 
 pub fn handed(db: &Connection, thread: ThreadId) -> Result<Vec<String>> {

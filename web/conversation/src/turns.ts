@@ -51,6 +51,11 @@ const ARCHIVED: Record<string, string> = {
 type Of<K extends Item["is"]> = { turn: Turn; item: ItemOf<K> };
 type Fresh = Item extends infer I ? (I extends Item ? Omit<I, "at" | "rev" | "workedMs"> : never) : never;
 
+const SAYS_NOTHING_OF_THE_TURN: ReadonlySet<Event["kind"]> = new Set([
+  "message_edited", "message_removed", "message_held", "message_moved", "background",
+  "renamed", "pinned", "unread", "trying", "noted", "wake_ups", "responded", "checked_out", "unknown",
+]);
+
 export class Turns {
   readonly all: Turn[] = [];
   readonly queue: Queued[] = [];
@@ -87,9 +92,15 @@ export class Turns {
   #worked: Turn | null = null;
   #finishedAt: number | null = null;
   #awaitsTask = false;
+  #isAboutToStart = false;
+  #unread: { at: number; seq: number } | null = null;
 
   get last(): Turn | undefined {
     return this.all.at(-1);
+  }
+
+  get isReading(): boolean {
+    return this.#unread !== null;
   }
 
   get question(): Of<"question"> | null {
@@ -143,6 +154,11 @@ export class Turns {
     for (const turn of this.all) if (turn.state !== "running") this.#cutOff(turn);
   }
 
+  showAboutToStart(on: boolean) {
+    this.#isAboutToStart = on;
+    this.#offerToResume(!on);
+  }
+
   changes(): Set<Turn> {
     const changed = this.#changed;
     this.#changed = new Set();
@@ -150,6 +166,26 @@ export class Turns {
   }
 
   apply(event: Event) {
+    const isQueued = event.kind === "user_message" && event.queued;
+    if (!isQueued && !SAYS_NOTHING_OF_THE_TURN.has(event.kind)) this.begin();
+    this.#happens(event);
+    if (!this.#hasMoreToRead) this.begin();
+  }
+
+  begin() {
+    if (!this.#unread) return;
+    const { at, seq } = this.#unread;
+    this.#unread = null;
+    this.asideRev++;
+    this.#open(String(seq));
+    this.#start(at, seq);
+  }
+
+  get #hasMoreToRead(): boolean {
+    return this.queue.some(({ held }) => !held);
+  }
+
+  #happens(event: Event) {
     const { seq, at_ms: at } = event;
     const key = String(seq);
     switch (event.kind) {
@@ -417,6 +453,7 @@ export class Turns {
   }
 
   hear(live: Extract<Live, { live: "text" }>, at: number) {
+    this.begin();
     const turn = this.last;
     if (!turn || turn.state === "done") return;
     const known = this.#said(live.message)?.item;
@@ -554,6 +591,11 @@ export class Turns {
     this.#goesOn();
     const last = this.last;
     if (last?.state === "running") return;
+    if (last?.state === "done" && this.#hasMoreToRead) {
+      this.#unread = { at, seq };
+      this.asideRev++;
+      return;
+    }
     const turn = last && last.state !== "done" ? last : this.#open(String(seq));
     if (!turn.begun) {
       turn.leadCount = turn.items.findLastIndex((item) => item.is === "message" || isNews(item)) + 1;
@@ -581,7 +623,7 @@ export class Turns {
     const key = String(event.seq);
     if (outcome === "failed") turn.end = this.#push(turn, { key, is: "failed", error: event.error ?? "" }, at).item;
     if (outcome === "interrupted") {
-      this.#stopped = this.#push(turn, { key, is: "stopped", canResume: true }, at);
+      this.#stopped = this.#push(turn, { key, is: "stopped", canResume: !this.#isAboutToStart }, at);
       turn.end = this.#stopped.item;
     }
     this.#close(turn, event.nothing_for_you);
@@ -828,8 +870,13 @@ export class Turns {
 
   #goesOn() {
     this.#takeBack();
-    if (!this.#stopped?.item.canResume) return;
-    this.#stopped.item.canResume = false;
+    this.#offerToResume(false);
+    this.#stopped = null;
+  }
+
+  #offerToResume(canResume: boolean) {
+    if (!this.#stopped || this.#stopped.item.canResume === canResume) return;
+    this.#stopped.item.canResume = canResume;
     this.#touch(this.#stopped.turn, this.#stopped.item);
   }
 

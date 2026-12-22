@@ -252,6 +252,7 @@ function drawNow() {
   cancelAnimationFrame(drawing);
   drawing = 0;
   if (!summary) return;
+  if (mood.trouble || mood.isAway) turns.begin();
   const before = asking.card?.id;
   scroll.resize(() => {
     asking.update(turns.question?.item ?? null, agentName(names, summary!.profile));
@@ -283,9 +284,9 @@ function drawSending() {
 
 let saidHeld = "";
 function drawHeld() {
-  const hasBegun = turns.last?.state === "running";
+  const hasBegun = turns.isReading || turns.last?.state === "running";
   saidHeld = heldLine.update(!hasBegun && held?.of === thread ? held.now : null, !opening, host.hasSettings);
-  startingLine.hidden = hasBegun || !!saidHeld || mood.isAway || !summary!.is_about_to_start;
+  startingLine.hidden = !turns.isReading && (hasBegun || !!saidHeld || mood.isAway || !summary!.is_about_to_start);
 }
 
 function dropWhatLanded() {
@@ -298,15 +299,16 @@ function dropWhatLanded() {
 let drawnAside = "";
 function drawAside() {
   const { last, queue, asideRev } = turns;
-  const { profile, background, waits: waitsFor, wake_ups: wakeUps } = summary!;
+  const { profile, background, waits: waitsFor, wake_ups: wakeUps, is_about_to_start: isAboutToStart } = summary!;
   const agent = agentName(names, profile);
-  const running = last?.state === "running";
+  const does = turns.isReading ? "starting" : last?.state === "running" || last?.state === "paused" ? last.state : isAboutToStart ? "starting" : "idle";
+  const isInATurn = turns.isReading || does === "running";
   const late = sending.filter(goesInTray).map(inTray);
-  const now = `${asideRev} ${last?.state} ${agent} ${late.map(({ id, unsent, held, content }) => JSON.stringify([id, unsent, held, content]))} ${JSON.stringify([background, waitsFor, wakeUps])}`;
+  const now = `${asideRev} ${does} ${agent} ${late.map(({ id, unsent, held, content }) => JSON.stringify([id, unsent, held, content]))} ${JSON.stringify([background, waitsFor, wakeUps])}`;
   if (now === drawnAside) return;
   drawnAside = now;
-  tray.update([...queue, ...late], agent, running, last?.state === "paused");
-  waits.update(running ? [] : awaited(waitsFor, turns.going), running ? [] : wakeUps);
+  tray.update([...queue, ...late], agent, does);
+  waits.update(isInATurn ? [] : awaited(waitsFor, turns.going), isInATurn ? [] : wakeUps);
   going.update(turns.going, background);
 }
 
@@ -364,6 +366,7 @@ function askForMissing() {
 
 function add(events: Event[], next: Summary, news: boolean) {
   if (!summary || next.seq >= summary.seq) summary = next;
+  turns.showAboutToStart(summary.is_about_to_start);
   for (const event of log.add(events, next)) {
     apply(event);
     if (news) aloud.hear(event, turns, agentName(names, summary.profile));
@@ -383,6 +386,7 @@ function replay() {
   turns.showScreens(screens?.of === thread ? screens.open : null);
   turns.showSubthreads(subthreads?.of === thread ? subthreads.now : {});
   turns.showBehind(summary!.background);
+  turns.showAboutToStart(summary!.is_about_to_start);
   log.events.forEach(apply);
   turns.goOnFrom(before);
   pointedOut = null;
@@ -563,6 +567,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
   summary({ summary: next }) {
     if (!summary) return;
     summary = next;
+    turns.showAboutToStart(next.is_about_to_start);
     setAway();
     tick();
     draw();

@@ -421,6 +421,33 @@ test("a stopped turn can be resumed until the thread goes on", () => {
   assert.deepEqual(canResume(you("b"), started, interrupted), [false, true]);
 });
 
+test("a stopped turn can't be resumed while what you wrote goes next", () => {
+  const turns = turnsOf(you("a"), started);
+  const canResume = () => turns.all.map((turn) => turn.end?.is === "stopped" && turn.end.canResume);
+  turns.showAboutToStart(true);
+  turns.apply({ ...interrupted, seq: 10, at_ms: 10 } as Event);
+  assert.deepEqual(canResume(), [false]);
+  turns.showAboutToStart(false);
+  assert.deepEqual(canResume(), [true], "it was taken back");
+  turns.apply({ ...started, seq: 11, at_ms: 11 } as Event);
+  turns.showAboutToStart(false);
+  assert.deepEqual(canResume(), [false, false]);
+});
+
+test("a turn that starts with a message it hasn't read is there once it has, or once it does something", () => {
+  const before = [you("a"), started, queued("b"), interrupted, started];
+  const keys = (...events: EventKind[]) => turnsOf(...before, ...events).all.map((turn) => turn.items.map(({ is }) => is));
+  const old = ["message", "stopped"];
+  assert.equal(turnsOf(...before).isReading, true);
+  assert.deepEqual(keys(), [old]);
+  assert.deepEqual(keys({ kind: "renamed", title: "B" }, { kind: "message_edited", id: "b", content: [] }), [old]);
+  assert.deepEqual(keys(delivered("b")), [old, ["message"]]);
+  assert.deepEqual(keys(step("1", "read", "a")), [old, ["steps"]]);
+  assert.deepEqual(keys({ kind: "message_removed", id: "b" }), [old, []]);
+  const read = turnsOf(...before, delivered("b")).last!;
+  assert.deepEqual([read.state, read.begun, read.leadCount, read.workingSince], ["running", true, 1, 4 * MINUTE]);
+});
+
 test("what the agent said before it was stopped is its answer only if it did nothing after", () => {
   const answers = (turn: Turn) => stretches(turn).flatMap(({ answer }) => answer?.key ?? []);
   const looked = turnsOf(you("a"), started, said("m", "Let me look."), step("1", "read", "a"), interrupted);

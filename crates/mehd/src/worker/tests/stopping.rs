@@ -1,5 +1,6 @@
 use super::*;
 use WaitsForYou::YouStoppedIt;
+use meh_proto::thread::Work;
 use std::os::unix::{fs::PermissionsExt, process::CommandExt};
 
 struct Checkout {
@@ -287,4 +288,76 @@ async fn an_archive_that_wasnt_saved_says_so() {
     bench.worker.next_write_finds_it_locked();
     let archive = bench.worker.archive(thread, Archived::ByHand).await;
     assert!(archive.is_err());
+}
+
+#[tokio::test]
+async fn a_thread_never_says_it_waits_for_you_while_what_you_wrote_goes_next() {
+    for (steers, reads_late, begins_by_itself) in [
+        (false, false, false),
+        (true, true, false),
+        (true, true, true),
+    ] {
+        let mut bench = Bench::new();
+        {
+            let mut script = bench.fake.0.lock().unwrap();
+            (script.steerable, script.steers_at_once) = (steers, steers);
+            (script.reads_late, script.begins_by_itself) = (reads_late, begins_by_itself);
+        }
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        bench.say_as_a_person(thread, "two").await;
+        bench.is_settled().await;
+        while bench.updates.try_recv().is_ok() {}
+        bench.worker.interrupt(thread).await.unwrap();
+        bench.is_settled().await;
+        let mut said = vec![];
+        while let Ok(update) = bench.updates.try_recv() {
+            if let Update::Event { summary, .. } | Update::Summary { summary, .. } = update {
+                said.push((summary.now().doing, summary.waits_for_you));
+            }
+        }
+        said.dedup();
+        let expected = [(Doing::Starting, None), (Doing::Working(Work::Turn), None)];
+        assert_eq!(said, expected, "{steers} {reads_late} {begins_by_itself}");
+        assert_eq!(bench.how_often_it_heard("two"), 1);
+    }
+}
+
+#[tokio::test]
+async fn stop_before_a_turn_reads_your_message_waits_for_you_at_once() {
+    let mut bench = Bench::new();
+    let thread = bench.idle_thread().await;
+    {
+        let mut script = bench.fake.0.lock().unwrap();
+        (script.is_deaf, script.begins_by_itself) = (true, true);
+    }
+    bench.say_as_a_person(thread, "two").await;
+    bench.started().await;
+    bench.is_settled().await;
+    bench.worker.interrupt(thread).await.unwrap();
+    let ends = |kind: &EventKind| matches!(kind, EventKind::TurnFinished { .. });
+    let summary = bench.until(ends).await;
+    assert_eq!(summary.waits_for_you, Some(YouStoppedIt));
+    bench.is_settled().await;
+    let summary = bench.worker.summary(thread).unwrap();
+    assert_eq!(summary.waits_for_you, Some(YouStoppedIt));
+}
+
+#[tokio::test]
+async fn a_second_stop_while_the_session_is_asked_still_sends_what_you_wrote_once() {
+    let mut bench = Bench::new();
+    let thread = bench.has_an_unread_message().await;
+    let answers = Arc::new(tokio::sync::Notify::new());
+    bench.fake.0.lock().unwrap().answers_after = Some(answers.clone());
+    bench.worker.interrupt(thread).await.unwrap();
+    let doing = || bench.worker.summary(thread).unwrap().now().doing;
+    assert_eq!(doing(), Doing::Starting);
+    bench.worker.interrupt(thread).await.unwrap();
+    assert_eq!(doing(), Doing::Starting);
+    bench.fake.0.lock().unwrap().answers_after = None;
+    answers.notify_one();
+    bench.is_settled().await;
+    let ends = |kind: &EventKind| matches!(kind, EventKind::TurnFinished { .. });
+    assert_eq!(bench.times(thread, ends), 1);
+    assert_eq!(bench.how_often_it_heard("two"), 1);
 }

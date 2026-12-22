@@ -24,6 +24,10 @@ impl Actor {
         }
         let (is_running, is_in_use) = (self.is_running(), self.process.is_in_use());
         let is_starting = self.process.is_starting();
+        let is_stopped_already = self.summary.as_stored().due && self.local.hold.is_stopping();
+        if !is_running && is_stopped_already {
+            return Ok(());
+        }
         let is_about_to = is_running || is_starting || self.summary.as_stored().due;
         let runs_beside = !is_running && !self.summary.background.is_empty();
         if !is_about_to && !runs_beside {

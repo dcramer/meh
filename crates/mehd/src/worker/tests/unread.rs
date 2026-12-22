@@ -35,7 +35,7 @@ async fn a_reason_from_during_a_turn_outlasts_the_turns_that_follow_at_once() {
 }
 
 #[tokio::test]
-async fn a_reason_shown_after_a_stop_isnt_told_again_when_what_you_wrote_goes_next() {
+async fn a_reason_from_before_a_stop_is_told_once_what_you_wrote_is_done() {
     let mut bench = Bench::new();
     let answers = Arc::new(tokio::sync::Notify::new());
     {
@@ -49,12 +49,12 @@ async fn a_reason_shown_after_a_stop_isnt_told_again_when_what_you_wrote_goes_ne
     bench.worker.tool_done(thread).await.unwrap();
     bench.asks_for_changes(thread).await;
     bench.worker.interrupt(thread).await.unwrap();
-    assert!(bench.worker.summary(thread).unwrap().is_unread());
+    assert!(!bench.worker.summary(thread).unwrap().is_unread());
     bench.fake.0.lock().unwrap().answers_after = None;
     answers.notify_one();
     bench.started().await;
     bench.finish().await;
-    assert_eq!(bench.unread_because(thread), None);
+    assert_eq!(bench.unread_because(thread).as_deref(), Some(WHY));
 }
 
 #[tokio::test]

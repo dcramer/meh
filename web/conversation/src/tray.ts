@@ -8,6 +8,10 @@ import { Drag } from "./tray/drag.ts";
 import { type Move, type Queued, type Unsent, moved, textOf } from "./turns.ts";
 import { asks, introduction } from "./words.ts";
 
+export type Does = "running" | "paused" | "starting" | "idle";
+
+const WHEN: Record<Does, string> = { running: "after its current step", paused: "when it picks up again", starting: "next", idle: "next" };
+
 type Settled = Extract<Tell, { tell: "settled" }>;
 
 export class Tray {
@@ -18,7 +22,7 @@ export class Tray {
   #moves: Move[] = [];
   #list = el("ul");
   #isStopping = false;
-  #isRunning = false;
+  #does: Does = "idle";
   #drag: Drag;
   #changed: () => void;
   #shown: (on: boolean) => void;
@@ -52,7 +56,7 @@ export class Tray {
     return rows.length > 1 ? rows : [];
   }
 
-  update(queue: readonly Queued[], agent: string, running: boolean, paused: boolean) {
+  update(queue: readonly Queued[], agent: string, does: Does) {
     const isSame = queue.length === this.#queue.length && queue.every(({ id, seq }, i) => id === this.#queue[i]!.id && seq === this.#queue[i]!.seq);
     if (!isSame) this.#drag.cancel();
     this.#queue = queue.map((message) => ({ ...message }));
@@ -75,10 +79,10 @@ export class Tray {
         this.#rows.set(id, row);
       }
       row.show(message);
-      if (!message.unsent && !message.held) row.when(`${agent} gets this ${paused ? "when it picks up again" : running ? "after its current step" : "next"}`);
+      if (!message.unsent && !message.held) row.when(`${agent} gets this ${WHEN[does]}`);
     }
     this.#arrange();
-    this.#isRunning = running;
+    this.#does = does;
     this.#isStopping = false;
     this.#offerToSend();
     this.#show();
@@ -123,7 +127,9 @@ export class Tray {
   #offerToSend() {
     const taken = this.#queue.filter(({ unsent, held }) => !unsent && !held);
     const label = taken.length > 1 ? "Stop and send all" : "Stop and send";
-    for (const row of this.#rows.values()) row.offerToSend(this.#isRunning && label, !this.#isStopping);
+    const isOffered = this.#does === "running" || this.#does === "starting";
+    const isReady = this.#does === "running" && !this.#isStopping;
+    for (const row of this.#rows.values()) row.offerToSend(isOffered && label, isReady);
   }
 
   #drop(node: HTMLElement, next: Element | null) {
