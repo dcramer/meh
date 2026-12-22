@@ -10,7 +10,14 @@ use crate::{
 };
 use axum::{body::Body, extract::Request};
 use meh_link::{
-    api::{Endpoint as _, Report, What, WorkerCommand, endpoint, moving::SendGateway, order},
+    api::{
+        Endpoint as _, ErrorCode, Report, What, WorkerCommand,
+        devices::FollowNews,
+        endpoint,
+        moving::{CheckGateway, SendGateway},
+        order,
+    },
+    client::{self, Client, ClientError},
     keys::DeviceKey,
 };
 use tokio::net::TcpListener;
@@ -24,6 +31,15 @@ fn at(gpu: &Worker, address: String) -> Moved {
         addresses: vec![address],
         certificate: Bytes(vec![0; 32]),
     }
+}
+
+fn could_host(what: &What) -> bool {
+    matches!(
+        what,
+        What::Worker(order::Worker {
+            command: WorkerCommand::CouldHost(_)
+        })
+    )
 }
 
 #[tokio::test(start_paused = true)]
@@ -125,14 +141,6 @@ async fn when_it_goes_wrong_the_old_gateway_carries_on() {
     let listens = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let there = at(&gpu, listens.local_addr().unwrap().to_string());
     let moving = tokio::spawn(hand_over(gateway.clone(), app, gpu.id));
-    let could_host = |what: &What| {
-        matches!(
-            what,
-            What::Worker(order::Worker {
-                command: WorkerCommand::CouldHost(_)
-            })
-        )
-    };
     let order = gpu.is_asked(could_host).await;
     gpu.answers(gateway, order, &there);
     let order = gpu.is_asked(|what| matches!(what, What::TakeOver(_))).await;
@@ -206,4 +214,52 @@ async fn only_the_gateway_looks_like_one_once_no_move_is_going_on() {
     gateway.core().moves(Moving::No);
     gateway.is_at(&[at_home]).unwrap();
     assert_eq!(look_like_one(), [gateway.id()]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_answers_what_it_was_asked_before_it_stops() {
+    let bench = Bench::new();
+    let gateway = &bench.gateway;
+    let mut gpu = Worker::joins(gateway, 2);
+    let any_port = ["127.0.0.1:0".parse().unwrap()];
+    let listening = http::serve(gateway.clone(), &any_port).await.unwrap();
+    let code = gateway.new_code().code.0.parse().unwrap();
+    let key = DeviceKey::generate();
+    let introduction = Introduction {
+        id: DeviceId::made_at(9),
+        key: key.public(),
+        name: "laptop".into(),
+        kind: DeviceKind::App,
+    };
+    let address = listening[0].to_string();
+    let paired = client::pair(&address, &code, false, introduction);
+    let app = Client::new(paired.await.unwrap().0, key).unwrap();
+    let mut news = app.follow(FollowNews {}).await.unwrap();
+    news.next().await.unwrap();
+    let device = gpu.id;
+    let mut asked = tokio::spawn(async move { app.ask(CheckGateway { device }).await });
+    let order = tokio::select! {
+        order = gpu.is_asked(could_host) => order,
+        answer = &mut asked => panic!("{answer:?}"),
+    };
+
+    let stopping = gateway.clone();
+    let stops = tokio::spawn(async move { stopping.finishes_answers(Duration::MAX).await });
+    let mut told = gateway.0.stops_answering.subscribe();
+    told.wait_for(|stops| *stops).await.unwrap();
+    drop(told);
+    assert!(!stops.is_finished());
+    let result = Err("it has no room".into());
+    gpu.reports(gateway, Report::Answer { order, result });
+    let answer = meh_testing::soon(asked).await.unwrap().unwrap_err();
+    let is_its_own = matches!(
+        &answer,
+        ClientError::Refused {
+            code: ErrorCode::Refused,
+            ..
+        }
+    );
+    assert!(is_its_own, "{answer}");
+    meh_testing::soon(stops).await.unwrap();
+    drop(news);
 }

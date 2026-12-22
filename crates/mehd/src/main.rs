@@ -182,6 +182,9 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         Next::Update(_) | Next::GoBack(_) => Some(daemon.stop_once_signed_in(true).await),
         Next::Stop => Some(daemon.stop_once_signed_in(false).await),
     };
+    if !matches!(next, Next::Broken) {
+        daemon.finishes_answers().await;
+    }
     if let (Next::Stop | Next::Again, Some(trial)) = (&next, &trial) {
         trial.was_stopped(&home);
     }

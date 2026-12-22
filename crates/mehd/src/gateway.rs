@@ -140,6 +140,7 @@ struct Inner {
     core: Aside<Core>,
     worker: OnceLock<Worker>,
     github: GitHub,
+    stops_answering: watch::Sender<bool>,
 }
 
 struct Core {
@@ -268,6 +269,7 @@ impl Gateway {
             core: Aside::new(core),
             worker: OnceLock::new(),
             github,
+            stops_answering: watch::Sender::new(false),
         });
         let gateway = Self(inner);
         let within = Arc::downgrade(&gateway.0);

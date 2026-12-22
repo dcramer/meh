@@ -174,12 +174,14 @@ where
         of: PhantomData,
         software: Software::of(headers),
     };
+    let stops = gateway.clone();
     let goes = begins(gateway, caller, asked, listener).await?;
     let until_its_out = async move {
         tokio::select! {
             biased;
             _ = until_out.changed() => {}
             () = left.closed() => {}
+            () = stops.stops_answering() => {}
             () = goes => {}
         }
     };

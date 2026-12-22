@@ -51,6 +51,7 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 
 const NETWORK: Duration = Duration::from_secs(20);
 const SIGN_INS: Duration = Duration::from_secs(10);
+const LAST_ANSWERS: Duration = Duration::from_secs(1);
 const ACCOUNTS: Duration = Retries::LAST;
 const GLANCE: Duration = Duration::from_secs(5);
 const TRY_AGAIN: Duration = Duration::from_secs(10);
@@ -455,6 +456,12 @@ impl Daemon {
             }
         };
         tokio::join!(sign_ins, end).0
+    }
+
+    pub async fn finishes_answers(&self) {
+        if let Some(gateway) = &self.gateway {
+            gateway.finishes_answers(LAST_ANSWERS).await;
+        }
     }
 
     pub async fn detach(&self) {

@@ -50,6 +50,7 @@ use serde_json::Value;
 use std::{
     io,
     net::SocketAddr,
+    pin::pin,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -399,6 +400,7 @@ async fn orders(
         tokio::select! {
             () = follow => {}
             _ = session.changed() => {}
+            () = gateway.stops_answering() => return,
         }
         gateway.unlink(worker, link);
     });
@@ -433,7 +435,16 @@ async fn reports(
     gateway.hears(worker, link, reports).map(Json)
 }
 
-async fn answers(mut encrypted: Encrypted, router: Router, room: Arc<Semaphore>) {
+async fn stop(stops: &mut watch::Receiver<bool>) {
+    let _ = stops.wait_for(|stops| *stops).await;
+}
+
+async fn answers(
+    mut encrypted: Encrypted,
+    router: Router,
+    room: Arc<Semaphore>,
+    mut stops: watch::Receiver<bool>,
+) {
     let mut server = auto::Builder::new(TokioExecutor::new());
     server
         .http2()
@@ -446,18 +457,28 @@ async fn answers(mut encrypted: Encrypted, router: Router, room: Arc<Semaphore>)
         let Ok(place) = room.clone().acquire_owned().await else {
             return;
         };
-        let (connection, _) = encrypted.accept().await;
+        let (connection, _) = tokio::select! {
+            accepted = encrypted.accept() => accepted,
+            () = stop(&mut stops) => return,
+        };
         let (guest, router) = (connection.guest().clone(), router.clone());
         let answers = service_fn(move |mut request: axum::http::Request<Incoming>| {
             request.extensions_mut().insert(ConnectInfo(guest.clone()));
             router.clone().call(request)
         });
-        let server = server.clone();
+        let (server, mut stops) = (server.clone(), stops.clone());
         tokio::spawn(async move {
             let _place = place;
             let connection = TokioIo::new(connection);
-            let ended = server.serve_connection_with_upgrades(connection, answers);
-            if let Err(error) = ended.await {
+            let mut serving = pin!(server.serve_connection_with_upgrades(connection, answers));
+            let ended = tokio::select! {
+                ended = serving.as_mut() => ended,
+                () = stop(&mut stops) => {
+                    serving.as_mut().graceful_shutdown();
+                    serving.await
+                }
+            };
+            if let Err(error) = ended {
                 tracing::debug!("exception.message" = %error, "a connection ended");
             }
         });
@@ -488,9 +509,23 @@ pub async fn serve(gateway: Gateway, addresses: &[SocketAddr]) -> io::Result<Vec
             Some(strangers.clone()),
         )?;
         listening.push(encrypted.address);
-        tokio::spawn(answers(encrypted, router(gateway.clone()), room.clone()));
+        let stops = gateway.0.stops_answering.subscribe();
+        let router = router(gateway.clone());
+        tokio::spawn(answers(encrypted, router, room.clone(), stops));
     }
     Ok(listening)
+}
+
+impl Gateway {
+    pub async fn stops_answering(&self) {
+        stop(&mut self.0.stops_answering.subscribe()).await;
+    }
+
+    pub async fn finishes_answers(&self, limit: Duration) {
+        self.0.stops_answering.send_replace(true);
+        let all_ended = self.0.stops_answering.closed();
+        let _ = tokio::time::timeout(limit, all_ended).await;
+    }
 }
 
 #[cfg(test)]
