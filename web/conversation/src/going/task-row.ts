@@ -35,9 +35,17 @@ export class TaskRow {
     this.el = el("li", { class: "task" }, mark, this.#title, this.#latest, this.#time, icon("opens"), this.#output);
   }
 
-  show(task: BackgroundTask, steps: readonly PlacedStep[]) {
+  get id(): string {
+    return this.#task.id;
+  }
+
+  take(task: BackgroundTask) {
     this.#task = task;
-    this.#steps = steps;
+  }
+
+  show(latestOf: (helper: string) => readonly PlacedStep[]) {
+    const { helper } = this.#task;
+    this.#steps = helper === undefined ? [] : latestOf(helper);
     this.tick(clock());
   }
 
