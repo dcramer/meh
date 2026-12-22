@@ -1,5 +1,5 @@
 use crate::{
-    emblem::{self, emblem},
+    emblem,
     groups::Grouped,
     look::{button_ground, look},
     rows::{Head, Row, failed, group, needs_you, section, section_of},
@@ -14,7 +14,7 @@ use gpui_kit::*;
 use meh_client::{
     known::Shows,
     project_page::{
-        From, Icon, LeadsTo, NO_INSTRUCTIONS, SetupFailed, Shared, WITHOUT_INSTRUCTIONS, not_added,
+        From, LeadsTo, NO_INSTRUCTIONS, SetupFailed, Shared, WITHOUT_INSTRUCTIONS, not_added,
         own_connectors, setup_failed, shared_connectors, shared_skills, sign_in_problems,
     },
     prompts::{NEW_SKILL, WRITE_INSTRUCTIONS, fix_setup},
@@ -318,14 +318,7 @@ impl Shell {
         turns_off_in: Option<ProjectId>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let icon = match &from.icon {
-            Icon::Of(name) => emblem::tile(name, emblem::IN_A_ROW, cx),
-            Icon::Extension(name) => emblem::tile(name, emblem::IN_A_ROW, cx),
-            Icon::Site(site) => {
-                let icon = self.hub.read(cx).icon(site.as_ref());
-                emblem(icon, emblem::IN_A_ROW, cx)
-            }
-        };
+        let icon = self.emblem_of(&from.icon, emblem::IN_A_ROW, cx);
         let words = name_and_host(from.name.clone().into(), None, from.about, cx);
         let who = div()
             .flex_1()
@@ -347,7 +340,7 @@ impl Shell {
         let ends = [kept_in].into_iter();
         let ends = ends.chain(switch.map(IntoElement::into_any_element));
         let to = match from.leads_to {
-            LeadsTo::Skills(id) => At::Skills(id),
+            LeadsTo::Skills(origin) => At::Skills(origin),
             LeadsTo::Whose(Whose::Connector(id)) => At::Connector(id),
             LeadsTo::Whose(Whose::Extension(id)) => At::ExtensionSettings(id),
         };

@@ -1,5 +1,5 @@
 use super::{
-    State, serving,
+    State, serving, skills,
     state::{couldnt_try, is_tried, isnt_tried, was_tried},
     was_removed,
 };
@@ -106,6 +106,14 @@ pub(super) fn now(view: &mut View, caller: &Caller, whose: Whose) -> Asking {
     };
     let key = wanted(view, by, whose);
     view.work(|work| work.now(&key, now_ms()))
+}
+
+pub fn looks_for_skills_now(view: &mut View, caller: &Caller) {
+    for whose in skills::with_some(view) {
+        if serving::can_be_asked(view, whose) && !is_under_way(view, whose) {
+            again(view, caller, whose);
+        }
+    }
 }
 
 fn who_can(view: &View, connector: ConnectorId, needs_a_secret: bool) -> Vec<DeviceId> {

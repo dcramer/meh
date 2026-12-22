@@ -1,13 +1,16 @@
 pub mod details;
 mod menu;
 mod offers;
+mod sources;
 mod wanted;
 
 pub use menu::{Choice, Menu};
 pub use offers::Offers;
+pub use sources::{Newer, Origin, Review, Skill as Listed, Source, Why, source, sources};
 pub use wanted::{Wanted, wanted};
 
-use crate::words::{ago, count, sentence};
+use crate::words::{ago, sentence};
+use details::{Turn, Which};
 use meh_link::{
     api::{
         Index,
@@ -83,16 +86,6 @@ impl Repository {
         self.picked == Picked::All
     }
 
-    pub fn how_many(&self) -> String {
-        let all = self.skills.len();
-        match self.skills.iter().filter(|skill| skill.is_on).count() {
-            _ if all == 0 => String::new(),
-            _ if self.is_all() => format!("All {}", count(all as u64, "skill")),
-            0 => format!("None of {} on", count(all as u64, "skill")),
-            on => format!("{on} of {} on", count(all as u64, "skill")),
-        }
-    }
-
     pub fn updated(&self, now: u64) -> Option<String> {
         let at = self.updated_ms?;
         Some(format!("Updated {}", ago(at, now)))
@@ -121,14 +114,10 @@ impl Repository {
         })
     }
 
-    pub fn turn(&self, skill: &str, on: bool) -> Change {
-        let skill = skill.to_owned();
-        self.pick(match on {
-            true => Pick::Also(skill),
-            false => Pick::Without {
-                skill,
-                all: self.skills.iter().map(|its| its.name.clone()).collect(),
-            },
+    pub fn without(&self, skill: &str) -> Change {
+        self.pick(Pick::Without {
+            skill: skill.to_owned(),
+            all: self.skills.iter().map(|its| its.name.clone()).collect(),
         })
     }
 
@@ -140,10 +129,8 @@ impl Repository {
     }
 
     fn pick(&self, pick: Pick) -> Change {
-        Change::Skills {
-            repository: self.repository.clone(),
-            pick,
-        }
+        let repository = self.repository.clone();
+        Change::Skills { repository, pick }
     }
 
     pub fn page(&self) -> String {
@@ -251,21 +238,22 @@ mod tests {
     }
 
     #[test]
-    fn a_repository_says_how_many_are_on_and_changes_show_right_away() {
+    fn a_switch_shows_right_away() {
         let mut index = index(Picked::default(), Some(known()));
-        assert_eq!(one(&index).how_many(), "None of 2 skills on");
-        let change = one(&index).turn("ship", true);
-        index.state.show(&change, 1).unwrap();
-        assert_eq!(one(&index).how_many(), "1 of 2 skills on");
-        let change = one(&index).turn_all(true);
-        index.state.show(&change, 1).unwrap();
-        assert_eq!(one(&index).how_many(), "All 2 skills");
-        let change = one(&index).turn("ship", false);
-        index.state.show(&change, 1).unwrap();
-        assert_eq!(one(&index).how_many(), "1 of 2 skills on");
-        let change = one(&index).turn("test", false);
-        index.state.show(&change, 1).unwrap();
-        assert_eq!(one(&index).how_many(), "None of 2 skills on");
+        let its = one(&index);
+        let [ship, test] = ["ship", "test"].map(str::to_owned);
+        for (change, on) in [
+            (its.pick(Pick::Also(ship.clone())), vec![&ship]),
+            (its.turn_all(true), vec![&ship, &test]),
+            (its.without(&ship), vec![&test]),
+            (its.without(&test), vec![]),
+        ] {
+            index.state.show(&change, 1).unwrap();
+            let skills = one(&index).skills;
+            let are_on = skills.iter().filter(|skill| skill.is_on);
+            let are_on: Vec<_> = are_on.map(|skill| &skill.name).collect();
+            assert_eq!(are_on, on);
+        }
     }
 
     #[test]

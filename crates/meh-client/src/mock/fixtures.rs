@@ -377,6 +377,7 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
                 },
             ],
             changed: vec![],
+            gone: vec![],
             newest: "a1b2c3d".into(),
             updated_ms: now.saturating_sub(DAY),
             changed_ms: 0,

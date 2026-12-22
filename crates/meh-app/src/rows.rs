@@ -46,6 +46,7 @@ pub struct Row {
     is_refused: bool,
     is_slim: bool,
     is_code: bool,
+    is_loud: bool,
     stays_on_one_line: bool,
     is_brief: bool,
     is_low: bool,
@@ -70,6 +71,11 @@ impl Row {
 
     pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
         self.detail = detail.into();
+        self
+    }
+
+    pub fn loud(mut self, is_loud: bool) -> Self {
+        self.is_loud = is_loud;
         self
     }
 
@@ -257,6 +263,7 @@ impl Row {
                     true => ui::mono(self.detail).text_color(look.quiet),
                     false => ui::quiet(self.detail, cx),
                 };
+                let detail = detail.when(self.is_loud, |detail| detail.text_color(look.text));
                 let detail = detail.line_height(relative(1.45));
                 let detail = detail.when(self.is_brief || self.is_slim, |detail| {
                     detail.flex_1().truncate()

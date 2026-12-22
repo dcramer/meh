@@ -258,6 +258,10 @@ fn each_change_says_how_it_should_be_and_what_it_did() {
             "turned the skill test of acme/skills on",
         ),
         (
+            skills(Pick::LeaveOff("test".into())),
+            "left the skill test of acme/skills off",
+        ),
+        (
             Change::Group {
                 of: Grouped::Skills(repository()),
                 group: work(),

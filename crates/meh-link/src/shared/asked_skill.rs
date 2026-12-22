@@ -127,6 +127,13 @@ impl State {
         }
     }
 
+    pub fn leaves_skill_off(&mut self, from: &SkillsFrom, which: &str) {
+        let asked = self.asked_skills.get_mut(from);
+        if let Some(asked) = asked.and_then(|its| its.get_mut(which)) {
+            asked.is_over = true;
+        }
+    }
+
     pub fn addresses_of(&self, whose: Whose) -> BTreeSet<String> {
         let asked = self.asked_skills.get(&SkillsFrom::Connector(whose));
         let asked = asked.into_iter().flat_map(BTreeMap::keys).cloned();
@@ -169,6 +176,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::settings::{Change, Pick};
     use crate::shared::{AgreedSkill, Connector, McpServer, Skills};
     use meh_proto::{id::ConnectorId, skills::Picked};
 
@@ -269,6 +277,31 @@ mod tests {
         state.connectors.clear();
         state.settle(9);
         assert!(state.asked_skills.is_empty());
+    }
+
+    #[test]
+    fn a_no_to_one_skill_leaves_the_others_waiting() {
+        let (mut state, _) = with_both();
+        for which in ["changelog", "ship"] {
+            state.asks_for_skill(repository(), which, 5);
+        }
+        let no = Change::Skills {
+            repository: "dana/skills".into(),
+            pick: Pick::LeaveOff("ship".into()),
+        };
+        state.show(&no, 6).unwrap();
+        assert_eq!(wanted(&state), ["changelog"]);
+        let again = state.asks_for_skill(repository(), "ship", 7);
+        assert_eq!(again, AskedFor::Before);
+
+        state.skills.get_mut("dana/skills").unwrap().picked = Picked::All;
+        state.show(&no, 8).unwrap();
+        let picked = &state.skills["dana/skills"].picked;
+        assert_eq!(
+            *picked,
+            Picked::All,
+            "somebody else said yes before it came"
+        );
     }
 
     #[test]

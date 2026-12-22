@@ -59,7 +59,6 @@ impl Shell {
         if let Some(why) = self.why_it_stands_idle(&listed.stands, cx) {
             content.push(group([Row::new(why).refused(true).render(cx)]));
         }
-        content.extend(its.as_ref().and_then(|its| self.what_changed(its, cx)));
         if let (Some(account), Some(its)) = (account, &its) {
             let rows = self.way_in_rows(its, cx).into_iter();
             content.push(group(rows.chain(used_at(&account, cx))));
@@ -80,7 +79,7 @@ impl Shell {
             content.push(section_of("What it does", div(), does));
         }
         if let Some(its) = &its {
-            content.extend(self.its_skills(its, window, cx));
+            content.extend(self.row_to_skills(id.into(), cx));
             content.extend(self.what_it_brings(its, cx));
         }
         content

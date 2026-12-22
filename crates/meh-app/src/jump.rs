@@ -20,6 +20,7 @@ use meh_client::{
     queue::is_an_older_gateways,
     search::{Found, Is, Looking, Typed, groups},
     sidebar::Place,
+    skills::Origin,
 };
 use meh_link::{
     api::threads::{SearchThreads, SearchTitles, ThreadsFound},
@@ -173,7 +174,7 @@ impl Shell {
             Place::Keys => self.show_keys(window, cx),
             Place::Profile(id) => self.go(At::Profile(id), window, cx),
             Place::Connector(id) => self.go(At::Connector(id), window, cx),
-            Place::Skills(id) => self.go(At::Skills(id), window, cx),
+            Place::Skills(id) => self.go(At::Skills(Origin::Repository(id)), window, cx),
             Place::Device(id) => self.go(At::Device(id), window, cx),
             Place::Settings(page) => self.go(At::Settings(page), window, cx),
             Place::ProjectSettings(project) => self.go(At::Project(project), window, cx),

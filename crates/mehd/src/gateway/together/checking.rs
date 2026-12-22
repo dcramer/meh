@@ -1,8 +1,9 @@
 use crate::gateway::{
     Gateway, Result,
-    components::{extensions, skills, updates},
+    components::{connectors, extensions, skills, updates},
     shared::{access::Caller, api::Routes},
 };
+use meh_link::api::skills::CheckSkills;
 use meh_link::api::updates::{CheckForUpdates, FoundSkills, FoundUpdates, LookForRelease};
 use std::{collections::BTreeMap, time::Duration};
 use tokio::{
@@ -13,7 +14,7 @@ use tokio::{
 const LONGEST: Duration = Duration::from_secs(30);
 
 pub fn routes() -> Routes {
-    Routes::default().on(check_for_updates)
+    Routes::default().on(check_for_updates).on(check_all_skills)
 }
 
 fn updated_ms(gateway: &Gateway) -> BTreeMap<String, u64> {
@@ -80,6 +81,15 @@ async fn check_skills(
         its.is_newer |= before.is_some_and(|before| now.get(repository) > Some(before));
     }
     Ok(found)
+}
+
+async fn check_all_skills(gateway: Gateway, caller: Caller, asked: CheckSkills) -> Result<()> {
+    let is_for_all = asked.repository.is_none();
+    skills::check(gateway.clone(), caller.clone(), asked).await?;
+    if is_for_all {
+        gateway.with(|core| connectors::looks_for_skills_now(&mut core.view(), &caller));
+    }
+    Ok(())
 }
 
 async fn check_extensions(gateway: &Gateway, ends_by: Instant) -> FoundUpdates {

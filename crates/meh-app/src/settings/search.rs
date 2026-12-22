@@ -21,8 +21,12 @@ impl Search {
     }
 
     pub fn finds(&self, name: &str, also: &[Option<&str>]) -> bool {
+        self.score(name, also).is_some()
+    }
+
+    pub fn score(&self, name: &str, also: &[Option<&str>]) -> Option<u32> {
         let also: Vec<_> = also.iter().copied().flatten().collect();
-        score(&self.typed, name, &also.join(" ")).is_some()
+        score(&self.typed, name, &also.join(" "))
     }
 }
 

@@ -4,7 +4,6 @@ pub mod fit;
 mod found;
 mod lines;
 mod offers;
-mod skills;
 mod still;
 pub mod tools;
 mod way_in;
@@ -46,7 +45,6 @@ use meh_link::{
     shared::{Connector as Known, For, McpServer, Whose},
 };
 use meh_proto::id::{ConnectorId, ProjectId};
-pub use skills::SEARCH as SKILLS;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -236,12 +234,7 @@ impl Shell {
         content
     }
 
-    pub fn render_connector(
-        &mut self,
-        id: ConnectorId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    pub fn render_connector(&self, id: ConnectorId, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let index = &self.hub.read(cx).index;
         let Some(connector) = index.state.connectors.get(&id) else {
             return vec![];
@@ -259,8 +252,7 @@ impl Shell {
         let way_in = self.way_in_rows(&it, cx);
         let how_it_goes = self.how_it_goes(&it, cx);
         let brings = self.what_it_brings(&it, cx);
-        let changed = self.what_changed(&it, cx);
-        let skills = self.its_skills(&it, window, cx);
+        let skills = self.row_to_skills(id.into(), cx);
         let used_in = self.render_used_in(id.into(), cx);
         let head = Head::new(it.name)
             .lead(icon)
@@ -269,7 +261,6 @@ impl Shell {
             .action(more)
             .render();
         let mut content = vec![head];
-        content.extend(changed);
         content.push(group(way_in));
         content.extend(how_it_goes);
         content.extend(used_in);

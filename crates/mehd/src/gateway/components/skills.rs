@@ -33,7 +33,7 @@ use std::{
 };
 
 pub use packs::pack_for;
-pub use requests::{look_now, routes};
+pub use requests::{check, look_now, routes};
 pub use store::{NOTHING_FROM_CONNECTORS, NOTHING_PERSONAL, WITHOUT_MARKS};
 
 const OPEN: Duration = Duration::from_secs(5 * 60);
@@ -170,11 +170,13 @@ fn shown(version: &Version, newest: &str, is_coming: bool) -> KnownSkills {
         name: name.clone(),
         about: shortened(&skill.about),
     });
+    let gone = version.waits_for.iter().filter(|(_, sum)| sum.is_empty());
     KnownSkills {
         name: version.name.clone(),
         commit: version.commit.clone(),
         skills: skills.collect(),
         changed: version.waiting.iter().cloned().collect(),
+        gone: gone.map(|(name, _)| name.clone()).collect(),
         newest: newest.to_owned(),
         updated_ms: version.since_ms,
         changed_ms: version.waiting_ms,

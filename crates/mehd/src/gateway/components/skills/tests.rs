@@ -62,8 +62,9 @@ fn someone_elses_change_waits_only_when_its_to_a_skill_thats_on() {
     assert_eq!(decided(&Picked::All), ("1".into(), "b c".into()));
     assert_eq!(decided(&Picked::default()), ("2".into(), String::new()));
     let gone = version("3", false, &[("a", "1")]);
-    let waiting = decide(Some(&before), &gone, &only("b"), true).waiting;
-    assert_eq!(waiting, ["b".to_owned()].into());
+    let waits = decide(Some(&before), &gone, &only("b"), true);
+    assert_eq!(waits.waiting, ["b".to_owned()].into());
+    assert_eq!(shown(&waits, "2", false).gone, ["b"]);
 }
 
 #[test]
@@ -197,6 +198,7 @@ fn when_it_cant_be_read_whats_in_use_the_newest_waits_until_someone_says_so() {
         .unwrap();
     let its = again.index().skills[ITS].clone();
     assert_eq!((&*its.newest, &*its.changed), ("2", &["a".to_owned()][..]));
+    assert!(its.gone.is_empty());
     assert!(its.skills.is_empty());
     let worker = Worker::joins(&again, 5);
     let core = &mut again.core();

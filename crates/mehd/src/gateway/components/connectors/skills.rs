@@ -22,7 +22,7 @@ use meh_link::{
         tools::ConnectorTools,
     },
     place, seen,
-    shared::{AgreedSkill, State as Settings, Whose},
+    shared::{AgreedSkill, SkillsFrom, State as Settings, Whose},
 };
 use meh_proto::id::{ConnectorId, DeviceId};
 use serde::Deserialize;
@@ -356,18 +356,40 @@ fn turns_on(step: &mut Step, whose: Whose, uri: String, sum: String) -> Result<(
 
 fn turns_off(step: &mut Step, whose: Whose, uri: &str) -> Result<()> {
     let connector = sign_ins::name(step.settings(), whose)?;
-    let agreed = step.settings().agreed_skills.get(&whose);
-    let Some(agreed) = agreed.and_then(|its| its.get(uri)) else {
-        return Ok(());
+    let from = SkillsFrom::Connector(whose);
+    let is_wanted = {
+        let mut wanted = step.settings().wanted_skills();
+        wanted.any(|(its, which, _)| (its, which) == (&from, uri))
     };
-    step.log(format!("turned {} from {connector} off", agreed.name));
+    let agreed = step.settings().agreed_skills.get(&whose);
+    let agreed = agreed.and_then(|its| its.get(uri));
+    if agreed.is_none() && !is_wanted {
+        return Ok(());
+    }
+    let listed = step.mine::<State>().skills.get(&whose);
+    let listed = listed.and_then(|its| its.all.iter().find(|its| its.uri == uri));
+    let name = agreed.map(|its| &its.name).or(listed.map(|its| &its.name));
+    let name = name.map_or_else(|| uri.to_owned(), String::clone);
+    step.log(format!("turned {name} from {connector} off"));
     step.edit(|state| {
+        state.leaves_skill_off(&from, uri);
         if let Some(its) = state.agreed_skills.get_mut(&whose) {
             its.remove(uri);
         }
         state.agreed_skills.retain(|_, its| !its.is_empty());
         Ok(())
     })
+}
+
+pub(super) fn with_some(view: &View) -> BTreeSet<Whose> {
+    let listed = view.mine::<State>().skills.iter();
+    let have_some = listed.filter(|(_, its)| !its.all.is_empty() || its.has_more);
+    let agreed = view.index().state.agreed_skills.keys();
+    have_some
+        .map(|(whose, _)| whose)
+        .chain(agreed)
+        .copied()
+        .collect()
 }
 
 pub(super) fn is_there(settings: &Settings, whose: Whose) -> Result<()> {

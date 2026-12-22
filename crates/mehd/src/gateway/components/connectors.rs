@@ -37,6 +37,7 @@ pub use store::{
     own_servers_are_connectors_for_one_project,
 };
 pub use tools::{ask_for_new_tools, nobody_looked_in_the_future};
+pub use trying::looks_for_skills_now;
 
 const MOST_BYTES: usize = 2 * 1024 * 1024;
 

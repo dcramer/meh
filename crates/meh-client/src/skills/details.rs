@@ -1,6 +1,6 @@
-use super::repository;
+use super::{Listed, Origin, source};
 use crate::{
-    connectors::{self, ToReview},
+    connectors::ToReview,
     link::Link,
     prompts::{edit_file, edit_skill},
 };
@@ -12,7 +12,7 @@ use meh_link::{
             TurnConnectorSkill,
         },
         guide::{GetGuideFile, GetGuidePart},
-        settings::Change,
+        settings::{Change, Pick},
         skills::{GetSkill, GetSkillFile},
     },
     client::ClientError,
@@ -45,13 +45,6 @@ pub enum Which {
 pub enum Turn {
     Connector(TurnConnectorSkill),
     Repository(Change),
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Stands {
-    pub is_on: bool,
-    pub has_changed: bool,
-    pub switched: Option<Turn>,
 }
 
 impl Which {
@@ -88,29 +81,40 @@ impl Which {
         Some((*project, words))
     }
 
-    pub fn stands(&self, index: &Index) -> Option<Stands> {
+    pub fn origin(&self) -> Option<Origin> {
         match self {
-            Self::Connector(it) => {
-                let row = connectors::row_of(index, it.connector)?;
-                let its = row.skills.all.into_iter();
-                let its = its.into_iter().find(|its| its.is.uri == it.uri)?;
-                Some(Stands {
-                    is_on: its.is_on,
-                    has_changed: its.is.has_changed,
-                    switched: its.switched().map(Turn::Connector),
-                })
-            }
-            Self::Repository { id, skill, .. } => {
-                let of = repository(index, *id)?;
-                let is_on = of.skills.iter().find(|its| its.name == *skill)?.is_on;
-                Some(Stands {
-                    is_on,
-                    has_changed: false,
-                    switched: Some(Turn::Repository(of.turn(skill, !is_on))),
-                })
-            }
+            Self::Connector(it) => Some(Origin::Connector(it.connector)),
+            Self::Repository { id, .. } => Some(Origin::Repository(*id)),
             Self::Project { .. } => None,
         }
+    }
+
+    pub fn also(&self) -> Option<Change> {
+        match self {
+            Self::Repository {
+                repository, skill, ..
+            } => Some(Change::Skills {
+                repository: repository.clone(),
+                pick: Pick::Also(skill.clone()),
+            }),
+            Self::Connector(_) | Self::Project { .. } => None,
+        }
+    }
+
+    pub fn key(&self) -> String {
+        match self {
+            Self::Connector(it) => format!("{}:{}", it.connector, it.uri),
+            Self::Repository {
+                repository, skill, ..
+            } => format!("{repository}:{skill}"),
+            Self::Project { project, path, .. } => format!("{project}:{path}"),
+        }
+    }
+
+    pub fn listed(&self, index: &Index) -> Option<Listed> {
+        let its = source(index, self.origin()?)?;
+        let key = self.key();
+        its.skills.into_iter().find(|it| it.which.key() == key)
     }
 
     pub fn reads(&self, link: &Link) -> Asked<SkillToReview> {

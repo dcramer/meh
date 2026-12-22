@@ -25,7 +25,6 @@ pub fn routes() -> Routes {
         .on(get_project_skills)
         .on(get_skill)
         .on(get_skill_file)
-        .on(check)
         .on(update)
 }
 

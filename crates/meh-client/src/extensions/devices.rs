@@ -59,11 +59,11 @@ pub fn in_the_list(index: &Index, id: ExtensionId) -> Option<Says> {
 fn its_account(index: &Index, id: ExtensionId) -> Option<Says> {
     let its = connectors::row_of(index, id.into())?;
     let has_expired = !its.was_never_signed_in && its.waits_for_a_sign_in();
-    match (its.wants_sign_in, its.skills.changed()) {
-        (Some(words), _) if has_expired => Some(Says::new(Mark::NeedsYou, words)),
-        (Some(words), _) => Some(Says::quietly(words)),
-        (None, changed) => Some(Says::new(Mark::NeedsYou, changed?.words)),
-    }
+    let words = its.wants_sign_in?;
+    Some(match has_expired {
+        true => Says::new(Mark::NeedsYou, words),
+        false => Says::quietly(words),
+    })
 }
 
 fn why_it_runs_nowhere(index: &Index, id: ExtensionId, state: &ExtensionState) -> Option<String> {

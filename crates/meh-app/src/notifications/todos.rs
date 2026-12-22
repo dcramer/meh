@@ -10,10 +10,9 @@ use crate::{
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
-    connectors,
     sidebar::Page,
     sign_ins,
-    skills::{self, details::Which},
+    skills::{self, Origin},
     todos::{self, Logo, Row},
 };
 use meh_link::{
@@ -140,7 +139,7 @@ impl Shell {
             What::RepositorySkills { .. } => {
                 let changed = todos::changed_repositories(&self.hub.read(cx).index);
                 let at = match &changed[..] {
-                    [only] => At::Skills(only.id),
+                    [only] => At::Skills(Origin::Repository(only.id)),
                     _ => At::Settings(Page::Skills),
                 };
                 self.go_from_the_bell(at, window, cx);
@@ -153,10 +152,10 @@ impl Shell {
     }
 
     fn review_skills(&mut self, of: Whose, window: &mut Window, cx: &mut Context<Self>) {
-        let its = connectors::row_of(&self.hub.read(cx).index, of);
-        if let Some(changed) = its.and_then(|its| its.skills.changed()) {
+        let its = skills::source(&self.hub.read(cx).index, Origin::Connector(of));
+        if let Some(first) = its.and_then(|its| its.review?.first) {
             self.over = None;
-            self.show_skill(Which::Connector(changed.first), None, window, cx);
+            self.show_skill(first, None, window, cx);
         }
     }
 

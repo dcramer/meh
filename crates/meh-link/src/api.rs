@@ -208,6 +208,7 @@ pub struct KnownSkills {
     pub commit: String,
     pub skills: Vec<KnownSkill>,
     pub changed: Vec<String>,
+    pub gone: Vec<String>,
     pub newest: String,
     pub updated_ms: u64,
     pub changed_ms: u64,

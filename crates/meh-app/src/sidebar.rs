@@ -14,9 +14,9 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
-    connectors, extensions, questions,
+    extensions, questions,
     sidebar::{self, Group, Marks, Page, Row, Section},
-    words,
+    skills, words,
 };
 use meh_link::api::threads::{ArchiveThread, DeleteThread, PinThread, RenameThread, RestoreThread};
 use meh_proto::{id::ThreadId, thread::State};
@@ -63,13 +63,11 @@ impl Shell {
     pub fn has_something_waiting(&self, page: Page, cx: &App) -> bool {
         let index = &self.hub.read(cx).index;
         match page {
-            Page::Connectors => {
-                let mut connectors = connectors::rows(index).into_iter();
-                connectors.any(|connector| connector.skills.changed().is_some())
-            }
             Page::Devices => self.a_device_needs_you(cx),
-            Page::Extensions => {
-                extensions::one_needs_setup(index) || connectors::a_skill_changed(index)
+            Page::Extensions => extensions::one_needs_setup(index),
+            Page::Skills => {
+                let mut sources = skills::sources(index).into_iter();
+                sources.any(|source| source.review.is_some())
             }
             _ => false,
         }

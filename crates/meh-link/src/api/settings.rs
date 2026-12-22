@@ -5,7 +5,7 @@ use crate::{
     place,
     seen::on_one_line,
     shared::{
-        Diagnostics, For, State, Whose, Within,
+        Diagnostics, For, SkillsFrom, State, Whose, Within,
         advanced::Limit,
         setting::{CantSet, Setting, has_room, named, put_in, there},
         shares,
@@ -200,6 +200,7 @@ pub enum Pick {
         skill: String,
         all: BTreeSet<String>,
     },
+    LeaveOff(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -278,6 +279,7 @@ impl Pick {
         match (self, &mut *picked) {
             (Self::All, _) => *picked = Picked::All,
             (Self::Nothing, _) => *picked = Picked::default(),
+            (Self::LeaveOff(_), _) => {}
             (Self::Also(_), Picked::All) => {}
             (Self::Also(skill), Picked::Only(some)) => {
                 if !some.contains(skill) && some.len() >= MOST_PICKED {
@@ -417,6 +419,10 @@ impl Setting for Change {
             Self::Skills { repository, pick } => {
                 let skills = there(&mut state.skills, repository, "repository of skills")?;
                 pick.change(&mut skills.picked)?;
+                if let Pick::LeaveOff(skill) = pick {
+                    let from = SkillsFrom::Repository(repository.clone());
+                    state.leaves_skill_off(&from, skill);
+                }
             }
             Self::RemoveSkills { repository } => {
                 state.skills.remove(repository);
@@ -559,6 +565,7 @@ impl Setting for Change {
                 Pick::Without { skill, .. } => {
                     format!("turned the skill {skill} of {repository} off")
                 }
+                Pick::LeaveOff(skill) => format!("left the skill {skill} of {repository} off"),
             },
             Self::RemoveSkills { repository } => format!("removed the skills of {repository}"),
             Self::KeyAgent { key, agent, on, .. } => {

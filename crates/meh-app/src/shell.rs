@@ -79,7 +79,7 @@ pub enum At {
     ConnectorTools(Whose),
     FoundConnectors,
     AddConnector(ProjectId),
-    Skills(skills::Id),
+    Skills(skills::Origin),
     Device(DeviceId),
     Project(ProjectId),
     Extension(ProjectId, extensions::Id),
@@ -164,7 +164,7 @@ impl At {
                 .whose()
                 .is_some_and(|its| connectors::row_of(index, its).is_some()),
             Self::PageOfAccount(id) => state.has_on(id.as_str()),
-            Self::Skills(id) => id.find(state).is_some(),
+            Self::Skills(origin) => skills::source(index, origin).is_some(),
             Self::Device(id) => state.devices.contains_key(&id),
             _ => true,
         }

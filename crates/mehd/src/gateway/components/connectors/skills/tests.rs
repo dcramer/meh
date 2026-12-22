@@ -18,7 +18,7 @@ use meh_link::{
         connectors::{ChangeConnector, RemoveConnector},
         tools::GetConnectorTools,
     },
-    shared::McpServer,
+    shared::{AskedFor, McpServer},
 };
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
@@ -186,6 +186,68 @@ async fn one_that_changed_is_off_until_somebody_says_yes_again() {
     );
     shop.turns(Some(&now.sum)).await.unwrap();
     assert_eq!(shop.stands(), Standing::On);
+}
+
+#[tokio::test]
+async fn a_no_to_one_an_agent_wants_is_the_answer() {
+    let shop = Shop::new().await;
+    let gateway = &shop.bench.gateway;
+    let from = SkillsFrom::Connector(shop.whose);
+    let asks = || {
+        let asked = gateway.with(|core| {
+            core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+                step.edit(|state| Ok(state.asks_for_skill(from.clone(), URI, 5)))
+            })
+        });
+        asked.unwrap()
+    };
+    let is_wanted = || gateway.index().wanted_skills_that_are_off().count() == 1;
+    assert_eq!(asks(), AskedFor::TheFirstTime);
+    assert!(is_wanted());
+    shop.turns(None).await.unwrap();
+    assert!(!is_wanted());
+    assert_eq!(shop.stands(), Standing::Off);
+    assert_eq!(asks(), AskedFor::Before);
+    assert!(!is_wanted());
+}
+
+#[tokio::test]
+async fn a_check_for_updates_also_asks_the_connectors_that_have_skills() {
+    let shop = Shop::new().await;
+    let gateway = &shop.bench.gateway;
+    let its = shop.reads().await.unwrap();
+    shop.turns(Some(&its.sum)).await.unwrap();
+    let works = tokio::spawn(gateway.clone().works());
+    shop.files.put("skill://refunds/run.sh", "echo hi");
+    let caller = shop.caller();
+    gateway.with(|core| trying::looks_for_skills_now(&mut core.view(), &caller));
+    let stands = async || shop.stands();
+    let has_changed = |its: &Standing| matches!(its, Standing::Changed { .. });
+    meh_testing::until(stands, has_changed).await;
+    works.abort();
+}
+
+#[tokio::test]
+async fn one_whose_skills_cant_be_listed_is_still_asked_again() {
+    let shop = Shop::new().await;
+    let whose = shop.whose;
+    let is_asked = |has_more: bool| {
+        let listed = OfOne {
+            has_more,
+            ..OfOne::default()
+        };
+        shop.bench.gateway.with(|core| {
+            let saved = core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+                let listed = Arc::new(listed);
+                step.change(move |state: &mut State| drop(state.skills.insert(whose, listed)));
+                Ok(())
+            });
+            saved.unwrap();
+            with_some(&core.view()).contains(&whose)
+        })
+    };
+    assert!(is_asked(true));
+    assert!(!is_asked(false));
 }
 
 #[tokio::test]

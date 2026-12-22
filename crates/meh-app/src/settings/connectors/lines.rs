@@ -107,14 +107,7 @@ impl Shell {
         let key = |what: &str| SharedString::from(format!("{what}-{id}"));
         let problem = self.fields.connectors.problems_of(&it).into_iter().next();
         let icon = self.icon_of(&it, cx);
-        let changed = it
-            .skills
-            .changed()
-            .filter(|_| !has_other_trouble(&it, problem.as_deref()));
-        let act = match (self.can_sign_in(&it), changed) {
-            (true, _) => Some(self.sign_in_act(id, cx)),
-            (false, changed) => changed.map(|its| self.review_act(&its.first, cx)),
-        };
+        let act = self.can_sign_in(&it).then(|| self.sign_in_act(id, cx));
         let take_away = self.can_be_taken_away(&it).then(|| {
             self.take_connector_away(id, &it.name, cx)
                 .into_any_element()
@@ -268,9 +261,6 @@ impl Shell {
                 let mark = ui::icon("x").text_color(look(cx).failed);
                 (mark.into_any_element(), it.briefly(&problem).into())
             }
-            (None, None) if let Some(changed) = it.skills.changed() => {
-                (needs_you(cx).into_any_element(), changed.words.into())
-            }
             (None, None) if self.is_new(it.id) => {
                 let tick = ui::icon("check").text_color(look(cx).quiet);
                 (motion::pop(tick, key("added"), cx), "Added".into())
@@ -399,10 +389,6 @@ impl Shell {
         let yours = shown.yours.iter().filter(is_here).map(|it| it.id);
         next_to(&yours.collect::<Vec<_>>(), id)
     }
-}
-
-fn has_other_trouble(it: &Connector, problem: Option<&str>) -> bool {
-    it.wants_sign_in.is_some() || it.is_being_tried || problem.is_some()
 }
 
 fn stop(id: Whose) -> SharedString {

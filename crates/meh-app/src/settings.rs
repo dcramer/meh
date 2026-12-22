@@ -153,17 +153,17 @@ impl Shell {
                 self.fields.connectors.adds_only_for(project);
                 self.hub.update(cx, Hub::look_for_icons);
             }
-            At::Skills(_) => drop(self.fields.searches.remove(skills::SEARCH)),
-            At::Connector(_) => drop(self.fields.searches.remove(connectors::SKILLS)),
+            At::Settings(Page::Skills) => self.hub.update(cx, Hub::look_for_icons),
+            At::Skills(_) => {
+                self.fields.searches.remove(skills::SEARCH);
+                self.hub.update(cx, Hub::look_for_icons);
+            }
             At::ConnectorTools(_) => self.start_searching_tools(window, cx),
             At::Notifications => self.arrive_at_notifications(cx),
             At::Licenses => {
                 let shell = cx.weak_entity();
                 let list = cx.new(|cx| licenses::LicenseList::new(shell, window, cx));
                 self.fields.licenses = Some(list);
-            }
-            At::Settings(Page::Extensions) | At::ExtensionSettings(_) => {
-                self.fields.searches.remove(connectors::SKILLS);
             }
             _ => {}
         }
@@ -269,12 +269,12 @@ impl Shell {
             At::KeyModels(key) => self.render_models_page(key, window, cx),
             At::Settings(Page::Projects) => self.render_projects(window, cx),
             At::Settings(Page::Connectors) => self.render_connectors(window, cx),
-            At::Connector(id) => self.render_connector(id, window, cx),
+            At::Connector(id) => self.render_connector(id, cx),
             At::ExtensionSettings(id) => self.render_extension_page(id, window, cx),
             At::FoundConnectors => self.render_found_connectors(window, cx),
             At::AddConnector(project) => self.render_add_connector_for(project, window, cx),
             At::Settings(Page::Skills) => self.render_skills(window, cx),
-            At::Skills(id) => self.render_skills_of(id, window, cx),
+            At::Skills(origin) => self.render_skills_of(origin, window, cx),
             At::Settings(Page::Extensions) => self.render_extensions(cx),
             At::Settings(Page::Advanced) => self.render_advanced(window, cx),
             At::Settings(Page::Devices) => self.render_devices(window, cx),

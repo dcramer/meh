@@ -24,7 +24,7 @@ use meh_proto::{
     id::{ConnectorId, DeviceId, ProjectId},
 };
 pub use page::{FailedOn, failed_on, scopes};
-pub use skills::{Files, Skill, Skills, ToReview, a_skill_changed};
+pub use skills::{Files, Skill, Skills, ToReview};
 pub use source::{Source, by_source};
 pub use way_in::{Act, WayIn};
 use way_in::{CANT_SIGN_IN, cant_sign_in, in_the_menu, way_in};
@@ -55,10 +55,6 @@ pub struct Row {
 pub(crate) const EXPIRED: &str = "Expired";
 
 impl Row {
-    pub fn waits_for_you(&self) -> bool {
-        self.waits_for_a_sign_in() || self.skills.changed().is_some()
-    }
-
     pub fn waits_for_a_sign_in(&self) -> bool {
         self.wants_sign_in.is_some() && self.way_in.needs_you
     }
@@ -75,7 +71,7 @@ impl Row {
 pub fn rows(index: &Index) -> Vec<Row> {
     let connectors = index.state.connectors.iter();
     let mut rows: Vec<_> = connectors.map(|(id, it)| row(index, *id, it)).collect();
-    rows.sort_by_key(|row| (!row.waits_for_you(), row.name.to_lowercase()));
+    rows.sort_by_key(|row| (!row.waits_for_a_sign_in(), row.name.to_lowercase()));
     rows
 }
 
@@ -521,12 +517,12 @@ mod tests {
         let row = says(never);
         assert_eq!(row.address, "https://mcp.linear.app/mcp");
         assert_eq!(row.wants_sign_in, Some("Not signed in"));
-        assert!(row.was_never_signed_in && row.waits_for_you());
+        assert!(row.was_never_signed_in && row.waits_for_a_sign_in());
         let row = says(is(api::WayIn::NotSignedIn));
         assert!(!row.was_never_signed_in, "its tools were seen");
         let row = says(is(api::WayIn::SignedOut));
         assert_eq!(row.wants_sign_in, Some("Signed out"));
-        assert!(!row.waits_for_you());
+        assert!(!row.waits_for_a_sign_in());
         let row = says(is(api::WayIn::Expired { who: None }));
         assert_eq!(row.wants_sign_in, Some(EXPIRED));
         let turned_away = ConnectorState {
@@ -538,7 +534,7 @@ mod tests {
         };
         let row = says(turned_away);
         assert_eq!(row.wants_sign_in, Some(EXPIRED));
-        assert!(row.waits_for_you());
+        assert!(row.waits_for_a_sign_in());
         let row = says(is(api::WayIn::TurnedAway));
         assert_eq!(row.wants_sign_in, Some("Needs sign-in"));
         assert_eq!(says(is(api::WayIn::Nothing)).wants_sign_in, None);
@@ -954,7 +950,7 @@ mod tests {
             ("Signed out", about)
         );
         assert_eq!(out.wants_sign_in, Some("Signed out"));
-        assert!(!out.waits_for_you());
+        assert!(!out.waits_for_a_sign_in());
         assert!(rows(&index).is_empty(), "it isn't a connector");
     }
 
@@ -968,7 +964,7 @@ mod tests {
                 (CANT_SIGN_IN, &[][..])
             );
             assert_eq!(cant.wants_sign_in, Some(CANT_SIGN_IN));
-            assert!(!cant.waits_for_you());
+            assert!(!cant.waits_for_a_sign_in());
         }
         let over = ConnectorState {
             can: vec![api::Act::SignOut],

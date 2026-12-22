@@ -1,9 +1,20 @@
-use crate::{icons::Picture, look::look, motion, ui};
+use crate::{icons::Picture, look::look, motion, shell::Shell, ui};
 use gpui_kit::{prelude::FluentBuilder as _, *};
+use meh_client::project_page::Icon;
 
 pub const IN_A_ROW: Pixels = px(28.);
 pub const ON_ITS_OWN: Pixels = px(32.);
 const INSIDE_A_TILE: f32 = 0.72;
+
+impl Shell {
+    pub fn emblem_of(&self, icon: &Icon, size: Pixels, cx: &App) -> Div {
+        match icon {
+            Icon::Of(name) => tile(name, size, cx),
+            Icon::Extension(name) => tile(name, size, cx),
+            Icon::Site(site) => emblem(self.hub.read(cx).icon(site.as_ref()), size, cx),
+        }
+    }
+}
 
 pub fn emblem(icon: Option<Picture>, size: Pixels, cx: &App) -> Div {
     let Some(icon) = icon else {

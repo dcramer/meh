@@ -194,12 +194,18 @@ pub(super) fn ends_whats_over(view: &View) {
     });
 }
 
+pub(super) fn can_be_asked(view: &View, whose: Whose) -> bool {
+    let index = view.index();
+    let held = |name: &str| sign_ins::to_lend(index, view.secrets(), name);
+    of(&index.state, whose).is_none_or(|its| its.secrets(held).is_ok())
+}
+
 pub(super) fn unknown(view: &View) -> Vec<Whose> {
     let (index, services) = (view.index(), &view.mine::<State>().services);
-    let held = |name: &str| sign_ins::to_lend(index, view.secrets(), name);
     let is_unknown = |whose: &Whose| {
         let its = of(&index.state, *whose);
-        its.is_some_and(|its| !services.known.contains_key(&its.key()) && its.secrets(held).is_ok())
+        its.is_some_and(|its| !services.known.contains_key(&its.key()))
+            && can_be_asked(view, *whose)
     };
     let all = everyone(&index.state).filter(|whose| is_on(&index.state, *whose));
     all.filter(is_unknown).collect()

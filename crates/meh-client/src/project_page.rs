@@ -30,7 +30,7 @@ pub struct SetupFailed {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LeadsTo {
-    Skills(skills::Id),
+    Skills(skills::Origin),
     Whose(Whose),
 }
 
@@ -143,7 +143,7 @@ pub fn shared_skills(index: &Index, project: ProjectId) -> Shared {
     let repositories = repositories.map(|it| {
         let on = it.skills.iter().filter(|skill| skill.is_on).count();
         From {
-            leads_to: LeadsTo::Skills(it.id),
+            leads_to: LeadsTo::Skills(skills::Origin::Repository(it.id)),
             icon: Icon::Of("book-open"),
             name: it.name,
             about: match on {
@@ -164,17 +164,21 @@ pub fn shared_skills(index: &Index, project: ProjectId) -> Shared {
         let row = connectors::row_of(index, (*id).into())?;
         let about = its_skills(&row)?;
         Some(From {
-            leads_to: LeadsTo::Whose(row.id),
+            leads_to: LeadsTo::Skills(skills::Origin::Connector(row.id)),
             icon: Icon::Site(row.site),
             name: row.name,
             about,
-            kept_in: IN_CONNECTORS,
+            kept_in: IN_SKILLS,
             is_for_every: used_in.group.is_none(),
         })
     });
     let extensions = extensions(index, project).filter_map(|id| {
         let about = its_skills(&connectors::row_of(index, id.into())?)?;
-        Some(from_extension(index, id, about))
+        Some(From {
+            leads_to: LeadsTo::Skills(skills::Origin::Connector(id.into())),
+            kept_in: IN_SKILLS,
+            ..from_extension(index, id, about)
+        })
     });
     let all = repositories.chain(connectors).chain(extensions);
     shared(index, project, all.collect())
