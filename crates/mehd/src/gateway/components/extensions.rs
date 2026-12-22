@@ -101,7 +101,8 @@ pub fn only_the_chosen(state: &mut shared::State, index: &Index, worker: DeviceI
         .filter(|id| state.extensions.contains_key(id))
         .collect();
     for id in not_chosen {
-        let checks = |kept: &Kept| ours_in(&kept.manifest).is_ok_and(|ours| ours.checks);
+        let checks =
+            |kept: &Kept| ours_in(&kept.manifest).is_ok_and(|ours| ours.has_to_be_checked());
         if let Some(kept) = state.extensions.get_mut(&id)
             && !(has_threads && (had_it(&id, kept) || !checks(kept)))
         {

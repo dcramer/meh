@@ -160,6 +160,12 @@ can follow.
 - **An account set up outside meh is the exception,** such as Codex with a company's own provider. That's in `~/.codex/config.toml`,
   so it runs there, and reads the rest of that file and `AGENTS.md` too.
 
+## Handing something to an agent
+
+When meh starts a thread to get something done for the person, it's an `Errand` in `gateway/together/errands.rs`. Say what to do on which
+devices. It writes the prompt, picks the profile and device, and says what the agent may do without asking. From there it's a thread
+like any other.
+
 ## A rule about a thread
 
 | | Goes in |

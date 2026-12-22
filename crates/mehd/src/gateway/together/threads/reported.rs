@@ -188,11 +188,13 @@ pub fn have_changed(core: &mut Core, all: &[Turned]) {
     ring(core, now_ms());
     let mut view = core.view();
     for its in all {
-        let stopped = has_stopped(its.before.as_ref(), &its.now);
-        if let Some(its) = stopped.filter(|its| its.is_current(view.index())) {
-            let extension = its.extension;
+        let Some(its) = has_stopped(view.index(), its.before.as_ref(), &its.now) else {
+            continue;
+        };
+        for device in its.devices {
+            let extension = its.extension.clone();
             let command = for_worker::CheckExtension { extension }.into();
-            view.send(its.device, order::Worker { command });
+            view.send(device, order::Worker { command });
         }
     }
     let put_away = all.iter().filter(|its| its.was_put_away());

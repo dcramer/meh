@@ -138,7 +138,7 @@ impl Shell {
         let since = id.map(|id| (id, since_added(index, id)));
         let name = offer.name.clone();
         let about = match &since {
-            Some((_, SinceAdded::NeedsYou { words, .. })) => words.clone(),
+            Some((_, SinceAdded::NeedsYou(words))) => words.clone(),
             _ => offer.about.clone(),
         };
         let key = |what: &str| SharedString::from(format!("{what}-{}", offer.extension));
@@ -148,12 +148,11 @@ impl Shell {
                 let tick = ui::icon("check").size(px(14.));
                 sign(tick.text_color(look(cx).quiet).into_any_element(), "Added")
             }
-            Some((id, SinceAdded::NeedsYou { only_on, .. })) => {
+            Some((id, SinceAdded::NeedsYou(_))) => {
                 let label = format!("Set up {name}");
                 ui::button_named(key("set-up"), label, "Set up", Weight::Plain, cx)
-                    .on_click(cx.listener(move |shell, _, window, cx| match only_on {
-                        Some(device) => shell.fix_in_dialog(id, device, window, cx),
-                        None => shell.set_up_extension(id, window, cx),
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        shell.set_up_extension(id, window, cx);
                     }))
                     .into_any_element()
             }

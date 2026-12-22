@@ -3,7 +3,7 @@ use meh_link::{
     answer::{Failure, Request as Asks, read},
     api::{
         Endpoint, ForThread, Index, PutAway, Starting, TerminalChunk, What,
-        for_worker::WorkerCommand, order, threads::AsksAThread,
+        extensions::ExtensionThere, for_worker::WorkerCommand, order, threads::AsksAThread,
     },
     place,
     shared::Where,
@@ -59,6 +59,10 @@ impl Says<PutAway> for Option<PutAway> {
     fn says(self) -> PutAway {
         self.unwrap_or_default()
     }
+}
+
+impl Says<()> for Option<ExtensionThere> {
+    fn says(self) {}
 }
 
 impl Says<()> for Option<TerminalChunk> {

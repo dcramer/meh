@@ -13,7 +13,7 @@ const notes = (what) => appendFileSync(join(FOLDER, "log"), `${what}\n`);
 const PLACE = { at: [1, 2, 3], turn: [90, 0, 45], sees: 40 };
 
 const pretendBlender = (...args) => {
-  if (args[0] === "--version") return console.log(`Blender ${process.env.PRETEND_VERSION ?? "5.2.6 LTS"}`);
+  if (args[0] === "--version") return console.log("Blender 5.2.6 LTS");
   if (args.includes("--python-expr")) return console.log(`DRAWS WITH ${process.env.PRETEND_CARD ?? "SOFTWARE"}`);
   notes("blender");
   const say = (what) => writeSync(4, `${JSON.stringify(what)}\n`);
@@ -107,6 +107,7 @@ const tests = () => {
     MEH_CACHE: join(folder, "cache"),
     MEH_SCREEN: join(folder, "screen"),
     MEH_FOR: "run",
+    MEH_PROGRAMS: JSON.stringify({ blender: join(programs, "blender"), uv: join(programs, "uv") }),
     MEH_BLENDER_CARDS: "",
     NODE_TEST_CONTEXT: "",
     PRETEND_FOLDER: folder,
@@ -221,25 +222,21 @@ const tests = () => {
     assert.equal(log().filter((it) => it.startsWith("fetch")).length, 1);
   });
 
-  test("a device says what it lacks", () => {
+  test("a device says if it draws without its graphics card", () => {
     const checked = (more) => {
       const { stdout } = spawnSync(process.execPath, command, { env: { ...environment, MEH_FOR: "check", ...more }, encoding: "utf8" });
       return JSON.parse(stdout);
     };
-    const reads = [programs, ...["blender", "uv"].map((name) => join(programs, name))];
-    assert.deepEqual(checked({}), { ready: true, reads });
+    assert.deepEqual(checked({}), { ready: true });
     const card = join(folder, "card");
     writeFileSync(card, "");
     const withACard = (more) => checked({ MEH_BLENDER_CARDS: card, ...more });
-    assert.deepEqual(withACard({ PRETEND_CARD: "AMD" }), { ready: true, reads });
+    assert.deepEqual(withACard({ PRETEND_CARD: "AMD" }), { ready: true });
     const unused = withACard({});
     assert.deepEqual([unused.ready, unused.but, unused.locked], [true, "Slow without its graphics card", undefined]);
     assert.match(unused.setup, /such as a driver/);
     chmodSync(card, 0o000);
     if (process.getuid() !== 0) assert.equal(withACard({}).locked, card);
-    assert.equal(checked({ PRETEND_VERSION: "5.1.2" }).missing, "Blender 5.2");
-    rmSync(join(programs, "uv"));
-    assert.equal(checked({ PATH: programs }).missing, "uv");
   });
 };
 

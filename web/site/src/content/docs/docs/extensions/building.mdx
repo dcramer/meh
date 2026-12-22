@@ -449,6 +449,7 @@ It gets these as environment variables:
 | `PLUGIN_DATA` | A folder for this thread, to keep things in. meh deletes it once the thread is archived |
 | `MEH_CACHE` | A folder that all threads on this device share, for what it downloads. meh deletes it once the extension is removed |
 | `MEH_SCREEN` | Where it can show [a live screen](#live-screens) |
+| `MEH_PROGRAMS` | Where the [programs it needs](#programs-it-needs) are there, such as `{"blender": "/usr/bin/blender"}` |
 | `MEH_FOR` | `run`, or `check` when meh only asks [if it works there](#checking-a-device) |
 | `MEH_CLEAN_UP` | Set when meh only wants it to [clean up](#cleaning-up) |
 
@@ -461,16 +462,38 @@ It gets these as environment variables:
 The gateway calls it, as it does a [connector](/docs/mcp/), so it needs nothing on a device. The address is `https`, with a public name, no
 port and no `?`. A key can't be in it. If it needs one, give the extension an [account](#account).
 
+### Programs it needs
+
+List them in `programs`, and meh does the rest: it looks for them on each device, compares versions, and says what's missing in the same words
+as for every other extension. **Set up** then hands that to an agent, in one thread for all the devices.
+
+```json
+"api": 6,
+"programs": [
+  { "program": "blender", "app": "Blender", "name": "Blender", "version": "5.2", "from": "https://www.blender.org/download/" },
+  { "program": "uv", "from": "https://docs.astral.sh/uv/" }
+]
+```
+
+| | |
+| --- | --- |
+| `program` | Its name in the `PATH`, or a list if any one of several does. The first names it in `MEH_PROGRAMS` |
+| `app` | What it's called in a Mac's Applications, if it can be there instead. Also a name or a list |
+| `name` | What people call it. Otherwise it's `program` |
+| `version` | The oldest that works. meh runs it with `--version` to find out |
+| `from` | The `https` address where an agent gets it |
+
 ### Checking a device<a id="what-a-device-lacks" />
 
-For a program that depends on something, such as Xcode. With `"checks": true` in `plugin.json`, meh starts it on each device it's meant for, with
+For anything else it depends on, such as a phone to simulate. With `"checks": true` in `plugin.json`, meh starts it on each device it's meant for, with
 `MEH_FOR` set to `check`. There's no thread then, so no `MEH_SCREEN`. It has a minute to print one of these as its last line, and to exit
 without an error:
 
 ```json
 {"ready": true}
-{"missing": "an iOS runtime", "about": "Xcode has no iOS to simulate. One is over 8 GB.", "setup": "`xcodebuild -downloadPlatform iOS` gets it."}
-{"missing": "KVM access", "about": "Android needs it.", "locked": "/dev/kvm"}
+{"missing": "an iOS runtime", "setup": "`xcodebuild -downloadPlatform iOS` gets it, over 8 GB."}
+{"missing": "Xcode's license agreed to", "command": "sudo xcodebuild -license"}
+{"missing": "KVM access", "locked": "/dev/kvm"}
 {"ready": true, "but": "Slow without its graphics card", "locked": "/dev/dri/renderD128"}
 ```
 
@@ -480,11 +503,9 @@ without an error:
 | `but` | With `ready`: what could be better, in a few words of its own. Agents get the tools anyway. 80 characters at most |
 | `reads` | With `ready`: full paths of programs and folders it needs from the device. In a [sandbox](/docs/sandbox/) it can read those too, and little else of yours. 16 at most |
 | `missing` | Agents there don't get the tools, and its page says "Needs an iOS runtime" beside the device. So it has to fit after "needs". 80 characters at most |
-| `about` | What **Set up** says about it, in a sentence or two. 300 characters at most |
-| `yourself` | How somebody gets it without an agent, such as "Install Xcode, and open it once". 80 characters at most |
-| `setup` | What an agent should know to install it. Then **Set up** offers to start one. 2,000 characters at most |
-| `locked` | The full path of something this user may not open, such as a device. meh finds out which group may, and shows the command that joins it, or says that only a restart is missing. If neither helps, an agent gets `setup` |
-| `command` | Instead of `setup`, for anything else that needs a password: one line to copy, 200 characters at most |
+| `setup` | What the agent that **Set up** starts should know to get it. 2,000 characters at most |
+| `command` | One line that needs a password, so the agent asks the person to run it. 200 characters at most |
+| `locked` | The full path of something this user may not open, such as a device. meh finds the command that lets them, or says that only a restart is missing |
 
 If a program notices later that this changed, it sends the same line to `MEH_SCREEN`.
 
@@ -795,7 +816,8 @@ A field that isn't here is refused.
 | `scopes` | Its [scopes](#scopes). Leave it out if it needs none | |
 | `opens` | `"file"` or `"change"`, if its panel should open when one is clicked elsewhere in the app. `at` is then `{ file: "src/a.ts" }` or `{ change: "src/a.ts" }`. A link to a line also gives its `line`: `{ file: "src/a.ts", line: 41 }`. Files and Changes come first while they're on | |
 | `needs` | `"mac"`, if it only works there. Its program then never starts on another system | |
-| `checks` | `true`, if [a device can lack](#checking-a-device) what its program depends on | A program |
+| `programs` | The [programs it needs](#programs-it-needs) on a device | `"api": 6`, a program |
+| `checks` | `true`, if [a device can lack](#checking-a-device) something else that its program depends on | A program |
 | `account` | A service that you [sign in to](#account) | `"api": 2`, or `3` with its `who` or `Basic` |
 | `settings` | `true`, for [a view in Settings](#settings) | `"api": 2`, `account` |
 | `settings_writes` | `true`, if a click in that view [changes something](#settings) at the service | `"api": 3`, `settings` |

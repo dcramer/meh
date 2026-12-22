@@ -61,9 +61,8 @@ const quietly = (asked) => asked?.catch(() => {});
 const run = promisify(execFile);
 const said = ({ stderr, message }) => stderr?.trim() || message;
 const lacks = (missing, fix = {}) => {
-  const { about, locked, setup } = fix;
-  const how = locked ? `${about} The person sees how to change that in Settings, under Extensions.` : setup ? `${setup} Ask the person first.` : (about ?? "");
-  return Object.assign(new Error(`This device needs ${missing}. ${how}`.trim()), { lack: { missing, ...fix } });
+  const how = [`This device needs ${missing}.`, fix.setup, fix.setup && "Ask the person first."];
+  return Object.assign(new Error(how.filter(Boolean).join(" ")), { lack: { missing, ...fix } });
 };
 
 const inPath = (name) =>
@@ -174,23 +173,16 @@ const findAapt2 = (sdk) => {
 };
 
 const NO_SDK = {
-  about: "It needs the Android SDK, the emulator and a system image. That's a few GB.",
-  yourself: "Install Android Studio",
-  setup: "Install the Android SDK command-line tools, `platform-tools`, `emulator`, and a system image, or install Android Studio.",
+  setup: "Install the Android SDK command-line tools, `platform-tools`, `emulator`, and a system image, or install Android Studio. That's a few GB.",
 };
 const NO_ADB = {
-  about: "The Android SDK there has no platform-tools, which bring adb.",
-  yourself: "Get them in Android Studio, in its SDK Manager",
   setup: "`sdkmanager 'platform-tools'` installs adb.",
 };
 const NO_KVM = {
-  about: "The emulator needs KVM, and this computer has it turned off or can't do it.",
-  yourself: "Turn on virtualization in its BIOS or UEFI settings",
+  setup: "Find out if this computer can do virtualization. If it's turned off, the person has to turn it on in its BIOS or UEFI settings.",
 };
-const lockedKvm = (locked) => ({ about: "The emulator needs KVM, and your user can't use it yet.", locked, setup: `The user can't open ${locked}. Find out what would let it.` });
+const lockedKvm = (locked) => ({ locked, setup: `The user can't open ${locked}. Find out what would let it.` });
 const noImage = (abi) => ({
-  about: "The Android SDK there has no system image for this computer. One is about 2 GB.",
-  yourself: "Get one in Android Studio, in its Device Manager",
   setup: `\`sdkmanager 'system-images;android-36;google_apis;${abi}'\` gets one, about 2 GB.`,
 });
 

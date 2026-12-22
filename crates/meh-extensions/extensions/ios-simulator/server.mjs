@@ -71,26 +71,23 @@ const putsUp = async (text) => {
 };
 
 const lacks = (missing, fix = {}) => {
-  const { about, command } = fix;
-  const setup = fix.setup ?? (command && `The person has to run \`${command}\`, since it needs a password.`);
-  const how = fix.setup ? `${setup} Ask the person first.` : (setup ?? about);
-  return Object.assign(new Error([`This device needs ${missing}.`, how].filter(Boolean).join(" ")), { lack: { missing, ...fix, setup } });
+  const { setup, command } = fix;
+  const runs = command && `The person has to run \`${command}\`, since it needs a password.`;
+  const how = [`This device needs ${missing}.`, setup, runs ?? (setup && "Ask the person first.")];
+  return Object.assign(new Error(how.filter(Boolean).join(" ")), { lack: { missing, ...fix } });
 };
 const NO_XCODE = {
-  about: "It needs Xcode, which is in the App Store.",
-  yourself: "Install Xcode, and open it once",
+  setup: "The person has to install Xcode from the App Store on that Mac, and open it once.",
 };
 const NOT_CHOSEN = {
-  about: "Xcode is there, but this Mac uses its command line tools instead. Run this on it.",
+  setup: "Xcode is there, but this Mac uses its command line tools instead.",
   command: "sudo xcode-select -s /Applications/Xcode.app",
 };
 const NOT_AGREED = {
-  about: "Xcode's license has to be agreed to. Run this on that Mac, or open Xcode there once.",
+  setup: "The person has to agree to Xcode's license, there or by opening Xcode once.",
   command: "sudo xcodebuild -license",
 };
 const NO_IOS = {
-  about: "Xcode has no iOS to simulate. One is over 8 GB.",
-  yourself: "Get iOS in Xcode's settings, under Components",
   setup: "`xcodebuild -downloadPlatform iOS` gets it, over 8 GB.",
 };
 

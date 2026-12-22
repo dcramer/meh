@@ -1,6 +1,5 @@
 pub mod devices;
 pub mod drawn;
-pub mod setting_up;
 
 use crate::{
     board::Board,

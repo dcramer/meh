@@ -140,7 +140,7 @@ impl Index {
     }
 
     pub fn states_after(&self, news: &News, now_ms: u64) -> Vec<News> {
-        match could_change_any(news) || extensions::could_change(news) {
+        match could_change_any(news) || extensions::could_change(self, news) {
             true => self.states_that_changed(now_ms),
             false => vec![],
         }

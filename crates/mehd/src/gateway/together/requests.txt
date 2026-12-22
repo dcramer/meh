@@ -58,6 +58,7 @@ POST   /v2/extensions/{extension}/account admin    WriteToAccount
 GET    /v2/extensions/{extension}/account/user admin    GetAccountUser
 DELETE /v2/extensions/{extension}/destination admin    EndDestination
 PUT    /v2/extensions/{extension}/destination admin    SendThreadsTo
+POST   /v2/extensions/{extension}/setup admin    SetUpExtension
 GET    /v2/gateway                      anyone   SeeGateway
 POST   /v2/gateway/expect               app      ExpectGateway
 PUT    /v2/gateway/incoming             ticket   SendGateway any size

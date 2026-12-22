@@ -463,7 +463,7 @@ async fn a_device_is_checked_again_once_the_agent_that_sets_it_up_stops() {
     let sets_up = SetsUp {
         extension: "own:phone".to_owned(),
         installation: None,
-        device: home.near.id,
+        devices: [home.near.id, home.far.id].into(),
     };
     let is_checked = |what: &What| {
         matches!(
@@ -473,21 +473,36 @@ async fn a_device_is_checked_again_once_the_agent_that_sets_it_up_stops() {
                     if its.extension == "own:phone")
         )
     };
-    let says = |home: &Home, runs: bool| {
+    let (main, below) = (home.start.id, ThreadId::made_at(2));
+    let says = |home: &Home, thread, runs: bool| {
         let mut summary = home.its();
-        summary.notes = sets_up.notes();
+        let on = match thread == main {
+            true => {
+                summary.notes = sets_up.notes();
+                &home.near
+            }
+            false => {
+                summary.parent = Some(main);
+                &home.far
+            }
+        };
         summary.pretend("running", runs);
         let report = Report::Thread {
-            thread: home.start.id,
+            thread,
             project: home.start.project,
             summary: Box::new(summary),
         };
-        home.near.reports(&home.gateway, report);
+        on.reports(&home.gateway, report);
     };
-    says(&home, true);
-    assert!(home.near.wasnt_asked(is_checked));
-    says(&home, false);
+    says(&home, main, true);
+    says(&home, below, true);
+    assert!(home.near.wasnt_asked(is_checked) && home.far.wasnt_asked(is_checked));
+    says(&home, below, false);
+    home.far.is_asked(is_checked).await;
+    assert!(home.near.wasnt_asked(is_checked), "it isn't about this one");
+    says(&home, main, false);
     home.near.is_asked(is_checked).await;
-    says(&home, false);
+    home.far.is_asked(is_checked).await;
+    says(&home, main, false);
     assert!(home.near.wasnt_asked(is_checked));
 }

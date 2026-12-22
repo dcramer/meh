@@ -1,6 +1,6 @@
 use super::{
     CloneFolders, Diagnosis, FoundAccount, FoundRepository, FoundServer, Hidden, Moved,
-    TerminalAction, TerminalChunk, Unstarted, profiles::Began,
+    TerminalAction, TerminalChunk, Unstarted, extensions::ExtensionThere, profiles::Began,
 };
 use crate::{answer::requests, build::Build, habitat::HabitatKind, pairing::Bytes, release::name};
 use meh_proto::{
@@ -63,7 +63,7 @@ requests! {
         } => bool;
         CouldHost {} => Moved;
         CanReach { addresses: Vec<String> } => bool;
-        CheckExtension { extension: String } => ();
+        CheckExtension { extension: String } => Option<ExtensionThere>;
         Terminal { terminal: String, action: TerminalAction } => Option<TerminalChunk>;
     }
 }

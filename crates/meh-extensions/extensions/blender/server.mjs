@@ -1,8 +1,8 @@
 import { execFile, spawn } from "node:child_process";
-import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
-import { freemem, homedir } from "node:os";
-import { basename, delimiter, dirname, join, resolve } from "node:path";
+import { freemem } from "node:os";
+import { basename, delimiter, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 
@@ -12,7 +12,6 @@ const ANSWERS_WITHIN_MS = 10_000;
 const DRAWS_WITHIN_MS = 60_000;
 const LOOKS_FOR_A_CARD_MS = 30_000;
 const LEAST_FREE = 2 * 1024 ** 3;
-const LEAST_VERSION = [5, 2];
 const TOOLS = {
   url: "https://projects.blender.org/lab/blender_mcp",
   commit: "dbbf836ad4b1025f14a2b3b504c43903f39e0b04",
@@ -30,40 +29,7 @@ const within = (ms, asked, why) => {
   return Promise.race([asked, isLate]).finally(() => clearTimeout(timer));
 };
 
-const inFolders = (name, more = []) =>
-  [...(process.env.PATH ?? "").split(delimiter), ...more]
-    .filter(Boolean)
-    .map((folder) => join(folder, name))
-    .find(existsSync);
-const inApps = ["/Applications", join(homedir(), "Applications")].map((folder) => join(folder, "Blender.app/Contents/MacOS"));
-
-const lacks = (missing, about, yourself, setup) =>
-  Object.assign(new Error(`This device needs ${missing}. ${setup} Ask the person first.`), {
-    lack: { missing, about, yourself, setup },
-  });
-const NO_BLENDER = [
-  `Blender ${LEAST_VERSION.join(".")}`,
-  "It works without opening a window. The Blender you use yourself isn't touched.",
-  `Install Blender ${LEAST_VERSION.join(".")} or newer`,
-  `Install Blender ${LEAST_VERSION.join(".")} or newer from https://www.blender.org/download/, so that \`blender\` is in the PATH, or in Applications on a Mac.`,
-];
-const NO_UV = [
-  "uv",
-  "It runs the tools that Blender makes for agents, which are written in Python.",
-  "Install uv",
-  "Install uv as https://docs.astral.sh/uv/ says, so that `uv` is in the PATH.",
-];
-
-const found = async () => {
-  const blender = inFolders("blender", process.platform === "darwin" ? inApps : []);
-  if (!blender) throw lacks(...NO_BLENDER);
-  const { stdout } = await run(blender, ["--version"]);
-  const [, major, minor] = stdout.match(/^Blender (\d+)\.(\d+)/m) ?? [];
-  if (!(major > LEAST_VERSION[0] || (major == LEAST_VERSION[0] && minor >= LEAST_VERSION[1]))) throw lacks(...NO_BLENDER);
-  const uv = inFolders("uv");
-  if (!uv) throw lacks(...NO_UV);
-  return { blender, uv };
-};
+const { blender: BLENDER, uv: UV } = JSON.parse(process.env.MEH_PROGRAMS);
 
 const CARDS = "/dev/dri";
 const MAKERS_OF_CARDS = ["0x1002", "0x10de", "0x8086"];
@@ -82,34 +48,25 @@ const isLocked = (card) => {
   }
 };
 const DRAWS_WITH = "import gpu; gpu.init(); print('DRAWS WITH', gpu.platform.device_type_get())";
-const drawsWithout = async (blender) => {
-  const { stdout } = await run(blender, ["--background", "--factory-startup", "--offline-mode", "--python-expr", DRAWS_WITH], {
+const drawsWithout = async () => {
+  const { stdout } = await run(BLENDER, ["--background", "--factory-startup", "--offline-mode", "--python-expr", DRAWS_WITH], {
     env: { ...process.env, BLENDER_USER_RESOURCES: join(data, "blender") },
     timeout: LOOKS_FOR_A_CARD_MS,
   });
   return stdout.includes("DRAWS WITH SOFTWARE");
 };
-const couldBeFaster = async (blender) => {
-  if (!cards.length || !(await quietly(drawsWithout(blender)))) return {};
+const couldBeFaster = async () => {
+  if (!cards.length || !(await quietly(drawsWithout()))) return {};
   const but = "Slow without its graphics card";
-  const slow = "So big scenes are slow, and there's no Materials view.";
-  if (cards.every(isLocked)) return { but, about: `Blender works, but your user can't use the graphics card yet. ${slow}`, locked: cards[0], setup: `The user can't open ${cards[0]}. Find out what would let it.` };
+  if (cards.every(isLocked)) return { but, locked: cards[0], setup: `The user can't open ${cards[0]}. Find out what would let it.` };
   return {
     but,
-    about: `Blender works, but doesn't use the graphics card. ${slow}`,
     setup: `The user may open ${cards.find((card) => !isLocked(card))}, and still Blender draws without the graphics card. Find out why, such as a driver that's missing.`,
   };
 };
 
 if (MEH_FOR === "check") {
-  const works = await found().then(
-    async ({ blender, uv }) => ({ ready: true, ...(await couldBeFaster(blender)), reads: [dirname(realpathSync(blender)), blender, uv] }),
-    (error) => {
-      if (!error.lack) throw error;
-      return error.lack;
-    },
-  );
-  console.log(JSON.stringify(works));
+  console.log(JSON.stringify({ ready: true, ...(await couldBeFaster()) }));
   process.exit();
 }
 
@@ -124,14 +81,14 @@ const freePort = () =>
 
 const port = await freePort();
 
-const fetched = async (uv) => {
+const fetched = async () => {
   const folder = join(cache, `tools-${TOOLS.commit.slice(0, 12)}`);
   if (existsSync(folder)) return folder;
   mkdirSync(cache, { recursive: true });
   const partly = mkdtempSync(join(cache, "partly-"));
   const git = (...args) => run("git", ["-C", partly, ...args], { env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
   const [python, server, packages] = ["python", "mcp", "packages"].map((name) => join(partly, name));
-  const uses = (...args) => run(uv, [...args, "--quiet"], { env: { ...process.env, UV_CACHE_DIR: packages } });
+  const uses = (...args) => run(UV, [...args, "--quiet"], { env: { ...process.env, UV_CACHE_DIR: packages } });
   try {
     await git("init", "-q");
     await git("fetch", "-q", "--depth", "1", TOOLS.url, TOOLS.commit);
@@ -196,7 +153,6 @@ const program = (command, args, how, why) => {
 const screen = connect(MEH_SCREEN);
 const show = (message) => screen.write(`${JSON.stringify(message)}\n`);
 screen.on("error", () => {});
-const showsIfItWorks = (works) => MEH_FOR && show(works);
 
 const NAMES = {
   around: "Around",
@@ -269,19 +225,15 @@ const nowOpen = (its) => {
 if (existsSync(remembers)) file = readFileSync(remembers, "utf8");
 
 const startBlender = async () => {
-  const programs = await found().catch((error) => {
-    if (error.lack) showsIfItWorks(error.lack);
-    throw error;
-  });
-  showsIfItWorks({ ready: true });
+  if (!BLENDER || !UV) throw new Error("This device has no Blender or no uv any more.");
   if (process.platform === "linux" && freemem() < LEAST_FREE) {
     throw new Error("This device has under 2 GB of memory free, which is too little for Blender. Try again later.");
   }
-  const folder = await fetched(programs.uv);
+  const folder = await fetched();
   const temporary = join(data, "tmp");
   mkdirSync(temporary, { recursive: true });
   const { its, why, isGone } = program(
-    programs.blender,
+    BLENDER,
     ["--background", "--factory-startup", "--disable-autoexec", "--offline-mode", "--python-exit-code", "1", "--python", VIEW, "--", join(folder, "addon"), port],
     {
       stdio: ["ignore", "pipe", "pipe", "pipe", "pipe"],
@@ -324,8 +276,7 @@ const startBlender = async () => {
 };
 
 const startTools = async () => {
-  const { uv } = await found();
-  const folder = await fetched(uv);
+  const folder = await fetched();
   const { its, why, isGone } = program(
     join(folder, "python/bin/python"),
     ["-m", "blmcp"],

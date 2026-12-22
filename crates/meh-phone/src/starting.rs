@@ -134,7 +134,7 @@ impl Starting {
             pick: Pick::Project { project: id },
         };
         let profile = self.start.profile.filter(|_| self.start.picked.profile);
-        let chats = compose::usual_chats(index, profile);
+        let chats = recent::chats(index, profile);
         let is_chat = state.is_for_chats(project);
         let no_project = chats.map(|id| row(id, NO_PROJECT.to_owned(), is_chat));
         let real = compose::projects(index).into_iter();

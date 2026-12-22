@@ -1,6 +1,7 @@
 use crate::{
     api::{Index, Listed},
     place,
+    shared::Where,
 };
 use meh_proto::{
     event::ModelChoice,
@@ -31,11 +32,30 @@ pub fn profile(index: &Index, project: ProjectId) -> Option<ProfileId> {
     profiles.find(|profile| place::suits(&index.state, project, *profile))
 }
 
-pub fn profile_for_chats(index: &Index) -> Option<ProfileId> {
+fn profile_for_chats(index: &Index) -> Option<ProfileId> {
     let state = &index.state;
     let chats = yours(index).filter(|listed| state.is_for_chats(listed.project));
     let mut profiles = chats.chain(yours(index)).map(|its| its.summary.profile);
     profiles.find(|id| state.chats_of(*id).is_some() && state.is_on(*id))
+}
+
+pub fn chats(index: &Index, picked: Option<ProfileId>) -> Option<ProjectId> {
+    let state = &index.state;
+    if let Some(its) = picked.and_then(|profile| state.chats_of(profile)) {
+        return Some(its);
+    }
+    let first = state.chats().next()?;
+    let last = profile_for_chats(index);
+    let last = last.and_then(|profile| state.chats_of(profile));
+    let ready = || {
+        let mut profiles = state.profiles.keys();
+        let ready = profiles.find(|id| {
+            let chats = state.chats_of(**id);
+            chats.is_some_and(|its| place::pick(index, its, **id, None, &Where::Anywhere).is_ok())
+        });
+        state.chats_of(*ready?)
+    };
+    last.or_else(ready).or(Some(first))
 }
 
 pub fn each<T: PartialEq>(index: &Index, of: impl Fn(&Listed) -> T) -> Vec<T> {

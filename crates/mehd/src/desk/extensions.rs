@@ -1,5 +1,6 @@
 mod here;
 mod locked;
+mod looking;
 mod tidying;
 
 pub use here::{Here, fits_here, folder_of};
@@ -17,10 +18,14 @@ use crate::{
     worker::WorkerError,
 };
 use meh_proto::{
-    extension::{Checked, Package, SERVERS, Server, Works, in_root, name_of},
+    extension::{
+        Checked, Needed, Ours, PROGRAMS, Package, SERVERS, Server, Works, in_root, lacking,
+        name_of, ours_in,
+    },
     hlc::Stamp,
     id::ThreadId,
 };
+use serde_json::json;
 use std::{
     collections::BTreeMap,
     fs, io,
@@ -56,6 +61,7 @@ pub struct Ready {
     pub data: PathBuf,
     pub cache: PathBuf,
     pub node: PathBuf,
+    pub programs: Vec<Needed>,
 }
 
 impl Ready {
@@ -92,15 +98,41 @@ impl Ready {
         Ok(start)
     }
 
-    async fn check(&self, name: &str) -> Result<Checked, NotChecked> {
+    async fn check(&self, name: &str, ours: &Ours) -> Result<Checked, NotChecked> {
         let answer = search_path::answers_now().await;
         let path = answer.as_ref().map(Answer::variable);
-        let checked = self.run_with(name, path).await?;
+        let checked = self.look(name, ours, path).await?;
         let doubt = answer.as_ref().and_then(Answer::doubt);
         match (&checked.works, doubt) {
             (Works::Missing { .. }, Some(why)) => Err(NotChecked::Unsure(why.to_owned())),
             _ => Ok(checked),
         }
+    }
+
+    async fn look(
+        &self,
+        name: &str,
+        ours: &Ours,
+        path: Option<Variable>,
+    ) -> Result<Checked, String> {
+        let folders = folders_in(path.as_ref().map(|(_, path)| path));
+        let found = looking::places(&ours.programs, &folders);
+        let lacks = looking::lacks(&ours.programs, &found, &folders).await;
+        if !lacks.is_empty() {
+            return Ok(Checked {
+                works: lacking(&lacks),
+                reads: vec![],
+            });
+        }
+        let mut checked = match ours.checks {
+            true => self.run_with(name, path).await?,
+            false => Checked {
+                works: Works::READY,
+                reads: vec![],
+            },
+        };
+        checked.reads.extend(looking::read_by(&found));
+        Ok(checked)
     }
 
     async fn run_with(&self, name: &str, path: Option<Variable>) -> Result<Checked, String> {
@@ -163,13 +195,21 @@ impl Ready {
         ];
         let its = its.map(|(name, value)| (name.to_owned(), value.display().to_string()));
         start.environment.extend(its);
+        let path = folders_in(start.environment.get("PATH"));
+        if !self.programs.is_empty() {
+            let found = json!(looking::places(&self.programs, &path)).to_string();
+            start.environment.insert(PROGRAMS.to_owned(), found);
+        }
         if let Some(bin) = self.node.parent().filter(|bin| bin.is_absolute()) {
-            let path = start.environment.remove("PATH");
-            let path = path.or_else(|| std::env::var("PATH").ok());
-            let path = format!("{}:{}", bin.display(), path.unwrap_or_default());
+            let path = format!("{}:{path}", bin.display());
             start.environment.insert("PATH".to_owned(), path);
         }
     }
+}
+
+fn folders_in(path: Option<&String>) -> String {
+    let own = || std::env::var("PATH").unwrap_or_default();
+    path.cloned().unwrap_or_else(own)
 }
 
 impl Desk {
@@ -195,11 +235,13 @@ impl Desk {
                 (data, all.join(CACHE).join(folder))
             }
         };
+        let programs = ours_in(&package.manifest)?.programs;
         let ready = Ready {
             root,
             data,
             cache,
             node,
+            programs,
         };
         ready.unpack(package).await?;
         Ok(ready)
@@ -219,10 +261,11 @@ impl Desk {
 
     async fn run_check(
         &self,
-        id: &str,
-        mark: &str,
+        wanted: &here::Wanted,
         package: &Package,
+        ours: Ours,
     ) -> Result<Checked, NotChecked> {
+        let (id, mark) = (&*wanted.id, &*wanted.mark);
         let (all, name) = (self.home().extensions(), name_of(id));
         let cache = all.join(CACHE).join(here::folder_of(&self.state(), id));
         let ready = Ready {
@@ -234,9 +277,10 @@ impl Desk {
             data: cache.clone(),
             cache,
             node: self.0.catalog.node().await?,
+            programs: ours.programs.clone(),
         };
         ready.unpack(package.clone()).await?;
-        ready.check(name).await
+        ready.check(name, &ours).await
     }
 }
 
@@ -280,7 +324,6 @@ pub(super) fn within(folder: &Path) -> io::Result<Vec<(String, PathBuf)>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn only_the_files_it_names_are_written() {
@@ -319,6 +362,7 @@ mod tests {
             data,
             cache,
             node,
+            programs: vec![],
         };
         let start = ready.starts("toy", None, Environment::new()).unwrap();
         let its = Path::new(&start.environment["npm_config_cache"]);

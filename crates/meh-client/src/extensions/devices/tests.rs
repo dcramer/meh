@@ -1,19 +1,11 @@
 use super::*;
-use crate::extensions::setting_up::{Begins, sets_up};
 use meh_link::{
-    api::{
-        WorkerInfo,
-        extensions::{ExtensionThere, SetsUp},
-    },
+    api::{WorkerInfo, extensions::ExtensionThere},
     keys::DeviceKey,
     pairing::DeviceKind,
-    shared::{Device as Paired, Profile, Project, setting::Setting as _},
+    shared::{Device as Paired, setting::Setting as _},
 };
-use meh_proto::{
-    extension::{Fix, Kept, Lack, Package, Works},
-    id::{ProfileId, ProjectId},
-    profile::{Account, Harness},
-};
+use meh_proto::extension::{Fix, Kept, Lack, Package, Works};
 use serde_json::{Value, json};
 
 const PHONE: &str = "own:phone";
@@ -231,6 +223,10 @@ fn a_device_says_what_it_lacks_and_is_only_loud_if_you_picked_it() {
     assert_eq!(bench.rows(), quiet);
     assert_eq!(once_added(&bench.index, Bench::id()), OnceAdded::SetsUp);
     assert!(works_somewhere(&bench.index, Bench::id()));
+    let could = |bench: &Bench| Where::of(&bench.index, Bench::id()).unwrap().could_set_up();
+    assert!(could(&bench));
+    bench.only(&["atlas", "mini"]);
+    assert!(!could(&bench), "an agent can't do what's left");
     bench.only(&["atlas", "forge"]);
     let loud = [
         "[x] atlas Ready",
@@ -262,9 +258,6 @@ fn one_that_works_but_could_be_better_says_so_quietly() {
     assert_eq!(bench.rows(), rows);
     assert_eq!(bench.list(), "atlas and forge");
     assert!(works_somewhere(&bench.index, Bench::id()));
-    let its = |name| lacks(&bench.index, Bench::id(), bench.device(name)).unwrap();
-    assert!(its("atlas").works);
-    assert_eq!(its("atlas").about, "It works. Slow without its card.");
 
     let alone = Bench::new(&[("atlas", "linux", slow(an_agent_can()))]);
     assert_eq!(once_added(&alone.index, Bench::id()), OnceAdded::SetsUp);
@@ -285,10 +278,12 @@ fn a_check_that_failed_says_so_and_one_thats_away_is_quiet() {
     bench.index.workers.get_mut(&forge).unwrap().online = false;
     let rows = [
         "[x] atlas Couldn't check: it took too long (Check)",
-        "[x] forge Needs KVM (Set up)",
+        "[x] forge Needs KVM",
     ];
     assert_eq!(bench.rows(), rows);
     assert_eq!(bench.list(), "atlas");
+    let its = Where::of(&bench.index, Bench::id()).unwrap();
+    assert!(!its.could_set_up(), "nobody is there to do it");
 }
 
 #[test]
@@ -305,66 +300,13 @@ fn every_tag_of_a_device_can_be_picked_but_not_an_extensions_own() {
 }
 
 #[test]
-fn an_agent_sets_up_a_device_in_a_thread_there_that_says_what_its_for() {
-    let mut bench = Bench::new(&[("forge", "linux", missing("KVM", an_agent_can()))]);
-    let forge = bench.device("forge");
-    let begins = |index: &Index| sets_up(index, Bench::id(), forge, 5);
-    assert_eq!(begins(&bench.index), Begins::NoProfile);
-    let chats = Project {
-        is_for_chats: true,
-        ..Project::default()
-    };
-    let project = ProjectId::made_at(1);
-    bench.index.state.projects.insert(project, chats);
-    let its = bench.index.workers.get_mut(&forge).unwrap();
-    its.projects.has = [project].into();
-    assert_eq!(begins(&bench.index), Begins::NoProfile, "nobody to do it");
-    let profile = Profile {
-        name: "Work".into(),
-        harness: Harness::Codex,
-        account: Account::key("sk-good-4f2a"),
-        group: None,
-    };
-    let its = ProfileId::made_at(1);
-    bench.index.state.profiles.insert(its, profile);
-    let on_it = bench.index.workers.get_mut(&forge).unwrap();
-    on_it.agents.profiles = [its].into();
-    let Begins::Starts(start) = begins(&bench.index) else {
-        panic!("{:?}", begins(&bench.index));
-    };
-    assert_eq!(start.title.as_deref(), Some("Set up Phone"));
-    let its = SetsUp::noted(&start.notes).unwrap();
-    assert_eq!((&*its.extension, its.device), (PHONE, forge));
-    let words = format!("{:?}", start.content);
-    assert!(words.contains("It needs KVM") && words.contains("Run the installer."));
-    assert!(words.contains("Ask me before you install"));
-
-    let its = bench.index.workers.get_mut(&forge).unwrap();
-    let there = its.extensions.checked.as_mut().unwrap();
-    there.get_mut(PHONE).unwrap().works = slow(an_agent_can());
-    let Begins::Starts(start) = begins(&bench.index) else {
-        panic!("{:?}", begins(&bench.index));
-    };
-    let words = format!("{:?}", start.content);
-    assert!(words.contains("It works, but this could be better: Slow without its card."));
-
-    let its = bench.index.workers.get_mut(&forge).unwrap();
-    let there = its.extensions.checked.as_mut().unwrap();
-    there.get_mut(PHONE).unwrap().works = Works::READY;
-    assert!(matches!(begins(&bench.index), Begins::Cant(_)));
-}
-
-#[test]
 fn right_after_its_added_it_checks_then_works_or_says_what_it_needs() {
     let lacks = || missing("Xcode", an_agent_can());
     let since = |bench: &Bench| since_added(&bench.index, Bench::id());
     let mut bench = Bench::new(&[("mini", "macos", lacks())]);
-    let needs = |words: &str, only_on| SinceAdded::NeedsYou {
-        words: words.to_owned(),
-        only_on,
-    };
+    let needs = |words: &str| SinceAdded::NeedsYou(words.to_owned());
     let mini = bench.device("mini");
-    assert_eq!(since(&bench), needs("Needs Xcode", Some(mini)));
+    assert_eq!(since(&bench), needs("Needs Xcode"));
 
     let its = &mut bench.index.workers.get_mut(&mini).unwrap().extensions;
     let checked = its.checked.replace([].into());
@@ -376,7 +318,7 @@ fn right_after_its_added_it_checks_then_works_or_says_what_it_needs() {
     assert_eq!(since(&bench), SinceAdded::Works);
 
     let both = Bench::new(&[("mini", "macos", lacks()), ("studio", "macos", lacks())]);
-    assert_eq!(since(&both), needs("Needs setup", None));
+    assert_eq!(since(&both), needs("Needs setup"));
     let one = Bench::new(&[
         ("mini", "macos", lacks()),
         ("studio", "macos", Works::READY),

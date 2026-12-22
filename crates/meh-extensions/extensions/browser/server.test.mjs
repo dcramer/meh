@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer as createSite } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { createInterface } from "node:readline";
 import { after, before, test } from "node:test";
 
@@ -64,6 +64,14 @@ const pretendTools = (endpoint) => {
   });
 };
 
+const programs = () => {
+  const { extensions } = JSON.parse(readFileSync(join(import.meta.dirname, "plugin.json"), "utf8"));
+  const [{ program, app }] = extensions["tools.meh"].programs;
+  const inPath = program.flatMap((name) => process.env.PATH.split(delimiter).map((folder) => join(folder, name)));
+  const apps = app.map((name) => `/Applications/${name}.app/Contents/MacOS/${name}`);
+  return JSON.stringify({ [program[0]]: [...inPath, ...apps].find((path) => existsSync(path)) });
+};
+
 const tests = () => {
   const folder = mkdtempSync(join(tmpdir(), "meh-browser-"));
   const said = [];
@@ -83,7 +91,7 @@ const tests = () => {
     await new Promise((done) => listening.listen(join(folder, "screen"), done));
     const connected = new Promise((done) => listening.once("connection", done));
     server = spawn(process.execPath, [join(import.meta.dirname, "server.mjs"), process.execPath, import.meta.filename, "tools"], {
-      env: { ...process.env, npm_config_registry: "http://127.0.0.1:1/", NODE_TEST_CONTEXT: "", PLUGIN_DATA: folder, MEH_SCREEN: join(folder, "screen") },
+      env: { ...process.env, npm_config_registry: "http://127.0.0.1:1/", NODE_TEST_CONTEXT: "", PLUGIN_DATA: folder, MEH_SCREEN: join(folder, "screen"), MEH_PROGRAMS: programs() },
       stdio: ["pipe", "pipe", "inherit"],
     });
     let begun = "";

@@ -90,7 +90,9 @@ async fn a_shell_that_cant_answer_is_a_problem_until_it_can() {
 
     let folder = place.folder.join("new");
     std::fs::create_dir(&folder).unwrap();
-    std::fs::write(folder.join("wheel"), "").unwrap();
+    let wheel = folder.join("wheel");
+    std::fs::write(&wheel, "#!/bin/sh\necho wheel 2.1\n").unwrap();
+    std::fs::set_permissions(&wheel, std::fs::Permissions::from_mode(0o755)).unwrap();
     std::fs::write(&profile, format!("PATH=\"{}:$PATH\"\n", folder.display())).unwrap();
     place.start_a_thread("Look again", "Again").await;
     let is_fine = |said: &Said| said.json()[0]["problems"] == json!([]);
@@ -106,20 +108,15 @@ fn toy_in(index: &Index) -> ExtensionThere {
 }
 
 fn needs_a_wheel() -> Package {
-    let looks = r#"
-IFS=:
-for folder in $PATH; do
-  [ ! -e "$folder/wheel" ] || { echo '{"ready": true}'; exit; }
-done
-echo '{"missing": "a wheel"}'
-"#;
-    let its = json!({"command": "sh", "args": ["${PLUGIN_ROOT}/toy.sh"]});
+    let its = json!({"command": "node", "args": ["${PLUGIN_ROOT}/toy.mjs"]});
     let servers = json!({"mcpServers": {"toy": its}}).to_string();
-    let manifest = json!({"name": "toy", "extensions": {"tools.meh": {"api": 1, "checks": true}}});
+    let wheel = json!({"program": "wheel", "version": "2.0", "from": "https://example.com/wheel"});
+    let ours = json!({"api": 6, "programs": [wheel]});
+    let manifest = json!({"name": "toy", "extensions": {"tools.meh": ours}});
     Package {
         files: [
             (SERVERS.to_owned(), servers.into()),
-            ("toy.sh".to_owned(), looks.into()),
+            ("toy.mjs".to_owned(), "".into()),
         ]
         .into(),
         ..Package::new(manifest.to_string(), "")

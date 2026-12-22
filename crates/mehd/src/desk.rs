@@ -1501,11 +1501,17 @@ impl Desk {
                 })
                 .await
             }
-            WorkerCommand::CheckExtension(check) => answer_now(check, |its| {
-                let desk = self.clone();
-                tokio::spawn(async move { desk.check_extension(&its.extension, true).await });
-                fine(())
-            }),
+            WorkerCommand::CheckExtension(check) => {
+                answer(check, async |its| {
+                    let desk = self.clone();
+                    let checks = async move {
+                        desk.check_extension(&its.extension, true).await;
+                        desk.extension_there(&its.extension)
+                    };
+                    fine(tokio::spawn(checks.in_current_span()).await.map_err(say)?)
+                })
+                .await
+            }
             WorkerCommand::Terminal(terminal) => {
                 answer(terminal, |its| self.terminal(its.terminal, its.action)).await
             }

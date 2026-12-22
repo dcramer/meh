@@ -12,7 +12,7 @@ use meh_client::{
     system::{System, device_icon},
 };
 use meh_link::api::settings::Change;
-use meh_proto::{extension::ExtensionId, id::DeviceId};
+use meh_proto::extension::ExtensionId;
 
 const LONGEST: Pixels = px(230.);
 const SHORTEST_NAME: Pixels = px(110.);
@@ -211,7 +211,7 @@ impl Shell {
             Does::Nothing => return None,
             Does::SetUp => button("Set up", format!("Set up {name}"), cx)
                 .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.fix_in_dialog(id, on, window, cx);
+                    shell.set_up_extension(id, window, cx);
                 }))
                 .into_any_element(),
             Does::Open(thread) => button("Open", format!("Open the thread on {name}"), cx)
@@ -238,9 +238,5 @@ impl Shell {
                     .into_any_element()
             }
         })
-    }
-
-    pub(super) fn is_online(&self, device: DeviceId, cx: &App) -> bool {
-        self.hub.read(cx).index.device(device).is_there()
     }
 }

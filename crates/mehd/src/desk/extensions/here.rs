@@ -31,10 +31,10 @@ struct Record {
 type Records = BTreeMap<String, Record>;
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
-struct Wanted {
-    id: String,
+pub(super) struct Wanted {
+    pub(super) id: String,
     installation: Option<String>,
-    mark: String,
+    pub(super) mark: String,
 }
 
 pub struct Here {
@@ -100,7 +100,7 @@ impl Here {
     pub fn in_use(&self, state: &State) -> BTreeMap<String, Package> {
         let on = state.extensions.keys().filter_map(|id| {
             let (newest, ours) = kept(state, id)?;
-            let package = match ours.checks {
+            let package = match ours.has_to_be_checked() {
                 true => self.record(state, id)?.package,
                 false => newest,
             };
@@ -194,7 +194,7 @@ impl Desk {
     fn unchecked(&self, state: &State) -> Vec<Wanted> {
         let wanted = state.extensions.keys().filter_map(|id| {
             let (package, ours) = kept(state, id)?;
-            ours.checks.then(|| Wanted {
+            ours.has_to_be_checked().then(|| Wanted {
                 id: id.clone(),
                 installation: state.installation(id),
                 mark: package.mark(),
@@ -245,10 +245,15 @@ impl Desk {
         self.tell_extensions();
     }
 
+    pub fn extension_there(&self, id: &str) -> Option<ExtensionThere> {
+        self.0.here.there().remove(id)
+    }
+
     pub async fn check_extension(&self, id: &str, again: bool) {
         let _only_one = self.0.here.one_at_a_time.lock().await;
         let state = self.state();
-        let Some((package, Ours { checks: true, .. })) = kept(&state, id) else {
+        let kept = kept(&state, id).filter(|(_, ours)| ours.has_to_be_checked());
+        let Some((package, ours)) = kept else {
             return;
         };
         let wanted = Wanted {
@@ -261,7 +266,7 @@ impl Desk {
             return;
         }
         self.is_checked(id, Check::Running);
-        let checked = self.run_check(&wanted.id, &wanted.mark, &package).await;
+        let checked = self.run_check(&wanted, &package, ours).await;
         let checked = match checked {
             Ok(checked) => self.now_works(&wanted, package, checked),
             Err(NotChecked::Failed(why)) => Err(why),

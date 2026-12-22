@@ -14,7 +14,7 @@ use crate::shared::{
 };
 use meh_proto::{
     extension::{self, Brings, ExtensionId, Kept, Package, Works, is_own},
-    id::{ClickId, DeviceId},
+    id::{ClickId, DeviceId, ProfileId, ThreadId},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -178,6 +178,32 @@ pub struct CheckExtension {
 
 endpoint!(CheckExtension:
     POST "/v2/devices/{device}/extensions/{extension}/check" (device, extension), Admin => ()
+);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetUpExtension {
+    pub extension: ExtensionId,
+    pub thread: ThreadId,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum SetupBegun {
+    Started {
+        thread: ThreadId,
+    },
+    Ready,
+    SignsIn {
+        device: DeviceId,
+        profile: ProfileId,
+    },
+    NoProfile {
+        device: DeviceId,
+    },
+}
+
+endpoint!(SetUpExtension:
+    POST "/v2/extensions/{extension}/setup" (extension), Admin => SetupBegun
 );
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -370,7 +370,7 @@ mod tests {
     use base64::{Engine, engine::general_purpose::STANDARD};
 
     const EXTENSION: &str =
-        include_str!("../../../../meh-extensions/extensions/browser/server.mjs");
+        include_str!("../../../../meh-extensions/extensions/browser/plugin.json");
 
     #[test]
     fn it_finds_the_browsers_the_extension_finds() {

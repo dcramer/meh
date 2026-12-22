@@ -392,7 +392,8 @@ const tests = () => {
     assert.equal(check({ ANDROID_HOME: join(folder, "none"), ANDROID_SDK_ROOT: "", PATH: "/nonexistent" }).missing, "the Android SDK");
     if (process.platform === "linux") {
       const off = check({ MEH_ANDROID_KVM: join(folder, "no-kvm") });
-      assert.deepEqual([off.missing, off.setup, off.command], ["KVM", undefined, undefined]);
+      assert.deepEqual([off.missing, off.command], ["KVM", undefined]);
+      assert.match(off.setup, /BIOS/);
       chmodSync(kvm, 0o000);
       const found = check();
       chmodSync(kvm, 0o666);

@@ -232,25 +232,6 @@ pub fn likely_project(
     }
 }
 
-pub fn usual_chats(index: &Index, picked: Option<ProfileId>) -> Option<ProjectId> {
-    let state = &index.state;
-    if let Some(its) = picked.and_then(|profile| state.chats_of(profile)) {
-        return Some(its);
-    }
-    let first = state.chats().next()?;
-    let last = recent::profile_for_chats(index);
-    let last = last.and_then(|profile| state.chats_of(profile));
-    let ready = || {
-        let mut profiles = state.profiles.keys();
-        let ready = profiles.find(|id| {
-            let chats = state.chats_of(**id);
-            chats.is_some_and(|its| place::pick(index, its, **id, None, &Where::Anywhere).is_ok())
-        });
-        state.chats_of(*ready?)
-    };
-    last.or_else(ready).or(Some(first))
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fit {
     Full,
@@ -777,7 +758,7 @@ mod tests {
         let work = add_profile(&mut bench, 2, "Work");
         let of_work = bench.index.state.profiles.get_mut(&work).unwrap();
         of_work.group = Some("Work".into());
-        assert_eq!(usual_chats(&bench.index, Some(home)), None);
+        assert_eq!(recent::chats(&bench.index, Some(home)), None);
         let (own, of_work) = (bench.chats_in(None), bench.chats_in(Some("Work")));
         let info = WorkerInfo {
             online: true,
@@ -793,7 +774,7 @@ mod tests {
         };
         let laptop = add_computer(&mut bench, "laptop", info);
 
-        let usual = |picked| usual_chats(&bench.index, picked);
+        let usual = |picked| recent::chats(&bench.index, picked);
         assert_eq!(usual(Some(home)), Some(own));
         assert_eq!(usual(Some(work)), Some(of_work));
         assert_eq!(usual(None), Some(of_work), "only Work is signed in");

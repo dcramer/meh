@@ -1,4 +1,4 @@
-use meh_proto::extension::{Fix, Works};
+use meh_proto::extension::{Fix, Lack, Works};
 use rustix::process::getuid;
 use std::{fs, os::unix::fs::MetadataExt as _, path::Path};
 
@@ -14,14 +14,24 @@ enum WayIn {
     Unknown,
 }
 
-pub fn with_a_way_in(mut works: Works) -> Works {
-    if let Some(fix) = works.fix_mut()
-        && let Some(path) = fix.locked.take()
-    {
-        let way = way_into(&path);
-        *fix = says(std::mem::take(fix), &way, &path);
+pub fn with_a_way_in(works: Works) -> Works {
+    match works {
+        Works::Missing { what, fix } => {
+            let Lack { what, fix } = opened(Lack { what, fix }, "a restart");
+            Works::Missing { what, fix }
+        }
+        Works::Ready { but } => Works::Ready {
+            but: but.map(|but| opened(but, "Better after a restart")),
+        },
+        Works::Unknown => Works::Unknown,
     }
-    works
+}
+
+fn opened(mut lack: Lack, once_joined: &str) -> Lack {
+    match lack.fix.locked.take() {
+        Some(path) => says(lack, &way_into(&path), &path, once_joined),
+        None => lack,
+    }
 }
 
 fn name_of(uid: u32, users: &str) -> Option<&str> {
@@ -62,29 +72,30 @@ fn way_in(gid: u32, mode: u32, groups: &str, user: Option<&str>) -> WayIn {
     }
 }
 
-fn says(fix: Fix, way: &WayIn, path: &Path) -> Fix {
-    let and = |more: &str| {
-        let about = fix.about.as_deref().unwrap_or_default();
-        Some(format!("{about} {more}").trim().to_owned())
-    };
+fn says(lack: Lack, way: &WayIn, path: &Path, once_joined: &str) -> Lack {
+    let Lack { what, fix } = lack;
+    let path = path.display();
     match way {
-        WayIn::Join(group) => Fix {
-            about: and("Run this on that computer, then restart it."),
-            command: Some(format!("sudo usermod -aG {group} $USER")),
-            setup: None,
-            ..fix
+        WayIn::Join(group) => Lack {
+            what,
+            fix: Fix {
+                setup: Some(format!(
+                    "This user can't open {path}. The command lets it, once the device restarted."
+                )),
+                command: Some(format!("sudo usermod -aG {group} $USER")),
+                locked: None,
+            },
         },
-        WayIn::Restart => Fix {
-            about: and("Access is set up. Restart that computer to finish."),
-            setup: None,
-            ..fix
+        WayIn::Restart => Lack {
+            what: once_joined.to_owned(),
+            fix: Fix::default(),
         },
         WayIn::Unknown => {
-            let path = path.display();
             let setup = format!("This user can't open {path}. Find out what would let it.");
-            Fix {
-                setup: Some(fix.setup.unwrap_or(setup)),
-                ..fix
+            let setup = Some(fix.setup.unwrap_or(setup));
+            Lack {
+                what,
+                fix: Fix { setup, ..fix },
             }
         }
     }
@@ -118,28 +129,21 @@ mod tests {
 
     #[test]
     fn a_command_is_only_given_where_it_helps() {
-        let fix = || Fix {
-            about: Some("Your user can't use the card yet.".to_owned()),
-            ..Fix::default()
+        let slow = || Lack {
+            what: "Slow".to_owned(),
+            fix: Fix::default(),
         };
         let path = Path::new("/dev/dri/renderD128");
-        let join = says(fix(), &WayIn::Join("render".to_owned()), path);
-        let command = join.command.as_deref();
-        assert_eq!(command, Some("sudo usermod -aG render $USER"));
-        let about = "Your user can't use the card yet. Run this on that computer, then restart it.";
-        assert_eq!(join.about.as_deref(), Some(about));
+        let says = |way| says(slow(), &way, path, "Better after a restart");
+        let join = says(WayIn::Join("render".to_owned())).fix.for_an_agent();
+        assert!(join.unwrap().contains("`sudo usermod -aG render $USER`"));
 
-        let restart = says(fix(), &WayIn::Restart, path);
-        assert_eq!((&restart.command, &restart.setup), (&None, &None));
-        assert!(
-            restart
-                .about
-                .unwrap()
-                .ends_with("Restart that computer to finish.")
-        );
+        let restart = says(WayIn::Restart);
+        assert_eq!(restart.what, "Better after a restart");
+        assert_eq!(restart.fix.for_an_agent(), None, "an agent can't do it");
 
-        let unknown = says(fix(), &WayIn::Unknown, path);
-        assert_eq!((unknown.command, unknown.about), (None, fix().about));
+        let unknown = says(WayIn::Unknown).fix;
+        assert_eq!(unknown.command, None);
         assert!(unknown.setup.unwrap().contains("/dev/dri/renderD128"));
     }
 }

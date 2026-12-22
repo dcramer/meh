@@ -20,8 +20,8 @@ use crate::{
 use meh_link::{
     answer::{Failure, FailureKind, read},
     api::{
-        Commits, HeldMessage, StartThread, Starting, What, WorkerInfo, agents, extensions::SetsUp,
-        order, parcels::Parcel, threads::StartedThread,
+        Commits, HeldMessage, StartThread, Starting, What, WorkerInfo, agents, order,
+        parcels::Parcel, threads::StartedThread,
     },
     habitat::{HabitatKind, Wanted},
     place::{self, NotPlaced, Why},
@@ -90,10 +90,6 @@ fn places(
             (device, habitat_on(device))
         }
         None => {
-            if let Some(its) = SetsUp::noted(&start.notes) {
-                let may = its.may_start(index, start.id);
-                may.map_err(Failure::from)?;
-            }
             let picked = place::pick_to_live_in(
                 index,
                 (start.project, wanted),

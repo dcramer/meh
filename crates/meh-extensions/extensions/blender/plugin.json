@@ -5,7 +5,11 @@
   "homepage": "https://meh.tools/docs/extensions/blender/",
   "extensions": {
     "tools.meh": {
-      "api": 1,
+      "api": 6,
+      "programs": [
+        { "program": "blender", "app": "Blender", "name": "Blender", "version": "5.2", "from": "https://www.blender.org/download/" },
+        { "program": "uv", "from": "https://docs.astral.sh/uv/" }
+      ],
       "checks": true,
       "screens": { "name": "Blender", "icon": "box" }
     },

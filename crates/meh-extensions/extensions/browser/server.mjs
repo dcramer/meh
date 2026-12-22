@@ -1,8 +1,7 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { connect, createServer } from "node:net";
-import { homedir } from "node:os";
-import { delimiter, join } from "node:path";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 
 const IDLE_MS = 10 * 60 * 1000;
@@ -13,16 +12,6 @@ const LONGEST_NAME = 40;
 const LONGEST_FACT = 1000;
 const IS_MAC = process.platform === "darwin";
 const SIZE = { width: 1280, height: 800 };
-const NAMES = [
-  "google-chrome-stable",
-  "google-chrome",
-  "microsoft-edge-stable",
-  "microsoft-edge",
-  "brave-browser",
-  "chromium",
-  "chromium-browser",
-];
-const APPS = ["Google Chrome", "Microsoft Edge", "Brave Browser", "Chromium"];
 const CODES = {
   Backspace: 8,
   Tab: 9,
@@ -382,26 +371,7 @@ const itsSource = function () {
 const data = process.env.PLUGIN_DATA;
 const [command, ...args] = process.argv.slice(2);
 
-const found = () => {
-  if (IS_MAC) {
-    const folders = ["/Applications", join(homedir(), "Applications")];
-    const all = APPS.flatMap((app) => folders.map((folder) => join(folder, `${app}.app/Contents/MacOS/${app}`)));
-    return all.find(existsSync);
-  }
-  const folders = process.env.PATH.split(delimiter);
-  return NAMES.flatMap((name) => folders.map((folder) => join(folder, name))).find(existsSync);
-};
-
-const LACK = {
-  missing: "Chrome",
-  about: "It needs Chrome. Edge, Brave and Chromium work too.",
-  yourself: "Install Chrome",
-  setup: "Install Google Chrome or Chromium. Edge and Brave work too.",
-};
-if (process.env.MEH_FOR === "check") {
-  console.log(JSON.stringify(found() ? { ready: true } : LACK));
-  process.exit();
-}
+const [CHROME] = Object.values(JSON.parse(process.env.MEH_PROGRAMS));
 
 const freePort = () =>
   new Promise((done, failed) => {
@@ -418,7 +388,6 @@ const at = `http://127.0.0.1:${port}`;
 const screen = connect(process.env.MEH_SCREEN);
 const show = (message) => screen.write(`${JSON.stringify(message)}\n`);
 screen.on("error", () => {});
-const showsIfItWorks = (works) => process.env.MEH_FOR && show(works);
 
 let chrome;
 const pages = new Map();
@@ -809,13 +778,11 @@ const goesOn = (link, page) => {
 };
 
 const start = async () => {
-  const program = found();
-  showsIfItWorks(program ? { ready: true } : LACK);
-  if (!program) throw new Error(`This device has no ${LACK.missing}. ${LACK.setup} Ask the person before you install one.`);
+  if (!CHROME) throw new Error("This device has no Chrome any more.");
   const profile = join(data, "profile");
   mkdirSync(profile, { recursive: true });
   const its = spawn(
-    program,
+    CHROME,
     [
       "--headless=new",
       `--remote-debugging-port=${port}`,

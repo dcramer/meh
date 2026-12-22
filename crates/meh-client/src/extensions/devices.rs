@@ -10,7 +10,7 @@ use meh_link::{
     place::could_be_picked_by_tag,
 };
 use meh_proto::{
-    extension::{ExtensionId, Fix, Needs, ours_in},
+    extension::{ExtensionId, Needs, ours_in},
     id::{DeviceId, ThreadId},
 };
 use std::collections::BTreeSet;
@@ -237,6 +237,11 @@ impl Where {
         })
     }
 
+    pub fn could_set_up(&self) -> bool {
+        let mut ticked = self.devices.iter().filter(|its| its.ticked == Some(true));
+        ticked.any(|its| its.does == Does::SetUp)
+    }
+
     pub fn ticks(&self, id: ExtensionId, device: DeviceId, on: bool) -> Change {
         let ticked = self.devices.iter().filter(|its| its.ticked == Some(true));
         Change::ExtensionDevice {
@@ -278,12 +283,12 @@ fn on_a_device(
         Some((SetupIs::Stopped, _)) | None => {}
     }
     match &its.is {
-        ExtensionOn::Lacks { what, fix } => {
+        ExtensionOn::Lacks { what, .. } => {
             let says = Says::new(stuck, format!("Needs {what}"));
-            let does = match (fix.is_none(), is_away) {
-                (false, _) => Does::SetUp,
-                (true, false) => Does::CheckAgain,
-                (true, true) => Does::Nothing,
+            let does = match its.is.could_be_set_up() {
+                _ if is_away => Does::Nothing,
+                Some(_) => Does::SetUp,
+                None => Does::CheckAgain,
             };
             (says, does)
         }
@@ -295,54 +300,16 @@ fn on_a_device(
         ExtensionOn::CantRun { why } => (Says::quietly(why), Does::Nothing),
         ExtensionOn::Ready { but } => match (&its.check, but) {
             (Check::Failed { why }, _) => couldnt(why),
-            (_, Some(but)) if but.fix.is_none() => (Says::quietly(&but.what), Does::Nothing),
-            (_, Some(but)) => (Says::quietly(&but.what), Does::SetUp),
+            (_, Some(but)) => {
+                let could_be = its.is.could_be_set_up().filter(|_| !is_away);
+                let does = could_be.map_or(Does::Nothing, |_| Does::SetUp);
+                (Says::quietly(&but.what), does)
+            }
             (_, None) => (Says::quietly("Ready"), Does::Nothing),
         },
         ExtensionOn::Unknown if is_away => (Says::quietly("Offline"), Does::Nothing),
         ExtensionOn::Unknown | ExtensionOn::NotChosen => (Says::quietly(""), Does::Nothing),
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Lacks {
-    pub works: bool,
-    pub about: String,
-    pub fix: Fix,
-    pub at_it: Option<(ThreadId, Says)>,
-    pub couldnt_check: Option<String>,
-}
-
-pub fn lacks(index: &Index, id: ExtensionId, device: DeviceId) -> Option<Lacks> {
-    let state = index.extension(id.as_str());
-    let its = state.on.get(&device)?;
-    let (what, fix) = its.is.could_be_fixed()?;
-    let begun = || set_up_by(index, id.as_str()).remove(&device);
-    let at_it = its.setting_up.or_else(begun);
-    let at_it = at_it.map(|it| {
-        let says = match it.is {
-            SetupIs::Working => Says::new(Mark::Working, "An agent is on it"),
-            SetupIs::NeedsYou => Says::new(Mark::NeedsYou, "The agent needs you"),
-            SetupIs::Stopped => Says::quietly("The agent stopped"),
-        };
-        (it.thread, says)
-    });
-    Some(Lacks {
-        works: its.is.is_ready(),
-        about: fix
-            .about
-            .clone()
-            .unwrap_or_else(|| match its.is.is_ready() {
-                true => format!("It works. {what}."),
-                false => format!("It needs {what}."),
-            }),
-        fix: fix.clone(),
-        at_it,
-        couldnt_check: match &its.check {
-            Check::Failed { why } => Some(why.clone()),
-            Check::Running | Check::Over => None,
-        },
-    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -365,10 +332,7 @@ fn could_run(index: &Index, id: ExtensionId) -> Vec<DeviceId> {
 pub enum SinceAdded {
     Checking,
     Works,
-    NeedsYou {
-        words: String,
-        only_on: Option<DeviceId>,
-    },
+    NeedsYou(String),
 }
 
 pub fn since_added(index: &Index, id: ExtensionId) -> SinceAdded {
@@ -390,14 +354,8 @@ pub fn since_added(index: &Index, id: ExtensionId) -> SinceAdded {
     let mut stuck: Vec<_> = stuck.collect();
     match (stuck.pop(), stuck.is_empty()) {
         (None, _) => SinceAdded::Works,
-        (Some(its), true) => SinceAdded::NeedsYou {
-            only_on: (its.does != Does::CheckAgain).then_some(its.id),
-            words: its.says.words,
-        },
-        (Some(_), false) => SinceAdded::NeedsYou {
-            words: "Needs setup".to_owned(),
-            only_on: None,
-        },
+        (Some(its), true) => SinceAdded::NeedsYou(its.says.words),
+        (Some(_), false) => SinceAdded::NeedsYou("Needs setup".to_owned()),
     }
 }
 

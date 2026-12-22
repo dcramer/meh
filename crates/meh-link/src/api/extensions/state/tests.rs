@@ -284,15 +284,16 @@ fn a_choice_goes_with_its_device_and_its_extension() {
 }
 
 #[test]
-fn the_newest_thread_still_setting_it_up_is_shown_until_its_ready() {
+fn whoever_sets_up_a_device_is_shown_until_its_ready() {
     let mut bench = Bench::checked();
-    let device = bench.device("atlas", missing("Xcode"), Check::Over);
+    let [atlas, forge] =
+        ["atlas", "forge"].map(|name| bench.device(name, missing("Xcode"), Check::Over));
     let sets_up = SetsUp {
         extension: PHONE.to_owned(),
         installation: None,
-        device,
+        devices: [atlas, forge].into(),
     };
-    let [older, newer] = [1, 2].map(ThreadId::made_at);
+    let [older, newer, below] = [1, 2, 3].map(ThreadId::made_at);
     let listed = |thread, is| {
         let kind = EventKind::Created {
             title: "Set it up".into(),
@@ -301,45 +302,44 @@ fn the_newest_thread_still_setting_it_up_is_shown_until_its_ready() {
                 model: "m".into(),
                 effort: None,
             },
-            parent: None,
+            parent: (thread == below).then_some(newer),
             is_sandboxed: false,
         };
         let (seq, at_ms) = (1, 1);
         let mut summary = Summary::start(&Event { seq, at_ms, kind }).unwrap();
-        summary.notes = sets_up.notes();
-        let mut listed = Listed::new(device, ProjectId::made_at(1), summary);
+        if thread != below {
+            summary.notes = sets_up.notes();
+        }
+        let on = if thread == below { forge } else { atlas };
+        let mut listed = Listed::new(on, ProjectId::made_at(1), summary);
         listed.status.is = is;
         let listed = Box::new(listed);
         News::Thread { thread, listed }
     };
-    let shown = |bench: &Bench| bench.state().on[&device].setting_up;
-    let may = |bench: &Bench, thread| sets_up.may_start(&bench.index, thread).is_ok();
-    assert!(!may(&bench, older), "an agent can't do it");
-    let info = bench.index.workers.get_mut(&device).unwrap();
-    let there = info.extensions.checked.as_mut().unwrap();
-    let setup = Some("Run the installer.".to_owned());
-    let fix = Fix {
-        setup,
-        ..Fix::default()
+    let shown = |bench: &Bench, device| bench.state().on[&device].setting_up;
+    let by = |thread, is| Some(SettingUp { thread, is });
+    let tell = |bench: &mut Bench, news: News| {
+        assert!(super::super::could_change(&bench.index, &news));
+        bench.index.apply(news);
     };
-    let what = "Xcode".to_owned();
-    there.get_mut(PHONE).unwrap().works = Works::Missing { what, fix };
-    assert!(may(&bench, older));
-    let old = listed(older, thread::State::Working);
-    assert!(super::super::could_change(&old));
-    bench.index.apply(old);
-    assert_eq!(shown(&bench).unwrap().is, SetupIs::Working);
-    assert!(may(&bench, older) && !may(&bench, newer));
-    bench.index.apply(listed(newer, thread::State::NeedsYou));
-    let its = shown(&bench).unwrap();
-    assert_eq!((its.is, its.thread), (SetupIs::NeedsYou, newer));
-    bench.index.apply(listed(newer, thread::State::Unread));
-    let its = shown(&bench).unwrap();
-    assert_eq!((its.is, its.thread), (SetupIs::Working, older));
-    let info = bench.index.workers.get_mut(&device).unwrap();
+    tell(&mut bench, listed(older, thread::State::Working));
+    assert_eq!(shown(&bench, atlas), by(older, SetupIs::Working));
+    assert_eq!(shown(&bench, forge), by(older, SetupIs::Working));
+
+    tell(&mut bench, listed(newer, thread::State::Unread));
+    assert_eq!(shown(&bench, atlas), by(older, SetupIs::Working));
+    tell(&mut bench, listed(older, thread::State::Unread));
+    assert_eq!(shown(&bench, atlas), by(newer, SetupIs::Stopped));
+
+    tell(&mut bench, listed(below, thread::State::NeedsYou));
+    assert_eq!(shown(&bench, forge), by(below, SetupIs::NeedsYou));
+    let other = by(newer, SetupIs::Stopped);
+    assert_eq!(shown(&bench, atlas), other, "that one is for forge only");
+
+    let info = bench.index.workers.get_mut(&forge).unwrap();
     let there = info.extensions.checked.as_mut().unwrap();
     there.get_mut(PHONE).unwrap().works = Works::READY;
-    assert_eq!(shown(&bench), None);
+    assert_eq!(shown(&bench, forge), None);
 }
 
 #[test]

@@ -78,7 +78,7 @@ pub struct ExtensionState {
 impl ExtensionOn {
     pub const READY: Self = Self::Ready { but: None };
 
-    fn of(there: &ExtensionThere) -> Self {
+    pub fn of(there: &ExtensionThere) -> Self {
         match (&there.works, &there.check) {
             (Works::Ready { but }, _) => Self::Ready { but: but.clone() },
             (Works::Missing { what, fix }, _) => Self::Lacks {
@@ -105,6 +105,11 @@ impl ExtensionOn {
             Self::Ready { but } => but.as_ref().map(|it| (it.what.as_str(), &it.fix)),
             _ => None,
         }
+    }
+
+    pub fn could_be_set_up(&self) -> Option<(&str, String)> {
+        let (what, fix) = self.could_be_fixed()?;
+        Some((what, fix.for_an_agent()?))
     }
 
     pub fn lacks(&self) -> Option<&str> {
@@ -181,7 +186,7 @@ fn on_device(
     if !index.state.has_on(id) {
         return OnDevice::default();
     }
-    if ours.is_some_and(|ours| !ours.checks) {
+    if ours.is_some_and(|ours| !ours.has_to_be_checked()) {
         return ExtensionOn::READY.into();
     }
     if info.extensions.checked.is_none() && info.tags.contains(&ready_tag(id)) {

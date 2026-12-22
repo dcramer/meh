@@ -17,6 +17,7 @@ mod brings;
 mod command;
 mod display;
 mod id;
+mod needed;
 mod program;
 mod provider;
 
@@ -25,6 +26,7 @@ pub use brings::{Brings, Tools};
 pub use command::{Command, Commands, Download, FilledIn, Packed};
 pub use display::is_experimental;
 pub use id::{ExtensionId, NotAnExtension};
+pub use needed::{FoundPrograms, Needed, PROGRAMS, lacking};
 pub use program::{Program, Server, Service, in_root};
 pub use provider::{Api, Credit, Place, Provider};
 
@@ -32,7 +34,7 @@ pub const MANIFEST: &str = "plugin.json";
 pub const CODE: &str = "tools.meh/main.ts";
 pub const TYPES: &str = "tools.meh/meh.d.ts";
 pub const SERVERS: &str = "mcp.json";
-pub const API: u32 = 5;
+pub const API: u32 = 6;
 
 const SINCE_ACCOUNTS: u32 = 2;
 const SINCE_WHO: u32 = 3;
@@ -41,6 +43,7 @@ const SINCE_WRITES: u32 = 3;
 const SINCE_ACCOUNT_PAGES: u32 = 3;
 const SINCE_ON_DEVICE: u32 = 4;
 pub const SINCE_AGENTS: u32 = 5;
+const SINCE_PROGRAMS: u32 = 6;
 const OWN: &str = "own:";
 const LONGEST_NAME: usize = 40;
 const LARGEST_NOTE: usize = 1024;
@@ -50,7 +53,6 @@ const FOR_OLDER: &str = "tags";
 const LONGEST_LACK: usize = 80;
 const MOST_READS: usize = 16;
 const LONGEST_SETUP: usize = 2000;
-const LONGEST_ABOUT: usize = 300;
 const LONGEST_COMMAND: usize = 200;
 
 pub type Notes = BTreeMap<String, Value>;
@@ -259,6 +261,7 @@ pub struct Ours {
     pub opens: Option<String>,
     pub scopes: Scopes,
     pub needs: Option<Needs>,
+    pub programs: Vec<Needed>,
     pub checks: bool,
     pub account: Option<Account>,
     pub settings: bool,
@@ -293,6 +296,8 @@ struct Said {
     #[serde(default)]
     needs: Option<Needs>,
     #[serde(default)]
+    programs: Vec<Needed>,
+    #[serde(default)]
     checks: bool,
     #[serde(default)]
     account: Option<Account>,
@@ -326,6 +331,7 @@ impl From<Said> for Ours {
             opens,
             scopes,
             needs,
+            programs,
             checks,
             account,
             settings,
@@ -374,6 +380,7 @@ impl From<Said> for Ours {
             opens,
             scopes,
             needs,
+            programs,
             checks,
             account,
             settings,
@@ -414,6 +421,10 @@ impl Ours {
         self.settings || self.page_of_its_account().is_some()
     }
 
+    pub fn has_to_be_checked(&self) -> bool {
+        self.checks || !self.programs.is_empty()
+    }
+
     fn needs_code(&self) -> bool {
         let has_a_view = self.panel.is_some() || self.page.is_some() || self.settings;
         has_a_view || (self.screens.is_none() && !self.is_named)
@@ -450,6 +461,10 @@ impl Ours {
         if self.api < SINCE_AGENTS && self.provider.is_some() {
             return Err(needs_api("provider", SINCE_AGENTS));
         }
+        if self.api < SINCE_PROGRAMS && !self.programs.is_empty() {
+            return Err(needs_api("programs", SINCE_PROGRAMS));
+        }
+        needed::are_fine(&self.programs).map_err(|why| format!("{MANIFEST}: {why}"))?;
         if self.agent.as_ref().is_some_and(|it| it.harness().is_none()) {
             return Err(format!("{MANIFEST}: agent: this meh has no such agent"));
         }
@@ -512,42 +527,32 @@ impl Works {
     pub fn is_ready(&self) -> bool {
         matches!(self, Self::Ready { .. })
     }
-
-    pub fn fix_mut(&mut self) -> Option<&mut Fix> {
-        match self {
-            Self::Ready { but } => but.as_mut().map(|it| &mut it.fix),
-            Self::Missing { fix, .. } => Some(fix),
-            Self::Unknown => None,
-        }
-    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Fix {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub about: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub yourself: Option<String>,
+    pub setup: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub setup: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub locked: Option<PathBuf>,
 }
 
 impl Fix {
-    pub fn is_none(&self) -> bool {
-        *self == Self::default()
+    pub fn for_an_agent(&self) -> Option<String> {
+        let runs = self.command.as_ref().map(|command| {
+            format!("The person has to run this there, since it needs a password: `{command}`")
+        });
+        let all: Vec<_> = self.setup.iter().cloned().chain(runs).collect();
+        (!all.is_empty()).then(|| all.join("\n"))
     }
 
     fn checked(self) -> Result<Self, String> {
         let Self {
-            about,
-            yourself,
-            command,
             setup,
+            command,
             locked,
         } = self;
         if locked.as_ref().is_some_and(|path| !path.is_absolute()) {
@@ -561,14 +566,9 @@ impl Fix {
         if command.as_ref().is_some_and(|it| !is_plain(it)) {
             return Err("the command it says to run isn't one plain line".to_owned());
         }
-        let words = |it: Option<String>, most| {
-            let it = it.map(|it| short(&it, most));
-            it.filter(|it| !it.is_empty())
-        };
+        let setup = setup.map(|it| short(&it, LONGEST_SETUP));
         Ok(Self {
-            about: words(about, LONGEST_ABOUT),
-            yourself: words(yourself, LONGEST_LACK),
-            setup: words(setup, LONGEST_SETUP).filter(|_| command.is_none()),
+            setup: setup.filter(|it| !it.is_empty()),
             command,
             locked,
         })
@@ -928,6 +928,9 @@ impl Kept {
     pub fn as_known_to(&self, api: u32) -> Option<Self> {
         let ours = ours_in(&self.manifest).ok()?;
         if api < SINCE_AGENTS && (ours.agent.is_some() || ours.provider.is_some()) {
+            return None;
+        }
+        if api < SINCE_PROGRAMS && !ours.programs.is_empty() {
             return None;
         }
         let has_a_newer_page = api < SINCE_ACCOUNT_PAGES && ours.page_of_its_account().is_some();
@@ -1556,6 +1559,29 @@ mod tests {
     }
 
     #[test]
+    fn one_that_says_which_programs_it_needs_is_checked_and_is_for_a_newer_meh() {
+        let says = |api: u32, programs: Value| {
+            let its = json!({"api": api, "checks": false, "programs": programs});
+            let mut its = Package::new(json!({"extensions": {"tools.meh": its}}).to_string(), "");
+            let server = json!({"mcpServers": {"toy": {"command": "node"}}}).to_string();
+            its.files.insert(SERVERS.to_owned(), server.into());
+            its
+        };
+        let is_checked = |its: &Package| ours_in(&its.manifest).unwrap().has_to_be_checked();
+        let uv = |name: &str| json!([{"program": name, "from": "https://docs.astral.sh/uv/"}]);
+        let needs_uv = says(SINCE_PROGRAMS, uv("uv"));
+        assert_eq!(needs_uv.is_all_known(), Ok(()));
+        assert!(is_checked(&needs_uv) && !is_checked(&says(SINCE_PROGRAMS, json!([]))));
+        let why = says(SINCE_PROGRAMS - 1, uv("uv")).is_all_known();
+        assert!(why.unwrap_err().contains(r#""api": 6"#));
+        let why = says(SINCE_PROGRAMS, uv("/bin/uv")).is_all_known();
+        assert!(why.unwrap_err().contains("names, not paths"));
+        let kept = Kept::without_files(&needs_uv).with_files_of(&needs_uv);
+        assert!(kept.as_known_to(SINCE_PROGRAMS).is_some());
+        assert!(kept.as_known_to(SINCE_PROGRAMS - 1).is_none());
+    }
+
+    #[test]
     fn a_check_answers_with_its_last_line() {
         let ready = |said: &str| Checked::said(said).map(|it| it.works);
         assert_eq!(ready("Looking\n{\"ready\": true}\n"), Ok(Works::READY));
@@ -1569,7 +1595,7 @@ mod tests {
             fix: locked,
         });
         assert_eq!(ready(&slow.to_string()), Ok(Works::Ready { but }));
-        let lacks = json!({"missing": "an iOS runtime", "setup": "Open Xcode", "about": " "});
+        let lacks = json!({"missing": "an iOS runtime", "setup": "Open Xcode", "command": " "});
         let missing = |fix| Works::Missing {
             what: "an iOS runtime".to_owned(),
             fix,
@@ -1622,17 +1648,19 @@ mod tests {
     }
 
     #[test]
-    fn a_command_is_one_plain_line_that_no_agent_runs() {
+    fn a_command_is_one_plain_line_that_the_person_runs() {
         let says = |command: &str| {
             let said = json!({"missing": "KVM", "command": command, "setup": "Run it"});
             match Checked::said(&said.to_string()).map(|it| it.works) {
-                Ok(Works::Missing { fix, .. }) => Ok((fix.command, fix.setup)),
+                Ok(Works::Missing { fix, .. }) => Ok(fix.for_an_agent().unwrap()),
                 other => Err(format!("{other:?}")),
             }
         };
         let command = "sudo usermod -aG kvm $USER";
-        assert_eq!(says(command), Ok((Some(command.to_owned()), None)));
-        assert_eq!(says(" "), Ok((None, Some("Run it".to_owned()))));
+        let how = "Run it\nThe person has to run this there, since it needs a password: \
+                   `sudo usermod -aG kvm $USER`";
+        assert_eq!(says(command).as_deref(), Ok(how));
+        assert_eq!(says(" ").as_deref(), Ok("Run it"));
         for bad in ["one\ntwo", "one\u{1b}[2K", &"x".repeat(201)] {
             assert!(says(bad).is_err(), "{bad}");
         }
