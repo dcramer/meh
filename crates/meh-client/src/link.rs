@@ -277,7 +277,7 @@ impl<T> Drop for Following<T> {
 fn why_away(error: &ClientError) -> String {
     match error {
         ClientError::Unreachable { .. } | ClientError::Lost => {
-            "It may be off, asleep or on another network".into()
+            "It may be off or asleep. Check your network or VPN".into()
         }
         ClientError::WrongGateway { address } => {
             format!("A different gateway answers at {address}")
@@ -825,7 +825,7 @@ mod tests {
     fn a_stranger_at_the_gateways_address_is_told_from_nobody() {
         let address = || "192.168.1.24:7433".to_owned();
         let nobody = why_away(&ClientError::Unreachable { address: address() });
-        assert_eq!(nobody, "It may be off, asleep or on another network");
+        assert_eq!(nobody, "It may be off or asleep. Check your network or VPN");
         let stranger = why_away(&ClientError::WrongGateway { address: address() });
         assert_eq!(stranger, "A different gateway answers at 192.168.1.24:7433");
     }

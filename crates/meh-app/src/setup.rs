@@ -32,7 +32,7 @@ use gpui_kit::{
     component::input::{InputEvent, InputState},
     *,
 };
-use meh_client::{connectors, now_ms, words};
+use meh_client::{connectors, now_ms, reach::nobody_answers_at, words};
 use meh_desktop::{
     installer::Installer,
     setup::{self, Listing, Offer, Sources},
@@ -988,9 +988,9 @@ impl Shell {
             if let Some(refused) = refused {
                 return Err(refused);
             }
-            let tried = unreachable.join(" or ");
+            let nobody = nobody_answers_at(&unreachable);
             Err(format!(
-                "Can't reach {tried} from here. Put both devices on the same network, or on a VPN like Tailscale. If it has another address, put that in the link. A firewall there has to let port {port} in."
+                "{nobody} If its address changed, put the new one in the link. A firewall there has to let port {port} in."
             ))
         };
         let pairing = runtime.spawn(async move {
@@ -1028,7 +1028,7 @@ impl Shell {
                         None => shell.switch_to(paired, new_key, wsl, cx),
                     }
                 }
-                Err(error) => shell.setup_failed(error, cx),
+                Err(error) => shell.setup_failed(words::sentence(&error), cx),
             });
         })
         .detach();

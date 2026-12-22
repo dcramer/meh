@@ -1,8 +1,15 @@
-use meh_link::{api::Index, listen::is_itself, pretend, shared::Gateway};
+use meh_link::{api::Index, listen::is_itself, pretend, shared::Gateway, words::CHECK_ITS_THERE};
 use meh_proto::id::DeviceId;
 
 pub const ISNT_ON_A_NETWORK: &str = "It isn't on a network. Put it on yours, or on Tailscale.";
 pub const TAILSCALE: &str = "https://tailscale.com/download";
+
+pub fn nobody_answers_at(tried: &[String]) -> String {
+    let tried = tried.join(" or ");
+    format!(
+        "Can't reach {tried}. {CHECK_ITS_THERE}. Away from home, you need a VPN such as Tailscale."
+    )
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reach {

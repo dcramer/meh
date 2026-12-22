@@ -17,6 +17,7 @@ use meh_link::{
     keys::{DeviceKey, replace_private},
     listen::{self, Through},
     pairing::{Code, DeviceKind, Introduction},
+    words::CHECK_ITS_THERE,
 };
 use meh_proto::id::DeviceId;
 use serde_json::{Value, json};
@@ -140,19 +141,17 @@ fn why_not(tried: &[String], is_on_a_vpn: bool, is_mac: bool) -> String {
         return "That gateway only answers on its own device. Put both on one network, or on Tailscale."
             .to_owned();
     }
-    let vpn = match is_on_a_vpn {
-        true => "Check that your gateway is on, and that both are on one network or one VPN.",
-        false => {
-            "Put both on one network. If your gateway is on a VPN such as Tailscale, this device isn't: connect it, then try again."
-        }
+    let otherwise = match is_on_a_vpn {
+        true => "If it is",
+        false => "If your gateway is on a VPN, connect this device too. Otherwise",
     };
     let wall = match is_mac {
         true => {
-            "If they are, see if macOS lets mehd use your network: System Settings, Privacy & Security, Local Network."
+            "see if macOS lets mehd use your network: System Settings, Privacy & Security, Local Network"
         }
-        false => "If they are, a firewall may be in the way.",
+        false => "a firewall may be in the way",
     };
-    format!("{vpn} {wall}")
+    format!("{CHECK_ITS_THERE}. {otherwise}, {wall}.")
 }
 
 async fn the_one_that_answers(mut addresses: Vec<String>) -> Result<String> {
@@ -523,18 +522,18 @@ mod tests {
         let afar = at(&["10.8.0.2:7433", "192.168.1.24:7433"]);
         let without = why_not(&afar, false, false);
         assert!(
-            without.contains("VPN such as Tailscale, this device isn't"),
+            without.contains("on a VPN, connect this device too."),
             "{without}"
         );
         let with = why_not(&afar, true, false);
         assert!(
-            with.contains("one VPN") && !with.contains("isn't"),
+            with.contains("same network or VPN") && !with.contains("connect"),
             "{with}"
         );
         assert!(with.contains("firewall"), "{with}");
         assert!(why_not(&afar, true, true).contains("Local Network"));
         let named = at(&["maximus:7433"]);
-        assert!(why_not(&named, false, false).contains("one network"));
+        assert!(why_not(&named, false, false).contains("same network"));
         let itself = at(&["127.0.0.1:7433"]);
         assert!(why_not(&itself, false, false).contains("only answers on its own device"));
     }

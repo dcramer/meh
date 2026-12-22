@@ -39,6 +39,7 @@ use meh_client::{
     notifications::{self, History},
     now_ms,
     outbox::{self, Outbox, Unsent, is_starting},
+    reach::nobody_answers_at,
     said::{self, BlockRef, Opens, ScreenRef},
     saving::Went,
     search::{Looking, Typed},
@@ -784,16 +785,9 @@ fn key_file(home: &Path) -> PathBuf {
     home.join("key")
 }
 
-fn nothing_answered(tried: &[String]) -> String {
-    let at = tried.join(" or ");
-    format!(
-        "Nothing answered at {at}. Check that this device is on the same network, or that its VPN, such as Tailscale, is connected."
-    )
-}
-
 fn words(error: &ClientError) -> String {
     match error {
-        ClientError::Unreachable { address } => nothing_answered(std::slice::from_ref(address)),
+        ClientError::Unreachable { address } => nobody_answers_at(std::slice::from_ref(address)),
         other => {
             let said = other.to_string();
             let mut letters = said.chars();
@@ -2781,7 +2775,7 @@ impl Actor {
                     }
                 }
             }
-            let _ = done.send(Done::Paired(Err(nothing_answered(&addresses)), id));
+            let _ = done.send(Done::Paired(Err(nobody_answers_at(&addresses)), id));
         });
     }
 }
@@ -2904,19 +2898,19 @@ mod tests {
             "id": 6, "ask": "pair", "link": "https://127.0.0.1:9/#K7Q4M2", "name": "phone", "model": ""
         }));
         let error = said["error"].as_str().expect("an error");
-        assert!(error.starts_with("Nothing answered at"), "{error}");
+        assert!(error.starts_with("Can't reach "), "{error}");
         assert!(!trial.home.join("paired.json").exists());
     }
 
     #[test]
     fn a_gateway_that_doesnt_answer_sends_you_to_your_network_and_vpn() {
         let tried = ["100.91.0.2:7433".to_owned(), "192.168.1.40:7433".to_owned()];
-        let both = nothing_answered(&tried);
+        let both = nobody_answers_at(&tried);
         assert!(
             both.contains("100.91.0.2:7433 or 192.168.1.40:7433"),
             "{both}"
         );
-        for check in ["same network", "VPN", "Tailscale"] {
+        for check in ["it's on", "same network", "Tailscale"] {
             assert!(both.contains(check), "{both}");
         }
     }

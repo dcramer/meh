@@ -537,8 +537,8 @@ mod tests {
     fn what_a_device_says_about_itself_makes_sense_from_here() {
         for (said, from_here) in [
             (
-                "If your gateway is on a VPN such as Tailscale, this device isn't: connect it, then try again.",
-                "If your gateway is on a VPN such as Tailscale, lab-box isn't: connect it, then try again.",
+                "Check that it's on, and on the same network or VPN as this device. If your gateway is on a VPN, connect this device too.",
+                "Check that it's on, and on the same network or VPN as lab-box. If your gateway is on a VPN, connect lab-box too.",
             ),
             (
                 "Your gateway is on Tailscale and this device isn't. Install Tailscale here, then try again.",

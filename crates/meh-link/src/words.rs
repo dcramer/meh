@@ -24,6 +24,9 @@ pub fn room(room: &Room, now: u64) -> String {
     }
 }
 
+pub const CHECK_ITS_THERE: &str =
+    "Check that it's on, and on the same network or VPN as this device";
+
 pub fn sentence(why: &str) -> String {
     let why = why.trim_end_matches('.');
     let end = if why.ends_with(['?', '!']) { "" } else { "." };

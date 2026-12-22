@@ -18,6 +18,7 @@ use crate::{
     shared::State,
     squeeze::{ENCODING, Unsqueezes},
     tls,
+    words::CHECK_ITS_THERE,
 };
 use meh_proto::{id::DeviceId, readable::as_an_app};
 use reqwest::{
@@ -98,7 +99,7 @@ impl Paired {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
-    #[error("can't reach the gateway at {address}. Is it running, and are you on its network?")]
+    #[error("can't reach the gateway at {address}. {CHECK_ITS_THERE}")]
     Unreachable { address: String },
     #[error("the connection to the gateway was lost")]
     Lost,

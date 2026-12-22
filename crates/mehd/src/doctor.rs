@@ -9,7 +9,10 @@ use crate::{
     search_path::{self, Answer},
     service::{self, Starts},
 };
-use meh_link::api::{Diagnosis, OwnSignIn, WorkerInfo};
+use meh_link::{
+    api::{Diagnosis, OwnSignIn, WorkerInfo},
+    words::CHECK_ITS_THERE,
+};
 use meh_proto::profile::Harness;
 use serde_json::{Value, json};
 use std::{path::Path, process::Stdio, time::Duration};
@@ -195,8 +198,7 @@ pub fn why_not_connected(status: &Value, config: &Config) -> Option<Problem> {
         serde_json::from_value(status["refused"].clone()).unwrap_or_default();
     let Some(refused) = refused else {
         let text = format!("not connected to {gateway}");
-        let check = "Check that it's on, and on the same network or VPN as this device.";
-        return Some(Problem::unreachable(text).detail(check));
+        return Some(Problem::unreachable(text).detail(format!("{CHECK_ITS_THERE}.")));
     };
     let said = Problem::refused(format!("{gateway} says {}", refused.message));
     Some(match refused.way_back() {
