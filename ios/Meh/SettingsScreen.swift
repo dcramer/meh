@@ -517,6 +517,7 @@ private struct DeviceRow: View {
                         Circle()
                             .fill(look.open)
                             .frame(width: 8, height: 8)
+                            .frame(width: 16, height: 16)
                             .accessibilityHidden(true)
                     }
                     Icon(name: "chevron-left", size: 14)

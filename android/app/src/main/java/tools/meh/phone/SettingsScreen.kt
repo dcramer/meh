@@ -262,7 +262,7 @@ private fun DevicesScreen(
                     val isFaint = areOld && !one.bool("you")
                     Setting(one.str("name"), detail, isFaint, leading = { Icon(icon) }, trailing = {
                         if (!one.isNull("mark")) StateMark(one.str("mark"))
-                        else if (one.bool("online") && !areOld) Spacer(Modifier.size(8.dp).background(look.open, CircleShape))
+                        else if (one.bool("online") && !areOld) Spacer(Modifier.padding(4.dp).size(8.dp).background(look.open, CircleShape))
                     }) { open(one.str("id")) }
                 }
             }
