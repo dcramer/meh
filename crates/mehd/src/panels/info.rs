@@ -12,7 +12,7 @@ impl Panel for Info {
     }
 
     fn name(&self) -> &'static str {
-        "Info"
+        "Details"
     }
 
     fn icon(&self) -> &'static str {
