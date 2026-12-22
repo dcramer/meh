@@ -247,7 +247,7 @@ impl Serving {
         self.signs_in() && why.cause == Cause::NotLetIn
     }
 
-    pub fn secrets(&self, held: impl Fn(&str) -> Option<String>) -> Result<Secrets, String> {
+    pub fn secrets(&self, held: impl Fn(&str) -> Option<String>) -> Result<Secrets, Refusal> {
         let (name, settings) = (&self.name, self.settings());
         let mut secrets = BTreeMap::new();
         for (to, secret) in server_secrets(&self.server) {
@@ -265,7 +265,7 @@ impl Serving {
         };
         let token = match word.zip(self.whose()) {
             Some((word, whose)) => {
-                let missing = || format!("sign in to {name} in {settings}");
+                let missing = || Refusal::not_let_in(format!("sign in to {name} in {settings}"));
                 let value = held(&sign_in(whose)).ok_or_else(missing)?;
                 let word = word.to_owned();
                 Some(Token { word, value })

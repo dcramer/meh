@@ -309,8 +309,13 @@ fn begin_with(account: Account, redirect: String) -> Result<(String, Attempt)> {
 }
 
 struct Greeting {
-    lets_everybody_in: bool,
+    status: StatusCode,
     challenge: String,
+}
+
+struct Found {
+    resource: Option<Resource>,
+    issuer: Issuer,
 }
 
 #[derive(Deserialize)]
@@ -351,6 +356,10 @@ where
 }
 
 impl Issuer {
+    fn lets_apps_in(&self) -> bool {
+        self.client_id_metadata_document_supported || self.registration_endpoint.is_some()
+    }
+
     fn can_stay_signed_in(&self) -> bool {
         let mut scopes = self.scopes_supported.iter();
         scopes.any(|scope| scope == STAYS_SIGNED_IN)
@@ -518,17 +527,23 @@ impl Services {
         }
     }
 
-    async fn begin_at(&self, server: &str, redirect: String) -> Result<(String, Attempt)> {
+    pub async fn wants_one(&self, server: &str) -> Result<bool> {
         let at = safe(server)?;
-        let Greeting {
-            lets_everybody_in,
-            challenge,
-        } = self.greet(&at).await?;
-        let resource = self.resource(&at, &challenge).await?;
+        let greeting = self.greet(&at).await?;
+        let turns_you_away = [StatusCode::UNAUTHORIZED, StatusCode::FORBIDDEN];
+        if !turns_you_away.contains(&greeting.status) {
+            return Ok(false);
+        }
+        let found = self.found(&at, &greeting).await?;
+        Ok(found.issuer.lets_apps_in())
+    }
+
+    async fn found(&self, at: &Url, greeting: &Greeting) -> Result<Found> {
+        let resource = self.resource(at, &greeting.challenge).await?;
         let has_sign_in = resource
             .as_ref()
             .is_some_and(|resource| !resource.authorization_servers.is_empty());
-        if lets_everybody_in && !has_sign_in {
+        if greeting.status.is_success() && !has_sign_in {
             return Err(refused(
                 "it lets everybody in, so there's nothing to sign in to",
             ));
@@ -537,8 +552,18 @@ impl Services {
             .as_ref()
             .and_then(|resource| resource.authorization_servers.first().cloned())
             .unwrap_or_else(|| at.origin().ascii_serialization());
-        let found = self.issuer(&at, &issuer).await?;
-        let scope = part(&challenge, "scope").or_else(|| {
+        let issuer = self.issuer(at, &issuer).await?;
+        Ok(Found { resource, issuer })
+    }
+
+    async fn begin_at(&self, server: &str, redirect: String) -> Result<(String, Attempt)> {
+        let at = safe(server)?;
+        let greeting = self.greet(&at).await?;
+        let Found {
+            resource,
+            issuer: found,
+        } = self.found(&at, &greeting).await?;
+        let scope = part(&greeting.challenge, "scope").or_else(|| {
             let scopes = resource.map(|resource| resource.scopes_supported);
             scopes
                 .filter(|scopes| !scopes.is_empty())
@@ -773,7 +798,7 @@ impl Services {
         let challenges = reply.headers().get_all(WWW_AUTHENTICATE).iter();
         let challenges: Vec<_> = challenges.filter_map(|it| it.to_str().ok()).collect();
         Ok(Greeting {
-            lets_everybody_in: reply.status().is_success(),
+            status: reply.status(),
             challenge: that_signs_in(&challenges).to_owned(),
         })
     }
@@ -1577,6 +1602,36 @@ mod tests {
                 "{free}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_server_wants_a_sign_in_if_it_turns_you_away_and_meh_could_sign_in() {
+        let sign_ins = Services::default();
+        let wants_one = async |server: &Server, path: &str| {
+            let wants_one = sign_ins.wants_one(&format!("{}{path}", server.at)).await;
+            wants_one.unwrap_or(false)
+        };
+        let server = serve(|_| {}).await;
+        assert!(wants_one(&server, "/mcp").await);
+        assert!(!wants_one(&server, "/open").await, "it works without one");
+        assert!(!wants_one(&server, "/free").await);
+        assert!(
+            server.registered.lock().unwrap().is_empty(),
+            "it only looks"
+        );
+        let server = serve(|server| server.registers = false).await;
+        assert!(!wants_one(&server, "/mcp").await, "meh can't sign in there");
+        let server = serve(|server| {
+            server.registers = false;
+            server.also_says = json!({"client_id_metadata_document_supported": true});
+        })
+        .await;
+        assert!(
+            wants_one(&server, "/mcp").await,
+            "it reads what meh published"
+        );
+        let server = serve(|server| server.pkce = vec![]).await;
+        assert!(!wants_one(&server, "/mcp").await, "it isn't safe");
     }
 
     #[test]

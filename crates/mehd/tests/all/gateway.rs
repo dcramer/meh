@@ -16,7 +16,9 @@ use meh_link::{
             SignInToAgent, StartChatGptSignIn,
         },
         settings::{Change, Grouped, Named},
+        sign_ins::SignInTo,
         threads::*,
+        todos::What,
         tools::GetConnectorTools,
     },
     client::{self, Client, ClientError, Paired, Stream},
@@ -3534,11 +3536,14 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
         EventKind::Note { text, .. } if text.contains(refused) => Some(text),
         _ => None,
     });
-    assert_eq!(
-        lines.collect::<Vec<_>>(),
-        [format!("Tracker: {refused}.")],
-        "said once"
-    );
+    assert_eq!(lines.collect::<Vec<_>>(), [""; 0], "the bell says it");
+    let is_in_the_bell = |index: &Index| {
+        let to = SignInTo::Connector {
+            connector: id.into(),
+        };
+        index.todos.iter().any(|its| its.what == What::SignIn(to))
+    };
+    meh_testing::until(async || is_in_the_bell(&gateway.index()), |is| *is).await;
     assert_eq!(shown().trouble, []);
     assert_eq!(tried(id).await.trouble, []);
     tracker.seen.lock().unwrap().refuses = false;

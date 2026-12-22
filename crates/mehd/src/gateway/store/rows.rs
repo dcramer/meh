@@ -6,7 +6,7 @@ use super::super::{
     bench::{at_once, opened, project},
     together::threads::delete_thread,
 };
-use crate::internet::Internet;
+use crate::{internet::Internet, now_ms};
 use What::*;
 use fixture::{Those, fill, put_builds};
 use meh_link::{
@@ -418,7 +418,10 @@ fn nothing_names_what_was_removed_except_for_a_reason() {
         panic!("two of each")
     };
     let before = office.copied().database().rows();
-    let whole = office.copied().goes_on();
+    let copy = office.copied();
+    copy.goes_on();
+    copy.starts().tick(now_ms());
+    let whole = copy.database().rows();
     let kinds: BTreeSet<_> = before
         .iter()
         .map(|((table, _), row)| place(table, row))
@@ -447,7 +450,7 @@ fn nothing_names_what_was_removed_except_for_a_reason() {
             Device | Project | Profile | Connector => gateway.set(removes).unwrap(),
         }
         drop(gateway);
-        copy.starts();
+        copy.starts().tick(now_ms());
         let after = copy.database().rows();
         still.extend(named(&after, &id).into_iter().map(|place| (what, place)));
         for other in EVERY {

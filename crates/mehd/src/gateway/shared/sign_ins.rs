@@ -55,6 +55,7 @@ pub use renewing::{renew_now, until_renewed};
 pub use service::Error;
 pub use unsaved::keep_unsaved;
 
+const FOUND_WITHIN: Duration = Duration::from_secs(15);
 const SIGNED_OUT: Kinds = Kinds {
     connectors: KeptKind::SignedOut,
     accounts: KeptKind::SignedOutAccount,
@@ -251,6 +252,24 @@ pub fn guarded(view: &View) -> Option<reqwest::Client> {
     view.mine::<State>().services.guarded().cloned()
 }
 
+pub fn may_want_one(server: &McpServer) -> bool {
+    let is_bare =
+        matches!(server, McpServer::Http { secrets, sign_in: false, .. } if secrets.is_empty());
+    is_bare && !server.is_on_the_device()
+}
+
+pub async fn with_its_sign_in(gateway: &Gateway, mut server: McpServer) -> McpServer {
+    if !may_want_one(&server) {
+        return server;
+    }
+    let services = gateway.with(|core| core.view().mine::<State>().services.clone());
+    if let McpServer::Http { url, sign_in, .. } = &mut server {
+        let wants_one = timeout(FOUND_WITHIN, services.wants_one(url)).await;
+        *sign_in = wants_one.is_ok_and(|wants_one| wants_one.unwrap_or(false));
+    }
+    server
+}
+
 pub fn token(settings: &shared::State, secrets: &Secrets, whose: Whose) -> Option<String> {
     let (_, session) = held(secrets, whose)?;
     let is_its = is_its(settings, whose, &session);
@@ -267,6 +286,13 @@ pub fn to_lend(index: &Index, secrets: &Secrets, name: &str) -> Option<String> {
         Some(whose) => token(&index.state, secrets, whose),
         None => Some(secrets.called(name)?.reveal().to_owned()),
     }
+}
+
+pub fn is_your_doing(view: &View, whose: Whose, now_ms: u64) -> bool {
+    let mine = view.mine::<State>();
+    let mut begun = mine.begun.iter();
+    let is_open = begun.any(|((its, _), begun)| *its == whose && begun.until_ms > now_ms);
+    is_open || mine.exchanges.is_under_way(whose) || mine.is_signed_out(whose)
 }
 
 pub fn signed_in_ms(secrets: &Secrets, whose: Whose) -> Option<u64> {

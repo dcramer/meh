@@ -4,18 +4,20 @@ use super::{Asks, Net, Remote, ages, change, remote_in, sets_key, until};
 use axum::{
     Json, Router,
     http::{HeaderMap, StatusCode},
-    routing::post,
+    routing::{get, post},
 };
 use meh_link::{
     api::{
         Index, News,
-        connectors::{GetConnector, TryConnector},
+        connectors::{AddConnector, AddFrom, GetConnector, Next, TryConnector},
         mcp::AskConnector,
         settings::{Change, ChangeSettings, Grouped, Named},
+        sign_ins::SignInTo,
+        todos::What,
     },
     client::{Client, Stream},
     pairing::DeviceKind,
-    shared::{Connector, McpServer, Within},
+    shared::{Connector, For, McpServer, Within},
 };
 use meh_proto::{
     event::{Archived, EventKind},
@@ -24,7 +26,7 @@ use meh_proto::{
 use mehd::desk::Desk;
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering::Relaxed},
@@ -42,6 +44,9 @@ struct Service {
     skill: Arc<Mutex<BTreeMap<String, String>>>,
     sends_instead: Arc<Mutex<BTreeMap<String, String>>>,
     is_down: Arc<AtomicBool>,
+    has_a_sign_in: Arc<AtomicBool>,
+    lets_everybody_in: Arc<AtomicBool>,
+    refuses: Arc<Mutex<Vec<String>>>,
 }
 
 impl Service {
@@ -57,12 +62,38 @@ impl Service {
             .is_some_and(|it| it == KEY)
         {
             _ if its.is_down.load(Relaxed) => Err(StatusCode::SERVICE_UNAVAILABLE),
+            _ if its.refuses(&asked) => Err(StatusCode::UNAUTHORIZED),
+            _ if its.lets_everybody_in.load(Relaxed) => Ok(Json(its.answers(asked).await)),
             true => Ok(Json(its.answers(asked).await)),
             false => Err(StatusCode::UNAUTHORIZED),
         };
-        let router = Router::new().route("/mcp", post(answers));
+        let at = format!("http://0.0.0.0:{}", service.port);
+        let has_a_sign_in = service.has_a_sign_in.clone();
+        let (says_so, its_issuer) = (has_a_sign_in.clone(), at.clone());
+        let resource = async move || match says_so.load(Relaxed) {
+            true => Ok(Json(json!({"authorization_servers": [its_issuer]}))),
+            false => Err(StatusCode::NOT_FOUND),
+        };
+        let issuer = async move || match has_a_sign_in.load(Relaxed) {
+            true => Ok(Json(json!({
+                "issuer": at, "authorization_endpoint": format!("{at}/authorize"),
+                "token_endpoint": format!("{at}/token"),
+                "registration_endpoint": format!("{at}/register"),
+                "code_challenge_methods_supported": ["S256"],
+            }))),
+            false => Err(StatusCode::NOT_FOUND),
+        };
+        let router = Router::new()
+            .route("/mcp", post(answers))
+            .route("/.well-known/oauth-protected-resource/mcp", get(resource))
+            .route("/.well-known/oauth-authorization-server", get(issuer));
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         service
+    }
+
+    fn refuses(&self, asked: &Value) -> bool {
+        let refused = self.refuses.lock().unwrap();
+        refused.iter().any(|tool| asked["params"]["name"] == **tool)
     }
 
     async fn answers(&self, asked: Value) -> Value {
@@ -128,6 +159,17 @@ impl Service {
     fn times(&self, method: &str) -> usize {
         let heard = self.heard.lock().unwrap();
         heard.iter().filter(|it| it["method"] == method).count()
+    }
+}
+
+fn typed(connector: ConnectorId, service: &Service) -> AddConnector {
+    let words = format!("http://0.0.0.0:{}/mcp", service.port);
+    AddConnector {
+        connector,
+        from: AddFrom::Typed { words },
+        is_for: For::Every,
+        key: None,
+        agreed: false,
     }
 }
 
@@ -394,6 +436,124 @@ async fn a_thread_keeps_the_connectors_it_began_with_and_one_thats_removed_fails
         .ask(thread, "tools/call", call("tracker-2_find"))
         .await;
     assert_eq!(text(&own.unwrap()), "through the gateway");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connector_that_needs_a_sign_in_is_in_the_bell_and_its_agent_knows_but_the_thread_is_quiet()
+ {
+    let mut bench = Bench::new().await;
+    let signs_in = Service::start().await;
+    signs_in.has_a_sign_in.store(true, Relaxed);
+    let bare = |service: &Service| McpServer::Http {
+        url: format!("http://0.0.0.0:{}/mcp", service.port),
+        secrets: BTreeMap::new(),
+        sign_in: false,
+    };
+    let [mild, before, keyed, bare_one] = [9, 10, 11, 12].map(ConnectorId::made_at);
+    let added = bench.remote.app.ask(typed(mild, &signs_in)).await.unwrap();
+    assert_eq!(added.next, Next::SignIn, "you sign in as you add it");
+    let of = Named::Connector(mild);
+    let name = "mild".to_owned();
+    bench.sets([Change::Name { of, name }]).await;
+
+    let add = |id, name: &str, server| Asks::Connector {
+        id,
+        name: name.to_owned(),
+        server,
+    };
+    let all = [
+        add(before, "Older", bare(&signs_in)),
+        add(keyed, "Keyed", bench.service.server()),
+        add(bare_one, "Bare", bare(&bench.service)),
+    ];
+    change(&bench.remote.app, all).await;
+    sets_key(&bench.remote.app, keyed, "KEY", "a wrong one").await;
+    for connector in [before, keyed, bare_one] {
+        let connector = connector.into();
+        let _ = bench.remote.app.ask(TryConnector { connector }).await;
+    }
+    until(&mut bench.news, &mut bench.index, |index| {
+        let listed = |id| is_in_the_bell(index, id);
+        listed(mild) && listed(before) && !listed(keyed) && !listed(bare_one)
+    })
+    .await;
+
+    let thread = bench.remote.start("One").await;
+    for connector in [mild, before, keyed, bare_one] {
+        bench.thread_has(thread, connector, true).await;
+    }
+    let hello = bench.ask(thread, "initialize", json!({})).await.unwrap();
+    let said = hello["instructions"].as_str().unwrap();
+    let missing = "No tools from these, since the person has to sign in to them in meh: ";
+    let missing = said.split(missing).nth(1).unwrap().split('.').next();
+    let missing: BTreeSet<_> = missing.unwrap().split(", ").collect();
+    assert_eq!(missing, ["Older", "mild"].into(), "{said}");
+    let refused = |name: &str, what: &str| {
+        format!("{name}: it says you aren't allowed in. {what} in Settings, under Connectors.")
+    };
+    let notes: BTreeSet<_> = bench.notes_in(thread).into_iter().collect();
+    assert_eq!(
+        notes,
+        [
+            refused("Bare", "Sign in or add a key"),
+            refused("Keyed", "Set its secret")
+        ]
+        .into()
+    );
+}
+
+fn is_in_the_bell(index: &Index, id: ConnectorId) -> bool {
+    let what = What::SignIn(SignInTo::Connector {
+        connector: id.into(),
+    });
+    index.todos.iter().any(|its| its.what == what)
+}
+
+async fn has_one_that_lets_everybody_in(bench: &Bench, id: ConnectorId) -> (ThreadId, Service) {
+    let service = Service::start().await;
+    service.has_a_sign_in.store(true, Relaxed);
+    service.lets_everybody_in.store(true, Relaxed);
+    let added = bench.remote.app.ask(typed(id, &service)).await.unwrap();
+    assert_eq!(added.next, Next::Nothing, "it works without one");
+    let of = Named::Connector(id);
+    let name = "mild".to_owned();
+    bench.sets([Change::Name { of, name }]).await;
+    let thread = bench.remote.start("One").await;
+    bench.thread_has(thread, id, true).await;
+    bench.tools(thread).await;
+    (thread, service)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_that_starts_to_want_a_sign_in_while_its_used_is_in_the_bell() {
+    let mut bench = Bench::new().await;
+    let id = ConnectorId::made_at(9);
+    let (thread, service) = has_one_that_lets_everybody_in(&bench, id).await;
+    let finds = async || bench.ask(thread, "tools/call", call("mild_find")).await;
+    finds().await.unwrap();
+    service.lets_everybody_in.store(false, Relaxed);
+    finds().await.unwrap_err();
+    until(&mut bench.news, &mut bench.index, |index| {
+        is_in_the_bell(index, id)
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_that_refuses_a_call_keeps_the_tools_that_work_without_a_sign_in() {
+    let bench = Bench::new().await;
+    let id = ConnectorId::made_at(9);
+    let (thread, service) = has_one_that_lets_everybody_in(&bench, id).await;
+    let calls = async |tool: &str| bench.ask(thread, "tools/call", call(tool)).await;
+    service.refuses.lock().unwrap().push("find".to_owned());
+    let refused = calls("mild_find").await.unwrap_err();
+    let why = "it says you aren't allowed in. Sign in or add a key in Settings, under Connectors";
+    assert_eq!(refused, why);
+    let connector = id.into();
+    let tried = bench.remote.app.ask(TryConnector { connector }).await;
+    assert_eq!(tried.unwrap().trouble, []);
+    calls("mild_chart").await.unwrap();
+    assert!(!is_in_the_bell(&bench.remote.net.gateway.index(), id));
 }
 
 #[tokio::test(flavor = "multi_thread")]

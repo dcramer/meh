@@ -103,13 +103,9 @@ fn of_profiles(index: &Index, found: &mut Found) {
     }
 }
 
-fn has_stopped(its: &ConnectorState) -> bool {
-    let has_stopped = match its.way_in {
-        WayIn::Expired { .. } | WayIn::SignedIn { .. } => true,
-        WayIn::TurnedAway => its.has_answered,
-        _ => false,
-    };
-    has_stopped && its.can.contains(&Act::SignIn)
+fn needs_a_sign_in(its: &ConnectorState) -> bool {
+    let has_a_sign_in = !matches!(its.way_in, WayIn::Nothing | WayIn::TurnedAway);
+    has_a_sign_in && its.can.contains(&Act::SignIn)
 }
 
 fn connectors_on(index: &Index) -> impl Iterator<Item = (Whose, &ConnectorState)> {
@@ -122,7 +118,7 @@ fn connectors_on(index: &Index) -> impl Iterator<Item = (Whose, &ConnectorState)
 
 fn of_connectors(index: &Index, found: &mut Found) {
     for (connector, its) in connectors_on(index) {
-        if has_stopped(its) {
+        if needs_a_sign_in(its) {
             let to = SignInTo::Connector { connector };
             found.entry(What::SignIn(to)).or_default();
         }

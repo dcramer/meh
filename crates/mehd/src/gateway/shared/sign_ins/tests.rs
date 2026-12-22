@@ -876,3 +876,15 @@ async fn a_sign_in_goes_with_the_device_that_began_it() {
     office.bench.gateway.set(gone(office.laptop.id)).unwrap();
     assert_eq!(begun(), 0);
 }
+
+#[test]
+fn a_sign_in_is_your_doing_until_its_answer_is_exchanged() {
+    let bench = Bench::new();
+    let whose = connector().into();
+    let mut core = bench.gateway.core();
+    let mut view = core.view();
+    assert!(!is_your_doing(&view, whose, now_ms()));
+    let exchanges = &mut view.mine_mut::<State>().exchanges;
+    exchanges.begins(whose);
+    assert!(is_your_doing(&view, whose, now_ms()));
+}

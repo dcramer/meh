@@ -216,15 +216,18 @@ impl Acme {
         self.signs_in_to(self.id).await;
     }
 
-    pub async fn signs_in_to(&self, extension: ExtensionId) {
-        let connector = Whose::from(extension);
-        let redirect = REDIRECT.into();
+    pub async fn opens_the_sign_in_of(&self, extension: ExtensionId) -> url::Url {
         let asked = StartSignIn {
-            connector,
-            redirect,
+            connector: extension.into(),
+            redirect: REDIRECT.into(),
         };
         let started = sign_ins::start(self.gateway.clone(), self.caller(), asked).await;
-        let url: url::Url = started.unwrap().url.parse().unwrap();
+        started.unwrap().url.parse().unwrap()
+    }
+
+    pub async fn signs_in_to(&self, extension: ExtensionId) {
+        let connector = Whose::from(extension);
+        let url = self.opens_the_sign_in_of(extension).await;
         let state = url.query_pairs().find(|(name, _)| name == "state");
         let back = Hidden(format!("{REDIRECT}?code=c&state={}", state.unwrap().1));
         let asked = FinishSignIn { connector, back };

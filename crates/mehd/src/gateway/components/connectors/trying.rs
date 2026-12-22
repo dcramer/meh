@@ -77,7 +77,8 @@ pub(super) fn looks_later(view: &mut View, whose: Whose) {
 }
 
 pub(super) fn whats_unknown(view: &mut View) {
-    for whose in serving::unknown(view) {
+    let turned_away = serving::turned_away(view);
+    for whose in serving::unknown(view).into_iter().chain(turned_away) {
         looks_later(view, whose);
     }
 }

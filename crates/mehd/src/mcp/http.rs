@@ -117,6 +117,7 @@ pub struct Web {
     http: reqwest::Client,
     url: String,
     settings: &'static str,
+    has_a_secret: bool,
     token: Mutex<Option<Token>>,
     hears: Option<Hears>,
     session: Mutex<Option<HeaderValue>>,
@@ -177,6 +178,7 @@ impl Web {
             http,
             url: address.url.clone(),
             settings: address.settings,
+            has_a_secret: !address.secrets.is_empty(),
             token: Mutex::new(address.token.clone()),
             hears: address.hears.clone(),
             session: Mutex::default(),
@@ -240,7 +242,7 @@ impl Web {
             let mut said = said.map_err(|_| {
                 self.tells(token, false);
                 let message = format!("{CANT_BE_SENT}. Sign in again in {}", self.settings);
-                Refusal::because(Cause::NotLetIn, message)
+                Refusal::not_let_in(message)
             })?;
             said.set_sensitive(true);
             request = request.header(AUTHORIZATION, said);
@@ -282,10 +284,11 @@ impl Web {
                         self.wasnt_let_in(token, method);
                         "Try again, or sign in again"
                     }
-                    None => "Set its secret",
+                    None if self.has_a_secret => "Set its secret",
+                    None => "Sign in or add a key",
                 };
                 let message = format!("{NOT_LET_IN}. {what} in {}", self.settings);
-                Err(Refusal::because(Cause::NotLetIn, message).into())
+                Err(Refusal::not_let_in(message).into())
             }
             404 if self.session.lock().unwrap().is_some() => {
                 self.lost.store(true, Ordering::Relaxed);

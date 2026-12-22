@@ -199,7 +199,7 @@ fn twenty_things_are_a_row_for_each_kind_with_the_most_urgent_first() {
         ("forge's key was copied", "Review"),
         ("4 devices joined", "Review"),
         ("Claude is signed out on 4 devices", "Sign in"),
-        ("Linear is signed out", "Sign in"),
+        ("Linear needs a sign-in", "Sign in"),
         ("truckee didn't update", "Try again"),
         ("truckee didn't update Claude Code", "Review"),
         ("2 devices didn't update Codex", "Review"),

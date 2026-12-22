@@ -16,7 +16,7 @@ use crate::{
         base::{Tx, db::json},
         shared::{api::once, sign_ins},
     },
-    mcp::{self, Address, Answer, Client, Hidden, Listed, Place, Refusal, Room, skills},
+    mcp::{self, Address, Answer, Cause, Client, Hidden, Listed, Place, Refusal, Room, skills},
     now_ms,
     packs::as_text,
     rpc,
@@ -27,7 +27,7 @@ use meh_link::{
     place,
     shared::{McpServer, State as Settings, Whose},
 };
-use meh_proto::id::{DeviceId, ProjectId, ThreadId};
+use meh_proto::id::{ConnectorId, DeviceId, ProjectId, ThreadId};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -223,6 +223,46 @@ pub(super) fn forget(step: &mut Step) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn turned_away(view: &View) -> Vec<Whose> {
+    let settings = &view.index().state;
+    let known = &view.mine::<State>().services.known;
+    let connectors = settings.connectors.keys().map(|id| Whose::from(*id));
+    let was_refused = connectors.filter(|whose| {
+        let its = of(settings, *whose).filter(|its| sign_ins::may_want_one(&its.server));
+        its.is_some_and(|its| {
+            known
+                .get(&its.key())
+                .is_some_and(|it| it.tried.was_refused())
+        })
+    });
+    was_refused.collect()
+}
+
+async fn finds_its_sign_in(gateway: &Gateway, id: ConnectorId) {
+    let server_of = |settings: &Settings| Some(settings.connectors.get(&id)?.server.clone());
+    let Some(was) = gateway.with(|core| server_of(&core.view().index().state)) else {
+        return;
+    };
+    let is = sign_ins::with_its_sign_in(gateway, was.clone()).await;
+    if is == was {
+        return;
+    }
+    let saved = gateway.with(|core| {
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            step.edit(|settings| {
+                let its = settings.connectors.get_mut(&id);
+                if let Some(its) = its.filter(|its| its.server == was) {
+                    its.server = is;
+                }
+                Ok(())
+            })
+        })
+    });
+    if let Err(error) = saved {
+        meh_telemetry::report!(error, "couldn't save that a connector wants a sign-in");
+    }
+}
+
 fn knows(gateway: &Gateway, serving: &Serving, change: impl FnOnce(&mut Known)) {
     let key = serving.key();
     gateway.with(|core| {
@@ -306,7 +346,7 @@ impl<'a> Reached<'a> {
             if now != self.serving {
                 return Err(NOT_THERE.into());
             }
-            Ok(secrets_of(&view, &now).map(drop)?)
+            secrets_of(&view, &now).map(drop)
         })
     }
 
@@ -509,7 +549,7 @@ impl<'a> Reached<'a> {
     }
 }
 
-fn secrets_of(view: &View, serving: &Serving) -> std::result::Result<Secrets, String> {
+fn secrets_of(view: &View, serving: &Serving) -> std::result::Result<Secrets, Refusal> {
     serving.secrets(|name| sign_ins::to_lend(view.index(), view.secrets(), name))
 }
 
@@ -594,6 +634,10 @@ pub(super) async fn look_again(gateway: &Gateway, whose: Whose) -> Result<()> {
         Ok(())
     };
     let looked = unless_its_over(gateway, &finds, looks).await;
+    let was_refused = matches!(&looked, Err(why) if why.cause == Cause::NotLetIn);
+    if let Some(id) = whose.connector().filter(|_| was_refused) {
+        finds_its_sign_in(gateway, id).await;
+    }
     looked.map_err(|why| GatewayError::Worker(why.message.into()))
 }
 
@@ -668,9 +712,10 @@ async fn unless_its_over<T>(
         let _ = over.wait_for(|is_over| *is_over).await;
         let why = gateway.with(|core| {
             let view = core.view();
-            finds(&view).and_then(|its| secrets_of(&view, &its).map(drop))
+            let its = finds(&view).map_err(Refusal::from)?;
+            secrets_of(&view, &its).map(drop)
         });
-        Err(why.err().unwrap_or_else(|| NOT_THERE.to_owned()).into())
+        Err(why.err().unwrap_or_else(|| NOT_THERE.into()))
     };
     tokio::select! {
         biased;
@@ -687,6 +732,21 @@ async fn answers(gateway: &Gateway, finds: Finds<'_>, method: &str, params: Valu
         false => None,
     };
     let reached = Reached::with(gateway, finds).await?;
+    let answer = passed_on(&reached, method, params).await;
+    if !reached.known.tried.was_refused() {
+        gateway.with(|core| {
+            let mut view = core.view();
+            let mut refused = turned_away(&view).into_iter();
+            let its = refused.find(|whose| reached.serving.whose() == Some(*whose));
+            if let Some(whose) = its {
+                trying::looks_later(&mut view, whose);
+            }
+        });
+    }
+    answer
+}
+
+async fn passed_on(reached: &Reached<'_>, method: &str, params: Value) -> Answer {
     match method {
         "initialize" => Ok(reached.learned().await?.hello.clone()),
         "tools/list" => Ok(json!({"tools": reached.learned().await?.tools})),

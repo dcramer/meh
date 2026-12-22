@@ -9,6 +9,7 @@ use crate::gateway::{
         Tx,
         kept::{self, KeptKind},
     },
+    shared::sign_ins,
 };
 use found::{Asks, cant_tell_yet, found, shows_meanwhile, waits_ms, was_just_asked};
 use meh_link::api::{
@@ -107,8 +108,14 @@ pub fn follow(view: &mut View, now_ms: u64) {
     }
 }
 
-fn rings(what: What) -> bool {
-    matches!(what, What::SignIn(_) | What::Device { .. })
+fn rings(view: &View, what: What, now_ms: u64) -> bool {
+    match what {
+        What::SignIn(SignInTo::Connector { connector }) => {
+            !sign_ins::is_your_doing(view, connector, now_ms)
+        }
+        What::SignIn(_) | What::Device { .. } => true,
+        _ => false,
+    }
 }
 
 pub fn to_ring(view: &View, now_ms: u64) -> Vec<What> {
@@ -116,7 +123,7 @@ pub fn to_ring(view: &View, now_ms: u64) -> Vec<What> {
     let shown = view.index().todos.iter();
     let due = shown.filter(|its| {
         let has_rung = known.get(&its.what).is_none_or(|told| told.rang);
-        rings(its.what)
+        rings(view, its.what, now_ms)
             && !its.is_put_off
             && !has_rung
             && now_ms.saturating_sub(its.since_ms) >= GATHER_MS

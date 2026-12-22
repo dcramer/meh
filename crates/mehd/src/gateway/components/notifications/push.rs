@@ -3,6 +3,7 @@ use crate::{
     gateway::{
         Gateway, Keep, View, While,
         base::work::{Did, Every, Failed, Job, Next},
+        shared::sign_ins,
     },
     now_ms,
 };
@@ -17,7 +18,6 @@ use meh_link::{
     },
     keys::{DeviceKey, Purpose},
     push::{PushAlert, canonical_push_body, seal_alert},
-    shared::Whose,
 };
 use meh_proto::id::{DeviceId, ThreadId};
 use reqwest::redirect::Policy;
@@ -166,15 +166,8 @@ pub fn build_alert(index: &Index, news: &News) -> Option<(Vec<ThreadId>, String,
                     .get(profile)
                     .map(|p| p.name.clone())
                     .unwrap_or_else(|| "your profile".to_owned()),
-                SignInTo::Connector { connector } => match connector {
-                    Whose::Connector(cid) => index
-                        .state
-                        .connectors
-                        .get(cid)
-                        .map(|c| c.name.clone())
-                        .unwrap_or_else(|| "your connector".to_owned()),
-                    Whose::Extension(eid) => eid.to_string(),
-                },
+                SignInTo::Connector { connector } => sign_ins::name(&index.state, *connector)
+                    .unwrap_or_else(|_| "your connector".to_owned()),
             };
             let collapse_id = safe_collapse(&format!("sign-in-{id}"));
             let alert = PushAlert {
@@ -463,6 +456,7 @@ mod tests {
         pairing::{DeviceKind, Introduction},
         push::PushKeyPair,
     };
+    use meh_proto::extension::{ExtensionId, Kept, Package};
     use meh_proto::{
         event::{Event, EventKind},
         id::{ProjectId, QuestionId},
@@ -635,5 +629,19 @@ mod tests {
         assert_eq!(seen.lock().unwrap().len(), 3, "air-gap sends nothing");
 
         server.abort();
+    }
+
+    #[test]
+    fn an_extension_that_needs_a_sign_in_is_called_by_its_name() {
+        let mut index = Index::default();
+        let kept = json!({"extensions": {"tools.meh": {"api": 2, "name": "GitHub"}}});
+        let kept = Kept::without_files(&Package::new(kept.to_string(), ""));
+        index.state.extensions.insert("github".to_owned(), kept);
+        let id: ExtensionId = "github".parse().unwrap();
+        let to = SignInTo::Connector {
+            connector: id.into(),
+        };
+        let (.., alert) = build_alert(&index, &News::SignInAlert { to }).unwrap();
+        assert_eq!(alert.title.as_deref(), Some("Sign in to GitHub"));
     }
 }

@@ -1,4 +1,5 @@
 const LONGEST: usize = 4096;
+const LONGEST_MISSING: usize = 512;
 const CUT: &str = "…";
 
 pub struct Said<'a> {
@@ -7,11 +8,21 @@ pub struct Said<'a> {
     pub words: &'a str,
 }
 
-pub fn together(all: &[Said]) -> String {
+fn starts(all: &[Said], locked_out: &[String]) -> String {
     let names = all.iter().map(|its| format!("{}_", its.prefix));
     let names = names.collect::<Vec<_>>().join(", ");
     let start = format!("{names}: each tool's name starts with its connector's.");
-    let start = cut(&start, LONGEST / 2);
+    let start = (!all.is_empty()).then(|| cut(&start, LONGEST / 2));
+    let missing = cut(&locked_out.join(", "), LONGEST_MISSING);
+    let missing = (!locked_out.is_empty()).then(|| {
+        format!("No tools from these, since the person has to sign in to them in meh: {missing}.")
+    });
+    let both: Vec<_> = start.into_iter().chain(missing).collect();
+    both.join("\n\n")
+}
+
+pub fn together(all: &[Said], locked_out: &[String]) -> String {
+    let start = starts(all, locked_out);
     let title = |its: &Said| format!("\n\n# {}\n", its.name);
     let mut speak: Vec<_> = all
         .iter()
@@ -64,13 +75,24 @@ mod tests {
 
     #[test]
     fn the_connectors_come_first_and_then_what_each_says() {
-        let all = together(&[
+        let both = [
             said("Sentry", "Find the issue first.\n"),
             said("Linear", ""),
-        ]);
+        ];
+        let all = together(&both, &[]);
         let expected = "sentry_, linear_: each tool's name starts with its connector's.\n\n\
                         # Sentry\nFind the issue first.";
         assert_eq!(all, expected);
+    }
+
+    #[test]
+    fn one_that_needs_a_sign_in_is_named_so_the_agent_knows_why_it_has_no_tools() {
+        let missing = "No tools from these, since the person has to sign in to them in meh: mild.";
+        let mild = ["mild".to_owned()];
+        assert_eq!(together(&[], &mild), missing);
+        let expected =
+            format!("linear_: each tool's name starts with its connector's.\n\n{missing}");
+        assert_eq!(together(&[said("Linear", "")], &mild), expected);
     }
 
     #[test]
@@ -79,7 +101,7 @@ mod tests {
         let names: Vec<_> = (0..12).map(|n| format!("Tracker{n}")).collect();
         let mut all: Vec<_> = names.iter().map(|name| said(name, &much)).collect();
         all.push(said("Notes", "Look first."));
-        let text = together(&all);
+        let text = together(&all, &[]);
         assert!(text.len() <= LONGEST, "{}", text.len());
         assert!(text.len() > LONGEST * 9 / 10, "{}", text.len());
         assert!(text.ends_with("# Notes\nLook first."), "{text}");

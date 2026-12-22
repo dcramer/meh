@@ -90,6 +90,10 @@ impl Refusal {
         }
     }
 
+    pub fn not_let_in(message: String) -> Self {
+        Self::because(Cause::NotLetIn, message)
+    }
+
     pub fn no_answer(message: &str) -> Self {
         Self {
             may_have_happened: true,

@@ -3,7 +3,7 @@ use crate::{
     gateway::{
         Gateway, Keep, While,
         base::board::Heard,
-        bench::{Adds, Bench, Laptop, Worker, at_once, summary},
+        bench::{Adds, Bench, Laptop, Worker, acme::Acme, at_once, summary},
         shared::{access::Caller, devices::raise},
     },
     now_ms,
@@ -258,7 +258,7 @@ fn a_device_that_is_off_is_left_out_and_not_forgotten() {
 }
 
 #[test]
-fn a_connector_is_listed_once_it_stopped_and_not_before_its_first_sign_in() {
+fn a_connector_is_listed_while_it_needs_a_sign_in() {
     let home = Home::new();
     let gateway = &home.bench.gateway;
     let connector = ConnectorId::made_at(1);
@@ -277,9 +277,10 @@ fn a_connector_is_listed_once_it_stopped_and_not_before_its_first_sign_in() {
     };
     let expired = WayIn::Expired { who: None };
     let may = [Act::SignIn];
-    assert!(!is(WayIn::NotSignedIn, &may));
-    assert!(!is(WayIn::SignedOut, &may), "that was you");
-    assert!(!is(WayIn::TurnedAway, &may), "it never let you in");
+    assert!(is(WayIn::NotSignedIn, &may));
+    assert!(is(WayIn::SignedOut, &may));
+    assert!(!is(WayIn::TurnedAway, &may), "it has no sign-in");
+    assert!(!is(WayIn::Nothing, &may), "it works without one");
     assert!(!is(expired.clone(), &[]), "there's nothing you can do");
     assert!(is(expired, &may));
     let signed_in = WayIn::SignedIn {
@@ -288,6 +289,55 @@ fn a_connector_is_listed_once_it_stopped_and_not_before_its_first_sign_in() {
     };
     assert!(!is(signed_in.clone(), &[Act::SwitchAccount]));
     assert!(is(signed_in, &may), "it's no longer let in");
+}
+
+#[test]
+fn an_extension_is_listed_like_a_connector_until_you_turn_it_off() {
+    let home = Home::new();
+    let is = |way_in: WayIn| {
+        let state = ConnectorState {
+            way_in,
+            can: vec![Act::SignIn],
+            ..ConnectorState::default()
+        };
+        home.shows(News::Service {
+            extension: GITHUB.to_owned(),
+            state: Some(Box::new(state)),
+        });
+        wanted(&home.bench.gateway).len()
+    };
+    assert_eq!(is(WayIn::NotSignedIn), 1);
+    assert_eq!(is(WayIn::Expired { who: None }), 1);
+    let extension = GITHUB.to_owned();
+    let off = Change::TurnExtension {
+        extension,
+        on: false,
+    };
+    home.bench.gateway.set(off).unwrap();
+    assert_eq!(is(WayIn::NotSignedIn), 0);
+}
+
+#[tokio::test]
+async fn it_doesnt_ring_for_what_you_do_yourself_and_does_if_you_never_finish_signing_in() {
+    let (acme, _bench) = Acme::opens().await;
+    acme.signs_in_for(0).await;
+    let rings = |minutes: u64| {
+        let mut core = acme.gateway.core();
+        let mut view = core.view();
+        follow(&mut view, now_ms());
+        to_ring(&view, now_ms() + minutes * MINUTE_MS)
+    };
+    let connector = acme.id.into();
+    let what = What::SignIn(SignInTo::Connector { connector });
+    assert_eq!(rings(1), [what]);
+    acme.opens_the_sign_in_of(acme.id).await;
+    assert_eq!(rings(1), []);
+    assert_eq!(rings(11), [what]);
+
+    acme.signs_in_for(9999).await;
+    acme.signs_out().await;
+    assert_eq!(rings(1), []);
+    assert_eq!(wanted(&acme.gateway), [(what.sign_in().unwrap(), false)]);
 }
 
 fn others(gateway: &Gateway) -> Vec<(What, bool)> {

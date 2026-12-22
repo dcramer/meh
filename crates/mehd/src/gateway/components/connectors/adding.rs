@@ -11,7 +11,7 @@ use crate::{
     gateway::{
         Gateway, GatewayError, Keep, Result, Step, View,
         base::secrets::{Given, SecretId},
-        shared::{access::Caller, servers::with_key},
+        shared::{access::Caller, servers::with_key, sign_ins},
     },
     now_ms,
 };
@@ -39,7 +39,10 @@ pub async fn add_connector(gateway: Gateway, caller: Caller, asked: AddConnector
     if let Some(next) = gateway.with(|core| next_of(&core.view(), id)) {
         return Ok(Added { next });
     }
-    let new = what_is_new(&gateway, &caller, &asked).await?;
+    let mut new = what_is_new(&gateway, &caller, &asked).await?;
+    if asked.key.is_none() {
+        new.server = sign_ins::with_its_sign_in(&gateway, new.server).await;
+    }
     let caller = gateway.lets_in(caller.device(), &[Scope::Admin])?;
     gateway.with(|core| {
         let next = core.act(&caller, Keep::ForSure, |step| add(step, &asked, new))?;

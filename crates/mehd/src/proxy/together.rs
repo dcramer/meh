@@ -69,6 +69,12 @@ struct Named {
     is: Value,
 }
 
+#[derive(Default)]
+struct AllStarted {
+    all: Vec<(At, Learned)>,
+    locked_out: Vec<String>,
+}
+
 struct Called<'a> {
     part: &'a Part,
     name: Value,
@@ -76,7 +82,8 @@ struct Called<'a> {
 }
 
 impl Together {
-    fn of(all: Vec<(At, Learned)>, began_with: &mut Names, has_skills: bool) -> Self {
+    fn of(all: AllStarted, began_with: &mut Names, has_skills: bool) -> Self {
+        let AllStarted { all, locked_out } = all;
         let all: Vec<_> = all
             .into_iter()
             .map(|(at, its)| (names::kept(&at.name, at.leads(), began_with), at, its))
@@ -86,7 +93,7 @@ impl Together {
             prefix: prefix.clone(),
             words: its.hello["instructions"].as_str().unwrap_or_default(),
         });
-        let instructions = instructions::together(&said.collect::<Vec<_>>());
+        let instructions = instructions::together(&said.collect::<Vec<_>>(), &locked_out);
         let mut capabilities = Map::from_iter([("tools".to_owned(), json!({}))]);
         let (mut parts, mut tools) = (vec![], vec![]);
         let mut taken = BTreeSet::from([skills::TOOL.to_owned()]);
@@ -254,7 +261,7 @@ impl Proxy {
         starts.await.clone()
     }
 
-    async fn starts(&self, desk: &Desk, thread: ThreadId) -> Vec<(At, Learned)> {
+    async fn starts(&self, desk: &Desk, thread: ThreadId) -> AllStarted {
         let servers = desk.servers(thread).into_iter();
         let servers = servers.filter(|its| !matches!(its.source, Source::Extension { .. }));
         let mut starting = JoinSet::new();
@@ -266,15 +273,28 @@ impl Proxy {
                     |_| Err("it took too long. It's there once this agent starts again".into());
                 let learned = timeout(STARTS_WITHIN, learned).await;
                 let learned = learned.unwrap_or_else(too_long);
-                if let Err(why) = &learned {
-                    desk.proxy().didnt_start(&desk, thread, &at.name, why).await;
-                }
-                learned.ok().map(|learned| (order, (at, learned)))
+                let started = match learned {
+                    Ok(learned) => Ok((at, learned)),
+                    Err(why) => {
+                        let is_locked_out = serving.is_about_its_sign_in(&why);
+                        let proxy = desk.proxy();
+                        proxy.tell_why_its_missing(&desk, thread, &at, why).await;
+                        Err(is_locked_out.then_some(at.name))
+                    }
+                };
+                (order, started)
             };
             starting.spawn(starts.in_current_span());
         }
-        let all = starting.join_all().await.into_iter().flatten();
-        all.collect::<BTreeMap<_, _>>().into_values().collect()
+        let in_order: BTreeMap<_, _> = starting.join_all().await.into_iter().collect();
+        let mut started = AllStarted::default();
+        for one in in_order.into_values() {
+            match one {
+                Ok(its) => started.all.push(its),
+                Err(locked_out) => started.locked_out.extend(locked_out),
+            }
+        }
+        started
     }
 
     pub(super) async fn connectors(
@@ -503,7 +523,11 @@ mod tests {
                 Learned::new(&serving, &hello, listed, None),
             )
         });
-        Together::of(began.collect(), &mut Names::new(), false)
+        let began = AllStarted {
+            all: began.collect(),
+            ..AllStarted::default()
+        };
+        Together::of(began, &mut Names::new(), false)
     }
 
     #[test]

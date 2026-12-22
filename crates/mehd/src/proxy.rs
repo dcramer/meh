@@ -310,7 +310,7 @@ impl Proxy {
         log_error("couldn't look at what's being tried", looked);
         let started = match desk.mcp_server(thread, at) {
             Ok(setup) => self.start(desk, thread, setup).await,
-            Err(error) => Err(error.into()),
+            Err(why) => Err(why),
         };
         match started {
             Ok(server) => {
@@ -318,14 +318,22 @@ impl Proxy {
                 self.said.lock().unwrap().remove(&told);
                 Ok(server)
             }
-            Err(why) if why.cause == Cause::NotLetIn => {
-                let refused = Err(why.clone());
-                self.tell_if_locked_out(desk, thread, &at.name, &refused)
-                    .await;
-                Err(why)
-            }
-            Err(why) => Err(self.didnt_start(desk, thread, &at.name, &why).await),
+            Err(why) => Err(self.tell_why_its_missing(desk, thread, at, why).await),
         }
+    }
+
+    async fn tell_why_its_missing(
+        &self,
+        desk: &Desk,
+        thread: ThreadId,
+        at: &At,
+        why: Refusal,
+    ) -> Refusal {
+        if why.cause != Cause::NotLetIn {
+            return self.didnt_start(desk, thread, &at.name, &why).await;
+        }
+        self.tell_if_locked_out(desk, thread, at, Some(&why)).await;
+        why
     }
 
     async fn didnt_start(
@@ -697,8 +705,7 @@ impl Proxy {
         method: &str,
         params: Value,
     ) -> Answer {
-        self.agent_with_call(desk, thread, None, name, method, params)
-            .await
+        Box::pin(self.agent_with_call(desk, thread, None, name, method, params)).await
     }
 
     pub async fn agent_with_call(
@@ -752,10 +759,21 @@ impl Proxy {
         }
     }
 
-    async fn tell_if_locked_out(&self, desk: &Desk, thread: ThreadId, name: &str, answer: &Answer) {
-        let key = (thread, name.to_owned());
-        let refused = answer.as_ref().err();
-        let Some(refused) = refused.filter(|refusal| refusal.cause == Cause::NotLetIn) else {
+    async fn tell_if_locked_out(
+        &self,
+        desk: &Desk,
+        thread: ThreadId,
+        at: &At,
+        refused: Option<&Refusal>,
+    ) {
+        let name = &at.name;
+        let key = (thread, name.clone());
+        let is_in_the_bell = |why: &Refusal| {
+            let serving = desk.serves_as(thread, at);
+            serving.is_some_and(|its| its.is_about_its_sign_in(why))
+        };
+        let refused = refused.filter(|why| why.cause == Cause::NotLetIn && !is_in_the_bell(why));
+        let Some(refused) = refused else {
             self.locked_out.lock().unwrap().remove(&key);
             return;
         };
@@ -772,9 +790,10 @@ impl Proxy {
         call: ToolCall<'_>,
         params: Value,
     ) -> Answer {
-        let name = call.at.name.clone();
+        let at = call.at.clone();
         let answer = self.calls_tool(desk, thread, call, params).await;
-        self.tell_if_locked_out(desk, thread, &name, &answer).await;
+        let refused = answer.as_ref().err();
+        self.tell_if_locked_out(desk, thread, &at, refused).await;
         answer
     }
 

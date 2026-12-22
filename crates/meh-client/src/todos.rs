@@ -290,7 +290,7 @@ fn row(index: &Index, own: DeviceId, kind: Kind, whats: Vec<What>) -> Option<Row
         }
         Kind::Connector(connector) => {
             let its = logo_of(index, connector);
-            let said = its.map(|(name, logo)| (logo, format!("{name} is signed out")));
+            let said = its.map(|(name, logo)| (logo, format!("{name} needs a sign-in")));
             (said, "Sign in")
         }
         Kind::FailedUpdate if can_update => (Some(of_updates(&devices, &names)), "Try again"),

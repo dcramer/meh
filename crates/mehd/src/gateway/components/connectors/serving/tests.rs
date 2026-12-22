@@ -308,6 +308,26 @@ pub fn one_that_turns_you_away(serving: &Serving) -> Services {
     }
 }
 
+#[test]
+fn one_that_turned_you_away_is_looked_at_when_the_gateway_starts_in_case_it_has_a_sign_in() {
+    let bench = Bench::new();
+    let server = McpServer::Http {
+        url: "http://0.0.0.0:1/mcp".to_owned(),
+        secrets: BTreeMap::new(),
+        sign_in: false,
+    };
+    let (id, name) = (connector(), "mild".to_owned());
+    bench
+        .gateway
+        .set(Adds::Connector { id, name, server })
+        .unwrap();
+    let serving = of(&bench.gateway.index().state, id.into()).unwrap();
+    let mut core = bench.gateway.core();
+    core.parts.connectors.services = one_that_turns_you_away(&serving);
+    crate::gateway::components::connectors::show(&mut core.view());
+    assert!(core.view().index().connectors[&id].is_being_tried);
+}
+
 fn why(answer: Answer) -> String {
     answer.unwrap_err().for_whoever_called().message
 }

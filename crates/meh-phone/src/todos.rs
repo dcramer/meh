@@ -84,7 +84,7 @@ mod tests {
         let words = [
             "studio joined",
             "Work Claude is signed out on studio",
-            "Linear is signed out",
+            "Linear needs a sign-in",
         ];
         assert_eq!(shown("words", None), words);
         assert_eq!(shown("icon", None)[1..], ["agent-claude", "plug"]);

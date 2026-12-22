@@ -57,12 +57,17 @@ impl Tried {
         });
     }
 
+    pub fn was_refused(&self) -> bool {
+        let failed = self.failed.as_ref();
+        failed.is_some_and(|failed| failed.cause == Cause::NotLetIn)
+    }
+
     pub fn tell(&self, used: &mut ConnectorUse) {
         used.worked_ms = self.worked_ms;
         if let Some(failed) = &self.failed {
             used.failed_ms = Some(failed.at_ms);
             used.problem = Some(failed.problem.clone());
-            used.was_refused = failed.cause == Cause::NotLetIn;
+            used.was_refused = self.was_refused();
             used.lacks_its_program = failed.cause == Cause::NoProgram;
             used.printed.clone_from(&failed.printed);
         }

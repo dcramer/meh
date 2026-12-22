@@ -47,7 +47,7 @@ use crate::{
     harness::on_device,
     home::Home,
     log_error, machine,
-    mcp::{Hidden, Token},
+    mcp::{Hidden, Refusal, Token},
     moving,
     one_at_a_time::OneAtATime,
     panels::{self, preview},
@@ -241,7 +241,7 @@ impl Held {
 
 type ForAServer = (BTreeMap<String, String>, Option<Token>, Option<u64>);
 
-fn secrets_for(serving: &Serving, lent: &Lent) -> Result<Secrets, String> {
+fn secrets_for(serving: &Serving, lent: &Lent) -> Result<Secrets, Refusal> {
     serving.secrets(|name| lent.0.get(name).cloned())
 }
 
@@ -1825,7 +1825,7 @@ impl Desk {
             .collect()
     }
 
-    pub fn mcp_server(&self, thread: ThreadId, at: &At) -> Result<proxy::Setup, String> {
+    pub fn mcp_server(&self, thread: ThreadId, at: &At) -> Result<proxy::Setup, Refusal> {
         let name = &at.name;
         let serving = self.serves_as(thread, at).ok_or_else(|| match &at.leads {
             Some(_) => "it was removed or changed since this agent started".to_owned(),
@@ -1848,7 +1848,7 @@ impl Desk {
         })
     }
 
-    pub fn lent_for(&self, serving: &Serving) -> Result<ForAServer, String> {
+    pub fn lent_for(&self, serving: &Serving) -> Result<ForAServer, Refusal> {
         if serving.is_a_service() {
             return Ok(ForAServer::default());
         }
