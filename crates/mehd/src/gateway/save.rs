@@ -35,7 +35,7 @@ use meh_link::{
     pairing::Bytes,
     shared::{self, Whose, setting::Setting},
 };
-use meh_proto::id::{DeviceId, ProfileId, ProjectId, ThreadId};
+use meh_proto::id::{DeviceId, KeyId, ProfileId, ProjectId, ThreadId};
 use rusqlite::Connection;
 use std::{collections::BTreeSet, time::Duration};
 use tokio::sync::{OwnedSemaphorePermit, broadcast::Receiver, watch};
@@ -289,6 +289,10 @@ impl<'a> Step<'a> {
 
     pub fn unread(&self) -> BTreeSet<Whose> {
         self.settings.unread_connectors_and_extensions()
+    }
+
+    pub fn unread_keys(&self) -> BTreeSet<KeyId> {
+        self.settings.unread_keys()
     }
 
     pub fn unread_skills(&self) -> BTreeSet<String> {

@@ -33,6 +33,10 @@ pub fn is_profile_key(name: &str) -> bool {
     name.starts_with("key/")
 }
 
+pub fn is_provider_key(name: &str) -> bool {
+    name.starts_with(PROVIDER_KEYS)
+}
+
 pub fn key_name(harness: Harness, ends: &str) -> String {
     format!("{}{}", harness.slug(), key_ending(ends))
 }
@@ -93,7 +97,7 @@ pub fn is_of_a_known_kind(name: &str) -> bool {
 }
 
 pub fn may_be_a_profiles(name: &str) -> bool {
-    !name.contains('/') || name.starts_with(PROVIDER_KEYS)
+    !name.contains('/') || is_provider_key(name)
 }
 
 pub fn key_of(id: ProfileId, profile: &Profile) -> Option<String> {

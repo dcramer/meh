@@ -2784,7 +2784,7 @@ async fn chatgpt_is_signed_in_to_once_for_every_computer() {
     until(&mut news, &mut index, both(true)).await;
     let lent = async |token: Option<&str>| {
         for desk in [&remote.desk, &own] {
-            let its = async || desk.chatgpt_token("codex-chatgpt-oaiapp_one");
+            let its = async || desk.token("codex-chatgpt-oaiapp_one");
             meh_testing::until(its, |its| its.as_deref() == token).await;
         }
     };

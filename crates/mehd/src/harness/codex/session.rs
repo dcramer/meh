@@ -623,8 +623,10 @@ pub async fn ask_once(
     peer: &Peer,
     mut incoming: mpsc::UnboundedReceiver<Incoming>,
     prompt: &str,
+    turned_on: Option<&BTreeSet<String>>,
 ) -> Result<String> {
-    let listed = models(peer).await?;
+    let mut listed = models(peer).await?;
+    listed.retain(|model| turned_on.is_none_or(|on| on.contains(&model.id)));
     let model = listed.iter().find(|m| m.is_default).or(listed.first());
     let folder = std::env::temp_dir();
     let personal = Personal::look(peer, &folder).await?;

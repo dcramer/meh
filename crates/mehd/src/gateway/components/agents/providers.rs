@@ -315,9 +315,9 @@ fn is_listed(step: &mut Step, key: KeyId, list: List) -> Result<()> {
 }
 
 pub(super) fn forget(step: &mut Step) -> Result<()> {
-    let settings = step.settings();
+    let (settings, unread) = (step.settings(), step.unread_keys());
     let lists = step.mine::<Agents>().lists.keys().copied();
-    let gone = lists.filter(|key| !settings.keys.contains_key(key));
+    let gone = lists.filter(|key| !settings.keys.contains_key(key) && !unread.contains(key));
     let gone: Vec<_> = gone.collect();
     for key in &gone {
         kept::keep(step.tx(), KeptKind::ProviderModels, key, None::<&List>)?;

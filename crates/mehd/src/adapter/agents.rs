@@ -101,8 +101,7 @@ impl Agents {
         };
         let waits = self.waits_for_a_sign_in(id).map(|of| (of, on_its_plan));
         let its = waits.map_or_else(|| self.profile(id), Ok)?;
-        let is_lent = its.1.api_key.is_some() || its.1.plan.is_some();
-        Ok((!is_lent).then_some(its))
+        Ok((!its.1.is_lent()).then_some(its))
     }
 
     async fn write_title(&self, profile: ProfileId, asked: &str) -> Result<String, String> {
@@ -375,6 +374,10 @@ impl Catalog for Agents {
                 format!("Sign in to Google Cloud on {device} again")
             }
             SignInSpec { plan: Some(_), .. } => "Sign in to ChatGPT again".to_owned(),
+            SignInSpec {
+                provider: Some(its),
+                ..
+            } => format!("Enter a new key for {}", its.name),
             SignInSpec {
                 api_key: Some(_), ..
             } => format!("Enter a new API key for {agent}"),

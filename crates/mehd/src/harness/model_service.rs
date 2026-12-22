@@ -1,7 +1,10 @@
 use super::on_device;
 use crate::processes::Environment;
 use axum::http::{HeaderMap, HeaderName, Method, Uri, header::AUTHORIZATION};
-use meh_proto::profile::{Account, Harness};
+use meh_proto::{
+    extension::{Place, Provider},
+    profile::{Account, Harness},
+};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -62,8 +65,23 @@ impl ModelService {
         }
     }
 
+    pub fn of_a_provider(
+        place: &Place,
+        asks: &'static [(Method, &'static str)],
+        may_add: &'static [&'static str],
+    ) -> Self {
+        Self {
+            under: place.path().to_owned(),
+            ..Self::of_its_maker(place.host(), asks, may_add, KeyIn::Bearer)
+        }
+    }
+
     pub fn over_http(&self) -> String {
         format!("http://{}{}", self.host, self.under)
+    }
+
+    pub fn over_https(&self) -> String {
+        format!("https://{}{}", self.host, self.under)
     }
 
     pub fn sent_with(&self, key: &str) -> impl Iterator<Item = (HeaderName, String)> {
@@ -117,21 +135,56 @@ pub enum GetsToItsModels {
     },
 }
 
-pub fn gets_to_its_models(of: Harness, account: &Account) -> Option<GetsToItsModels> {
-    on_device(of).gets_to_its_models(account)
+pub fn gets_to_its_models(
+    of: Harness,
+    account: &Account,
+    provider: Option<&Provider>,
+) -> Option<GetsToItsModels> {
+    on_device(of).gets_to_its_models(account, provider)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_proto::profile::InASandbox;
+    use meh_proto::{id::KeyId, profile::InASandbox};
+    use serde_json::json;
 
     fn takes(of: Harness, method: Method, asked: &str) -> bool {
-        let its = gets_to_its_models(of, &Account::key("sk-1234"));
+        let its = gets_to_its_models(of, &Account::key("sk-1234"), None);
         let Some(GetsToItsModels::ThroughMeh { service, .. }) = its else {
             panic!("meh handles a key for {of:?}");
         };
         service.takes(&method, &asked.parse().unwrap())
+    }
+
+    fn a_provider() -> Provider {
+        let at = |path: &str| json!({"at": format!("https://models.acme.dev{path}")});
+        let its = json!({
+            "apis": {"messages": at("/api"), "responses": at("/api/v1")},
+            "models": at("/api/v1/models"),
+            "check": at("/api/v1/key"),
+        });
+        serde_json::from_value(its).unwrap()
+    }
+
+    #[test]
+    fn a_provider_is_only_asked_for_answers_and_where_it_says() {
+        let (provider, key) = (a_provider(), KeyId::made_at(1));
+        let account = Account::at_provider("acme", key, "sk-1234");
+        for (of, at, path) in [
+            (Harness::ClaudeCode, "/api", "/v1/messages"),
+            (Harness::Codex, "/api/v1", "/responses"),
+        ] {
+            let its = gets_to_its_models(of, &account, Some(&provider));
+            let Some(GetsToItsModels::ThroughMeh { service, .. }) = its else {
+                panic!("meh handles a provider's key for {of:?}");
+            };
+            assert_eq!(service.over_https(), format!("https://models.acme.dev{at}"));
+            let takes = |path: &str| service.takes(&Method::POST, &path.parse().unwrap());
+            assert!(takes(&format!("{at}{path}")));
+            assert!(!takes("/api/v1/keys") && !takes("/api/v1/models"));
+        }
+        assert!(gets_to_its_models(Harness::Codex, &account, None).is_none());
     }
 
     #[test]
@@ -196,11 +249,11 @@ mod tests {
             plan: None,
             organization: None,
         };
-        let its = gets_to_its_models(Harness::ClaudeCode, &person);
+        let its = gets_to_its_models(Harness::ClaudeCode, &person, None);
         assert!(matches!(its, Some(GetsToItsModels::Itself { .. })));
-        assert!(gets_to_its_models(Harness::Codex, &person).is_none());
+        assert!(gets_to_its_models(Harness::Codex, &person, None).is_none());
         let there = Account::on_device("bedrock");
-        assert!(gets_to_its_models(Harness::ClaudeCode, &there).is_none());
+        assert!(gets_to_its_models(Harness::ClaudeCode, &there, None).is_none());
     }
 
     #[test]
@@ -217,10 +270,12 @@ mod tests {
                 email: None,
             },
             Account::on_device("bedrock"),
+            Account::at_provider("acme", KeyId::made_at(1), "sk-1234"),
         ];
+        let provider = a_provider();
         for of in Harness::ALL {
             for account in &accounts {
-                let says = match gets_to_its_models(of, account) {
+                let says = match gets_to_its_models(of, account, Some(&provider)) {
                     Some(GetsToItsModels::Itself { .. }) => InASandbox::SignsInApart,
                     Some(GetsToItsModels::ThroughMeh { .. }) => InASandbox::ThroughMeh,
                     None => InASandbox::CantRun,

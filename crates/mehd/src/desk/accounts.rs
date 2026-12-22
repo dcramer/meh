@@ -1,10 +1,15 @@
 use super::{Desk, Held};
 use crate::{
-    harness::{AlsoTakes, SignOfASignIn, on_device, one_that_takes},
+    harness::{
+        AlsoTakes, SignOfASignIn,
+        model_service::{GetsToItsModels, gets_to_its_models},
+        on_device, one_that_takes,
+    },
     log_error, repository,
-    runner::{Cloud, SignInSpec},
+    runner::{Cloud, ProviderSpec, SignInSpec},
     secrets::{
-        account_name, chatgpt_name, cloud_name, is_chatgpt, is_profile_key, key_name, key_of,
+        account_name, chatgpt_name, cloud_name, is_chatgpt, is_profile_key, is_provider_key,
+        key_name, key_of, provider_key,
     },
     store::tidying::OpenThread,
     words::say,
@@ -17,6 +22,7 @@ use meh_link::{
     shared::{Profile, State},
 };
 use meh_proto::{
+    extension::Provider,
     id::{ProfileId, ProjectId},
     profile::{Account, Harness, Model, Organization},
 };
@@ -85,6 +91,31 @@ impl Place {
             ..SignInSpec::default()
         }
     }
+}
+
+pub(super) fn provider_of(state: &State, account: &Account) -> Option<Provider> {
+    let kept = state.extensions.get(account.provider()?)?;
+    kept.provider()
+}
+
+fn is_asked_for(name: &str) -> bool {
+    is_chatgpt(name) || is_provider_key(name)
+}
+
+fn at_its_provider(state: &State, profile: &Profile) -> Option<ProviderSpec> {
+    let account = &profile.account;
+    let provider = provider_of(state, account)?;
+    let its = gets_to_its_models(profile.harness, account, Some(&provider))?;
+    let GetsToItsModels::ThroughMeh { service, .. } = its else {
+        return None;
+    };
+    let key = state.keys.get(&account.provider_key()?);
+    Some(ProviderSpec {
+        name: state.extension_name(account.provider()?),
+        api: service.over_https(),
+        models: key.map(|key| key.models.clone()).unwrap_or_default(),
+        ..ProviderSpec::default()
+    })
 }
 
 fn organizations_missing(held: &Held) -> BTreeMap<ProfileId, Organization> {
@@ -243,7 +274,9 @@ impl Desk {
             let lent = |(id, profile): (&ProfileId, &Profile)| {
                 profile.harness == of
                     && profile.account.is_shared()
-                    && self.sign_in(&held.places, *id, profile).is_some()
+                    && self
+                        .sign_in(&held.state, &held.places, *id, profile)
+                        .is_some()
             };
             let is_kept = |place: &Place| {
                 let folder = place.folder.as_deref();
@@ -337,10 +370,22 @@ impl Desk {
 
     pub(super) fn sign_in(
         &self,
+        state: &State,
         places: &[Place],
         id: ProfileId,
         profile: &Profile,
     ) -> Option<SignInSpec> {
+        if let Some(key) = profile.account.provider_key() {
+            return Some(SignInSpec {
+                home: Some(self.0.home.accounts().join(account_name(profile)?)),
+                provider: Some(ProviderSpec {
+                    key: self.lent_to(id, profile)?,
+                    lent_as: provider_key(key),
+                    ..at_its_provider(state, profile)?
+                }),
+                ..SignInSpec::default()
+            });
+        }
         if let Some(name) = account_name(profile) {
             let lent = self.lent_to(id, profile)?;
             let (api_key, plan) = if is_chatgpt(&name) {
@@ -406,7 +451,7 @@ impl Desk {
         let (mut profiles, mut refused) = (BTreeSet::new(), BTreeSet::new());
         let mut sign_outs = BTreeMap::new();
         for (id, profile) in &held.state.profiles {
-            if let Some(sign_in) = self.sign_in(&held.places, *id, profile) {
+            if let Some(sign_in) = self.sign_in(&held.state, &held.places, *id, profile) {
                 let is_its_own =
                     !profile.account.is_shared() && sign_in.cloud.is_none() && !sign_in.as_it_is;
                 if is_its_own {
@@ -519,7 +564,7 @@ impl Desk {
         *self.0.lent.lock().unwrap() = lend;
         self.match_up(&mut held);
         drop(held);
-        self.0.runtime.set_tokens(self.chatgpt_tokens());
+        self.0.runtime.set_tokens(self.tokens());
         self.0.agents.notify_one();
     }
 
@@ -611,7 +656,7 @@ impl Desk {
         };
         let name = chatgpt_name(id);
         self.0.lent.lock().unwrap().lent.0.extend(lent.0);
-        self.0.runtime.set_tokens(self.chatgpt_tokens());
+        self.0.runtime.set_tokens(self.tokens());
         let harness = one_that_takes(AlsoTakes::ChatGptPlan);
         let sign_in = SignInSpec {
             plan: Some(self.0.catalog.plan(&name)),
@@ -625,17 +670,15 @@ impl Desk {
         })
     }
 
-    pub fn chatgpt_token(&self, name: &str) -> Option<String> {
+    pub fn token(&self, name: &str) -> Option<String> {
         let lent = &self.0.lent.lock().unwrap().lent;
-        is_chatgpt(name).then(|| lent.0.get(name).cloned())?
+        is_asked_for(name).then(|| lent.0.get(name).cloned())?
     }
 
-    pub fn chatgpt_tokens(&self) -> BTreeMap<String, String> {
+    pub fn tokens(&self) -> BTreeMap<String, String> {
         let lent = &self.0.lent.lock().unwrap().lent;
-        lent.0
-            .iter()
-            .filter(|(name, _)| is_chatgpt(name))
-            .map(|(name, token)| (name.clone(), token.clone()))
+        let its = lent.0.iter().filter(|(name, _)| is_asked_for(name));
+        its.map(|(name, token)| (name.clone(), token.clone()))
             .collect()
     }
 
@@ -655,7 +698,7 @@ impl Desk {
                 .get(&id)
                 .ok_or("no such profile")?
                 .clone();
-            let sign_in = self.sign_in(&held.places, id, &profile);
+            let sign_in = self.sign_in(&held.state, &held.places, id, &profile);
             (
                 profile,
                 sign_in.ok_or("this profile isn't signed in on this device")?,
@@ -673,6 +716,11 @@ mod tests {
         adapter::{Catalog, Command, Inspected, Launch, NotStarted, Prepared, Reply},
         desk::{KNOWN_PROFILES, signing_in},
         no_agents,
+    };
+    use meh_link::shared::ProviderKey;
+    use meh_proto::{
+        extension::{Kept, Package},
+        id::KeyId,
     };
     use serde_json::{Value, json};
     use std::sync::{Arc, Mutex};
@@ -834,7 +882,8 @@ mod tests {
                 .map(|(name, key)| (name.clone(), (*key).to_owned()));
             desk.is_lent(keys.collect());
         };
-        let has = |id, profile: &Profile| desk.sign_in(&[], id, profile)?.api_key;
+        let has =
+            |id, profile: &Profile| desk.sign_in(&State::default(), &[], id, profile)?.api_key;
         let older = || key_name(harness, "4f2a");
         let own = |id: ProfileId| format!("key/{id}");
 
@@ -847,5 +896,58 @@ mod tests {
 
         lends(&[(own(one), "sk-one-4f2a"), (older(), "sk-one-4f2a")]);
         assert_eq!(has(two, &second), None, "it's another one's");
+    }
+
+    #[test]
+    fn a_shared_key_goes_with_where_it_may_be_sent_and_the_models_that_are_on() {
+        let folder = meh_testing::Folder::new();
+        let desk = no_agents::desk(&folder);
+        let place = |at: &str| json!({"at": format!("https://acme.dev/{at}")});
+        let its = json!({"api": 5, "name": "Acme", "icon": "box", "provider": {
+            "apis": {"messages": place("api"), "responses": place("api/v1")},
+            "models": place("models"), "check": place("key"),
+        }});
+        let manifest = json!({"name": "acme", "extensions": {"tools.meh": its}}).to_string();
+        let kept = Kept::without_files(&Package::new(manifest, ""));
+        let mut state = State::default();
+        state.extensions.insert("acme".to_owned(), kept);
+        let key = KeyId::made_at(1);
+        let models = BTreeSet::from(["openai/gpt-5.5".to_owned()]);
+        let its = ProviderKey {
+            models: models.clone(),
+            ..ProviderKey::default()
+        };
+        state.keys.insert(key, its);
+        let with = |harness| Profile {
+            name: "Acme".into(),
+            harness,
+            account: Account::at_provider("acme", key, "sk-acme-4f2a"),
+            group: None,
+        };
+        let id = ProfileId::made_at(1);
+        let has = |state: &State, of| desk.sign_in(state, &[], id, &with(of));
+        assert_eq!(has(&state, Harness::Codex), None, "it isn't lent yet");
+
+        let name = provider_key(key);
+        desk.is_lent([(name.clone(), "sk-acme-4f2a".to_owned())].into());
+        assert_eq!(desk.token(&name).as_deref(), Some("sk-acme-4f2a"));
+        for (of, api) in [
+            (Harness::ClaudeCode, "https://acme.dev/api"),
+            (Harness::Codex, "https://acme.dev/api/v1"),
+        ] {
+            let its = has(&state, of).unwrap();
+            assert_eq!(its.api_key, None, "its maker never gets it");
+            let expected = ProviderSpec {
+                name: "Acme".to_owned(),
+                api: api.to_owned(),
+                key: "sk-acme-4f2a".to_owned(),
+                lent_as: name.clone(),
+                models: models.clone(),
+            };
+            assert_eq!(its.provider, Some(expected));
+        }
+        assert_eq!(has(&state, Harness::Antigravity), None);
+        state.extensions.clear();
+        assert_eq!(has(&state, Harness::Codex), None, "nobody says where to");
     }
 }

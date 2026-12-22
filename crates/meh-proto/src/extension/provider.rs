@@ -71,7 +71,6 @@ impl TryFrom<SaidPlace> for Place {
         if !path_of(&at).split('/').skip(1).all(is_a_step) {
             return refused("needs a plain path, without a / at its end");
         }
-        let as_a_bearer = || BTreeMap::from([("authorization".into(), format!("Bearer {KEY}"))]);
         let sends = sends.unwrap_or_else(as_a_bearer);
         if sends.len() > MOST_HEADERS || !sends.values().any(|value| value.contains(KEY)) {
             return refused("needs 1 to 8 headers, and one with ${KEY}");
@@ -180,6 +179,12 @@ impl TryFrom<Said> for Provider {
         if apis.is_empty() {
             return Err("provider: apis says where its models are, at least one".to_owned());
         }
+        if let Some(odd) = apis.values().find(|place| place.sends != as_a_bearer()) {
+            let at = &odd.at;
+            return Err(format!(
+                "provider: {at} has to take its key as a bearer, which is all agents can send"
+            ));
+        }
         if let Some(Err(why)) = add_credit.as_deref().map(host_of) {
             return Err(format!("provider: add_credit {why}"));
         }
@@ -200,6 +205,10 @@ impl Provider {
         let all = self.apis.values().chain(others.into_iter().flatten());
         all.map(Place::host).collect()
     }
+}
+
+fn as_a_bearer() -> BTreeMap<String, String> {
+    BTreeMap::from([("authorization".into(), format!("Bearer {KEY}"))])
 }
 
 fn path_of(url: &str) -> &str {
@@ -233,12 +242,12 @@ mod tests {
         json!({
             "apis": {
                 "messages": {"at": "https://models.acme.dev/api"},
-                "responses": {
-                    "at": "https://acme.dev",
-                    "sends": {"x-acme-key": "${KEY}", "x-acme-team": "a b"},
-                },
+                "responses": {"at": "https://acme.dev"},
             },
-            "models": {"at": "https://models.acme.dev/api/v1/models"},
+            "models": {
+                "at": "https://models.acme.dev/api/v1/models",
+                "sends": {"x-acme-key": "${KEY}", "x-acme-team": "a b"},
+            },
             "check": {"at": "https://models.acme.dev/api/v1/key"},
             "credit": {"at": "https://pay.acme.dev/left", "left": "/data/left", "in": "usd"},
             "add_credit": "https://acme.dev/credits",
@@ -255,10 +264,17 @@ mod tests {
     #[test]
     fn it_says_where_each_api_is_and_how_the_key_is_sent_there() {
         let its: Provider = serde_json::from_value(said()).unwrap();
-        let sent = |api| its.apis[&api].sends("k1").collect::<Vec<_>>();
-        assert_eq!(sent(Api::Messages), [("authorization", "Bearer k1".into())]);
-        let named = [("x-acme-key", "k1".into()), ("x-acme-team", "a b".into())];
-        assert_eq!(sent(Api::Responses), named);
+        let sent = |place: &Place| {
+            let all = place
+                .sends("k1")
+                .map(|(name, value)| (name.to_owned(), value));
+            all.collect::<Vec<_>>()
+        };
+        let bearer = [("authorization".to_owned(), "Bearer k1".to_owned())];
+        assert_eq!(sent(&its.apis[&Api::Messages]), bearer);
+        let named = [("x-acme-key", "k1"), ("x-acme-team", "a b")];
+        let named = named.map(|(name, value)| (name.to_owned(), value.to_owned()));
+        assert_eq!(sent(&its.models), named);
         let place = &its.apis[&Api::Messages];
         assert_eq!((place.host(), place.path()), ("models.acme.dev", "/api"));
         assert_eq!(its.apis[&Api::Responses].path(), "");
@@ -297,6 +313,11 @@ mod tests {
                 "unknown variant",
             ),
             ("/apis/messages/sends", json!({}), "one with ${KEY}"),
+            (
+                "/apis/messages/sends",
+                json!({"x-api-key": "${KEY}"}),
+                "as a bearer",
+            ),
             (
                 "/apis/messages/sends",
                 json!({"x-key": "mine"}),

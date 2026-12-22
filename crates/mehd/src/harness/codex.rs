@@ -24,10 +24,12 @@ use crate::{
 use axum::http::Method;
 use meh_link::{release::Version, shared::McpServer};
 use meh_proto::{
+    extension::{Api, Provider},
     profile::{Account, Harness},
     quota::Reading,
     skills::Skill,
 };
+use plan::{Token, Whose};
 use reqwest::Client;
 use serde_json::{Value, json};
 use session::{Codex, Meh, Options, Session, SessionError};
@@ -71,6 +73,16 @@ fn api_at(address: &str) -> String {
     format!("{address}/v1")
 }
 
+fn through_the_door(whose: &Whose, api: &str, tells: &ToTell<'_>) -> Told {
+    let key = (KEY_INSIDE.to_owned(), tells.placeholder.to_owned());
+    Told {
+        environment: Environment::from([key]),
+        settings: plan::settings(whose, api, &Token::In(KEY_INSIDE), tells.models_file),
+    }
+}
+
+const ASKS_A_PROVIDER: [(Method, &str); 1] = [(Method::POST, "/responses")];
+
 pub struct OnDevice;
 
 impl super::OnDevice for OnDevice {
@@ -86,7 +98,18 @@ impl super::OnDevice for OnDevice {
         Source::Npm(&PACKAGE)
     }
 
-    fn gets_to_its_models(&self, account: &Account) -> Option<GetsToItsModels> {
+    fn gets_to_its_models(
+        &self,
+        account: &Account,
+        provider: Option<&Provider>,
+    ) -> Option<GetsToItsModels> {
+        if let Account::Provider { .. } = account {
+            let place = provider?.apis.get(&Api::Responses)?;
+            return Some(GetsToItsModels::ThroughMeh {
+                service: ModelService::of_a_provider(place, &ASKS_A_PROVIDER, &[]),
+                told: |tells| through_the_door(&Whose::AProviders, tells.address, tells),
+            });
+        }
         let told: fn(&ToTell<'_>) -> Told = match account {
             Account::ApiKey { .. } => |tells| Told {
                 environment: Environment::new(),
@@ -95,17 +118,9 @@ impl super::OnDevice for OnDevice {
                     format!("openai_base_url={}", json!(api_at(tells.address))),
                 ],
             },
-            Account::ChatGpt { .. } => |tells| Told {
-                environment: Environment::from([(
-                    KEY_INSIDE.to_owned(),
-                    tells.placeholder.to_owned(),
-                )]),
-                settings: plan::settings(
-                    &api_at(tells.address),
-                    &plan::Token::In(KEY_INSIDE),
-                    tells.models_file,
-                ),
-            },
+            Account::ChatGpt { .. } => {
+                |tells| through_the_door(&Whose::ThePlans, &api_at(tells.address), tells)
+            }
             Account::Provider { .. }
             | Account::Subscription { .. }
             | Account::AgentPlatform { .. }
@@ -118,7 +133,8 @@ impl super::OnDevice for OnDevice {
     }
 
     fn models_file(&self, sign_in: &SignInSpec, version: Option<Version>) -> Option<PathBuf> {
-        let home = sign_in.plan.as_ref().and(sign_in.home.as_ref())?;
+        let has_a_file = sign_in.plan.is_some() || sign_in.provider.is_some();
+        let home = sign_in.home.as_ref().filter(|_| has_a_file)?;
         Some(plan::models_file(home, &named(version)))
     }
 
@@ -241,7 +257,7 @@ fn named(version: Option<Version>) -> String {
     version.map_or_else(|| "0.0.0".to_owned(), |version| version.to_string())
 }
 
-async fn plan_settings(
+async fn service_settings(
     codex: &ProgramSpec,
     sign_in: &SignInSpec,
     program: &Path,
@@ -249,16 +265,29 @@ async fn plan_settings(
     path: Option<&str>,
     checking: bool,
 ) -> Result<Vec<String>, String> {
-    let (Some(of), Some(home)) = (&sign_in.plan, &sign_in.home) else {
+    let Some(home) = &sign_in.home else {
         return Ok(vec![]);
     };
     let version = named(codex.version);
-    let token = plan::token_command(program, socket, &of.name);
-    plan::prepare(&codex.path, &of.api, &token, home, &version, path, checking).await?;
+    let (whose, api, token) = match (&sign_in.plan, &sign_in.provider) {
+        (Some(of), _) => {
+            let token = plan::token_command(program, socket, &of.name);
+            plan::prepare(&codex.path, &of.api, &token, home, &version, path, checking).await?;
+            (Whose::ThePlans, &of.api, token)
+        }
+        (None, Some(of)) => {
+            plan::prepare_for_a_provider(&codex.path, home, &version, path).await?;
+            let token = plan::token_command(program, socket, &of.lent_as);
+            (Whose::AProviders, &of.api, token)
+        }
+        (None, None) => return Ok(vec![]),
+    };
+    let models = plan::models_file(home, &version);
     Ok(plan::settings(
-        &of.api,
-        &plan::Token::From(&token),
-        Some(&plan::models_file(home, &version)),
+        &whose,
+        api,
+        &Token::From(&token),
+        Some(&models),
     ))
 }
 
@@ -270,7 +299,7 @@ async fn spare(shop: &OneShotShop, sign_in: &SignInSpec, checking: bool) -> Resu
         version: codex.version,
     };
     let path = search_path::latest().map(|(_, value)| value);
-    let settings = plan_settings(
+    let settings = service_settings(
         &codex,
         sign_in,
         &shop.door.program,
@@ -339,7 +368,8 @@ impl ProbesTrait for Probes {
             let (_process, peer, incoming) = spare(shop, sign_in, false).await?;
             let asking = async {
                 session::initialize(&peer, sign_in.api_key.as_deref()).await?;
-                session::ask_once(&peer, incoming, asked).await
+                let turned_on = sign_in.provider.as_ref().map(|its| &its.models);
+                session::ask_once(&peer, incoming, asked, turned_on).await
             };
             asking.await.map_err(|error| error.to_string())
         })
@@ -434,7 +464,7 @@ impl LiveHarness for Live {
                 false => spec.told.settings,
                 true => {
                     let (program, socket) = (&env.program, &env.agent_socket);
-                    plan_settings(&spec.program, &spec.sign_in, program, socket, path, false)
+                    service_settings(&spec.program, &spec.sign_in, program, socket, path, false)
                         .await?
                 }
             });

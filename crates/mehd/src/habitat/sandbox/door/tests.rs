@@ -87,7 +87,7 @@ fn room(of: Harness, account: &Account) -> Lodger {
         thread: ThreadId::made_at(1),
         profile: ProfileId::made_at(2),
         repository: "acme/api".to_owned(),
-        models: gets_to_its_models(of, account).unwrap(),
+        models: gets_to_its_models(of, account, None).unwrap(),
     }
 }
 

@@ -148,7 +148,7 @@ impl Daemon {
         tools.connect(desk.clone());
         landlord.connect(desk.clone());
         installer.asks(desk.asks_for_agents());
-        runners.begin_all(store_acked, desk.chatgpt_tokens()).await;
+        runners.begin_all(store_acked, desk.tokens()).await;
 
         let hosts = matches!(config.role, Role::Gateway { .. });
         let (own, name) = (config.device, config.name.clone());
@@ -713,8 +713,8 @@ fn owner(
                 })),
                 "token" => {
                     let name = params["name"].as_str().unwrap_or_default();
-                    let token = desk.chatgpt_token(name);
-                    let why = "your gateway hasn't lent this device a ChatGPT sign-in";
+                    let token = desk.token(name);
+                    let why = "your gateway hasn't lent this device that sign-in";
                     token.map(Value::String).ok_or_else(|| why.to_owned())
                 }
                 _ => Err(format!("mehd has no method called {method}")),

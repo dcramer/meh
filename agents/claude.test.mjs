@@ -233,6 +233,19 @@ test('settings on the device or in the repository cannot send an account to anot
   }
 });
 
+test("a provider's key goes to the provider, and nothing else pays or answers", async () => {
+  const provider = {
+    ANTHROPIC_BASE_URL: 'https://models.acme.dev/api',
+    ANTHROPIC_AUTH_TOKEN: 'picked',
+    ANTHROPIC_DEFAULT_HAIKU_MODEL: 'anthropic/claude-haiku-5.5',
+  };
+  const { env, settings } = await given({ ...everyWay, ...session }, { provider });
+  assert.partialDeepStrictEqual(env, provider);
+  assert.partialDeepStrictEqual(settings.env, { ...provider, ANTHROPIC_API_KEY: '', CLAUDE_CODE_OAUTH_TOKEN: '' });
+  assert.equal(env.ANTHROPIC_API_KEY, undefined);
+  assert.equal(settings.apiKeyHelper, '');
+});
+
 test('in a sandbox an account goes to the address meh gave it', async () => {
   const inside = { ANTHROPIC_BASE_URL: 'http://api.anthropic.com' };
   const { settings } = await given(everyWay, { api_key: 'placeholder', env: inside });

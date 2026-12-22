@@ -2,12 +2,14 @@ use super::{
     bench::{A_CHATGPT_PLAN, Bench, ends},
     mind::Does,
     network::listen,
+    shared_key::on_a_shared_key,
 };
 use crate::sandbox::{leads_to, may_make_one};
 use meh_link::tls::GatewayCertificate;
 use meh_proto::{
     event::TurnEnd,
-    id::{ProfileId, ThreadId},
+    extension::Provider,
+    id::{KeyId, ProfileId, ThreadId},
     profile::{Account, Harness},
 };
 use mehd::{
@@ -72,9 +74,19 @@ impl Landlord for Owner {
             thread,
             profile: ProfileId::made_at(1),
             repository: "acme/api".to_owned(),
-            models: gets_to_its_models(self.harness, &self.account).unwrap(),
+            models: gets_to_its_models(self.harness, &self.account, Some(&acme())).unwrap(),
         })
     }
+}
+
+fn acme() -> Provider {
+    let at = |path: &str| json!({"at": format!("https://models.acme.dev{path}")});
+    let its = json!({
+        "apis": {"messages": at(""), "responses": at("/v1")},
+        "models": at("/v1/models"),
+        "check": at("/v1/key"),
+    });
+    serde_json::from_value(its).unwrap()
 }
 
 struct Saved(PathBuf);
@@ -118,16 +130,26 @@ struct Sandboxed {
     key: Arc<Mutex<String>>,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Pays {
+    WithAKey,
+    OnAPlan,
+    AtAProvider,
+}
+
 struct Running {
     everywhere: Arc<Everywhere>,
     worker: Worker,
 }
 
 impl Sandboxed {
-    async fn new(harness: Harness, on_a_plan: bool) -> Self {
+    async fn new(harness: Harness, pays: Pays) -> Self {
         let mut bench = Bench::pretend(harness, false).await;
-        bench.sign_in.api_key = (!on_a_plan).then(|| REAL.to_owned());
-        bench.on_a_chatgpt_plan = on_a_plan;
+        bench.sign_in.api_key = (pays == Pays::WithAKey).then(|| REAL.to_owned());
+        bench.on_a_chatgpt_plan = pays == Pays::OnAPlan;
+        if pays == Pays::AtAProvider {
+            bench.pays_with_a_shared_key(REAL, &[on_a_shared_key(harness)]);
+        }
         bench.openai.account.lock().unwrap().key = REAL.to_owned();
         let repo = bench.site.path("repo");
         let on_github = "https://github.com/acme/api.git";
@@ -142,12 +164,13 @@ impl Sandboxed {
         let store = home.stores().join("acme/api.git");
         let known = ["clone", "--quiet", "--bare", ".", store.to_str().unwrap()];
         git(repo, &known);
-        let account = match on_a_plan {
-            true => Account::ChatGpt {
+        let account = match pays {
+            Pays::AtAProvider => Account::at_provider("acme", KeyId::made_at(1), REAL),
+            Pays::OnAPlan => Account::ChatGpt {
                 id: "one".to_owned(),
                 email: None,
             },
-            false => Account::key(REAL),
+            Pays::WithAKey => Account::key(REAL),
         };
         Self {
             bench,
@@ -222,11 +245,12 @@ impl Sandboxed {
     }
 }
 
-async fn works_in_a_sandbox(harness: Harness, on_a_plan: bool) {
+async fn works_in_a_sandbox(harness: Harness, pays: Pays) {
+    let on_a_plan = pays == Pays::OnAPlan;
     if !may_make_one().await {
         return;
     }
-    let its = Sandboxed::new(harness, on_a_plan).await;
+    let its = Sandboxed::new(harness, pays).await;
     let runs = move |command: &str| match harness {
         Harness::Codex => Does::uses("exec_command", json!({"cmd": command})),
         _ => Does::uses("Bash", json!({"command": command, "description": "Works"})),
@@ -304,17 +328,29 @@ async fn works_in_a_sandbox(harness: Harness, on_a_plan: bool) {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs scripts/agents-for-tests.sh"]
 async fn claude_code_works_in_a_sandbox_and_never_sees_its_key() {
-    works_in_a_sandbox(Harness::ClaudeCode, false).await;
+    works_in_a_sandbox(Harness::ClaudeCode, Pays::WithAKey).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs scripts/agents-for-tests.sh"]
 async fn codex_works_in_a_sandbox_and_never_sees_its_key() {
-    works_in_a_sandbox(Harness::Codex, false).await;
+    works_in_a_sandbox(Harness::Codex, Pays::WithAKey).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs scripts/agents-for-tests.sh"]
 async fn codex_works_in_a_sandbox_on_a_plan_thats_renewed_meanwhile() {
-    works_in_a_sandbox(Harness::Codex, true).await;
+    works_in_a_sandbox(Harness::Codex, Pays::OnAPlan).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs scripts/agents-for-tests.sh"]
+async fn claude_code_works_in_a_sandbox_on_a_shared_key() {
+    works_in_a_sandbox(Harness::ClaudeCode, Pays::AtAProvider).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs scripts/agents-for-tests.sh"]
+async fn codex_works_in_a_sandbox_on_a_shared_key() {
+    works_in_a_sandbox(Harness::Codex, Pays::AtAProvider).await;
 }

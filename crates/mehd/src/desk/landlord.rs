@@ -1,4 +1,4 @@
-use super::Desk;
+use super::{Desk, accounts::provider_of};
 use crate::{
     adapter::Reply,
     habitat::{
@@ -28,7 +28,8 @@ impl Desk {
     pub(super) fn gets_to_its_models(&self, id: ProfileId) -> Result<GetsToItsModels, String> {
         let held = self.0.held.lock().unwrap();
         let profile = held.state.profile(id)?;
-        gets_to_its_models(profile.harness, &profile.account).ok_or_else(|| {
+        let provider = provider_of(&held.state, &profile.account);
+        gets_to_its_models(profile.harness, &profile.account, provider.as_ref()).ok_or_else(|| {
             let agent = profile.harness.name();
             format!("{agent} can't work in a sandbox yet with this account")
         })

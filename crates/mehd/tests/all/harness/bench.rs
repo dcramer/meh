@@ -19,7 +19,7 @@ use mehd::{
     door::Door,
     home::Home,
     install::Installer,
-    runner::{Runtime, SignInSpec, client::Runners},
+    runner::{ProviderSpec, Runtime, SignInSpec, client::Runners},
     store::Store,
     worker::{Limits, NewThread, Update, Worker},
 };
@@ -33,6 +33,7 @@ use tokio::sync::broadcast::Receiver;
 
 const ANTIGRAVITY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/antigravity.mjs");
 pub const A_CHATGPT_PLAN: &str = "codex-chatgpt-one";
+pub const A_SHARED_KEY: &str = "provider/one";
 
 pub async fn ends(updates: &mut Receiver<Update>) -> TurnEnd {
     ends_with(updates).await.0
@@ -104,7 +105,8 @@ impl Bench {
         let meh = Arc::new(meh);
         let plan = openai.account.clone();
         let owner = Arc::new(move |method: String, params: Value| {
-            let is_known = method == "token" && params["name"] == A_CHATGPT_PLAN;
+            let is_lent = [A_CHATGPT_PLAN, A_SHARED_KEY].map(|name| params["name"] == name);
+            let is_known = method == "token" && is_lent.contains(&true);
             let token = is_known.then(|| json!(plan.lock().unwrap().key));
             Box::pin(async move { token.ok_or_else(|| "no".to_owned()) }) as Work<_>
         });
@@ -153,6 +155,23 @@ impl Bench {
         bench
     }
 
+    pub fn pays_with_a_shared_key(&mut self, key: &str, models: &[&str]) {
+        let api = match self.harness {
+            Harness::Codex => &self.openai.url,
+            _ => &self.anthropic.url,
+        };
+        self.sign_in.api_key = None;
+        self.sign_in.provider = Some(ProviderSpec {
+            name: "Acme".to_owned(),
+            api: api.clone(),
+            key: key.to_owned(),
+            lent_as: A_SHARED_KEY.to_owned(),
+            models: models.iter().map(|id| (*id).to_owned()).collect(),
+        });
+        models[0].clone_into(&mut self.choice.model);
+        key.clone_into(&mut self.openai.account.lock().unwrap().key);
+    }
+
     pub fn mind(&self) -> &Mind {
         &self.anthropic.mind
     }
@@ -197,6 +216,10 @@ impl Bench {
         if self.on_a_chatgpt_plan {
             let token = self.openai.account.lock().unwrap().key.clone();
             runners.set_tokens(BTreeMap::from([(A_CHATGPT_PLAN.to_owned(), token)]));
+        }
+        if let Some(its) = &self.sign_in.provider {
+            let lent = (its.lent_as.clone(), its.key.clone());
+            runners.set_tokens(BTreeMap::from([lent]));
         }
         self.runners.0.lock().unwrap().push(runners.clone());
         let runtime = runners.runtime();

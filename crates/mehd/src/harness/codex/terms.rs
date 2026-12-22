@@ -63,12 +63,13 @@ pub const RULES: Rules = &[
     ),
 ];
 
-pub const SETTINGS: [&str; 9] = [
+pub const SETTINGS: [&str; 10] = [
     "features.plugins",
     "hooks.PostToolUse",
     "hooks.state",
     "model_provider",
     "model_providers.chatgpt_plan",
+    "model_providers.shared_key",
     "model_catalog_json",
     "openai_base_url",
     "cli_auth_credentials_store",

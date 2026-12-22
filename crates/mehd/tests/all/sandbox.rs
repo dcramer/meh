@@ -93,7 +93,7 @@ impl Landlord for Owner {
             thread,
             profile: ProfileId::made_at(1),
             repository: "acme/api".to_owned(),
-            models: gets_to_its_models(Harness::Codex, &account).unwrap(),
+            models: gets_to_its_models(Harness::Codex, &account, None).unwrap(),
         })
     }
 }
