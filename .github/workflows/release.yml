@@ -161,6 +161,7 @@ jobs:
   app:
     needs: mehd
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { name: meh-linux-x64, mehd: mehd-linux-x64, runner: ubuntu-22.04 }

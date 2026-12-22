@@ -18,6 +18,7 @@ case "$triple" in
     strip=x86_64-w64-mingw32-strip program=meh-speech.exe
     ;;
   aarch64-*-linux-gnu)
+    export CC=clang CXX=clang++
     export TRANSCRIBE_CMAKE_ARGS='-DGGML_NATIVE=OFF -DGGML_CPU_ALL_VARIANTS=ON'
     strip=strip program=meh-speech
     ;;
