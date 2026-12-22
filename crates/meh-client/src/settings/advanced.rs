@@ -207,7 +207,7 @@ pub fn storage(now: &Advanced) -> [Row; 5] {
             [
                 "archived-work",
                 "Keep archived work",
-                "Output, pictures and uncommitted changes. After this, only the conversation and branches stay.",
+                "Output, pictures and uncommitted changes. After this, only the conversation and unmerged branches stay.",
             ],
             Limit::ArchivedDays(now.archived_days),
             days.map(Limit::ArchivedDays),

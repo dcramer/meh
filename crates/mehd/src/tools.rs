@@ -1228,7 +1228,7 @@ fn described(
     let local = worker.local(thread).map_err(say)?;
     let line = |f: &FileChange| format!("  {} +{} -{}", f.path, f.added, f.removed);
     let changes = match changes {
-        None => "  its worktree was cleaned up. What it committed is on its branch".to_owned(),
+        None => "  its worktree was cleaned up. What it committed is on its branch, or merged if that's gone".to_owned(),
         Some([]) => "  none".to_owned(),
         Some(changes) => changes.iter().map(line).collect::<Vec<_>>().join("\n"),
     };

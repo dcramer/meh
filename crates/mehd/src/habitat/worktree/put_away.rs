@@ -5,7 +5,7 @@ use super::{
 use crate::{
     git::{GitError, Result, commit_at, git},
     now_ms,
-    repository::one_at_a_time,
+    repository::{descends, one_at_a_time},
 };
 use std::{
     ffi::OsStr,
@@ -15,6 +15,7 @@ use std::{
 };
 
 pub const LEAVING: &str = ".leaving-";
+const MAIN: &str = "refs/remotes/origin/HEAD";
 const IS_BEING_ADDED: &str = "initializing";
 const FULL_ACCESS: u32 = 0o700;
 
@@ -175,12 +176,22 @@ pub fn forget(repo: &Path, tree: &Worktree) -> Result<()> {
     if !repo.try_exists()? {
         return Ok(());
     }
+    if let Some(ended) = commit_at(repo, &kept(&tree.branch))
+        && descends(repo, &ended, MAIN) == Some(true)
+        && let Err(error) = drop_branch_merged_at(repo, tree, &ended)
+    {
+        tracing::warn!("exception.message" = %error, "couldn't delete a branch that is in main");
+    }
+    forget_saved(repo, tree)
+}
+
+fn forget_saved(repo: &Path, tree: &Worktree) -> Result<()> {
     git(repo, ["update-ref", "-d", &uncommitted(&tree.branch)])?;
     git(repo, ["update-ref", "-d", &kept(&tree.branch)]).map(drop)
 }
 
 pub fn discard(repo: &Path, tree: &Worktree) -> Result<()> {
-    let _ = forget(repo, tree);
+    let _ = forget_saved(repo, tree);
     if tree.path.exists() {
         one_at_a_time(repo, || take_out(repo, tree))?.delete_or_leave();
     }
@@ -278,6 +289,46 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn a_local_branch_goes_with_what_was_saved_if_all_of_it_is_in_the_remotes_main() {
+        let repo = Repo::new();
+        let main = repo.repo();
+        let run = |args: &str| git(&main, args.split(' ')).unwrap();
+        let [merged, only_here, moved_on, in_use, deleted] =
+            ["Merged", "Only-here", "Moved-on", "In-use", "Deleted"].map(|title| {
+                let tree = repo.thread(title);
+                commit(&tree.path, title);
+                assert!(repo.puts_away(&tree, OnUnsaved::Save));
+                tree
+            });
+        run(&format!(
+            "push --quiet origin {0}:{0}",
+            own_branch(&merged.branch)
+        ));
+        for tree in [&merged, &moved_on, &in_use, &deleted] {
+            run(&format!("merge --quiet --no-edit {}", tree.branch));
+        }
+        run("push --quiet origin main");
+        run("remote set-head origin main");
+        run(&format!("merge --quiet --no-edit {}", only_here.branch));
+        run(&format!("branch --force {} main", moved_on.branch));
+        run(&format!(
+            "worktree add --quiet ../elsewhere {}",
+            in_use.branch
+        ));
+
+        for tree in [&merged, &only_here, &moved_on, &in_use] {
+            forget(&main, tree).unwrap();
+            assert!(commit_at(&main, &kept(&tree.branch)).is_none());
+        }
+        discard(&main, &deleted).unwrap();
+        let is_there = |tree: &Worktree| commit_at(&main, &own_branch(&tree.branch)).is_some();
+        assert!(!is_there(&merged));
+        assert!([&only_here, &moved_on, &in_use, &deleted].map(is_there) == [true; 4]);
+        let on_the_remote = run(&format!("ls-remote --heads origin {}", merged.branch));
+        assert!(on_the_remote.contains(&merged.branch), "{on_the_remote}");
     }
 
     #[test]
