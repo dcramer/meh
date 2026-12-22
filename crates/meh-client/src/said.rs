@@ -108,7 +108,10 @@ pub enum Said {
         message: MessageId,
         before: Option<MessageId>,
     },
-    Interrupt,
+    Interrupt {
+        messages: Vec<MessageId>,
+        keeps_what_runs: bool,
+    },
     CancelWait {
         wait: WaitId,
     },
@@ -240,7 +243,7 @@ impl Said {
             | Self::SendNow { .. }
             | Self::TakeBack { .. }
             | Self::MoveMessage { .. }
-            | Self::Interrupt
+            | Self::Interrupt { .. }
             | Self::CancelWait { .. }
             | Self::Suggestion { .. }
             | Self::StopTask { .. }
@@ -286,10 +289,13 @@ impl Said {
                 until_ms: None,
             }
             .into(),
-            Self::Interrupt => InterruptThread {
+            Self::Interrupt {
+                messages,
+                keeps_what_runs,
+            } => InterruptThread {
                 thread,
-                messages: vec![],
-                keeps_what_runs: true,
+                messages: messages.clone(),
+                keeps_what_runs: *keeps_what_runs,
             }
             .into(),
             Self::EditMessage { message, text } => {
@@ -378,7 +384,7 @@ impl Said {
             | Self::SendNow { message }
             | Self::TakeBack { message } => (About::Message, Some(*message)),
             Self::MoveMessage { message, .. } => (About::Place, Some(*message)),
-            Self::Interrupt => (About::Stop, None),
+            Self::Interrupt { .. } => (About::Stop, None),
             _ => return None,
         })
     }

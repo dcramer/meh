@@ -47,7 +47,7 @@ export type Call =
   | { "call": "sendNow", message: Id }
   | { "call": "takeBack", message: Id }
   | { "call": "moveMessage", message: Id, before: Id | null }
-  | { "call": "interrupt" }
+  | { "call": "interrupt", messages: Array<Id>, keepsWhatRuns: boolean }
   | { "call": "cancelWait", wait: Id }
   | { "call": "suggestion", suggestion: Id, act: SuggestionAct }
   | { "call": "changeLimit" }
@@ -333,6 +333,7 @@ export type Tell =
   | { "tell": "reply", text: string }
   | { "tell": "find", seq: number, words: Array<string> }
   | { "tell": "settled", about: About, message: Id | null, ended: Ended }
+  | { "tell": "sendNow" }
   | { "tell": "latest" }
   | { "tell": "copyMessage" }
   | { "tell": "dismiss" }

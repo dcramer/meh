@@ -157,6 +157,7 @@ pub enum Tells<'a> {
         message: Option<MessageId>,
         ended: Ended,
     },
+    SendNow,
     Latest,
     CopyMessage,
     Dismiss,

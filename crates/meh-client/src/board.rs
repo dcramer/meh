@@ -23,7 +23,7 @@ use meh_link::{
         ErrorCode, News, StartThread,
         notifications::{ClearNotifications, ReadNotifications, SeeNotifications},
         read_with,
-        threads::{AnswerQuestion, GetThread, InterruptThread, ReadThread, ThreadsFound},
+        threads::{AnswerQuestion, GetThread, ReadThread, ThreadsFound},
         todos,
         todos::PutOff,
     },
@@ -381,11 +381,11 @@ impl Board {
                 self.answer(asked, None);
                 return;
             }
-            ToThread::InterruptThread(asked) => InterruptThread {
-                messages: self.outbox.on_their_way(asked.thread),
-                ..asked
+            ToThread::InterruptThread(mut asked) => {
+                let on_their_way = self.outbox.on_their_way(asked.thread);
+                asked.messages.extend(on_their_way);
+                asked.into()
             }
-            .into(),
             told => told,
         };
         if self.link.is_none() {

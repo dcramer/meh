@@ -832,6 +832,12 @@ impl Store {
 }
 
 impl Item {
+    pub fn is_one_of(&self, sent: &[MessageId]) -> bool {
+        let is_it =
+            |id: &MessageId| self.id == queue::message(*id) || self.id == format!("answer:{id}");
+        sent.iter().any(is_it)
+    }
+
     fn read((id, place, body, starts, is_doubtful, event): Raw) -> serde_json::Result<Self> {
         Ok(Self {
             id,

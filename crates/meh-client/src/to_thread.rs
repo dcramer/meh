@@ -93,6 +93,7 @@ impl ToThread {
             | Self::DontResume(_)
             | Self::LetTrialRun(_)
             | Self::StopTrial(_)
+            | Self::InterruptThread(_)
             | Self::LeaveEdit(_) => true,
             Self::EditMessage(_)
             | Self::RemoveMessage(_)
@@ -100,7 +101,6 @@ impl ToThread {
             | Self::SendPaused(_)
             | Self::MoveMessage(_)
             | Self::StopThread(_)
-            | Self::InterruptThread(_)
             | Self::StopTask(_)
             | Self::AnswerQuestion(_)
             | Self::ActOnSuggestion(_) => false,

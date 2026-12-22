@@ -558,3 +558,29 @@ async fn a_stop_its_agent_refuses_changes_nothing_about_an_interrupt() {
     assert_eq!(bench.how_turns_ended(thread), [true]);
     assert_eq!(bench.how_often_it_heard("two"), 2);
 }
+
+#[tokio::test]
+async fn an_interrupt_for_a_message_does_nothing_once_its_read_however_often_its_asked() {
+    let mut bench = Bench::new();
+    let thread = bench.runs_something_with_one_waiting().await;
+    let log = bench.worker.after(thread, 0, 100).unwrap();
+    let two = log.iter().rev().find_map(|event| match event.kind {
+        EventKind::UserMessage { id, .. } => Some(id),
+        _ => None,
+    });
+    let two = two.unwrap();
+    for _ in 0..3 {
+        let asked = bench.worker.interrupt(thread, vec![two], false);
+        asked.await.unwrap();
+        bench.is_settled().await;
+        assert_eq!(bench.how_turns_ended(thread), [true]);
+    }
+    bench.say_as_a_person(thread, "three").await;
+    bench.is_settled().await;
+    let late = bench.worker.interrupt(thread, vec![two], false);
+    late.await.unwrap();
+    bench.is_settled().await;
+    assert_eq!(bench.how_turns_ended(thread), [true], "only three waits");
+    assert_eq!(bench.how_often_it_heard("two"), 1);
+    assert_eq!(bench.how_often_it_heard("three"), 0);
+}

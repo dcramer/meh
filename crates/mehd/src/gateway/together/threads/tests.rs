@@ -31,9 +31,9 @@ use meh_link::{
         ForThread, Listed, Report, Scope, StartThread, ThreadCommand, What, WorkerInfo, order,
         parcels::Parcel,
         threads::{
-            AsksAThread as _, BeginEdit, DeleteThread, EditMessage, FollowThread, Held, LeaveEdit,
-            Line, MarkUnread, ReadThread, ReadTrail, RemoveMessage, SendMessage, StopThread,
-            StopTrial, There,
+            AsksAThread as _, BeginEdit, DeleteThread, EditMessage, FollowThread, Held,
+            InterruptThread, LeaveEdit, Line, MarkUnread, ReadThread, ReadTrail, RemoveMessage,
+            SendMessage, StopThread, StopTrial, There,
         },
     },
     shared::{Profile, Project, Where},
@@ -1060,6 +1060,20 @@ async fn a_change_that_was_cut_off_goes_again_if_its_safe_and_is_never_said_to_b
     home.near.is_asked(is_told(stops.clone())).await;
     home.link_drops();
     let order = home.near.is_asked(is_told(stops)).await;
+    home.near.answers(&home.gateway, order, &Value::Null);
+    soon(trying).await.unwrap().unwrap();
+
+    home.lists();
+    let asked = InterruptThread {
+        thread,
+        messages: vec![MessageId::made_at(1)],
+        keeps_what_runs: true,
+    };
+    let interrupts = asked.clone().command();
+    let trying = tokio::spawn(relayed(home.gateway.clone(), home.someone(), asked));
+    home.near.is_asked(is_told(interrupts.clone())).await;
+    home.link_drops();
+    let order = home.near.is_asked(is_told(interrupts)).await;
     home.near.answers(&home.gateway, order, &Value::Null);
     soon(trying).await.unwrap().unwrap();
 

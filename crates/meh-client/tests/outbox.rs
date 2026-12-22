@@ -22,8 +22,8 @@ use meh_link::{
         members::{ResumeDevice, SuspendDevice},
         settings::{Change, Named, SetupPart},
         threads::{
-            AnswerQuestion, ArchiveThread, DeleteThread, GetBlob, PinThread, RemoveMessage,
-            RenameThread, RestoreThread, SendMessage,
+            AnswerQuestion, ArchiveThread, DeleteThread, GetBlob, InterruptThread, PinThread,
+            RemoveMessage, RenameThread, RestoreThread, SendMessage,
         },
     },
     client::Paired,
@@ -38,6 +38,7 @@ use meh_proto::{
     thread::Doing,
 };
 use std::{
+    cell::RefCell,
     collections::BTreeSet,
     path::{Path, PathBuf},
     time::Duration,
@@ -1096,6 +1097,32 @@ fn changes_whose_requests_were_lost_go_again_in_order() {
         atlas.log(thread).iter().filter(is_archive).count() == 2
     });
     assert!(is_archived(&atlas.index()) && is_archived(&driven.board.index));
+    assert_eq!(driven.said, []);
+}
+
+#[test]
+fn an_interrupt_whose_request_was_lost_goes_again_and_nobody_says_it_failed() {
+    let atlas = Atlas::new();
+    let (App { link, home, .. }, thread) = with_a_thread(&atlas);
+    let mut driven = Driven::open(&atlas, link, &home);
+    driven.until("it's online", |it| {
+        it.board.index.threads.contains_key(&thread)
+    });
+    atlas.goes_silent();
+    let interrupt = InterruptThread {
+        thread,
+        messages: vec![MessageId::made_at(1)],
+        keeps_what_runs: true,
+    };
+    let ended = RefCell::new(driven.board.tell_and_hear(interrupt.into()));
+    let is_kept = || ended.borrow_mut().try_recv() == Ok(board::Ended::Done);
+    driven.until("the page may keep it as sent", |it| {
+        !it.is_online && is_kept()
+    });
+    driven.board.finish_keeping();
+    assert!(queue::file(&home).exists(), "it waits for the gateway");
+    atlas.is_back();
+    driven.until("it's answered", |_| !queue::file(&home).exists());
     assert_eq!(driven.said, []);
 }
 

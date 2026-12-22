@@ -26,11 +26,11 @@ export class Tray {
   #drag: Drag;
   #changed: () => void;
   #shown: (on: boolean, goes: boolean) => void;
-  #sendNow: (ids: Id[]) => void;
+  #sendNow: (ids: Id[], shown: Id[], keepsWhatRuns: boolean) => void;
   #told = "";
   #enterSends: () => boolean;
 
-  constructor(send: Send, changed: () => void, shown: (on: boolean, goes: boolean) => void, sendNow: (ids: Id[]) => void, enterSends: () => boolean) {
+  constructor(send: Send, changed: () => void, shown: (on: boolean, goes: boolean) => void, sendNow: (ids: Id[], shown: Id[], keepsWhatRuns: boolean) => void, enterSends: () => boolean) {
     this.#sendNow = sendNow;
     this.#enterSends = enterSends;
     this.#send = send;
@@ -78,7 +78,7 @@ export class Tray {
           this.#rows.delete(id);
           this.#show();
         };
-        row = new TrayRow(message, this.#send, gone, this.#changed, () => this.#sendAllNow(), (by) => this.#step(id, by), this.#enterSends);
+        row = new TrayRow(message, this.#send, gone, this.#changed, () => this.sendAllNow(true), (by) => this.#step(id, by), this.#enterSends);
         this.#rows.set(id, row);
       }
       row.show(message);
@@ -128,9 +128,11 @@ export class Tray {
     return this.#queue.filter(({ unsent, held }) => !unsent && !held);
   }
 
-  #sendAllNow() {
+  sendAllNow(keepsWhatRuns: boolean) {
+    if (this.#isSendingNow || !this.#going.length) return;
     this.#isSendingNow = true;
-    this.#sendNow(this.#going.flatMap(({ id }) => (this.#rows.get(id)?.showsWhatGoes ? [id] : [])));
+    const ids = this.#going.map(({ id }) => id);
+    this.#sendNow(ids, ids.filter((id) => this.#rows.get(id)?.showsWhatGoes), keepsWhatRuns);
     this.#offerToSend();
   }
 

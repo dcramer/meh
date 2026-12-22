@@ -278,9 +278,9 @@ function drawNow() {
 }
 
 let sentNow = new Map<Id, number>();
-function sendNow(ids: Id[]) {
-  for (const id of ids) sentNow.set(id, Date.now());
-  send({ call: "interrupt" });
+function sendNow(messages: Id[], shown: Id[], keepsWhatRuns: boolean) {
+  for (const id of shown) sentNow.set(id, Date.now());
+  send({ call: "interrupt", messages, keepsWhatRuns });
   draw();
 }
 
@@ -677,6 +677,9 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
       draw();
     }
     tray.settled(told);
+  },
+  sendNow() {
+    tray.sendAllNow(false);
   },
   latest() {
     scroll.toBottom();

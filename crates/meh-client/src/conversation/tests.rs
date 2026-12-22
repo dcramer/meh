@@ -773,15 +773,12 @@ async fn a_stop_sends_whats_waiting_only_in_the_thread_whose_messages_wait() {
     let mut bench = bench(threads);
     bench.ready();
     bench.shows(here, vec![skips(1, 1)]);
-    let stops = |thread| ToThread::from(StopThread { thread });
-    let sends = ToThread::from(InterruptThread {
-        thread: here,
-        messages: vec![],
-        keeps_what_runs: false,
-    });
-    for (goes, expected) in [(false, stops(here)), (true, sends), (false, stops(here))] {
+    for goes in [false, true, false] {
         bench.says(json!({"call": "queues", "on": true, "goes": goes}));
-        assert_eq!(bench.page.stops(here), expected);
-        assert_eq!(bench.page.stops(elsewhere), stops(elsewhere));
+        let stops = bench.page.stops(here);
+        assert_eq!(stops, (!goes).then_some(StopThread { thread: here }));
+        assert_eq!(bench.told("sendNow").len(), usize::from(goes));
+        let stops = bench.page.stops(elsewhere);
+        assert_eq!(stops, Some(StopThread { thread: elsewhere }));
     }
 }

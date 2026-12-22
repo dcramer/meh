@@ -18,15 +18,14 @@ use crate::{
     sending::Sending,
     subthreads,
     tells::{Answering, AppReply, Host, Tells},
-    to_thread::ToThread,
 };
 use base64::{Engine as _, prelude::BASE64_STANDARD as STANDARD};
 use meh_link::{
     api::{
         ErrorCode, Index, Listed, StartThread, ThreadNews, TurnPage,
         threads::{
-            AnswerQuestion, CallInlineApp, EventList, GiveSecret, InterruptThread, ListEvents,
-            ListTurns, ReadTurn, StopThread,
+            AnswerQuestion, CallInlineApp, EventList, GiveSecret, ListEvents, ListTurns, ReadTurn,
+            StopThread,
         },
     },
     client::ClientError,
@@ -456,16 +455,12 @@ impl<V: View> Conversation<V> {
         self.is_shown() && self.sends_when_stopped
     }
 
-    pub fn stops(&self, thread: ThreadId) -> ToThread {
+    pub fn stops(&self, thread: ThreadId) -> Option<StopThread> {
         if self.sends_when_stopped() && self.thread() == Some(thread) {
-            return InterruptThread {
-                thread,
-                messages: vec![],
-                keeps_what_runs: false,
-            }
-            .into();
+            self.tell(&Tells::SendNow);
+            return None;
         }
-        StopThread { thread }.into()
+        Some(StopThread { thread })
     }
 
     fn tell(&self, tells: &Tells) {
@@ -1224,7 +1219,7 @@ impl<V: View> Conversation<V> {
                 }
             }
             Said::DontResume
-            | Said::Interrupt
+            | Said::Interrupt { .. }
             | Said::EditMessage { .. }
             | Said::RemoveMessage { .. }
             | Said::BeginEdit { .. }

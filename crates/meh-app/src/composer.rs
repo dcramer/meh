@@ -807,8 +807,9 @@ impl Shell {
     }
 
     pub fn stop(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
-        let stops = self.page.read(cx).stops(thread);
-        self.tell(stops, cx);
+        if let Some(stops) = self.page.read(cx).stops(thread) {
+            self.tell(stops, cx);
+        }
     }
 
     fn has_a_queue(&self, cx: &App) -> bool {

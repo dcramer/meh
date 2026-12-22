@@ -642,6 +642,7 @@ fn tells() -> String {
             message: Some(id(1)),
             ended: Ended::Taken,
         },
+        Tells::SendNow,
         Tells::Latest,
         Tells::CopyMessage,
         Tells::Dismiss,

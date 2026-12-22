@@ -571,7 +571,7 @@ pub struct InterruptThread {
 }
 
 asks_a_thread!(
-    InterruptThread: POST "/v2/threads/{thread}/interrupt" (thread), Operate => (),
+    InterruptThread: PUT "/v2/threads/{thread}/interrupt" (thread), Operate => (),
     ThreadCommand: |it| ThreadCommand::InterruptTurn {
         messages: it.messages,
         keeps_what_runs: it.keeps_what_runs,

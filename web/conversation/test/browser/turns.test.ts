@@ -466,7 +466,7 @@ test("messages the agent hasn't taken wait in the tray, and can be changed there
     { call: "beginEdit", message: "q1" },
     { call: "editMessage", message: "q1", text: "Make it work on a phone, too." },
     { call: "removeMessage", message: "q2" },
-    { call: "interrupt" },
+    { call: "interrupt", messages: ["q1", "q2", "q3"], keepsWhatRuns: true },
   ]);
   assert.match(await tray(), /Make it work on a phone, too\./, "its new words aren't there yet, so it stays");
 
@@ -542,6 +542,16 @@ test("sending now puts what waits in the conversation at once, and back if it ca
   assert.deepEqual([await said("main"), await said(".tray")], [[false, true, true], [true, false, false]]);
   await tell({ kind: "turn_finished", outcome: "interrupted", usage }, { is_about_to_start: false });
   assert.deepEqual(await where(), isInTheTray);
+});
+
+test("the square sends what waits as Send now does, but cuts off what runs", async () => {
+  const { tab } = await host.open("queue");
+  const asked = async () => (await calls(tab)).flatMap((call) => (call.call === "interrupt" ? [{ messages: call.messages, keepsWhatRuns: call.keepsWhatRuns }] : []));
+  await tab.run(`meh.hear({ tell: "sendNow" }); ${frame}`);
+  assert.equal(await tab.run("return document.querySelector('.tray').hidden"), true);
+  assert.match(await tab.run<string>("return document.querySelector('main').innerText"), /on a phone/);
+  await tab.run(`meh.hear({ tell: "sendNow" }); ${frame}`);
+  assert.deepEqual(await asked(), [{ messages: ["q1", "q2", "q3"], keepsWhatRuns: false }]);
 });
 
 test("the square only says it sends when something will go", async () => {

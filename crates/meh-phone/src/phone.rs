@@ -2639,7 +2639,10 @@ impl Actor {
                 ArchiveThread { thread }.into()
             }
             Does::Restore => RestoreThread { thread }.into(),
-            Does::Stop => self.page.stops(thread),
+            Does::Stop => match self.page.stops(thread) {
+                Some(stops) => stops.into(),
+                None => return,
+            },
             Does::Pin { pinned } => PinThread { thread, pinned }.into(),
             Does::Choose { choice } => ChooseModel {
                 thread,

@@ -33,18 +33,27 @@ impl Actor {
         if !self.is_at_work() || local.hold.is_stopping() || local.interrupt.is_some() {
             return Ok(());
         }
-        local.hold.hears(true);
-        if self.has_something_to_go_on_with(&local) {
-            local.interrupt = Some(Interrupt::new(keeps_what_runs));
-        } else {
-            for message in messages {
-                if !self.knows(Some(message))? {
-                    self.goes_now.insert(message, keeps_what_runs);
-                }
+        if messages.is_empty() || self.is_yet_to_read(&messages) {
+            local.hold.hears(true);
+            if self.has_something_to_go_on_with(&local) {
+                local.interrupt = Some(Interrupt::new(keeps_what_runs));
+            }
+            self.keep(local);
+            return Ok(());
+        }
+        for message in messages {
+            if !self.knows(Some(message))? {
+                self.goes_now.insert(message, keeps_what_runs);
             }
         }
-        self.keep(local);
         Ok(())
+    }
+
+    fn is_yet_to_read(&self, messages: &[MessageId]) -> bool {
+        let handed = self.unread_since_it_began();
+        let handed = handed.iter().flat_map(|handover| self.told_in(handover));
+        let mut unread = self.waiting_items().into_iter().chain(handed);
+        unread.any(|item| item.is_one_of(messages))
     }
 
     pub(super) fn has_a_person_to_go_on_for(&self) -> bool {
