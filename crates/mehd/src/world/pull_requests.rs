@@ -514,6 +514,20 @@ async fn a_merge_that_ends_two_waits_is_told_once() {
 }
 
 #[tokio::test]
+async fn any_link_to_its_own_pull_request_waits_for_its_checks() {
+    let its = Watched::new().await;
+    its.world.tell(HERE, its.thread, "go on").await;
+    for rest in ["", "/files", "/checks?check_run_id=1", "#issuecomment-1"] {
+        let link = format!("https://github.com/acme/api/pull/482{rest}");
+        its.asks_to_wait_for(&link).await;
+        let worker = its.world.devices[HERE].worker();
+        let waits = worker.summary(its.thread).unwrap().waits;
+        let whats: Vec<_> = waits.into_iter().map(|wait| wait.what).collect();
+        assert_eq!(whats, [Awaited::Checks], "{link}");
+    }
+}
+
+#[tokio::test]
 async fn a_pull_request_that_is_over_is_not_waited_for() {
     let merged = PrDetail {
         state: PrState::Merged,

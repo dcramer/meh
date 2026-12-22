@@ -11,9 +11,8 @@ use meh_link::{
     api::Listed,
 };
 use meh_proto::{
-    event::{Awaited, EventKind, PrState, PullRequest, Wait},
+    event::{Awaited, EventKind, PullRequest, Wait},
     id::{ThreadId, WaitId},
-    pr::PrId,
     thread::Summary,
     watched::Watched,
     words,
@@ -36,7 +35,30 @@ pub struct WaitFor {
     minutes: Option<f64>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum On<'a> {
+    Thread(&'a str),
+    Checks,
+    Review,
+    Link(&'a str),
+}
+
+impl<'a> From<&'a str> for On<'a> {
+    fn from(on: &'a str) -> Self {
+        match on {
+            "checks" => Self::Checks,
+            "review" => Self::Review,
+            link if link.contains("://") => Self::Link(link),
+            name => Self::Thread(name),
+        }
+    }
+}
+
 type For = (Awaited, String);
+
+fn checks_on(number: u64) -> For {
+    (Awaited::Checks, format!("checks on #{number}"))
+}
 
 fn in_a_line(why: &str) -> Option<String> {
     let words: Vec<_> = why.split_whitespace().collect();
@@ -82,10 +104,16 @@ impl Desk {
         let until_ms = now + (minutes * 60_000.0) as u64;
         let (mut threads, mut all) = (vec![], Vec::<For>::new());
         for on in &wait.on {
-            match on.parse::<ThreadId>() {
-                Ok(id) => threads.push(id),
-                Err(_) => all.push(self.on_github(thread, on).await?),
-            }
+            all.push(match On::from(on.as_str()) {
+                On::Thread(id) => {
+                    let id = id.parse();
+                    threads.push(id.map_err(|_| format!("no thread is called {on}"))?);
+                    continue;
+                }
+                On::Checks => self.on_checks(thread).await?,
+                On::Review => self.on_a_review(thread)?,
+                On::Link(link) => self.on_a_link(thread, link)?,
+            });
         }
         if !threads.is_empty() {
             all.push(self.on_threads(thread, threads).await?);
@@ -136,40 +164,43 @@ impl Desk {
         Ok((Awaited::Threads { threads: ids }, quoted(&titles)))
     }
 
-    async fn on_github(&self, thread: ThreadId, on: &str) -> Result<For, Failure> {
+    fn its_pr(&self, thread: ThreadId) -> Result<Option<PullRequest>, Failure> {
         self.uses_github()?;
-        let pr = self.worker().summary(thread).map_err(say)?.pr;
-        let its_checks = |number: u64| (Awaited::Checks, format!("checks on #{number}"));
-        if on == "review" {
-            let number = pr.ok_or("this thread has no pull request")?.number;
-            return Ok((Awaited::Review, format!("a review of #{number}")));
+        Ok(self.worker().summary(thread).map_err(say)?.pr)
+    }
+
+    fn on_a_review(&self, thread: ThreadId) -> Result<For, Failure> {
+        let pr = self.its_pr(thread)?;
+        let number = pr.ok_or("this thread has no pull request")?.number;
+        Ok((Awaited::Review, format!("a review of #{number}")))
+    }
+
+    async fn on_checks(&self, thread: ThreadId) -> Result<For, Failure> {
+        let pr = self.its_pr(thread)?;
+        if let Some(pr) = pr.as_ref().filter(|pr| pr.state.is_open()) {
+            return Ok(checks_on(pr.number));
         }
-        if on == "checks" {
-            let is_open = |pr: &&PullRequest| matches!(pr.state, PrState::Draft | PrState::Open);
-            if let Some(pr) = pr.as_ref().filter(is_open) {
-                return Ok(its_checks(pr.number));
+        let desk = self.clone();
+        let push = meh_telemetry::blocking(move || desk.last_push(thread)).await;
+        let push = push.map_err(say)?.map_err(say)?;
+        match (push, pr) {
+            (Some(of), _) => self.on_a_build(thread, of),
+            (None, Some(pr)) => Ok(checks_on(pr.number)),
+            (None, None) => {
+                Err("this thread has no pull request, and hasn't pushed a commit".into())
             }
-            let desk = self.clone();
-            let push = meh_telemetry::blocking(move || desk.last_push(thread)).await;
-            let push = push.map_err(say)?.map_err(say)?;
-            return match (push, pr) {
-                (Some(of), _) => self.on_a_build(thread, of),
-                (None, Some(pr)) => Ok(its_checks(pr.number)),
-                (None, None) => {
-                    Err("this thread has no pull request, and hasn't pushed a commit".into())
-                }
-            };
         }
-        let own = pr.filter(|pr| {
-            let its = PrId::of_url(&pr.url);
-            its.is_some() && its == PrId::of_url(on)
-        });
-        if let Some(own) = own {
-            return Ok(its_checks(own.number));
-        }
-        let of = Watched::of_url(on).ok_or_else(|| {
-            format!("{on} isn't a link to a run, a whole commit or a pull request on GitHub")
+    }
+
+    fn on_a_link(&self, thread: ThreadId, link: &str) -> Result<For, Failure> {
+        let pr = self.its_pr(thread)?;
+        let of = Watched::of_url(link).ok_or_else(|| {
+            format!("{link} isn't a link to a run, a whole commit or a pull request on GitHub")
         })?;
+        let is_its = |pr: &PullRequest| Watched::of_url(&pr.url).as_ref() == Some(&of);
+        if let Some(own) = pr.filter(is_its) {
+            return Ok(checks_on(own.number));
+        }
         self.on_a_build(thread, of)
     }
 
@@ -330,6 +361,19 @@ mod tests {
         event::{Event, ModelChoice},
         id::{ProfileId, ProjectId},
     };
+
+    #[test]
+    fn each_kind_of_target_is_told_apart() {
+        let run = "https://github.com/acme/api/actions/runs/7";
+        let odd = "http://localhost/checks";
+        assert_eq!(On::from("checks"), On::Checks);
+        assert_eq!(On::from("review"), On::Review);
+        assert_eq!(On::from(run), On::Link(run));
+        assert_eq!(On::from(odd), On::Link(odd));
+        for name in ["Verify the Mac apps", "checks of the app", "47049b4", ""] {
+            assert_eq!(On::from(name), On::Thread(name));
+        }
+    }
 
     #[tokio::test]
     async fn waits_are_looked_at_again_when_what_a_thread_goes_on_with_changes() {

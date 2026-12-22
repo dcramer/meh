@@ -1,6 +1,6 @@
 use crate::{
     event::{Checks, PrState, PrStatus, PullRequest},
-    remote::is_plain,
+    remote::{is_plain, parts_of_a_link},
 };
 use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr};
@@ -32,9 +32,12 @@ impl PrId {
     }
 
     pub fn of_url(url: &str) -> Option<Self> {
-        let path = url.strip_prefix("https://github.com/")?;
-        let (repository, number) = path.split_once("/pull/")?;
-        Self::new(repository, number.parse().ok()?).ok()
+        match parts_of_a_link(url)?[..] {
+            [owner, name, "pull", number, ..] => {
+                Self::new(&format!("{owner}/{name}"), number.parse().ok()?).ok()
+            }
+            _ => None,
+        }
     }
 
     pub fn owner(&self) -> &str {
@@ -400,7 +403,7 @@ impl PrDetail {
     }
 
     pub fn is_open(&self) -> bool {
-        matches!(self.state, PrState::Draft | PrState::Open)
+        self.state.is_open()
     }
 
     pub fn failed_checks(&self) -> Vec<&str> {
@@ -568,6 +571,10 @@ mod tests {
         let id = PrId::of_url("https://github.com/Acme/API/pull/482").unwrap();
         assert_eq!(id.to_string(), "acme/api#482");
         assert_eq!("acme/api#482".parse::<PrId>().unwrap(), id);
+        for rest in ["/", "/files", "/checks?check_run_id=1", "#issuecomment-1"] {
+            let link = format!("https://github.com/acme/api/pull/482{rest}");
+            assert_eq!(PrId::of_url(&link), Some(id.clone()), "{link}");
+        }
         let elsewhere = "https://github.com.evil.example/acme/api/pull/482";
         assert_eq!(PrId::of_url(elsewhere), None);
         for no in [

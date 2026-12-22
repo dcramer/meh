@@ -9,7 +9,7 @@ use crate::{
     adapter::Work,
     commands::{AskToRun, Run},
     desk::{
-        Desk,
+        Desk, On,
         parcels::{Found, Sending, links},
     },
     log_error,
@@ -786,9 +786,9 @@ fn from_the_number_people_see(pick: usize) -> usize {
     pick.saturating_sub(1)
 }
 
-fn is_on_github(on: &Value) -> bool {
-    let on = on.as_str().unwrap_or_default();
-    matches!(on, "checks" | "review") || on.contains("://")
+fn is_a_thread(on: &Value) -> bool {
+    on.as_str()
+        .is_none_or(|on| matches!(On::from(on), On::Thread(_)))
 }
 
 async fn name_threads(desk: &Desk, own: ThreadId, arguments: &mut Value) -> problem::Result<()> {
@@ -800,7 +800,7 @@ async fn name_threads(desk: &Desk, own: ThreadId, arguments: &mut Value) -> prob
         match (argument.as_str(), value) {
             ("thread", one) => names.push(one),
             ("on", Value::Array(many)) => {
-                names.extend(many.iter_mut().filter(|on| !is_on_github(on)));
+                names.extend(many.iter_mut().filter(|on| is_a_thread(on)));
             }
             _ => {}
         }

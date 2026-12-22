@@ -58,10 +58,13 @@ impl Together {
     }
 
     fn several(mut all: Vec<&PullRequest>) -> Self {
-        all.sort_by_key(|pr| (!pr.status.needs_a_fix(), !is_open(pr)));
+        all.sort_by_key(|pr| (!pr.status.needs_a_fix(), !pr.state.is_open()));
         let count = |is_it: fn(&PullRequest) -> bool| all.iter().filter(|pr| is_it(pr)).count();
         let broken = count(|pr| pr.status.needs_a_fix());
-        let (open, merged) = (count(is_open), count(|pr| pr.state == PrState::Merged));
+        let (open, merged) = (
+            count(|pr| pr.state.is_open()),
+            count(|pr| pr.state == PrState::Merged),
+        );
         let looks_like = match (broken, open, merged) {
             (1.., ..) => PrStatus::ChecksFail,
             (0, 0, 1..) => PrStatus::Merged,
@@ -86,10 +89,6 @@ impl Together {
     pub fn has_several(&self) -> bool {
         self.each.len() > 1
     }
-}
-
-fn is_open(pr: &PullRequest) -> bool {
-    matches!(pr.state, PrState::Open | PrState::Draft)
 }
 
 impl From<&PullRequest> for Drawn {

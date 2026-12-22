@@ -3,6 +3,12 @@ pub(crate) fn is_plain(name: &str) -> bool {
     !matches!(name, "" | "." | "..") && name.chars().all(plain)
 }
 
+pub(crate) fn parts_of_a_link(url: &str) -> Option<Vec<&str>> {
+    let path = url.strip_prefix("https://github.com/")?;
+    let path = path.split(['?', '#']).next()?;
+    Some(path.trim_end_matches('/').split('/').collect())
+}
+
 pub fn without_a_user(remote: &str) -> &str {
     const KNOWN: [&str; 6] = ["https", "http", "ssh", "git", "git+ssh", "ssh+git"];
     let (rest, ends_a_host): (_, &[char]) = match remote.split_once("://") {

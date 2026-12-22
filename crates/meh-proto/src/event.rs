@@ -421,6 +421,15 @@ pub enum PrState {
     Closed,
 }
 
+impl PrState {
+    pub fn is_open(self) -> bool {
+        match self {
+            Self::Draft | Self::Open => true,
+            Self::Merged | Self::Closed => false,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]

@@ -120,6 +120,7 @@ use tokio::{
 };
 use tracing::{Instrument, Span, field::Empty};
 use trying::Trials;
+pub use waits::On;
 
 pub const NO_GATEWAY: &str = "this device has no gateway";
 const NOBODY_SAID_WHERE: &str = "the gateway has to update before it can start that";

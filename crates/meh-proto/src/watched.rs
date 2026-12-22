@@ -1,7 +1,7 @@
 use crate::{
     event::Checks,
-    pr::{Check, CheckState, all_passed, failed_of, state_of},
-    remote::is_plain,
+    pr::{Check, CheckState, PrId, all_passed, failed_of, state_of},
+    remote::{is_plain, parts_of_a_link},
 };
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -28,20 +28,16 @@ impl Watched {
     }
 
     pub fn of_url(url: &str) -> Option<Self> {
-        let path = url.strip_prefix("https://github.com/")?;
-        let path = path.split(['?', '#']).next()?;
-        let parts: Vec<_> = path.trim_end_matches('/').split('/').collect();
-        match parts[..] {
+        match parts_of_a_link(url)?[..] {
             [owner, name, "commit", commit] => Self::commit(&format!("{owner}/{name}"), commit),
             [owner, name, "actions", "runs", run, ..] => Some(Self::Run {
                 repository: named(&format!("{owner}/{name}"))?,
                 run: run.parse().ok().filter(|run| *run > 0)?,
             }),
-            [owner, name, "pull", number, ..] => Some(Self::PullRequest {
-                repository: named(&format!("{owner}/{name}"))?,
-                number: number.parse().ok().filter(|number| *number > 0)?,
+            _ => PrId::of_url(url).map(|pr| Self::PullRequest {
+                repository: format!("{}/{}", pr.owner(), pr.repository()),
+                number: pr.number(),
             }),
-            _ => None,
         }
     }
 

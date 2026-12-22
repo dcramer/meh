@@ -1,0 +1,9 @@
+id: an-open-pull-request-in-one-place
+language: rust
+severity: error
+message: >-
+  A draft is open too. Ask state.is_open(), so nobody forgets one of them. To do something else for each state, match all
+  of them by name.
+rule:
+  kind: macro_invocation
+  regex: '^matches!\s*\((?s:.*)[,(]\s*((PrState::)?Draft\s*\|\s*(PrState::)?Open|(PrState::)?Open\s*\|\s*(PrState::)?Draft)\s*[,)]'

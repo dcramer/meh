@@ -6,7 +6,7 @@ use super::{
 };
 use crate::gateway::shared::trouble::Trouble;
 use meh_proto::{
-    event::{Awaited, Checks, PrStatus},
+    event::{Awaited, Checks, PrState, PrStatus},
     id::ThreadId,
 };
 use std::collections::BTreeMap;

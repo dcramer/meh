@@ -23,7 +23,6 @@ use crate::{
 };
 use meh_link::api::work::{Key, Kind};
 use meh_proto::{
-    event::PrState,
     id::{DeviceId, WaitId},
     known::Known,
     pr::{NewPr, PrChange, PrDetail, PrId},
@@ -66,7 +65,7 @@ fn is_waited_for(summary: &Summary) -> bool {
 
 fn is_open(summary: &Summary) -> bool {
     let pr = summary.pr.as_ref();
-    pr.is_some_and(|pr| matches!(pr.state, PrState::Draft | PrState::Open))
+    pr.is_some_and(|pr| pr.state.is_open())
 }
 
 fn begins_to_wait(before: Option<&Summary>, now: &Summary) -> bool {
