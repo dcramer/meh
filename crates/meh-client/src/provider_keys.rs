@@ -185,7 +185,8 @@ pub fn providers(state: &State) -> Vec<Provider> {
     let all = state.extensions.iter();
     let all = all.filter(|(id, its)| its.provider().is_some() && state.has_on(id));
     let all = all.filter_map(|(id, its)| {
-        let agents = that_can_use(state, id);
+        let mut agents = that_can_use(state, id);
+        agents.retain(|agent| !state.agent_is_off(*agent));
         let mut used = state.profiles.values();
         (!agents.is_empty()).then(|| Provider {
             id: id.clone(),

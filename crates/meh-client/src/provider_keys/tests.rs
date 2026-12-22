@@ -101,6 +101,15 @@ fn a_provider_says_which_agents_can_use_it_and_if_you_have_one() {
     assert!(!providers(&state)[0].has_one_already);
 }
 
+#[test]
+fn a_new_key_is_only_offered_to_agents_that_are_on() {
+    let (mut state, ..) = state();
+    state.extensions_off.insert("codex".to_owned());
+    assert_eq!(providers(&state)[0].agents, [Harness::ClaudeCode]);
+    state.extensions_off.insert("claude".to_owned());
+    assert_eq!(providers(&state), []);
+}
+
 fn listed_model(name: &str, came_ms: u64, is_older: bool) -> KeysModel {
     KeysModel {
         is: ListedModel {
