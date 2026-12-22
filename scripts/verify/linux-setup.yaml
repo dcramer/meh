@@ -62,6 +62,9 @@ write_files:
       [org/gnome/desktop/interface]
       enable-animations=false
       toolkit-accessibility=true
+  - path: /etc/dconf/db/local.d/locks/accessibility
+    content: |
+      /org/gnome/desktop/interface/toolkit-accessibility
 runcmd:
   - touch /etc/cloud/cloud-init.disabled
   - dconf update

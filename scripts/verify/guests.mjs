@@ -31,45 +31,34 @@ cp /kept/key /tmp/key
 chmod 600 /tmp/key
 `;
 
-const QMP = `
-const socket = require('node:net').connect('/tmp/run/' + process.argv[1] + '.qmp');
-const commands = JSON.parse(process.argv[2]);
-let text = '';
-socket.on('data', (data) => {
-  text += data;
-  const lines = text.split('\\n');
-  text = lines.pop();
-  for (const line of lines) {
-    const said = JSON.parse(line);
-    if (said.error) { console.error(said.error.desc); process.exit(1); }
-    if (said.QMP) socket.write('{"execute":"qmp_capabilities"}\\n');
-    if ('return' in said) {
-      const next = commands.shift();
-      if (!next) process.exit(0);
-      socket.write(JSON.stringify(next) + '\\n');
-    }
-  }
-});
-`;
-
 export class Guests {
-  constructor(name, releases, offered) {
+  constructor(name, releases, offered, { memory = '10g' } = {}) {
     this.name = name;
     this.count = 0;
     this.ports = new Map();
     const user = `${process.getuid()}:${statSync('/dev/kvm').gid}`;
     docker(['run', '--detach', '--rm', '--init', '--name', name, '--network', 'none', '--cap-drop', 'ALL',
       '--security-opt', 'no-new-privileges', '--device', '/dev/kvm', '--user', user, '--env', 'HOME=/tmp',
-      '--ulimit', 'nofile=65536:65536', '--memory', '10g', '--cpus', '8', '--volume', `${KEPT}:/kept:ro`, '--volume', `${releases}:/releases:ro`,
+      '--ulimit', 'nofile=65536:65536', '--memory', memory, '--cpus', '8', '--volume', `${KEPT}:/kept:ro`, '--volume', `${releases}:/releases:ro`,
       '--volume', `${here}:/verify:ro`, IMAGE, 'sleep', `${MOST_SECONDS}`]);
     running.add(this);
+    try {
+      this.connect(offered);
+    } catch (error) {
+      this.end();
+      throw error;
+    }
+  }
+
+  connect(offered) {
+    const { name } = this;
     this.inside('sh', '-euc', CERTIFY, 'sh', offered, '/tmp/state');
     this.inside('sh', '-euc', START);
     docker(['exec', '--detach', name, 'node', '/verify/internet.mjs', '/releases', '/tmp/state']);
     docker(['exec', '--detach', name, 'node', '/verify/switch.mjs']);
-    this.inside('sh', '-c', 'until bash -c ": > /dev/tcp/127.0.0.1/2300" 2> /dev/null; do sleep 0.1; done');
+    this.inside('sh', '-c', 'for _ in $(seq 300); do bash -c ": > /dev/tcp/127.0.0.1/2300" 2> /dev/null && exit; sleep 0.1; done; exit 1');
     docker(['exec', '--detach', name, 'qemu-system-x86_64', '-machine', 'none', '-display', 'none', '-monitor', 'none', '-serial', 'none',
-      '-netdev', 'user,id=out,net=10.1.1.0/24,hostfwd=tcp:127.0.0.1:2201-10.1.1.15:22,hostfwd=tcp:127.0.0.1:2202-10.1.1.16:22',
+      '-netdev', 'user,id=out,net=10.1.1.0/24,hostfwd=tcp:127.0.0.1:2201-10.1.1.15:22,hostfwd=tcp:127.0.0.1:2202-10.1.1.16:22,hostfwd=tcp:127.0.0.1:2302-10.1.1.16:2222,hostfwd=tcp:127.0.0.1:2402-10.1.1.16:2223',
       '-netdev', 'socket,id=wire,connect=127.0.0.1:2300', '-netdev', 'hubport,id=to-out,hubid=0,netdev=out', '-netdev', 'hubport,id=to-wire,hubid=0,netdev=wire']);
   }
 
@@ -92,19 +81,42 @@ export class Guests {
   boot(guest, { image = 'linux', memory = '4G', cores = 4 } = {}) {
     const number = (this.count += 1);
     this.ports.set(guest, 2200 + number);
+    const disk = `file=/tmp/run/${guest}.qcow2,cache=unsafe`;
+    const card = `netdev=card,mac=52:54:00:12:34:5${number}`;
     this.inside('qemu-img', 'create', '-q', '-f', 'qcow2', '-F', 'qcow2', '-b', `/kept/${image}.qcow2`, `/tmp/run/${guest}.qcow2`);
+    if (image === 'windows') this.inside('cp', '/kept/windows.vars', `/tmp/run/${guest}.vars`);
+    const machine = image === 'windows'
+      ? ['-machine', 'q35', '-cpu', 'host,hv_relaxed,hv_vapic,hv_spinlocks=0x1fff,hv_time',
+        '-drive', 'if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd', '-drive', `if=pflash,format=raw,file=/tmp/run/${guest}.vars`,
+        '-drive', `${disk},if=none,id=disk`, '-device', 'ide-hd,drive=disk,bus=ide.0,rotation_rate=1',
+        '-vga', 'none', '-device', 'VGA,xres=1440,yres=900', '-device', `e1000e,${card}`]
+      : ['-cpu', 'host', '-drive', `${disk},if=virtio`, '-vga', 'none', '-device', 'virtio-vga,xres=1440,yres=900',
+        '-device', 'virtio-tablet-pci', '-device', 'virtio-keyboard-pci', '-device', `virtio-net-pci,${card}`];
     docker(['exec', '--detach', this.name, 'sh', '-c', 'exec "$@" > "/tmp/run/$0.log" 2>&1', guest,
-      'qemu-system-x86_64', '-enable-kvm', '-cpu', 'host', '-smp', `${cores}`, '-m', memory, '-display', 'none',
-      '-vga', 'none', '-device', 'virtio-vga,xres=1440,yres=900', '-device', 'virtio-tablet-pci', '-device', 'virtio-keyboard-pci',
-      '-qmp', `unix:/tmp/run/${guest}.qmp,server=on,wait=off`, '-drive', `file=/tmp/run/${guest}.qcow2,if=virtio,cache=unsafe`,
-      '-netdev', 'socket,id=card,connect=127.0.0.1:2300', '-device', `virtio-net-pci,netdev=card,mac=52:54:00:12:34:5${number}`]);
+      'qemu-system-x86_64', '-enable-kvm', '-smp', `${cores}`, '-m', memory, '-display', 'none', '-serial', 'none', '-monitor', 'none',
+      '-qmp', `unix:/tmp/run/${guest}.qmp,server=on,wait=off`, '-netdev', 'socket,id=card,connect=127.0.0.1:2300', ...machine]);
   }
 
-  try(guest, script, { input, seconds = 60 } = {}) {
-    const ssh = ['ssh', '-q', '-i', '/tmp/key', '-p', `${this.ports.get(guest)}`, '-o', 'StrictHostKeyChecking=no',
-      '-o', 'UserKnownHostsFile=/dev/null', '-o', 'ConnectTimeout=3', '-o', 'BatchMode=yes', 'someone@127.0.0.1', `bash -lc ${quoted(script)}`];
+  try(guest, script, { input, seconds = 60, connects = 20 } = {}) {
+    const ssh = ['ssh', '-o', 'LogLevel=ERROR', '-i', '/tmp/key', '-p', `${this.ports.get(guest)}`, '-o', 'StrictHostKeyChecking=no',
+      '-o', 'UserKnownHostsFile=/dev/null', '-o', `ConnectTimeout=${connects}`, '-o', 'BatchMode=yes', 'someone@127.0.0.1', `bash -lc ${quoted(script)}`];
     const ended = spawnSync('docker', ['exec', '-i', this.name, 'timeout', `${seconds}`, ...ssh], { input: input ?? '', encoding: 'utf8', maxBuffer: 1 << 28 });
     return { ok: ended.status === 0, code: ended.status, said: `${ended.stdout}${ended.stderr}`.trim(), out: ended.stdout.trim() };
+  }
+
+  tryWindows(guest, script, { seconds = 60, asSystem = false } = {}) {
+    const port = this.ports.get(guest) + (asSystem ? 200 : 100);
+    const ended = spawnSync('docker', ['exec', '-i', this.name, 'timeout', `${seconds + 10}`, 'node', '/verify/tell.mjs', `${port}`],
+      { input: JSON.stringify({ script, seconds }), encoding: 'utf8', maxBuffer: 1 << 28 });
+    if (ended.status !== 0) return { ok: false, code: 'no answer', said: ended.stderr.trim(), out: '' };
+    let answer;
+    try {
+      answer = JSON.parse(ended.stdout);
+    } catch {
+      return { ok: false, code: 'half an answer', said: ended.stdout.slice(0, 300), out: '' };
+    }
+    const { code, out, wrong } = answer;
+    return { ok: code === 0, code, said: `${out}${wrong}`.trim(), out: out.trim() };
   }
 
   run(guest, script, options) {
@@ -116,7 +128,7 @@ export class Guests {
   async until(guest, script, what, seconds = 60) {
     const end = Date.now() + seconds * 1000;
     for (;;) {
-      const { ok, out, said } = this.try(guest, script, { seconds: 20 });
+      const { ok, out, said } = this.try(guest, script, { seconds: 20, connects: 3 });
       if (ok) return out;
       if (Date.now() > end) throw new Error(`${what} didn't happen on ${guest} within ${seconds} seconds: ${said}`);
       await sleep(1000);
@@ -124,7 +136,7 @@ export class Guests {
   }
 
   qmp(guest, ...commands) {
-    this.inside('node', '-e', QMP, guest, JSON.stringify(commands));
+    this.inside('node', '/verify/qmp.mjs', `/tmp/run/${guest}.qmp`, JSON.stringify(commands));
   }
 
   shot(guest, to) {

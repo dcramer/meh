@@ -5,11 +5,12 @@ import { join } from 'node:path';
 export const PARTS = {
   linux: {
     file: 'results.json',
-    needed: ['inspect', 'command', 'app', 'update'],
+    needed: ['inspect', 'command', 'app', 'update', 'windows', 'windows-update'],
     notTried: [
       "Apple's signature and notarization. ./dev release mac checks them where it builds",
       'Installing or opening the Mac apps. ./dev release verify does that on a Mac',
-      'Installing or opening the Windows app, and anything for Linux on ARM',
+      'Installing or opening anything for Linux on ARM',
+      "A Windows that's activated, setting up mehd in WSL, and what SmartScreen says to a download",
       'Real agent accounts, microphones and graphics cards',
     ],
   },
@@ -25,7 +26,7 @@ export const PARTS = {
 };
 export const HERE = PARTS[process.platform === 'darwin' ? 'mac' : 'linux'];
 const FINE = ['passed'];
-const NEEDS_A_RELEASE_BEFORE = ['update', 'mac-update'];
+const NEEDS_A_RELEASE_BEFORE = ['update', 'windows-update', 'mac-update'];
 
 export const sumOf = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
 export const sumsIn = (folder) => Object.fromEntries(readdirSync(folder).filter((name) => name !== 'build').sort().map((name) => [name, sumOf(join(folder, name))]));

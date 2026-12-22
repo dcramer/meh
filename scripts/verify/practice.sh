@@ -41,6 +41,7 @@ for version in ${*:-0.0.8 0.0.9}; do
     scripts/package.sh "$made/mehd-$built" "$made"
   else
     scripts/in-ubuntu.sh 22.04 "$work/meh" "$made" scripts/package.sh /out/mehd-linux-x64 /out
+    scripts/in-ubuntu.sh 24.04 "$work/meh" "$made" scripts/package.sh --windows /out/mehd-linux-x64 /out
   fi
   printf '[workspace.package]\nversion = "%s"\n' "$version" > "$kept/Cargo.toml"
   mkdir -p "$work/signed"

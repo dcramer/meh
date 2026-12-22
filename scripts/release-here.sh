@@ -10,7 +10,8 @@ usage() {
 ./dev release draft <folder> <key>  sign what's in the folder and make a draft of it on GitHub
 ./dev release verify <folder>       on Linux on x64: inspect what's in the folder. Once there's a draft of it, also install,
                                     use and update that in throwaway VMs, which can't reach anything. Once it's published,
-                                    also check meh.tools. Add inspect, command, app, update or site to run only that.
+                                    also check meh.tools. Add inspect, command, app, update, windows,
+                                    windows-update or site to run only that
                                     On a Mac: install, use and update the draft's Mac apps. That puts mac.json in
                                     <folder>.verified, and offer needs it there. Add mac, mac-x64, mac-command or
                                     mac-update to run only that

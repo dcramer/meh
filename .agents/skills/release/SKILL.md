@@ -1,6 +1,6 @@
 ---
 name: release
-description: Runs a whole meh release - builds and signs every app and mehd, inspects every file, installs, uses and updates the Linux and Mac ones in throwaway VMs that can't touch anybody's computer, drafts it on GitHub and offers it on meh.tools. Also signs and notarizes macOS builds and uploads iOS builds to TestFlight. Use when asked to make, build, test, verify, try or upload a release or its installers, check a draft before publishing, sign or notarize a Mac build, release to TestFlight, load meh_secrets.env, or set up a Mac or GitHub for signing.
+description: Runs a whole meh release - builds and signs every app and mehd, inspects every file, installs, uses and updates the Linux, Windows and Mac ones in throwaway VMs that can't touch anybody's computer, drafts it on GitHub and offers it on meh.tools. Also signs and notarizes macOS builds and uploads iOS builds to TestFlight. Use when asked to make, build, test, verify, try or upload a release or its installers, check a draft before publishing, sign or notarize a Mac build, release to TestFlight, load meh_secrets.env, or set up a Mac or GitHub for signing.
 ---
 
 # Release meh
@@ -30,10 +30,10 @@ may not touch. Every computer checks out the tag: a step refuses files from anot
 1. **Days before:** `./dev audit`. A fix for what it finds needs time, and a full round of checks.
 2. **Look before you build.** On each computer: `./dev setup --check`, `docker info` (in WSL it's a setting of Docker Desktop),
    `gh auth status`, `npx sentry@4.8.0 auth status`, free disk, that nothing else is building, and that it won't fall asleep
-   (`caffeinate` on a Mac). Two verify. Linux on x64 needs `/dev/kvm` and `rustup target add x86_64-unknown-linux-musl`. A Mac
-   with Apple silicon needs `brew install openai/tools/tart`, and 80 GB of free space the first time. Compare the devices' versions of
-   meh: files don't travel between ones that are too far apart. Never update a device yourself, ask the person to. Ask which
-   computer has the release key.
+   (`caffeinate` on a Mac). Two verify. Linux on x64 needs `/dev/kvm`, `rustup target add x86_64-unknown-linux-musl`, 24 GB of
+   memory, and 45 GB of free space the first time. A Mac with Apple silicon needs `brew install openai/tools/tart`, and 80 GB of
+   free space the first time. Compare the devices' versions of meh: files don't travel between ones that are too far apart.
+   Never update a device yourself, ask the person to. Ask which computer has the release key.
 3. **Set the version** in `Cargo.toml` and `Cargo.lock`, if it isn't the one they want.
 4. **Write the release notes:** `release-notes/<version>.md`, like [the first](../../../release-notes/0.1.0.md). The app's
    **Changelog** opens them, so they're for people who use meh, not for who works on it. Read every commit since the last tag,
@@ -54,13 +54,14 @@ may not touch. Every computer checks out the tag: a step refuses files from anot
     to paste: `cd` to the worktree, the checkout of the tag, and `./dev release draft <folder> <key>`. If it stops halfway, look
     at what's on GitHub before anybody runs it again. Then bring `<folder>/notice` back, and compare its sha256 too.
 11. **Verify:** `./dev release verify <folder>` again, and at the same time on the Mac, in the folder it built, with `notice`
-    copied into it. Now each downloads the draft, and installs, uses and updates it in VMs, in about 10 minutes. The first time it
-    makes a VM image: 10 more on Linux, and on a Mac as long as 27 GB take to download. `<folder>.verified` keeps what it found.
-    Copy `mac.json` and the pictures from the Mac's into the one on Linux: `offer` needs both, for the same files.
+    copied into it. Now each downloads the draft, and installs, uses and updates it in VMs, in about 10 minutes on the Mac and
+    20 on Linux. The first time it makes the VM images: 25 more on Linux, with 7 GB to download for Windows, and on a Mac as
+    long as 27 GB take to download. `<folder>.verified` keeps what it found. Copy `mac.json` and the pictures from the Mac's
+    into the one on Linux: `offer` needs both, for the same files.
 12. **Look at every picture** in `<folder>.verified`. The scripts know that a button is there and painted, not that it looks
     right. Compare with [`DESIGN.md`](../../../DESIGN.md) if something seems off.
 13. **Ask if it's ready:** `./dev release ready <folder>` says if both records are complete, and are of exactly the files in the
-    draft. What the VMs [can't try](#what-this-cant-try), such as the Windows app, somebody tries by hand on a computer where it
+    draft. What the VMs [can't try](#what-this-cant-try), such as the Linux app for ARM, somebody tries by hand on a computer where it
     can replace nothing, or you say that nobody did.
 14. **Report:** what passed, failed and was blocked, with the pictures that matter, and [what this can't
     try](#what-this-cant-try). If something failed or was blocked, say not to publish it. If the notes promise too much, correct
@@ -75,7 +76,9 @@ may not touch. Every computer checks out the tag: a step refuses files from anot
 
 Say so in the report, and never call these tested:
 
-- **Windows and Linux on ARM:** their files are inspected, but not installed or opened.
+- **Linux on ARM:** its files are inspected, but not installed or opened.
+- **On Windows:** setting up `mehd` in WSL, what SmartScreen says to a download, a computer without WebView2, and an activated
+  Windows. The VM has Microsoft's trial without internet.
 - **A real Intel Mac,** and any macOS but the one in the VM, which has System Integrity Protection off. The Intel app runs with
   Rosetta. A second device only joins on Linux.
 - Real agent accounts, microphones, a graphics card, and updating from anything older than the last release.
@@ -83,17 +86,17 @@ Say so in the report, and never call these tested:
 ## When a check fails
 
 Read the report and `*-failed-*.png` before you run it again, and never repeat a check until it passes. Run only that part with
-`./dev release verify <folder> app`, or `mac` on a Mac, find out if it's meh or the VM, and say which. A fault in
-meh is an issue, and usually stops the release: let the person decide.
+`./dev release verify <folder> app`, `windows` for the Windows app, or `mac` on a Mac, find out if it's meh or the VM, and say
+which. A fault in meh is an issue, and usually stops the release: let the person decide.
 
 To work on the verifier, `scripts/verify/practice.sh` makes two small releases for the computer it runs on, signed with keys of
-its own, and `scripts/verify/client.sh` what it talks to meh with. On a Mac it also has Apple notarize both, so ask first, and
-use `mac-command,mac-update`:
+its own, `scripts/verify/client.sh` what it talks to meh with, and `scripts/verify/linux-image.sh` and `windows-image.sh` the
+VMs. On a Mac it also has Apple notarize both, so ask first, and use `mac-command,mac-update`:
 
 ```sh
 made=~/.cache/meh-dev/practice
 node scripts/verify/verify.mjs $made/releases/0.0.9 --version 0.0.9 --previous $made/releases/0.0.8 \
-  --keys "$(cat $made/keys)" --report /tmp/verified --only command,update
+  --keys "$(cat $made/keys)" --report /tmp/verified --only command,update,windows,windows-update
 ```
 
 ## Only a Mac build, or TestFlight

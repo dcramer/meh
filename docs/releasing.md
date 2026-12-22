@@ -19,7 +19,7 @@ key.
 6. Make the draft, in one of the two ways below.
 7. `./dev release verify ~/meh-0.2.0` installs, uses and updates the draft's files in throwaway VMs. Run it on Linux on x64 and on
    a Mac, and copy `mac.json` and the pictures from the Mac's `~/meh-0.2.0.verified` into the other: `offer` needs both. What it
-   can't try yet, try by hand on a computer where it can replace nothing: the Windows app, and Linux on ARM.
+   can't try yet, try by hand on a computer where it can replace nothing: Linux on ARM.
    `./dev release ready ~/meh-0.2.0` then says if anything is missing.
 8. Publish the draft on GitHub. New downloads get it at once. Never mark it as a pre-release: the links on meh.tools would skip
    it.
@@ -32,7 +32,7 @@ key.
 | Computer | Needs |
 | --- | --- |
 | **A Mac** with Apple silicon | `./dev setup`, and [what signs for Apple](#signing-and-releasing-from-a-mac) |
-| **Linux on x64,** also in WSL | Docker that works without `sudo`, 16 GB of memory, and the first release key |
+| **Linux on x64,** also in WSL | Docker that works without `sudo`, `/dev/kvm`, `rustup target add x86_64-unknown-linux-musl`, 24 GB of memory, 45 GB of free space for the VMs, and the first release key |
 | **Linux on ARM,** for its app | Docker. An Apple silicon Mac with Docker does too |
 
 All of them need the repository, `gh auth login`, and `npx sentry@4.8.0 auth login`. Check out the tag on each: every step
@@ -271,7 +271,7 @@ Assuming you have `AuthKey_<key ID>.p8`, its key ID and issuer ID:
 
 ## Before anybody uses it
 
-- Try what nobody has seen working: mehd on Linux on ARM, the Windows installer, mehd as a service, a
+- Try what nobody has seen working: mehd on Linux on ARM, mehd as a service, a
   profile with an API key, and a thread that pauses at a real limit.
 - Put the licenses of what meh is built from in the downloads.
 - Settle what's [open in the makers' terms](terms.md#open).

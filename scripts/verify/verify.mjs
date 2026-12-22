@@ -7,6 +7,7 @@ import { macs } from './mac.mjs';
 import { HERE, isAsListed, read, sumOf, sumsIn, whatsWrong, write } from './record.mjs';
 import * as scenarios from './scenarios.mjs';
 import { site } from './site.mjs';
+import { windows, windowsUpdate } from './windows.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
 const text = { type: 'string' };
@@ -17,7 +18,7 @@ const { values, positionals } = parseArgs({
 const release = resolve(positionals[0]);
 const { version, commit = '' } = values;
 const report = resolve(values.report);
-const known = process.platform === 'darwin' ? macs : { inspect, ...scenarios, site };
+const known = process.platform === 'darwin' ? macs : { inspect, ...scenarios, windows, 'windows-update': windowsUpdate, site };
 const chosen = Object.keys(known).filter((name) => values.only.split(',').includes(name));
 if (chosen.length !== values.only.split(',').length) throw new Error(`don't know ${values.only}. There's ${Object.keys(known).join(', ')}`);
 
@@ -32,7 +33,7 @@ const isSame = before?.commit === commit && before.previous === previous && JSON
 const record = { version, commit, previous, sums, checks: isSame ? before.checks : {}, notTried: HERE.notTried };
 const longestFirst = Object.keys(known).sort((one, other) => other.length - one.length);
 for (const old of readdirSync(report)) {
-  const its = old.endsWith('.png') && longestFirst.find((name) => old.startsWith(`${name}-`));
+  const its = /\.(png|log)$/.test(old) && longestFirst.find((name) => old.startsWith(`${name}-`));
   if (its && (!isSame || chosen.includes(its))) rmSync(join(report, old));
 }
 for (const name of chosen) record.checks[name] = [{ name: `All of ${name}`, outcome: 'unfinished' }];
@@ -94,7 +95,8 @@ const run = async (scenario) => {
 };
 
 for (const scenario of chosen) await run(scenario);
-const wrong = whatsWrong(record, chosen);
+const toSign = values.unsigned ? record.checks.inspect.filter(({ outcome }) => outcome === 'not applicable') : [];
+const wrong = whatsWrong(record, chosen).filter((its) => !toSign.some(({ name }) => its === `inspect: ${name} (not applicable)`));
 const left = values.unsigned ? [] : whatsWrong(record, HERE.needed.filter((name) => !chosen.includes(name)));
 console.log(`\n${wrong.length ? `Not fine:\n${wrong.join('\n')}` : 'Everything that ran is fine.'}\n${left.length ? `\nStill open from before:\n${left.join('\n')}\n` : ''}\n\nNever tried here:\n${HERE.notTried.join('\n')}\n\n${report} has the pictures. Look at each`);
 process.exitCode = wrong.length ? 1 : 0;

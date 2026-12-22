@@ -7,12 +7,13 @@ fail() { echo "$*" >&2; exit 1; }
 
 from=$(cd "$1" && pwd)
 is_mac() { [ "$(uname -s)" = Darwin ]; }
-everything=inspect,command,app,update
+everything=inspect,command,app,update,windows,windows-update
 ! is_mac || everything=mac,mac-x64,mac-command,mac-update
 only=${2:-$everything}
 is_asked() { case ",$only," in *",$1,"*) ;; *) return 1 ;; esac; }
 uses_macs() { is_asked mac || is_asked mac-x64 || is_asked mac-command || is_asked mac-update; }
-uses_vms() { is_asked command || is_asked app || is_asked update; }
+uses_windows() { is_asked windows || is_asked windows-update; }
+uses_vms() { is_asked command || is_asked app || is_asked update || uses_windows; }
 
 report=$from.verified
 kept=${XDG_CACHE_HOME:-$HOME/.cache}/meh-dev/verify
@@ -81,7 +82,7 @@ git show "$main:release-notes/$version.md" > "$run/notes-on-main" || fail "main 
 
 last=$(scripts/verify/previous.sh "$version")
 previous=''
-if is_asked update || is_asked mac-update; then previous=$last; fi
+if is_asked update || is_asked windows-update || is_asked mac-update; then previous=$last; fi
 if [ -n "$previous" ]; then
   download "$previous"
   offers_it() { grep -qx "version $previous" "$run/$previous/notice" 2> /dev/null; }
@@ -93,11 +94,17 @@ if [ -n "$previous" ]; then
 fi
 
 if uses_vms; then
-  recipe=$(cat scripts/verify/linux-image.sh scripts/verify/linux-setup.yaml scripts/verify/Dockerfile .node-version | sha256sum)
-  [ -f "$kept/linux.qcow2" ] && [ "$(cat "$kept/linux.recipe" 2> /dev/null)" = "$recipe" ] || {
-    scripts/verify/linux-image.sh
-    echo "$recipe" > "$kept/linux.recipe"
+  has_image() {
+    system=$1
+    shift
+    recipe=$(cat "$@" | sha256sum)
+    [ -f "$kept/$system.qcow2" ] && { [ "$system" != windows ] || [ -f "$kept/windows.vars" ]; } && [ "$(cat "$kept/$system.recipe" 2> /dev/null)" = "$recipe" ] || {
+      "scripts/verify/$system-image.sh"
+      echo "$recipe" > "$kept/$system.recipe"
+    }
   }
+  has_image linux scripts/verify/linux-image.sh scripts/verify/linux-setup.yaml scripts/verify/Dockerfile .node-version
+  ! uses_windows || has_image windows scripts/verify/windows-image.sh scripts/verify/windows/* scripts/verify/Dockerfile
   scripts/verify/client.sh
 fi
 if uses_macs; then

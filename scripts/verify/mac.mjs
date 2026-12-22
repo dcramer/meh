@@ -25,8 +25,8 @@ const COPY_WITH_FINDER = `osascript -e 'with timeout of 60 seconds' -e 'tell app
 const mehdOf = (release, chip) => ({ ...release, mehd: sumOf(join(release.folder, `mehd-darwin-${chip}`)) });
 
 class Mac extends Home {
-  constructor({ name, releases, client, pictures, check, chip = 'arm64' }) {
-    super({ name, pictures, check, project: `${HOME}/calc`, itself: 'Mac', guests: new Macs(name) });
+  constructor({ name, release, releases, client, pictures, check, chip = 'arm64' }) {
+    super({ name, release, pictures, check, project: `${HOME}/calc`, itself: 'Mac', guests: new Macs(name) });
     Object.assign(this, { releases, client, chip, disk: `meh-mac-${chip}.dmg` });
   }
 

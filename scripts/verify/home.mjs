@@ -1,8 +1,10 @@
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 export const WALLPAPER = 'ff00ff';
 const COLOURS_IN_TEXT = 8;
+const MOST_OF_A_LOG = 1_000_000;
 export const PATHS = 'export PATH=$HOME/.local/bin:$PATH';
 
 export const isSo = (claim, otherwise) => {
@@ -30,16 +32,17 @@ export const INSTALL = 'curl -fsSL https://meh.tools/install | sh';
 export const REFUSED = [6, 7, 28];
 
 export class Home {
-  constructor({ name, project, itself, guests, pictures, check }) {
-    Object.assign(this, { name, project, itself, guests, pictures });
+  constructor({ name, project, itself, guests, pictures, check, release, at = 'desk' }) {
+    Object.assign(this, { name, project, itself, guests, pictures, at, tested: release.version });
     this.check = (what, does) => check(what, async () => {
       try {
         await does();
       } catch (error) {
         try {
           for (const guest of guests.names()) this.picture(guest, `failed-${guest}`);
+          for (const guest of this.devices()) this.keepsLog(guest);
         } catch (unseen) {
-          error.message += `\nThere's no picture of it: ${unseen.message}`;
+          error.message += `\nIt couldn't all be kept: ${unseen.message}`;
         }
         throw error;
       }
@@ -56,6 +59,11 @@ export class Home {
 
   picture(guest, name) {
     this.guests.shot(guest, join(this.pictures, `${this.name}-${name}.png`));
+  }
+
+  keepsLog(guest) {
+    const { out } = this.guests.try(guest, `tail -c ${MOST_OF_A_LOG} ~/.meh/mehd.log`);
+    writeFileSync(join(this.pictures, `${this.name}-failed-${guest}.log`), out);
   }
 
   where(guest, name) {
@@ -122,6 +130,33 @@ export class Home {
     return this.finishes(guest, thread, seq);
   }
 
+  async leavesTheRest(guest, release) {
+    this.screen(guest, "click:I'll do this later");
+    const offersExtensions = release.version === this.tested || this.shows(guest, 'Continue', 10);
+    if (offersExtensions) {
+      this.screen(guest, 'wait:Continue');
+      this.picture(guest, '3b-extensions');
+      this.screen(guest, 'click:Continue');
+    }
+    this.screen(guest, 'wait:Settings');
+  }
+
+  shows(guest, name, seconds) {
+    try {
+      this.screen(guest, `within:${seconds}`, `wait:${name}`);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async showsConversation(guest) {
+    const [left, bottom, width] = this.where(guest, 'Message');
+    const [, header, , tall] = this.where(guest, 'Show the side panel');
+    const top = header + tall + 20;
+    await this.isDrawn(guest, 'the conversation', [left, top, width, bottom - 40 - top]);
+  }
+
   answersTheSystem() {}
 
   whatTheSystemAsks() {
@@ -143,6 +178,19 @@ export class Home {
   }
 
   bringsAgentsBack() {}
+
+  devices() {
+    return this.guests.names();
+  }
+
+  runsAs(guest) {
+    return this.guests.try(guest, 'pgrep -x meh-app').out;
+  }
+
+  async closes(guest) {
+    this.guests.try(guest, 'pkill -x meh-app');
+    await this.guests.until(guest, '! pgrep -x meh-app', 'closing the app', 20);
+  }
 
   showsWhatWasSaid(guest) {
     this.screen(guest, 'wait:Copy message');
@@ -202,9 +250,7 @@ export async function setsUpByItself(home, release) {
     home.picture('desk', '2-where');
     home.screen('desk', `click:Set up this ${home.itself}`, "wait:I'll do this later");
     home.picture('desk', '3-project');
-    home.screen('desk', "click:I'll do this later", 'wait:Continue');
-    home.picture('desk', '4-extensions');
-    home.screen('desk', 'click:Continue', 'wait:Settings');
+    await home.leavesTheRest('desk', release);
     home.pair('desk');
     await home.becomes('desk', "it doesn't run the release's mehd", (index) => runs(index, 'desk', release));
     await home.becomes('desk', "the app doesn't say it's this release", (index) => showsApp(index, release));
@@ -212,27 +258,19 @@ export async function setsUpByItself(home, release) {
 }
 
 export async function showsAThread(home) {
+  const { at } = home;
   let thread;
   await home.check('A thread shows in the app, and is drawn', async () => {
     thread = await home.start('desk', 'desk');
     const said = await home.finishes('desk', thread);
-    home.screen('desk', 'click:Quick');
-    home.showsWhatWasSaid('desk', said);
-    const [left, bottom, width] = home.where('desk', 'Message');
-    const [, header, , tall] = home.where('desk', 'Show the side panel');
-    const top = header + tall + 20;
-    await home.isDrawn('desk', 'the conversation', [left, top, width, bottom - 40 - top]);
-    await home.isDrawn('desk', 'Settings');
-    home.picture('desk', '4-thread');
+    home.screen(at, 'click:Quick');
+    home.showsWhatWasSaid(at, said);
+    await home.showsConversation(at);
+    await home.isDrawn(at, 'Settings');
+    home.picture(at, '4-thread');
   });
   return thread;
 }
-
-const reopen = async (home, guest) => {
-  home.guests.try(guest, 'pkill -x meh-app');
-  await home.guests.until(guest, '! pgrep -x meh-app', 'closing the app', 20);
-  home.open(guest);
-};
 
 export async function refusesAWrongSignature(home, release, previous) {
   const { guests } = home;
@@ -243,7 +281,19 @@ export async function refusesAWrongSignature(home, release, previous) {
     await home.becomes('desk', "it didn't say why it refuses it", ({ work }) => work['builds/']?.trouble?.includes("isn't signed with a key of meh's"));
     const taken = guests.asked().filter(({ path }) => path.startsWith(`/releases/${release.version}/mehd-`));
     isSo(!taken.length, `it fetched ${taken.map(({ path }) => path).join(', ')} anyway`);
-    for (const guest of guests.names()) isSo(runs(home.index('desk'), guest, previous), `${guest} runs something else`);
+    for (const guest of home.devices()) isSo(runs(home.index('desk'), guest, previous), `${guest} runs something else`);
+  });
+  await home.check('The app refuses it too, and the old one runs on', async () => {
+    const { at } = home;
+    await home.closes(at);
+    home.open(at);
+    home.screen(at, 'click:Settings', 'click:Devices');
+    const before = home.runsAs(at);
+    await home.withoutQuestions(at, () => isSo(/['"]Try again['"]/.test(home.screen(at, 'see')), "it doesn't say that it couldn't update"), 60);
+    home.picture(at, '5b-refused');
+    const taken = guests.asked().filter(({ path }) => path.startsWith(`/releases/${release.version}/meh-`));
+    isSo(!taken.length, `it fetched ${taken.map(({ path }) => path).join(', ')} anyway`);
+    isSo(before && home.runsAs(at) === before, 'the app started again');
     guests.internet('damaged', '');
   });
 }
@@ -266,18 +316,23 @@ export async function theGatewayUpdates(home, release, others = []) {
 }
 
 export async function theAppUpdates(home, release) {
-  const { guests } = home;
+  const { at } = home;
   await home.check('The app updates itself and opens again', async () => {
-    await reopen(home, 'desk');
-    home.screen('desk', 'click:Settings', 'click:Devices');
-    await home.withoutQuestions('desk', () => home.screen('desk', 'within:3', 'wait:Restart to update'), 90);
-    home.picture('desk', '6-update');
-    const before = guests.run('desk', 'pgrep -x meh-app');
-    home.screen('desk', 'click:Restart to update');
-    await home.withoutQuestions('desk', () => guests.run('desk', `pid=$(pgrep -x meh-app) && [ "$pid" != ${before} ]`), 40);
-    await home.withoutQuestions('desk', () => home.screen('desk', 'within:3', 'wait:Settings'), 30);
-    await home.isDrawn('desk', 'Settings');
-    home.picture('desk', '7-updated');
+    await home.closes(at);
+    home.open(at);
+    home.screen(at, 'click:Settings', 'click:Devices');
+    await home.withoutQuestions(at, () => home.screen(at, 'within:3', 'wait:Restart to update'), 90);
+    home.picture(at, '6-update');
+    const before = home.runsAs(at);
+    isSo(before, "the app doesn't run");
+    home.screen(at, 'click:Restart to update');
+    await home.withoutQuestions(at, () => {
+      const now = home.runsAs(at);
+      isSo(now && now !== before, "the app didn't open again");
+    }, 120);
+    await home.withoutQuestions(at, () => home.screen(at, 'within:3', 'wait:Settings'), 30);
+    await home.isDrawn(at, 'Settings');
+    home.picture(at, '7-updated');
     await home.becomes('desk', "the app isn't the new one", (index) => showsApp(index, release));
   });
 }

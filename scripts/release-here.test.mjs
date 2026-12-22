@@ -185,6 +185,8 @@ test('only what was verified and published goes on the site, and without the key
   await isRefused(/app: it opens \(blocked\)/);
   verified(linux, { checks: { update: undefined } });
   await isRefused(/update never ran/);
+  verified(linux, { checks: { 'windows-update': [{ name: 'updates', outcome: 'not applicable' }] } });
+  await isRefused(/windows-update: updates \(not applicable\)/);
   verified(linux);
   for (const name of ['install', 'release.txt.sig', 'meh-windows-x64.exe']) {
     await onGitHub({ ...published, [name]: 'another' });
