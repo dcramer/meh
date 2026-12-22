@@ -3,25 +3,30 @@ use crate::{
     adapter::Reply,
     door::bind_unix,
     habitat::sandbox::{door::Listens, room::Room},
+    patience::output_within,
     pc, private,
+    process::Process,
     processes::Environment,
     runner::relay,
     scratch::Scratch,
 };
 use meh_link::habitat::WhyNot;
 use meh_proto::id::ThreadId;
-use rustix::process::{Pid, Signal, kill_process, test_kill_process};
+use rustix::{
+    fs::{MemfdFlags, memfd_create},
+    process::{Pid, Signal, kill_process, test_kill_process},
+};
 use serde::Deserialize;
 use std::{
     ffi::{OsStr, OsString},
     fs, io,
+    os::unix::fs::FileExt as _,
     path::{Path, PathBuf},
     process::Stdio,
     time::Duration,
 };
 use tokio::{
-    io::AsyncReadExt,
-    process::Command,
+    process::{Child, Command},
     time::{sleep, timeout},
 };
 
@@ -30,7 +35,7 @@ const SETS: &str = "--setenv";
 const TEMPORARY: &str = "/tmp";
 const WITHIN: Duration = Duration::from_secs(10);
 const BETWEEN_LOOKS: Duration = Duration::from_millis(20);
-const LONGEST_INFO: u64 = 4096;
+const LONGEST_INFO: usize = 4096;
 const OF_THE_SYSTEM: [&str; 3] = ["/opt/google", "/home/linuxbrew/.linuxbrew", "/nix/store"];
 const OF_ETC: [&str; 20] = [
     "alternatives",
@@ -171,7 +176,6 @@ fn arguments(behind: &Behind, home: &Path) -> Vec<OsString> {
         its.flag(flag);
     }
     its.add(["--hostname".as_ref(), "sandbox".as_ref()]);
-    its.add(["--info-fd".as_ref(), "1".as_ref()]);
     its.system();
     let temporary = behind.room.temporary();
     its.add(["--bind".as_ref(), temporary.as_ref(), TEMPORARY.as_ref()]);
@@ -215,15 +219,22 @@ pub struct Bubblewrap {
     pub home: PathBuf,
 }
 
-async fn info_from(said: impl tokio::io::AsyncRead + Unpin) -> Option<Info> {
-    let (mut said, mut whole) = (said.take(LONGEST_INFO), vec![]);
+fn takes_info_also_once_nobody_reads_it() -> io::Result<fs::File> {
+    Ok(memfd_create("info", MemfdFlags::CLOEXEC)?.into())
+}
+
+async fn info_from(said: &fs::File, starter: &mut Child) -> Option<Info> {
+    let mut whole = [0; LONGEST_INFO];
     loop {
-        if said.read_buf(&mut whole).await.ok()? == 0 {
-            return None;
-        }
-        if let Ok(info) = serde_json::from_slice(&whole) {
+        let has_ended = !matches!(starter.try_wait(), Ok(None));
+        let length = said.read_at(&mut whole, 0).ok()?;
+        if let Ok(info) = serde_json::from_slice(&whole[..length]) {
             return Some(info);
         }
+        if has_ended {
+            return None;
+        }
+        sleep(BETWEEN_LOOKS).await;
     }
 }
 
@@ -231,29 +242,46 @@ impl Bubblewrap {
     async fn raises(&self, behind: &Behind, runs: Runs) -> Result<Raised, String> {
         let complaints = behind.room.complaints();
         let complains = fs::File::create(&complaints).map_err(|error| error.to_string())?;
+        let info = takes_info_also_once_nobody_reads_it().map_err(|error| error.to_string())?;
+        let says = info.try_clone().map_err(|error| error.to_string())?;
         let mut command = Command::new(PROGRAM);
         command
+            .args(["--info-fd", "1"])
             .args(arguments(behind, &self.home))
             .args(&runs.command)
             .stdin(Stdio::from(runs.listens_on))
-            .stdout(Stdio::piped())
+            .stdout(says)
             .stderr(complains)
             .process_group(0);
         let mut child = command
             .spawn()
             .map_err(|error| format!("couldn't start {PROGRAM}: {error}"))?;
         let starter = child.id().unwrap_or_default();
-        let said = child.stdout.take().ok_or("bwrap says nothing")?;
-        if let Ok(Some(info)) = timeout(WITHIN, info_from(said)).await {
+        if let Ok(Some(info)) = timeout(WITHIN, info_from(&info, &mut child)).await {
             return Ok(Raised {
                 starter,
                 first: info.child_pid,
             });
         }
-        let _ = child.start_kill();
+        Process::new(child).end().await;
         let why = fs::read_to_string(&complaints).unwrap_or_default();
         Err(format!("the sandbox didn't start: {}", why.trim()))
     }
+}
+
+fn nothing_behind(folder: &Path) -> io::Result<Behind> {
+    let room = Room::of(folder, ThreadId::made_at(1));
+    let work = folder.join("work");
+    room.make()?;
+    fs::create_dir(&work)?;
+    Ok(Behind {
+        room,
+        work,
+        reads: vec![],
+        writes: vec![],
+        port: None,
+        environment: Environment::default(),
+    })
 }
 
 impl Wall for Bubblewrap {
@@ -268,28 +296,19 @@ impl Wall for Bubblewrap {
             }
             let said = |error: io::Error| WhyNot::from(error.to_string());
             let scratch = Scratch::new().map_err(said)?;
-            let room = Room::of(&scratch, ThreadId::made_at(1));
-            let work = scratch.join("work");
-            room.make()
-                .and_then(|()| fs::create_dir(&work))
-                .map_err(said)?;
-            let behind = Behind {
-                room,
-                work,
-                reads: vec![],
-                writes: vec![],
-                port: None,
-                environment: Environment::default(),
-            };
-            let mut command = Command::new(PROGRAM);
+            let behind = nothing_behind(&scratch).map_err(said)?;
+            let mut command = std::process::Command::new(PROGRAM);
             command
                 .args(arguments(&behind, &self.home))
                 .arg("/usr/bin/true")
-                .stdin(Stdio::null())
-                .kill_on_drop(true);
-            let done = timeout(WITHIN, command.output()).await;
-            let done = done.map_err(|_| "bubblewrap doesn't answer")?;
+                .stdin(Stdio::null());
+            let tries = move || output_within(WITHIN, &mut command);
+            let done = meh_telemetry::blocking(tries).await;
+            let done = done.map_err(|error| WhyNot::from(error.to_string()))?;
             let done = done.map_err(|_| lacks(Lacks::Program))?;
+            if done.status.code().is_none() {
+                return Err("bubblewrap doesn't answer".into());
+            }
             if done.status.success() {
                 return Ok(());
             }
@@ -352,5 +371,39 @@ impl Wall for Bubblewrap {
             .ok()
             .and_then(|all| all.split(' ').next()?.parse().ok());
         oldest.unwrap_or(first)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::processes::is_there_under;
+    use std::task::{Context, Waker};
+
+    #[tokio::test]
+    async fn one_nobody_waits_for_anymore_still_ends() {
+        let folder = meh_testing::Folder::new();
+        let wall = Bubblewrap {
+            home: folder.join("home"),
+        };
+        if wall.check().await.is_err() {
+            return;
+        }
+        let behind = nothing_behind(&folder).unwrap();
+        let runs = Runs {
+            command: vec!["/usr/bin/true".into()],
+            listens_on: fs::File::open("/dev/null").unwrap().into(),
+        };
+        let mut raises = wall.raise(&behind, runs);
+        let begins = raises
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()));
+        assert!(begins.is_pending(), "nobody reads what it says");
+        drop(raises);
+        meh_testing::until(
+            async || is_there_under(std::process::id()),
+            |is_there| !is_there,
+        )
+        .await;
     }
 }
