@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Tab } from "./chrome.ts";
 import { calls, hostForTests } from "./host.ts";
+import { atRest } from "./rest.ts";
 
 const host = hostForTests();
 
@@ -19,7 +20,7 @@ test("a message shows before the log has it, and only once when it does", async 
   await send(tab, message("landed", "Now do the other one"));
   assert.match(await seen(tab, ".sending"), /Now do the other one/);
   const top = () => tab.run<number>("return [...document.querySelectorAll('.you .what')].at(-1).getBoundingClientRect().top");
-  await tab.until("return parseInt(document.querySelector('.stage').style.height) < 200 && !document.getAnimations().some((a) => a.playState === 'running')");
+  await tab.run(atRest);
   const was = await top();
   const seq = scene.events.length + 1;
   const event = said(seq, "landed", "Now do the other one");
