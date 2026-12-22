@@ -2222,6 +2222,7 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     let heard = |said: &String| said.contains("\"Parent\", not the person, answered");
     meh_testing::until(said, heard).await;
 
+    there.worker().settled().await;
     assert!(there.worker().hold_turns());
     let once_more = json!({"thread": child, "message": "Once more"});
     let sent = use_tool("thread_send", once_more).await.unwrap();
