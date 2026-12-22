@@ -3,7 +3,7 @@ import SwiftUI
 struct SideButtons: View {
     enum Act { case back, list, look, changes, go(Place) }
 
-    static let slot: CGFloat = 48
+    static let slot = TalkSize.besideOthers.height
     private static let gap: CGFloat = 10
     private static let topToBottom: CGFloat = 24
     private static let shape = RoundedRectangle(cornerRadius: slot / 2)
@@ -142,7 +142,7 @@ struct SideButtons: View {
         let colour: Color
 
         var body: some View {
-            Icon(name: icon, size: 19)
+            Icon(name: icon, size: Size.iconAlone)
                 .foregroundStyle(colour)
                 .frame(width: SideButtons.slot, height: SideButtons.slot)
                 .contentShape(Rectangle())

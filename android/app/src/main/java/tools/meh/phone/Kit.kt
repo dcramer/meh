@@ -110,7 +110,7 @@ fun IconButton(icon: String, name: String, isOn: Boolean = false, action: () -> 
         contentAlignment = Alignment.Center
     ) {
         if (isOn) Spacer(Modifier.size(30.dp).background(look.pick, RoundedCornerShape(Rounded.control)))
-        Icon(icon, color = if (isOn) look.text else look.quiet)
+        Icon(icon, Size.iconAlone, if (isOn) look.text else look.quiet)
     }
 }
 
@@ -160,17 +160,20 @@ fun FailedLine(words: String) {
 @Composable
 private fun Round(
     name: String,
-    size: Dp,
+    isWithin: Boolean,
     isMain: Boolean,
     isOff: Boolean,
     action: () -> Unit,
     symbol: @Composable (Color) -> Unit
 ) {
     val look = LocalLook.current
+    val talkSize = LocalTalkSize.current
+    val touched = if (isWithin) Size.row else talkSize.height
+    val drawn = if (isWithin) talkSize.within else talkSize.height
     val ground = if (!isMain) look.raise else if (isOff) look.raise3 else look.text
     Box(
-        Modifier.size(size).clip(CircleShape).press(!isOff, action).background(ground)
-            .semantics { contentDescription = name },
+        Modifier.size(touched).clip(CircleShape).press(!isOff, action).padding((touched - drawn) / 2)
+            .background(ground, CircleShape).semantics { contentDescription = name },
         contentAlignment = Alignment.Center
     ) {
         symbol(if (isOff) look.faint else if (isMain) look.ink else look.text)
@@ -179,19 +182,19 @@ private fun Round(
 
 @Composable
 fun RoundButton(icon: String, name: String, isMain: Boolean = false, action: () -> Unit) {
-    Round(name, Size.talk, isMain, false, action) { Icon(icon, 21.dp, it) }
+    Round(name, false, isMain, false, action) { Icon(icon, Size.iconAlone, it) }
 }
 
 @Composable
-fun SendButton(isOff: Boolean, size: Dp = Size.talk, action: () -> Unit) {
-    Round("Send", size, true, isOff, action) { Icon("arrow-up", 20.dp, it) }
+fun SendButton(isOff: Boolean, isWithin: Boolean = false, action: () -> Unit) {
+    Round("Send", isWithin, true, isOff, action) { Icon("arrow-up", Size.iconAlone, it) }
 }
 
 @Composable
-fun StopButton(hasQueue: Boolean, isOff: Boolean, size: Dp = Size.talk, isMain: Boolean = false, action: () -> Unit) {
+fun StopButton(hasQueue: Boolean, isOff: Boolean, isWithin: Boolean = false, action: () -> Unit) {
     val name = if (hasQueue) "Send what's waiting now" else "Stop"
-    Round(name, size, isMain, isOff, action) {
-        Spacer(Modifier.size(13.dp).background(it, RoundedCornerShape(2.dp)))
+    Round(name, isWithin, isWithin, isOff, action) {
+        Spacer(Modifier.size(14.dp).background(it, RoundedCornerShape(2.dp)))
     }
 }
 

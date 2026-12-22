@@ -140,7 +140,7 @@ struct AttachButton: View {
             Button("Files") { picksFiles = true }
             if UIPasteboard.general.hasImages { Button("Paste picture", action: paste) }
         } label: {
-            Icon(name: "paperclip")
+            Icon(name: "paperclip", size: Size.iconAlone)
                 .foregroundStyle(look.quiet)
                 .frame(width: Size.row, height: Size.row)
                 .contentShape(Rectangle())

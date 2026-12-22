@@ -36,7 +36,7 @@ internal fun ProfilesScreen(gateway: Gateway, back: () -> Unit, open: (String) -
         if (gateway.onlineWorkers.isNotEmpty()) {
             IconButton("plus", "Add profile") { adding = true }
         } else {
-            Box(Modifier.size(Size.row), Alignment.Center) { Icon("plus", color = look.faint) }
+            Box(Modifier.size(Size.row), Alignment.Center) { Icon("plus", Size.iconAlone, look.faint) }
         }
     }) {
         if (profiles.isEmpty()) {

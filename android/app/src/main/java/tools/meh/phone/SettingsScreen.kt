@@ -87,7 +87,7 @@ fun SettingsBar(
     val look = LocalLook.current
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val margin = ReadingColumn.within(maxWidth).margin
-        val inset = margin - (Size.row - Size.icon) / 2
+        val inset = margin - (Size.row - Size.iconAlone) / 2
         val start = if (back != null || showSidebar != null) inset else margin
         Row(
             Modifier.fillMaxWidth().height(Size.bar).padding(start = start, end = inset),

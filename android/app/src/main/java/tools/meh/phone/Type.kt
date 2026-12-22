@@ -1,9 +1,11 @@
 package tools.meh.phone
 
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -20,7 +22,6 @@ object Size {
     val besideTitle = 13.sp
     val greeting = 32.sp
     val row = 44.dp
-    val talk = 56.dp
     val thread = 44.dp
     val subthread = 31.dp
     val belowFamily = 4.dp
@@ -30,7 +31,21 @@ object Size {
     val abovePins = 16.dp
     val bar = 52.dp
     val icon = 16.dp
+    val iconAlone = 20.dp
 }
+
+data class TalkSize(val height: Dp, val words: TextUnit) {
+    val around get() = (height - Size.row) / 2
+    val within get() = height - 12.dp
+    val font get() = Type.sans(words, FontWeight.SemiBold)
+
+    companion object {
+        val onItsOwn = TalkSize(56.dp, 18.sp)
+        val besideOthers = TalkSize(48.dp, 17.sp)
+    }
+}
+
+val LocalTalkSize = staticCompositionLocalOf { TalkSize.onItsOwn }
 
 object Face {
     val sans = FontFamily(
@@ -60,7 +75,6 @@ object Type {
     val reading = sans(Size.body)
     val control = sans(Size.control)
     val note = sans(Size.note)
-    val talk = sans(18.sp, FontWeight.SemiBold)
     val code = mono(Size.control)
     val greeting = TextStyle(fontFamily = Face.slab, fontSize = Size.greeting, fontWeight = FontWeight.ExtraBold)
     val name = greeting.copy(fontSize = Size.name, letterSpacing = (-0.03).em)

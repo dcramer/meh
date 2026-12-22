@@ -202,7 +202,7 @@ struct Icon: View {
 }
 
 struct IconButton: View {
-    static let around = (Size.row - Size.icon) / 2
+    static let around = (Size.row - Size.iconAlone) / 2
     private static let ground: CGFloat = 30
 
     let icon: String
@@ -213,7 +213,7 @@ struct IconButton: View {
 
     var body: some View {
         Button(action: action) {
-            Icon(name: icon)
+            Icon(name: icon, size: Size.iconAlone)
                 .foregroundStyle(isOn ? look.text : look.quiet)
                 .frame(width: Size.row, height: Size.row)
                 .background {
@@ -289,16 +289,20 @@ struct FailedLine: View {
 }
 
 struct RoundStyle: ButtonStyle {
-    var size = Size.talk
     var isMain = false
+    var isWithin = false
+    @Environment(\.talkSize) private var talkSize
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.look) private var look
 
     func makeBody(configuration: Configuration) -> some View {
+        let drawn = isWithin ? talkSize.within : talkSize.height
+        let touched = isWithin ? Size.row : talkSize.height
         configuration.label
             .foregroundStyle(!isEnabled ? look.faint : isMain ? look.ink : look.text)
-            .frame(width: size, height: size)
+            .frame(width: drawn, height: drawn)
             .background(!isMain ? look.raise : isEnabled ? look.text : look.raise3, in: Circle())
+            .frame(width: touched, height: touched)
             .contentShape(Circle())
             .opacity(configuration.isPressed ? 0.7 : 1)
             .animation(Motion.quick, value: configuration.isPressed)
@@ -312,7 +316,7 @@ struct RoundButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) { Icon(name: icon, size: 21) }
+        Button(action: action) { Icon(name: icon, size: Size.iconAlone) }
             .buttonStyle(RoundStyle(isMain: isMain))
             .accessibilityLabel(name)
             .named(name)
@@ -320,13 +324,13 @@ struct RoundButton: View {
 }
 
 struct SendButton: View {
-    var size = Size.talk
+    var isWithin = false
     let isOff: Bool
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) { Icon(name: "arrow-up", size: 20) }
-            .buttonStyle(RoundStyle(size: size, isMain: true))
+        Button(action: action) { Icon(name: "arrow-up", size: Size.iconAlone) }
+            .buttonStyle(RoundStyle(isMain: true, isWithin: isWithin))
             .disabled(isOff)
             .accessibilityLabel("Send")
             .named("Send")
@@ -334,17 +338,16 @@ struct SendButton: View {
 }
 
 struct StopButton: View {
-    var size = Size.talk
-    var isMain = false
+    var isWithin = false
     let hasQueue: Bool
     let isOff: Bool
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            RoundedRectangle(cornerRadius: 2).frame(width: 13, height: 13)
+            RoundedRectangle(cornerRadius: 2).frame(width: 14, height: 14)
         }
-        .buttonStyle(RoundStyle(size: size, isMain: isMain))
+        .buttonStyle(RoundStyle(isMain: isWithin, isWithin: isWithin))
         .disabled(isOff)
         .accessibilityLabel(hasQueue ? "Send what's waiting now" : "Stop")
         .named("Stop")

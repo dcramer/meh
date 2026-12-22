@@ -58,7 +58,8 @@ fun TalkButton(
         talk.isOver -> "Writing it down"
         else -> "Stop listening"
     }
-    Box(Modifier.fillMaxWidth().height(Size.talk), contentAlignment = Alignment.CenterEnd) {
+    val talkSize = LocalTalkSize.current
+    Box(Modifier.fillMaxWidth().height(talkSize.height), contentAlignment = Alignment.CenterEnd) {
         Box(
             Modifier.fillMaxSize().graphicsLayer { alpha = if (isTouched && talk == null) 0.7f else 1f }
                 .background(if (talk == null) look.raise2 else look.raise, CircleShape)
@@ -71,8 +72,8 @@ fun TalkButton(
                         true
                     }
                 }
-                .pointerInput(speech) {
-                    val half = Size.talk.toPx() / 2
+                .pointerInput(speech, talkSize) {
+                    val half = talkSize.height.toPx() / 2
                     val x = Rect(Offset(-besideTalk.toPx() - half, half), half + slack.toPx())
                     awaitEachGesture {
                         val down = awaitFirstDown()
@@ -105,17 +106,17 @@ fun TalkButton(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon("mic", 20.dp, look.text)
+                        Icon("mic", Size.iconAlone, look.text)
                         if (speech.state == "getting") Ring(speech.percent, look.quiet, Modifier.matchParentSize().requiredSize(32.dp))
                     }
-                    Text("Talk", style = Type.talk, color = look.text)
+                    Text("Talk", style = talkSize.font, color = look.text)
                 }
                 talk.isOver -> Spinner()
                 else -> Meter(speech.levels)
             }
         }
         if (talk != null) {
-            Box(Modifier.padding(end = (Size.talk - Size.row) / 2)) { SendButton(isOff, Size.row, send) }
+            Box(Modifier.padding(end = talkSize.around)) { SendButton(isOff, isWithin = true, send) }
         }
     }
 }
@@ -136,12 +137,12 @@ private fun Meter(levels: List<Float>) {
 @Composable
 private fun Spinner() {
     if (LocalStill.current || !ValueAnimator.areAnimatorsEnabled()) {
-        Icon("loader-circle", 20.dp)
+        Icon("loader-circle", Size.iconAlone)
     } else {
         val angle by rememberInfiniteTransition().animateFloat(
             0f, 360f, infiniteRepeatable(tween(1600, easing = LinearEasing))
         )
-        Icon("loader-circle", 20.dp, modifier = Modifier.rotate(angle))
+        Icon("loader-circle", Size.iconAlone, modifier = Modifier.rotate(angle))
     }
 }
 

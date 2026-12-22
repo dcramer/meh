@@ -26,4 +26,11 @@ enum Arrangement: Equatable {
         case .columns, .aboveAndBelow, .sideButtonsOpen: true
         }
     }
+
+    var talkSize: TalkSize {
+        switch self {
+        case .drawer, .aboveAndBelow: .onItsOwn
+        case .columns, .sideButtonsClosed, .sideButtonsOpen: .besideOthers
+        }
+    }
 }

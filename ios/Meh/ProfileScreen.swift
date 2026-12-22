@@ -38,7 +38,7 @@ struct ProfileScreen: View {
                         Divider()
                         Button("Remove…", role: .destructive) { removing = true }
                     } label: {
-                        Icon(name: "ellipsis")
+                        Icon(name: "ellipsis", size: Size.iconAlone)
                             .foregroundStyle(look.quiet)
                             .frame(width: Size.row, height: Size.row)
                             .contentShape(Rectangle())

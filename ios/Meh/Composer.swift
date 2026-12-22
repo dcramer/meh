@@ -99,9 +99,9 @@ struct Composer: View {
     @ViewBuilder
     private var sendOrStop: some View {
         if let stop, gateway.isEmpty(draft) {
-            StopButton(size: Size.row, isMain: true, hasQueue: stop.hasQueue, isOff: stop.isOff, action: stop.act)
+            StopButton(isWithin: true, hasQueue: stop.hasQueue, isOff: stop.isOff, action: stop.act)
         } else {
-            SendButton(size: Size.row, isOff: isOff, action: sendAll)
+            SendButton(isWithin: true, isOff: isOff, action: sendAll)
         }
     }
 

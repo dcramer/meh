@@ -77,6 +77,7 @@ extension EnvironmentValues {
     @Entry var column = Column.narrow
     @Entry var isCovered = false
     @Entry var hasSideButtons = false
+    @Entry var talkSize = TalkSize.onItsOwn
     @Entry var hasKeyboard = false
     @Entry var topLine = Size.bar / 2
     @Entry var bottomLine: CGFloat?
@@ -145,6 +146,7 @@ struct Shell: View {
                     }
                 }
                 .environment(\.hasKeyboard, layout.isTyping)
+                .environment(\.talkSize, layout.arrangement.talkSize)
                 .background { if layout.arrangement.isWide { Staying(trail: $trail) } }
                 .environment(\.isCovered, isCovered)
                 .onChange(of: isCovered, initial: true) { _, covered in

@@ -100,7 +100,7 @@ private fun NewThread(
     }
 
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-        val left = if (showSidebar == null) column.margin else column.margin - (Size.row - Size.icon) / 2
+        val left = if (showSidebar == null) column.margin else column.margin - (Size.row - Size.iconAlone) / 2
         Row(
             Modifier.fillMaxWidth().height(Size.bar).padding(start = left, end = column.margin),
             verticalAlignment = Alignment.CenterVertically

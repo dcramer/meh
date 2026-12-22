@@ -67,7 +67,7 @@ private fun Controls(speech: Speech, engine: JSONObject, state: String, isUsed: 
             return
         }
     }
-    Box(Modifier.offset(x = (Size.row - Size.icon) / 2)) {
+    Box(Modifier.offset(x = (Size.row - Size.iconAlone) / 2)) {
         IconButton("x", "Don't download ${engine.str("name")}", action = speech::dontGet)
     }
 }

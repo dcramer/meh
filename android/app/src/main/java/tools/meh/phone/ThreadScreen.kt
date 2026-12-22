@@ -148,7 +148,7 @@ private fun TopBar(
 ) {
     val look = LocalLook.current
     val focus = LocalFocusManager.current
-    val inset = column.margin - (Size.row - Size.icon) / 2
+    val inset = column.margin - (Size.row - Size.iconAlone) / 2
     val left = if (showSidebar == null) column.margin else inset
     Row(
         Modifier.fillMaxWidth().height(Size.bar).padding(start = left, end = inset),

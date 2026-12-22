@@ -44,7 +44,7 @@ struct Bell: View {
                 if let news = gateway.news {
                     StateMark(state: news)
                         .background { Circle().fill(isOn ? look.pick : look.rail).frame(width: 11, height: 11) }
-                        .offset(x: 7, y: -7)
+                        .offset(x: 8, y: -8)
                         .allowsHitTesting(false)
                 }
             }

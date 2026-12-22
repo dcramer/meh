@@ -83,7 +83,7 @@ struct ThreadScreen: View {
                 Menu {
                     ThreadMenu(thread: thread)
                 } label: {
-                    Icon(name: "ellipsis")
+                    Icon(name: "ellipsis", size: Size.iconAlone)
                         .foregroundStyle(look.quiet)
                         .frame(width: Size.row, height: Size.row)
                         .contentShape(Rectangle())

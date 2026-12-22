@@ -16,9 +16,8 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import kotlin.math.ceil
 
-private val around = (Size.talk - Size.row) / 2
 private val beside = 18.dp
-private val above = 18.dp
+private val line = 20.dp
 private val toButtons = 2.dp
 
 @Composable
@@ -33,6 +32,7 @@ fun TypeBox(
     act: @Composable () -> Unit
 ) {
     val look = LocalLook.current
+    val talkSize = LocalTalkSize.current
     val keyboard = LocalSoftwareKeyboardController.current
     val drawn = drawn(gateway.drafts[draft].orEmpty())
     val text = rememberTextMeasurer()
@@ -42,7 +42,7 @@ fun TypeBox(
             AttachButton(gateway, draft)
             act()
         },
-        modifier = Modifier.fillMaxWidth().background(look.raise, RoundedCornerShape(Size.talk / 2))
+        modifier = Modifier.fillMaxWidth().background(look.raise, RoundedCornerShape(talkSize.height / 2))
             .pointerInput(focus, keyboard) {
                 detectTapGestures {
                     focus.requestFocus()
@@ -52,22 +52,22 @@ fun TypeBox(
     ) { (field, attach, button), space ->
         val attaches = attach.measure(Constraints())
         val acts = button.measure(Constraints())
-        val edge = around.roundToPx()
+        val edge = talkSize.around.roundToPx()
         val left = beside.roundToPx()
         val oneLine = (space.maxWidth - left - edge - attaches.width - acts.width).coerceAtLeast(1)
         val written = text.measure(drawn.text, Type.reading, constraints = Constraints(maxWidth = oneLine))
-        val line = ceil(written.getLineBottom(0)).toInt()
-        val top = above.roundToPx()
+        val oneHigh = ceil(written.getLineBottom(0)).toInt()
+        val top = ((talkSize.height - line) / 2).roundToPx()
         val rest = top + toButtons.roundToPx() + acts.height + edge
         val room = if (space.hasBoundedHeight) (space.maxHeight - rest).coerceAtLeast(0) else Constraints.Infinity
-        val isTall = written.lineCount > 1 && room >= line
+        val isTall = written.lineCount > 1 && room >= oneHigh
         val words = if (isTall) {
             val width = (space.maxWidth - left * 2).coerceAtLeast(1)
             field.measure(Constraints(minWidth = width, maxWidth = width, maxHeight = room))
         } else {
-            field.measure(Constraints(minWidth = oneLine, maxWidth = oneLine, maxHeight = line))
+            field.measure(Constraints(minWidth = oneLine, maxWidth = oneLine, maxHeight = oneHigh))
         }
-        val height = if (isTall) words.height + rest else Size.talk.roundToPx()
+        val height = if (isTall) words.height + rest else talkSize.height.roundToPx()
         layout(space.maxWidth, height) {
             words.place(left, if (isTall) top else (height - words.height) / 2)
             val right = space.maxWidth - edge - acts.width

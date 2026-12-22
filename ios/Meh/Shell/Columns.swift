@@ -16,10 +16,12 @@ struct Columns<Main: View, Panel: View>: View {
         let hasPanel = seen.contains(.panel)
         let hasList = seen.contains(.threads)
         let hasMain = seen.contains(.place)
+        let column = Column.within(layout.sheetWidth(sidebarOut: hasList, hasPanel: hasPanel))
         HStack(spacing: 0) {
             if hasList {
                 Sidebar(
                     place: trail.place, form: .column(hide: hideList), isLooking: $isLooking, choose: go)
+                    .environment(\.bottomLine, column.besideGround)
                     .frame(width: layout.sidebarWidth)
                     .padding(.leading, room.leading)
                     .padding(.top, room.top)
@@ -34,7 +36,7 @@ struct Columns<Main: View, Panel: View>: View {
                         hasList ? nil : .asColumn(
                             hidden: $listHidden,
                             closingPanelOf: hasPanel && layout.mostColumns == 2 ? $trail : nil))
-                    .environment(\.column, .within(layout.sheetWidth(sidebarOut: hasList, hasPanel: hasPanel)))
+                    .environment(\.column, column)
                     .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
                     .padding(.leading, hasList ? Layout.gap : room.leading)
                     .padding(.top, room.top)

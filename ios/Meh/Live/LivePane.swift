@@ -227,7 +227,7 @@ private struct LiveButton: View {
                     SwiftUI.Button(choice.name) { presses(button, choice) }
                 }
             } label: {
-                Icon(name: icon)
+                Icon(name: icon, size: Size.iconAlone)
                     .foregroundStyle(look.quiet)
                     .frame(width: Size.row, height: Size.row)
                     .contentShape(Rectangle())

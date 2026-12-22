@@ -34,11 +34,13 @@ import org.json.JSONObject
 
 private object Edge {
     val icon = 7.dp
-    val middleOfIcon = icon + Size.icon / 2
     val indent = 20.dp
     val arrow = 14.dp
     val aroundArrow = 28.dp
     val face = 18.dp
+    val iconAlone = icon + (face - Size.iconAlone) / 2
+    val words = 33.dp
+    val besideIconAlone = words - iconAlone - Size.iconAlone
 }
 
 @Composable
@@ -74,7 +76,7 @@ fun Sidebar(gateway: Gateway, choosing: Choosing, trail: Trail, hide: (() -> Uni
     BackHandler(looking) { stop() }
     Column(Modifier.fillMaxSize()) {
         Row(
-            Modifier.fillMaxWidth().height(Size.bar).padding(start = if (looking) 0.dp else Edge.middleOfIcon - Edge.face / 2),
+            Modifier.fillMaxWidth().height(Size.bar).padding(start = if (looking) 0.dp else Edge.icon),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (looking) {
@@ -83,11 +85,11 @@ fun Sidebar(gateway: Gateway, choosing: Choosing, trail: Trail, hide: (() -> Uni
                 LaunchedEffect(Unit) { if (!still) requester.requestFocus() }
                 Row(
                     Modifier.height(Size.row).background(if (look.isDark) look.raise else look.ink, RoundedCornerShape(Rounded.card))
-                        .padding(start = 7.dp),
+                        .padding(start = Edge.iconAlone),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(Edge.besideIconAlone)
                 ) {
-                    Icon("search")
+                    Icon("search", Size.iconAlone)
                     BasicTextField(
                         query, { query = it }, Modifier.weight(1f).focusRequester(requester)
                             .semantics { contentDescription = "Jump to anything" },
@@ -103,7 +105,7 @@ fun Sidebar(gateway: Gateway, choosing: Choosing, trail: Trail, hide: (() -> Uni
                 }
             } else {
                 Icon("meh-face", Edge.face, look.text)
-                Spacer(Modifier.width(7.dp))
+                Spacer(Modifier.width(Edge.words - Edge.icon - Edge.face))
                 Text("meh", Modifier.weight(1f).semantics { heading() }, color = look.text, style = Type.name)
                 Row(Modifier.offset(x = 7.dp)) {
                     IconButton("search", "Jump to anything") { looking = true }
@@ -149,7 +151,7 @@ fun Sidebar(gateway: Gateway, choosing: Choosing, trail: Trail, hide: (() -> Uni
         }
         if (!looking) {
             Row(
-                Modifier.fillMaxWidth().padding(top = 8.dp),
+                Modifier.fillMaxWidth().padding(top = 4.dp).height(TalkSize.besideOthers.height),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
@@ -180,10 +182,10 @@ fun Sidebar(gateway: Gateway, choosing: Choosing, trail: Trail, hide: (() -> Uni
 private fun SidebarAction(icon: String, label: String, active: Boolean, needs: Boolean = false, action: () -> Unit) {
     val look = LocalLook.current
     Row(
-        Modifier.fillMaxWidth().height(Size.thread).pick(active, look).press(action = action).padding(horizontal = 7.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
+        Modifier.fillMaxWidth().height(Size.thread).pick(active, look).press(action = action).padding(start = Edge.iconAlone, end = 7.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Edge.besideIconAlone)
     ) {
-        Icon(icon)
+        Icon(icon, Size.iconAlone)
         Text(label, Modifier.weight(1f), style = Type.threadTitle, color = if (active) look.text else look.quiet)
         if (needs) StateMark("needs_you")
     }
@@ -294,7 +296,7 @@ private fun Result(row: JSONObject, choose: () -> Unit) {
 private fun SidebarMark(state: String, active: Boolean) {
     val look = LocalLook.current
     Box(
-        Modifier.offset(x = 7.dp, y = (-7).dp).size(11.dp)
+        Modifier.offset(x = 8.dp, y = (-8).dp).size(11.dp)
             .background(if (active) look.pick else look.rail, CircleShape),
         contentAlignment = Alignment.Center
     ) { StateMark(state) }
@@ -314,7 +316,7 @@ private fun ReachabilityButton(waiting: Int, active: Boolean, action: () -> Unit
         horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Icon("unplug", color = if (active) look.text else look.quiet)
+            Icon("unplug", Size.iconAlone, color = if (active) look.text else look.quiet)
             SidebarMark("failed", active)
         }
         if (waiting > 0) {

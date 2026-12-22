@@ -143,6 +143,7 @@ final class LayoutTests: XCTestCase {
         let phone = Phone(paired: true)
         phone.openThread("Explain what calc does")
         XCTAssertTrue(phone.hasColumns, "an iPad in portrait has a sidebar column")
+        sharesTheBottomLine(phone, "portrait")
         phone.shoot("ipad-portrait")
         phone.tap("Hide the sidebar")
         phone.gone(phone.named("Jump to anything"), "the hidden sidebar")
@@ -152,6 +153,7 @@ final class LayoutTests: XCTestCase {
         phone.shoot("ipad-landscape-hidden")
         phone.tap("Show the sidebar")
         phone.shown(phone.named("Jump to anything"), "the sidebar column in landscape")
+        sharesTheBottomLine(phone, "landscape")
         phone.shoot("ipad-landscape")
     }
 
@@ -352,11 +354,19 @@ final class LayoutTests: XCTestCase {
             let element = phone.named(name)
             let there = XCTNSPredicateExpectation(
                 predicate: NSPredicate { [phone, element] _, _ in
-                    MainActor.assumeIsolated { element.exists && abs(phone.window.maxY - element.frame.maxY - 16) < 0.5 }
+                    MainActor.assumeIsolated { element.exists && abs(phone.window.maxY - element.frame.midY - 40) < 0.5 }
                 }, object: nil)
             XCTAssertEqual(
                 XCTWaiter.wait(for: [there], timeout: 10), .completed,
-                "\(what): \(name) ends \(phone.window.maxY - element.frame.maxY) above the screen's end, not 16")
+                "\(what): \(name) has its middle \(phone.window.maxY - element.frame.midY) above the screen's end, not 40")
+        }
+    }
+
+    private func sharesTheBottomLine(_ phone: Phone, _ way: String) {
+        let box = phone.shown(phone.named("Message box"), "the message box, \(way)").frame
+        let bell = phone.app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'Notifications'")).firstMatch
+        for (name, element) in [("Settings", phone.named("Settings")), ("the bell", bell)] {
+            XCTAssertEqual(element.frame.midY, box.midY, accuracy: 0.5, "\(name) isn't level with the message box, \(way)")
         }
     }
 

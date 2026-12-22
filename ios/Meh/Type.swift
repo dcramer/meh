@@ -12,7 +12,6 @@ enum Size {
     static let besideTitle: CGFloat = 13
     static let greeting: CGFloat = 32
     static let row: CGFloat = 44
-    static let talk: CGFloat = 56
     static let thread: CGFloat = 44
     static let subthread: CGFloat = 31
     static let belowFamily: CGFloat = 4
@@ -22,6 +21,19 @@ enum Size {
     static let abovePins: CGFloat = 16
     static let bar: CGFloat = 52
     static let icon: CGFloat = 16
+    static let iconAlone: CGFloat = 20
+}
+
+struct TalkSize: Equatable, Sendable {
+    static let onItsOwn = TalkSize(height: 56, words: 18)
+    static let besideOthers = TalkSize(height: 48, words: 17)
+
+    let height: CGFloat
+    let words: CGFloat
+
+    var around: CGFloat { (height - Size.row) / 2 }
+    var within: CGFloat { height - 12 }
+    var font: Font { .sans(words, .semibold) }
 }
 
 enum Face {
@@ -47,7 +59,6 @@ extension Font {
     static let reading = sans(Size.body)
     static let control = sans(Size.control)
     static let note = sans(Size.note)
-    static let talk = sans(18, .semibold)
     static let code = mono(Size.control)
     static let greeting = Font.custom(Face.slab, fixedSize: Size.greeting).weight(.heavy)
 

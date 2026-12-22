@@ -95,6 +95,7 @@ fun Shell(gateway: Gateway) {
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val phone = maxWidth < 600.dp
+        val talkSize = if (phone) TalkSize.onItsOwn else TalkSize.besideOthers
         val three = maxWidth >= 1080.dp
         val covered = phone && (trail.atThreads || trail.panel != null) || !phone && trail.expanded
         DisposableEffect(covered, trail.thread) {
@@ -108,13 +109,13 @@ fun Shell(gateway: Gateway) {
         BackHandler(trail.panel != null || phone && !trail.atThreads) {
             if (trail.panel != null) trail.panel = null else trail.atThreads = true
         }
-        CompositionLocalProvider(LocalCovered provides covered) {
+        CompositionLocalProvider(LocalCovered provides covered, LocalTalkSize provides talkSize) {
             val isBehind = if (choosing.isOpen && !choosing.showsAll) Modifier.clearAndSetSemantics {} else Modifier
             Box(isBehind.fillMaxSize()) {
                 if (phone) Drawer(gateway, choosing, trail) else Columns(gateway, choosing, trail, three)
             }
         }
-        ChoiceMenu(choosing)
+        CompositionLocalProvider(LocalTalkSize provides talkSize) { ChoiceMenu(choosing) }
     }
 
     val ready = when (gateway.shot) {
@@ -187,12 +188,14 @@ private fun Columns(gateway: Gateway, choosing: Choosing, trail: Trail, three: B
     val hasList = !trail.expanded && !trail.listHidden && (three || trail.panel == null)
     BoxWithConstraints(Modifier.fillMaxSize().background(look.rail)) {
         val width = (maxWidth * 0.37f).coerceIn(280.dp, 320.dp) - 16.dp
+        val rest = maxWidth - 32.dp - if (hasList) width + 16.dp else 0.dp
+        val column = ReadingColumn.within(if (trail.panel != null && !trail.expanded) (rest - 16.dp) / 2 else rest)
         Row(
             Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             if (hasList) {
-                Box(Modifier.width(width)) {
+                Box(Modifier.width(width).padding(bottom = column.besideGround)) {
                     Sidebar(gateway, choosing, trail) {
                         focus.clearFocus()
                         trail.listHidden = true

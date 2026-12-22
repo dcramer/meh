@@ -36,8 +36,9 @@ struct Sidebar: View {
     }
 
     fileprivate static let toIcon: CGFloat = 7
-    private static let middleOfIcon = toIcon + Size.icon / 2
-    private static let face: CGFloat = 18
+    fileprivate static let face: CGFloat = 18
+    fileprivate static let toIconAlone = toIcon + (face - Size.iconAlone) / 2
+    fileprivate static let toWords: CGFloat = 33
 
     let place: Place
     let form: Form
@@ -133,7 +134,8 @@ struct Sidebar: View {
                     Bell(isOn: place == .notifications) { go(.notifications) }
                         .padding(.trailing, Self.markColumn)
                 }
-                .padding(.top, 8)
+                .frame(height: TalkSize.besideOthers.height)
+                .padding(.top, 4)
                 .padding(.bottom, bottomLine ?? 0)
                 .sheet(isPresented: $showsReachability) {
                     ReachabilitySheet()
@@ -265,7 +267,7 @@ struct Sidebar: View {
     private var head: some View {
         let size = isPage ? Size.nameByCamera : Size.name
         let scale = size / Size.name
-        return HStack(spacing: 7 * scale) {
+        return HStack(spacing: (Self.toWords - Self.toIcon - Self.face) * scale) {
             Icon(name: "meh-face", size: Self.face * scale).foregroundStyle(look.text)
             Text("meh")
                 .font(.name(size))
@@ -280,15 +282,15 @@ struct Sidebar: View {
             }
             .padding(.trailing, Self.markColumn)
         }
-        .padding(.leading, Self.middleOfIcon - Self.face / 2)
+        .padding(.leading, Self.toIcon)
         .onTopLine(height: Size.bar)
     }
 
     private static let markColumn = 15 - Size.row / 2
 
     private var jump: some View {
-        HStack(spacing: 8) {
-            Icon(name: "search").foregroundStyle(look.quiet)
+        HStack(spacing: Self.toWords - Self.toIconAlone - Size.iconAlone) {
+            Icon(name: "search", size: Size.iconAlone).foregroundStyle(look.quiet)
             TextField("Jump to anything", text: $looking, prompt: Text("Jump to anything").foregroundStyle(look.quiet))
                 .font(.threadTitle)
                 .foregroundStyle(look.text)
@@ -303,7 +305,7 @@ struct Sidebar: View {
             IconButton(icon: "x", name: "Stop looking", action: stopLooking)
                 .padding(.trailing, Self.markColumn)
         }
-        .padding(.leading, Self.toIcon)
+        .padding(.leading, Self.toIconAlone)
         .frame(height: Size.row)
         .background(look.isDark ? look.raise : look.ink, in: RoundedRectangle(cornerRadius: Rounded.card))
         .onTopLine(height: Size.bar)
@@ -327,12 +329,12 @@ private struct ReachabilityButton: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 4) {
-                Icon(name: "unplug")
+                Icon(name: "unplug", size: Size.iconAlone)
                     .foregroundStyle(isOn ? look.text : look.quiet)
                     .overlay {
                         StateMark(state: .failed)
                             .background { Circle().fill(isOn ? look.pick : look.rail).frame(width: 11, height: 11) }
-                            .offset(x: 7, y: -7)
+                            .offset(x: 8, y: -8)
                             .allowsHitTesting(false)
                     }
                 if waiting > 0 {
@@ -487,8 +489,8 @@ private struct Line: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 8) {
-                Icon(name: icon).foregroundStyle(look.quiet)
+            HStack(spacing: Sidebar.toWords - Sidebar.toIconAlone - Size.iconAlone) {
+                Icon(name: icon, size: Size.iconAlone).foregroundStyle(look.quiet)
                 Text(words)
                     .font(.threadTitle)
                     .foregroundStyle(isOn ? look.text : look.quiet)
@@ -497,7 +499,8 @@ private struct Line: View {
                     StateMark(state: .needsYou)
                 }
             }
-            .padding(.horizontal, 7)
+            .padding(.leading, Sidebar.toIconAlone)
+            .padding(.trailing, 7)
             .frame(height: Size.thread)
             .background(isOn ? look.pick : .clear, in: RoundedRectangle(cornerRadius: Rounded.card))
             .contentShape(Rectangle())

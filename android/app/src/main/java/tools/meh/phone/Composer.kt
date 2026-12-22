@@ -107,9 +107,9 @@ fun Composer(
                     if (types) {
                         TypeBox(gateway, draft, project, prompt, most, box, focus) {
                             if (stop != null && !hasSomething) {
-                                StopButton(gateway.hasQueue, stop.isOff, Size.row, isMain = true, stop.act)
+                                StopButton(gateway.hasQueue, stop.isOff, isWithin = true, stop.act)
                             } else {
-                                SendButton(isOff, Size.row, ::sendAll)
+                                SendButton(isOff, isWithin = true, ::sendAll)
                             }
                         }
                         if (opensKeyboard) LaunchedEffect(Unit) {

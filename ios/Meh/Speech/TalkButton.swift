@@ -14,6 +14,7 @@ struct TalkButton: View {
     @State private var pressed: Date?
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
+    @Environment(\.talkSize) private var talkSize
 
     private var speech: Speech { gateway.speech }
     private var talk: Speech.Talk? { speech.talk.flatMap { $0.draft == draft ? $0 : nil } }
@@ -34,12 +35,12 @@ struct TalkButton: View {
                 .accessibilityAction(.default, tap)
                 .named(name)
             if talk != nil {
-                SendButton(size: Size.row, isOff: isOff) { speech.send(draft, send) }
-                    .padding(.trailing, (Size.talk - Size.row) / 2)
+                SendButton(isWithin: true, isOff: isOff) { speech.send(draft, send) }
+                    .padding(.trailing, talkSize.around)
                     .transition(.opacity)
             }
         }
-        .frame(height: Size.talk)
+        .frame(height: talkSize.height)
         .onChange(of: isTouched) {
             if !isTouched { Task { loseTouch() } }
         }
@@ -53,11 +54,11 @@ struct TalkButton: View {
             Group {
                 if talk.isOver { Spinner() } else { Meter(levels: speech.levels) }
             }
-            .padding(.horizontal, Size.talk)
+            .padding(.horizontal, talkSize.height)
         } else {
             HStack(spacing: 9) {
-                Icon(name: "mic", size: 20).overlay { ring }
-                Text("Talk").font(.talk)
+                Icon(name: "mic", size: Size.iconAlone).overlay { ring }
+                Text("Talk").font(talkSize.font)
             }
             .foregroundStyle(look.text)
         }
@@ -84,7 +85,7 @@ struct TalkButton: View {
     }
 
     private func isX(_ point: CGPoint) -> Bool {
-        talk != nil && CGRect(x: 0, y: 0, width: Size.talk, height: Size.talk)
+        talk != nil && CGRect(x: 0, y: 0, width: talkSize.height, height: talkSize.height)
             .insetBy(dx: -Self.slack, dy: -Self.slack).contains(point)
     }
 
@@ -198,7 +199,7 @@ struct Spinner: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Icon(name: "loader-circle", size: 20)
+        Icon(name: "loader-circle", size: Size.iconAlone)
             .foregroundStyle(look.quiet)
             .rotationEffect(.degrees(isTurned ? 360 : 0))
             .animation(.linear(duration: 1.6).repeatForever(autoreverses: false), value: isTurned)

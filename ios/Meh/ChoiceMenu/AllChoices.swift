@@ -16,6 +16,7 @@ struct AllChoices: View {
     @Environment(\.column) private var column
     @Environment(\.bottomLine) private var bottomLine
     @Environment(\.look) private var look
+    @Environment(\.talkSize) private var talkSize
     @Environment(Gateway.self) private var gateway
 
     private var isBlank: Bool { typed.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -77,7 +78,7 @@ struct AllChoices: View {
                 .named(all.search)
         }
         .padding(.horizontal, 18)
-        .frame(height: Size.talk)
+        .frame(height: talkSize.height)
         .background(look.raise, in: Capsule())
         .contentShape(Capsule())
         .onTapGesture { isSearching = true }
