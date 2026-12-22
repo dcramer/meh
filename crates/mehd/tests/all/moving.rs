@@ -916,6 +916,8 @@ async fn a_gateway_starts_when_its_own_row_cant_be_read() {
     let (mut computer, _, _, _) = a_gateway("atlas").await;
     let own = computer.device();
     computer.stop();
+    let ready = |log: &str| log.matches("INFO ready").count();
+    let before = ready(&computer.log());
     let db = rusqlite::Connection::open(computer.home.join("gateway.db")).unwrap();
     let newer = "UPDATE settings SET json = json_set(json, '$.tags', 'a newer one') WHERE id = ?1";
     assert_eq!(db.execute(newer, [own.to_string()]).unwrap(), 1);
@@ -923,7 +925,7 @@ async fn a_gateway_starts_when_its_own_row_cant_be_read() {
     computer.run(&[]);
     let started = async || match computer.log() {
         log if log.contains("couldn't start") => Some(false),
-        log if log.matches("INFO ready").count() > 1 => Some(true),
+        log if ready(&log) > before => Some(true),
         _ => None,
     };
     let started = meh_testing::until(started, Option::is_some).await;
