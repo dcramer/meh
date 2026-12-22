@@ -453,8 +453,7 @@ impl Runners {
             inv.keep_only(only);
         }
         let mut stale_runs = vec![];
-        {
-            let mut state = self.state.lock().unwrap();
+        self.registers(&runner.id, |state| {
             for session in inv.sessions {
                 let (tx, rx) = mpsc::unbounded_channel();
                 state.sessions.insert(
@@ -570,7 +569,7 @@ impl Runners {
             for id in inv.succeeded_terminals {
                 state.succeeded_terminals.insert(id, runner.id.clone());
             }
-        }
+        });
         for stale in stale_runs {
             tokio::spawn(async move {
                 let _ = stale.end(false, false, false, None).await;
@@ -855,6 +854,17 @@ impl Runners {
                 runners.has_ended(pid, REAPS_WITHIN).await;
             }
         });
+    }
+
+    fn registers(&self, runner_id: &str, adds: impl FnOnce(&mut RunnersState)) {
+        let is_gone = {
+            let mut state = self.state.lock().unwrap();
+            adds(&mut state);
+            !state.runners.contains_key(runner_id)
+        };
+        if is_gone {
+            self.on_runner_closed(runner_id);
+        }
     }
 
     fn on_runner_closed(&self, runner_id: &str) -> Option<u32> {
@@ -1567,8 +1577,7 @@ impl Runtime for Arc<Runners> {
                     has_skills,
                 }) => {
                     let (tx, rx) = mpsc::unbounded_channel();
-                    {
-                        let mut state = self.state.lock().unwrap();
+                    self.registers(&runner.id, |state| {
                         let mut ended_seq = None;
                         if let Some(early) = state.early_outputs.remove(&run_id) {
                             for item in early {
@@ -1591,7 +1600,7 @@ impl Runtime for Arc<Runners> {
                                 outputs: tx,
                             },
                         );
-                    }
+                    });
                     let remote = RemoteSession {
                         run_id: run_id.clone(),
                         runner_id: runner.id.clone(),
@@ -1636,8 +1645,7 @@ impl Runtime for Arc<Runners> {
             match reply {
                 RunnerReply::ScriptStarted { script_id } => {
                     let (done_tx, done_rx) = oneshot::channel();
-                    {
-                        let mut state = self.state.lock().unwrap();
+                    self.registers(&runner.id, |state| {
                         let early = state.early_scripts.remove(&script_id);
                         let handle = if let Some(result) = early {
                             let _ = done_tx.send(result);
@@ -1652,7 +1660,7 @@ impl Runtime for Arc<Runners> {
                             }
                         };
                         state.scripts.insert(script_id.clone(), handle);
-                    }
+                    });
                     let running = self.make_running_script(
                         runner.id.clone(),
                         runner.conn.clone(),
@@ -1865,10 +1873,11 @@ impl Runtime for Arc<Runners> {
                         tools_changed: false,
                         is_closed: false,
                     };
-                    let mut state = self.state.lock().unwrap();
-                    state.servers.insert(slot, handle);
-                    let already_shows = state.screens.contains_key(&thread);
-                    drop(state);
+                    let mut already_shows = false;
+                    self.registers(&runner.id, |state| {
+                        state.servers.insert(slot, handle);
+                        already_shows = state.screens.contains_key(&thread);
+                    });
                     if already_shows {
                         self.screens_news.changed(thread);
                     }
@@ -2203,10 +2212,11 @@ impl Runtime for Arc<Runners> {
                 .await?;
             match reply {
                 RunnerReply::Ok => {
-                    let mut state = self.state.lock().unwrap();
-                    if !state.early_closed_terminals.remove(&id) {
-                        state.terminals.insert(id, runner.id.clone());
-                    }
+                    self.registers(&runner.id, |state| {
+                        if !state.early_closed_terminals.remove(&id) {
+                            state.terminals.insert(id, runner.id.clone());
+                        }
+                    });
                     Ok(())
                 }
                 RunnerReply::Error { message } => Err(message),
@@ -2524,13 +2534,14 @@ mod tests {
         adapter::Work,
         runner::server::{self, runner_pid_file},
     };
+    use serde_json::json;
     use std::process::Stdio;
 
     struct NoHost;
 
     impl HostCall for NoHost {
         fn call(&self, _: ThreadId, _: CallContext, _: String, _: Value) -> Work<Value> {
-            Box::pin(async { serde_json::json!({}) })
+            Box::pin(async { json!({}) })
         }
     }
 
@@ -2711,6 +2722,86 @@ mod tests {
         runs.kill().unwrap();
         runs.wait().unwrap();
         assert!(rests_though_it_hangs_up(runs.id()).await);
+    }
+
+    fn goes_before_its_answer_is_read(answer: RunnerReply) -> Arc<Runners> {
+        let (ours, its) = tokio::net::UnixStream::pair().unwrap();
+        let home = Home(meh_testing::Folder::new().to_path_buf());
+        let runners = Runners::new(home, PathBuf::from("mehd"), Arc::new(NoHost));
+        let answer = serde_json::to_value(answer).unwrap();
+        let known = Arc::downgrade(&runners);
+        let _runner = Connection::spawn(
+            its,
+            Arc::new(move |_, _| {
+                known.upgrade().unwrap().on_runner_closed("one");
+                let answer = answer.clone();
+                Box::pin(async move { answer })
+            }),
+            Arc::new(|_| {}),
+        );
+        let conn = Connection::spawn(
+            ours,
+            Arc::new(|_, _| Box::pin(async { Value::Null })),
+            Arc::new(|_| {}),
+        );
+        let runner = Arc::new(ConnectedRunner {
+            id: "one".to_owned(),
+            version: Version::own(),
+            pid: std::process::id(),
+            conn,
+        });
+        runners.register_connected(runner, vec![]);
+        runners.state.lock().unwrap().own_runner = Some("one".to_owned());
+        runners
+    }
+
+    fn read<T: serde::de::DeserializeOwned>(spec: Value) -> T {
+        serde_json::from_value(spec).unwrap()
+    }
+
+    #[tokio::test]
+    async fn what_starts_on_a_runner_that_just_went_ends() {
+        let thread = ThreadId::made_at(1);
+
+        let script_id = ScriptId::from("script");
+        let runners = goes_before_its_answer_is_read(RunnerReply::ScriptStarted { script_id });
+        let spec = read(json!({"thread": thread, "kind": "Setup", "script": "true",
+            "folder": "/", "limit_ms": 1000}));
+        let mut script = runners.start_script(spec).await.unwrap();
+        assert!(meh_testing::soon(&mut script.done).await.is_err());
+
+        let started = StartOutcome::Started {
+            run_id: RunId::from("run"),
+            session: "session".to_owned(),
+            capabilities: Default::default(),
+            has_skills: false,
+        };
+        let runners = goes_before_its_answer_is_read(RunnerReply::StartSession(started));
+        let spec = read(json!({"thread": thread, "harness": "claude_code",
+            "program": {"path": "/agent", "version": null}, "folder": "/",
+            "choice": {"model": "default", "effort": null}, "instructions": ""}));
+        let started = runners.start_session(spec, None).await.unwrap();
+        let StartResult::Started(mut session) = started else {
+            panic!("it had started");
+        };
+        assert!(meh_testing::soon(session.outputs.recv()).await.is_none());
+
+        let runners = goes_before_its_answer_is_read(RunnerReply::Ok);
+        let mut output = runners.terminal_output_tx.subscribe();
+        let spec = read(json!({"id": "terminal", "folder": "/"}));
+        runners.start_terminal(spec).await.unwrap();
+        assert!(!runners.is_terminal_open("terminal"));
+        let (id, _, bytes) = meh_testing::soon(output.recv()).await.unwrap();
+        assert_eq!((&*id, bytes.0.len()), ("terminal", 0));
+
+        let runners = goes_before_its_answer_is_read(RunnerReply::LocalServerStarted {
+            era: "e1".to_owned(),
+            hello: Value::Null,
+        });
+        let spec = read(json!({"slot": "slot", "thread": thread, "config_hash": "",
+            "name": "server", "command": "server", "folder": "/"}));
+        assert!(runners.start_local_server(spec).await.is_ok());
+        assert!(runners.state.lock().unwrap().servers.is_empty());
     }
 
     #[tokio::test]
