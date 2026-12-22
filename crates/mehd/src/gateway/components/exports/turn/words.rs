@@ -1,5 +1,5 @@
 use meh_proto::{
-    content::{Block, Data},
+    content::{Block, Data, MODEL},
     event::{EventKind, Step, StepKind},
     id::ThreadId,
 };
@@ -116,6 +116,7 @@ pub(super) fn meh_tool(kind: &EventKind) -> Option<(&'static str, Value, Option<
         EventKind::Shown { content, .. } => {
             let tool = match content.first() {
                 Some(Block::Image { .. }) => "image_show",
+                Some(Block::Resource { mime, .. }) if mime == MODEL => "image_show",
                 Some(Block::ResourceLink { .. }) => "page_open",
                 _ => "html_show",
             };

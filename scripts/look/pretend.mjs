@@ -11,7 +11,7 @@ export function title(exchange) {
   return (asked[0].toUpperCase() + asked.slice(1, 60)).replace(/ #\w+$/, '');
 }
 
-export const kind = (words) => /\b(quick|meanwhile|fail|long|slow|huge|wait|later|background|reply|pull|split|elsewhere|nest|pictures|show|mocks|wide|escape|connector|browser|phone|offer|suggest|panel|low|out|rounds|tells|links|tools|gives)\b/i.exec(words)?.[1].toLowerCase();
+export const kind = (words) => /\b(quick|meanwhile|fail|long|slow|huge|wait|later|background|reply|pull|split|elsewhere|nest|pictures|models|show|mocks|wide|escape|connector|browser|phone|offer|suggest|panel|low|out|rounds|tells|links|tools|gives)\b/i.exec(words)?.[1].toLowerCase();
 
 export function fix(folder) {
   const file = join(folder, 'calc.py');

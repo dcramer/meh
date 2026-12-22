@@ -1,4 +1,5 @@
 import { el } from "./dom.ts";
+import { isModel } from "./items.ts";
 import { target } from "./markdown.ts";
 import { type Found, blobUrl, bring, drawNotNow, isCleared, look, redraw } from "./missing.ts";
 import type { AppReply, Block, BlockRef, Call, Host, Look } from "./proto.ts";
@@ -26,10 +27,13 @@ export interface Around {
 }
 
 export interface Shows {
+  name: string;
   isWhole?: boolean;
   more?: HTMLButtonElement;
   cleared(): void;
 }
+
+export type ModelFrame = { look: Look; name: string; isWhole: boolean };
 
 type Message = { id?: unknown; method?: unknown; params?: unknown };
 
@@ -101,6 +105,7 @@ class AppFrame {
   #from: string | null;
   #given: string | null;
   #block: Page;
+  #isModel: boolean;
   #shows: Shows;
   #stage = el("div", { class: "stage" });
   #cover: HTMLButtonElement;
@@ -117,6 +122,7 @@ class AppFrame {
     this.#sizes = sizes;
     this.#shows = shows;
     this.#app = block.type === "app" ? block : null;
+    this.#isModel = isModel(block);
     this.#ref = ref;
     const data = block.type === "app" ? block.html : block.data;
     this.#from = "blob" in data ? blobUrl(data) : null;
@@ -167,23 +173,28 @@ class AppFrame {
     if (found === "cleared") return this.#shows.cleared();
     if (found === "not now") return this.#stage.replaceChildren(el("p", { class: "still" }, ...drawNotNow(() => this.#start())));
     if (this.#frame || !this.#isSeen) return;
-    const frame = el("iframe", { title: this.#app ? `App from ${this.#app.server}` : "Preview" });
+    const frame = el("iframe", { title: this.#app ? `App from ${this.#app.server}` : this.#isModel ? this.#shows.name : "Preview" });
     frame.setAttribute("sandbox", "allow-scripts allow-forms");
     frame.referrerPolicy = "no-referrer";
-    frame.src = this.#app ? url : `${url}#${encodeURIComponent(JSON.stringify(this.#around.look))}`;
+    frame.src = this.#app ? url : `${url}#${encodeURIComponent(JSON.stringify(this.#tells))}`;
     this.#frame = frame;
     this.#ready = false;
     this.#stage.replaceChildren(frame);
     this.fit();
-    if (!this.#app && !this.#shows.isWhole && !this.#sizes.heights.has(keyOf(this.#ref))) frame.style.height = `${HEIGHT.first}px`;
+    if (!this.#app && !this.#isModel && !this.#shows.isWhole && !this.#sizes.heights.has(keyOf(this.#ref))) frame.style.height = `${HEIGHT.first}px`;
+  }
+
+  get #tells(): Look | ModelFrame {
+    const { look } = this.#around;
+    return this.#isModel ? { look, name: this.#shows.name, isWhole: this.#shows.isWhole ?? false } : look;
   }
 
   fit() {
     if (this.#shows.isWhole) return;
     const { platform, hasPanel } = this.#around.host;
     const key = keyOf(this.#ref);
-    const tall = this.#sizes.heights.get(key) ?? HEIGHT.first;
     const most = TALLEST_IN_THREAD[platform];
+    const tall = this.#isModel ? most : (this.#sizes.heights.get(key) ?? HEIGHT.first);
     const isTall = !this.#app && tall >= most + HIDES_AT_LEAST;
     const isCut = isTall && !this.#sizes.unfolded.has(key);
     this.#stage.style.height = `${isCut ? most : tall}px`;
@@ -249,7 +260,7 @@ class AppFrame {
     if (typeof data !== "object" || data === null) return;
     const { id, method, params } = data as Message;
     if (!this.#app) {
-      if (method === "ui/notifications/size-changed") this.#sized(params, HEIGHT.mostShown);
+      if (method === "ui/notifications/size-changed" && !this.#isModel) this.#sized(params, HEIGHT.mostShown);
       return;
     }
     if (method === undefined) {

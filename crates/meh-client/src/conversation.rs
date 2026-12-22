@@ -3,7 +3,7 @@ use crate::{
     blocks::{self, decode},
     board::{Board, Changed, Ended},
     copies::{Copies, Copy, OLDER_TURNS},
-    frames,
+    frames::{self, Holds},
     holds::{self, Held},
     link::{Asked, Following, Link, Since},
     look::Look,
@@ -20,6 +20,7 @@ use crate::{
     tabs::Things,
     tells::{Answering, AppReply, Host, Tells},
 };
+use base64::{Engine as _, prelude::BASE64_STANDARD as STANDARD};
 use meh_link::{
     api::{
         ErrorCode, Index, Listed, StartThread, ThreadNews, TurnPage,
@@ -71,6 +72,7 @@ pub struct Own {
     pub host: Host,
     pub this_device: &'static str,
     pub before_a_shown_page: &'static str,
+    pub before_a_model: &'static str,
     pub traces: bool,
 }
 
@@ -179,6 +181,23 @@ impl Open {
 pub struct Serves {
     open: Arc<Mutex<Open>>,
     before_a_shown_page: &'static str,
+    before_a_model: &'static str,
+}
+
+enum Wraps {
+    Nothing,
+    Page(&'static str),
+    Model(&'static str),
+}
+
+impl Wraps {
+    fn page(self, data: Vec<u8>) -> Vec<u8> {
+        match self {
+            Self::Nothing => data,
+            Self::Page(before) => [before.as_bytes(), &data].concat(),
+            Self::Model(before) => format!("{before}{}</script>", STANDARD.encode(data)).into(),
+        }
+    }
 }
 
 pub struct Framed {
@@ -254,30 +273,31 @@ impl Serves {
             from.and_then(|(link, thread)| {
                 let frame = frames::at(path, thread, open.events())?;
                 open_to(frame.domains);
-                let before = match frame.is_an_agents {
-                    true => self.before_a_shown_page,
-                    false => "",
+                let wraps = match frame.holds {
+                    Holds::App => Wraps::Nothing,
+                    Holds::ShownPage => Wraps::Page(self.before_a_shown_page),
+                    Holds::Model => Wraps::Model(self.before_a_model),
                 };
-                let html = match frame.html {
+                let data = match frame.data {
                     Data::Text(text) => Ok(text.clone().into_bytes()),
                     Data::Base64(text) => Ok(decode(text)?),
                     Data::Blob { id, .. } => Err(open.copies.blob(&link, thread, *id)),
                 };
-                Some((link, policy(frame.domains), before, html))
+                Some((link, policy(frame.domains), wraps, data))
             })
         };
-        let Some((link, policy, before, html)) = found else {
+        let Some((link, policy, wraps, data)) = found else {
             return then(Err(NOT_HERE.into()));
         };
-        let framed = move |html: &[u8]| Framed {
+        let framed = move |data: Vec<u8>| Framed {
             policy,
-            html: [before.as_bytes(), html].concat(),
+            html: wraps.page(data),
         };
-        match html {
-            Ok(html) => then(Ok(framed(&html))),
+        match data {
+            Ok(data) => then(Ok(framed(data))),
             Err(asked) => link.spawn(async move {
-                let html = asked.await.map_err(|error| error.to_string());
-                then(html.map(|(_, html)| framed(&html)));
+                let data = asked.await.map_err(|error| error.to_string());
+                then(data.map(|(_, data)| framed(data)));
             }),
         }
     }
@@ -341,6 +361,7 @@ impl<V: View> Conversation<V> {
         let serves = Serves {
             open: Arc::new(Mutex::new(open)),
             before_a_shown_page: own.before_a_shown_page,
+            before_a_model: own.before_a_model,
         };
         let conversation = Self {
             view,

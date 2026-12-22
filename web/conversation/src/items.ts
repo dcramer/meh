@@ -72,6 +72,10 @@ export type ShownPage = Extract<Block, { type: "resource" }> & { mime: `text/htm
 
 export const isPage = (block: Block): block is ShownPage => block.type === "resource" && /^(?:text\/html|application\/xhtml)/.test(block.mime);
 
+export type ShownModel = Extract<Block, { type: "resource" }> & { mime: "model/gltf-binary" };
+
+export const isModel = (block: Block): block is ShownModel => block.type === "resource" && block.mime === "model/gltf-binary";
+
 export function isPicture(block: Block): boolean {
   return block.type === "image" || (block.type === "resource" && /^image\//.test(block.mime));
 }

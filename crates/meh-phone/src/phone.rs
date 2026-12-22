@@ -637,6 +637,7 @@ fn page(ear: Ear, copies: Copies) -> (Conversation<ToApp>, UnboundedReceiver<Cam
         },
         this_device: "this phone",
         before_a_shown_page: meh_pages::BEFORE_A_SHOWN_PAGE,
+        before_a_model: meh_pages::BEFORE_A_MODEL,
         traces: false,
     };
     let (mut page, came) = Conversation::new(ToApp(ear), own, copies);

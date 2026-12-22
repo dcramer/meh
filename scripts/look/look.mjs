@@ -142,7 +142,7 @@ function furnish({ agents, theme, wsl, ssh, signedIn, projects, found, connector
   }
   const node = JSON.stringify(process.execPath);
   const whereSandboxesRead = join(base, 'agents/meh');
-  for (const its of ['scripts/look', 'crates/meh-extensions/examples']) fs.cpSync(join(here, '../..', its), join(whereSandboxesRead, its), { recursive: true });
+  for (const its of ['scripts/look', 'crates/meh-extensions/examples', 'web/conversation/dev']) fs.cpSync(join(here, '../..', its), join(whereSandboxesRead, its), { recursive: true });
   const agent = (script) => join(whereSandboxesRead, 'scripts/look', script);
   const program = (folder, script) =>
     put(join(base, 'agents', folder), `#!/bin/sh\nexec ${node} "${agent(script)}" "$@"\n`, 0o755);

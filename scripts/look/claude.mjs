@@ -4,6 +4,7 @@ import { createConnection } from 'node:net';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { pawn } from '../../web/conversation/dev/model.ts';
 import { escape, wide } from './escape.mjs';
 import { fix, heardIn, kind, links, long, picture, saveHeard, skills, sleep, title } from './pretend.mjs';
 import { known, works_on } from './storefront.mjs';
@@ -416,6 +417,13 @@ async function turn(run, words, handover) {
       }
       await tool('image_show', { files });
       await say('All seven look right.');
+      return end();
+    }
+    if (what === 'models') {
+      const files = { 'pawn.glb': pawn(), 'pawn-jumping.glb': pawn({ moves: true }) };
+      for (const [file, data] of Object.entries(files)) writeFileSync(join(folders.get(run), file), Buffer.from(data, 'base64'));
+      await tool('image_show', { files: Object.keys(files) });
+      await say('Drag one to turn it. The second one jumps.');
       return end();
     }
     if (what === 'huge') {

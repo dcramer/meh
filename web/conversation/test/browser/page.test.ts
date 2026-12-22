@@ -419,6 +419,66 @@ test("a phone opens a page over the thread, with the question it's about below i
   assert.deepEqual(await tab.run("return [document.querySelector('.whole-page').hidden, document.querySelector('.scroll').inert, document.querySelectorAll('.whole-page iframe').length]"), [true, false, 0]);
 });
 
+const KEEPS_WHAT_IT_DREW = `const got = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (kind, options) { return got.call(this, kind, { ...options, preserveDrawingBuffer: true }) };`;
+const drawing = "return [...(document.querySelector('canvas')?.toDataURL() ?? '')].reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) >>> 0, 0)";
+const drawsOtherThan = (before: number) => `${drawing.replace("return ", "const now = ")}; return now !== ${before} && now`;
+const only = (name: string) => (scene: Scene) => {
+  scene.events = scene.events.map((event): Event => {
+    if (event.kind !== "shown") return event;
+    const content = event.content.filter((block) => block.type === "resource" && block.uri.endsWith(`/${name}`));
+    return content.length ? { ...event, content } : { seq: event.seq, at_ms: event.at_ms, kind: "note", text: "Another one" };
+  });
+};
+
+async function drawn(tab: Tab): Promise<number> {
+  await tab.untilInFrame("return document.querySelector('canvas')?.clientWidth === innerWidth");
+  await tab.run(atRest);
+  return tab.inFrame<number>(drawing);
+}
+
+test("a model turns under the pointer, and lets the conversation scroll", async () => {
+  const { tab } = await host.open("models", { before: KEEPS_WHAT_IT_DREW, height: 380, edit: only("pawn.glb") });
+  const first = await drawn(tab);
+  assert.equal(await tab.run(`return ${stageHeight}`), 320);
+  await tab.mouse(".stage", { x: 80, y: 0 });
+  const turned = await tab.untilInFrame<number>(drawsOtherThan(first));
+  const from = await tab.run<number>("return document.querySelector('.scroll').scrollTop");
+  await tab.wheel(".stage", -60);
+  await tab.until(`return document.querySelector('.scroll').scrollTop < ${from}`);
+  assert.equal(await tab.inFrame(drawing), turned);
+  assert.deepEqual(tab.errors, []);
+});
+
+test("a finger that goes down over a model scrolls, and one that goes across turns it", async () => {
+  const { tab } = await host.open("models", { before: KEEPS_WHAT_IT_DREW, width: 390, height: 380, platform: "mobile", edit: only("pawn.glb") });
+  const first = await drawn(tab);
+  const from = await tab.run<number>("return document.querySelector('.scroll').scrollTop");
+  await tab.fingers(".stage", [{ x: 0, y: -60 }], [{ x: 0, y: 40 }]);
+  await tab.until(`return document.querySelector('.scroll').scrollTop < ${from} - 20`);
+  assert.equal(await tab.inFrame(drawing), first);
+  await tab.run(atRest);
+  await tab.fingers(".stage", [{ x: -60, y: 0 }], [{ x: 60, y: 0 }]);
+  await tab.untilInFrame(drawsOtherThan(first));
+});
+
+test("a model that moves only does once it's asked to", async () => {
+  const { tab } = await host.open("models", { before: KEEPS_WHAT_IT_DREW, edit: only("pawn-jumping.glb") });
+  const still = await drawn(tab);
+  await tab.run(atRest);
+  assert.equal(await tab.inFrame(drawing), still);
+  await tab.clickInFrame("button");
+  await tab.untilInFrame(drawsOtherThan(still));
+  await tab.clickInFrame("button");
+  assert.equal(await tab.inFrame("return document.querySelector('button').title"), "Play");
+});
+
+test("a model that can't be read says so, at the same size", async () => {
+  const { tab } = await host.open("brokenModel");
+  await tab.untilInFrame("return /can't be shown/.test(document.body?.textContent)");
+  assert.equal(await tab.run(`return ${stageHeight}`), 320);
+});
+
 test("a picture that can't be had says so", async () => {
   const { tab, scene } = await host.open("finished");
   const seq = scene.summary.seq + 1;

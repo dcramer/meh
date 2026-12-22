@@ -18,6 +18,7 @@ pub enum Data {
     },
 }
 
+pub const MODEL: &str = "model/gltf-binary";
 pub const INLINE_LIMIT: usize = 16 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -185,7 +185,7 @@ async fn an_agent_shows_images_by_their_paths() {
     std::fs::write(&dot, gif).unwrap();
     let dot = dot.to_str().unwrap();
 
-    assert!(show(&[]).starts_with("give at least one image"));
+    assert!(show(&[]).starts_with("give at least one file"));
     assert!(show(&[dot, "gone.png"]).starts_with("there's no file gone.png"));
     assert_eq!(show(&[dot, dot]), "Shown.");
     let events = place.events(race).await;

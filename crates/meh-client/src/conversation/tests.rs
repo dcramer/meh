@@ -38,6 +38,7 @@ fn bench(threads: Threads) -> Bench {
         },
         this_device: "this device",
         before_a_shown_page: "<base>",
+        before_a_model: "<viewer>",
         traces: true,
     };
     let (page, came) = Conversation::new(Page::default(), own, Copies::default());
@@ -240,6 +241,27 @@ async fn a_page_is_served_once_its_turn_is_loaded_or_unfolded() {
     let whole = vec![skips(5, 5), shows_a_page(6), skips(7, 7), shows_a_page(8)];
     bench.comes(What::Turn(5, Some(turn_of(whole))));
     assert!(has(&bench, 4) && has(&bench, 6) && has(&bench, 8));
+}
+
+#[tokio::test]
+async fn a_model_is_served_inside_the_page_that_draws_it() {
+    let mut threads = Threads::new();
+    let thread = threads.thread("Models", |_| {});
+    let mut bench = bench(threads);
+    bench.ready();
+    let model = json!({"type": "resource", "uri": "meh://shown/a.glb", "mime": "model/gltf-binary", "data": {"base64": "Z2xURg=="}});
+    let shown = json!({"kind": "shown", "by": "show", "content": [model]});
+    bench.shows(thread, vec![event(1, shown)]);
+    let served = Arc::new(Mutex::new(None));
+    let then = {
+        let served = served.clone();
+        move |page: Result<Framed, String>| *served.lock().expect("a page") = page.ok()
+    };
+    let path = format!("/{thread}/1/0");
+    bench.page.serves().frame(&path, |_| {}, then);
+    let page = served.lock().expect("a page").take().unwrap();
+    assert_eq!(page.html, b"<viewer>Z2xURg==</script>");
+    assert!(page.policy.contains("connect-src 'none'"));
 }
 
 #[tokio::test]

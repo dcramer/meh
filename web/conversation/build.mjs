@@ -38,6 +38,14 @@ export async function bundleShown() {
   return `<!doctype html><style>${face}${style.outputFiles[0].text.trim()}</style><script>${inScript(script.outputFiles[0].text)}</script>\n`;
 }
 
+export async function bundleModel() {
+  const [script, style] = await Promise.all([
+    esbuild.build({ ...OPTIONS, minify: true, entryPoints: [here("src/model/page.ts")], format: "iife" }),
+    esbuild.build({ ...OPTIONS, entryPoints: [here("src/model/page.css")] }),
+  ]);
+  return `<!doctype html><title>Model</title><style>${style.outputFiles[0].text.trim()}</style><script>${inScript(script.outputFiles[0].text)}</script><script id="model" type="text/plain">`;
+}
+
 async function bundle() {
   const [script, style, face, template] = await Promise.all([
     esbuild.build({ ...OPTIONS, entryPoints: [here("src/main.ts")], format: "iife" }),
@@ -70,10 +78,11 @@ async function bundle() {
 }
 
 async function build(folder) {
-  const page = await bundle();
+  const [page, model] = await Promise.all([bundle(), bundleModel()]);
   await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "model.html"), model);
   await writeFile(join(folder, "conversation.html"), page.html);
-  return page;
+  return { ...page, model: model.length };
 }
 
 const isRun = process.argv[1] === fileURLToPath(import.meta.url);
@@ -84,9 +93,9 @@ const { values, positionals } = isRun
 if (values.shown) {
   await writeFile(SHOWN, await bundleShown());
 } else if (isRun) {
-  const { html, js, css, fonts } = await build(positionals[0] ?? here("dist"));
+  const { html, js, css, fonts, model } = await build(positionals[0] ?? here("dist"));
   const kb = (bytes) => `${(bytes / 1024).toFixed(1)} KB`;
-  console.log(`conversation.html ${kb(html.length)}, ${kb(gzipSync(html).length)} gzipped: script ${kb(js)}, style ${kb(css)}, fonts ${kb(fonts)}`);
+  console.log(`conversation.html ${kb(html.length)}, ${kb(gzipSync(html).length)} gzipped: script ${kb(js)}, style ${kb(css)}, fonts ${kb(fonts)}. model.html ${kb(model)}`);
   if (values.serve) {
     const { serve } = await import("./dev/server.ts");
     const { url } = await serve({ port: 4173 });

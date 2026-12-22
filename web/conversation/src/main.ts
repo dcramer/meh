@@ -4,12 +4,12 @@ import { Asking } from "./asking.ts";
 import { Asks, WholeSteps } from "./asks.ts";
 import type { Page, Posted } from "./bridge.ts";
 import { clock, stopClock } from "./clock.ts";
-import { type Panel, drawWhole } from "./cards.ts";
+import { type Panel, drawWhole, isInFrame } from "./cards.ts";
 import { el, icon, setIcon } from "./dom.ts";
 import { GoingBox } from "./going.ts";
 import { HeldLine } from "./held.ts";
 import { Log } from "./log.ts";
-import { awaited, isPage, isPicture } from "./items.ts";
+import { awaited, isPicture } from "./items.ts";
 import type { ViewContext } from "./item-view.ts";
 import { MessageMenu } from "./message-menu.ts";
 import { messageNear } from "./message-view.ts";
@@ -95,7 +95,7 @@ const frames = new AppFrames({
 
 function openWhole(block: Block, ref: BlockRef) {
   if (host.hasPanel) return send({ call: "openPanel", name: "attachment", detail: `${ref.seq}/${ref.index}` });
-  if (block.type === "app" || isPage(block)) wholePage.open(block, ref);
+  if (isInFrame(block)) wholePage.open(block, ref);
 }
 
 const wholePage = new WholePage(send, frames, () => {

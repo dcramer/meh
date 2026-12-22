@@ -1,0 +1,9 @@
+@import "../look.css";
+
+html, body { height: 100%; }
+body { margin: 0; overflow: hidden; color: var(--quiet); font: 13px/1.5 system-ui, sans-serif; }
+canvas { display: block; outline: none; }
+p { display: grid; place-content: center; height: 100%; margin: 0; padding: 0 16px; box-sizing: border-box; text-align: center; }
+button { position: absolute; left: 8px; bottom: 8px; display: grid; place-content: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: var(--raise-3); color: var(--text); cursor: pointer; }
+button svg { display: block; width: 16px; height: 16px; fill: currentColor; }
+@media (pointer: coarse) { button { width: 44px; height: 44px; } }

@@ -1,7 +1,7 @@
 use crate::{files::name_of, frames};
 use meh_link::api::OnScreen;
 use meh_proto::{
-    content::Block,
+    content::{Block, MODEL},
     event::{Event, EventKind},
 };
 use serde::{Deserialize, Serialize};
@@ -92,7 +92,7 @@ impl Kind {
             Block::Resource { mime, .. } => mime.split(';').next().unwrap_or_default(),
         };
         match mime {
-            "text/html" => Self::Drawing,
+            "text/html" | MODEL => Self::Drawing,
             "text/csv" => Self::Table,
             "application/vnd.meh.chart+json" => Self::Chart,
             mime if mime.starts_with("image/") => Self::Picture,

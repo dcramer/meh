@@ -1,9 +1,8 @@
 import type { AppFrames } from "./app-frame.ts";
-import { drawWholePage, nameOf } from "./cards.ts";
+import { type InFrame, drawWholePage, nameOf } from "./cards.ts";
 import { el, iconButton } from "./dom.ts";
-import type { ShownPage } from "./items.ts";
 import type { Send } from "./markdown-view.ts";
-import type { Block, BlockRef } from "./proto.ts";
+import type { BlockRef } from "./proto.ts";
 
 export class WholePage {
   readonly el = el("section", { class: "whole-page", hidden: true });
@@ -22,7 +21,7 @@ export class WholePage {
     return !this.el.hidden;
   }
 
-  open(block: ShownPage | Extract<Block, { type: "app" }>, ref: BlockRef) {
+  open(block: InFrame, ref: BlockRef) {
     if (!this.isOpen) this.#from = document.activeElement;
     this.#frames.release(this.el);
     const close = iconButton("close", "Close", () => this.close());

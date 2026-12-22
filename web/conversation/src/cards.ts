@@ -2,7 +2,7 @@ import type { AppFrames, Shows } from "./app-frame.ts";
 import { drawChart, readChart } from "./chart.ts";
 import { type IconName, el, icon, iconButton } from "./dom.ts";
 import { whenIdle } from "./idle.ts";
-import { type ShownPage, isPage } from "./items.ts";
+import { type ShownModel, type ShownPage, isModel, isPage } from "./items.ts";
 import { target } from "./markdown.ts";
 import { blobUrl, bring, drawCleared, drawNotNow, isCleared, look, redraw } from "./missing.ts";
 import { MarkdownView, type Send, copyButton, diff } from "./markdown-view.ts";
@@ -35,7 +35,7 @@ export function drawCard(block: Block, ref: BlockRef, by: Node[], context: CardC
   if (block.type === "resource_link" && opens) return cardThatOpens(opens, about);
   if (isGone(block)) return clearedCard(block);
   const more = el("button", { class: "link", hidden: true, onclick: () => context.keep(card, () => context.frames.unfold(ref)) });
-  const preview = drawPreview(block, ref, context, { more, cleared: () => card.replaceWith(clearedCard(block)) });
+  const preview = drawPreview(block, ref, context, { name, more, cleared: () => card.replaceWith(clearedCard(block)) });
 
   const actions: HTMLButtonElement[] = isPage(block) ? [more] : [];
   if (opens) actions.push(iconButton(opens.icon, `Open ${name}`, opens.act));
@@ -73,17 +73,21 @@ export function cardThatOpens({ icon: shows, act }: Opens, ...what: Node[]): HTM
   return el("button", { class: "card-button", onclick: act }, ...what, icon(shows));
 }
 
-export function drawWholePage(block: ShownPage | Extract<Block, { type: "app" }>, ref: BlockRef, { frames }: Draws): HTMLElement {
+export type InFrame = ShownPage | ShownModel | Extract<Block, { type: "app" }>;
+
+export const isInFrame = (block: Block): block is InFrame => block.type === "app" || isPage(block) || isModel(block);
+
+export function drawWholePage(block: InFrame, ref: BlockRef, { frames }: Draws): HTMLElement {
   const cleared = () => all.replaceChildren(el("div", { class: "still" }, clearedCard(block)));
-  const all = el("div", { class: "whole", label: nameOf(block) }, frames.create(block, ref, { isWhole: true, cleared }));
+  const all = el("div", { class: "whole", label: nameOf(block) }, frames.create(block, ref, { name: nameOf(block), isWhole: true, cleared }));
   return all;
 }
 
 export function drawWhole(block: Block, ref: BlockRef, context: Draws): HTMLElement {
-  if (block.type === "app" || isPage(block)) return drawWholePage(block, ref, context);
+  if (isInFrame(block)) return drawWholePage(block, ref, context);
   most = WHOLE;
   const cleared = () => all.replaceChildren(el("div", { class: "still" }, clearedCard(block)));
-  const drawn = drawPreview(block, ref, context, { cleared });
+  const drawn = drawPreview(block, ref, context, { name: nameOf(block), cleared });
   const all = el(
     "div",
     { class: "whole", label: nameOf(block) },
@@ -103,13 +107,13 @@ function appCard(block: Extract<Block, { type: "app" }>, ref: BlockRef, context:
       el("span", { class: "about" }, el("span", { class: "name" }, nameOf(block)), el("span", {}, `App from ${block.server}`)),
       canOpen(block, context) && el("span", { class: "actions" }, openButton(block, ref, context)),
     ),
-    context.frames.create(block, ref, { cleared: () => card.replaceWith(clearedCard(block)) }),
+    context.frames.create(block, ref, { name: nameOf(block), cleared: () => card.replaceWith(clearedCard(block)) }),
   );
   return card;
 }
 
 function canOpen(block: Block, context: CardContext): boolean {
-  if (context.hasPanel || block.type === "app" || isPage(block)) return true;
+  if (context.hasPanel || isInFrame(block)) return true;
   return leadsTo(block) !== null;
 }
 
@@ -159,7 +163,7 @@ function drawPreview(block: Block, ref: BlockRef, context: Draws, shows: Shows):
       return null;
     case "resource":
       if (/^image\//.test(block.mime)) return drawPreview({ ...block, type: "image" }, ref, context, shows);
-      if (isPage(block)) return context.frames.create(block, ref, shows);
+      if (isInFrame(block)) return context.frames.create(block, ref, shows);
       if (!isText(block)) return null;
       return later(block.data, (text) => drawText(text, block.mime, block.uri, context.send), shows.cleared);
     case "structured":

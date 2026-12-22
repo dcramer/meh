@@ -1,4 +1,5 @@
 import type { Block, Event, EventKind, Held, Names, PrCard, ScreenRef, SubthreadNow, Summary, Usage } from "../src/proto.ts";
+import { pawn } from "./model.ts";
 import { HOSTILE_APP, HOSTILE_MARKDOWN } from "./hostile.ts";
 
 export interface Scene {
@@ -733,6 +734,17 @@ export function scenes(now: number): Record<string, Scene> {
       [35, { kind: "turn_finished", outcome: "finished", usage }],
     ] as Line[], now),
 
+    models: scene("Pieces for the chess page", [
+      [9, { kind: "user_message", id: "u1", device: DESK, content: text("Make a pawn for the chess page, and one that jumps when it can move.") }],
+      [9, { kind: "turn_started" }],
+      [4, { kind: "shown", by: "show", content: [model("pawn.glb", pawn())] }],
+      [3, { kind: "shown", by: "show", content: [model("pawn-jumping.glb", pawn({ moves: true }))] }],
+      [2, { kind: "agent_message", id: "a1", content: text("Both are in `assets/`. Drag one to turn it.") }],
+      [2, { kind: "turn_finished", outcome: "finished", usage }],
+    ], now),
+    brokenModel: scene("A piece that broke", [
+      [2, { kind: "shown", by: "show", content: [model("pawn.glb", "AAAA")] }],
+    ], now),
     gallery: scene("New settings page", [
       [40, { kind: "user_message", id: "m1", device: DESK, content: [...text("Make it look like this one."), shot(1)] }],
       [40, { kind: "turn_started" }],
@@ -879,6 +891,8 @@ export function scenes(now: number): Record<string, Scene> {
 }
 
 const page = (title: string, html: string) => ({ type: "resource" as const, uri: `meh://shown/${title}`, mime: "text/html", data: { text: html } });
+
+const model = (name: string, base64: string) => ({ type: "resource" as const, uri: `meh://shown/${name}`, mime: "model/gltf-binary", data: { base64 } });
 
 const WIDGET = `<label>Rows <input type="range" min="1" max="9" value="4" oninput="rows.innerHTML = '<p>Row</p>'.repeat(this.value * 2)"></label><div id="rows"></div>`;
 

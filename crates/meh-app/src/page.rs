@@ -65,6 +65,7 @@ impl Page {
             },
             this_device: "this device",
             before_a_shown_page: meh_pages::BEFORE_A_SHOWN_PAGE,
+            before_a_model: meh_pages::BEFORE_A_MODEL,
             traces: true,
         };
         let (conversation, mut came) = Conversation::new(InWindow(Rc::default()), own, copies);

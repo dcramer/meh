@@ -1,15 +1,22 @@
 use crate::files::safe;
 use meh_proto::{
-    content::{Block, Data, frame::is_domain},
+    content::{Block, Data, MODEL, frame::is_domain},
     event::{Event, EventKind},
     id::ThreadId,
 };
 
 #[derive(Debug, PartialEq)]
 pub struct Frame<'a> {
-    pub html: &'a Data,
+    pub data: &'a Data,
     pub domains: &'a [String],
-    pub is_an_agents: bool,
+    pub holds: Holds,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Holds {
+    App,
+    ShownPage,
+    Model,
 }
 
 pub fn at<'a>(path: &str, open: ThreadId, events: &'a [Event]) -> Option<Frame<'a>> {
@@ -20,12 +27,7 @@ pub fn at<'a>(path: &str, open: ThreadId, events: &'a [Event]) -> Option<Frame<'
         return None;
     }
     let block = block(events, seq, index)?;
-    let (html, domains) = html(block)?;
-    Some(Frame {
-        html,
-        domains,
-        is_an_agents: matches!(block, Block::Resource { .. }),
-    })
+    frame(block)
 }
 
 pub fn reaches(domain: &str, host: &str, port: u16) -> bool {
@@ -62,14 +64,21 @@ pub fn block(events: &[Event], seq: u64, index: usize) -> Option<&Block> {
     blocks(&events[at]).get(index)
 }
 
-pub fn html(block: &Block) -> Option<(&Data, &[String])> {
-    match block {
-        Block::App { html, domains, .. } => Some((html, domains)),
-        Block::Resource { mime, data, .. } if mime.split(';').next() == Some("text/html") => {
-            Some((data, &[]))
-        }
-        _ => None,
-    }
+fn frame(block: &Block) -> Option<Frame<'_>> {
+    let (data, domains, holds) = match block {
+        Block::App { html, domains, .. } => (html, &domains[..], Holds::App),
+        Block::Resource { mime, data, .. } => match mime.split(';').next()? {
+            "text/html" => (data, &[][..], Holds::ShownPage),
+            MODEL => (data, &[][..], Holds::Model),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    Some(Frame {
+        data,
+        domains,
+        holds,
+    })
 }
 
 pub fn name(block: &Block) -> String {
@@ -140,6 +149,7 @@ pub fn file_name(block: &Block) -> String {
         "application/json" => "json",
         "application/pdf" => "pdf",
         "audio/wav" => "wav",
+        MODEL => "glb",
         "audio/mpeg" => "mp3",
         _ => "txt",
     };
@@ -208,6 +218,11 @@ mod tests {
                 mime: "text/html".into(),
                 data: html(),
             },
+            Block::Resource {
+                uri: "meh://shown/pawn.glb".into(),
+                mime: MODEL.into(),
+                data: Data::Base64(String::new()),
+            },
             Block::App {
                 server: "board".into(),
                 leads: None,
@@ -229,9 +244,11 @@ mod tests {
         }];
         let (open, other) = (ThreadId::made_at(1), ThreadId::made_at(2));
         let made = at(&format!("/{open}/4/1"), open, &events).unwrap();
-        assert!(made.is_an_agents && made.domains.is_empty());
-        let app = at(&format!("/{open}/4/2"), open, &events).unwrap();
-        assert!(!app.is_an_agents);
+        assert!(made.holds == Holds::ShownPage && made.domains.is_empty());
+        let model = at(&format!("/{open}/4/2"), open, &events).unwrap();
+        assert!(model.holds == Holds::Model && model.domains.is_empty());
+        let app = at(&format!("/{open}/4/3"), open, &events).unwrap();
+        assert_eq!(app.holds, Holds::App);
         assert_eq!(app.domains, ["https://api.acme.dev"]);
         for path in [
             format!("/{other}/4/1"),

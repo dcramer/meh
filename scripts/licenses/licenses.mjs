@@ -25,7 +25,7 @@ const ENGINE_TARGET = 'wasm32-wasip1';
 const LICENSES_FURTHER_DOWN = { 'rquickjs-sys': ['quickjs/LICENSE'] };
 
 const NPM_FOLDERS = [
-  { folder: 'web/conversation', usedOnlyToBuild: ['@ast-grep/cli', '@types/node', 'esbuild', 'typescript'] },
+  { folder: 'web/conversation', usedOnlyToBuild: ['@ast-grep/cli', '@types/node', '@types/three', 'esbuild', 'typescript'] },
   { folder: 'web/site', only: ['@fontsource/besley'] },
   { folder: 'agents', installedByMeh: true },
 ];

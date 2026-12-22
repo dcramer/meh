@@ -428,13 +428,13 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "image_show",
-        about: "Show images in the conversation: what they asked to see, or a screenshot that \
-                proves your work. Images your other tools return are folded away with your steps, \
-                so show the ones that matter.",
+        about: "Show images, and 3D models they can turn, in the conversation: what they asked to \
+                see, or a screenshot that proves your work. Images your other tools return are \
+                folded away, so show the ones that matter.",
         arguments: &[argument(
             "files",
             Kind::List,
-            "Paths of PNG, JPEG, WebP or GIF files. A screenshot's path is in the answer of the \
+            "Paths of PNG, JPEG, WebP, GIF or .glb files. A screenshot's path is in the answer of the \
              tool that took it",
         )
         .required()],
