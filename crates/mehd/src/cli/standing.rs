@@ -285,7 +285,7 @@ fn wrong_with(
 fn needs_a_word(is: &Updating) -> bool {
     match is {
         Updating::Ready { .. } => true,
-        Updating::Failed { how, .. } => *how != Failing::NotSent,
+        Updating::Failed { how, .. } => *how != Failing::NotSent || is.needs_a_look(),
         Updating::Blocked { by } => by.needs_you(),
         Updating::Installs { .. }
         | Updating::Arriving { .. }
@@ -302,17 +302,17 @@ mod tests {
     use super::*;
     use meh_link::api::{
         devices::DeviceIs,
-        updates::{Blocked, UpdateState},
+        updates::{Again, Blocked, UpdateState},
     };
 
     #[test]
     fn an_update_is_only_mentioned_when_somebody_has_to_do_something() {
         let version = || "0.4.3".to_owned();
-        let failed = |how| Updating::Failed {
+        let failed = |how, again| Updating::Failed {
             version: version(),
             how,
             why: "no network".into(),
-            again: None,
+            again,
             at_ms: None,
         };
         let ready = Updating::Ready {
@@ -321,8 +321,16 @@ mod tests {
         };
         assert!(needs_a_word(&ready));
         assert!(!needs_a_word(&Updating::Installs { version: version() }));
-        assert!(needs_a_word(&failed(Failing::NotInstalled)));
-        assert!(!needs_a_word(&failed(Failing::NotSent)), "it's tried again");
+        let again = Some(Again::WithinADay);
+        for how in [
+            Failing::RolledBack,
+            Failing::DidntWork,
+            Failing::NotInstalled,
+        ] {
+            assert!(needs_a_word(&failed(how, again)), "a full disk stays full");
+        }
+        assert!(needs_a_word(&failed(Failing::NotSent, None)));
+        assert!(!needs_a_word(&failed(Failing::NotSent, again)));
         let blocked = |by| Updating::Blocked { by };
         assert!(needs_a_word(&blocked(Blocked::NothingForIt)));
         assert!(!needs_a_word(&blocked(Blocked::WaitsForTheNext)));

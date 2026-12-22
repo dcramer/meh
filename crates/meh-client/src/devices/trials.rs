@@ -58,21 +58,21 @@ mod tests {
         let (mut bench, start) = (Bench::new(), Instant::now());
         let (id, mut trials) = (bench.first, Trials::default());
         let at = |seconds| start + Duration::from_secs(seconds);
-        trials.follow(&bench.index, at(0));
+        trials.follow(&bench.told(), at(0));
         assert_eq!(trials.share(id, at(5)), 0., "it was never checked");
 
         bench.at(id).update.is_proving = true;
-        trials.follow(&bench.index, at(10));
-        trials.follow(&bench.index, at(14));
+        trials.follow(&bench.told(), at(10));
+        trials.follow(&bench.told(), at(14));
         assert_eq!(trials.share(id, at(15)), 0.5);
         assert_eq!(trials.share(id, at(60)), 1.);
 
         bench.at(id).update.release = "0.4.5".into();
-        trials.follow(&bench.index, at(60));
+        trials.follow(&bench.told(), at(60));
         assert_eq!(trials.share(id, at(65)), 0.5, "another one starts over");
 
         bench.at(id).update.is_proving = false;
-        trials.follow(&bench.index, at(70));
+        trials.follow(&bench.told(), at(70));
         assert_eq!(trials.share(id, at(70)), 0.);
     }
 }

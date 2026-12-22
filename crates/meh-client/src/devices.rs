@@ -313,9 +313,7 @@ pub fn own_settings(index: &Index, gateway: DeviceId) -> Option<String> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use meh_link::api::{
-        AgentVersion, AgentsThere, AppInfo, Handout, NewVersion, Step, UpdateThere,
-    };
+    use meh_link::api::{AgentVersion, AgentsThere, AppInfo, NewVersion, UpdateThere};
     use meh_link::build::Running;
     use meh_link::load::Room;
     use meh_link::shared::{Device, Project};
@@ -328,7 +326,7 @@ pub(crate) mod tests {
         let mut bench = Bench::new();
         let first = bench.first;
         let is_restarting = |bench: &Bench, seconds| {
-            super::is_restarting(&bench.index, first, Duration::from_secs(seconds))
+            super::is_restarting(&bench.told(), first, Duration::from_secs(seconds))
         };
         assert!(!is_restarting(&bench, 1), "it didn't say so");
         bench.at(first).update.is_restarting = true;
@@ -378,61 +376,64 @@ pub(crate) mod tests {
         let mut bench = Bench::new();
         let (first, second) = (bench.first, bench.second);
         bench.takes(second, "0.5.0-dev.141", true);
-        let mut shown = |handout: Handout| {
-            let version = "0.5.0-dev.142".to_owned();
-            let handout = Handout { version, ..handout };
-            bench.index.handouts = Some([(second, handout)].into());
+        let mut shown = |is: Updating| {
+            bench.gets = Some((second, is));
             let says = bench.says(second);
             let sign = bench.sign(second, false, "gpu-01").unwrap();
             (says.has_failed(), sign.shows, sign.act, sign.words)
         };
-        let of = |step| Handout {
-            step,
-            percent: 40,
-            ..Handout::default()
-        };
+        let version = || "0.5.0-dev.142".to_owned();
+        let percent = 40;
         let still = |shows, words: &str| (false, shows, None, words.to_owned());
         assert_eq!(
-            shown(of(Step::Arriving)),
+            shown(Updating::Arriving {
+                version: version(),
+                percent
+            }),
             still(
                 Shows::Sending(40),
                 "Build 142 is on its way to your gateway, 40%"
             )
         );
         assert_eq!(
-            shown(of(Step::Sending)),
+            shown(Updating::Sending {
+                version: version(),
+                percent
+            }),
             still(Shows::Sending(40), "Updating, 40%")
         );
-        let after = Handout {
-            after: Some(first),
-            ..of(Step::Waiting)
+        let waits = |after, again_ms| Updating::Waits {
+            version: version(),
+            after,
+            again_ms,
         };
         assert_eq!(
-            shown(after),
+            shown(waits(Some(first), None)),
             still(Shows::Waiting, "Updates after linux-01")
         );
         assert_eq!(
-            shown(of(Step::Waiting)),
+            shown(waits(None, None)),
             still(Shows::Waiting, "Build 142 is next")
         );
-        let (_, shows, act, words) = shown(of(Step::Ready));
+        let (_, shows, act, words) = shown(Updating::Ready {
+            version: version(),
+            is_same_number: false,
+        });
         assert_eq!((shows, act), (Shows::Ready, Some(Act::Update)));
         assert_eq!(words, "Update gpu-01. Build 142 is ready to install.");
-        let cut_off = Handout {
-            again_ms: Some(NOW),
-            ..of(Step::Waiting)
-        };
-        let (went_wrong, shows, act, words) = shown(cut_off.clone());
+        let (went_wrong, shows, act, words) = shown(waits(None, Some(NOW)));
         assert_eq!(
             (went_wrong, shows, act),
             (false, Shows::Waiting, Some(Act::TryAgain))
         );
         assert!(words.starts_with("Build 142 was cut off. Next try: "));
-        let failed = Handout {
-            problem: Some("the disk is full".into()),
-            ..cut_off
-        };
-        let (went_wrong, shows, act, words) = shown(failed);
+        let (went_wrong, shows, act, words) = shown(Updating::Failed {
+            version: version(),
+            how: Failing::NotSent,
+            why: "the disk is full".into(),
+            again: Some(Again::At { at_ms: NOW }),
+            at_ms: None,
+        });
         assert_eq!(
             (went_wrong, shows, act),
             (true, Shows::Ready, Some(Act::TryAgain))
@@ -486,9 +487,13 @@ pub(crate) mod tests {
     fn a_device_asked_to_start_its_new_version_shows_it_until_something_comes_of_it() {
         let mut bench = Bench::new();
         let first = bench.first;
-        assert_eq!(Asked::to_start(&bench.index, first), None, "nothing is new");
+        assert_eq!(
+            Asked::to_start(&bench.told(), first),
+            None,
+            "nothing is new"
+        );
         bench.offer_failed(first, 1);
-        let asked = Asked::to_start(&bench.index, first).unwrap();
+        let asked = Asked::to_start(&bench.told(), first).unwrap();
         let sign = bench.sign(first, true, "linux-01").unwrap();
         assert_eq!((sign.shows, sign.act), (Shows::Restarting, None));
 
@@ -499,7 +504,7 @@ pub(crate) mod tests {
                     Some(at) => bench.offer_failed(first, *at),
                     None => bench.offer(first, None),
                 }
-                asked.goes_on(&bench.index, first)
+                asked.goes_on(&bench.told(), first)
             };
             steps.iter().map(step).collect::<Vec<_>>()
         };
@@ -511,31 +516,34 @@ pub(crate) mod tests {
 
         bench.offer(first, None);
         bench.at(first).update.is_proving = true;
-        assert!(!asked.clone().goes_on(&bench.index, first), "it started");
+        assert!(!asked.clone().goes_on(&bench.told(), first), "it started");
         bench.at(first).update.is_proving = false;
         bench.at(first).online = false;
-        assert!(!asked.clone().goes_on(&bench.index, first), "it restarts");
+        assert!(!asked.clone().goes_on(&bench.told(), first), "it restarts");
         bench.at(first).online = true;
         bench.at(first).update.next = None;
-        assert!(!asked.clone().goes_on(&bench.index, first), "it has it");
+        assert!(!asked.clone().goes_on(&bench.told(), first), "it has it");
         bench.index.workers.remove(&first);
-        assert!(!asked.clone().goes_on(&bench.index, first));
+        assert!(!asked.clone().goes_on(&bench.told(), first));
 
         let second = bench.second;
-        let mut handed = |step| {
-            let version = "0.4.4".to_owned();
-            let handout = Handout {
-                version,
-                step,
-                ..Handout::default()
-            };
-            bench.index.handouts = Some([(second, handout)].into());
-            bench.index.clone()
+        let mut told = |is| {
+            bench.gets = Some((second, is));
+            bench.told()
         };
-        let ready = handed(Step::Ready);
+        let version = || "0.4.4".to_owned();
+        let ready = told(Updating::Ready {
+            version: version(),
+            is_same_number: false,
+        });
+        let next = told(Updating::Waits {
+            version: version(),
+            after: None,
+            again_ms: None,
+        });
         let mut asked = Asked::to_start(&ready, second).unwrap();
         assert!(asked.goes_on(&ready, second), "the gateway hasn't answered");
-        assert!(!asked.goes_on(&handed(Step::Waiting), second));
+        assert!(!asked.goes_on(&next, second));
     }
 
     #[test]
@@ -587,6 +595,7 @@ pub(crate) mod tests {
         pub index: Index,
         pub first: DeviceId,
         pub second: DeviceId,
+        gets: Option<(DeviceId, Updating)>,
     }
 
     impl Bench {
@@ -623,6 +632,7 @@ pub(crate) mod tests {
                 index,
                 first,
                 second,
+                gets: None,
             }
         }
 
@@ -648,8 +658,20 @@ pub(crate) mod tests {
             });
         }
 
+        pub fn told(&self) -> Index {
+            let updates = self.index.workers.keys().filter_map(|id| {
+                let gets = self.gets.as_ref().filter(|(to, _)| to == id);
+                let gets = gets.map(|(_, is)| is.clone());
+                Some((*id, UpdateState::of(&self.index, *id, gets)?))
+            });
+            Index {
+                updates: Some(updates.collect()),
+                ..self.index.clone()
+            }
+        }
+
         fn says(&self, id: DeviceId) -> UpdateState {
-            self.index.update_of(id).unwrap_or_default()
+            self.told().update_of(id).unwrap_or_default()
         }
 
         fn waits(&self, id: DeviceId) -> String {
@@ -707,8 +729,8 @@ pub(crate) mod tests {
     #[test]
     fn nothing_is_said_when_everything_is_up_to_date() {
         let bench = Bench::new();
-        assert_eq!(bench.index.update_of(bench.first), None);
-        assert_eq!(bench.index.update_of(bench.second), None);
+        assert_eq!(bench.told().update_of(bench.first), None);
+        assert_eq!(bench.told().update_of(bench.second), None);
     }
 
     #[test]

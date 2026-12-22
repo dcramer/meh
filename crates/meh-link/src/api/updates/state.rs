@@ -1,7 +1,7 @@
 use super::NewVersion;
 use crate::{
-    api::{Handout, Index, Step, WorkerInfo},
-    release::{Channel, Version, name as version_name},
+    api::Index,
+    release::{Channel, name as version_name},
 };
 use meh_proto::{id::DeviceId, readable::if_known};
 use serde::{Deserialize, Serialize};
@@ -137,10 +137,6 @@ pub struct UpdateState {
     pub when_its_back: bool,
 }
 
-fn read(version: &str) -> Option<Version> {
-    version.parse().ok()
-}
-
 impl Updating {
     pub fn version(&self) -> Option<&str> {
         match self {
@@ -209,37 +205,6 @@ impl Updating {
         })
     }
 
-    fn by_the_gateway(info: &WorkerInfo, handout: &Handout) -> Self {
-        let Handout {
-            version,
-            step,
-            percent,
-            after,
-            problem,
-            again_ms,
-        } = handout.clone();
-        match (step, problem) {
-            (Step::Arriving, _) => Self::Arriving { version, percent },
-            (Step::Sending, _) => Self::Sending { version, percent },
-            (Step::Ready, _) => Self::Ready {
-                is_same_number: read(&info.update.release) == read(&version),
-                version,
-            },
-            (Step::Waiting | Step::Other, Some(why)) => Self::Failed {
-                version,
-                how: Failing::NotSent,
-                why,
-                again: again_ms.map(|at_ms| Again::At { at_ms }),
-                at_ms: None,
-            },
-            (Step::Waiting | Step::Other, None) => Self::Waits {
-                version,
-                after,
-                again_ms,
-            },
-        }
-    }
-
     pub fn by_itself(new: &NewVersion, is_automatic: bool) -> Self {
         let version = new.version.clone();
         let Some(why) = new.rolled_back.clone().or_else(|| new.problem.clone()) else {
@@ -282,7 +247,7 @@ impl Updating {
 }
 
 impl UpdateState {
-    pub fn of(index: &Index, device: DeviceId, handout: Option<&Handout>) -> Option<Self> {
+    pub fn of(index: &Index, device: DeviceId, by_the_gateway: Option<Updating>) -> Option<Self> {
         let info = index.workers.get(&device)?;
         let new = info.update.next.as_ref();
         let goes_on = |is| {
@@ -292,16 +257,16 @@ impl UpdateState {
             })
         };
         if info.update.is_restarting {
-            let version = new.map(|new| new.version.clone());
-            let version = version.or_else(|| handout.map(|its| its.version.clone()));
-            let version = version.unwrap_or_default();
+            let version = new.map(|new| new.version.as_str());
+            let version = version.or(by_the_gateway.as_ref().and_then(Updating::version));
+            let version = version.unwrap_or_default().to_owned();
             return goes_on(Updating::Restarting { version });
         }
         if info.update.is_proving && info.online {
             return goes_on(Updating::Proving);
         }
-        let is = match (handout, new) {
-            (Some(handout), _) => Updating::by_the_gateway(info, handout),
+        let is = match (by_the_gateway, new) {
+            (Some(is), _) => is,
             (None, new) => Updating::by_itself(new?, !index.state.no_updates),
         };
         Some(Self {
@@ -327,14 +292,7 @@ impl UpdateState {
 
 impl Index {
     pub fn update_of(&self, device: DeviceId) -> Option<UpdateState> {
-        match &self.updates {
-            Some(updates) => updates.get(&device).cloned(),
-            None => {
-                let handouts = self.handouts.as_ref();
-                let handout = handouts.and_then(|all| all.get(&device));
-                UpdateState::of(self, device, handout)
-            }
-        }
+        self.updates.as_ref()?.get(&device).cloned()
     }
 }
 

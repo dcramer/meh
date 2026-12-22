@@ -127,8 +127,6 @@ pub struct Index {
     pub newer: Option<updates::NewerBuild>,
     #[serde(default)]
     pub has_nightlies: bool,
-    #[serde(default, skip_serializing)]
-    pub handouts: Option<Handouts>,
     #[serde(default)]
     pub notifications: Notifications,
     #[serde(default)]
@@ -250,31 +248,6 @@ pub struct SkillsThere {
     pub off: Vec<OffSkill>,
     pub is_all: bool,
     pub is_looking: bool,
-}
-
-pub type Handouts = BTreeMap<DeviceId, Handout>;
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Handout {
-    pub version: String,
-    pub step: Step,
-    pub percent: u8,
-    pub after: Option<DeviceId>,
-    pub problem: Option<String>,
-    pub again_ms: Option<u64>,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Step {
-    Arriving,
-    Ready,
-    Waiting,
-    Sending,
-    #[default]
-    #[serde(other)]
-    Other,
 }
 
 pub type Threads = BTreeMap<ThreadId, Listed>;
@@ -545,7 +518,6 @@ impl Index {
                 (self.updates, self.underway) = (Some(updates), underway);
                 (self.newer, self.has_nightlies) = (newer, has_nightlies);
             }
-            News::Handouts { handouts } => self.handouts = Some(handouts),
             News::NewestAgents { newest_agents } => self.newest_agents = newest_agents,
             News::Notified {
                 thread,
@@ -694,9 +666,6 @@ pub enum News {
         newer: Option<updates::NewerBuild>,
         #[serde(default)]
         has_nightlies: bool,
-    },
-    Handouts {
-        handouts: Handouts,
     },
     NewestAgents {
         newest_agents: NewestAgents,
@@ -1322,61 +1291,6 @@ mod tests {
         let sent = r#"{"is": {"step": "resting", "later": 1}, "can": "update", "later": 1}"#;
         let read: UpdateState = serde_json::from_str(sent).unwrap();
         assert_eq!((read.is, read.can), (Updating::Unknown, Some(Act::Update)));
-    }
-
-    #[test]
-    fn an_older_gateways_index_says_the_same_about_an_update() {
-        let [current, sent, own] = [1, 2, 3].map(DeviceId::made_at);
-        let info = |new: Option<&str>| WorkerInfo {
-            online: true,
-            update: UpdateThere {
-                release: "0.4.3".into(),
-                next: new.map(|version| NewVersion {
-                    version: version.into(),
-                    ..NewVersion::default()
-                }),
-                ..UpdateThere::default()
-            },
-            ..WorkerInfo::default()
-        };
-        let index = |more: serde_json::Value| {
-            let workers: BTreeMap<_, _> = [
-                (current, info(None)),
-                (sent, info(None)),
-                (own, info(Some("0.4.4"))),
-            ]
-            .into();
-            let mut index = serde_json::json!({
-                "state": State::default(), "newest": null, "threads": {}, "quotas": {},
-                "workers": workers,
-            });
-            index
-                .as_object_mut()
-                .unwrap()
-                .extend(more.as_object().unwrap().clone());
-            serde_json::from_value::<Index>(index).unwrap()
-        };
-        let version = || "0.4.4".to_owned();
-        let older = index(serde_json::json!({
-            "handouts": {sent.to_string(): {"version": "0.4.4", "step": "ready"}},
-        }));
-        let ready = Updating::Ready {
-            version: version(),
-            is_same_number: false,
-        };
-        let its = older.update_of(sent).unwrap();
-        assert_eq!((its.is, its.can), (ready, Some(Act::Update)));
-        let installs = Updating::Installs { version: version() };
-        assert_eq!(older.update_of(own).unwrap().is, installs);
-        assert_eq!(older.update_of(current), None);
-
-        let its = UpdateState {
-            is: Updating::Proving,
-            ..UpdateState::default()
-        };
-        let says = index(serde_json::json!({"updates": {sent.to_string(): its}}));
-        assert_eq!(says.update_of(sent), Some(its));
-        assert_eq!(says.update_of(own), None, "the gateway didn't say so");
     }
 
     #[test]

@@ -203,13 +203,43 @@ fn index_with_everything() -> Index {
     all["state"]["keys"] = json!({key: {"models": ["X"], "off": [profile]}});
     all["state"]["no_push_relay"] = json!(true);
     let read: Index = serde_json::from_value(all).unwrap();
-    are_full!(&read, Index {
-        state, threads, workers, quotas, sign_ins, apps,
-        loads, prs, github, skills, updates, underway, newer, has_nightlies, notifications, newest_agents, icons, models,
-        agent_sign_ins,
-        connector_tools, connectors, services, todos, states, work, questions, waiting,
-        may_answer, holds_messages, held_messages, held_answers, starting; but handouts
-    });
+    are_full!(
+        &read,
+        Index {
+            state,
+            threads,
+            workers,
+            quotas,
+            sign_ins,
+            apps,
+            loads,
+            prs,
+            github,
+            skills,
+            updates,
+            underway,
+            newer,
+            has_nightlies,
+            notifications,
+            newest_agents,
+            icons,
+            models,
+            agent_sign_ins,
+            connector_tools,
+            connectors,
+            services,
+            todos,
+            states,
+            work,
+            questions,
+            waiting,
+            may_answer,
+            holds_messages,
+            held_messages,
+            held_answers,
+            starting
+        }
+    );
     are_full!(
         state,
         State {

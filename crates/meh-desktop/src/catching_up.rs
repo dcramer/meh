@@ -239,7 +239,7 @@ fn why_it_failed_now(is: &Updating, known: &mut Option<u64>) -> Option<String> {
 mod tests {
     use super::*;
     use meh_client::link::Network;
-    use meh_link::api::UpdateThere;
+    use meh_link::api::{UpdateThere, updates::UpdateState};
     use meh_link::{
         build::Running, client::Paired, keys::DeviceKey, pairing::Bytes, tls::GatewayCertificate,
     };
@@ -313,6 +313,8 @@ mod tests {
         index.workers.insert(own, info);
         assert_eq!(why_not_now(&index, own), None);
         index.workers.get_mut(&own).unwrap().update.is_proving = true;
+        let proves = UpdateState::of(&index, own, None).unwrap();
+        index.updates = Some([(own, proves)].into());
         assert!(why_not_now(&index, own).unwrap().contains("just updated"));
     }
 

@@ -228,22 +228,42 @@ impl Group {
         }
     }
 
-    fn handouts(&self) -> BTreeMap<DeviceId, Handout> {
-        let (fleet, workers) = (self.fleet(), self.index.workers.keys());
-        let handed = workers.filter_map(|id| Some((*id, fleet.handout(*id)?)));
-        handed.collect()
+    fn gets(&self, id: DeviceId) -> Option<Updating> {
+        self.fleet().gets(id)
     }
 
     fn blocked(&self, id: DeviceId) -> Option<Blocked> {
         self.fleet().states().get(&id)?.is.blocked()
     }
 
-    fn step(&self, id: DeviceId) -> Option<Step> {
-        self.handouts().get(&id).map(|it| it.step)
-    }
-
     fn asks_for(&mut self, id: DeviceId, version: &str) {
         self.handed.entry(id).or_default().asked(version);
+    }
+}
+
+fn waits(version: &str, after: Option<DeviceId>) -> Option<Updating> {
+    Some(Updating::Waits {
+        version: version.into(),
+        after,
+        again_ms: None,
+    })
+}
+
+fn not_sent_there(group: &Group, id: DeviceId) -> (String, Option<u64>) {
+    match group.gets(id) {
+        Some(Updating::Failed {
+            how: Failing::NotSent,
+            why,
+            again,
+            ..
+        }) => {
+            let at = again.map(|again| match again {
+                Again::At { at_ms } => at_ms,
+                Again::WithinADay => panic!("it says no time"),
+            });
+            (why, at)
+        }
+        other => panic!("{other:?}"),
     }
 }
 
@@ -260,7 +280,7 @@ fn the_gateway_goes_first_and_the_others_once_it_runs_it() {
     group.gets_the_release("1.1.0");
     let gateway = group.gateway;
     for id in [same, mac] {
-        assert_eq!(group.handouts()[&id].after, Some(gateway));
+        assert_eq!(group.gets(id), waits("1.1.0", Some(gateway)));
     }
     group.hands(gateway, Ended::Took);
     assert_eq!(group.next(), None, "the gateway still runs the old one");
@@ -273,7 +293,11 @@ fn the_gateway_goes_first_and_the_others_once_it_runs_it() {
     group.hands(same, Ended::Took);
     group.hands(mac, Ended::Took);
     assert_eq!(group.next(), None);
-    assert!(group.handouts().is_empty());
+    assert!(
+        [gateway, same, mac]
+            .iter()
+            .all(|id| group.gets(*id).is_none())
+    );
 }
 
 #[test]
@@ -287,7 +311,7 @@ fn an_own_build_goes_to_every_device_its_made_for_also_with_updates_off() {
     group.hands(same, Ended::Took);
     group.now_runs(same, "2.0.0-dev.8");
     assert_eq!(group.next(), None);
-    assert_eq!(group.step(mac), None, "it keeps what it has");
+    assert_eq!(group.gets(mac), None, "it keeps what it has");
 }
 
 #[test]
@@ -359,7 +383,7 @@ fn what_went_back_on_the_gateway_goes_nowhere_until_its_installed_again() {
     group.tells(gateway, Some(failed));
     group.now += 48 * HOUR;
     assert_eq!(group.next(), None);
-    assert_eq!(group.step(worker), None);
+    assert_eq!(group.gets(worker), None);
 
     let files = [LINUX];
     group.coming = Some(listed("2.0.0-dev.8", &files, None, group.now).with(&files));
@@ -421,7 +445,7 @@ fn with_updates_off_only_what_someone_asked_for_goes_out() {
     group.index.state.no_updates = true;
     group.gets_the_release("1.1.0");
     assert_eq!(group.next(), None);
-    assert_eq!(group.step(gateway), Some(Step::Ready));
+    assert!(matches!(group.gets(gateway), Some(Updating::Ready { .. })));
     assert_eq!(group.fleet().ask(worker), hand("1.1.0", Some(gateway)));
 
     group.asks_for(worker, "1.1.0");
@@ -461,7 +485,7 @@ fn a_device_thats_off_gets_it_once_its_back() {
     group.info(away).online = false;
     group.hands(here, Ended::Took);
     assert_eq!(group.next(), None);
-    assert_eq!(group.step(away), Some(Step::Waiting));
+    assert!(matches!(group.gets(away), Some(Updating::Waits { .. })));
     group.now += 1000 * HOUR;
     group.info(away).online = true;
     assert_eq!(group.next(), Some((away, "2.0.0-dev.8".into())));
@@ -478,12 +502,13 @@ fn one_that_fails_rests_longer_each_time_and_doesnt_hold_up_others() {
     group.hands(second, Ended::Took);
     let mut rests = vec![];
     for _ in 0..10 {
-        let shown = group.handouts()[&first].clone();
-        assert_eq!(shown.problem.as_deref(), Some("the disk is full"));
-        let again = shown.again_ms.unwrap();
+        let (why, again) = not_sent_there(&group, first);
+        assert_eq!(why, "the disk is full");
+        let again = again.unwrap();
         assert_eq!(group.fleet().next(), Next::Later(Some(again)));
         rests.push((again - group.now) / MINUTE);
         group.now = again;
+        assert_eq!(group.gets(first), waits("2.0.0-dev.8", None));
         group.hands(first, full());
     }
     assert_eq!(rests[..4], [10, 20, 40, 80]);
@@ -556,8 +581,8 @@ fn the_gateway_fetches_the_list_then_its_own_file_and_then_the_others() {
     assert_eq!(group.fleet().lacking(), Lacking::default());
     group.is_proven = true;
     assert!(group.fleet().lacking().list);
-    assert_eq!(group.step(gateway), Some(Step::Waiting));
-    assert_eq!(group.handouts()[&mac].after, Some(gateway));
+    assert_eq!(group.gets(gateway), waits("1.1.0", None));
+    assert_eq!(group.gets(mac), waits("1.1.0", Some(gateway)));
 
     group.coming = Some(release("1.1.0"));
     assert!(!group.fleet().lacking().list);
@@ -589,7 +614,7 @@ fn a_release_that_couldnt_be_fetched_says_why_and_can_be_asked_for() {
     let gateway = group.gateway;
     group.offers("1.1.0");
     group.index.state.no_updates = true;
-    assert_eq!(group.handouts().get(&gateway), None);
+    assert_eq!(group.gets(gateway), None);
     let doing = Doing {
         trouble: Some("couldn't reach meh.tools".into()),
         again_ms: Some(START + HOUR),
@@ -597,9 +622,9 @@ fn a_release_that_couldnt_be_fetched_says_why_and_can_be_asked_for() {
     };
     let key = Key::new(Kind::Builds, "");
     group.index.work.insert(key, doing);
-    let shown = group.handouts().remove(&gateway).unwrap();
-    assert_eq!(shown.problem.as_deref(), Some("couldn't reach meh.tools"));
-    assert_eq!(shown.again_ms, Some(START + HOUR));
+    let shown = not_sent_there(&group, gateway);
+    let why = "couldn't reach meh.tools".to_owned();
+    assert_eq!(shown, (why, Some(START + HOUR)));
     assert_eq!(group.fleet().ask(gateway), hand("1.1.0", None));
 }
 
@@ -608,10 +633,12 @@ fn whats_arriving_shows_on_the_gateway() {
     let mut group = Group::new("2.0.0-dev.7");
     let mac = group.worker(MAC, "2.0.0-dev.7");
     group.arriving = Some(("2.0.0-dev.8", "", 40));
-    let shown = group.handouts();
-    assert_eq!(shown[&group.gateway].step, Step::Arriving);
-    assert_eq!(shown[&group.gateway].percent, 40);
-    assert!(!shown.contains_key(&mac));
+    let arrives = Updating::Arriving {
+        version: "2.0.0-dev.8".into(),
+        percent: 40,
+    };
+    assert_eq!(group.gets(group.gateway), Some(arrives));
+    assert_eq!(group.gets(mac), None);
 }
 
 #[test]
@@ -628,8 +655,7 @@ fn a_file_the_gateway_turned_down_says_why_and_isnt_fetched_again() {
     });
     assert_eq!(group.fleet().lacking(), Lacking::default());
     assert_eq!(group.next(), None);
-    let shown = group.handouts().remove(&gateway).unwrap();
-    assert_eq!(shown.problem, Some(why.clone()));
+    assert_eq!(not_sent_there(&group, gateway), (why.clone(), None));
     assert_eq!(group.fleet().ask(gateway), Err(why));
 }
 
@@ -641,7 +667,7 @@ fn one_that_only_takes_releases_never_gets_an_own_build_but_does_get_a_release()
     running.follows_channels = false;
     group.running = Some(own("2.0.0-dev.8", &[LINUX]));
     assert_eq!(group.next(), None);
-    assert_eq!(group.step(first), None);
+    assert_eq!(group.gets(first), None);
     assert_eq!(group.blocked(first), Some(Blocked::OnlyTakesReleases));
     assert_eq!(group.blocked(group.gateway), None);
 
@@ -664,7 +690,7 @@ fn one_that_cant_be_replaced_is_left_alone() {
     let running = group.info(packaged).update.build.as_mut().unwrap();
     running.cant_be_replaced = true;
     assert_eq!(group.next(), None);
-    assert_eq!(group.step(packaged), None);
+    assert_eq!(group.gets(packaged), None);
     assert_eq!(group.blocked(packaged), Some(Blocked::CantReplaceItself));
     group.now_runs(packaged, "2.0.0-dev.8");
     assert_eq!(group.blocked(packaged), None, "it's the same build");

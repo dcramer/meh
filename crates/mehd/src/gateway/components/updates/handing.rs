@@ -2,8 +2,8 @@ use super::sets::Held;
 use crate::update::Offer;
 use meh_link::{
     api::{
-        Handout, Index, Step, WorkerInfo,
-        updates::{Blocked, NewVersion, Percent, UpdateState, Updates, Updating},
+        Index, WorkerInfo,
+        updates::{Again, Blocked, Failing, NewVersion, Percent, UpdateState, Updates, Updating},
         work::{Doing, Key, Kind},
     },
     build::{Build, Unfit},
@@ -133,6 +133,16 @@ impl Handed {
 
     fn is_asked(&self, version: Version) -> bool {
         self.asked.as_deref().and_then(read) == Some(version)
+    }
+}
+
+fn not_sent(version: String, why: String, again_ms: Option<u64>) -> Updating {
+    Updating::Failed {
+        version,
+        how: Failing::NotSent,
+        why,
+        again: again_ms.map(|at_ms| Again::At { at_ms }),
+        at_ms: None,
     }
 }
 
@@ -418,7 +428,6 @@ impl<'a> Fleet<'a> {
     pub fn states(&self) -> Updates {
         let workers = self.index.workers.keys().copied();
         let all = workers.filter_map(|id| {
-            let handout = self.handout(id);
             let blocked = || {
                 let is = Updating::Blocked {
                     by: self.blocked(id)?,
@@ -428,111 +437,94 @@ impl<'a> Fleet<'a> {
                     ..UpdateState::default()
                 })
             };
-            let state = UpdateState::of(self.index, id, handout.as_ref());
+            let state = UpdateState::of(self.index, id, self.gets(id));
             Some((id, state.or_else(blocked)?))
         });
         all.collect()
     }
 
-    fn handout(&self, id: DeviceId) -> Option<Handout> {
-        if self.info(id)?.update.is_proving {
-            return None;
-        }
-        let of = |version: &str, step| Handout {
-            version: version.to_owned(),
-            step,
-            ..Handout::default()
-        };
+    fn gets(&self, id: DeviceId) -> Option<Updating> {
+        let info = self.info(id).filter(|info| !info.update.is_proving)?;
         if let Some(version) = self.after_the_gateway(id).filter(|_| id != self.gateway) {
-            return Some(Handout {
+            return Some(Updating::Waits {
+                version: version.to_string(),
                 after: Some(self.gateway),
-                ..of(&version.to_string(), Step::Waiting)
+                again_ms: None,
             });
         }
         let Some((held, build)) = self.target(id) else {
             return self.on_its_way_here(id).or_else(|| self.list_waits(id));
         };
+        let version = build.version.clone();
         if let Some((_, percent)) = self.sending.filter(|(to, _)| *to == id) {
-            return Some(Handout {
-                percent,
-                ..of(&build.version, Step::Sending)
-            });
+            return Some(Updating::Sending { version, percent });
         }
         if self.has_it(id, &build) {
             return None;
         }
         if let Some(it) = self.turned_down.filter(|it| it.sum == build.sum) {
-            return Some(Handout {
-                problem: Some(it.why.clone()),
-                ..of(&build.version, Step::Waiting)
-            });
+            return Some(not_sent(version, it.why.clone(), None));
         }
         if !held.has(&build.file) {
             return self.file_waits(&build);
         }
-        let its = self.handed.get(&id).and_then(|it| it.tries.get(&build.sum));
-        let problem = its.and_then(|its| its.problem.clone());
         if !self.goes(id, held.set.version) {
-            return Some(Handout {
-                problem,
-                ..of(&build.version, Step::Ready)
+            return Some(Updating::Ready {
+                is_same_number: read(&info.update.release) == Some(held.set.version),
+                version,
             });
         }
+        let its = self.handed.get(&id).and_then(|it| it.tries.get(&build.sum));
         let again_ms = self.rests_until(id, &build);
+        let problem = its.and_then(|its| its.problem.clone());
+        if let Some(why) = problem.filter(|_| again_ms.is_some()) {
+            return Some(not_sent(version, why, again_ms));
+        }
         let in_line = self.sending.map(|(to, _)| to);
-        Some(Handout {
-            problem,
-            again_ms,
+        Some(Updating::Waits {
+            version,
             after: in_line.filter(|_| again_ms.is_none()),
-            ..of(&build.version, Step::Waiting)
+            again_ms,
         })
     }
 
-    fn on_its_way_here(&self, id: DeviceId) -> Option<Handout> {
+    fn on_its_way_here(&self, id: DeviceId) -> Option<Updating> {
         let (version, _, percent) = self.arriving.filter(|_| id == self.gateway)?;
         let is_installing = self.info(id)?.update.is_installing();
-        (!is_installing).then(|| Handout {
+        (!is_installing).then(|| Updating::Arriving {
             version: version.to_owned(),
-            step: Step::Arriving,
             percent,
-            ..Handout::default()
         })
     }
 
-    fn file_waits(&self, build: &Build) -> Option<Handout> {
+    fn file_waits(&self, build: &Build) -> Option<Updating> {
+        let version = build.version.clone();
         let arriving = self.arriving.filter(|(_, file, _)| *file == build.file);
-        if let Some((_, _, percent)) = arriving {
-            return Some(Handout {
-                version: build.version.clone(),
-                step: Step::Arriving,
-                percent,
-                ..Handout::default()
-            });
+        match arriving {
+            Some((_, _, percent)) => Some(Updating::Arriving { version, percent }),
+            None => self.fetch_waits(version),
         }
-        self.fetch_waits(&build.version)
     }
 
-    fn list_waits(&self, id: DeviceId) -> Option<Handout> {
+    fn list_waits(&self, id: DeviceId) -> Option<Updating> {
         let is_first = id == self.gateway && self.lacks_the_list();
         let version = self.offered_version().filter(|_| is_first)?;
-        self.fetch_waits(&version.to_string())
+        self.fetch_waits(version.to_string())
     }
 
-    fn fetch_waits(&self, version: &str) -> Option<Handout> {
+    fn fetch_waits(&self, version: String) -> Option<Updating> {
         let doing = self.fetching();
         let again_ms = doing.and_then(|doing| doing.again_ms);
         let problem = doing.and_then(|doing| doing.trouble.clone());
-        let problem = problem.filter(|_| again_ms.is_some());
-        let is_fetching = doing.is_some_and(|doing| doing.since_ms.is_some());
-        if self.index.state.no_updates && problem.is_none() && !is_fetching {
-            return None;
+        if let Some(why) = problem.filter(|_| again_ms.is_some()) {
+            return Some(not_sent(version, why, again_ms));
         }
-        Some(Handout {
-            version: version.to_owned(),
-            step: Step::Waiting,
+        let is_fetching = doing.is_some_and(|doing| doing.since_ms.is_some());
+        let goes = is_fetching || !self.index.state.no_updates;
+        goes.then_some(Updating::Waits {
+            version,
+            after: None,
             again_ms,
-            problem,
-            ..Handout::default()
         })
     }
 
