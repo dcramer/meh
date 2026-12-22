@@ -114,6 +114,12 @@ fn about(drawn: &Drawn) -> String {
     } else if drawn.pictures.len() > 1 {
         lines.push("The pictures go from top to bottom.".to_owned());
     }
+    if drawn.said.iter().any(|said| said.contains("frame-src")) {
+        lines.push(
+            "A frame in it stays blank, since nothing loads from an address. Put its page in srcdoc."
+                .to_owned(),
+        );
+    }
     if !drawn.said.is_empty() {
         lines.push("It said:".to_owned());
         lines.extend(drawn.said.iter().map(|said| format!("- {said}")));
@@ -149,6 +155,11 @@ mod tests {
             "700px wide and 320px tall.\nWhat's in it is 900px wide, so it scrolls sideways.\n\
              It said:\n- error: no such thing"
         );
+        let framed = Drawn {
+            said: vec!["error: it violates \"frame-src 'none'\"".to_owned()],
+            ..drawn(700, 320)
+        };
+        assert!(about(&framed).contains("Put its page in srcdoc."));
     }
 
     #[test]

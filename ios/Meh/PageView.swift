@@ -234,6 +234,7 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
     private static func allows(_ action: WKNavigationAction) -> Bool {
         guard let url = action.request.url, let target = action.targetFrame, !action.shouldPerformDownload else { return false }
         if target.isMainFrame { return url == address }
+        if url.absoluteString == "about:srcdoc" { return target.request.url?.scheme != "meh-app" }
         return url.scheme == "meh-app" && isOwn(action.sourceFrame)
     }
 
