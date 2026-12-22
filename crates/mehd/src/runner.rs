@@ -13,6 +13,7 @@ pub mod wire;
 
 pub use crate::mcp::Refusal;
 pub use crate::processes::Uses;
+pub use crate::terminal::Replay;
 pub use followed::Followed;
 pub use meh_screens::host::Used;
 pub use wire::*;
@@ -382,7 +383,7 @@ pub trait Runtime: Send + Sync {
     fn take_terminal_success(&self, _id: &str) -> bool {
         false
     }
-    fn replay_terminal<'a>(&'a self, _id: &'a str) -> Reply<'a, Option<(Vec<u8>, u64)>> {
+    fn replay_terminal<'a>(&'a self, _id: &'a str) -> Reply<'a, Option<Replay>> {
         Box::pin(async { Ok(None) })
     }
     fn write_terminal<'a>(&'a self, _id: &'a str, _bytes: Vec<u8>) -> Reply<'a, ()> {

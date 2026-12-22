@@ -253,6 +253,10 @@ impl Desk {
         InFolder::look(folder, |look| self.look_in_folder(thread, look)).await
     }
 
+    pub async fn package_in(&self, thread: ThreadId, folder: &str) -> Result<Package, String> {
+        self.is_in_folder(thread, folder).await?.package()
+    }
+
     pub async fn let_run(
         &self,
         thread: ThreadId,
@@ -267,7 +271,7 @@ impl Desk {
         let _changing = self.0.trials.changing.lock().await;
         let trying = self.worker().summary(thread).map_err(say)?.trying;
         let trying = trying.ok_or("nobody is trying it any more")?;
-        let package = self.is_in_folder(thread, &trying.folder).await?.package()?;
+        let package = self.package_in(thread, &trying.folder).await?;
         if package.mark() != mark {
             return Err("it changed while you looked. Look again".to_owned());
         }
@@ -382,7 +386,7 @@ impl Desk {
         thread: ThreadId,
         folder: &str,
     ) -> problem::Result<&'static str> {
-        let package = self.is_in_folder(thread, folder).await?.package()?;
+        let package = self.package_in(thread, folder).await?;
         Ok(match package.server()? {
             None => "",
             Some(Server::Service(_)) => {

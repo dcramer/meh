@@ -4,7 +4,7 @@ use super::wire::{
 use crate::{
     door::bind_unix,
     mcp::{self, Era, Hidden, Place, Refusal, Run, Words},
-    terminal::{Start as TerminalStart, Terminals},
+    terminal::{Replay, Start as TerminalStart, Terminals},
 };
 use axum::body::Bytes as Raw;
 use meh_link::{
@@ -293,7 +293,7 @@ impl LocalServices {
         self.terminals.has_succeeded(id)
     }
 
-    pub fn replay_terminal(&self, id: &str) -> Option<(Vec<u8>, u64)> {
+    pub fn replay_terminal(&self, id: &str) -> Option<Replay> {
         self.terminals.replay(id)
     }
 

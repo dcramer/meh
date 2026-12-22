@@ -1,0 +1,239 @@
+use super::{Button, CheckRow, Gate, GraphBox, Icon, PullRequestView, Row, Said, Standing, View};
+
+impl View {
+    pub fn in_words(&self) -> String {
+        match self {
+            Self::Column { children } => lines(children.iter().map(Self::in_words)),
+            Self::Heading { text } => format!("\n## {text}"),
+            Self::Text { text } | Self::Quiet { text } | Self::Markdown { text } => text.clone(),
+            Self::Facts { rows, .. } => {
+                lines(rows.iter().map(|(name, value)| format!("{name}: {value}")))
+            }
+            Self::Rows { rows, .. } => lines(rows.iter().map(row)),
+            Self::Graph { boxes } => lines(boxes.iter().map(|it| in_a_graph(it, boxes))),
+            Self::Diff { path, text } => format!("{path}\n{text}"),
+            Self::Code { path, text, line } => match line {
+                Some(line) => format!("{path}, at line {line}\n{text}"),
+                None => format!("{path}\n{text}"),
+            },
+            Self::Buttons { buttons } => all_buttons(buttons),
+            Self::Input {
+                placeholder,
+                button,
+                ..
+            } => format!("[{placeholder}] [{button}]"),
+            Self::Pick {
+                label,
+                choices,
+                chosen,
+                none,
+                detail,
+                ..
+            } => {
+                let its = choices.iter().find(|it| Some(&it.value) == chosen.as_ref());
+                let its = its.map(|it| it.label.as_str()).or(none.as_deref());
+                let all: Vec<_> = choices.iter().map(|it| it.label.as_str()).collect();
+                let picked = format!(
+                    "{label}: {} (of {})",
+                    its.unwrap_or("nothing chosen"),
+                    all.join(", ")
+                );
+                lines([picked, detail.clone().unwrap_or_default()])
+            }
+            Self::Bars {
+                label,
+                values,
+                first,
+                last,
+            } => {
+                let values: Vec<_> = values.iter().map(ToString::to_string).collect();
+                format!("{label}, {first} to {last}: {}", values.join(", "))
+            }
+            Self::Meter { label, percent } => format!("{label}: {percent:.0}%"),
+            Self::Shares { shares } => {
+                lines(shares.iter().map(|it| format!("{}: {}", it.label, it.says)))
+            }
+            Self::Table { head, rows } => {
+                let all = [head].into_iter().chain(rows);
+                lines(all.map(|cells| cells.join(" | ")))
+            }
+            Self::PullRequest(view) => pull_request(view),
+            Self::Terminal { .. } => "A terminal".to_owned(),
+            Self::Page { url } => match url {
+                Some(url) => format!("A web page at {url}"),
+                None => "No page is open".to_owned(),
+            },
+            Self::Nothing {
+                title,
+                text,
+                button,
+            } => {
+                let button = button.as_ref().map(in_brackets).unwrap_or_default();
+                lines([title.clone(), text.clone(), button])
+            }
+            Self::Unknown => "Something this version of meh doesn't know".to_owned(),
+        }
+    }
+}
+
+fn lines(all: impl IntoIterator<Item = String>) -> String {
+    let all: Vec<_> = all.into_iter().filter(|it| !it.is_empty()).collect();
+    all.join("\n")
+}
+
+fn beside(first: &str, more: &[String]) -> String {
+    let more: Vec<_> = more.iter().filter(|it| !it.is_empty()).cloned().collect();
+    match more.is_empty() {
+        true => first.to_owned(),
+        false => format!("{first} ({})", more.join(", ")),
+    }
+}
+
+fn indented(text: &str, by: usize) -> String {
+    let all = text.lines().map(|line| format!("{}{line}", " ".repeat(by)));
+    lines(all)
+}
+
+fn in_brackets(button: &Button) -> String {
+    format!("[{}]", button.label)
+}
+
+fn all_buttons(buttons: &[Button]) -> String {
+    let all: Vec<_> = buttons.iter().map(in_brackets).collect();
+    all.join(" ")
+}
+
+fn icon(icon: Icon) -> &'static str {
+    match icon {
+        Icon::Folder => "folder",
+        Icon::Passed => "passed",
+        Icon::Failed => "failed",
+        Icon::Running => "running",
+        Icon::Skipped => "skipped",
+        Icon::File | Icon::Person | Icon::Unknown => "",
+    }
+}
+
+fn row(row: &Row) -> String {
+    let counts = row.counts.map(|(more, less)| format!("+{more} -{less}"));
+    let thread = row.thread.as_ref().map(|id| format!("thread {id}"));
+    let about = [
+        row.icon.map(icon).unwrap_or_default().to_owned(),
+        row.detail.clone(),
+        row.says.clone(),
+        counts.unwrap_or_default(),
+        thread.unwrap_or_default(),
+    ];
+    let first = format!("- {}", beside(&row.title, &about));
+    let more = [
+        first,
+        indented(row.body.as_deref().unwrap_or_default(), 2),
+        indented(&all_buttons(&row.buttons), 2),
+    ];
+    indented(&lines(more), row.indent as usize * 2)
+}
+
+fn in_a_graph(it: &GraphBox, all: &[GraphBox]) -> String {
+    let above = it.below.as_ref().map(|below| {
+        let its = all.iter().find(|its| its.id().as_ref() == Some(below));
+        format!("below {}", its.map_or(below.as_str(), |its| &its.title))
+    });
+    let thread = it.thread.map(|id| format!("thread {id}"));
+    let about = [
+        it.detail.clone(),
+        above.unwrap_or_default(),
+        thread.unwrap_or_default(),
+    ];
+    format!("- {}", beside(&it.title, &about))
+}
+
+fn stands(standing: Standing) -> String {
+    let word = match standing {
+        Standing::Passed => "passed",
+        Standing::Failed => "failed",
+        Standing::Running => "running",
+        Standing::Waits => "waits",
+        Standing::Nothing => "",
+    };
+    word.to_owned()
+}
+
+fn check(check: &CheckRow) -> String {
+    let about = [stands(check.stands), check.url.clone().unwrap_or_default()];
+    format!("  - {}", beside(&check.name, &about))
+}
+
+fn gate(gate: &Gate) -> String {
+    let first = beside(&gate.name, &[stands(gate.stands), gate.says.clone()]);
+    let checks = gate.first.iter().chain(&gate.rest).map(check);
+    lines([format!("- {first}")].into_iter().chain(checks))
+}
+
+fn said(said: &Said) -> String {
+    let who = beside(&said.author, std::slice::from_ref(&said.about));
+    lines([format!("{who}:"), indented(&said.body, 2)])
+}
+
+fn pull_request(view: &PullRequestView) -> String {
+    let title = format!("#{} {}", view.is.number, view.title);
+    let about = [
+        title,
+        view.is.url.clone(),
+        view.trouble.clone().unwrap_or_default(),
+    ];
+    let gates = view.gates.iter().map(gate);
+    let more = [view.note.clone(), all_buttons(&view.buttons)];
+    let comments = view.comments.iter().map(said);
+    lines(about.into_iter().chain(gates).chain(more).chain(comments))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn words(view: serde_json::Value) -> String {
+        serde_json::from_value::<View>(view).unwrap().in_words()
+    }
+
+    #[test]
+    fn a_panel_reads_as_it_looks_without_its_author_doing_anything() {
+        let panel = json!({"view": "column", "children": [
+            {"view": "pick", "label": "Project", "chosen": 2, "choices": [
+                {"label": "web", "value": 1}, {"label": "api", "value": 2},
+            ]},
+            {"view": "heading", "text": "Failing"},
+            {"view": "rows", "rows": [
+                {"icon": "failed", "title": "ferry.test.ts", "detail": "2 of 9", "body": "expected 3\ngot 4",
+                 "buttons": [{"label": "Fix it", "action": {"does": "fix"}}]},
+                {"icon": "file", "title": "dock.ts", "counts": [3, 1], "indent": 1},
+            ]},
+            {"view": "table", "head": ["Page", "Time"], "rows": [["/", "1.2 s"]]},
+            {"view": "meter", "label": "Covered", "percent": 81.4},
+        ]});
+        assert_eq!(
+            words(panel),
+            "Project: api (of web, api)\n\
+             \n## Failing\n\
+             - ferry.test.ts (failed, 2 of 9)\n  expected 3\n  got 4\n  [Fix it]\n  \
+             - dock.ts (+3 -1)\n\
+             Page | Time\n/ | 1.2 s\n\
+             Covered: 81%"
+        );
+    }
+
+    #[test]
+    fn a_graph_says_what_is_below_what() {
+        let graph = json!({"view": "graph", "boxes": [
+            {"id": "a", "title": "Plan"},
+            {"id": "b", "below": "a", "title": "Build", "detail": "running"},
+        ]});
+        assert_eq!(words(graph), "- Plan\n- Build (running, below Plan)");
+    }
+
+    #[test]
+    fn what_a_newer_meh_draws_says_so() {
+        let newer = words(json!({"view": "hologram"}));
+        assert!(newer.contains("doesn't know"));
+    }
+}

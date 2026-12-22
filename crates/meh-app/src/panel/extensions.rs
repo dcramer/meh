@@ -1,12 +1,9 @@
 use crate::shell::Shell;
 use gpui_kit::App;
-use meh_client::{
-    extensions::{threads_below, threads_in},
-    link::Link,
-};
+use meh_client::{extensions::threads_in, link::Link};
 pub use meh_extensions::Thread as Known;
-use meh_extensions::{Ask, Call, Extension, GitHub, Project, Say, ThreadInList, ours};
-use meh_link::api::threads::LookInFolder;
+use meh_extensions::{Ask, Call, Extension, Project, Say, ThreadInList, ours};
+use meh_link::api::{threads::LookInFolder, threads_below};
 use meh_proto::{
     extension::{API, Kept, Package, is_experimental, is_own, name_of},
     folder::{Found, Watched},
@@ -470,12 +467,7 @@ impl Shell {
         let index = &self.hub.read(cx).index;
         let known = threads.into_iter().filter_map(|id| {
             let listed = index.threads.get(&id)?;
-            Some(ThreadInList {
-                id,
-                title: listed.summary.title.clone(),
-                parent: listed.summary.parent,
-                state: listed.status.is,
-            })
+            Some(ThreadInList::known(id, listed))
         });
         known.collect()
     }
@@ -489,7 +481,7 @@ impl Shell {
 
     pub fn subthreads_for(&self, it: &Extension, thread: ThreadId, cx: &App) -> Vec<ThreadInList> {
         match it.is.scopes.threads {
-            true => self.in_list(threads_below(&self.hub.read(cx).index, thread), cx),
+            true => self.in_list(threads_below(&self.hub.read(cx).index.threads, thread), cx),
             false => vec![],
         }
     }
@@ -498,7 +490,7 @@ impl Shell {
         let index = &self.hub.read(cx).index;
         let project = index.threads.get(&thread)?.project;
         Some(Lists {
-            below: self.in_list(threads_below(index, thread), cx),
+            below: self.in_list(threads_below(&index.threads, thread), cx),
             project: self.known_project(project, cx)?,
             threads: self.in_list(threads_in(index, project), cx),
         })
@@ -515,18 +507,7 @@ impl Shell {
     pub fn known(&self, thread: ThreadId, cx: &App) -> Option<Known> {
         let index = &self.hub.read(cx).index;
         let listed = index.threads.get(&thread)?;
-        let project = index.state.projects.get(&listed.project);
-        let repository = project.and_then(|project| project.on_github());
-        Some(Known {
-            id: thread,
-            title: listed.summary.title.clone(),
-            project: project.map(|it| it.name.clone()).unwrap_or_default(),
-            is_chat: project.is_some_and(|it| it.is_for_chats),
-            pull_request: listed.summary.pr.clone(),
-            github: repository.map(|repository| GitHub { repository }),
-            notes: listed.summary.notes.clone(),
-            choices: project.map(|it| it.choices.clone()).unwrap_or_default(),
-        })
+        Some(Known::known(thread, listed, &index.state))
     }
 }
 

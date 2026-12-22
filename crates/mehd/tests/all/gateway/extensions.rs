@@ -9,7 +9,12 @@ use meh_link::{
     client::Stream,
 };
 use meh_proto::extension::{CODE, Fix, InFolder, Kept, MANIFEST, Package, SERVERS, Tried, Works};
-use mehd::{desk::landlord::Desks, habitat::sandbox::Landlord as _, worker::Cleanup};
+use mehd::{
+    desk::landlord::Desks,
+    habitat::sandbox::Landlord as _,
+    runner::{CallContext, HostCall as _},
+    worker::Cleanup,
+};
 
 const TOY: &str = "own:toy";
 
@@ -398,6 +403,17 @@ async fn each_thing_a_server_has_open_is_a_screen_of_its_own() {
     assert_eq!(titles(&renamed), ["a 2 to-dos", "b Docs"]);
     let (mut screen, first) = remote.sees_a_page(thread).await;
     assert_eq!(first.bytes.0, b"\x89PNGa", "not what b shows");
+    let tools = Arc::new(Tools::new());
+    tools.connect(remote.desk.clone());
+    let (context, docs) = (CallContext::default(), json!({"panel": "Docs"}));
+    let read = tools.call(thread, context, "panel_read".to_owned(), docs);
+    let read = &read.await["content"];
+    let text = read[0]["text"].as_str().unwrap();
+    assert!(text.starts_with("Docs, as it is now."), "{text}");
+    assert_eq!(
+        (&read[1]["type"], &read[1]["data"]),
+        (&json!("image"), &json!("iVBOR2I="))
+    );
 
     let shut = next(renamed.at, "hide", json!({"id": "a"})).await;
     assert_eq!(titles(&shut), ["b Docs"]);

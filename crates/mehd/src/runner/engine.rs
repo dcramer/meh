@@ -698,12 +698,13 @@ impl Engine {
                 Ok(()) => RunnerReply::Ok,
                 Err(message) => RunnerReply::Error { message },
             },
-            RunnerRequest::ReplayTerminal { id } => RunnerReply::TerminalReplay {
-                replay: self
-                    .services
-                    .replay_terminal(&id)
-                    .map(|(bytes, end)| (meh_link::pairing::Bytes(bytes), end)),
-            },
+            RunnerRequest::ReplayTerminal { id } => {
+                let its = self.services.replay_terminal(&id);
+                RunnerReply::TerminalReplay {
+                    size: its.as_ref().and_then(|its| its.size),
+                    replay: its.map(|its| (meh_link::pairing::Bytes(its.bytes), its.end)),
+                }
+            }
             RunnerRequest::WriteTerminal { id, bytes } => {
                 match self.services.write_terminal(&id, bytes.0) {
                     Ok(()) => RunnerReply::Ok,

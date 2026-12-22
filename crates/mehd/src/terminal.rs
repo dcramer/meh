@@ -23,6 +23,13 @@ struct Kept {
     end: u64,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Replay {
+    pub bytes: Vec<u8>,
+    pub end: u64,
+    pub size: Option<(u16, u16)>,
+}
+
 type Listener = Arc<dyn Fn(&str, u64, &[u8]) + Send + Sync>;
 
 pub struct Terminals {
@@ -153,10 +160,18 @@ impl Terminals {
         self.succeeded.lock().unwrap().remove(id)
     }
 
-    pub fn replay(&self, id: &str) -> Option<(Vec<u8>, u64)> {
-        let kept = self.open.lock().unwrap().get(id)?.kept.clone();
+    pub fn replay(&self, id: &str) -> Option<Replay> {
+        let (kept, size) = {
+            let open = self.open.lock().unwrap();
+            let terminal = open.get(id)?;
+            (terminal.kept.clone(), terminal.size)
+        };
         let kept = kept.lock().unwrap();
-        Some((kept.bytes.iter().copied().collect(), kept.end))
+        Some(Replay {
+            bytes: kept.bytes.iter().copied().collect(),
+            end: kept.end,
+            size: Some(size),
+        })
     }
 
     pub fn write(&self, id: &str, bytes: Vec<u8>) -> Result<(), String> {
@@ -248,7 +263,12 @@ mod tests {
         let mut seen = String::new();
         until(&mut seen, "24 80");
         assert!(seen.contains("hi there"));
-        let (replay, end) = terminals.replay("t").unwrap();
+        let Replay {
+            bytes: replay,
+            end,
+            size,
+        } = terminals.replay("t").unwrap();
+        assert_eq!(size, Some((24, 80)));
         assert!(
             replay.starts_with(seen.as_bytes()),
             "the same for a late app"

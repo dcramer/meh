@@ -1,4 +1,5 @@
 mod config;
+mod known;
 mod strip;
 mod together;
 mod wall;

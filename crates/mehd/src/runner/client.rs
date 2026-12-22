@@ -1,9 +1,9 @@
 use super::{
     Attached, AttachedScript, AttachedSession, CallContext, CloseOutcome, CloseWhen, DurableOutput,
     Followed, HostCall, InterruptOutcome, LocalServerSpec, NoAnswer, NotSent, NumberedOutput,
-    ProgramMatch, RunId, RunningScript, Runtime, ScriptId, Session, SessionOutput, StartOutcome,
-    StartResult, StartScript, StartSession, StartedLocalServer, StartedSession, TerminalSpec,
-    scripts,
+    ProgramMatch, Replay, RunId, RunningScript, Runtime, ScriptId, Session, SessionOutput,
+    StartOutcome, StartResult, StartScript, StartSession, StartedLocalServer, StartedSession,
+    TerminalSpec, scripts,
     server::{agent_socket, cleanup_files, runner_socket},
     starting::{New, OnHost, Starts},
     transport::Connection,
@@ -2240,7 +2240,7 @@ impl Runtime for Arc<Runners> {
         true
     }
 
-    fn replay_terminal<'a>(&'a self, id: &'a str) -> Reply<'a, Option<(Vec<u8>, u64)>> {
+    fn replay_terminal<'a>(&'a self, id: &'a str) -> Reply<'a, Option<Replay>> {
         Box::pin(async move {
             let conn = {
                 let state = self.state.lock().unwrap();
@@ -2259,8 +2259,12 @@ impl Runtime for Arc<Runners> {
                 })
                 .await
             {
-                Ok(RunnerReply::TerminalReplay { replay }) => {
-                    Ok(replay.map(|(bytes, end)| (bytes.0, end)))
+                Ok(RunnerReply::TerminalReplay { replay, size }) => {
+                    Ok(replay.map(|(bytes, end)| Replay {
+                        bytes: bytes.0,
+                        end,
+                        size,
+                    }))
                 }
                 _ => Ok(None),
             }

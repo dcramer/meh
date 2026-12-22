@@ -1,6 +1,8 @@
+mod extension;
 mod info;
 pub mod preview;
 pub mod pull_request;
+pub mod reading;
 mod terminal;
 
 use crate::{adapter::Reply, desk::Desk};
@@ -25,6 +27,9 @@ pub trait Panel: Sync {
         Some(tab)
     }
     fn act<'a>(&'a self, context: Context<'a>, action: Value) -> Reply<'a, Shown, Failure>;
+    fn read<'a>(&'a self, context: Context<'a>) -> Reply<'a, String, Failure> {
+        Box::pin(async move { Ok(self.act(context, Value::Null).await?.view.in_words()) })
+    }
 }
 
 const ALL: [&dyn Panel; 4] = [

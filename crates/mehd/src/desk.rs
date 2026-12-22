@@ -54,7 +54,7 @@ use crate::{
     processes::Environment,
     proxy::{self, Proxy},
     repository::{self, Toward},
-    runner::{Cloud, Followed, Runtime, ServerInventory},
+    runner::{Cloud, Followed, Replay, Runtime, ServerInventory},
     search_path,
     secrets::Hears,
     service,
@@ -1793,7 +1793,7 @@ impl Desk {
     ) -> Result<Option<TerminalChunk>, String> {
         match action {
             TerminalAction::Read => {
-                let (bytes, end) = self
+                let Replay { bytes, end, .. } = self
                     .0
                     .runtime
                     .replay_terminal(&id)

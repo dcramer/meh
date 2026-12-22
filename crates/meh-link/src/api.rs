@@ -297,6 +297,16 @@ pub fn family(all: &Threads, thread: ThreadId) -> Vec<ThreadId> {
     )
 }
 
+pub fn threads_below(all: &Threads, thread: ThreadId) -> Vec<ThreadId> {
+    let is_archived = |id| {
+        let its = all.get(&id);
+        its.is_some_and(|its| its.summary.archived.is_some())
+    };
+    let mut below = family(all, thread);
+    below.retain(|id| is_archived(*id) == is_archived(thread));
+    below
+}
+
 pub fn read_with(index: &Index, thread: ThreadId) -> Vec<(ThreadId, u64)> {
     let has_news = |id: &ThreadId| {
         let news = index.notifications.unread.get(id);
@@ -1408,7 +1418,7 @@ mod tests {
                 saw: BTreeSet::new(),
                 id: None,
                 content,
-                from: None
+                from: None,
             }
         );
     }

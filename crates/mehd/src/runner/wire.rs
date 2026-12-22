@@ -709,6 +709,8 @@ pub enum RunnerReply {
     },
     TerminalReplay {
         replay: Option<(Bytes, u64)>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        size: Option<(u16, u16)>,
     },
     Bool {
         value: bool,
@@ -1621,6 +1623,14 @@ mod tests {
             r#"{"reply":"terminal_replay","replay":["aGk=",2]}"#,
             &RunnerReply::TerminalReplay {
                 replay: Some((Bytes(b"hi".to_vec()), 2)),
+                size: None,
+            },
+        );
+        assert_wire_json(
+            r#"{"reply":"terminal_replay","replay":["aGk=",2],"size":[24,80]}"#,
+            &RunnerReply::TerminalReplay {
+                replay: Some((Bytes(b"hi".to_vec()), 2)),
+                size: Some((24, 80)),
             },
         );
         assert_wire_json(

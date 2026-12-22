@@ -16,6 +16,7 @@ use crate::{
     mcp::Refusal,
     names::{self, Named},
     new_thread, now_ms,
+    panels::reading,
     problem::{self, Exit, Problem},
     runner::{CallContext, CallId, HostCall, SessionSetup},
     store::SavedToolCall,
@@ -553,6 +554,7 @@ impl Tools {
                     .map_err(say)?;
                 Ok(reply)
             }
+            "panel_list" => Ok(reading::list(desk, thread).await),
             "extension_try" => {
                 if replayed {
                     return Err(Problem::from(REPLAYED_MAY_HAVE_HAPPENED));
@@ -601,6 +603,9 @@ impl Tools {
         let turn = turn.and_then(|desk| desk.worker().traceparent(thread));
         let span = traced::mcp("server", "tools/call", Some(name), turn.as_deref());
         let run = async {
+            if name == "panel_read" {
+                return reading::read(self.desk()?, thread, read(arguments)?).await;
+            }
             if name == "html_check" {
                 return html::check(self.desk()?, thread, read(arguments)?).await;
             }

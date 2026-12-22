@@ -510,6 +510,20 @@ pub const TOOLS: &[Tool] = &[
         before: &[renamed("preview")],
     },
     Tool {
+        name: "panel_list",
+        about: "List the panels beside the conversation, such as the terminal, live screens and what \
+                extensions show",
+        arguments: &[],
+        before: &[],
+    },
+    Tool {
+        name: "panel_read",
+        about: "See a panel beside the conversation as the person does. Use it when they say this or \
+                here and you can't tell what they mean.",
+        arguments: &[text("panel", "Its name, from panel_list").required()],
+        before: &[],
+    },
+    Tool {
         name: "extension_try",
         about: "Put a panel you write beside this thread, for when they want one or an extension \
                 for meh. The first call makes a working one to change, and says how. Later ones say \

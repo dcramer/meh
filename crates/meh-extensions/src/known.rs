@@ -1,0 +1,31 @@
+use crate::{GitHub, Thread, ThreadInList};
+use meh_link::{api::Listed, shared::State};
+use meh_proto::id::ThreadId;
+
+impl Thread {
+    pub fn known(id: ThreadId, listed: &Listed, state: &State) -> Self {
+        let project = state.projects.get(&listed.project);
+        let repository = project.and_then(|project| project.on_github());
+        Self {
+            id,
+            title: listed.summary.title.clone(),
+            project: project.map(|it| it.name.clone()).unwrap_or_default(),
+            is_chat: project.is_some_and(|it| it.is_for_chats),
+            pull_request: listed.summary.pr.clone(),
+            github: repository.map(|repository| GitHub { repository }),
+            notes: listed.summary.notes.clone(),
+            choices: project.map(|it| it.choices.clone()).unwrap_or_default(),
+        }
+    }
+}
+
+impl ThreadInList {
+    pub fn known(id: ThreadId, listed: &Listed) -> Self {
+        Self {
+            id,
+            title: listed.summary.title.clone(),
+            parent: listed.summary.parent,
+            state: listed.status.is,
+        }
+    }
+}

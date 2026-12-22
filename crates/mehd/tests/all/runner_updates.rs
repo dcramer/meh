@@ -1081,7 +1081,7 @@ async fn local_mcp_server_and_terminal_survive_mehd_detach_and_reattach() {
         .unwrap()
         .unwrap();
     assert!(
-        String::from_utf8_lossy(&replay.0).contains("READY_ONE"),
+        String::from_utf8_lossy(&replay.bytes).contains("READY_ONE"),
         "replay should retain pre-restart output"
     );
     runners2
@@ -2998,6 +2998,9 @@ async fn who_watches_a_screen_slowly_skips_ahead_and_holds_nobody_up() {
     calls("show", json!({"picture": "a", "title": "a", "video": true})).await;
     let is_there = async || runtime.has_screen(thread, "toy", "a");
     meh_testing::until(is_there, |is_there| *is_there).await;
+    let looks = runtime.follow_screen(thread, "toy", "a", false).await;
+    let seen = looks.ok().unwrap().first_picture().await.unwrap();
+    assert_eq!(seen.bytes.0, b"a");
     let follows = async || {
         let followed = runtime.follow_screen(thread, "toy", "a", true).await;
         let followed = followed.ok().unwrap();

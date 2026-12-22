@@ -1,8 +1,17 @@
-use crate::place::{Place, until_heard};
+use crate::{
+    asks::{Asks, change},
+    place::{Place, until_heard},
+};
+use meh_link::{
+    api::{terminals::TypeInTerminal, threads::UsePanel},
+    pairing::Bytes,
+};
 use meh_proto::{
     content::{Block, Data},
     event::{EventKind, SubthreadEnd},
+    extension::Package,
     thread::Mark,
+    ui::View,
 };
 use serde_json::json;
 
@@ -300,4 +309,65 @@ async fn a_thread_in_a_sandbox_only_reaches_others_in_one() {
     is_in_one(race_id);
     let seen = place.use_tool(&own, "thread_list", everyone);
     assert!(seen.contains("\"Race\""), "{seen}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_reads_any_panel_beside_its_thread() {
+    let place = Place::with_a_gateway().await.with_a_project().await;
+    let race = place.start_a_thread("Fix the race", "Race").await;
+    place.until_in_a_turn(race).await;
+    let own = place.key_of_the_last_thread();
+    let names = || place.use_tool(&own, "panel_list", json!({}));
+    let reads = |name: &str| place.use_tool(&own, "panel_read", json!({"panel": name}));
+
+    let seen = names();
+    assert!(
+        seen.contains("Terminal") && seen.contains("Files"),
+        "{seen}"
+    );
+    assert!(reads("terminal").contains("No shell is running here"));
+
+    let opens = UsePanel {
+        thread: race,
+        panel: "terminal".to_owned(),
+        action: json!(null),
+    };
+    let shown = place.person().ask(opens).await.unwrap();
+    let View::Terminal { terminal } = shown.view else {
+        panic!("{shown:?}");
+    };
+    let types = TypeInTerminal {
+        device: place.index().await.threads[&race].worker,
+        terminal,
+        bytes: Bytes(b"echo $((6 * 7)) tests failed\n".to_vec()),
+    };
+    place.person().ask(types).await.unwrap();
+    let prints = async || reads("Terminal");
+    meh_testing::until(prints, |seen| seen.contains("\n42 tests failed")).await;
+
+    let manifest = json!({
+        "name": "notes",
+        "description": "Notes",
+        "extensions": {"tools.meh": {"api": 1, "panel": {"name": "Field notes", "icon": "file"}}},
+    });
+    let code = r#"
+        import { extension, ui } from "meh";
+        export default extension({
+            async panel(thread) {
+                return ui.column(ui.heading(thread.title), ui.text("Day 1"));
+            },
+        });
+    "#;
+    let notes = Package::new(manifest.to_string(), code);
+    change(place.person(), [Asks::Extension(notes)]).await;
+    let is_there = |seen: &String| seen.contains("Day 1");
+    let seen = meh_testing::until(async || reads("field notes"), is_there).await;
+    assert!(seen.contains("Race"), "{seen}");
+    assert!(names().contains("Field notes"));
+    let unknown = reads("Weather");
+    assert!(
+        unknown.starts_with("no panel here is called Weather"),
+        "{unknown}"
+    );
+    assert!(unknown.contains("Field notes"), "{unknown}");
 }

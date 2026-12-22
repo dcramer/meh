@@ -12,7 +12,6 @@ use meh_link::{
     api::{
         Index,
         extensions::{GetOfferedExtensions, OfferedExtension, OfferedExtensions},
-        family,
     },
     shared::{GITHUB, State},
 };
@@ -164,16 +163,6 @@ pub fn threads_in(index: &Index, project: ProjectId) -> Vec<ThreadId> {
     open
 }
 
-pub fn threads_below(index: &Index, thread: ThreadId) -> Vec<ThreadId> {
-    let is_archived = |id: &ThreadId| {
-        let listed = index.threads.get(id);
-        listed.is_some_and(|listed| listed.summary.archived.is_some())
-    };
-    let mut below = family(&index.threads, thread);
-    below.retain(|id| is_archived(id) == is_archived(&thread));
-    below
-}
-
 pub fn to_recommend(index: &Index, known: &OfferedExtensions) -> Vec<OfferedExtension> {
     let could_run = |offer: &&OfferedExtension| match offer.needs.as_deref() {
         None => true,
@@ -201,6 +190,7 @@ mod tests {
         api::{
             WorkerInfo,
             extensions::{Check, ExtensionThere, ExtensionsThere},
+            threads_below,
         },
         keys::DeviceKey,
         pairing::DeviceKind,
@@ -320,9 +310,9 @@ mod tests {
             threads_in(index, bench.project),
             [left, new, old, cart, load]
         );
-        assert_eq!(threads_below(index, old), [cart, load]);
-        assert_eq!(threads_below(index, over), [], "it isn't archived");
-        assert_eq!(threads_below(index, new), []);
+        assert_eq!(threads_below(&index.threads, old), [cart, load]);
+        assert_eq!(threads_below(&index.threads, over), [], "it isn't archived");
+        assert_eq!(threads_below(&index.threads, new), []);
     }
 
     #[test]

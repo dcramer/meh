@@ -1,8 +1,8 @@
 use super::{
     Attached, CallContext, CallId, Followed, HostCall, Inventory, LOCALHOST, LocalServerSpec,
-    NO_SANDBOX, NoAnswer, ProgramMatch, Refusal, RunId, RunningScript, Runtime, StartResult,
-    StartScript, StartSession, StartedLocalServer, TerminalSpec, Used, Uses, client::Runners,
-    starting::Starts,
+    NO_SANDBOX, NoAnswer, ProgramMatch, Refusal, Replay, RunId, RunningScript, Runtime,
+    StartResult, StartScript, StartSession, StartedLocalServer, TerminalSpec, Used, Uses,
+    client::Runners, starting::Starts,
 };
 use crate::{
     adapter::{Reply, Work},
@@ -672,7 +672,7 @@ impl Runtime for Arc<Everywhere> {
             .is_ok_and(|its| its.take_terminal_success(id))
     }
 
-    fn replay_terminal<'a>(&'a self, id: &'a str) -> Reply<'a, Option<(Vec<u8>, u64)>> {
+    fn replay_terminal<'a>(&'a self, id: &'a str) -> Reply<'a, Option<Replay>> {
         Box::pin(async move { self.named(id)?.replay_terminal(id).await })
     }
 

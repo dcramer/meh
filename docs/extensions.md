@@ -4,18 +4,19 @@
 change starts there, and tests run its example. This is what was decided, and what bites. The plan, the research and what
 was measured are in [#313](https://github.com/dcramer/meh/issues/313).
 
-A **view** runs in the desktop app behind a wall, and a **program** runs as you on the device of the thread that uses it. The
-gateway runs neither, but it keeps an extension's **account**, calls its **server at an address**, passes on what its
-**commands** ask, reads for its **settings** and a **page of the account**, and sends threads where those say.
+A **view** runs behind a wall, in the desktop app and, when an agent reads the panel, on the thread's device. A
+**program** runs as you on the device of the thread that uses it. The gateway runs neither, but it keeps an extension's
+**account**, calls its **server at an address**, passes on what its **commands** ask, reads for its **settings** and a
+**page of the account**, and sends threads where those say.
 
 ## Decided
 
 - **An extension adds to the app and never changes how an agent runs.** No say in a tool call, a prompt or a message.
-- **Its code is TypeScript in QuickJS in WebAssembly, in the desktop app.** `scripts/engine.sh` builds `engine.wasm` again
+- **Its code is TypeScript in QuickJS in WebAssembly.** `scripts/engine.sh` builds `engine.wasm` again
   after a change to `engine/`. An extension is only text and has no build step.
 - **It draws with a `View`,** in meh's own parts and colours. A part this meh doesn't know says to update meh.
-- **It only watches.** What sends, starts or keeps something works only after a click, so two open apps never act twice.
-  No timers, and nothing when every app is closed.
+- **It only watches.** What sends, starts or keeps something works only after a click, so two open apps never act twice, and an
+  agent that reads a panel does nothing with it. No timers. When every app is closed, only an agent's read runs it.
 - **A hook goes in when something real needs it,** and none needs a handler: what an extension read is looked at again,
   and it's drawn again when that's different. A closed panel asks for nothing.
 - **Its code has no network, no files and no sign-in.** The gateway sends an account's token to the hosts in the manifest,
@@ -37,8 +38,9 @@ gateway runs neither, but it keeps an extension's **account**, calls its **serve
 - **A program it brings runs as you.** So its exact command is shown, `npx` and the like need an exact
   version, it gets no variables of its own, and any update of one that isn't from meh waits for a yes.
 - **`say` reaches an agent,** which has no sandbox. A new version that isn't from meh waits for a yes.
-- **What strangers write** reaches an agent only after a click. `ui.markdown` and `visible()` show what would be sent, but
-  nothing makes an extension use them.
+- **What strangers write** reaches an agent when it reads a panel with `panel_read`, marked as something to look at and not a
+  request. That's only a mark. Otherwise it takes a click: `ui.markdown` and `visible()` show what would be sent, but nothing
+  makes an extension use them.
 
 **You agree to a hash.** Whoever adds or runs one sends the mark of the files it showed, and it's refused if they're
 different by then. For one you're trying, the worker keeps a copy of what you agreed to and runs only that.

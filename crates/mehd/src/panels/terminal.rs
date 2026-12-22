@@ -1,3 +1,5 @@
+mod on_screen;
+
 use super::{Context, Panel, show};
 use crate::{
     adapter::Reply,
@@ -46,6 +48,18 @@ impl Panel for Terminal {
                 })
                 .await?;
             Ok(show(View::Terminal { terminal: id }))
+        })
+    }
+
+    fn read<'a>(&'a self, context: Context<'a>) -> Reply<'a, String, Failure> {
+        Box::pin(async move {
+            let id = terminal_of(context.thread);
+            let replay = context.desk.runtime().replay_terminal(&id).await?;
+            let Some(replay) = replay else {
+                return Ok("No shell is running here".to_owned());
+            };
+            let on_screen = meh_telemetry::blocking(move || on_screen::read(&replay));
+            Ok(on_screen.await.map_err(say)?)
         })
     }
 }

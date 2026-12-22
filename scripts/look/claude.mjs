@@ -331,6 +331,13 @@ async function turn(run, words, handover) {
       await say('The log says that `add` subtracts.');
       return end();
     }
+    if (what === 'sees') {
+      const panel = /\bsees ([\w ]+)/i.exec(words)?.[1];
+      const { content } = await (panel ? tool('panel_read', { panel }) : tool('panel_list', {}));
+      const said = content.map((it) => it.text ?? `A picture, ${it.mimeType}`).join('\n');
+      await say(`\`\`\`\n${said}\n\`\`\``);
+      return end();
+    }
     if (what === 'gives') {
       const here = folders.get(run);
       writeFileSync(join(here, 'failures.log'), 'add(1, 2) gave -1\nadd(2, 2) gave 0\n');

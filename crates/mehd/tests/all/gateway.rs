@@ -513,7 +513,7 @@ impl Runtime for Echoes {
     fn take_terminal_success(&self, id: &str) -> bool {
         self.services().services.take_terminal_success(id)
     }
-    fn replay_terminal<'a>(&'a self, id: &'a str) -> Reply<'a, Option<(Vec<u8>, u64)>> {
+    fn replay_terminal<'a>(&'a self, id: &'a str) -> Reply<'a, Option<mehd::runner::Replay>> {
         let services = self.services().services.clone();
         Box::pin(async move { Ok(services.replay_terminal(id)) })
     }

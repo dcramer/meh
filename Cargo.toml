@@ -97,6 +97,7 @@ clap = { version = "4", features = ["derive"] }
 toml = { version = "1", default-features = false, features = ["parse", "serde"] }
 prost = { version = "0.14", default-features = false, features = ["derive", "std"] }
 portable-pty = "0.9"
+alacritty_terminal = "0.26"
 shlex = "2"
 jiff = "1"
 percent-encoding = "2"
