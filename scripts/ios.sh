@@ -105,6 +105,17 @@ app_store() {
   export APPLE_KEY_ID APPLE_ISSUER APPLE_KEY_PATH
 }
 
+give_entitlements() {
+  for bundle in "$1"/PlugIns/*.appex "$1"; do
+    name=$(basename "${bundle%.*}")
+    wanted=ios/$name/$name.entitlements
+    [ -f "$wanted" ] || fail "there's no $wanted, so the export couldn't sign $name with what it needs"
+    sed "s/\$(AppIdentifierPrefix)/$team./g" "$wanted" > "$release/$name.entitlements"
+    codesign --force --sign - --entitlements "$release/$name.entitlements" "$bundle" 2> "$release/codesign.log" ||
+      { cat "$release/codesign.log" >&2; fail "couldn't give $name its entitlements"; }
+  done
+}
+
 take_slot() {
   pool=$1 count=$2
   shift 2
@@ -423,7 +434,6 @@ project, choose this phone and build once, so Xcode makes one"
       *-dev.*) MEH_BUILT_FOR=nightly ;;
       *) MEH_BUILT_FOR=production ;;
     esac
-    ! grep -qi entitlements ios/project.yml || fail "the archive isn't signed, so the app would lose its entitlements at the export"
     git merge-base --is-ancestor HEAD refs/remotes/origin/main ||
       fail "this isn't on GitHub's main, and testers couldn't go on from it. Push it, or git fetch"
     . scripts/built-in.sh
@@ -447,9 +457,10 @@ Or go without, with MEH_SENTRY_DSN=none"
       make_project
       take_slot builds 3 xcodebuild archive -quiet -project ios/Meh.xcodeproj -scheme Meh -configuration Release \
         -destination 'generic/platform=iOS' -archivePath "$release/Meh.xcarchive" -derivedDataPath "$release/derived" \
-        -packageAuthorizationProvider netrc ARCHS=arm64 CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM="$team" \
+        -packageAuthorizationProvider netrc ARCHS=arm64 CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM="$team" AppIdentifierPrefix="$team." \
         CURRENT_PROJECT_VERSION="$apple_build" MEH_BUNDLE=tools.meh.phone MEH_PHONE_LIBRARY="$library" \
         > "$release/archive.log" 2>&1 || { grep -E 'error:' "$release/archive.log" >&2; fail "it doesn't archive. All of it is in $release/archive.log"; }
+      give_entitlements "$release/Meh.xcarchive/Products/Applications/Meh.app"
       if [ "$MEH_SENTRY_DSN" != none ]; then
         SENTRY_ORG=meh-21 SENTRY_PROJECT=meh scripts/upload-symbols.sh "$release/Meh.xcarchive/dSYMs" ||
           fail "Sentry didn't get the debug files, so nothing was uploaded to Apple. Sign in with: npx sentry@4.9.0 auth login"

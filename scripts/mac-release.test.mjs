@@ -603,7 +603,15 @@ test('ios.sh testflight signs for the team that has the app, with the .p8 from t
     await writeProgram(
       join(bin, 'xcodebuild'),
       `printf 'xcodebuild %s\\n' "$*" >> "${logFile}"
-exit 0`,
+[ "$1" = archive ] || exit 0
+while [ "$1" != -archivePath ]; do shift; done
+mkdir -p "$2/Products/Applications/Meh.app/PlugIns/MehPush.appex"`,
+    );
+    await writeProgram(
+      join(bin, 'codesign'),
+      `for last; do :; done
+while [ "$1" != --entitlements ]; do [ "$1 $2" != '--sign -' ] || how='ad hoc'; shift; done
+echo "signed $(basename "$last") $how with $(tr -d '\\n\\t' < "$2")" >> "${logFile}"`,
     );
 
     const env = {
@@ -623,8 +631,13 @@ exit 0`,
     const offered = new RegExp(`^node scripts/ios-testflight\\.mjs offer ${name.replaceAll('.', '\\.')} 42 .* for nightly with IOSKEY1234$`, 'm');
     assert.match(calls, offered);
     assert.match(calls, /xcodebuild archive .* -packageAuthorizationProvider netrc /);
-    assert.match(calls, /xcodebuild archive .* CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM=GYRQ5A56S5 /, 'signing it would make a new certificate on every Mac that has none');
+    assert.match(calls, /xcodebuild archive .* CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM=GYRQ5A56S5 AppIdentifierPrefix=GYRQ5A56S5\. /, 'signing it would make a new certificate on every Mac that has none');
     assert.doesNotMatch(calls, /xcodebuild archive .*-allowProvisioningUpdates/);
+    const steps = calls.split('\n').map((line) => line.match(/^(xcodebuild archive|signed \S+ ad hoc|xcodebuild -exportArchive)/)?.[1]).filter(Boolean);
+    assert.deepEqual(steps, ['xcodebuild archive', 'signed MehPush.appex ad hoc', 'signed Meh.app ad hoc', 'xcodebuild -exportArchive'], 'the export signs with the entitlements it finds, and what is inside goes first');
+    assert.match(calls, /^signed Meh\.app .*<key>aps-environment<\/key>/m);
+    for (const its of ['MehPush.appex', 'Meh.app']) assert.match(calls, new RegExp(`^signed ${its} .*<string>GYRQ5A56S5\\.tools\\.meh\\.phone</string>`, 'm'));
+    assert.doesNotMatch(calls, /AppIdentifierPrefix\)/);
     assert.match(calls, /xcodebuild -exportArchive .* -authenticationKeyPath .*AuthKey_IOSKEY1234\.p8 -authenticationKeyID IOSKEY1234 -authenticationKeyIssuerID 11111111-2222-3333-4444-555555555555/);
 
     await rm(logFile);
