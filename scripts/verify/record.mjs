@@ -30,7 +30,7 @@ const NEEDS_A_RELEASE_BEFORE = ['update', 'mac-update'];
 export const sumOf = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
 export const sumsIn = (folder) => Object.fromEntries(readdirSync(folder).filter((name) => name !== 'build').sort().map((name) => [name, sumOf(join(folder, name))]));
 
-export const listedIn = (text) => new Map(text.trim().split('\n').slice(1).map((line) => line.split(/\s+/)).map(([sum, name]) => [name, sum]));
+export const listedIn = (text) => new Map([...text.matchAll(/^([0-9a-f]{64}) {2}(\S+)/gm)].map(([, sum, name]) => [name, sum]));
 export const isAsListed = (folder, sums) => {
   const listed = listedIn(readFileSync(join(folder, 'release.txt'), 'utf8'));
   const wrong = [...listed].filter(([name, sum]) => sums[name] !== sum).map(([name]) => name);

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { isAsListed, sumsIn } from "./verify/record.mjs";
 
 const SCRIPTS = fileURLToPath(new URL(".", import.meta.url));
 const CHIP = process.arch === "arm64" ? "arm64" : "x64";
@@ -109,6 +110,9 @@ test("a release lists the sum and size of each file", async () => {
   assert.match([build, commit, isFor, itsKey].join("\n"), /^build \d+\ncommit [0-9a-f]{40}\nfor production\nkey \S+$/);
   const { size } = await stat(join(await signed(), MEHD));
   assert.match(listed[0], new RegExp(`^[0-9a-f]{64}  ${MEHD}  ${size}$`));
+  const release = await signed();
+  isAsListed(release, sumsIn(release));
+  assert.throws(() => isAsListed(release, { ...sumsIn(release), [MEHD]: "another" }), new RegExp(`lists another ${MEHD}, so`));
 });
 
 test("why mehd doesn't start is said", async () => {

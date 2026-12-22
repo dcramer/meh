@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { BUILDS } from '../../web/site/src/download.js';
+import { listedIn } from './record.mjs';
 
 const SITE = 'https://meh.tools';
 const PROGRAMS = { mac: 'dmg', windows: 'exe' };
@@ -33,10 +34,7 @@ export async function site({ check, release: { version }, notice, sums }) {
     await isThe('/install', sums.install, 'install command');
     await isThe(`/releases/${version}/release.txt`, sums['release.txt'], 'list of files');
     const list = await (await get(`/releases/${version}/release.txt`)).text();
-    for (const line of list.trim().split('\n').filter((line) => line.includes('  '))) {
-      const [sum, name] = line.split('  ');
-      files.set(name, sum);
-    }
+    for (const [name, sum] of listedIn(list)) files.set(name, sum);
   });
   await check('Every file arrives from meh.tools as it was verified', async () => {
     if (!files.size) throw new Error("the list of files isn't the right one");
