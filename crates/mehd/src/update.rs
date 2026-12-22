@@ -597,6 +597,16 @@ impl Updates {
     }
 }
 
+pub async fn pass_on_each(
+    mut notice: watch::Receiver<Option<Notice>>,
+    heed: impl Fn(Option<Notice>),
+) {
+    while notice.changed().await.is_ok() {
+        let new = notice.borrow_and_update().clone();
+        heed(new);
+    }
+}
+
 async fn put_in_place(
     home: &Home,
     own: &Path,
@@ -681,10 +691,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn an_own_build_hears_of_a_newer_release_before_a_newer_nightly() {
-        let notice = |version: &str, build| Notice {
-            at: 0,
+    fn notice(at: u64, version: &str, build: u32) -> Notice {
+        Notice {
+            at,
             version: version.parse().unwrap(),
             build: BuildNumber::new(build),
             no_nightlies: false,
@@ -692,7 +701,38 @@ mod tests {
             newest_commands: Default::default(),
             reports: Default::default(),
             text: String::new(),
-        };
+        }
+    }
+
+    #[tokio::test]
+    async fn a_newer_notice_can_come_while_one_is_passed_on() {
+        let updates = released();
+        let its = updates.clone();
+        let (tells, mut passed_on) = tokio::sync::mpsc::unbounded_channel();
+        let passes_on = pass_on_each(updates.notice(), |new| {
+            let at = new.unwrap().at;
+            tells.send(at).unwrap();
+            if at > 1 {
+                return;
+            }
+            let (its, (takes, taken)) = (its.clone(), std::sync::mpsc::channel());
+            std::thread::spawn(move || {
+                its.heed(notice(2, "0.3.0", 30));
+                takes.send(())
+            });
+            let was_taken = taken.recv_timeout(Duration::from_secs(5));
+            assert!(was_taken.is_ok(), "it waits for the one before");
+        });
+        updates.heed(notice(1, "0.2.0", 20));
+        let both = async { [passed_on.recv().await, passed_on.recv().await] };
+        tokio::select! {
+            () = passes_on => panic!("it stopped"),
+            both = meh_testing::soon(both) => assert_eq!(both, [Some(1), Some(2)]),
+        }
+    }
+
+    #[test]
+    fn an_own_build_hears_of_a_newer_release_before_a_newer_nightly() {
         let updates = Updates {
             keys: Some(Keys::of_releases("")),
             ..Updates::default()
@@ -702,14 +742,14 @@ mod tests {
             Some((newer.channel, newer.version))
         };
         assert_eq!(newer(10), None, "nothing is known yet");
-        updates.notice.send_replace(Some(notice("0.2.0", 20)));
+        updates.notice.send_replace(Some(notice(0, "0.2.0", 20)));
         updates.heard.send_replace(Some(Instant::now()));
         let release = Some((Channel::Production, "0.2.0".to_owned()));
         assert_eq!(newer(19), release);
         assert_eq!(newer(20), None);
         updates
             .nightly
-            .send_replace(Some(notice("0.2.1-dev.30", 30)));
+            .send_replace(Some(notice(0, "0.2.1-dev.30", 30)));
         assert_eq!(newer(19), release, "the calmer one");
         let nightly = Some((Channel::Nightly, "0.2.1-dev.30".to_owned()));
         assert_eq!(newer(20), nightly);
@@ -722,16 +762,7 @@ mod tests {
         updates.follows(Channel::Production);
         assert_eq!(updates.look_now().await, Ok(None));
         for (at, version, is_new) in [(1, "99.0.0", true), (2, "0.0.1", false)] {
-            updates.heed(Notice {
-                at,
-                version: version.parse().unwrap(),
-                build: BuildNumber::new(if is_new { 99_000 } else { 1 }),
-                no_nightlies: false,
-                newest_agents: Default::default(),
-                newest_commands: Default::default(),
-                reports: Default::default(),
-                text: String::new(),
-            });
+            updates.heed(notice(at, version, if is_new { 99_000 } else { 1 }));
             let new = updates.look_now().await.unwrap();
             assert_eq!(
                 new.map(|it| it.to_string()).as_deref(),

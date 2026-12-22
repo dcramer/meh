@@ -23,7 +23,7 @@ use crate::{
     store::Store,
     tools::Tools,
     update::{
-        Updates,
+        Updates, pass_on_each,
         trial::{self, Trial},
     },
     worker::{Worker, was_at_work},
@@ -201,14 +201,10 @@ impl Daemon {
                 hold_commands_back(gateway, notice.newest_commands);
             }
         };
-        heed(notice.borrow_and_update().clone());
+        let known = notice.borrow_and_update().clone();
+        heed(known);
         keep("passing on the notice", move || {
-            let (mut notice, heed) = (notice.clone(), heed.clone());
-            async move {
-                while notice.changed().await.is_ok() {
-                    heed(notice.borrow_and_update().clone());
-                }
-            }
+            pass_on_each(notice.clone(), heed.clone())
         });
         if let Some(gateway) = &gateway {
             let (nightly, gateway) = (updates.nightly(), gateway.clone());
