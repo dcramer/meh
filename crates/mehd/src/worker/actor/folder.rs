@@ -1,9 +1,9 @@
 use super::{
-    super::{Cleaned, Cleanup, Result, Update},
+    super::{Cleanup, Result, Update},
     Actor,
 };
 use crate::{
-    habitat::{Habitat, Leaving, LivesIn, OnUnsaved, PutAway, Restored},
+    habitat::{Habitat, LivesIn, OnUnsaved, PutAway, Restored},
     now_ms,
     runner::{AttachedScript, ScriptId, ScriptKind, StartScript},
     search_path,
@@ -25,6 +25,7 @@ use tracing::Instrument as _;
 pub(in crate::worker) const SETUP_LIMIT: Duration = Duration::from_secs(30 * 60);
 pub(in crate::worker) const CLEANUP_LIMIT: Duration = Duration::from_secs(5 * 60);
 const CLEAN_AGAIN_MS: u64 = 24 * 60 * 60 * 1000;
+const GIVES_UP_AFTER_MS: u64 = 20 * 60 * 60 * 1000;
 
 type Beside<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 pub(super) type SettingUp = Beside<(Option<ScriptId>, std::result::Result<(), String>)>;
@@ -34,7 +35,7 @@ pub(super) type Unpacking = Beside<Result<Restored>>;
 pub(super) struct Cleaning {
     script: Option<String>,
     pub(super) running: CleaningRun,
-    how: Cleaned,
+    how: PutAway,
     done: Option<oneshot::Sender<Result<Cleanup>>>,
 }
 
@@ -86,10 +87,9 @@ impl Actor {
                 running.disarm();
                 (Some(script_id), done)
             }),
-            how: Cleaned {
-                merged_at: None,
+            how: PutAway {
                 on_unsaved: OnUnsaved::Save,
-                also_if_open: true,
+                merged_at: None,
             },
             done: None,
         });
@@ -98,7 +98,7 @@ impl Actor {
     pub(super) async fn clean(
         &mut self,
         cleanup: Option<String>,
-        how: Cleaned,
+        how: PutAway,
         done: oneshot::Sender<Result<Cleanup>>,
     ) {
         if let Some(cleaning) = self.cleaning.as_mut()
@@ -152,7 +152,7 @@ impl Actor {
         });
     }
 
-    async fn can_clean(&mut self, cleanup: Option<&str>, how: &Cleaned) -> Result<Option<Cleanup>> {
+    async fn can_clean(&mut self, cleanup: Option<&str>, how: &PutAway) -> Result<Option<Cleanup>> {
         if self.local.lives_in == LivesIn::Folder {
             return Ok(Some(Cleanup::Kept));
         }
@@ -174,7 +174,7 @@ impl Actor {
             return Ok(None);
         }
         let look = self.habitat().look().await?;
-        Ok((!look.may_go(how.on_unsaved, self.local.is_chat)).then_some(Cleanup::Kept))
+        Ok((!look.can_all_be_saved(self.local.is_chat)).then_some(Cleanup::Kept))
     }
 
     pub(super) async fn cleaned_up(
@@ -206,12 +206,10 @@ impl Actor {
             }
             return;
         };
+        let goes_without_it = self.gives_up() && !self.is_used(&cleaning.how);
         let mut local = self.next_local();
         let before = local.cleanup_failed.take();
         let is_archived = self.summary.archived.is_some();
-        let has_failed_twice = cleaning.script.is_some()
-            && before.as_ref().map(|(_, script)| script) == cleaning.script.as_ref();
-        let goes_without_it = is_archived && has_failed_twice && !self.is_used(&cleaning.how);
         let mut change = Change::default();
         let should_note = match &cleaning.script {
             Some(script) => {
@@ -224,7 +222,7 @@ impl Actor {
                 local.cleanup_failed.is_none()
             }
         };
-        if should_note {
+        if should_note && !goes_without_it {
             let then = match is_archived {
                 true => "meh tries again in a day, and then deletes it anyway.",
                 false => "meh tries again once a day.",
@@ -268,21 +266,48 @@ impl Actor {
             && self.would_rest()
     }
 
-    fn is_used(&self, how: &Cleaned) -> bool {
+    fn is_used(&self, how: &PutAway) -> bool {
         let is_archived = self.summary.archived.is_some();
-        self.summary.as_stored().running || !(is_archived || how.also_if_open && self.is_over())
+        let may_be_open = how.on_unsaved == OnUnsaved::Save;
+        self.summary.as_stored().running || !(is_archived || may_be_open && self.is_over())
+    }
+
+    fn gives_up(&mut self) -> bool {
+        let archived_at_ms = self.summary.archived.and(self.summary.archived_at_ms);
+        let Some(archived_at_ms) = archived_at_ms else {
+            return false;
+        };
+        let since_ms = self.local.stuck_since_ms;
+        if let Some(since_ms) = since_ms.filter(|since_ms| *since_ms >= archived_at_ms) {
+            return now_ms().saturating_sub(since_ms) >= GIVES_UP_AFTER_MS;
+        }
+        let mut local = self.next_local();
+        local.stuck_since_ms = Some(now_ms());
+        self.keep(local);
+        false
     }
 
     async fn remove_folder(
         &mut self,
-        how: Cleaned,
+        how: PutAway,
         done: Option<oneshot::Sender<Result<Cleanup>>>,
     ) {
-        let put_away = self.put_away(how).await;
+        let mut put_away = self.habitat().put_away(how.clone()).await;
+        if let Err(error) = &put_away
+            && self.gives_up()
+        {
+            meh_telemetry::report!(error, "gen_ai.conversation.id" = %self.thread, "deletes a worktree that couldn't be saved");
+            let anyway = PutAway {
+                on_unsaved: OnUnsaved::GoAnyway,
+                ..how
+            };
+            put_away = self.habitat().put_away(anyway).await;
+        }
         if matches!(put_away, Ok(Some(_))) {
             let mut local = self.next_local();
             local.removed = true;
             local.cleaned_in_vain = None;
+            local.stuck_since_ms = None;
             self.keep(local);
         }
         let deletes = async move {
@@ -302,14 +327,6 @@ impl Actor {
             }
         };
         tokio::spawn(deletes.in_current_span());
-    }
-
-    async fn put_away(&mut self, how: Cleaned) -> Result<Option<Leaving>> {
-        let how = PutAway {
-            on_unsaved: how.on_unsaved,
-            merged_at: how.merged_at,
-        };
-        self.habitat().put_away(how).await
     }
 
     pub(super) async fn name_branch(&mut self) {

@@ -14,7 +14,7 @@ use crate::{
     files::Files,
     git::GitError,
     habitat::{
-        self, Folder, Habitat, Host, LivesIn, NewSandbox, NewTree, Repo, Repos, Worktree,
+        self, Folder, Habitat, Host, LivesIn, NewSandbox, NewTree, PutAway, Repo, Repos, Worktree,
         sandbox::Sandbox,
     },
     log_error, now_ms,
@@ -218,12 +218,6 @@ pub enum Cleanup {
     Kept,
 }
 
-struct Cleaned {
-    merged_at: Option<String>,
-    on_unsaved: OnUnsaved,
-    also_if_open: bool,
-}
-
 enum Command {
     Send {
         id: Option<MessageId>,
@@ -307,7 +301,7 @@ enum Command {
     Restore(oneshot::Sender<Result<()>>),
     Clean {
         cleanup: Option<String>,
-        how: Cleaned,
+        how: PutAway,
         done: oneshot::Sender<Result<Cleanup>>,
     },
     Forget {
@@ -1527,29 +1521,10 @@ impl Worker {
         merged_at: Option<String>,
         on_unsaved: OnUnsaved,
     ) -> Result<Cleanup> {
-        let how = Cleaned {
-            merged_at,
+        let how = PutAway {
             on_unsaved,
-            also_if_open: false,
+            merged_at,
         };
-        self.cleans(thread, cleanup, how).await
-    }
-
-    pub async fn make_room(&self, thread: ThreadId, cleanup: Option<String>) -> Result<Cleanup> {
-        let how = Cleaned {
-            merged_at: None,
-            on_unsaved: OnUnsaved::Save,
-            also_if_open: true,
-        };
-        self.cleans(thread, cleanup, how).await
-    }
-
-    async fn cleans(
-        &self,
-        thread: ThreadId,
-        cleanup: Option<String>,
-        how: Cleaned,
-    ) -> Result<Cleanup> {
         let (done, result) = oneshot::channel();
         let clean = Command::Clean { cleanup, how, done };
         self.ask(thread, clean).await?;

@@ -226,6 +226,8 @@ pub struct Local {
     #[serde(default)]
     pub cleaned_in_vain: Option<(u64, String)>,
     #[serde(default)]
+    pub stuck_since_ms: Option<u64>,
+    #[serde(default)]
     pub is_wanted_back: bool,
     #[serde(default)]
     pub titled: bool,

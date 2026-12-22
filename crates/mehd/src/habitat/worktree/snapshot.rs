@@ -172,11 +172,7 @@ mod tests {
         fs::remove_file(tree.path.join("old")).unwrap();
         fs::write(tree.path.join("changed"), "again").unwrap();
         fs::write(tree.path.join("new"), "x").unwrap();
-        assert!(
-            look(&repo.repo(), &tree)
-                .unwrap()
-                .may_go(OnUnsaved::Save, false)
-        );
+        assert!(look(&repo.repo(), &tree).unwrap().can_all_be_saved(false));
         assert!(repo.puts_away(&tree, OnUnsaved::Save));
         assert!(!tree.path.exists());
 
@@ -193,11 +189,6 @@ mod tests {
             }
         );
 
-        assert!(repo.puts_away(&tree, OnUnsaved::Lose));
-        restore(&repo.repo(), &tree).unwrap();
-        assert_eq!(read("new"), None, "you said it could go");
-
-        fs::write(tree.path.join("new"), "x").unwrap();
         assert!(repo.puts_away(&tree, OnUnsaved::Save));
         forget(&repo.repo(), &tree).unwrap();
         restore(&repo.repo(), &tree).unwrap();
@@ -226,11 +217,7 @@ mod tests {
         let before = status(&tree);
         assert_eq!(before.lines().count(), 6, "{before}");
 
-        assert!(
-            look(&repo.repo(), &tree)
-                .unwrap()
-                .may_go(OnUnsaved::Save, false)
-        );
+        assert!(look(&repo.repo(), &tree).unwrap().can_all_be_saved(false));
         assert!(repo.puts_away(&tree, OnUnsaved::Save));
         restore(&repo.repo(), &tree).unwrap();
         assert_eq!(status(&tree), before);

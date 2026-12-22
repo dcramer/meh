@@ -87,7 +87,7 @@ impl Thread<'_> {
     }
 
     fn can_be_saved(&self) -> bool {
-        self.look().may_go(OnUnsaved::Save, false)
+        self.look().can_all_be_saved(false)
     }
 
     fn says_it_has_work(&self) -> bool {

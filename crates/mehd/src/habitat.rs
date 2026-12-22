@@ -88,6 +88,7 @@ impl dyn Habitat {
     }
 }
 
+#[derive(Clone)]
 pub struct PutAway {
     pub on_unsaved: OnUnsaved,
     pub merged_at: Option<String>,

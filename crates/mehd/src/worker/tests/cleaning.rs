@@ -20,10 +20,13 @@ async fn a_finished_threads_worktree_makes_room_and_comes_back_with_its_work() {
     let mut bench = Bench::new();
     let (thread, folder) = finished_with_work(&mut bench).await;
     let worker = bench.worker.clone();
-    let clean = worker.clean(thread, None, None, OnUnsaved::Save).await;
+    let clean = worker.clean(thread, None, None, OnUnsaved::SaveSome).await;
     assert_eq!(clean.unwrap(), Cleanup::Kept, "it isn't archived");
     assert_eq!(
-        worker.make_room(thread, None).await.unwrap(),
+        worker
+            .clean(thread, None, None, OnUnsaved::Save)
+            .await
+            .unwrap(),
         Cleanup::Removed
     );
     assert!(!folder.exists());
@@ -46,7 +49,11 @@ async fn a_worktree_with_nothing_in_it_is_still_known_to_be_empty_once_its_gone(
     let thread = bench.thread("one").await;
     bench.started().await;
     bench.finish().await;
-    bench.worker.make_room(thread, None).await.unwrap();
+    bench
+        .worker
+        .clean(thread, None, None, OnUnsaved::Save)
+        .await
+        .unwrap();
     let local = bench.worker.local(thread).unwrap();
     assert!(local.removed);
     let is_empty = habitat::has_nothing_saved(&local.repo, &local.worktree);
@@ -59,7 +66,12 @@ async fn a_thread_that_works_or_is_pinned_keeps_its_worktree() {
     let thread = bench.thread("one").await;
     bench.started().await;
     let worker = bench.worker.clone();
-    let makes_room = || async { worker.make_room(thread, None).await.unwrap() };
+    let makes_room = || async {
+        worker
+            .clean(thread, None, None, OnUnsaved::Save)
+            .await
+            .unwrap()
+    };
     assert_eq!(makes_room().await, Cleanup::Kept, "it works");
     bench.finish().await;
     worker.pin(thread, true).await.unwrap();
@@ -75,7 +87,8 @@ async fn a_message_stops_making_room_and_the_worktree_stays() {
     let began = bench.dir.join("began");
     let hangs = Some(format!("echo x > {}; sleep 600", began.display()));
     let worker = bench.worker.clone();
-    let cleaning = tokio::spawn(async move { worker.make_room(thread, hangs).await });
+    let cleaning =
+        tokio::spawn(async move { worker.clean(thread, hangs, None, OnUnsaved::Save).await });
     appears(&began).await;
     bench.tell(thread, "from another thread").await;
     bench.started().await;
@@ -123,6 +136,21 @@ async fn work_that_couldnt_come_back_stays_saved_until_it_does() {
     assert_eq!(notes, "not committed");
 }
 
+fn a_day_later(bench: &mut Bench, thread: ThreadId) {
+    const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+    let mut local = bench.worker.local(thread).unwrap();
+    let ran = [&mut local.cleanup_failed, &mut local.cleaned_in_vain];
+    let ran = ran.into_iter().flatten().map(|(at_ms, _)| at_ms);
+    for at_ms in ran.chain(&mut local.stuck_since_ms) {
+        *at_ms -= DAY_MS;
+    }
+    let earlier = "UPDATE threads SET summary =
+        json_set(summary, '$.archived_at_ms', summary ->> '$.archived_at_ms' - ?1)";
+    let db = rusqlite::Connection::open(bench.dir.join("threads.db")).unwrap();
+    db.execute(earlier, [DAY_MS.cast_signed()]).unwrap();
+    bench.restart_with_its(thread, local);
+}
+
 #[tokio::test]
 async fn an_archived_worktree_goes_even_if_its_cleanup_script_keeps_failing() {
     let mut bench = Bench::new();
@@ -137,11 +165,7 @@ async fn an_archived_worktree_goes_even_if_its_cleanup_script_keeps_failing() {
         assert_eq!(clean().await.unwrap(), Cleanup::Kept);
         assert_eq!(times(), 1, "it isn't run again at once");
     }
-    let day = 24 * 60 * 60 * 1000;
-    let mut local = worker.local(thread).unwrap();
-    let (at_ms, _) = local.cleanup_failed.as_mut().unwrap();
-    *at_ms -= day;
-    bench.restart_with_its(thread, local);
+    a_day_later(&mut bench, thread);
     let worker = bench.worker.clone();
     let clean = worker.clean(thread, Some(script), None, OnUnsaved::SaveSome);
     assert_eq!(clean.await.unwrap(), Cleanup::Removed);
@@ -160,13 +184,25 @@ async fn an_archived_worktree_that_cant_be_saved_stays_until_its_given_up() {
     std::fs::write(folder.join("notes"), "not committed").unwrap();
     let unreadable = std::fs::Permissions::from_mode(0o000);
     std::fs::set_permissions(folder.join("notes"), unreadable).unwrap();
-    let worker = bench.worker.clone();
-    let clean = |script, on_unsaved| worker.clean(thread, script, None, on_unsaved);
-    let script = Some("true".to_owned());
-    assert!(clean(script, OnUnsaved::SaveSome).await.is_err());
+    let clean = async |bench: &Bench, script: Option<&str>| {
+        let script = script.map(str::to_owned);
+        let worker = &bench.worker;
+        worker
+            .clean(thread, script, None, OnUnsaved::SaveSome)
+            .await
+    };
+    let mut local = bench.worker.local(thread).unwrap();
+    local.stuck_since_ms = Some(1);
+    bench.restart_with_its(thread, local);
+    let script = Some("true");
+    let first = clean(&bench, script).await;
+    assert!(first.is_err(), "it was stuck when it was archived before");
+    bench.restart();
+    assert_eq!(clean(&bench, script).await.unwrap(), Cleanup::Kept);
+    assert!(clean(&bench, None).await.is_err(), "it's been a moment");
     assert!(folder.exists());
-    let given_up = clean(None, OnUnsaved::Lose).await;
-    assert_eq!(given_up.unwrap(), Cleanup::Removed);
+    a_day_later(&mut bench, thread);
+    assert_eq!(clean(&bench, script).await.unwrap(), Cleanup::Removed);
     assert!(!folder.exists());
 }
 

@@ -79,10 +79,6 @@ fn everything_comes_back_while_the_room_keeps_its_repository() {
     assert_eq!(room.does(&["show", ":both"]), "staged");
     assert_eq!(room.does(&["rev-parse", "side"]), head);
     room.does(&["stash", "show", "stash@{0}"]);
-
-    assert!(is_put_away(&project, &room, OnUnsaved::Lose));
-    restore(&room.git, &room.tree).unwrap();
-    assert_eq!(status(&room), "", "you said it could go");
 }
 
 #[test]

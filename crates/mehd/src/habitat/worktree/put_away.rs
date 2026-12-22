@@ -42,14 +42,19 @@ pub fn put_away(
         if !is_saved(repo, tree, on_unsaved, is_chat)? {
             return Ok(None);
         }
-        match keep_where_it_ended(repo, tree) {
-            Err(error) if on_unsaved == OnUnsaved::Lose => {
-                tracing::warn!("exception.message" = %error, "couldn't tell where a worktree that you deleted ended");
-            }
-            is_kept => is_kept?,
-        }
+        or_go(on_unsaved, keep_where_it_ended(repo, tree))?;
         take_out(repo, tree).map(Some)
     })
+}
+
+fn or_go(on_unsaved: OnUnsaved, saved: Result<()>) -> Result<()> {
+    match saved {
+        Err(error) if on_unsaved == OnUnsaved::GoAnyway => {
+            tracing::warn!("exception.message" = %error, "a worktree goes without all of its work");
+            Ok(())
+        }
+        saved => saved,
+    }
 }
 
 pub fn is_saved(
@@ -58,18 +63,25 @@ pub fn is_saved(
     on_unsaved: OnUnsaved,
     is_chat: bool,
 ) -> Result<bool> {
-    if on_unsaved == OnUnsaved::Lose {
+    let look = look(repo, tree)?;
+    if look.loses_nothing(is_chat) {
         return Ok(true);
     }
-    let look = look(repo, tree)?;
-    let is_all_saved = look.loses_nothing(is_chat)
-        || look.can_all_be_saved(is_chat) && snapshot::save(repo, tree)?;
-    if is_all_saved || on_unsaved == OnUnsaved::Save {
-        return Ok(is_all_saved);
+    let is_all_saved = match look.can_all_be_saved(is_chat) {
+        true => snapshot::save(repo, tree),
+        false => Ok(false),
+    };
+    let may_lose_some = match on_unsaved {
+        OnUnsaved::Save => false,
+        OnUnsaved::SaveSome => is_all_saved.is_ok(),
+        OnUnsaved::GoAnyway => true,
+    };
+    if !may_lose_some || matches!(is_all_saved, Ok(true)) {
+        return is_all_saved;
     }
     if is_there(tree)? {
-        off_branch::give_branches(tree)?;
-        snapshot::save_some(repo, tree, is_chat)?;
+        or_go(on_unsaved, off_branch::give_branches(tree))?;
+        or_go(on_unsaved, snapshot::save_some(repo, tree, is_chat))?;
     }
     Ok(true)
 }
@@ -424,7 +436,7 @@ mod tests {
             !repo.puts_away(&forgotten, OnUnsaved::Save),
             "nobody can tell"
         );
-        assert!(repo.puts_away(&forgotten, OnUnsaved::Lose));
+        assert!(repo.puts_away(&forgotten, OnUnsaved::GoAnyway));
 
         assert!(!records.join("moved").exists());
         for tree in [&moved, &forgotten] {
@@ -466,8 +478,32 @@ mod tests {
         }
         assert_eq!(head(&detached), only_there);
         fs::remove_dir_all(&detached.path).unwrap();
-        assert!(repo.puts_away(&detached, OnUnsaved::Lose));
+        assert!(repo.puts_away(&detached, OnUnsaved::GoAnyway));
         assert_eq!(commit_at(&main, &kept(&detached.branch)), Some(only_there));
+    }
+
+    #[test]
+    fn a_save_that_failed_is_tried_again_until_its_given_up() {
+        let repo = Repo::new();
+        let tree = repo.thread("Busy");
+        fs::write(tree.path.join("new"), "x").unwrap();
+        git(&tree.path, ["add", "new"]).unwrap();
+        fs::write(tree.path.join("new"), "later").unwrap();
+        let lock = submodules::folder_of(&tree.path)
+            .unwrap()
+            .join("index.lock");
+        fs::write(&lock, "").unwrap();
+        let goes = |on_unsaved| put_away(&repo.repo(), &tree, on_unsaved, false);
+        assert!(goes(OnUnsaved::SaveSome).is_err());
+        assert!(tree.path.exists());
+        goes(OnUnsaved::GoAnyway)
+            .unwrap()
+            .unwrap()
+            .delete()
+            .unwrap();
+        restore(&repo.repo(), &tree).unwrap();
+        let new = fs::read_to_string(tree.path.join("new")).unwrap();
+        assert_eq!(new, "later", "what could be saved");
     }
 
     #[test]
@@ -475,10 +511,10 @@ mod tests {
         let repo = Repo::new();
         let (tree, orphan) = (repo.thread("Alone"), repo.thread("Orphan"));
         git(&orphan.path, ["switch", "--quiet", "--orphan", "empty"]).unwrap();
-        assert!(repo.puts_away(&orphan, OnUnsaved::Lose));
+        assert!(repo.puts_away(&orphan, OnUnsaved::GoAnyway));
         fs::rename(repo.repo(), repo.dir.join("elsewhere")).unwrap();
         assert!(!repo.puts_away(&tree, OnUnsaved::Save));
-        assert!(repo.puts_away(&tree, OnUnsaved::Lose));
+        assert!(repo.puts_away(&tree, OnUnsaved::GoAnyway));
         assert!(!tree.path.exists() && !orphan.path.exists());
     }
 
@@ -519,7 +555,7 @@ mod tests {
         let trees = tree.path.parent().unwrap();
         fs::rename(trees, repo.dir.join("away")).unwrap();
         assert!(look(&repo.repo(), &tree).is_err());
-        assert!(put_away(&repo.repo(), &tree, OnUnsaved::Lose, false).is_err());
+        assert!(put_away(&repo.repo(), &tree, OnUnsaved::GoAnyway, false).is_err());
         fs::rename(repo.dir.join("away"), trees).unwrap();
         assert!(!look(&repo.repo(), &tree).unwrap().unsaved.uncommitted);
     }

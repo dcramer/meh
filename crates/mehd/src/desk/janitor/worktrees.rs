@@ -45,17 +45,6 @@ fn sort_by_use(folders: &mut [Folder]) {
     folders.sort_by_key(|it| (!it.is_archived(), it.summary.last_active_ms, it.thread));
 }
 
-fn on_unsaved(archived: &Summary, stays_ms: Option<u64>, now_ms: u64) -> OnUnsaved {
-    let since_ms = archived.archived_at_ms;
-    let is_over = since_ms
-        .zip(stays_ms)
-        .is_some_and(|(since_ms, stays_ms)| now_ms.saturating_sub(since_ms) >= stays_ms);
-    match is_over {
-        true => OnUnsaved::Lose,
-        false => OnUnsaved::SaveSome,
-    }
-}
-
 fn over(limit: TemporaryLimit) -> Why {
     match limit {
         TemporaryLimit::Bytes(_) => Why::OverLimit,
@@ -103,8 +92,7 @@ impl Desk {
                 continue;
             };
             let bytes = folder.bytes;
-            let gives_up = tried.has_tried_long_enough(&attempt, Instant::now());
-            match self.remove_worktree(folder, gives_up).await {
+            match self.remove_worktree(folder).await {
                 Ok(Cleanup::Removed) => {
                     tried.went_well(&attempt);
                     all_bytes = all_bytes.saturating_sub(bytes);
@@ -197,37 +185,20 @@ impl Desk {
         Ok(folder.goes(stays_ms).is_due(now_ms))
     }
 
-    async fn remove_worktree(
-        &self,
-        folder: Folder,
-        gives_up: bool,
-    ) -> Result<Cleanup, WorkerError> {
+    async fn remove_worktree(&self, folder: Folder) -> Result<Cleanup, WorkerError> {
         let (worker, thread) = (self.worker(), folder.thread);
         let state = self.state();
         let project = state.projects.get(&folder.project);
         let script = project.and_then(|project| project.setup.cleanup.clone());
-        if !folder.is_archived() {
-            return worker.make_room(thread, script).await;
-        }
         let merged = self
             .known_pr(thread)
-            .filter(|pr| pr.state == PrState::Merged);
+            .filter(|pr| folder.is_archived() && pr.state == PrState::Merged);
         let merged_at = merged.map(|pr| pr.head).filter(|head| !head.is_empty());
-        let on_unsaved = on_unsaved(
-            &folder.summary,
-            worker.advanced().archived_stays_ms(),
-            now_ms(),
-        );
-        let cleaned = worker
-            .clean(thread, script, merged_at.clone(), on_unsaved)
-            .await;
-        match cleaned {
-            Err(error) if gives_up => {
-                meh_telemetry::report!(error, "gen_ai.conversation.id" = %thread, "deletes a worktree that couldn't be saved for a day");
-                worker.clean(thread, None, merged_at, OnUnsaved::Lose).await
-            }
-            cleaned => cleaned,
-        }
+        let on_unsaved = match folder.is_archived() {
+            true => OnUnsaved::SaveSome,
+            false => OnUnsaved::Save,
+        };
+        worker.clean(thread, script, merged_at, on_unsaved).await
     }
 
     async fn is_short(&self, limit: TemporaryLimit, all_bytes: u64) -> Result<bool, WorkerError> {
@@ -276,15 +247,5 @@ mod tests {
         ];
         sort_by_use(&mut all);
         assert_eq!(all.map(|it| it.summary.last_active_ms), [20, 30, 5, 10]);
-    }
-
-    #[test]
-    fn work_is_saved_until_the_time_for_archived_work_is_over() {
-        let mut archived = thread(None);
-        archived.archived = Some(Archived::WithParent);
-        archived.archived_at_ms = Some(100);
-        assert_eq!(on_unsaved(&archived, Some(30), 129), OnUnsaved::SaveSome);
-        assert_eq!(on_unsaved(&archived, Some(30), 130), OnUnsaved::Lose);
-        assert_eq!(on_unsaved(&archived, None, u64::MAX), OnUnsaved::SaveSome);
     }
 }

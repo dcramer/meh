@@ -236,7 +236,7 @@ impl Sandbox {
         let nothing_else = self.lodging.room.has_nothing_else();
         let saved: Outcome<Saved> = self.inside(Inside::Save { on_unsaved }).await;
         let saved = match saved {
-            Err(error) if on_unsaved == OnUnsaved::Lose => {
+            Err(error) if on_unsaved == OnUnsaved::GoAnyway => {
                 tracing::warn!("exception.message" = %error, "a sandbox goes without its last word");
                 remove(&nothing_else).map_err(agent)?;
                 return Ok(true);

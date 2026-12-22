@@ -726,7 +726,12 @@ async fn one_that_asks_to_cleans_up_once_its_data_goes() {
     let asks = fourth.join("clean-up");
     std::fs::write(&asks, "").unwrap();
     let worker = remote.desk.worker();
-    let makes_room = async || worker.make_room(finished, None).await.unwrap();
+    let makes_room = async || {
+        worker
+            .clean(finished, None, None, mehd::worker::OnUnsaved::Save)
+            .await
+            .unwrap()
+    };
     meh_testing::until(makes_room, |it| *it == Cleanup::Removed).await;
     remote.tidies().await;
     remote.tidies().await;

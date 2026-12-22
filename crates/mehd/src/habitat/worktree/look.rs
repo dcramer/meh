@@ -66,7 +66,8 @@ pub fn is_dirty(folder: &Path) -> Result<bool> {
 pub enum OnUnsaved {
     Save,
     SaveSome,
-    Lose,
+    #[serde(rename = "lose")]
+    GoAnyway,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,14 +101,7 @@ impl Look {
         !self.unsaved.uncommitted && (self.unsaved.unpushed == 0 || stays_on_its_branch)
     }
 
-    pub fn may_go(&self, on_unsaved: OnUnsaved, is_chat: bool) -> bool {
-        match on_unsaved {
-            OnUnsaved::Save => self.loses_nothing(is_chat) || self.can_all_be_saved(is_chat),
-            OnUnsaved::SaveSome | OnUnsaved::Lose => true,
-        }
-    }
-
-    pub(super) fn can_all_be_saved(&self, is_chat: bool) -> bool {
+    pub fn can_all_be_saved(&self, is_chat: bool) -> bool {
         self.can_be_saved && (is_chat || !self.has_too_much_new)
     }
 }
@@ -255,11 +249,7 @@ mod tests {
         assert!(!look(&repo.repo(), &tree).unwrap().unsaved.uncommitted);
         fs::write(tree.path.join("User Story.md"), "x").unwrap();
         git(&tree.path, ["mv", "README.md", "Read Some.md"]).unwrap();
-        assert!(
-            look(&repo.repo(), &tree)
-                .unwrap()
-                .may_go(OnUnsaved::Save, false)
-        );
+        assert!(look(&repo.repo(), &tree).unwrap().can_all_be_saved(false));
     }
 
     #[test]
@@ -271,25 +261,13 @@ mod tests {
         git(&inside, ["init", "--quiet"]).unwrap();
         give_identity(&inside);
         commit(&inside, "file");
-        assert!(
-            !look(&repo.repo(), &nested)
-                .unwrap()
-                .may_go(OnUnsaved::Save, false)
-        );
+        assert!(!look(&repo.repo(), &nested).unwrap().can_all_be_saved(false));
 
         let loose = repo.thread("Loose");
         git(&loose.path, ["checkout", "--quiet", "--detach"]).unwrap();
-        assert!(
-            look(&repo.repo(), &loose)
-                .unwrap()
-                .may_go(OnUnsaved::Save, false)
-        );
+        assert!(look(&repo.repo(), &loose).unwrap().can_all_be_saved(false));
         commit(&loose.path, "on-no-branch");
-        assert!(
-            !look(&repo.repo(), &loose)
-                .unwrap()
-                .may_go(OnUnsaved::Save, false)
-        );
+        assert!(!look(&repo.repo(), &loose).unwrap().can_all_be_saved(false));
     }
 
     #[test]
