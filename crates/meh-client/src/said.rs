@@ -399,7 +399,7 @@ pub fn broke(kind: &str, error: &str, stack: &str) {
     tracing::error!(
         "exception.type" = kind,
         "exception.message" = error,
-        "exception.stacktrace" = stack,
+        "exception.stacktrace" = meh_pages::in_source(stack),
         "the conversation page broke"
     );
 }

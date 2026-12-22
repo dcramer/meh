@@ -15,8 +15,7 @@ test("the page is the same wherever it's built from and to", async (context) => 
   const [one, two] = [join(folder, "one"), join(folder, "two/deeper")];
   execFileSync(process.execPath, [BUILD, one], { cwd: folder });
   execFileSync(process.execPath, [BUILD, two], { cwd: import.meta.dirname });
-  const page = "conversation.html";
-  assert.ok((await readFile(join(one, page), "utf8")) === (await readFile(join(two, page), "utf8")));
+  for (const file of ["conversation.html", "conversation.map"]) assert.ok((await readFile(join(one, file), "utf8")) === (await readFile(join(two, file), "utf8")), file);
 });
 
 test("what goes before a shown page is up to date", async () => {

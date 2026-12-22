@@ -46,14 +46,17 @@ export async function bundleModel() {
   return `<!doctype html><title>Model</title><style>${style.outputFiles[0].text.trim()}</style><script>${inScript(script.outputFiles[0].text)}</script><script id="model" type="text/plain">`;
 }
 
+const linesIn = (text) => text.split("\n").length - 1;
+
 async function bundle() {
   const [script, style, face, template] = await Promise.all([
-    esbuild.build({ ...OPTIONS, entryPoints: [here("src/main.ts")], format: "iife" }),
+    esbuild.build({ ...OPTIONS, entryPoints: [here("src/main.ts")], format: "iife", outfile: here("page.js"), sourcemap: "external", sourcesContent: false, sourceRoot: "web/conversation/" }),
     esbuild.build({ ...OPTIONS, entryPoints: [here("src/style.css")] }),
     fonts(),
     readFile(here("src/index.html"), "utf8"),
   ]);
-  const js = inScript(script.outputFiles[0].text);
+  const [map, { text }] = script.outputFiles;
+  const js = inScript(text);
   const css = face + style.outputFiles[0].text.trim();
   const hash = (text) => `'sha256-${createHash("sha256").update(text).digest("base64")}'`;
 
@@ -74,7 +77,10 @@ async function bundle() {
 
   const parts = { "%POLICY%": policy, "%STYLE%": css, "%SCRIPT%": js };
   const html = template.replace(/%[A-Z]+%/g, (name) => parts[name]);
-  return { html, js: js.length, css: css.length - face.length, fonts: face.length };
+  const before = html.slice(0, html.indexOf(js));
+  const offset = { line: linesIn(before), column: before.length - before.lastIndexOf("\n") - 1 };
+  const sources = JSON.stringify({ version: 3, sections: [{ offset, map: JSON.parse(map.text) }] });
+  return { html, sources, js: js.length, css: css.length - face.length, fonts: face.length };
 }
 
 async function build(folder) {
@@ -82,6 +88,7 @@ async function build(folder) {
   await mkdir(folder, { recursive: true });
   await writeFile(join(folder, "model.html"), model);
   await writeFile(join(folder, "conversation.html"), page.html);
+  await writeFile(join(folder, "conversation.map"), page.sources);
   return { ...page, model: model.length };
 }
 

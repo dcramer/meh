@@ -1,3 +1,7 @@
+mod sources;
+
+pub use sources::in_source;
+
 pub const CONVERSATION: &str = include_str!(concat!(env!("OUT_DIR"), "/conversation.html"));
 pub const BEFORE_A_MODEL: &str = include_str!(concat!(env!("OUT_DIR"), "/model.html"));
 pub const BEFORE_A_SHOWN_PAGE: &str = include_str!("../shown.html");
