@@ -12,6 +12,7 @@ struct OnScreen: Decodable, Equatable, Sendable {
         let id: String
         let name: String
         let icon: String
+        let on: Bool?
         let choices: [Choice]?
         let say: String?
     }
@@ -256,7 +257,7 @@ private struct LiveButton: View {
             .accessibilityLabel(button.name)
             .named(button.name)
         } else {
-            IconButton(icon: icon, name: button.name) { presses(button, nil) }
+            IconButton(icon: icon, name: button.name, isOn: button.on == true) { presses(button, nil) }
         }
     }
 }

@@ -458,6 +458,21 @@ pub fn icon_button(
     icon_button_with(icon(name).text_color(look(cx).quiet), id, label, holes, cx)
 }
 
+pub fn icon_toggle(
+    id: impl Into<ElementId>,
+    name: &str,
+    label: impl Into<SharedString>,
+    on: bool,
+    holes: &Holes,
+    cx: &App,
+) -> Stateful<Div> {
+    let look = look(cx);
+    let tone = if on { look.text } else { look.quiet };
+    icon_button_with(icon(name).text_color(tone), id, label, holes, cx)
+        .aria_selected(on)
+        .when(on, |button| button.bg(look.raise_3))
+}
+
 pub fn icon_button_with(
     icon: impl IntoElement,
     id: impl Into<ElementId>,

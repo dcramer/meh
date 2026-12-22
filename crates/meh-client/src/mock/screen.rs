@@ -73,7 +73,7 @@ fn buttons() -> Vec<Button> {
         } else {
             vec![]
         },
-        say: None,
+        ..Button::default()
     })
     .collect()
 }
@@ -137,7 +137,12 @@ mod tests {
             inputs: vec![input],
             in_turn: None,
         };
-        let there = answer(&uses(Input::Point { x: 1., y: 2. })).unwrap();
+        let there = answer(&uses(Input::Point {
+            x: 1.,
+            y: 2.,
+            clicks: 1,
+        }))
+        .unwrap();
         assert!(there.starts_with("button \"Buy a ticket\"\n"), "{there}");
         assert_eq!(answer(&uses(Input::Text { text: "a".into() })), None);
     }

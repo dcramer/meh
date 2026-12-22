@@ -171,14 +171,14 @@ const NAMES = {
   top: "Top",
   bottom: "Bottom",
 };
+const seenAs = (side) => (side === "agent" ? "What the agent sees" : (NAMES[side] ?? "Your view"));
 const SHADINGS = { solid: "Solid", materials: "Materials" };
-const SIDES = { agent: "What the agent sees", front: "Front", right: "Right", top: "Top" };
-const views = (about) => ({
-  id: "view",
-  name: "View",
-  icon: "eye",
-  choices: Object.entries({ ...SIDES, ...(!about.only_solid && SHADINGS) }).map(([id, name]) => ({ id, name })),
-});
+const SHADING_ICONS = { solid: "circle", materials: "contrast" };
+const shadings = (about) => {
+  if (about.only_solid) return [];
+  return Object.entries(SHADINGS).map(([id, name]) => ({ id, name, icon: SHADING_ICONS[id], on: about.shading === id }));
+};
+const follows = (about) => ({ id: "follow", name: "Follow the agent", icon: "eye", on: about.side === "agent" });
 const requests = (about) => ({
   id: "ask",
   name: "Ask for",
@@ -200,7 +200,7 @@ let lastUsed = Date.now();
 
 const tell = () => {
   const about = blender?.about;
-  const words = about && [NAMES[about.side], SHADINGS[about.shading], about.unsaved && "Unsaved", about.slow && "Drawing"];
+  const words = about && [seenAs(about.side), about.unsaved && "Unsaved", about.slow && "Drawing"];
   const open = about?.file
     ? [
         {
@@ -208,7 +208,7 @@ const tell = () => {
           title: basename(about.file),
           icon: "box",
           about: words.filter(Boolean).join(" · "),
-          buttons: [views(about), requests(about)],
+          buttons: [follows(about), ...shadings(about), requests(about)],
           looks: true,
           used,
         },

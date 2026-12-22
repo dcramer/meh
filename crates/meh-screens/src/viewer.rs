@@ -123,10 +123,11 @@ impl Viewer {
                         x,
                         y,
                         button: Some(MouseButton::Left),
+                        clicks,
                         ..
                     }) => {
                         self.points(false);
-                        vec![Input::Point { x, y }]
+                        vec![Input::Point { x, y, clicks }]
                     }
                     Some(_) => vec![],
                     None => vec![input],
@@ -270,7 +271,11 @@ mod tests {
     }
 
     fn at(x: f32) -> Input {
-        Input::Point { x, y: 0. }
+        Input::Point {
+            x,
+            y: 0.,
+            clicks: 0,
+        }
     }
 
     fn becomes(viewer: &mut Viewer, inputs: impl IntoIterator<Item = Input>) -> Vec<Input> {
@@ -334,21 +339,20 @@ mod tests {
 
     #[test]
     fn it_asks_one_thing_at_a_time_so_each_gets_its_own_answer() {
-        let point = |x: f32| Input::Point { x, y: 0. };
         let mut viewer = Viewer::default();
         viewer.now_shows(&takes_turns());
         viewer.does(moved(0.));
         let (first, _) = sent(&mut viewer).unwrap();
         viewer.arrived(first, true);
 
-        viewer.does(point(1.));
+        viewer.does(at(1.));
         let (asked, _) = sent(&mut viewer).unwrap();
         viewer.does(moved(2.));
         assert_eq!(sent(&mut viewer).unwrap().1, [moved(2.)]);
-        viewer.does(point(3.));
+        viewer.does(at(3.));
         assert_eq!(sent(&mut viewer), None);
         viewer.arrived(asked, true);
-        assert_eq!(sent(&mut viewer).unwrap().1, [point(3.)]);
+        assert_eq!(sent(&mut viewer).unwrap().1, [at(3.)]);
     }
 
     #[test]

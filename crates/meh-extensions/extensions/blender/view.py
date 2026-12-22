@@ -33,6 +33,13 @@ SHARP_TAKES = 8
 SHARPENS_WITHIN = 1.5
 STILL_AFTER = 0.15
 SLOW = 1
+GLIDES_FOR = 0.22
+GLIDES_UNDER = 0.1
+BALL, BALL_AT = 96, (WIDE - 116, 116)
+KNOB, KNOB_AWAY = 20, 66
+FACES = 0.99
+ORANGE = (245, 160, 64)
+OUTLINE = 4
 HAS_A_SHAPE = {"MESH", "CURVE", "SURFACE", "META", "FONT", "CURVES", "POINTCLOUD", "VOLUME", "GREASEPENCIL"}
 SHADINGS = {"solid": "SOLID", "materials": "MATERIAL"}
 SIDES = {
@@ -43,6 +50,19 @@ SIDES = {
     "left": (90, 0, -90),
     "top": (0, 0, 0),
     "bottom": (180, 0, 0),
+}
+AXES = {
+    "right": ((1, 0, 0), (240, 72, 90), "X"),
+    "left": ((-1, 0, 0), (240, 72, 90), None),
+    "back": ((0, 1, 0), (131, 193, 47), "Y"),
+    "front": ((0, -1, 0), (131, 193, 47), None),
+    "top": ((0, 0, 1), (63, 143, 240), "Z"),
+    "bottom": ((0, 0, -1), (63, 143, 240), None),
+}
+LETTERS = {
+    "X": (((-5, -7), (5, 7)), ((-5, 7), (5, -7))),
+    "Y": (((-5, -7), (0, 0)), ((5, -7), (0, 0)), ((0, 0), (0, 7))),
+    "Z": (((-5, -7), (5, -7)), ((5, -7), (-5, 7)), ((-5, 7), (5, 7))),
 }
 SHEET = ("around", "front", "right", "top")
 
@@ -61,11 +81,11 @@ class Look:
         self.side, self.around = side, around
         self.turn, self.target, self.away = Quaternion(), Vector(), 10.0
         if side != "camera":
-            self.turn = Euler([math.radians(angle) for angle in SIDES[side]]).to_quaternion()
-            self.fit()
+            self.turn = turned_to(side)
+            self.fit(shapes(around))
 
-    def fit(self):
-        corners = [corner for it in shapes(self.around) for corner in corners_of(it)]
+    def fit(self, all):
+        corners = [corner for it in all for corner in corners_of(it)]
         if not corners:
             return
         low = Vector(map(min, zip(*corners)))
@@ -83,7 +103,7 @@ class Look:
             self.side = None
             return
         self.side = None
-        self.fit()
+        self.fit(shapes())
         camera = bpy.context.scene.camera
         if camera:
             place = camera.matrix_world
@@ -117,6 +137,71 @@ class Look:
         )
 
 
+def turned_to(side):
+    return Euler([math.radians(angle) for angle in SIDES[side]]).to_quaternion()
+
+
+def knobs(look):
+    eye = look.matrices()[0].to_quaternion()
+    all = [(eye @ Vector(axis), side, color, letter) for side, (axis, color, letter) in AXES.items()]
+    return sorted(all, key=lambda knob: knob[0].z)
+
+
+def knob_at(look, x, y):
+    x, y = x - BALL_AT[0], y - BALL_AT[1]
+    if math.hypot(x, y) > BALL:
+        return None
+    ways = {side: way for way, side, *_ in knobs(look)}
+    away = {side: math.hypot(way.x * KNOB_AWAY - x, -way.y * KNOB_AWAY - y) for side, way in ways.items()}
+    under = [side for side in ways if away[side] <= KNOB]
+    side = under[-1] if under else min((side for side in ways if ways[side].z > -NEARLY), key=away.get)
+    if ways[side].z < FACES:
+        return side
+    return next(other for other in ways if ways[other].z < -FACES)
+
+
+def paint_ball(pixels, look):
+    left, top = BALL_AT[0] - BALL, BALL_AT[1] - BALL
+    part = pixels[::-1][top : top + 2 * BALL, left : left + 2 * BALL, :3]
+    down, across = np.mgrid[0 : 2 * BALL, 0 : 2 * BALL] - BALL + 0.5
+    whole = part.astype(np.float32)
+
+    def paint(away, reach, color, opacity=1):
+        cover = (np.clip(reach - away + 0.5, 0, 1) * opacity)[..., None]
+        whole[:] = whole * (1 - cover) + np.array(color, dtype=np.float32) * cover
+
+    def from_line(ax, ay, bx, by):
+        dx, dy = bx - ax, by - ay
+        along = np.clip(((across - ax) * dx + (down - ay) * dy) / max(dx * dx + dy * dy, NEARLY), 0, 1)
+        return np.hypot(across - ax - along * dx, down - ay - along * dy)
+
+    paint(np.hypot(across, down), BALL, (255, 255, 255), 0.08)
+    for way, _, color, letter in knobs(look):
+        x, y = way.x * KNOB_AWAY, -way.y * KNOB_AWAY
+        opacity = 0.65 if way.z < -0.1 else 1
+        away = np.hypot(across - x, down - y)
+        if letter:
+            paint(from_line(0, 0, x, y), 3, color, opacity)
+            paint(away, KNOB, color, opacity)
+            for (ax, ay), (bx, by) in LETTERS[letter]:
+                paint(from_line(x + ax, y + ay, x + bx, y + by), 1.8, (17, 17, 17), opacity)
+        else:
+            paint(away, KNOB, (61, 61, 61), opacity)
+            paint(np.abs(away - KNOB + 2), 2, color, opacity)
+    part[:] = whole.astype(np.uint8)
+
+
+def paint_outline(pixels, mask):
+    grown = mask.copy()
+    for _ in range(OUTLINE):
+        was = grown.copy()
+        grown[1:] |= was[:-1]
+        grown[:-1] |= was[1:]
+        grown[:, 1:] |= was[:, :-1]
+        grown[:, :-1] |= was[:, 1:]
+    pixels[grown & ~mask, :3] = ORANGE
+
+
 def shapes(around=None):
     if around:
         one = bpy.data.objects.get(around)
@@ -144,6 +229,8 @@ class Studio:
     def __init__(self):
         gpu.init()
         self.off = gpu.types.GPUOffScreen(WIDE, HIGH)
+        self.mask = gpu.types.GPUOffScreen(WIDE, HIGH)
+        self.fills = gpu.shader.from_builtin("UNIFORM_COLOR")
         self.took = {"materials": math.inf}
         self.has_card = gpu.platform.device_type_get() != "SOFTWARE"
 
@@ -178,8 +265,51 @@ class Studio:
             self.took[shading] = time.monotonic() - began
         return np.array(pixels, dtype=np.uint8).reshape(HIGH, WIDE, 4)
 
+    def covers(self, batch, place, look):
+        eye, lens = look.matrices()
+        with self.mask.bind():
+            frame = gpu.state.active_framebuffer_get()
+            frame.clear(color=(0, 0, 0, 0))
+            with gpu.matrix.push_pop(), gpu.matrix.push_pop_projection():
+                gpu.matrix.load_projection_matrix(lens)
+                gpu.matrix.load_matrix(eye @ place)
+                self.fills.uniform_float("color", (1, 1, 1, 1))
+                batch.draw(self.fills)
+            pixels = frame.read_color(0, 0, WIDE, HIGH, 4, 0, "UBYTE")
+        pixels.dimensions = WIDE * HIGH * 4
+        return np.array(pixels, dtype=np.uint8).reshape(HIGH, WIDE, 4)[:, :, 0] > 127
+
     def close(self):
         self.off.free()
+        self.mask.free()
+
+
+class Picked:
+    def __init__(self, it, place):
+        self.name = it.name
+        self.place = None if place == it.matrix_world else place.copy()
+        self.batch = None
+
+    def traced(self):
+        it = bpy.data.objects.get(self.name)
+        if it is None:
+            return None
+        if self.batch is None:
+            evaluated = it.evaluated_get(bpy.context.evaluated_depsgraph_get())
+            mesh = evaluated.to_mesh()
+            mesh.calc_loop_triangles()
+            points = np.empty(len(mesh.vertices) * 3, dtype=np.float32)
+            faces = np.empty(len(mesh.loop_triangles) * 3, dtype=np.int32)
+            mesh.vertices.foreach_get("co", points)
+            mesh.loop_triangles.foreach_get("vertices", faces)
+            evaluated.to_mesh_clear()
+            shape = gpu.types.GPUVertFormat()
+            shape.attr_add(id="pos", comp_type="F32", len=3, fetch_mode="FLOAT")
+            corners = gpu.types.GPUVertBuf(shape, len(points) // 3)
+            corners.attr_fill("pos", points.reshape(-1, 3))
+            order = gpu.types.GPUIndexBuf(type="TRIS", seq=faces.reshape(-1, 3))
+            self.batch = gpu.types.GPUBatch(type="TRIS", buf=corners, elem=order)
+        return self.batch, self.place or it.matrix_world
 
 
 def jpeg(pixels):
@@ -218,6 +348,8 @@ class View:
         self.may_sharpen = False
         self.may_draw_at = 0
         self.dragged = None
+        self.picked = None
+        self.glides = None
         self.heard = b""
         self.later = []
         self.told = None
@@ -267,14 +399,53 @@ class View:
         self.tell()
         self.is_drawing = True
         try:
-            picture = jpeg(self.studio.draw(look, shading, is_sharp))
+            goes_on = self.glide(look, shading)
+            pixels = self.studio.draw(look, shading, is_sharp)
+            self.paint(pixels, look)
+            picture = jpeg(pixels)
         finally:
             self.is_drawing = self.is_slow = False
-        self.wants_next = self.is_news = False
+        self.wants_next, self.is_news = False, goes_on
         self.may_sharpen = not is_sharp and self.studio.can_sharpen(shading)
         say(picture=picture, width=WIDE, height=HIGH)
         took = time.monotonic() - began
         self.may_draw_at = time.monotonic() + max(1 / MOST_A_SECOND, took / DRAWS_AT_MOST - took)
+
+    def paint(self, pixels, look):
+        traced = None
+        if self.picked:
+            with contextlib.suppress(RuntimeError):
+                traced = self.picked.traced()
+        if traced:
+            paint_outline(pixels, self.studio.covers(*traced, look))
+        paint_ball(pixels, look)
+
+    def glides_to(self, turn=None, target=None, away=None):
+        look = self.own
+        ends = (turn or look.turn, target or look.target, away or look.away)
+        self.glides = (time.monotonic(), (look.turn, look.target, look.away), ends)
+        self.is_news = True
+
+    def glide(self, look, shading):
+        if not self.glides or look is not self.own:
+            self.glides = None
+            return False
+        began, (turn, target, away), ends = self.glides
+        done = min(1, (time.monotonic() - began) / GLIDES_FOR)
+        if done == 1 or self.studio.took.get(shading, math.inf) > GLIDES_UNDER:
+            look.turn, look.target, look.away = ends
+            self.glides = None
+            return False
+        eased = 1 - (1 - done) ** 3
+        look.turn = turn.slerp(ends[0], eased)
+        look.target = target.lerp(ends[1], eased)
+        look.away = away + (ends[2] - away) * eased
+        return True
+
+    def settle(self):
+        if self.glides and self.own:
+            self.own.turn, self.own.target, self.own.away = self.glides[2]
+        self.glides = None
 
     def hear(self):
         while True:
@@ -326,33 +497,54 @@ class View:
         self.takes_over().away *= math.exp(max(-1, min(1, dy * ZOOMS)))
 
     def takes_over(self):
+        self.settle()
         self.own = self.own or copy.copy(self.seen)
         self.own.let_go()
         self.is_news = True
         return self.own
 
-    def on_press(self, button, choice=None, **_):
-        if choice in SHADINGS:
-            self.own_shading = choice
-        elif choice in SIDES:
-            self.own = Look(choice)
-        elif choice == "agent":
+    def on_press(self, button, **_):
+        if button in SHADINGS:
+            self.own_shading = button
+        elif button == "follow" and self.own:
             self.own = self.own_shading = None
+        elif button == "follow":
+            self.takes_over()
         self.is_news = True
 
-    def on_point(self, x, y, **_):
-        say(pointed=self.what_is_at(x, y))
+    def on_point(self, x, y, clicks=1, **_):
+        self.settle()
+        side = knob_at(self.sees()[0], x, y)
+        pointed = ""
+        if side:
+            self.takes_over().side = side
+            self.glides_to(turn=turned_to(side))
+        elif clicks > 1:
+            self.comes_closer(self.found_at(x, y))
+        else:
+            found = self.found_at(x, y)
+            self.picked = Picked(found[1], found[2]) if found else None
+            pointed = self.words_for(*found[:2]) if found else ""
+        self.is_news = True
+        say(pointed=pointed)
 
-    def what_is_at(self, x, y):
+    def comes_closer(self, found):
+        look = self.takes_over()
+        closer = copy.copy(look)
+        closer.fit([found[1]] if found else shapes())
+        self.glides_to(target=closer.target, away=closer.away)
+
+    def found_at(self, x, y):
         eye, lens = self.sees()[0].matrices()
         back = (lens @ eye).inverted()
         across, up = 2 * x / WIDE - 1, 1 - 2 * y / HIGH
         near, far = (back @ Vector((across, up, depth, 1)) for depth in (-1, 1))
         near, far = near.xyz / near.w, far.xyz / far.w
         graph = bpy.context.evaluated_depsgraph_get()
-        is_there, at, _, _, it, _ = bpy.context.scene.ray_cast(graph, near, (far - near).normalized())
-        if not is_there:
-            return ""
+        is_there, at, _, _, it, place = bpy.context.scene.ray_cast(graph, near, (far - near).normalized())
+        return (at, it.original, place) if is_there else None
+
+    def words_for(self, at, it):
         file = os.path.basename(self.file()) or "a file that isn't saved yet"
         place = ", ".join(f"{side:.3g}" for side in at)
         return f'{it.name}\nThey pointed at the object "{it.name}" in {file}, at ({place}).'
@@ -388,7 +580,8 @@ class View:
 
     def was_loaded(self):
         self.is_saved()
-        self.own = None
+        bpy.context.view_layer.update()
+        self.own = self.picked = self.glides = None
         self.seen = Look()
         self.is_news = True
 
@@ -424,6 +617,7 @@ class View:
         if side == "camera" and not scene.camera:
             raise ValueError("the scene has no camera")
         if side == "person":
+            self.settle()
             look, shading = self.sees()
             place = {} if look.side == "camera" else {"place": look.place()}
             return {"picture": jpeg(self.studio.draw_well(look, shading)), **place}
@@ -458,6 +652,8 @@ def changed(*_):
     if view.is_drawing:
         return
     view.is_news = True
+    if view.picked:
+        view.picked.batch = None
     view.is_unsaved = view.is_unsaved or view.may_change
     view.hear()
     view.shows(is_whole=False)

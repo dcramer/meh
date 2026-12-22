@@ -135,7 +135,16 @@ async fn an_extension_brings_tools_and_a_screen_for_as_long_as_it_is_on() {
     }
 
     for (x, words) in [(1., Some("Nose\nA cone")), (0., None)] {
-        let pointed = remote.uses(thread, vec![Input::Point { x, y: 2. }]).await;
+        let pointed = remote
+            .uses(
+                thread,
+                vec![Input::Point {
+                    x,
+                    y: 2.,
+                    clicks: 1,
+                }],
+            )
+            .await;
         assert_eq!(pointed.as_deref(), words);
     }
 
@@ -410,7 +419,7 @@ async fn a_server_has_its_own_buttons_and_address_and_hears_when_they_are_used()
     let thread = remote.start("One").await;
     remote.serves(thread, true).await;
     let at = "http://localhost:3000/";
-    let button = json!({"id": "more", "name": "More", "icon": "ellipsis", "choices": [{"id": "off", "name": "Turn off"}, {"id": "ask", "name": "Render it", "say": "Render this"}]});
+    let button = json!({"id": "more", "name": "More", "icon": "ellipsis", "on": true, "choices": [{"id": "off", "name": "Turn off"}, {"id": "ask", "name": "Render it", "say": "Render this"}]});
     let show = json!({"jpeg": "one", "title": "a", "address": at, "looks": true, "points": true, "buttons": [button]});
     remote.calls(thread, "show", show).await.unwrap();
     let open = remote.opens(thread, 0).await;

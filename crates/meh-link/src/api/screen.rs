@@ -30,6 +30,8 @@ pub struct Button {
     pub name: String,
     #[serde(default)]
     pub icon: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub on: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub choices: Vec<Choice>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -144,6 +146,8 @@ pub enum Input {
     Point {
         x: f32,
         y: f32,
+        #[serde(default)]
+        clicks: usize,
     },
     Key {
         key: String,

@@ -1,4 +1,4 @@
-use crate::{look::look, names, over::Line, shell::Shell, ui};
+use crate::{names, over::Line, shell::Shell, ui};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_link::api::Button;
@@ -75,19 +75,18 @@ impl Shell {
     fn render_points(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let screen = self.side.screen.clone();
         let is_pointing = screen.as_ref().is_some_and(|it| it.read(cx).is_pointing());
-        let look = look(cx);
-        let (label, tone) = match is_pointing {
-            true => ("Stop pointing", look.text),
-            false => ("Point at something", look.quiet),
+        let label = match is_pointing {
+            true => "Stop pointing",
+            false => "Point at something",
         };
-        let icon = ui::icon("square-dashed-mouse-pointer").text_color(tone);
-        ui::icon_button_with(icon, "screen-points", label, &self.holes, cx)
-            .when(is_pointing, |button| button.bg(look.raise_3))
-            .on_click(move |_, window, cx| {
+        let icon = "square-dashed-mouse-pointer";
+        ui::icon_toggle("screen-points", icon, label, is_pointing, &self.holes, cx).on_click(
+            move |_, window, cx| {
                 if let Some(screen) = &screen {
                     screen.update(cx, |it, cx| it.points(!is_pointing, window, cx));
                 }
-            })
+            },
+        )
     }
 
     fn does_on_screen(
@@ -111,8 +110,8 @@ impl Shell {
     fn render_press(&self, button: Button, cx: &mut Context<Self>) -> AnyElement {
         let id = SharedString::from(format!("screen-{}", button.id));
         let icon = Some(button.icon.as_str()).filter(|icon| ui::has_icon(icon));
-        let icon = ui::icon(icon.unwrap_or("circle")).text_color(look(cx).quiet);
-        ui::icon_button_with(icon, id.clone(), button.name.clone(), &self.holes, cx)
+        let (icon, name) = (icon.unwrap_or("circle"), button.name.clone());
+        ui::icon_toggle(id.clone(), icon, name, button.on, &self.holes, cx)
             .child(self.spots.record(id.clone().into()))
             .on_click(cx.listener(move |shell, _, window, cx| {
                 if button.choices.is_empty() {

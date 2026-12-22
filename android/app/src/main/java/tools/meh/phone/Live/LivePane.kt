@@ -225,7 +225,7 @@ private fun LiveButton(button: JSONObject, press: (JSONObject, JSONObject?) -> U
     val icon = remember(name) { if (assets.list("icons")?.contains("$name.svg") == true) name else "circle" }
     var expanded by remember { mutableStateOf(false) }
     Box {
-        IconButton(icon, button.str("name")) {
+        IconButton(icon, button.str("name"), button.bool("on")) {
             if (button.rows("choices").isEmpty()) press(button, null) else expanded = true
         }
         Menu(expanded, { expanded = false }) {

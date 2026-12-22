@@ -16,6 +16,7 @@ final class LivePicture: UIView, UIGestureRecognizerDelegate {
     private let drawn = CALayer()
     private var zoom: CGFloat = 1
     private var corner = CGPoint.zero
+    private var landed = CGPoint.zero
     private var dragged = CGPoint.zero
     private var pinched = CGPoint.zero
     private var speed = CGPoint.zero
@@ -134,6 +135,7 @@ final class LivePicture: UIView, UIGestureRecognizerDelegate {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesBegan(touches, with: event)
+        if let touch = touches.first { landed = touch.location(in: self) }
         stoppedAFling = fling != nil
         stop()
     }
@@ -182,7 +184,9 @@ final class LivePicture: UIView, UIGestureRecognizerDelegate {
     private func turns(_ drag: UIPanGestureRecognizer) {
         let at = drag.location(in: self)
         switch drag.state {
-        case .began: mouse("down", at)
+        case .began:
+            mouse("down", landed)
+            mouse("moved", at)
         case .changed: mouse("moved", at)
         case .ended, .cancelled: mouse("up", at)
         default: break

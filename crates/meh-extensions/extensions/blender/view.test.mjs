@@ -97,17 +97,21 @@ test("whoever watches sees it grow, even halfway through a script", async () => 
   await until(() => pictures() >= 3 && about().unsaved);
 });
 
+const points = async (x, y, clicks = 1) => {
+  const before = said.length;
+  tell({ do: "point", x, y, clicks });
+  return (await until(() => said.slice(before).find((it) => "pointed" in it))).pointed;
+};
+const nextPicture = async (from) => (await until(() => said.slice(from).find((it) => it.picture && !it.answer))).picture;
+const BALL = [1164, 116];
+const AWAY = 66;
+
 test("a click finds what's there, also from the side somebody turned to", async () => {
-  const points = async (x, y) => {
-    const before = said.length;
-    tell({ do: "point", x, y });
-    return (await until(() => said.slice(before).find((it) => "pointed" in it))).pointed;
-  };
   await ask("look", { side: "front" });
   assert.match(await points(640, 250), /^Nose\n.*"Nose" in a\.blend/);
   assert.match(await points(640, 550), /^Body\n/);
   assert.equal(await points(5, 5), "");
-  tell({ do: "press", button: "view", choice: "top" });
+  assert.equal(await points(BALL[0], BALL[1] - AWAY), "");
   await until(() => about().side === "top");
   assert.match(await points(640, 400), /^Nose\n/);
   tell({ do: "mouse", is: "down", x: 100, y: 100, button: "left" });
@@ -120,14 +124,59 @@ test("a click finds what's there, also from the side somebody turned to", async 
 
 test("each choice is told before it's drawn, and then looks different", async () => {
   let last;
-  for (const [kind, choice] of [["side", "front"], ["side", "top"], ["shading", "materials"], ["shading", "solid"]]) {
+  for (const [button, kind, is] of [["follow", "side", "agent"], ["materials", "shading", "materials"], ["solid", "shading", "solid"]]) {
     const before = said.length;
-    tell({ do: "press", button: "view", choice });
-    const told = await until(() => said.slice(before).findIndex((it) => it.about?.[kind] === choice) + 1);
+    tell({ do: "press", button });
+    const told = await until(() => said.slice(before).findIndex((it) => it.about?.[kind] === is) + 1);
     const { picture } = await until(() => said.slice(before + told).find((it) => it.picture));
-    assert.notEqual(picture, last, choice);
+    assert.notEqual(picture, last, button);
     last = picture;
   }
+});
+
+const followsFrom = async (side) => {
+  await ask("look", { side });
+  if (about().side !== "agent") tell({ do: "press", button: "follow" });
+  await until(() => about().side === "agent");
+};
+
+test("the axis ball turns to a side, and all the way around when it's there already", async () => {
+  await followsFrom("front");
+  const [x, y] = BALL;
+  const turns = [[x, y - AWAY, "top"], [x, y + AWAY, "front"], [x + AWAY, y, "right"], [x, y, "left"]];
+  for (const [x, y, side] of turns) {
+    assert.equal(await points(x, y), "");
+    await until(() => about().side === side);
+  }
+});
+
+test("what you click is outlined until you click beside it", async () => {
+  await followsFrom("front");
+  const looksAfter = async (x, y) => {
+    const before = said.length;
+    const pointed = await points(x, y);
+    const from = before + said.slice(before).findIndex((it) => "pointed" in it);
+    return [pointed, await nextPicture(from)];
+  };
+  const [, plain] = await looksAfter(5, 5);
+  const [nose, outlined] = await looksAfter(640, 250);
+  assert.match(nose, /^Nose\n/);
+  assert.notEqual(outlined, plain);
+  assert.deepEqual(await looksAfter(5, 5), ["", plain]);
+});
+
+test("a double-click comes closer to a part, and beside it shows all again", async () => {
+  const far = async () => {
+    const { place } = await ask("look", { side: "person" });
+    return Math.abs(place.at[1]);
+  };
+  await followsFrom("front");
+  const before = await far();
+  assert.equal(await points(640, 250, 2), "");
+  const closer = await far();
+  assert.ok(closer < before * 0.8, `${closer} of ${before}`);
+  await points(5, 5, 2);
+  assert.ok(Math.abs((await far()) - before) < 0.01);
 });
 
 test("what isn't saved is never dropped, and reading changes nothing", async () => {
@@ -144,6 +193,10 @@ test("a file that changed on disk is read again, unless it has changes here", as
   const touches = () => utimesSync(file, new Date(), new Date(statSync(file).mtimeMs + 5000));
   touches();
   assert.match((await runs("pass", false)).note, /was opened again/);
+  const { place: opened } = await ask("look", { side: "person" });
+  await ask("look", {});
+  const { place: looked } = await ask("look", { side: "person" });
+  assert.deepEqual(opened, looked, "all of it is in view from the start");
   await runs(GROWS[0]);
   touches();
   assert.match((await runs("pass", false)).note, /Saving now replaces/);

@@ -555,7 +555,7 @@ Each in `open` can also have:
 | `address` | For something with an address. The panel gets a field to change it |
 | `used` | How often an agent has used it. Each time that goes up, meh asks for a picture, for a card in the conversation. Say it once the agent's tool is done |
 | `video` | `true` if it can send video, which is smoother and needs less data. Send pictures too: an app that can't show video asks for those |
-| `buttons` | 8 at most, each with an `id`, a `name` and an `icon`. With `choices`, a list of `id` and `name`, it opens a menu. A button or a choice with `say` puts those words in the message box, where somebody can change them before they send them. You don't hear of it |
+| `buttons` | 8 at most, each with an `id`, a `name` and an `icon`. With `on`, it's lit, for something that's turned on. With `choices`, a list of `id` and `name`, it opens a menu. A button or a choice with `say` puts those words in the message box, where somebody can change them before they send them. You don't hear of it |
 | `looks` | `true` for something people only look at, such as a 3D view. A click arrives as `point`, only a drag as `mouse`, and no keys arrive |
 | `points` | `true` if your program can say what's at a spot. People get a button to point at something, and their next click arrives as `point` instead |
 
@@ -573,7 +573,7 @@ What your program gets, where `screen` is the `id` of the one it's about, and `d
 | `whole` | Somebody began to watch the video, or missed some of it. Send a `whole` frame now, even if nothing changed |
 | `next` | The last picture arrived, so send the next once something is different. That keeps a slow connection from falling behind |
 | `mouse` | `is`, which is `down`, `up` or `moved`, with `x`, `y`, `button`, `clicks` and `held` |
-| `point` | Somebody wants to know what's at `x` and `y`. It comes only to a screen that `looks` or `points`. Say what's there with `pointed` |
+| `point` | Somebody wants to know what's at `x` and `y`. It comes only to a screen that `looks` or `points`. `clicks` is 2 for a double-click, which comes after a `point` for its first click. Say what's there with `pointed` |
 | `wheel` | `x`, `y`, `dx`, `dy` and `held` |
 | `key` | `key`, named as in [a browser](https://developer.mozilla.org/en-US/docs/Web/API/UI_Events/Keyboard_event_key_values), the `text` it types if any, and `held` |
 | `text` | `text` that was pasted |
