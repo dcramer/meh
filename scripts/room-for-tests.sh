@@ -19,6 +19,7 @@ done
 
 rm -rf "${all:?}/$PPID"
 mkdir "$all/$PPID"
+printf '[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n' > "$all/$PPID/gitconfig"
 echo "TMPDIR=$all/$PPID" >> "$NEXTEST_ENV"
-echo "GIT_CONFIG_GLOBAL=/dev/null" >> "$NEXTEST_ENV"
+echo "GIT_CONFIG_GLOBAL=$all/$PPID/gitconfig" >> "$NEXTEST_ENV"
 echo "SHELL=/bin/sh" >> "$NEXTEST_ENV"
