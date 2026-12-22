@@ -415,6 +415,7 @@ async fn a_plan_with_no_time_counts_and_work_that_still_runs_is_never_cut_off_fo
                 subject: "Build it".into(),
                 since_ms: None,
                 is_left: false,
+                helper: None,
             })
             .into_iter()
             .collect(),

@@ -939,6 +939,7 @@ async fn an_agent_hears_that_its_background_work_is_gone() {
         subject: "Run the tests".into(),
         since_ms: None,
         is_left: false,
+        helper: None,
     };
     bench.fake.say(EventKind::Background {
         tasks: vec![tests.clone()],
@@ -1053,6 +1054,7 @@ async fn leaves_tests_running(bench: &mut Bench) -> ThreadId {
         subject: "Run the tests".into(),
         since_ms: None,
         is_left: false,
+        helper: None,
     };
     bench.fake.say(EventKind::Background { tasks: vec![tests] });
     bench.fake.say(finished(TurnEnd::Finished));

@@ -221,18 +221,31 @@ export function testResult(step: Step): string | null {
   return null;
 }
 
-export function stepLine(step: Step & { cutOff?: boolean }): Part[] {
-  const now = isRunning(step);
-  const said = named(step, now ? 0 : 1);
-  const tests = testResult(step);
-  const end = tests ?? (step.status === "failed" ? failure(step) : step.cutOff ? "It didn't finish." : "");
+type SomeStep = Step & { cutOff?: boolean };
+
+const endOf = (step: SomeStep): string => testResult(step) ?? (step.status === "failed" ? failure(step) : step.cutOff ? "It didn't finish." : "");
+
+export function stepCells(step: SomeStep): { verb: string; what: Part[]; end: string } {
+  const { action, subject } = step;
+  const what = action === "search" ? [command(subject)] : action === "other" ? [usedTool(subject) ?? tool(subject)] : objects(action, [step], false);
+  return { verb: initial(VERBS[action][isRunning(step) ? 0 : 1]), what, end: endOf(step) };
+}
+
+export function stepLine(step: SomeStep): Part[] {
+  const said = named(step, isRunning(step) ? 0 : 1);
+  const end = endOf(step);
   return capitalised(end ? [...ended(said), ` ${end}`] : said);
+}
+
+function usedTool(subject: string): string | null {
+  const from = server(subject);
+  return from && `${from}: ${plain(subject.slice(subject.indexOf(".") + 1))}`;
 }
 
 function named(step: Step, tense: 0 | 1): Part[] {
   if (step.action !== "other") return clauses([step], tense)[0]!;
-  const from = server(step.subject);
-  if (from) return [`${from}: ${plain(step.subject.slice(step.subject.indexOf(".") + 1))}`];
+  const used = usedTool(step.subject);
+  if (used) return [used];
   const said = tool(step.subject);
   return typeof said === "string" ? [`${VERBS.other[tense]} `, said] : [{ said: short(step.subject) }];
 }
@@ -422,10 +435,16 @@ export function latest(printed: Printed | null, now: number): string | null {
   return isSilent(printed, now) ? `No output for ${brief(now - printed!.last_ms!)}` : (printed?.line ?? null);
 }
 
+const ago = (what: string, at: number, now: number) => (now - at < 60_000 ? `Last ${what} just now` : `Last ${what} ${duration(now - at)} ago`);
+
 export function lastOutput(printed: Printed | null, now: number): string {
-  const last = printed?.last_ms ?? null;
-  if (last === null) return "No output yet";
-  return now - last < 60_000 ? "Last output just now" : `Last output ${duration(now - last)} ago`;
+  const at = printed?.last_ms ?? null;
+  return at === null ? "No output yet" : ago("output", at, now);
+}
+
+export function lastStep(steps: readonly PlacedStep[], now: number): string {
+  const times = steps.flatMap(({ began, took }) => (began === null ? [] : [began + (took ?? 0)]));
+  return times.length ? ago("step", Math.max(...times), now) : "Working";
 }
 
 export function bytes(count: number): string {

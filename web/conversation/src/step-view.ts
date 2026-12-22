@@ -3,7 +3,7 @@ import { clock } from "./clock.ts";
 import { el, icon, patch } from "./dom.ts";
 import { type ItemView, type ViewContext, drawParts } from "./item-view.ts";
 import { type Item, type ItemOf, type PlacedStep, isRunning } from "./items.ts";
-import { codeBlock, diff } from "./markdown-view.ts";
+import { type Send, codeBlock, diff } from "./markdown-view.ts";
 import { drawNotNow } from "./missing.ts";
 import { open as opens } from "./motion.ts";
 import type { Step } from "./proto.ts";
@@ -11,6 +11,8 @@ import { spent } from "./time.ts";
 import * as words from "./words.ts";
 
 const shownTime = (ms: number | null) => (ms !== null && ms >= 1000 ? spent(ms) : "");
+
+const timeOf = (step: PlacedStep, now: number) => shownTime(isRunning(step) && step.began !== null ? now - step.began : step.took);
 
 export class StepsView implements ItemView {
   readonly el: HTMLElement;
@@ -92,6 +94,12 @@ export class StepsView implements ItemView {
   }
 }
 
+export function drawCells(step: PlacedStep, now: number, send: Send): HTMLElement {
+  const { verb, what, end } = words.stepCells(step);
+  const said = el("span", { class: "said" }, el("span", { class: "told", title: step.subject }, ...drawParts(what, send)), end && el("span", { class: "told" }, end));
+  return el("li", { class: isRunning(step) ? "now" : "" }, el("span", {}, verb), said, el("span", { class: "took" }, timeOf(step, now)));
+}
+
 class StepRow {
   readonly el: HTMLElement;
   #context: ViewContext;
@@ -150,9 +158,7 @@ class StepRow {
   }
 
   tick(now: number) {
-    const { began, took } = this.#step;
-    const ms = isRunning(this.#step) && began !== null ? now - began : took;
-    const said = shownTime(ms);
+    const said = timeOf(this.#step, now);
     if (this.#time.textContent !== said) this.#time.textContent = said;
   }
 }

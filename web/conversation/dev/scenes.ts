@@ -688,6 +688,24 @@ export function scenes(now: number): Record<string, Scene> {
       [8.2, { kind: "turn_finished", outcome: "finished", usage }],
     ] as Line[], now),
 
+    helpers: scene("Go through the issues", [
+      [4, { kind: "user_message", id: "m1", device: DESK, content: text("Go through the open issues, and split them up.") }],
+      [4, { kind: "turn_started" }],
+      ...["#11 to #207", "#213 to #320", "#322 to #378"].map((which, i): Line => [3.6, { kind: "step", id: `a${i}`, action: "other", subject: `Garden issues ${which}`, status: "running" }]),
+      [3.5, { kind: "background", tasks: ["#11 to #207", "#213 to #320", "#322 to #378"].map((which, i) => ({ id: `t${i}`, subject: `Garden issues ${which}`, helper: `a${i}` })) }],
+      [3.4, { kind: "step", id: "h1", helper: "a0", action: "read", subject: "crates/meh-app/src/terminal.rs", status: "running" }],
+      [3.4, { kind: "step", id: "h1", helper: "a0", action: "read", subject: "crates/meh-app/src/terminal.rs", status: "done" }],
+      [3, { kind: "step", id: "h2", helper: "a0", action: "read", subject: ".agents/skills/garden-github/SKILL.md", status: "running" }],
+      [3, { kind: "step", id: "h2", helper: "a0", action: "read", subject: ".agents/skills/garden-github/SKILL.md", status: "done" }],
+      [2.5, { kind: "step", id: "h3", helper: "a0", action: "run", subject: "jq 'sort_by(.number)' open.json", status: "running" }],
+      [2.4, { kind: "step", id: "h3", helper: "a0", action: "run", subject: "jq 'sort_by(.number)' open.json", status: "done" }],
+      [2, { kind: "step", id: "h4", helper: "a0", action: "search", subject: "offline queue", status: "running" }],
+      [2, { kind: "step", id: "h4", helper: "a0", action: "search", subject: "offline queue", status: "done" }],
+      [1, { kind: "step", id: "g1", helper: "a1", action: "other", subject: "github.list_issues", status: "running" }],
+      [0.9, { kind: "step", id: "g1", helper: "a1", action: "other", subject: "github.list_issues", status: "failed" }],
+      [0.1, { kind: "step", id: "h5", helper: "a0", action: "run", subject: "git log --grep='#142' origin/main", status: "running" }],
+    ] as Line[], now),
+
     backgroundLong: scene("Docs for threads", [
       [9, { kind: "user_message", id: "m1", device: DESK, content: text("Push it, and check that the docs are live.") }],
       [9, { kind: "turn_started" }],

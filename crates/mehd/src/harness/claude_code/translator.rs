@@ -113,6 +113,7 @@ pub struct Translator {
     full: Option<(String, u64)>,
     signed_out: bool,
     background: Vec<BackgroundTask>,
+    helpers: HashMap<String, String>,
     jobs: Vec<Job>,
     has_asked: bool,
     just_ended: bool,
@@ -146,6 +147,7 @@ impl Translator {
             full: None,
             signed_out: false,
             background: vec![],
+            helpers: HashMap::new(),
             jobs: vec![],
             has_asked: false,
             just_ended: false,
@@ -344,6 +346,12 @@ impl Translator {
             Some("system") if message["subtype"] == "background_tasks_changed" => {
                 self.background(&message["tasks"])
             }
+            Some("system") if message["subtype"] == "task_started" => self.helper_began(message),
+            Some("system") if message["subtype"] == "task_notification" => {
+                let task = message["task_id"].as_str().unwrap_or_default();
+                self.helpers.remove(task);
+                vec![]
+            }
             Some("system") if message["subtype"] == "api_retry" => {
                 let text = retrying("Anthropic", message["error_status"].as_u64());
                 vec![Output::Live(Live::Trouble { text })]
@@ -488,6 +496,28 @@ impl Translator {
         }
     }
 
+    fn helper_began(&mut self, message: &Value) -> Vec<Output> {
+        let is_agent = message["task_type"] == "local_agent";
+        let task = message["task_id"].as_str().filter(|_| is_agent);
+        let Some((task, helper)) = task.zip(message["tool_use_id"].as_str()) else {
+            return vec![];
+        };
+        self.helpers.insert(task.to_owned(), helper.to_owned());
+        let was_listed = self.background.iter_mut().find(|it| it.id == task);
+        let Some(listed) = was_listed.filter(|it| it.helper.as_deref() != Some(helper)) else {
+            return vec![];
+        };
+        listed.helper = Some(helper.to_owned());
+        let tasks = self.background.clone();
+        vec![Output::Event(EventKind::Background { tasks })]
+    }
+
+    fn helper_of(&self, task: &str) -> Option<String> {
+        let listed = self.background.iter().find(|it| it.id == task);
+        let known = listed.and_then(|it| it.helper.as_ref());
+        self.helpers.get(task).or(known).cloned()
+    }
+
     fn background(&mut self, tasks: &Value) -> Vec<Output> {
         let is_watcher = |task: &&Value| task["ambient"] == true;
         let tasks = tasks.as_array().map_or(&[][..], Vec::as_slice);
@@ -496,12 +526,14 @@ impl Translator {
             .iter()
             .filter(|task| !is_watcher(task))
             .filter_map(|task| {
+                let id = task["task_id"].as_str()?;
                 Some(BackgroundTask {
-                    id: task["task_id"].as_str()?.to_owned(),
+                    id: id.to_owned(),
                     subject: gist::line(task["description"].as_str().unwrap_or_default())
                         .unwrap_or_else(|| "something".to_owned()),
                     since_ms: None,
                     is_left: false,
+                    helper: self.helper_of(id),
                 })
             })
             .collect();
@@ -1310,6 +1342,7 @@ mod tests {
             subject: "Run the tests".into(),
             since_ms: None,
             is_left: false,
+            helper: None,
         };
         assert_eq!(
             events(claude.message(&changed(json!([tests, watcher])), NOW)),
@@ -1323,6 +1356,34 @@ mod tests {
             events(claude.message(&changed(json!([watcher])), NOW)),
             [EventKind::Background { tasks: vec![] }]
         );
+    }
+
+    #[test]
+    fn an_agent_in_the_background_says_which_steps_are_its_own_whichever_is_heard_first() {
+        let begins = |task: &str, kind: &str| {
+            json!({"type": "system", "subtype": "task_started", "task_id": task,
+                "tool_use_id": format!("call of {task}"), "task_type": kind})
+        };
+        let ends = json!({"type": "system", "subtype": "task_notification", "task_id": "looks"});
+        let [looks, tests] = [
+            begins("looks", "local_agent"),
+            begins("tests", "local_bash"),
+        ];
+        let runs = runs(&["looks", "tests"]);
+        for order in [[&looks, &tests, &runs], [&runs, &tests, &looks]] {
+            let mut claude = Translator::new("/work");
+            let mut said = vec![];
+            for message in order {
+                said.extend(events(claude.message(message, NOW)));
+            }
+            let Some(EventKind::Background { tasks }) = said.last() else {
+                panic!("{said:?}")
+            };
+            let helpers: Vec<_> = tasks.iter().map(|it| it.helper.as_deref()).collect();
+            assert_eq!(helpers, [Some("call of looks"), None]);
+            assert_eq!(claude.message(&ends, NOW), []);
+            assert_eq!(claude.message(&runs, NOW), [], "it's still listed");
+        }
     }
 
     #[test]
@@ -1885,6 +1946,9 @@ mod tests {
             json!({"type": "system", "subtype": "status", "status": "requesting"}),
             json!({"type": "system", "subtype": "compact_boundary"}),
             json!({"type": "system", "subtype": "api_retry", "error_status": 529}),
+            json!({"type": "system", "subtype": "task_started", "task_id": "s",
+                "tool_use_id": "b", "task_type": "local_agent"}),
+            json!({"type": "system", "subtype": "task_notification", "task_id": "s"}),
             json!({"type": "system", "subtype": "background_tasks_changed", "tasks": [
                 {"task_id": "s", "description": "sleep 9"}, {"task_id": "x", "ambient": true}]}),
             json!({"type": "system", "subtype": "background_tasks_changed", "tasks": []}),

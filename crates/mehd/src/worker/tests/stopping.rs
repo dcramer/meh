@@ -207,6 +207,7 @@ async fn stop_ends_a_turn_its_tasks_and_what_it_left_running() {
         subject: "Run the tests".into(),
         since_ms: None,
         is_left: false,
+        helper: None,
     };
     bench.fake.say(EventKind::Background { tasks: vec![tests] });
     let mut server = bench.dev_server(thread);

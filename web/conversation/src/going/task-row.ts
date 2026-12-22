@@ -1,10 +1,12 @@
 import { clock } from "../clock.ts";
-import { el, icon, iconButton } from "../dom.ts";
-import type { ViewContext } from "../item-view.ts";
+import { el, icon, patch } from "../dom.ts";
+import { type ViewContext, drawParts } from "../item-view.ts";
+import type { PlacedStep } from "../items.ts";
 import { codeBlock } from "../markdown-view.ts";
 import { open as opens } from "../motion.ts";
 import type { BackgroundTask, Printed } from "../proto.ts";
-import { isSilent, lastOutput, latest, running } from "../words.ts";
+import { drawCells } from "../step-view.ts";
+import { isSilent, lastOutput, lastStep, latest, running, stepLine } from "../words.ts";
 
 const STOPS_WITHIN_MS = 10_000;
 
@@ -13,11 +15,14 @@ export class TaskRow {
   #context: ViewContext;
   #task: BackgroundTask;
   #printed: Printed | null = null;
+  #steps: readonly PlacedStep[] = [];
   #time = el("span", { class: "took" });
   #title: HTMLButtonElement;
   #latest = el("span", { class: "latest-line" });
-  #when = el("p");
-  #output = el("div", { class: "output", hidden: true });
+  #when = el("span");
+  #did = el("ol", { class: "steps in-columns" });
+  #inside = el("div", { class: "inside" });
+  #output: HTMLElement;
 
   constructor(task: BackgroundTask, context: ViewContext) {
     this.#task = task;
@@ -25,44 +30,73 @@ export class TaskRow {
     const mark = el("span", { class: "mark", title: "Running in the background" }, icon("background"));
     this.#title = el("button", { class: "title", title: task.subject, onclick: () => this.#toggle() }, task.subject);
     this.#title.setAttribute("aria-expanded", "false");
-    const stop = iconButton("stop", `Stop ${task.subject}`, () => {
-      context.send({ call: "stopTask", task: task.id });
-      stop.disabled = true;
-      setTimeout(() => (stop.disabled = false), STOPS_WITHIN_MS);
-    });
-    this.el = el("li", { class: "task" }, mark, this.#title, this.#latest, stop, this.#time, icon("opens"), this.#output);
+    const bar = el("div", { class: "bar" }, this.#when, this.#stopButton());
+    this.#output = el("div", { class: "output", hidden: true }, bar, this.#inside);
+    this.el = el("li", { class: "task" }, mark, this.#title, this.#latest, this.#time, icon("opens"), this.#output);
+  }
+
+  show(task: BackgroundTask, steps: readonly PlacedStep[]) {
+    this.#task = task;
+    this.#steps = steps;
+    this.tick(clock());
   }
 
   hear(printed: Printed) {
     const before = this.#printed?.whole;
     this.#printed = printed;
-    if (!this.#output.hidden && before !== printed.whole) this.#draw();
+    if (before !== printed.whole) this.#drawPrinted();
     this.tick(clock());
   }
 
   tick(now: number) {
-    const { since_ms: since } = this.#task;
+    const { since_ms: since, helper } = this.#task;
     const isOpen = !this.#output.hidden;
-    this.#time.textContent = since === undefined ? "" : running(now - since);
-    this.#latest.classList.toggle("printed", !isOpen && !isSilent(this.#printed, now));
-    say(this.#latest, isOpen ? "" : (latest(this.#printed, now) ?? ""));
-    say(this.#when, lastOutput(this.#printed, now));
+    say(this.#time, since === undefined ? "" : running(now - since));
+    this.#latest.classList.toggle("printed", !helper && !isSilent(this.#printed, now));
+    patch(this.#latest, isOpen ? [] : this.#latestThing(now));
+    say(this.#when, helper ? lastStep(this.#steps, now) : lastOutput(this.#printed, now));
+    if (isOpen && helper) this.#drawSteps(now);
+  }
+
+  #latestThing(now: number): (Node | string)[] {
+    const last = this.#steps.at(-1);
+    if (last) return drawParts(stepLine(last), this.#context.send);
+    const said = latest(this.#printed, now);
+    return said ? [said] : [];
+  }
+
+  #stopButton(): HTMLButtonElement {
+    const { id, subject } = this.#task;
+    const stop = el("button", { class: "button", label: `Stop ${subject}`, onclick: () => {
+      this.#context.send({ call: "stopTask", task: id });
+      stop.disabled = true;
+      stop.textContent = "Stopping";
+      setTimeout(() => {
+        stop.disabled = false;
+        stop.textContent = "Stop";
+      }, STOPS_WITHIN_MS);
+    } }, "Stop");
+    return stop;
   }
 
   #toggle() {
     this.#context.keep(this.#title, () => {
       this.#output.hidden = !this.#output.hidden;
       this.#title.setAttribute("aria-expanded", String(!this.#output.hidden));
+      this.#drawPrinted();
       this.tick(clock());
-      if (this.#output.hidden) return;
-      this.#draw();
-      opens(this.#output);
+      if (!this.#output.hidden) opens(this.#output);
     });
   }
 
-  #draw() {
-    const shown = this.#printed && codeBlock(this.#printed.whole, "", this.#context.send);
-    this.#output.replaceChildren(this.#when, ...(shown ? [shown] : []));
+  #drawPrinted() {
+    if (this.#output.hidden || !this.#printed || this.#task.helper) return;
+    this.#inside.replaceChildren(codeBlock(this.#printed.whole, "", this.#context.send));
+  }
+
+  #drawSteps(now: number) {
+    patch(this.#did, this.#steps.map((step) => drawCells(step, now, this.#context.send)));
+    if (this.#did.parentElement !== this.#inside) this.#inside.replaceChildren(this.#did);
   }
 }
 

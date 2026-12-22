@@ -282,10 +282,11 @@ fn a_step_that_others_name_is_a_helper_and_tells_what_it_found() {
 fn a_helper_goes_on_after_the_turn_only_while_something_runs_behind_it() {
     let tasks = |ids: &[&str]| {
         let task = |id: &&str| BackgroundTask {
-            id: (*id).into(),
+            id: format!("task of {id}"),
             subject: String::new(),
             since_ms: None,
             is_left: false,
+            helper: Some((*id).into()),
         };
         EventKind::Background {
             tasks: ids.iter().map(task).collect(),

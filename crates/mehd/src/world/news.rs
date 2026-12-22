@@ -123,6 +123,7 @@ async fn a_subthread_isnt_finished_while_something_runs_or_it_has_plans() {
         subject: "Run the tests".into(),
         since_ms: None,
         is_left: false,
+        helper: None,
     };
     let look_again = WakeUp {
         id: "w1".into(),
@@ -156,6 +157,7 @@ async fn a_subthread_is_finished_beside_what_its_agent_left() {
         subject: "npm run dev".into(),
         since_ms: None,
         is_left: true,
+        helper: None,
     };
     its.says(EventKind::Background {
         tasks: vec![server],
@@ -172,6 +174,7 @@ async fn a_failure_is_told_at_once_whatever_runs() {
         subject: "npm run dev".into(),
         since_ms: None,
         is_left: false,
+        helper: None,
     };
     its.says(EventKind::Background {
         tasks: vec![server],
@@ -493,6 +496,7 @@ async fn a_question_that_blocks_is_news_whatever_runs_in_the_background() {
         subject: "npm run dev".into(),
         since_ms: None,
         is_left: false,
+        helper: None,
     };
     its.says(EventKind::Background {
         tasks: vec![server],
@@ -661,6 +665,7 @@ async fn a_subthread_that_asks_beside_a_dev_server_needs_the_person() {
         subject: "npm run dev".into(),
         since_ms: None,
         is_left: false,
+        helper: None,
     };
     its.says(EventKind::Background {
         tasks: vec![server],

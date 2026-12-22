@@ -518,6 +518,7 @@ async fn what_a_command_printed_is_there_until_its_over_or_you_leave() {
                 subject: "Run the tests".into(),
                 since_ms: None,
                 is_left: false,
+                helper: None,
             }],
         },
     };

@@ -68,6 +68,7 @@ async fn an_agent_that_does_or_waits_for_something_stays() {
         subject: "Run the tests".into(),
         since_ms: None,
         is_left: false,
+        helper: None,
     };
     bench.fake.say(EventKind::Background { tasks: vec![tests] });
     bench.finish().await;

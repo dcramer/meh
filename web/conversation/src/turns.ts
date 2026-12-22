@@ -1,4 +1,4 @@
-import type { Block, Event, EventKind, FileChange, Id, Live, PrCard, PullRequest, ScreenRef, Sender, Sending, Step, SubthreadNow, Wait } from "./proto.ts";
+import type { BackgroundTask, Block, Event, EventKind, FileChange, Id, Live, PrCard, PullRequest, ScreenRef, Sender, Sending, Step, SubthreadNow, Wait } from "./proto.ts";
 import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Going, type Result, type Turn, isFile, isGoing, isNews, isPage, isPicture, isRunning, isUnseen, lastWords, needsFix, standsAlone } from "./items.ts";
 import { introduction } from "./words.ts";
 
@@ -37,6 +37,7 @@ export function moved(queue: readonly Queued[], { message, before }: Move): Queu
 export const textOf = (content: Block[]) => content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n\n");
 
 const CLOCKS_DIFFER_MS = 5000;
+const LATEST_STEPS = 4;
 
 const workedAt = ({ workedMs, workingSince }: Turn, at: number) => workedMs + (workingSince === null ? 0 : Math.max(0, at - workingSince));
 
@@ -63,6 +64,8 @@ export class Turns {
   #changed = new Set<Turn>();
   #groups = new Map<string | null, ItemOf<"steps">>();
   #steps = new Map<string, { group: ItemOf<"steps">; at: number }>();
+  #lastOf = new Map<string, string[]>();
+  #behind = new Set<string>();
   #questions = new Map<Id, Of<"question">>();
   #began = new Map<Id, { title: string; at: number }>();
   #results = new Map<Id, (Of<"subthreads"> & { result: Result })[]>();
@@ -124,6 +127,20 @@ export class Turns {
     }
     const turn = this.all.findLast(({ key }) => Number(key.slice("turn ".length)) <= seq) ?? this.all[0];
     return turn ? { turn, item: null, step: null } : null;
+  }
+
+  latestOf(helper: string): PlacedStep[] {
+    return (this.#lastOf.get(helper) ?? []).map((id) => {
+      const { group, at } = this.#steps.get(id)!;
+      return group.steps[at]!;
+    });
+  }
+
+  showBehind(tasks: readonly BackgroundTask[]) {
+    const before = this.#behind;
+    this.#behind = new Set(tasks.flatMap(({ helper }) => helper ?? []));
+    if (![...before].some((helper) => !this.#behind.has(helper))) return;
+    for (const turn of this.all) if (turn.state !== "running") this.#cutOff(turn);
   }
 
   changes(): Set<Turn> {
@@ -381,6 +398,9 @@ export class Turns {
       case "skipped":
         this.#skip(event, at);
         break;
+      case "background":
+        this.showBehind(event.tasks);
+        break;
       case "renamed":
       case "pinned":
       case "unread":
@@ -389,7 +409,6 @@ export class Turns {
       case "wake_ups":
       case "responded":
       case "checked_out":
-      case "background":
       case "unknown":
         break;
       default:
@@ -587,8 +606,12 @@ export class Turns {
 
   #cutOffSteps(turn: Turn) {
     this.#endStepGroups();
+    this.#cutOff(turn);
+  }
+
+  #cutOff(turn: Turn) {
     for (const item of turn.items) {
-      if (item.is !== "steps") continue;
+      if (item.is !== "steps" || (item.helper && this.#behind.has(item.helper))) continue;
       const going = item.steps.filter(isRunning);
       for (const step of going) step.cutOff = true;
       if (going.length) this.#touch(turn, item);
@@ -664,6 +687,7 @@ export class Turns {
         this.#groups.set(helper, group);
       }
       this.#steps.set(event.id, { group, at: group.steps.push(step) - 1 });
+      if (helper) this.#lastOf.set(helper, [...(this.#lastOf.get(helper) ?? []), event.id].slice(-LATEST_STEPS));
       this.#touch(turn, group);
     }
     count(turn, before, -1);

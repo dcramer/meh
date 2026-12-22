@@ -178,6 +178,7 @@ impl State {
             subject: self.commands[id].subject.clone(),
             since_ms: None,
             is_left: true,
+            helper: None,
         });
         let tasks = tasks.collect();
         (self.left != before).then_some(Output::Event(EventKind::Background { tasks }))

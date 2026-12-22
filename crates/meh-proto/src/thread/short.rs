@@ -82,6 +82,7 @@ mod tests {
             subject: long("b"),
             since_ms: None,
             is_left: false,
+            helper: None,
         };
         let wake_up = WakeUp {
             id: "a".into(),

@@ -372,6 +372,7 @@ pub mod tests {
                     subject: "Run the tests".into(),
                     since_ms: None,
                     is_left: false,
+                    helper: None,
                 }];
             },
             |s| s.question = Some(meh_proto::id::QuestionId::made_at(1)),

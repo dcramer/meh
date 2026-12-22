@@ -44,6 +44,7 @@ fn a_task() -> Vec<BackgroundTask> {
         subject: "Run the tests".into(),
         since_ms: None,
         is_left: false,
+        helper: None,
     }]
 }
 

@@ -760,9 +760,9 @@ test("something in the background shows its latest line, and opens to more", asy
   const inside = () => tab.run<string>("const it = document.querySelector('.task .output'); return it.checkVisibility() ? it.innerText : ''");
   const press = () => tab.run("document.querySelector('.task .title').click()");
   await press();
-  assert.equal(await inside(), "No output yet", "it opens before anything is heard");
+  assert.match(await inside(), /^No output yet\s+Stop$/, "it opens before anything is heard");
   await tab.run(prints(null));
-  assert.match(await inside(), /^No output yet\s+\$ \.\/dev test$/);
+  assert.match(await inside(), /^No output yet\s+Stop\s+\$ \.\/dev test$/);
   await press();
 
   assert.equal(await row(), "Run the whole test suite 8m", "a server that never prints isn't silent");
@@ -772,9 +772,9 @@ test("something in the background shows its latest line, and opens to more", asy
   assert.equal(await row(), "Run the whole test suite No output for 6m 8m");
 
   await press();
-  assert.equal(await row(), "Run the whole test suite 8m Last output 6 minutes ago $ ./dev test test 2");
+  assert.equal(await row(), "Run the whole test suite 8m Last output 6 minutes ago Stop $ ./dev test test 2");
   await tab.run(prints(0, "test 3", "test 4"));
-  assert.match(await inside(), /^Last output just now\s+\$ \.\/dev test\ntest 3\ntest 4$/);
+  assert.match(await inside(), /^Last output just now\s+Stop\s+\$ \.\/dev test\ntest 3\ntest 4$/);
 });
 
 test("a command goes silent by itself when nothing more is heard", async () => {
@@ -784,25 +784,31 @@ test("a command goes silent by itself when nothing more is heard", async () => {
   assert.equal((await behind(tab))[0], "Run the whole test suite No output for 40m 48m");
 });
 
-test("a row of what still runs opens wherever you press it, except on its Stop", async () => {
+test("a row of what still runs opens wherever you press it", async () => {
   for (const [platform, width] of [["desktop", 1000], ["mobile", 390]] as const) {
     const { tab, scene } = await host.open("handedOut", { platform, width });
     await teller(tab, scene)({ kind: "background", tasks: [{ id: "b1", subject: "Run the whole test suite" }] });
     await tab.run(`${printsOne} ${atRest}`);
     const dead = await tab.run<string[]>(`return [...document.querySelectorAll(".going > li")].flatMap((row) => {
-      const { left, right, top, height } = row.getBoundingClientRect(), stop = row.querySelector(".icon-button");
+      const { left, right, top, height } = row.getBoundingClientRect();
       const pressed = (x) => document.elementFromPoint(x, top + height / 2).closest("button");
       const all = Array.from({ length: Math.floor(right - left) - 4 }, (_, i) => left + 2 + i);
-      return all.filter((x) => ![row.querySelector(".title"), stop].includes(pressed(x) ?? 0)).map((x) => row.className + " at " + Math.round(x - left));
+      return all.filter((x) => row.querySelector(".title") !== pressed(x)).map((x) => row.className + " at " + Math.round(x - left));
     })`);
     assert.deepEqual(dead, [], platform);
   }
 });
 
-test("something in the background can be stopped without opening it", async () => {
+const openTasks = `document.querySelectorAll(".task .title").forEach((title) => title.click()); ${atRest}`;
+
+test("something in the background is stopped from inside its row, and only once", async () => {
   const { tab } = await host.open("background");
-  await tab.run("document.querySelector('.task .icon-button').click()");
-  assert.equal(await tab.run("return document.querySelector('.task .output').hidden"), true);
+  const stopButton = "document.querySelector('.task .button')";
+  assert.equal(await tab.run(`return ${stopButton}.checkVisibility()`), false);
+  await tab.run(openTasks);
+  await tab.run(`${stopButton}.click(); ${stopButton}.click()`);
+  assert.deepEqual(await tab.run(`return [${stopButton}.innerText, ${stopButton}.disabled, document.querySelector(".task .output").hidden]`), ["Stopping", true, false]);
+  assert.equal((await calls(tab)).filter(({ call }) => call === "stopTask").length, 1);
   const [stop] = await calls(tab);
   assert.deepEqual(stop && "task" in stop && [stop.call, stop.task], ["stopTask", "b1"]);
 });
@@ -821,17 +827,40 @@ test("rows of what still runs are alike: one line, with the time and the arrow i
   }
 });
 
-test("a long command in the background ends in an ellipsis, clear of its Stop", async () => {
+const cells = (tab: Tab, at = 0) => tab.run<string[]>(`return [...document.querySelectorAll(".task")[${at}].querySelectorAll(".in-columns li")].map((row) => row.innerText.replace(/\\s+/g, " ").trim())`);
+
+test("an agent in the background shows its own latest steps, and keeps its height while they change", async () => {
+  for (const width of [1000, 360]) {
+    const { tab, scene } = await host.open("helpers", { width });
+    if (width > 520) assert.deepEqual(await behind(tab), ["Garden issues #11 to #207 Running git log --grep='#142' origin/main 3m", "Garden issues #213 to #320 GitHub: list issues. It failed. 3m", "Garden issues #322 to #378 3m"]);
+    await tab.run(openTasks);
+    const heights = () => tab.run<number[]>("return [...document.querySelectorAll('.task')].map((row) => row.offsetHeight)");
+    const before = await heights();
+    assert.equal(new Set(before).size, 1, `at ${width}: ${before}`);
+    const [read, ran, searched, runs, ...more] = await cells(tab);
+    assert.deepEqual([read, ran, searched, more], ["Read SKILL.md", "Ran jq 'sort_by(.number)' open.json 6s", "Searched offline queue", []]);
+    assert.match(runs!, /^Running git log --grep='#142' origin\/main \ds$/);
+    assert.deepEqual(await cells(tab, 1), ["Used GitHub: list issues It failed. 6s"]);
+    assert.deepEqual(await tab.run("return [...document.querySelectorAll('.task .bar span')].map((it) => it.innerText)"), ["Last step just now", "Last step just now", "Working"]);
+    await teller(tab, scene)({ kind: "step", id: "n1", helper: "a2", action: "edit", subject: "a.rs", status: "running" });
+    assert.deepEqual(await cells(tab, 2), ["Editing a.rs"]);
+    const starts = await tab.run<number[]>("return [...document.querySelectorAll('.in-columns .said')].map((what) => what.offsetLeft)");
+    assert.equal(new Set(starts).size, 1, `whatever they did, at ${width}: ${starts}`);
+    assert.deepEqual(await heights(), before, `at ${width}`);
+  }
+});
+
+test("a long command in the background ends in an ellipsis, clear of its time", async () => {
   for (const width of [1000, 360]) {
     const { tab } = await host.open("backgroundLong", { width });
     await tab.run(prints(null));
     const line = await tab.run<{ isCut: boolean; display: string; overflow: string; gap: number; over: number }>(`
       const row = document.querySelector(".task");
-      const said = row.querySelector(".title"), stop = row.querySelector(".icon-button"), arrow = row.querySelector(".is-opens");
+      const said = row.querySelector(".title"), time = row.querySelector(".took"), arrow = row.querySelector(".is-opens");
       const { display, textOverflow } = getComputedStyle(said);
       const right = (node) => node.getBoundingClientRect().right;
       return { isCut: said.scrollWidth > said.clientWidth, display, overflow: textOverflow,
-        gap: stop.getBoundingClientRect().left - right(said), over: right(arrow) - right(row) };`);
+        gap: time.getBoundingClientRect().left - right(said), over: right(arrow) - right(row) };`);
     assert.deepEqual([line.isCut, line.display, line.overflow], [true, "block", "ellipsis"], `at ${width}`);
     assert.ok(line.gap >= 6 && line.over <= 0, `at ${width}: ${JSON.stringify(line)}`);
   }

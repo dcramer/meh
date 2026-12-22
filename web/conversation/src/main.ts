@@ -257,6 +257,7 @@ function drawNow() {
   if (before && before !== now && before === answered) scroll.toBottom();
   hasLanded = false;
   drawAside();
+  going.showSteps((helper) => turns.latestOf(helper));
   if (document.title !== summary.title) document.title = summary.title;
   askForMissing();
   scroll.settle();
@@ -375,6 +376,7 @@ function replay() {
   turns.showPr(pullRequest?.thread === thread ? pullRequest.card : null);
   turns.showScreens(screens?.of === thread ? screens.open : null);
   turns.showSubthreads(subthreads?.of === thread ? subthreads.now : {});
+  turns.showBehind(summary!.background);
   log.events.forEach(apply);
   turns.goOnFrom(before);
   pointedOut = null;

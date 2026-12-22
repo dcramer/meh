@@ -44,6 +44,7 @@ const TASK: Change = |it| {
         subject: String::new(),
         since_ms: None,
         is_left: false,
+        helper: None,
     }];
 };
 const DUE: Change = |it| it.due = true;
@@ -208,6 +209,7 @@ fn a_thread_that_left_something_running_can_be_stopped_but_isnt_at_work() {
             subject: "npm run dev".into(),
             since_ms: None,
             is_left: true,
+            helper: None,
         }];
     };
     let its = status(HERE, &[codex_left]);

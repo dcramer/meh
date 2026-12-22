@@ -217,6 +217,7 @@ fn on_page() -> Vec<OnPage> {
         subject: "text".into(),
         since_ms: Some(1),
         is_left: false,
+        helper: None,
     }];
     has_pr.waits = vec![Wait {
         id: id(1),

@@ -1,6 +1,7 @@
 use crate::{
     event::{
-        Event, EventKind, FileChange, PlanItem, PlanStatus, Step, StepKind, StepStatus, TurnEnd,
+        BackgroundTask, Event, EventKind, FileChange, PlanItem, PlanStatus, Step, StepKind,
+        StepStatus, TurnEnd,
     },
     gist,
     id::{MessageId, QuestionId},
@@ -42,7 +43,7 @@ pub struct Now {
     is_running: bool,
     question: Option<QuestionId>,
     unheard: BTreeMap<MessageId, String>,
-    behind: Vec<String>,
+    behind: Vec<BackgroundTask>,
     says: Option<String>,
     is_new: bool,
     was_asked: bool,
@@ -282,7 +283,7 @@ impl Trail {
             EventKind::Plan { items } => self.plan.clone_from(items),
             EventKind::Step(step) => self.saw_step(step, event.seq, at_ms),
             EventKind::Background { tasks } => {
-                self.now.behind = tasks.iter().map(|task| task.id.clone()).collect();
+                self.now.behind.clone_from(tasks);
                 if !self.now.is_running {
                     self.stops(at_ms);
                 }
@@ -480,7 +481,11 @@ impl Trail {
 
     fn stops(&mut self, at_ms: u64) {
         let behind = std::mem::take(&mut self.now.behind);
-        for helper in self.helpers_mut().filter(|it| !behind.contains(&it.id)) {
+        let is_over = |helper: &&mut Helper| {
+            let mut going = behind.iter().filter_map(|task| task.helper.as_ref());
+            !going.any(|it| *it == helper.id)
+        };
+        for helper in self.helpers_mut().filter(is_over) {
             helper.to_ms.get_or_insert(at_ms);
             for did in &mut helper.steps {
                 did.to_ms.get_or_insert(at_ms);

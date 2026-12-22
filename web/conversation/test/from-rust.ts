@@ -31,7 +31,7 @@ export const events: Event[] = [
   {"seq":28,"at_ms":1,"kind":"checked_out","at":1,"commit":"text"},
   {"seq":29,"at_ms":1,"kind":"wake_ups","wake_ups":[{"id":"4703b863","text":"Look at the checks again","at_ms":9}]},
   {"seq":30,"at_ms":1,"kind":"wake_ups","wake_ups":[{"id":"4703b863"}]},
-  {"seq":31,"at_ms":1,"kind":"background","tasks":[{"id":"text","subject":"text","since_ms":1}]},
+  {"seq":31,"at_ms":1,"kind":"background","tasks":[{"id":"text","subject":"text","since_ms":1,"helper":"text"}]},
   {"seq":32,"at_ms":1,"kind":"background","tasks":[{"id":"text","subject":"text"}]},
   {"seq":33,"at_ms":1,"kind":"shown","content":[{"type":"text","text":"hi"},{"type":"image","mime":"text","data":{"base64":"text"},"name":"text","size":{"width":1,"height":2}},{"type":"audio","mime":"text","data":{"blob":{"id":"00000000000000000000000001","bytes":1,"text":true}}},{"type":"resource_link","uri":"text","name":"text","mime":"text","bytes":1},{"type":"resource","uri":"text","mime":"text","data":{"text":"text"}},{"type":"structured","value":{"a":1}},{"type":"app","server":"text","leads":"text","uri":"text","html":{"text":"text"},"domains":["text"],"input":{"a":1},"result":[1],"given":{"text":"text"}}],"by":"text"},
   {"seq":34,"at_ms":1,"kind":"shown","content":[{"type":"text","text":"hi"},{"type":"image","mime":"text","data":{"base64":"text"}},{"type":"audio","mime":"text","data":{"blob":{"id":"00000000000000000000000001","bytes":1}}},{"type":"resource_link","uri":"text","name":"text"},{"type":"resource","uri":"text","mime":"text","data":{"text":"text"}},{"type":"structured","value":{}},{"type":"app","server":"text","uri":"text","html":{"text":"text"},"domains":[],"input":{},"result":[1]}],"by":"text"},

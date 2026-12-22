@@ -2,7 +2,7 @@ import { clock } from "./clock.ts";
 import { el } from "./dom.ts";
 import { TaskRow } from "./going/task-row.ts";
 import type { ViewContext } from "./item-view.ts";
-import type { Going } from "./items.ts";
+import type { Going, PlacedStep } from "./items.ts";
 import { slide } from "./motion.ts";
 import { ARE_SHOWN, Rest, isMany } from "./rest.ts";
 import { type Mark, SubthreadRow, dot } from "./subthread-row.ts";
@@ -23,6 +23,7 @@ export class GoingBox {
   #subthreads = new Map<string, SubthreadRow>();
   #tasks = new Map<string, TaskRow>();
   #going: readonly Going[] = [];
+  #background: readonly BackgroundTask[] = [];
   #rest = new Rest(() => this.#toggle());
 
   constructor(context: ViewContext) {
@@ -35,8 +36,13 @@ export class GoingBox {
     drop(this.#tasks, tasks.map(({ id }) => id));
     for (const { thread } of going) if (!this.#subthreads.has(thread)) this.#subthreads.set(thread, new SubthreadRow(thread, this.#context));
     for (const task of tasks) if (!this.#tasks.has(task.id)) this.#tasks.set(task.id, new TaskRow(task, this.#context));
+    this.#background = tasks;
     this.#arrange();
     this.tick(clock());
+  }
+
+  showSteps(latestOf: (helper: string) => readonly PlacedStep[]) {
+    for (const task of this.#background) this.#tasks.get(task.id)!.show(task, task.helper === undefined ? [] : latestOf(task.helper));
   }
 
   hear(task: string, printed: Printed) {

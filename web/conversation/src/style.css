@@ -148,14 +148,21 @@ button.file:hover { background: color-mix(in srgb, var(--chip), var(--text) 10%)
 .subthreads { margin-right: var(--hang, 0px); }
 :is(.going, .subthreads) > li { position: relative; display: grid; align-items: center; gap: 0 calc(var(--indent) - var(--mark)); padding: 5px calc(var(--bleed) - 4px); border-radius: var(--corner-control); }
 :is(.going, .subthreads) .mark { display: grid; place-items: center; }
-.task { grid-template-columns: var(--mark) minmax(0, auto) minmax(0, 1fr) auto auto auto; }
+.task { grid-template-columns: var(--mark) minmax(0, auto) minmax(0, 1fr) auto auto; }
 .task .title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .task .latest-line { font-size: 12px; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
 .task .printed { font-family: var(--mono); }
-.task > .icon-button { width: 26px; height: 26px; margin: -3px -6px -3px 0; }
 .task .took { min-width: 3ch; text-align: right; }
-.task .output { grid-column: 2 / -1; margin-top: 6px; font-size: 12px; }
-.task > :is(.icon-button, .output) { position: relative; z-index: 1; }
+.task .output { grid-column: 2 / -1; position: relative; z-index: 1; gap: 0; margin: 6px 0 3px; border-radius: var(--corner-card); background: var(--ground); overflow: hidden; }
+.task .bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 3px 3px 3px var(--bleed); background: color-mix(in srgb, var(--ground), var(--raise)); font-size: 12px; }
+.task .bar .button { height: 26px; font-size: 12px; }
+.task .inside { min-height: 108px; }
+.steps.in-columns { display: grid; grid-template-columns: minmax(66px, auto) minmax(0, 1fr) auto; grid-auto-rows: 20px; gap: 4px 12px; align-content: start; padding: 8px var(--bleed); }
+.in-columns li { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: baseline; }
+:is(.in-columns, .latest-line) code { font-size: 12px; color: inherit; }
+.in-columns .said { gap: 10px; }
+.in-columns .said > .told:first-child { flex-shrink: 1000; }
+.in-columns .now { color: var(--text); }
 .rest { grid-template-columns: var(--mark) minmax(0, 1fr); }
 .now-line { font-variant-numeric: tabular-nums; }
 .now-line .took { line-height: 1; }
@@ -533,7 +540,9 @@ kbd { font: 600 12px/20px var(--mono); color: var(--thread); background: var(--k
   :is(.asks-about, .option) { padding-block: 12px; }
   .asking-line { padding-block: 11px; }
   :is(.going, .subthreads) > li { padding-block: 7px; }
-  .task > .icon-button { width: 44px; height: 34px; margin-block: -7px; }
+  .task .bar { padding-block: 5px; padding-right: 5px; }
+  .task .bar .button { position: relative; height: 34px; padding-inline: 14px; }
+  .task .bar .button::after { content: ""; position: absolute; inset: -5px; }
   .actions > .icon-button { width: 44px; height: 44px; }
   .actions > .icon-button:last-child { place-items: center end; padding-right: var(--bleed); margin-right: calc(-1 * var(--bleed)); }
   .movable:not(.open) > .grip { width: calc(var(--mark) + 12px); margin-inline: -4px calc(var(--indent) - var(--mark) - 8px); }
@@ -546,5 +555,5 @@ kbd { font: 600 12px/20px var(--mono); color: var(--thread); background: var(--k
 @media (max-width: 520px) {
   .subthread { grid-template-columns: var(--mark) minmax(0, 1fr) fit-content(35%) auto; }
   .subthread .device, .task .latest-line { display: none; }
-  .task { grid-template-columns: var(--mark) minmax(0, 1fr) auto auto auto; }
+  .task { grid-template-columns: var(--mark) minmax(0, 1fr) auto auto; }
 }

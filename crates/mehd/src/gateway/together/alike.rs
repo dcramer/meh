@@ -45,6 +45,7 @@ const RUNS_BEHIND: Change = |it| {
         subject: "Run the tests".into(),
         since_ms: None,
         is_left: false,
+        helper: None,
     }];
 };
 const MERGED: Change = |it| has_pr(it, PrState::Merged, Checks::Passing);

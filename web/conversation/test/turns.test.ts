@@ -923,3 +923,15 @@ test("a screen is with the work once it's closed", () => {
   turns.showScreens([]);
   assert.deepEqual(places(), folded);
 });
+
+test("an agent in the background goes on after the turn, and only its latest steps are kept at hand", () => {
+  const its = (id: string, helper: string, status: "running" | "done" = "running"): EventKind => ({ kind: "step", id, action: "run", subject: id, status, helper });
+  const behind = (...helpers: string[]): EventKind => ({ kind: "background", tasks: helpers.map((helper) => ({ id: `task ${helper}`, subject: helper, helper })) });
+  const begun = [you("m1"), started, behind("a", "b"), ...["a1", "a2", "a3", "a4"].flatMap((id) => [its(id, "a"), its(id, "a", "done")]), its("a5", "a"), its("b1", "b"), its("c1", "c"), finished];
+  const how = (turns: Turns, helper: string) => turns.latestOf(helper).map(({ id, status, cutOff = false }) => `${id} ${cutOff ? "cut off" : status}`);
+  const turns = turnsOf(...begun);
+  assert.deepEqual(how(turns, "a"), ["a2 done", "a3 done", "a4 done", "a5 running"]);
+  assert.deepEqual([how(turns, "b"), how(turns, "c"), how(turns, "d")], [["b1 running"], ["c1 cut off"], []]);
+  const later = turnsOf(...begun, behind("a"));
+  assert.deepEqual([how(later, "a").at(-1), how(later, "b")], ["a5 running", ["b1 cut off"]]);
+});
