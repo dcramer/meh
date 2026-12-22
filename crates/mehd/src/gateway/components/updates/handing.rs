@@ -178,9 +178,10 @@ impl<'a> Fleet<'a> {
         let Some(there) = runs(elsewhere) else {
             return true;
         };
-        let is_known = |held: &&Held| runs(self.gateway).is_some_and(|own| held.is_run_by(own));
+        let is_known =
+            |held: &&Held| runs(self.gateway).is_some_and(|own| own.update.runs(&held.set));
         match self.running.filter(is_known) {
-            Some(held) => held.is_run_by(there),
+            Some(held) => there.update.runs(&held.set),
             None => there
                 .update
                 .number()
@@ -238,7 +239,7 @@ impl<'a> Fleet<'a> {
                 .running
                 .filter(|held| self.is_what_the_gateway_runs(held)),
         }?;
-        if held.is_run_by(info) {
+        if info.update.runs(&held.set) {
             return None;
         }
         let by = match self.fits(info, held) {
@@ -263,7 +264,7 @@ impl<'a> Fleet<'a> {
 
     pub fn is_what_the_gateway_runs(&self, held: &Held) -> bool {
         let info = self.info(self.gateway);
-        info.is_some_and(|info| held.is_run_by(info))
+        info.is_some_and(|info| info.update.runs(&held.set))
     }
 
     fn for_the_gateway(&self) -> Option<(&'a Held, Build)> {

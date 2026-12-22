@@ -38,10 +38,13 @@ impl UpdateThere {
         self.number.or_else(|| BuildNumber::of(&self.release))
     }
 
-    pub fn has_settled_on(&self, set: &Set) -> bool {
+    pub fn runs(&self, set: &Set) -> bool {
         let running = self.build.as_ref();
-        let is_its = running.is_some_and(|it| set.sum_of(&it.file) == Some(it.sum.as_str()));
-        is_its && !self.is_proving
+        running.is_some_and(|it| set.sum_of(&it.file) == Some(it.sum.as_str()))
+    }
+
+    pub fn has_settled_on(&self, set: &Set) -> bool {
+        self.runs(set) && !self.is_proving
     }
 
     pub fn only_takes_releases(&self) -> bool {

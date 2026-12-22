@@ -98,11 +98,6 @@ impl Held {
         self
     }
 
-    pub fn is_run_by(&self, info: &WorkerInfo) -> bool {
-        let running = info.update.build.as_ref();
-        running.is_some_and(|it| self.set.sum_of(&it.file) == Some(it.sum.as_str()))
-    }
-
     fn name_of(&self, file: &str) -> Option<String> {
         Some(on_disk(file, self.set.sum_of(file)?))
     }
@@ -292,7 +287,7 @@ pub fn settle(step: &mut Step, info: &WorkerInfo) -> Result<()> {
     let Some(coming) = &state.sets.coming else {
         return Ok(());
     };
-    if state.is_proven && coming.is_run_by(info) && !info.update.is_proving {
+    if state.is_proven && info.update.has_settled_on(&coming.set) {
         let coming = coming.clone();
         put(step, RUNNING, Some(coming))?;
         return put(step, COMING, None);
@@ -629,7 +624,7 @@ pub fn forget_file(gateway: &Gateway, build: &Build) {
 pub fn drops_what_comes(step: &mut Step) -> Result<()> {
     let own = step.index().workers.get(&step.own());
     let coming = step.mine::<State>().sets.coming.as_ref();
-    if own.is_some_and(|own| coming.is_some_and(|held| held.is_run_by(own))) {
+    if own.is_some_and(|own| coming.is_some_and(|held| own.update.runs(&held.set))) {
         return Ok(());
     }
     step.change(|state: &mut State| {
