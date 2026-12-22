@@ -2,10 +2,11 @@ use super::{
     devices,
     out::Out,
     reach::{self, Reach},
+    updates,
 };
 use crate::{
     problem::{Problem, Result},
-    update::{CANT_REPLACE, trial},
+    update::trial,
 };
 use meh_link::{
     api::{
@@ -123,6 +124,10 @@ struct Following<'a> {
     done: BTreeSet<DeviceId>,
 }
 
+fn why_not(index: &Index, id: DeviceId) -> Option<String> {
+    updates::why_not(&index.update_of(id)?.is, Channel::Dev)
+}
+
 fn failed_ms(info: &WorkerInfo) -> Option<u64> {
     info.update.next.as_ref().and_then(|new| new.failed_ms)
 }
@@ -178,14 +183,10 @@ impl Following<'_> {
                 format!("{name} is off, and gets it once it's back.")
             } else if running.is_none() {
                 continue;
-            } else if self.set.sum_of(kind(info)).is_none() {
-                format!("{name} keeps what it has, since there's none for it here.")
             } else if info.update.has_settled_on(self.set) {
                 format!("{name} runs {shown}.")
-            } else if info.update.only_takes_releases() {
-                format!("{}.", only_releases(&name, info))
-            } else if running.is_some_and(|its| its.cant_be_replaced) {
-                format!("{name} keeps what it has: {CANT_REPLACE}.")
+            } else if let Some(why) = why_not(index, *id) {
+                format!("{name} keeps what it has. {why}.")
             } else if let Some(why) = self.why_it_failed(index, *id) {
                 format!("{name} doesn't have it. {why}")
             } else {
@@ -311,7 +312,7 @@ pub async fn send(from: &Path, out: Out) -> Result<()> {
     match tokio::time::timeout(LONG_ENOUGH, following).await {
         Ok(ended) => ended?,
         Err(_) => out.say(format!(
-            "The others get {shown} too, but it takes longer than usual. See: meh update --all --check"
+            "Not every device has {shown} yet. See: meh update --all --check"
         )),
     }
     out.data(&json!({"version": set.release, "build": set.number}));
@@ -321,7 +322,10 @@ pub async fn send(from: &Path, out: Out) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::{api::updates::UpdateThere, build::Running};
+    use meh_link::{
+        api::updates::{Blocked, UpdateState, UpdateThere},
+        build::Running,
+    };
 
     const ITS: &str = "mehd-linux-x64";
 
@@ -348,13 +352,20 @@ mod tests {
         }
     }
 
-    fn looks(whom: Whom, workers: Vec<WorkerInfo>) -> (bool, Vec<String>) {
+    fn looks(whom: Whom, all: Vec<(WorkerInfo, Option<Blocked>)>) -> (bool, Vec<String>) {
         let set = set();
-        let ids = (1..).map(DeviceId::made_at);
-        let workers: BTreeMap<_, _> = ids.zip(workers).collect();
-        let gateway = *workers.keys().next().unwrap();
+        let ids: Vec<_> = (1..).map(DeviceId::made_at).take(all.len()).collect();
+        let gateway = ids[0];
+        let (workers, blocked): (Vec<_>, Vec<_>) = all.into_iter().unzip();
+        let state = |by| UpdateState {
+            is: Updating::Blocked { by },
+            ..UpdateState::default()
+        };
+        let updates = ids.iter().copied().zip(blocked);
+        let updates = updates.filter_map(|(id, by)| Some((id, state(by?))));
         let index = Index {
-            workers,
+            updates: Some(updates.collect()),
+            workers: ids.iter().copied().zip(workers).collect(),
             ..Index::default()
         };
         let mut following = Following {
@@ -371,39 +382,44 @@ mod tests {
 
     #[test]
     fn it_waits_for_the_gateway_then_tells_why_a_device_stays_behind() {
-        let (old, new) = (|| runs("2.0.0-dev.7", "b"), || runs("2.0.0-dev.8", "a"));
+        let old = || (runs("2.0.0-dev.7", "b"), None);
+        let new = || (runs("2.0.0-dev.8", "a"), None);
         let nothing_yet = (false, vec![]);
         assert_eq!(looks(Whom::Everyone, vec![old(), new()]), nothing_yet);
         let mut proving = new();
-        proving.update.is_proving = true;
+        proving.0.update.is_proving = true;
         assert_eq!(looks(Whom::Everyone, vec![proving, new()]), nothing_yet);
         assert!(looks(Whom::OnlyTheGateway, vec![new(), old()]).0);
 
         let mut off = old();
-        off.online = false;
-        let mut by_hand = old();
-        by_hand.update.build.as_mut().unwrap().cant_be_replaced = true;
-        let mut release = runs("2.0.0", "b");
-        release.update.build.as_mut().unwrap().follows_channels = false;
-        let mut off_release = release.clone();
-        off_release.online = false;
-        let all = vec![new(), off, by_hand, release, off_release];
+        off.0.online = false;
+        let blocked = |by: Blocked| (old().0, Some(by));
+        let all = vec![
+            new(),
+            off,
+            blocked(Blocked::CantReplaceItself),
+            blocked(Blocked::OnlyTakesReleases),
+            blocked(Blocked::NothingForIt),
+            blocked(Blocked::WaitsForTheNext),
+        ];
         let (is_done, said) = looks(Whom::Everyone, all);
         assert!(is_done, "{said:?}");
         let parts = [
             "your gateway, runs",
             "is off",
-            CANT_REPLACE,
+            "can't replace its own file",
             "only takes releases",
-            "is off",
+            "has nothing for this device",
+            "with your next build",
         ];
         assert_eq!(said.len(), parts.len(), "{said:?}");
         for (said, part) in said.iter().zip(parts) {
             assert!(said.contains(part), "{said}");
         }
         let mut restarts = old();
-        (restarts.online, restarts.update.is_restarting) = (false, true);
-        for goes_on in [old(), restarts] {
+        (restarts.0.online, restarts.0.update.is_restarting) = (false, true);
+        let from_a_newer_gateway = blocked(Blocked::Unknown);
+        for goes_on in [old(), restarts, from_a_newer_gateway] {
             assert!(!looks(Whom::Everyone, vec![new(), goes_on]).0);
         }
     }
