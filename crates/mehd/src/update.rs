@@ -17,7 +17,7 @@ use meh_link::{
     },
     build::{Build, Running, Unfit, sum_of},
     client::Client,
-    notice::{Notice, Notices},
+    notice::{Notice, Notices, newest_nightly},
     pairing::Bytes,
     release::{BuildNumber, Channel, Coming, Feed, FetchError, Keys, LOOK, ReleaseError, Version},
     set::{Set, SetText},
@@ -226,9 +226,9 @@ impl Updates {
                 let heard = *self.heard.borrow();
                 let is_recent = heard.is_some_and(|heard| heard.elapsed() < HEARD_WITHIN);
                 let nightly = self.nightly.borrow().clone();
-                let nightly = nightly.filter(|_| is_recent && !release.no_nightlies);
-                let nightly = nightly.filter(|nightly| nightly.build > release.build);
-                let nightly = nightly.map(|it| Offer::of(&it, Channel::Nightly));
+                let nightly = nightly.as_ref().filter(|_| is_recent);
+                let nightly = newest_nightly(&release, nightly);
+                let nightly = nightly.map(|it| Offer::of(it, Channel::Nightly));
                 Some(nightly.unwrap_or_else(|| offers(&release)))
             }
         }

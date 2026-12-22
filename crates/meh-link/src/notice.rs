@@ -82,6 +82,10 @@ impl Notice {
     }
 }
 
+pub fn newest_nightly<'a>(release: &Notice, nightly: Option<&'a Notice>) -> Option<&'a Notice> {
+    nightly.filter(|nightly| !release.no_nightlies && nightly.build > release.build)
+}
+
 fn kind(of: Channel) -> &'static str {
     match of {
         Channel::Nightly => "nightly ",

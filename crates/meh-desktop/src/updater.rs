@@ -1,6 +1,6 @@
 use crate::{prefs::Folder, without_window};
 use meh_link::{
-    notice::{Notice, Notices},
+    notice::{Notice, Notices, newest_nightly},
     release::{BuildNumber, Channel, Feed, Keys, ReleaseError, Version},
 };
 use std::{
@@ -202,7 +202,7 @@ fn newest(
     own: BuildNumber,
     leaves_nightlies: bool,
 ) -> Option<Newer> {
-    let nightly = nightly.filter(|nightly| nightly.build > release.build);
+    let nightly = newest_nightly(release, nightly);
     let newest = nightly.unwrap_or(release);
     let is_newer = newest.build > own || (leaves_nightlies && newest.build == own);
     is_newer.then_some(Newer {
@@ -443,6 +443,12 @@ mod tests {
         let nightly_is_newer = Some(("0.3.0-dev.30".to_owned(), true));
         assert_eq!(found(Some(&new), 25, false), nightly_is_newer);
         assert_eq!(found(Some(&new), 30, false), None);
+        let stops = Notice {
+            no_nightlies: true,
+            ..release.clone()
+        };
+        let newer = newest(&stops, Some(&new), BuildNumber::new(10), false);
+        assert_eq!(newer.map(|it| it.is_nightly), Some(false));
         assert_eq!(found(None, 20, false), None);
         assert_eq!(
             found(None, 20, true),
