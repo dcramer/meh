@@ -157,6 +157,8 @@ enum Ask {
     OlderHistory,
     Zone {
         name: String,
+        #[serde(default)]
+        is_24_hour: Option<bool>,
     },
     Covered {
         on: bool,
@@ -1722,7 +1724,11 @@ impl Actor {
             self.board.send_what_waits();
             return self.reply(id, Ok(Value::Null));
         }
-        if let Ask::Zone { name } = ask {
+        if let Ask::Zone { name, is_24_hour } = ask {
+            if let Some(on) = is_24_hour {
+                words::use_24_hour(on);
+                self.dirty = true;
+            }
             let zone = TimeZone::get(&name).map_err(|error| error.to_string());
             let told = zone.map(|zone| {
                 words::use_zone(zone);
@@ -3322,11 +3328,15 @@ mod tests {
         let mut bench = bench();
         let afternoon_in_california = 1_797_635_760_000;
         let clock = || words::clock(afternoon_in_california);
-        bench.ask(json!({"ask": "zone", "name": "America/Los_Angeles"}));
+        bench.ask(json!({"ask": "zone", "name": "America/Los_Angeles", "is_24_hour": true}));
         assert_eq!(clock(), "15:16");
+        bench.ask(json!({"ask": "zone", "name": "America/Los_Angeles", "is_24_hour": false}));
+        assert_eq!(clock(), "3:16 PM");
         let greeting = say(Moment::NewThread, afternoon_in_california);
         assert!(Moment::NewThread.lines(15).contains(&greeting));
         bench.ask(json!({"ask": "zone", "name": "Asia/Kathmandu"}));
+        assert_eq!(clock(), "5:01 AM");
+        bench.ask(json!({"ask": "zone", "name": "Asia/Kathmandu", "is_24_hour": true}));
         assert_eq!(clock(), "05:01");
         bench.ask(json!({"ask": "zone", "name": "Nowhere/Land"}));
         assert_eq!(clock(), "05:01", "a zone it doesn't know changes nothing");

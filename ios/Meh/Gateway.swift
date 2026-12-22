@@ -462,7 +462,12 @@ final class Gateway {
     }
 
     func sayZone() {
-        tell(["ask": "zone", "name": TimeZone.autoupdatingCurrent.identifier])
+        let format = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .autoupdatingCurrent) ?? ""
+        tell([
+            "ask": "zone",
+            "name": TimeZone.autoupdatingCurrent.identifier,
+            "is_24_hour": !format.contains("a"),
+        ])
     }
 
     private static func keepOutOfBackups(_ folder: URL) {
