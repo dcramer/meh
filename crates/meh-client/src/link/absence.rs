@@ -69,6 +69,11 @@ impl Absence {
         self.due = Some((since.unwrap_or_else(|| Instant::now() + UNNOTICED), why));
     }
 
+    pub fn gives_way_to(&mut self, told: Told) {
+        (self.said, self.due) = (None, None);
+        let _ = self.out.send(told);
+    }
+
     fn say(&mut self, why: String) {
         if self.was_here && self.said.is_none() {
             meh_telemetry::happened("lose the gateway").tell();
@@ -133,6 +138,28 @@ mod tests {
         is_back(&mut told);
         away_for(&mut absence, 5).await;
         assert!(told.try_recv().is_err(), "a new absence starts over");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_answer_that_refuses_ends_what_was_said_of_nobody_answering() {
+        let (out, mut told) = unbounded_channel();
+        let mut absence = Absence::new(out);
+        absence.is_over();
+        assert!(matches!(told.try_recv(), Ok(Told::Reached)));
+        absence.goes_on(&ClientError::Lost);
+        absence.gives_way_to(Told::Suspended("suspended".into()));
+        assert!(matches!(told.try_recv(), Ok(Told::Suspended(_))));
+        absence
+            .during(pretend_it_takes(Duration::from_secs(60)))
+            .await;
+        assert!(told.try_recv().is_err(), "it did answer");
+
+        away_for(&mut absence, 60).await;
+        assert!(matches!(told.try_recv(), Ok(Told::Offline(_))));
+        absence.gives_way_to(Told::Suspended("suspended".into()));
+        assert!(matches!(told.try_recv(), Ok(Told::Suspended(_))));
+        away_for(&mut absence, 60).await;
+        assert!(matches!(told.try_recv(), Ok(Told::Offline(_))), "again");
     }
 
     #[test]

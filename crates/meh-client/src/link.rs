@@ -752,12 +752,12 @@ async fn stay(client: &Client, out: &UnboundedSender<Told>) {
                 code: ErrorCode::Suspended,
                 message,
             } => {
-                let _ = out.send(Told::Suspended(message));
+                absence.gives_way_to(Told::Suspended(message));
                 tokio::time::sleep(SUSPENDED_RETRY).await;
                 continue;
             }
             ClientError::TooOld => {
-                let _ = out.send(Told::TooOld);
+                absence.gives_way_to(Told::TooOld);
                 tokio::time::sleep(TOO_OLD_RETRY).await;
                 continue;
             }
