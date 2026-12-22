@@ -154,6 +154,16 @@ Whenever you'll edit files or run more than one command, send `plan_update` with
 call. In a chat the person can change the subject, so just go along with it: `thread_offer` isn't \
 for chats.";
 
+const LONGEST_ABOUT: usize = 219;
+
+const _: () = {
+    let mut at = 0;
+    while at < TOOLS.len() {
+        assert!(TOOLS[at].about.len() <= LONGEST_ABOUT, "{}", TOOLS[at].name);
+        at += 1;
+    }
+};
+
 pub const TOOLS: &[Tool] = &[
     Tool {
         name: "plan_update",
@@ -656,13 +666,6 @@ mod tests {
         assert_eq!(as_now("show", page), Ok(("html_show", now)));
         for other in [json!({"content": "# Hi"}), json!({"kind": "table"})] {
             assert!(as_now("show", other).unwrap_err().contains("your answer"));
-        }
-    }
-
-    #[test]
-    fn every_tool_has_a_short_description() {
-        for tool in TOOLS {
-            assert!(tool.about.len() < 220, "{}", tool.name);
         }
     }
 
