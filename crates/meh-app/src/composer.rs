@@ -28,7 +28,7 @@ use meh_client::{
     prompts, sign_ins, words,
 };
 use meh_link::{
-    api::{StartThread, profiles::Room, sign_ins::SignInTo, threads::StopThread},
+    api::{StartThread, profiles::Room, sign_ins::SignInTo},
     habitat, place,
     shared::Where,
 };
@@ -802,13 +802,22 @@ impl Shell {
             .filter(|_| self.is_composer_empty(cx) && (here || !is_typing))
     }
 
+    fn sends_when_stopped(&self, cx: &App) -> bool {
+        matches!(self.at, At::Thread(_)) && self.page.read(cx).sends_when_stopped()
+    }
+
+    pub fn stop(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
+        let stops = self.page.read(cx).stops(thread);
+        self.tell(stops, cx);
+    }
+
     fn has_a_queue(&self, cx: &App) -> bool {
         matches!(self.at, At::Thread(_)) && self.page.read(cx).has_a_queue()
     }
 
     fn render_stop(&self, thread: ThreadId, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
-        let tip = if self.has_a_queue(cx) {
+        let tip = if self.sends_when_stopped(cx) {
             "Send what's waiting now. Or press Esc twice"
         } else {
             "Stop. Or press Esc twice"
@@ -833,7 +842,7 @@ impl Shell {
                 shell.composer.focus(window, cx);
                 let is_the_rest_of_a_double_click_on_send = click.click_count() > 1;
                 if !is_the_rest_of_a_double_click_on_send {
-                    shell.tell(StopThread { thread }, cx);
+                    shell.stop(thread, cx);
                 }
             }))
             .into_any_element()
@@ -936,20 +945,18 @@ impl Shell {
         let (beside, main) = match running {
             Some(thread) if empty => {
                 let asks = asks_to_stop.then(|| {
-                    div()
-                        .flex_none()
-                        .px(px(6.))
-                        .child("Esc again to stop")
-                        .into_any_element()
+                    let what = match self.sends_when_stopped(cx) {
+                        true => "Esc again to send now",
+                        false => "Esc again to stop",
+                    };
+                    div().flex_none().px(px(6.)).child(what).into_any_element()
                 });
                 (asks, self.render_stop(thread, cx))
             }
             Some(thread) => {
                 let stop = ui::button("stop-beside", "Stop", Weight::Quiet, cx)
                     .text_color(look.quiet)
-                    .on_click(
-                        cx.listener(move |shell, _, _, cx| shell.tell(StopThread { thread }, cx)),
-                    )
+                    .on_click(cx.listener(move |shell, _, _, cx| shell.stop(thread, cx)))
                     .into_any_element();
                 (Some(stop), send.into_any_element())
             }

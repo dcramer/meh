@@ -34,7 +34,6 @@ pub(crate) enum Output {
     Live(Live),
     Quota(Vec<Reading>),
     Capabilities(Capabilities),
-    ToolDone,
     HasNoPlans(bool),
     Session(String),
     Title(String),

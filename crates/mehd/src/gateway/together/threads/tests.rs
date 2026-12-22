@@ -1064,7 +1064,7 @@ async fn a_change_that_was_cut_off_goes_again_if_its_safe_and_is_never_said_to_b
     soon(trying).await.unwrap().unwrap();
 
     home.lists();
-    let stop = || is_told(ThreadCommand::Interrupt);
+    let stop = || is_told(ThreadCommand::Stop);
     let asked = StopThread { thread };
     let stopping = tokio::spawn(relayed(home.gateway.clone(), home.someone(), asked));
     home.near.is_asked(stop()).await;

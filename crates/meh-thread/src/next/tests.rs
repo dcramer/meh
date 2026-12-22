@@ -33,6 +33,7 @@ fn with<const N: usize>(items: [Item; N]) -> Thread {
         told: Heard,
         waiting: items.into(),
         waits_for_you: None,
+        interrupts: false,
         next_turn_is_free: false,
         is_out_of_turns: false,
         has_planned: false,
@@ -210,6 +211,24 @@ fn a_running_agent_hears_what_it_can_mid_turn() {
         ("it's stopping", Thread { state: Stopping, ..with([yours()]) }, Wait),
         ("it began by itself while held", Thread { state: LISTENING, waits_for_you: Some(YouStoppedIt), ..with([ended_wait()]) }, Wait),
         ("it didn't read the last one yet", Thread { state: LISTENING, told: Unread, ..with([yours()]) }, Wait),
+    ]);
+}
+
+#[test]
+#[rustfmt::skip]
+fn an_agent_is_interrupted_only_for_something_to_go_on_with() {
+    let interrupts = |state, told, items: Vec<Item>| Thread { state, told, interrupts: true, waiting: items, ..with([]) };
+    check([
+        ("in the middle of a step", interrupts(BUSY, Heard, vec![yours()]), Next::Interrupt),
+        ("between two steps", interrupts(LISTENING, Heard, vec![yours()]), Next::Interrupt),
+        ("it didn't read the last one yet", interrupts(BUSY, Unread, vec![]), Next::Interrupt),
+        ("only a note waits", interrupts(BUSY, Heard, vec![note()]), Wait),
+        ("nothing waits", interrupts(BUSY, Heard, vec![]), Wait),
+        ("it's interrupted already", interrupts(State::Interrupting, Unread, vec![yours()]), Wait),
+        ("it's stopping", interrupts(Stopping, Heard, vec![yours()]), Wait),
+        ("it's held", Thread { waits_for_you: Some(YouStoppedIt), ..interrupts(BUSY, Unread, vec![yours()]) }, Wait),
+        ("its agent is off", Thread { is_agent_off: true, ..interrupts(BUSY, Unread, vec![yours()]) }, Wait),
+        ("its turn is over", interrupts(Resting, Heard, vec![yours()]), start(["yours"])),
     ]);
 }
 

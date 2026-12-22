@@ -4,9 +4,9 @@ use meh_link::api::{
     SuggestionAct,
     terminals::{CloseTerminal, FollowTerminal, ResizeTerminal, TypeInTerminal},
     threads::{
-        ActOnSuggestion, CallInlineApp, FetchFromPort, FollowThread, GiveSecret, KeepThread,
-        LetTrialRun, ListPanels, ListScreens, LookInFolder, MoveMessage, SayTried, StopTask,
-        StopThread, StopTrial, UseScreen, WatchFolder,
+        ActOnSuggestion, CallInlineApp, FetchFromPort, FollowThread, GiveSecret, InterruptThread,
+        KeepThread, LetTrialRun, ListPanels, ListScreens, LookInFolder, MoveMessage, SayTried,
+        StopTask, StopThread, StopTrial, UseScreen, WatchFolder,
     },
 };
 use std::time::Duration;
@@ -37,6 +37,7 @@ macro_rules! relays {
 relays![
     CallInlineApp waits FOR_LONG_WORK,
     FetchFromPort,
+    InterruptThread,
     KeepThread,
     LetTrialRun,
     ListPanels,

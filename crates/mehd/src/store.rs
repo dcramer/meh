@@ -38,7 +38,7 @@ use meh_proto::{
     tally::Tally,
     thread::{ApplyError, Summary},
 };
-use meh_thread::{Edits, HadSeen, Hold, ItsPullRequest, Question, TooLate, Withdraws};
+use meh_thread::{Edits, HadSeen, Hold, Interrupt, ItsPullRequest, Question, TooLate, Withdraws};
 use output::{Output, Printed, letting_go::LettingGo, moving};
 pub use output::{STEPS as OUTPUT_STEPS, moving::MadeSmall};
 pub use reads::{Reader, Reads};
@@ -224,6 +224,8 @@ pub struct Local {
     pub made_with: Option<Setup>,
     #[serde(flatten)]
     pub hold: Hold,
+    #[serde(default)]
+    pub interrupt: Option<Interrupt>,
     #[serde(default)]
     pub edits: Edits,
     #[serde(default)]
@@ -890,16 +892,7 @@ fn write(
     summary.note_what_shows();
     let mut events = vec![];
     for kind in &change.events {
-        let mut kind = kind.clone();
-        if let EventKind::TurnFinished {
-            end: TurnEnd::Interrupted,
-            goes_on,
-            ..
-        } = &mut kind
-        {
-            *goes_on = inbox::goes_on(db, thread, &summary, change.local.as_ref())?;
-        }
-        events.push(add(db, output, thread, &mut summary, at_ms, kind)?);
+        events.push(add(db, output, thread, &mut summary, at_ms, kind.clone())?);
     }
     let local = change.local.as_ref();
     let local = local.map(|local| write_local(db, thread, local));

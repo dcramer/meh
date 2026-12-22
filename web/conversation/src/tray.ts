@@ -21,14 +21,17 @@ export class Tray {
   #queue: readonly Queued[] = [];
   #moves: Move[] = [];
   #list = el("ul");
-  #isStopping = false;
+  #isSendingNow = false;
   #does: Does = "idle";
   #drag: Drag;
   #changed: () => void;
-  #shown: (on: boolean) => void;
+  #shown: (on: boolean, goes: boolean) => void;
+  #sendNow: (ids: Id[]) => void;
+  #told = "";
   #enterSends: () => boolean;
 
-  constructor(send: Send, changed: () => void, shown: (on: boolean) => void, enterSends: () => boolean) {
+  constructor(send: Send, changed: () => void, shown: (on: boolean, goes: boolean) => void, sendNow: (ids: Id[]) => void, enterSends: () => boolean) {
+    this.#sendNow = sendNow;
     this.#enterSends = enterSends;
     this.#send = send;
     this.#changed = changed;
@@ -75,7 +78,7 @@ export class Tray {
           this.#rows.delete(id);
           this.#show();
         };
-        row = new TrayRow(message, this.#send, gone, this.#changed, () => this.#stop(), (by) => this.#step(id, by), this.#enterSends);
+        row = new TrayRow(message, this.#send, gone, this.#changed, () => this.#sendAllNow(), (by) => this.#step(id, by), this.#enterSends);
         this.#rows.set(id, row);
       }
       row.show(message);
@@ -83,7 +86,7 @@ export class Tray {
     }
     this.#arrange();
     this.#does = does;
-    this.#isStopping = false;
+    this.#isSendingNow = false;
     this.#offerToSend();
     this.#show();
   }
@@ -99,7 +102,7 @@ export class Tray {
   settled({ about, message, ended }: Settled) {
     if (about === "stop") {
       if (ended === "done") return;
-      this.#isStopping = false;
+      this.#isSendingNow = false;
       this.#offerToSend();
     } else if (about === "place") {
       if (ended === "done") return;
@@ -113,22 +116,28 @@ export class Tray {
 
   #show() {
     const isEmpty = [...this.#rows.values()].every((row) => row.el.hidden);
-    if (this.el.hidden === isEmpty) return;
+    const goes = !isEmpty && this.#going.some(({ from }) => from === "you");
+    const told = `${isEmpty} ${goes}`;
+    if (this.#told === told) return;
+    this.#told = told;
     this.el.hidden = isEmpty;
-    this.#shown(!isEmpty);
+    this.#shown(!isEmpty, goes);
   }
 
-  #stop() {
-    this.#send({ call: "interrupt" });
-    this.#isStopping = true;
+  get #going(): Queued[] {
+    return this.#queue.filter(({ unsent, held }) => !unsent && !held);
+  }
+
+  #sendAllNow() {
+    this.#isSendingNow = true;
+    this.#sendNow(this.#going.flatMap(({ id }) => (this.#rows.get(id)?.showsWhatGoes ? [id] : [])));
     this.#offerToSend();
   }
 
   #offerToSend() {
-    const taken = this.#queue.filter(({ unsent, held }) => !unsent && !held);
-    const label = taken.length > 1 ? "Send all now" : "Send now";
+    const label = this.#going.length > 1 ? "Send all now" : "Send now";
     const isOffered = this.#does === "running" || this.#does === "starting";
-    const isReady = this.#does === "running" && !this.#isStopping;
+    const isReady = this.#does === "running" && !this.#isSendingNow;
     for (const row of this.#rows.values()) row.offerToSend(isOffered && label, isReady);
   }
 
@@ -206,7 +215,7 @@ class TrayRow {
   #field: HTMLTextAreaElement | null = null;
   #enterSends: () => boolean;
 
-  constructor(message: Queued, send: Send, gone: () => void, changed: () => void, stop: () => void, step: (by: -1 | 1) => void, enterSends: () => boolean) {
+  constructor(message: Queued, send: Send, gone: () => void, changed: () => void, sendNow: () => void, step: (by: -1 | 1) => void, enterSends: () => boolean) {
     this.#enterSends = enterSends;
     this.id = message.id;
     this.#send = send;
@@ -214,7 +223,7 @@ class TrayRow {
     this.#changed = changed;
     this.#plain = message.from === "you";
     this.#sender = message.sender;
-    this.#now = iconButton("send", "Send now", stop);
+    this.#now = iconButton("send", "Send now", sendNow);
     this.#again = iconButton("send", "Send", () => {
       this.#ask({ call: "sendNow", message: this.id });
     });
@@ -242,6 +251,10 @@ class TrayRow {
     });
     this.#mark = el("span", { class: "mark" }, icon("wait"));
     this.el = el("li", {}, this.#mark, !answers && grip, words, this.#actions);
+  }
+
+  get showsWhatGoes(): boolean {
+    return !this.#isAnswer && !this.#field && this.#sent === null;
   }
 
   get canMove(): boolean {

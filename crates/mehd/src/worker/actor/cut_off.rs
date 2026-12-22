@@ -104,6 +104,7 @@ impl Actor {
 
     fn forget_agent(&mut self, local: &mut Local) {
         self.native = None;
+        self.drops_its_interrupt(local);
         if let Some(counted) = self.process.leave() {
             local.counted = counted;
         }

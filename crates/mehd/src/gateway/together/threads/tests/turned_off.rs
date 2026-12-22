@@ -98,7 +98,7 @@ async fn a_device_from_before_agents_is_told_to_stop_and_a_newer_one_does_it_its
     home.is_working();
     home.turns(false);
     meh_testing::comes_to_rest().await;
-    assert!(home.near.wasnt_asked(is_told(ThreadCommand::Interrupt)));
+    assert!(home.near.wasnt_asked(is_told(ThreadCommand::Stop)));
 
     home.turns(true);
     let older = Links {
@@ -108,7 +108,7 @@ async fn a_device_from_before_agents_is_told_to_stop_and_a_newer_one_does_it_its
     home.near.comes_back_as(&home.gateway, older);
     home.is_working();
     home.turns(false);
-    let stops = home.near.is_asked(is_told(ThreadCommand::Interrupt));
+    let stops = home.near.is_asked(is_told(ThreadCommand::Stop));
     let order = stops.await;
     home.near.answers(&home.gateway, order, &());
 }

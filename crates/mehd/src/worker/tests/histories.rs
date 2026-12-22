@@ -5,7 +5,8 @@ use tokio::{sync::Notify, time::timeout};
 const AT_COMMIT: u64 = 30;
 const LENGTH: usize = 12;
 const STEPS: &str = "send, send, send, send, finish, finish, step, stop, refuse, recover, die, \
-                     crash, late send stop, finish vanish send, finish doubt send, quit, queue, \
+                     crash, late send stop, interrupt, late send interrupt, \
+                     eager send interrupt, finish vanish send, finish doubt send, quit, queue, \
                      hang";
 const ENDING: [&str; 4] = ["recover", "finish", "send", "finish"];
 const AGAIN: &str = "cargo nextest run --locked --workspace -E 'test(no_history_)'";
@@ -110,7 +111,12 @@ impl History {
                     self.fake.say(finished(TurnEnd::Finished));
                 }
             }
-            "stop" => drop(self.worker.interrupt(self.thread).await),
+            "stop" => drop(self.worker.stop_turn(self.thread).await),
+            "interrupt" => self
+                .worker
+                .interrupt(self.thread, vec![], false)
+                .await
+                .unwrap(),
             "step" => self.worker.tool_done(self.thread).await.unwrap(),
             "refuse" => {
                 let mut script = script();

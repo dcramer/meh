@@ -14,6 +14,7 @@ const folders = new Map();
 let made = 0;
 let packs = [];
 let steered = [];
+const interrupted = new Set();
 
 async function turn(threadId, id, input, handover) {
   const notify = (method, params) => send({ method, params: { threadId, ...params } });
@@ -33,7 +34,7 @@ async function turn(threadId, id, input, handover) {
   const run = async (command, aggregatedOutput, exitCode, ms) => {
     const step = { type: 'commandExecution', id: `item_${++made}`, command, commandActions: [] };
     notify('item/started', { item: { ...step, status: 'inProgress' } });
-    await sleep(ms);
+    for (const end = Date.now() + ms; Date.now() < end; await sleep(20)) if (interrupted.delete(id)) throw 'interrupted';
     notify('item/completed', { item: { ...step, status: exitCode ? 'failed' : 'completed', aggregatedOutput, exitCode } });
     for (const late of steered.splice(0)) {
       read(late);
@@ -100,9 +101,17 @@ const methods = {
     steered.push(clientUserMessageId);
     return { turnId: expectedTurnId };
   },
+  'turn/interrupt'({ turnId }) {
+    interrupted.add(turnId);
+    steered = [];
+    return {};
+  },
   'turn/start'({ threadId, input, clientUserMessageId }) {
     const id = `turn_${++made}`;
-    turn(threadId, id, input, clientUserMessageId);
+    turn(threadId, id, input, clientUserMessageId).catch((cause) => {
+      if (cause !== 'interrupted') throw cause;
+      send({ method: 'turn/completed', params: { threadId, turn: { id, status: 'interrupted' } } });
+    });
     return { turn: { id } };
   },
 };

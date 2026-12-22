@@ -1,9 +1,9 @@
 use super::{
     Attached, AttachedScript, AttachedSession, CallContext, CloseOutcome, CloseWhen, DurableOutput,
-    Followed, HostCall, InterruptOutcome, LocalServerSpec, NoAnswer, NotSent, NumberedOutput,
-    ProgramMatch, Replay, RunId, RunningScript, Runtime, ScriptId, Session, SessionOutput,
-    StartOutcome, StartResult, StartScript, StartSession, StartedLocalServer, StartedSession,
-    TerminalSpec, scripts,
+    Followed, GivenBack, HostCall, InterruptOutcome, LocalServerSpec, NoAnswer, NotSent,
+    NumberedOutput, ProgramMatch, Replay, RunId, RunningScript, Runtime, ScriptId, Session,
+    SessionOutput, StartOutcome, StartResult, StartScript, StartSession, StartedLocalServer,
+    StartedSession, TerminalSpec, scripts,
     server::{agent_socket, cleanup_files, runner_socket},
     starting::{New, OnHost, Starts},
     transport::Connection,
@@ -70,6 +70,13 @@ struct ConnectedRunner {
     version: Version,
     pid: u32,
     conn: Connection,
+}
+
+fn lets_go_on(conn: Connection, run_id: RunId) {
+    tokio::spawn(async move {
+        let asked = RunnerRequest::MayGoOn { run_id };
+        let _ = conn.request::<RunnerRequest, RunnerReply>(&asked).await;
+    });
 }
 
 struct SessionHandle {
@@ -177,6 +184,14 @@ struct RunnersState {
     attached_until: Option<Instant>,
     spawned_pids: Vec<u32>,
     starts_no_more: bool,
+}
+
+impl RunnersState {
+    fn lets_go_on(&self, runner_id: &str, run_id: RunId) {
+        if let Some(runner) = self.runners.get(runner_id) {
+            lets_go_on(runner.conn.clone(), run_id);
+        }
+    }
 }
 
 pub struct Runners {
@@ -349,6 +364,7 @@ impl Runners {
             let attach_req = RunnerRequest::Attach(AttachRequest {
                 protocol_version: PROTOCOL_VERSION,
                 mehd_version: self.own_version,
+                says_may_go_on: true,
             });
             let reply = tokio::time::timeout(
                 within,
@@ -1023,9 +1039,14 @@ impl Runners {
                     if let Some(seq) = ended_seq {
                         handle.ended_seq = Some(seq);
                     }
-                    let _ = handle.outputs.send(output);
+                    let unheard = handle.outputs.send(output).err();
+                    if unheard.is_some_and(|it| it.0.is_a_finished_step()) {
+                        state.lets_go_on(runner_id, run_id);
+                    }
                 } else if state.starting_sessions > 0 {
                     state.early_outputs.entry(run_id).or_default().push(output);
+                } else if output.is_a_finished_step() {
+                    state.lets_go_on(runner_id, run_id);
                 }
             }
             RunnerPush::ScriptFinished {
@@ -1235,6 +1256,7 @@ impl Runners {
         let attach_req = RunnerRequest::Attach(AttachRequest {
             protocol_version: PROTOCOL_VERSION,
             mehd_version: self.own_version,
+            says_may_go_on: true,
         });
         let inv = match tokio::time::timeout(
             ATTACH_TIMEOUT,
@@ -1410,20 +1432,44 @@ impl Session for RemoteSession {
         })
     }
 
-    fn give_back<'a>(&'a self, handover: &'a str) -> Reply<'a, bool> {
+    fn move_to_background(&self) -> Reply<'_, bool> {
+        let run_id = self.run_id.clone();
+        Box::pin(async move {
+            let asked = RunnerRequest::MoveToBackground { run_id };
+            match self
+                .conn
+                .request::<RunnerRequest, RunnerReply>(&asked)
+                .await?
+            {
+                RunnerReply::Bool { value } => Ok(value),
+                RunnerReply::Unsupported { .. } => Ok(false),
+                _ => Err("unexpected runner reply".to_owned()),
+            }
+        })
+    }
+
+    fn give_back<'a>(&'a self, handover: &'a str) -> Reply<'a, GivenBack> {
         let req = RunnerRequest::GiveBack {
             run_id: self.run_id.clone(),
             handover: handover.to_owned(),
         };
         Box::pin(async move {
             match self.conn.request::<RunnerRequest, RunnerReply>(&req).await {
-                Ok(RunnerReply::GiveBack { is_back }) => Ok(is_back),
-                Ok(RunnerReply::Unsupported { .. }) => Ok(false),
+                Ok(RunnerReply::GiveBack { is_back, is_read }) => Ok(match (is_back, is_read) {
+                    (true, _) => GivenBack::Back,
+                    (false, true) => GivenBack::Read,
+                    (false, false) => GivenBack::CantSay,
+                }),
+                Ok(RunnerReply::Unsupported { .. }) => Ok(GivenBack::CantSay),
                 Ok(RunnerReply::Error { message }) => Err(message),
                 Ok(_) => Err("unexpected runner reply".to_owned()),
                 Err(error) => Err(error),
             }
         })
+    }
+
+    fn may_go_on(&self) {
+        lets_go_on(self.conn.clone(), self.run_id.clone());
     }
 
     fn answer<'a>(&'a self, question: QuestionId, answer: &'a str) -> Reply<'a, ()> {
@@ -2831,6 +2877,38 @@ mod tests {
             runner.does_it_once_its_free().await;
         }
         meh_testing::soon(asks).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_agent_nobody_follows_goes_on_with_its_next_step() {
+        let dir = meh_testing::Folder::new();
+        let mut runner = too_busy();
+        let (home, host) = (Home(dir.to_path_buf()), Arc::new(NoHost));
+        let runners =
+            Runners::with_version(home, PathBuf::from("mehd"), host, Version::new(1, 0, 0));
+        let connected = ConnectedRunner {
+            id: "runner".into(),
+            version: Version::new(1, 0, 0),
+            pid: std::process::id(),
+            conn: runner.conn.clone(),
+        };
+        runners
+            .state
+            .lock()
+            .unwrap()
+            .runners
+            .insert("runner".into(), Arc::new(connected));
+        let step = RunnerPush::SessionOutput {
+            run_id: "run".into(),
+            thread: ThreadId::made_at(1),
+            output: SessionOutput::Ephemeral(crate::runner::EphemeralOutput::ToolDone),
+        };
+        runners.handle_push("runner", serde_json::to_value(step).unwrap());
+        let asked = runner.does_it_once_its_free().await;
+        let goes_on = RunnerRequest::MayGoOn {
+            run_id: "run".into(),
+        };
+        assert_eq!(asked, serde_json::to_value(goes_on).unwrap());
     }
 
     #[tokio::test]

@@ -5,7 +5,7 @@ use super::{
 use crate::{
     runner::{CloseWhen, InterruptOutcome},
     store::{
-        Change, Local, Store, StoreError,
+        Change, Local, StoreError,
         inbox::{GO_ON, Item, ItemChange},
     },
     worker::{Result, WorkerError},
@@ -19,9 +19,14 @@ use meh_proto::{
 use meh_thread::{Hold, StaysOpen, now_waits_for_you, stays_open};
 
 impl Actor {
-    pub(super) async fn interrupt(&mut self, why: WaitsForYou) -> Result<()> {
+    pub(super) async fn stop(&mut self, why: WaitsForYou) -> Result<()> {
         if self.is_running() && self.unread().is_some() {
             self.catch_up().await;
+        }
+        let is_by_you = why == WaitsForYou::YouStoppedIt;
+        let was_interrupting = self.next_local().interrupt.is_some();
+        if is_by_you && !was_interrupting && self.has_a_person_to_go_on_for() {
+            return self.interrupt(vec![], false).await;
         }
         let (is_running, is_in_use) = (self.is_running(), self.process.is_in_use());
         let is_starting = self.process.is_starting();
@@ -38,26 +43,33 @@ impl Actor {
         if !is_about_to && !runs_beside {
             return self.stop_what_it_left(None).await;
         }
-        let before = self.next_local();
+        let (before, gave_way_by) = (self.next_local(), self.gives_way_by);
+        let mut read = vec![];
         if is_running {
             let mut local = before.clone();
             let had_begun = is_in_use || self.was_told();
-            local.hold.stop(why, had_begun, &self.known_items());
+            read = self.stops_for(why, had_begun, &mut local);
             self.keep(local);
         }
         if is_running && is_in_use {
             match self.process.interrupt(self.unread().is_some()).await {
                 InterruptOutcome::Interrupted => {
+                    self.happened(Change {
+                        items: read,
+                        ..Change::default()
+                    });
                     self.stops_the_rest = true;
                     return Ok(());
                 }
                 InterruptOutcome::MustEnd => {}
                 InterruptOutcome::Failed(_) if why == WaitsForYou::AgentOff => {}
                 InterruptOutcome::NotRunning => {
+                    self.gives_way_by = gave_way_by;
                     self.keep(before);
                     return Err(WorkerError::NotRunning);
                 }
                 InterruptOutcome::Failed(error) => {
+                    self.gives_way_by = gave_way_by;
                     self.keep(before);
                     return Err(WorkerError::Agent(error));
                 }
@@ -70,10 +82,11 @@ impl Actor {
         let is_about_to = is_starting || self.summary.as_stored().due || self.is_running();
         self.end(!is_in_use || runs_beside).await;
         let mut local = self.next_local();
-        if !is_running {
-            local.hold.stop(why, self.was_told(), &self.known_items());
-        }
         let mut change = self.what_it_leaves(Some("Stopped this in the background"));
+        if !is_running {
+            read = self.stops_for(why, self.was_told(), &mut local);
+        }
+        change.items.extend(read);
         if is_about_to {
             change.and(self.ends_with(&local.hold, None));
         }
@@ -82,6 +95,22 @@ impl Actor {
         self.stops_the_rest = true;
         self.look_soon(false);
         Ok(())
+    }
+
+    fn stops_for(
+        &mut self,
+        why: WaitsForYou,
+        had_begun: bool,
+        local: &mut Local,
+    ) -> Vec<ItemChange> {
+        let holds_all = why == WaitsForYou::YouStoppedIt && local.interrupt.is_some();
+        let waiting = self.known_items();
+        local.hold.stop(why, had_begun && !holds_all, &waiting);
+        if holds_all {
+            let handed = self.handed.iter().flat_map(|it| self.told_in(it));
+            local.hold.stays(handed.map(|item| item.id));
+        }
+        self.drops_its_interrupt(local)
     }
 
     pub(super) fn is_stopped_by_its_agent(&self) -> bool {
@@ -206,9 +235,11 @@ impl Actor {
         }
         let mut local = self.next_local();
         local.hold.archive(why);
+        let items = self.drops_its_interrupt(&mut local);
         let was_running = self.summary.as_stored().running;
         if was_running {
             self.commit(Change {
+                items,
                 local: Some(local.clone()),
                 ..Change::default()
             })?;
@@ -228,7 +259,7 @@ impl Actor {
         self.end(true).await;
     }
 
-    async fn end(&mut self, all: bool) {
+    pub(super) async fn end(&mut self, all: bool) {
         let has_unread = self.unread().is_some();
         let interrupt_if_read = self.summary.as_stored().running;
         self.setup = None;
@@ -255,8 +286,7 @@ impl Actor {
             };
             in_doubt.retain(|it| *it != handover);
             if matches!(item, ItemChange::ComeBack { .. }) {
-                let told = |store: &mut Store| store.told_in(self.thread, handover);
-                let told = self.shared.store.with(told).unwrap_or_default();
+                let told = self.told_in(handover);
                 let began_it = local.began_with.as_ref() == Some(handover);
                 if began_it || self.unread() != Some(handover) {
                     local.hold.stays(told.iter().map(|item| item.id.clone()));

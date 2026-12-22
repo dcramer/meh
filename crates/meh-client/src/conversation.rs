@@ -18,13 +18,15 @@ use crate::{
     sending::Sending,
     subthreads,
     tells::{Answering, AppReply, Host, Tells},
+    to_thread::ToThread,
 };
 use base64::{Engine as _, prelude::BASE64_STANDARD as STANDARD};
 use meh_link::{
     api::{
         ErrorCode, Index, Listed, StartThread, ThreadNews, TurnPage,
         threads::{
-            AnswerQuestion, CallInlineApp, EventList, GiveSecret, ListEvents, ListTurns, ReadTurn,
+            AnswerQuestion, CallInlineApp, EventList, GiveSecret, InterruptThread, ListEvents,
+            ListTurns, ReadTurn, StopThread,
         },
     },
     client::ClientError,
@@ -126,7 +128,9 @@ pub enum Wants {
     },
     Released(String),
     Closable,
-    Queues(bool),
+    Queues {
+        goes: bool,
+    },
     System {
         less_motion: bool,
     },
@@ -341,6 +345,7 @@ pub struct Conversation<V> {
     number: Option<usize>,
     closable: bool,
     queues: bool,
+    sends_when_stopped: bool,
     computer: Option<Computer>,
     pr: Option<(ThreadId, Option<PrCard>)>,
     screens: Option<(ThreadId, Vec<ScreenRef>)>,
@@ -396,6 +401,7 @@ impl<V: View> Conversation<V> {
             number: None,
             closable: false,
             queues: false,
+            sends_when_stopped: false,
             computer: None,
             pr: None,
             screens: None,
@@ -444,6 +450,22 @@ impl<V: View> Conversation<V> {
 
     pub fn has_a_queue(&self) -> bool {
         self.is_shown() && self.queues
+    }
+
+    pub fn sends_when_stopped(&self) -> bool {
+        self.is_shown() && self.sends_when_stopped
+    }
+
+    pub fn stops(&self, thread: ThreadId) -> ToThread {
+        if self.sends_when_stopped() && self.thread() == Some(thread) {
+            return InterruptThread {
+                thread,
+                messages: vec![],
+                keeps_what_runs: false,
+            }
+            .into();
+        }
+        StopThread { thread }.into()
     }
 
     fn tell(&self, tells: &Tells) {
@@ -884,6 +906,7 @@ impl<V: View> Conversation<V> {
         self.waiting = Waiting::No;
         self.printed.clear();
         (self.closable, self.queues, self.starts) = (false, false, false);
+        self.sends_when_stopped = false;
         let (thread, copy) = {
             let mut open = self.lock();
             open.link = None;
@@ -1160,6 +1183,7 @@ impl<V: View> Conversation<V> {
         self.ready = true;
         self.starting_view = None;
         (self.closable, self.queues) = (false, false);
+        self.sends_when_stopped = false;
         self.begin();
         if self.waiting == Waiting::No || self.shown {
             self.load();
@@ -1290,9 +1314,9 @@ impl<V: View> Conversation<V> {
                 self.closable = on;
                 Wants::Closable
             }
-            Said::Queues { on } => {
-                self.queues = on;
-                Wants::Queues(on)
+            Said::Queues { on, goes } => {
+                (self.queues, self.sends_when_stopped) = (on, goes);
+                Wants::Queues { goes }
             }
             Said::OpenLink { url } => match read_link(&url) {
                 Some(thread) => Wants::Thread(thread),

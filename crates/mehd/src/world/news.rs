@@ -343,7 +343,7 @@ async fn a_subthread_stopped_before_its_turn_began_was_stopped() {
         ..Setup::default()
     };
     let slow = its.world.create(HERE, "Slow", Some(its.parent)).await;
-    its.worker().interrupt(slow).await.unwrap();
+    its.worker().stop_turn(slow).await.unwrap();
     let stopped = (SubthreadEnd::Stopped, false, "Stopped.".to_owned());
     assert_eq!(its.hears(1).await[0], stopped);
 

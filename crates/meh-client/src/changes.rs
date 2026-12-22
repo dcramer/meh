@@ -58,9 +58,12 @@ impl Change {
     }
 
     pub fn is_safe_twice(&self) -> bool {
-        use ToThread::{AnswerQuestion, BeginEdit, StopThread};
+        use ToThread::{AnswerQuestion, BeginEdit, InterruptThread, StopThread};
         match self {
-            Self::Thread(told) => !matches!(told, StopThread(_) | AnswerQuestion(_) | BeginEdit(_)),
+            Self::Thread(told) => !matches!(
+                told,
+                StopThread(_) | InterruptThread(_) | AnswerQuestion(_) | BeginEdit(_)
+            ),
             Self::SeeNotifications(_) => false,
             _ => true,
         }
@@ -453,6 +456,7 @@ fn means(told: &ToThread, summary: &Summary) -> Option<EventKind> {
         | ToThread::MoveMessage(_)
         | ToThread::StopTask(_)
         | ToThread::StopThread(_)
+        | ToThread::InterruptThread(_)
         | ToThread::AnswerQuestion(_)
         | ToThread::ActOnSuggestion(_) => None,
     }
@@ -494,6 +498,7 @@ impl Change {
             ToThread::LetTrialRun(_) => "let it run its program".into(),
             ToThread::StopTrial(_) => format!("stop trying the extension in {it}"),
             ToThread::StopThread(_) => format!("stop {it}"),
+            ToThread::InterruptThread(_) => "send that now".into(),
             ToThread::EditMessage(_) => "change that message".into(),
             ToThread::RemoveMessage(_) => "remove that message".into(),
             ToThread::BeginEdit(_) => "pause that message".into(),

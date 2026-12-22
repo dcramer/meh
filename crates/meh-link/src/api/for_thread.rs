@@ -60,7 +60,14 @@ pub enum ThreadCommand {
     StopTask {
         task: String,
     },
-    Interrupt,
+    #[serde(rename = "interrupt")]
+    Stop,
+    InterruptTurn {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        messages: Vec<MessageId>,
+        #[serde(default)]
+        keeps_what_runs: bool,
+    },
     Answer {
         question: QuestionId,
         answer: String,
@@ -201,7 +208,8 @@ impl ThreadCommand {
             Self::Move { .. } => "moved a queued message in",
             Self::CancelWait { .. } => "cancelled a wait in",
             Self::StopTask { .. } => "stopped something in the background of",
-            Self::Interrupt => "interrupted",
+            Self::Stop => "stopped",
+            Self::InterruptTurn { .. } => "interrupted",
             Self::Answer { .. } | Self::AnswerAsThread { .. } => "answered",
             Self::DismissQuestion { .. } => "dismissed a question in",
             Self::GiveSecret { value: Some(_), .. } => "gave a secret to",

@@ -225,7 +225,7 @@ fn whats_held(
     if !is_put_off(summary) && summary.as_stored().running {
         return Ok(None);
     }
-    let coming = whats_coming(db, thread, summary, None)?;
+    let coming = whats_coming(db, thread, summary)?;
     summary.store_due(coming == Coming::Starts);
     Ok(match coming {
         Coming::Held(why) => Some(why),
@@ -237,28 +237,13 @@ fn is_put_off(summary: &Summary) -> bool {
     summary.pause().is_some() || summary.sign_in.is_some() || summary.archived.is_some()
 }
 
-pub fn goes_on(
-    db: &Connection,
-    thread: ThreadId,
-    summary: &Summary,
-    local: Option<&Local>,
-) -> Result<bool> {
-    let is_in_a_turn = summary.as_stored().running;
-    Ok(is_in_a_turn && whats_coming(db, thread, summary, local)? == Coming::Starts)
-}
-
 pub fn wont_go_on(summary: &Summary) -> bool {
     let its = summary.as_stored();
     let waits = summary.pause().is_some() || summary.sign_in.is_some();
     its.goes_on && !its.due && !waits
 }
 
-fn whats_coming(
-    db: &Connection,
-    thread: ThreadId,
-    summary: &Summary,
-    local: Option<&Local>,
-) -> Result<Coming> {
+fn whats_coming(db: &Connection, thread: ThreadId, summary: &Summary) -> Result<Coming> {
     if is_put_off(summary) {
         return Ok(Coming::Nothing);
     }
@@ -274,8 +259,7 @@ fn whats_coming(
     if items.is_empty() {
         return Ok(Coming::Nothing);
     }
-    let local = local.map_or_else(|| read_local(db, thread), |local| Ok(local.clone()))?;
-    let hold = hold_after_the_stop(db, thread, local, &items)?;
+    let hold = hold_after_the_stop(db, thread, read_local(db, thread)?, &items)?;
     Ok(coming(&items, hold.why(), hold.next_turn_is_free))
 }
 

@@ -186,6 +186,7 @@ impl Actor {
             }
             return;
         }
+        self.goes_on_without_an_interrupt();
         if is_running || is_on_its_way {
             self.halt().await;
         }
@@ -259,10 +260,12 @@ impl Actor {
                 self.outlived = !self.summary.as_stored().running;
             }
             EventKind::Archived { .. } => self.forget_secrets(),
-            EventKind::TurnFinished { end, .. } => {
+            EventKind::TurnFinished { end, goes_on, .. } => {
+                self.gives_way_by = None;
+                self.goes_now.clear();
                 let went_well = *end == TurnEnd::Finished;
                 self.native = None;
-                if !self.shared.slots.lets_keep() {
+                if !goes_on && !self.shared.slots.lets_keep() {
                     self.slot = None;
                 }
                 self.look_soon(false);
@@ -272,12 +275,14 @@ impl Actor {
                 }
             }
             EventKind::Paused { cut_off, .. } => {
+                self.gives_way_by = None;
                 self.slot = None;
                 if cut_off.is_some() {
                     self.outlived = self.summary.asks_something();
                 }
             }
             EventKind::SignInNeeded { .. } => {
+                self.gives_way_by = None;
                 self.needs_a_sign_in();
             }
             _ => {}

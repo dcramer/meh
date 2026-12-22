@@ -21,8 +21,8 @@ import type { AppReply, Block, BlockRef, Call, Event, Held, Host, Id, Look, Name
 import { lineWith, pointOut } from "./found.ts";
 import { Scroll } from "./scroll.ts";
 import { SendingView, goesInTray, inTray } from "./sending.ts";
-import { Tray } from "./tray.ts";
-import { type Spot, Turns } from "./turns.ts";
+import { type Does, Tray } from "./tray.ts";
+import { type Queued, type Spot, Turns } from "./turns.ts";
 import { Conversation } from "./view.ts";
 import { Viewer, drawWholePicture } from "./viewer.ts";
 import { WholePage } from "./whole-page.ts";
@@ -159,7 +159,7 @@ const startingMark = el("span", { class: "mark" });
 setIcon(startingMark, "running");
 const startingLine = el("div", { class: "entry line starting", hidden: true }, startingMark, el("div", {}, "Starting."));
 const going = new GoingBox(context);
-const tray = new Tray(send, tellClosable, (on) => send({ call: "queues", on }), () => host.platform !== "mobile");
+const tray = new Tray(send, tellClosable, (on, goes) => send({ call: "queues", on, goes }), sendNow, () => host.platform !== "mobile");
 const aloud = new Aloud();
 const catchingUp = el("div", { class: "entry line", hidden: true }, el("div", {}, "Catching up."));
 const earlier = el("div", { class: "entry line", hidden: true }, el("div", { class: "on-its-way" }, "Loading."));
@@ -277,11 +277,37 @@ function drawNow() {
   goToWanted();
 }
 
-let drawnSending: Sending[] | null = null;
+let sentNow = new Map<Id, number>();
+function sendNow(ids: Id[]) {
+  for (const id of ids) sentNow.set(id, Date.now());
+  send({ call: "interrupt" });
+  draw();
+}
+
+const isSentNow = ({ id, held }: Queued) => sentNow.has(id) && !held;
+
+function keepWhatIsStillSentNow() {
+  const does = itDoes();
+  const isAtWork = does === "running" || does === "starting";
+  const left = isAtWork ? turns.queue.filter(isSentNow) : [];
+  if (left.length !== sentNow.size) sentNow = new Map(left.map(({ id }) => [id, sentNow.get(id)!]));
+}
+
+let drawnSending: { sending: Sending[]; sentNow: string } | null = null;
 function drawSending() {
-  if (sending === drawnSending) return;
-  drawnSending = sending;
-  onItsWay.update(sending.filter((message) => !goesInTray(message)), summary!.seq === 0);
+  keepWhatIsStillSentNow();
+  const now = [...sentNow.keys()].join(" ");
+  if (sending === drawnSending?.sending && now === drawnSending.sentNow) return;
+  drawnSending = { sending, sentNow: now };
+  const goesNow = turns.queue.filter(isSentNow).map((message) => ({ ...message, at_ms: sentNow.get(message.id)! }));
+  onItsWay.update(sending.filter((message) => !goesInTray(message)), goesNow, summary!.seq === 0);
+}
+
+function itDoes(): Does {
+  const { last } = turns;
+  if (turns.isReading) return "starting";
+  if (last?.state === "running" || last?.state === "paused") return last.state;
+  return summary!.is_about_to_start ? "starting" : "idle";
 }
 
 let saidHeld = "";
@@ -300,13 +326,14 @@ function dropWhatLanded() {
 
 let drawnAside = "";
 function drawAside() {
-  const { last, queue, asideRev } = turns;
-  const { profile, background, waits: waitsFor, wake_ups: wakeUps, is_about_to_start: isAboutToStart } = summary!;
+  const { asideRev } = turns;
+  const queue = turns.queue.filter((message) => !isSentNow(message));
+  const { profile, background, waits: waitsFor, wake_ups: wakeUps } = summary!;
   const agent = agentName(names, profile);
-  const does = turns.isReading ? "starting" : last?.state === "running" || last?.state === "paused" ? last.state : isAboutToStart ? "starting" : "idle";
+  const does = itDoes();
   const isInATurn = turns.isReading || does === "running";
   const late = sending.filter(goesInTray).map(inTray);
-  const now = `${asideRev} ${does} ${agent} ${late.map(({ id, unsent, held, content }) => JSON.stringify([id, unsent, held, content]))} ${JSON.stringify([background, waitsFor, wakeUps])}`;
+  const now = `${asideRev} ${[...sentNow.keys()]} ${does} ${agent} ${late.map(({ id, unsent, held, content }) => JSON.stringify([id, unsent, held, content]))} ${JSON.stringify([background, waitsFor, wakeUps])}`;
   if (now === drawnAside) return;
   drawnAside = now;
   tray.update([...queue, ...late], agent, does);
@@ -520,6 +547,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     turns = new Turns();
     drawnAside = "";
     pointAtNothing();
+    sentNow.clear();
     summary = asked = wanted = null;
     sending = unsent;
     summary = next;
@@ -644,6 +672,10 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     if (option && (wholePage.isOpen || scroll.wayTo(option))) bringQuestion(option);
   },
   settled(told) {
+    if (told.about === "stop" && told.ended !== "done") {
+      sentNow.clear();
+      draw();
+    }
     tray.settled(told);
   },
   latest() {

@@ -14,7 +14,7 @@ use crate::{
     door::Door,
     install::npm::Package,
     processes::Environment,
-    runner::{Capabilities, HostCall, NotSent, SignInSpec, StartSession},
+    runner::{Capabilities, GivenBack, HostCall, NotSent, SignInSpec, StartSession},
 };
 use meh_link::{release::Version, servers::CONNECTORS};
 use meh_proto::{
@@ -229,8 +229,11 @@ pub(crate) trait LiveAgent: Send + Sync {
         choice: &'a ModelChoice,
     ) -> Reply<'a, (), NotSent>;
     fn steer<'a>(&'a self, handover: &'a str, content: &'a [Block]) -> Reply<'a, (), NotSent>;
-    fn give_back<'a>(&'a self, _handover: &'a str) -> Reply<'a, bool> {
+    fn move_to_background(&self) -> Reply<'_, bool> {
         Box::pin(async { Ok(false) })
+    }
+    fn give_back<'a>(&'a self, _handover: &'a str) -> Reply<'a, GivenBack> {
+        Box::pin(async { Ok(GivenBack::CantSay) })
     }
     fn interrupt(&self) -> Reply<'_, ()>;
     fn close(&self) -> Reply<'_, ()>;

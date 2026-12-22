@@ -4,6 +4,7 @@ mod deciding;
 pub(super) mod folder;
 pub(super) mod handing;
 pub(super) mod inbox;
+pub(super) mod interrupting;
 pub(super) mod process;
 mod question;
 mod resting;
@@ -42,11 +43,12 @@ use meh_proto::{
     thread::{Summary, WaitsForYou},
 };
 use meh_thread::{
-    Arrival, Fact, HadSeen, Question, State, What, arrives, had_nothing_for_you, look_again_at,
+    Arrival, Fact, HadSeen, Interrupt, Question, State, What, arrives, had_nothing_for_you,
+    look_again_at,
 };
 use process::{Next, Process};
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     future::Future,
     pin::Pin,
     sync::{Arc, atomic::Ordering},
@@ -118,6 +120,9 @@ impl Shared {
             settling: vec![],
             rests_at: None,
             stops_the_rest: false,
+            gives_way_by: None,
+            goes_now: BTreeMap::new(),
+            holds_a_step: false,
             writes_at: None,
             pending_ack: None,
             pending_script_acks: vec![],
@@ -221,6 +226,9 @@ pub(super) struct Actor {
     settling: Vec<oneshot::Sender<Result<()>>>,
     rests_at: Option<Instant>,
     stops_the_rest: bool,
+    gives_way_by: Option<Instant>,
+    goes_now: BTreeMap<MessageId, bool>,
+    holds_a_step: bool,
     writes_at: Option<Instant>,
     pending_ack: Option<(RunId, u64)>,
     pending_script_acks: Vec<ScriptId>,
@@ -232,6 +240,10 @@ const MAY_BE_EARLY_MS: u64 = 2 * 60 * 1000;
 
 impl Actor {
     pub(super) fn attach_session(&mut self, session: AttachedSession) {
+        let interrupt = self.local.interrupt.as_ref();
+        if self.summary.as_stored().running && interrupt.is_some_and(Interrupt::is_asked) {
+            self.gives_way_by = Some(Instant::now() + interrupting::GIVES_WAY_WITHIN);
+        }
         let was_told = !session.in_flight.is_empty() || !session.sent.is_empty();
         let is_at_it = !session.ended && (session.in_turn || was_told);
         if (self.summary.as_stored().running || is_at_it) && self.slot.is_none() {
@@ -431,6 +443,7 @@ impl Actor {
                 },
                 () = is_left, if may_leave_then => {}
                 () = comes(rests_at) => self.rest().await,
+                () = comes(self.gives_way_by) => self.ends_to_go_on().await,
                 () = comes(should_have_read_it_at) => self.leave_what_reads_nothing(),
                 answer = its_answer(&mut self.asking) => self.answered(&answer),
                 () = sleep(resume), if resume.is_some() => self.resume(self.why_now()),
@@ -483,6 +496,11 @@ impl Actor {
                 break;
             }
         }
+        if std::mem::take(&mut self.holds_a_step)
+            && let Some(session) = self.process.session()
+        {
+            session.may_go_on();
+        }
         self.shared.steps_done.fetch_add(1, Ordering::SeqCst);
     }
 
@@ -492,7 +510,12 @@ impl Actor {
         let is_now = |left: Option<Duration>| left.is_some_and(|left| left.is_zero());
         let comes_now = is_now(self.resume_in()) || is_now(self.a_wait_ends_in());
         let is_due = |at: Option<Instant>| at.is_some_and(|at| at <= Instant::now());
-        let times = [self.rests_at, self.writes_at, self.should_have_read_it_at];
+        let times = [
+            self.rests_at,
+            self.writes_at,
+            self.should_have_read_it_at,
+            self.gives_way_by,
+        ];
         let has_time_come = comes_now || times.into_iter().any(is_due);
         let may_read = has_output && self.unsaved.is_none();
         let runs_beside = self.setup.is_some()
@@ -518,7 +541,13 @@ impl Actor {
             return Ok(());
         }
         match command {
-            Command::Interrupt(why) => return self.interrupt(why).await,
+            Command::Stop(why) => return self.stop(why).await,
+            Command::Interrupt {
+                messages,
+                keeps_what_runs,
+            } => {
+                return self.interrupt(messages, keeps_what_runs).await;
+            }
             Command::ToolDone | Command::Ready => return Ok(()),
             _ => written?,
         }
@@ -725,7 +754,11 @@ impl Actor {
             Command::LetGo(done) => {
                 let _ = done.send(self.let_go_of_some().await?);
             }
-            Command::Know(_) | Command::Interrupt(_) | Command::ToolDone | Command::Ready => {}
+            Command::Know(_)
+            | Command::Stop(_)
+            | Command::Interrupt { .. }
+            | Command::ToolDone
+            | Command::Ready => {}
             Command::Delete
             | Command::Quit
             | Command::Detach
@@ -874,6 +907,14 @@ impl Actor {
             queued: held || self.is_queued(What::Message { from_a_person }, resumes, &mut local),
             from,
         };
+        if let Some(keeps_what_runs) = self.goes_now.remove(&id)
+            && self.is_at_work()
+            && !held
+            && !local.hold.is_stopping()
+        {
+            let interrupt = || Interrupt::new(keeps_what_runs);
+            local.interrupt.get_or_insert_with(interrupt);
+        }
         let resumed = resumes.then_some(EventKind::Resumed);
         let paused = held.then_some(EventKind::MessageHeld { id, held });
         let change = Change {
@@ -1286,6 +1327,7 @@ impl Actor {
                 }
                 EphemeralOutput::ToolDone => {
                     self.shared.tool_done_counted(self.thread);
+                    self.holds_a_step = true;
                     self.look_soon(true);
                 }
             },
@@ -1359,6 +1401,7 @@ impl Actor {
             EventKind::Paused { .. } | EventKind::SignInNeeded { .. }
         ) {
             local.hold.next_turn_is_free = self.is_running() && !local.hold.is_stopping();
+            change.items = self.drops_its_interrupt(&mut local);
         }
         if kind == EventKind::TurnStarted && self.goes_on_by_a_plan() {
             local.wakes += 1;
@@ -1373,6 +1416,7 @@ impl Actor {
                 change.events.push(kind);
             }
             EventKind::TurnFinished { end, usage, .. } => {
+                let goes_on = self.goes_on_after(end, &mut local, &mut change);
                 change.and(self.is_sure(&mut local));
                 change.and(self.leaves_a_session_that_heard_nothing(&mut local));
                 local.counted.add(usage);
@@ -1390,7 +1434,7 @@ impl Actor {
                     end: end.clone(),
                     usage: usage.clone(),
                     nothing_for_you,
-                    goes_on: false,
+                    goes_on,
                 });
                 if self.summary.sign_in.is_some() {
                     change.and(self.what_it_leaves(None));

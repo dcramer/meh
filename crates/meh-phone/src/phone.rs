@@ -64,7 +64,7 @@ use meh_link::{
         sign_ins::SignInTo,
         threads::{
             AnswerQuestion, ArchiveThread, ChooseModel, MarkUnread, PinThread, RenameThread,
-            RestoreThread, StopThread, ThreadsFound, UseScreen,
+            RestoreThread, ThreadsFound, UseScreen,
         },
         updates::{CheckAgent, UpdateAgent},
     },
@@ -2465,7 +2465,7 @@ impl Actor {
             Wants::Copy(text) => self.tell(json!({"heard": "copy", "text": text})),
             Wants::CopyBlock(block) => self.with_block(block, copied),
             Wants::SaveBlock(block) => self.save_block(block),
-            Wants::Queues(on) => self.tell(json!({"heard": "queues", "on": on})),
+            Wants::Queues { goes } => self.tell(json!({"heard": "queues", "on": goes})),
             Wants::Place(_)
             | Wants::Key { .. }
             | Wants::Released(_)
@@ -2608,7 +2608,7 @@ impl Actor {
                 ArchiveThread { thread }.into()
             }
             Does::Restore => RestoreThread { thread }.into(),
-            Does::Stop => StopThread { thread }.into(),
+            Does::Stop => self.page.stops(thread),
             Does::Pin { pinned } => PinThread { thread, pinned }.into(),
             Does::Choose { choice } => ChooseModel {
                 thread,

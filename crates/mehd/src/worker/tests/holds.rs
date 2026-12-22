@@ -31,8 +31,8 @@ impl Bench {
         self.started().await;
         let wait = wait("it");
         match why {
-            YouStoppedIt => self.worker.interrupt(thread).await.unwrap(),
-            AThreadStoppedIt => self.worker.interrupt_for_a_thread(thread).await.unwrap(),
+            YouStoppedIt => self.worker.stop_turn(thread).await.unwrap(),
+            AThreadStoppedIt => self.worker.stop_turn_for_a_thread(thread).await.unwrap(),
             OutOfTurns => self.use_up_turns_without_a_person(thread).await,
             _ => {}
         }
@@ -133,12 +133,12 @@ async fn a_thread_in_line_can_be_stopped_and_what_would_start_it_waits() {
     bench.line(|room| in_line(room, two)).await;
     assert!(bench.worker.summary(two).unwrap().as_stored().due);
 
-    bench.worker.interrupt(two).await.unwrap();
+    bench.worker.stop_turn(two).await.unwrap();
     bench.line(|room| !in_line(room, two)).await;
     let summary = bench.worker.summary(two).unwrap();
     assert!(!summary.as_stored().due);
     assert_eq!(summary.waits_for_you, Some(YouStoppedIt));
-    assert!(bench.worker.interrupt(two).await.is_err(), "it's stopped");
+    assert!(bench.worker.stop_turn(two).await.is_err(), "it's stopped");
     bench.finish().await;
     bench.is_settled().await;
     assert_eq!(bench.fake.heard(), ["send one"]);
@@ -167,7 +167,7 @@ async fn stopping_a_thread_thats_about_to_start_tells_its_parent_once() {
     };
     let child = bench.worker.create(new).await.unwrap();
     bench.line(|room| in_line(room, child)).await;
-    bench.worker.interrupt(child).await.unwrap();
+    bench.worker.stop_turn(child).await.unwrap();
     bench.is_settled().await;
     let told = |bench: &Bench| {
         let log = bench.worker.after(parent, 0, 1000).unwrap();
@@ -196,7 +196,7 @@ async fn stopping_ends_the_background_and_holds_what_was_about_to_start() {
     let summary = bench.worker.summary(thread).unwrap();
     assert!(summary.as_stored().due && !summary.background.is_empty());
 
-    bench.worker.interrupt(thread).await.unwrap();
+    bench.worker.stop_turn(thread).await.unwrap();
     bench.finish().await;
     bench.is_settled().await;
     let summary = bench.worker.summary(thread).unwrap();
@@ -255,11 +255,11 @@ async fn taking_back_your_message_after_a_stop_leaves_it_stopped() {
         let thread = bench.thread("one").await;
         bench.started().await;
         if !was_said_first {
-            bench.worker.interrupt(thread).await.unwrap();
+            bench.worker.stop_turn(thread).await.unwrap();
         }
         bench.say_as_a_person(thread, "mine").await;
         if was_said_first {
-            bench.worker.interrupt(thread).await.unwrap();
+            bench.worker.stop_turn(thread).await.unwrap();
         }
         let log = bench.worker.after(thread, 0, 1000).unwrap();
         let said = log.iter().rev().find_map(|event| match &event.kind {
@@ -291,7 +291,7 @@ async fn what_the_agent_says_as_its_stopped_before_its_turn_is_kept() {
     bench.say_as_a_person(thread, "TWO").await;
     bench.is_settled().await;
     let worker = bench.worker.clone();
-    let stop = tokio::spawn(async move { worker.interrupt(thread).await });
+    let stop = tokio::spawn(async move { worker.stop_turn(thread).await });
     let heard = async || bench.fake.heard();
     let closes_now = |heard: &Vec<String>| heard.last().is_some_and(|last| last == "close ");
     meh_testing::until(heard, closes_now).await;
@@ -346,7 +346,7 @@ impl Bench {
     async fn stopped(&mut self) -> ThreadId {
         let thread = self.thread("one").await;
         self.started().await;
-        self.worker.interrupt(thread).await.unwrap();
+        self.worker.stop_turn(thread).await.unwrap();
         self.is_settled().await;
         thread
     }
@@ -482,7 +482,7 @@ async fn a_turn_you_stop_as_it_reaches_a_limit_stays_stopped() {
     bench.fake.0.lock().unwrap().wont_stop = true;
     let thread = bench.thread("one").await;
     bench.started().await;
-    bench.worker.interrupt(thread).await.unwrap();
+    bench.worker.stop_turn(thread).await.unwrap();
     bench.fake.say(limit_is_reached());
     bench.fake.say(finished(TurnEnd::Interrupted));
     bench.is_settled().await;
@@ -515,7 +515,7 @@ async fn what_you_say_after_a_stop_goes_when_it_was_out_of_turns() {
     bench.is_settled().await;
     bench.fake.0.lock().unwrap().wont_stop = true;
     bench.begins_by_itself().await;
-    bench.worker.interrupt(thread).await.unwrap();
+    bench.worker.stop_turn(thread).await.unwrap();
     bench.say_as_a_person(thread, "do this").await;
     assert_eq!(bench.how_often_it_heard("do this"), 0);
     bench.fake.say(finished(TurnEnd::Interrupted));
@@ -573,7 +573,7 @@ async fn a_stop_before_a_turn_doesnt_keep_a_later_one_from_carrying_on() {
     bench.started().await;
     let two = bench.thread("two").await;
     bench.line(|room| in_line(room, two)).await;
-    bench.worker.interrupt(two).await.unwrap();
+    bench.worker.stop_turn(two).await.unwrap();
     bench.finish().await;
     bench.say_as_a_person(two, "go on then").await;
     bench.started().await;
@@ -585,7 +585,7 @@ async fn a_stop_before_a_turn_doesnt_keep_a_later_one_from_carrying_on() {
 }
 
 #[tokio::test]
-async fn what_you_wrote_goes_next_after_a_stop_with_a_full_disk() {
+async fn an_interrupt_with_a_full_disk_says_so_and_loses_nothing() {
     let mut bench = Bench::new();
     {
         let mut script = bench.fake.0.lock().unwrap();
@@ -599,10 +599,14 @@ async fn what_you_wrote_goes_next_after_a_stop_with_a_full_disk() {
     let mut is_full = Some(StoreError::Full);
     let store = &bench.worker.shared.store;
     store.with(|store| store.breaks_when(Box::new(move || is_full.take())));
-    bench.worker.interrupt(thread).await.unwrap();
-    bench.started().await;
+    bench.worker.interrupt(thread, vec![], false).await.unwrap();
+    bench.is_settled().await;
+    let summary = bench.worker.summary(thread).unwrap();
+    assert_eq!(summary.waits_for_you, Some(NoRoom));
+    bench.say_as_a_person(thread, "three").await;
     bench.is_settled().await;
     assert_eq!(bench.how_often_it_heard("two"), 1);
+    assert_eq!(bench.how_often_it_heard("three"), 1);
 }
 
 #[tokio::test]

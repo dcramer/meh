@@ -141,7 +141,7 @@ async fn a_thread_that_waits_for_the_person_isnt_archived_by_another() {
     let mut bench = Bench::new();
     let stopped = bench.thread("one").await;
     bench.started().await;
-    bench.worker.interrupt(stopped).await.unwrap();
+    bench.worker.stop_turn(stopped).await.unwrap();
     bench.is_settled().await;
     bench.stays_open_as(
         stopped,

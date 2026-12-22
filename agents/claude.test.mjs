@@ -57,6 +57,10 @@ put('node_modules/@anthropic-ai/claude-agent-sdk/sdk.js', `
       options.closes?.();
     },
     cancelAsyncMessage: async (handover) => handover === 'unread',
+    async backgroundTasks(id) {
+      if (id === 'off') throw new Error('background tasks are off');
+      return id.startsWith('command');
+    },
     async setModel(model) {
       if (model === 'refused') throw new Error('no such model');
       if (model === 'dies') throw options.dies();
@@ -69,6 +73,15 @@ put('node_modules/@anthropic-ai/claude-agent-sdk/sdk.js', `
       if (options.resume === 'strays') void Promise.reject(new Error('nobody looked at this'));
       if (options.resume === 'plans') {
         for (const input of JSON.parse(process.env.PLANS)) await options.hooks.Stop[0].hooks[0](input);
+      }
+      if (options.resume?.startsWith('runs')) {
+        const says = (type, block, parent_tool_use_id = null) => ({ type, parent_tool_use_id, message: { content: [block] } });
+        yield says('assistant', { type: 'tool_use', id: 'done' });
+        yield says('user', { type: 'tool_result', tool_use_id: 'done' });
+        yield says('assistant', { type: 'tool_use', id: 'a-subagents' }, 'done');
+        for (const id of options.resume.split(' ').slice(1)) yield says('assistant', { type: 'tool_use', id });
+        yield { type: 'system', subtype: 'all_said' };
+        return await new Promise((resolve) => (options.closes = resolve));
       }
       if ([options.resume, options.model].includes('stays')) return await new Promise((resolve) => (options.closes = () => setTimeout(resolve, 50)));
       yield { type: 'result', subtype: 'success', result: JSON.stringify(options) };
@@ -424,6 +437,24 @@ test('only a message Claude Code has not read is given back', async () => {
     else sidecar.stdin.end();
   }
   assert.deepEqual(given, [{ is_back: true }, { is_back: false }]);
+});
+
+test('what runs moves to the background only if all of it can', async () => {
+  const hasMoved = async (resume) => {
+    const sidecar = spawn(process.execPath, [join(folder, 'claude.mjs')], { stdio: ['pipe', 'pipe', 'inherit'] });
+    const ask = (id, method, params) => sidecar.stdin.write(JSON.stringify({ id, method, params: { run: 1, ...params } }) + '\n');
+    ask(1, 'start', { claude_code, thread: 'one', resume, as_it_is: true });
+    for await (const line of createInterface({ input: sidecar.stdout })) {
+      const { id, params, result } = JSON.parse(line);
+      if (params?.message?.subtype === 'all_said') ask(2, 'move_to_background');
+      if (id !== 2) continue;
+      sidecar.stdin.end();
+      return result.has_moved;
+    }
+  };
+  const cases = { runs: false, 'runs command': true, 'runs command command-2': true, 'runs command other': false, 'runs off': false };
+  const moved = await Promise.all(Object.keys(cases).map(async (resume) => [resume, await hasMoved(resume)]));
+  assert.deepEqual(Object.fromEntries(moved), cases);
 });
 
 test('a thread that could not start says if its session is gone, and can be started again', async () => {

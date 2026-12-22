@@ -327,7 +327,7 @@ async fn failed_checks_never_start_a_stopped_thread_wherever_mehd_stops() {
     its.waits(Awaited::Review, "a review of #482", 600_000)
         .await;
     let worker = its.world.devices[HERE].worker();
-    worker.interrupt(its.thread).await.unwrap();
+    worker.stop_turn(its.thread).await.unwrap();
     its.world.until_idle(HERE, its.thread).await;
     let from = its.world.stops.lock().unwrap().len() - 1;
     let its = Watched {
@@ -570,7 +570,7 @@ async fn you_dont_hear_that_checks_still_fail_on_a_thread_you_stopped() {
     its.hears(&failed(opened())).await;
     its.world.until_heard(its.thread, 2).await;
     let worker = its.world.devices[HERE].worker();
-    worker.interrupt(its.thread).await.unwrap();
+    worker.stop_turn(its.thread).await.unwrap();
     its.world.settles().await;
     assert!(!worker.summary(its.thread).unwrap().now().is_running());
     assert_eq!(its.times_logged(says_they_still_fail), 0);

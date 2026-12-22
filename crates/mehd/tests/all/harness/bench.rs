@@ -293,10 +293,16 @@ impl Bench {
         worker.send(thread, content, person).await.unwrap();
     }
 
-    pub fn last_conversation_with(&self, said: &str) -> Option<String> {
+    pub fn conversations(&self) -> Vec<String> {
         let mut all = self.anthropic.conversations();
         all.extend(self.openai.conversations());
-        all.into_iter().rfind(|heard| heard.contains(said))
+        all
+    }
+
+    pub fn last_conversation_with(&self, said: &str) -> Option<String> {
+        self.conversations()
+            .into_iter()
+            .rfind(|heard| heard.contains(said))
     }
 
     pub fn last_heard(&self, said: &str) -> String {

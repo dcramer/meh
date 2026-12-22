@@ -7,6 +7,7 @@ pub struct Thread {
     pub told: Told,
     pub waiting: Vec<Item>,
     pub waits_for_you: Option<WaitsForYou>,
+    pub interrupts: bool,
     pub next_turn_is_free: bool,
     pub is_out_of_turns: bool,
     pub has_planned: bool,
@@ -25,6 +26,7 @@ pub enum State {
     Prepared,
     Starting { in_a_turn: bool },
     Working { takes_more: bool },
+    Interrupting,
     Stopping,
     Paused,
     SignedOut,
@@ -78,6 +80,7 @@ pub enum Next {
     Steer {
         items: Vec<String>,
     },
+    Interrupt,
     EndTurn,
     Hold {
         why: WaitsForYou,
@@ -105,6 +108,12 @@ impl What {
         let from_a_person = true;
         self == Self::Message { from_a_person }
     }
+
+    #[must_use]
+    pub fn is_from_a_person(self) -> bool {
+        let from_a_person = true;
+        self.is_a_persons_message() || self == Self::Answer { from_a_person }
+    }
 }
 
 impl Item {
@@ -120,14 +129,7 @@ impl Item {
     }
 
     pub(crate) fn is_from_a_person(&self) -> bool {
-        matches!(
-            self.what,
-            What::Answer {
-                from_a_person: true
-            } | What::Message {
-                from_a_person: true
-            }
-        )
+        self.what.is_from_a_person()
     }
 
     fn goes_mid_turn(&self) -> bool {
@@ -148,12 +150,13 @@ pub fn next(thread: &Thread) -> Next {
             return settle_the_doubt(thread, can_be_asked, is_put_off);
         }
         Told::Unread if is_put_off => return Next::Rest,
+        Told::Unread if may_interrupt(thread) => return Next::Interrupt,
         Told::Asked | Told::Unread => return Next::Wait,
         Told::Heard => {}
     }
     match thread.state {
         State::Paused | State::SignedOut | State::Archived => Next::Rest,
-        State::Preparing | State::Stopping => Next::Wait,
+        State::Preparing | State::Interrupting | State::Stopping => Next::Wait,
         State::Starting { .. } => match start(thread) {
             Next::Start { .. } | Next::LineUp => Next::Wait,
             ends_the_start => ends_the_start,
@@ -221,8 +224,16 @@ fn settle_the_doubt(thread: &Thread, can_be_asked: bool, is_put_off: bool) -> Ne
     }
 }
 
+fn may_interrupt(thread: &Thread) -> bool {
+    let works = matches!(thread.state, State::Working { .. });
+    works && thread.interrupts && thread.waits_for_you.is_none() && !thread.is_agent_off
+}
+
 fn go_mid_turn(thread: &Thread, takes_more: bool) -> Next {
     let items = what_may_go(thread);
+    if may_interrupt(thread) && items.iter().any(|item| item.starts) {
+        return Next::Interrupt;
+    }
     let goes = takes_more && thread.waits_for_you.is_none() && !thread.is_agent_off;
     if goes && items.iter().any(|item| item.goes_mid_turn()) {
         return Next::Steer { items: ids(&items) };

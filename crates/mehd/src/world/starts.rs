@@ -77,7 +77,7 @@ async fn stopping_a_setup_holds_what_was_queued() {
     let thread = world.create(HERE, "One", None).await;
     let worker = world.devices[HERE].worker();
     queue(worker, thread, "two").await;
-    worker.interrupt(thread).await.unwrap();
+    worker.stop_turn(thread).await.unwrap();
     assert!(!is_due(worker, thread));
 }
 

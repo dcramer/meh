@@ -15,8 +15,8 @@ use crate::adapter::{Asks, Catalog, Inspected, Known, Launch, NotStarted, Prepar
 use crate::aside::tests::{goes_on_while_locked, locked};
 use crate::repository::fixture::{commit, give_identity};
 use crate::runner::{
-    Capabilities, CloseOutcome, CloseWhen, DurableOutput, EphemeralOutput, InterruptOutcome,
-    NotSent, NumberedOutput, ProgramMatch, ProgramSpec, RunningScript, Runtime,
+    Capabilities, CloseOutcome, CloseWhen, DurableOutput, EphemeralOutput, GivenBack,
+    InterruptOutcome, NotSent, NumberedOutput, ProgramMatch, ProgramSpec, RunningScript, Runtime,
     Session as RunnerSession, SessionOutput, SignInSpec, StartResult, StartScript, StartSession,
     StartedSession, Uses, scripts,
 };
@@ -48,6 +48,7 @@ mod cleaning;
 mod editing;
 mod histories;
 mod holds;
+mod interrupting;
 mod naming;
 mod news;
 mod older;
@@ -119,6 +120,10 @@ struct Script {
     cant_say: bool,
     reads_late: bool,
     begins_by_itself: bool,
+    gives_nothing_back: bool,
+    reads_one_meanwhile: bool,
+    can_move: bool,
+    went_on_after: Vec<usize>,
     is_deaf: bool,
     saves_nothing: bool,
     couldnt_say: bool,
@@ -429,12 +434,34 @@ impl RunnerSession for FakeSession {
         }
         Box::pin(async { wont_steer.map_or(Ok(()), Err) })
     }
-    fn give_back<'a>(&'a self, handover: &'a str) -> Reply<'a, bool> {
+    fn may_go_on(&self) {
+        let mut script = self.0.lock().unwrap();
+        let heard = script.heard.len();
+        script.went_on_after.push(heard);
+    }
+    fn move_to_background(&self) -> Reply<'_, bool> {
+        let can_move = self.0.lock().unwrap().can_move;
+        Box::pin(async move { Ok(can_move) })
+    }
+    fn give_back<'a>(&'a self, handover: &'a str) -> Reply<'a, GivenBack> {
+        let reads_one = std::mem::take(&mut self.0.lock().unwrap().reads_one_meanwhile);
+        if reads_one {
+            let read = self.0.lock().unwrap().unread.remove(0);
+            let handover = read.handover.clone();
+            self.reads(read);
+            self.names(handover);
+        }
         let mut script = self.0.lock().unwrap();
         let had = script.unread.len();
-        script.unread.retain(|read| read.handover != handover);
-        let is_back = script.unread.len() < had;
-        Box::pin(async move { Ok(is_back) })
+        if !script.gives_nothing_back {
+            script.unread.retain(|read| read.handover != handover);
+        }
+        let given = match script.unread.len() < had {
+            _ if script.gives_nothing_back => GivenBack::CantSay,
+            true => GivenBack::Back,
+            false => GivenBack::Read,
+        };
+        Box::pin(async move { Ok(given) })
     }
     fn interrupt(&self, has_unread: bool) -> Reply<'_, InterruptOutcome> {
         if has_unread && self.may_begin_what_it_hasnt_read() {
@@ -1101,7 +1128,7 @@ async fn leaves_tests_running(bench: &mut Bench) -> ThreadId {
 async fn stopping_a_thread_also_stops_what_it_left_in_the_background() {
     let mut bench = Bench::new();
     let thread = leaves_tests_running(&mut bench).await;
-    bench.worker.interrupt(thread).await.unwrap();
+    bench.worker.stop_turn(thread).await.unwrap();
     bench
         .until(|kind| says(kind, "Stopped this in the background: Run the tests."))
         .await;
@@ -1111,7 +1138,7 @@ async fn stopping_a_thread_also_stops_what_it_left_in_the_background() {
         Mark::Idle,
         "and it didn't fail"
     );
-    assert!(bench.worker.interrupt(thread).await.is_err());
+    assert!(bench.worker.stop_turn(thread).await.is_err());
 
     bench.say_as_a_person(thread, "two").await;
     bench.started().await;
@@ -1350,7 +1377,7 @@ async fn a_thread_goes_on_after_a_panic() {
     let thread = bench.thread("one").await;
     bench.started().await;
     bench.fake.0.lock().unwrap().panics = 1;
-    let interrupted = bench.worker.interrupt(thread).await;
+    let interrupted = bench.worker.stop_turn(thread).await;
     assert!(matches!(interrupted, Err(WorkerError::Gone)));
     bench.say_as_a_person(thread, "two").await;
     bench.started().await;
@@ -2536,7 +2563,7 @@ async fn a_turn_you_stopped_stays_stopped_after_a_restart() {
     bench.started().await;
     bench.runs("ls").await;
     bench.fake.0.lock().unwrap().wont_stop = true;
-    bench.worker.interrupt(thread).await.unwrap();
+    bench.worker.stop_turn(thread).await.unwrap();
     bench.restart();
     bench.is_settled().await;
     let stopped = finished(TurnEnd::Interrupted);
@@ -3808,7 +3835,7 @@ async fn a_setup_script_can_be_stopped() {
     bench.setup.script = Some("[ -e go ] || sleep 600".into());
     let thread = bench.thread("one").await;
     bench.started().await;
-    bench.worker.interrupt(thread).await.unwrap();
+    bench.worker.stop_turn(thread).await.unwrap();
     let summary = bench.worker.summary(thread).unwrap();
     assert_eq!(
         (summary.as_stored().running, summary.mark()),
@@ -4215,7 +4242,7 @@ async fn a_question_of_a_turn_that_was_stopped_or_failed_never_shows() {
         let ask = bench.worker.ask_user(thread, "Which?".into(), vec![], None);
         ask.await.unwrap();
         if end == TurnEnd::Interrupted {
-            bench.worker.interrupt(thread).await.unwrap();
+            bench.worker.stop_turn(thread).await.unwrap();
         } else {
             bench.fake.say(finished(end));
         }

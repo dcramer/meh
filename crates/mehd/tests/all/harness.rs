@@ -5,6 +5,7 @@ mod gone;
 mod hearing;
 mod host;
 mod idle;
+mod interrupting;
 mod mind;
 mod moved;
 mod naming;

@@ -1016,7 +1016,7 @@ impl Shell {
                 self.take_words(At::Thread(thread), typed, window, cx);
                 self.keep_now(cx);
             }
-            Wants::Queues(_) => cx.notify(),
+            Wants::Queues { .. } => cx.notify(),
             Wants::Thread(thread) => self.go(At::Thread(*thread), window, cx),
             Wants::Link(url) => self.open_link(url, window, cx),
             Wants::Panel(name, detail) => self.open_from_page(*name, detail, window, cx),

@@ -306,7 +306,7 @@ async fn a_relay_asks_the_threads_device_and_says_what_it_said() {
     let noted = office.bench.audited().pop().unwrap();
     assert_eq!(
         noted,
-        format!("interrupted thread {} \"Fix it\"", office.thread)
+        format!("stopped thread {} \"Fix it\"", office.thread)
     );
 }
 

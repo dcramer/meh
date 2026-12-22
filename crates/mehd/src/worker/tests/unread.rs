@@ -48,7 +48,7 @@ async fn a_reason_from_before_a_stop_is_told_once_what_you_wrote_is_done() {
     bench.say_as_a_person(thread, "two").await;
     bench.worker.tool_done(thread).await.unwrap();
     bench.asks_for_changes(thread).await;
-    bench.worker.interrupt(thread).await.unwrap();
+    bench.worker.stop_turn(thread).await.unwrap();
     assert!(!bench.worker.summary(thread).unwrap().is_unread());
     bench.fake.0.lock().unwrap().answers_after = None;
     answers.notify_one();

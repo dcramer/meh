@@ -210,7 +210,7 @@ async fn a_message_put_back_goes_in_its_old_place() {
 async fn stopping_a_thread_doesnt_send_a_message_being_edited() {
     let mut bench = Bench::new();
     let thread = bench.works_with_one_held().await;
-    bench.worker.interrupt(thread).await.unwrap();
+    bench.worker.stop_turn(thread).await.unwrap();
     bench
         .until(|kind| *kind == finished(TurnEnd::Interrupted))
         .await;

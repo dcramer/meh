@@ -2,7 +2,7 @@ use super::{holds::limit_is_reached, *};
 use meh_link::api::Finished;
 
 impl Bench {
-    async fn with_room_for(turns: u32) -> Self {
+    pub(super) async fn with_room_for(turns: u32) -> Self {
         let mut bench = Self::new();
         let limits = Limits {
             turns,
@@ -55,7 +55,7 @@ async fn an_interrupt_with_something_waiting_keeps_the_place_and_stop_alone_give
         if sends {
             bench.say_as_a_person(one, "one again").await;
         }
-        bench.worker.interrupt(one).await.unwrap();
+        bench.worker.stop_turn(one).await.unwrap();
         let next = if sends { "send one again" } else { "send two" };
         assert_eq!(bench.hears_next().await, next);
     }
@@ -151,7 +151,7 @@ async fn a_stopped_turn_keeps_its_place_until_it_ends() {
     bench.worker.tool_done(one).await.unwrap();
     bench.is_settled().await;
     assert_eq!(bench.fake.0.lock().unwrap().unread.len(), 1);
-    bench.worker.interrupt(one).await.unwrap();
+    bench.worker.stop_turn(one).await.unwrap();
     bench.is_settled().await;
     assert_eq!(bench.fake.heard(), ["send one"], "it still works");
     bench.fake.say(finished(TurnEnd::Interrupted));
@@ -163,7 +163,7 @@ async fn a_held_thread_that_goes_on_with_its_own_turn_has_a_place() {
     let mut bench = Bench::with_room_for(1).await;
     let one = bench.thread("one").await;
     bench.started().await;
-    bench.worker.interrupt(one).await.unwrap();
+    bench.worker.stop_turn(one).await.unwrap();
     bench.is_settled().await;
     bench.fake.say(EventKind::TurnStarted);
     bench.fake.say(limit_is_reached());

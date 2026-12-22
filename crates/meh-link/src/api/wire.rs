@@ -79,6 +79,8 @@ fn thread_commands() -> Vec<Value> {
         json!({"do": "cancel_wait", "wait": T}),
         json!({"do": "stop_task", "task": "t"}),
         json!({"do": "interrupt"}),
+        json!({"do": "interrupt_turn", "messages": [T], "keeps_what_runs": true}),
+        json!({"do": "interrupt_turn", "keeps_what_runs": false}),
         json!({"do": "answer", "question": T, "answer": "yes"}),
         json!({"do": "suggestion", "suggestion": T, "act": "here"}),
         json!({"do": "choose", "choice": {"model": "opus", "effort": "high"}}),

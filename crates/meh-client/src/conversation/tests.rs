@@ -765,3 +765,23 @@ async fn one_block_shows_from_what_is_known_or_once_it_comes_or_says_why_not() {
     let refused = Err(ClientError::Refused { code, message });
     assert_eq!(answers(0, refused).as_deref(), Some("atlas is offline"));
 }
+
+#[tokio::test]
+async fn a_stop_sends_whats_waiting_only_in_the_thread_whose_messages_wait() {
+    let mut threads = Threads::new();
+    let [here, elsewhere] = ["a", "b"].map(|title| threads.thread(title, |_| {}));
+    let mut bench = bench(threads);
+    bench.ready();
+    bench.shows(here, vec![skips(1, 1)]);
+    let stops = |thread| ToThread::from(StopThread { thread });
+    let sends = ToThread::from(InterruptThread {
+        thread: here,
+        messages: vec![],
+        keeps_what_runs: false,
+    });
+    for (goes, expected) in [(false, stops(here)), (true, sends), (false, stops(here))] {
+        bench.says(json!({"call": "queues", "on": true, "goes": goes}));
+        assert_eq!(bench.page.stops(here), expected);
+        assert_eq!(bench.page.stops(elsewhere), stops(elsewhere));
+    }
+}

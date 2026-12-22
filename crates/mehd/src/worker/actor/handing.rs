@@ -7,7 +7,7 @@ use crate::{
     adapter::new_uuid,
     files::as_paths,
     notes::note,
-    runner::{CloseOutcome, NotSent},
+    runner::{CloseOutcome, GivenBack, NotSent},
     store::{
         Change, Local, StoreError,
         inbox::{Body, Id, Item, ItemChange, NewItem, PAST, past},
@@ -267,7 +267,7 @@ impl Actor {
         let Some((handover, session)) = handover.zip(self.process.session()) else {
             return Ok(());
         };
-        if session.give_back(&handover).await != Ok(true) {
+        if session.give_back(&handover).await != Ok(GivenBack::Back) {
             return Ok(());
         }
         self.commit(Change {
@@ -413,6 +413,7 @@ impl Actor {
         }
         local.session = local.session.take().or(session);
         local.hold.next_turn_is_free = false;
+        change.items.extend(self.drops_its_interrupt(local));
         local.began_with = Some(handover.to_owned());
         local.withdraws = self.would_withdraw(going, handover);
         change.local = Some(local.clone());

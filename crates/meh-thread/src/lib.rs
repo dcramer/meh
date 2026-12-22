@@ -2,6 +2,7 @@ mod edits;
 mod facts;
 mod for_nobody;
 mod hold;
+mod interrupt;
 mod late;
 mod letting_go;
 mod next;
@@ -15,6 +16,7 @@ pub use edits::Edits;
 pub use facts::{Decided, Fact, Known, decides};
 pub use for_nobody::{NOBODY_ASKED, NOTHING_FOR_YOU, had_nothing_for_you};
 pub use hold::{Hold, now_waits_for_you, waits_for_you};
+pub use interrupt::Interrupt;
 pub use late::{HadSeen, TooLate, too_late};
 pub use letting_go::{Due, makes_room, may_let_go, may_make_room};
 pub use next::{

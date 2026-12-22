@@ -267,7 +267,11 @@ enum Command {
         before: Option<MessageId>,
     },
     ToolDone,
-    Interrupt(WaitsForYou),
+    Stop(WaitsForYou),
+    Interrupt {
+        messages: Vec<MessageId>,
+        keeps_what_runs: bool,
+    },
     Answer {
         question: QuestionId,
         answer: String,
@@ -1293,14 +1297,27 @@ impl Worker {
         self.ask(thread, Command::ToolDone).await
     }
 
-    pub async fn interrupt(&self, thread: ThreadId) -> Result<()> {
-        self.ask(thread, Command::Interrupt(WaitsForYou::YouStoppedIt))
+    pub async fn stop_turn(&self, thread: ThreadId) -> Result<()> {
+        self.ask(thread, Command::Stop(WaitsForYou::YouStoppedIt))
             .await
     }
 
-    pub async fn interrupt_for_a_thread(&self, thread: ThreadId) -> Result<()> {
-        self.ask(thread, Command::Interrupt(WaitsForYou::AThreadStoppedIt))
+    pub async fn stop_turn_for_a_thread(&self, thread: ThreadId) -> Result<()> {
+        self.ask(thread, Command::Stop(WaitsForYou::AThreadStoppedIt))
             .await
+    }
+
+    pub async fn interrupt(
+        &self,
+        thread: ThreadId,
+        messages: Vec<MessageId>,
+        keeps_what_runs: bool,
+    ) -> Result<()> {
+        let interrupt = Command::Interrupt {
+            messages,
+            keeps_what_runs,
+        };
+        self.ask(thread, interrupt).await
     }
 
     pub async fn answer(
@@ -1527,7 +1544,7 @@ impl Worker {
         let all = self.all().unwrap_or_default().into_iter();
         let its = all.filter(|(_, (_, summary))| has_to_stop(summary));
         let its = its.map(|(thread, _)| thread);
-        self.tell(its, || Command::Interrupt(WaitsForYou::AgentOff));
+        self.tell(its, || Command::Stop(WaitsForYou::AgentOff));
     }
 
     pub fn knows_accounts(&self) {

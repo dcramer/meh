@@ -91,6 +91,9 @@ pub trait HostCall: Send + Sync {
         Box::pin(async { Err("there's no such command".into()) })
     }
     fn call_done(&self, _thread: ThreadId, _call_id: CallId) {}
+    fn finished_a_step(&self, _thread: ThreadId) -> Work<()> {
+        Box::pin(async {})
+    }
 }
 
 pub trait SessionSetup: HostCall {
@@ -120,9 +123,13 @@ pub trait Session: Send + Sync {
         choice: &'a ModelChoice,
     ) -> Reply<'a, (), NotSent>;
     fn steer<'a>(&'a self, handover: &'a str, content: &'a [Block]) -> Reply<'a, (), NotSent>;
-    fn give_back<'a>(&'a self, _handover: &'a str) -> Reply<'a, bool> {
+    fn move_to_background(&self) -> Reply<'_, bool> {
         Box::pin(async { Ok(false) })
     }
+    fn give_back<'a>(&'a self, _handover: &'a str) -> Reply<'a, GivenBack> {
+        Box::pin(async { Ok(GivenBack::CantSay) })
+    }
+    fn may_go_on(&self) {}
     fn answer<'a>(&'a self, question: QuestionId, answer: &'a str) -> Reply<'a, ()>;
     fn interrupt(&self, has_unread: bool) -> Reply<'_, InterruptOutcome>;
     fn stop_task<'a>(&'a self, task: &'a str) -> Reply<'a, ()>;

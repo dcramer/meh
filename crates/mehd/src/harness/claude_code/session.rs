@@ -11,7 +11,7 @@ use crate::{
     notes::noted,
     now_ms,
     rpc::{self, Incoming, NOT_FOUND, Peer, RpcError},
-    runner::{CallContext, Capabilities, HostCall, NotSent, SignInSpec, StartSession},
+    runner::{CallContext, Capabilities, GivenBack, HostCall, NotSent, SignInSpec, StartSession},
     search_path,
 };
 use meh_proto::{
@@ -57,7 +57,6 @@ enum Note {
     Title(String),
     WakeUps(Value),
     OnDisk(Value),
-    ToolDone,
     Reached(oneshot::Sender<()>),
     Closed(Option<String>),
 }
@@ -406,8 +405,17 @@ async fn route(
                         });
                     }
                     "tool_done" => {
-                        let _ = notes.send(Note::ToolDone);
-                        let _ = peer.respond(id, Value::Null);
+                        let (tell, told) = oneshot::channel();
+                        let _ = notes.send(Note::Reached(tell));
+                        let may_go_on = host.as_ref().map(|host| host.finished_a_step(thread));
+                        let peer = peer.clone();
+                        tokio::spawn(async move {
+                            let _ = told.await;
+                            if let Some(may_go_on) = may_go_on {
+                                may_go_on.await;
+                            }
+                            let _ = peer.respond(id, Value::Null);
+                        });
                     }
                     _ => {
                         let _ = peer.refuse(id, &method);
@@ -478,9 +486,6 @@ async fn pump(
             Note::OnDisk(jobs) => translator.lock().unwrap().finds_on_disk(&jobs),
             Note::Title(said) => {
                 let _ = outputs.send(Output::Title(said));
-            }
-            Note::ToolDone => {
-                let _ = outputs.send(Output::ToolDone);
             }
             Note::Reached(tell) => {
                 let _ = tell.send(());
@@ -737,15 +742,25 @@ impl LiveAgent for Claude {
         })
     }
 
-    fn give_back<'a>(&'a self, handover: &'a str) -> Reply<'a, bool> {
+    fn move_to_background(&self) -> Reply<'_, bool> {
+        Box::pin(async {
+            let asked = self
+                .peer
+                .request("move_to_background", json!({"run": self.run}));
+            Ok(asked.await.map_err(|e| e.to_string())?["has_moved"] == true)
+        })
+    }
+
+    fn give_back<'a>(&'a self, handover: &'a str) -> Reply<'a, GivenBack> {
         Box::pin(async move {
             let params = json!({"run": self.run, "handover": handover});
             let given = self.peer.request("give_back", params).await;
             let is_back = given.map_err(|e| e.to_string())?["is_back"] == true;
             if is_back {
                 self.translator.lock().unwrap().didnt_get(handover);
+                return Ok(GivenBack::Back);
             }
-            Ok(is_back)
+            Ok(GivenBack::Read)
         })
     }
 
@@ -1198,7 +1213,12 @@ mod tests {
                     .await;
             };
             let (given, ()) = tokio::join!(claude.give_back(&handover), gives);
-            assert_eq!(given, Ok(is_back));
+            let expected = if is_back {
+                GivenBack::Back
+            } else {
+                GivenBack::Read
+            };
+            assert_eq!(given, Ok(expected));
             assert_eq!(claude.may_begin_what_it_hasnt_read(), may_begin);
         }
 

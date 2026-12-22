@@ -66,7 +66,7 @@ async fn stopping_an_agent_that_starts_ends_it_and_keeps_the_message() {
         let thread = bench.thread_that_starts().await;
         assert_eq!(bench.doing(thread), Doing::Starting);
         bench.at_that_moment(meanwhile);
-        meh_testing::soon(bench.worker.interrupt(thread)).await.ok();
+        meh_testing::soon(bench.worker.stop_turn(thread)).await.ok();
         bench.is_settled().await;
         let had_begun = !bench.fake.heard().is_empty();
         let is_left = bench.agents_left() > 0;
@@ -160,7 +160,7 @@ async fn what_comes_while_an_agent_starts_goes_with_what_it_starts_for() {
 async fn what_you_write_after_stopping_a_start_begins_another_with_all_of_it() {
     let mut bench = Bench::new();
     let thread = bench.thread_that_starts().await;
-    bench.worker.interrupt(thread).await.unwrap();
+    bench.worker.stop_turn(thread).await.unwrap();
     bench.say_as_a_person(thread, "two").await;
     bench.is_starting(2).await;
     bench.starts_slowly().notify_one();
@@ -229,7 +229,7 @@ async fn stopping_after_setup_while_the_agent_starts_ends_the_turn() {
     bench.setup.script = Some("true".into());
     let thread = bench.thread_that_starts().await;
     assert!(bench.worker.summary(thread).unwrap().now().is_in_a_turn());
-    meh_testing::soon(bench.worker.interrupt(thread))
+    meh_testing::soon(bench.worker.stop_turn(thread))
         .await
         .unwrap();
     bench.is_settled().await;

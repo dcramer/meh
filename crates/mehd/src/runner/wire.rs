@@ -253,6 +253,13 @@ pub enum CloseOutcome {
     NotFound,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GivenBack {
+    Back,
+    Read,
+    CantSay,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InterruptOutcome {
     Interrupted,
@@ -305,6 +312,12 @@ pub enum EphemeralOutput {
 pub enum SessionOutput {
     Durable(NumberedOutput),
     Ephemeral(EphemeralOutput),
+}
+
+impl SessionOutput {
+    pub fn is_a_finished_step(&self) -> bool {
+        matches!(self, Self::Ephemeral(EphemeralOutput::ToolDone))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -404,6 +417,8 @@ pub struct AttachRequest {
     pub protocol_version: u32,
     #[serde(with = "exact_version")]
     pub mehd_version: Version,
+    #[serde(default)]
+    pub says_may_go_on: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -583,6 +598,12 @@ pub enum RunnerRequest {
         run_id: RunId,
         handover: String,
     },
+    MayGoOn {
+        run_id: RunId,
+    },
+    MoveToBackground {
+        run_id: RunId,
+    },
     Answer {
         run_id: RunId,
         question: QuestionId,
@@ -719,6 +740,8 @@ pub enum RunnerReply {
     },
     GiveBack {
         is_back: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        is_read: bool,
     },
     Close {
         outcome: CloseOutcome,
@@ -1147,6 +1170,7 @@ mod tests {
         round_trip(&RunnerRequest::Attach(AttachRequest {
             protocol_version: PROTOCOL_VERSION,
             mehd_version: Version::new(1, 3, 0),
+            says_may_go_on: true,
         }));
         round_trip(&RunnerRequest::Begin {
             tokens: BTreeMap::from([("plan".to_owned(), "tok".to_owned())]),
@@ -1195,12 +1219,13 @@ mod tests {
         let question: QuestionId = "01ARZ3NDEKTSV4RRFFQ69G5FAW".parse().unwrap();
 
         assert_wire_json(
-            r#"{"frame":"req","id":1,"body":{"op":"attach","protocol_version":1,"mehd_version":"1.2.3"}}"#,
+            r#"{"frame":"req","id":1,"body":{"op":"attach","protocol_version":1,"mehd_version":"1.2.3","says_may_go_on":true}}"#,
             &Frame::Req {
                 id: 1,
                 body: serde_json::to_value(RunnerRequest::Attach(AttachRequest {
                     protocol_version: 1,
                     mehd_version: Version::new(1, 2, 3),
+                    says_may_go_on: true,
                 }))
                 .unwrap(),
             },
@@ -1301,6 +1326,18 @@ mod tests {
             &RunnerRequest::GiveBack {
                 run_id: "r1".to_owned(),
                 handover: "h2".to_owned(),
+            },
+        );
+        assert_wire_json(
+            r#"{"op":"may_go_on","run_id":"r1"}"#,
+            &RunnerRequest::MayGoOn {
+                run_id: "r1".to_owned(),
+            },
+        );
+        assert_wire_json(
+            r#"{"op":"move_to_background","run_id":"r1"}"#,
+            &RunnerRequest::MoveToBackground {
+                run_id: "r1".to_owned(),
             },
         );
         assert_wire_json(
@@ -1675,7 +1712,17 @@ mod tests {
         );
         assert_wire_json(
             r#"{"reply":"give_back","is_back":true}"#,
-            &RunnerReply::GiveBack { is_back: true },
+            &RunnerReply::GiveBack {
+                is_back: true,
+                is_read: false,
+            },
+        );
+        assert_wire_json(
+            r#"{"reply":"give_back","is_back":false,"is_read":true}"#,
+            &RunnerReply::GiveBack {
+                is_back: false,
+                is_read: true,
+            },
         );
         assert_wire_json(
             r#"{"reply":"close","outcome":"Busy"}"#,

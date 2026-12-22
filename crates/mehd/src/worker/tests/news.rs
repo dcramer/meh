@@ -5,7 +5,7 @@ use rusqlite::{Connection, params};
 
 const WARNING: &str = "You may already have heard this";
 
-fn far_news(parent: ThreadId) -> Finished {
+pub(super) fn far_news(parent: ThreadId) -> Finished {
     Finished {
         thread: ThreadId::made_at(7),
         parent,

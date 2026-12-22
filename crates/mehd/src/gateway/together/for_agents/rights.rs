@@ -64,7 +64,7 @@ impl Rights<'_> {
     fn may_tell(&self, told: &ask::Thread) -> Result<()> {
         self.may_reach(told.thread)?;
         match &told.command {
-            ThreadCommand::Interrupt => only_if(self.is_below(told.thread, |_| true), NOT_BELOW),
+            ThreadCommand::Stop => only_if(self.is_below(told.thread, |_| true), NOT_BELOW),
             ThreadCommand::AnswerAsThread { from, .. } => {
                 let parent = self.above(told.thread).next();
                 let is_its_parent = |id| id == from.thread && Some(id) == parent;

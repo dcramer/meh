@@ -3,7 +3,7 @@ use meh_link::api::{
     HeldMessage, Hidden, SuggestionAct,
     threads::{
         ActOnSuggestion, BeginEdit, CancelWait, DismissQuestion, DontResume, EditMessage,
-        LeaveEdit, MoveMessage, RemoveMessage, SendPaused, StopTask, StopThread,
+        InterruptThread, LeaveEdit, MoveMessage, RemoveMessage, SendPaused, StopTask,
     },
 };
 use meh_proto::{
@@ -167,6 +167,7 @@ pub enum Said {
     },
     Queues {
         on: bool,
+        goes: bool,
     },
     System {
         less_motion: bool,
@@ -285,7 +286,12 @@ impl Said {
                 until_ms: None,
             }
             .into(),
-            Self::Interrupt => StopThread { thread }.into(),
+            Self::Interrupt => InterruptThread {
+                thread,
+                messages: vec![],
+                keeps_what_runs: true,
+            }
+            .into(),
             Self::EditMessage { message, text } => {
                 let existing = queued(events, *message).or_else(|| {
                     held.iter()

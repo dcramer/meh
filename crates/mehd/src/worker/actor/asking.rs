@@ -136,20 +136,23 @@ impl Actor {
 
     fn its_session_said(&mut self, handovers: Vec<String>, answer: &Answer) {
         let mut local = self.next_local();
-        let store = &self.shared.store;
-        let doubts = handovers.into_iter().map(|handover| {
-            let items = store.with(|store| store.told_in(self.thread, &handover));
-            Doubt {
-                items: items.unwrap_or_default(),
-                verdict: verdict(&handover, answer, local.is_new_session),
-                handover,
-            }
+        let doubts = handovers.into_iter().map(|handover| Doubt {
+            items: self.told_in(&handover),
+            verdict: verdict(&handover, answer, local.is_new_session),
+            handover,
         });
         let doubts: Vec<_> = doubts.collect();
         let mut change = Change::default();
         for doubt in &doubts {
             let handover = doubt.handover.clone();
             match doubt.verdict {
+                Verdict::HasIt if self.cut_it_off(&local, &handover) => {
+                    change.items.push(ItemChange::ComeBack {
+                        handover,
+                        is_doubtful: true,
+                    });
+                    local.is_new_session = false;
+                }
                 Verdict::HasIt => {
                     if self.handed.contains(&handover) {
                         let withdrawn = self.withdrawn(&mut local, &handover, &doubt.items);
@@ -218,17 +221,23 @@ impl Actor {
         if !self.handed.contains(&handover) {
             return;
         }
-        let store = &self.shared.store;
-        let told = store.with(|store| store.told_in(self.thread, &handover));
+        let told = self.told_in(&handover);
         let mut local = self.next_local();
         let mut change = self.is_sure(&mut local);
-        let told = told.unwrap_or_default();
         let withdrawn = self.withdrawn(&mut local, &handover, &told);
         change.events.extend(withdrawn);
         change.events.extend(delivered(&told));
         change.items.push(ItemChange::Heard(handover.clone()));
+        let is_the_turns_own = local.began_with.as_ref() == Some(&handover);
+        let interrupt = local.interrupt.as_mut().filter(|_| !is_the_turns_own);
+        let is_sure = interrupt.is_none();
+        if let Some(interrupt) = interrupt {
+            interrupt.may_cut_off(&handover);
+        }
         if is_saved {
-            change.items.push(ItemChange::Sure(handover));
+            change
+                .items
+                .extend(is_sure.then_some(ItemChange::Sure(handover)));
             local.is_new_session = false;
         } else {
             local.just_heard = Some(handover);
@@ -245,6 +254,7 @@ impl Actor {
         let mut local = self.next_local();
         if local.began_with.as_ref() == Some(&handover)
             && !local.hold.is_stopping()
+            && local.interrupt.is_none()
             && !self.is_put_off()
         {
             local.hold.set(WaitsForYou::Failed);
@@ -265,6 +275,9 @@ impl Actor {
     pub(super) fn is_sure(&self, local: &mut Local) -> Change {
         let heard = local.just_heard.take();
         local.is_new_session &= heard.is_none();
+        let interrupt = local.interrupt.as_ref();
+        let may_be_cut_off = |it: &String| interrupt.is_some_and(|its| its.may_have_cut_off(it));
+        let heard = heard.filter(|handover| !may_be_cut_off(handover));
         let handed = self.handed.iter();
         let answers = handed.filter(|handover| !may_be_in_a_session(handover));
         let answers = answers.map(|handover| ItemChange::Heard(handover.clone()));

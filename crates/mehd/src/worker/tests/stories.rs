@@ -506,7 +506,7 @@ impl Story {
                     said.any(|word| !self.has_heard(word) && !self.began_unheard_with(word))
                 };
                 let refused = self.faults.lock().unwrap().refused;
-                let stopped = worker.interrupt(thread).await;
+                let stopped = worker.stop_turn(thread).await;
                 ends_it &= stopped.is_ok();
                 worker.settled().await;
                 if stopped.is_ok() && !starts_the_rest {

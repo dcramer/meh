@@ -558,7 +558,24 @@ pub struct StopThread {
 
 asks_a_thread!(
     StopThread: POST "/v2/threads/{thread}/stop" (thread), Operate => (),
-    ThreadCommand: |_| ThreadCommand::Interrupt
+    ThreadCommand: |_| ThreadCommand::Stop
+);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InterruptThread {
+    pub thread: ThreadId,
+    #[serde(default)]
+    pub messages: Vec<MessageId>,
+    #[serde(default)]
+    pub keeps_what_runs: bool,
+}
+
+asks_a_thread!(
+    InterruptThread: POST "/v2/threads/{thread}/interrupt" (thread), Operate => (),
+    ThreadCommand: |it| ThreadCommand::InterruptTurn {
+        messages: it.messages,
+        keeps_what_runs: it.keeps_what_runs,
+    }
 );
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

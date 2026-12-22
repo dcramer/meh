@@ -157,15 +157,15 @@ async fn only_the_thread_that_started_it_answers_and_as_itself() {
 async fn an_agent_stops_only_threads_below_its_own() {
     let mut its = Below::new();
     let near = its.queue.home.near.id;
-    let telling = its.far_tells(ThreadCommand::Interrupt);
+    let telling = its.far_tells(ThreadCommand::Stop);
     let came = its.queue.comes().await;
-    assert_eq!(came.command, ThreadCommand::Interrupt);
+    assert_eq!(came.command, ThreadCommand::Stop);
     its.queue.answers(came.order).await;
     soon(telling).await.unwrap().unwrap();
 
     let child = its.queue.home.start.id;
     for (by, thread) in [(near, thread(7)), (near, thread(9)), (near, child)] {
-        let why = its.is_refused(by, thread, ThreadCommand::Interrupt).await;
+        let why = its.is_refused(by, thread, ThreadCommand::Stop).await;
         assert_eq!(why, NOT_BELOW);
     }
     its.queue.nothing_comes().await;

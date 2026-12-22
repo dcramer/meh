@@ -1259,10 +1259,12 @@ impl Desk {
             }
             ThreadCommand::CancelWait { wait } => worker.cancel_wait(thread, wait).await,
             ThreadCommand::StopTask { task } => worker.stop_task(thread, task).await,
-            ThreadCommand::Interrupt if device.is_none() => {
-                worker.interrupt_for_a_thread(thread).await
-            }
-            ThreadCommand::Interrupt => worker.interrupt(thread).await,
+            ThreadCommand::Stop if device.is_none() => worker.stop_turn_for_a_thread(thread).await,
+            ThreadCommand::Stop => worker.stop_turn(thread).await,
+            ThreadCommand::InterruptTurn {
+                messages,
+                keeps_what_runs,
+            } => worker.interrupt(thread, messages, keeps_what_runs).await,
             ThreadCommand::Answer { question, answer } => {
                 self.answer_question(thread, question, answer, device)
                     .await?;

@@ -468,7 +468,7 @@ test("messages the agent hasn't taken wait in the tray, and can be changed there
     { call: "removeMessage", message: "q2" },
     { call: "interrupt" },
   ]);
-  assert.match(await tray(), /Make it work on a phone, too\./);
+  assert.match(await tray(), /Make it work on a phone, too\./, "its new words aren't there yet, so it stays");
 
   await tell({ kind: "message_edited", id: "q1", content: [{ type: "text", text: "Make it work on a phone, too." }] });
   await tell({ kind: "message_removed", id: "q2" });
@@ -516,13 +516,45 @@ test("sending now looks like a message the agent took while it worked", async ()
   const before = await top();
   await tab.run(`${button("Send all now")}.click()`);
   await tell({ kind: "turn_finished", outcome: "interrupted", usage, goes_on: true }, { is_about_to_start: false });
-  const sendNow = "const now = document.querySelector('.tray-actions button'); return [now.title, now.hidden, now.disabled]";
-  assert.deepEqual([await tab.run(sendNow), await top()], [["Send all now", false, true], before]);
+  assert.equal(await top(), before);
   await tell({ kind: "turn_started" });
   assert.equal(await top(), before);
   await tell({ kind: "delivered", messages: ["q1", "q2", "q3"] });
   assert.match(await log(), /Also make it work on a phone\.[^]*Thinking\.$/);
   assert.doesNotMatch(await log(), /Stopped|Resume|Starting/);
+});
+
+test("sending now puts what waits in the conversation at once, and back if it can't go", async () => {
+  const { tab, scene } = await host.open("queue");
+  const tell = teller(tab, scene);
+  const said = (where: string) => tab.run<boolean[]>(`const said = document.querySelector("${where}").innerText; return ["on a phone", "The billing", "look like this"].map((words) => said.includes(words))`);
+  const isInTheTray = [[false, false, false], [true, true, true], false];
+  const isInTheLog = [[true, true, true], [false, false, false], true];
+  const where = async () => [await said("main"), await said(".tray"), await tab.run("return document.querySelector('.tray').hidden")];
+  const press = () => tab.run(`${button("Send all now")}.click(); ${frame}`);
+  assert.deepEqual(await where(), isInTheTray);
+  await press();
+  assert.deepEqual(await where(), isInTheLog);
+  await tab.run(`meh.hear({ tell: "settled", about: "stop", message: null, ended: "refused" }); ${frame}`);
+  assert.deepEqual(await where(), isInTheTray);
+  await press();
+  await tell({ kind: "message_held", id: "q1", held: true });
+  assert.deepEqual([await said("main"), await said(".tray")], [[false, true, true], [true, false, false]]);
+  await tell({ kind: "turn_finished", outcome: "interrupted", usage }, { is_about_to_start: false });
+  assert.deepEqual(await where(), isInTheTray);
+});
+
+test("the square only says it sends when something will go", async () => {
+  const { tab, scene } = await host.open("queue");
+  const tell = teller(tab, scene);
+  const told = async () => (await calls(tab)).flatMap((call) => (call.call === "queues" ? [[call.on, call.goes]] : [])).at(-1);
+  assert.deepEqual(await told(), [true, true]);
+  for (const id of ["q1", "q2", "q3"]) await tell({ kind: "message_held", id, held: true });
+  assert.deepEqual(await told(), [true, false]);
+  await tell({ kind: "user_message", id: "q4", content: [{ type: "text", text: "It's done." }], device: null, queued: true });
+  assert.deepEqual(await told(), [true, false]);
+  await tell({ kind: "message_held", id: "q1", held: false });
+  assert.deepEqual(await told(), [true, true]);
 });
 
 test("a turn after one that's done starts where it says so, and its message lands there", async () => {

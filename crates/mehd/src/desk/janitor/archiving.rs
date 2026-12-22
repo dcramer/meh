@@ -463,7 +463,7 @@ pub mod tests {
             empty_after_ms: Some(0),
             unused_after_ms: Some(0),
         };
-        desk.worker().interrupt(thread).await.unwrap();
+        desk.worker().stop_turn(thread).await.unwrap();
         for (as_of_ms, state, why) in [
             (1, PrState::Closed, Some(Archived::Closed)),
             (2, PrState::Open, None),

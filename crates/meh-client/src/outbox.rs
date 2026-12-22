@@ -774,6 +774,14 @@ impl Outbox {
         (&self.shown, &self.marked) != (&before.0, &before.1)
     }
 
+    pub fn on_their_way(&self, thread: ThreadId) -> Vec<MessageId> {
+        let its = self.all.iter().filter(|unsent| {
+            let goes = unsent.is_waiting() && !unsent.is_held() && !unsent.is_taken_away();
+            goes && unsent.thread() == thread
+        });
+        its.map(|unsent| unsent.id).collect()
+    }
+
     pub fn stopped(&mut self, thread: ThreadId) {
         for unsent in &mut self.all {
             if unsent.thread() == thread && unsent.now.queued {

@@ -424,12 +424,22 @@ function choosy() {
   };
 }
 
+function keepsWhatRuns({ runsNow }, { type, parent_tool_use_id: inASubagent, message }) {
+  if (type === 'result') runsNow.clear();
+  if (inASubagent || !Array.isArray(message?.content)) return;
+  for (const block of message.content) {
+    if (block.type === 'tool_use') runsNow.add(block.id);
+    else if (block.type === 'tool_result') runsNow.delete(block.tool_use_id);
+  }
+}
+
 async function pump(params, session) {
   const { run } = params;
   const isWorthSending = choosy();
   let error = null;
   try {
     for await (const message of session.claude) {
+      keepsWhatRuns(session, message);
       if (message.type === 'result') notify('on_disk', { run, wake_ups: plannedOnDisk(params.folder) });
       if (isWorthSending(message)) notify('message', { run, message });
     }
@@ -501,6 +511,7 @@ const methods = {
     if (!aboutToStart.delete(run)) throw notRunning();
     const session = open(params);
     session.thread = thread;
+    session.runsNow = new Set();
     session.choice = { model: params.model, effort: params.effort };
     session.lookForItsTitle = looksForItsTitle(params);
     runs.set(run, session);
@@ -551,6 +562,13 @@ const methods = {
 
   async give_back({ run, handover }) {
     return { is_back: await find(run).claude.cancelAsyncMessage(handover) };
+  },
+
+  async move_to_background({ run }) {
+    const { claude, runsNow } = find(run);
+    const all = [...runsNow].map((id) => claude.backgroundTasks(id).catch(() => false));
+    const moved = await Promise.all(all);
+    return { has_moved: moved.length > 0 && moved.every(Boolean) };
   },
 
   async interrupt({ run }) {

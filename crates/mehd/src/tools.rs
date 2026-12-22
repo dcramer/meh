@@ -425,9 +425,9 @@ impl Tools {
                     return Err(problem.hint("thread_list, to see them"));
                 }
                 if all[&which].worker == desk.own() {
-                    worker.interrupt_for_a_thread(which).await.map_err(say)?;
+                    worker.stop_turn_for_a_thread(which).await.map_err(say)?;
                 } else {
-                    tell(desk, which, ThreadCommand::Interrupt).await?;
+                    tell(desk, which, ThreadCommand::Stop).await?;
                 }
                 let reply = "Stopped.".to_owned();
                 let stopped = EventKind::ThreadStopped {

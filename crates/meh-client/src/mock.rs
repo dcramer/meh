@@ -48,11 +48,11 @@ use meh_link::{
         threads::{
             ActOnSuggestion, AnswerQuestion, ArchiveThread, AsksAThread as _, BeginEdit,
             CancelWait, ChooseModel, DeleteThread, DismissQuestion, DontResume, EditMessage,
-            EventList, GetBlob, GetThread, GiveSecret, KeepNote, KeepThread, LeaveEdit,
-            LetTrialRun, ListEvents, ListPanels, ListScreens, ListThings, ListTurns, LookInFolder,
-            MarkUnread, MoveMessage, PinThread, ReadThread, ReadTurn, RemoveMessage, RenameThread,
-            RestoreThread, SearchThreads, SearchTitles, SendMessage, SendPaused, StartedThread,
-            StopTask, StopThread, StopTrial, ThingPage, ThreadsFound, UseScreen,
+            EventList, GetBlob, GetThread, GiveSecret, InterruptThread, KeepNote, KeepThread,
+            LeaveEdit, LetTrialRun, ListEvents, ListPanels, ListScreens, ListThings, ListTurns,
+            LookInFolder, MarkUnread, MoveMessage, PinThread, ReadThread, ReadTurn, RemoveMessage,
+            RenameThread, RestoreThread, SearchThreads, SearchTitles, SendMessage, SendPaused,
+            StartedThread, StopTask, StopThread, StopTrial, ThingPage, ThreadsFound, UseScreen,
         },
         todos::{PutOff, What},
         usage::{GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
@@ -819,6 +819,12 @@ impl Mock {
                 agent::respond_to_answer(self.clone(), thread, got_it);
                 reply(&())
             }
+            InterruptThread::NAME => {
+                let messages = waiting(&self.lock().log(thread)?.events);
+                let answers = vec![];
+                self.append_event(thread, EventKind::Delivered { messages, answers });
+                reply(&())
+            }
             StopThread::NAME => {
                 self.append_event(
                     thread,
@@ -1122,6 +1128,21 @@ fn no_thread() -> ClientError {
         code: ErrorCode::NoThread,
         message: "thread not found".into(),
     }
+}
+
+fn waiting(events: &[Event]) -> Vec<MessageId> {
+    let mut waiting = vec![];
+    for event in events {
+        match &event.kind {
+            EventKind::UserMessage {
+                id, queued: true, ..
+            } => waiting.push(*id),
+            EventKind::Delivered { messages, .. } => waiting.retain(|id| !messages.contains(id)),
+            EventKind::MessageRemoved { id } => waiting.retain(|it| it != id),
+            _ => {}
+        }
+    }
+    waiting
 }
 
 fn turns_of(events: &[Event]) -> Vec<Turn> {

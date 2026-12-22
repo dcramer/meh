@@ -24,15 +24,16 @@ export class SendingView {
     this.el.append(this.#line);
   }
 
-  update(messages: readonly Sending[], isStarting: boolean) {
-    const ids = new Set(messages.map(({ id }) => id));
+  update(messages: readonly Sending[], sentNow: readonly SentNow[], isStarting: boolean) {
+    const all = [...sentNow, ...messages.map(itsWords)];
+    const ids = new Set(all.map(({ id }) => id));
     for (const [id, view] of this.#views) {
       if (ids.has(id)) continue;
       view.el.remove();
       this.#views.delete(id);
     }
-    this.el.hidden = !messages.length;
-    for (const message of messages) {
+    this.el.hidden = !all.length;
+    for (const message of all) {
       if (this.#views.has(message.id)) continue;
       const view = new MessageView(itemOf(message), this.#context);
       this.#views.set(message.id, view);
@@ -64,14 +65,19 @@ const whose = ({ from, content }: Sending) => ({
   content: withoutIntroduction(content, from ?? undefined),
 }) as const;
 
-const itemOf = (message: Sending): ItemOf<"message"> => ({
-  ...whose(message),
-  key: `sending ${message.id}`,
-  at: message.at_ms,
+export type SentNow = Pick<Queued, "id" | "from" | "sender" | "content" | "seq"> & { at_ms: number };
+
+const itsWords = (message: Sending): SentNow => ({ id: message.id, at_ms: message.at_ms, seq: 0, ...whose(message) });
+
+const itemOf = ({ id, from, sender, content, seq, at_ms }: SentNow): ItemOf<"message"> => ({
+  key: `sending ${id}`,
+  from,
+  ...(sender && { sender }),
+  at: at_ms,
   rev: 0,
   is: "message",
   workedMs: 0,
-  content: whose(message).content.map((block, index) => ({ block, ref: { seq: 0, index } })),
+  content: content.map((block, index) => ({ block, ref: { seq, index } })),
 });
 
 export const goesInTray = ({ queued, waits, not_sent, held }: Sending) => queued || waits !== null || not_sent !== null || held;

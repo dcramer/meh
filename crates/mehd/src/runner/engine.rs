@@ -5,9 +5,9 @@ use super::{
     services::{LocalServices, ServiceCallbacks},
     transport::Connection,
     wire::{
-        AttachRequest, CallId, CloseOutcome, CloseWhen, HostReply, HostRequest, InterruptOutcome,
-        Inventory, NotSent, PendingCallInfo, RunnerPush, RunnerReply, RunnerRequest,
-        ScriptInventory, ScriptKind, SessionInventory, WireRefusal,
+        AttachRequest, CallId, CloseOutcome, CloseWhen, GivenBack, HostReply, HostRequest,
+        InterruptOutcome, Inventory, NotSent, PendingCallInfo, RunnerPush, RunnerReply,
+        RunnerRequest, ScriptInventory, ScriptKind, SessionInventory, WireRefusal,
     },
 };
 use crate::{
@@ -41,6 +41,7 @@ use tokio::{
     time::timeout,
 };
 
+const GOES_ON_WITHIN: Duration = Duration::from_secs(2);
 const ENDS_WITHIN: Duration = Duration::from_secs(5);
 const DRAINS_WITHIN: Duration = Duration::from_millis(250);
 const ANSWERS_WITHIN: Duration = Duration::from_secs(10);
@@ -57,6 +58,7 @@ struct AttachedLink {
     conn: Connection,
     began: bool,
     detaching: bool,
+    says_may_go_on: bool,
 }
 
 struct SessionState {
@@ -105,6 +107,7 @@ struct SessionEntry {
     agent: Arc<dyn LiveAgent>,
     state: Mutex<SessionState>,
     drained: Notify,
+    may_go_on: Notify,
 }
 
 struct ScriptEntry {
@@ -147,6 +150,11 @@ impl HostCall for EngineHost {
     ) -> Work<Result<Value, Refusal>> {
         let engine = self.0.clone();
         Box::pin(async move { engine.host_ask_server(thread, name, method, params).await })
+    }
+
+    fn finished_a_step(&self, thread: ThreadId) -> Work<()> {
+        let engine = self.0.clone();
+        Box::pin(async move { engine.finished_a_step(thread).await })
     }
 }
 
@@ -370,6 +378,13 @@ impl Engine {
                 watch.sends.abort();
             }
             self.attached_changed.notify_waiters();
+            self.all_may_go_on();
+        }
+    }
+
+    fn all_may_go_on(&self) {
+        for entry in self.sessions.lock().unwrap().values() {
+            entry.may_go_on.notify_waiters();
         }
     }
 
@@ -411,9 +426,7 @@ impl Engine {
                         serde_json::to_value(run).map_err(|why| why.to_string())
                     }
                     "tool_done" => {
-                        if let Some(entry) = engine.door_entry(thread) {
-                            engine.push_ephemeral(&entry.run_id, thread, EphemeralOutput::ToolDone);
-                        }
+                        engine.finished_a_step(thread).await;
                         Ok(Value::Null)
                     }
                     _ => Err(format!("mehd has no method called {method}")),
@@ -477,6 +490,7 @@ impl Engine {
                 let mut attached = self.attached.lock().unwrap();
                 if let Some(link) = attached.as_mut().filter(|link| link.id == conn_id) {
                     link.detaching = true;
+                    self.all_may_go_on();
                 }
                 RunnerReply::Ok
             }
@@ -496,6 +510,13 @@ impl Engine {
                 content,
             } => self.steer(conn_id, &run_id, handover, content).await,
             RunnerRequest::GiveBack { run_id, handover } => self.give_back(&run_id, handover).await,
+            RunnerRequest::MoveToBackground { run_id } => self.move_to_background(&run_id).await,
+            RunnerRequest::MayGoOn { run_id } => {
+                if let Some(entry) = self.sessions.lock().unwrap().get(&run_id) {
+                    entry.may_go_on.notify_waiters();
+                }
+                RunnerReply::Ok
+            }
             RunnerRequest::Answer {
                 run_id,
                 question,
@@ -732,7 +753,7 @@ impl Engine {
         }
     }
 
-    fn attach(&self, conn_id: u64, conn: Connection, _req: AttachRequest) -> RunnerReply {
+    fn attach(&self, conn_id: u64, conn: Connection, req: AttachRequest) -> RunnerReply {
         let previous = {
             let mut attached = self.attached.lock().unwrap();
             attached.replace(AttachedLink {
@@ -740,6 +761,7 @@ impl Engine {
                 conn,
                 began: false,
                 detaching: false,
+                says_may_go_on: req.says_may_go_on,
             })
         };
         if let Some(previous) = previous {
@@ -1243,6 +1265,7 @@ impl Engine {
                     agent: Arc::from(agent),
                     state: Mutex::new(SessionState::of(session_id.clone(), capabilities)),
                     drained: Notify::new(),
+                    may_go_on: Notify::new(),
                 };
                 self.has_started(entry, outputs);
                 RunnerReply::StartSession(StartOutcome::Started {
@@ -1303,9 +1326,6 @@ impl Engine {
                         EphemeralOutput::Capabilities(caps),
                     );
                 }
-                Output::ToolDone => {
-                    self.push_ephemeral(&entry.run_id, entry.thread, EphemeralOutput::ToolDone);
-                }
                 Output::Event(event) => self.push_durable(&entry, DurableOutput::Event(event)),
                 Output::HasNoPlans(has_none) => {
                     self.push_durable(&entry, DurableOutput::HasNoPlans(has_none))
@@ -1330,6 +1350,22 @@ impl Engine {
         };
         self.push_durable(&entry, DurableOutput::Ended { error });
         entry.drained.notify_waiters();
+    }
+
+    async fn finished_a_step(&self, thread: ThreadId) {
+        let Some(entry) = self.door_entry(thread) else {
+            return;
+        };
+        let may_go_on = entry.may_go_on.notified();
+        self.push_ephemeral(&entry.run_id, thread, EphemeralOutput::ToolDone);
+        let will_say = {
+            let attached = self.attached.lock().unwrap();
+            let link = attached.as_ref();
+            link.is_some_and(|link| link.began && link.says_may_go_on && !link.detaching)
+        };
+        if will_say {
+            let _ = timeout(GOES_ON_WITHIN, may_go_on).await;
+        }
     }
 
     fn push_ephemeral(&self, run_id: &str, thread: ThreadId, output: EphemeralOutput) {
@@ -1525,16 +1561,32 @@ impl Engine {
         }
     }
 
+    async fn move_to_background(&self, run_id: &str) -> RunnerReply {
+        let entry = self.sessions.lock().unwrap().get(run_id).cloned();
+        let value = match entry {
+            Some(entry) => {
+                let moved = timeout(ANSWERS_WITHIN, entry.agent.move_to_background()).await;
+                matches!(moved, Ok(Ok(true)))
+            }
+            None => false,
+        };
+        RunnerReply::Bool { value }
+    }
+
     async fn give_back(&self, run_id: &str, handover: String) -> RunnerReply {
         let Some(entry) = self.sessions.lock().unwrap().get(run_id).cloned() else {
-            return RunnerReply::GiveBack { is_back: false };
+            return RunnerReply::GiveBack {
+                is_back: false,
+                is_read: false,
+            };
         };
         let given = timeout(ANSWERS_WITHIN, entry.agent.give_back(&handover)).await;
-        let is_back = matches!(given, Ok(Ok(true)));
+        let is_back = matches!(given, Ok(Ok(GivenBack::Back)));
+        let is_read = matches!(given, Ok(Ok(GivenBack::Read)));
         if is_back {
             self.push_durable(&entry, DurableOutput::Dropped(handover));
         }
-        RunnerReply::GiveBack { is_back }
+        RunnerReply::GiveBack { is_back, is_read }
     }
 
     async fn interrupt(&self, run_id: &str, has_unread: bool) -> RunnerReply {
@@ -1819,10 +1871,15 @@ mod tests {
         fn steer<'a>(&'a self, _: &'a str, _: &'a [Block]) -> Reply<'a, (), NotSent> {
             Box::pin(pending())
         }
-        fn give_back<'a>(&'a self, handover: &'a str) -> Reply<'a, bool> {
+        fn give_back<'a>(&'a self, handover: &'a str) -> Reply<'a, GivenBack> {
             match self {
                 Self::NeverAnswers => Box::pin(pending()),
-                Self::Closes(_) => Box::pin(async move { Ok(handover == "unread") }),
+                Self::Closes(_) => Box::pin(async move {
+                    Ok(match handover {
+                        "unread" => GivenBack::Back,
+                        _ => GivenBack::Read,
+                    })
+                }),
             }
         }
         fn interrupt(&self) -> Reply<'_, ()> {
@@ -1891,6 +1948,7 @@ mod tests {
                     super::super::Capabilities::default(),
                 )),
                 drained: Notify::new(),
+                may_go_on: Notify::new(),
             };
             self.engine.has_started(entry, outputs);
             say
@@ -1918,6 +1976,7 @@ mod tests {
             let request = AttachRequest {
                 protocol_version: super::super::PROTOCOL_VERSION,
                 mehd_version: Version::own(),
+                says_may_go_on: true,
             };
             self.engine.attach(1, conn, request);
             self.engine.begin(1, BTreeMap::new(), BTreeMap::new());
@@ -2014,6 +2073,52 @@ mod tests {
         }
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn an_agent_waits_between_steps_until_mehd_says_it_may_go_on() {
+        let bench = Bench::new();
+        let _say = bench.runs("run", Agent::NeverAnswers);
+        let engine = &bench.engine;
+        let finishes = || Box::pin(engine.finished_a_step(bench.thread));
+        let waits_for = async || {
+            let began = tokio::time::Instant::now();
+            finishes().await;
+            began.elapsed()
+        };
+        assert_eq!(waits_for().await, Duration::ZERO, "mehd isn't there");
+        let mehd = bench.is_attached(|| Value::Null, |_| {});
+        let mut step = finishes();
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(step.as_mut().poll(&mut context).is_pending());
+        let go_on = serde_json::to_value(RunnerRequest::MayGoOn {
+            run_id: "run".into(),
+        });
+        engine.handle_raw_request(1, &mehd, go_on.unwrap()).await;
+        assert!(step.as_mut().poll(&mut context).is_ready());
+        assert_eq!(waits_for().await, GOES_ON_WITHIN, "mehd never says so");
+        let mut step = finishes();
+        assert!(step.as_mut().poll(&mut context).is_pending());
+        let restarts = serde_json::to_value(RunnerRequest::PrepareDetach).unwrap();
+        engine.handle_raw_request(1, &mehd, restarts).await;
+        assert!(step.as_mut().poll(&mut context).is_ready());
+        assert_eq!(waits_for().await, Duration::ZERO, "mehd restarts");
+        engine.on_disconnect(1);
+        let mehd = bench.is_attached(|| Value::Null, |_| {});
+        let mut step = finishes();
+        assert!(step.as_mut().poll(&mut context).is_pending());
+        engine.on_disconnect(1);
+        assert!(step.as_mut().poll(&mut context).is_ready());
+        drop(mehd);
+        let _mehd = bench.is_attached(|| Value::Null, |_| {});
+        engine
+            .attached
+            .lock()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .says_may_go_on = false;
+        assert_eq!(waits_for().await, Duration::ZERO, "an older mehd");
+    }
+
     #[tokio::test]
     async fn what_an_agent_gives_back_is_kept_until_mehd_knows() {
         let bench = Bench::new();
@@ -2022,7 +2127,10 @@ mod tests {
         entry.state.lock().unwrap().sent = vec!["read".into(), "unread".into()];
         for (handover, expected) in [("read", false), ("unread", true)] {
             let reply = bench.engine.give_back("run", handover.into()).await;
-            assert!(matches!(reply, RunnerReply::GiveBack { is_back } if is_back == expected));
+            assert!(matches!(
+                reply,
+                RunnerReply::GiveBack { is_back, is_read } if is_back == expected && is_read != expected
+            ));
         }
         let state = entry.state.lock().unwrap();
         assert_eq!(state.sent, ["read"]);
@@ -2054,7 +2162,10 @@ mod tests {
         assert!(unsure(engine.steer(1, "run", "h-2".into(), vec![]).await));
         assert!(matches!(
             engine.give_back("run", "h-2".into()).await,
-            RunnerReply::GiveBack { is_back: false }
+            RunnerReply::GiveBack {
+                is_back: false,
+                is_read: false
+            }
         ));
         assert!(matches!(
             engine.stop_task("run", "one").await,

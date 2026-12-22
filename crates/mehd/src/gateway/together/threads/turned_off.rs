@@ -26,7 +26,7 @@ fn stops_it(view: &View, thread: ThreadId) -> Option<ThreadCommand> {
     let its = view.index().threads.get(&thread)?;
     may_go_on(view, thread).err()?;
     match its.status.is_busy() {
-        true => Some(ThreadCommand::Interrupt),
+        true => Some(ThreadCommand::Stop),
         false => {
             let ends = its.status.ends_its_pause_by_itself();
             ends.then_some(ThreadCommand::DontResume { until_ms: None })

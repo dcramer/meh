@@ -65,7 +65,7 @@ export type Call =
   | { "call": "key", key: string, ctrl: boolean, meta: boolean, alt: boolean, shift: boolean }
   | { "call": "released", key: string }
   | { "call": "closable", on: boolean }
-  | { "call": "queues", on: boolean }
+  | { "call": "queues", on: boolean, goes: boolean }
   | { "call": "system", lessMotion: boolean }
   | { "call": "pressed" }
   | { "call": "entered" }

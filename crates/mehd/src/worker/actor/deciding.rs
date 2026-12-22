@@ -10,6 +10,7 @@ type Waiting = Result<Vec<Item>, StoreError>;
 impl Actor {
     pub(super) async fn do_whats_next(&mut self, between: bool) {
         self.leave_an_agent_that_exited();
+        self.forget_an_interrupt_thats_over();
         if self.tries_the_newer_sign_in() {
             return;
         }
@@ -35,6 +36,7 @@ impl Actor {
             Next::LineUp => self.line_up(),
             Next::Start { items, counts } => self.start(these(items), counts).await,
             Next::Steer { items } => self.steer(these(items)).await,
+            Next::Interrupt => self.interrupts_its_turn().await,
             Next::EndTurn => {
                 self.give_up_its_place().await;
                 self.record(stopped());
@@ -76,6 +78,7 @@ impl Actor {
             told: self.told(),
             waiting: self.known_as(waiting.as_deref().unwrap_or_default()),
             waits_for_you: local.hold.why(),
+            interrupts: local.interrupt.is_some(),
             next_turn_is_free: local.hold.next_turn_is_free,
             is_out_of_turns: local.wakes >= self.shared.advanced().turns_alone,
             has_planned: !self.summary.wake_ups.is_empty(),
@@ -121,6 +124,9 @@ impl Actor {
         };
         if self.local.hold.is_stopping() {
             return State::Stopping;
+        }
+        if self.gives_way_by.is_some() {
+            return State::Interrupting;
         }
         let takes_more = can.steer && (between || can.steers_at_once);
         State::Working { takes_more }
