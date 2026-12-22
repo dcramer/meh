@@ -58,9 +58,8 @@ builds can replace it.
 
 ### On GitHub
 
-`gh workflow run release.yml --ref v0.2.0`. GitHub charges for each minute while the repository is private, and by far the
-most for Macs. To only check what's [set up once](#whats-set-up-once), leave out `--ref`. To try the builds without a tag,
-add `-f builds=true`.
+`gh workflow run release.yml -f tag=v0.2.0`, always from `main`: it's the only branch that gets Apple's key. Without a tag it
+only checks what's [set up once](#whats-set-up-once), and with `-f builds=true` it tries the builds of `main`.
 
 Then sign what it built, with the tag checked out:
 
@@ -73,6 +72,26 @@ If a GPUI update changed the Windows app's shaders, `scripts/windows.sh` stops a
 
 `cargo update` leaves out versions under 3 days old. For a fix that can't wait, set
 `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow`.
+
+### The iPhone app
+
+`gh workflow run testflight.yml -f ref=v0.2.0`, or `./dev ios testflight` on a Mac with the tag checked out. Either builds it,
+uploads it, waits until Apple has processed it, and gives it to the testers in `Beta`, with the release notes. Apple reviews the
+first build of a version before outside testers get it. A release's number at Apple ends in `.1`, so it's never taken for a
+nightly of the same commit. The App Store then takes that build.
+
+## A nightly
+
+`gh workflow run nightly.yml` does nothing if `main` hasn't moved since the last one. Otherwise it runs a release's checks, builds
+the same files, signs them with the nightly key, inspects them, and publishes a pre-release. Only then does it offer it, by
+replacing `notice` on the branch `nightly-notice`, since a published release can't change. If anything fails before that, people
+keep the last one. Then the iPhone app goes to TestFlight. If only that fails, computers have the nightly and phones don't. The VMs
+don't try a nightly.
+
+**To stop a bad nightly,** add `nightly none` to [`notice.txt`](../scripts/notice.txt), then
+[sign and push it](#changing-something-without-a-release). Gateways read it within 6 hours, and then install none. Who has it
+keeps it until the next release or nightly. So fix `main`, let the next nightly get out, and only then take the line away again:
+before that, it would offer the bad one again.
 
 ## Builds between releases
 
@@ -90,6 +109,7 @@ Every gateway and app reads the signed `meh.tools/releases/notice` every 6 hours
 | `version latest` | The version on offer. To withdraw a release, name the one before. Who has the new one keeps it |
 | `agent codex 0.200.3` | The newest version meh installs of an agent. Nobody goes back to an older one |
 | `command gh 2.108.0` | The newest version of a command that agents get. A newer one is taken back |
+| `nightly none` | Offers no nightly to anybody, [whatever its number](#a-nightly) |
 | `reports none` | Where reports go, instead of the address that was built in |
 
 It only chooses between things a release already allows. It never says what to run, where to get it or whose signature
@@ -101,8 +121,9 @@ counts, and can't turn reports on.
 | --- | --- |
 | **Two release keys.** The first signs, and has a passphrase that no agent knows. The spare is kept offline | Both public halves in [`release-keys.txt`](../scripts/release-keys.txt) |
 | **Two nightly keys.** The first signs on GitHub, for `main` only. The spare is kept offline | Both public halves in [`nightly-keys.txt`](../scripts/nightly-keys.txt), secret `MEH_NIGHTLY_KEY` in the environment `nightly` |
-| **Apple certificate,** a "Developer ID Application" `.p12` | Secrets `MAC_CERTIFICATE` (base64), `MAC_CERTIFICATE_PASSWORD` |
-| **App Store Connect API key,** a team key (Admin role) `.p8` | Secrets `APPLE_KEY` (the `.p8` file, or base64), `APPLE_KEY_ID`, `APPLE_ISSUER` |
+| **Apple certificate,** a "Developer ID Application" `.p12` | Secrets `MAC_CERTIFICATE` (base64), `MAC_CERTIFICATE_PASSWORD` in the environment `apple`, for `main` only |
+| **App Store Connect API key,** a team key (Admin role) `.p8` | Secrets `APPLE_KEY` (the `.p8` file, or base64), `APPLE_KEY_ID`, `APPLE_ISSUER` in the environment `apple` |
+| **A branch that says which nightly is on offer.** It shares nothing with `main`, and only the nightly job writes to it | Branch `nightly-notice` |
 | **Sentry project** that stores no IP addresses | Variable `MEH_SENTRY_DSN`, secret `SENTRY_AUTH_TOKEN` for debug files |
 | **GitHub OAuth app,** with the callback `http://127.0.0.1/auth/callback` and device flow off. Its secret is in every download, so it isn't one | Variable `MEH_GITHUB_APP`: client ID, space, client secret |
 | **Sentry app,** a public one with the callback `http://127.0.0.1/auth/callback`. It has no secret | Variable `MEH_SENTRY_APP`: client ID |
@@ -189,12 +210,12 @@ To push any missing Apple signing secrets to GitHub Actions (skips secrets alrea
 ```sh
 sh -eu -c '
   set -a && . ~/meh_secrets.env && set +a
-  existing=$(gh secret list -R dcramer/meh --json name -q ".[].name")
+  existing=$(gh secret list -R dcramer/meh --env apple --json name -q ".[].name")
   for name in MAC_CERTIFICATE MAC_CERTIFICATE_PASSWORD APPLE_KEY APPLE_KEY_ID APPLE_ISSUER; do
     printf "%s\n" "$existing" | grep -qx "$name" && continue
     eval "val=\${$name:-}"
     [ -n "$val" ] || continue
-    printf "%s" "$val" | gh secret set "$name" -R dcramer/meh
+    printf "%s" "$val" | gh secret set "$name" -R dcramer/meh --env apple
   done
 '
 ```
@@ -225,8 +246,8 @@ Assuming you have `AuthKey_<key ID>.p8`, its key ID and issuer ID:
 
 3. **For iOS TestFlight (`./dev ios testflight`):**
    - Install Xcode, `brew install xcodegen`, and `rustup target add aarch64-apple-ios`.
-   - With the `.p8` key, Xcode makes the certificate it needs in the team that has the app.
-   - Run `./dev ios testflight`.
+   - It needs the `.p8` key. Apple keeps the certificate that signs the app, so there's none on this Mac.
+   - Run `./dev ios testflight` on a commit that's on `main`. Apple takes each build number once.
    - **Inviting external TestFlight testers** (uses the same `.p8` key from `~/meh_secrets.env` / `git config`):
 
      ```sh

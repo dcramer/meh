@@ -13,7 +13,7 @@ const root = resolve(import.meta.dirname, '../..');
 const text = { type: 'string' };
 const { values, positionals } = parseArgs({
   allowPositionals: true,
-  options: { version: text, commit: text, keys: text, report: text, only: text, previous: text, last: text, installer: text, notes: text, 'written-notes': text, unsigned: { type: 'boolean' } },
+  options: { version: text, commit: text, keys: text, report: text, only: text, previous: text, last: text, installer: text, notes: text, 'written-notes': text, channel: { ...text, default: 'production' }, 'nightly-keys': { ...text, default: '' }, unsigned: { type: 'boolean' } },
 });
 const release = resolve(positionals[0]);
 const { version, commit = '' } = values;
@@ -50,7 +50,7 @@ function inspect({ check }) {
   const said = execFileSync('docker', ['run', '--rm', '--network', 'none', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
     '--user', `${process.getuid()}:${process.getgid()}`, '--env', 'HOME=/tmp', '--volume', `${root}/scripts:/scripts:ro`,
     '--volume', `${release}:/release:ro`, '--volume', `${resolve(values.installer)}:/install.sh:ro`, 'meh-verify',
-    'node', '/scripts/verify/inspect.mjs', '/release', version, values.keys, '/install.sh', values.unsigned ? 'unsigned' : 'signed'], { encoding: 'utf8' });
+    'node', '/scripts/verify/inspect.mjs', '/release', version, values.keys, '/install.sh', values.unsigned ? 'unsigned' : 'signed', values.channel, values['nightly-keys']], { encoding: 'utf8' });
   for (const line of said.trim().split('\n')) note('inspect', JSON.parse(line));
   if (values.notes) {
     return check('GitHub shows the release notes that are on main', () => {
@@ -97,6 +97,6 @@ const run = async (scenario) => {
 for (const scenario of chosen) await run(scenario);
 const toSign = values.unsigned ? record.checks.inspect.filter(({ outcome }) => outcome === 'not applicable') : [];
 const wrong = whatsWrong(record, chosen).filter((its) => !toSign.some(({ name }) => its === `inspect: ${name} (not applicable)`));
-const left = values.unsigned ? [] : whatsWrong(record, HERE.needed.filter((name) => !chosen.includes(name)));
+const left = values.unsigned || values.channel === 'nightly' ? [] : whatsWrong(record, HERE.needed.filter((name) => !chosen.includes(name)));
 console.log(`\n${wrong.length ? `Not fine:\n${wrong.join('\n')}` : 'Everything that ran is fine.'}\n${left.length ? `\nStill open from before:\n${left.join('\n')}\n` : ''}\n\nNever tried here:\n${HERE.notTried.join('\n')}\n\n${report} has the pictures. Look at each`);
 process.exitCode = wrong.length ? 1 : 0;

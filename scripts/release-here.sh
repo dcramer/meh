@@ -25,8 +25,8 @@ to=${2:-}
 case "$step-$#" in mac-2 | apps-2 | draft-3 | verify-[23] | ready-2 | offer-2 | notice-2) ;; *) usage ;; esac
 
 MEH_BUILT_FOR=production
-MEH_RELEASE_KEYS=${MEH_RELEASE_KEYS:-$(tr '\n' ' ' < scripts/release-keys.txt)}
-export MEH_BUILT_FOR MEH_RELEASE_KEYS
+export MEH_BUILT_FOR
+. scripts/keys.sh
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM

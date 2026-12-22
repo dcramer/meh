@@ -10,6 +10,7 @@ cache=$main/target/ios-cache.noindex
 slots=$main/target/ios-slots
 enough_gigabytes=30
 run_minutes=10
+seconds_to_send=1800
 
 fail() { echo "$*" >&2; exit 1; }
 
@@ -24,8 +25,8 @@ usage() {
 ./dev ios qa                     tap through everything a person does, in that simulator, against a fresh
                                  throwaway gateway, with a screenshot of every step in target/ios-qa/shots
 ./dev ios device                 build it for the iPhone connected to this Mac, install it and open it
-./dev ios testflight             build the iPhone app for the App Store, signed by Xcode's account, and upload
-                                 it to TestFlight. Its build number is the count of commits
+./dev ios testflight             build the iPhone app from a commit of main, upload it to TestFlight, and give it to the
+                                 testers in Beta once Apple has processed it. The nightly job does the same
 ./dev ios invite <email ...>     add one or more testers to the external TestFlight group (default: Beta; --list shows who's in it)
 ./dev ios uitest [Test ...]      run the XCUITests, which swipe, turn the iPad, fold the Duo and run Apple's
                                  accessibility audit, against a fresh throwaway gateway. Pass one or more classes
@@ -93,6 +94,15 @@ apple_key() {
   key_id=$apple_key_id
   issuer=$apple_issuer
   key=$apple_key_path
+}
+
+app_store() {
+  key_dir=$(mktemp -d)
+  trap 'rm -rf "$key_dir"' EXIT
+  apple_key "$key_dir"
+  [ -n "$key_id" ] || fail "set up the App Store Connect .p8 key first (docs/releasing.md)"
+  APPLE_KEY_ID=$key_id APPLE_ISSUER=$issuer APPLE_KEY_PATH=$key
+  export APPLE_KEY_ID APPLE_ISSUER APPLE_KEY_PATH
 }
 
 take_slot() {
@@ -406,29 +416,45 @@ project, choose this phone and build once, so Xcode makes one"
     ;;
   testflight)
     [ $# = 0 ] || fail 'testflight takes nothing else'
+    version=$(scripts/version.sh)
+    commit=$(git rev-parse HEAD)
+    case "$version" in
+      *.changed) fail 'commit first. What testers get is built from a commit' ;;
+      *-dev.*) MEH_BUILT_FOR=nightly ;;
+      *) MEH_BUILT_FOR=production ;;
+    esac
+    ! grep -qi entitlements ios/project.yml || fail "the archive isn't signed, so the app would lose its entitlements at the export"
+    git merge-base --is-ancestor HEAD refs/remotes/origin/main ||
+      fail "this isn't on GitHub's main, and testers couldn't go on from it. Push it, or git fetch"
     . scripts/built-in.sh
     [ -n "${MEH_SENTRY_DSN:-}" ] || fail "this build couldn't report to Sentry. Sign in with gh auth login, so it can read the DSN from GitHub.
 Or go without, with MEH_SENTRY_DSN=none"
     team=GYRQ5A56S5
-    key_dir=$(mktemp -d)
-    trap 'rm -rf "$key_dir"' EXIT
-    apple_key "$key_dir"
-    [ -z "${key_id:-}" ] || set -- -authenticationKeyPath "$key" -authenticationKeyID "$key_id" -authenticationKeyIssuerID "$issuer"
-    rustup target list --installed | grep -qx aarch64-apple-ios || fail "this needs Rust for the iPhone: rustup target add aarch64-apple-ios"
-    release=$repo/target/ios-release.noindex
-    rm -rf "$release"
-    mkdir -p "$release"
-    IPHONEOS_DEPLOYMENT_TARGET=26.0 cargo rustc --locked --quiet --release -p meh-phone --lib --crate-type staticlib --target aarch64-apple-ios \
-      > "$release/rust.log" 2>&1 || { cat "$release/rust.log" >&2; fail "meh-phone doesn't build for the iPhone"; }
-    library=${CARGO_TARGET_DIR:-$repo/target}/aarch64-apple-ios/release
-    make_project
-    take_slot builds 3 xcodebuild archive -quiet -project ios/Meh.xcodeproj -scheme Meh -configuration Release \
-      -destination 'generic/platform=iOS' -archivePath "$release/Meh.xcarchive" -derivedDataPath "$release/derived" \
-      -packageAuthorizationProvider netrc -allowProvisioningUpdates "$@" ARCHS=arm64 \
-      CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY="Apple Development" DEVELOPMENT_TEAM="$team" \
-      MEH_BUNDLE=tools.meh.phone MEH_PHONE_LIBRARY="$library" \
-      > "$release/archive.log" 2>&1 || { grep -E 'error:' "$release/archive.log" >&2; fail "it doesn't archive. All of it is in $release/archive.log"; }
-    cat > "$release/upload.plist" << PLIST
+    MEH_NAME=$(scripts/version.sh --name)
+    MEH_BUILD=$(scripts/version.sh --build)
+    apple_build=$MEH_BUILD
+    [ "$MEH_BUILT_FOR" = nightly ] || apple_build=$MEH_BUILD.1
+    app_store
+    already=$(node scripts/ios-testflight.mjs has "$MEH_NAME" "$apple_build") || fail "couldn't ask Apple which builds it has"
+    if [ "$already" = no ]; then
+      rustup target list --installed | grep -qx aarch64-apple-ios || fail "this needs Rust for the iPhone: rustup target add aarch64-apple-ios"
+      release=$repo/target/ios-release.noindex
+      rm -rf "$release"
+      mkdir -p "$release"
+      IPHONEOS_DEPLOYMENT_TARGET=26.0 cargo rustc --locked --quiet --release -p meh-phone --lib --crate-type staticlib --target aarch64-apple-ios \
+        > "$release/rust.log" 2>&1 || { cat "$release/rust.log" >&2; fail "meh-phone doesn't build for the iPhone"; }
+      library=${CARGO_TARGET_DIR:-$repo/target}/aarch64-apple-ios/release
+      make_project
+      take_slot builds 3 xcodebuild archive -quiet -project ios/Meh.xcodeproj -scheme Meh -configuration Release \
+        -destination 'generic/platform=iOS' -archivePath "$release/Meh.xcarchive" -derivedDataPath "$release/derived" \
+        -packageAuthorizationProvider netrc ARCHS=arm64 CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM="$team" \
+        CURRENT_PROJECT_VERSION="$apple_build" MEH_BUNDLE=tools.meh.phone MEH_PHONE_LIBRARY="$library" \
+        > "$release/archive.log" 2>&1 || { grep -E 'error:' "$release/archive.log" >&2; fail "it doesn't archive. All of it is in $release/archive.log"; }
+      if [ "$MEH_SENTRY_DSN" != none ]; then
+        SENTRY_ORG=meh-21 SENTRY_PROJECT=meh scripts/upload-symbols.sh "$release/Meh.xcarchive/dSYMs" ||
+          fail "Sentry didn't get the debug files, so nothing was uploaded to Apple. Sign in with: npx sentry@4.9.0 auth login"
+      fi
+      cat > "$release/upload.plist" << PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -441,23 +467,21 @@ Or go without, with MEH_SENTRY_DSN=none"
 </dict>
 </plist>
 PLIST
-    xcodebuild -exportArchive -archivePath "$release/Meh.xcarchive" -exportOptionsPlist "$release/upload.plist" \
-      -exportPath "$release/export" -allowProvisioningUpdates "$@" > "$release/upload.log" 2>&1 \
-      || { grep -iE 'error' "$release/upload.log" >&2; fail "the upload failed. All of it is in $release/upload.log"; }
-    echo "uploaded build $MEH_BUILD. TestFlight has it once Apple has processed it, in about 15 minutes"
-    if [ "$MEH_SENTRY_DSN" != none ]; then
-      SENTRY_ORG=meh-21 SENTRY_PROJECT=meh scripts/upload-symbols.sh "$release/Meh.xcarchive/dSYMs" \
-        || fail "Sentry didn't get the debug files, so crashes in build $MEH_BUILD won't have lines of code. Sign in with
-npx sentry@4.9.0 auth login, then run:
-SENTRY_ORG=meh-21 SENTRY_PROJECT=meh scripts/upload-symbols.sh $release/Meh.xcarchive/dSYMs"
+      echo "sending build $apple_build to Apple"
+      status=0
+      perl -e 'alarm shift; exec @ARGV or die "no $ARGV[0]: $!\n"' "$seconds_to_send" \
+        xcodebuild -exportArchive -archivePath "$release/Meh.xcarchive" -exportOptionsPlist "$release/upload.plist" \
+        -exportPath "$release/export" -allowProvisioningUpdates \
+        -authenticationKeyPath "$key" -authenticationKeyID "$key_id" -authenticationKeyIssuerID "$issuer" > "$release/upload.log" 2>&1 || status=$?
+      [ "$status" != 142 ] || fail "it was still being sent after $((seconds_to_send / 60)) minutes. Run it again: it isn't sent twice"
+      [ "$status" = 0 ] || { grep -iE 'error' "$release/upload.log" >&2; fail "the upload failed. All of it is in $release/upload.log"; }
     fi
+    echo "Apple has build $apple_build. It processes it first, in about 15 minutes"
+    node scripts/ios-testflight.mjs offer "$MEH_NAME" "$apple_build" "$commit"
     ;;
   invite)
-    key_dir=$(mktemp -d)
-    trap 'rm -rf "$key_dir"' EXIT
-    apple_key "$key_dir"
-    [ -n "${key_id:-}" ] || fail "set up the App Store Connect .p8 key first (docs/releasing.md)"
-    APPLE_KEY_ID="$key_id" APPLE_ISSUER="$issuer" APPLE_KEY_PATH="$key" node scripts/ios-invite.mjs "$@"
+    app_store
+    node scripts/ios-invite.mjs "$@"
     ;;
   uitest)
     if [ "${1:-}" = --on ]; then

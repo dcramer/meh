@@ -24,7 +24,7 @@ rm -rf "$kept"/run-*
 [ -f "$from/build" ] || fail "$from has no finished build"
 read -r version commit < "$from/build"
 verify() {
-  node scripts/verify/verify.mjs "$@" --version "$version" --commit "$commit" --keys "$MEH_RELEASE_KEYS" --report "$report"
+  node scripts/verify/verify.mjs "$@" --version "$version" --commit "$commit" --keys "$MEH_RELEASE_KEYS" --nightly-keys "$MEH_NIGHTLY_KEYS" --report "$report"
 }
 
 answer=$(gh release view "v$version" --json isDraft --jq .isDraft 2>&1) || {

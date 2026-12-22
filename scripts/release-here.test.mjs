@@ -9,7 +9,7 @@ import { text } from 'node:stream/consumers';
 import { after, before, test } from 'node:test';
 import { PARTS, sumsIn, write } from './verify/record.mjs';
 
-const SCRIPTS = ['release-here', 'release', 'set', 'in-ubuntu', 'built-in', 'version', 'install', 'mac-identity', 'bootstrap'];
+const SCRIPTS = ['release-here', 'release', 'set', 'in-ubuntu', 'built-in', 'keys', 'version', 'install', 'mac-identity', 'bootstrap'];
 const DOWNLOADS = ['mehd-linux-x64', 'mehd-linux-arm64', 'mehd-darwin-x64', 'mehd-darwin-arm64', 'meh-mac-arm64.dmg', 'meh-mac-x64.dmg', 'meh-windows-x64.exe', 'meh-linux-x64.tar.gz', 'meh-linux-arm64.tar.gz'];
 let folder, repo, built, key, keys;
 

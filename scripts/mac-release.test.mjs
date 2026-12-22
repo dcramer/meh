@@ -573,8 +573,8 @@ test('ios.sh testflight signs for the team that has the app, with the .p8 from t
       join(bin, 'git'),
       `case "$*" in *--is-shallow-repository) echo false; exit ;; esac
       case "$1" in
-        rev-parse) echo "${folder}/.git" ;;
-        merge-base) echo 0f ;;
+        rev-parse) case "$*" in *refs/tags*) [ -n "\${TAGGED:-}" ] || exit 1; echo "${folder}/.git" ;; *) echo "${folder}/.git" ;; esac ;;
+        merge-base) [ "$2" != --is-ancestor ] || [ -z "\${ELSEWHERE:-}" ] || exit 1; echo "${folder}/.git" ;;
         rev-list) echo 42 ;;
         worktree) exit 0 ;;
         config) exit 1 ;;
@@ -585,18 +585,8 @@ test('ios.sh testflight signs for the team that has the app, with the .p8 from t
     await writeProgram(join(bin, 'rustup'), 'echo aarch64-apple-ios');
     await writeProgram(join(bin, 'cargo'), 'exit 0');
     await writeProgram(join(bin, 'lockf'), 'shift 4; exec "$@"');
-    await writeProgram(join(bin, 'node'), 'exit 0');
+    await writeProgram(join(bin, 'node'), `echo "node $* for $MEH_BUILT_FOR with $APPLE_KEY_ID" >> "${logFile}"; [ "$2" != has ] || echo "\${HAS:-no}"`);
     await writeProgram(join(bin, 'npm'), 'exit 0');
-    await writeProgram(
-      join(bin, 'security'),
-      `case "$1" in
-        find-identity) echo '  1) 1111111111111111111111111111111111111111 "Apple Development: Test (TEAM123456)"' ;;
-        find-certificate)
-          printf 'SHA-1 hash: 1111111111111111111111111111111111111111\\n-----BEGIN CERTIFICATE-----\\nFAKE\\n-----END CERTIFICATE-----\\n'
-          ;;
-      esac`,
-    );
-    await writeProgram(join(bin, 'openssl'), 'echo "    organizationalUnitName = TEAM123456"');
     await writeProgram(
       join(bin, 'xcodebuild'),
       `printf 'xcodebuild %s\\n' "$*" >> "${logFile}"
@@ -616,11 +606,30 @@ exit 0`,
     assert.equal(res.status, 0, res.stderr + res.stdout);
     const calls = await readFile(logFile, 'utf8');
     assert.match(calls, /^xcodegen for \d+\.\d+\.\d+ \(42\)$/m);
-    assert.match(res.stdout, /uploaded build 42\./);
+    const [, name] = calls.match(/^xcodegen for (\S+) /m);
+    const offered = new RegExp(`^node scripts/ios-testflight\\.mjs offer ${name.replaceAll('.', '\\.')} 42 .* for nightly with IOSKEY1234$`, 'm');
+    assert.match(calls, offered);
     assert.match(calls, /xcodebuild archive .* -packageAuthorizationProvider netrc /);
-    assert.match(calls, /xcodebuild archive .* -authenticationKeyPath .*AuthKey_IOSKEY1234\.p8 -authenticationKeyID IOSKEY1234 -authenticationKeyIssuerID 11111111-2222-3333-4444-555555555555/);
-    assert.match(calls, /xcodebuild archive .* DEVELOPMENT_TEAM=GYRQ5A56S5 /);
+    assert.match(calls, /xcodebuild archive .* CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM=GYRQ5A56S5 /, 'signing it would make a new certificate on every Mac that has none');
+    assert.doesNotMatch(calls, /xcodebuild archive .*-allowProvisioningUpdates/);
     assert.match(calls, /xcodebuild -exportArchive .* -authenticationKeyPath .*AuthKey_IOSKEY1234\.p8 -authenticationKeyID IOSKEY1234 -authenticationKeyIssuerID 11111111-2222-3333-4444-555555555555/);
+
+    await rm(logFile);
+    const again = run('sh', [script('ios.sh'), 'testflight'], { ...env, HAS: 'yes' });
+    assert.equal(again.status, 0, again.stderr);
+    const later = await readFile(logFile, 'utf8');
+    assert.doesNotMatch(later, /xcodebuild/, 'Apple takes each build number once');
+    assert.match(later, offered);
+
+    const release = run('sh', [script('ios.sh'), 'testflight'], { ...env, TAGGED: 'yes' });
+    assert.equal(release.status, 0, release.stderr);
+    const released = await readFile(logFile, 'utf8');
+    assert.match(released, / CURRENT_PROJECT_VERSION=42\.1 /, 'or Apple would take a nightly of the same commit for the release');
+    assert.match(released, /^node scripts\/ios-testflight\.mjs offer \S+ 42\.1 .* for production with IOSKEY1234$/m);
+
+    const branch = run('sh', [script('ios.sh'), 'testflight'], { ...env, ELSEWHERE: 'yes' });
+    assert.equal(branch.status, 1);
+    assert.match(branch.stderr, /isn't on GitHub's main/);
   } finally {
     await rm(folder, { recursive: true });
     await rm(join(root, 'target/ios-release.noindex'), { recursive: true, force: true });

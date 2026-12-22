@@ -48,7 +48,12 @@
       "permanent": false
     },
     {
-      "source": "/releases/:version(\\d+\\.\\d+\\.\\d+)/:file",
+      "source": "/releases/nightly/notice",
+      "destination": "https://raw.githubusercontent.com/dcramer/meh/nightly-notice/notice",
+      "permanent": false
+    },
+    {
+      "source": "/releases/:version(\\d+\\.\\d+\\.\\d+(?:-dev\\.\\d+)?)/:file",
       "destination": "https://github.com/dcramer/meh/releases/download/v:version/:file",
       "permanent": false
     },

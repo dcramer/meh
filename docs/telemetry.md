@@ -56,13 +56,12 @@ with `http://meh@localhost:8979/1` and **Full details**.
 One address for everything, which the gateway keeps: meh's Sentry, or the one in Settings. meh's own is built in, from
 `MEH_SENTRY_DSN` or [this clone's git settings](releasing.md#whats-set-up-once), and a build without it never asks.
 `SENTRY_DSN` and the like are ignored: those belong to whatever project the terminal is in. The environment is
-`production` only for a release.
+`production` only for a release, and `nightly` for a nightly.
 
 `MEH_LOG` sets how much is logged. A shell's doesn't reach mehd's service.
 
 **Lines of code in a crash:** [`symbols.sh`](../scripts/symbols.sh) takes them out of each program, and the release uploads
-them with [`upload-symbols.sh`](../scripts/upload-symbols.sh). `./dev ios testflight` uploads its own, from a Mac that ran
-`npx sentry@4.9.0 auth login`.
+them with [`upload-symbols.sh`](../scripts/upload-symbols.sh). `./dev ios testflight` uploads its own.
 
 ## What's private
 

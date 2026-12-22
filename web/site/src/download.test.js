@@ -32,6 +32,22 @@ test("a browser that won't say which chip", async () => {
   assert.equal(await look({ userAgent: `${MAC} Chrome/143`, userAgentData }), "mac-arm64");
 });
 
+test("a gateway finds releases, nightlies and the notice of each", async () => {
+  const { redirects } = JSON.parse(await readFile(new URL("../vercel.json", import.meta.url), "utf8"));
+  const lead = (path) => {
+    for (const { source, destination } of redirects) {
+      const found = path.match(new RegExp(`^${source.replace("/:version(", "/(").replace("/:file", "/([^/]+)")}$`));
+      if (found) return destination.replace(":version", found[1]).replace(":file", found[2]);
+    }
+    return null;
+  };
+  const github = "https://github.com/dcramer/meh/releases/download";
+  assert.equal(lead("/releases/0.1.2/release.txt"), `${github}/v0.1.2/release.txt`);
+  assert.equal(lead("/releases/0.1.2-dev.1500/release.txt"), `${github}/v0.1.2-dev.1500/release.txt`);
+  assert.equal(lead("/releases/nightly/notice"), "https://raw.githubusercontent.com/dcramer/meh/nightly-notice/notice");
+  assert.equal(lead("/releases/notice"), null, "the site has that one itself");
+});
+
 test("every download leads to a file the release has, or on Linux to the command", async () => {
   const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
   const { redirects } = JSON.parse(await read("../vercel.json"));

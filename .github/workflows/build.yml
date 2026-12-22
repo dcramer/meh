@@ -1,0 +1,312 @@
+name: Build
+
+on:
+  workflow_call:
+    inputs:
+      for:
+        description: Who it's for, production or nightly
+        type: string
+        required: true
+      ref:
+        description: The commit, or a release's tag
+        type: string
+        required: true
+      builds:
+        description: Also test and build everything. Without it, only what's set up is checked
+        type: boolean
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  commit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      commit: ${{ steps.commit.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: commit
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          commit=$(scripts/from-main.sh "$REF")
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+  settings:
+    needs: commit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.commit.outputs.commit }}
+          persist-credentials: false
+      - name: What gets built in is right
+        env:
+          DSN: ${{ vars.MEH_SENTRY_DSN }}
+          GITHUB_APP: ${{ vars.MEH_GITHUB_APP }}
+          SENTRY_APP: ${{ vars.MEH_SENTRY_APP }}
+        run: |
+          . scripts/keys.sh
+          for keys in "$MEH_RELEASE_KEYS" "$MEH_NIGHTLY_KEYS"; do
+            if ! why=$(scripts/release.sh --check "$keys" 2>&1); then
+              echo "::error::scripts/release-keys.txt or scripts/nightly-keys.txt isn't right: $why"
+              exit 1
+            fi
+          done
+          if ! why=$(scripts/release.sh --built-in "$DSN" "$GITHUB_APP" "$SENTRY_APP" 2>&1); then
+            echo "::error::$why"
+            exit 1
+          fi
+      - name: Sentry takes the token
+        if: vars.MEH_SENTRY_DSN != 'none'
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+        run: |
+          if [ -z "$SENTRY_AUTH_TOKEN" ] ||
+            ! curl -fsS --retry 3 -o /dev/null -H "Authorization: Bearer $SENTRY_AUTH_TOKEN" https://sentry.io/api/0/; then
+            echo "::error::Sentry doesn't take SENTRY_AUTH_TOKEN, so it wouldn't get the debug files"
+            exit 1
+          fi
+
+  apple:
+    needs: [commit, settings]
+    runs-on: macos-15
+    environment:
+      name: apple
+      deployment: false
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.commit.outputs.commit }}
+          persist-credentials: false
+      - name: Get Apple's certificate ready
+        env:
+          MAC_CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          APPLE_KEY: ${{ secrets.APPLE_KEY }}
+          APPLE_KEY_ID: ${{ secrets.APPLE_KEY_ID }}
+          APPLE_ISSUER: ${{ secrets.APPLE_ISSUER }}
+        run: scripts/mac-certificate.sh
+      - run: scripts/mac-check.sh
+
+  check:
+    if: inputs.builds
+    needs: [commit, apple]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.commit.outputs.commit }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - run: scripts/bootstrap.sh --build
+      - name: Get what runs the tests
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/nextest.tar.gz" \
+            https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.154/cargo-nextest-0.9.154-x86_64-unknown-linux-gnu.tar.gz
+          echo "4168dffaa1d41dd9490c7027e4f59fe654d0a139cebcc96bf418d42c7c4b0e31  $RUNNER_TEMP/nextest.tar.gz" | sha256sum -c
+          tar -xzf "$RUNNER_TEMP/nextest.tar.gz" -C ~/.cargo/bin
+      - run: scripts/release-check.sh
+
+  mehd:
+    needs: [commit, check]
+    strategy:
+      matrix:
+        include:
+          - { name: mehd-linux-x64, target: x86_64-unknown-linux-musl, runner: ubuntu-24.04 }
+          - { name: mehd-linux-arm64, target: aarch64-unknown-linux-musl, runner: ubuntu-24.04-arm }
+          - { name: mehd-darwin-arm64, target: aarch64-apple-darwin, runner: macos-15 }
+          - { name: mehd-darwin-x64, target: x86_64-apple-darwin, runner: macos-15 }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    environment:
+      name: apple
+      deployment: false
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.commit.outputs.commit }}
+          persist-credentials: false
+          fetch-depth: 0
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+      - name: Get Apple's certificate ready
+        if: runner.os == 'macOS'
+        env:
+          MAC_CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+        run: scripts/mac-certificate.sh
+      - name: Build it
+        env:
+          MEH_BUILT_FOR: ${{ inputs.for }}
+          MEH_SENTRY_DSN: ${{ vars.MEH_SENTRY_DSN }}
+          MEH_GITHUB_APP: ${{ vars.MEH_GITHUB_APP }}
+          MEH_SENTRY_APP: ${{ vars.MEH_SENTRY_APP }}
+          MAC_SIGN: 1
+          NAME: ${{ matrix.name }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          MEH_VERSION=$(scripts/version.sh)
+          export MEH_VERSION
+          . scripts/built-in.sh
+          rustup target add "$TARGET"
+          cargo build --locked --release -p mehd --target "$TARGET"
+          mkdir out
+          scripts/symbols.sh "target/$TARGET/release/mehd" "out/$NAME"
+          case "$NAME" in
+            mehd-darwin-*)
+              scripts/mac-sign.sh tools.meh.mehd "out/$NAME"
+              scripts/mac-verify.sh --binary tools.meh.mehd "out/$NAME"
+              ;;
+          esac
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.name }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 3
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: symbols-${{ matrix.name }}
+          path: target/symbols/
+          if-no-files-found: error
+          retention-days: 1
+
+  app:
+    needs: [commit, mehd]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: meh-linux-x64, mehd: mehd-linux-x64, runner: ubuntu-22.04 }
+          - { name: meh-linux-arm64, mehd: mehd-linux-arm64, runner: ubuntu-22.04-arm }
+          - { name: meh-windows-x64, mehd: mehd-linux-x64, runner: ubuntu-24.04, for: --windows }
+          - { name: meh-mac-arm64, mehd: mehd-darwin-arm64, runner: macos-15 }
+          - { name: meh-mac-x64, mehd: mehd-darwin-x64, runner: macos-15 }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    environment:
+      name: apple
+      deployment: false
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.commit.outputs.commit }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mehd-*
+          path: mehds
+          merge-multiple: true
+      - if: runner.os == 'Linux'
+        run: scripts/bootstrap.sh --build
+      - if: runner.os == 'macOS'
+        env:
+          MEHD: ${{ matrix.mehd }}
+        run: rustup target add "$([ "$MEHD" = mehd-darwin-x64 ] && echo x86_64 || echo aarch64)-apple-darwin"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - name: Install the conversation page's packages while there's no certificate yet
+        run: scripts/packages.sh web/conversation
+      - name: Get Apple's certificate ready
+        if: runner.os == 'macOS'
+        env:
+          MAC_CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          APPLE_KEY: ${{ secrets.APPLE_KEY }}
+          APPLE_KEY_ID: ${{ secrets.APPLE_KEY_ID }}
+          APPLE_ISSUER: ${{ secrets.APPLE_ISSUER }}
+        run: scripts/mac-certificate.sh
+      - name: Build it and pack it
+        env:
+          MEHD: ${{ matrix.mehd }}
+          FOR: ${{ matrix.for }}
+          MAC_SIGN: 1
+          MEH_BUILT_FOR: ${{ inputs.for }}
+          MEH_SENTRY_DSN: ${{ vars.MEH_SENTRY_DSN }}
+          MEH_GITHUB_APP: ${{ vars.MEH_GITHUB_APP }}
+          MEH_SENTRY_APP: ${{ vars.MEH_SENTRY_APP }}
+        run: |
+          chmod +x mehds/*
+          . scripts/built-in.sh
+          scripts/package.sh ${FOR:+"$FOR"} "mehds/$MEHD" out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.name }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 3
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: symbols-${{ matrix.name }}
+          path: target/symbols/
+          if-no-files-found: error
+          retention-days: 1
+
+  symbols:
+    if: vars.MEH_SENTRY_DSN != 'none'
+    needs: [commit, mehd, app]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.commit.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: symbols-*
+          path: symbols
+      - name: Tell Sentry which line of code each address is
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: meh-21
+          SENTRY_PROJECT: meh
+        run: scripts/upload-symbols.sh symbols --wait=600
+
+  built:
+    needs: [commit, mehd, app]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.commit.outputs.commit }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mehd-*
+          path: built
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: meh-*
+          path: built
+          merge-multiple: true
+      - name: Say which commit it's of
+        run: echo "$(scripts/version.sh) $(git rev-parse HEAD)" > built/build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: built
+          path: built/
+          if-no-files-found: error
+          retention-days: 3

@@ -1,0 +1,77 @@
+name: TestFlight
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: A release's tag, such as v0.2.0, or a commit of main
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testflight
+  cancel-in-progress: false
+
+jobs:
+  commit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      commit: ${{ steps.commit.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: commit
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          commit=$(scripts/from-main.sh "$REF")
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+  iphone:
+    needs: commit
+    runs-on: xcode-27
+    environment:
+      name: apple
+      deployment: false
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.commit.outputs.commit }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - run: rustup target add aarch64-apple-ios
+      - name: Get what makes the Xcode project
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+      - run: scripts/packages.sh web/conversation
+      - name: Build it, upload it and give it to the testers
+        env:
+          MEH_SENTRY_DSN: ${{ vars.MEH_SENTRY_DSN }}
+          MEH_GITHUB_APP: ${{ vars.MEH_GITHUB_APP }}
+          MEH_SENTRY_APP: ${{ vars.MEH_SENTRY_APP }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          APPLE_KEY: ${{ secrets.APPLE_KEY }}
+          APPLE_KEY_ID: ${{ secrets.APPLE_KEY_ID }}
+          APPLE_ISSUER: ${{ secrets.APPLE_ISSUER }}
+        run: ./dev ios testflight
+      - name: Say what Xcode said
+        if: failure()
+        run: tail -n 80 target/ios-release.noindex/*.log

@@ -1,6 +1,6 @@
 ---
 name: release
-description: Runs a whole meh release - builds and signs every app and mehd, inspects every file, installs, uses and updates the Linux, Windows and Mac ones in throwaway VMs that can't touch anybody's computer, drafts it on GitHub and offers it on meh.tools. Also signs and notarizes macOS builds and uploads iOS builds to TestFlight. Use when asked to make, build, test, verify, try or upload a release or its installers, check a draft before publishing, sign or notarize a Mac build, release to TestFlight, load meh_secrets.env, or set up a Mac or GitHub for signing.
+description: Runs a whole meh release - builds and signs every app and mehd, inspects every file, installs, uses and updates the Linux, Windows and Mac ones in throwaway VMs that can't touch anybody's computer, drafts it on GitHub and offers it on meh.tools. Also makes nightlies, signs and notarizes macOS builds and uploads iOS builds to TestFlight. Use when asked to make, build, test, verify, try or upload a release or its installers, make, check or stop a nightly, ask which channel a build goes to, check a draft before publishing, sign or notarize a Mac build, release to TestFlight, load meh_secrets.env, or set up a Mac or GitHub for signing.
 ---
 
 # Release meh
@@ -10,8 +10,8 @@ counts as proof.
 
 ## Rules
 
-- **Ask before each of these, every time:** pushing a tag, running the Release workflow, making the draft, publishing it,
-  uploading to TestFlight. A yes to one isn't a yes to the next.
+- **Ask before each of these, every time:** pushing a tag, running the Release, Nightly or TestFlight workflow, making the
+  draft, publishing it, uploading to TestFlight. A yes to one isn't a yes to the next.
 - **Only the person signs.** `draft` and `notice` need their release key. Never open, copy or try the key, and never ask for
   its passphrase.
 - **Release files are only installed in the VMs.** Never on a computer somebody uses, also not to check quickly. Never touch
@@ -22,7 +22,20 @@ counts as proof.
   there already.
 - **A check that didn't run isn't a pass.** Say which failed, which were blocked and why.
 
-## Steps
+## Which channel
+
+People choose Production or Nightly in the app, one for all their devices. The build number, `scripts/version.sh --build`, says
+which of two builds is newer, not the name.
+
+| | What it is | How it gets out | iPhone |
+| --- | --- | --- | --- |
+| **Production** | A release, `0.2.0` | The steps below. The person signs it, and the VMs verify it | TestFlight, and later the App Store, with the build of the tag |
+| **Nightly** | `main` as it is, `0.2.0-dev.1500` | [The Nightly workflow](#a-nightly). GitHub signs it, and nothing tries it in a VM | TestFlight, in the same run |
+| **Dev** | Somebody's own build | `./dev install`, only to their own devices. Never part of a release | `./dev ios device` |
+
+A fix lands on `main` first, also for a release: both are only built from there.
+
+## Steps for a release
 
 You coordinate. Start a thread on each computer for its step, and give it only that: the exact commit, the folder, and what it
 may not touch. Every computer checks out the tag: a step refuses files from another commit.
@@ -36,14 +49,16 @@ may not touch. Every computer checks out the tag: a step refuses files from anot
    Never update a device yourself, ask the person to. Ask which computer has the release key.
 3. **Set the version** in `Cargo.toml` and `Cargo.lock`, if it isn't the one they want.
 4. **Write the release notes:** `release-notes/<version>.md`, like [the first](../../../release-notes/0.1.0.md). The app's
-   **Changelog** opens them, so they're for people who use meh, not for who works on it. Read every commit since the last tag,
-   `git log v<last>..`, and say at a high level what people can do now, what changed for them, and what doesn't work yet. Leave out
+   **Changelog** opens them, so they're for people who use meh, not for who works on it. Read every commit since the last release,
+   `git log v$(scripts/verify/previous.sh <version>)..`, and say at a high level what people can do now, what changed for them, and what doesn't work yet. Leave out
    what they can't notice, and take every claim from the code, not from a commit's title. Show them to the person before the tag:
    it has to contain them.
 5. **Check the code:** `./dev test --clean` on the commit that gets the tag, with the notes in it. What lands later goes in
    the next version.
 6. **Tag,** once they say yes. Then put the next version in `Cargo.toml` and `Cargo.lock` on `main`.
-7. **Build:** `./dev release mac` on the Mac, about 45 minutes. Send the `mehd`s and `build` to the others, then run
+7. **Build** on GitHub, or on your own computers. On GitHub it's `gh workflow run release.yml -f tag=v<version>`, about an hour.
+   Then `gh run download <run> -n built -D <folder>` has every file, and step 8 is only for the Mac that verifies.
+   On your own: `./dev release mac` on the Mac, about 45 minutes. Send the `mehd`s and `build` to the others, then run
    `./dev release apps` on Linux on x64, about 20, and on ARM, which can be the Mac with Docker. There's no draft without all five
    apps.
 8. **Gather everything** on the Linux computer that verifies. A message to a thread takes 256 MB of files, so send each `.dmg` by
@@ -71,6 +86,20 @@ may not touch. Every computer checks out the tag: a step refuses files from anot
 16. **Offer it right after:** `/install` and updates read the version from the notice. On `main`: `./dev release offer <folder>`,
     commit, push. It uses the notice that was verified, so nobody has to sign again. Installed apps and devices then update.
 17. **Check the site:** once it deployed, `./dev release verify <folder> site`.
+
+18. **iPhone app:** ask, then `gh workflow run testflight.yml -f ref=v<version>`. It takes about an hour, most of it waiting for
+    Apple. Its log says if the testers have it, or if Apple reviews it first.
+
+## A nightly
+
+1. Ask, then `gh workflow run nightly.yml`. It ends right away if `main` hasn't moved since the last one.
+2. **If a job before `publish` fails, people keep the last nightly.** Read the log, fix `main`, and let the next one bring it. If
+   only `publish` or TestFlight failed, `gh run rerun <run> --failed`: neither makes anything twice. Until TestFlight has worked,
+   computers have the nightly and phones don't.
+3. **Check what people get:** `curl -fsSL https://meh.tools/releases/nightly/notice` names the build. `gh run view <run>` says what
+   the inspection found, and whether the testers have the iPhone app.
+4. **Stopping one** takes the release key, so the person signs: [how](../../../docs/releasing.md#a-nightly). Never delete the
+   pre-release instead: whoever is about to install it would only see an error.
 
 ## What this can't try
 
@@ -105,7 +134,7 @@ node scripts/verify/verify.mjs $made/releases/0.0.9 --version 0.0.9 --previous $
 | --- | --- |
 | Signed and notarized Mac app | `./dev package mac --sign` |
 | Check one that's built | `scripts/mac-verify.sh --dmg <file>`, or `--binary tools.meh.mehd <file>` |
-| iPhone app to TestFlight | `./dev ios testflight`. It uploads, so ask first. Processing takes about 15 minutes |
+| iPhone app to TestFlight | `gh workflow run testflight.yml -f ref=<tag or commit of main>`, or `./dev ios testflight` on a Mac. It uploads and gives it to the testers, so ask first |
 
 For the first time on a Mac, follow [Signing and releasing from a Mac](../../../docs/releasing.md#signing-and-releasing-from-a-mac).
 

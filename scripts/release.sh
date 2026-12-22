@@ -42,6 +42,10 @@ notice() {
     -e "agent (claude_code|codex|antigravity) $number" -e "command [a-z0-9-]+ $number" -e "reports (none|$dsn)" -e 'nightly none' || true)
   [ -z "$wrong" ] || { echo "meh wouldn't understand: $wrong" >&2; exit 1; }
   printf 'meh notice %s\n%s\nbuild %s\n' "$(date +%s)" "$says" "$MEH_BUILD" > "$2"
+  sign_notice "$1" "$2"
+}
+
+sign_notice() {
   openssl dgst -sha256 -sign "$1" -out "$2.sig" "$2"
   signature=$(openssl base64 -A -in "$2.sig")
   rm "$2.sig"
@@ -55,9 +59,33 @@ case "${1:-}" in
   --check) check "$2" "${3:-}"; exit ;;
 esac
 
+built_for=production
+if [ "${1:-}" = --nightly ]; then built_for=nightly; shift; fi
 key=$1
 to=$2
 shift 2
+
+if [ "$built_for" = nightly ]; then
+  MEH_VERSION=$("$here/version.sh")
+  MEH_BUILD=$("$here/version.sh" --build)
+  case "$MEH_VERSION" in
+    *.changed) echo "commit first. A nightly is built from a commit" >&2; exit 1 ;;
+    *-dev.*) ;;
+    *) echo "$MEH_VERSION is a release, so it isn't a nightly" >&2; exit 1 ;;
+  esac
+  check "${MEH_NIGHTLY_KEYS:-}" "$key"
+  MEH_BUILT_FOR=nightly
+  export MEH_VERSION MEH_BUILD MEH_BUILT_FOR
+  mkdir -p "$to"
+  "$here/set.sh" "$to" "$@"
+  cp "$@" "$to/"
+  openssl dgst -sha256 -sign "$key" -out "$to/release.txt.sig" "$to/release.txt"
+  printf 'meh nightly %s\nversion %s\nbuild %s\n' "$(date +%s)" "$MEH_VERSION" "$MEH_BUILD" > "$to/notice"
+  sign_notice "$key" "$to/notice"
+  echo "$to has the nightly $MEH_VERSION"
+  exit
+fi
+
 version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' "$here/../Cargo.toml")
 [ -n "$version" ] || { echo "couldn't find the version in Cargo.toml" >&2; exit 1; }
 

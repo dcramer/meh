@@ -6,9 +6,13 @@ import { basename, join, relative } from 'node:path';
 import { elf, machO, windows } from './programs.mjs';
 import { APPS, MEHDS, OLDEST_CXX, OLDEST_GLIBC, OLDEST_MACOS, isNewer } from './release.mjs';
 
-const [folder, version, keys, installer, signing] = process.argv.slice(2);
+const [folder, version, keys, installer, signing, channel, nightlyKeys] = process.argv.slice(2);
 const CLOCKS_DIFFER_BY = 3600;
-const known = keys.split(/\s+/).filter(Boolean);
+const isNightly = channel === 'nightly';
+const listOf = (some) => some.split(/\s+/).filter(Boolean);
+const known = listOf(keys);
+const ofNightlies = listOf(nightlyKeys);
+const signers = isNightly ? ofNightlies : known;
 
 const check = (name, does) => {
   try {
@@ -29,7 +33,7 @@ const read = (name) => {
   return readFileSync(at(name));
 };
 const sumOf = (bytes) => createHash('sha256').update(bytes).digest('hex');
-const isSigned = (bytes, signature, by = known) =>
+const isSigned = (bytes, signature, by = signers) =>
   by.some((key) => verify('sha256', bytes, createPublicKey({ key: Buffer.from(key, 'base64'), format: 'der', type: 'spki' }), signature));
 
 const filesIn = (from) => readdirSync(from, { withFileTypes: true }).flatMap((entry) => {
@@ -59,10 +63,11 @@ const findsItsLibraries = (file, { loads, runPaths }) => {
 };
 
 const isSignedRelease = signing === 'signed';
-const others = ['build', 'notice', 'install', 'release.txt', 'release.txt.sig'];
+const published = [...(isNightly ? [] : ['install']), 'release.txt', 'release.txt.sig'];
+const others = ['build', 'notice', ...published];
 
 check('Every file is there, and no other', () => {
-  const all = [...MEHDS, ...APPS, ...(isSignedRelease ? others.slice(2) : [])];
+  const all = [...MEHDS, ...APPS, ...(isSignedRelease ? published : [])];
   const missing = all.filter((name) => !has(name));
   const extra = readdirSync(folder).filter((name) => ![...all, ...others].includes(name));
   isSo(!missing.length, `missing: ${missing.join(', ')}`);
@@ -82,9 +87,10 @@ for (const name of MEHDS) {
     return `macOS ${its.oldest.join('.')} or newer`;
   });
   check(`${name} is ${version}`, () => saysItsVersion(read(name)));
-  check(`${name} knows the release keys`, () => {
+  check(`${name} knows the keys of releases and nightlies`, () => {
     const bytes = read(name);
-    isSo(known.length >= 2 && known.every((key) => bytes.includes(key)), "it doesn't have both, so it couldn't update");
+    isSo(known.length >= 2 && known.every((key) => bytes.includes(key)), "it doesn't have both release keys, so it couldn't update");
+    isSo(ofNightlies.every((key) => bytes.includes(key)), "it doesn't have every nightly key, so it couldn't get nightlies");
   });
 }
 
@@ -127,6 +133,7 @@ for (const name of APPS) {
     const bytes = its(places.app);
     isSo(programIn(bytes)?.chip === chip && programIn(its(places.speech))?.chip === chip, `its programs aren't for ${chip}`);
     isSo(known.every((key) => bytes.includes(key)), "it doesn't know both release keys, so it couldn't update");
+    isSo(ofNightlies.every((key) => bytes.includes(key)), "it doesn't know every nightly key, so it couldn't get nightlies");
     saysItsVersion(bytes);
     for (const other of places.others) its(other);
     return `${programs().length} programs and libraries for ${chip}`;
@@ -163,7 +170,7 @@ signed('The list of files is signed and right', () => {
   isSo(first === `mehd ${version}`, `it says it's ${first}`);
   const says = (what) => lines.filter((line) => line.startsWith(`${what} `)).map((line) => line.slice(what.length + 1));
   isSo(/^\d+$/.test(says('build').join()), "it doesn't say which build it is");
-  isSo(says('for').join() === 'production', `it's for ${says('for').join(' and ')}`);
+  isSo(says('for').join() === channel, `it's for ${says('for').join(' and ')}`);
   isSo(says('key').some((key) => known.includes(key)), 'it names no key that meh knows');
   const files = lines.filter((line) => line.includes('  '));
   const listed = new Map(files.map((line) => line.split('  ')).map(([sum, name, size]) => [name, { sum, size: Number(size) }]));
@@ -174,7 +181,7 @@ signed('The list of files is signed and right', () => {
     isSo(its?.sum === sumOf(read(name)) && its.size === statSync(at(name)).size, `${name} isn't the one it lists`);
   }
 });
-signed('The install command is ours, and knows the key', () => {
+if (!isNightly) signed('The install command is ours, and knows the key', () => {
   const [key] = read('install').toString().match(/(?<=^KEY=')[^']+/m) ?? [];
   isSo(known.includes(key), "its key isn't one that meh knows");
   isSo(isSigned(read('release.txt'), read('release.txt.sig'), [key]), "its key didn't sign this release");
@@ -182,7 +189,7 @@ signed('The install command is ours, and knows the key', () => {
 });
 signed('The notice is signed, and offers this version', () => {
   const lines = read('notice').toString().trimEnd().split('\n');
-  const at = Number(lines[0].match(/^meh notice (\d+)$/)?.[1]);
+  const at = Number(lines[0].match(isNightly ? /^meh nightly (\d+)$/ : /^meh notice (\d+)$/)?.[1]);
   isSo(at, "it doesn't say when it was made");
   isSo(at <= Date.now() / 1000 + CLOCKS_DIFFER_BY, 'it was made in the future. Set the clock of the computer that signs');
   const signature = lines.pop().replace(/^signed /, '');

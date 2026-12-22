@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
 import test from 'node:test';
-import { invite, makeToken } from './ios-invite.mjs';
+import { appStore, makeToken } from './app-store.mjs';
+import { invite } from './ios-invite.mjs';
 
 const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
 const pem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
@@ -43,10 +44,7 @@ test('ios-invite creates new testers and adds existing testers to the named Test
   const result = await invite({
     emails: ['new@example.com', 'existing@example.com'],
     groupName: 'Beta',
-    keyId: 'KEY1234567',
-    issuer: 'issuer-id',
-    pem,
-    fetchImpl,
+    store: appStore({ keyId: 'KEY1234567', issuer: 'issuer-id', pem, fetchImpl }),
   });
 
   assert.deepEqual(result, { group: 'Beta', invited: ['new@example.com', 'existing@example.com'] });

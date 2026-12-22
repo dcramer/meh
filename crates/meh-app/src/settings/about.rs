@@ -12,7 +12,7 @@ use meh_desktop::licenses::{
 };
 use std::sync::LazyLock;
 
-pub const CHANGELOG: &str = "https://github.com/dcramer/meh/releases";
+pub const CHANGELOG: &str = "https://github.com/dcramer/meh/releases?q=prerelease%3Afalse";
 
 pub static LICENSES: LazyLock<Licenses> = LazyLock::new(|| {
     let packed = include_bytes!(concat!(env!("OUT_DIR"), "/licenses.gz"));

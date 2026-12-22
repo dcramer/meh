@@ -32,6 +32,5 @@ if [ "$released" = "$commit" ] && [ -z "$changed" ]; then
   echo "$version"
   exit
 fi
-[ "${GITHUB_REF_TYPE:-}" != tag ] || fail "this is a release, but it isn't exactly v$version"
 [ -z "$released" ] || version=${version%.*}.$((${version##*.} + 1))
 echo "$version-dev.$build+$(git rev-parse --short=7 HEAD)$changed"

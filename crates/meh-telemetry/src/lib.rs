@@ -24,7 +24,7 @@ pub use trace::{
 pub use tracing_subscriber::fmt::MakeWriter;
 pub use uuid::Uuid;
 
-use meh_version::{VERSION, Version};
+use meh_version::{Channel, VERSION, Version};
 use outbox::Outbox;
 use sentry::protocol::{AppContext, Context, Event, Log};
 use sentry::{
@@ -159,14 +159,15 @@ fn options(outbox: Arc<Outbox>) -> ClientOptions {
 
 #[must_use]
 pub fn environment() -> &'static str {
-    environment_of(cfg!(debug_assertions), Version::own())
+    environment_of(cfg!(debug_assertions), Channel::built_for(), Version::own())
 }
 
-fn environment_of(is_debug: bool, version: Version) -> &'static str {
-    if is_debug || !version.is_release() {
-        "development"
-    } else {
-        "production"
+fn environment_of(is_debug: bool, built_for: Channel, version: Version) -> &'static str {
+    match built_for {
+        _ if is_debug => "development",
+        Channel::Production if version.is_release() => "production",
+        Channel::Nightly => "nightly",
+        Channel::Production | Channel::Dev => "development",
     }
 }
 
@@ -198,10 +199,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_release_counts_as_production() {
-        let of = |is_debug, version: &str| environment_of(is_debug, version.parse().unwrap());
-        assert_eq!(of(false, "0.1.0"), "production");
-        assert_eq!(of(false, "0.1.1-dev.131+698edcc"), "development");
-        assert_eq!(of(true, "0.1.0"), "development");
+    fn reports_say_whether_a_release_a_nightly_or_an_own_build_sent_them() {
+        let of = |is_debug, built_for, version: &str| {
+            environment_of(is_debug, built_for, version.parse().unwrap())
+        };
+        let between = "0.1.1-dev.131+698edcc";
+        assert_eq!(of(false, Channel::Production, "0.1.0"), "production");
+        assert_eq!(of(false, Channel::Production, between), "development");
+        assert_eq!(of(false, Channel::Nightly, between), "nightly");
+        assert_eq!(of(false, Channel::Dev, "0.1.0"), "development");
+        assert_eq!(of(true, Channel::Production, "0.1.0"), "development");
+        assert_eq!(of(true, Channel::Nightly, between), "development");
     }
 }
