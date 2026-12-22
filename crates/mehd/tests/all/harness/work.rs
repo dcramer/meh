@@ -15,10 +15,11 @@ use mehd::{
     adapter::Catalog,
     worker::{Limits, Worker},
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
+    process::Command,
 };
 
 const FIX: &str = "In calc.py the function `add` returns a - b, but it should return a + b. \
@@ -218,60 +219,64 @@ fn codex_fixes_a_bug_and_remembers_it_after_a_restart() {
     works_for_a_pretend_model(Harness::Codex);
 }
 
-fn puts_their_own_first(home: &Path, harness: Harness) {
+const STARTUP_FILES: [&str; 6] = [
+    ".profile",
+    ".bash_profile",
+    ".bashrc",
+    ".zshenv",
+    ".zprofile",
+    ".zshrc",
+];
+const READ_AGAIN_BY_CODEX: &str = ".zshenv";
+const ONLY_READ_WHEN_CODEX_LOOKS_AT_THE_SHELL: [&str; 2] = [".bashrc", ".zshrc"];
+
+fn puts_their_own_first(home: &Path, files: impl IntoIterator<Item = &'static str>) {
     let own = home.join("own");
     std::fs::create_dir(&own).unwrap();
     let program = own.join(COMMAND);
     std::fs::write(&program, "#!/bin/sh\necho $1 by nobody\n").unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
     let line = format!("export PATH='{}':\"$PATH\"\n", own.display());
-    let read_again_by_codex = ".zshenv";
-    let files = [
-        ".profile",
-        ".bash_profile",
-        ".bashrc",
-        ".zprofile",
-        ".zshrc",
-        read_again_by_codex,
-    ];
-    let holds = |file: &&str| harness != Harness::Codex || *file != read_again_by_codex;
-    for file in files.into_iter().filter(holds) {
+    for file in files {
         std::fs::write(home.join(file), &line).unwrap();
     }
 }
 
-fn runs_the_command_of_an_extension_and_not_their_own(harness: Harness) {
-    with_a_home(|home| {
-        puts_their_own_first(home, harness);
-        runs_the_command_of_an_extension(harness);
-    });
+fn never_ends_while_codex_looks_at_the_shell(home: &Path) {
+    let waits = format!("while [ -d '{}' ]; do sleep 0.1; done\n", home.display());
+    for file in ONLY_READ_WHEN_CODEX_LOOKS_AT_THE_SHELL {
+        std::fs::write(home.join(file), &waits).unwrap();
+    }
 }
 
-fn runs_the_command_of_an_extension(harness: Harness) {
+fn runs_the_command_of_an_extension(harness: Harness, commands: Vec<Value>) {
     without_the_internet(async {
         let bench = Bench::pretend(harness, false).await;
         let folder = bench.site.path("commands");
         bench.meh.has_a_command(&folder);
-        let run = format!("{COMMAND} written");
-        let runs = move |_: &str| match harness {
-            Harness::ClaudeCode => Does::uses(
-                "Bash",
-                json!({"command": run, "description": "List the notes"}),
-            ),
-            _ => Does::uses("exec_command", json!({"cmd": run})),
+        let times = commands.len();
+        let tool = match harness {
+            Harness::ClaudeCode => "Bash",
+            _ => "exec_command",
         };
+        let runs = commands
+            .into_iter()
+            .map(|its| -> Step { Box::new(move |_| Does::uses(tool, its.clone())) });
         let says = |request: &str| {
-            let by = request.split("written by ").nth(1).unwrap_or(request);
-            Does::Says(by.chars().take_while(|c| c.is_alphanumeric()).collect())
+            let by = request.split("written by ").skip(1);
+            let by = by.map(|by| by.chars().take_while(|c| c.is_alphanumeric()).collect());
+            Does::Says(by.collect::<Vec<String>>().join(" "))
         };
-        bench
-            .mind()
-            .plans("List my notes", vec![Box::new(runs), Box::new(says)]);
+        let steps = runs.chain([Box::new(says) as Step]).collect();
+        bench.mind().plans("List my notes", steps);
         let (_agents, worker) = bench.start();
         let mut updates = worker.updates();
         let thread = bench.thread(&worker, "List my notes").await;
         assert_eq!(ends(&mut updates).await, TurnEnd::Finished);
-        assert_eq!(last_said(&worker, thread), thread.to_string());
+        assert_eq!(
+            last_said(&worker, thread),
+            vec![thread.to_string(); times].join(" ")
+        );
         worker.delete(thread).await.unwrap();
     });
 }
@@ -279,13 +284,35 @@ fn runs_the_command_of_an_extension(harness: Harness) {
 #[test]
 #[ignore = "needs scripts/agents-for-tests.sh"]
 fn claude_runs_the_command_of_an_extension() {
-    runs_the_command_of_an_extension_and_not_their_own(Harness::ClaudeCode);
+    with_a_home(|home| {
+        puts_their_own_first(home, STARTUP_FILES);
+        let run = json!({"command": format!("{COMMAND} written"), "description": "List the notes"});
+        runs_the_command_of_an_extension(Harness::ClaudeCode, vec![run]);
+    });
 }
 
 #[test]
 #[ignore = "needs scripts/agents-for-tests.sh"]
 fn codex_runs_the_command_of_an_extension() {
-    runs_the_command_of_an_extension_and_not_their_own(Harness::Codex);
+    with_a_home(|home| {
+        let files = STARTUP_FILES.into_iter();
+        puts_their_own_first(home, files.filter(|file| *file != READ_AGAIN_BY_CODEX));
+        let run = json!({"cmd": format!("{COMMAND} written")});
+        runs_the_command_of_an_extension(Harness::Codex, vec![run]);
+    });
+}
+
+#[test]
+#[ignore = "needs scripts/agents-for-tests.sh"]
+fn codex_runs_the_command_of_an_extension_before_it_knows_the_shell() {
+    with_a_home(|home| {
+        puts_their_own_first(home, STARTUP_FILES);
+        never_ends_while_codex_looks_at_the_shell(home);
+        let installed = |shell: &&str| Command::new(shell).args(["-c", ":"]).status().is_ok();
+        let shells = ["bash", "zsh"].into_iter().filter(installed);
+        let run = |shell| json!({"cmd": format!("{COMMAND} written"), "shell": shell});
+        runs_the_command_of_an_extension(Harness::Codex, shells.map(run).collect());
+    });
 }
 
 fn survives_a_mehd_detach_and_reattach(harness: Harness) {
