@@ -355,7 +355,6 @@ pub struct Place {
 }
 
 pub fn places(index: &Index, project: ProjectId, last: Option<&Where>) -> [Vec<Place>; 3] {
-    let project_name = crate::project_name(index, project);
     let refused = |on: &Where| place::may(index, project, on).err();
     let online = |on: &Where| {
         place::matching(index, on)
@@ -399,10 +398,9 @@ pub fn places(index: &Index, project: ProjectId, last: Option<&Where>) -> [Vec<P
         let on = Where::Computer {
             id: computer.worker,
         };
-        let about = match (computer.is_there, computer.has_checkout) {
-            (false, _) => "Offline".to_owned(),
-            (true, true) => String::new(),
-            (true, false) => format!("Clones {project_name} there first"),
+        let about = match computer.is_there {
+            true => String::new(),
+            false => "Offline".to_owned(),
         };
         let why = refused(&on).or_else(|| place::can_start(index, computer.worker, project).err());
         place(on, about, why)
@@ -1287,7 +1285,6 @@ mod tests {
         );
         in_group(&mut bench, project, "Work");
         bench.index.state.profiles.get_mut(&work).unwrap().group = Some("Work".into());
-        let name = crate::project_name(&bench.index, project);
         let fast = Where::Tag { tag: "fast".into() };
         assert_eq!(
             of(&bench, &fast)[1..],
@@ -1295,7 +1292,7 @@ mod tests {
                 line("fast", "lab-box. Last used here"),
                 line("gpu", "None online"),
                 line("atlas", ""),
-                line("lab-box", &format!("Clones {name} there first")),
+                line("lab-box", ""),
                 line("gpu-01", "Offline"),
             ]
         );
