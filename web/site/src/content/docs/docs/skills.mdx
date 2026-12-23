@@ -109,19 +109,18 @@ asked about it again.
 
 ## When a skill changes
 
-For a repository or connector:
+A new version from a repository or connector waits for you:
 
 <Route
   stops={[
-    { name: "New version", text: "The gateway finds it" },
-    { name: "Waits", text: "Old one stays in use" },
-    { name: "You click Update", is: "you", text: "In Settings > Skills" },
-    { name: "In use", text: "On every device" },
+    { name: "A new version comes out", text: "The gateway finds it" },
+    { name: "You click Update", is: "you", text: "Until then, agents use the old one" },
+    { name: "Agents use the new one", text: "On every device" },
   ]}
   turns={[
-    { from: 0, name: "A repository you can push to", text: "Updates by itself" },
+    { from: 0, to: 2, name: "A repository you can push to", text: "Updates without a click" },
   ]}
-  caption="Automatic updates need your <a href='/docs/pull-requests/#signing-in'>GitHub sign-in</a> in meh and automatic updates left on."
+  caption="To update without a click, meh needs your <a href='/docs/pull-requests/#signing-in'>GitHub sign-in</a>, and automatic updates left on."
 />
 
 Agents can't load a skill anymore if you turn it off, if its connector stops offering it, or if you
