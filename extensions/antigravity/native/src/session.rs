@@ -7,7 +7,7 @@ use meh_harness::{
     process::Process,
     processes::{Environment, runs_something_besides},
     rpc::{self, INTERNAL, Incoming, NOT_FOUND, Peer, RpcError},
-    skills::{in_packs, own_names, spelled_in},
+    skills::{BY_ITSELF, in_a_project, in_packs, may_name_one, own_names, spelled_in},
 };
 use meh_proto::{
     content::{Block, Data},
@@ -395,6 +395,7 @@ pub struct Session {
     id: String,
     options: tokio::sync::Mutex<Value>,
     state: Arc<Mutex<State>>,
+    folder: PathBuf,
     skills: Vec<Skill>,
     own_names: BTreeMap<String, String>,
     outputs: mpsc::WeakUnboundedSender<Output>,
@@ -437,7 +438,7 @@ impl Session {
         let state = Arc::new(Mutex::new(State::default()));
         let pump = Pump {
             peer: peer.clone(),
-            translator: Translator::new(options.folder),
+            translator: Translator::new(options.folder.clone()),
             session: id.clone(),
             state: state.clone(),
             outputs,
@@ -447,6 +448,7 @@ impl Session {
             id,
             options: config.into(),
             state,
+            folder: options.folder,
             skills,
             own_names,
             outputs: pump.outputs.downgrade(),
@@ -458,17 +460,28 @@ impl Session {
     fn input(&self, content: &[Block]) -> Value {
         let own = |name: &str| self.own_names.get(name).cloned();
         let spell = |name: &str| format!("/{}", own(name).unwrap_or_else(|| name.to_owned()));
-        input(&spelled_in(content, &self.skills, spell)).into()
+        if !may_name_one(content) {
+            return input(content).into();
+        }
+        let now = in_a_project(&self.folder, [BY_ITSELF]).into_iter();
+        let now = now.map(|its| Skill {
+            name: its.name,
+            about: its.about,
+            ..Skill::default()
+        });
+        let all: Vec<_> = self.skills.iter().cloned().chain(now).collect();
+        input(&spelled_in(content, &all, spell)).into()
     }
 
     async fn send(&self, handover: &str, content: &[Block], choice: &ModelChoice) -> Result<()> {
         let mut options = self.options.lock().await;
         let chosen = choose(&self.peer, &self.id, &mut options, choice).await;
         chosen.map_err(before_it_got_this)?;
+        let prompt = self.input(content);
         let mut state = self.state.lock().unwrap();
         state.was_stopped = false;
         state.asked_ms = now_ms();
-        self.ask(&mut state, handover, content, true)?;
+        self.ask(&mut state, handover, prompt, true)?;
         if let Some(outputs) = self.outputs.upgrade() {
             let _ = outputs.send(Output::Event(EventKind::TurnStarted));
         }
@@ -476,21 +489,16 @@ impl Session {
     }
 
     fn steer(&self, handover: &str, content: &[Block]) -> Result<()> {
+        let prompt = self.input(content);
         let mut state = self.state.lock().unwrap();
         if state.asked.is_empty() || state.was_stopped {
             return Err(SessionError::NotRunning);
         }
-        self.ask(&mut state, handover, content, false)
+        self.ask(&mut state, handover, prompt, false)
     }
 
-    fn ask(
-        &self,
-        state: &mut State,
-        handover: &str,
-        content: &[Block],
-        is_first: bool,
-    ) -> Result<()> {
-        let asked = json!({"sessionId": self.id, "prompt": self.input(content)});
+    fn ask(&self, state: &mut State, handover: &str, prompt: Value, is_first: bool) -> Result<()> {
+        let asked = json!({"sessionId": self.id, "prompt": prompt});
         let id = self.peer.request_in_order("session/prompt", asked)?;
         state.asked.push(Asked {
             id,
@@ -789,7 +797,7 @@ pub fn remove_hooks(settings: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_harness::skills::{BY_ITSELF, IN_A_PLUGIN};
+    use meh_harness::skills::IN_A_PLUGIN;
     use meh_proto::event::{Live, TurnEnd};
     use tokio::io::{
         AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines, ReadHalf, WriteHalf,
@@ -1034,9 +1042,12 @@ mod tests {
             has("acme-skills", "ship", ship),
             has("uncommitted", "mine", "---\nname: mine\n---\n"),
         ];
+        let project = folder.join("project");
+        let look = project.join(BY_ITSELF).join("look");
         let (mut agy, reader, writer) = wires();
         let options = Options {
             skills: given,
+            folder: project,
             ..options(None, choice("", None))
         };
         let start = Session::start(reader, writer, options);
@@ -1050,11 +1061,14 @@ mod tests {
         };
         let (session, ()) = tokio::join!(start, agys);
         let (session, _outputs) = session.unwrap();
+        std::fs::create_dir_all(&look).unwrap();
+        std::fs::write(look.join("SKILL.md"), "Added while it runs.").unwrap();
         for (said, hears) in [
             ("/ship it", "/acme-skills:ship it"),
             ("$acme-skills:ship it", "/acme-skills:ship it"),
             ("$uncommitted:mine", "/mine"),
             ("$plain", "/plain"),
+            ("$look at it", "/look at it"),
         ] {
             let input = session.input(&says(said));
             assert_eq!(input[0]["text"], hears, "{said}");
