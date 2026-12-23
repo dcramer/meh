@@ -43,6 +43,7 @@ pub struct Overview {
     on: Option<Listing>,
     since: Option<Instant>,
     is_held: bool,
+    is_away: bool,
     panels: LiveQueries<GetPanels>,
     newest: LiveQueries<ThingsIn>,
     all: LiveQueries<ThingsIn>,
@@ -125,6 +126,7 @@ impl Overview {
             let listed = board.index.threads.get(&on.thread);
             listed.is_some_and(|listed| !is_starting(listed))
         };
+        self.is_away = !is_looked_at;
         let on = self.on.as_ref().filter(|_| is_looked_at);
         let on = on.filter(has_started);
         if on.is_some() == self.is_held {
@@ -145,7 +147,7 @@ impl Overview {
     }
 
     pub fn news(&mut self, around: &Around) -> Option<Value> {
-        let on = self.on.as_ref()?;
+        let on = self.on.as_ref().filter(|_| !self.is_away)?;
         if let Some(screens) = around.screens {
             self.had = Some((on.thread, screens.to_vec()));
         }

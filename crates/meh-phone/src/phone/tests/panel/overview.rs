@@ -264,6 +264,23 @@ fn everything_it_showed_can_be_searched_and_comes_a_page_at_a_time() {
 }
 
 #[test]
+fn the_list_is_as_it_was_once_the_app_is_back() {
+    let mut its = listing();
+    its.lists(json!({"words": ""}));
+    its.has_things(&[drawn_at(2), drawn_at(3)]);
+    its.has_things(&[drawn_at(2), drawn_at(3)]);
+    its.on_screen(&[]);
+    let is_whole = |said: &Value| said["rows"].as_array().is_some_and(|rows| rows.len() == 2);
+    its.until(|said| said["heard"] == "things" && is_whole(said));
+    its.heard.clear();
+    its.ask(json!({"ask": "in_back"}));
+    its.hears_no_more("things");
+    its.ask(json!({"ask": "in_front"}));
+    let mut told = its.heard.iter().filter(|said| said["heard"] == "things");
+    assert!(told.all(is_whole), "{:?}", its.heard);
+}
+
+#[test]
 fn whats_new_has_a_dot_until_you_open_it_also_from_another_thread() {
     let mut its = listing();
     its.news(false);
