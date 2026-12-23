@@ -393,3 +393,6 @@ pub struct ItHeard {
 pub struct FilesOf {
     pub session: String,
 }
+
+#[cfg(test)]
+mod tests;
