@@ -160,6 +160,15 @@ impl Bench {
             .await
     }
 
+    async fn finds(&self, thread: ThreadId, arguments: Value) -> String {
+        let heard = || self.service.heard.lock().unwrap().len();
+        let before = heard();
+        let asked = json!({"name": "skill_list", "arguments": arguments});
+        let answer = self.ask(thread, "tools/call", asked).await.unwrap();
+        assert_eq!(heard(), before, "no server is asked for it");
+        text(&answer).to_owned()
+    }
+
     async fn gets(&self, thread: ThreadId, files: &[&str]) -> String {
         let (said, failed) = self.reads(thread, "tracker:triage", files).await;
         assert!(!failed, "{said}");
@@ -483,11 +492,20 @@ async fn an_agent_is_told_how_to_get_a_skill_only_if_it_began_without_it() {
     };
     assert!(!has_it(&folders));
     assert_eq!(told("$triage now"), None, "it's off");
+    let said = bench.finds(thread, json!({"search": "triage"})).await;
+    assert!(!said.contains("tracker"), "it's off: {said}");
+    let started = desk.worker().connector_names(thread).unwrap();
+    assert!(started.is_empty(), "no connector starts for it");
+    let tools = bench.tools(thread).await;
+    assert!(tools.contains(&"skill_list".to_owned()));
 
     bench.turns_on(tracker, URI).await;
     let said = told("$triage now").unwrap();
     assert!(said.contains(r#"{"skill":"tracker:triage"}"#), "{said}");
     assert_eq!(told("Sort the board"), None);
+    let said = bench.finds(thread, json!({"search": "sorts BOARD"})).await;
+    let entry = "From the connector Tracker:\n- tracker:triage: Sorts a board\n";
+    assert!(said.starts_with(entry), "since it began: {said}");
 
     let folders = desk.skills(thread).await;
     assert!(has_it(&folders));

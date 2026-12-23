@@ -43,6 +43,7 @@ pub struct Together {
     tools: Vec<Named>,
     prompts: Prompts,
     reads_skills: bool,
+    lists_skills: bool,
 }
 
 #[derive(Default)]
@@ -83,6 +84,7 @@ struct Called<'a> {
 
 impl Together {
     fn of(all: AllStarted, began_with: &mut Names, has_skills: bool) -> Self {
+        names::keep_ours(began_with);
         let AllStarted { all, locked_out } = all;
         let all: Vec<_> = all
             .into_iter()
@@ -131,6 +133,7 @@ impl Together {
             tools,
             prompts: Prompts::default(),
             reads_skills,
+            lists_skills: reads_skills && names::are_ours_kept(began_with),
         }
     }
 
@@ -141,8 +144,9 @@ impl Together {
             is["name"] = json!(tool.name);
             is
         });
-        let own = self.reads_skills.then(skills::tool);
-        json!({"tools": tools.chain(own).collect::<Vec<_>>()})
+        let reads = self.reads_skills.then(skills::tool);
+        let lists = self.lists_skills.then(skills::listed::tool);
+        json!({"tools": tools.chain(reads).chain(lists).collect::<Vec<_>>()})
     }
 
     fn called(&self, name: &Value) -> Result<Called<'_>, Refusal> {
@@ -297,6 +301,15 @@ impl Proxy {
         started
     }
 
+    fn calls_our_list(desk: &Desk, thread: ThreadId, method: &str, params: &Value) -> bool {
+        let is_so_called = method == "tools/call" && params["name"] == skills::listed::LIST;
+        is_so_called && {
+            let kept = desk.worker().connector_names(thread);
+            let kept = log_error("couldn't read a thread's connectors", kept);
+            kept.is_some_and(|kept| names::are_ours_kept(&kept))
+        }
+    }
+
     pub(super) async fn connectors(
         &self,
         desk: &Desk,
@@ -307,6 +320,9 @@ impl Proxy {
     ) -> Answer {
         if method == "ping" {
             return Ok(json!({}));
+        }
+        if Self::calls_our_list(desk, thread, method, &params) {
+            return Self::list_skills(desk, thread, &params);
         }
         let its = self.together(desk, thread).await;
         if let Some((method, key, address)) = LISTED.into_iter().find(|(name, ..)| *name == method)
@@ -528,6 +544,48 @@ mod tests {
             ..AllStarted::default()
         };
         Together::of(began, &mut Names::new(), false)
+    }
+
+    #[test]
+    fn a_connectors_tool_and_mehs_never_share_a_name_and_one_from_before_keeps_its_own() {
+        let connector = Connector {
+            name: "Skill".into(),
+            server: McpServer::Command {
+                command: "skill".into(),
+                args: vec![],
+                secrets: vec![],
+            },
+            used_in: UsedIn::default(),
+        };
+        let serving = Serving::connector(ConnectorId::made_at(1), &connector);
+        let named = |mut began_with: Names| {
+            let listed = Listed {
+                tools: vec![json!({"name": "list"}), json!({"name": "read"})],
+                fresh_for_ms: None,
+                skills: None,
+            };
+            let hello = json!({"capabilities": {"tools": {}}});
+            let learned = Learned::new(&serving, &hello, listed, None);
+            let began = AllStarted {
+                all: vec![(At::of(&serving), learned)],
+                ..AllStarted::default()
+            };
+            let tools = Together::of(began, &mut began_with, true).tools();
+            let tools = tools["tools"].as_array().unwrap().iter();
+            let names = tools.map(|tool| tool["name"].as_str().unwrap().to_owned());
+            (names.collect::<Vec<_>>(), began_with)
+        };
+        let (new, kept) = named(Names::new());
+        assert_eq!(
+            new,
+            ["skill-2_list", "skill-2_read", "skill_read", "skill_list"]
+        );
+        assert!(names::are_ours_kept(&kept));
+        let before = Names::from([("skill".to_owned(), serving.leads())]);
+        let (old, kept) = named(before);
+        let lists = old.iter().filter(|name| *name == "skill_list").count();
+        assert_eq!((&*old[0], lists), ("skill_list", 1), "{old:?}");
+        assert!(!names::are_ours_kept(&kept));
     }
 
     #[test]

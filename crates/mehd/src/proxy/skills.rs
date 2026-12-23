@@ -1,5 +1,6 @@
 mod answer;
 mod asked;
+pub mod listed;
 mod repository;
 mod wanted;
 
@@ -298,6 +299,13 @@ impl Proxy {
             Err(why) => (why, true),
         };
         Ok(json!({"content": [{"type": "text", "text": text}], "isError": is_error}))
+    }
+
+    pub(super) fn list_skills(desk: &Desk, thread: ThreadId, params: &Value) -> Answer {
+        let project = desk.worker().project(thread);
+        let project = project.map_err(|error| error.to_string())?;
+        let text = listed::told(&desk.skills_offered(project), &params["arguments"]);
+        Ok(json!({"content": [{"type": "text", "text": text}]}))
     }
 
     async fn reads_skill(

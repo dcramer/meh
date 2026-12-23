@@ -8,6 +8,8 @@ use std::collections::BTreeSet;
 const LONGEST: usize = 64 - "mcp__connectors_meh__".len();
 const LONGEST_CONNECTOR: usize = 20;
 const SUM: usize = 6;
+const OF_MEHS_TOOLS: &str = "skill";
+const MEH: &str = "meh";
 
 pub fn kept(connector: &str, leads: &str, began_with: &mut Names) -> String {
     let own = as_agents_know(connector);
@@ -17,6 +19,15 @@ pub fn kept(connector: &str, leads: &str, began_with: &mut Names) -> String {
     let name = all.find(free).expect("there's always another number");
     began_with.insert(name.clone(), leads.to_owned());
     name
+}
+
+pub fn keep_ours(began_with: &mut Names) {
+    let ours = began_with.entry(OF_MEHS_TOOLS.to_owned());
+    ours.or_insert_with(|| MEH.to_owned());
+}
+
+pub fn are_ours_kept(began_with: &Names) -> bool {
+    began_with.get(OF_MEHS_TOOLS).is_none_or(|it| it == MEH)
 }
 
 pub fn scheme(connector: &str) -> String {

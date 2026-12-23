@@ -317,7 +317,9 @@ async fn a_thread_anywhere_has_the_skills_you_picked_and_others_changes_wait() {
     assert_eq!(remote.desk.mcp_servers(thread), [CONNECTORS]);
     let since = remote.start("since").await;
     let tools = asks(&remote.desk, since, "tools/list", json!({})).await;
-    assert!(tools.contains("skill_read"), "also without a connector");
+    for tool in ["skill_read", "skill_list"] {
+        assert!(tools.contains(tool), "also without a connector: {tools}");
+    }
     let said = reads(&remote.desk, thread, "ship", &[]).await.unwrap();
     assert!(
         said.starts_with("From the repository acme/skills."),

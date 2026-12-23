@@ -52,7 +52,7 @@ impl Offered {
         }
     }
 
-    fn asked_for_as(&self) -> String {
+    pub fn asked_for_as(&self) -> String {
         match self {
             Self::Connector(its) => its.called(),
             Self::Repository(its) => format!("{}:{}", its.repository, its.name),
@@ -90,12 +90,15 @@ impl Offered {
         }
     }
 
-    fn about(&self) -> String {
-        let about = match self {
+    pub fn what_for(&self) -> &str {
+        match self {
             Self::Connector(its) => &its.is.about,
             Self::Repository(its) => &its.about,
-        };
-        for_agents_at_most(&format!("From {}. {about}", self.from()))
+        }
+    }
+
+    fn about(&self) -> String {
+        for_agents_at_most(&format!("From {}. {}", self.from(), self.what_for()))
     }
 
     fn shown(&self) -> Skill {
