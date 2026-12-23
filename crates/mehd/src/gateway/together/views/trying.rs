@@ -1,0 +1,304 @@
+use super::{
+    given::{Given, Of, Tried, where_a_trial_shows, who_tries},
+    host::{Clicks, asks_folder},
+    looking::{Ran, Runs, in_turn, line, look_at_panel, turns},
+};
+use crate::gateway::{
+    Gateway, Keep, Result, View,
+    components::{
+        extensions,
+        views::{self, Trial},
+    },
+    shared::{
+        access::Caller,
+        account::refused,
+        api::{ToThread, relayed, where_it_runs},
+    },
+};
+use crate::log_error;
+use meh_extensions::{Extension, Glance};
+use meh_link::api::{
+    threads::StopTrial,
+    views::{BeingTried, KeepTried, LookAtPanel, Saw, mark_of},
+};
+use meh_proto::{
+    extension::{self, InFolder, Kept, Package, own_id},
+    folder::Watched,
+    id::ThreadId,
+    ui::{Tab, View as Drawn},
+};
+use serde_json::{Value, json};
+
+type Said<T> = std::result::Result<T, String>;
+
+const CHANGED: &str = "it changed while you looked. Look again";
+
+pub struct Found {
+    pub thread: ThreadId,
+    pub trial: Trial,
+    pub newest: Said<Package>,
+    files: Vec<Watched>,
+}
+
+fn named_after(folder: &str) -> String {
+    own_id(folder.rsplit('/').next().unwrap_or(folder))
+}
+
+impl Found {
+    async fn reads(
+        (gateway, caller): (&Gateway, &Caller),
+        (thread, folder): (ThreadId, String),
+    ) -> Result<Self> {
+        let looks = |look| asks_folder(gateway, caller, thread, look);
+        let mut found = InFolder::look(&folder, looks).await?;
+        let files = std::mem::take(&mut found.read);
+        let newest = found.package();
+        let name = newest.as_ref().ok().and_then(|its| its.name().ok());
+        let extension = name.map_or_else(|| named_after(&folder), |name| own_id(&name));
+        let manifest = newest.as_ref().map(|its| its.manifest.clone());
+        let known = gateway.with(|core| {
+            let mut view = core.view();
+            let listed = view.index().threads.get(&thread);
+            let trying = listed.and_then(|its| its.summary.trying.clone());
+            let trying = trying.filter(|its| its.folder == folder);
+            let before = views::trial(&view, thread);
+            let trial = Trial {
+                extension,
+                manifest: manifest.unwrap_or_else(|_| {
+                    let before = before.as_ref().map(|its| its.manifest.clone());
+                    before.unwrap_or_default()
+                }),
+                since: trying.as_ref().map_or(0, |its| its.since),
+                good: before.and_then(|its| its.good),
+                folder,
+            };
+            if trying.is_some() {
+                views::tries(&mut view, thread, trial.clone());
+            }
+            trial
+        });
+        Ok(Self {
+            thread,
+            trial: known,
+            newest,
+            files,
+        })
+    }
+
+    pub async fn now(gateway: &Gateway, caller: &Caller, thread: ThreadId) -> Result<Option<Self>> {
+        let trying = gateway.with(|core| {
+            let listed = core.view().index().threads.get(&thread).cloned();
+            listed.and_then(|its| its.summary.trying)
+        });
+        match trying {
+            Some(trying) => {
+                let of = (thread, trying.folder);
+                Self::reads((gateway, caller), of).await.map(Some)
+            }
+            None => Ok(None),
+        }
+    }
+
+    fn older(&self) -> Option<&Package> {
+        let is_newest = |its: &&Package| self.newest.as_ref().is_ok_and(|now| now.is_same(its));
+        self.trial.good.as_ref().filter(|its| !is_newest(its))
+    }
+
+    fn given(&self, view: &View, package: Said<Package>, of: Of) -> Result<Given> {
+        let mark = package.as_ref().map(Package::mark).map_err(Clone::clone);
+        let from = mark_of(&(who_tries(&self.trial), mark));
+        let given = Given::tried(view, (self.thread, &self.trial), of)?;
+        let tried = Some(Tried {
+            thread: self.thread,
+            package,
+            files: self.files.clone(),
+        });
+        Ok(Given {
+            from,
+            tried,
+            ..given
+        })
+    }
+
+    pub fn versions(&self, gateway: &Gateway) -> Result<Vec<(Given, Of)>> {
+        gateway.with(|core| {
+            let view = core.view();
+            let of = where_a_trial_shows(&view, self.thread, &self.trial);
+            let all = [Some(self.newest.clone()), self.older().cloned().map(Ok)];
+            let all = all.into_iter().flatten();
+            all.map(|its| Ok((self.given(&view, its, of)?, of)))
+                .collect()
+        })
+    }
+
+    pub fn is_good(&self, gateway: &Gateway) {
+        let Ok(newest) = &self.newest else { return };
+        gateway.with(|core| {
+            let mut view = core.view();
+            if views::trial(&view, self.thread).is_some_and(|now| now.since == self.trial.since) {
+                let good = Some(newest.clone());
+                let trial = self.trial.clone();
+                views::tries(&mut view, self.thread, Trial { good, ..trial });
+            }
+        });
+    }
+}
+
+pub struct Rehearsed {
+    pub tab: Tab,
+    pub is: BeingTried,
+    pub drew: Said<String>,
+    pub watched: Vec<Watched>,
+}
+
+async fn runs_all(
+    (gateway, caller): (&Gateway, &Caller),
+    its: &Found,
+    watched: &mut Vec<Watched>,
+) -> Result<Said<(Option<Glance>, String)>> {
+    let package = its.newest.clone();
+    let package = match package {
+        Ok(package) => package,
+        Err(why) => return Ok(Err(why)),
+    };
+    let it = match Extension::tried(&package) {
+        Ok(it) => it,
+        Err(why) => return Ok(Err(why)),
+    };
+    let project = gateway.with(|core| {
+        let view = core.view();
+        where_it_runs(&view, its.thread)?;
+        Result::Ok(view.index().threads[&its.thread].project)
+    })?;
+    let runs = |of: Of| {
+        let given = gateway.with(|core| its.given(&core.view(), Ok(package.clone()), of))?;
+        let (gateway, caller) = (gateway.clone(), caller.clone());
+        let runs = Runs::loads(gateway, caller, given, Clicks::None)?;
+        runs.map_err(refused)
+    };
+    let beside = runs(Of::Thread(its.thread))?;
+    let Ran { said, trail } = beside.glances().await?;
+    watched.extend(trail.watched);
+    let glance = match said {
+        Ok(glance) => glance,
+        Err(why) => return Ok(Err(format!("glance: {why}"))),
+    };
+    let Ran { said, trail } = beside.draws(Of::Thread(its.thread), None).await?;
+    watched.extend(trail.watched);
+    let panel = match said {
+        Ok(drawn) => drawn.view,
+        Err(why) => return Ok(Err(why)),
+    };
+    let page = match it.is.page_of_a_project() {
+        None => None,
+        Some(_) => {
+            let of = Of::Project(project);
+            match runs(of)?.draws(of, None).await?.said {
+                Ok(drawn) => Some(drawn.view),
+                Err(why) if it.is.panel.is_some() => return Ok(Err(format!("page: {why}"))),
+                Err(why) => return Ok(Err(why)),
+            }
+        }
+    };
+    let line = glance.as_ref();
+    let drew = match (&it.is.panel, page) {
+        (Some(_), Some(page)) => json!({"overview": line, "panel": panel, "page": page}),
+        (None, Some(page)) => json!({ "page": page }),
+        (_, None) => json!({"overview": line, "panel": panel}),
+    };
+    Ok(Ok((glance, drew.to_string())))
+}
+
+pub async fn rehearse(gateway: &Gateway, caller: &Caller, its: &Found) -> Result<Rehearsed> {
+    let mut watched = its.files.clone();
+    let ran = runs_all((gateway, caller), its, &mut watched).await?;
+    if ran.is_ok() {
+        its.is_good(gateway);
+    }
+    let shown = its.newest.as_ref().ok().filter(|_| ran.is_ok());
+    let shown = shown.or(its.trial.good.as_ref());
+    let shown = shown.or(its.newest.as_ref().ok());
+    let it = shown.and_then(|package| Extension::tried(package).ok());
+    let extension = its.trial.extension.clone();
+    let named = it.as_ref().map(|it| it.is.tab().clone());
+    let (glance, drew) = match ran {
+        Ok((glance, drew)) => (glance, Ok(drew)),
+        Err(why) => (None, Err(why)),
+    };
+    let tab = Tab {
+        id: extension.clone(),
+        name: named.as_ref().map_or_else(
+            || extension::name_of(&extension).to_owned(),
+            |its| its.name.clone(),
+        ),
+        icon: named.map_or_else(|| "puzzle".to_owned(), |its| its.icon),
+        badge: glance.as_ref().and_then(|its| its.badge),
+        glance: glance.map(line),
+        ..Tab::default()
+    };
+    let is = BeingTried {
+        extension,
+        is: it.as_ref().and(shown).map(Kept::without_files),
+        program: it.and_then(|it| it.program).map(|its| its.words()),
+        problem: drew.as_ref().err().cloned(),
+    };
+    Ok(Rehearsed {
+        tab,
+        is,
+        drew,
+        watched,
+    })
+}
+
+pub async fn tries_extension(
+    gateway: Gateway,
+    caller: Caller,
+    thread: ThreadId,
+    folder: String,
+) -> Result<extension::Tried> {
+    let its = Found::reads((&gateway, &caller), (thread, folder)).await?;
+    let turn = turns(&gateway).for_a_look().await;
+    let work = move || async move { rehearse(&gateway, &caller, &its).await };
+    let Rehearsed { drew, watched, .. } = in_turn(turn, work).await?;
+    let (drew, problem) = match drew {
+        Ok(drew) => (Some(drew), None),
+        Err(why) => (None, Some(why)),
+    };
+    Ok(extension::Tried {
+        read: watched,
+        problem,
+        drew,
+    })
+}
+
+pub async fn reads_panel(
+    gateway: Gateway,
+    caller: Caller,
+    thread: ThreadId,
+    panel: String,
+) -> Result<String> {
+    let at = Some(Value::Null);
+    let asked = LookAtPanel { thread, panel, at };
+    match look_at_panel(gateway, caller, asked).await?.is {
+        Saw::View(view) => Ok(Drawn::in_words(&view)),
+        Saw::Failed(why) => Err(refused(why)),
+    }
+}
+
+pub async fn keep_tried(gateway: Gateway, caller: Caller, asked: KeepTried) -> Result<()> {
+    let KeepTried { thread, mark } = asked;
+    let its = Found::now(&gateway, &caller, thread).await?;
+    let its = its.ok_or_else(|| refused("nobody is trying it any more"))?;
+    let package = its.newest.map_err(refused)?;
+    if package.mark() != mark {
+        return Err(refused(CHANGED));
+    }
+    gateway.with(|core| {
+        core.act(&caller, Keep::ForSure, |step| {
+            extensions::keep_tried(step, package)
+        })
+    })?;
+    let stops = relayed::<_, ToThread>(gateway, caller, StopTrial { thread });
+    log_error("couldn't end a trial that was kept", stops.await);
+    Ok(())
+}

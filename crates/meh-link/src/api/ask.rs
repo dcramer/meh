@@ -13,6 +13,7 @@ use crate::{
     search,
 };
 use meh_proto::{
+    extension::Tried,
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
     known::Known,
     pr::{NewPr, PrChange, PrDetail, PrId},
@@ -95,6 +96,8 @@ requests! {
             #[serde(default)]
             cleaned: Option<Vec<CleanUp>>,
         } => ();
+        TryExtension { thread: ThreadId, folder: String } => Tried;
+        ReadPanel { thread: ThreadId, panel: String } => String;
         Describe;
         Commits;
         Finished;

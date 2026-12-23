@@ -7,16 +7,15 @@ use crate::{
     words::say,
     worker::WorkerError,
 };
-use meh_link::pairing::DeviceKind;
+use meh_link::{api::ask, pairing::DeviceKind};
 use meh_proto::{
     event::EventKind,
-    extension::{CODE, InFolder, MANIFEST, Package, Server, TYPES, Tried, is_name, own_id},
-    folder::{Look, Watched},
+    extension::{CODE, InFolder, MANIFEST, Package, Server, TYPES, is_name, own_id},
     id::{DeviceId, ThreadId},
 };
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::Path,
     sync::Mutex,
@@ -24,7 +23,6 @@ use std::{
 };
 use tokio::sync::Notify;
 
-const AN_APP_ANSWERS_WITHIN: Duration = Duration::from_secs(10);
 const LONGEST: usize = 6000;
 const LOOKS_AGAIN_AFTER: Duration = Duration::from_secs(1);
 pub const AGREED: &str = "tried";
@@ -76,8 +74,6 @@ impl Agreed {
 }
 
 pub struct Trials {
-    said: Mutex<HashMap<ThreadId, Tried>>,
-    news: Notify,
     agreed: Mutex<BTreeMap<ThreadId, Agreed>>,
     has_begun: Notify,
     changing: tokio::sync::Mutex<()>,
@@ -90,8 +86,6 @@ impl Trials {
             Some((thread, agreed?))
         });
         Self {
-            said: Mutex::default(),
-            news: Notify::new(),
             agreed: Mutex::new(agreed.collect()),
             has_begun: Notify::new(),
             changing: tokio::sync::Mutex::default(),
@@ -118,25 +112,6 @@ impl Trials {
         agreed
             .get(&thread)
             .is_some_and(|it| it.serving.name == name)
-    }
-
-    pub fn hear(&self, thread: ThreadId, tried: Tried) {
-        let short = |words: Option<String>| words.map(|it| shortened(&it));
-        let tried = Tried {
-            problem: short(tried.problem),
-            drew: short(tried.drew),
-            ..tried
-        };
-        self.said.lock().unwrap().insert(thread, tried);
-        self.news.notify_waiters();
-    }
-
-    fn forget(&self, thread: ThreadId) {
-        self.said.lock().unwrap().remove(&thread);
-    }
-
-    fn of(&self, thread: ThreadId) -> Option<Tried> {
-        self.said.lock().unwrap().get(&thread).cloned()
     }
 }
 
@@ -191,52 +166,18 @@ impl Desk {
     }
 
     async fn how_it_went(&self, thread: ThreadId, folder: &str) -> problem::Result<String> {
-        let answer = self.current_answer(thread, folder);
-        let Ok(tried) = tokio::time::timeout(AN_APP_ANSWERS_WITHIN, answer).await else {
-            return Ok(
-                "It hasn't run: nobody has this thread open in an app. It shows up once \
-                       somebody does, so carry on."
-                    .to_owned(),
-            );
-        };
+        let folder = folder.to_owned();
+        let tried = self.ask(ask::TryExtension { thread, folder }).await;
+        let tried = tried.map_err(|why| Problem::from(format!("it hasn't run: {}", why.words)))?;
         if let Some(problem) = tried.problem {
-            return Err(Problem::from(problem));
+            return Err(Problem::from(shortened(&problem)));
         }
-        Ok(format!(
-            "It works. It drew: {}",
-            tried.drew.unwrap_or_default()
-        ))
-    }
-
-    async fn current_answer(&self, thread: ThreadId, folder: &str) -> Tried {
-        let trials = &self.0.trials;
-        loop {
-            let news = trials.news.notified();
-            tokio::pin!(news);
-            news.as_mut().enable();
-            if let Some(tried) = trials.of(thread)
-                && is_about(&tried, folder)
-                && self.is_as_it_was(thread, &tried.read).await
-            {
-                return tried;
-            }
-            news.await;
-        }
-    }
-
-    async fn is_as_it_was(&self, thread: ThreadId, read: &[Watched]) -> bool {
-        for it in read {
-            let now = self.look_in_folder(thread, it.look.clone()).await;
-            if !now.is_ok_and(|now| now.stamp == it.stamp) {
-                return false;
-            }
-        }
-        true
+        let drew = shortened(&tried.drew.unwrap_or_default());
+        Ok(format!("It works. It drew: {drew}"))
     }
 
     pub async fn stop_trying(&self, thread: ThreadId) -> Result<(), WorkerError> {
         let _changing = self.0.trials.changing.lock().await;
-        self.0.trials.forget(thread);
         if self.worker().summary(thread)?.trying.is_some() {
             let over = EventKind::Trying {
                 folder: None,
@@ -404,14 +345,6 @@ impl Desk {
     }
 }
 
-fn is_about(tried: &Tried, folder: &str) -> bool {
-    [MANIFEST, CODE].iter().all(|file| {
-        let path = format!("{folder}/{file}");
-        let look = Look::Read { path };
-        tried.read.iter().any(|it| it.look == look)
-    })
-}
-
 #[derive(Debug, PartialEq, Eq)]
 enum Made {
     Already,
@@ -497,25 +430,5 @@ mod tests {
             let why = make(&tree, folder, "coverage", None).unwrap_err();
             assert!(why.starts_with("that's outside"), "{folder}: {why}");
         }
-    }
-
-    fn tried(folder: &str) -> Tried {
-        let read = [MANIFEST, CODE].map(|file| Watched {
-            look: Look::Read {
-                path: format!("{folder}/{file}"),
-            },
-            stamp: String::new(),
-        });
-        Tried {
-            read: read.into(),
-            problem: None,
-            drew: None,
-        }
-    }
-
-    #[test]
-    fn an_answer_is_about_one_folder() {
-        assert!(is_about(&tried("a"), "a"));
-        assert!(!is_about(&tried("a"), "b"));
     }
 }

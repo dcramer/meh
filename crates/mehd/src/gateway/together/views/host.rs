@@ -50,6 +50,18 @@ pub fn is_lost(error: &GatewayError) -> bool {
     error.is_off() || matches!(error, GatewayError::TooSlow(_))
 }
 
+pub async fn asks_folder(
+    gateway: &Gateway,
+    caller: &Caller,
+    thread: ThreadId,
+    look: Look,
+) -> Result<Seen> {
+    let device = gateway.with(|core| where_it_runs(&core.view(), thread))?;
+    let what = order::Thread::new(thread, for_thread::LookInFolder { look }).into();
+    let told = tells(gateway, caller, device, what, LOOKS_WITHIN);
+    Ok(read::<for_thread::LookInFolder>(told.await?)?)
+}
+
 pub struct Host {
     pub gateway: Gateway,
     pub caller: Caller,
@@ -126,12 +138,7 @@ impl Host {
         let thread = self
             .thread
             .ok_or_else(|| account::refused("a page has no files"))?;
-        let device = self
-            .gateway
-            .with(|core| where_it_runs(&core.view(), thread))?;
-        let what = order::Thread::new(thread, for_thread::LookInFolder { look }).into();
-        let told = tells(&self.gateway, &self.caller, device, what, LOOKS_WITHIN);
-        Ok(read::<for_thread::LookInFolder>(told.await?)?)
+        asks_folder(&self.gateway, &self.caller, thread, look).await
     }
 
     pub fn left(&self) -> Trail {

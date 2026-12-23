@@ -1230,13 +1230,7 @@ impl Desk {
             ForThread::LookInFolder(look) => {
                 answer(look, |its| self.look_in_folder(thread, its.look)).await
             }
-            ForThread::SayTried(said) => {
-                answer(said, async |said| {
-                    self.0.trials.hear(thread, said.tried);
-                    fine(())
-                })
-                .await
-            }
+            ForThread::SayTried(said) => answer(said, async |_| fine(())).await,
             ForThread::WatchFolder(watch) => {
                 answer(watch, |its| self.watch_folder(thread, its.watched)).await
             }

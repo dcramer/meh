@@ -5,9 +5,11 @@ mod in_settings;
 mod looking;
 #[cfg(test)]
 mod tests;
+mod trying;
 mod waiting;
 
 use crate::gateway::shared::api::Routes;
+pub use trying::{reads_panel, tries_extension};
 
 pub fn routes() -> Routes {
     Routes::default()
@@ -18,4 +20,5 @@ pub fn routes() -> Routes {
         .on(clicking::click_in_panel)
         .on(clicking::click_in_settings)
         .on(waiting::wait_for_views)
+        .on(trying::keep_tried)
 }

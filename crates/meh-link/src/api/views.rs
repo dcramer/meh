@@ -75,7 +75,7 @@ impl State {
     }
 
     pub fn views(&self, drawings: &BTreeMap<String, String>) -> Vec<Place> {
-        let on = self.extensions.iter().filter(|(id, _)| self.has_on(id));
+        let on = self.extensions.iter().filter(|(id, _)| self.shows(id));
         let known = on.filter_map(|(id, kept)| {
             let ours = ours_in(&kept.manifest).ok();
             Some((id, kept, ours.filter(|ours| ours.api <= API)?))
@@ -140,8 +140,29 @@ pub struct Panels {
     pub tabs: Vec<Tab>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub is_away: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tried: Option<BeingTried>,
     pub as_of: String,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BeingTried {
+    pub extension: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is: Option<Kept>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct KeepTried {
+    pub thread: ThreadId,
+    pub mark: String,
+}
+
+endpoint!(KeepTried: POST "/v2/threads/{thread}/trial/keep" (thread), Admin => ());
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct LookAtPanel {

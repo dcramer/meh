@@ -10,6 +10,7 @@ use crate::{
 };
 use meh_link::api::views::{Did, mark_of};
 use meh_proto::{
+    extension::Package,
     folder::Watched,
     id::{ClickId, DeviceId, ThreadId},
 };
@@ -27,6 +28,7 @@ use tokio::{
 const AT_ONCE: usize = 4;
 const LEFT_FOR_CLICKS: usize = 1;
 const MOST_KNOWN: usize = 1024;
+const MOST_TRIED: usize = 32;
 const MOST_RECEIPTS: usize = 4096;
 const KEPT_FOR_MS: u64 = 60 * 60 * 1000;
 
@@ -116,12 +118,22 @@ impl Turns {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Trial {
+    pub extension: String,
+    pub manifest: Arc<str>,
+    pub folder: String,
+    pub since: u64,
+    pub good: Option<Package>,
+}
+
 #[derive(Default)]
 pub struct State {
     pub turns: Turns,
     pub clicking: OneAtATime<ClickId>,
     receipts: BTreeMap<ClickId, Receipt>,
     watches: BTreeMap<(ThreadId, String), Weak<Watch>>,
+    trials: BTreeMap<ThreadId, Trial>,
     known: HashMap<String, Arc<RestsOn>>,
     oldest: VecDeque<String>,
 }
@@ -149,6 +161,31 @@ impl State {
 
 pub fn knows(view: &mut View, as_of: &str, its: RestsOn) {
     view.mine_mut::<State>().knows(as_of, its);
+}
+
+pub fn trial(view: &View, thread: ThreadId) -> Option<Trial> {
+    let its = view.mine::<State>().trials.get(&thread)?;
+    let trying = view.index().threads.get(&thread)?.summary.trying.as_ref()?;
+    let is_it = (&trying.folder, trying.since) == (&its.folder, its.since);
+    is_it.then(|| its.clone())
+}
+
+pub fn tries(view: &mut View, thread: ThreadId, its: Trial) {
+    let threads = &view.index().threads;
+    let is_over = |id: &ThreadId| {
+        let listed = threads.get(id);
+        listed.is_none_or(|listed| listed.summary.trying.is_none())
+    };
+    let over: Vec<_> = {
+        let all = view.mine::<State>().trials.keys();
+        all.filter(|id| is_over(id)).copied().collect()
+    };
+    let trials = &mut view.mine_mut::<State>().trials;
+    over.iter().for_each(|id| drop(trials.remove(id)));
+    if trials.len() >= MOST_TRIED && !trials.contains_key(&thread) {
+        trials.pop_first();
+    }
+    trials.insert(thread, its);
 }
 
 pub fn rests_on(view: &View, as_of: &str) -> Option<Arc<RestsOn>> {

@@ -1,21 +1,25 @@
 use super::host::SignedIn;
 use crate::gateway::{
     Result, View,
-    components::{extensions, views::Now},
+    components::{
+        extensions,
+        views::{self, Now, Trial},
+    },
     shared::{access::Caller, account, api::where_it_runs},
 };
-use meh_extensions::{Account, InAccount, Project, SendsTo, Thread, ThreadInList};
+use meh_extensions::{Account, Extension, InAccount, Project, SendsTo, Thread, ThreadInList};
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{
-        Scope,
+        Listed, Scope,
         extensions::GetAccountUser,
         threads_below, threads_in,
         views::{GetPanels, Inside, PageOf, What, mark_of},
     },
 };
 use meh_proto::{
-    extension::{ExtensionId, Package, scopes_in},
+    extension::{ExtensionId, Package, ours_in, scopes_in},
+    folder::Watched,
     id::{ProjectId, ThreadId},
     pr::PULL_REQUEST_PANEL,
     ui::TERMINAL_PANEL,
@@ -59,9 +63,18 @@ pub enum About {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct Tried {
+    pub thread: ThreadId,
+    pub package: std::result::Result<Package, String>,
+    pub files: Vec<Watched>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Given {
     pub id: String,
     pub from: String,
+    pub who: String,
+    pub tried: Option<Tried>,
     pub about: About,
     pub listed: Vec<ThreadInList>,
     pub signed_in: Option<SignedIn>,
@@ -72,12 +85,59 @@ fn isnt_there(id: &str) -> Failure {
     Failure::new(FailureKind::Gone, format!("{name} shows nothing here"))
 }
 
+pub fn who_tries(trial: &Trial) -> String {
+    mark_of(&("tries", &trial.folder, trial.since))
+}
+
+pub fn is_only_a_page(manifest: &str) -> bool {
+    ours_in(manifest).is_ok_and(|ours| ours.panel.is_none() && ours.page_of_a_project().is_some())
+}
+
 impl Given {
     pub fn now(view: &View, id: &str, of: Of) -> Result<Self> {
-        let index = view.index();
-        let state = &index.state;
+        let state = &view.index().state;
         let from = state.who_answers(id, of.inside());
         let from = from.ok_or_else(|| isnt_there(id))?;
+        let kept = state.extensions.get(id);
+        let manifest = kept.map(|kept| &*kept.manifest).unwrap_or_default();
+        Self::that(view, (id, manifest, from), of)
+    }
+
+    pub fn tried(view: &View, (thread, trial): (ThreadId, &Trial), of: Of) -> Result<Self> {
+        let who = who_tries(trial);
+        Self::that(view, (&trial.extension, &trial.manifest, who), of).map(|its| Self {
+            tried: Some(Tried {
+                thread,
+                package: Err("it hasn't been read yet".to_owned()),
+                files: vec![],
+            }),
+            ..its
+        })
+    }
+
+    pub fn is_still(&self, view: &View, of: Of) -> bool {
+        match &self.tried {
+            Some(its) => {
+                let trial = views::trial(view, its.thread);
+                trial.is_some_and(|trial| who_tries(&trial) == self.who)
+            }
+            None => {
+                let from = view.index().state.who_answers(&self.id, of.inside());
+                from.as_ref() == Some(&self.from)
+            }
+        }
+    }
+
+    pub fn it(&self, view: &View) -> Result<std::result::Result<Extension, String>> {
+        Ok(match &self.tried {
+            Some(its) => its.package.clone().and_then(|its| Extension::tried(&its)),
+            None => Extension::kept(&self.id, &package(view, &self.id)?),
+        })
+    }
+
+    fn that(view: &View, (id, manifest, from): (&str, &str, String), of: Of) -> Result<Self> {
+        let index = view.index();
+        let state = &index.state;
         let (about, listed) = match of {
             Of::Thread(thread) => {
                 where_it_runs(view, thread)?;
@@ -101,15 +161,15 @@ impl Given {
             }),
             _ => None,
         };
-        let lists = state.extensions.get(id);
-        let lists = lists.and_then(|kept| scopes_in(&kept.manifest).ok());
-        let listed = match lists.is_some_and(|scopes| scopes.threads) {
+        let listed = match scopes_in(manifest).is_ok_and(|scopes| scopes.threads) {
             true => ThreadInList::those(listed, &index.threads),
             false => vec![],
         };
         Ok(Self {
             id: id.to_owned(),
+            who: from.clone(),
             from,
+            tried: None,
             about,
             listed,
             signed_in,
@@ -124,7 +184,7 @@ impl Given {
             About::Project(its) => json!(its),
             About::Account(its) => json!(its),
         };
-        mark_of(&(&self.from, about, &self.listed))
+        mark_of(&(&self.who, about, &self.listed))
     }
 }
 
@@ -148,12 +208,21 @@ pub fn tabs(view: &View, caller: &Caller, asked: &GetPanels) -> Result<Tabs> {
     let state = &view.index().state;
     let has_mehs = view.may(caller, Scope::Admin) && MEHS_OWN.into_iter().any(is_wanted);
     let all = state.views(&BTreeMap::new()).into_iter();
-    let all = all.filter(|its| its.inside == Inside::Thread && is_wanted(&its.extension));
+    let trial = views::trial(view, thread);
+    let is_tried = |id: &str| trial.as_ref().is_some_and(|its| its.extension == id);
+    let all = all.filter(|its| {
+        let id = &its.extension;
+        its.inside == Inside::Thread && is_wanted(id) && !is_tried(id)
+    });
     let given = all.map(|its| Given::now(view, &its.extension, Of::Thread(thread)));
-    let given: Vec<_> = given.collect::<Result<_>>()?;
+    let mut given: Vec<_> = given.collect::<Result<_>>()?;
+    if let Some(trial) = trial.as_ref().filter(|its| is_wanted(&its.extension)) {
+        given.push(Given::tried(view, (thread, trial), Of::Thread(thread))?);
+    }
+    let is_trying = index_of(view, thread).is_some_and(|its| its.summary.trying.is_some());
     let marks: Vec<_> = given.iter().map(Given::mark).collect();
     let now = Now {
-        given: mark_of(&(is_away, has_mehs, marks)),
+        given: mark_of(&(is_away, has_mehs, is_trying, marks)),
         seq: has_mehs.then(|| seq(view, thread)),
     };
     Ok(Tabs {
@@ -164,9 +233,20 @@ pub fn tabs(view: &View, caller: &Caller, asked: &GetPanels) -> Result<Tabs> {
     })
 }
 
+fn index_of<'a>(view: &'a View, thread: ThreadId) -> Option<&'a Listed> {
+    view.index().threads.get(&thread)
+}
+
 fn seq(view: &View, thread: ThreadId) -> u64 {
-    let its = view.index().threads.get(&thread);
-    its.map_or(0, |its| its.summary.seq)
+    index_of(view, thread).map_or(0, |its| its.summary.seq)
+}
+
+pub fn where_a_trial_shows(view: &View, thread: ThreadId, trial: &Trial) -> Of {
+    let project = index_of(view, thread).map(|its| its.project);
+    match project.filter(|_| is_only_a_page(&trial.manifest)) {
+        Some(project) => Of::Project(project),
+        None => Of::Thread(thread),
+    }
 }
 
 pub fn now_of_mehs(view: &View, thread: ThreadId) -> Result<Now> {
@@ -184,7 +264,17 @@ pub fn now(view: &View, caller: &Caller, what: &What) -> Result<Now> {
         What::Panel(its) => (&its.panel, Of::Thread(its.thread)),
         What::Page(its) => (&its.extension, its.of.into()),
     };
-    let given = Given::now(view, id, of)?.mark();
+    let trial = match of {
+        Of::Thread(thread) => views::trial(view, thread).map(|trial| (thread, trial)),
+        _ => None,
+    };
+    let given = match trial.filter(|(_, trial)| trial.extension == *id) {
+        Some((thread, trial)) => {
+            let of = where_a_trial_shows(view, thread, &trial);
+            Given::tried(view, (thread, &trial), of)?.mark()
+        }
+        None => Given::now(view, id, of)?.mark(),
+    };
     Ok(Now { given, seq: None })
 }
 

@@ -99,6 +99,8 @@ impl Rights<'_> {
             },
             Ask::Start(its) => self.may_start(&its.start),
             Ask::Thread(its) => self.may_tell(its),
+            Ask::TryExtension(its) => only_if(self.runs(its.thread), NOT_ITS_OWN),
+            Ask::ReadPanel(its) => only_if(self.runs(its.thread), NOT_ITS_OWN),
             Ask::Describe(its) => self.may_reach(its.thread),
             Ask::Commits(its) => self.may_reach(its.thread),
             Ask::Finished(its) => {

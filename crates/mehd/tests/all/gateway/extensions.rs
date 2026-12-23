@@ -9,7 +9,7 @@ use meh_link::{
     client::Stream,
 };
 use meh_proto::{
-    extension::{CODE, Fix, InFolder, Kept, MANIFEST, Package, SERVERS, Tried, Works},
+    extension::{CODE, Fix, InFolder, Kept, MANIFEST, Package, SERVERS, Works},
     ui::View,
 };
 use mehd::{
@@ -24,7 +24,8 @@ const TOY: &str = "own:toy";
 fn package(server: &str) -> Package {
     let its = json!({"command": "node", "args": ["${PLUGIN_ROOT}/toy.mjs"]});
     let servers = json!({"mcpServers": {"toy": its}}).to_string();
-    let manifest = json!({"name": "toy", "extensions": {"tools.meh": {"api": 1}}});
+    let its_api = json!({"tools.meh": {"api": 2, "name": "Toy", "icon": "box"}});
+    let manifest = json!({"name": "toy", "description": "A toy", "extensions": its_api});
     Package {
         files: [
             (SERVERS.to_owned(), servers.into()),
@@ -1068,18 +1069,6 @@ impl Trial {
     }
 
     async fn says_it_works(&self) -> String {
-        let read = self.in_the_app().await.read;
-        let tried = Tried {
-            read,
-            problem: None,
-            drew: Some("a toy".into()),
-        };
-        let thread = self.thread;
-        self.remote
-            .app
-            .ask(SayTried { thread, tried })
-            .await
-            .unwrap();
         let tried = self.remote.desk.try_extension(self.thread, "panels/toy");
         tried.await.unwrap()
     }

@@ -1,6 +1,7 @@
 use super::{
-    given::{About, Given, Of, is_mehs, now_of_mehs, package, tabs},
+    given::{About, Given, Of, is_mehs, now_of_mehs, tabs},
     host::{Clicks, Host, Trail, is_lost},
+    trying::{Found, Rehearsed, rehearse},
 };
 use crate::gateway::{
     Gateway, Result,
@@ -18,9 +19,9 @@ use meh_link::{
         Scope, for_thread, order,
         views::{GetPanels, LookAtPage, LookAtPanel, LookAtSettings, Looked, Panels, Saw, mark_of},
     },
-    shared::State,
 };
 use meh_proto::{
+    extension::is_own,
     folder::Watched,
     id::ThreadId,
     pr::PULL_REQUEST_PANEL,
@@ -71,9 +72,9 @@ where
     done.map_err(|error| refused(error.to_string()))?
 }
 
-struct Ran<T> {
-    said: std::result::Result<T, String>,
-    trail: Trail,
+pub struct Ran<T> {
+    pub said: std::result::Result<T, String>,
+    pub trail: Trail,
 }
 
 pub struct Runs {
@@ -83,9 +84,16 @@ pub struct Runs {
 }
 
 impl Runs {
-    pub fn loads(gateway: Gateway, caller: Caller, given: Given, clicks: Clicks) -> Result<Self> {
-        let package = gateway.with(|core| package(&core.view(), &given.id))?;
-        let it = Extension::kept(&given.id, &package).map_err(refused)?;
+    pub fn loads(
+        gateway: Gateway,
+        caller: Caller,
+        given: Given,
+        clicks: Clicks,
+    ) -> Result<std::result::Result<Self, String>> {
+        let it = match gateway.with(|core| given.it(&core.view()))? {
+            Ok(it) => it,
+            Err(why) => return Ok(Err(why)),
+        };
         let thread = match &given.about {
             About::Thread(its) => Some(its.id),
             About::Project(_) | About::Account(_) => None,
@@ -99,7 +107,7 @@ impl Runs {
             trail: Mutex::default(),
             clicks,
         };
-        Ok(Self { it, given, host })
+        Ok(Ok(Self { it, given, host }))
     }
 
     pub fn left(&self) -> Result<Trail> {
@@ -107,7 +115,7 @@ impl Runs {
         trail.lost.take().map_or(Ok(trail), Err)
     }
 
-    async fn draws(&self, of: Of, at: Option<Value>) -> Result<Ran<Drawn>> {
+    pub async fn draws(&self, of: Of, at: Option<Value>) -> Result<Ran<Drawn>> {
         let answers = |ask| self.host.answer(ask);
         let from_the_start = || at.clone().unwrap_or_default();
         let said = match &self.given.about {
@@ -140,7 +148,7 @@ impl Runs {
         Ok(Ran { said, trail })
     }
 
-    async fn glances(&self) -> Result<Ran<Option<Said>>> {
+    pub async fn glances(&self) -> Result<Ran<Option<Said>>> {
         let About::Thread(its) = &self.given.about else {
             return Err(refused("only a panel has a line in the overview"));
         };
@@ -150,24 +158,69 @@ impl Runs {
     }
 }
 
-pub fn is_still_from(state: &State, given: &Given, of: Of) -> bool {
-    state.who_answers(&given.id, of.inside()).as_ref() == Some(&given.from)
+pub async fn versions(
+    gateway: &Gateway,
+    caller: &Caller,
+    id: &str,
+    of: Of,
+) -> Result<Vec<(Given, Of)>> {
+    let tried = match of {
+        Of::Thread(thread) if is_own(id) => Found::now(gateway, caller, thread).await?,
+        _ => None,
+    };
+    match tried.filter(|its| its.trial.extension == id) {
+        Some(its) => its.versions(gateway),
+        None => {
+            let given = gateway.with(|core| Given::now(&core.view(), id, of))?;
+            Ok(vec![(given, of)])
+        }
+    }
 }
 
 async fn looks(
     gateway: Gateway,
     caller: Caller,
-    asked: impl Serialize + Send + 'static,
+    asked: impl Serialize + Clone + Send + 'static,
     id: String,
     of: Of,
     at: Option<Value>,
 ) -> Result<Looked> {
-    let given = gateway.with(|core| Given::now(&core.view(), &id, of))?;
+    let versions = versions(&gateway, &caller, &id, of).await?;
+    let mut failed = None;
+    for (given, of) in versions {
+        let looked = looks_at(
+            (gateway.clone(), caller.clone()),
+            asked.clone(),
+            (given, of),
+            at.clone(),
+        );
+        let looked = looked.await?;
+        match looked.is {
+            Saw::View(_) => return Ok(looked),
+            Saw::Failed(_) => failed.get_or_insert(looked),
+        };
+    }
+    failed.ok_or_else(|| refused("it shows nothing"))
+}
+
+async fn looks_at(
+    (gateway, caller): (Gateway, Caller),
+    asked: impl Serialize + Send + 'static,
+    (given, of): (Given, Of),
+    at: Option<Value>,
+) -> Result<Looked> {
     let its = (gateway.clone(), given.clone());
     let work = move || async move {
-        let runs = Runs::loads(its.0, caller, its.1, Clicks::None)?;
-        let Ran { said, trail } = runs.draws(of, at).await?;
-        let given = runs.given.mark();
+        let given = its.1.mark();
+        let files = its.1.tried.as_ref().map(|its| its.files.clone());
+        let Ran { said, mut trail } = match Runs::loads(its.0, caller, its.1, Clicks::None)? {
+            Ok(runs) => runs.draws(of, at).await?,
+            Err(why) => Ran {
+                said: Err(why),
+                trail: Trail::default(),
+            },
+        };
+        trail.watched.extend(files.unwrap_or_default());
         let as_of = mark_of(&(asked, &given, &trail.watched, trail.read));
         let rests_on = RestsOn {
             now: Now { given, seq: None },
@@ -179,7 +232,7 @@ async fn looks(
     let (said, rests_on, as_of) = in_turn(turn, work).await?;
     gateway.with(|core| {
         let mut view = core.view();
-        if !is_still_from(&view.index().state, &given, of) {
+        if !given.is_still(&view, of) {
             return Err(refused("that changed meanwhile. Look again"));
         }
         views::knows(&mut view, &as_of, rests_on);
@@ -269,6 +322,15 @@ pub async fn look_at_settings(
     looks(gateway, caller, asked, id, Of::Settings, at).await
 }
 
+pub fn line(it: Said) -> Glance {
+    Glance {
+        says: it.says,
+        more: it.more,
+        counts: it.counts,
+        failed: it.failed,
+    }
+}
+
 struct Glanced {
     tab: Tab,
     watched: Vec<Watched>,
@@ -276,6 +338,7 @@ struct Glanced {
 
 async fn glances_at(gateway: Gateway, caller: Caller, given: Given) -> Result<Glanced> {
     let runs = Runs::loads(gateway, caller, given, Clicks::None)?;
+    let runs = runs.map_err(refused)?;
     let Ran { said, trail } = runs.glances().await?;
     let glance = said.unwrap_or_else(|why| {
         tracing::warn!(meh.panel = runs.given.id, "couldn't glance: {why}");
@@ -287,12 +350,7 @@ async fn glances_at(gateway: Gateway, caller: Caller, given: Given) -> Result<Gl
         name: its.name.clone(),
         icon: its.icon.clone(),
         badge: glance.as_ref().and_then(|glance| glance.badge),
-        glance: glance.map(|it| Glance {
-            says: it.says,
-            more: it.more,
-            counts: it.counts,
-            failed: it.failed,
-        }),
+        glance: glance.map(line),
         ..Tab::default()
     };
     let watched = trail.watched;
@@ -309,6 +367,15 @@ async fn mehs_tabs(gateway: &Gateway, caller: &Caller, asked: &GetPanels) -> Res
 }
 
 pub async fn get_panels(gateway: Gateway, caller: Caller, asked: GetPanels) -> Result<Panels> {
+    let thread = asked.thread;
+    let is_there = gateway.with(|core| {
+        let view = core.view();
+        Result::Ok(view.is_linked(where_it_runs(&view, thread)?))
+    })?;
+    let tried = match is_there {
+        true => Found::now(&gateway, &caller, thread).await?,
+        false => None,
+    };
     let its = gateway.with(|core| tabs(&core.view(), &caller, &asked))?;
     if its.is_away {
         let as_of = mark_of(&(&asked, &its.now.given));
@@ -317,6 +384,7 @@ pub async fn get_panels(gateway: Gateway, caller: Caller, asked: GetPanels) -> R
         return Ok(Panels {
             tabs: vec![],
             is_away: true,
+            tried: None,
             as_of,
         });
     }
@@ -327,7 +395,16 @@ pub async fn get_panels(gateway: Gateway, caller: Caller, asked: GetPanels) -> R
     let runs = (gateway.clone(), caller);
     let work = move || async move {
         let mut all = vec![];
+        let mut is_tried = None;
         for given in its.given {
+            if let Some(found) = tried.as_ref().filter(|_| given.tried.is_some()) {
+                let Rehearsed {
+                    tab, is, watched, ..
+                } = rehearse(&runs.0, &runs.1, found).await?;
+                all.push(Glanced { tab, watched });
+                is_tried = Some(is);
+                continue;
+            }
             let id = given.id.clone();
             match glances_at(runs.0.clone(), runs.1.clone(), given).await {
                 Ok(glanced) => all.push(glanced),
@@ -335,10 +412,10 @@ pub async fn get_panels(gateway: Gateway, caller: Caller, asked: GetPanels) -> R
                 Err(error) => tracing::warn!(meh.panel = id, "couldn't glance: {error}"),
             }
         }
-        Ok(all)
+        Ok((all, is_tried))
     };
     let turn = turns(&gateway).for_a_look().await;
-    let glanced = in_turn(turn, work).await?;
+    let (glanced, tried) = in_turn(turn, work).await?;
     let mut watched = vec![];
     for its in glanced {
         watched.extend(its.watched);
@@ -346,12 +423,13 @@ pub async fn get_panels(gateway: Gateway, caller: Caller, asked: GetPanels) -> R
     }
     let place = |tab: &Tab| ORDER.iter().position(|id| *id == tab.id);
     tabs.sort_by_key(|tab| place(tab).unwrap_or(ORDER.len()));
-    let as_of = mark_of(&(&asked, &its.now.given, &tabs, &watched));
+    let as_of = mark_of(&(&asked, &its.now.given, &tabs, &tried, &watched));
     let now = its.now;
     gateway.with(|core| views::knows(&mut core.view(), &as_of, RestsOn { now, watched }));
     Ok(Panels {
         tabs,
         is_away: false,
+        tried,
         as_of,
     })
 }

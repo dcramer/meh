@@ -2,7 +2,7 @@ use super::{
     given::{About, Given, Of},
     host::Clicks,
     in_settings::InSettings,
-    looking::{Runs, in_turn, is_mehs_own, is_still_from, look_at_panel, look_at_settings, turns},
+    looking::{Runs, in_turn, is_mehs_own, look_at_panel, look_at_settings, turns, versions},
 };
 use crate::{
     gateway::{
@@ -138,12 +138,10 @@ async fn in_an_extensions(
         action: about,
         at,
     } = asked;
-    let of = Of::Thread(thread);
-    let given = gateway.with(|core| Given::now(&core.view(), &panel, of));
-    let given = match given {
-        Ok(given) if given.from == from => given,
-        Ok(_) => return Ok(Did::Changed),
-        Err(error) => return Err(error),
+    let versions = versions(&gateway, &caller, &panel, Of::Thread(thread)).await?;
+    let seen = versions.into_iter().find(|(given, _)| given.from == from);
+    let Some((given, of)) = seen else {
+        return Ok(Did::Changed);
     };
     let Action { does, about } = match action(about) {
         Ok(action) => action,
@@ -153,6 +151,7 @@ async fn in_an_extensions(
     let runs = (gateway.clone(), caller.clone(), given.clone(), said.clone());
     let work = move || async move {
         let runs = Runs::loads(runs.0, runs.1, runs.2, Clicks::InPanel(runs.3))?;
+        let runs = runs.map_err(refused)?;
         let About::Thread(its) = &runs.given.about else {
             return Err(refused("only a panel has buttons"));
         };
@@ -176,7 +175,7 @@ async fn in_an_extensions(
         but: None,
     };
     let did = gateway.with(|core| {
-        if !is_still_from(&core.view().index().state, &given, of) {
+        if !given.is_still(&core.view(), of) {
             return Ok(None);
         }
         let keeps = |step: &mut crate::gateway::Step, thread| {
@@ -259,6 +258,7 @@ async fn in_its_settings(
     let runs = (gateway.clone(), caller.clone(), given, clicks.clone());
     let work = move || async move {
         let runs = Runs::loads(runs.0, runs.1, runs.2, Clicks::InSettings(runs.3))?;
+        let runs = runs.map_err(refused)?;
         let answers = |ask| runs.host.answer(ask);
         Ok(runs
             .it

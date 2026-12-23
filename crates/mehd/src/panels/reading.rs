@@ -5,13 +5,12 @@ use crate::{
     tools::{in_picture, in_text},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use meh_extensions::Extension;
 use meh_link::api::OnScreen;
 use meh_proto::id::ThreadId;
 use meh_screens::mime_of;
 use serde::Deserialize;
 use serde_json::Value;
-use std::{collections::BTreeSet, iter, sync::Arc};
+use std::{collections::BTreeSet, iter};
 
 const MOST: usize = 20_000;
 
@@ -22,7 +21,7 @@ pub struct Read {
 
 enum Its {
     Own(String),
-    Drawn(Arc<Extension>),
+    Drawn(String),
     Live(OnScreen),
 }
 
@@ -63,7 +62,7 @@ impl Beside {
                 let read = panel.ok_or("it isn't there any more")?.read(context);
                 read.await.map(Reading::from).map_err(|why| why.words)
             }
-            Its::Drawn(it) => extension::read(desk, thread, it).await.map(Reading::from),
+            Its::Drawn(id) => extension::read(desk, thread, id).await.map(Reading::from),
             Its::Live(its) => {
                 let runtime = desk.runtime();
                 let shows = runtime.look_at_screen(thread, &its.by, &its.id).await?;
@@ -89,8 +88,8 @@ async fn beside(desk: &Desk, thread: ThreadId) -> Vec<Beside> {
     });
     let drawn = extension::all(desk, thread).await.into_iter();
     let drawn = drawn.map(|it| Beside {
-        name: it.is.tab().name.clone(),
-        its: Its::Drawn(it),
+        name: it.name,
+        its: Its::Drawn(it.id),
     });
     let screens = desk.runtime().see_screens(thread, u64::MAX).await;
     let screens = screens.unwrap_or_default().all.into_iter();

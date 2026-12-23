@@ -10,9 +10,9 @@ mod tests;
 mod updating;
 
 pub use drawings::sums as drawings;
-pub use keeping::fit;
 #[cfg(test)]
 pub use keeping::put_files;
+pub use keeping::{fit, keep_tried};
 pub use newer_commands::hold_back as hold_commands_back;
 pub use requests::routes;
 pub use shipped::{App, Apps};

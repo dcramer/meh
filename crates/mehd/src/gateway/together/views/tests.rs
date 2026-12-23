@@ -1,7 +1,11 @@
 mod clicking;
+mod trying;
 mod waiting;
 
-use super::looking::{get_panels, look_at_page, look_at_panel, look_at_settings};
+use super::{
+    looking::{get_panels, look_at_page, look_at_panel, look_at_settings},
+    waiting::wait_for_views,
+};
 use crate::gateway::{
     Gateway, GatewayError, Result,
     bench::{
@@ -13,14 +17,18 @@ use crate::gateway::{
 };
 use meh_link::{
     api::{
-        ForThread, Order, Report, Scope, What, WorkerInfo, for_thread, order,
+        ForThread, Order, Report, Scope, ThreadCommand, What, WorkerInfo, for_thread, order,
         settings::Change,
-        views::{GetPanels, LookAtPage, LookAtPanel, LookAtSettings, Looked, PageOf, Saw},
+        views::{
+            GetPanels, LookAtPage, LookAtPanel, LookAtSettings, Looked, OnScreen, PageOf, Saw,
+            WaitForViews, What as Shows,
+        },
     },
     keys::DeviceKey,
     pairing::{DeviceKind, Introduction},
 };
 use meh_proto::{
+    event::{Event, EventKind},
     extension::Package,
     folder::{Found, Look, Seen, Watched},
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
@@ -34,7 +42,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::sync::watch;
+use tokio::{sync::watch, task::JoinHandle};
 
 const TOY: &str = "own:toy";
 
@@ -45,6 +53,7 @@ struct There {
     is_gone: bool,
     is_cut_off: bool,
     watching: usize,
+    has_stopped: bool,
     saved: watch::Sender<()>,
     while_it_looks: Option<Box<dyn FnOnce() + Send>>,
 }
@@ -111,6 +120,10 @@ fn answers(there: &Mutex<There>, asked: ForThread) -> Value {
             }
             let view = View::nothing("Pull request", "");
             json!(Shown { view, toast: None })
+        }
+        ForThread::ThreadCommand(ThreadCommand::StopTrying) => {
+            there.lock().unwrap().has_stopped = true;
+            Value::Null
         }
         other => panic!("nobody asks a device for {other:?} to look"),
     }
@@ -258,6 +271,67 @@ fn says(looked: Looked) -> String {
     match looked.is {
         Saw::View(view) => view.in_words(),
         Saw::Failed(why) => format!("failed: {why}"),
+    }
+}
+
+impl Desk {
+    fn panel(&self, panel: &str, looked: &Looked) -> OnScreen {
+        let asked = LookAtPanel {
+            thread: self.thread,
+            panel: panel.to_owned(),
+            at: Some(Value::Null),
+        };
+        OnScreen {
+            what: Shows::Panel(asked),
+            as_of: looked.as_of.clone(),
+        }
+    }
+
+    async fn the_tabs(&self, by: Caller, only: Option<&str>) -> OnScreen {
+        let asked = GetPanels {
+            thread: self.thread,
+            only: only.map(str::to_owned),
+        };
+        let panels = get_panels(self.gateway.clone(), by, asked.clone()).await;
+        OnScreen {
+            what: Shows::Panels(asked),
+            as_of: panels.unwrap().as_of,
+        }
+    }
+
+    fn begins(&self, by: Caller, views: &[OnScreen]) -> JoinHandle<Result<Vec<usize>>> {
+        let views = views.to_vec();
+        tokio::spawn(wait_for_views(
+            self.gateway.clone(),
+            by,
+            WaitForViews { views },
+        ))
+    }
+
+    async fn waits(&self, by: Caller, views: &[OnScreen]) -> Result<Vec<usize>> {
+        meh_testing::soon(self.begins(by, views)).await.unwrap()
+    }
+
+    async fn still_waits(&self, by: Caller, views: &[OnScreen]) -> bool {
+        let waited = meh_testing::quickly(self.begins(by, views)).await;
+        waited.unwrap().unwrap().is_empty()
+    }
+
+    fn goes_on(&self, kinds: impl IntoIterator<Item = EventKind>) {
+        let index = self.gateway.index();
+        let listed = &index.threads[&self.thread];
+        let mut summary = listed.summary.clone();
+        for kind in kinds {
+            let (seq, at_ms) = (summary.seq + 1, 0);
+            summary.apply(&Event { seq, at_ms, kind }).unwrap();
+        }
+        let report = Report::Thread {
+            thread: self.thread,
+            project: listed.project,
+            summary: Box::new(summary),
+        };
+        let (id, link) = self.worker;
+        self.gateway.report(id, link, vec![report]).unwrap();
     }
 }
 

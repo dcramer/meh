@@ -6,6 +6,7 @@ use super::{
         GIVES_UP_AFTER, Sent, passes, searches, sends_or_holds, starts, stays_open_at_the_gateway,
         streams_files, waits_for_a_check,
     },
+    views::{reads_panel, tries_extension},
     wanted_skills,
 };
 use crate::{
@@ -130,6 +131,20 @@ pub async fn answers(gateway: &Gateway, device: DeviceId, what: Ask) -> Answer {
                     passes(gateway, thread, command).await
                 }
                 command => passes(gateway, thread, command).await,
+            })
+            .await
+        }
+        Ask::TryExtension(tries) => {
+            answer(tries, async |its| {
+                let by = gateway.lets_in(device, &[Scope::Work])?;
+                tries_extension(gateway.clone(), by, its.thread, its.folder).await
+            })
+            .await
+        }
+        Ask::ReadPanel(read) => {
+            answer(read, async |its| {
+                let by = gateway.lets_in(device, &[Scope::Work])?;
+                reads_panel(gateway.clone(), by, its.thread, its.panel).await
             })
             .await
         }
