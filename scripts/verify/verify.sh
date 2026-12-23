@@ -99,6 +99,7 @@ fi
 if uses_macs; then
   [ "$(uname -s)-$(uname -m)" = Darwin-arm64 ] || fail "the macOS VMs need a Mac with Apple silicon"
   command -v tart > /dev/null || fail "this needs Tart: brew install openai/tools/tart"
+  caffeinate -i -w $$ 9>&- &
 fi
 
 download() {

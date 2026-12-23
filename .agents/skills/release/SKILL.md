@@ -44,7 +44,7 @@ Follow the steps in `docs/releasing.md`, with this in addition.
 
 - Run `mise audit-packages` days before. A fix for what it finds needs time, and a full round of checks.
 - See that both computers that verify have what they need, before you build: `mise setup --check`, `docker info` on Linux,
-  `gh auth status`, free disk, nothing else building, and that they won't fall asleep (`caffeinate` on a Mac). For signing,
+  `gh auth status`, free disk, nothing else building, and that Linux won't fall asleep. A Mac stays awake by itself while it verifies. For signing,
   `gh secret list --env release` has to name `MEH_RELEASE_KEY`.
 - Write the notes as [the guide](../../../release-notes/README.md) says, which a nightly's follow too, and like
   [0.2.0's](../../../release-notes/0.2.0.md). Read every commit in `git log v$(scripts/verify/previous.sh <version>)..`, and take each
