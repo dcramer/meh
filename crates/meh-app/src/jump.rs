@@ -45,6 +45,10 @@ impl Search {
     pub fn is_done(&self) -> bool {
         self.looking.is_done()
     }
+
+    pub fn says_why_not(&self) -> bool {
+        self.trouble.is_some()
+    }
 }
 
 impl Shell {

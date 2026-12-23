@@ -1211,7 +1211,8 @@ impl Shell {
             .iter()
             .take_while(|line| matches!(line.sits, Sits::First | Sits::InTheList));
         let below = rows.split_off(above.count());
-        let nothing_found = rows.is_empty() && list.field.is_some();
+        let says_why_not = list.search.as_ref().is_some_and(Search::says_why_not);
+        let nothing_found = rows.is_empty() && list.field.is_some() && !says_why_not;
         let most = most.min(room);
         let rows = match list.kind {
             Kind::Jump => without_a_bar("lines", rows, &list.scroll, most, BESIDE_ROWS),
