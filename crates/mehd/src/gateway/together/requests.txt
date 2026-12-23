@@ -47,10 +47,12 @@ PUT    /v2/devices/{device}/terminals/{terminal}/size admin    ResizeTerminal
 DELETE /v2/export                       admin    RemoveExport
 PUT    /v2/export                       admin    SetExport
 POST   /v2/export/try                   admin    TryExport
+GET    /v2/extensions                   read     GetExtensions
 POST   /v2/extensions                   admin    AddExtension 1 MB
 GET    /v2/extensions/drawings/{sum}    read     GetDrawing
 GET    /v2/extensions/offers            admin    GetOfferedExtensions
 GET    /v2/extensions/packages/{mark}   admin    GetExtensionPackage
+GET    /v2/extensions/{extension}       read     GetExtension
 GET    /v2/extensions/{extension}/account admin    ReadAccount
 POST   /v2/extensions/{extension}/account admin    WriteToAccount
 GET    /v2/extensions/{extension}/account/user admin    GetAccountUser

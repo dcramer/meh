@@ -5,8 +5,7 @@ use meh_client::{
     now_ms,
     outbox::is_starting,
     overview::{
-        ASKS_BEFORE_THE_END, NOTHING_YET, Row, SEARCH, icon_of_screens, icon_or_puzzle, made,
-        searches, shown_by,
+        ASKS_BEFORE_THE_END, NOTHING_YET, Row, SEARCH, icon_or_puzzle, made, searches, shown_by,
     },
     pleasantries::{Moment, say},
     query::{Fresh, LiveQueries, Shows},
@@ -16,7 +15,7 @@ use meh_client::{
     words::{age, sentence},
 };
 use meh_link::api::{
-    Index, OnScreen,
+    Index, OnScreen, icon_of_screens,
     threads::ThingPage,
     views::{GetPanels, Inside},
 };
@@ -238,7 +237,10 @@ impl Overview {
         let things = self.things();
         let why_no_things = things.why_not().map(|why| sentence(&why));
         let page = known(&things).or_else(|| why_no_things.as_ref().map(|_| ThingPage::default()));
-        let icon = |by: &str| icon_of_screens(index.state.extensions.get(by));
+        let icon = |by: &str, _: &str| {
+            let kept = index.state.extensions.get(by);
+            icon_of_screens(kept.map(|kept| &*kept.manifest))
+        };
         let shown = page
             .as_ref()
             .zip(screens)
@@ -315,7 +317,10 @@ impl Overview {
             found => found,
         };
         let why_no_things = found.why_not().map(|why| sentence(&why));
-        let icon = |by: &str| icon_of_screens(index.state.extensions.get(by));
+        let icon = |by: &str, _: &str| {
+            let kept = index.state.extensions.get(by);
+            icon_of_screens(kept.map(|kept| &*kept.manifest))
+        };
         let page = known(&found).or_else(|| why_no_things.as_ref().map(|_| ThingPage::default()));
         let all = page.as_ref().zip(screens).map(|(page, screens)| {
             let live = screens.iter().map(|its| Row::live(its, icon));

@@ -1,4 +1,4 @@
-use crate::shared::SkillsFrom;
+use crate::{api::Index, shared::SkillsFrom};
 use meh_proto::{id::DeviceId, profile::Harness};
 use serde::{Deserialize, Serialize};
 
@@ -47,6 +47,13 @@ pub struct Underway {
 impl Stage {
     pub fn goes_on(&self) -> bool {
         matches!(self, Self::Waits | Self::Going | Self::Checking)
+    }
+}
+
+impl Index {
+    pub fn has_updated(&self, of: &Of) -> bool {
+        let mut rows = self.underway.iter();
+        rows.any(|row| row.of == *of && row.is == Stage::Done)
     }
 }
 

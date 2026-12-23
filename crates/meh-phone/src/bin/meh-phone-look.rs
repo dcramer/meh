@@ -9,7 +9,7 @@ use meh_link::{
     api::{
         Index, StartThread,
         connectors::{AddConnector, AddFrom},
-        extensions::{AddExtension, ExtensionFrom, GetOfferedExtensions},
+        extensions::GetExtensions,
         profiles::{AddProfile, GetAccounts, ProfileSource, SignedInAccount},
         projects::{AddProject, AddProjectFrom, AddedProject, GetProjectOffers, LookIn},
         settings::{Change, ChangeSettings},
@@ -175,12 +175,12 @@ async fn add_skills(link: &Link) -> Result<()> {
 
 async fn add_extension(link: &Link, gateway: DeviceId, name: &str) -> Result<()> {
     let id = own_id(name);
-    let offers = link.ask(GetOfferedExtensions::OURS).await?.offers;
-    let offer = offers.into_iter().find(|offer| offer.extension == id);
-    let offer = offer.ok_or("meh doesn't ship that extension")?;
-    let (extension, mark) = (offer.extension, offer.mark);
-    let from = ExtensionFrom::Offer { extension, mark };
-    link.tell(AddExtension { from }).await?;
+    let all = link.ask(GetExtensions {}).await?;
+    let button = all.row(&id).and_then(|row| row.button.as_ref());
+    let [adds] = button.map_or(&[][..], |its| its.does.adds()) else {
+        return Err("meh doesn't ship that extension".into());
+    };
+    link.tell(adds.adds.clone()).await?;
     let works = |index: &Index| {
         let all = index.workers.get(&gateway);
         let all = all.and_then(|worker| worker.extensions.checked.as_ref());

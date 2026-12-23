@@ -1,4 +1,7 @@
-use super::endpoint::endpoint;
+use super::{
+    endpoint::endpoint,
+    extensions::shown::{Another, Button},
+};
 use crate::{build::hex, shared::State};
 use meh_proto::{
     extension::{API, ExtensionId, Kept, Named, Ours, Page, ours_in},
@@ -170,15 +173,35 @@ pub struct BeingTried {
     pub program: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab: Option<TriedTab>,
+    #[serde(default)]
+    pub icon_of_screens: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lets_run: Option<Button>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep: Option<Button>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TriedTab {
+    pub name: String,
+    pub icon: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opens: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct KeepTried {
     pub thread: ThreadId,
     pub mark: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agrees_to: Option<String>,
 }
 
-endpoint!(KeepTried: POST "/v2/threads/{thread}/trial/keep" (thread), Admin => ());
+endpoint!(
+    KeepTried: POST "/v2/threads/{thread}/trial/keep" (thread), Admin => Option<Another>
+);
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct LookAtPanel {

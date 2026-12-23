@@ -1,6 +1,7 @@
 use super::{Gets, Query, Reads, Result, Version};
 use crate::{
     connectors::state,
+    extensions::{what_a_page_rests_on, what_the_list_rests_on},
     link::BoxFuture,
     provider_keys::{ends_of, what_models_depend_on},
 };
@@ -31,7 +32,7 @@ use meh_link::{
         activity::GetActivity,
         connectors::{GetConnector, GetOffers},
         devices::GetLoad,
-        extensions::GetOfferedExtensions,
+        extensions::{GetExtension, GetExtensions},
         family,
         guide::GetProjectGuide,
         notifications::ListNotifications,
@@ -126,9 +127,8 @@ known! {
     GetKeysCredit: |it, index| Version::newest_of(ends_of(&index.state, it.key));
     GetKeysModels: |it, index| Version::newest_of(what_models_depend_on(&index.state, it.key));
     GetLoad: |_it, _index| Version::newest();
-    GetOfferedExtensions: |_it, index| {
-        Version::newest_of((&index.state.extensions, &index.state.extensions_off))
-    };
+    GetExtension: |_it, index| Version::newest_of(what_a_page_rests_on(index));
+    GetExtensions: |_it, index| Version::newest_of(what_the_list_rests_on(index));
     GetProjectGuide: |_it, _index| Version::newest();
     GetThreadUsage: |it, index| Version::newest_of(with_those_below(index, it.thread)),
         with it.thread, at most every USED_AT_MOST_EVERY_MS;

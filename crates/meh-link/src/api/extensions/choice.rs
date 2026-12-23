@@ -10,13 +10,11 @@ use crate::{
         setting::CantSet,
     },
 };
-use meh_proto::{
-    extension::{Needs, is_from_an_extension},
-    id::DeviceId,
-};
+use meh_proto::{extension::is_from_an_extension, id::DeviceId};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub const EVERY_DEVICE: &str = "All devices";
 const MOST_TAGS: usize = 50;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -268,8 +266,7 @@ impl RunsOn {
         Ok(())
     }
 
-    pub fn words(&self, state: &State, needs: Option<Needs>) -> String {
-        let own = needs.map(Needs::tag);
+    pub fn words(&self, state: &State, every: &str, own: Option<&str>) -> String {
         let said = |on: bool| {
             let mut devices: Vec<_> = self.devices(on).map(|id| state.device_name(id)).collect();
             devices.sort_by_key(|name| name.to_lowercase());
@@ -279,10 +276,7 @@ impl RunsOn {
         };
         let is_every = self.every || own.is_some_and(|own| self.is_tag_on(own));
         match said(true) {
-            back if is_every => {
-                let every = needs.map_or("All devices", Needs::every);
-                all_but(every, said(false), back)
-            }
+            back if is_every => all_but(every, said(false), back),
             none if none.is_empty() => but_not("No device".to_owned(), said(false)),
             some => but_not(some_of(some), said(false)),
         }

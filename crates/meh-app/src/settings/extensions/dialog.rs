@@ -1,25 +1,25 @@
-use super::{offers::Take, runs_on::IN_A_DIALOG};
+use super::{lines::asked, runs_on::IN_A_DIALOG};
 use crate::{
     look::look,
     names::{self, Named as _},
     over::{centred, scroll_bar},
-    panel::{Permissions, Wants},
     shell::{At, Shell},
     ui::{self, Weight, sentence},
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
-use meh_client::{
-    connectors,
-    extensions::devices::{OnceAdded, once_added, works_somewhere},
-};
+use meh_client::{connectors, query::Fresh};
 use meh_link::{
     api::{
-        extensions::{OfferedExtension, SetUpExtension, SetupBegun},
+        extensions::{
+            SetUpExtension, SetupBegun,
+            shown::{Adds, Another, OnceAdded, Page, Question},
+        },
         todos::What,
     },
     shared::Whose,
 };
 use meh_proto::{extension::ExtensionId, id::ThreadId};
+use std::sync::Arc;
 
 const WIDTH: Pixels = px(480.);
 const HEIGHT: Pixels = px(364.);
@@ -38,8 +38,8 @@ pub struct Dialog {
 
 enum Step {
     Add {
-        offer: Box<OfferedExtension>,
-        wants: Box<Wants>,
+        asks: Box<Question>,
+        adds: Box<Adds>,
         is_adding: bool,
     },
     SetUp {
@@ -59,6 +59,17 @@ impl Dialog {
             Step::SetUp { is_starting } => Some(is_starting),
             Step::Add { .. } => None,
         }
+    }
+
+    fn adds(&mut self, extension: &str) -> Option<&mut Self> {
+        let is_adding = matches!(
+            self.step,
+            Step::Add {
+                is_adding: true,
+                ..
+            }
+        );
+        (is_adding && self.id.as_str() == extension).then_some(self)
     }
 }
 
@@ -128,23 +139,22 @@ impl Shell {
             focus,
             scroll: ScrollHandle::new(),
         });
+        self.follow_whats_shown(cx);
         self.follow_extension_dialog(window, cx);
         cx.notify();
     }
 
     pub(super) fn ask_to_add(
         &mut self,
-        offer: OfferedExtension,
-        wants: Wants,
+        id: ExtensionId,
+        asks: Question,
+        adds: Adds,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Ok(id) = offer.extension.parse() else {
-            return;
-        };
         let step = Step::Add {
-            offer: Box::new(offer),
-            wants: Box::new(wants),
+            asks: Box::new(asks),
+            adds: Box::new(adds),
             is_adding: false,
         };
         self.open_extension_dialog(id, step, window, cx);
@@ -178,31 +188,21 @@ impl Shell {
         let dialog = self.fields.extensions.dialog.as_ref();
         let extension = dialog.map(|dialog| dialog.id);
         self.close_extension_dialog(window, cx);
-        let works = |id: &ExtensionId| works_somewhere(&self.hub.read(cx).index, *id);
+        let works = |id: &ExtensionId| self.known_page(*id).is_some_and(|its| its.works);
         if let Some(extension) = extension.filter(|id| !works(id)) {
             let whats = vec![What::Extension { extension }];
             self.hub.update(cx, |hub, cx| hub.put_off(whats, cx));
         }
     }
 
-    pub fn couldnt_add_in_dialog(
+    pub(super) fn couldnt_add_in_dialog(
         &mut self,
         extension: &str,
         why: &str,
         cx: &mut Context<Self>,
     ) -> bool {
         let dialog = self.fields.extensions.dialog.as_mut();
-        let waits = |it: &&mut Dialog| {
-            it.id.as_str() == extension
-                && matches!(
-                    it.step,
-                    Step::Add {
-                        is_adding: true,
-                        ..
-                    }
-                )
-        };
-        let Some(dialog) = dialog.filter(waits) else {
+        let Some(dialog) = dialog.and_then(|it| it.adds(extension)) else {
             return false;
         };
         if let Step::Add { is_adding, .. } = &mut dialog.step {
@@ -213,12 +213,47 @@ impl Shell {
         true
     }
 
+    pub(super) fn asks_again_in_dialog(
+        &mut self,
+        extension: &str,
+        another: &Another,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let (Some(asks), [adds]) = (&another.now.asks, another.now.does.adds()) else {
+            return false;
+        };
+        let dialog = self.fields.extensions.dialog.as_mut();
+        if let Some(dialog) = dialog.and_then(|it| it.adds(extension)) {
+            dialog.shows(Step::Add {
+                asks: Box::new(asks.clone()),
+                adds: Box::new(adds.clone()),
+                is_adding: true,
+            });
+        }
+        self.couldnt_add_in_dialog(extension, &another.why, cx)
+    }
+
+    pub(in crate::settings) fn page_of_the_dialog(&self, cx: &App) -> Option<ExtensionId> {
+        let dialog = self.fields.extensions.dialog.as_ref()?;
+        let id = Some(dialog.id);
+        id.filter(|id| self.is_there(At::ExtensionSettings(*id), cx))
+    }
+
+    fn known_page(&self, id: ExtensionId) -> Option<Arc<Page>> {
+        self.page_of_extension(id).here().cloned()
+    }
+
     pub fn follow_extension_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.fields.extensions.dialog.as_ref().map(|it| it.id) else {
             return;
         };
         let is_there = self.is_there(At::ExtensionSettings(id), cx);
-        let index = &self.hub.read(cx).index;
+        let page = self.follows_page_of(id);
+        let once_added = match (page.is(), page.here()) {
+            (Fresh::Now, Some(page)) => page.once_added,
+            (Fresh::Failed(_), _) => OnceAdded::Done,
+            _ => OnceAdded::Waits,
+        };
         let Some(dialog) = &mut self.fields.extensions.dialog else {
             return;
         };
@@ -227,22 +262,22 @@ impl Shell {
                 is_adding: false, ..
             } => {}
             Step::Add { .. } if !is_there => {}
-            Step::Add { .. } => match once_added(index, id) {
+            Step::Add { .. } => match once_added {
                 OnceAdded::SetsUp => dialog.shows(Step::SetUp { is_starting: false }),
                 OnceAdded::Waits => {}
-                OnceAdded::IsDone => drop(self.close_extension_dialog(window, cx)),
+                OnceAdded::Done => drop(self.close_extension_dialog(window, cx)),
             },
             _ if !is_there => drop(self.close_extension_dialog(window, cx)),
             Step::SetUp { .. } => {}
         }
     }
 
-    fn adds_it(&mut self, cx: &mut Context<Self>) {
+    fn adds_it(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some(dialog) = &mut self.fields.extensions.dialog else {
             return;
         };
         let Step::Add {
-            offer, is_adding, ..
+            adds, is_adding, ..
         } = &mut dialog.step
         else {
             return;
@@ -250,9 +285,9 @@ impl Shell {
         if std::mem::replace(is_adding, true) {
             return;
         }
-        let offer = (**offer).clone();
+        let adds = (**adds).clone();
         dialog.trouble = None;
-        self.take_offers(vec![offer], Take::Add, cx);
+        self.takes(vec![adds], window, cx);
     }
 
     fn sets_it_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -302,16 +337,17 @@ impl Shell {
         });
     }
 
-    fn foot_of(&self, dialog: &Dialog, cx: &App) -> Foot {
+    fn foot_of(&self, dialog: &Dialog) -> Foot {
+        let page = self.known_page(dialog.id);
         let is_starting = match dialog.step {
             Step::Add { is_adding, .. } => return Foot::Add { is_adding },
             Step::SetUp { is_starting } => is_starting,
         };
-        let its = self.where_it_runs(dialog.id, cx);
+        let its = page.as_ref().and_then(|page| page.runs_on.as_ref());
         if is_starting || its.is_some_and(|its| its.could_set_up()) {
             return Foot::SetUp { is_starting };
         }
-        match works_somewhere(&self.hub.read(cx).index, dialog.id) {
+        match page.is_some_and(|page| page.works) {
             true => Foot::Done,
             false => Foot::Later,
         }
@@ -324,22 +360,28 @@ impl Shell {
     ) -> Option<AnyElement> {
         let dialog = self.fields.extensions.dialog.as_ref()?;
         let title = match &dialog.step {
-            Step::Add { offer, .. } => format!("Add {}?", offer.name),
+            Step::Add { asks, .. } => asks.title.clone(),
             Step::SetUp { .. } => {
                 let state = &self.hub.read(cx).index.state;
                 let name = state.extension_name(dialog.id.as_str());
                 format!("Set up {name}")
             }
         };
-        let is_experimental = matches!(&dialog.step, Step::Add { offer, .. } if offer.experimental);
+        let is_experimental =
+            matches!(&dialog.step, Step::Add { asks, .. } if asks.is_experimental);
         let body = match &dialog.step {
-            Step::Add { offer, wants, .. } => vec![
-                words(format!("{}.", offer.about), cx),
-                Permissions::of(&self.hub.read(cx).index.state, (**wants).clone()).render(cx),
-            ],
+            Step::Add { asks, .. } => {
+                let about = words(asks.text.clone(), cx);
+                let asked = asked(&asks.extensions, cx).into_iter();
+                [about].into_iter().chain(asked).collect()
+            }
             Step::SetUp { .. } => self.render_set_up(dialog.id, cx),
         };
-        let foot = self.foot_of(dialog, cx);
+        let foot = self.foot_of(dialog);
+        let agrees = match &dialog.step {
+            Step::Add { asks, .. } => asks.button.clone(),
+            Step::SetUp { .. } => String::new(),
+        };
         let is_adding = matches!(foot, Foot::Add { is_adding: true });
         let cancel = matches!(foot, Foot::Add { .. }).then(|| {
             let words = if is_adding { "Close" } else { "Cancel" };
@@ -353,7 +395,7 @@ impl Shell {
             ui::button("leave", "Later", Weight::Plain, cx)
                 .on_click(cx.listener(|shell, _, window, cx| shell.leaves_for_later(window, cx)))
         });
-        let begins = |id: &'static str, words: &'static str, is_at_it: bool, cx: &App| {
+        let begins = |id: &'static str, words: String, is_at_it: bool, cx: &App| {
             ui::button(id, words, Weight::Main, cx)
                 .when(is_at_it, |button| button.opacity(0.5))
                 .children(names::off(is_at_it))
@@ -361,11 +403,11 @@ impl Shell {
         };
         let last = match foot {
             Foot::Add { is_adding } => Some(
-                begins("agree", "Add", is_adding, cx)
-                    .on_click(cx.listener(|shell, _, _, cx| shell.adds_it(cx))),
+                begins("agree", agrees, is_adding, cx)
+                    .on_click(cx.listener(|shell, _, window, cx| shell.adds_it(window, cx))),
             ),
             Foot::SetUp { is_starting } => Some(
-                begins("set-up", "Set up", is_starting, cx)
+                begins("set-up", "Set up".to_owned(), is_starting, cx)
                     .on_click(cx.listener(|shell, _, window, cx| shell.sets_it_up(window, cx))),
             ),
             Foot::Later => None,
@@ -452,8 +494,8 @@ impl Shell {
                     return;
                 }
                 cx.stop_propagation();
-                match dialog.map(|dialog| shell.foot_of(dialog, cx)) {
-                    Some(Foot::Add { .. }) => shell.adds_it(cx),
+                match dialog.map(|dialog| shell.foot_of(dialog)) {
+                    Some(Foot::Add { .. }) => shell.adds_it(window, cx),
                     Some(Foot::SetUp { .. }) => shell.sets_it_up(window, cx),
                     Some(Foot::Done) => drop(shell.close_extension_dialog(window, cx)),
                     Some(Foot::Later) | None => {}
@@ -480,10 +522,11 @@ impl Shell {
             line.child(name).child(select).into_any_element()
         };
         let mut all: Vec<_> = self.sign_in_line(id, cx).into_iter().collect();
-        if let Some(its) = self.where_it_runs(id, cx) {
-            let select = self.select_where(id, &its, "set-up-runs-on", cx);
+        let page = self.known_page(id);
+        if let Some(its) = page.as_ref().and_then(|page| page.runs_on.as_ref()) {
+            let select = self.select_where(id, its, "set-up-runs-on", cx);
             all.push(line("Runs on", select));
-            let rows = self.rows_that_wait(id, &its, IN_A_DIALOG, cx).into_iter();
+            let rows = self.rows_that_wait(its, IN_A_DIALOG, cx).into_iter();
             all.extend(rows.map(|row| {
                 let row = row.flex_none().bg(transparent_black()).px(px(0.));
                 row.into_any_element()

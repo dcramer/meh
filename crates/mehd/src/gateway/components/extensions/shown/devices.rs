@@ -1,41 +1,67 @@
-use crate::connectors;
+use super::{button, says, sets_up};
 use meh_link::{
     api::{
         Index,
-        extensions::{Check, ExtensionOn, ExtensionState, OnDevice, RunsOn, SetupIs},
+        connectors::{CANT_SIGN_IN, ConnectorState, WayIn},
+        extensions::{
+            Check, CheckExtension, EVERY_DEVICE, ExtensionOn, ExtensionState, OnDevice, RunsOn,
+            SetupIs,
+            shown::{self, Button, OnceAdded, OneDevice, Says, Tone},
+        },
     },
     place::{self, could_be_picked_by_tag},
+    servers::host_alone,
+    shared::McpServer,
 };
 use meh_proto::{
     extension::{ExtensionId, Needs, ours_in},
-    id::{DeviceId, ThreadId},
+    id::{ConnectorId, DeviceId, ThreadId},
 };
 use std::collections::BTreeSet;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Mark {
-    Nothing,
-    NeedsYou,
-    Working,
+pub struct Service<'a> {
+    server: McpServer,
+    state: Option<&'a ConnectorState>,
+    pub wants_sign_in: Option<&'static str>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Says {
-    pub mark: Mark,
-    pub words: String,
+impl<'a> Service<'a> {
+    pub fn of(index: &'a Index, id: ExtensionId) -> Option<Self> {
+        let kept = index.state.extensions.get(id.as_str());
+        let kept = kept.filter(|_| index.state.has_on(id.as_str()))?;
+        let server = index.state.signs_in_to(id)?;
+        let state = index.services.get(id.as_str());
+        let cant_sign_in = kept.account().is_some_and(|its| !its.can_sign_in());
+        Some(Self {
+            wants_sign_in: state.and_then(|its| its.wants_sign_in(cant_sign_in)),
+            server,
+            state,
+        })
+    }
+
+    pub fn host(&self) -> Option<String> {
+        host_alone(&self.server)
+    }
+
+    pub fn has_trouble(&self) -> bool {
+        self.state.is_some_and(|its| !its.trouble.is_empty())
+    }
+
+    pub fn also(&self) -> &'a [ConnectorId] {
+        self.state.map_or(&[], |its| &its.also)
+    }
+
+    fn has_expired(&self) -> bool {
+        self.state.is_some_and(|its| match its.way_in {
+            WayIn::NotSignedIn => its.has_answered && self.wants_sign_in != Some(CANT_SIGN_IN),
+            WayIn::SignedOut => false,
+            _ => true,
+        })
+    }
 }
 
-impl Says {
-    fn new(mark: Mark, words: impl Into<String>) -> Self {
-        Self {
-            mark,
-            words: words.into(),
-        }
-    }
-
-    fn quietly(words: impl Into<String>) -> Self {
-        Self::new(Mark::Nothing, words)
-    }
+fn quietly(words: impl Into<String>) -> Says {
+    says(Tone::Note, words)
 }
 
 pub fn in_the_list(index: &Index, id: ExtensionId) -> Option<Says> {
@@ -47,21 +73,20 @@ pub fn in_the_list(index: &Index, id: ExtensionId) -> Option<Says> {
         its.setting_up.is_some_and(|it| it.is == SetupIs::Working)
     };
     if state.needs_setup && state.chosen().any(is_worked_on) {
-        return Some(Says::new(Mark::Working, "Setting up"));
+        return Some(says(Tone::Working, "Setting up"));
     }
     if state.needs_setup {
-        return Some(Says::new(Mark::NeedsYou, "Needs setup"));
+        return Some(says(Tone::NeedsYou, "Needs setup"));
     }
-    Some(Says::quietly(why_it_runs_nowhere(index, id, &state)?))
+    Some(quietly(why_it_runs_nowhere(index, id, &state)?))
 }
 
 fn its_account(index: &Index, id: ExtensionId) -> Option<Says> {
-    let its = connectors::row_of(index, id.into())?;
-    let has_expired = !its.was_never_signed_in && its.waits_for_a_sign_in();
+    let its = Service::of(index, id)?;
     let words = its.wants_sign_in?;
-    Some(match has_expired {
-        true => Says::new(Mark::NeedsYou, words),
-        false => Says::quietly(words),
+    Some(match its.has_expired() {
+        true => says(Tone::NeedsYou, words),
+        false => quietly(words),
     })
 }
 
@@ -74,7 +99,7 @@ fn why_it_runs_nowhere(index: &Index, id: ExtensionId, state: &ExtensionState) -
     Some(needs.map_or("Runs on no device", Needs::words).to_owned())
 }
 
-pub(crate) fn needs(index: &Index, id: ExtensionId) -> Option<Needs> {
+fn needs(index: &Index, id: ExtensionId) -> Option<Needs> {
     let kept = index.state.extensions.get(id.as_str())?;
     ours_in(&kept.manifest).ok()?.server.platform
 }
@@ -108,6 +133,7 @@ pub struct Where {
     pub tags: BTreeSet<String>,
     pub devices: Vec<Device>,
     pub why_nowhere: Option<String>,
+    needs: Option<Needs>,
 }
 
 impl Where {
@@ -140,23 +166,62 @@ impl Where {
             runs_on,
             tags,
             devices,
+            needs: needs(index, id),
         })
     }
 
-    pub fn wait_for_you(&self) -> impl Iterator<Item = &Device> {
-        let ticked = self.devices.iter().filter(|its| its.ticked == Some(true));
-        ticked.filter(|its| its.does != Does::Nothing)
+    pub fn shown(self, id: ExtensionId, may_change: bool) -> shown::Where {
+        let devices = self.devices.into_iter();
+        shown::Where {
+            all: self.needs.map_or(EVERY_DEVICE, Needs::every).to_owned(),
+            own_tag: self.needs.map(|needs| needs.tag().to_owned()),
+            why_nowhere: self.why_nowhere,
+            tags: self.tags,
+            devices: devices.map(|its| its.shown(id, may_change)).collect(),
+        }
+    }
+}
+
+impl Device {
+    fn waits_for_you(&self) -> bool {
+        self.ticked == Some(true) && self.does != Does::Nothing
     }
 
-    pub fn could_set_up(&self) -> bool {
-        self.wait_for_you().any(|its| its.does == Does::SetUp)
+    fn shown(self, extension: ExtensionId, may_change: bool) -> OneDevice {
+        let waits = self.waits_for_you();
+        OneDevice {
+            button: self.button(extension).filter(|_| waits && may_change),
+            waits_for_you: waits,
+            id: self.id,
+            could_run: self.ticked.is_some(),
+            name: self.name,
+            says: self.says,
+            is_checking: self.is_checking,
+        }
+    }
+
+    fn button(&self, id: ExtensionId) -> Option<Button> {
+        let name = &self.name;
+        Some(match self.does {
+            Does::Nothing => return None,
+            Does::SetUp => sets_up(id, name),
+            Does::Open(thread) => {
+                let does = shown::Does::Opens { thread };
+                button("Open", format!("Open the thread on {name}"), does)
+            }
+            Does::CheckAgain => {
+                let (device, extension) = (self.id, id.to_string());
+                let does = shown::Does::Checks(CheckExtension { device, extension });
+                button("Check again", format!("Check {name} again"), does)
+            }
+        })
     }
 }
 
 fn on_a_device(its: &OnDevice, is_stuck: bool, is_away: bool) -> (Says, Does) {
     let stuck = match is_stuck {
-        true => Mark::NeedsYou,
-        false => Mark::Nothing,
+        true => Tone::NeedsYou,
+        false => Tone::Note,
     };
     let is_checking = its.check == Check::Running;
     let couldnt = |why: &str| {
@@ -164,20 +229,20 @@ fn on_a_device(its: &OnDevice, is_stuck: bool, is_away: bool) -> (Says, Does) {
             true => Does::Nothing,
             false => Does::CheckAgain,
         };
-        (Says::quietly(format!("Couldn't check: {why}")), does)
+        (quietly(format!("Couldn't check: {why}")), does)
     };
     match its.setting_up.map(|it| (it.is, Does::Open(it.thread))) {
         Some((SetupIs::Working, opens)) => {
-            return (Says::new(Mark::Working, "An agent is on it"), opens);
+            return (says(Tone::Working, "An agent is on it"), opens);
         }
         Some((SetupIs::NeedsYou, opens)) => {
-            return (Says::new(Mark::NeedsYou, "The agent needs you"), opens);
+            return (says(Tone::NeedsYou, "The agent needs you"), opens);
         }
         Some((SetupIs::Stopped, _)) | None => {}
     }
     match &its.is {
         ExtensionOn::Lacks { what, .. } => {
-            let says = Says::new(stuck, format!("Needs {what}"));
+            let says = says(stuck, format!("Needs {what}"));
             let does = match its.is.could_be_set_up() {
                 _ if is_away => Does::Nothing,
                 Some(_) => Does::SetUp,
@@ -186,30 +251,23 @@ fn on_a_device(its: &OnDevice, is_stuck: bool, is_away: bool) -> (Says, Does) {
             (says, does)
         }
         ExtensionOn::NotChecked { .. } if is_checking => {
-            (Says::new(Mark::Working, "Checking"), Does::Nothing)
+            (says(Tone::Working, "Checking"), Does::Nothing)
         }
         ExtensionOn::NotChecked { why } => couldnt(why),
-        ExtensionOn::Checking => (Says::new(Mark::Working, "Checking"), Does::Nothing),
-        ExtensionOn::CantRun { why } => (Says::quietly(why), Does::Nothing),
+        ExtensionOn::Checking => (says(Tone::Working, "Checking"), Does::Nothing),
+        ExtensionOn::CantRun { why } => (quietly(why), Does::Nothing),
         ExtensionOn::Ready { but } => match (&its.check, but) {
             (Check::Failed { why }, _) => couldnt(why),
             (_, Some(but)) => {
                 let could_be = its.is.could_be_set_up().filter(|_| !is_away);
                 let does = could_be.map_or(Does::Nothing, |_| Does::SetUp);
-                (Says::quietly(&but.what), does)
+                (quietly(&but.what), does)
             }
-            (_, None) => (Says::quietly("Ready"), Does::Nothing),
+            (_, None) => (says(Tone::Done, "Ready"), Does::Nothing),
         },
-        ExtensionOn::Unknown if is_away => (Says::quietly("Offline"), Does::Nothing),
-        ExtensionOn::Unknown | ExtensionOn::NotChosen => (Says::quietly(""), Does::Nothing),
+        ExtensionOn::Unknown if is_away => (quietly("Offline"), Does::Nothing),
+        ExtensionOn::Unknown | ExtensionOn::NotChosen => (quietly(""), Does::Nothing),
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OnceAdded {
-    SetsUp,
-    Waits,
-    IsDone,
 }
 
 fn could_run(state: &ExtensionState) -> impl Iterator<Item = DeviceId> {
@@ -239,7 +297,7 @@ pub fn since_added(index: &Index, id: ExtensionId) -> SinceAdded {
     }
     let devices = Where::of(index, id).map(|its| its.devices);
     let devices = devices.unwrap_or_default().into_iter();
-    let stuck = devices.filter(|its| its.ticked == Some(true) && its.does != Does::Nothing);
+    let stuck = devices.filter(Device::waits_for_you);
     let mut stuck: Vec<_> = stuck.collect();
     match (stuck.pop(), stuck.is_empty()) {
         (None, _) => SinceAdded::Works,
@@ -250,7 +308,7 @@ pub fn since_added(index: &Index, id: ExtensionId) -> SinceAdded {
 
 pub fn once_added(index: &Index, id: ExtensionId) -> OnceAdded {
     let Some(kept) = index.state.extensions.get(id.as_str()) else {
-        return OnceAdded::IsDone;
+        return OnceAdded::Done;
     };
     let state = index.extension(id.as_str());
     let could_run: Vec<_> = could_run(&state).collect();
@@ -258,12 +316,12 @@ pub fn once_added(index: &Index, id: ExtensionId) -> OnceAdded {
         return OnceAdded::SetsUp;
     }
     match could_run[..] {
-        _ if !kept.runs_a_program() => OnceAdded::IsDone,
+        _ if !kept.runs_a_program() => OnceAdded::Done,
         _ if state.runs_on.is_none() => OnceAdded::Waits,
-        [] => OnceAdded::IsDone,
-        [device] if !index.device(device).is_online() => OnceAdded::IsDone,
+        [] => OnceAdded::Done,
+        [device] if !index.device(device).is_online() => OnceAdded::Done,
         [device] => match state.is_on(device) {
-            ExtensionOn::Ready { but: None } => OnceAdded::IsDone,
+            ExtensionOn::Ready { but: None } => OnceAdded::Done,
             ExtensionOn::Checking | ExtensionOn::Unknown => OnceAdded::Waits,
             _ => OnceAdded::SetsUp,
         },
@@ -272,7 +330,7 @@ pub fn once_added(index: &Index, id: ExtensionId) -> OnceAdded {
 }
 
 pub fn works_somewhere(index: &Index, id: ExtensionId) -> bool {
-    let its = connectors::row_of(index, id.into());
+    let its = Service::of(index, id);
     let state = index.extension(id.as_str());
     let mut chosen = state.chosen();
     let is_signed_in = its.is_none_or(|its| its.wants_sign_in.is_none());

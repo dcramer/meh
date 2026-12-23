@@ -1,8 +1,9 @@
 use super::{
     State, as_older_ones_know_it, drawings,
-    keeping::add,
+    keeping::{CHANGED, add, refused},
     mark_of_the_one_kept,
     offers::{self, recommended},
+    shown::{Agreed, Shown},
 };
 use crate::gateway::{
     Gateway, Keep, Result,
@@ -18,8 +19,9 @@ use meh_link::{
         endpoint::File,
         extensions::{
             AccountAnswer, AccountUser, AddExtension, CheckExtension, GetAccountUser, GetDrawing,
-            GetExtensionPackage, GetOfferedExtensions, OfferedExtensions, ReadAccount,
-            WriteToAccount, Written,
+            GetExtension, GetExtensionPackage, GetExtensions, GetOfferedExtensions,
+            OfferedExtensions, ReadAccount, WriteToAccount, Written,
+            shown::{Another, Extensions, Page},
         },
         for_worker,
     },
@@ -31,6 +33,8 @@ use meh_proto::id::DeviceId;
 
 pub fn routes() -> Routes {
     Routes::default()
+        .on(get_extensions)
+        .on(get_extension)
         .on(get_offers)
         .on(add_extension)
         .file(get_package)
@@ -52,6 +56,17 @@ impl DeviceRelay for CheckExtension {
         let extension = self.extension.clone();
         for_worker::CheckExtension { extension }
     }
+}
+
+pub async fn get_extensions(gateway: Gateway, by: Caller, _: GetExtensions) -> Result<Extensions> {
+    gateway.with(|core| Ok(Shown::of(&core.view(), &by).list()))
+}
+
+pub async fn get_extension(gateway: Gateway, by: Caller, asked: GetExtension) -> Result<Page> {
+    gateway.with(|core| {
+        let page = Shown::of(&core.view(), &by).page(asked.extension);
+        Ok(page.ok_or(CantSet::Gone("extension"))?)
+    })
 }
 
 pub async fn get_offers(
@@ -99,8 +114,20 @@ pub async fn get_account_user(
     gateway.with(|core| account::user(&core.view(), &asked))
 }
 
-pub async fn add_extension(gateway: Gateway, caller: Caller, asked: AddExtension) -> Result<()> {
-    gateway.with(|core| core.act(&caller, Keep::ForSure, |step| add(step, asked.from)))
+pub async fn add_extension(
+    gateway: Gateway,
+    caller: Caller,
+    asked: AddExtension,
+) -> Result<Option<Another>> {
+    let extension = asked.extension();
+    gateway.with(|core| {
+        let agreed = core.act(&caller, Keep::ForSure, |step| add(step, asked))?;
+        if agreed == Agreed::Yes {
+            return Ok(None);
+        }
+        let another = Shown::of(&core.view(), &caller).another(&extension);
+        another.map(Some).ok_or_else(|| refused(CHANGED))
+    })
 }
 
 pub async fn get_package(gateway: Gateway, _: Caller, asked: GetExtensionPackage) -> Result<File> {

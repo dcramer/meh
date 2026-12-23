@@ -1,22 +1,25 @@
 use super::{
     State,
     offers::{self, Offer},
+    shown::{Agreed, agreed_to},
     store,
 };
 use crate::gateway::{GatewayError, Result, Step, StoreError, shared::devices};
 use meh_link::{
     api::{
-        extensions::{ExtensionFrom, KeepExtension, Yours},
+        extensions::{AddExtension, ExtensionFrom, KeepExtension, Yours},
         settings::Change,
     },
     place,
     release::Version,
-    shared::setting::CantSet,
+    shared::{self, setting::CantSet},
 };
-use meh_proto::extension::{Package, own_id};
+use meh_proto::extension::{Package, is_own, own_id};
 use std::collections::BTreeSet;
 
-fn refused(why: &str) -> GatewayError {
+pub(super) const CHANGED: &str = "that changed since it was shown. Look again";
+
+pub(super) fn refused(why: &str) -> GatewayError {
     GatewayError::Worker(why.into())
 }
 
@@ -74,28 +77,43 @@ pub(super) fn keep_offered(step: &mut Step, offer: &Offer) -> Result<()> {
     keep(step, offer.id.clone(), package)
 }
 
-pub(super) fn add(step: &mut Step, from: ExtensionFrom) -> Result<()> {
-    match from {
-        ExtensionFrom::Offer { extension, mark } => add_offered(step, &extension, &mark),
+pub(super) fn add(step: &mut Step, asked: AddExtension) -> Result<Agreed> {
+    let agrees_to = asked.agrees_to.as_deref();
+    let (extension, mark) = match asked.from {
+        ExtensionFrom::Offer { extension, mark } => (extension, mark),
         ExtensionFrom::Update { extension, mark } => {
             if !step.settings().has_on(&extension) {
                 return Err(CantSet::Gone("extension").into());
             }
-            add_offered(step, &extension, &mark)
+            (extension, mark)
         }
-        ExtensionFrom::Tried { package } => keep_tried(step, package),
+        ExtensionFrom::Tried { package } => return keep_tried(step, package, agrees_to),
+    };
+    if agrees_to.is_some_and(|to| to != agreed_to(step.settings(), &extension, &mark)) {
+        let settings = step.settings();
+        let is_done = settings.has_on(&extension) && settings.extensions[&extension].mark == mark;
+        return Ok(match is_done {
+            true => Agreed::Yes,
+            false => Agreed::ToAnother,
+        });
     }
-}
-
-fn add_offered(step: &mut Step, extension: &str, mark: &str) -> Result<()> {
     let state = step.mine::<State>();
     let mut offered = offers::now(state, step.settings(), Version::own()).into_iter();
     let offer = offered.find(|(offer, _)| offer.id == extension);
     let (offer, yours) = offer.ok_or_else(|| refused("that isn't offered any more. Look again"))?;
     if offer.mark != mark {
-        return Err(refused("that changed since it was shown. Look again"));
+        return match agrees_to {
+            Some(_) => Ok(Agreed::ToAnother),
+            None => Err(refused(CHANGED)),
+        };
     }
-    let is_there = !state.offered.contains(&offer) || {
+    add_offered(step, &offer, yours).map(|()| Agreed::Yes)
+}
+
+fn add_offered(step: &mut Step, offer: &Offer, yours: Yours) -> Result<()> {
+    let extension = offer.id.as_str();
+    let state = step.mine::<State>();
+    let is_there = !state.offered.contains(offer) || {
         let kept = step.settings().extensions.get(extension);
         kept.is_some_and(|kept| kept.mark == offer.mark)
     };
@@ -106,9 +124,9 @@ fn add_offered(step: &mut Step, extension: &str, mark: &str) -> Result<()> {
         }),
         Yours::Nothing => {
             turn_on(step, extension)?;
-            keep_offered(step, &offer)
+            keep_offered(step, offer)
         }
-        Yours::Older { .. } => keep_offered(step, &offer),
+        Yours::Older { .. } => keep_offered(step, offer),
         Yours::Current => Ok(()),
         Yours::Own | Yours::Unknown => Err(refused(
             "you have one of your own with that name. Remove it first",
@@ -116,11 +134,23 @@ fn add_offered(step: &mut Step, extension: &str, mark: &str) -> Result<()> {
     }
 }
 
-pub fn keep_tried(step: &mut Step, package: Package) -> Result<()> {
+pub fn is_yours(settings: &shared::State, mark: &str) -> bool {
+    let mut all = settings.extensions.iter();
+    all.any(|(id, kept)| {
+        kept.mark == mark && kept.release.is_none() && is_own(id) && settings.has_on(id)
+    })
+}
+
+pub fn keep_tried(step: &mut Step, package: Package, agrees_to: Option<&str>) -> Result<Agreed> {
     package.can_be_yours().map_err(|why| refused(&why))?;
     let name = package.name().map_err(|why| refused(&why))?;
     let extension = own_id(&name);
+    let mark = package.mark();
+    if agrees_to.is_some_and(|to| to != agreed_to(step.settings(), &extension, &mark)) {
+        return Ok(Agreed::ToAnother);
+    }
     turn_on(step, &extension)?;
     let release = None;
-    keep(step, extension, Package { release, ..package })
+    keep(step, extension, Package { release, ..package })?;
+    Ok(Agreed::Yes)
 }

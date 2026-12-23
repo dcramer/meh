@@ -1,4 +1,7 @@
-use super::{endpoint::endpoint, extensions::RunsOn};
+use super::{
+    endpoint::endpoint,
+    extensions::{EVERY_DEVICE, RunsOn},
+};
 use crate::{
     habitat::HabitatKind,
     load::MOST_TURNS,
@@ -12,7 +15,7 @@ use crate::{
     },
 };
 use meh_proto::{
-    extension::{self, fits, ours_in},
+    extension::{self, Needs, fits, ours_in},
     id::{ConnectorId, DeviceId, KeyId, ProfileId, ProjectId},
     profile::Harness,
     skills::repository_of,
@@ -446,7 +449,8 @@ impl Setting for Change {
                 let kept = state.extensions.get(extension);
                 let needs = kept.and_then(|kept| ours_in(&kept.manifest).ok()?.server.platform);
                 let extension = extension::name_of(extension);
-                let words = runs_on.words(state, needs);
+                let every = needs.map_or(EVERY_DEVICE, Needs::every);
+                let words = runs_on.words(state, every, needs.map(Needs::tag));
                 format!("changed where the extension {extension} runs: {words}")
             }
             Self::AddSkills { repository, .. } => format!("added the skills of {repository}"),

@@ -2,7 +2,7 @@ use crate::{servers, words};
 use meh_link::{
     api::{
         FoundServer, Index,
-        connectors::{self as api, ConnectorState, Key},
+        connectors::{self as api, CANT_SIGN_IN, ConnectorState, Key},
     },
     shared::{Connector, McpServer},
 };
@@ -10,7 +10,6 @@ use meh_proto::extension::Account;
 use std::collections::BTreeSet;
 
 const SIGNED_OUT: &str = "Signed out";
-pub(super) const CANT_SIGN_IN: &str = "This build of meh can't sign in";
 const CANT_RENEW: &str = "This build of meh can't renew it";
 
 #[derive(Clone, Debug, PartialEq)]

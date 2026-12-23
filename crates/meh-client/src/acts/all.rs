@@ -17,7 +17,7 @@ use meh_link::{
         },
         devices::{GetDebugReport, UseCloneFolder},
         exports::{SetExport, TryExport},
-        extensions::{AddExtension, CheckExtension, GetOfferedExtensions, SetUpExtension},
+        extensions::{AddExtension, CheckExtension, GetExtension, GetExtensions, SetUpExtension},
         members::{MakeCode, TurnAway, TypeCode},
         profiles::{
             AddProfile, EndAgentSignIn, FinishChatGptSignIn, SendAgentSignInCode, SignInToAgent,
@@ -43,7 +43,7 @@ macro_rules! acts {
     ($($request:ident: |$it:ident, $index:ident| $to:expr
         $(, same by $same:expr)?
         $(, replaces $replaced:expr)?
-        $(, makes old $old:ty)?
+        $(, makes old $($old:ident)and+)?
         $(, again within $within:expr)?
         $(, while away: $away:expr)?;)*) => {
         $(
@@ -65,7 +65,7 @@ macro_rules! acts {
                 })?
 
                 $(fn makes_old(&self, queries: &Queries) {
-                    queries.are_old::<$old>();
+                    $(queries.are_old::<$old>();)+
                 })?
 
                 $(fn begins_while_away(&self) -> bool {
@@ -119,7 +119,7 @@ acts! {
         makes old OffersFor,
         again within FOR_A_DROP;
     AddExtension: |it, index| "add that extension",
-        makes old GetOfferedExtensions;
+        makes old GetExtensions and GetExtension;
     AddProfile: |it, index| "add that profile";
     AddProject: |it, index| "add that project";
     CheckAgent: |it, index| "check for updates",

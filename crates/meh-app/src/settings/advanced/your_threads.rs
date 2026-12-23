@@ -2,7 +2,6 @@ use crate::{
     look::look,
     names::{self, Named as _},
     over::Line,
-    panel::{Listed, Stands},
     rows::Row,
     shell::Shell,
     ui::{self, Weight, sentence},
@@ -11,6 +10,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     connectors::{self, Row as SignIn},
+    extensions::icon_of,
     link::needs_a_newer_mehd,
     words,
 };
@@ -22,7 +22,7 @@ use meh_link::{
     },
     shared::ExportTo,
 };
-use meh_proto::extension::{ExtensionId, ours_in};
+use meh_proto::extension::{ExtensionId, is_experimental, ours_in};
 use std::rc::Rc;
 
 const HIDDEN: &str = "••••••••";
@@ -233,14 +233,15 @@ impl Shell {
         }
     }
 
-    fn that_send_threads(&self, chosen: To, cx: &App) -> Vec<(ExtensionId, Listed)> {
-        let kept = &self.hub.read(cx).index.state.extensions;
-        let all = self.listed_extensions(cx).into_iter();
-        let all = all.filter_map(|it| {
-            let id: ExtensionId = it.id.parse().ok()?;
-            let sends = ours_in(&kept.get(&it.id)?.manifest).ok()?.exports_threads();
-            let works = it.stands == Stands::Works || chosen == To::Extension(id);
-            (sends && works).then_some((id, it))
+    fn that_send_threads(&self, chosen: To, cx: &App) -> Vec<(ExtensionId, String, bool)> {
+        let state = &self.hub.read(cx).index.state;
+        let all = state.extensions.iter().filter(|(id, _)| state.shows(id));
+        let all = all.filter_map(|(id, kept)| {
+            let sends = ours_in(&kept.manifest).ok()?.exports_threads();
+            let is_marked = is_experimental(&kept.manifest);
+            let to: ExtensionId = id.parse().ok()?;
+            let works = !kept.needs_a_newer_meh() || chosen == To::Extension(to);
+            (sends && works).then(|| (to, state.extension_name(id), is_marked))
         });
         all.collect()
     }
@@ -253,12 +254,12 @@ impl Shell {
             ..Line::new(name, move |shell, window, cx| shell.sends(to, window, cx))
         };
         let its = self.that_send_threads(chosen, cx).into_iter();
-        let its = its.map(|(id, it)| {
+        let its = its.map(|(id, name, is_experimental)| {
             let sign_in = connectors::row_of(index, id.into());
             Line {
                 right: note(sign_in.as_ref()).to_owned(),
-                is_experimental: it.is_experimental,
-                ..line(To::Extension(id), &it.icon, &it.name)
+                is_experimental,
+                ..line(To::Extension(id), &icon_of(&index.state, id), &name)
             }
         });
         let off = line(To::Off, "ban", "Off");

@@ -83,7 +83,9 @@ impl Asks {
             Self::Connector { id, name, server } => connects(app, id, name, server).await,
             Self::Extension(package) => {
                 let from = ExtensionFrom::Tried { package };
-                app.ask(AddExtension { from }).await
+                let agrees_to = None;
+                let adds = AddExtension { from, agrees_to };
+                app.ask(adds).await.map(drop)
             }
             Self::RemoveDevice(device) => app.ask(RemoveDevice { device }).await,
             Self::RemoveProject(project) => app.ask(RemoveProject { project }).await,

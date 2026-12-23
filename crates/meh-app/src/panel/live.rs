@@ -1,8 +1,8 @@
 use crate::{names, over::Line, shell::Shell, ui};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_client::{overview::icon_of_screens, said::ScreenRef};
-use meh_link::api::{Button, OnScreen};
+use meh_client::said::ScreenRef;
+use meh_link::api::{Button, ICON_OF_SCREENS, OnScreen};
 use meh_screens::sight::is_below;
 
 impl Shell {
@@ -31,22 +31,18 @@ impl Shell {
         }));
     }
 
-    pub(super) fn icon_of_screens(&self, by: &str, cx: &App) -> String {
-        let kept = self.hub.read(cx).index.state.extensions.get(by);
-        let tried = || {
-            self.tried(cx)
-                .filter(|its| its.extension == by)?
-                .is
-                .as_ref()
-        };
-        icon_of_screens(tried().or(kept))
+    pub(super) fn icon_of_screens(&self, by: &str, usual: &str, cx: &App) -> String {
+        let tried = self.tried(cx).filter(|its| its.extension == by);
+        let icon = tried.map_or(usual, |its| &its.icon_of_screens);
+        let icon = Some(icon).filter(|icon| !icon.is_empty());
+        icon.unwrap_or(ICON_OF_SCREENS).to_owned()
     }
 
     fn see_screens(&mut self, all: &[OnScreen], window: &mut Window, cx: &mut Context<Self>) {
         let all = all.iter().map(|it| {
             let icon = Some(it.icon.clone()).filter(|icon| ui::has_icon(icon));
             OnScreen {
-                icon: icon.unwrap_or_else(|| self.icon_of_screens(&it.by, cx)),
+                icon: icon.unwrap_or_else(|| self.icon_of_screens(&it.by, &it.usual_icon, cx)),
                 ..it.clone()
             }
         });

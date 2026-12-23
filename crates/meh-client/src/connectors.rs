@@ -18,14 +18,14 @@ use meh_link::{
     shared::{Connector, McpServer, State, UsedIn, Whose},
 };
 use meh_proto::{
-    extension::{Account, ExtensionId, Kept},
+    extension::{Account, ExtensionId},
     id::{ConnectorId, DeviceId, ProjectId},
 };
 pub use page::{FailedOn, failed_on, scopes};
 pub use query::{OffersFor, page_of, tools_of};
 pub use source::{Source, by_source};
 pub use way_in::{Act, WayIn};
-use way_in::{CANT_SIGN_IN, cant_sign_in, in_the_menu, way_in};
+use way_in::{cant_sign_in, in_the_menu, way_in};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
@@ -48,8 +48,6 @@ pub struct Row {
     pub is_being_tried: bool,
     pub page: String,
 }
-
-pub(crate) const EXPIRED: &str = "Expired";
 
 impl Row {
     pub fn waits_for_a_sign_in(&self) -> bool {
@@ -184,18 +182,6 @@ pub fn row_of(index: &Index, whose: Whose) -> Option<Row> {
     }
 }
 
-pub fn for_agents(index: &Index, id: ExtensionId, its: &Row) -> &'static str {
-    let kept = index.state.extensions.get(id.as_str());
-    let needs_its_account = kept.is_some_and(Kept::needs_its_account);
-    if needs_its_account && its.wants_sign_in.is_some() {
-        ""
-    } else if index.state.used_in(id.into()) == Some(&UsedIn::default()) {
-        "In every project"
-    } else {
-        ""
-    }
-}
-
 pub fn row(index: &Index, id: ConnectorId, connector: &Connector) -> Row {
     drawn(index, id.into(), connector, None)
 }
@@ -216,7 +202,7 @@ fn drawn(index: &Index, id: Whose, connector: &Connector, account: Option<&Accou
         host: servers::host_alone(&connector.server),
         only_for: limited_to(&index.state, &connector.used_in),
         in_the_menu: in_the_menu(&state, &way_in),
-        wants_sign_in: wants_sign_in(&state, account),
+        wants_sign_in: state.wants_sign_in(cant_sign_in(account)),
         was_never_signed_in,
         problems: problems(index, &state.trouble),
         problem_everywhere: everywhere.map(|its| capital(&its.what)),
@@ -248,20 +234,6 @@ fn unheard_of(index: &Index, id: Whose, connector: &Connector) -> ConnectorState
         },
         leads_to: LeadsTo::just_as_it_is(&connector.server),
         ..ConnectorState::default()
-    }
-}
-
-fn wants_sign_in(state: &ConnectorState, account: Option<&Account>) -> Option<&'static str> {
-    match state.way_in {
-        api::WayIn::NotSignedIn | api::WayIn::SignedOut if cant_sign_in(account) => {
-            Some(CANT_SIGN_IN)
-        }
-        api::WayIn::NotSignedIn => Some("Not signed in"),
-        api::WayIn::SignedOut => Some("Signed out"),
-        api::WayIn::Expired { .. } => Some(EXPIRED),
-        api::WayIn::SignedIn { .. } if state.can.contains(&api::Act::SignIn) => Some(EXPIRED),
-        api::WayIn::TurnedAway => Some("Needs sign-in"),
-        _ => None,
     }
 }
 
@@ -431,12 +403,16 @@ fn with_just_added(index: &Index, just_added: &[JustAdded]) -> Vec<Row> {
 mod tests {
     use super::*;
     use meh_link::{
-        api::{WorkerInfo, settings::Change},
+        api::{
+            WorkerInfo,
+            connectors::{CANT_SIGN_IN, EXPIRED},
+            settings::Change,
+        },
         keys::DeviceKey,
         pairing::{DeviceKind, Introduction},
-        shared::{Device, For, McpServer, Project},
+        shared::{For, McpServer, Project},
     };
-    use meh_proto::extension::Package;
+    use meh_proto::extension::{Kept, Package};
     use serde_json::json;
     use std::collections::BTreeMap;
 
@@ -997,76 +973,5 @@ mod tests {
         let row = row_of(&index, whose).unwrap();
         assert_eq!(row.wants_sign_in, Some("Not signed in"));
         assert_eq!(row.host.as_deref(), Some("acme.dev"));
-    }
-
-    #[test]
-    fn it_says_who_gets_an_extensions_tools_and_that_nobody_does_before_a_sign_in() {
-        let (mut index, whose) = acme("c1", ACME);
-        let id = whose.extension().unwrap();
-        let says = |index: &Index| for_agents(index, id, &row_of(index, whose).unwrap());
-        let unheard_of = row_of(&index, whose).unwrap();
-        assert_eq!(unheard_of.wants_sign_in, Some("Not signed in"));
-        assert_eq!(says(&index), "");
-        index
-            .state
-            .accounts
-            .insert(id, meh_link::shared::SignedIn::default());
-        assert_eq!(row_of(&index, whose).unwrap().way_in.words, "Signed in");
-        assert_eq!(says(&index), "In every project");
-        assert!(is_signed_in(&index, id));
-        seen(&mut index, whose, is(api::WayIn::Expired { who: None }));
-        assert_eq!(says(&index), "");
-        assert!(!is_signed_in(&index, id));
-        let (elsewhere, _) = acme("c1", "https://mcp.other.dev/mcp");
-        assert_eq!(says(&elsewhere), "In every project", "it needs no sign-in");
-    }
-
-    fn brings_acme(index: &mut Index, id: &str, on_since_ms: u64) -> ExtensionId {
-        let get = json!({"linux-x64": {"url": "https://acme.dev/a", "sha256": "0a".repeat(32)}});
-        let ours = json!({"api": 11, "name": id.to_uppercase(), "account": {
-            "authorize": "https://acme.dev/authorize", "token": "https://acme.dev/token",
-            "client": "c1", "hosts": {"acme.dev": "Bearer"},
-            "commands": {"acme": {"version": "1.2.3", "get": get}},
-        }});
-        let manifest = json!({"name": "acme", "extensions": {"tools.meh": ours}});
-        let mut kept = Kept::without_files(&Package::new(manifest.to_string(), ""));
-        kept.on_since_ms = on_since_ms;
-        index.state.extensions.insert(id.to_owned(), kept);
-        id.parse().unwrap()
-    }
-
-    #[test]
-    fn one_with_only_a_command_has_a_page_that_says_who_gets_it() {
-        let mut index = Index::default();
-        let id = brings_acme(&mut index, "own:b", 1);
-        let says = |index: &Index, id: ExtensionId| {
-            let row = row_of(index, id.into()).unwrap();
-            crate::extensions::where_its_command_is(index, id, "acme", &row)
-        };
-        assert_eq!(says(&index, id), "", "nobody can use it yet");
-        let signed_in = meh_link::shared::SignedIn::default();
-        index.state.accounts.insert(id, signed_in);
-        assert_eq!(says(&index, id), "In every project");
-        let mut removed = index.clone();
-        removed.state.extensions_off.insert(id.to_string());
-        assert_eq!(row_of(&removed, id.into()), None);
-        for (group, where_it_is) in [(None, "In every project"), (Some("Work"), "Not in groups")] {
-            let mut index = index.clone();
-            let github = brings_acme(&mut index, meh_link::shared::GITHUB, 1);
-            index.state.extensions_off.insert("own:b".to_owned());
-            let signed_in = meh_link::shared::SignedIn::default();
-            index.state.accounts.insert(github, signed_in);
-            let key = DeviceKey::generate().public();
-            let mut device = Device::new("atlas".to_owned(), DeviceKind::Computer, key);
-            device.group = group.map(str::to_owned);
-            index.state.devices.insert(DeviceId::made_at(1), device);
-            assert_eq!(says(&index, github), where_it_is);
-        }
-        seen(&mut index, id.into(), is(api::WayIn::Expired { who: None }));
-        assert_eq!(says(&index, id), "");
-        let later = brings_acme(&mut index, "own:a", 2);
-        assert_eq!(says(&index, later), "OWN:B brings it");
-        index.state.extensions_off.insert("own:b".to_owned());
-        assert_eq!(says(&index, later), "", "it's its own now");
     }
 }

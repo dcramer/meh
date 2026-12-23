@@ -4,7 +4,7 @@ use meh_link::{
     api::{Index, agents::EVERY_DEVICE_TAKES},
     shared::{Profile, State},
 };
-pub use meh_proto::words::{ago, all, clock, count, grouped, local, tokens, when};
+pub use meh_proto::words::{ago, all, clock, count, grouped, local, some, tokens, when};
 use meh_proto::{
     event::ModelChoice,
     id::ProfileId,
@@ -36,14 +36,6 @@ pub fn day(ms: u64, now: u64) -> String {
         _ if then.year() == now.year() => then.strftime("%-d %B").to_string(),
         _ => then.strftime("%-d %B %Y").to_string(),
     }
-}
-
-pub fn some(names: &[String], most: usize) -> String {
-    if names.len() <= most {
-        return all(names);
-    }
-    let (named, rest) = names.split_at(most.saturating_sub(1));
-    format!("{} and {} more", named.join(", "), rest.len())
 }
 
 pub fn span(ms: u64) -> String {

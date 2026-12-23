@@ -26,11 +26,7 @@ use meh_link::{
     },
     habitat::HabitatKind,
 };
-use meh_proto::{
-    extension::{is_own, ours_in},
-    pr::PULL_REQUEST_PANEL,
-    ui::Tab as Plugin,
-};
+use meh_proto::{extension::is_own, pr::PULL_REQUEST_PANEL, ui::Tab as Plugin};
 use serde_json::Value;
 use std::rc::{Rc, Weak};
 
@@ -103,8 +99,8 @@ impl Shell {
         let place = place(index, id, Inside::Thread);
         let tried = || {
             let its = self.tried(cx).filter(|its| its.extension == id)?;
-            let ours = ours_in(&its.is.as_ref()?.manifest).ok()?;
-            ours.panel.map(|its| (its.named.name, its.named.icon))
+            let tab = its.tab.as_ref()?;
+            Some((tab.name.clone(), tab.icon.clone()))
         };
         let its = place.map(|its| (its.name.clone(), its.icon.clone()));
         let (name, icon) = its.or_else(tried).unwrap_or_else(|| match id {

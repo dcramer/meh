@@ -74,6 +74,14 @@ pub fn all(names: &[String]) -> String {
     }
 }
 
+pub fn some(names: &[String], most: usize) -> String {
+    if names.len() <= most {
+        return all(names);
+    }
+    let (named, rest) = names.split_at(most.saturating_sub(1));
+    format!("{} and {} more", named.join(", "), rest.len())
+}
+
 pub fn ago(ms: u64, now: u64) -> String {
     let past = now.saturating_sub(ms);
     if past < MINUTE {

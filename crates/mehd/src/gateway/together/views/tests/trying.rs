@@ -9,6 +9,7 @@ use crate::gateway::together::for_agents;
 use meh_link::answer::FailureKind;
 use meh_link::api::{
     ask,
+    extensions::shown::{Another, Button, Does},
     settings::Grouped,
     views::{BeingTried, ClickInPanel, Did, Inside, KeepTried, Panels},
 };
@@ -65,7 +66,28 @@ impl Desk {
             .gateway
             .lets_in(self.laptop.id, &[Scope::Admin])
             .unwrap();
-        let keeps = keep_tried(self.gateway.clone(), by, KeepTried { thread, mark });
+        let agrees_to = None;
+        let asked = KeepTried {
+            thread,
+            mark,
+            agrees_to,
+        };
+        let keeps = keep_tried(self.gateway.clone(), by, asked);
+        meh_testing::soon(keeps).await.map(drop)
+    }
+
+    fn stops(&self) {
+        self.goes_on([EventKind::Trying {
+            folder: None,
+            agreed: None,
+        }]);
+    }
+
+    async fn presses(&self, keep: &Button) -> Result<Option<Another>> {
+        let Does::Keeps(asked) = keep.does.clone() else {
+            panic!("{keep:?}")
+        };
+        let keeps = keep_tried(self.gateway.clone(), self.on_the_laptop(), asked);
         meh_testing::soon(keeps).await
     }
 }
@@ -111,10 +133,7 @@ async fn what_is_tried_takes_the_place_of_the_kept_one_and_follows_its_files() {
     }
     assert_eq!(desk.says().await, "Two");
 
-    desk.goes_on([EventKind::Trying {
-        folder: None,
-        agreed: None,
-    }]);
+    desk.stops();
     assert_eq!(desk.says().await, "Kept");
     assert!(desk.panels().await.tried.is_none());
 }
@@ -303,4 +322,97 @@ async fn keeping_one_keeps_exactly_what_was_seen_and_ends_the_trial() {
     assert!(desk.there.lock().unwrap().has_stopped);
     let state = desk.gateway.index().state;
     assert!(state.who_answers(TOY, Inside::Thread).is_some());
+}
+
+#[tokio::test]
+async fn whats_yours_changed_meanwhile_is_asked_about_again_and_a_second_yes_keeps_it_once() {
+    let desk = Desk::with(shows("Kept"));
+    desk.tries(&shows("One"));
+    let first = desk.is_tried().await.keep.unwrap();
+    assert_eq!(first.asks.as_ref().unwrap().title, "Replace Toy?");
+    let kept = || desk.gateway.index().state.extensions[TOY].mark.clone();
+    desk.gateway.keeps(TOY, shows("Another app's"));
+    let another = desk.presses(&first).await.unwrap().unwrap();
+    assert_eq!(another.why, "it changed while you looked. Look again");
+    assert_eq!(kept(), shows("Another app's").mark());
+    assert_eq!(desk.presses(&another.now).await.unwrap(), None);
+    assert_eq!(kept(), shows("One").mark());
+    let again = desk.presses(&another.now).await.unwrap();
+    assert_eq!(again, None, "its answer was lost");
+    desk.stops();
+    let again = desk.presses(&another.now).await.unwrap();
+    assert_eq!(again, None, "its trial is over");
+}
+
+#[tokio::test]
+async fn files_that_changed_meanwhile_have_to_be_drawn_before_you_can_keep_them() {
+    let desk = Desk::with(shows("Kept"));
+    desk.tries(&shows("One"));
+    let first = desk.is_tried().await.keep.unwrap();
+    for newer in [shows("Two"), broken()] {
+        desk.writes(&newer);
+        let why = desk.presses(&first).await.unwrap_err().to_string();
+        assert!(why.contains("changed while you looked"), "{why}");
+    }
+    let kept = desk.gateway.index().state.extensions[TOY].mark.clone();
+    assert_eq!(kept, shows("Kept").mark());
+    assert!(desk.is_tried().await.keep.is_none(), "it's broken");
+}
+
+#[tokio::test]
+async fn keeping_one_again_leaves_the_trial_thats_there_now_alone() {
+    let desk = Desk::with(shows("Kept"));
+    desk.tries(&shows("One"));
+    let keep = desk.is_tried().await.keep.unwrap();
+    assert_eq!(desk.presses(&keep).await.unwrap(), None);
+    let has_stopped = || std::mem::take(&mut desk.there.lock().unwrap().has_stopped);
+    assert!(has_stopped());
+    desk.stops();
+    for another in [shows("Two"), Package::new("{", "")] {
+        desk.tries(&another);
+        assert_eq!(desk.presses(&keep).await.unwrap(), None);
+        assert!(!has_stopped());
+    }
+    desk.writes(&shows("One"));
+    assert_eq!(desk.presses(&keep).await.unwrap(), None);
+    assert!(has_stopped(), "its answer was lost before it could stop");
+}
+
+#[tokio::test]
+async fn only_an_app_is_offered_to_let_a_program_run() {
+    let desk = Desk::with(shows("Kept"));
+    let mut package = shows("One");
+    desk.tries(&package);
+    let tried = desk.is_tried().await;
+    assert!(tried.lets_run.is_none(), "it has no program");
+    assert!(tried.keep.is_some());
+    let servers = json!({"mcpServers": {"toy": {"command": "node", "args": ["a.mjs"]}}});
+    desk.has(&format!("{FOLDER}/mcp.json"), &servers.to_string());
+    let servers = servers.to_string().into();
+    package.files.insert("mcp.json".to_owned(), servers);
+    desk.tries(&package);
+    let tried = desk.is_tried().await;
+    let question = tried.lets_run.unwrap().asks.unwrap();
+    assert_eq!(question.title, "Let Toy run its program?");
+    assert_eq!(question.extensions[0].runs.as_deref(), Some("node a.mjs"));
+    assert!(tried.keep.is_some());
+
+    let script = DeviceId::made_at(7);
+    let device = Introduction {
+        id: script,
+        key: DeviceKey::generate().public(),
+        name: "script".into(),
+        kind: DeviceKind::Script,
+    };
+    desk.gateway.set(Adds::Device { device }).unwrap();
+    let by = desk.gateway.lets_in(script, &[Scope::Read]).unwrap();
+    let (thread, only) = (desk.thread, None);
+    let panels = get_panels(desk.gateway.clone(), by, GetPanels { thread, only });
+    let tried = meh_testing::soon(panels).await.unwrap().tried.unwrap();
+    assert!(tried.lets_run.is_none() && tried.keep.is_some());
+
+    desk.writes(&broken());
+    let tried = desk.is_tried().await;
+    assert!(tried.is.is_some_and(|its| its.runs_a_program()));
+    assert!(tried.lets_run.is_none() && tried.keep.is_none(), "it broke");
 }

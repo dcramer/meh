@@ -41,7 +41,6 @@ relays![
     KeepThread,
     LetTrialRun,
     ListPanels,
-    ListScreens waits FOR_SOMETHING_NEW,
     LookInFolder,
     MoveMessage,
     SayTried,
@@ -51,6 +50,10 @@ relays![
     UseScreen,
     WatchFolder waits FOR_SOMETHING_NEW,
 ];
+
+impl ThreadRelay for ListScreens {
+    const WAITS: Duration = FOR_SOMETHING_NEW;
+}
 
 impl ThreadRelay for GiveSecret {
     fn needs_its_agent(&self) -> bool {
@@ -68,6 +71,7 @@ pub fn routes() -> Routes {
     relays()
         .relay::<ActOnSuggestion, _>()
         .relay::<GiveSecret, _>()
+        .on(screens::list)
         .on(reading::list_threads)
         .on(reading::get_thread)
         .on(reading::search_titles)
@@ -90,10 +94,12 @@ pub fn routes() -> Routes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_link::api::Endpoint as _;
 
     #[test]
     fn a_request_that_waits_for_news_isnt_told_as_slow() {
-        for (name, waits) in waits() {
+        let screens = (ListScreens::NAME, ListScreens::WAITS);
+        for (name, waits) in waits().into_iter().chain([screens]) {
             let is_for_news = waits == FOR_SOMETHING_NEW;
             assert_eq!(meh_telemetry::waits_for_news(name), is_for_news, "{name}");
         }

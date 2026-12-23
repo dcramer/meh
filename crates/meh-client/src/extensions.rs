@@ -1,21 +1,14 @@
-pub mod devices;
-
-use crate::{agents::what_turning_off_stops, connectors::Row, words};
 use meh_link::{
-    api::{
-        Index,
-        extensions::{OfferedExtension, OfferedExtensions},
-        settings::Change,
-    },
-    shared::{GITHUB, State},
+    api::{Index, updates::Of},
+    shared::State,
 };
 use meh_proto::{
-    extension::{ExtensionId, Kept, Needs, Ours, is_own, ours_in},
-    id::{DeviceId, ProjectId},
+    extension::{ExtensionId, Kept},
+    id::ProjectId,
 };
+use serde::Serialize;
+use serde_json::json;
 use std::hash::{DefaultHasher, Hash, Hasher};
-
-const MOST_NAMED: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Id(u64);
@@ -25,49 +18,6 @@ impl Id {
         let mut hasher = DefaultHasher::new();
         extension.hash(&mut hasher);
         Self(hasher.finish())
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Kind {
-    Agent,
-    Provider,
-    Service,
-    Tool,
-    Panel,
-}
-
-impl Kind {
-    pub const ALL: [Self; 5] = [
-        Self::Agent,
-        Self::Provider,
-        Self::Service,
-        Self::Tool,
-        Self::Panel,
-    ];
-
-    pub fn of(ours: &Ours) -> Self {
-        if ours.agent.is_some() {
-            Self::Agent
-        } else if ours.provider.is_some() {
-            Self::Provider
-        } else if ours.account.is_some() {
-            Self::Service
-        } else if ours.panel.is_some() || ours.page.is_some() {
-            Self::Panel
-        } else {
-            Self::Tool
-        }
-    }
-
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::Agent => "Agents",
-            Self::Provider => "Providers",
-            Self::Service => "Services",
-            Self::Tool => "Tools",
-            Self::Panel => "Panels",
-        }
     }
 }
 
@@ -103,86 +53,51 @@ impl Pages {
     }
 }
 
-fn what_it_may(id: ExtensionId) -> &'static str {
-    match id.as_str() {
-        GITHUB => "Agents read, change and merge as you, in every repository you can",
-        _ => "It can do anything your sign-in can",
-    }
-}
-
-pub fn about_command(index: &Index, id: ExtensionId, name: &str) -> String {
-    let has_its_own = |id: &DeviceId| {
-        let its = index.workers.get(id);
-        its.is_some_and(|its| its.extensions.own_commands.contains(name))
-    };
-    let devices = index.state.devices.iter();
-    let own = devices.filter(|(id, _)| has_its_own(id));
-    let own: Vec<_> = own.map(|(_, device)| device.name.clone()).collect();
-    let all = what_it_may(id);
-    match own.len() {
-        0 => all.to_owned(),
-        1 => format!("{all}. {} uses its own", own[0]),
-        _ => format!("{all}. {} use their own", words::some(&own, MOST_NAMED)),
-    }
-}
-
-pub fn where_its_command_is(index: &Index, id: ExtensionId, name: &str, its: &Row) -> String {
-    let state = &index.state;
-    match state.whose_command(name) {
-        Some(another) if another != id => {
-            format!("{} brings it", state.extension_name(another.as_str()))
-        }
-        _ if its.wants_sign_in.is_some() => String::new(),
-        _ if id.as_str() == GITHUB && is_grouped(state) => "Not in groups".to_owned(),
-        _ => "In every project".to_owned(),
-    }
-}
-
-fn is_grouped(state: &State) -> bool {
-    let mut devices = state.devices.values();
-    devices.any(|its| its.group.is_some())
-}
-
 pub fn icon_of(state: &State, id: ExtensionId) -> String {
     let kept = state.extensions.get(id.as_str());
     let icon = kept.and_then(Kept::icon);
     icon.unwrap_or_else(|| "puzzle".to_owned())
 }
 
-pub fn to_recommend(index: &Index, known: &OfferedExtensions) -> Vec<OfferedExtension> {
-    let could_run = |offer: &&OfferedExtension| {
-        let fits = |platform: Needs| {
-            let mut devices = index.workers.values();
-            devices.any(|its| platform.fits(&its.system))
-        };
-        let ours = offer.ours();
-        ours.is_ok_and(|ours| ours.server.platform.is_none_or(fits))
-    };
-    let is_new = |id: &&String| !index.state.extensions.contains_key(*id);
-    let ids = known.recommended.iter().filter(is_new);
-    let offers = ids.filter_map(|id| known.offers.iter().find(|offer| offer.extension == *id));
-    offers.filter(could_run).cloned().collect()
+pub(crate) fn what_the_list_rests_on(index: &Index) -> impl Serialize {
+    let state = &index.state;
+    let kept = state.extensions.iter().map(|(id, its)| {
+        let how = (&its.mark, &its.release, &its.installation, its.on_since_ms);
+        (id, how, index.extension(id).into_owned())
+    });
+    let devices = state.devices.iter();
+    let devices = devices.map(|(id, its)| (id, &its.name, &its.tags, &its.group));
+    let there = index.workers.iter().map(|(id, its)| {
+        let own_commands = &its.extensions.own_commands;
+        (
+            id,
+            index.device(*id).is,
+            &its.system,
+            &its.tags,
+            &its.update.release,
+            own_commands,
+        )
+    });
+    let underway = index.underway.iter();
+    let underway = underway.filter(|its| matches!(its.of, Of::Extension { .. }));
+    let accounts = (&state.accounts, &index.services);
+    json!([
+        kept.collect::<Vec<_>>(),
+        &state.extensions_off,
+        devices.collect::<Vec<_>>(),
+        there.collect::<Vec<_>>(),
+        underway.collect::<Vec<_>>(),
+        accounts,
+    ])
 }
 
-pub fn what_removing_does(index: &Index, id: ExtensionId, now_ms: u64) -> String {
-    let kept = index.state.extensions.get(id.as_str());
-    let kind = kept.and_then(|kept| ours_in(&kept.manifest).ok());
-    let kind = kind.map(|ours| Kind::of(&ours));
-    let is_offered = !is_own(id.as_str()) || kept.is_some_and(|kept| kept.release.is_some());
-    let extension = id.to_string();
-    let stops = what_turning_off_stops(index, &Change::RemoveExtension { extension }, now_ms);
-    let what = match kind {
-        _ if !is_offered => "It goes for good, with its notes, from all your devices.",
-        Some(Kind::Agent) if stops.is_some() => "Your profiles stay.",
-        Some(Kind::Agent) => "Your profiles stay, and you can add it back.",
-        Some(Kind::Provider) => "Your keys stay, and you can add it back.",
-        _ if index.state.accounts.contains_key(&id) => {
-            "This signs you out and forgets its settings. You can add it back."
-        }
-        _ => "This forgets its settings. You can add it back.",
-    };
-    let all = stops.as_deref().into_iter().chain([what]);
-    all.collect::<Vec<_>>().join(" ")
+pub(crate) fn what_a_page_rests_on(index: &Index) -> impl Serialize {
+    let state = &index.state;
+    let used_in = (&state.extensions_used_in, &state.connectors);
+    let busy = index.threads.values().filter(|its| its.status.is_busy());
+    let busy = busy.map(|its| (its.worker, its.summary.profile));
+    let list = what_the_list_rests_on(index);
+    json!([list, used_in, busy.collect::<Vec<_>>()])
 }
 
 pub fn one_needs_setup(index: &Index) -> bool {
@@ -207,6 +122,7 @@ mod tests {
     use meh_proto::{
         event::Archived,
         extension::{Fix, Kept, Package, Runs, Works},
+        id::DeviceId,
     };
 
     const PHONE: &str = "own:phone";
@@ -248,82 +164,22 @@ mod tests {
         index
     }
 
-    fn ours_of(name: &str) -> Ours {
-        ours_in(meh_bundle::manifest(name)).unwrap()
-    }
-
     #[test]
-    fn each_one_from_meh_is_listed_with_its_like() {
-        for (kind, all) in [
-            (Kind::Agent, &["antigravity", "claude", "codex", "pi"][..]),
-            (Kind::Provider, &["openrouter"]),
-            (Kind::Service, &["github", "sentry"]),
-            (
-                Kind::Tool,
-                &["android-emulator", "blender", "browser", "ios-simulator"],
-            ),
-            (Kind::Panel, &["changes", "files", "graph"]),
-        ] {
-            for name in all {
-                assert_eq!(Kind::of(&ours_of(name)), kind, "{name}");
-            }
+    fn whats_shown_is_old_once_a_device_goes_or_comes_back() {
+        let mut index = with(&[("atlas", Works::Unknown, Check::Over)]);
+        let rests_on = |index: &Index| {
+            let all = [
+                json!(what_the_list_rests_on(index)),
+                json!(what_a_page_rests_on(index)),
+            ];
+            all.map(|it| it.to_string())
+        };
+        let there = rests_on(&index);
+        for device in index.workers.values_mut() {
+            device.online = false;
         }
-    }
-
-    #[test]
-    fn removing_one_says_what_goes_and_if_it_can_come_back() {
-        let mut index = Index::default();
-        let says = |index: &Index, id: &str| what_removing_does(index, id.parse().unwrap(), 1);
-        let mut keeps = |id: &str, manifest: &str, release: Option<&str>| {
-            let mut kept = Kept::without_files(&Package::new(manifest.to_owned(), ""));
-            kept.release = release.map(str::to_owned);
-            index.state.extensions.insert(id.to_owned(), kept);
-        };
-        keeps("codex", meh_bundle::manifest("codex"), Some("1.0.0"));
-        keeps("own:mine", "{}", None);
-        keeps("own:web", "{}", Some("1.0.0"));
-        assert!(says(&index, "own:mine").contains("for good"));
-        assert!(says(&index, "codex").starts_with("Your profiles stay"));
-        let back = "This forgets its settings. You can add it back.";
-        assert_eq!(says(&index, "own:web"), back);
-        let web = "own:web".parse().unwrap();
-        index.state.accounts.insert(web, Default::default());
-        assert!(says(&index, "own:web").contains("signs you out"));
-    }
-
-    #[test]
-    fn whats_recommended_is_new_in_the_gateways_order_and_can_run_somewhere() {
-        let offer = |id: &str, needs: Option<&str>| OfferedExtension {
-            extension: id.to_owned(),
-            ours: serde_json::json!({"api": 11, "server": {"platform": needs}}),
-            ..OfferedExtension::default()
-        };
-        let ids = ["own:web", "own:mac", "own:odd", PHONE, "own:gone"];
-        let known = OfferedExtensions {
-            offers: vec![
-                offer("own:graph", None),
-                offer(PHONE, None),
-                offer("own:odd", Some("a moon")),
-                offer("own:mac", Some("mac")),
-                offer("own:web", None),
-            ],
-            recommended: ids.map(str::to_owned).into(),
-        };
-        let recommends = |index: &Index| {
-            let all = to_recommend(index, &known).into_iter();
-            all.map(|offer| offer.extension).collect::<Vec<_>>()
-        };
-        let mut index = Index::default();
-        assert_eq!(recommends(&index), ["own:web", PHONE]);
-        let mac = WorkerInfo {
-            system: "macos".to_owned(),
-            ..WorkerInfo::default()
-        };
-        index.workers.insert(DeviceId::made_at(1), mac);
-        assert_eq!(recommends(&index), ["own:web", "own:mac", PHONE]);
-        let kept = Kept::without_files(&Package::new("{}", ""));
-        index.state.extensions.insert(PHONE.to_owned(), kept);
-        assert_eq!(recommends(&index), ["own:web", "own:mac"]);
+        let away = rests_on(&index);
+        assert!(there.iter().zip(&away).all(|(there, away)| there != away));
     }
 
     #[test]
@@ -367,38 +223,5 @@ mod tests {
         assert_eq!(threads_below(&index.threads, old), [cart, load]);
         assert_eq!(threads_below(&index.threads, over), [], "it isn't archived");
         assert_eq!(threads_below(&index.threads, new), []);
-    }
-
-    #[test]
-    fn a_command_says_which_devices_use_their_own() {
-        let mut index = Index::default();
-        let has = |index: &mut Index, at: u64, name: &str| {
-            let id = DeviceId::made_at(at);
-            let key = DeviceKey::generate().public();
-            let device = Device::new(name.to_owned(), DeviceKind::Computer, key);
-            index.state.devices.insert(id, device);
-            let extensions = ExtensionsThere {
-                own_commands: ["sentry".to_owned()].into(),
-                ..ExtensionsThere::default()
-            };
-            let info = WorkerInfo {
-                extensions,
-                ..WorkerInfo::default()
-            };
-            index.workers.insert(id, info);
-        };
-        let [sentry, github] = ["sentry", GITHUB].map(|id| id.parse().unwrap());
-        let all = "It can do anything your sign-in can";
-        assert_eq!(about_command(&index, sentry, "sentry"), all);
-        has(&mut index, 1, "atlas");
-        assert_eq!(
-            about_command(&index, sentry, "sentry"),
-            format!("{all}. atlas uses its own")
-        );
-        let its = "Agents read, change and merge as you, in every repository you can";
-        assert_eq!(about_command(&index, github, "gh"), its);
-        has(&mut index, 2, "gpu-01");
-        let both = format!("{all}. atlas and gpu-01 use their own");
-        assert_eq!(about_command(&index, sentry, "sentry"), both);
     }
 }

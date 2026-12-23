@@ -5,40 +5,13 @@ use super::{
 use crate::{
     face::Face,
     look::look,
-    panel::Wants,
     settings::Take,
     shell::{At, Shell},
     ui::{self, Weight, heading, sign, text},
 };
 use gpui_kit::*;
-use meh_client::{
-    extensions::{
-        devices::{SinceAdded, since_added},
-        to_recommend,
-    },
-    words,
-};
-use meh_link::api::extensions::OfferedExtension;
+use meh_link::api::extensions::shown::{Row, Says, Tone};
 use meh_proto::id::ProjectId;
-
-fn what_they_may(offers: &[OfferedExtension]) -> String {
-    let runs = match offers {
-        [_] => "It runs a program on your devices.",
-        _ => "Each runs a program on your devices.",
-    };
-    let on_the_device = offers.iter().filter(|offer| {
-        let ours = offer.ours();
-        ours.is_ok_and(|ours| ours.server.runs_on.is_some())
-    });
-    let on_the_device: Vec<_> = on_the_device.map(|offer| offer.name.clone()).collect();
-    match on_the_device.is_empty() {
-        true => runs.to_owned(),
-        false => {
-            let names = words::all(&on_the_device);
-            format!("{runs} Apps in {names} aren't sandboxed.")
-        }
-    }
-}
 
 impl Setup {
     fn into_face(self) -> Option<Entity<Face>> {
@@ -46,10 +19,20 @@ impl Setup {
     }
 }
 
+fn is_to_add(it: &Row) -> bool {
+    let button = it.button.as_ref();
+    button.is_some_and(|its| !its.does.adds().is_empty())
+}
+
+fn since_it_opened<'a>(was: &'a Row, now: &'a [Row]) -> &'a Row {
+    let now = now.iter().find(|it| it.id == was.id);
+    now.filter(|it| !is_to_add(it)).unwrap_or(was)
+}
+
 impl Shell {
-    pub fn is_at_projects_first(&self) -> bool {
+    pub fn sets_up_extensions(&self) -> bool {
         let page = self.page_of_setup().filter(|page| page.is_first_run());
-        page.is_some_and(|page| matches!(page.step, Step::Project { .. }))
+        page.is_some_and(|page| matches!(page.step, Step::Project { .. } | Step::Extensions { .. }))
     }
 
     pub(super) fn leave_projects(
@@ -58,16 +41,13 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let offers = self.offers_to_start_with(cx);
+        let extensions = self.extensions_to_start_with();
         let face = self.setup.take().and_then(Setup::into_face);
         match added {
             Some(project) => self.go(At::New(Some(project)), window, cx),
             None => self.leave_settings(window, cx),
         }
-        if let Some(face) = face
-            && !offers.is_empty()
-        {
-            let step = Step::Extensions { offers };
+        if let Some((face, step)) = face.zip(extensions) {
             let setup = Setup::new(step, "", window, cx);
             let face = Some(face);
             self.setup = Some(Setup { face, ..setup });
@@ -77,18 +57,12 @@ impl Shell {
         cx.notify();
     }
 
-    fn offers_to_start_with(&self, cx: &App) -> Vec<OfferedExtension> {
-        let hub = self.hub.read(cx);
-        let offered = self.offered_extensions();
-        let Some(known) = offered.here() else {
-            return vec![];
-        };
-        let mut offers = to_recommend(&hub.index, known);
-        offers.retain(|offer| {
-            let wants = Wants::of_an_offer(offer);
-            wants.is_some_and(|wants| wants.is_only_a_program())
-        });
-        offers
+    fn extensions_to_start_with(&self) -> Option<Step> {
+        let shown = self.extensions();
+        let all = &shown.here()?.to_start_with;
+        let new = all.rows.iter().filter(|it| is_to_add(it));
+        let (rows, text) = (new.cloned().collect::<Vec<_>>(), all.text.clone());
+        (!rows.is_empty()).then_some(Step::Extensions { rows, text })
     }
 
     pub fn goes_on_with_enter(&self) -> bool {
@@ -104,10 +78,13 @@ impl Shell {
 
     pub(super) fn render_extensions_step(
         &self,
-        offers: &[OfferedExtension],
+        rows: &[Row],
+        says: &str,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let all_are_experimental = offers.iter().all(|offer| offer.experimental);
+        let shown = self.extensions();
+        let now = shown.here().map_or(&[][..], |all| &all.to_start_with.rows);
+        let all_are_experimental = rows.iter().all(|it| it.is_experimental);
         let title = div()
             .flex()
             .flex_wrap()
@@ -115,14 +92,14 @@ impl Shell {
             .gap(px(10.))
             .child(heading("What else do your agents need?"))
             .children(all_are_experimental.then(|| ui::experimental(cx)));
-        let rows = offers.iter().map(|offer| {
-            let is_marked = offer.experimental && !all_are_experimental;
-            self.extension_to_start_with(offer, is_marked, cx)
+        let rows = rows.iter().map(|it| since_it_opened(it, now)).map(|it| {
+            let is_marked = it.is_experimental && !all_are_experimental;
+            self.extension_to_start_with(it, is_marked, cx)
         });
         vec![
             title.into_any_element(),
             group(rows.collect()).into_any_element(),
-            text(what_they_may(offers), cx).into_any_element(),
+            text(says.to_owned(), cx).into_any_element(),
             div()
                 .flex()
                 .child(self.next_button("Continue", true, cx))
@@ -132,85 +109,81 @@ impl Shell {
 
     fn extension_to_start_with(
         &self,
-        offer: &OfferedExtension,
+        it: &Row,
         is_marked: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let index = &self.hub.read(cx).index;
-        let is_there = index.state.extensions.contains_key(&offer.extension);
-        let id = offer.extension.parse().ok().filter(|_| is_there);
-        let since = id.map(|id| (id, since_added(index, id)));
-        let name = offer.name.clone();
-        let about = match &since {
-            Some((_, SinceAdded::NeedsYou(words))) => words.clone(),
-            _ => offer.about.clone(),
+        let is_going = self.fields.extensions.is_going(&it.id, Take::Add);
+        let control = match (&it.says, &it.button) {
+            _ if is_going => Some(ui::busy("Adding", cx)),
+            (Some(Says { tone, words }), _) => Some(match tone {
+                Tone::Working => ui::busy(words.clone(), cx),
+                _ => {
+                    let tick = ui::icon("check").size(px(14.));
+                    let tick = tick.text_color(look(cx).quiet).into_any_element();
+                    sign(tick, words.clone())
+                }
+            }),
+            (None, Some(button)) => {
+                let button = self.drawn_button(button, &it.id, Weight::Plain, cx);
+                button.map(IntoElement::into_any_element)
+            }
+            (None, None) => None,
         };
-        let key = |what: &str| SharedString::from(format!("{what}-{}", offer.extension));
-        let control = match since {
-            Some((_, SinceAdded::Checking)) => ui::busy("Checking", cx),
-            Some((_, SinceAdded::Works)) => {
-                let tick = ui::icon("check").size(px(14.));
-                sign(tick.text_color(look(cx).quiet).into_any_element(), "Added")
-            }
-            Some((id, SinceAdded::NeedsYou(_))) => {
-                let label = format!("Set up {name}");
-                ui::button_named(key("set-up"), label, "Set up", Weight::Plain, cx)
-                    .on_click(cx.listener(move |shell, _, window, cx| {
-                        shell.set_up_extension(id, window, cx);
-                    }))
-                    .into_any_element()
-            }
-            None if self.fields.extensions.is_going(&offer.extension, Take::Add) => {
-                ui::busy("Adding", cx)
-            }
-            None => {
-                let label = format!("Add {name}");
-                let offer = offer.clone();
-                ui::button_named(key("add"), label, "Add", Weight::Plain, cx)
-                    .on_click(cx.listener(move |shell, _, _, cx| {
-                        shell.take_offers(vec![offer.clone()], Take::Add, cx);
-                    }))
-                    .into_any_element()
-            }
-        };
-        let icon = ui::icon(&offer.icon).text_color(look(cx).quiet);
-        led_by(Some(icon.into_any_element()), key("offer"), name, about, cx)
+        let icon = ui::icon(&it.icon).text_color(look(cx).quiet);
+        let key = SharedString::from(format!("offer-{}", it.id));
+        let (name, about) = (it.name.clone(), it.about.clone());
+        led_by(Some(icon.into_any_element()), key, name, about, cx)
             .children(is_marked.then(|| ui::experimental(cx)))
-            .child(
+            .children(control.map(|control| {
                 div()
                     .flex()
                     .flex_none()
                     .text_color(look(cx).quiet)
-                    .child(control),
-            )
+                    .child(control)
+            }))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_link::api::extensions::shown::{Adds, Button, Does};
     use serde_json::json;
     use std::prelude::v1::test;
 
+    fn row(mark: &str, does: Does) -> Row {
+        let (label, name) = ("Add".to_owned(), "Add Toy".to_owned());
+        let asks = None;
+        Row {
+            id: "own:toy".to_owned(),
+            about: mark.to_owned(),
+            button: Some(Button {
+                label,
+                name,
+                does,
+                asks,
+            }),
+            ..Row::default()
+        }
+    }
+
     #[test]
-    fn it_names_what_isnt_sandboxed() {
-        let offer = |name: &str, runs_on: Option<&str>| OfferedExtension {
-            name: name.to_owned(),
-            ours: json!({"api": 11, "server": {"runs_on": runs_on}}),
-            ..OfferedExtension::default()
+    fn a_step_keeps_the_buttons_it_opened_with_until_one_is_added() {
+        let adds = |mark: &str| {
+            let from = json!({"type": "offer", "extension": "own:toy", "mark": mark});
+            let adds: Adds = serde_json::from_value(json!({"name": "Toy", "from": from})).unwrap();
+            row(mark, Does::Adds { each: vec![adds] })
         };
-        let (browser, phone) = (offer("Browser", None), offer("Phone", Some("host")));
-        assert_eq!(
-            what_they_may(std::slice::from_ref(&browser)),
-            "It runs a program on your devices."
-        );
-        assert_eq!(
-            what_they_may(&[browser, phone.clone(), offer("Tablet", Some("host"))]),
-            "Each runs a program on your devices. Apps in Phone and Tablet aren't sandboxed."
-        );
-        assert_eq!(
-            what_they_may(&[phone]),
-            "It runs a program on your devices. Apps in Phone aren't sandboxed."
-        );
+        let was = adds("1");
+        assert!(is_to_add(&was));
+        assert_eq!(since_it_opened(&was, &[]), &was);
+        assert_eq!(since_it_opened(&was, &[adds("2")]), &was, "its text is old");
+        let extension = "own:toy".parse().unwrap();
+        let since = [row("Needs KVM", Does::SetsUp { extension })];
+        assert_eq!(since_it_opened(&was, &since), &since[0]);
+        let mut works = was.clone();
+        works.button = None;
+        assert_eq!(since_it_opened(&was, std::slice::from_ref(&works)), &works);
     }
 }

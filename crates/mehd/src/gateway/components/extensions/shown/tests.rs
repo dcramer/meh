@@ -1,0 +1,243 @@
+use super::*;
+use meh_link::api::WorkerInfo;
+use meh_proto::{extension::Package, id::DeviceId};
+use serde_json::json;
+use std::collections::BTreeSet;
+
+fn offer(id: &str, ours: &Value) -> Offer {
+    let manifest = json!({"name": "toy", "extensions": {"tools.meh": ours}});
+    Offer {
+        id: id.to_owned(),
+        mark: "2".to_owned(),
+        package: Package::new(manifest.to_string(), ""),
+    }
+}
+
+fn running(offer: Offer) -> Offer {
+    let mut package = offer.package;
+    let servers = json!({"mcpServers": {"toy": {"command": "node", "args": ["a.mjs"]}}});
+    let servers = servers.to_string().into();
+    package.files.insert("mcp.json".to_owned(), servers);
+    Offer { package, ..offer }
+}
+
+fn shown(index: &Index, offers: Vec<(Offer, Yours)>) -> Shown<'_> {
+    Shown::with(index, offers, vec![], true)
+}
+
+fn keeps(index: &mut Index, id: &str, kept: Kept) {
+    index.state.extensions.insert(id.to_owned(), kept);
+}
+
+fn names(list: &Extensions, title: &str) -> Vec<String> {
+    let mut all = list.sections.iter();
+    let its = all.find(|section| section.title == title);
+    let rows = its.map_or(&[][..], |its| &its.rows).iter();
+    rows.map(|row| row.name.clone()).collect()
+}
+
+#[test]
+fn each_one_from_meh_is_listed_with_its_like() {
+    let mut listed = BTreeSet::new();
+    for (kind, all) in [
+        (Kind::Agent, &["antigravity", "claude", "codex", "pi"][..]),
+        (Kind::Provider, &["opencode-go", "openrouter", "vercel"]),
+        (Kind::Service, &["github", "sentry"]),
+        (
+            Kind::Tool,
+            &["android-emulator", "blender", "browser", "ios-simulator"],
+        ),
+        (Kind::Panel, &["changes", "files", "graph"]),
+    ] {
+        for name in all {
+            let ours = ours_in(meh_bundle::manifest(name)).unwrap();
+            assert_eq!(Kind::of(&ours), kind, "{name}");
+            listed.insert(*name);
+        }
+    }
+    assert_eq!(listed, meh_bundle::names().collect());
+}
+
+#[test]
+fn whats_to_add_is_what_you_dont_have_by_name() {
+    let named = |id: &str, name: &str, yours| (offer(id, &json!({"api": 11, "name": name})), yours);
+    let offers = || {
+        vec![
+            named("own:web", "web", Yours::Nothing),
+            named("files", "Files", Yours::Nothing),
+            named("own:toy", "Toy", Yours::Current),
+            named("codex", "Codex", Yours::Nothing),
+        ]
+    };
+    let to_add = |index: &Index| names(&shown(index, offers()).list(), "More to add");
+    let mut index = Index::default();
+    assert_eq!(to_add(&index), ["Codex", "Files", "web"]);
+    let codex = Kept::without_files(&meh_bundle::package("codex"));
+    keeps(&mut index, "codex", codex);
+    assert_eq!(to_add(&index), ["Files", "web"], "it was just added");
+}
+
+#[test]
+fn an_update_is_shown_until_you_have_it_and_if_it_can_be_said_what_it_wants() {
+    let older = Yours::Older { wants_more: true };
+    let shows = |scopes: Value, api: u32, yours| {
+        let mut index = Index::default();
+        let kept = Kept::without_files(&Package::new("{}", ""));
+        keeps(&mut index, "own:toy", kept);
+        let offer = offer("own:toy", &json!({"api": api, "scopes": scopes}));
+        let list = shown(&index, vec![(offer, yours)]).list();
+        assert!(names(&list, "More to add").is_empty());
+        list.row("own:toy").unwrap().update == Some(Update::Ready)
+    };
+    assert!(shows(json!({"say": true}), 11, older));
+    assert!(shows(json!({}), 11, older));
+    assert!(!shows(json!({}), 99, older));
+    assert!(!shows(json!({"microphone": true}), 11, older));
+    assert!(!shows(json!({}), 11, Yours::Own));
+    assert!(!shows(json!({}), 11, Yours::Current));
+}
+
+#[test]
+fn updating_all_asks_once_for_those_that_want_more() {
+    let mut index = Index::default();
+    let ids = ["own:one", "own:two", "own:three", "own:four"];
+    for id in ids {
+        let kept = Kept::without_files(&Package::new("{}", ""));
+        keeps(&mut index, id, kept);
+    }
+    let update = |id: &str, wants_more| {
+        let name = id.trim_start_matches("own:");
+        let ours = json!({"api": 11, "name": name, "scopes": {"say": wants_more}});
+        (offer(id, &ours), Yours::Older { wants_more })
+    };
+    let all = |of: &[(&str, bool)]| {
+        let offers = of.iter().map(|(id, more)| update(id, *more)).collect();
+        shown(&index, offers).list().update_all
+    };
+    let takes = |button: &Button| {
+        let all = button.does.adds().iter();
+        all.map(|its| its.name.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(all(&[("own:one", true)]), None, "it has its own button");
+    let its = all(&[
+        ("own:one", false),
+        ("own:two", true),
+        ("own:three", false),
+        ("own:four", true),
+    ]);
+    let UpdateAll { now, asks } = its.unwrap();
+    let now: Vec<_> = now.iter().map(|its| &*its.name).collect();
+    assert_eq!(now, ["one", "three"]);
+    let asks = asks.unwrap();
+    assert_eq!(takes(&asks), ["two", "four"]);
+    let question = asks.asks.unwrap();
+    assert_eq!(question.title, "Update two and four?");
+    assert_eq!(question.text, "What they ask for has changed.");
+    let named: Vec<_> = question.extensions.iter().map(|its| &*its.name).collect();
+    assert_eq!(named, ["two", "four"]);
+    assert_eq!(
+        all(&[("own:one", false), ("own:two", false)]).unwrap().asks,
+        None
+    );
+}
+
+#[test]
+fn whats_recommended_is_in_the_gateways_order_and_can_run_somewhere() {
+    let ids = ["own:web", "own:mac", "own:phone", "own:gone"];
+    let of = |id: &str, needs: Option<&str>| {
+        let ours = json!({"api": 11, "server": {"platform": needs}});
+        (running(offer(id, &ours)), Yours::Nothing)
+    };
+    let starts = |index: &Index| {
+        let only_drawn = (offer("own:graph", &json!({"api": 11})), Yours::Nothing);
+        let offers = vec![
+            only_drawn,
+            of("own:phone", None),
+            of("own:mac", Some("mac")),
+            of("own:web", None),
+        ];
+        let recommended = ids.map(str::to_owned).into();
+        Shown::with(index, offers, recommended, true)
+            .list()
+            .to_start_with
+    };
+    let all = |index: &Index| {
+        let rows = starts(index).rows.into_iter();
+        rows.map(|row| row.id).collect::<Vec<_>>()
+    };
+    let mut index = Index::default();
+    assert_eq!(all(&index), ["own:web", "own:phone"]);
+    let mac = WorkerInfo {
+        system: "macos".to_owned(),
+        ..WorkerInfo::default()
+    };
+    index.workers.insert(DeviceId::made_at(1), mac);
+    assert_eq!(all(&index), ["own:web", "own:mac", "own:phone"]);
+    let its = starts(&index);
+    let adds = |row: &Row| {
+        row.button
+            .as_ref()
+            .map(|it| (it.does.adds().len(), it.asks.clone()))
+    };
+    assert!(its.rows.iter().all(|row| adds(row) == Some((1, None))));
+
+    let kept = Kept::without_files(&of("own:phone", None).0.package);
+    keeps(&mut index, "own:phone", kept);
+    let rows = starts(&index).rows;
+    assert_eq!(rows[2].id, "own:phone", "it stays where it was");
+    assert!(rows[2].button.as_ref().is_none_or(Button::sets_up));
+}
+
+#[test]
+fn it_names_what_isnt_sandboxed() {
+    let offered = |name: &str, runs_on: Option<&str>| {
+        let ours = json!({"api": 11, "name": name, "server": {"runs_on": runs_on}});
+        Offered::of(offer("own:toy", &ours), Yours::Nothing)
+    };
+    let (browser, phone) = (offered("Browser", None), offered("Phone", Some("host")));
+    let tablet = offered("Tablet", Some("host"));
+    assert_eq!(
+        what_they_may(&[&browser]),
+        "It runs a program on your devices."
+    );
+    assert_eq!(
+        what_they_may(&[&browser, &phone, &tablet]),
+        "Each runs a program on your devices. Apps in Phone and Tablet aren't sandboxed."
+    );
+    assert_eq!(
+        what_they_may(&[&phone]),
+        "It runs a program on your devices. Apps in Phone aren't sandboxed."
+    );
+}
+
+#[test]
+fn one_that_doesnt_work_is_still_known_by_its_name_and_says_what_it_needs() {
+    let toy = |name: &str, api: u32, scopes: Value| {
+        let panel = json!({"name": name, "icon": "box"});
+        offer(
+            "own:toy",
+            &json!({"api": api, "panel": panel, "scopes": scopes}),
+        )
+        .package
+    };
+    let asks_sentry = json!({"ask": ["mcp.sentry.dev"]});
+    for (id, package, name, stands) in [
+        ("own:bad", Package::new("{", ""), "bad", Stands::Broken),
+        (
+            "own:errors",
+            toy("Sentry", 11, asks_sentry),
+            "Sentry",
+            Stands::Broken,
+        ),
+        ("own:toy", toy("Toy", 11, json!({})), "Toy", Stands::Works),
+        (
+            "own:newer",
+            toy("Newer", 12, json!({})),
+            "Newer",
+            Stands::NeedsANewerMeh,
+        ),
+    ] {
+        let listed = Listed::of(id, &Kept::without_files(&package));
+        assert_eq!((&*listed.name, listed.stands), (name, stands), "{id}");
+    }
+}

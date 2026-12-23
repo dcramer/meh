@@ -653,7 +653,7 @@ pub fn is_signed_in_at(index: &Index, project: ProjectId, profile: ProfileId, on
 mod tests {
     use super::*;
     use crate::{
-        agents::{turning_on, would_stop},
+        agents::turning_on,
         models::tests::{chosen, model},
         sidebar::tests::Bench,
     };
@@ -670,6 +670,7 @@ mod tests {
         pairing::DeviceKind,
         place::Why,
         shared::{Device, Profile, Project, ProviderKey},
+        stops::would_stop,
     };
     use meh_proto::{
         extension::{Kept, Package, Works},

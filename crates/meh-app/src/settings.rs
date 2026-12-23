@@ -3,7 +3,7 @@ mod connectors;
 mod credits;
 mod devices;
 mod extensions;
-pub use extensions::Take;
+pub use extensions::{Take, asked};
 pub use profiles::Unfolded;
 mod general;
 pub mod habitat;
@@ -58,7 +58,7 @@ pub struct Fields {
     pub notifications: Option<AllNotifications>,
     pub activity: activity::View,
     pub connectors: connectors::State,
-    pub extensions: extensions::State,
+    pub extensions: extensions::Shown,
     pub its_view: ItsView,
     pub in_view: InputsInView,
     pub asks_load: Option<Task<()>>,

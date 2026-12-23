@@ -1,3 +1,5 @@
+mod agreeing;
+
 use super::{
     offers::{Offer, yours},
     requests::{add_extension, get_offers, get_package, write_to_account},
@@ -152,7 +154,9 @@ impl Office {
 
     async fn asks(&self, from: ExtensionFrom) -> Result<()> {
         let gateway = self.bench.gateway.clone();
-        add_extension(gateway, self.caller(), AddExtension { from }).await
+        let agrees_to = None;
+        let asked = AddExtension { from, agrees_to };
+        add_extension(gateway, self.caller(), asked).await.map(drop)
     }
 
     async fn adds(&self, mark: &str) -> Result<()> {
@@ -300,7 +304,11 @@ async fn adding_happens_whole_or_not_at_all() {
         let (extension, mark) = (TOY.to_owned(), mark.clone());
         let from = ExtensionFrom::Offer { extension, mark };
         let mut core = its.bench.gateway.core();
-        core.act(&caller, Keep::ForSure, |step| keeping::add(step, from))
+        let agrees_to = None;
+        let asked = AddExtension { from, agrees_to };
+        core.act(&caller, Keep::ForSure, |step| {
+            keeping::add(step, asked).map(drop)
+        })
     });
     assert!(refused >= 2, "{refused}");
 }
@@ -1042,7 +1050,9 @@ async fn what_ships_with_meh_is_on_from_the_start_and_comes_back_after_its_remov
     let adds = async |offer: OfferedExtension| {
         let (extension, mark) = (offer.extension, offer.mark);
         let from = ExtensionFrom::Offer { extension, mark };
-        add_extension(gateway.clone(), caller.clone(), AddExtension { from }).await
+        let agrees_to = None;
+        let asked = AddExtension { from, agrees_to };
+        add_extension(gateway.clone(), caller.clone(), asked).await
     };
     let ours = ours_in(&gateway.index().state.extensions["codex"].manifest).unwrap();
     assert!(ours.agent.is_some());

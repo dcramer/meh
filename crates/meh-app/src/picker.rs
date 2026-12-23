@@ -5,6 +5,8 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::picker::{self, Choice, Picker};
+use meh_link::api::extensions::shown::Where;
+use meh_proto::extension::ExtensionId;
 use std::rc::Rc;
 
 pub const WIDTH: Pixels = px(300.);
@@ -22,6 +24,10 @@ pub struct Picking {
 impl Picking {
     pub fn searches(&self) -> Option<String> {
         self.is_long.then(|| self.picker.searches().to_owned())
+    }
+
+    pub fn follows(&mut self, now: impl Fn(ExtensionId) -> Option<Where>) {
+        self.picker.follows(now);
     }
 
     pub fn closes(self, shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) {
@@ -45,7 +51,7 @@ impl Shell {
         ui::select(key, None, words.clone(), &self.spots, cx)
             .aria_label(format!("{label}: {words}"))
             .on_click(cx.listener(move |shell, _, window, cx| {
-                let picker = Picker::new(&shell.hub.read(cx).index, now.clone());
+                let picker = Picker::new(now.clone());
                 let picking = Picking {
                     at: shell.spots.menu(key),
                     is_long: picker.is_long(&shell.hub.read(cx).index),

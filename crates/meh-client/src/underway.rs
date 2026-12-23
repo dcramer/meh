@@ -210,11 +210,6 @@ pub fn rows(current: Option<&Index>, app_updates: bool) -> Vec<Row> {
     rows
 }
 
-pub fn has_updated(index: &Index, of: &Of) -> bool {
-    let mut rows = index.underway.iter();
-    rows.any(|row| row.of == *of && row.is == Stage::Done)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

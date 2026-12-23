@@ -26,11 +26,8 @@ impl Shell {
         let its = what_opens(&self.hub.read(cx).index, what).map(str::to_owned);
         its.or_else(|| {
             let tried = self.tried(cx)?;
-            let ours = ours_in(&tried.is.as_ref()?.manifest).ok()?;
-            (ours
-                .panel
-                .is_some_and(|its| its.opens.as_deref() == Some(what)))
-            .then(|| tried.extension.clone())
+            let opens = tried.tab.as_ref()?.opens.as_deref();
+            (opens == Some(what)).then(|| tried.extension.clone())
         })
     }
 

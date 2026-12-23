@@ -1,24 +1,20 @@
 mod gains;
 
-use crate::{
-    look::look,
-    rows::{CORNER, panel},
-    ui,
-};
 use gains::Gain;
-use gpui_kit::*;
-use meh_client::{harness::shown_with, words};
-use meh_link::{api::extensions::OfferedExtension, shared::State};
+use meh_link::{
+    agent_words::shown_with,
+    api::extensions::shown::{Asked, Line},
+    shared::State,
+};
 use meh_proto::{
     extension::{
-        API, Account, Agent, Brings, Command, Commands, Kept, Ours, Provider, Reads, Scopes,
-        ours_in,
+        Account, Agent, Command, Commands, Kept, Provider, Reads, Scopes, name_of, ours_in,
     },
     profile::{Harness, Site, Ways},
+    words,
 };
 
 const RUNS_A_PROGRAM: &str = "Run a program on your devices";
-const COLUMN: Pixels = px(220.);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Runs {
@@ -72,39 +68,17 @@ pub struct Wants {
 }
 
 impl Wants {
-    pub fn of_kept(id: &str, kept: &Kept) -> Option<Self> {
+    pub fn of(id: &str, kept: &Kept) -> Option<Self> {
         let ours = ours_in(&kept.manifest).ok()?;
-        let runs = kept.runs_a_program();
-        let runs = runs.then(|| kept.program.clone().map_or_default(|its| its.command));
         let agent = ours.agent.as_ref();
         let agent = agent.and_then(|agent| Works::of(agent, id));
-        let name = ours.shown_as().name.clone();
-        Some(Self::of(ours, agent, &name, kept.brings(), runs))
-    }
-
-    pub fn of_an_offer(offer: &OfferedExtension) -> Option<Self> {
-        let ours = offer.ours().ok().filter(|ours| ours.api <= API)?;
-        let agent = match &ours.agent {
-            Some(agent) => Some(Works::of(agent, &offer.extension)?),
-            None => None,
-        };
-        let (brings, runs) = (offer.brings.clone(), offer.runs.clone());
-        Some(Self::of(ours, agent, &offer.name, brings, runs))
-    }
-
-    fn of(
-        ours: Ours,
-        agent: Option<Works>,
-        name: &str,
-        brings: Brings,
-        runs: Option<String>,
-    ) -> Self {
-        let brings = Gain::all(brings, ours.server.platform).into_iter();
-        let runs = runs.map(|command| Runs {
-            command,
+        let brings = Gain::all(kept.brings(), ours.server.platform).into_iter();
+        let runs = kept.runs_a_program().then(|| Runs {
+            command: kept.program.clone().map_or_default(|its| its.command),
             is_on_the_device: ours.server.runs_on.is_some(),
         });
-        Self {
+        let name = kept.name().unwrap_or_else(|| name_of(id).to_owned());
+        Some(Self {
             brings: brings
                 .chain(agent.as_ref().and_then(Gain::plan_of))
                 .collect(),
@@ -112,15 +86,29 @@ impl Wants {
             runs,
             sends_threads: ours.exports_threads(),
             settings_writes: ours.settings_write(),
-            sells: ours.provider.map(|its| Sells::of(its, name)),
+            sells: ours.provider.map(|its| Sells::of(its, &name)),
             scopes: ours.scopes,
             account: ours.account,
             commands: ours.commands,
-        }
+        })
+    }
+
+    pub fn says_what_an_agent_may(&self, kept: &Kept) -> bool {
+        self.agent.is_some() || !kept.brings().agent
     }
 
     pub fn is_only_a_program(&self) -> bool {
         matches!(Permission::all(self)[..], [Permission::Program(_)])
+    }
+
+    pub fn asked(&self, state: &State, had: Option<&Self>) -> Asked {
+        let brings = had.map(|had| &*had.brings);
+        let may = had.map(Permission::all);
+        Asked {
+            brings: marked(&self.brings, brings, |it| it.says(state)),
+            may: marked(&Permission::all(self), may.as_deref(), |it| it.says(state)),
+            ..Asked::default()
+        }
     }
 }
 
@@ -209,203 +197,103 @@ impl Permission {
 }
 
 impl Permission {
-    fn says(&self, state: &State) -> Says {
+    fn says(&self, state: &State) -> Line {
         match self {
             Self::SignIn(account) => {
                 let also: Vec<_> = account.also_used_at().map(str::to_owned).collect();
                 let site = account.signs_in_at();
                 let says = format!("Sign in to {site} and read from your account");
-                let says = Says::new("log-in", says);
+                let says = line("log-in", says);
                 match also.is_empty() {
                     true => says,
-                    false => says.which(format!("It's also used at {}", words::all(&also))),
+                    false => and(says, format!("It's also used at {}", words::all(&also))),
                 }
             }
-            Self::RunsOnDevices => Says::new("square-terminal", RUNS_A_PROGRAM),
+            Self::RunsOnDevices => line("square-terminal", RUNS_A_PROGRAM),
             Self::SignsIn(agent, site) => {
                 let shown = shown_with(state, *agent, site.clone());
-                Says::new("log-in", shown.own_plan.signs_in)
+                line("log-in", shown.own_plan.signs_in)
             }
-            Self::UsesKeys => Says::new("key", "Use the keys you choose for it"),
+            Self::UsesKeys => line("key", "Use the keys you choose for it"),
             Self::SendsKeys { whose, host } => {
-                Says::new("key", format!("Send your {whose} key to {host}"))
+                line("key", format!("Send your {whose} key to {host}"))
             }
             Self::Command(name, _) => {
-                Says::new("terminal", format!("Give your agents the {name} command"))
-                    .which("It can do anything your sign-in can".to_owned())
+                let says = line("terminal", format!("Give your agents the {name} command"));
+                and(says, "It can do anything your sign-in can")
             }
-            Self::SendsThreads(host) => Says::new(
+            Self::SendsThreads(host) => line(
                 "send",
                 format!("Choose where at {host} your threads are sent"),
             ),
-            Self::Writes(host) => Says::new(
+            Self::Writes(host) => line(
                 "pencil",
                 format!("Make changes at {host} from its settings"),
             ),
             Self::Program(Runs {
                 is_on_the_device, ..
             }) => {
-                let says = Says::new("square-terminal", RUNS_A_PROGRAM);
+                let says = line("square-terminal", RUNS_A_PROGRAM);
                 match is_on_the_device {
-                    true => says.which("Apps your agents run on it aren't sandboxed".to_owned()),
+                    true => and(says, "Apps your agents run on it aren't sandboxed"),
                     false => says,
                 }
             }
-            Self::ReadAll => Says::new("file-text", "Read any file in a thread's worktree"),
+            Self::ReadAll => line("file-text", "Read any file in a thread's worktree"),
             Self::ReadSome(places) => {
-                Says::new("file-text", "Read some files in a thread's worktree")
-                    .which(places.join(", "))
+                let says = line("file-text", "Read some files in a thread's worktree");
+                and(says, places.join(", "))
             }
-            Self::Changes => Says::new("diff", "See what a thread changed"),
-            Self::Threads => Says::new("network", "See the threads in a project"),
-            Self::Say => Says::new("message-square", "Send messages and start threads"),
+            Self::Changes => line("diff", "See what a thread changed"),
+            Self::Threads => line("network", "See the threads in a project"),
+            Self::Say => line("message-square", "Send messages and start threads"),
         }
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Says {
-    icon: &'static str,
-    words: SharedString,
-    which: Option<String>,
-}
-
-impl Says {
-    fn new(icon: &'static str, words: impl Into<SharedString>) -> Self {
-        Self {
-            icon,
-            words: words.into(),
-            which: None,
-        }
-    }
-
-    fn which(self, which: String) -> Self {
-        Self {
-            which: Some(which),
-            ..self
-        }
-    }
-
-    fn render(self, is_new: bool, cx: &App) -> Div {
-        let icon = ui::icon(self.icon).text_color(look(cx).quiet);
-        let words = div()
-            .flex_1()
-            .min_w_0()
-            .line_height(px(20.))
-            .child(self.words)
-            .children(
-                self.which
-                    .map(|which| ui::quiet(which, cx).text_size(px(12.))),
-            );
-        div()
-            .flex()
-            .gap(px(10.))
-            .child(icon.mt(px(2.)))
-            .child(words)
-            .children(is_new.then(|| ui::tag("New", false, cx)))
+pub(super) fn line(icon: &str, words: impl Into<String>) -> Line {
+    Line {
+        icon: icon.to_owned(),
+        words: words.into(),
+        ..Line::default()
     }
 }
 
-type Marked = Vec<(Says, bool)>;
+pub(super) fn and(line: Line, more: impl Into<String>) -> Line {
+    let more = Some(more.into());
+    Line { more, ..line }
+}
 
-fn marked<T: PartialEq>(all: &[T], had: Option<&[T]>, says: impl Fn(&T) -> Says) -> Marked {
+fn marked<T: PartialEq>(all: &[T], had: Option<&[T]>, says: impl Fn(&T) -> Line) -> Vec<Line> {
     let is_new = |it: &T| had.is_some_and(|had| !had.contains(it));
-    all.iter().map(|it| (says(it), is_new(it))).collect()
-}
-
-fn group(title: &'static str, all: &Marked, cx: &App) -> Div {
-    let rows = all.iter().cloned();
-    let rows = rows.map(|(says, is_new)| says.render(is_new, cx));
-    let none = all
-        .is_empty()
-        .then(|| ui::quiet("None", cx).line_height(px(20.)));
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(8.))
-        .child(ui::quiet(title, cx).text_size(px(12.)))
-        .children(rows)
-        .children(none)
-}
-
-pub struct Permissions {
-    of: Option<String>,
-    brings: Marked,
-    may: Marked,
-}
-
-impl Permissions {
-    pub fn of(state: &State, it: impl Into<Wants>) -> Self {
-        Self::beside(state, &it.into(), None)
-    }
-
-    pub fn since(state: &State, it: impl Into<Wants>, had: impl Into<Wants>) -> Self {
-        Self::beside(state, &it.into(), Some(&had.into()))
-    }
-
-    fn beside(state: &State, it: &Wants, had: Option<&Wants>) -> Self {
-        Self {
-            of: None,
-            brings: marked(&it.brings, had.map(|had| &*had.brings), |it| it.says(state)),
-            may: marked(
-                &Permission::all(it),
-                had.map(Permission::all).as_deref(),
-                |it| it.says(state),
-            ),
-        }
-    }
-
-    pub fn named(self, name: String) -> Self {
-        Self {
-            of: Some(name),
-            ..self
-        }
-    }
-
-    pub fn side_by_side(&self, cx: &App) -> Div {
-        let column = |all: Div| all.flex_1().min_w(COLUMN);
-        let brings = (!self.brings.is_empty()).then(|| group("You get", &self.brings, cx));
-        panel(cx)
-            .items_start()
-            .gap(px(24.))
-            .py(px(16.))
-            .rounded(CORNER)
-            .children(brings.map(column))
-            .child(column(group("Permissions", &self.may, cx)))
-    }
-
-    pub fn render(&self, cx: &App) -> AnyElement {
-        let name = self.of.clone();
-        let name = name.map(|name| div().font_weight(FontWeight::SEMIBOLD).child(name));
-        let brings = (!self.brings.is_empty()).then(|| group("You get", &self.brings, cx));
-        div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .gap(px(18.))
-            .py(px(6.))
-            .children(name)
-            .children(brings)
-            .child(group("Permissions", &self.may, cx))
-            .into_any_element()
-    }
+    let all = all.iter().map(|it| Line {
+        is_new: is_new(it),
+        ..says(it)
+    });
+    all.collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::logos::Assets;
-    use meh_proto::extension::{API, Brings, Tools, as_written};
+    use meh_link::api::extensions::shown::ICONS;
+    use meh_proto::extension::{API, Brings, Package, Tools};
     use serde_json::{Value, json};
-    use std::{collections::BTreeMap, fmt, prelude::v1::test};
+    use std::collections::BTreeMap;
 
-    impl fmt::Display for Says {
-        fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-            match &self.which {
-                Some(which) => write!(f, "{}: {which}", self.words),
-                None => f.write_str(&self.words),
-            }
+    fn said_whole(line: &Line) -> String {
+        match &line.more {
+            Some(more) => format!("{}: {more}", line.words),
+            None => line.words.clone(),
         }
+    }
+
+    fn of(it: &Wants) -> Asked {
+        it.asked(&State::default(), None)
+    }
+
+    fn since(it: &Wants, had: &Wants) -> Asked {
+        it.asked(&State::default(), Some(had))
     }
 
     fn runs(command: &str) -> Option<Runs> {
@@ -430,7 +318,7 @@ mod tests {
     fn an_account_says_where_you_sign_in_and_every_host_that_gets_it() {
         let says = |hosts| {
             let its = Permission::SignIn(acme(hosts));
-            its.says(&State::default()).to_string()
+            said_whole(&its.says(&State::default()))
         };
         assert_eq!(
             says(&["acme.dev"]),
@@ -452,7 +340,7 @@ mod tests {
             settings_writes: false,
         };
         let had = wants(&["acme.dev"]);
-        let is_new = |now| Permissions::since(&State::default(), now, had.clone()).may[0].1;
+        let is_new = |now| since(&now, &had).may[0].is_new;
         assert!(!is_new(had.clone()));
         assert!(is_new(wants(&["acme.dev", "eu.acme.dev"])));
     }
@@ -473,7 +361,7 @@ mod tests {
 
     fn all_of(wants: &Wants) -> Vec<String> {
         let all = Permission::all(wants).into_iter();
-        all.map(|it| it.says(&State::default()).to_string())
+        all.map(|it| said_whole(&it.says(&State::default())))
             .collect()
     }
 
@@ -510,9 +398,9 @@ mod tests {
             all_of(&writes),
             ["Sign in to acme.dev and read from your account", row]
         );
-        let may = Permissions::since(&State::default(), wants(true), wants(false)).may;
+        let may = since(&wants(true), &wants(false)).may;
         assert_eq!(
-            may.iter().map(|its| its.1).collect::<Vec<_>>(),
+            may.iter().map(|its| its.is_new).collect::<Vec<_>>(),
             [false, true]
         );
     }
@@ -541,7 +429,7 @@ mod tests {
             all_of(&had),
             ["Sign in to acme.dev and read from your account", row]
         );
-        let new = |now| Permissions::since(&State::default(), now, had.clone()).may[1].1;
+        let new = |now| since(&now, &had).may[1].is_new;
         assert!(!new(had.clone()) && new(wants(command("1.2.4"))));
     }
 
@@ -574,51 +462,44 @@ mod tests {
             page: true,
             page_of_account: true,
         };
-        let all = Permissions::of(
-            &State::default(),
-            Wants {
-                agent: None,
-                sells: None,
-                brings: Gain::all(brings, None),
-                scopes,
-                runs: runs("node server.mjs"),
-                account: Some(acme(&["mcp.acme.dev", "eu.acme.dev"])),
-                commands: command("1.2.3"),
-                sends_threads: true,
-                settings_writes: true,
-            },
-        );
-        for (it, is_new) in all.brings.iter().chain(&all.may) {
-            let path = format!("icons/{}.svg", it.icon);
-            assert!(matches!(Assets.load(&path), Ok(Some(_))), "{path}");
-            assert!(!is_new);
+        let all = of(&Wants {
+            agent: None,
+            sells: None,
+            brings: Gain::all(brings, None),
+            scopes,
+            runs: runs("node server.mjs"),
+            account: Some(acme(&["mcp.acme.dev", "eu.acme.dev"])),
+            commands: command("1.2.3"),
+            sends_threads: true,
+            settings_writes: true,
+        });
+        for it in all.brings.iter().chain(&all.may) {
+            assert!(ICONS.contains(&it.icon.as_str()), "{}", it.icon);
+            assert!(!it.is_new);
         }
     }
 
     #[test]
     fn an_agent_without_a_plan_of_its_own_lists_none() {
-        let rows = |of: Harness, uses_keys| {
+        let rows = |harness: Harness, uses_keys| {
             let agent = Works {
-                agent: of,
-                ways: State::default().ways(of),
+                agent: harness,
+                ways: State::default().ways(harness),
                 uses_keys,
             };
-            let its = Permissions::of(
-                &State::default(),
-                Wants {
-                    brings: Gain::plan_of(&agent).into_iter().collect(),
-                    agent: Some(agent),
-                    sells: None,
-                    scopes: Scopes::default(),
-                    runs: None,
-                    account: None,
-                    commands: Commands::new(),
-                    sends_threads: false,
-                    settings_writes: false,
-                },
-            );
+            let its = of(&Wants {
+                brings: Gain::plan_of(&agent).into_iter().collect(),
+                agent: Some(agent),
+                sells: None,
+                scopes: Scopes::default(),
+                runs: None,
+                account: None,
+                commands: Commands::new(),
+                sends_threads: false,
+                settings_writes: false,
+            });
             let all = its.brings.iter().chain(&its.may);
-            all.map(|(it, _)| it.words.to_string()).collect::<Vec<_>>()
+            all.map(|it| it.words.clone()).collect::<Vec<_>>()
         };
         let program = "Run a program on your devices";
         let keys = "Use the keys you choose for it";
@@ -630,23 +511,17 @@ mod tests {
     }
 
     #[test]
-    fn an_offered_agent_or_provider_says_the_same_as_once_you_have_it() {
+    fn an_agent_or_a_provider_says_what_it_does_with_your_keys() {
         let read = |name: &str| {
-            let ours = as_written(meh_bundle::manifest(name));
-            let offer = OfferedExtension {
-                extension: name.to_owned(),
-                name: ours["name"].as_str().unwrap().to_owned(),
-                ours,
-                ..OfferedExtension::default()
-            };
-            Permissions::of(&State::default(), Wants::of_an_offer(&offer).unwrap())
+            let kept = Kept::without_files(&meh_bundle::package(name));
+            of(&Wants::of(name, &kept).unwrap())
         };
-        let rows = |all: &Marked| {
-            let all = all.iter().map(|(it, _)| it.words.to_string());
+        let rows = |all: &[Line]| {
+            let all = all.iter().map(|it| it.words.clone());
             all.collect::<Vec<_>>()
         };
         let codex = read("codex");
-        assert_eq!(rows(&codex.brings), ["Your ChatGPT plan"]);
+        assert_eq!(rows(&codex.brings), ["An agent", "Your ChatGPT plan"]);
         let program = "Run a program on your devices";
         let keys = "Use the keys you choose for it";
         assert_eq!(rows(&codex.may), [program, "Sign in to chatgpt.com", keys]);
@@ -655,28 +530,30 @@ mod tests {
         let sends = "Send your OpenRouter key to openrouter.ai";
         assert_eq!(rows(&read("openrouter").may), [sends]);
 
-        let later = OfferedExtension {
-            extension: "codex".to_owned(),
-            ours: json!({"api": API, "agent": {"thinks": true}}),
-            ..OfferedExtension::default()
-        };
-        assert_eq!(Wants::of_an_offer(&later), None);
+        let ours = json!({"api": API, "agent": {"thinks": true}});
+        let later = json!({"name": "codex", "extensions": {"tools.meh": ours}});
+        let later = Kept::without_files(&Package::new(later.to_string(), ""));
+        assert_eq!(Wants::of("codex", &later), None);
     }
 
     #[test]
     fn what_runs_on_the_device_says_that_apps_on_it_arent_sandboxed() {
-        let offer = |runs_on: Value, scopes: Value| OfferedExtension {
-            runs: Some("node server.mjs".to_owned()),
-            ours: json!({"api": API, "scopes": scopes, "server": {"runs_on": runs_on}}),
-            ..OfferedExtension::default()
+        let wants = |runs_on: Value, scopes: Value, runs: bool| {
+            let ours = json!({"api": API, "scopes": scopes, "server": {"runs_on": runs_on}});
+            let manifest = json!({"name": "toy", "extensions": {"tools.meh": ours}});
+            let mut package = Package::new(manifest.to_string(), "");
+            let server = json!({"mcpServers": {"toy": {"command": "node", "args": ["a.mjs"]}}});
+            if runs {
+                let files = &mut package.files;
+                files.insert("mcp.json".to_owned(), server.to_string().into());
+            }
+            Wants::of("own:toy", &Kept::without_files(&package)).unwrap()
         };
         let (host, no_scopes) = (json!("host"), json!({}));
-        let wants = |offer| Wants::of_an_offer(&offer).unwrap();
-        assert!(wants(offer(host.clone(), no_scopes.clone())).is_only_a_program());
-        let and_says = offer(host.clone(), json!({"say": true}));
-        assert!(!wants(and_says).is_only_a_program());
-        assert!(!wants(OfferedExtension::default()).is_only_a_program());
-        let says = |runs_on| all_of(&wants(offer(runs_on, no_scopes.clone())));
+        assert!(wants(host.clone(), no_scopes.clone(), true).is_only_a_program());
+        assert!(!wants(host.clone(), json!({"say": true}), true).is_only_a_program());
+        assert!(!wants(Value::Null, no_scopes.clone(), false).is_only_a_program());
+        let says = |runs_on| all_of(&wants(runs_on, no_scopes.clone(), true));
         let row = "Run a program on your devices";
         assert_eq!(says(Value::Null), [row]);
         let also = "Apps your agents run on it aren't sandboxed";
@@ -689,7 +566,7 @@ mod tests {
         let had = kept.as_object_mut().unwrap().remove("program");
         assert!(had.is_some());
         let kept: Kept = serde_json::from_value(kept).unwrap();
-        let wants = Wants::of_kept("browser", &kept).unwrap();
+        let wants = Wants::of("browser", &kept).unwrap();
         let says = all_of(&wants);
         assert!(
             says.iter().any(|it| it.starts_with(RUNS_A_PROGRAM)),
@@ -723,10 +600,9 @@ mod tests {
         };
         let had = it(false, "node server.mjs", false);
         let new = |now: Wants| {
-            let Permissions { brings, may, .. } =
-                Permissions::since(&State::default(), now, had.clone());
-            let all = brings.into_iter().chain(may).filter(|(_, is_new)| *is_new);
-            all.map(|(it, _)| it.words.to_string()).collect::<Vec<_>>()
+            let Asked { brings, may, .. } = since(&now, &had);
+            let all = brings.into_iter().chain(may).filter(|it| it.is_new);
+            all.map(|it| it.words).collect::<Vec<_>>()
         };
         assert!(new(had.clone()).is_empty());
         assert_eq!(

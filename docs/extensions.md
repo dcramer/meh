@@ -61,7 +61,7 @@ looking. It ends when `mcp.json` or a file it names changes.
 | **Packing those into `mehd`** | `crates/meh-bundle` lists their files |
 | **The engine and `meh.d.ts`,** the starter and the examples | `crates/meh-extensions` |
 | **What one may do and runs,** read without the engine | `meh-proto/src/extension.rs` and its folder |
-| **What's offered, kept and updated** | `gateway/components/extensions/` |
+| **What's offered, kept and updated,** and what the apps say and ask about each | `gateway/components/extensions/`, its words in `shown/` |
 | **Reading from an account's hosts** | `gateway/shared/account.rs` |
 | **Its commands on a device,** and the door they go through | `mehd/src/desk/commands.rs`, `mehd/src/commands.rs` and its folder |
 | **The door's other end,** which checks each request and adds the sign-in | `gateway/components/connectors/door.rs` |
@@ -71,7 +71,7 @@ looking. It ends when `mcp.json` or a file it names changes.
 | **Live screens** | `crates/meh-screens`: `host` speaks to the program, `viewer` is what every app uses |
 | **Running its views, and what a click does** | `gateway/together/views/` |
 | **Asking for them** | `meh-client/src/views` |
-| **Showing them, and the permissions** | `meh-app/src/panel/looks.rs`, `panel/clicks.rs`, `panel/view.rs`, `panel/its_view.rs`, `panel/permissions.rs` |
+| **Showing them** | `meh-app/src/panel/looks.rs`, `panel/clicks.rs`, `panel/view.rs`, `panel/its_view.rs` |
 
 **Something meh can do for extensions is a crate of its own,** as `meh-screens` is. It has the rules and what's said to the
 program, so an extension brings only what's particular to it, and no app or runner decides any of it again.

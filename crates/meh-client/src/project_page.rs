@@ -6,7 +6,11 @@ use crate::{
     words::{all, count},
 };
 use meh_link::{
-    api::{Index, connectors::OfferFrom, skill_sources::SkillIsNow},
+    api::{
+        Index,
+        connectors::{EXPIRED, OfferFrom},
+        skill_sources::SkillIsNow,
+    },
     shared::{SkillsFrom, SourceMark, Whose},
 };
 use meh_proto::{
@@ -98,7 +102,7 @@ pub fn sign_in_problems(index: &Index, project: ProjectId) -> Vec<(Whose, String
 fn sign_in_problem(row: &Row) -> Option<String> {
     let why = row.wants_sign_in.filter(|_| row.waits_for_a_sign_in())?;
     Some(match why {
-        connectors::EXPIRED => format!("{}'s sign-in expired", row.name),
+        EXPIRED => format!("{}'s sign-in expired", row.name),
         _ => format!("{} needs a sign-in", row.name),
     })
 }

@@ -5909,6 +5909,7 @@ dependencies = [
  "hkdf 0.13.0",
  "hmac 0.13.0",
  "if-addrs",
+ "meh-bundle",
  "meh-proto",
  "meh-telemetry",
  "meh-testing",

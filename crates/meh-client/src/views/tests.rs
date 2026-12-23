@@ -362,6 +362,10 @@ async fn while_the_device_is_away_only_the_tabs_of_whats_removed_go() {
             is: None,
             program: None,
             problem: None,
+            tab: None,
+            icon_of_screens: String::new(),
+            lets_run: None,
+            keep: None,
         }),
         as_of: "1".into(),
         ..Panels::default()

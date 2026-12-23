@@ -4,10 +4,9 @@ use crate::{
     look::look,
     names::{self, Named as _},
     notifications,
-    panel::Permissions,
     picker::{self, Picking},
     rows::needs_you,
-    settings::{habitat::HabitatOf, themes},
+    settings::{asked, habitat::HabitatOf, themes},
     setup::Setup,
     shell::{At, Shell},
     skill_dialog::SkillDialog,
@@ -23,7 +22,11 @@ use meh_client::pleasantries::{Moment, say};
 use meh_client::query::LiveQuery;
 use meh_client::usage::EachDayKept;
 use meh_client::{pull_request::Tone, search::Quoted, sidebar::Place};
-use meh_link::{client::ClientError, find::score};
+use meh_link::{
+    api::extensions::shown::{Asked, Question},
+    client::ClientError,
+    find::score,
+};
 use meh_proto::{id::ThreadId, profile::Harness, thread::State};
 use std::{
     cmp::Reverse,
@@ -327,7 +330,7 @@ pub struct Dialog {
     pub title: String,
     pub text: String,
     is_experimental: bool,
-    permissions: Vec<Permissions>,
+    asked: Vec<Asked>,
     pub commands: Vec<(String, String)>,
     scroll: ScrollHandle,
     pub field: Option<Entity<InputState>>,
@@ -748,7 +751,7 @@ impl Shell {
             title: title.into(),
             text: text.into(),
             is_experimental: false,
-            permissions: vec![],
+            asked: vec![],
             commands,
             scroll: ScrollHandle::new(),
             field: None,
@@ -789,15 +792,22 @@ impl Shell {
         }
     }
 
-    pub fn shows_permissions(&mut self, permissions: Vec<Permissions>) {
+    pub fn ask(
+        &mut self,
+        it: Question,
+        removes: bool,
+        run: Then,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let programs = it.extensions.iter().filter_map(|it| it.runs.clone());
+        let programs = programs.map(|command| ("The program".to_owned(), command));
+        let programs = programs.collect();
+        self.confirm_with(it.title, it.text, programs, &it.button, run, window, cx);
         if let Some(Over::Dialog(dialog)) = &mut self.over {
-            dialog.permissions = permissions;
-        }
-    }
-
-    pub fn marks_as_experimental(&mut self, is_experimental: bool) {
-        if let Some(Over::Dialog(dialog)) = &mut self.over {
-            dialog.is_experimental = is_experimental;
+            dialog.asked = it.extensions;
+            dialog.is_experimental = it.is_experimental;
+            dialog.removes = removes;
         }
     }
 
@@ -857,7 +867,7 @@ impl Shell {
             title: title.into(),
             text: String::new(),
             is_experimental: false,
-            permissions: vec![],
+            asked: vec![],
             commands: vec![],
             scroll: ScrollHandle::new(),
             field: Some(field),
@@ -1596,7 +1606,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let look = look(cx);
-        let (width, around) = match dialog.permissions.is_empty() {
+        let (width, around) = match dialog.asked.is_empty() {
             true => (px(400.), px(400.)),
             false => (px(480.), px(364.)),
         };
@@ -1631,10 +1641,9 @@ impl Shell {
                 )
             })
             .when(
-                !dialog.commands.is_empty() || !dialog.permissions.is_empty(),
+                !dialog.commands.is_empty() || !dialog.asked.is_empty(),
                 |popup| {
-                    let permissions = dialog.permissions.iter().map(|it| it.render(cx));
-                    let permissions: Vec<_> = permissions.collect();
+                    let asked = asked(&dialog.asked, cx);
                     let commands = dialog.commands.iter().map(|(label, command)| {
                         div()
                             .flex()
@@ -1650,7 +1659,7 @@ impl Shell {
                     let (scroll, most) = (&dialog.scroll, details_height);
                     popup.child(scrolling(
                         "details",
-                        permissions.into_iter().chain(commands),
+                        asked.into_iter().chain(commands),
                         scroll,
                         most,
                         px(14.),

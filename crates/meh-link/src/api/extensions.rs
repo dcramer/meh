@@ -1,8 +1,9 @@
 mod choice;
 mod setting_up;
+pub mod shown;
 mod state;
 
-pub use choice::{Known, RunsOn};
+pub use choice::{EVERY_DEVICE, Known, RunsOn};
 pub(super) use setting_up::could_change;
 pub use setting_up::{SetsUp, has_stopped, set_up_by};
 pub use state::{ExtensionOn, ExtensionState, OnDevice, SettingUp, SetupIs};
@@ -16,7 +17,7 @@ use crate::shared::{
     setting::{CantSet, Setting, has_room},
 };
 use meh_proto::{
-    extension::{self, API, Brings, ExtensionId, Kept, Ours, Package, Works, is_own},
+    extension::{self, API, Brings, ExtensionId, Kept, Ours, Package, Works, is_own, own_id},
     id::{ClickId, DeviceId, ProfileId, ThreadId},
 };
 use serde::{Deserialize, Serialize};
@@ -119,14 +120,39 @@ pub enum Yours {
     Unknown,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GetExtensions {}
+
+endpoint!(GetExtensions: GET "/v2/extensions" (), Read => shown::Extensions);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct GetExtension {
+    pub extension: ExtensionId,
+}
+
+endpoint!(GetExtension: GET "/v2/extensions/{extension}" (extension), Read => shown::Page);
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AddExtension {
     pub from: ExtensionFrom,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agrees_to: Option<String>,
 }
 
-endpoint!(AddExtension: POST "/v2/extensions" (), Admin => () {
+endpoint!(AddExtension: POST "/v2/extensions" (), Admin => Option<shown::Another> {
     const MOST: usize = AS_JSON_AT_MOST * Package::LARGEST + 16 * 1024;
 });
+
+impl AddExtension {
+    pub fn extension(&self) -> String {
+        match &self.from {
+            ExtensionFrom::Offer { extension, .. } | ExtensionFrom::Update { extension, .. } => {
+                extension.clone()
+            }
+            ExtensionFrom::Tried { package } => own_id(&package.name().unwrap_or_default()),
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]

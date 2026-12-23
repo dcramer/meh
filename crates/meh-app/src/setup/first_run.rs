@@ -160,7 +160,7 @@ impl Shell {
                 content.extend(self.why_tailscale(cx));
                 content
             }
-            Step::Extensions { offers } => self.render_extensions_step(offers, cx),
+            Step::Extensions { rows, text } => self.render_extensions_step(rows, text, cx),
             _ => self.render_where_agents_run(cx),
         };
         let size = window.viewport_size();

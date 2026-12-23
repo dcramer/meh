@@ -22,7 +22,7 @@ pub struct Read {
 enum Its {
     Own(String),
     Drawn(String),
-    Live(OnScreen),
+    Live(Box<OnScreen>),
 }
 
 struct Beside {
@@ -95,7 +95,7 @@ async fn beside(desk: &Desk, thread: ThreadId) -> Vec<Beside> {
     let screens = screens.unwrap_or_default().all.into_iter();
     let screens = screens.map(|its| Beside {
         name: its.title.clone(),
-        its: Its::Live(its),
+        its: Its::Live(Box::new(its)),
     });
     let mut all: Vec<_> = own.chain(drawn).chain(screens).collect();
     tell_apart(all.iter_mut().map(|its| &mut its.name));

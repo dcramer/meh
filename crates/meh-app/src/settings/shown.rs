@@ -1,4 +1,7 @@
-use crate::shell::{At, Shell};
+use crate::{
+    over::Over,
+    shell::{At, Shell},
+};
 use gpui_kit::{App, Context};
 use meh_client::{
     activity::Asked,
@@ -13,7 +16,10 @@ use meh_link::{
         activity::Activity,
         connectors::{ConnectorPage, GetConnector, Offers},
         devices::GetLoad,
-        extensions::{GetOfferedExtensions, OfferedExtensions},
+        extensions::{
+            GetExtension, GetExtensions,
+            shown::{Extensions, Page as PageOfOne},
+        },
         guide::{GetProjectGuide, ProjectGuide},
         provider_keys::{GetKeysCredit, GetKeysModels, KeysModels},
         tools::GetConnectorTools,
@@ -22,7 +28,10 @@ use meh_link::{
     load::LoadReport,
     shared::Whose,
 };
-use meh_proto::id::{DeviceId, KeyId, ProjectId};
+use meh_proto::{
+    extension::ExtensionId,
+    id::{DeviceId, KeyId, ProjectId},
+};
 use std::sync::Arc;
 
 #[derive(Default)]
@@ -36,7 +45,8 @@ pub struct Shown {
     offers: LiveQueries<OffersFor>,
     pages: LiveQueries<GetConnector>,
     tools: LiveQueries<GetConnectorTools>,
-    extensions: LiveQueries<GetOfferedExtensions>,
+    extensions: LiveQueries<GetExtensions>,
+    of_extensions: LiveQueries<GetExtension>,
 }
 
 impl Shell {
@@ -65,7 +75,15 @@ impl Shell {
             At::Project(id) => Some(id),
             _ => None,
         };
-        let shows_extensions = at.page() == Some(Page::Extensions) || self.is_at_projects_first();
+        let sets_up = self.sets_up_extensions();
+        let shows_extensions = at.page() == Some(Page::Extensions) || sets_up;
+        let extension = match at {
+            At::ExtensionSettings(id) => Some(id),
+            _ => None,
+        };
+        let in_a_dialog = self
+            .page_of_the_dialog(cx)
+            .filter(|id| Some(*id) != extension);
         let shows_offers = at.offers_connectors() || project.is_some();
         let offers = OffersFor(self.fields.connectors.adds_to.clone());
         let board = &self.hub.read(cx).board;
@@ -88,10 +106,16 @@ impl Shell {
         shown.models.are(board, models);
         let credit = keys.iter().map(|key| GetKeysCredit { key: *key });
         shown.credit.are(board, credit);
-        let extensions = shows_extensions.then_some(GetOfferedExtensions::OURS);
+        let extensions = shows_extensions.then_some(GetExtensions {});
         shown.extensions.are(board, extensions);
+        if sets_up {
+            shown.extensions.are_drawn();
+        }
+        let pages = extension.into_iter().chain(in_a_dialog);
+        let pages = pages.map(|extension| GetExtension { extension });
+        shown.of_extensions.are(board, pages);
         if matches!(at, At::Settings(_)) {
-            board.brings(&GetOfferedExtensions::OURS);
+            board.brings(&GetExtensions {});
             board.brings(&offers);
         }
         shown.offers.are(board, shows_offers.then_some(offers));
@@ -106,10 +130,21 @@ impl Shell {
         if whose.is_some() {
             self.fields.connectors.follow_tools(its);
         }
-        let offered = shown
-            .extensions
-            .without_drawing(&GetOfferedExtensions::OURS);
-        self.fields.extensions.follow(&offered.is());
+        if let Some(its) = self.over.as_mut().and_then(Over::picking) {
+            its.follows(|extension| {
+                let page = shown
+                    .of_extensions
+                    .without_drawing(&GetExtension { extension });
+                page.here()?.runs_on.clone()
+            });
+        }
+        let list = shown.extensions.without_drawing(&GetExtensions {});
+        let page = extension.map(|extension| {
+            let page = GetExtension { extension };
+            shown.of_extensions.without_drawing(&page).is()
+        });
+        let fresh: Vec<_> = [list.is()].into_iter().chain(page).collect();
+        self.fields.extensions.follow(&fresh);
         self.follow_notifications(cx);
     }
 
@@ -164,10 +199,17 @@ impl Shell {
         self.fields.shown.tools.asks_again();
     }
 
-    pub fn offered_extensions(&self) -> Shows<OfferedExtensions> {
-        self.fields
-            .shown
-            .extensions
-            .now(&GetOfferedExtensions::OURS)
+    pub fn extensions(&self) -> Shows<Extensions> {
+        self.fields.shown.extensions.now(&GetExtensions {})
+    }
+
+    pub(super) fn page_of_extension(&self, extension: ExtensionId) -> Shows<PageOfOne> {
+        let page = GetExtension { extension };
+        self.fields.shown.of_extensions.now(&page)
+    }
+
+    pub(super) fn follows_page_of(&self, extension: ExtensionId) -> Shows<PageOfOne> {
+        let page = GetExtension { extension };
+        self.fields.shown.of_extensions.without_drawing(&page)
     }
 }

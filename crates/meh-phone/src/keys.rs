@@ -1,6 +1,5 @@
 use crate::usage::windows;
 use meh_client::{
-    agents::what_turning_off_stops,
     board::Board,
     find::is_many,
     harness::agent_icon,
@@ -18,6 +17,7 @@ use meh_link::{
         settings::Change,
     },
     shared::State,
+    stops::what_turning_off_stops,
 };
 use meh_proto::id::KeyId;
 use serde_json::{Value, json};

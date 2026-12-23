@@ -1,6 +1,5 @@
 mod clicks;
 mod code;
-mod extensions;
 mod files;
 mod graph;
 mod in_project;
@@ -11,7 +10,6 @@ mod looks;
 mod numbers;
 mod opens;
 mod overview;
-mod permissions;
 mod pick;
 mod pull_request;
 mod remembered;
@@ -24,15 +22,13 @@ mod trial;
 mod typed;
 mod view;
 
+pub(crate) use self::{files::image_format, numbers::meter};
 pub use self::{
-    extensions::{Listed, Stands, in_words},
     graph::Graphs,
     in_project::{InProjects, WIDEST_TEXT},
     its_view::ItsView,
-    permissions::{Permissions, Wants},
     surface::InputsInView,
 };
-pub(crate) use self::{files::image_format, numbers::meter};
 use self::{
     line::Line,
     remembered::{Left, Remembered},

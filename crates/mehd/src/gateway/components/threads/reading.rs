@@ -1,4 +1,4 @@
-use super::store;
+use super::{screens::icon_of, store};
 use crate::gateway::{
     Gateway, GatewayError, Keep, Result, Step, While,
     shared::{access::Caller, api::asks_about},
@@ -154,7 +154,14 @@ pub async fn list_things(gateway: Gateway, caller: Caller, asked: ListThings) ->
         before,
         limit: limit.unwrap_or(ListThings::MOST).clamp(1, ListThings::MOST),
     };
-    asks_about(&gateway, &caller, thread, things).await
+    let mut page: ThingPage = asks_about(&gateway, &caller, thread, things).await?;
+    gateway.with(|core| {
+        let view = core.view();
+        for used in page.items.iter_mut().filter_map(|its| its.used.as_mut()) {
+            used.icon = icon_of(&view, &used.by);
+        }
+    });
+    Ok(page)
 }
 
 pub async fn list_events(gateway: Gateway, caller: Caller, asked: ListEvents) -> Result<EventList> {

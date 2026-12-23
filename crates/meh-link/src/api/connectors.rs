@@ -68,6 +68,23 @@ pub struct ConnectorState {
     pub also: Vec<ConnectorId>,
 }
 
+pub const CANT_SIGN_IN: &str = "This build of meh can't sign in";
+pub const EXPIRED: &str = "Expired";
+
+impl ConnectorState {
+    pub fn wants_sign_in(&self, cant_sign_in: bool) -> Option<&'static str> {
+        match self.way_in {
+            WayIn::NotSignedIn | WayIn::SignedOut if cant_sign_in => Some(CANT_SIGN_IN),
+            WayIn::NotSignedIn => Some("Not signed in"),
+            WayIn::SignedOut => Some("Signed out"),
+            WayIn::Expired { .. } => Some(EXPIRED),
+            WayIn::SignedIn { .. } if self.can.contains(&Act::SignIn) => Some(EXPIRED),
+            WayIn::TurnedAway => Some("Needs sign-in"),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum WayIn {

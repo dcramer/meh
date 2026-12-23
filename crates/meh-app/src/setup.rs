@@ -46,7 +46,7 @@ use meh_link::{
         ErrorCode, Index,
         agents::Presence,
         devices::{DeviceState, GetCloneFolders, GetIndex},
-        extensions::OfferedExtension,
+        extensions::shown,
         profiles::{AddProfile, GetAccounts, ProfileSource, SignedInAccount},
         projects::{AddProject, AddProjectFrom, ProjectOffer, StartProject, UseProjectFolder},
     },
@@ -121,7 +121,8 @@ pub enum Step {
         chosen: Option<Offer>,
     },
     Extensions {
-        offers: Vec<OfferedExtension>,
+        rows: Vec<shown::Row>,
+        text: String,
     },
     New(Making),
     Computer(Box<NewDevice>),
@@ -697,6 +698,7 @@ impl Shell {
     pub fn setup_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.leave_over(window, cx);
         self.let_go_of_page(cx);
+        self.follow_whats_shown(cx);
         if let Some(setup) = &mut self.setup {
             let moved = setup.hub_changed(&self.hub.clone(), cx);
             setup.field.update(cx, |field, cx| field.focus(window, cx));

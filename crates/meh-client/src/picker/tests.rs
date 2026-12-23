@@ -1,23 +1,29 @@
 use super::*;
 use meh_link::{
-    api::{WorkerInfo, settings::Change},
+    api::{
+        WorkerInfo,
+        extensions::shown::{OneDevice, Says},
+        settings::Change,
+    },
     keys::DeviceKey,
     pairing::DeviceKind,
     shared::{Device, setting::Setting as _},
 };
-use meh_proto::extension::{Kept, Package};
+use meh_proto::extension::{Kept, Package, Runs};
 use serde_json::json;
 
 const PHONE: &str = "own:phone";
 
 struct Bench {
     index: Index,
+    runs: Where,
 }
 
 impl Bench {
     fn new() -> Self {
         Self {
             index: Index::default(),
+            runs: Where::default(),
         }
     }
 
@@ -38,16 +44,16 @@ impl Bench {
 
     fn with_devices(needs: Option<&str>, devices: &[(&str, &str, &[&str])]) -> Self {
         let mut bench = Self::new();
-        let ours =
-            json!({"api": 11, "name": "Phone", "server": {"check": true, "platform": needs}});
-        let manifest = json!({"name": "phone", "extensions": {"tools.meh": ours}});
-        let mut package = Package::new(manifest.to_string(), "");
-        let server = json!({"mcpServers": {"phone": {"command": "node"}}});
-        let files = &mut package.files;
-        files.insert("mcp.json".to_owned(), server.to_string().into());
-        let kept = Kept::without_files(&package);
+        let package = Package::new(r#"{"name": "phone"}"#, "");
+        let mut kept = Kept::without_files(&package);
+        kept.program = Some(Runs {
+            name: "phone".to_owned(),
+            command: "node".to_owned(),
+        });
         let state = &mut bench.index.state;
         state.extensions.insert(PHONE.to_owned(), kept);
+        bench.runs.all = needs.map_or("All devices", |_| "All Macs").to_owned();
+        bench.runs.own_tag = needs.map(str::to_owned);
         for (at, (name, system, tags)) in devices.iter().enumerate() {
             let id = DeviceId::made_at(at as u64 + 1);
             let key = DeviceKey::generate().public();
@@ -60,13 +66,30 @@ impl Bench {
                 ..WorkerInfo::default()
             };
             bench.index.workers.insert(id, info);
+            let could_run = needs.is_none_or(|needs| tags.contains(&needs));
+            bench.runs.devices.push(OneDevice {
+                id,
+                name: (*name).to_owned(),
+                could_run,
+                says: Says {
+                    words: if could_run { "Ready" } else { "Needs a Mac" }.to_owned(),
+                    tone: if could_run { Tone::Done } else { Tone::Note },
+                },
+                waits_for_you: false,
+                is_checking: false,
+                button: None,
+            });
+            let tags = tags.iter().map(|tag| (*tag).to_owned());
+            bench.runs.tags.extend(tags.filter(|_| could_run));
         }
+        let could_run = |its: &OneDevice| !its.could_run;
+        bench.runs.devices.sort_by_key(could_run);
         bench
     }
 
     fn runs_on(&self) -> Choice {
         let runs_on = self.index.state.runs_on(PHONE).clone();
-        Choice::RunsOn(PHONE.parse().unwrap(), runs_on)
+        Choice::RunsOn(PHONE.parse().unwrap(), Box::new(self.runs.clone()), runs_on)
     }
 
     fn picks(&self, picker: &mut Picker, name: &str) {
@@ -77,7 +100,7 @@ impl Bench {
     }
 
     fn after(&self, now: Choice, picks: &[&str]) -> Choice {
-        let mut picker = Picker::new(&self.index, now);
+        let mut picker = Picker::new(now);
         for name in picks {
             self.picks(&mut picker, name);
         }
@@ -135,7 +158,7 @@ fn projects_chats_and_groups_are_said_in_a_line() {
 #[test]
 fn closing_it_with_nothing_picked_or_nothing_changed_keeps_what_was() {
     let bench = Bench::with_projects(&[("notes", None)]);
-    let mut picker = Picker::new(&bench.index, everywhere());
+    let mut picker = Picker::new(everywhere());
     assert_eq!(picker.clone().changed(&bench.index), None);
     bench.picks(&mut picker, "All");
     assert_eq!(
@@ -152,7 +175,7 @@ fn what_a_group_has_is_listed_also_while_it_has_nothing_yet() {
     let bench = Bench::with_projects(&[("notes", None)]);
     let only_chats = json!({"group": "Work", "projects": false});
     let used_in = Choice::UsedIn(serde_json::from_value(only_chats).unwrap());
-    let mut picker = Picker::new(&bench.index, used_in);
+    let mut picker = Picker::new(used_in);
     let shown = drawn(picker.lines(&bench.index, false));
     let lines = [
         "[ ] All",
@@ -170,7 +193,7 @@ fn what_a_group_has_is_listed_also_while_it_has_nothing_yet() {
 fn whats_off_stays_off_when_all_goes_off_and_on() {
     let bench = Bench::with_projects(&[("notes", None), ("site", None)]);
     let but_notes = bench.after(everywhere(), &["notes"]);
-    let mut picker = Picker::new(&bench.index, but_notes);
+    let mut picker = Picker::new(but_notes);
     bench.picks(&mut picker, "All");
     bench.picks(&mut picker, "All");
     assert_eq!(picker.changed(&bench.index), None);
@@ -181,7 +204,7 @@ fn a_long_one_starts_with_what_differs_and_moves_nothing_while_its_open() {
     let names: Vec<_> = (b'a'..=b'k').map(|it| (it as char).to_string()).collect();
     let projects: Vec<_> = names.iter().map(|name| (name.as_str(), None)).collect();
     let bench = Bench::with_projects(&projects);
-    let mut picker = Picker::new(&bench.index, bench.after(everywhere(), &["j"]));
+    let mut picker = Picker::new(bench.after(everywhere(), &["j"]));
     assert!(picker.is_long(&bench.index));
     let shown = |picker: &Picker| drawn(picker.lines(&bench.index, false));
     let first = [
@@ -221,7 +244,7 @@ fn devices_and_tags_are_picked_alike_and_the_choice_is_saved() {
         ],
     );
     assert_eq!(bench.runs_on().words(&bench.index), "All devices");
-    let mut picker = Picker::new(&bench.index, bench.runs_on());
+    let mut picker = Picker::new(bench.runs_on());
     for name in ["All devices", "linux", "maximus"] {
         bench.picks(&mut picker, name);
     }
@@ -237,7 +260,7 @@ fn devices_and_tags_are_picked_alike_and_the_choice_is_saved() {
     assert_eq!(drawn(picker.lines(&bench.index, false)), shown);
     let (from, to) = picker.changed(&bench.index).unwrap();
     assert_eq!(to.words(&bench.index), "Tagged linux, not maximus");
-    let (Choice::RunsOn(_, from), Choice::RunsOn(_, runs_on)) = (from, to) else {
+    let (Choice::RunsOn(_, _, from), Choice::RunsOn(_, _, runs_on)) = (from, to) else {
         panic!("it's about devices")
     };
     let change = Change::RunExtensionOn {
@@ -257,6 +280,28 @@ fn devices_and_tags_are_picked_alike_and_the_choice_is_saved() {
 }
 
 #[test]
+fn its_devices_follow_the_newest_answer_and_what_you_picked_stays() {
+    let mut bench = Bench::with_devices(None, &[("air", "macos", &[]), ("forge", "linux", &[])]);
+    let mut picker = Picker::new(bench.runs_on());
+    bench.picks(&mut picker, "air");
+    let forge = &mut bench.runs.devices[1];
+    forge.name = "anvil".to_owned();
+    forge.says = Says {
+        tone: Tone::NeedsYou,
+        words: "Needs KVM".to_owned(),
+    };
+    picker.follows(|_| None);
+    let shown = |picker: &Picker| drawn(picker.lines(&bench.index, false));
+    let before = ["[x] All devices", "[ ] air", "[x] forge"];
+    assert_eq!(shown(&picker), before);
+    picker.follows(|_| Some(bench.runs.clone()));
+    let now = ["[x] All devices", "[ ] air", "[x] anvil Needs KVM"];
+    assert_eq!(shown(&picker), now);
+    bench.picks(&mut picker, "air");
+    assert_eq!(picker.changed(&bench.index), None, "it's as it was");
+}
+
+#[test]
 fn one_for_a_mac_is_about_macs() {
     let mut bench = Bench::with_devices(
         Some("mac"),
@@ -266,7 +311,7 @@ fn one_for_a_mac_is_about_macs() {
         ],
     );
     let shown = |bench: &Bench| {
-        let picker = Picker::new(&bench.index, bench.runs_on());
+        let picker = Picker::new(bench.runs_on());
         let lines = drawn(picker.lines(&bench.index, false));
         (bench.runs_on().words(&bench.index), lines)
     };

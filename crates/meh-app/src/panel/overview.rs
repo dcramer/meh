@@ -95,7 +95,7 @@ impl Shell {
             })
         };
         let all = &self.side.things;
-        let icon_of = |by: &str| self.icon_of_screens(by, cx);
+        let icon_of = |by: &str, usual: &str| self.icon_of_screens(by, usual, cx);
         let made = overview::made(all, &self.side.on_screen, is_up, icon_of);
         let live = made.live.into_iter().enumerate();
         let live = live.map(|(at, row)| self.render_shown(("on-screen", at), row, cx));

@@ -6,7 +6,7 @@ use super::{
 use crate::gateway::{
     Gateway, Keep, Result, View,
     components::{
-        extensions,
+        extensions::{self, Agreed, asks_of_a_trial},
         views::{self, Trial},
     },
     shared::{
@@ -18,8 +18,10 @@ use crate::gateway::{
 use crate::log_error;
 use meh_extensions::{Extension, Glance};
 use meh_link::api::{
+    extensions::shown::Another,
+    icon_of_screens,
     threads::StopTrial,
-    views::{BeingTried, KeepTried, LookAtPanel, Saw, mark_of},
+    views::{BeingTried, KeepTried, LookAtPanel, Saw, TriedTab, mark_of},
 };
 use meh_proto::{
     extension::{self, InFolder, Kept, Package, own_id},
@@ -284,11 +286,25 @@ pub async fn rehearse(gateway: &Gateway, caller: &Caller, its: &Found) -> Result
         glance: glance.map(line),
         ..Tab::default()
     };
+    let kept = it.as_ref().and(shown).map(Kept::without_files);
+    let asks = kept.as_ref().filter(|_| drew.is_ok()).map(|kept| {
+        let of = (extension.as_str(), kept);
+        gateway.with(|core| asks_of_a_trial(&core.view(), caller, its.thread, of))
+    });
+    let asks = asks.unwrap_or_default();
     let is = BeingTried {
+        tab: it.as_ref().map(|it| TriedTab {
+            name: tab.name.clone(),
+            icon: tab.icon.clone(),
+            opens: it.is.panel.as_ref().and_then(|panel| panel.opens.clone()),
+        }),
+        icon_of_screens: icon_of_screens(kept.as_ref().map(|kept| &*kept.manifest)),
         extension,
-        is: it.as_ref().and(shown).map(Kept::without_files),
+        is: kept,
         program: it.and_then(|it| it.program).map(|its| its.words()),
         problem: drew.as_ref().err().cloned(),
+        lets_run: asks.lets_run,
+        keep: asks.keep,
     };
     Ok(Rehearsed {
         tab,
@@ -333,25 +349,47 @@ pub async fn reads_panel(
     }
 }
 
-pub async fn keep_tried(gateway: Gateway, caller: Caller, asked: KeepTried) -> Result<()> {
-    let KeepTried { thread, mark } = asked;
-    let its = Found::now(&gateway, &caller, thread).await?;
-    let its = its.ok_or_else(|| refused("nobody is trying it any more"))?;
-    let package = its.newest.map_err(refused)?;
-    if package.mark() != mark {
-        return Err(refused(CHANGED));
-    }
-    let was = its.trial;
-    gateway.with(|core| {
+pub async fn keep_tried(
+    gateway: Gateway,
+    caller: Caller,
+    asked: KeepTried,
+) -> Result<Option<Another>> {
+    let KeepTried {
+        thread,
+        mark,
+        agrees_to,
+    } = asked;
+    let its = Found::now(&gateway, &caller, thread).await;
+    let tries_it = |its: &Found| its.newest.as_ref().is_ok_and(|now| now.mark() == mark);
+    let is_its = matches!(&its, Ok(Some(its)) if tries_it(its));
+    let another = gateway.with(|core| {
+        if extensions::is_yours(&core.view().index().state, &mark) {
+            return Ok(None);
+        }
+        let its = its?.ok_or_else(|| refused("nobody is trying it any more"))?;
+        let (package, was) = (its.newest.map_err(refused)?, its.trial);
         let now = views::trial(&core.view(), thread);
-        if now.is_none_or(|now| who_tries(&now) != who_tries(&was) || now.now != was.now) {
+        let is_same =
+            now.is_some_and(|now| who_tries(&now) == who_tries(&was) && now.now == was.now);
+        if !is_same || !is_its {
             return Err(refused(CHANGED));
         }
-        core.act(&caller, Keep::ForSure, |step| {
-            extensions::keep_tried(step, package)
-        })
+        let of = (was.extension.as_str(), &Kept::without_files(&package));
+        let agreed = core.act(&caller, Keep::ForSure, |step| {
+            extensions::keep_tried(step, package.clone(), agrees_to.as_deref())
+        })?;
+        if agreed == Agreed::Yes {
+            return Ok(None);
+        }
+        let asks = asks_of_a_trial(&core.view(), &caller, thread, of);
+        let now = asks.keep.ok_or_else(|| refused(CHANGED))?;
+        let why = CHANGED.to_owned();
+        Ok(Some(Another { why, now }))
     })?;
+    if another.is_some() || !is_its {
+        return Ok(another);
+    }
     let stops = relayed::<_, ToThread>(gateway, caller, StopTrial { thread });
     log_error("couldn't end a trial that was kept", stops.await);
-    Ok(())
+    Ok(None)
 }

@@ -86,6 +86,7 @@ fn read(row: &Row) -> rusqlite::Result<Thing> {
     let used: Option<String> = row.get(6)?;
     let used = used.map(|by| {
         Ok::<_, rusqlite::Error>(Used {
+            icon: String::new(),
             by,
             id: row.get(7)?,
             about: row.get(8)?,

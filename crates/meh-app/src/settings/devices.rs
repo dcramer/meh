@@ -29,7 +29,6 @@ use meh_client::{
     limits::capital,
     reach::{ISNT_ON_A_NETWORK, Reach},
     sidebar::Page,
-    underway::has_updated,
     words,
 };
 use meh_desktop::moving;
@@ -215,7 +214,7 @@ impl Shell {
 
     fn sign(&self, id: DeviceId, update: &UpdateState, cx: &App) -> Option<Sign> {
         let hub = self.hub.read(cx);
-        if has_updated(&hub.index, &Of::Device { device: id }) {
+        if hub.index.has_updated(&Of::Device { device: id }) {
             return Some(Sign::updated());
         }
         let waits = self.what_it_waits_for(update, cx);

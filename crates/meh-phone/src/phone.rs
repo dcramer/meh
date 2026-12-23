@@ -2907,7 +2907,7 @@ impl Actor {
         };
         let (at, event) = (At { seq, index }, self.page.event_at(seq));
         let block = event.as_ref().and_then(|it| frames::blocks(it).get(index));
-        let row = block.map(|block| Row::thing(&Thing::shown(at, 0, block), str::to_owned));
+        let row = block.map(|block| Row::thing(&Thing::shown(at, 0, block), |by, _| by.to_owned()));
         self.tell(json!({
             "heard": "open_panel",
             "thread": thread,

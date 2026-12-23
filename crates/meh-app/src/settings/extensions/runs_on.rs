@@ -1,16 +1,21 @@
 use crate::{
     look::look,
     rows::{needs_you, panel},
-    shell::{At, Shell},
+    shell::Shell,
     ui::{self, Weight},
 };
 use gpui_kit::*;
 use meh_client::{
-    extensions::devices::{Device, Does, Mark, Says, Where},
     picker::Choice,
     system::{System, device_icon},
 };
-use meh_link::api::{extensions::RunsOn, settings::Change};
+use meh_link::api::{
+    extensions::{
+        RunsOn,
+        shown::{Button, OneDevice, Says, Tone, Where},
+    },
+    settings::Change,
+};
 use meh_proto::extension::ExtensionId;
 
 const LONGEST: Pixels = px(230.);
@@ -20,11 +25,11 @@ const ACTION: Pixels = px(66.);
 pub const ON_A_PAGE: Pixels = px(52.);
 pub const IN_A_DIALOG: Pixels = px(46.);
 
-pub fn mark(mark: Mark, cx: &App) -> Option<AnyElement> {
-    match mark {
-        Mark::Nothing => None,
-        Mark::NeedsYou => Some(needs_you(cx).into_any_element()),
-        Mark::Working => Some(ui::spinner(&look(cx))),
+fn mark(tone: Tone, cx: &App) -> Option<AnyElement> {
+    match tone {
+        Tone::NeedsYou => Some(needs_you(cx).into_any_element()),
+        Tone::Working => Some(ui::spinner(&look(cx))),
+        Tone::Note | Tone::Failed | Tone::Done => None,
     }
 }
 
@@ -38,16 +43,12 @@ fn said(says: &Says, id: impl Into<SharedString>, holes: &ui::Holes, cx: &App) -
         .max_w(LONGEST)
         .items_center()
         .gap(px(7.))
-        .children(mark(says.mark, cx))
+        .children(mark(says.tone, cx))
         .child(ui::quiet(words.clone(), cx).min_w_0().truncate())
         .tooltip(ui::tip(words, holes))
 }
 
 impl Shell {
-    pub(super) fn where_it_runs(&self, id: ExtensionId, cx: &App) -> Option<Where> {
-        Where::of(&self.hub.read(cx).index, id)
-    }
-
     pub(super) fn select_where(
         &self,
         id: ExtensionId,
@@ -55,11 +56,13 @@ impl Shell {
         key: &'static str,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let now = Choice::RunsOn(id, its.runs_on.clone());
-        let words = now.words(&self.hub.read(cx).index);
+        let index = &self.hub.read(cx).index;
+        let runs_on = index.state.runs_on(id.as_str()).clone();
+        let now = Choice::RunsOn(id, Box::new(its.clone()), runs_on);
+        let words = now.words(index);
         let then =
             move |shell: &mut Self, from, to, window: &mut Window, cx: &mut Context<Self>| {
-                if let (Choice::RunsOn(_, from), Choice::RunsOn(_, runs_on)) = (from, to) {
+                if let (Choice::RunsOn(_, _, from), Choice::RunsOn(_, _, runs_on)) = (from, to) {
                     shell.change_where(id, from, runs_on, window, cx);
                 }
             };
@@ -74,9 +77,8 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut listed = self.listed_extensions(cx).into_iter();
-        let name = listed.find(|it| it.id == id.as_str()).map(|it| it.name);
-        let asks = format!("Turn off {} there?", name.unwrap_or_default());
+        let state = &self.hub.read(cx).index.state;
+        let asks = format!("Turn off {} there?", state.extension_name(id.as_str()));
         let change = Change::RunExtensionOn {
             extension: id.to_string(),
             from,
@@ -87,27 +89,24 @@ impl Shell {
 
     pub(super) fn rows_that_wait(
         &self,
-        id: ExtensionId,
         its: &Where,
         height: Pixels,
         cx: &mut Context<Self>,
     ) -> Vec<Stateful<Div>> {
         let is_a_page = height == ON_A_PAGE;
-        its.wait_for_you()
-            .map(|device| {
-                let mut device = device.clone();
-                if device.does == Does::SetUp && !is_a_page {
-                    device.does = Does::Nothing;
-                }
-                self.where_row(id, &device, height, cx)
-            })
-            .collect()
+        let waiting = its.wait_for_you();
+        let rows = waiting.map(|device| {
+            let button = device.button.as_ref();
+            let button = button.filter(|its| is_a_page || !its.sets_up());
+            self.where_row(device, button, height, cx)
+        });
+        rows.collect()
     }
 
     fn where_row(
         &self,
-        id: ExtensionId,
-        device: &Device,
+        device: &OneDevice,
+        button: Option<&Button>,
         height: Pixels,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -125,6 +124,7 @@ impl Shell {
             .child(div().min_w_0().truncate().child(device.name.clone()));
         let says = (!device.says.words.is_empty())
             .then(|| said(&device.says, key("says"), &self.holes, cx));
+        let action = button.and_then(|its| self.what_it_does(device, its, cx));
         panel(cx)
             .id(key("row"))
             .flex_nowrap()
@@ -133,7 +133,7 @@ impl Shell {
             .gap(px(14.))
             .child(whose)
             .children(says)
-            .children(self.what_it_does(id, device, cx).map(|action| {
+            .children(action.map(|action| {
                 let place = div().flex().flex_none().justify_end().w(ACTION);
                 place.child(action)
             }))
@@ -141,45 +141,22 @@ impl Shell {
 
     fn what_it_does(
         &self,
-        id: ExtensionId,
-        device: &Device,
+        device: &OneDevice,
+        button: &Button,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let (on, name) = (device.id, &device.name);
-        let button = |words: &'static str, label: String, cx: &App| {
-            let key = SharedString::from(format!("does-{on}"));
-            ui::button_named(key, label, words, Weight::Plain, cx)
-        };
-        Some(match device.does {
-            Does::Nothing => return None,
-            Does::SetUp => button("Set up", format!("Set up {name}"), cx)
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.set_up_extension(id, window, cx);
-                }))
-                .into_any_element(),
-            Does::Open(thread) => button("Open", format!("Open the thread on {name}"), cx)
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.go(At::Thread(thread), window, cx);
-                }))
-                .into_any_element(),
-            Does::CheckAgain if device.is_checking => div()
+        if device.is_checking && button.checks() {
+            let ring = div()
                 .flex()
                 .flex_none()
                 .size(px(28.))
                 .items_center()
                 .justify_center()
-                .child(ui::spinner(&look(cx)))
-                .into_any_element(),
-            Does::CheckAgain => {
-                let icon = ui::icon("refresh-cw").text_color(look(cx).quiet);
-                let key = SharedString::from(format!("does-{on}"));
-                let label = format!("Check {name} again");
-                ui::icon_button_with(icon, key, label, &self.holes, cx)
-                    .on_click(cx.listener(move |shell, _, window, cx| {
-                        shell.check_extension(id, on, window, cx);
-                    }))
-                    .into_any_element()
-            }
-        })
+                .child(ui::spinner(&look(cx)));
+            return Some(ring.into_any_element());
+        }
+        let of = device.id.to_string();
+        let drawn = self.drawn_button(button, &of, Weight::Plain, cx)?;
+        Some(drawn.into_any_element())
     }
 }

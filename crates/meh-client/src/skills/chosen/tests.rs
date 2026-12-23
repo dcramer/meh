@@ -45,7 +45,7 @@ fn three(takes_all: bool) -> Index {
 
 fn after(index: &Index, picks: &[Pick]) -> (Option<SetSource>, String) {
     let was = Chosen::of(&index.skill_sources[0]);
-    let mut picker = Picker::new(index, Choice::Skills(was.clone()));
+    let mut picker = Picker::new(Choice::Skills(was.clone()));
     for pick in picks {
         picker.flip(index, pick);
     }

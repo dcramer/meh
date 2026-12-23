@@ -99,6 +99,11 @@ impl Bench {
         says.map(|its| drawn(&its)).unwrap_or_default()
     }
 
+    fn shown(&self) -> shown::Where {
+        let its = Where::of(&self.index, Self::id()).unwrap();
+        its.shown(Self::id(), true)
+    }
+
     fn rows(&self) -> Vec<String> {
         let its = Where::of(&self.index, Self::id()).unwrap();
         let rows = its.devices.iter().map(|its| {
@@ -122,10 +127,10 @@ impl Bench {
 }
 
 fn drawn(its: &Says) -> String {
-    let mark = match its.mark {
-        Mark::Nothing => "",
-        Mark::NeedsYou => "! ",
-        Mark::Working => "~ ",
+    let mark = match its.tone {
+        Tone::NeedsYou => "! ",
+        Tone::Working => "~ ",
+        Tone::Note | Tone::Done | Tone::Failed => "",
     };
     format!("{mark}{}", its.words)
 }
@@ -163,7 +168,7 @@ fn one_for_a_mac_can_be_picked_only_where_it_could_run() {
     assert_eq!(bench.rows(), ["[x] mini Ready", "atlas Needs a Mac"]);
     let why_nowhere = |bench: &Bench| Where::of(&bench.index, Bench::id()).unwrap().why_nowhere;
     assert_eq!(why_nowhere(&bench), None);
-    assert_eq!(once_added(&bench.index, Bench::id()), OnceAdded::IsDone);
+    assert_eq!(once_added(&bench.index, Bench::id()), OnceAdded::Done);
     let bench = Bench::of(ours, &devices[..1]);
     assert_eq!(bench.list(), "Needs a Mac");
     assert_eq!(why_nowhere(&bench).as_deref(), Some("Needs a Mac"));
@@ -176,13 +181,13 @@ fn a_lone_device_is_set_up_only_if_its_check_says_it_lacks_something() {
         once_added(&bench.index, Bench::id())
     };
     assert_eq!(is(Works::Unknown), OnceAdded::Waits);
-    assert_eq!(is(Works::READY), OnceAdded::IsDone);
+    assert_eq!(is(Works::READY), OnceAdded::Done);
     assert_eq!(is(missing("KVM", an_agent_can())), OnceAdded::SetsUp);
     let mut away = Bench::new(&[("atlas", "linux", Works::Unknown)]);
     let atlas = away.device("atlas");
     away.index.workers.get_mut(&atlas).unwrap().online = false;
     let when_away = once_added(&away.index, Bench::id());
-    assert_eq!(when_away, OnceAdded::IsDone, "nobody can tell now");
+    assert_eq!(when_away, OnceAdded::Done, "nobody can tell now");
 }
 
 #[test]
@@ -198,7 +203,7 @@ fn one_thats_known_before_the_gateway_says_how_it_is_is_waited_for() {
         assert_eq!(just_added, OnceAdded::Waits);
         bench.index.states = Some(States::of(&bench.index, 1));
         let once_told = once_added(&bench.index, Bench::id());
-        assert_ne!(once_told, OnceAdded::IsDone);
+        assert_ne!(once_told, OnceAdded::Done);
     }
 }
 
@@ -217,7 +222,7 @@ fn a_device_says_what_it_lacks_and_is_only_loud_if_you_picked_it() {
     assert_eq!(bench.rows(), quiet);
     assert_eq!(once_added(&bench.index, Bench::id()), OnceAdded::SetsUp);
     assert!(works_somewhere(&bench.index, Bench::id()));
-    let could = |bench: &Bench| Where::of(&bench.index, Bench::id()).unwrap().could_set_up();
+    let could = |bench: &Bench| bench.shown().could_set_up();
     assert!(could(&bench));
     bench.only(&["atlas", "mini"]);
     assert!(!could(&bench), "an agent can't do what's left");
@@ -231,11 +236,16 @@ fn a_device_says_what_it_lacks_and_is_only_loud_if_you_picked_it() {
     assert_eq!(bench.list(), "! Needs setup");
 
     let waiting = |bench: &Bench| {
-        let its = Where::of(&bench.index, Bench::id()).unwrap();
+        let its = bench.shown();
         let names = its.wait_for_you().map(|its| its.name.clone());
         names.collect::<Vec<_>>()
     };
     assert_eq!(waiting(&bench), ["forge"], "nothing to do on the others");
+    let its = Where::of(&bench.index, Bench::id()).unwrap();
+    let for_a_phone = its.shown(Bench::id(), false);
+    let mut forge = for_a_phone.wait_for_you();
+    assert!(forge.next().unwrap().button.is_none(), "it only sees it");
+    assert_eq!(forge.next(), None);
     bench.only(&["atlas"]);
     assert_eq!(bench.list(), "");
     assert_eq!(waiting(&bench), [""; 0]);
@@ -279,8 +289,7 @@ fn a_check_that_failed_says_so_and_one_thats_away_is_quiet() {
     ];
     assert_eq!(bench.rows(), rows);
     assert_eq!(bench.list(), "");
-    let its = Where::of(&bench.index, Bench::id()).unwrap();
-    assert!(!its.could_set_up(), "nobody is there to do it");
+    assert!(!bench.shown().could_set_up(), "nobody is there to do it");
 }
 
 #[test]

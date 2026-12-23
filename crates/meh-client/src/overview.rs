@@ -7,10 +7,7 @@ use meh_link::{
     api::{OnScreen, threads::ThingPage},
     shared::Profile,
 };
-use meh_proto::{
-    extension::{Kept, ours_in},
-    thing::Thing,
-};
+use meh_proto::thing::Thing;
 
 pub const ASKS_BEFORE_THE_END: usize = 20;
 pub const NOTHING_YET: &str = "Nothing to look at yet.";
@@ -32,10 +29,10 @@ pub struct Made {
 }
 
 impl Row {
-    pub fn live(its: &OnScreen, icon_of: impl Fn(&str) -> String) -> Self {
+    pub fn live(its: &OnScreen, icon_of: impl Fn(&str, &str) -> String) -> Self {
         let mut tab = Tab::screen(its);
         if tab.icon.is_empty() {
-            tab.icon = icon_of(&its.by);
+            tab.icon = icon_of(&its.by, &its.usual_icon);
         }
         Self {
             tab,
@@ -44,10 +41,10 @@ impl Row {
         }
     }
 
-    pub fn thing(its: &Thing, icon_of: impl Fn(&str) -> String) -> Self {
+    pub fn thing(its: &Thing, icon_of: impl Fn(&str, &str) -> String) -> Self {
         let mut tab = Tab::thing(its);
         if let Some(used) = &its.used {
-            tab.icon = icon_of(&used.by);
+            tab.icon = icon_of(&used.by, &used.icon);
         }
         Self {
             tab,
@@ -80,7 +77,7 @@ pub fn made(
     all: &ThingPage,
     screens: &[OnScreen],
     is_above: impl Fn(&Thing) -> bool,
-    icon_of: impl Fn(&str) -> String,
+    icon_of: impl Fn(&str, &str) -> String,
 ) -> Made {
     let is_many = is_many(all.total);
     let most = if is_many { NEWEST } else { all.items.len() };
@@ -107,12 +104,6 @@ pub fn icon_or_puzzle(icon: &str) -> &str {
         "" => "puzzle",
         icon => icon,
     }
-}
-
-pub fn icon_of_screens(by: Option<&Kept>) -> String {
-    let its = by.and_then(|kept| ours_in(&kept.manifest).ok());
-    let icon = its.and_then(|its| Some(its.server.screens?.icon));
-    icon.unwrap_or_else(|| "app-window".to_owned())
 }
 
 #[cfg(test)]
@@ -143,7 +134,7 @@ mod tests {
         }
     }
 
-    fn icon(_: &str) -> String {
+    fn icon(_: &str, _: &str) -> String {
         "smartphone".to_owned()
     }
 
@@ -167,6 +158,7 @@ mod tests {
                 by: "browser".to_owned(),
                 id: "a".to_owned(),
                 about: "before".to_owned(),
+                icon: String::new(),
             }),
             ..drawing(8)
         };
@@ -211,6 +203,5 @@ mod tests {
         assert_eq!(page("acme.dev"), "");
         assert_eq!(about(&drawing(1)), Kind::Drawing.word());
         assert_eq!(shown_by(None), "From The agent");
-        assert_eq!(icon_of_screens(None), "app-window");
     }
 }

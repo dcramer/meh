@@ -1,14 +1,12 @@
 use crate::{devices::Shows, limits::capital, words};
 use meh_link::{
     api::{
-        Index, Listed, NewestAgent, NewestAgents,
+        Index, NewestAgent, NewestAgents,
         agents::{AgentState, AgentUpdate},
         settings::Change,
     },
-    place,
     release::Version,
     shared::Off,
-    shared::setting::Setting as _,
 };
 use meh_proto::{
     id::{DeviceId, ProfileId},
@@ -132,28 +130,6 @@ pub fn mark(index: &Index, of: Harness, now: u64) -> Option<(Shows, String)> {
 }
 
 pub type OnDevices = BTreeMap<Harness, Vec<DeviceId>>;
-
-pub fn would_stop(index: &Index, change: &Change, now: u64) -> usize {
-    let mut after = index.clone();
-    if change.apply(&mut after.state, now).is_err() {
-        return 0;
-    }
-    let is_off = |index, its: &Listed| place::why_off(index, Some(its.worker), its.summary.profile);
-    let working = index.threads.values().filter(|its| its.status.is_busy());
-    let stops = working.filter(|its| is_off(index, its).is_none() && is_off(&after, its).is_some());
-    stops.count()
-}
-
-pub fn what_turning_off_stops(index: &Index, change: &Change, now: u64) -> Option<String> {
-    let stops = would_stop(index, change, now);
-    let threads = words::count(stops as u64, "working thread");
-    let once = match change {
-        Change::RemoveExtension { .. } => "you add it back",
-        _ => "it's on again",
-    };
-    (stops > 0)
-        .then(|| format!("{threads} will stop. Nothing is lost, and you can go on once {once}."))
-}
 
 pub struct Undo {
     pub words: &'static str,

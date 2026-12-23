@@ -2,13 +2,18 @@
 mod tests;
 
 use crate::{
-    extensions::devices::{Where, needs},
     find::is_many,
     skills::Chosen,
     system::{System, device_icon},
 };
 use meh_link::{
-    api::{Index, extensions::RunsOn},
+    api::{
+        Index,
+        extensions::{
+            RunsOn,
+            shown::{Tone, Where},
+        },
+    },
     place,
     shared::{Project, UsedIn},
 };
@@ -22,7 +27,7 @@ const LIKELY: usize = 6;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Choice {
-    RunsOn(ExtensionId, RunsOn),
+    RunsOn(ExtensionId, Box<Where>, RunsOn),
     UsedIn(UsedIn),
     Skills(Chosen),
 }
@@ -67,7 +72,9 @@ pub struct Picker {
 impl Choice {
     pub fn words(&self, index: &Index) -> String {
         match self {
-            Self::RunsOn(id, runs_on) => runs_on.words(&index.state, needs(index, *id)),
+            Self::RunsOn(_, its, runs_on) => {
+                runs_on.words(&index.state, &its.all, its.own_tag.as_deref())
+            }
             Self::UsedIn(used_in) => used_in.words(&index.state),
             Self::Skills(chosen) => chosen.words(index),
         }
@@ -87,9 +94,9 @@ impl Choice {
 
     fn flip(&mut self, index: &Index, pick: &Pick, on: bool) {
         match (self, pick) {
-            (Self::RunsOn(_, its), Pick::All) => its.turn_every(on),
-            (Self::RunsOn(_, its), Pick::Tag(tag)) => its.turn_tag(tag, on),
-            (Self::RunsOn(_, its), Pick::Device(id)) => place::turn_device(index, its, *id, on),
+            (Self::RunsOn(_, _, its), Pick::All) => its.turn_every(on),
+            (Self::RunsOn(_, _, its), Pick::Tag(tag)) => its.turn_tag(tag, on),
+            (Self::RunsOn(_, _, its), Pick::Device(id)) => place::turn_device(index, its, *id, on),
             (Self::UsedIn(its), Pick::All) => its.turn_every(on),
             (Self::UsedIn(its), Pick::Chats) => its.turn_chats(on),
             (Self::UsedIn(its), Pick::ChatsIn(group)) => its.turn_chats_in(group, on),
@@ -107,7 +114,7 @@ impl Choice {
 
     fn lines(&self, index: &Index) -> Lines {
         match self {
-            Self::RunsOn(id, runs_on) => devices(index, *id, runs_on),
+            Self::RunsOn(_, its, runs_on) => devices(index, its, runs_on),
             Self::UsedIn(used_in) => projects(index, used_in),
             Self::Skills(chosen) => chosen.lines(index),
         }
@@ -115,10 +122,10 @@ impl Choice {
 
     fn differs(&self, index: &Index, pick: &Pick) -> bool {
         match (self, pick) {
-            (Self::RunsOn(_, its), Pick::Tag(tag)) => {
+            (Self::RunsOn(_, _, its), Pick::Tag(tag)) => {
                 its.tags(true).chain(its.tags(false)).any(|it| it == tag)
             }
-            (Self::RunsOn(_, its), Pick::Device(id)) => its
+            (Self::RunsOn(_, _, its), Pick::Device(id)) => its
                 .devices(true)
                 .chain(its.devices(false))
                 .any(|it| it == *id),
@@ -146,11 +153,11 @@ impl Lines {
 }
 
 impl Picker {
-    pub fn new(index: &Index, was: Choice) -> Self {
+    pub fn new(was: Choice) -> Self {
         let mut opened = was.clone();
-        if let Choice::RunsOn(id, runs_on) = &mut opened
-            && let Some(needs) = needs(index, *id)
-            && *runs_on == RunsOn::tagged(needs.tag().to_owned())
+        if let Choice::RunsOn(_, its, runs_on) = &mut opened
+            && let Some(tag) = &its.own_tag
+            && *runs_on == RunsOn::tagged(tag.clone())
         {
             *runs_on = RunsOn::EVERY;
         }
@@ -158,6 +165,16 @@ impl Picker {
             was,
             now: opened.clone(),
             opened,
+        }
+    }
+
+    pub fn follows(&mut self, now: impl Fn(ExtensionId) -> Option<Where>) {
+        for choice in [&mut self.was, &mut self.opened, &mut self.now] {
+            if let Choice::RunsOn(id, its, _) = choice
+                && let Some(now) = now(*id)
+            {
+                **its = now;
+            }
         }
     }
 
@@ -204,41 +221,35 @@ impl Picker {
     }
 }
 
-fn devices(index: &Index, id: ExtensionId, runs_on: &RunsOn) -> Lines {
-    let Some(its) = Where::of(index, id) else {
-        return Lines::default();
-    };
-    let needs = needs(index, id);
+fn devices(index: &Index, its: &Where, runs_on: &RunsOn) -> Lines {
     let all = Line {
         pick: Pick::All,
         icon: "server",
-        name: needs
-            .map_or("All devices", |needs| needs.every())
-            .to_owned(),
+        name: its.all.clone(),
         says: String::new(),
         is_on: runs_on.every,
         could_be_on: true,
     };
-    let each = its.devices.into_iter().map(|device| {
-        let could_be_on = device.ticked.is_some();
+    let each = its.devices.iter().map(|device| {
+        let could_be_on = device.could_run;
         let is_on = could_be_on && place::would_be_chosen(index, runs_on, device.id);
-        let says = match device.says.words {
-            words if is_on && words != "Ready" || !could_be_on => words,
+        let says = match &device.says.words {
+            words if is_on && device.says.tone != Tone::Done || !could_be_on => words.clone(),
             _ => String::new(),
         };
         Line {
             pick: Pick::Device(device.id),
             icon: device_icon(index, device.id, System::of(index, device.id)),
-            name: device.name,
+            name: device.name.clone(),
             says,
             is_on,
             could_be_on,
         }
     });
-    let mut tags = its.tags;
+    let mut tags = its.tags.clone();
     let chosen = runs_on.tags(true).chain(runs_on.tags(false));
     tags.extend(chosen.cloned());
-    tags.retain(|tag| needs.is_none_or(|needs| needs.tag() != tag));
+    tags.retain(|tag| its.own_tag.as_ref() != Some(tag));
     let together = tags.into_iter().map(|tag| Line {
         icon: "tag",
         is_on: runs_on.is_tag_on(&tag),

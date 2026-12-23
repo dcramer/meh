@@ -13,6 +13,7 @@ workspace = true
 typescript = ["dep:ts-rs", "meh-proto/typescript"]
 
 [dependencies]
+meh-bundle.workspace = true
 meh-proto.workspace = true
 meh-telemetry.workspace = true
 meh-version.workspace = true

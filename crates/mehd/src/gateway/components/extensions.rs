@@ -4,6 +4,7 @@ mod newer_commands;
 mod offers;
 mod requests;
 mod shipped;
+mod shown;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -12,12 +13,13 @@ mod updating;
 pub use drawings::sums as drawings;
 #[cfg(test)]
 pub use keeping::put_files;
-pub use keeping::{fit, keep_tried};
+pub use keeping::{fit, is_yours, keep_tried};
 pub use newer_commands::hold_back as hold_commands_back;
 pub use requests::routes;
 #[cfg(test)]
 pub use requests::{get_offers, get_package};
 pub use shipped::{App, Apps};
+pub use shown::{Agreed, asks_of_a_trial};
 pub use store::packages_of_their_own;
 pub use updating::{forget_what_acts_while_off, look_now, put_in};
 
