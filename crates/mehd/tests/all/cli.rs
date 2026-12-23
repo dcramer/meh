@@ -8,7 +8,6 @@ use meh_link::{
     keys::DeviceKey,
     pairing::DeviceKind,
     problem::Reason,
-    release::Version,
 };
 use serde_json::{Value, json};
 use std::{os::unix::fs::PermissionsExt, path::PathBuf};
@@ -593,7 +592,7 @@ async fn a_mehd_you_built_takes_the_next_one_once_it_can_be_put_in_place() {
     let why = "Update failed: the old one couldn't be replaced: ";
     let failed = |said: &Said| said.out.contains(why);
     let said = place.until("meh update --check", failed).await;
-    let is_a_release = Version::own().is_release();
+    let is_a_release = meh_link::release::Version::own().is_release();
     let tries_again = said.out.contains("again within a day");
     assert_eq!(tries_again, is_a_release, "{}", said.out);
     let still = std::fs::read_to_string(place.folder.join("home/.meh/run/mehd.pid"));
