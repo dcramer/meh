@@ -6,6 +6,7 @@ pub use strangers::{Guest, Limits, Strangers};
 
 use crate::pretend;
 use axum::serve::Listener;
+use meh_proto::content::frame::is_only_nearby;
 use networks::Networks;
 use std::{
     future::Future,
@@ -252,11 +253,7 @@ pub fn leads_near(url: &str) -> bool {
         return true;
     };
     match url.host() {
-        Some(Host::Domain(name)) => {
-            let name = name.trim_end_matches('.');
-            let last = name.rsplit_once('.').map(|(_, last)| last);
-            last.is_none_or(|last| ["localhost", "local", "internal"].contains(&last))
-        }
+        Some(Host::Domain(name)) => is_only_nearby(name),
         Some(Host::Ipv4(v4)) => !is_public(v4.into()),
         Some(Host::Ipv6(v6)) => !is_public(v6.into()),
         None => false,

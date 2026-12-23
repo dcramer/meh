@@ -1,138 +1,26 @@
-mod nat64;
 #[cfg(test)]
 mod tests;
 
 use meh_link::{
-    listen::{is_nearby, is_public},
+    names::{self, CONNECTS_WITHIN, Names},
     pretend, tls,
 };
-use reqwest::{
-    Client, ClientBuilder,
-    dns::{Addrs, Name, Resolve, Resolving},
-    redirect::Policy,
-};
-use std::{
-    ffi::OsString,
-    fmt, io,
-    net::{IpAddr, SocketAddr},
-    pin::Pin,
-    sync::Arc,
-    time::Duration,
-};
-use tokio::{net::TcpStream, time::timeout};
+use reqwest::{Client, ClientBuilder, redirect::Policy};
+use std::{ffi::OsString, fmt, net::SocketAddr, time::Duration};
+use tokio::net::TcpStream;
 use url::{Host, Url};
 
-const CONNECTS_WITHIN: Duration = Duration::from_secs(5);
 const STAYS_CONNECTED: Duration = Duration::from_secs(30);
-const ENCRYPTED: u16 = 443;
 const PROXIES: [&str; 4] = ["https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"];
-
-type Looking = Pin<Box<dyn Future<Output = io::Result<Vec<IpAddr>>> + Send>>;
-type LookUp = Arc<dyn Fn(String) -> Looking + Send + Sync>;
-
-#[derive(Clone)]
-struct Names {
-    look_up: LookUp,
-    is_nearby: fn(IpAddr) -> bool,
-    pretend: Option<SocketAddr>,
-}
-
-#[derive(Debug, thiserror::Error)]
-#[error("that name leads to no public address")]
-struct NotPublic;
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Unreached {
-    #[error("{NotPublic}")]
-    NotPublic,
     #[error(
         "this device reaches the internet through a proxy, so meh can't check where that leads"
     )]
     BehindAProxy,
-    #[error("{0}")]
-    Failed(String),
-}
-
-impl Names {
-    fn here() -> Option<Self> {
-        match pretend::internet() {
-            Some(at) => Some(Self::pretend(at)),
-            None if is_behind_a_proxy(|name| std::env::var_os(name)) => None,
-            None => Some(Self {
-                look_up: Arc::new(|name| Box::pin(addresses_of(name))),
-                is_nearby,
-                pretend: None,
-            }),
-        }
-    }
-
-    fn pretend(at: SocketAddr) -> Self {
-        Self {
-            look_up: Arc::new(move |_| Box::pin(async move { Ok(vec![at.ip()]) })),
-            is_nearby,
-            pretend: Some(at),
-        }
-    }
-
-    fn is_safe(&self, address: SocketAddr) -> bool {
-        let ip = address.ip();
-        Some(address) == self.pretend || is_public(ip) && !(self.is_nearby)(ip)
-    }
-
-    fn lets(&self, address: SocketAddr) -> bool {
-        let is_usual = address.port() == ENCRYPTED || Some(address) == self.pretend;
-        is_usual && self.is_safe(address)
-    }
-
-    async fn safe_ones(&self, name: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
-        let found = (self.look_up)(name.to_owned()).await?;
-        Ok(self.safe_among(found, port).await)
-    }
-
-    async fn safe_among(&self, mut found: Vec<IpAddr>, port: u16) -> Vec<SocketAddr> {
-        let port = self.pretend.map_or(port, |at| at.port());
-        self.leave_translated(&mut found).await;
-        let all = found.into_iter().map(|ip| SocketAddr::new(ip, port));
-        all.filter(|address| self.is_safe(*address)).collect()
-    }
-
-    async fn only_leads_out(&self, name: &str) -> bool {
-        let Ok(found) = (self.look_up)(name.to_owned()).await else {
-            return false;
-        };
-        let all = found.len();
-        all > 0 && self.safe_among(found, ENCRYPTED).await.len() == all
-    }
-
-    async fn leave_translated(&self, found: &mut Vec<IpAddr>) {
-        if !found.iter().any(IpAddr::is_ipv6) {
-            return;
-        }
-        let Ok(answers) = (self.look_up)(nat64::ASKED.to_owned()).await else {
-            return found.retain(IpAddr::is_ipv4);
-        };
-        let prefixes = nat64::prefixes(&answers);
-        found.retain(|address| match address {
-            IpAddr::V4(_) => true,
-            IpAddr::V6(v6) => {
-                let mut real = prefixes.iter().filter_map(|prefix| prefix.translates(*v6));
-                real.all(|v4| is_public(v4.into()) && !(self.is_nearby)(v4.into()))
-            }
-        });
-    }
-}
-
-impl Resolve for Names {
-    fn resolve(&self, name: Name) -> Resolving {
-        let names = self.clone();
-        Box::pin(async move {
-            let safe = names.safe_ones(name.as_str(), ENCRYPTED).await?;
-            if safe.is_empty() {
-                return Err(NotPublic.into());
-            }
-            Ok(Box::new(safe.into_iter()) as Addrs)
-        })
-    }
+    #[error(transparent)]
+    Names(#[from] names::Unreached),
 }
 
 pub fn is_usual(url: &Url) -> bool {
@@ -172,13 +60,13 @@ fn is_behind_a_proxy(env: impl Fn(&str) -> Option<OsString>) -> bool {
     PROXIES.into_iter().any(is_set)
 }
 
-async fn addresses_of(name: String) -> io::Result<Vec<IpAddr>> {
-    let found = tokio::net::lookup_host((name, ENCRYPTED)).await?;
-    Ok(found.map(|address| address.ip()).collect())
+fn names_here() -> Option<Names> {
+    let is_behind = || is_behind_a_proxy(|name| std::env::var_os(name));
+    (pretend::internet().is_some() || !is_behind()).then(Names::here)
 }
 
 pub async fn only_leads_out(name: &str) -> bool {
-    match Names::here() {
+    match names_here() {
         Some(names) => names.only_leads_out(name).await,
         None => false,
     }
@@ -204,7 +92,7 @@ impl Internet {
     }
 
     fn made<const N: usize>(how: [fn(ClientBuilder) -> ClientBuilder; N]) -> [Self; N] {
-        let names = Names::here();
+        let names = names_here();
         let trusted = names.as_ref().map(|_| tls::trusted_here());
         how.map(|how| {
             let builder = match &trusted {
@@ -256,16 +144,7 @@ impl Internet {
 
     pub async fn reaches(&self, name: &str, port: u16) -> Result<TcpStream, Unreached> {
         let names = self.names.as_ref().ok_or(Unreached::BehindAProxy)?;
-        let failed = |why: io::Error| Unreached::Failed(why.to_string());
-        let mut ended = Unreached::NotPublic;
-        for address in names.safe_ones(name, port).await.map_err(failed)? {
-            match timeout(CONNECTS_WITHIN, TcpStream::connect(address)).await {
-                Ok(Ok(stream)) => return Ok(stream),
-                Ok(Err(why)) => ended = failed(why),
-                Err(_) => ended = Unreached::Failed("it took too long".to_owned()),
-            }
-        }
-        Err(ended)
+        Ok(names.reaches(name, port).await?)
     }
 
     pub fn looks_names_up_itself(&self) -> bool {

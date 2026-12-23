@@ -11,9 +11,9 @@ test("an app with no domains has no network", () => {
 });
 
 test("declared domains are allowed, and anything else in the list is dropped", () => {
-  const policy = framePolicy(["https://api.example.com", "wss://*.example.com:8443", "https://a.test; script-src *", "*", "https:", "http://a.test", "'unsafe-eval'", "data:", "https://*", "https://a.test/path", "https://localhost"]);
+  const policy = framePolicy(["https://api.example.com", "wss://*.example.com:8443", "https://a.test; script-src *", "*", "https:", "http://a.test", "'unsafe-eval'", "data:", "https://*", "https://a.test/path", "https://localhost", "https://192.168.1.1", "https://nas.local:8443"]);
   assert.match(policy, /connect-src https:\/\/api\.example\.com wss:\/\/\*\.example\.com:8443;/);
-  assert.doesNotMatch(policy, /a\.test|unsafe-eval|localhost|script-src \*/);
+  assert.doesNotMatch(policy, /a\.test|unsafe-eval|localhost|192\.168|nas|script-src \*/);
 });
 
 test("times", () => {

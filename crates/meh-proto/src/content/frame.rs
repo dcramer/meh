@@ -31,6 +31,14 @@ pub fn policy(domains: &[String]) -> String {
     .join("; ")
 }
 
+const NEVER_OUTSIDE: [&str; 3] = ["localhost", "local", "internal"];
+
+pub fn is_only_nearby(name: &str) -> bool {
+    let name = name.trim_end_matches('.');
+    let last = name.rsplit_once('.').map(|(_, last)| last);
+    last.is_none_or(|last| NEVER_OUTSIDE.contains(&last))
+}
+
 pub fn is_domain(domain: &str) -> bool {
     let lower = domain.to_ascii_lowercase();
     let Some(rest) = lower
@@ -49,11 +57,17 @@ pub fn is_domain(domain: &str) -> bool {
                 .bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
     };
-    host.contains('.')
+    let is_a_number = |host: &str| host.rsplit('.').next().is_some_and(starts_with_a_digit);
+    !is_only_nearby(host)
+        && !is_a_number(host)
         && host.split('.').all(label)
         && port.is_none_or(|port| {
             (1..=5).contains(&port.len()) && port.bytes().all(|b| b.is_ascii_digit())
         })
+}
+
+fn starts_with_a_digit(label: &str) -> bool {
+    label.starts_with(|first: char| first.is_ascii_digit())
 }
 
 #[cfg(test)]
@@ -78,6 +92,11 @@ mod tests {
             "https://*",
             "https://a..b",
             "https://a.b:",
+            "https://192.168.1.1",
+            "https://0x7f.0.0.0x1",
+            "https://nas.local",
+            "https://metadata.google.internal",
+            "https://app.localhost",
             "'unsafe-eval'",
         ] {
             assert!(!is_domain(bad), "{bad}");

@@ -17,5 +17,5 @@ export function framePolicy(domains: readonly string[]): string {
 }
 
 export function isDomain(domain: string): boolean {
-  return /^(?:https|wss):\/\/(?:\*\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d{1,5})?$/i.test(domain);
+  return /^(?:https|wss):\/\/(?:\*\.)?(?:[a-z0-9-]+\.)+(?!(?:localhost|local|internal)(?::|$))[a-z-][a-z0-9-]*(?::\d{1,5})?$/i.test(domain);
 }

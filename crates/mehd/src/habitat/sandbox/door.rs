@@ -33,6 +33,7 @@ pub use decisions::{Refused, Why};
 use hyper::{body::Incoming, server::conn::http1, service::service_fn, upgrade::OnUpgrade};
 use hyper_util::rt::{TokioIo, TokioTimer};
 pub use keys::Keys;
+use meh_link::names;
 use meh_proto::id::{ProfileId, ThreadId};
 use std::{
     collections::HashSet,
@@ -401,9 +402,9 @@ impl Inside {
         let (host, port) = (&to.host, to.port);
         let why = match self.internet.reaches(host, port).await {
             Ok(there) => return Ok(there),
-            Err(Unreached::NotPublic) => Why::NotPublic,
+            Err(Unreached::Names(names::Unreached::NotPublic)) => Why::NotPublic,
             Err(Unreached::BehindAProxy) => Why::CantBeChecked,
-            Err(Unreached::Failed(why)) => {
+            Err(Unreached::Names(names::Unreached::Failed(why))) => {
                 let why = format!("couldn't reach {host}: {why}");
                 return Err(said(StatusCode::BAD_GATEWAY, why));
             }
