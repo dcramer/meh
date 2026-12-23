@@ -7,7 +7,7 @@ program() {
   printf '#!/bin/sh\nexec /opt/node/bin/node "%s/scripts/look/%s" "$@"\n' "$agents" "$2" > "$agents/$1"
   chmod 755 "$agents/$1"
 }
-mkdir -p "$agents" "$HOME/.meh/accounts/claude"
+mkdir -p "$agents"
 tar -xf - -C "$agents"
 program node_modules/@anthropic-ai/claude/claude claude.mjs
 mkdir -p "$agents/node_modules/@anthropic-ai/claude-agent-sdk"
@@ -15,7 +15,10 @@ claude=$(sed -n "s/.*claudeCodeVersion: process.env.LOOK_CLAUDE ?? '\(.*\)'.*/\1
 [ -n "$claude" ] || { echo "scripts/look/look.mjs says no version of Claude any more" >&2; exit 1; }
 echo "{\"claudeCodeVersion\":\"$claude\"}" > "$agents/node_modules/@anthropic-ai/claude-agent-sdk/package.json"
 echo "import '$agents/scripts/look/claude.mjs';" > "$agents/claude.mjs"
-echo '{}' > "$HOME/.meh/accounts/claude/.credentials.json"
+for signed_in in "$HOME/.meh/accounts/claude" "$HOME/.claude"; do
+  mkdir -p "$signed_in"
+  echo '{}' > "$signed_in/.credentials.json"
+done
 if [ "$(uname -s)" != Darwin ]; then
   mkdir -p "$HOME/.config/environment.d"
   printf 'MEH_AGENTS=%s\nMEH_NODE=/opt/node/bin/node\n' "$agents" > "$HOME/.config/environment.d/agents.conf"
