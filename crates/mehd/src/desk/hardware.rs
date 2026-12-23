@@ -22,6 +22,7 @@ const THROUGH_WINDOWS: &str = "dev/dxg";
 type OnPath = dyn Fn(&str) -> Option<PathBuf> + Send;
 
 pub struct Finder {
+    is_on_a_mac: bool,
     root: PathBuf,
     on_path: Box<OnPath>,
     heard: Option<Heard>,
@@ -31,11 +32,15 @@ pub struct Finder {
 
 impl Finder {
     pub fn new() -> Self {
-        Self::within(Path::new("/"), Box::new(search_path::found))
+        Self {
+            is_on_a_mac: cfg!(target_os = "macos"),
+            ..Self::within(Path::new("/"), Box::new(search_path::found))
+        }
     }
 
     pub fn within(root: &Path, on_path: Box<OnPath>) -> Self {
         Self {
+            is_on_a_mac: false,
             root: root.to_owned(),
             on_path,
             heard: None,
@@ -45,7 +50,7 @@ impl Finder {
     }
 
     pub fn look(&mut self) -> Hardware {
-        match cfg!(target_os = "macos") {
+        match self.is_on_a_mac {
             true => of_this_mac(),
             false => self.of_this_linux(),
         }
