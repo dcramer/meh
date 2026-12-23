@@ -30,13 +30,16 @@ if (!sums) throw new Error('only what was verified can be compared with the site
 if (!values.unsigned && !onlySite) isAsListed(release, sums);
 const previous = values.last || (values.previous ? basename(resolve(values.previous)) : (onlySite && before.previous) || null);
 const isSame = before?.commit === commit && before.previous === previous && JSON.stringify(before.sums) === JSON.stringify(sums);
-const record = { version, commit, previous, sums, checks: isSame ? before.checks : {}, notTried: HERE.notTried };
+const record = { version, commit, previous, sums, checks: isSame ? before.checks : {}, seconds: (isSame && before.seconds) || {}, notTried: HERE.notTried };
 const longestFirst = Object.keys(known).sort((one, other) => other.length - one.length);
 for (const old of readdirSync(report)) {
   const its = /\.(png|log)$/.test(old) && longestFirst.find((name) => old.startsWith(`${name}-`));
   if (its && (!isSame || chosen.includes(its))) rmSync(join(report, old));
 }
-for (const name of chosen) record.checks[name] = [{ name: `All of ${name}`, outcome: 'unfinished' }];
+for (const name of chosen) {
+  record.checks[name] = [{ name: `All of ${name}`, outcome: 'unfinished' }];
+  delete record.seconds[name];
+}
 write(report, record);
 
 const about = (folder) => ({ version: basename(folder), folder, mehd: sumOf(join(folder, 'mehd-linux-x64')) });
@@ -80,6 +83,10 @@ const run = async (scenario) => {
       client: join(KEPT, 'client'),
       pictures: report,
       check,
+      took: (what, seconds) => {
+        record.seconds[scenario] = { ...record.seconds[scenario], [what]: seconds };
+        write(report, record);
+      },
       skip: (name, why) => note(scenario, { name, outcome: 'not applicable', why }),
       release: scenario === 'site' ? { version } : about(release),
       previous: values.previous && about(resolve(values.previous)),

@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pretendAgent } from './agent.mjs';
@@ -13,6 +13,9 @@ const here = import.meta.dirname;
 const root = resolve(here, '../..');
 const HOME = '/Users/admin';
 const SECONDS_TO_FORGET_AN_APP = 5;
+const SECONDS_TO_SET_UP = 30;
+const SECONDS_TO_SAMPLE = 3;
+const WATCHES_THE_SETUP = `while :; do date +%T; ps -Ao pid,pcpu,time,args | grep -E 'mehd|/meh |^ *[0-9]+ .*meh |oahd|meh-app' | grep -v grep; sleep 1; done`;
 const [NO_ROUTE, NO_NAME] = [REFUSED, [6]];
 const HAS_AGENTS = 'launchctl setenv MEH_AGENTS ~/agents; launchctl setenv MEH_NODE /opt/node/bin/node';
 const FROM_A_BROWSER = `"0083;$(printf %x $(date +%s));Safari;$(uuidgen)"`;
@@ -25,9 +28,9 @@ const COPY_WITH_FINDER = `osascript -e 'with timeout of 60 seconds' -e 'tell app
 const mehdOf = (release, chip) => ({ ...release, mehd: sumOf(join(release.folder, `mehd-darwin-${chip}`)) });
 
 class Mac extends Home {
-  constructor({ name, release, releases, client, pictures, check, chip = 'arm64' }) {
+  constructor({ name, release, releases, client, pictures, check, took, chip = 'arm64' }) {
     super({ name, release, pictures, check, project: `${HOME}/calc`, itself: 'Mac', guests: new Macs(name) });
-    Object.assign(this, { releases, client, chip, disk: `meh-mac-${chip}.dmg` });
+    Object.assign(this, { releases, client, took, chip, disk: `meh-mac-${chip}.dmg` });
   }
 
   async add(guest, offered) {
@@ -96,6 +99,22 @@ class Mac extends Home {
     isSo(service && service === answers, `launchd runs ${service ?? 'nothing'}, and what answers is ${answers}`);
     this.run('desk', `${HAS_AGENTS}; meh restart`);
     await this.becomes('desk', "it didn't restart", (index) => runs(index, 'desk', release));
+  }
+
+  setsUp(guest) {
+    const { guests } = this;
+    const began = Date.now();
+    guests.run(guest, `nohup /bin/bash -c ${quoted(WATCHES_THE_SETUP)} > ~/setup.log 2>&1 & echo $! > ~/setup.pid`);
+    try {
+      this.screen(guest, `click:Set up this ${this.itself}`, `within:${SECONDS_TO_SET_UP}`, "wait:I'll do this later");
+    } catch (error) {
+      guests.try(guest, `for one in $(pgrep -x mehd); do sample "$one" ${SECONDS_TO_SAMPLE} -mayDie; done >> ~/setup.log 2>&1`);
+      throw error;
+    } finally {
+      this.took('setting this Mac up', Math.round((Date.now() - began) / 1000));
+      const { out } = guests.try(guest, 'kill "$(cat ~/setup.pid)"; cat ~/setup.log');
+      writeFileSync(join(this.pictures, `${this.name}-setup.log`), `${out}\n`);
+    }
   }
 
   showsWhatWasSaid(guest, said) {

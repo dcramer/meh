@@ -19,6 +19,7 @@ export const PARTS = {
     needed: ['mac', 'mac-x64', 'mac-command', 'mac-update'],
     notTried: [
       'A real Intel Mac. The Intel app runs with Rosetta',
+      'Updating the Intel app. Only the one for Apple silicon is updated',
       'Any macOS but the one in the VM, whose System Integrity Protection is off',
       'A second device, real agent accounts, microphones and real graphics cards',
     ],

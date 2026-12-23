@@ -13,7 +13,9 @@ const SECONDS_TO_SEND = 120;
 const SECONDS_FOR_A_LOOK = 4;
 const SECONDS_TO_SHUT_DOWN = 60;
 const SECONDS_TO_END = 20;
+const SECONDS_TO_SET_A_CLOCK = 60;
 const MOST_SECONDS_APART = 5;
+const ASKS_FOR_THE_TIME = 'echo ready; read -r now && date -u "$now" > /dev/null && date +"clock %s"';
 const PORT = 4000;
 const [CORES, MEGABYTES] = [4, 8192];
 const TART_HOME = join(KEPT, 'tart');
@@ -78,12 +80,30 @@ export class Macs {
 
   async isUp(guest) {
     await this.until(guest, 'pgrep -x Finder && pgrep -x Dock', 'its desktop', SECONDS_TO_START);
-    const now = new Date().toISOString().replace(/^\d\d(\d\d)-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d).*/, '$2$3$4$5$1.$6');
-    this.run(guest, `sudo date -u ${now}`);
-    const apart = Math.abs(Number(this.run(guest, 'date +%s')) - Date.now() / 1000);
-    if (!(apart <= MOST_SECONDS_APART)) throw new Error(`its clock is ${apart} seconds off`);
+    await this.setsItsClock(guest);
     this.run(guest, `pkill -x Terminal; screencapture -x /tmp/shot.png; sleep 1
       for one in 1 2 3; do ! ~/screen in:UserNotificationCenter see | grep -q Allow || ~/screen in:UserNotificationCenter click:Allow; done`);
+  }
+
+  async setsItsClock(guest) {
+    const asking = spawn('tart', ['exec', '-i', this.name, '/bin/bash', '-c', `sudo /bin/bash -c ${quoted(ASKS_FOR_THE_TIME)}`],
+      { env, stdio: ['pipe', 'pipe', 'pipe'], timeout: SECONDS_TO_SET_A_CLOCK * 1000 });
+    const ended = once(asking, 'close');
+    let [said, complained, told, apart] = ['', '', false, undefined];
+    asking.stdin.on('error', () => {});
+    asking.stderr.on('data', (data) => (complained += data));
+    asking.stdout.on('data', (data) => {
+      said += data;
+      if (!told && said.includes('ready\n')) {
+        told = true;
+        asking.stdin.end(`${new Date().toISOString().replace(/^\d\d(\d\d)-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d).*/, '$2$3$4$5$1.$6')}\n`);
+      }
+      const its = said.match(/^clock (\d+)$/m)?.[1];
+      if (its && apart === undefined) apart = Math.abs(Date.now() / 1000 - Number(its));
+    });
+    const [code] = await ended;
+    if (code !== 0 || apart === undefined) throw new Error(`its clock can't be set. It ended with ${code}: ${said}${complained}`);
+    if (apart > MOST_SECONDS_APART) throw new Error(`its clock may be ${apart.toFixed(1)} seconds off`);
   }
 
   try(guest, script, { input, seconds = 60 } = {}) {
@@ -111,7 +131,7 @@ export class Macs {
   }
 
   async send(guest, folder, names, to) {
-    const receive = `mkdir -p ${quoted(to)} && ~/receive ${PORT} | tar -xf - -C ${quoted(to)}`;
+    const receive = `mkdir -p ${quoted(to)} && ~/receive ${PORT} | (tar -xf - -C ${quoted(to)} && cat > /dev/null)`;
     const listening = spawn('tart', ['exec', this.name, '/bin/bash', '-c', `set -o pipefail; ${receive}`],
       { env, stdio: ['ignore', 'inherit', 'pipe'], timeout: SECONDS_TO_SEND * 1000 });
     const received = once(listening, 'exit');

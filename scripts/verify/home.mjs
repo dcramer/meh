@@ -157,6 +157,10 @@ export class Home {
     await this.isDrawn(guest, 'the conversation', [left, top, width, bottom - 40 - top]);
   }
 
+  setsUp(guest) {
+    this.screen(guest, `click:Set up this ${this.itself}`, "wait:I'll do this later");
+  }
+
   answersTheSystem() {}
 
   whatTheSystemAsks() {
@@ -248,7 +252,7 @@ export async function setsUpByItself(home, release) {
     home.screen('desk', 'click:Continue', `click:No, set up this ${home.itself}`, `wait:Set up this ${home.itself}`);
     home.answersTheSystem('desk');
     home.picture('desk', '2-where');
-    home.screen('desk', `click:Set up this ${home.itself}`, "wait:I'll do this later");
+    await home.setsUp('desk');
     home.picture('desk', '3-project');
     await home.leavesTheRest('desk', release);
     home.pair('desk');
