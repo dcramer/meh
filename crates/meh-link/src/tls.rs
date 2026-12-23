@@ -82,19 +82,19 @@ pub fn internet() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
 }
 
-pub fn internet_checked_here() -> reqwest::ClientBuilder {
+pub fn trusted_here() -> Vec<CertificateDer<'static>> {
     let found = rustls_native_certs::load_native_certs();
     for error in &found.errors {
         tracing::warn!(%error, "couldn't read some of this computer's certificates");
     }
-    trusting_only(found.certs)
+    found.certs
 }
 
-fn trusting_only(roots: Vec<CertificateDer<'static>>) -> reqwest::ClientBuilder {
+pub fn trusting_only(roots: &[CertificateDer<'static>]) -> reqwest::ClientBuilder {
     let mut readable = RootCertStore::empty();
-    let roots = roots.into_iter().filter_map(|root| {
-        let certificate = reqwest::Certificate::from_der(&root).ok()?;
-        readable.add(root).ok().map(|()| certificate)
+    let roots = roots.iter().filter_map(|root| {
+        let certificate = reqwest::Certificate::from_der(root).ok()?;
+        readable.add(root.clone()).ok().map(|()| certificate)
     });
     internet().tls_certs_only(roots.collect::<Vec<_>>())
 }
@@ -274,8 +274,8 @@ mod tests {
         let (root, server) = signed_by_a_stranger(&issuer_is_at);
         let at = served(server).await;
         let unreadable = CertificateDer::from(vec![1, 2, 3]);
-        assert!(is_trusted(at, trusting_only(vec![unreadable, root])).await);
-        assert!(!is_trusted(at, trusting_only(vec![])).await);
+        assert!(is_trusted(at, trusting_only(&[unreadable, root])).await);
+        assert!(!is_trusted(at, trusting_only(&[])).await);
         let asked = issuer.accept();
         assert_eq!(asked.unwrap_err().kind(), io::ErrorKind::WouldBlock);
     }
@@ -307,10 +307,10 @@ mod tests {
         let at = served(server).await;
         assert!(is_trusted(at, internet()).await, "the system trusts it");
         assert!(
-            is_trusted(at, internet_checked_here()).await,
+            is_trusted(at, trusting_only(&trusted_here())).await,
             "and so do we"
         );
-        assert!(!is_trusted(at, trusting_only(vec![])).await);
+        assert!(!is_trusted(at, trusting_only(&[])).await);
     }
 
     #[test]

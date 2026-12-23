@@ -59,8 +59,7 @@ impl Office {
         };
         let world = Elsewhere {
             apps,
-            internet: Internet::nowhere(),
-            ..Elsewhere::usual()
+            ..Elsewhere::usual(Internet::nowhere())
         };
         opened(&self.folder, DeviceId::made_at(1), self.key.clone(), world)
     }

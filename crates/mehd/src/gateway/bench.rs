@@ -158,10 +158,7 @@ impl Bench {
     }
 
     pub(super) fn on(internet: Internet) -> Self {
-        Self::in_a(Elsewhere {
-            internet,
-            ..Elsewhere::usual()
-        })
+        Self::in_a(Elsewhere::usual(internet))
     }
 
     pub(super) fn with_github(at: &str) -> Self {
@@ -178,16 +175,14 @@ impl Bench {
                 github,
                 ..Apps::default()
             },
-            internet,
-            ..Elsewhere::usual()
+            ..Elsewhere::usual(internet)
         })
     }
 
     pub(super) fn with_openai(at: &str) -> Self {
         Self::in_a(Elsewhere {
             openai: at.to_owned(),
-            internet: Internet::nowhere(),
-            ..Elsewhere::usual()
+            ..Elsewhere::usual(Internet::nowhere())
         })
     }
 
@@ -226,8 +221,7 @@ impl Bench {
             github: self.github.clone(),
             apps: self.apps.clone(),
             openai: self.openai.clone(),
-            internet: Internet::nowhere(),
-            ..Elsewhere::usual()
+            ..Elsewhere::usual(Internet::nowhere())
         };
         opened(folder, own, key, world)
     }

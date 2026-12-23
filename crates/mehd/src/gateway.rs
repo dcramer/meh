@@ -167,12 +167,12 @@ pub struct Elsewhere {
 }
 
 impl Elsewhere {
-    fn usual() -> Self {
+    pub fn usual(internet: Internet) -> Self {
         Self {
             openai: OpenAi::address(),
             github: Places::usual(),
             agents: Sources::default(),
-            internet: Internet::usual(),
+            internet,
             apps: Apps::built_in(),
         }
     }
@@ -187,7 +187,7 @@ impl Core {
 
 impl Gateway {
     pub fn open(dir: &Path, own: DeviceId, key: DeviceKey, name: &str) -> Result<Self> {
-        Self::open_with(dir, own, key, name, Elsewhere::usual())
+        Self::open_with(dir, own, key, name, Elsewhere::usual(Internet::usual()))
     }
 
     pub fn open_with(

@@ -7,7 +7,7 @@ use crate::{
     desk::{Desk, landlord::Desks, models::Retries},
     doctor,
     door::{Door, Owner},
-    gateway::{Gateway, hold_commands_back, http, updates},
+    gateway::{Elsewhere, Gateway, hold_commands_back, http, updates},
     habitat::sandbox::{Grounds, OnDevice, wall},
     harness::on_device,
     home::{Home, home_folder},
@@ -84,6 +84,8 @@ impl Daemon {
         let host = Arc::new(tools.clone());
         let on_host = Runners::new(home.clone(), program.clone(), host.clone());
         let landlord = Desks::new();
+        let both = Internet::usual_and_one_that_can_switch_protocols;
+        let [internet, switches] = meh_telemetry::blocking(both).await?;
         let grounds = Grounds {
             home: home.clone(),
             person: home_folder(),
@@ -91,7 +93,7 @@ impl Daemon {
             agents: installer.where_they_are(),
             wall: wall::of_this_system(home_folder()),
             landlord: landlord.clone(),
-            internet: Internet::that_can_switch_protocols(),
+            internet: switches,
         };
         let lodgers = Arc::new(Aside::new(store.reader()?.ok_or("threads have no file")?));
         let rooms = OnDevice::new(grounds, lodgers);
@@ -154,7 +156,10 @@ impl Daemon {
 
         let hosts = matches!(config.role, Role::Gateway { .. });
         let (own, name) = (config.device, config.name.clone());
-        let open = || Gateway::open(&home.0, own, key.clone(), &name);
+        let open = || {
+            let elsewhere = Elsewhere::usual(internet.clone());
+            Gateway::open_with(&home.0, own, key.clone(), &name, elsewhere)
+        };
         let gateway = hosts.then(open).transpose()?;
         if let Some(gateway) = &gateway {
             gateway.has_worker(desk.worker().clone());

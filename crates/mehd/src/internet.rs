@@ -54,6 +54,26 @@ pub enum Unreached {
 }
 
 impl Names {
+    fn here() -> Option<Self> {
+        match pretend::internet() {
+            Some(at) => Some(Self::pretend(at)),
+            None if is_behind_a_proxy(|name| std::env::var_os(name)) => None,
+            None => Some(Self {
+                look_up: Arc::new(|name| Box::pin(addresses_of(name))),
+                is_nearby,
+                pretend: None,
+            }),
+        }
+    }
+
+    fn pretend(at: SocketAddr) -> Self {
+        Self {
+            look_up: Arc::new(move |_| Box::pin(async move { Ok(vec![at.ip()]) })),
+            is_nearby,
+            pretend: Some(at),
+        }
+    }
+
     fn is_safe(&self, address: SocketAddr) -> bool {
         let ip = address.ip();
         Some(address) == self.pretend || is_public(ip) && !(self.is_nearby)(ip)
@@ -157,6 +177,13 @@ async fn addresses_of(name: String) -> io::Result<Vec<IpAddr>> {
     Ok(found.map(|address| address.ip()).collect())
 }
 
+pub async fn only_leads_out(name: &str) -> bool {
+    match Names::here() {
+        Some(names) => names.only_leads_out(name).await,
+        None => false,
+    }
+}
+
 fn as_meh_asks(builder: ClientBuilder) -> ClientBuilder {
     builder
         .user_agent("meh")
@@ -168,29 +195,24 @@ fn as_meh_asks(builder: ClientBuilder) -> ClientBuilder {
 
 impl Internet {
     pub fn usual() -> Self {
-        Self::made(|builder| builder)
+        let [internet] = Self::made([|builder| builder]);
+        internet
     }
 
-    pub fn that_can_switch_protocols() -> Self {
-        Self::made(ClientBuilder::http1_only)
+    pub fn usual_and_one_that_can_switch_protocols() -> [Self; 2] {
+        Self::made([|builder| builder, ClientBuilder::http1_only])
     }
 
-    fn made(how: fn(ClientBuilder) -> ClientBuilder) -> Self {
-        match pretend::internet() {
-            Some(at) => Self::pretend(at, how(tls::internet_checked_here())),
-            None if is_behind_a_proxy(|name| std::env::var_os(name)) => {
-                Self::with(how(tls::internet()), None)
-            }
-            None => {
-                let look_up: LookUp = Arc::new(|name| Box::pin(addresses_of(name)));
-                let names = Names {
-                    look_up,
-                    is_nearby,
-                    pretend: None,
-                };
-                Self::with(how(tls::internet_checked_here()), Some(names))
-            }
-        }
+    fn made<const N: usize>(how: [fn(ClientBuilder) -> ClientBuilder; N]) -> [Self; N] {
+        let names = Names::here();
+        let trusted = names.as_ref().map(|_| tls::trusted_here());
+        how.map(|how| {
+            let builder = match &trusted {
+                Some(trusted) => tls::trusting_only(trusted),
+                None => tls::internet(),
+            };
+            Self::with(how(builder), names.clone())
+        })
     }
 
     pub fn through_a_sandboxes_door() -> Self {
@@ -209,13 +231,7 @@ impl Internet {
     }
 
     pub fn pretend(at: SocketAddr, builder: ClientBuilder) -> Self {
-        let look_up: LookUp = Arc::new(move |_| Box::pin(async move { Ok(vec![at.ip()]) }));
-        let names = Names {
-            look_up,
-            is_nearby,
-            pretend: Some(at),
-        };
-        Self::with(builder, Some(names))
+        Self::with(builder, Some(Names::pretend(at)))
     }
 
     fn with(builder: ClientBuilder, names: Option<Names>) -> Self {
@@ -250,13 +266,6 @@ impl Internet {
             }
         }
         Err(ended)
-    }
-
-    pub async fn only_leads_out(&self, name: &str) -> bool {
-        match &self.names {
-            Some(names) => names.only_leads_out(name).await,
-            None => false,
-        }
     }
 
     pub fn looks_names_up_itself(&self) -> bool {

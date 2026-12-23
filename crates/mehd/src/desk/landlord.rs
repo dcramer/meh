@@ -9,7 +9,7 @@ use crate::{
         },
     },
     harness::{gets_to_its_models, model_service::GetsToItsModels},
-    internet::Internet,
+    internet,
     way::Way,
     words::say,
 };
@@ -62,7 +62,7 @@ impl Desk {
         };
         let leads_out = async |its: &Url| match its.host() {
             Some(Host::Domain(name)) if its.scheme() == "https" => {
-                Internet::usual().only_leads_out(name).await
+                internet::only_leads_out(name).await
             }
             _ => false,
         };

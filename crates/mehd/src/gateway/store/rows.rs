@@ -261,10 +261,7 @@ impl Copy {
     }
 
     fn starts(&self) -> Gateway {
-        let world = Elsewhere {
-            internet: Internet::nowhere(),
-            ..Elsewhere::usual()
-        };
+        let world = Elsewhere::usual(Internet::nowhere());
         opened(&self.folder, DeviceId::made_at(1), self.key.clone(), world)
     }
 
