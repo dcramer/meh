@@ -571,6 +571,7 @@ impl Shell {
             return vec![];
         };
         let which_device = self.which_device(*worker, cx);
+        let listed = listing.now();
         let hub = self.hub.read(cx);
         let later = setup
             .is_first_run()
@@ -607,14 +608,14 @@ impl Shell {
         offers.truncate(MOST_OFFERS);
         let looking = match worker {
             None => Some("Waiting for a device"),
-            Some(_) => listing.is_looking().map(|its| match its {
+            Some(_) => listed.looking.map(|its| match its {
                 LookIn::Device => "Looking for git repos",
                 LookIn::GitHub => "Asking GitHub for your repos",
             }),
         };
         let waiting = setup.waiting;
-        let known = &listing.known;
-        let troubles = &listing.troubles;
+        let known = &listed.known;
+        let troubles = &listed.troubles;
         let is_sure = setup.trouble.is_none() && troubles.is_empty();
         if offers.is_empty() && looking.is_none() && is_sure {
             let has_some = known.some_are_projects || !known.offers.is_empty();

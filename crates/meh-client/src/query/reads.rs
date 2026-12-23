@@ -50,7 +50,7 @@ const USED_AT_MOST_EVERY_MS: u64 = 3_000;
 
 macro_rules! known {
     ($($request:ident: |$it:ident, $index:ident| $version:expr
-        $(, with $thread:expr)? $(, at most every $ms:expr)?;)*) => {
+        $(, with $thread:expr)? $(, at most every $ms:expr)? $(, kept: $is_kept:expr)?;)*) => {
         $(
             impl Reads for $request {}
 
@@ -58,6 +58,8 @@ macro_rules! known {
                 type Answer = <Self as meh_link::api::Endpoint>::Answer;
 
                 const NAME: &'static str = <Self as meh_link::api::Endpoint>::NAME;
+
+                $(const IS_KEPT: bool = $is_kept;)?
 
                 fn key(&self) -> String {
                     serde_json::to_string(self).unwrap_or_default()
@@ -106,6 +108,12 @@ fn is_away(index: &Index, thread: ThreadId) -> bool {
 }
 
 known! {
+    GetAccounts: |it, index| {
+        let device = index.device(it.device);
+        Version::newest_of((device.is_online(), device.agents_here()))
+    }, kept: false;
+    GetCloneFolders: |it, index| Version::newest_of(index.device(it.device).is_online()),
+        kept: false;
     GetConnector: |it, index| match state(index, it.connector) {
         Some(its) if !its.page.is_empty() => Version::of_sum(&its.page),
         _ => Version::newest(),
@@ -143,11 +151,9 @@ macro_rules! reads {
 reads!(
     GetProjectOffers,
     CheckGateway,
-    GetAccounts,
     GetActivity,
     GetBuildPart,
     GetBuildsToJoin,
-    GetCloneFolders,
     GetConnectorSkill,
     GetConnectorSkillFile,
     GetGuideFile,

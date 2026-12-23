@@ -11,11 +11,13 @@ use crate::{
 use gpui_kit::{component::input::InputState, *};
 use meh_client::acts::NotDone;
 use meh_client::{
+    board::Board,
     door::Door,
     harness::{CHATGPT, PaidBy, shown},
     now_ms,
     paying::{self, KeyFrom},
     provider_keys::{KEPT_BY_THE_GATEWAY, Provider, WHAT_MODELS_ARE_FOR, how_many_on},
+    query::LiveQuery,
     query::Shows,
     sidebar::Page,
     sign_ins, words,
@@ -48,7 +50,7 @@ pub struct Adding {
     worker: DeviceId,
     harness: Harness,
     how: How,
-    here: Vec<SignedInAccount>,
+    here: LiveQuery<GetAccounts>,
     here_on: DeviceId,
     new: ProfileId,
     again: Option<ProfileId>,
@@ -56,9 +58,9 @@ pub struct Adding {
     stage: Stage,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 enum How {
-    Here(usize),
+    Here(SignedInAccount),
     Signing(PaidBy),
 }
 
@@ -153,12 +155,12 @@ impl Adding {
         matches!(self.stage, Stage::Models(_))
     }
 
-    fn new(worker: DeviceId, harness: Harness) -> Self {
+    fn new(board: &Board, worker: DeviceId, harness: Harness) -> Self {
         Self {
             worker,
             harness,
             how: How::Signing(PaidBy::Subscription),
-            here: vec![],
+            here: board.shows(GetAccounts { device: worker }),
             here_on: worker,
             new: ProfileId::made_at(now_ms()),
             again: None,
@@ -227,24 +229,12 @@ impl Shell {
         let Some(first) = first.or_else(|| on.first().copied()) else {
             return self.go(At::Settings(Page::Extensions), window, cx);
         };
-        let adding = Adding::new(worker, first);
+        let adding = Adding::new(&self.hub.read(cx).board, worker, first);
         self.setup = Some(Setup::profile(adding, group, window, cx));
         self.leave_over(window, cx);
         self.let_go_of_page(cx);
         self.focus.focus(window, cx);
         cx.notify();
-        let Some(link) = self.link(cx) else { return };
-        let asked = link.ask(GetAccounts { device: worker });
-        self.ask_either(asked, window, cx, move |shell, found, _, cx| {
-            let mut found = found.unwrap_or_default();
-            found.retain(|account| account.profiles.is_empty());
-            if let Some(adding) = shell.adding()
-                && adding.worker == worker
-            {
-                adding.here = found;
-            }
-            cx.notify();
-        });
     }
 
     pub fn sign_in_to(&mut self, profile: ProfileId, window: &mut Window, cx: &mut Context<Self>) {
@@ -331,12 +321,9 @@ impl Shell {
         if !has_it && adding.how != How::Signing(PaidBy::Subscription) {
             return self.install_agent(window, cx);
         }
-        if let How::Here(at) = adding.how {
-            if let Some(account) = adding.here.get(at).cloned() {
-                self.found_account(account, window, cx);
-                cx.notify();
-            }
-            return;
+        if let How::Here(account) = adding.how.clone() {
+            self.found_account(account, window, cx);
+            return cx.notify();
         }
         if adding.how == How::Signing(PaidBy::Plan) {
             return self.continue_with_chatgpt(window, cx);
@@ -886,12 +873,13 @@ impl Shell {
         let on = self.agents_that_run(adding, cx);
         let agents: Vec<_> = on.keys().copied().collect();
         let device = self.hub.read(cx).device_name(adding.here_on);
-        let here = adding.here.iter().enumerate();
-        let here = here.filter(|(_, its)| on.contains_key(&its.harness));
-        let here = here.map(|(at, its)| {
+        let here = adding.here.now().here().cloned().unwrap_or_default();
+        let here = here.iter().filter(|its| its.profiles.is_empty());
+        let here = here.filter(|its| on.contains_key(&its.harness));
+        let here = here.map(|its| {
             let who = words::account(state, its.harness, &its.account);
             let detail = format!("Already signed in on {device}");
-            (How::Here(at), its.harness, who, detail)
+            (How::Here(its.clone()), its.harness, who, detail)
         });
         let plans = paying::plans(state, &agents)
             .into_iter()
@@ -902,7 +890,7 @@ impl Shell {
             let worker = on[&agent];
             let begin = cx.listener(move |shell, _, window, cx| {
                 if let Some(adding) = shell.adding() {
-                    (adding.how, adding.harness, adding.worker) = (how, agent, worker);
+                    (adding.how, adding.harness, adding.worker) = (how.clone(), agent, worker);
                 }
                 shell.trouble_is_over();
                 shell.begin(window, cx);

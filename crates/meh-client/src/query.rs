@@ -111,6 +111,8 @@ pub trait Query: Clone + Send + Sync + 'static {
 
     const NAME: &'static str;
 
+    const IS_KEPT: bool = true;
+
     fn key(&self) -> String;
 
     fn version(&self, index: &Index) -> Version;
@@ -353,6 +355,7 @@ impl Got {
 }
 
 trait Asks: Send + Sync {
+    fn is_kept(&self) -> bool;
     fn version(&self, index: &Index) -> Version;
     fn at_most_every_ms(&self, index: &Index) -> u64;
     fn has_enough(&self, answer: &AnyAnswer) -> bool;
@@ -389,6 +392,10 @@ impl Sends {
 }
 
 impl<K: Query> Asks for K {
+    fn is_kept(&self) -> bool {
+        K::IS_KEPT
+    }
+
     fn version(&self, index: &Index) -> Version {
         Query::version(self, index)
     }
@@ -440,7 +447,7 @@ impl<K: Query> Asks for K {
         let asked = Query::ask(self, index, gets);
         Box::pin(async move {
             let answer = asked.await;
-            let goes_on_disk = !is_partial.load(Ordering::Relaxed);
+            let goes_on_disk = K::IS_KEPT && !is_partial.load(Ordering::Relaxed);
             let answer = answer.map(|its| Got::whole(its, sends.version.clone(), goes_on_disk));
             sends.came(answer, true);
         })
@@ -452,6 +459,9 @@ fn kept_as(name: &str, goes_with: Option<ThreadId>) -> (Option<ThreadId>, String
 }
 
 fn kept<K: Query>(local: &LocalStore, its: &K, name: &str) -> Option<Answered> {
+    if !K::IS_KEPT {
+        return None;
+    }
     let goes_with = its.goes_with();
     let key = kept_as(name, goes_with);
     let packed = match goes_with {
@@ -730,7 +740,7 @@ impl Queries {
             return;
         }
         let version = Version::newest();
-        let got = Got::whole(answer, version.clone(), true);
+        let got = Got::whole(answer, version.clone(), K::IS_KEPT);
         let mut all = self.all();
         let (connection, local) = (all.connection, all.local.clone());
         let (entry, name) = all.entry(its);
@@ -965,9 +975,9 @@ impl Queries {
                     is_whole: came.is_whole,
                     bytes: got.bytes,
                 });
-                (entry.failed, entry.tries) = (None, 0);
+                entry.failed = None;
                 if came.is_whole {
-                    entry.came_ms = Some(now_ms);
+                    (entry.tries, entry.came_ms) = (0, Some(now_ms));
                 }
                 let goes_with = entry.asks.goes_with();
                 if let Some(packed) = got.packed {
@@ -1035,6 +1045,9 @@ impl Drop for Held {
             }
             if entry.looks == 0 && !entry.is_ahead {
                 entry.asking = None;
+                if !entry.asks.is_kept() {
+                    all.entries.remove(&self.name);
+                }
                 all.wakes();
             }
         }

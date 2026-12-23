@@ -3,8 +3,16 @@ use crate::{
     said,
     standing::{self, Standing},
 };
+use meh_client::{
+    board::Board,
+    link::BoxFuture,
+    query::{Fresh, Gets, LiveQueries, Query, Shows, Version as OfAnswer},
+};
 use meh_link::{
-    api::projects::{GetProjectOffers, LookIn, ProjectOffer, ProjectOffers},
+    api::{
+        Endpoint as _, Index,
+        projects::{GetProjectOffers, LookIn, ProjectOffer, ProjectOffers},
+    },
     client::{self, ClientError, Paired},
     keys::DeviceKey,
     pairing::{Code, DeviceKind, Introduction},
@@ -13,7 +21,10 @@ use meh_link::{
     shared::{State, same_remote},
 };
 use meh_proto::{id::DeviceId, profile::Account, system::System};
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 use tokio::sync::watch;
 
 pub fn is_a_command(typed: &str) -> bool {
@@ -391,75 +402,124 @@ pub struct Sources {
     github: Option<String>,
 }
 
+#[derive(Clone, PartialEq)]
+struct OffersOf {
+    from: Sources,
+    look: Option<LookIn>,
+}
+
+impl Query for OffersOf {
+    type Answer = ProjectOffers;
+
+    const NAME: &'static str = GetProjectOffers::NAME;
+
+    const IS_KEPT: bool = false;
+
+    fn key(&self) -> String {
+        let Sources { device, github } = &self.from;
+        serde_json::to_string(&(device, github, self.look)).unwrap_or_default()
+    }
+
+    fn version(&self, index: &Index) -> OfAnswer {
+        let device = self.from.device;
+        let is_online = device.is_some_and(|device| index.device(device).is_online());
+        OfAnswer::newest_of((&index.state.projects, is_online))
+    }
+
+    fn ask(
+        &self,
+        _: &Index,
+        gets: Gets<ProjectOffers>,
+    ) -> BoxFuture<Result<ProjectOffers, ClientError>> {
+        let (device, look) = (self.from.device, self.look);
+        Box::pin(async move { gets.ask(GetProjectOffers { device, look }).await })
+    }
+}
+
 impl Sources {
-    pub fn looks(&self) -> impl Iterator<Item = GetProjectOffers> + use<> {
-        let device = self.device;
-        let there = device.map(|_| LookIn::Device);
+    fn looks(&self) -> Vec<OffersOf> {
+        let there = self.device.map(|_| LookIn::Device);
         let on_github = self.github.as_ref().map(|_| LookIn::GitHub);
-        let looks = there.into_iter().chain(on_github).map(Some);
-        let looks = [None].into_iter().chain(looks);
-        looks.map(move |look| GetProjectOffers { device, look })
+        let looks: Vec<_> = there.into_iter().chain(on_github).map(Some).collect();
+        let at_once = (!looks.is_empty()).then_some(None);
+        let looks = at_once.into_iter().chain(looks);
+        let from = self.clone();
+        looks
+            .map(move |look| OffersOf {
+                from: from.clone(),
+                look,
+            })
+            .collect()
+    }
+
+    fn has_more_than(&self, before: &Self) -> bool {
+        before.device == self.device && before.github.is_none()
     }
 }
 
 #[derive(Default)]
 pub struct Listing {
     of: Option<Sources>,
-    looks_in: Vec<LookIn>,
-    pub known: ProjectOffers,
+    before: Arc<ProjectOffers>,
+    shown: LiveQueries<OffersOf>,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Listed {
+    pub known: Arc<ProjectOffers>,
+    pub looking: Option<LookIn>,
     pub troubles: Vec<String>,
 }
 
 impl Listing {
-    pub fn asks(&mut self, device: Option<DeviceId>, github: Option<String>) -> Option<Sources> {
+    pub fn follow(&mut self, board: &Board, device: Option<DeviceId>, github: Option<String>) {
         let of = Sources { device, github };
-        if self.of.as_ref() == Some(&of) {
-            return None;
-        }
-        let is_more = self
-            .of
-            .as_ref()
-            .is_some_and(|before| before.device == of.device && before.github.is_none());
-        let known = std::mem::take(&mut self.known);
-        *self = Self {
-            looks_in: of.looks().filter_map(|asked| asked.look).collect(),
-            known: if is_more {
-                known
-            } else {
-                ProjectOffers::default()
-            },
-            troubles: vec![],
-            of: Some(of.clone()),
-        };
-        self.is_looking().map(|_| of)
-    }
-
-    pub fn is_looking(&self) -> Option<LookIn> {
-        self.looks_in.first().copied()
-    }
-
-    pub fn heard(
-        &mut self,
-        of: &Sources,
-        look: Option<LookIn>,
-        said: Result<ProjectOffers, String>,
-    ) {
-        if self.of.as_ref() != Some(of) {
+        let had = self.of.as_ref();
+        if had == Some(&of) {
             return;
         }
-        self.looks_in.retain(|its| Some(*its) != look);
-        let trouble = match said {
-            Ok(mut listed) => {
-                let trouble = listed.trouble.take();
-                if listed.as_of_ms >= self.known.as_of_ms {
-                    self.known = listed;
-                }
-                trouble
-            }
-            Err(why) => look.map(|_| why),
+        self.before = match had.is_some_and(|had| of.has_more_than(had)) {
+            true => self.now().known,
+            false => Arc::default(),
         };
-        self.troubles.extend(trouble);
-        self.troubles.dedup();
+        self.shown.are(board, of.looks());
+        self.of = Some(of);
+    }
+
+    pub fn now(&self) -> Listed {
+        let shown = self.shown.all().map(|shown| (shown.of().look, shown.now()));
+        listed(self.before.clone(), shown.collect())
+    }
+}
+
+fn listed(
+    before: Arc<ProjectOffers>,
+    mut shown: Vec<(Option<LookIn>, Shows<ProjectOffers>)>,
+) -> Listed {
+    shown.sort_by_key(|(look, _)| *look == Some(LookIn::GitHub));
+    let here = shown.iter().filter_map(|(_, shows)| shows.here());
+    let known = here.fold(before, |known, its| match its.as_of_ms >= known.as_of_ms {
+        true => its.clone(),
+        false => known,
+    });
+    let looks = || {
+        let looks = shown.iter();
+        looks.filter_map(|(look, shows)| Some(((*look)?, shows)))
+    };
+    let looking = looks().find(|(_, shows)| shows.is() == Fresh::Coming);
+    let troubles = looks().filter_map(|(_, shows)| match shows {
+        Shows::Here {
+            answer,
+            is: Fresh::Now | Fresh::AsOf(_),
+        } => answer.trouble.clone(),
+        _ => shows.why_not(),
+    });
+    let mut troubles: Vec<_> = troubles.collect();
+    troubles.dedup();
+    Listed {
+        looking: looking.map(|(look, _)| look),
+        known,
+        troubles,
     }
 }
 
@@ -712,40 +772,78 @@ case $* in *far*) echo '{"error":{"exit":"unreachable","text":"it is far"}}' >&2
 
     #[test]
     fn each_source_is_shown_as_it_answers_and_its_trouble_stays() {
-        let device = Some(DeviceId::made_at(1));
-        let github = |who: &str| Some(who.to_owned());
-        let said = |offers: &[ProjectOffer], as_of_ms| {
-            Ok(ProjectOffers {
+        let said = |offers: &[ProjectOffer], as_of_ms, trouble: Option<&str>| {
+            let answer = Arc::new(ProjectOffers {
                 offers: offers.to_vec(),
                 as_of_ms,
+                trouble: trouble.map(str::to_owned),
                 ..ProjectOffers::default()
-            })
+            });
+            let is = Fresh::Now;
+            Shows::Here { answer, is }
         };
-        let (api, web) = (folder_at("/srv/api", None), on_github("web"));
-        let mut listing = Listing::default();
-        assert_eq!(listing.asks(None, None), None);
-        let of = listing.asks(device, github("dana")).unwrap();
-        assert_eq!(of.looks().count(), 3);
-        assert_eq!(listing.asks(device, github("dana")), None);
-        assert_eq!(listing.is_looking(), Some(LookIn::Device));
-        listing.heard(&of, None, Err("too old".into()));
-        assert!(listing.troubles.is_empty(), "a look says it too");
+        let coming = || Shows::NotYet { is_slow: false };
+        let not = |why: &str| Shows::Not { why: why.into() };
+        let now = |at_once, device, github| {
+            let all = [
+                (None, at_once),
+                (Some(LookIn::GitHub), github),
+                (Some(LookIn::Device), device),
+            ];
+            let its = listed(Arc::default(), all.into());
+            (its.known.offers.len(), its.looking, its.troubles)
+        };
+        let both = [folder_at("/srv/api", None), on_github("web")];
+        let (device, github) = (Some(LookIn::Device), Some(LookIn::GitHub));
+        for (shown, expected) in [
+            (now(not("old"), coming(), coming()), (0, device, vec![])),
+            (
+                now(said(&[], 1, None), said(&both, 2, None), coming()),
+                (2, github, vec![]),
+            ),
+            (
+                now(said(&both, 2, None), said(&[], 1, None), coming()),
+                (2, github, vec![]),
+            ),
+            (
+                now(coming(), said(&both, 2, None), not("no answer")),
+                (2, None, vec!["no answer".to_owned()]),
+            ),
+            (
+                now(
+                    coming(),
+                    said(&both, 2, Some("It's off")),
+                    said(&both, 3, None),
+                ),
+                (2, None, vec!["It's off".to_owned()]),
+            ),
+            (
+                now(not("away"), not("away"), not("away")),
+                (0, None, vec!["away".to_owned()]),
+            ),
+        ] {
+            assert_eq!(shown, expected);
+        }
+    }
 
-        let both = [api.clone(), web.clone()];
-        listing.heard(&of, Some(LookIn::Device), said(&both, 2));
-        assert_eq!(listing.is_looking(), Some(LookIn::GitHub));
-        listing.heard(&of, None, said(&[], 1));
-        assert_eq!(listing.known.offers, both, "that was before");
-        listing.heard(&of, Some(LookIn::GitHub), Err("no answer".into()));
-        assert_eq!((listing.is_looking(), listing.troubles.len()), (None, 1));
-
-        let other = listing.asks(device, github("bob")).unwrap();
-        assert!(listing.known.offers.is_empty() && listing.troubles.is_empty());
-        listing.heard(&of, Some(LookIn::GitHub), said(&both, 3));
-        assert!(listing.known.offers.is_empty(), "it was somebody else's");
-        listing.heard(&other, Some(LookIn::GitHub), said(&both, 4));
-        assert_eq!(listing.asks(None, None), None);
-        assert!(listing.known.offers.is_empty(), "nobody is signed in");
+    #[test]
+    fn somebody_elses_repos_are_never_asked_for_as_yours() {
+        let device = Some(DeviceId::made_at(1));
+        let of = |github: Option<&str>| Sources {
+            device,
+            github: github.map(str::to_owned),
+        };
+        let keys = |of: &Sources| of.looks().iter().map(Query::key).collect::<Vec<_>>();
+        let (dana, bob) = (keys(&of(Some("dana"))), keys(&of(Some("bob"))));
+        assert_eq!((dana.len(), bob.len()), (3, 3));
+        assert!(dana.iter().all(|key| !bob.contains(key)));
+        assert!(of(Some("dana")).has_more_than(&of(None)));
+        assert!(!of(Some("bob")).has_more_than(&of(Some("dana"))));
+        let nowhere = Sources {
+            device: None,
+            github: None,
+        };
+        assert!(nowhere.looks().is_empty());
     }
 
     #[test]

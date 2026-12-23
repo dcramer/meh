@@ -644,3 +644,63 @@ fn whats_shown_twice_at_once_is_looked_at_once_and_then_its_quiet() {
     shown.are(&board, twice());
     assert_eq!(settle(&mut board), 0, "nothing changed");
 }
+
+#[derive(Clone, PartialEq)]
+struct Passing;
+
+impl Query for Passing {
+    type Answer = String;
+
+    const NAME: &'static str = "Passing";
+
+    const IS_KEPT: bool = false;
+
+    fn key(&self) -> String {
+        String::new()
+    }
+
+    fn version(&self, _: &Index) -> Version {
+        Version::newest()
+    }
+
+    fn ask(&self, _: &Index, gets: Gets<String>) -> BoxFuture<Result<String>> {
+        Box::pin(async move {
+            gets.so_far("a part".into());
+            let look = Look::Read { path: "a".into() };
+            let thread = thread();
+            gets.ask(LookInFolder { thread, look }).await?;
+            Ok("all of it".into())
+        })
+    }
+}
+
+#[tokio::test]
+async fn whats_never_kept_is_gone_once_nobody_looks() {
+    let local = LocalStore::memory();
+    let mut bench = Bench::on(&local);
+    bench.store.is_back();
+    let shown = bench.store.shows(Passing);
+    bench.will_say(found("a"));
+    bench.goes_on().await;
+    assert_eq!(here(shown.now()), ("all of it".into(), Fresh::Now));
+    let twice = bench.store.shows(Passing);
+    drop(shown);
+    assert_eq!(twice.now().here().unwrap().as_str(), "all of it");
+    drop(twice);
+    assert_eq!(bench.store.shows(Passing).now().here(), None);
+    let after = Bench::on(&local);
+    assert_eq!(after.store.shows(Passing).now().here(), None);
+}
+
+#[tokio::test]
+async fn a_part_doesnt_hide_that_the_rest_fails_each_time() {
+    let mut bench = Bench::on(&LocalStore::memory());
+    bench.store.is_back();
+    let shown = bench.store.shows(Passing);
+    bench.goes_on().await;
+    assert_eq!(shown.now().why_not(), None);
+    bench.goes_on().await;
+    let (part, is) = here(shown.now());
+    assert_eq!(part, "a part");
+    assert!(matches!(is, Fresh::Failed(_)), "{is:?}");
+}

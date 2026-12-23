@@ -7,11 +7,11 @@ use crate::{
         first_run::{answer, group},
     },
     shell::Shell,
-    ui::{self, Weight, busy, field, text},
+    ui::{self, Weight, busy, field, text, trouble_line},
 };
 use gpui_kit::*;
 use meh_client::acts::{Ended, NotDone};
-use meh_client::words;
+use meh_client::{query::Shows, words};
 use meh_link::api::{
     CloneFolders, WorkerInfo,
     devices::{GetCloneFolders, UseCloneFolder},
@@ -50,10 +50,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(link) = self.link(cx) else { return };
+        let folders = GetCloneFolders { device: worker };
         let step = Step::Clones {
             worker,
-            folders: None,
+            folders: self.hub.read(cx).board.shows(folders),
             moves: true,
         };
         let mut setup = Setup::new(step, "~/src", window, cx);
@@ -65,22 +65,6 @@ impl Shell {
             field.select_all(window, cx);
         });
         self.setup = Some(setup);
-        let asked = link.ask(GetCloneFolders { device: worker });
-        self.ask_either(asked, window, cx, move |shell, found, _, _| {
-            if let Some(Setup {
-                step:
-                    Step::Clones {
-                        worker: on,
-                        folders,
-                        ..
-                    },
-                ..
-            }) = &mut shell.setup
-                && *on == worker
-            {
-                *folders = Some(found.unwrap_or_default());
-            }
-        });
         cx.notify();
     }
 
@@ -134,7 +118,7 @@ impl Shell {
     pub fn render_clones(
         &self,
         worker: DeviceId,
-        folders: Option<&CloneFolders>,
+        folders: &Shows<CloneFolders>,
         moves: bool,
         cx: &mut Context<Self>,
     ) -> (String, Vec<AnyElement>) {
@@ -159,9 +143,10 @@ impl Shell {
                 },
             ))
         };
-        match folders {
-            None => content.push(busy("Looking for folders with repos", cx)),
-            Some(folders) => {
+        match (folders.here(), folders.why_not()) {
+            (None, None) => content.push(busy("Looking for folders with repos", cx)),
+            (None, Some(why)) => content.push(trouble_line(&why, cx)),
+            (Some(folders), _) => {
                 let found = folders.found.iter().map(|folder| {
                     let has = words::count(folder.repositories as u64, "repo");
                     (folder.path.clone(), format!("{has} there now"))

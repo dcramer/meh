@@ -33,19 +33,19 @@ use gpui_kit::{
     *,
 };
 use meh_client::acts::{AddsProfiles, NotDone};
-use meh_client::{connectors, now_ms, reach::nobody_answers_at, words};
+use meh_client::{connectors, now_ms, query::LiveQuery, reach::nobody_answers_at, words};
 use meh_desktop::{
     installer::Installer,
-    setup::{self, Listing, Offer, Sources},
+    setup::{self, Listing, Offer},
     ssh,
     standing::Standing,
     wsl,
 };
 use meh_link::{
     api::{
-        CloneFolders, ErrorCode, Index,
+        ErrorCode, Index,
         agents::Presence,
-        devices::{DeviceState, GetIndex},
+        devices::{DeviceState, GetCloneFolders, GetIndex},
         extensions::OfferedExtension,
         profiles::{AddProfile, GetAccounts, ProfileSource, SignedInAccount},
         projects::{AddProject, AddProjectFrom, ProjectOffer, StartProject, UseProjectFolder},
@@ -64,6 +64,7 @@ use meh_proto::{
 use std::{
     rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
 };
 use {
     add_device::NewDevice,
@@ -78,6 +79,8 @@ use {
 };
 
 const TO_ADD_A_PROFILE: Pixels = px(540.);
+const LOOKS_AGAIN_AFTER: Duration = Duration::from_secs(5);
+const MOST_UNANSWERED: usize = 3;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pick {
@@ -89,7 +92,7 @@ pub enum Step {
     Bring(Box<Bring>),
     Clones {
         worker: DeviceId,
-        folders: Option<CloneFolders>,
+        folders: LiveQuery<GetCloneFolders>,
         moves: bool,
     },
     Folder {
@@ -114,7 +117,7 @@ pub enum Step {
     },
     Project {
         worker: Option<DeviceId>,
-        listing: Listing,
+        listing: Box<Listing>,
         chosen: Option<Offer>,
     },
     Extensions {
@@ -126,7 +129,7 @@ pub enum Step {
         worker: DeviceId,
         agents: Agents,
     },
-    Profile(Adding),
+    Profile(Box<Adding>),
     Connector,
     Skills,
 }
@@ -142,6 +145,8 @@ pub enum Whose {
 pub struct Agents {
     found: Option<Vec<SignedInAccount>>,
     asked: Option<Vec<String>>,
+    unanswered: usize,
+    cant_say: bool,
 }
 
 fn added(found: SignedInAccount) -> AddProfile {
@@ -205,7 +210,6 @@ pub enum Moved {
     Connected(DeviceId),
     AskAccounts(DeviceId),
     Installed,
-    AskProjects(Sources),
     Joined(DeviceId),
     Paired(Vec<DeviceId>),
 }
@@ -370,7 +374,7 @@ impl Setup {
     ) -> Self {
         Self {
             group,
-            ..Self::new(Step::Profile(adding), "", window, cx)
+            ..Self::new(Step::Profile(Box::new(adding)), "", window, cx)
         }
     }
 
@@ -429,8 +433,12 @@ impl Setup {
                 worker, listing, ..
             } => {
                 *worker = worker.or_else(|| online(hub).first().copied());
-                let asks = listing.asks(*worker, connectors::who_uses(&hub.index, GITHUB));
-                asks.map_or(Moved::No, Moved::AskProjects)
+                listing.follow(
+                    &hub.board,
+                    *worker,
+                    connectors::who_uses(&hub.index, GITHUB),
+                );
+                Moved::No
             }
             _ => Moved::No,
         }
@@ -496,7 +504,6 @@ impl Shell {
             }
             Moved::AskAccounts(worker) => self.find_accounts(worker, window, cx),
             Moved::Installed => self.agent_installed(window, cx),
-            Moved::AskProjects(of) => self.list_projects(of, window, cx),
             Moved::Joined(worker) => {
                 if let Some(setup) = &mut self.setup {
                     (setup.waiting, setup.trouble, setup.reaching) = (false, None, None);
@@ -575,15 +582,30 @@ impl Shell {
             .new_agents(worker)
             .and_then(|agents| agents.asked.clone());
         let asked = link.ask(GetAccounts { device: worker });
+        let asked = async move { Ok(asked.await) };
         self.ask_either(asked, window, cx, move |shell, accounts, window, cx| {
-            let accounts = accounts.unwrap_or_else(|error| {
-                shell.failed("Couldn't look for your accounts", &error, cx);
-                vec![]
-            });
-            let agents = shell.new_agents(worker);
+            let Ok(accounts) = accounts else { return };
+            let is_online = shell.hub.read(cx).status == Status::Online;
+            let mut agents = shell.new_agents(worker);
             if agents.as_ref().is_some_and(|agents| agents.asked != there) {
                 return;
             }
+            if let (Some(agents), Err(error)) = (&mut agents, &accounts)
+                && error.is_no_answer()
+                && (!is_online || agents.unanswered < MOST_UNANSWERED)
+            {
+                agents.unanswered += usize::from(is_online);
+                return shell.looks_for_accounts_later(worker, there, window, cx);
+            }
+            if let Some(agents) = agents {
+                (agents.unanswered, agents.cant_say) = (0, accounts.is_err());
+            }
+            let accounts = accounts.unwrap_or_else(|error| {
+                let why = shell.hub.read(cx).why(&error);
+                shell.failed("Couldn't look for your accounts", &why, cx);
+                vec![]
+            });
+            let agents = shell.new_agents(worker);
             let known = agents.and_then(|agents| agents.found.replace(accounts.clone()));
             let known = known.unwrap_or_default();
             let is_known = |its: &SignedInAccount| {
@@ -598,6 +620,26 @@ impl Shell {
             }
             shell.settle(window, cx);
         });
+    }
+
+    fn looks_for_accounts_later(
+        &self,
+        worker: DeviceId,
+        asked: Option<Vec<String>>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn_in(window, async move |shell, cx| {
+            cx.background_executor().timer(LOOKS_AGAIN_AFTER).await;
+            let _ = shell.update(cx, |shell, cx| {
+                let agents = shell.new_agents(worker);
+                if let Some(agents) = agents.filter(|agents| agents.asked == asked) {
+                    agents.asked = None;
+                    shell.hub.update(cx, |_, cx| cx.notify());
+                }
+            });
+        })
+        .detach();
     }
 
     fn add_accounts(&mut self, new: Vec<AddProfile>, window: &mut Window, cx: &mut Context<Self>) {
@@ -617,28 +659,6 @@ impl Shell {
         });
     }
 
-    fn list_projects(&mut self, of: Sources, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(link) = self.link(cx) else { return };
-        for asks in of.looks() {
-            let (of, look) = (of.clone(), asks.look);
-            self.ask_either(link.ask(asks), window, cx, move |shell, listed, _, _| {
-                if let Some(page) = shell.project_page()
-                    && let Step::Project { listing, .. } = &mut page.step
-                {
-                    listing.heard(&of, look, listed);
-                }
-            });
-        }
-    }
-
-    fn project_page(&mut self) -> Option<&mut Setup> {
-        let setup = self.setup.as_mut()?;
-        match setup.step {
-            Step::Project { .. } => Some(setup),
-            _ => setup.before.as_deref_mut(),
-        }
-    }
-
     pub fn add_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.setup = Some(self.project_step(window, cx));
         self.setup_shown(window, cx);
@@ -647,7 +667,7 @@ impl Shell {
     fn project_step(&self, window: &mut Window, cx: &mut Context<Self>) -> Setup {
         let step = Step::Project {
             worker: None,
-            listing: Listing::default(),
+            listing: Box::default(),
             chosen: None,
         };
         let like = "Search, or paste a repo URL or a folder's path";
@@ -1076,7 +1096,7 @@ impl Shell {
         else {
             return vec![];
         };
-        setup::offers(&listing.known.offers, &field.read(cx).value())
+        setup::offers(&listing.now().known.offers, &field.read(cx).value())
     }
 
     pub fn take_offer(&mut self, offer: Offer, window: &mut Window, cx: &mut Context<Self>) {
@@ -1111,7 +1131,6 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut asks = None;
         if let Some(setup) = &mut self.setup
             && let Step::Project {
                 worker: on,
@@ -1119,14 +1138,11 @@ impl Shell {
                 chosen,
             } = &mut setup.step
         {
-            (*on, *chosen, *listing) = (Some(worker), None, Listing::default());
-            let github = connectors::who_uses(&self.hub.read(cx).index, GITHUB);
-            asks = listing.asks(*on, github);
+            (*on, *chosen, *listing) = (Some(worker), None, Box::default());
+            let hub = self.hub.read(cx);
+            listing.follow(&hub.board, *on, connectors::who_uses(&hub.index, GITHUB));
             setup.trouble = None;
             setup.field.update(cx, |field, cx| field.focus(window, cx));
-        }
-        if let Some(of) = asks {
-            self.list_projects(of, window, cx);
         }
         cx.notify();
     }
@@ -1243,7 +1259,7 @@ impl Shell {
                 worker,
                 folders,
                 moves,
-            } => self.render_clones(*worker, folders.as_ref(), *moves, cx),
+            } => self.render_clones(*worker, &folders.now(), *moves, cx),
             Step::Folder {
                 project,
                 worker,
@@ -1418,10 +1434,11 @@ impl Shell {
                 && profile.account.is_shared()
                 && is_signed_in_on(index, HabitatKind::Worktree, worker, **id)
         });
-        Some(match lent {
-            Some((_, profile)) => format!("Uses {}, through your gateway", profile.name),
-            None => "Not signed in".into(),
-        })
+        match lent {
+            Some((_, profile)) => Some(format!("Uses {}, through your gateway", profile.name)),
+            None if agents.cant_say => Some(String::new()),
+            None => Some("Not signed in".into()),
+        }
     }
 
     pub fn command_box(&self, command: String, cx: &mut Context<Self>) -> AnyElement {
