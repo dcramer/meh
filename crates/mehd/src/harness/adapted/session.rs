@@ -12,7 +12,7 @@ use crate::{
     rpc::{self, Incoming, Peer, RpcError},
     runner::{AdapterSpec, Capabilities, GivenBack, NotSent, SignInSpec},
 };
-use meh_harness::{ItsSkills, moves_nothing_to_the_background};
+use meh_harness::{ItsSkills, moves_nothing_to_the_background, shown, shows_itself};
 use meh_proto::{
     content::Block,
     event::{EventKind, Live, ModelChoice, Response, Step, StepStatus, TurnEnd},
@@ -274,10 +274,20 @@ impl State {
 
     fn step(&mut self, said: wire::Step) -> Vec<Output> {
         let is_known = self.steps.contains_key(&said.id);
+        let from = said.tool.as_deref().and_then(|tool| tool.split_once('.'));
+        if from.is_some_and(|(server, tool)| shows_itself(server, tool)) {
+            return vec![];
+        }
+        let subject = match from {
+            Some((server, tool)) if said.tool.as_ref() == Some(&said.subject) => {
+                shown(server, tool)
+            }
+            _ => said.subject,
+        };
         let step = Step {
             id: said.id,
             kind: said.kind,
-            subject: said.subject,
+            subject,
             status: said.status,
             files: said.files,
             result: said.result,

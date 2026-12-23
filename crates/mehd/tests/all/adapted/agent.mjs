@@ -94,7 +94,8 @@ const hears = () => {
 
 const calls = async ({ id, function: { name, arguments: given } }) => {
   const [server, tool] = name.split('__');
-  const step = { id, kind: 'other', subject: tool, tool };
+  const its = `${server}.${tool}`;
+  const step = { id, kind: 'other', subject: its, tool: its };
   say('step', { ...step, status: 'running' });
   const { result, error } = await servers.get(server).ask('tools/call', { name: tool, arguments: JSON.parse(given) });
   say('step', { ...step, status: error ? 'failed' : 'done', result: result?.content ?? [] });

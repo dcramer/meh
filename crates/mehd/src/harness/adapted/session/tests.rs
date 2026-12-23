@@ -129,6 +129,32 @@ fn only_an_agent_that_signs_in_itself_says_what_limits_it_has() {
     assert_eq!(hears(false), []);
 }
 
+#[test]
+fn only_a_tool_that_doesnt_show_itself_is_a_step() {
+    let called = |tool: &str, subject: &str| {
+        let step = json!({"id": "t1", "kind": "other", "subject": subject, "status": "running",
+            "tool": tool});
+        let said: Said = from_value(json!({"method": "step", "params": step})).unwrap();
+        let mut state = State::of("s1".to_owned(), Can::default(), false);
+        state.in_turn = true;
+        let subjects = state.hears(said).unwrap().into_iter().map(|out| match out {
+            Output::Event(EventKind::Step(step)) => step.subject,
+            other => panic!("{other:?}"),
+        });
+        subjects.collect::<Vec<_>>()
+    };
+    let none: [&str; 0] = [];
+    assert_eq!(called("meh.user_ask", "meh.user_ask"), none);
+    for (tool, subject) in [
+        ("meh.skill_load", "skill_load"),
+        ("meh_connectors.linear_find", "linear_find"),
+        ("acme.ship", "acme.ship"),
+    ] {
+        assert_eq!(called(tool, tool), [subject]);
+    }
+    assert_eq!(called("acme.ship", "the site"), ["the site"]);
+}
+
 #[tokio::test]
 async fn why_it_didnt_start_is_told_apart() {
     for (code, why) in [

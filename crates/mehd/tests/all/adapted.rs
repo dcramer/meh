@@ -19,7 +19,7 @@ use meh_link::{
 };
 use meh_proto::{
     content::Block,
-    event::{EventKind, ModelChoice, StepStatus, TurnEnd},
+    event::{EventKind, ModelChoice, TurnEnd},
     extension::Provider,
     id::{KeyId, ProfileId, ThreadId},
     profile::{Account, Harness},
@@ -543,14 +543,8 @@ impl Agent {
             DurableOutput::Event(event) => Some(event),
             _ => None,
         });
-        let steps = events.clone().filter_map(|it| match it {
-            EventKind::Step(step) => Some(step.status),
-            _ => None,
-        });
-        assert_eq!(
-            steps.collect::<Vec<_>>(),
-            [StepStatus::Running, StepStatus::Done]
-        );
+        let mut steps = events.clone().filter(|it| matches!(it, EventKind::Step(_)));
+        assert_eq!(steps.next(), None, "a note shows itself");
         let replies = events.clone().filter_map(|it| match it {
             EventKind::AgentMessage { content, .. } => Some(content.clone()),
             _ => None,
