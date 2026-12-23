@@ -54,7 +54,7 @@ A new test goes in `crates/meh-phone` if it's about logic, state or words. Only 
 - Free what others wait for: `mise ios look stop`, `mise ios sim stop`, and quit the window of `mise ios run`. Only two simulators
   may run on a Mac.
 - Say what you verified and what you didn't, such as a real phone, an iPad or a Duo.
-- `mise ios device` and `mise ios testflight` only when asked.
+- `mise ios device` and TestFlight only when asked. The skill `release` says who a TestFlight build is for.
 
 ## When it fails
 

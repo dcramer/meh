@@ -30,9 +30,9 @@ of two builds is newer, not the name.
 
 | | What it is | How it gets out | iPhone |
 | --- | --- | --- | --- |
-| **Stable** | A release, `0.2.0` | The steps below | TestFlight, and later the App Store, with the build of the tag |
-| **Nightly** | `main` as it is, `0.2.0-dev.1500` | GitHub makes and signs it. In a VM, only `mise release verify nightly` tries it | TestFlight, in the same run |
-| **Dev** | Somebody's own build | `mise install-meh`, only to their own devices. Never part of a release | `mise ios device` |
+| **Stable** | A release, `0.2.0` | The steps below | TestFlight for `beta`, and later the App Store, with the build of the tag |
+| **Nightly** | `main` as it is, `0.2.0-dev.1500` | GitHub makes and signs it. In a VM, only `mise release verify nightly` tries it | TestFlight for `beta`, in the same run |
+| **Dev** | Somebody's own build | `mise install-meh`, only to their own devices. Never part of a release | `mise ios device`, or [TestFlight for `team`](#only-a-mac-build-or-testflight) from `main` |
 
 A fix lands on `main` first, also for a release: both are only built from there.
 
@@ -135,8 +135,9 @@ mise x -- node scripts/verify/verify.mjs $made/releases/0.0.9 --version 0.0.9 --
 | The same for everybody in Beta | `-f to=beta`, or `mise ios testflight beta` |
 
 **A TestFlight build is for the team,** unless the person says it's for the beta, everybody or a release. If you can't tell, ask
-which. Only the team's may be ahead of the last nightly, so say if it needs a newer `mehd` than that. The commit has to be on `main`,
-and one whose `scripts/ios.sh` doesn't know `testflight team` yet is refused.
+which. The team is the internal group `Team`, which gets every other build too. Only the team's may be ahead of the last nightly, so
+say if it needs a newer `mehd` than that. The commit has to be on `main`, and one whose `scripts/ios.sh` doesn't know
+`testflight team` yet is refused.
 
 Apple wants each build number of a version to be higher than the last. So make none for the team while a nightly is being made, which
 the script checks, or from when a release's commit is chosen until `Cargo.toml` has the next version, which it doesn't.
