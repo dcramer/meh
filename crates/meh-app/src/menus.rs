@@ -1,7 +1,7 @@
 use crate::{
-    About, ActualSize, Back, CloseWindow, Forward, FullScreen, Hide, HideOthers, Jump, Minimize,
-    NewThread, NextThread, NextWaiting, OpenSettings, PreviousThread, Quit, ShowAll, ShowKeys,
-    ToggleSidebar, ToggleTerminal, ZoomIn, ZoomOut, ZoomWindow,
+    About, ActualSize, Back, CloseWindow, Forward, Hide, HideOthers, Jump, Minimize, NewThread,
+    NextThread, NextWaiting, OpenSettings, PreviousThread, Quit, ShowAll, ShowKeys, ToggleSidebar,
+    ToggleTerminal, ZoomIn, ZoomOut, ZoomWindow,
     shell::{At, come_back},
 };
 use gpui_kit::{
@@ -28,7 +28,7 @@ fn show_about() {
     use objc2_app_kit::NSApplication;
     if let Some(main_thread) = MainThreadMarker::new() {
         let app = NSApplication::sharedApplication(main_thread);
-        unsafe { app.orderFrontStandardAboutPanel(None) };
+        app.orderFrontStandardAboutPanel(None);
     }
 }
 
@@ -93,7 +93,6 @@ fn menus() -> Vec<Menu> {
             item("Back", Box::new(Back)),
             item("Forward", Box::new(Forward)),
             MenuItem::Separator,
-            item("Full screen", Box::new(FullScreen)),
         ]),
         Menu::new("Window").items([
             item("Minimize", Box::new(Minimize)),

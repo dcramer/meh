@@ -64,6 +64,7 @@ fn what_the_system_has() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-h", Hide, None),
         KeyBinding::new("alt-cmd-h", HideOthers, None),
         KeyBinding::new("cmd-m", Minimize, None),
+        KeyBinding::new("fn-f", FullScreen, None),
     ]
 }
 
@@ -305,6 +306,7 @@ mod tests {
             assert_eq!(runs("cmd-h", inside), ["meh::Hide"], "{inside:?}");
             assert_eq!(runs("alt-cmd-h", inside), ["meh::HideOthers"]);
             assert_eq!(runs("cmd-m", inside), ["meh::Minimize"]);
+            assert_eq!(runs("fn-f", inside), ["meh::FullScreen"]);
         }
     }
 
