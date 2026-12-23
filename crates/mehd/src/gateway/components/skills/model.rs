@@ -251,6 +251,7 @@ impl Source {
         let Self {
             listed: Some(listed),
             entries,
+            mark,
             ..
         } = self
         else {
@@ -261,6 +262,10 @@ impl Source {
             entry
                 .coming
                 .take_if(|coming| coming.by == By::Trust && Some(&coming.is) != now);
+            let is_on = entry.in_use.as_ref().is_some_and(|its| its.mark == *mark);
+            if let Some(now) = now.filter(|_| is_on) {
+                entry.failed.take_if(|failed| failed.sum != now.sum);
+            }
         }
         self.entries.retain(|_, entry| !entry.is_empty());
         if !self.is_trusted {
@@ -396,6 +401,7 @@ impl Source {
             let sum = is.sum.clone();
             entry.failed = Some(Failed { why, sum });
         }
+        self.settles();
         is_wanted
     }
 }
@@ -655,6 +661,29 @@ mod tests {
         comes(&mut source);
         assert_eq!(on(&source), [("ship", "3")]);
         assert_eq!(source.entries["ship"].failed, None);
+    }
+
+    #[test]
+    fn what_failed_is_only_said_while_its_the_newest() {
+        let failed = |source: &Source| source.entries["ship"].failed.is_some();
+        let fails = |source: &mut Source| {
+            assert!(source.cant_come("ship", &version("2"), "mine", "it's gone".into()));
+        };
+        for (then, waits) in [("3", Some(Waits::HasChanged)), ("1", None)] {
+            let mut before = source();
+            before.lists(listed(&[("ship", "2")]));
+            before.yes("ship", "2").unwrap();
+            let mut after = before.clone();
+
+            fails(&mut before);
+            assert!(failed(&before));
+            before.lists(listed(&[("ship", then)]));
+            assert_eq!((failed(&before), before.waits("ship")), (false, waits));
+
+            after.lists(listed(&[("ship", then)]));
+            fails(&mut after);
+            assert_eq!((failed(&after), after.waits("ship")), (false, waits));
+        }
     }
 
     #[test]
