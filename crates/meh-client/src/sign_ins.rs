@@ -1,6 +1,6 @@
-use crate::{connectors, harness::about};
+use crate::{connectors, harness::about, words};
 use meh_link::{
-    api::{Index, sign_ins::SignInTo},
+    api::{Index, profiles::SignedInAccount, sign_ins::SignInTo},
     habitat::HabitatKind,
     place,
 };
@@ -88,6 +88,19 @@ pub fn not_signed_in(index: &Index, to: SignInTo) -> String {
         }
         SignInTo::Connector { .. } => "Not signed in".to_owned(),
     }
+}
+
+pub fn is_set_up(profile: ProfileId, found: &[SignedInAccount]) -> bool {
+    found.iter().any(|its| its.profiles.contains(&profile))
+}
+
+pub fn not_set_up(index: &Index, profile: ProfileId, on: DeviceId) -> Option<String> {
+    let its = index.state.profiles.get(&profile)?;
+    let (agent, on) = (its.harness.name(), index.state.device_name(on));
+    let way = words::account(its.harness, &its.account);
+    Some(format!(
+        "{agent} on {on} isn't set up for {way}. Do that there, then try again."
+    ))
 }
 
 #[cfg(test)]

@@ -1696,8 +1696,33 @@ impl Actor {
     }
 
     fn asks_to_sign_in(&self, profile: ProfileId, device: Option<DeviceId>) {
+        let its = self.board.index.state.profiles.get(&profile);
+        let is_set_up_there =
+            its.is_some_and(|its| matches!(its.account, Account::OnDevice { .. }));
+        if let Some(device) = device.filter(|_| is_set_up_there) {
+            return self.looks_on(device, profile);
+        }
         let profile = profiles::listed_as(&self.board.index.state, profile);
         self.tell(json!({"heard": "sign_in", "profile": profile, "device": device}));
+    }
+
+    fn looks_on(&self, device: DeviceId, profile: ProfileId) {
+        let Some(link) = &self.board.link else {
+            return;
+        };
+        let asked = link.ask(GetAccounts { device });
+        let not_yet = meh_client::sign_ins::not_set_up(&self.board.index, profile, device);
+        let ear = self.ear.clone();
+        self.runtime.spawn(async move {
+            let why = match asked.await {
+                Ok(found) if meh_client::sign_ins::is_set_up(profile, &found) => None,
+                Ok(_) => not_yet,
+                Err(error) => Some(words(&error)),
+            };
+            if let Some(why) = why {
+                ear(json!({"heard": "trouble", "text": why}).to_string());
+            }
+        });
     }
 
     fn starts_agent_sign_in(&mut self, link: &Link, asked: SignInToAgent) {
@@ -4694,6 +4719,34 @@ mod tests {
             .expect("sign_in");
         assert!(sign_in["profile"].is_string());
         assert!(sign_in["device"].is_string());
+    }
+
+    #[test]
+    fn an_account_set_up_on_its_device_is_looked_for_there_and_never_opens_the_sheet() {
+        let mut bench = bench();
+        let thread = showing(&mut bench, &json!([]));
+        let device = bench.gateway();
+        let mock = Mock::new(Scenario::SignIns, Pacing::Instant);
+        bench.actor.board.link = Some(mock.link(bench.actor.runtime.clone()));
+        bench.actor.board.index.beneath(|index| {
+            let listed = index.threads.get_mut(&thread).expect("it's there");
+            listed.worker = device;
+            let profile = listed.summary.profile;
+            let its = json!({
+                "name": "Bedrock", "harness": "claude_code",
+                "account": {"type": "on_device", "way": "bedrock"},
+            });
+            let its = serde_json::from_value(its).expect("a profile");
+            index.state.profiles.insert(profile, its);
+        });
+        bench.heard();
+        says(&mut bench, thread, json!({"call": "signIn"}));
+        let runtime = bench.actor.runtime.clone();
+        let heard = runtime.block_on(meh_testing::until(
+            async || bench.heard(),
+            |heard| heard.iter().any(|said| said["heard"] == "trouble"),
+        ));
+        assert!(!heard.iter().any(|said| said["heard"] == "sign_in"));
     }
 
     fn answers(thread: ThreadId, question: QuestionId, text: &str) -> Value {

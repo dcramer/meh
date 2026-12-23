@@ -17,7 +17,7 @@ use meh_client::{
     paying::{self, KeyFrom},
     provider_keys::{KEPT_BY_THE_GATEWAY, Provider, WHAT_MODELS_ARE_FOR, how_many_on},
     sidebar::Page,
-    words,
+    sign_ins, words,
 };
 use meh_desktop::setup;
 use meh_link::{
@@ -310,17 +310,12 @@ impl Shell {
         let asked = link.ask(GetAccounts { device: worker });
         self.ask_either(asked, window, cx, move |shell, found, _, cx| {
             let why = match found {
-                Ok(found) if found.iter().any(|its| its.profiles.contains(&id)) => {
-                    return shell.done_unseen(format!("{on} can use {}", profile.name), cx);
-                }
-                Ok(_) => {
-                    let way = words::account(profile.harness, &profile.account);
-                    let agent = profile.harness.name();
-                    format!(
-                        "{agent} on {on} isn't set up for {way}. Do that there, then try again."
-                    )
-                }
-                Err(error) => error,
+                Ok(found) if sign_ins::is_set_up(id, &found) => None,
+                Ok(_) => sign_ins::not_set_up(&shell.hub.read(cx).index, id, worker),
+                Err(error) => Some(error),
+            };
+            let Some(why) = why else {
+                return shell.done_unseen(format!("{on} can use {}", profile.name), cx);
             };
             shell.failed(format!("{on} can't use {} yet", profile.name), &why, cx);
         });

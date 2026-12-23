@@ -865,7 +865,7 @@ struct AddProfileSheet: View {
             step = .provider
         } else if let existing, let method = existing.signInMethod, !deviceId.isEmpty {
             pickWay(method)
-        } else if !deviceId.isEmpty {
+        } else if existing == nil, !deviceId.isEmpty {
             loadAccounts(on: deviceId)
         }
     }
