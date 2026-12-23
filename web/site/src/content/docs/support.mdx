@@ -1,34 +1,44 @@
 ---
 title: Support
-description: Where to ask when meh doesn't do what it should.
+description: Stuck, or found a bug? Here's how to get help.
 ---
 
-Write to [support@meh.tools](mailto:support@meh.tools). A person reads it.
+Email [support@meh.tools](mailto:support@meh.tools) and a real person will read it.
 
-- **A bug or an idea** can also go in [GitHub Issues](https://github.com/dcramer/meh/issues), where everyone can see it.
-- **A security problem** should only go by email, so it's fixed before others hear of it.
+If you've found a bug or have an idea, you can also open an [issue on GitHub](https://github.com/dcramer/meh/issues).
+Issues are public, so please email us about security problems instead. That gives us a chance to fix them before
+everyone knows.
 
-## What to send
+## Try this first
 
-What you did, what happened, and which version you have. From the desktop app, add a
-[debug report](/docs/trouble/#asking-for-help). It has the names of your devices and folders, so read it first. Never
-send a key or a password.
+There's a [troubleshooting page](/docs/trouble/) with the most common problems and how to fix them. A few
+other things that might help:
 
-## Before you write
+### Your iPhone can't connect
 
-[When something's wrong](/docs/trouble/) has the usual problems, and what to do about them.
+1. Check that your gateway, the computer the rest of your devices connect to, is on and running meh.
+2. Check that your iPhone is on the same network as the gateway. If you're away from home, you'll need
+   [Tailscale or another VPN](/docs/gateway/#away-from-home) on both.
+3. On the iPhone, open **Settings > Privacy & Security > Local Network** and make sure meh is turned on.
 
-**If the iPhone app can't connect,** check that:
+### You lost your iPhone
 
-- your gateway is on, and meh is running there
-- the iPhone is on the same network, or both are on [Tailscale](/docs/gateway/#away-from-home)
-- meh is on in the iPhone's **Settings > Privacy & Security > Local Network**
+In the desktop app, go to **Settings > Devices** and [remove the iPhone](/docs/pairing/#removing-a-device). That cuts
+it off from your gateway right away.
 
-**If you lost the iPhone,** [remove it](/docs/pairing/#removing-a-device) in another app's **Settings > Devices**. That
-cuts it off at once.
+### It's about your Claude, ChatGPT, Google or GitHub account
 
-**A bill, a limit or a sign-in with Claude, ChatGPT, Google or GitHub** is up to them. We can't see your account there.
+For billing, usage limits or trouble signing in, contact that company directly. We can't see your account with them.
 
-## Your data
+## What to put in your email
 
-[Privacy](/privacy/) says what reaches us, and how to have it deleted. The [terms](/terms/) are short.
+Tell us what you were doing, what happened, and which version of meh you're on.
+
+If you use the desktop app, attach a debug report too. You'll find it under **Settings > General > Debug report**. We
+take out email addresses, your user name and anything that looks like a password or key, but your device and folder
+names stay in. Have a look through it before you send it, and please don't email us any passwords or keys.
+
+## Privacy
+
+Our [privacy policy](/privacy/) explains what data reaches us and how to have it deleted. There are also some short
+[terms](/terms/).
