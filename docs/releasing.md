@@ -128,12 +128,14 @@ counts, and can't turn reports on.
 | **Two nightly keys.** The first signs on GitHub, for `main` only. The spare is kept offline | Both public halves in [`nightly-keys.txt`](../scripts/nightly-keys.txt), secret `MEH_NIGHTLY_KEY` in the environment `nightly` |
 | **Apple certificate,** a "Developer ID Application" `.p12` | Secrets `MAC_CERTIFICATE` (base64), `MAC_CERTIFICATE_PASSWORD` in the environment `apple`, for `main` only |
 | **App Store Connect API key,** a team key (Admin role) `.p8` | Secrets `APPLE_KEY` (the `.p8` file, or base64), `APPLE_KEY_ID`, `APPLE_ISSUER` in the environment `apple` |
+| **OpenAI API key** that has a model write what's new in a nightly. Without it, that's a list of commit titles | Secret `OPENAI_API_KEY` in the environment `nightly-notes`, for `main` only |
 | **A branch that says which nightly is on offer.** It shares nothing with `main`, and only the nightly job writes to it | Branch `nightly-notice` |
 | **Sentry project** that stores no IP addresses | Variable `MEH_SENTRY_DSN`, secret `SENTRY_AUTH_TOKEN` for debug files |
 | **GitHub OAuth app,** with the callback `http://127.0.0.1/auth/callback` and device flow off. Its secret is in every download, so it isn't one | Variable `MEH_GITHUB_APP`: client ID, space, client secret |
 | **Sentry app,** a public one with the callback `http://127.0.0.1/auth/callback`. It has no secret | Variable `MEH_SENTRY_APP`: client ID |
 
-All but the public halves are in no file here, so a fork never uses ours. A release stops if one is missing. The last three
+All but the public halves are in no file here, so a fork never uses ours. A release stops if one is missing, except the
+OpenAI key. The last three
 can be `none`. Never lose both release keys: no installed meh could update again.
 
 To make both keys:

@@ -48,6 +48,41 @@ jobs:
       builds: true
     secrets: inherit
 
+  ask:
+    needs: look
+    if: needs.look.outputs.is_new == 'true'
+    runs-on: ubuntu-24.04
+    environment:
+      name: nightly-notes
+      deployment: false
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.look.outputs.commit }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - name: Have a model write what's new
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          SINCE: ${{ needs.look.outputs.since }}
+        run: node scripts/nightly-notes/ask.mjs "$SINCE" "$RUNNER_TEMP/answer.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          name: answer-${{ needs.look.outputs.since }}-${{ needs.look.outputs.commit }}
+          path: ${{ runner.temp }}/answer.json
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 7
+
   publish:
     needs: [look, build]
     runs-on: ubuntu-24.04
@@ -77,13 +112,23 @@ jobs:
           MEH_NIGHTLY_KEY: ${{ secrets.MEH_NIGHTLY_KEY }}
         run: scripts/nightly.sh sign "$RUNNER_TEMP/built" "$RUNNER_TEMP/signed"
       - run: scripts/nightly.sh inspect "$RUNNER_TEMP/signed"
+      - id: answer
+        name: Take the model's answer, if it's there by now
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: answer-${{ needs.look.outputs.since }}-${{ needs.look.outputs.commit }}
+          path: ${{ runner.temp }}/answer
+          merge-multiple: true
       - id: notes
         name: Write what's new
         continue-on-error: true
         timeout-minutes: 2
         env:
           SINCE: ${{ needs.look.outputs.since }}
-        run: scripts/nightly.sh notes "$SINCE" "$RUNNER_TEMP/notes.md"
+          ANSWER: ${{ steps.answer.outcome == 'success' && format('{0}/answer/answer.json', runner.temp) || '' }}
+        run: scripts/nightly.sh notes "$SINCE" "$RUNNER_TEMP/notes.md" "$ANSWER"
       - name: Publish it, and then offer it
         env:
           GH_TOKEN: ${{ github.token }}

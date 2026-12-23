@@ -7,13 +7,14 @@ fail() { echo "$*" >&2; exit 1; }
 usage() {
   fail "scripts/nightly.sh look                      is there anything new since the nightly on offer?
 scripts/nightly.sh tag                       name the commit on GitHub, while its workflows are still what main has
-scripts/nightly.sh notes <since> <notes>      write what's new since that version to a file, and for phones to GITHUB_OUTPUT
+scripts/nightly.sh notes <since> <notes> [answer]  write what's new since that version to a file, and for phones to
+                                             GITHUB_OUTPUT, from a model's answer or else from titles
 scripts/nightly.sh sign <built> <signed>      sign what GitHub built, with the key in MEH_NIGHTLY_KEY
 scripts/nightly.sh inspect <signed>           read every file in it, as for a release
 scripts/nightly.sh publish <signed> [notes]   put it on GitHub with the notes in that file, and only then offer it"
 }
 
-case "${1:-}-$#" in look-1 | tag-1 | notes-3 | sign-3 | inspect-2 | publish-2 | publish-3) ;; *) usage ;; esac
+case "${1:-}-$#" in look-1 | tag-1 | notes-3 | notes-4 | sign-3 | inspect-2 | publish-2 | publish-3) ;; *) usage ;; esac
 kept=14
 . scripts/keys.sh
 version=$(scripts/version.sh)
@@ -66,7 +67,7 @@ case "$1" in
     [ -z "$there" ] || fail "$tag is another commit already: $there"
     gh api --method POST "repos/{owner}/{repo}/git/refs" --silent -f ref="refs/tags/$tag" -f sha="$commit"
     ;;
-  notes) node scripts/nightly-notes.mjs "$2" "$tag" "$3" ;;
+  notes) node scripts/nightly-notes.mjs "$2" "$tag" "$3" "${4:-}" ;;
   sign)
     is_of_this_commit "$2"
     [ -n "${MEH_NIGHTLY_KEY:-}" ] || fail "MEH_NIGHTLY_KEY isn't set"

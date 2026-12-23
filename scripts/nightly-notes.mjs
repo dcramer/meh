@@ -1,18 +1,22 @@
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { commits } from './nightly-notes/commits.mjs';
 
 const PARTS = { new: 'New', changed: 'Changed for you', fixed: 'Fixed' };
 const MOST_LINES = 12;
 const LONGEST_LINE = 300;
+const LONGEST_LEAD = 90;
+const LONGEST_ANSWER = 64 * 1024;
+const NAMES_A_COMMIT = /^[0-9a-f]{12,40}$/;
 const HAS_A_LINK = /:\/\/|\bwww\.|\S@\S+\.\S/i;
 const HAS_A_COMMIT = /\b(?!ed25519\b)(?=[a-f]*\d)(?=\d*[a-f])[0-9a-f]{7,40}\b/i;
 
 function clean(text) {
   if (typeof text !== 'string') return null;
   const line = text.replace(/[\p{C}\p{Z}\s]+/gu, ' ').trim();
-  return !line || line.length > LONGEST_LINE || HAS_A_LINK.test(line) || HAS_A_COMMIT.test(line) ? null : line;
+  const shown = line.replaceAll('`', '');
+  return !shown || line.length > LONGEST_LINE || HAS_A_LINK.test(shown) || HAS_A_COMMIT.test(shown) ? null : line;
 }
 
 function forGitHub(line) {
@@ -35,22 +39,43 @@ function fromTitles(found) {
   });
 }
 
+export function fromAnswer(answer, found) {
+  if (!answer || answer.length > LONGEST_ANSWER) return null;
+  let said;
+  try {
+    said = JSON.parse(answer);
+  } catch {
+    return null;
+  }
+  const all = Object.keys(PARTS).flatMap((part) => (Array.isArray(said?.[part]) ? said[part].map((line) => ({ part, line })) : []));
+  const good = all.flatMap(({ part, line }) => {
+    const [lead, rest] = [clean(line?.lead), typeof line?.rest === 'string' && !line.rest.trim() ? '' : clean(line?.rest)];
+    if (!lead || lead.length > LONGEST_LEAD || rest === null) return [];
+    const named = Array.isArray(line.commits) ? line.commits : [];
+    const from = named.map((name) => typeof name === 'string' && NAMES_A_COMMIT.test(name) && found.find((one) => one.hash.startsWith(name)));
+    if (!from.length || !from.every(Boolean)) return [];
+    return [{ part, lead, text: rest, phone: line.phone === true && from.some((one) => one.isOnPhones) }];
+  });
+  return good.length && good.length * 2 >= all.length ? good : null;
+}
+
 function page(lines) {
   const shown = list(lines);
   const more = lines.length - Object.values(shown).flat().length;
   const parts = Object.entries(PARTS).filter(([part]) => shown[part].length);
-  return [...parts.map(([part, name]) => `## ${name}\n\n${shown[part].map((line) => `- ${forGitHub(line.text)}`).join('\n')}`), ...(more ? [`And ${more} more.`] : [])].join('\n\n');
+  return [...parts.map(([part, name]) => `## ${name}\n\n${shown[part].map((line) => `- ${[line.lead && `**${forGitHub(line.lead)}**`, forGitHub(line.text)].filter(Boolean).join(' ')}`).join('\n')}`), ...(more ? [`And ${more} more.`] : [])].join('\n\n');
 }
 
 function phone(lines) {
   const shown = list(lines.filter((line) => line.phone));
   const parts = Object.entries(PARTS).filter(([part]) => shown[part].length);
-  return parts.map(([part, name]) => `${name}\n\n${shown[part].map((line) => `- ${line.text.replaceAll('`', '')}`).join('\n')}`).join('\n\n');
+  return parts.map(([part, name]) => `${name}\n\n${shown[part].map((line) => `- ${[line.lead, line.text].filter(Boolean).join(' ').replaceAll('`', '')}`).join('\n')}`).join('\n\n');
 }
 
-export function write({ from, found }, since, tag) {
+export function write({ from, found }, since, tag, answer) {
   const last = since.slice(1);
-  const lines = fromTitles(found);
+  const written = fromAnswer(answer, found);
+  const lines = written ?? fromTitles(found);
   const all = [
     `What's new since ${last}. Nobody has tried this one by hand, so it may break.`,
     page(lines) || (found.length ? '' : "There's nothing in it that you'd notice."),
@@ -58,13 +83,14 @@ export function write({ from, found }, since, tag) {
   ]
     .filter(Boolean)
     .join('\n\n');
-  return { page: `${all}\n`, phone: phone(lines) };
+  return { page: `${all}\n`, phone: phone(lines), isDropped: Boolean(answer) && !written };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    const [since, tag, to] = process.argv.slice(2);
-    const notes = write(commits(since), since, tag);
+    const [since, tag, to, from] = process.argv.slice(2);
+    const notes = write(commits(since), since, tag, from && existsSync(from) && readFileSync(from, 'utf8'));
+    if (notes.isDropped) console.log("::warning::The notes are only a list of titles: too little of the model's answer can be used");
     writeFileSync(to, notes.page);
     const end = randomUUID();
     if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `phone<<${end}\n${notes.phone}\n${end}\n`);
