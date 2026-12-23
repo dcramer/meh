@@ -1,29 +1,38 @@
-use flate2::{
-    Compression,
-    write::{ZlibDecoder, ZlibEncoder},
-};
+use flate2::{Compress, Compression, FlushCompress, write::ZlibDecoder};
 use std::io::{self, Write as _};
 
 pub const ENCODING: &str = "deflate";
 
-pub struct Squeezes(ZlibEncoder<Vec<u8>>);
+const ROOM_TO_END: usize = 1024;
+
+pub struct Squeezes(Compress);
 
 impl Default for Squeezes {
     fn default() -> Self {
-        Self(ZlibEncoder::new(vec![], Compression::fast()))
+        Self(Compress::new(Compression::fast(), true))
     }
 }
 
 impl Squeezes {
     pub fn more(&mut self, bytes: &[u8]) -> io::Result<Vec<u8>> {
-        self.0.write_all(bytes)?;
-        self.0.flush()?;
-        Ok(std::mem::take(self.0.get_mut()))
+        self.all_at_once(bytes, FlushCompress::Sync)
     }
 
     pub fn ends(&mut self) -> io::Result<Vec<u8>> {
-        self.0.try_finish()?;
-        Ok(std::mem::take(self.0.get_mut()))
+        self.all_at_once(&[], FlushCompress::Finish)
+    }
+
+    fn all_at_once(&mut self, bytes: &[u8], flush: FlushCompress) -> io::Result<Vec<u8>> {
+        let mut squeezed = Vec::with_capacity(bytes.len() + bytes.len() / 4 + ROOM_TO_END);
+        let before = self.0.total_in();
+        self.0.compress_vec(bytes, &mut squeezed, flush)?;
+        let is_whole = self.0.total_in() - before == bytes.len() as u64;
+        match is_whole && squeezed.len() < squeezed.capacity() {
+            true => Ok(squeezed),
+            false => Err(io::Error::other(
+                "a message didn't fit once it was squeezed",
+            )),
+        }
     }
 }
 
@@ -70,16 +79,18 @@ mod tests {
     }
 
     #[test]
-    fn messages_of_every_size_come_through_whole() {
+    fn messages_of_every_size_come_through_whole_and_at_once() {
         let (mut squeezes, mut unsqueezes) = (Squeezes::default(), Unsqueezes::default());
         let mut number = 7_u32;
-        for size in (0..80_000).step_by(997).chain([5, 200_000, 64]) {
-            let half_random = |at| {
+        let sizes = (0..80_000)
+            .step_by(997)
+            .chain((100_000..700_000).step_by(9_973));
+        for size in sizes.chain([5, 200_000, 64]) {
+            let random = |_| {
                 number = number.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                let random = b'0' + (number >> 24) as u8 % 64;
-                if at % 3 == 0 { random } else { b'a' }
+                b'0' + (number >> 24) as u8 % 64
             };
-            let said: Vec<u8> = (0..size).map(half_random).collect();
+            let said: Vec<u8> = (0..size).map(random).collect();
             let sent = squeezes.more(&said).unwrap();
             let came = sent.chunks(9_000).map(|its| unsqueezes.more(its).unwrap());
             let came = came.collect::<Vec<_>>().concat();
