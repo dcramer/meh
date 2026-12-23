@@ -14,7 +14,7 @@ use meh_link::{
 };
 use meh_proto::{
     id::ProfileId,
-    profile::Harness,
+    profile::{Account, Harness},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -83,7 +83,7 @@ fn is_wanted(held: &Held, profile: ProfileId, found: &FoundAccount) -> bool {
     let mut all = held.state.profiles.values();
     match held.state.profiles.get(&profile) {
         Some(its) => is_its(its),
-        None => !all.any(is_its),
+        None => matches!(found.account, Account::Subscription { .. }) && !all.any(is_its),
     }
 }
 
@@ -110,6 +110,14 @@ impl Desk {
             }
             Is::SignedIn | Is::Nobody | Is::NotKept(_) => false,
         }
+    }
+
+    fn is_at_its_terminal(&self, its: &SigningIn) -> bool {
+        let is_open = || {
+            let terminal = terminal_of_sign_in(its.id);
+            self.0.runtime.is_terminal_open(&terminal)
+        };
+        its.is == Is::Opening || its.is == Is::Open && is_open()
     }
 
     fn has_ended(&self, its: &SigningIn) -> Option<Is> {
@@ -208,6 +216,7 @@ impl Desk {
         if self.was_open_before_a_restart(id) {
             return Ok(Began::Opened);
         }
+        self.is_a_profile_for(profile, harness)?;
         let agents = self.0.catalog.agents();
         let is_new = agents.is_some_and(|agents| !agents.installed.contains(&harness));
         self.need_agent(harness).await?;
@@ -241,6 +250,14 @@ impl Desk {
         }
         self.keeps_sign_ins(&held);
         Ok(Began::Opened)
+    }
+
+    fn is_a_profile_for(&self, profile: ProfileId, harness: Harness) -> Result<(), String> {
+        let held = self.0.held.lock().unwrap();
+        match held.state.profiles.get(&profile) {
+            Some(its) if its.harness != harness => Err(its.is_not_for(harness)),
+            _ => Ok(()),
+        }
     }
 
     fn was_open_before_a_restart(&self, id: u64) -> bool {
@@ -290,6 +307,16 @@ impl Desk {
         let mut held = self.0.held.lock().unwrap();
         held.state.still_brings(harness, mark.as_deref())?;
         self.lets_go_of_sign_ins(&mut held, |its| its.profile == profile);
+        let has_one = held.described.accounts(harness).has_one_account_a_device();
+        if has_one && !for_sandboxes {
+            let is_its = |its: &SigningIn| its.harness == harness && !its.for_sandboxes;
+            let mut all = held.signing_in.iter().filter(|its| is_its(its));
+            if all.any(|its| self.is_at_its_terminal(its)) {
+                let name = harness.name();
+                return Err(format!("someone is signing in to {name} on it already"));
+            }
+            self.lets_go_of_sign_ins(&mut held, is_its);
+        }
         let all = held.signing_in.iter();
         if all.filter(|its| self.is_going_on(its)).count() >= MOST_OPEN {
             return Err("too many sign-ins are open on it. Finish one first".to_owned());
@@ -591,6 +618,31 @@ mod tests {
             [0; 0],
             "never opened"
         );
+    }
+
+    #[test]
+    fn a_sign_in_isnt_answered_with_another_way_to_pay_that_was_there() {
+        let folder = meh_testing::Folder::new();
+        let desk = no_agents::desk(&folder);
+        let id = ProfileId::made_at(1);
+        let is_wanted = |account: Account| {
+            let found = FoundAccount {
+                harness: CLAUDE,
+                account,
+                models: vec![],
+            };
+            is_wanted(&desk.0.held.lock().unwrap(), id, &found)
+        };
+        assert!(is_wanted(person("dana@acme.dev")));
+        assert!(!is_wanted(Account::on_device("bedrock")));
+        has(&desk, id);
+        assert!(!is_wanted(person("sam@client.co")));
+        let mut held = desk.0.held.lock().unwrap();
+        let mut profile = held.state.profiles[&id].clone();
+        profile.account = Account::on_device("bedrock");
+        held.state.profiles.insert(id, profile);
+        drop(held);
+        assert!(is_wanted(Account::on_device("bedrock")), "it's its own");
     }
 
     #[test]

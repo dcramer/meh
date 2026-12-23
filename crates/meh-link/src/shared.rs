@@ -457,6 +457,13 @@ pub struct Profile {
     pub group: Option<String>,
 }
 
+impl Profile {
+    pub fn is_not_for(&self, harness: Harness) -> String {
+        let (name, its, other) = (&self.name, self.harness.name(), harness.name());
+        format!("{name} is a profile for {its}, not {other}")
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Skills {
     pub picked: Picked,

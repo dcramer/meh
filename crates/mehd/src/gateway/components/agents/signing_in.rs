@@ -291,6 +291,11 @@ pub(super) async fn start(gateway: Gateway, caller: Caller, asked: SignInToAgent
     let (site, mark) = gateway.with(|core| {
         let view = core.view();
         let state = &view.index().state;
+        if let Some(its) = state.profiles.get(&profile)
+            && its.harness != harness
+        {
+            return Err(Failure::from(its.is_not_for(harness)));
+        }
         let no_site = || Failure::from(format!("{} has no sign-in of its own", harness.name()));
         let site = state.ways(harness).site.ok_or_else(no_site)?;
         Ok((site, state.mark_of_agent(harness)))

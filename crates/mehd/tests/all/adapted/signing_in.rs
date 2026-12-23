@@ -35,7 +35,10 @@ use std::{
     fs::Permissions,
     os::unix::fs::PermissionsExt,
     path::PathBuf,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering::Relaxed},
+    },
 };
 use tokio::sync::{Mutex, mpsc};
 
@@ -327,4 +330,34 @@ async fn a_sign_in_stays_with_the_extension_and_the_agent_it_began_for() {
     device.knows_of(&newer, acme(), None).await;
     let refused = device.types(2, "dana").await.unwrap_err();
     assert_eq!(refused, "Acme was updated meanwhile. Sign in again");
+
+    let key = Account::key("sk-1234");
+    device.knows_of(&newer, Harness::IN_MEH[0], Some(key)).await;
+    let refused = device.begins(3).await.unwrap_err();
+    assert!(refused.contains("Dana is a profile for"), "{refused}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_one_signs_in_at_a_time_if_a_device_has_one_account() {
+    let device = Device::new().await;
+    let another = ProfileId::made_at(2);
+    device.knows(None).await;
+    assert_eq!(device.begins(2).await, Ok(Began::Opened));
+    assert_eq!(device.begins_for(3, another).await, Ok(Began::Opened));
+
+    let device = Device::new().await;
+    let one = extension_with(true);
+    device.knows_of(&one, acme(), None).await;
+    assert_eq!(device.begins(2).await, Ok(Began::Opened));
+    let refused = device.begins_for(3, another).await.unwrap_err();
+    assert!(refused.contains("already"), "{refused}");
+    assert!(device.types(2, "dana").await.unwrap().is_some());
+    assert_eq!(device.begins_for(4, another).await, Ok(Began::Opened));
+
+    device.enters(4, "sam").await;
+    let tries = AtomicU64::new(5);
+    let begins = async || device.begins(tries.fetch_add(1, Relaxed)).await;
+    let began = meh_testing::until(begins, Result::is_ok).await;
+    assert_eq!(began, Ok(Began::Opened), "nobody has to ask who it was");
+    assert!(device.who(4).await.is_err(), "that one is let go of");
 }
