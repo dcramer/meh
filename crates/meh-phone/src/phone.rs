@@ -11,7 +11,7 @@ use crate::{
     profiles,
     savings::{self, Savings},
     screens::{Eye, Screens, Which},
-    sign_ins::{self, Goes, InBrowser},
+    sign_ins::{self, Goes},
     skills,
     speech::Speech,
     starting::Starting,
@@ -20,6 +20,7 @@ use crate::{
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use jiff::tz::TimeZone;
 use meh_client::{
+    acts::{Act, Ended, SignsIn},
     agent_sign_in::AgentSignIn,
     answers::Answer,
     asks::how_to_resume,
@@ -30,6 +31,7 @@ use meh_client::{
     connectors::ToReview,
     conversation::{Around, Came, Conversation, NotShown, Own, View, Waiting, Wants},
     copies::{Copies, Limits},
+    door::Door,
     drafts::{self, Arrived, Brings, Of, Written, Wrote},
     fence::Fence,
     files::{self, Linked, Opened},
@@ -60,8 +62,7 @@ use meh_link::{
         notifications::{PushRegistration, RegisterPush, SayHere, SayWhatRings},
         profiles::{
             AddProfile, EndAgentSignIn, FinishChatGptSignIn, GetAccounts, GroupProfile,
-            ProfileSource, RemoveProfile, RenameProfile, SendAgentSignInCode, SignInToAgent,
-            StartChatGptSignIn,
+            ProfileSource, RemoveProfile, RenameProfile, SignInToAgent, StartChatGptSignIn,
         },
         screen::FollowScreen,
         settings::Change,
@@ -111,6 +112,7 @@ const COPIES: Limits = Limits {
 };
 
 const A_MINUTE: Duration = Duration::from_secs(60);
+const WAITS_FOR_THE_BROWSER: Duration = Duration::from_secs(10 * 60);
 
 pub type Ear = Arc<dyn Fn(String) + Send + Sync>;
 
@@ -534,15 +536,18 @@ enum Does {
     Restore,
 }
 
+const LEFT: &str = "This phone left its gateway";
+const ISNT_OPEN: &str = "That sign-in isn't open any more";
+
 enum Done {
     Paired(Result<Box<(Paired, DeviceKey)>, String>, Option<u64>),
     Forgot(Option<u64>),
     Skills(WantSkills, Result<SkillsThere, String>),
     UsedScreen(Which, InTurn, bool, Result<Option<String>, ClientError>),
     Titles(String, Result<ThreadsFound, ClientError>),
-    SignedIn(shared::Whose, Result<(), ClientError>),
-    AgentSignInBegan(ProfileId, Result<u64, ClientError>),
-    CodeSent(ProfileId, Option<u64>, Result<(), ClientError>),
+    DoorOpened(Option<u64>, Option<ProfileId>, Result<Door, String>),
+    AgentSignInBegan(ProfileId, Option<Ended<u64>>),
+    CodeSent(ProfileId, Option<u64>, Option<Ended<()>>),
     Opened(Option<u64>, ThreadId, Result<Opened, String>),
     KeptBlock(Result<PathBuf, String>),
     Went(u64, Went),
@@ -753,7 +758,7 @@ struct Actor {
     left_unread: Option<ThreadId>,
     look: Look,
     signs_in_to: Option<SignInTo>,
-    in_browser: Option<InBrowser>,
+    in_browser: Option<shared::Whose>,
     agent_sign_in: Option<AgentSignIn>,
     savings: Savings,
 }
@@ -1098,6 +1103,7 @@ impl Actor {
                     self.tell(json!({"heard": "trouble", "text": format!("{what}. {why}")}));
                 }
                 Notice::SettingsAreBack => {}
+                Notice::Opens(url) => self.tell(json!({"heard": "sign_in_page", "url": url})),
                 Notice::Drawings(drawings) => {
                     let drawings = drawings.iter();
                     let drawings: BTreeMap<_, _> = drawings
@@ -1162,7 +1168,7 @@ impl Actor {
             .filter(|_| self.is_looked_at())
             .filter(has_some);
         if sees != self.screens.of() {
-            self.screens.follow(sees.zip(self.board.link.as_ref()));
+            self.screens.follow(sees.zip(self.board.live()));
         }
     }
 
@@ -1177,12 +1183,12 @@ impl Actor {
     }
 
     fn use_screen(&self, which: Which, inputs: Option<(InTurn, Vec<Input>)>) {
-        let (Some((in_turn, inputs)), Some(link)) = (inputs, &self.board.link) else {
+        let (Some((in_turn, inputs)), Some(live)) = (inputs, self.board.live()) else {
             return;
         };
         let (thread, by, id) = which.clone();
         let points = meh_screens::viewer::asks_what_is_there(&inputs);
-        let sent = link.ask(UseScreen {
+        let sent = live.uses(UseScreen {
             thread,
             by,
             id,
@@ -1195,7 +1201,22 @@ impl Actor {
         });
     }
 
+    fn follows_the_browser(&mut self) {
+        let Some(connector) = self.in_browser else {
+            return;
+        };
+        if !self
+            .board
+            .is_doing(|its: &SignsIn| its.connector == connector)
+        {
+            self.in_browser = None;
+            self.dirty = true;
+            self.tell(json!({"heard": "sign_in_page", "url": null}));
+        }
+    }
+
     fn settle(&mut self) {
+        self.follows_the_browser();
         self.board
             .has_open(self.page.thread().into_iter().collect());
         self.dirty |= self.board.has_changed() || self.board.waiting() != self.told_outbox;
@@ -1238,7 +1259,7 @@ impl Actor {
             own,
             &showing,
             self.history.as_ref(),
-            self.in_browser.as_ref().map(|its| its.to),
+            self.in_browser,
             self.has_synced,
         );
         self.tell(view);
@@ -1279,23 +1300,23 @@ impl Actor {
     }
 
     fn say_its_used(&self) {
-        if let Some(link) = self.board.link.as_ref().filter(|_| self.is_looked_at()) {
-            drop(link.ask(SayHere {}));
+        if self.is_looked_at() {
+            self.board.says(SayHere {});
         }
     }
 
     fn say_what_rings(&self) {
-        if let (Some(link), Some(on)) = (&self.board.link, self.may_notify) {
-            drop(link.ask(SayWhatRings {
+        if let Some(on) = self.may_notify {
+            self.board.says(SayWhatRings {
                 needs_you: on,
                 finished: on,
-            }));
+            });
         }
     }
 
     fn send_push_registration(&self) {
-        if let (Some(link), Some(push)) = (&self.board.link, &self.push) {
-            drop(link.ask(RegisterPush { push: push.clone() }));
+        if let Some(push) = self.push.clone() {
+            self.board.says(RegisterPush { push });
         }
     }
 
@@ -1359,7 +1380,7 @@ impl Actor {
         let early = std::mem::take(&mut self.answered_early).into_iter();
         let ids = locked.map(|it| it.id).chain(early.map(|it| it.id));
         for id in ids.filter(Option::is_some) {
-            self.reply(id, Err("This phone left its gateway".into()));
+            self.reply(id, Err(LEFT.into()));
         }
     }
 
@@ -1611,48 +1632,49 @@ impl Actor {
                     "exception.message" = %error, "the gateway didn't say which skills there are"
                 );
             }
-            Done::AgentSignInBegan(profile, began) => {
+            Done::AgentSignInBegan(profile, None) => {
+                if let Some(its) = self.agent_sign_in_of(profile) {
+                    its.fails(ISNT_OPEN.to_owned());
+                    self.tell_agent_sign_in();
+                }
+            }
+            Done::AgentSignInBegan(profile, Some(began)) => {
                 let Some(its) = self.agent_sign_in_of(profile) else {
                     if let Ok(run) = began {
-                        self.ends_agent_sign_in(EndAgentSignIn { profile, run });
+                        let run = *run;
+                        self.board
+                            .ends_agent_sign_in(EndAgentSignIn { profile, run });
                     }
                     return;
                 };
                 match began {
                     Ok(run) => {
-                        its.has_begun(run);
+                        its.has_begun(*run);
                         self.follow_agent_sign_in();
                     }
-                    Err(error) => {
-                        its.fails(words(&error));
+                    Err(why) => {
+                        its.fails(why.words());
                         self.tell_agent_sign_in();
                     }
                 }
             }
             Done::CodeSent(profile, id, sent) => {
-                if sent.is_err()
+                if !matches!(sent, Some(Ok(_)))
                     && let Some(its) = self.agent_sign_in_of(profile)
                 {
-                    its.is_sending(false);
+                    its.couldnt_send();
                     self.tell_agent_sign_in();
                 }
-                self.reply(
-                    id,
-                    sent.map(|()| Value::Null).map_err(|error| words(&error)),
-                );
+                let sent = match sent {
+                    Some(sent) => sent.map(|_| Value::Null).map_err(|why| why.words()),
+                    None => Err(ISNT_OPEN.to_owned()),
+                };
+                self.reply(id, sent);
             }
-            Done::SignedIn(connector, done) => {
-                self.in_browser = None;
-                self.tell(json!({"heard": "sign_in_page", "url": null}));
-                if let Err(error) = done {
-                    let row = SignInTo::Connector { connector };
-                    let row = meh_client::sign_ins::row(&self.board.index, row);
-                    let name = row.map_or_else(|| "that account".to_owned(), |row| row.name);
-                    let why = format!("Couldn't sign in to {name}: {}", words(&error));
-                    self.tell(json!({"heard": "trouble", "text": why}));
-                }
-                self.dirty = true;
+            Done::DoorOpened(id, profile, Ok(door)) => {
+                self.starts_chatgpt_sign_in(id, profile, door)
             }
+            Done::DoorOpened(id, _, Err(why)) => self.reply(id, Err(why)),
             Done::Opened(id, thread, Ok(opened)) => self.opened(id, thread, opened),
             Done::Opened(id, _, Err(why)) => self.reply(id, Err(why)),
             Done::KeptBlock(Ok(path)) => {
@@ -1734,21 +1756,39 @@ impl Actor {
         });
     }
 
-    fn starts_agent_sign_in(&mut self, link: &Link, asked: SignInToAgent) {
+    fn starts_agent_sign_in(&mut self, asked: SignInToAgent) {
         let profile = asked.profile;
         self.agent_sign_in = Some(AgentSignIn::new(profile, asked.harness));
         self.tell_agent_sign_in();
-        let (done, asked) = (self.done.clone(), link.ask_again(asked));
-        self.runtime.spawn(async move {
-            let _ = done.send(Done::AgentSignInBegan(profile, asked.await));
-        });
+        self.does_then(asked, move |began| Done::AgentSignInBegan(profile, began));
     }
 
-    fn ends_agent_sign_in(&self, ending: EndAgentSignIn) {
-        if let Some(link) = &self.board.link {
-            let asked = link.ask_again(ending);
-            self.runtime.spawn(async move { drop(asked.await) });
-        }
+    fn starts_chatgpt_sign_in(&mut self, id: Option<u64>, profile: Option<ProfileId>, door: Door) {
+        let is_it = |its: &StartChatGptSignIn| its.profile == profile;
+        let (doing, door) = match self.board.doing(is_it) {
+            Some(doing) => (doing, None),
+            None => {
+                let redirect = door.redirect();
+                let starts = StartChatGptSignIn { redirect, profile };
+                (self.board.does(starts), Some(door))
+            }
+        };
+        let ear = self.ear.clone();
+        self.runtime.spawn(async move {
+            let started = doing.ended().await;
+            doing.is_heard();
+            let page = match started {
+                Some(Ok(started)) => started.url.clone(),
+                Some(Err(why)) => return ear(answer_to(id, Err(why.words())).to_string()),
+                None => return ear(answer_to(id, Err(ISNT_OPEN.to_owned())).to_string()),
+            };
+            ear(answer_to(id, Ok(json!({"url": page}))).to_string());
+            let Some(door) = door else { return };
+            let back = tokio::time::timeout(WAITS_FOR_THE_BROWSER, door.answer_to(&page));
+            if let Ok(Ok(back)) = back.await {
+                ear(json!({"heard": "chatgpt_callback", "back": back}).to_string());
+            }
+        });
     }
 
     fn agent_sign_in_of(&mut self, profile: ProfileId) -> Option<&mut AgentSignIn> {
@@ -1778,19 +1818,14 @@ impl Actor {
     }
 
     fn opens_its_page(&mut self, connector: shared::Whose) {
-        let Some(link) = self.board.link.clone() else {
-            return;
-        };
-        let (ear, done) = (self.ear.clone(), self.done.clone());
-        let task = self.runtime.spawn(async move {
-            let shows = |url| ear(json!({"heard": "sign_in_page", "url": url}).to_string());
-            let signed_in = sign_ins::signs_in(link, connector, shows).await;
-            let _ = done.send(Done::SignedIn(connector, signed_in));
-        });
-        self.in_browser = Some(InBrowser {
-            to: connector,
-            task: task.abort_handle(),
-        });
+        self.board.stops(|its: &SignsIn| its.connector != connector);
+        let is_it = |its: &SignsIn| its.connector == connector;
+        if let Some(url) = self.board.page_of(is_it).map(str::to_owned) {
+            self.tell(json!({"heard": "sign_in_page", "url": url}));
+        }
+        let name = None;
+        drop(self.board.does(SignsIn { connector, name }));
+        self.in_browser = Some(connector);
         self.dirty = true;
     }
 
@@ -1816,6 +1851,40 @@ impl Actor {
             if id.is_some() || said.get("error").is_some() {
                 ear(said.to_string());
             }
+        });
+    }
+
+    fn acts<A: Act>(
+        &mut self,
+        id: Option<u64>,
+        act: A,
+        says: impl FnOnce(&A::Answer) -> Value + Send + 'static,
+    ) {
+        let doing = self.board.does(act);
+        let Some(id) = id else { return };
+        let ear = self.ear.clone();
+        self.runtime.spawn(async move {
+            let ended = doing.ended().await;
+            doing.is_heard();
+            let said = match ended {
+                Some(Ok(answer)) => Ok(says(&answer)),
+                Some(Err(why)) => Err(why.words()),
+                None => Err(LEFT.to_owned()),
+            };
+            ear(answer_to(Some(id), said).to_string());
+        });
+    }
+
+    fn does_then<A: Act>(
+        &mut self,
+        act: A,
+        then: impl FnOnce(Option<Ended<A::Answer>>) -> Done + Send + 'static,
+    ) {
+        let (doing, done) = (self.board.does(act), self.done.clone());
+        self.runtime.spawn(async move {
+            let ended = doing.ended().await;
+            doing.is_heard();
+            let _ = done.send(then(ended));
         });
     }
 
@@ -2102,8 +2171,12 @@ impl Actor {
                     Ok(skills::review(&skill, &is))
                 });
             }
-            Ask::TurnSkillOn { skill, sum } => self.asking(id, link.ask(skill.turns_on(sum))),
-            Ask::LeaveSkillOff { skill } => self.asking(id, link.ask(skill.turns_off())),
+            Ask::TurnSkillOn { skill, sum } => {
+                self.acts(id, skill.turns_on(sum), |_| Value::Null);
+            }
+            Ask::LeaveSkillOff { skill } => {
+                self.acts(id, skill.turns_off(), |_| Value::Null);
+            }
             Ask::Usage { on } => {
                 self.usage = on.then(|| self.board.shows(EachDayKept));
                 self.dirty = true;
@@ -2150,6 +2223,7 @@ impl Actor {
             }
             Ask::StopSignIn => {
                 self.in_browser = None;
+                self.board.stops(|_: &SignsIn| true);
                 self.dirty = true;
                 self.reply(id, Ok(Value::Null));
             }
@@ -2205,56 +2279,19 @@ impl Actor {
                 let Ok(harness) = harness.parse::<Harness>() else {
                     return self.reply(id, Err("not an agent meh knows".into()));
                 };
-                let asked = link.ask(InstallAgent { device, harness });
-                self.asking(id, async move {
-                    asked.await?;
-                    Ok(Value::Null)
-                });
+                self.acts(id, InstallAgent { device, harness }, |_| Value::Null);
             }
             Ask::CheckAgent { harness } => {
                 let Ok(harness) = harness.parse::<Harness>() else {
                     return self.reply(id, Err("not an agent meh knows".into()));
                 };
-                let asked = link.ask(CheckAgent { agent: harness });
-                self.asking(id, async move {
-                    asked.await?;
-                    Ok(Value::Null)
-                });
+                self.acts(id, CheckAgent { agent: harness }, |_| Value::Null);
             }
             Ask::UpdateAgent { harness } => {
                 let Ok(harness) = harness.parse::<Harness>() else {
                     return self.reply(id, Err("not an agent meh knows".into()));
                 };
-                let names: BTreeMap<DeviceId, String> = self
-                    .board
-                    .index
-                    .state
-                    .devices
-                    .iter()
-                    .map(|(device, info)| (*device, info.name.clone()))
-                    .collect();
-                let asked = link.ask(UpdateAgent { agent: harness });
-                self.asking(id, async move {
-                    let problems = asked.await?;
-                    if let Some(why) = problems.values().next() {
-                        let affected: Vec<String> = problems
-                            .keys()
-                            .map(|device| {
-                                names
-                                    .get(device)
-                                    .cloned()
-                                    .unwrap_or_else(|| "a device".to_owned())
-                            })
-                            .collect();
-                        let message = format!(
-                            "Couldn't update {} on {}: {why}",
-                            harness.name(),
-                            meh_client::words::all(&affected)
-                        );
-                        return Err(ClientError::GaveUp(message));
-                    }
-                    Ok(Value::Null)
-                });
+                self.acts(id, UpdateAgent { agent: harness }, |_| Value::Null);
             }
             Ask::AddFoundProfile {
                 harness,
@@ -2264,15 +2301,12 @@ impl Actor {
                 let Ok(harness) = harness.parse::<Harness>() else {
                     return self.reply(id, Err("not an agent meh knows".into()));
                 };
-                let asked = link.ask(AddProfile {
+                let adds = AddProfile {
                     id: ProfileId::made_at(now_ms()),
                     group,
                     from: ProfileSource::Found { harness, account },
-                });
-                self.asking(id, async move {
-                    let profile = asked.await?;
-                    Ok(json!({"profile": profile}))
-                });
+                };
+                self.acts(id, adds, |profile| json!({"profile": profile}));
             }
             Ask::AddKeyProfile {
                 device,
@@ -2284,7 +2318,7 @@ impl Actor {
                 let Ok(harness) = harness.parse::<Harness>() else {
                     return self.reply(id, Err("not an agent meh knows".into()));
                 };
-                let asked = link.ask(AddProfile {
+                let adds = AddProfile {
                     id: profile.unwrap_or_else(|| ProfileId::made_at(now_ms())),
                     group,
                     from: ProfileSource::Key {
@@ -2292,11 +2326,8 @@ impl Actor {
                         harness,
                         key: Hidden(key),
                     },
-                });
-                self.asking(id, async move {
-                    let profile = asked.await?;
-                    Ok(json!({"profile": profile}))
-                });
+                };
+                self.acts(id, adds, |profile| json!({"profile": profile}));
             }
             Ask::AddProviderProfile {
                 provider,
@@ -2316,15 +2347,12 @@ impl Actor {
                     name,
                     agents,
                 };
-                let asked = link.ask(AddProfile {
+                let adds = AddProfile {
                     id: profile.unwrap_or_else(|| ProfileId::made_at(now_ms())),
                     group,
                     from,
-                });
-                self.asking(id, async move {
-                    let profile = asked.await?;
-                    Ok(json!({"profile": profile}))
-                });
+                };
+                self.acts(id, adds, |profile| json!({"profile": profile}));
             }
             Ask::AddCloudProfile {
                 device,
@@ -2339,7 +2367,7 @@ impl Actor {
                 } else {
                     location
                 };
-                let asked = link.ask(AddProfile {
+                let adds = AddProfile {
                     id: profile.unwrap_or_else(|| ProfileId::made_at(now_ms())),
                     group,
                     from: ProfileSource::Cloud {
@@ -2347,11 +2375,8 @@ impl Actor {
                         project: project.trim().to_owned(),
                         location,
                     },
-                });
-                self.asking(id, async move {
-                    let profile = asked.await?;
-                    Ok(json!({"profile": profile}))
-                });
+                };
+                self.acts(id, adds, |profile| json!({"profile": profile}));
             }
             Ask::StartAgentSignIn {
                 device,
@@ -2373,48 +2398,29 @@ impl Actor {
                         meh_client::sign_ins::lacks(&self.board.index, kind, device, profile)
                     }),
                 };
-                self.starts_agent_sign_in(&link.clone(), asked);
+                self.starts_agent_sign_in(asked);
                 self.reply(id, Ok(Value::Null));
             }
             Ask::SendAgentSignInCode { code } => {
                 let its = self.agent_sign_in.as_mut();
-                let Some(its) = its.filter(|its| its.takes_a_code()) else {
-                    return self.reply(id, Err("That sign-in isn't open any more".into()));
+                let Some(sends) = its.and_then(|its| its.sends(code)) else {
+                    return self.reply(id, Err(ISNT_OPEN.into()));
                 };
-                its.is_sending(true);
-                let profile = its.profile;
-                let code = Hidden(code);
-                let asked = link.ask(SendAgentSignInCode { profile, code });
-                let done = self.done.clone();
-                self.runtime.spawn(async move {
-                    let _ = done.send(Done::CodeSent(profile, id, asked.await));
-                });
+                let profile = sends.profile;
+                self.does_then(sends, move |sent| Done::CodeSent(profile, id, sent));
                 self.tell_agent_sign_in();
             }
             Ask::EndAgentSignIn => {
                 if let Some(ending) = self.agent_sign_in.take().and_then(|its| its.ends()) {
-                    self.ends_agent_sign_in(ending);
+                    self.board.ends_agent_sign_in(ending);
                 }
                 self.reply(id, Ok(Value::Null));
             }
             Ask::StartChatGptSignIn { profile } => {
-                let ear = self.ear.clone();
-                let link = link.clone();
-                self.asking(id, async move {
-                    let door = meh_client::door::Door::open()
-                        .await
-                        .map_err(|error| ClientError::GaveUp(error.to_string()))?;
-                    let redirect = door.redirect();
-                    let started = link.ask(StartChatGptSignIn { redirect, profile }).await?;
-                    let page = started.url.clone();
-                    tokio::spawn(async move {
-                        let limit = Duration::from_secs(10 * 60);
-                        let back = door.answer_to(&page);
-                        if let Ok(Ok(back)) = tokio::time::timeout(limit, back).await {
-                            ear(json!({"heard": "chatgpt_callback", "back": back}).to_string());
-                        }
-                    });
-                    Ok(json!({"url": started.url}))
+                let done = self.done.clone();
+                self.runtime.spawn(async move {
+                    let door = Door::open().await.map_err(|error| error.to_string());
+                    let _ = done.send(Done::DoorOpened(id, profile, door));
                 });
             }
             Ask::FinishChatGptSignIn {
@@ -2423,16 +2429,13 @@ impl Actor {
                 profile,
                 group,
             } => {
-                let asked = link.ask(FinishChatGptSignIn {
+                let finishes = FinishChatGptSignIn {
                     back: Hidden(back),
                     device,
                     profile: profile.unwrap_or_else(|| ProfileId::made_at(now_ms())),
                     group,
-                });
-                self.asking(id, async move {
-                    let profile = asked.await?;
-                    Ok(json!({"profile": profile}))
-                });
+                };
+                self.acts(id, finishes, |profile| json!({"profile": profile}));
             }
             Ask::OpenFile { at, .. } if at.folder => {
                 self.reply(id, Ok(json!({"shows": true})));
@@ -2467,8 +2470,11 @@ impl Actor {
                     id: its,
                     takes_video,
                 };
+                let Some(live) = self.board.live() else {
+                    return;
+                };
                 self.screens
-                    .watch(&self.runtime, &link, watching, screen, eye);
+                    .watch(&self.runtime, &live, watching, screen, eye);
                 self.reply(id, Ok(Value::Null));
             }
             Ask::Unwatch { watching } => {
@@ -5073,7 +5079,9 @@ mod tests {
             "harness": Harness::IN_MEH[0].slug(),
         }));
         assert_eq!(stages(&mut bench)[0]["stage"], "starting");
-        bench.actor.finished(Done::AgentSignInBegan(profile, Ok(7)));
+        bench
+            .actor
+            .finished(Done::AgentSignInBegan(profile, Some(Ok(Arc::new(7)))));
         bench.actor.told(news(open(0)));
         let said = stages(&mut bench);
         assert_eq!(said[0]["url"], "https://claude.ai/oauth");
@@ -5093,6 +5101,73 @@ mod tests {
         assert_eq!(said[0]["profile"], json!(profile));
         bench.ask(sends);
         assert_eq!(stages(&mut bench), [Value::Null; 0], "it's over");
+    }
+
+    #[test]
+    fn asking_twice_to_sign_in_to_chatgpt_opens_one_page() {
+        let mut bench = bench();
+        let mock = Mock::new(Scenario::SignIns, Pacing::Instant);
+        let link = mock.link(bench.actor.runtime.clone());
+        bench.actor.board.connects(link);
+        for id in [1, 2] {
+            let door = bench.actor.runtime.block_on(Door::open()).expect("a door");
+            bench
+                .actor
+                .finished(Done::DoorOpened(Some(id), None, Ok(door)));
+        }
+        let is_going = |bench: &Bench| bench.actor.board.is_doing(|_: &StartChatGptSignIn| true);
+        while is_going(&bench) {
+            bench.happens();
+        }
+        let next = || {
+            let said = bench
+                .heard
+                .recv_timeout(Duration::from_secs(5))
+                .expect("a reply");
+            serde_json::from_str::<Value>(&said).expect("JSON")
+        };
+        let mut replies = vec![];
+        while replies.len() < 2 {
+            let said = next();
+            if said["heard"] == "reply" {
+                replies.push((said["ok"].clone(), said["error"].clone()));
+            }
+        }
+        assert_eq!(replies[0], replies[1], "neither ends the other");
+    }
+
+    #[test]
+    fn a_page_you_closed_opens_again_and_goes_with_its_gateway() {
+        let mut bench = bench();
+        let mock = Mock::new(Scenario::SignIns, Pacing::Instant);
+        let link = mock.link(bench.actor.runtime.clone());
+        let index = bench.actor.runtime.block_on(link.index());
+        let index = Box::new(index.expect("an index"));
+        let mut all = meh_client::sign_ins::wanted(&index);
+        let to = all.find(|to| matches!(to, SignInTo::Connector { .. }));
+        let to = sign_ins::id(to.expect("a connector"));
+        drop(all);
+        bench.actor.board.connects(link.clone());
+        bench.actor.told(Told::News(News::All { index }));
+        let pages = |bench: &Bench| -> Vec<Value> {
+            let heard = bench.heard().into_iter();
+            let pages = heard.filter(|said| said["heard"] == "sign_in_page");
+            pages.map(|said| said["url"].clone()).collect()
+        };
+        bench.ask(json!({"ask": "sign_in", "to": to}));
+        let first = loop {
+            bench.happens();
+            if let [page] = &pages(&bench)[..] {
+                break page.clone();
+            }
+        };
+        assert!(first.is_string());
+        bench.ask(json!({"ask": "sign_in", "to": to}));
+        assert_eq!(pages(&bench), [first], "the same page is back");
+        bench.actor.board.connects(link);
+        bench.actor.settle();
+        assert_eq!(pages(&bench), [Value::Null]);
+        assert!(bench.actor.in_browser.is_none());
     }
 
     #[test]

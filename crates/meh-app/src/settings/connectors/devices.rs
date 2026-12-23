@@ -21,8 +21,7 @@ impl Shell {
         if it.wants_sign_in.is_some() || it.way_in.needs_you {
             return None;
         }
-        let its = &self.fields.connectors;
-        let is_tried = its.is_tried(it);
+        let is_tried = self.is_tried(it, cx);
         let hub = self.hub.read(cx);
         let page = self
             .page_of_connector(it.id)

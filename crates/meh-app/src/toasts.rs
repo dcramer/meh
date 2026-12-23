@@ -10,7 +10,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::time::Duration;
 
-const MOST: usize = 3;
+pub const MOST: usize = 3;
 const LOOKS_EVERY: Duration = Duration::from_millis(200);
 const STAYS_COPIED: Duration = Duration::from_millis(1600);
 

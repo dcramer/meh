@@ -256,7 +256,6 @@ impl Shell {
     }
 
     fn sets_it_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(link) = self.link(cx) else { return };
         let Some(dialog) = &mut self.fields.extensions.dialog else {
             return;
         };
@@ -270,33 +269,36 @@ impl Shell {
         dialog.trouble = None;
         cx.notify();
         let thread = ThreadId::made_at(meh_client::now_ms());
-        let asked = link.ask(SetUpExtension { extension, thread });
-        self.ask_either(asked, window, cx, move |shell, begun, window, cx| {
+        let sets_up = SetUpExtension { extension, thread };
+        self.does_then(sets_up, window, cx, move |shell, begun, window, cx| {
             let dialog = shell.fields.extensions.dialog.as_mut();
             let Some(dialog) = dialog.filter(|it| it.opened == opened) else {
-                return;
+                return begun.map_or(Ok(()), |begun| begun.map(drop));
             };
             if let Some(is_starting) = dialog.sets_up() {
                 *is_starting = false;
             }
-            cx.notify();
-            match begun {
+            let Some(begun) = begun else {
+                return Ok(());
+            };
+            match begun.as_deref() {
                 Ok(SetupBegun::Ready) => {}
-                Ok(SetupBegun::Started { thread }) => {
+                Ok(&SetupBegun::Started { thread }) => {
                     shell.close_extension_dialog(window, cx);
                     shell.setup = None;
                     shell.go(At::Thread(thread), window, cx);
                 }
-                Ok(SetupBegun::SignsIn { device, profile }) => {
+                Ok(&SetupBegun::SignsIn { device, profile }) => {
                     shell.close_extension_dialog(window, cx);
                     shell.sign_in_on(device, profile, window, cx);
                 }
-                Ok(SetupBegun::NoProfile { device }) => {
+                Ok(&SetupBegun::NoProfile { device }) => {
                     shell.close_extension_dialog(window, cx);
                     shell.add_profile_on(device, window, cx);
                 }
-                Err(why) => dialog.trouble = Some(sentence(&why)),
+                Err(why) => dialog.trouble = Some(sentence(&why.words())),
             }
+            Ok(())
         });
     }
 
@@ -498,7 +500,7 @@ impl Shell {
         let whose = Whose::from(id);
         let its = connectors::row_of(index, whose)?;
         let host = account.signs_in_at().to_owned();
-        if let Some(words) = self.fields.connectors.how_far_it_is(whose) {
+        if let Some(words) = self.how_far_it_is(whose, cx) {
             let ring = ui::spinner(&look(cx));
             let cancel = ui::button("cancel-sign-in", "Cancel", Weight::Plain, cx)
                 .on_click(cx.listener(move |shell, _, _, cx| shell.stop_waiting_for(whose, cx)));

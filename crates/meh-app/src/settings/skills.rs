@@ -17,6 +17,7 @@ use meh_client::{
     sidebar::Page,
     skills::{self, Id, Listed as Skill, Newer, Origin, Repository, Source, Waits, details::Which},
 };
+use meh_link::api::skills::{CheckSkills, UpdateSkills};
 use meh_link::{api::settings::Change, shared::Whose};
 use meh_proto::skills::repository_of;
 use std::{cmp::Reverse, iter};
@@ -71,8 +72,7 @@ impl Shell {
         let checked = skills::last_checked(&repositories, now_ms());
         let words = iter::once("Check for updates".to_owned()).chain(checked);
         let words = words.collect::<Vec<_>>().join(". ");
-        let is_checking =
-            all.iter().any(|it| it.is_checking) || self.fields.checking_skills.contains(&None);
+        let is_checking = all.iter().any(|it| it.is_checking) || self.is_checking_skills(&None, cx);
         let icon = match ui::working(is_checking, Weight::Plain, cx) {
             Some(turning) => turning,
             None => ui::icon("refresh-cw")
@@ -81,8 +81,8 @@ impl Shell {
         };
         ui::icon_button_with(icon, "check-all-skills", words, &self.holes, cx)
             .bg(button_ground(&look(cx)))
-            .on_click(cx.listener(|shell, _, window, cx| {
-                shell.check_skills(None, window, cx);
+            .on_click(cx.listener(|shell, _, _, cx| {
+                shell.does(CheckSkills { repository: None }, cx);
             }))
     }
 
@@ -390,11 +390,8 @@ impl Shell {
         let (repository, to) = (it.repository.clone(), waits.newest.clone());
         let update = ui::button("update-skills", "Update", Weight::Main, cx).on_click(cx.listener(
             move |shell, _, _, cx| {
-                let Some(link) = shell.link(cx) else { return };
-                let asked = link.update_skills(repository.clone(), to.clone());
-                shell.hub.update(cx, |hub, cx| {
-                    hub.report(asked, "Couldn't update those skills", cx)
-                });
+                let (repository, to) = (repository.clone(), to.clone());
+                shell.does(UpdateSkills { repository, to }, cx);
             },
         ));
         row.control(see).control(update)
@@ -406,34 +403,19 @@ impl Shell {
         is_checking: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let is_checking = is_checking || self.fields.checking_skills.contains(&repository);
+        let is_checking = is_checking || self.is_checking_skills(&repository, cx);
         ui::button("check-skills", "Check now", Weight::Plain, cx)
             .when(is_checking, |button| button.opacity(0.5))
             .children(names::off(is_checking))
             .children(ui::working(is_checking, Weight::Plain, cx))
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                shell.check_skills(repository.clone(), window, cx)
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                let repository = repository.clone();
+                shell.does(CheckSkills { repository }, cx);
             }))
     }
 
-    fn check_skills(
-        &mut self,
-        repository: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(link) = self.link(cx) else { return };
-        if !self.fields.checking_skills.insert(repository.clone()) {
-            return;
-        }
-        cx.notify();
-        let asked = link.check_skills(repository.clone());
-        self.ask_either(asked, window, cx, move |shell, checked, _, cx| {
-            shell.fields.checking_skills.remove(&repository);
-            if let Err(why) = checked {
-                shell.failed("Couldn't check for updates", &why, cx);
-            }
-        });
+    fn is_checking_skills(&self, repository: &Option<String>, cx: &App) -> bool {
+        self.is_doing(|its: &CheckSkills| its.repository == *repository, cx)
     }
 
     fn render_switches(

@@ -24,26 +24,17 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let (id, field, handle) = (row.id, row.field, window.window_handle());
-        let read = move |_: &mut Self, typed: String, cx: &mut Context<Self>| {
-            let (shell, save) = (cx.entity(), save.clone());
-            cx.defer(move |cx| {
-                let saved = handle.update(cx, |_, window, cx| {
-                    shell.update(cx, |shell, cx| {
-                        let size = field.read(&typed);
-                        let saved = size.and_then(|size| save(shell, size, window, cx));
-                        match saved {
-                            Ok(saves) => shell.fields.shows_whats_shared(id, saves),
-                            Err(why) => drop(shell.fields.refused_sizes.insert(id, (typed, why))),
-                        }
-                        cx.notify();
-                    });
-                });
-                if let Err(error) = saved {
-                    meh_telemetry::report!(error, "couldn't save a size");
+        let (id, field) = (row.id, row.field);
+        let read =
+            move |shell: &mut Self, typed: String, window: &mut Window, cx: &mut Context<Self>| {
+                let size = field.read(&typed);
+                let saved = size.and_then(|size| save(shell, size, window, cx));
+                match saved {
+                    Ok(saves) => shell.fields.shows_whats_shared(id, saves),
+                    Err(why) => drop(shell.fields.refused_sizes.insert(id, (typed, why))),
                 }
-            });
-        };
+                cx.notify();
+            };
         let placeholder = field.usual.words();
         let input = self.saved_field(id, &row.now.words(), placeholder, read, window, cx);
         let refused = self.fields.why_refused(id);

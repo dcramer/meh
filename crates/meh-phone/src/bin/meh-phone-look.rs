@@ -4,6 +4,7 @@
 )]
 
 use meh_client::{compose, link::Link, now_ms};
+use meh_link::api::members::MakeCode;
 use meh_link::{
     api::{
         Index, StartThread,
@@ -82,7 +83,7 @@ async fn main() -> Result<()> {
         } = found;
         let from = ProfileSource::Found { harness, account };
         let id = ProfileId::made_at(now_ms());
-        link.ask(AddProfile {
+        link.tell(AddProfile {
             id,
             group: None,
             from,
@@ -110,7 +111,7 @@ async fn main() -> Result<()> {
     }
     wait_for_questions(&link, 2).await?;
     add_second_device(&link, Path::new(&second)).await?;
-    let code = link.new_code().await?;
+    let code = link.tell(MakeCode { kind: None }).await?;
     println!("{}", client::invitation(&code.addresses, &code.code.0));
     Ok(())
 }
@@ -128,7 +129,7 @@ async fn add_calc(link: &Link, gateway: DeviceId) -> Result<ProjectId> {
         path: calc.path.ok_or("calc isn't on the gateway")?,
     };
     let project = ProjectId::made_at(now_ms());
-    let AddedProject { project, .. } = link.ask(AddProject { project, from }).await?;
+    let AddedProject { project, .. } = link.tell(AddProject { project, from }).await?;
     let has_it = |index: &Index| {
         let gateway = index.workers.get(&gateway);
         gateway.is_some_and(|worker| worker.projects.has.contains(&project))
@@ -148,7 +149,7 @@ async fn add_skills(link: &Link) -> Result<()> {
         [added, Change::Skills { repository, pick }]
     });
     let changes = every.into_iter().flatten().collect();
-    link.set_now(ChangeSettings { changes }).await?;
+    link.ask_again(ChangeSettings { changes }).await?;
     let are_known = |index: &Index| {
         let mut known = SKILLS
             .iter()
@@ -165,7 +166,7 @@ async fn add_extension(link: &Link, gateway: DeviceId, name: &str) -> Result<()>
     let offer = offer.ok_or("meh doesn't ship that extension")?;
     let (extension, mark) = (offer.extension, offer.mark);
     let from = ExtensionFrom::Offer { extension, mark };
-    link.ask(AddExtension { from }).await?;
+    link.tell(AddExtension { from }).await?;
     let works = |index: &Index| {
         let all = index.workers.get(&gateway);
         let all = all.and_then(|worker| worker.extensions.checked.as_ref());
@@ -176,7 +177,7 @@ async fn add_extension(link: &Link, gateway: DeviceId, name: &str) -> Result<()>
 }
 
 async fn add_second_device(link: &Link, home: &Path) -> Result<()> {
-    let code = link.new_code().await?;
+    let code = link.tell(MakeCode { kind: None }).await?;
     let invitation = client::invitation(&code.addresses, &code.code.0);
     let (addresses, code) = client::read_invitation(&invitation).ok_or("that isn't a link")?;
     let address = addresses.first().ok_or("the code has no address")?;
@@ -216,7 +217,7 @@ async fn start(link: &Link, project: ProjectId, title: &str, words: &str) -> Res
         may_wait: false,
         habitat: None,
     };
-    link.ask(start).await?;
+    link.tell(start).await?;
     Ok(())
 }
 

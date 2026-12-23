@@ -15,6 +15,7 @@ use meh_desktop::{
     setup::{self, Joining},
     ssh::{self, Doing, Goal, Kind, News, Question, Reached, SshError},
 };
+use meh_link::api::members::MakeCode;
 use meh_link::{
     client,
     listen::is_itself,
@@ -160,29 +161,32 @@ impl Shell {
             return self.setup_failed("This app isn't connected to your gateway.".into(), cx);
         };
         let gateway = link.paired().gateway;
-        self.ask_either(
-            link.new_code_for(DeviceKind::Computer),
+        let kind = Some(DeviceKind::Computer);
+        self.does_then(
+            MakeCode { kind },
             window,
             cx,
             move |shell, new, window, cx| {
                 if shell.new_device(id).is_none() {
-                    return;
+                    return Ok(());
                 }
                 match new {
-                    Ok(new) => {
+                    None => shell.setup_waits_no_more(),
+                    Some(Ok(new)) => {
                         let goal = Goal::Join {
                             to: Joining {
                                 gateway,
-                                code: new.code.0,
-                                addresses: new.addresses,
+                                code: new.code.0.clone(),
+                                addresses: new.addresses.clone(),
                             },
                             were_online: online(shell.hub.read(cx)).into_iter().collect(),
                             leaves,
                         };
                         shell.reach_for(host, goal, window, cx);
                     }
-                    Err(error) => shell.setup_failed(error, cx),
+                    Some(Err(why)) => shell.setup_failed(why.words(), cx),
                 }
+                Ok(())
             },
         );
     }

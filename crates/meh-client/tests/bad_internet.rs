@@ -400,6 +400,24 @@ async fn a_change_whose_answer_is_lost_goes_again_another_way() {
 }
 
 #[tokio::test]
+async fn what_someone_does_isnt_done_twice_behind_their_back() {
+    quickly(async {
+        let gateway = Gateway::open(false).await;
+        let between = Between::open(&gateway).await;
+        let client = gateway.client(&[&between.address, &gateway.address]);
+        let (thread, pinned) = (ThreadId::made_at(1), true);
+        let pin = PinThread { thread, pinned };
+        client.ask_once(pin).await.unwrap();
+
+        between.network.send_replace(Network::NoAnswers);
+        let lost = client.ask_once(pin).await.unwrap_err();
+        assert!(matches!(lost, ClientError::Lost), "{lost}");
+        assert_eq!(gateway.seen.work.load(Ordering::Relaxed), 2);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_hint_finds_a_new_connection_at_once_and_nobody_is_bothered() {
     quickly(async {
         let gateway = Gateway::open(false).await;
@@ -577,9 +595,9 @@ async fn an_older_gateway_is_named_when_a_setting_changes_and_can_still_be_updat
             builds: vec![],
             set: None,
         };
-        link.ask(offer).await.unwrap();
+        link.tell(offer).await.unwrap();
         let asked = link
-            .ask(UpdateDevices {
+            .tell(UpdateDevices {
                 devices: vec![atlas],
             })
             .await

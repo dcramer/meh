@@ -168,13 +168,13 @@ fn why_not_now(index: &Index, own: DeviceId) -> Option<String> {
 }
 
 async fn start_what_is_out(link: &Link, own: DeviceId) -> Result<bool, ClientError> {
-    match link.ask(LookForRelease {}).await {
+    match link.tell(LookForRelease {}).await {
         Ok(None) => return Ok(false),
         Ok(Some(_)) => {}
         Err(error) => return Err(error),
     }
     let devices = vec![own];
-    let mut asked = link.ask(UpdateDevices { devices }).await?;
+    let mut asked = link.tell(UpdateDevices { devices }).await?;
     match asked.remove(&own).unwrap_or_default().problem {
         Some(problem) => Err(ClientError::GaveUp(problem)),
         None => Ok(true),

@@ -10,6 +10,7 @@ use crate::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
+    acts::SignsIn,
     connectors::{self, InAProject, Row as Connector, Shown},
     extensions::icon_of,
 };
@@ -54,10 +55,9 @@ impl Shell {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let its = &self.fields.connectors;
         let yours = shown.yours.iter().map(|it| {
-            let buttons = (its.is_signing_in(it.id), self.can_sign_in(it));
-            (it.id, buttons, self.can_be_taken_away(it))
+            let buttons = (self.is_signing_in(it.id, cx), self.can_sign_in(it, cx));
+            (it.id, buttons, self.can_be_taken_away(it, cx))
         });
         let offers = shown.all_offers().map(|it| (&it.is.name, it.says()));
         let drawn = (yours.collect::<Vec<_>>(), offers.collect::<Vec<_>>());
@@ -80,7 +80,7 @@ impl Shell {
             let id = its.still.cancels(event.click_count());
             let id = id.filter(|id| {
                 let is_there = shell.spots.has(stop(*id), event.position());
-                is_there && its.is_signing_in(*id)
+                is_there && shell.is_signing_in(*id, cx)
             });
             if let Some(id) = id {
                 shell.stop_signing_in(id, window, cx);
@@ -105,10 +105,10 @@ impl Shell {
     ) -> Stateful<Div> {
         let id = it.id;
         let key = |what: &str| SharedString::from(format!("{what}-{id}"));
-        let problem = self.fields.connectors.problems_of(&it).into_iter().next();
+        let problem = self.problems_of(&it, cx).into_iter().next();
         let icon = self.icon_of(&it, cx);
-        let act = self.can_sign_in(&it).then(|| self.sign_in_act(id, cx));
-        let take_away = self.can_be_taken_away(&it).then(|| {
+        let act = self.can_sign_in(&it, cx).then(|| self.sign_in_act(id, cx));
+        let take_away = self.can_be_taken_away(&it, cx).then(|| {
             self.take_connector_away(id, &it.name, cx)
                 .into_any_element()
         });
@@ -248,13 +248,14 @@ impl Shell {
     }
 
     pub(super) fn standing(&self, it: &Connector, cx: &App) -> Option<(AnyElement, SharedString)> {
-        let its = &self.fields.connectors;
         let key = |what: &str| SharedString::from(format!("{what}-{}", it.id));
         let spinner = || ui::spinner(&look(cx));
-        let problem = its.problems_of(it).into_iter().next();
+        let problem = self.problems_of(it, cx).into_iter().next();
         Some(match (it.wants_sign_in, problem) {
-            _ if let Some(words) = its.how_far_it_is(it.id) => (spinner(), words.into()),
-            _ if its.is_busy_with(it.id) || it.is_being_tried => (spinner(), "Checking".into()),
+            _ if let Some(words) = self.how_far_it_is(it.id, cx) => (spinner(), words.into()),
+            _ if self.is_busy_with(it.id, cx) || it.is_being_tried => {
+                (spinner(), "Checking".into())
+            }
             (Some(_), _) if !it.waits_for_a_sign_in() => return None,
             (Some(why), _) => (needs_you(cx).into_any_element(), why.into()),
             (None, Some(problem)) => {
@@ -274,15 +275,13 @@ impl Shell {
         new.any(|new| Whose::from(new.id) == id)
     }
 
-    fn can_sign_in(&self, it: &Connector) -> bool {
-        let is_signing_in = self.fields.connectors.is_signing_in(it.id);
-        is_signing_in || it.wants_sign_in.is_some()
+    fn can_sign_in(&self, it: &Connector, cx: &App) -> bool {
+        self.is_signing_in(it.id, cx) || it.wants_sign_in.is_some()
     }
 
-    fn can_be_taken_away(&self, it: &Connector) -> bool {
-        let its = &self.fields.connectors;
-        let waits_or_failed = it.wants_sign_in.is_some() || !its.problems_of(it).is_empty();
-        !its.is_busy_with(it.id)
+    fn can_be_taken_away(&self, it: &Connector, cx: &App) -> bool {
+        let waits_or_failed = it.wants_sign_in.is_some() || !self.problems_of(it, cx).is_empty();
+        !self.is_busy_with(it.id, cx)
             && !it.is_being_tried
             && (it.was_never_signed_in || (self.is_new(it.id) && waits_or_failed))
     }
@@ -309,7 +308,7 @@ impl Shell {
             button.into_any_element()
         });
         Act {
-            words: Some(match self.fields.connectors.is_signing_in(id) {
+            words: Some(match self.is_signing_in(id, cx) {
                 true => "Cancel",
                 false => "Sign in",
             }),
@@ -324,7 +323,7 @@ impl Shell {
         is_an_icon: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let is_signing_in = self.fields.connectors.is_signing_in(id);
+        let is_signing_in = self.is_signing_in(id, cx);
         let (key, words, icon) = match is_signing_in {
             true => (stop(id), "Cancel", "x"),
             false => (format!("sign-in-{id}").into(), words, "log-in"),
@@ -356,9 +355,8 @@ impl Shell {
         self.stand_at(id, window, cx);
     }
 
-    pub fn stop_waiting_for(&mut self, id: Whose, cx: &mut Context<Self>) {
-        self.fields.connectors.signing_in.remove(&id);
-        cx.notify();
+    pub fn stop_waiting_for(&self, id: Whose, cx: &mut Context<Self>) {
+        self.stops(|its: &SignsIn| its.connector == id, cx);
     }
 
     fn take_connector_away(&self, id: Whose, name: &str, cx: &Context<Self>) -> Stateful<Div> {

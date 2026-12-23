@@ -8,7 +8,8 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::connectors::{self, Act, Row as Connector};
-use meh_link::{api::connectors::SignOut, client::ClientError, shared::Whose};
+use meh_link::api::connectors::TryConnector;
+use meh_link::{api::connectors::SignOut, shared::Whose};
 
 const SCOPES_IN_SIGHT: usize = 12;
 const MORE: &str = "more-of-sign-in";
@@ -23,9 +24,8 @@ impl Shell {
         it: &Connector,
         cx: &mut Context<Self>,
     ) -> Vec<Stateful<Div>> {
-        let its = &self.fields.connectors;
         let mut rows = vec![self.way_in_row(it, cx)];
-        if its.how_far_it_is(it.id).is_none() {
+        if self.how_far_it_is(it.id, cx).is_none() {
             let page = self.page_of_connector(it.id);
             let scopes = page.map(|page| connectors::scopes(&page));
             rows.extend(self.scopes_row(&scopes.unwrap_or_default(), cx));
@@ -38,9 +38,8 @@ impl Shell {
         it: &Connector,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let its = &self.fields.connectors;
         let (id, way) = (it.id, &it.way_in);
-        if let Some(words) = its.how_far_it_is(id) {
+        if let Some(words) = self.how_far_it_is(id, cx) {
             let cancel = self.sign_in_button(id, "Sign in", false, cx);
             let row = match way.acts.contains(&Act::SwitchAccount) {
                 true => Row::new(way.words.clone()).detail(words),
@@ -49,7 +48,8 @@ impl Shell {
             let row = row.lead(ui::spinner(&look(cx)));
             return row.control(cancel).render(cx);
         }
-        let is_leaving = its.signing_out.contains(&id) && way.acts.contains(&Act::SignOut);
+        let is_leaving = self.is_doing(|its: &SignOut| its.connector == id, cx)
+            && way.acts.contains(&Act::SignOut);
         let row = Row::new(way.words.clone()).detail(way.about.clone());
         let row = match way.needs_you {
             true => row.lead(needs_you(cx)),
@@ -99,9 +99,7 @@ impl Shell {
                 .sign_in_button(id, "Sign in again", false, cx)
                 .named(format!("Sign in to {name} again")),
             Act::SignOut => button("Sign out", cx)
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.sign_out_of_connector(id, window, cx)
-                }))
+                .on_click(cx.listener(move |shell, _, _, cx| shell.sign_out_of_connector(id, cx)))
                 .named(format!("Sign out of {name}")),
             Act::SwitchAccount => ui::more(MORE, &self.spots, &self.holes, cx)
                 .bg(button_ground(&look(cx)))
@@ -134,29 +132,9 @@ impl Shell {
         }
     }
 
-    fn sign_out_of_connector(&mut self, id: Whose, window: &mut Window, cx: &mut Context<Self>) {
-        let it = connectors::row_of(&self.hub.read(cx).index, id);
-        let (Some(link), Some(it)) = (self.link(cx), it) else {
-            return;
-        };
-        let failed = format!("Couldn't sign out of {}", it.name);
-        let its = &mut self.fields.connectors;
-        its.signing_out.insert(id);
-        its.trying.remove(&id);
-        let asked = link.ask(SignOut { connector: id });
-        let asked = async move {
-            match asked.await {
-                Ok(_) | Err(ClientError::Lost) => Ok(()),
-                Err(error) => Err(error),
-            }
-        };
-        self.ask_either(asked, window, cx, move |shell, answer, _, cx| {
-            shell.fields.connectors.signing_out.remove(&id);
-            if let Err(why) = answer {
-                shell.failed(&failed, &why, cx);
-            }
-        });
-        cx.notify();
+    fn sign_out_of_connector(&self, connector: Whose, cx: &mut Context<Self>) {
+        self.stops(|its: &TryConnector| its.connector == connector, cx);
+        self.does(SignOut { connector }, cx);
     }
 }
 

@@ -575,6 +575,11 @@ impl Entry {
         (self.tries, self.came_ms, self.looked_ms) = (0, None, now_ms());
     }
 
+    fn turns_old(&mut self) {
+        self.is_stale = true;
+        (self.wanted, self.failed, self.came_ms) = (None, None, None);
+    }
+
     fn may_go(&self) -> bool {
         self.looks == 0 && self.asking.is_none() && !self.is_ahead
     }
@@ -893,6 +898,23 @@ impl Store {
         }
     }
 
+    pub fn are_old<K: Knowable>(&self) {
+        let kind = format!("{} ", K::NAME);
+        self.turns_old(|(it, _)| it.starts_with(&kind));
+    }
+
+    pub fn is_old_with(&self, thread: ThreadId) {
+        self.turns_old(|(_, its)| its.asks.goes_with() == Some(thread));
+    }
+
+    fn turns_old(&self, which: impl Fn((&String, &Entry)) -> bool) {
+        let mut all = self.all();
+        let its = all.entries.iter_mut();
+        let its = its.filter(|(name, it)| which((name, it)));
+        its.for_each(|(_, it)| it.turns_old());
+        all.wakes();
+    }
+
     pub fn only(&self, threads: &BTreeSet<ThreadId>) {
         let mut all = self.all();
         all.shelves.of_threads.only(threads.iter().copied());
@@ -1022,8 +1044,8 @@ impl<K: Knowable> Showing<K> {
     fn turns_old(&self, is_drawn: bool) {
         let mut all = self.held.all.all();
         if let Some(entry) = all.entries.get_mut(&self.held.name) {
-            (entry.is_stale, entry.is_drawn) = (true, entry.is_drawn || is_drawn);
-            (entry.wanted, entry.failed, entry.came_ms) = (None, None, None);
+            entry.is_drawn |= is_drawn;
+            entry.turns_old();
         }
         all.wakes();
     }

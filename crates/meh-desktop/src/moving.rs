@@ -3,6 +3,7 @@ use meh_client::link::{Asked, Link};
 use meh_link::{
     api::{
         Index, Moved,
+        members::MakeCode,
         moving::{CheckGateway, ExpectGateway, JoinGateway, MoveGateway, MoveOut},
     },
     client::{ClientError, Paired, can_reach},
@@ -22,7 +23,7 @@ pub fn move_gateway(link: &Link, to: DeviceId, name: String) -> Asked<Moved> {
             let message = format!("this app can't reach {name} at {at}, so nothing changed");
             return Err(ClientError::GaveUp(message));
         }
-        own.ask(MoveGateway { to }).await
+        own.tell(MoveGateway { to }).await
     })
 }
 
@@ -67,7 +68,7 @@ pub fn let_join(
 }
 
 async fn step_in(old: &Link, new: &Link) -> Result<DeviceId, Stuck> {
-    let code = new.new_code().await;
+    let code = new.tell(MakeCode { kind: None }).await;
     let code = code.map_err(|error| didnt_move(error, new.paired()))?;
     let mut addresses = new.paired().addresses.clone();
     addresses.extend(code.addresses);
@@ -78,7 +79,7 @@ async fn step_in(old: &Link, new: &Link) -> Result<DeviceId, Stuck> {
         addresses,
         code: code.code,
     };
-    let joined = old.ask(ask).await;
+    let joined = old.tell(ask).await;
     let joined = joined.map_err(|error| didnt_move(error, old.paired()))?;
     for wait in WAITS {
         let index = new.index().await;
@@ -125,10 +126,10 @@ async fn hand_over(old: &Link, new: &Link) -> Result<Moved, Stuck> {
         });
     }
     let from_it = ExpectGateway { from: from.gateway };
-    let expected = new.ask(from_it).await;
+    let expected = new.tell(from_it).await;
     let expected = expected.map_err(|error| didnt_move(error, there))?;
     let to = expected.to.gateway;
-    match old.ask(MoveOut { expected }).await {
+    match old.tell(MoveOut { expected }).await {
         Err(ClientError::Moved(moved)) if moved.gateway == to => Ok(*moved),
         Err(error @ (ClientError::Lost | ClientError::Unreachable { .. })) => {
             match who_is_it_now(old).await? {

@@ -5,7 +5,7 @@ use gpui_kit::{
     *,
 };
 use image::{ExtendedColorType, ImageEncoder as _, RgbaImage, codecs::png::PngEncoder};
-use meh_client::{attached, link::Link, tabs::read_url};
+use meh_client::{attached, live::Live, tabs::read_url};
 use meh_link::api::{
     self, Frame, Held, Input, MouseIs, OnScreen, Picture, screen::FollowScreen, threads::UseScreen,
 };
@@ -31,7 +31,7 @@ pub struct Pointed(pub Block);
 impl EventEmitter<Pointed> for Screen {}
 
 pub struct Screen {
-    link: Link,
+    live: Live,
     pub thread: ThreadId,
     pub by: String,
     pub id: String,
@@ -133,7 +133,7 @@ fn pressed(keystroke: &Keystroke) -> Input {
 
 impl Screen {
     pub fn new(
-        link: Link,
+        live: Live,
         thread: ThreadId,
         by: String,
         id: String,
@@ -147,7 +147,7 @@ impl Screen {
         })
         .detach();
         Self {
-            link,
+            live,
             thread,
             by,
             id,
@@ -240,7 +240,7 @@ impl Screen {
     }
 
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let mut frames = self.link.follow_screen(FollowScreen {
+        let mut frames = self.live.screen(FollowScreen {
             thread: self.thread,
             by: self.by.clone(),
             id: self.id.clone(),
@@ -321,7 +321,7 @@ impl Screen {
         };
         let (by, id) = (self.by.clone(), self.id.clone());
         let points = asks_what_is_there(&inputs);
-        let sent = self.link.ask(UseScreen {
+        let sent = self.live.uses(UseScreen {
             thread: self.thread,
             by,
             id,

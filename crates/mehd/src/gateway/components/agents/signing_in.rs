@@ -689,6 +689,7 @@ pub(super) async fn send_code(
     let (was, terminal) = gateway.with(|core| {
         let mut view = core.view();
         let was = view.index().agent_sign_ins.get(&profile).cloned();
+        let was = was.filter(|its| asked.run.is_none_or(|run| run == its.run));
         let was = was.filter(|its| matches!(its.is, AgentSignInIs::Open { code: None, .. }));
         let was = was.ok_or_else(|| Failure::from(NOT_OPEN))?;
         let terminal = was.terminal.clone();

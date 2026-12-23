@@ -6,6 +6,7 @@ use crate::{
     ui::{self, Ring as _, Weight},
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
+use meh_client::acts::InWords as _;
 use meh_client::skills::{
     Why,
     details::{File, SHEET, Turn, Which, as_markdown, folders, is_a_page, leads_to},
@@ -144,7 +145,6 @@ impl Shell {
     }
 
     pub fn turn_open_skill_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let link = self.link(cx);
         let Some(Over::Skill(dialog)) = &mut self.over else {
             return;
         };
@@ -155,34 +155,32 @@ impl Shell {
             }
             return;
         }
-        let (Which::Connector(it), Some(whole), Some(link)) = (&dialog.of, &dialog.whole, link)
-        else {
+        let (Which::Connector(it), Some(whole)) = (&dialog.of, &dialog.whole) else {
             return;
         };
         if dialog.waits {
             return;
         }
-        let asked = link.ask(it.turns_on(whole.sum.clone()));
+        let turns = it.turns_on(whole.sum.clone());
+        let turns = turns.said_as(format!("turn {} on", it.name));
         dialog.waits = true;
         let (opened, asks) = (dialog.opened, dialog.asks());
         let once_its_on = dialog.once_its_on.clone();
-        let failed = format!("Couldn't turn {} on", it.name);
-        cx.notify();
-        self.ask_either(asked, window, cx, move |shell, answer, window, cx| {
+        self.does_then(turns, window, cx, move |shell, answer, window, cx| {
             let is_open = shell
                 .skill_dialog(opened)
                 .map(|dialog| dialog.waits = false);
-            match answer {
-                Ok(()) => {
-                    if is_open.is_some() && asks {
-                        shell.dismiss(window, cx);
-                    }
-                    if let Some(then) = once_its_on {
-                        then(shell, window, cx);
-                    }
-                }
-                Err(why) => shell.failed(failed, &why, cx),
+            let Some(answer) = answer else {
+                return Ok(());
+            };
+            answer?;
+            if is_open.is_some() && asks {
+                shell.dismiss(window, cx);
             }
+            if let Some(then) = once_its_on {
+                then(shell, window, cx);
+            }
+            Ok(())
         });
     }
 
@@ -197,22 +195,12 @@ impl Shell {
         }
     }
 
-    fn turn_connector_skill(
-        &mut self,
-        name: &str,
-        turn: TurnConnectorSkill,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(link) = self.link(cx) else { return };
-        let way = if turn.agreed_to.is_some() {
-            "on"
-        } else {
-            "off"
+    fn turn_connector_skill(&self, name: &str, turn: TurnConnectorSkill, cx: &mut Context<Self>) {
+        let way = match turn.agreed_to {
+            Some(_) => "on",
+            None => "off",
         };
-        let failed = format!("Couldn't turn {name} {way}");
-        let asked = link.ask(turn);
-        self.hub
-            .update(cx, |hub, cx| hub.report(asked, &failed, cx));
+        self.does(turn.said_as(format!("turn {name} {way}")), cx);
     }
 
     pub fn render_skill_dialog(

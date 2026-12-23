@@ -58,6 +58,7 @@ use gpui_kit::{
     component::input::{InputEvent, InputState},
     *,
 };
+use meh_client::acts::PressesInPanel;
 use meh_client::{
     drafts::Posted,
     files::{self, Linked, Opened},
@@ -163,6 +164,7 @@ pub struct Side {
     doing: Option<Button>,
     heard: Heard,
     terminal: Option<Entity<Terminal>>,
+    has_an_old_terminal: bool,
     screen: Option<Entity<Screen>>,
     on_screen: Vec<OnScreen>,
     following: Option<Task<()>>,
@@ -316,8 +318,10 @@ impl Shell {
     }
 
     fn side_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let open = self.side.terminal.take();
+        let open = self.side.terminal.as_ref();
+        let has_one = open.is_some();
         self.side.quiet = !open.is_some_and(|open| open.focus_handle(cx).is_focused(window));
+        self.side.has_an_old_terminal = has_one;
         self.load_trial(window, cx);
         self.ask_plugins(window, cx);
         self.ask_glances(window, cx);
@@ -331,14 +335,14 @@ impl Shell {
             self.side.following = None;
             return self.see_screens(&[], window, cx);
         }
-        let (Some(thread), Some(link)) = (self.side.thread, self.link(cx)) else {
+        let (Some(thread), Some(live)) = (self.side.thread, self.live(cx)) else {
             return;
         };
         if self.side.following.is_some() {
             return;
         }
         self.side.following = Some(cx.spawn_in(window, async move |shell, cx| {
-            let mut screens = link.follow_screens(thread);
+            let mut screens = live.screens(thread);
             while let Some(all) = screens.news.recv().await {
                 let seen = shell.update_in(cx, |shell, window, cx| {
                     shell.see_screens(&all, window, cx);
@@ -912,33 +916,28 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(thread), Some(link), Does::Action(action)) =
-            (self.side.thread, self.link(cx), button.does.clone())
-        else {
+        let (Some(thread), Does::Action(action)) = (self.side.thread, button.does.clone()) else {
             return;
         };
         if self.side.doing.is_some() {
             return;
         }
         self.side.doing = Some(button);
-        let asked = link.ask(UsePanel {
+        let asked = UsePanel {
             thread,
             panel: tool.to_owned(),
             action,
+        };
+        let presses = PressesInPanel { asked, said: None };
+        self.does_then(presses, window, cx, move |shell, done, window, cx| {
+            if shell.side.thread == Some(thread) {
+                if !matches!(done, Some(Ok(_))) || !shell.is_side_open() {
+                    shell.side.doing = None;
+                }
+                shell.ask_plugins(window, cx);
+            }
+            done.map_or(Ok(()), |done| done.map(drop))
         });
-        self.ask_either(asked, window, cx, move |shell, done, window, cx| {
-            if let Err(why) = &done {
-                shell.failed("Couldn't do that", why, cx);
-            }
-            if shell.side.thread != Some(thread) {
-                return;
-            }
-            if done.is_err() || !shell.is_side_open() {
-                shell.side.doing = None;
-            }
-            shell.ask_plugins(window, cx);
-        });
-        cx.notify();
     }
 
     fn show_side(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -974,9 +973,10 @@ impl Shell {
         if !self.kept.panel_open {
             return;
         }
-        let (Some(at), Some(link), Some(thread)) =
-            (self.side.tabs.at.clone(), self.link(cx), self.side.thread)
-        else {
+        let (Some(at), Some(thread)) = (self.side.tabs.at.clone(), self.side.thread) else {
+            return;
+        };
+        let (Some(link), Some(live)) = (self.link(cx), self.live(cx)) else {
             return;
         };
         match &at {
@@ -987,7 +987,7 @@ impl Shell {
                 let (by, id) = (by.clone(), id.clone());
                 let name = self.side.tabs.current().map(|tab| tab.name.clone());
                 let name = name.unwrap_or_default();
-                let screen = cx.new(|cx| Screen::new(link, thread, by, id, name, cx));
+                let screen = cx.new(|cx| Screen::new(live, thread, by, id, name, cx));
                 let points = |shell: &mut Self,
                               _: &Entity<Screen>,
                               Pointed(it): &Pointed,
@@ -1010,7 +1010,7 @@ impl Shell {
             Key::Page(url) => {
                 let lives_in = self.hub.read(cx).index.lives_in(thread);
                 let only_leads_out = lives_in != Some(HabitatKind::Worktree);
-                let page = Preview::new(link, thread, url, only_leads_out, window, cx);
+                let page = Preview::new(live, thread, url, only_leads_out, window, cx);
                 self.side.pages.insert(at, page);
             }
             Key::Block { seq, index } => {
@@ -1231,49 +1231,83 @@ impl Shell {
             }
             return;
         }
-        let asked = opening.within(|| {
-            let panel = tool.clone();
-            link.ask(UsePanel {
-                thread,
-                panel,
-                action,
-            })
-        });
-        let asked = self.leaves_the_draft_once_said(asked, said, |_| true, cx);
-        self.ask_either(asked, window, cx, move |shell, shown, window, cx| {
-            if shell.side.thread != Some(thread) || shell.side.tool().as_ref() != Some(&tool) {
-                return;
-            }
-            shell.side.waiting = false;
-            if let Ok(Shown {
-                toast: Some(toast), ..
-            }) = &shown
-            {
-                shell.done_unseen(toast.clone(), cx);
-            }
-            if !shell.is_side_open() {
-                return;
-            }
-            match shown {
-                Ok(shown) => {
-                    shell.side.trouble = None;
-                    opening.within(|| shell.set_view(shown.view, window, cx));
-                    shown_once_drawn(opening, window, cx);
-                }
-                Err(error) => {
-                    opening.failed(shell.hub.read(cx).fails_as());
-                    if shell.side.view.is_some() {
-                        shell.failed("Couldn't do that", &error, cx);
-                        if !is_a_look && shell.side.there == Some(true) {
-                            shell.show_tool(shell.side.looking.clone(), window, cx);
-                        }
-                    } else {
-                        shell.side.trouble = Some(sentence(&error));
+        let asked = UsePanel {
+            thread,
+            panel: tool.clone(),
+            action,
+        };
+        if is_a_look {
+            let asked = opening.within(|| link.tell(asked));
+            self.ask_either(asked, window, cx, move |shell, shown, window, cx| {
+                let is_there = shell.side.thread == Some(thread);
+                if is_there && shell.side.tool().as_ref() == Some(&tool) {
+                    let why = shown.as_ref().err().cloned();
+                    let is_told = shell.tool_shows(shown, opening, window, cx);
+                    if let Some(why) = why.filter(|_| !is_told && shell.is_side_open()) {
+                        shell.failed("Couldn't do that", &why, cx);
                     }
                 }
+            });
+            return cx.notify();
+        }
+        let presses = PressesInPanel { asked, said };
+        self.does_then(presses, window, cx, move |shell, shown, window, cx| {
+            let is_there = shell.side.thread == Some(thread);
+            let is_there = is_there && shell.side.tool().as_ref() == Some(&tool);
+            let Some(shown) = shown else {
+                shell.side.waiting &= !is_there;
+                return Ok(());
+            };
+            if !is_there {
+                return shown.map(drop);
             }
+            let not_done = shown.as_ref().err().cloned();
+            let shown = shown.map(|shown| (*shown).clone());
+            let shown = shown.map_err(|why| why.words());
+            let is_told = shell.tool_shows(shown, opening, window, cx);
+            let Some(why) = not_done.filter(|_| !is_told) else {
+                return Ok(());
+            };
+            if shell.is_side_open() && shell.side.there == Some(true) {
+                shell.show_tool(shell.side.looking.clone(), window, cx);
+            }
+            Err(why)
         });
-        cx.notify();
+    }
+
+    fn tool_shows(
+        &mut self,
+        shown: Result<Shown, String>,
+        opening: Opening,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.side.waiting = false;
+        if let Ok(Shown {
+            toast: Some(toast), ..
+        }) = &shown
+        {
+            self.done_unseen(toast.clone(), cx);
+        }
+        if !self.is_side_open() {
+            return false;
+        }
+        match shown {
+            Ok(shown) => {
+                self.side.trouble = None;
+                opening.within(|| self.set_view(shown.view, window, cx));
+                shown_once_drawn(opening, window, cx);
+                true
+            }
+            Err(why) => {
+                opening.failed(self.hub.read(cx).fails_as());
+                let has_none = self.side.view.is_none();
+                if has_none {
+                    self.side.trouble = Some(sentence(&why));
+                }
+                has_none
+            }
+        }
     }
 
     fn leaves_the_draft_once_said<T: 'static>(
@@ -1407,7 +1441,7 @@ impl Shell {
     }
 
     fn set_view(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(link), Some(worker)) = (self.link(cx), self.worker(cx)) else {
+        let (Some(live), Some(worker)) = (self.live(cx), self.worker(cx)) else {
             return;
         };
         if let View::Page { url: Some(url) } = &view
@@ -1417,10 +1451,11 @@ impl Shell {
             return self.shut_tab(&at, window, cx);
         }
         if let View::Terminal { terminal } = &view {
-            let open = self.side.terminal.as_ref();
+            let is_old = std::mem::take(&mut self.side.has_an_old_terminal);
+            let open = self.side.terminal.as_ref().filter(|_| !is_old);
             let same = open.is_some_and(|open| open.read(cx).id == *terminal);
             if !same {
-                let open = cx.new(|cx| Terminal::new(link, worker, terminal.clone(), cx));
+                let open = cx.new(|cx| Terminal::new(&live, worker, terminal.clone(), cx));
                 self.side.terminal = Some(open);
             }
             let opened = !same || self.side.view.is_none();

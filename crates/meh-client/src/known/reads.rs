@@ -4,6 +4,31 @@ use crate::{
     link::BoxFuture,
     provider_keys::{ends_of, what_models_depend_on},
 };
+use meh_link::api::connector_skills::GetConnectorSkill;
+use meh_link::api::connector_skills::GetConnectorSkillFile;
+use meh_link::api::devices::GetCloneFolders;
+use meh_link::api::devices::GetIndex;
+use meh_link::api::guide::GetGuideFile;
+use meh_link::api::guide::GetGuidePart;
+use meh_link::api::moving::CheckGateway;
+use meh_link::api::profiles::GetAccounts;
+use meh_link::api::projects::GetProjectOffers;
+use meh_link::api::projects::GetUnstarted;
+use meh_link::api::skills::GetProjectSkills;
+use meh_link::api::skills::GetSkill;
+use meh_link::api::skills::GetSkillFile;
+use meh_link::api::skills::GetThreadSkills;
+use meh_link::api::threads::GetThread;
+use meh_link::api::threads::ListEvents;
+use meh_link::api::threads::ListPanels;
+use meh_link::api::threads::ListScreens;
+use meh_link::api::threads::ListTurns;
+use meh_link::api::threads::LookInFolder;
+use meh_link::api::threads::ReadTurn;
+use meh_link::api::threads::SearchTitles;
+use meh_link::api::threads::WatchFolder;
+use meh_link::api::updates::GetBuildPart;
+use meh_link::api::updates::GetBuildsToJoin;
 use meh_link::{
     api::{
         Index,
@@ -111,9 +136,42 @@ known! {
         with it.thread;
 }
 
-impl Reads for GetAccountUser {}
-impl Reads for GetOffers {}
-impl Reads for GetActivity {}
-impl Reads for GetUsage {}
-impl Reads for ListThings {}
-impl Reads for ReadAccount {}
+macro_rules! reads {
+    ($($request:ident),* $(,)?) => {
+        $(impl Reads for $request {})*
+    };
+}
+
+reads!(
+    GetProjectOffers,
+    CheckGateway,
+    GetAccountUser,
+    GetAccounts,
+    GetActivity,
+    GetBuildPart,
+    GetBuildsToJoin,
+    GetCloneFolders,
+    GetConnectorSkill,
+    GetConnectorSkillFile,
+    GetGuideFile,
+    GetGuidePart,
+    GetIndex,
+    GetOffers,
+    GetProjectSkills,
+    GetSkill,
+    GetSkillFile,
+    GetThread,
+    GetThreadSkills,
+    GetUnstarted,
+    GetUsage,
+    ListEvents,
+    ListPanels,
+    ListScreens,
+    ListThings,
+    ListTurns,
+    LookInFolder,
+    ReadAccount,
+    ReadTurn,
+    SearchTitles,
+    WatchFolder,
+);

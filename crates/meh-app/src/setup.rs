@@ -32,6 +32,7 @@ use gpui_kit::{
     component::input::{InputEvent, InputState},
     *,
 };
+use meh_client::acts::{AddsProfiles, NotDone};
 use meh_client::{connectors, now_ms, reach::nobody_answers_at, words};
 use meh_desktop::{
     installer::Installer,
@@ -47,9 +48,7 @@ use meh_link::{
         devices::{DeviceState, GetIndex},
         extensions::OfferedExtension,
         profiles::{AddProfile, GetAccounts, ProfileSource, SignedInAccount},
-        projects::{
-            AddProject, AddProjectFrom, AddedProject, ProjectOffer, StartProject, UseProjectFolder,
-        },
+        projects::{AddProject, AddProjectFrom, ProjectOffer, StartProject, UseProjectFolder},
     },
     client::{self, Client, ClientError, Paired},
     habitat::{HabitatKind, is_signed_in_on},
@@ -602,17 +601,19 @@ impl Shell {
     }
 
     fn add_accounts(&mut self, new: Vec<AddProfile>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(link) = self.link(cx) else { return };
-        let asked = link.ask_each(new.clone());
-        self.ask_either(asked, window, cx, |shell, added, _, cx| {
-            if let Err(error) = added {
+        let adds = AddsProfiles(new.clone());
+        self.does_then(adds, window, cx, |shell, added, _, cx| {
+            if !matches!(added, Some(Ok(_))) {
                 shell.settling = None;
-                let again: Then = Rc::new(move |shell: &mut Self, window, cx| {
-                    shell.add_accounts(new.clone(), window, cx)
-                });
-                let what = "Couldn't add your accounts";
-                shell.failed_for_now(what, &error, Some(again), cx);
             }
+            let Some(Err(NotDone { problem, .. })) = added else {
+                return Ok(());
+            };
+            let again: Then = Rc::new(move |shell: &mut Self, window, cx| {
+                shell.add_accounts(new.clone(), window, cx)
+            });
+            shell.failed_for_now(problem.what, &problem.why, Some(again), cx);
+            Ok(())
         });
     }
 
@@ -944,6 +945,12 @@ impl Shell {
         cx.notify();
     }
 
+    pub(crate) fn setup_waits_no_more(&mut self) {
+        if let Some(setup) = &mut self.setup {
+            setup.waiting = false;
+        }
+    }
+
     pub fn pair_in(
         &mut self,
         system: Option<String>,
@@ -1126,7 +1133,6 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(link) = self.link(cx) else { return };
         if let Some(setup) = &mut self.setup {
             setup.waiting = true;
         }
@@ -1135,30 +1141,29 @@ impl Shell {
             _ => None,
         };
         let project = ProjectId::made_at(now_ms());
-        let asked = link.ask_again(AddProject { project, from });
-        let asked = async move {
-            match (asked.await, folder) {
-                (
-                    Err(ClientError::Refused {
-                        code: ErrorCode::NotARepository,
-                        message,
-                    }),
-                    Some((worker, path)),
-                ) => Ok(Err((worker, path, message))),
-                (added, _) => added.map(Ok),
-            }
-        };
-        self.ask_either(asked, window, cx, |shell, added, window, cx| match added {
-            Ok(Ok(AddedProject { project, .. })) => {
-                shell.leave_projects(Some(project), window, cx);
-            }
-            Ok(Err((worker, path, why))) => shell.look_for_new(worker, path, why, window, cx),
-            Err(error) => {
-                shell.setup_failed(error, cx);
-                if let Some(setup) = &shell.setup {
-                    setup.field.update(cx, |field, cx| field.focus(window, cx));
+        let adds = AddProject { project, from };
+        self.does_then(adds, window, cx, |shell, added, window, cx| {
+            let Some(added) = added else {
+                shell.setup_waits_no_more();
+                return Ok(());
+            };
+            let is_open = shell.setup.is_some();
+            match (added, folder) {
+                (Ok(added), _) => shell.leave_projects(Some(added.project), window, cx),
+                (Err(not_done), _) if !is_open => return Err(not_done),
+                (Err(not_done), Some((worker, path)))
+                    if not_done.code == Some(ErrorCode::NotARepository) =>
+                {
+                    shell.look_for_new(worker, path, not_done.why, window, cx);
+                }
+                (Err(not_done), _) => {
+                    shell.setup_failed(not_done.words(), cx);
+                    if let Some(setup) = &shell.setup {
+                        setup.field.update(cx, |field, cx| field.focus(window, cx));
+                    }
                 }
             }
+            Ok(())
         });
     }
 

@@ -9,6 +9,7 @@ use crate::{
     ui::{self, Hangs as _, Ring as _, Weight, busy, failed, field, text},
 };
 use gpui_kit::{component::input::InputState, *};
+use meh_client::acts::NotDone;
 use meh_client::{
     door::Door,
     harness::{By, CHATGPT, about},
@@ -328,7 +329,7 @@ impl Shell {
         let has_it = !is_known || hub.index.device(worker).presence(harness) == Presence::Here;
         let Some(adding) = self.adding() else { return };
         if !has_it && adding.how != How::Signing(By::Subscription) {
-            return self.install_agent(cx);
+            return self.install_agent(window, cx);
         }
         if let How::Here(at) = adding.how {
             if let Some(account) = adding.here.get(at).cloned() {
@@ -414,38 +415,59 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(link) = self.link(cx) else { return };
         let Some(id) = self.adding().map(|adding| adding.profile()) else {
             return;
         };
-        let group = self.setup.as_ref().and_then(|setup| setup.group.clone());
-        let asked = link.ask(AddProfile { id, group, from });
-        self.ask_either(
-            asked,
-            window,
-            cx,
-            move |shell, added, window, cx| match added {
-                Ok(id) if matches!(back, Stage::Provider(_)) => shell.picks_models(id, window, cx),
-                Ok(id) => shell.use_profile(id, window, cx),
-                Err(error) => shell.profile_failed(back, error, cx),
-            },
-        );
-        cx.notify();
+        let Some(setup) = &self.setup else { return };
+        let (setup, group) = (setup.id, setup.group.clone());
+        let adds = AddProfile { id, group, from };
+        self.does_then(adds, window, cx, move |shell, added, window, cx| {
+            if shell.adds_another(setup) {
+                return added.map_or(Ok(()), |added| added.map(drop));
+            }
+            match added {
+                Some(Ok(id)) if matches!(back, Stage::Provider(_)) => {
+                    shell.picks_models(*id, window, cx);
+                }
+                Some(Ok(id)) => shell.use_profile(*id, window, cx),
+                Some(Err(why)) => return shell.profile_wasnt_added(back, why, cx),
+                None => shell.goes_back_to(back, None, cx),
+            }
+            Ok(())
+        });
     }
 
-    fn install_agent(&mut self, cx: &mut Context<Self>) {
-        let Some(link) = self.link(cx) else { return };
+    fn adds_another(&self, setup: u64) -> bool {
+        self.setup.as_ref().is_some_and(|its| its.id != setup)
+    }
+
+    fn install_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(adding) = self.adding() else { return };
         adding.stage = Stage::Installing;
-        let (worker, harness) = (adding.worker, adding.harness);
-        let asked = link.ask(InstallAgent {
-            device: worker,
-            harness,
+        let (device, harness) = (adding.worker, adding.harness);
+        let Some(setup) = self.setup.as_ref().map(|setup| setup.id) else {
+            return;
+        };
+        let installs = InstallAgent { device, harness };
+        self.does_then(installs, window, cx, move |shell, asked, _, cx| {
+            let is_waiting = !shell.adds_another(setup)
+                && matches!(
+                    shell.adding(),
+                    Some(Adding {
+                        stage: Stage::Installing,
+                        ..
+                    })
+                );
+            match asked {
+                None if is_waiting => shell.goes_back_to(Stage::Kind, None, cx),
+                None => {}
+                Some(Err(why)) if is_waiting && !why.may_have_arrived => {
+                    return shell.profile_wasnt_added(Stage::Kind, why, cx);
+                }
+                Some(asked) => return asked.map(drop),
+            }
+            Ok(())
         });
-        self.hub.update(cx, |hub, cx| {
-            hub.report(asked, format!("Couldn't install {}", harness.name()), cx)
-        });
-        cx.notify();
     }
 
     pub fn agent_installed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -457,6 +479,7 @@ impl Shell {
 
     fn continue_with_chatgpt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(link) = self.link(cx) else { return };
+        let hub = self.hub.clone();
         let Some(adding) = self.adding() else { return };
         let again = adding.again;
         let waiting = cx.spawn_in(window, async move |shell, cx| {
@@ -465,12 +488,17 @@ impl Shell {
             let work = async {
                 let door = link.run(async { Ok(Door::open().await) }).await;
                 let door = door.map_err(say)?.map_err(lost)?;
-                let started = link.ask(StartChatGptSignIn {
+                let starts = StartChatGptSignIn {
                     redirect: door.redirect(),
                     profile: again,
-                });
-                let started = started.await;
-                let page = started.map_err(say)?.url;
+                };
+                let doing = hub.update(cx, |hub, cx| hub.does(starts, cx));
+                let started = doing.ended().await;
+                doing.is_heard();
+                let Some(started) = started else {
+                    return Ok(None);
+                };
+                let page = started.map_err(|why| why.words())?.url.clone();
                 let asked = page.clone();
                 let _ = shell.update_in(cx, |shell, _, cx| {
                     cx.open_url(&page);
@@ -485,11 +513,12 @@ impl Shell {
                 });
                 let back = link.run(async move { Ok(door.answer_to(&asked).await) });
                 let back = back.while_its_wanted().await;
-                back.map_err(say)?.map_err(lost)
+                back.map_err(say)?.map(Some).map_err(lost)
             };
             let back = work.await;
             let _ = shell.update_in(cx, |shell, window, cx| match back {
-                Ok(back) => shell.back_from_chatgpt(back, window, cx),
+                Ok(Some(back)) => shell.back_from_chatgpt(back, window, cx),
+                Ok(None) => shell.goes_back_to(Stage::Kind, None, cx),
                 Err(error) => shell.profile_failed(Stage::Kind, error, cx),
             });
         });
@@ -506,40 +535,62 @@ impl Shell {
     }
 
     fn back_from_chatgpt(&mut self, back: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(link) = self.link(cx) else { return };
         let is_first = !setup::uses_chatgpt(&self.hub.read(cx).index.state);
-        let group = self.setup.as_ref().and_then(|setup| setup.group.clone());
+        let Some(setup) = &self.setup else { return };
+        let (setup, group) = (setup.id, setup.group.clone());
         let Some(adding) = self.adding() else { return };
         adding.stage = Stage::Checking;
-        let asked = link.ask(FinishChatGptSignIn {
+        let finishes = FinishChatGptSignIn {
             back: Hidden(back),
             device: adding.worker,
             profile: adding.profile(),
             group,
-        });
-        self.ask_either(
-            asked,
-            window,
-            cx,
-            move |shell, profile, window, cx| match profile {
-                Ok(id) => {
-                    shell.use_profile(id, window, cx);
+        };
+        self.does_then(finishes, window, cx, move |shell, profile, window, cx| {
+            if shell.adds_another(setup) {
+                return profile.map_or(Ok(()), |profile| profile.map(drop));
+            }
+            match profile {
+                None => shell.goes_back_to(Stage::Kind, None, cx),
+                Some(Ok(id)) => {
+                    shell.use_profile(*id, window, cx);
                     if is_first {
                         shell.say_chatgpt_pays(window, cx);
                     }
                 }
-                Err(error) => shell.profile_failed(Stage::Kind, error, cx),
-            },
-        );
-        cx.notify();
+                Some(Err(why)) => return shell.profile_wasnt_added(Stage::Kind, why, cx),
+            }
+            Ok(())
+        });
+    }
+
+    fn profile_wasnt_added(
+        &mut self,
+        back: Stage,
+        why: NotDone,
+        cx: &mut Context<Self>,
+    ) -> Result<(), NotDone> {
+        if self.adding().is_none() {
+            return Err(why);
+        }
+        self.profile_failed(back, why.words(), cx);
+        Ok(())
     }
 
     fn profile_failed(&mut self, back: Stage, error: String, cx: &mut Context<Self>) {
+        self.goes_back_to(back, Some(error), cx);
+    }
+
+    pub(super) fn asks_which_again(&mut self, cx: &mut Context<Self>) {
+        self.goes_back_to(Stage::Kind, None, cx);
+    }
+
+    fn goes_back_to(&mut self, back: Stage, trouble: Option<String>, cx: &mut Context<Self>) {
         if let Some(adding) = self.adding() {
             adding.stage = back;
         }
         if let Some(setup) = &mut self.setup {
-            (setup.waiting, setup.trouble) = (false, Some(error));
+            (setup.waiting, setup.trouble) = (false, trouble);
         }
         cx.notify();
     }

@@ -357,7 +357,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let set = move |part: fn(Option<String>) -> SetupPart| {
-            move |shell: &mut Self, value: String, cx: &mut Context<Self>| {
+            move |shell: &mut Self, value: String, _: &mut Window, cx: &mut Context<Self>| {
                 let part = part((!value.is_empty()).then_some(value));
                 shell.change(Change::SetUpWorktrees { project: id, part }, cx);
             }

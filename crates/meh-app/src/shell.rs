@@ -34,6 +34,8 @@ use crate::{
 use coming::{By, Coming};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use meh_client::acts::{Act, Ended, NotDone};
+use meh_client::live::Live;
 use meh_client::{
     agents::turning_on,
     asks::how_to_resume,
@@ -42,7 +44,7 @@ use meh_client::{
     compose, connectors,
     conversation::{Around, Waiting, Wants},
     extensions,
-    link::{Asked, Link},
+    link::Link,
     notes,
     pleasantries::{Moment, say},
     said::{self, BlockRef},
@@ -484,6 +486,9 @@ impl Shell {
         shell.focus.focus(window, cx);
         shell.see_if_its_front(window, cx);
         shell.hub_changed(window, cx);
+        for problem in shell.hub.update(cx, |hub, _| hub.takes_untold()) {
+            shell.show_problem(&problem, cx);
+        }
         shell
     }
 
@@ -543,6 +548,10 @@ impl Shell {
         self.hub.read(cx).link.clone()
     }
 
+    pub fn live(&self, cx: &App) -> Option<Live> {
+        self.hub.read(cx).board.live()
+    }
+
     pub fn tell(&self, told: impl Into<ToThread>, cx: &mut Context<Self>) {
         self.hub.update(cx, |hub, cx| hub.tell(told, cx));
     }
@@ -565,23 +574,46 @@ impl Shell {
         }
     }
 
-    pub fn ask<T: Send + 'static>(
+    pub fn does<A: Act>(&self, act: A, cx: &mut Context<Self>) {
+        self.hub.update(cx, |hub, cx| drop(hub.does(act, cx)));
+    }
+
+    pub fn does_then<A: Act>(
         &self,
-        asked: Asked<T>,
-        what: &'static str,
+        act: A,
         window: &Window,
         cx: &mut Context<Self>,
-        then: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
+        then: impl FnOnce(
+            &mut Self,
+            Option<Ended<A::Answer>>,
+            &mut Window,
+            &mut Context<Self>,
+        ) -> Result<(), NotDone>
+        + 'static,
     ) {
-        self.ask_either(
-            asked,
-            window,
-            cx,
-            move |shell, answer, window, cx| match answer {
-                Ok(answer) => then(shell, answer, window, cx),
-                Err(error) => shell.failed(what, &error, cx),
-            },
-        );
+        let doing = self.hub.update(cx, |hub, cx| hub.does(act, cx));
+        cx.spawn_in(window, async move |shell, cx| {
+            let ended = doing.ended().await;
+            let heard = shell.update_in(cx, |shell, window, cx| {
+                cx.notify();
+                then(shell, ended, window, cx)
+            });
+            if matches!(heard, Ok(Ok(()))) {
+                doing.is_heard();
+            }
+        })
+        .detach();
+    }
+
+    pub fn stops<A: Act>(&self, which: impl Fn(&A) -> bool, cx: &mut Context<Self>) {
+        self.hub.update(cx, |hub, cx| {
+            hub.board.stops(which);
+            cx.notify();
+        });
+    }
+
+    pub fn is_doing<A: Act>(&self, which: impl Fn(&A) -> bool, cx: &App) -> bool {
+        self.hub.read(cx).board.is_doing(which)
     }
 
     pub fn ask_either<T: 'static>(
@@ -1176,12 +1208,14 @@ impl Shell {
         let Some((block, asked)) = self.page.read(cx).bytes(at) else {
             return;
         };
-        self.ask(
+        self.ask_either(
             asked,
-            "Couldn't get that",
             window,
             cx,
-            move |shell, bytes, window, cx| then(shell, block, bytes, window, cx),
+            move |shell, bytes, window, cx| match bytes {
+                Ok(bytes) => then(shell, block, bytes, window, cx),
+                Err(why) => shell.failed("Couldn't get that", &why, cx),
+            },
         );
     }
 

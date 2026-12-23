@@ -24,6 +24,7 @@ use meh_link::{
     shared::ExportTo,
 };
 use meh_proto::extension::{ExtensionId, ours_in};
+use std::rc::Rc;
 
 const HIDDEN: &str = "••••••••";
 const SENDS_THREADS: &str = "sends-threads";
@@ -34,6 +35,7 @@ pub struct Unsent {
     chose: Option<To>,
     ended: Option<String>,
     draft: Draft,
+    asked: Option<Rc<()>>,
     refused: Option<(Typed, String)>,
     test: Option<TestReport>,
     tested: Option<String>,
@@ -355,8 +357,8 @@ impl Shell {
         let row = Row::new(name)
             .refused(refused.is_some())
             .detail(refused.clone().unwrap_or_else(|| usual.to_owned()));
-        let save = move |shell: &mut Self, now: String, cx: &mut Context<Self>| {
-            shell.typed_export(typed, now, cx);
+        let save = move |shell: &mut Self, now, window: &mut Window, cx: &mut Context<Self>| {
+            shell.typed_export(typed, now, window, cx);
         };
         let field = self.saved_field(key, value, placeholder, save, window, cx);
         self.field_row(
@@ -369,7 +371,7 @@ impl Shell {
         )
     }
 
-    fn typed_export(&mut self, typed: Typed, now: String, cx: &mut Context<Self>) {
+    fn typed_export(&mut self, typed: Typed, now: String, window: &Window, cx: &mut Context<Self>) {
         let had = self.you_typed(cx);
         let unsent = &mut self.fields.your_threads;
         unsent.refused = None;
@@ -385,26 +387,28 @@ impl Shell {
             }
         };
         let Some(asks) = asks else {
-            if had.is_some() && typed != Typed::Header {
-                self.change(RemoveExport::default(), cx);
+            if typed != Typed::Header {
+                unsent.asked = None;
+                match had {
+                    Some(_) => self.change(RemoveExport::default(), cx),
+                    None => self.stops(|_: &SetExport| true, cx),
+                }
             }
             return;
         };
-        let Some(link) = self.link(cx) else { return };
-        let asked = link.ask(asks);
-        cx.spawn(async move |shell, cx| {
-            let answer = asked.await;
-            let _ = shell.update(cx, |shell, cx| {
-                let why = answer.map_err(|error| shell.hub.read(cx).why(&error));
-                let unsent = &mut shell.fields.your_threads;
-                match why {
-                    Ok(()) => unsent.draft = Draft::default(),
-                    Err(why) => unsent.refused = Some((typed, why)),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        let mine = Rc::new(());
+        unsent.asked = Some(mine.clone());
+        self.does_then(asks, window, cx, move |shell, answer, _, _| {
+            let unsent = &mut shell.fields.your_threads;
+            let is_last = unsent.asked.take_if(|its| Rc::ptr_eq(its, &mine)).is_some();
+            match answer {
+                None if is_last => unsent.draft = Draft::default(),
+                None => {}
+                Some(Ok(_)) => unsent.draft = Draft::default(),
+                Some(Err(why)) => unsent.refused = Some((typed, why.words())),
+            }
+            Ok(())
+        });
     }
 
     fn sends(&mut self, to: To, window: &mut Window, cx: &mut Context<Self>) {
@@ -460,15 +464,17 @@ impl Shell {
         unsent.tested = goes_to.as_ref().map(GoesTo::mark);
         unsent.test = Some(TestReport::Sending);
         cx.notify();
-        let Some(link) = self.link(cx) else { return };
-        let asked = link.ask(TryExport {});
-        self.ask_either(asked, window, cx, |shell, answer, _, _| {
-            if let Some(test @ TestReport::Sending) = &mut shell.fields.your_threads.test {
-                *test = TestReport::Done(match answer {
-                    Ok(()) => format!("Arrived at {}.", words::clock(meh_client::now_ms())),
-                    Err(why) => sentence(&why),
+        self.does_then(TryExport {}, window, cx, |shell, answer, _, _| {
+            let test = &mut shell.fields.your_threads.test;
+            if matches!(test, Some(TestReport::Sending)) {
+                *test = answer.map(|answer| {
+                    TestReport::Done(match answer {
+                        Ok(_) => format!("Arrived at {}.", words::clock(meh_client::now_ms())),
+                        Err(why) => sentence(&why.words()),
+                    })
                 });
             }
+            Ok(())
         });
     }
 }

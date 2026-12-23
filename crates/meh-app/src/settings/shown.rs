@@ -151,10 +151,6 @@ impl Shell {
         self.fields.shown.offers.now(&OffersFor(is_for))
     }
 
-    pub(super) fn asks_for_offers_again(&self) {
-        self.fields.shown.offers.asks_again();
-    }
-
     pub(super) fn page_of_connector(&self, connector: Whose) -> Option<Arc<ConnectorPage>> {
         let shown = &self.fields.shown;
         let _ = shown.tools.now(&GetConnectorTools { connector });
@@ -168,9 +164,5 @@ impl Shell {
 
     pub fn offered_extensions(&self) -> Shows<OfferedExtensions> {
         self.fields.shown.extensions.now(&GetOfferedExtensions {})
-    }
-
-    pub(super) fn asks_for_extensions_again(&self) {
-        self.fields.shown.extensions.asks_again();
     }
 }

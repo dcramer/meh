@@ -14,6 +14,8 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     *,
 };
+use meh_link::api::Hidden;
+use meh_link::api::members::TypeCode;
 use meh_link::api::members::Waiting;
 use meh_proto::id::DeviceId;
 
@@ -109,16 +111,24 @@ impl Shell {
         };
         (letting.is_sent, letting.trouble) = (true, None);
         let device = letting.device;
-        let Some(link) = self.link(cx) else { return };
-        let sent = link.accept_code(code.reveal().to_owned(), Some(device));
-        self.ask_either(sent, window, cx, move |shell, accepted, window, cx| {
+        let types = TypeCode {
+            code: Hidden(code.reveal().to_owned()),
+            device: Some(device),
+        };
+        self.does_then(types, window, cx, move |shell, accepted, window, cx| {
             let letting = shell.letting_in.as_mut();
-            if let Err(why) = accepted
-                && let Some(letting) = letting.filter(|it| it.device == device)
-            {
-                (letting.is_sent, letting.trouble) = (false, Some(why));
-                code_boxes::clear(&letting.field, window, cx);
-            }
+            let letting = letting.filter(|it| it.device == device);
+            let Some(accepted) = accepted else {
+                if let Some(letting) = letting {
+                    letting.is_sent = false;
+                }
+                return Ok(());
+            };
+            let Err(why) = accepted else { return Ok(()) };
+            let letting = letting.ok_or_else(|| why.clone())?;
+            (letting.is_sent, letting.trouble) = (false, Some(why.words()));
+            code_boxes::clear(&letting.field, window, cx);
+            Ok(())
         });
     }
 
@@ -173,7 +183,7 @@ impl Shell {
                 ));
                 let not_mine = button("not-mine", "Not mine", Weight::Plain).on_click(cx.listener(
                     move |shell, _, _, cx| {
-                        shell.hub.update(cx, |hub, _| hub.turn_away(device));
+                        shell.hub.update(cx, |hub, cx| hub.turn_away(device, cx));
                     },
                 ));
                 let buttons = div().flex().gap(px(6.)).child(approve).child(not_mine);

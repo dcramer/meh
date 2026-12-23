@@ -4,6 +4,7 @@ use crate::{
     shell::Shell,
 };
 use gpui_kit::*;
+use meh_client::acts::InWords as _;
 use meh_client::known::Fresh;
 use meh_link::api::extensions::{
     AddExtension, ExtensionFrom, OfferedExtension, OfferedExtensions, Yours,
@@ -90,11 +91,9 @@ pub fn updates(known: &OfferedExtensions, kept: &BTreeMap<String, Kept>) -> Vec<
 
 impl Shell {
     pub fn take_offers(&mut self, all: Vec<OfferedExtension>, take: Take, cx: &mut Context<Self>) {
-        let Some(link) = self.link(cx) else {
-            return;
-        };
         let ids: Vec<_> = all.iter().map(|offer| offer.extension.clone()).collect();
         self.fields.extensions.begins(&ids, take);
+        let hub = self.hub.clone();
         cx.spawn(async move |shell, cx| {
             for offer in all {
                 let (extension, mark) = (offer.extension.clone(), offer.mark);
@@ -102,23 +101,24 @@ impl Shell {
                     Take::Add => ("add", ExtensionFrom::Offer { extension, mark }),
                     Take::Update => ("update", ExtensionFrom::Update { extension, mark }),
                 };
-                let extension = offer.extension;
-                if let Err(error) = link.ask(AddExtension { from }).await {
-                    let what = format!("Couldn't {what} {}", offer.name);
-                    let _ = shell.update(cx, |shell, cx| {
-                        let why = shell.hub.read(cx).why(&error);
-                        if matches!(take, Take::Add)
-                            && shell.couldnt_add_in_dialog(&extension, &why, cx)
-                        {
-                            return;
-                        }
-                        shell.failed(what, &why, cx);
-                    });
+                let adds = AddExtension { from }.said_as(format!("{what} {}", offer.name));
+                let doing = hub.update(cx, |hub, cx| hub.does(adds, cx));
+                let not_done = match doing.ended().await {
+                    Some(Ok(_)) => continue,
+                    Some(Err(not_done)) => not_done,
+                    None => break,
+                };
+                let is_shown = shell.update(cx, |shell, cx| {
+                    let why = not_done.words();
+                    matches!(take, Take::Add)
+                        && shell.couldnt_add_in_dialog(&offer.extension, &why, cx)
+                });
+                if is_shown.unwrap_or(false) {
+                    doing.is_heard();
                 }
             }
             let _ = shell.update(cx, |shell, cx| {
                 shell.fields.extensions.ends(&ids);
-                shell.asks_for_extensions_again();
                 cx.notify();
             });
         })

@@ -18,7 +18,7 @@ use meh_extensions::{Account, Ask, Destination, Drawn, Extension, InAccount, OfA
 use meh_link::{
     api::{
         Index,
-        exports::{EndDestination, RemoveExport, SendThreadsTo},
+        exports::{EndDestination, RemoveExport, SendThreadsTo, SetExport},
         extensions::{AccountAnswer, GetAccountUser, ReadAccount, WriteToAccount, Written},
     },
     client::ClientError,
@@ -570,7 +570,7 @@ impl Asker {
             url,
             body,
         };
-        let answer = self.link.ask(asked).await;
+        let answer = self.link.tell(asked).await;
         self.did.lock().unwrap().posted(self.click, &answer);
         match answer {
             Ok(Written::Answered { status, json }) => Ok(json!({"status": status, "json": json})),
@@ -601,16 +601,16 @@ impl Asker {
                     value: to.value,
                     click,
                 };
-                self.link.ask(asked).await
+                self.link.tell(asked).await
             }
-            None if self.off_is_for_all => self.link.ask(RemoveExport { click }).await,
+            None if self.off_is_for_all => self.link.tell(RemoveExport { click }).await,
             None => {
                 let asked = EndDestination {
                     extension,
                     drawn_for,
                     click,
                 };
-                self.link.ask(asked).await
+                self.link.tell(asked).await
             }
         };
         self.did.lock().unwrap().chose(sent, &answer);
@@ -875,6 +875,7 @@ impl Shell {
             let (may_have_changed, has_posted) =
                 (done.may_have_changed_something(), done.post != Asked::No);
             let may_have_worked = done.may_have_worked().map(str::to_owned);
+            let has_chosen = matches!(done.choice, Asked::Done | Asked::MayHaveWorked(_));
             let now = done.told.filter(|_| is_here);
             let picked_off = matches!(now, Some(None));
             if let Some(now) = now {
@@ -903,6 +904,9 @@ impl Shell {
                 (Some(why), _) => shell.failed("That may have worked", &why, cx),
                 (_, Err(why)) => shell.failed("Couldn't do that", &why, cx),
                 (_, Ok(())) => {}
+            }
+            if has_chosen {
+                shell.stops(|_: &SetExport| true, cx);
             }
             if picked_off && in_general {
                 shell.threads_go_nowhere_now(went_to, window, cx);

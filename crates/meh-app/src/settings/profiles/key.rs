@@ -3,12 +3,13 @@ use crate::{
     groups::Grouped,
     look::look,
     names::Named as _,
-    over::{Answer, Wait, then},
+    over::{Answer, then},
     rows::{Head, Row, group, needs_you, section},
     shell::{At, Shell},
     ui::{self, Weight},
 };
 use gpui_kit::*;
+use meh_client::acts::InWords as _;
 use meh_client::{
     provider_keys::{
         self, KeysAgent, ProviderOff, how_many_on, turning_agent, turning_provider_on,
@@ -195,10 +196,7 @@ impl Shell {
         let group = profile.group.clone();
         self.ask_for_secret(
             title,
-            move |shell, typed, _, cx| {
-                let Some(link) = shell.link(cx) else {
-                    return Answer::Done;
-                };
+            move |_, typed, _, _| {
                 let from = ProfileSource::Provider {
                     provider: provider.clone(),
                     key: Hidden(typed),
@@ -206,12 +204,7 @@ impl Shell {
                     agents: [].into(),
                 };
                 let group = group.clone();
-                let asked = link.ask(AddProfile { id, group, from });
-                Answer::Waits(Wait {
-                    on: Box::pin(async move { asked.await.map(drop) }),
-                    to: "replace it".into(),
-                    then: then(|_, _, _| {}),
-                })
+                Answer::does(AddProfile { id, group, from }.said_as("replace it"))
             },
             window,
             cx,

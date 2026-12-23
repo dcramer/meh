@@ -12,14 +12,11 @@ use alacritty_terminal::{
     vte::ansi::{Color, NamedColor, Processor, Rgb},
 };
 use gpui_kit::*;
-use meh_client::link::{Following, Link};
-use meh_link::{
-    api::{
-        Endpoint,
-        terminals::{ResizeTerminal, TerminalNews, TypeInTerminal},
-    },
-    pairing::Bytes,
+use meh_client::{
+    link::Following,
+    live::{self, Keys, Live},
 };
+use meh_link::api::terminals::TerminalNews;
 use meh_proto::id::DeviceId;
 use std::{cell::RefCell, rc::Rc};
 
@@ -56,8 +53,7 @@ impl EventListener for Asked {
 }
 
 pub struct Terminal {
-    link: Link,
-    device: DeviceId,
+    keys: Keys,
     pub id: String,
     term: Term<Asked>,
     parser: Processor,
@@ -80,9 +76,9 @@ impl Focusable for Terminal {
 }
 
 impl Terminal {
-    pub fn new(link: Link, device: DeviceId, id: String, cx: &mut Context<Self>) -> Self {
-        let following = link.follow_terminal(device, id.clone());
-        let following = cx.spawn(async move |terminal, cx| follow(following, terminal, cx).await);
+    pub fn new(live: &Live, device: DeviceId, id: String, cx: &mut Context<Self>) -> Self {
+        let live::Terminal { news, keys } = live.terminal(device, id.clone());
+        let following = cx.spawn(async move |terminal, cx| follow(news, terminal, cx).await);
         let asked = Asked::default();
         let dims = Dims {
             rows: 24,
@@ -93,8 +89,7 @@ impl Terminal {
             ..Config::default()
         };
         Self {
-            link,
-            device,
+            keys,
             id,
             term: Term::new(config, &dims, asked.clone()),
             parser: Processor::new(),
@@ -117,6 +112,7 @@ impl Terminal {
             TerminalNews::Offline => return,
             TerminalNews::Closed => {
                 self.closed = true;
+                self.keys.are_over();
                 return cx.notify();
             }
         };
@@ -133,16 +129,7 @@ impl Terminal {
     }
 
     fn write(&self, bytes: Vec<u8>) {
-        self.ask(TypeInTerminal {
-            device: self.device,
-            terminal: self.id.clone(),
-            bytes: Bytes(bytes),
-        });
-    }
-
-    fn ask(&self, asked: impl Endpoint<Answer = ()>) {
-        let asked = self.link.ask(asked);
-        self.link.spawn(async move { drop(asked.await) });
+        self.keys.types(bytes);
     }
 
     fn typed(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
@@ -156,12 +143,8 @@ impl Terminal {
     fn tell_size(&mut self) {
         if self.sent != Some(self.dims) {
             self.sent = Some(self.dims);
-            self.ask(ResizeTerminal {
-                device: self.device,
-                terminal: self.id.clone(),
-                rows: self.dims.rows as u16,
-                columns: self.dims.columns as u16,
-            });
+            self.keys
+                .is_now(self.dims.rows as u16, self.dims.columns as u16);
         }
     }
 

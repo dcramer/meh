@@ -1,23 +1,22 @@
-use crate::copies::TURNS_AT_FIRST;
+use crate::{copies::TURNS_AT_FIRST, known::Reads};
 use meh_link::{
     api::{
-        Endpoint, ErrorCode, Frame, Hidden, Index, News, OnScreen, SkillsThere, ThreadNews,
-        WantSkills, Whose,
+        Endpoint, ErrorCode, Frame, Index, News, OnScreen, SkillsThere, ThreadNews, WantSkills,
+        Whose,
         devices::{FollowNews, GetIndex},
         endpoint::File,
         extensions::{GetDrawing, GetExtensionPackage},
         files::{About, GetFile},
         icons::GetIcon,
-        members::{Leave, MakeCode, NewCode, TypeCode},
+        members::Leave,
         screen::FollowScreen,
-        skills::{CheckSkills, GetProjectSkills, GetThreadSkills, On, UpdateSkills},
+        skills::{GetProjectSkills, GetThreadSkills, On},
         terminals::{FollowTerminal, TerminalNews},
         threads::{FollowThread, ListScreens, SearchThreads},
     },
     client::{Client, ClientError, Coming, Paired},
     icons::sum_of,
     keys::DeviceKey,
-    pairing::DeviceKind,
     search::Results,
     shared::State,
 };
@@ -43,6 +42,8 @@ const FRAMES_WAITING: usize = 2;
 
 mod absence;
 mod fake;
+#[cfg(test)]
+pub(crate) mod says;
 mod surroundings;
 
 use absence::Absence;
@@ -52,6 +53,16 @@ pub use meh_link::client::Patience;
 pub fn needs_a_newer_mehd(gateway: &str) -> String {
     let gateway = gateway.to_owned();
     ClientError::OlderGateway { gateway }.to_string()
+}
+
+fn name_an_older_one(error: ClientError, at: &Paired) -> ClientError {
+    match error {
+        ClientError::Refused {
+            code: ErrorCode::UnknownRequest,
+            ..
+        } => name_an_older_gateway(error, at),
+        error => error,
+    }
 }
 
 fn name_an_older_gateway(error: ClientError, at: &Paired) -> ClientError {
@@ -120,6 +131,13 @@ impl Peer {
                 let value = fake.ask(E::NAME, body).await?;
                 serde_json::from_value(value).map_err(|e| ClientError::Unreadable(e.to_string()))
             }
+        }
+    }
+
+    async fn ask_once<E: Endpoint>(&self, asked: E) -> Result<E::Answer> {
+        match self {
+            Self::Remote(client) => client.ask_once(asked).await,
+            Self::Fake(_) => self.ask(asked).await,
         }
     }
 
@@ -371,6 +389,10 @@ impl Link {
         self.runtime.spawn(work);
     }
 
+    pub(crate) fn starts(&self, work: impl Future<Output = ()> + Send + 'static) -> AbortHandle {
+        self.runtime.spawn(work).abort_handle()
+    }
+
     fn device(&self) -> DeviceId {
         self.paired().device
     }
@@ -573,17 +595,19 @@ impl Link {
         Asked(self.runtime.spawn(work.in_current_span()))
     }
 
-    pub fn ask<E: Endpoint>(&self, asked: E) -> Asked<E::Answer> {
+    pub fn ask<E: Reads>(&self, asked: E) -> Asked<E::Answer> {
         let peer = self.peer.clone();
         self.run(async move {
             let answer = peer.ask(asked).await;
-            answer.map_err(|error| match error {
-                ClientError::Refused {
-                    code: ErrorCode::UnknownRequest,
-                    ..
-                } => name_an_older_gateway(error, peer.paired()),
-                error => error,
-            })
+            answer.map_err(|error| name_an_older_one(error, peer.paired()))
+        })
+    }
+
+    pub fn tell<E: Endpoint>(&self, asked: E) -> Asked<E::Answer> {
+        let peer = self.peer.clone();
+        self.run(async move {
+            let answer = peer.ask_once(asked).await;
+            answer.map_err(|error| name_an_older_one(error, peer.paired()))
         })
     }
 
@@ -597,39 +621,8 @@ impl Link {
         self.run(async move { peer.ask(asked).await.map(drop) })
     }
 
-    pub fn set_now(&self, asked: impl Endpoint<Answer = ()> + Clone) -> Asked<()> {
-        self.ask_again(asked)
-    }
-
-    pub fn ask_each<E: Endpoint>(&self, all: Vec<E>) -> Asked<Vec<E::Answer>> {
-        let peer = self.peer.clone();
-        self.run(async move {
-            let mut answers = vec![];
-            for asked in all {
-                let answer = peer.ask(asked).await;
-                let answer = answer.map_err(|error| name_an_older_gateway(error, peer.paired()));
-                answers.push(answer?);
-            }
-            Ok(answers)
-        })
-    }
-
     pub fn index(&self) -> Asked<Index> {
         self.ask(GetIndex {})
-    }
-
-    pub fn new_code(&self) -> Asked<NewCode> {
-        self.ask(MakeCode::default())
-    }
-
-    pub fn new_code_for(&self, kind: DeviceKind) -> Asked<NewCode> {
-        let kind = Some(kind);
-        self.ask(MakeCode { kind })
-    }
-
-    pub fn accept_code(&self, code: String, device: Option<DeviceId>) -> Asked<()> {
-        let code = Hidden(code);
-        self.ask(TypeCode { code, device })
     }
 
     pub fn follow_screens(&self, thread: ThreadId) -> Following<Vec<OnScreen>> {
@@ -714,14 +707,6 @@ impl Link {
                 wait,
             }),
         }
-    }
-
-    pub fn check_skills(&self, repository: Option<String>) -> Asked<()> {
-        self.ask(CheckSkills { repository })
-    }
-
-    pub fn update_skills(&self, repository: String, to: String) -> Asked<()> {
-        self.ask(UpdateSkills { repository, to })
     }
 
     pub fn icon(&self, sum: String) -> Asked<Vec<u8>> {

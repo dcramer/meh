@@ -1,7 +1,9 @@
 mod beside;
+mod does;
 pub(crate) mod kept_index;
 
 use crate::{
+    acts::{Acts, may_have_arrived},
     answers::{self, Answer, Answers, Writing},
     cache::Cache,
     changes::{Change, Shown},
@@ -11,6 +13,7 @@ use crate::{
     drawings::{Drawings, Pictures},
     known::{self, Knowable, Showing, Store, Told},
     link::{Link, needs_a_newer_mehd},
+    live::Writers,
     now_ms,
     outbox::{self, Errand, Gone, Outbox, Outcome, Row, To},
     queue::{self, By, Queue, Waiting, Went, is_an_older_gateways},
@@ -24,6 +27,7 @@ pub use kept_index::KeptIndex;
 use meh_link::{
     api::{
         ErrorCode, News, StartThread,
+        exports::SetExport,
         notifications::{ClearNotifications, ReadNotifications, SeeNotifications},
         read_with,
         threads::{AnswerQuestion, GetThread, ReadThread, ThreadsFound},
@@ -40,7 +44,13 @@ use meh_proto::{
     id::{EditId, FileId, MessageId, ProjectId, ThreadId},
 };
 use serde::Serialize;
-use std::{collections::BTreeSet, io, path::Path, time::Duration};
+use std::{
+    collections::BTreeSet,
+    io,
+    path::Path,
+    sync::{Arc, atomic::AtomicU64},
+    time::Duration,
+};
 use tokio::sync::{
     mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
     oneshot,
@@ -136,6 +146,9 @@ pub struct Board {
     beside: Beside,
     drawings: Drawings,
     stopping: BTreeSet<ThreadId>,
+    acts: Acts,
+    gateways: Arc<AtomicU64>,
+    writers: Writers,
 }
 
 fn may_change_skills(news: &News) -> bool {
@@ -165,6 +178,9 @@ enum What {
     AsksAgain(ThreadId),
     Drawing(String, Result<Vec<u8>, ClientError>),
     Notice(Box<Notice>),
+    OpensPage(does::Which, String),
+    Acted(does::Acted),
+    Unheard(u64, Box<Problem>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -196,6 +212,7 @@ pub enum Notice {
     NotAnswered(Answer, Problem),
     SettingsAreBack,
     Drawings(Pictures),
+    Opens(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -276,6 +293,9 @@ impl Board {
             beside: Beside::default(),
             drawings,
             stopping: BTreeSet::new(),
+            acts: Acts::default(),
+            gateways: Arc::default(),
+            writers: Writers::default(),
         };
         (board, happened)
     }
@@ -315,6 +335,9 @@ impl Board {
     fn wants_set(&mut self, wanted: Wanted, by: By) {
         if self.link.is_none() || !self.queue.takes(by) {
             return;
+        }
+        if matches!(wanted, Wanted::RemoveExport(_)) {
+            self.stops(|_: &SetExport| true);
         }
         let wanted = self.as_someone_saw(wanted);
         self.waits(Change::Settings(wanted), by, None);
@@ -501,11 +524,7 @@ impl Board {
 
     fn why_not_answered(&self, error: &ClientError) -> String {
         let why = self.why(error);
-        let may_be_there = match error {
-            ClientError::Refused { code, .. } => *code == ErrorCode::TooSlow,
-            error => error.may_have_arrived(),
-        };
-        match may_be_there {
+        match may_have_arrived(error) {
             true => format!("{why}. It may have arrived"),
             false => why,
         }
@@ -730,6 +749,7 @@ impl Board {
 
     pub fn connects(&mut self, link: Link) {
         self.is_not_there();
+        self.leaves_what_its_doing();
         (self.link, self.is_away) = (Some(link), false);
         self.send_what_waits();
     }
@@ -865,6 +885,7 @@ impl Board {
 
     pub fn was_refused(&mut self) {
         self.is_not_there();
+        self.leaves_what_its_doing();
         self.forgets_what_it_knew();
         if let Some(link) = &self.link {
             self.outbox.was_refused_by(link.paired().gateway);
@@ -884,6 +905,7 @@ impl Board {
         self.forgets_what_it_knew();
         self.unread_again.clear();
         self.stopping.clear();
+        self.leaves_what_its_doing();
     }
 
     pub fn has_changed(&mut self) -> bool {
@@ -901,6 +923,7 @@ impl Board {
 
     pub fn swap_stores(&mut self, stores: Stores) {
         self.is_not_there();
+        self.leaves_what_its_doing();
         self.link = None;
         self.index.start_over();
         self.beside.start_over();
@@ -1299,6 +1322,9 @@ impl Board {
                 vec![]
             }
             What::Notice(notice) => vec![*notice],
+            What::OpensPage(which, url) => self.opens_page(&which, url),
+            What::Acted(ends) => ends(self),
+            What::Unheard(gateway, problem) => self.is_unheard(gateway, *problem),
             What::Looks => {
                 self.is_looking = false;
                 self.queue.goes_on();

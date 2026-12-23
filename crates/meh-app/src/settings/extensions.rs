@@ -20,6 +20,7 @@ use crate::{
     update_ring,
 };
 use gpui_kit::*;
+use meh_client::acts::NotDone;
 use meh_client::{
     agents::what_turning_off_stops,
     devices::Shows,
@@ -190,26 +191,23 @@ impl Shell {
             .child(icon.text_color(look(cx).quiet))
     }
 
-    fn check_extension(&mut self, id: ExtensionId, device: DeviceId, cx: &mut Context<Self>) {
-        let Some(link) = self.link(cx) else {
-            return;
-        };
+    fn check_extension(
+        &mut self,
+        id: ExtensionId,
+        device: DeviceId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.fields.extensions.trouble = None;
         let extension = id.to_string();
-        let asked = link.ask(CheckExtension { device, extension });
-        cx.spawn(async move |shell, cx| {
-            let Err(error) = asked.await else {
-                return;
-            };
-            let _ = shell.update(cx, |shell, cx| {
-                let hub = shell.hub.read(cx);
-                let (name, why) = (hub.device_name(device), hub.why(&error));
-                let words = format!("Couldn't check {name}: {why}");
+        let checks = CheckExtension { device, extension };
+        self.does_then(checks, window, cx, |shell, checked, _, _| {
+            if let Some(Err(NotDone { problem, .. })) = checked {
+                let words = format!("{}: {}", problem.what, problem.why);
                 shell.fields.extensions.trouble = Some(words);
-                cx.notify();
-            });
-        })
-        .detach();
+            }
+            Ok(())
+        });
     }
 
     fn render_offered_extension(

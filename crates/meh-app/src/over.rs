@@ -15,6 +15,7 @@ use crate::{
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{component::input::InputState, *};
+use meh_client::acts::{Act, NotDone};
 use meh_client::find::is_many;
 use meh_client::known::Showing;
 use meh_client::look::Theme;
@@ -35,16 +36,32 @@ pub type Submit = Rc<dyn Fn(&mut Shell, String, &mut Window, &mut Context<Shell>
 
 pub type Asks = Pin<Box<dyn Future<Output = Result<(), ClientError>>>>;
 
+pub type Starts = Box<dyn FnOnce(&mut Shell, usize, &mut Window, &mut Context<Shell>)>;
+
 pub enum Answer {
     Done,
     Not(String),
     Waits(Wait),
+    Does(Starts),
 }
 
 pub struct Wait {
     pub on: Asks,
     pub to: String,
     pub then: Then,
+}
+
+impl Answer {
+    pub fn does(act: impl Act) -> Self {
+        Self::Does(Box::new(move |shell, opened, window, cx| {
+            shell.does_then(act, window, cx, move |shell, ended, window, cx| {
+                let not_done = ended.and_then(Result::err);
+                let why = not_done.as_ref().map(NotDone::words);
+                let is_open = shell.closes(opened, why.as_deref(), window, cx);
+                not_done.filter(|_| !is_open).map_or(Ok(()), Err)
+            });
+        }))
+    }
 }
 
 impl From<()> for Answer {
@@ -970,11 +987,23 @@ impl Shell {
                 dialog.trouble = Some(why);
                 self.ask_again(dialog, window, cx);
             }
-            Answer::Waits(wait) => {
-                dialog.waits = true;
-                let opened = dialog.opened;
-                self.ask_again(dialog, window, cx);
-                self.close_after(wait, opened, window, cx);
+            Answer::Waits(Wait { on, to, then }) => {
+                let opened = self.waits(dialog, window, cx);
+                self.ask_either(on, window, cx, move |shell, answer, window, cx| {
+                    let why = answer.err();
+                    let is_open = shell.closes(opened, why.as_deref(), window, cx);
+                    match why {
+                        None => then(shell, window, cx),
+                        Some(why) if !is_open => {
+                            shell.failed(format!("Couldn't {to}"), &why, cx);
+                        }
+                        Some(_) => {}
+                    }
+                });
+            }
+            Answer::Does(starts) => {
+                let opened = self.waits(dialog, window, cx);
+                starts(self, opened, window, cx);
             }
         }
         cx.notify();
@@ -986,29 +1015,29 @@ impl Shell {
         self.point_top(window, cx);
     }
 
-    fn close_after(&self, wait: Wait, opened: usize, window: &Window, cx: &mut Context<Self>) {
-        let Wait { on, to, then } = wait;
-        self.ask_either(on, window, cx, move |shell, answer, window, cx| {
-            let dialog = match &mut shell.over {
-                Some(Over::Dialog(dialog)) if dialog.opened == opened => Some(dialog),
-                _ => None,
-            };
-            match (answer, dialog) {
-                (Ok(()), dialog) => {
-                    if dialog.is_some() {
-                        shell.dismiss(window, cx);
-                    }
-                    then(shell, window, cx);
-                }
-                (Err(why), Some(dialog)) => {
-                    dialog.trouble = Some(sentence(&why));
-                    dialog.waits = false;
-                }
-                (Err(why), None) => {
-                    shell.failed(format!("Couldn't {to}"), &why, cx);
-                }
-            }
-        });
+    fn waits(&mut self, mut dialog: Dialog, window: &mut Window, cx: &mut Context<Self>) -> usize {
+        dialog.waits = true;
+        let opened = dialog.opened;
+        self.ask_again(dialog, window, cx);
+        opened
+    }
+
+    fn closes(
+        &mut self,
+        opened: usize,
+        why_not: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let dialog = match &mut self.over {
+            Some(Over::Dialog(dialog)) if dialog.opened == opened => dialog,
+            _ => return false,
+        };
+        match why_not {
+            Some(why) => (dialog.trouble, dialog.waits) = (Some(sentence(why)), false),
+            None => self.dismiss(window, cx),
+        }
+        true
     }
 
     pub fn render_over(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {

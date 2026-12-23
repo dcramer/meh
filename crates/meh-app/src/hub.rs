@@ -1,8 +1,9 @@
 use crate::{
     door::WHAT_IT_GETS, icons::Icons, logos, look, notifications::Tag, packages::Packages,
-    setup::Pick, shell::At, speech::Speech, updates::AppUpdates,
+    setup::Pick, shell::At, speech::Speech, toasts, updates::AppUpdates,
 };
 use gpui_kit::*;
+use meh_client::acts::{Act, Doing, InWords as _};
 use meh_client::{
     answers::Answer,
     asks::{self, About, Ask},
@@ -12,7 +13,7 @@ use meh_client::{
     crowd::Crowd,
     devices::{self, RESTARTS_WITHIN},
     drafts::{self, Arrived, Brings, Of, Posted, Wrote},
-    link::{Asked, Link, Network, Told},
+    link::{Link, Network, Told},
     look::Theme,
     mock::{Mock, Pacing, Scenario},
     notifications,
@@ -27,14 +28,16 @@ use meh_desktop::{
     updater::Updater,
     wsl,
 };
+use meh_link::api::updates::UpdateDevices;
 use meh_link::{
     api::{
         News, Why,
+        extensions::{AddExtension, ExtensionFrom},
         members::TurnAway,
         notifications::{SayHere, SayWhatRings},
         settings::{Change as Setting, ReportTo},
         sign_ins::SignInTo,
-        threads::AnswerQuestion,
+        threads::{AnswerQuestion, StopTrial},
         todos::What,
     },
     client::Paired,
@@ -43,9 +46,13 @@ use meh_link::{
     pairing::DeviceKind,
     shared::advanced::Advanced,
 };
-use meh_proto::id::{DeviceId, FileId, MessageId, QuestionId, ThreadId};
+use meh_proto::{
+    extension::Package,
+    id::{DeviceId, FileId, MessageId, QuestionId, ThreadId},
+    thread::Trying,
+};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     ops::Deref,
     time::{Duration, Instant},
 };
@@ -93,6 +100,7 @@ pub struct Hub {
     pub copies: Copies,
     pub(crate) icons: Icons,
     pub(crate) packages: Packages,
+    untold: VecDeque<Problem>,
     crowd: Option<Crowd>,
     pub status: Status,
     pub updates: AppUpdates,
@@ -186,6 +194,7 @@ impl Hub {
             copies,
             icons: Icons::default(),
             packages: Packages::default(),
+            untold: VecDeque::new(),
             crowd,
             status: Status::Connecting,
             updates,
@@ -267,6 +276,7 @@ impl Hub {
             copies,
             icons: Icons::default(),
             packages: Packages::default(),
+            untold: VecDeque::new(),
             crowd: None,
             status: Status::Connecting,
             updates,
@@ -407,11 +417,8 @@ impl Hub {
             return;
         }
         if let Err(error) = self.folder.save(&self.prefs) {
-            cx.emit(HubEvent::Problem(Problem {
-                what: "Couldn't save this window's settings".into(),
-                why: error.to_string(),
-                again: None,
-            }));
+            let what = "Couldn't save this window's settings";
+            self.has_a_problem(Problem::once(what, error.to_string()), cx);
         }
     }
 
@@ -814,12 +821,10 @@ impl Hub {
     }
 
     fn say_what_rings(&self) {
-        if let Some(link) = &self.board.link {
-            drop(link.ask(SayWhatRings {
-                needs_you: true,
-                finished: !self.prefs.finishes_quietly,
-            }));
-        }
+        self.board.says(SayWhatRings {
+            needs_you: true,
+            finished: !self.prefs.finishes_quietly,
+        });
     }
 
     pub fn put_off(&mut self, whats: Vec<What>, cx: &mut Context<Self>) {
@@ -830,8 +835,8 @@ impl Hub {
 
     pub fn is_used(&mut self) {
         let is_known = self.used.is_some_and(|at| at.elapsed() < USED_FOR);
-        if let Some(link) = self.board.link.as_ref().filter(|_| !is_known) {
-            drop(link.ask(SayHere {}));
+        if self.board.link.is_some() && !is_known {
+            self.board.says(SayHere {});
             self.used = Some(Instant::now());
         }
     }
@@ -854,10 +859,83 @@ impl Hub {
         cx.notify();
     }
 
-    pub fn turn_away(&self, device: DeviceId) {
-        if let Some(link) = &self.board.link {
-            drop(link.ask(TurnAway { device }));
+    pub fn update_devices(&mut self, devices: Vec<DeviceId>, cx: &mut Context<Self>) {
+        for id in &devices {
+            self.asked_to_start(*id, cx);
         }
+        let doing = self.does(
+            UpdateDevices {
+                devices: devices.clone(),
+            },
+            cx,
+        );
+        cx.spawn(async move |hub, cx| {
+            let ended = doing.ended().await;
+            let _ = hub.update(cx, |hub, cx| {
+                let didnt = |id: &DeviceId| match &ended {
+                    Some(Ok(all)) => all.get(id).is_some_and(|its| its.problem.is_some()),
+                    _ => true,
+                };
+                let didnt: Vec<_> = devices.into_iter().filter(didnt).collect();
+                didnt.into_iter().for_each(|id| hub.didnt_start(id, cx));
+            });
+        })
+        .detach();
+    }
+
+    pub fn turn_away(&mut self, device: DeviceId, cx: &mut Context<Self>) {
+        drop(self.does(TurnAway { device }, cx));
+    }
+
+    pub fn does<A: Act>(&mut self, act: A, cx: &mut Context<Self>) -> Doing<A> {
+        cx.notify();
+        self.board.does(act)
+    }
+
+    pub fn has_a_problem(&mut self, problem: Problem, cx: &mut Context<Self>) {
+        if !cx.windows().is_empty() {
+            return cx.emit(HubEvent::Problem(problem));
+        }
+        self.untold.push_back(problem);
+        let over = self.untold.len().saturating_sub(toasts::MOST);
+        self.untold.drain(..over);
+    }
+
+    pub fn takes_untold(&mut self) -> VecDeque<Problem> {
+        std::mem::take(&mut self.untold)
+    }
+
+    fn tries_in(&self, thread: ThreadId) -> Option<Trying> {
+        let listed = self.board.index.threads.get(&thread)?;
+        listed.summary.trying.clone()
+    }
+
+    pub fn keeps_extension(
+        &mut self,
+        name: &str,
+        package: Package,
+        thread: ThreadId,
+        cx: &mut Context<Self>,
+    ) {
+        let from = ExtensionFrom::Tried {
+            package: package.clone(),
+        };
+        let keeps = AddExtension { from }.said_as(format!("keep {name}"));
+        let tried = self.tries_in(thread);
+        let doing = self.does(keeps, cx);
+        cx.spawn(async move |hub, cx| {
+            if let Some(Ok(_)) = doing.ended().await {
+                let _ = hub.update(cx, |hub, cx| {
+                    hub.packages.put(package);
+                    let now = hub.tries_in(thread);
+                    let both = tried.as_ref().zip(now.as_ref());
+                    if both.is_some_and(|(was, now)| was.is_the_same_try(now)) {
+                        hub.tell(StopTrial { thread }, cx);
+                    }
+                });
+            }
+        })
+        .detach();
     }
 
     fn clear_answered(&mut self, cx: &mut Context<Self>) {
@@ -977,7 +1055,7 @@ impl Hub {
             Ok(file) => self.board.attaches(of, file),
             Err(error) => {
                 let problem = Problem::once("Couldn't attach that", error);
-                cx.emit(HubEvent::Problem(problem));
+                self.has_a_problem(problem, cx);
             }
         }
         cx.notify();
@@ -1012,12 +1090,13 @@ impl Hub {
         let changes_nothing_shown = happened.changes_nothing_shown();
         for notice in self.board.happened(happened) {
             match notice {
-                Notice::Problem(problem) => cx.emit(HubEvent::Problem(problem)),
+                Notice::Problem(problem) => self.has_a_problem(problem, cx),
                 Notice::NotSent(thread, problem) => cx.emit(HubEvent::Unsent(thread, problem)),
                 Notice::NotAnswered(answer, problem) => {
                     cx.emit(HubEvent::NotAnswered(Box::new(answer), problem));
                 }
                 Notice::Answered(_) => {}
+                Notice::Opens(url) => cx.open_url(&url),
                 Notice::Drawings(drawings) => logos::bring(&drawings),
                 Notice::SettingsAreBack => {
                     self.follow_settings(cx);
@@ -1028,25 +1107,6 @@ impl Hub {
         if !changes_nothing_shown {
             cx.notify();
         }
-    }
-
-    pub fn report<T: Send + 'static>(
-        &self,
-        asked: Asked<T>,
-        what: impl Into<String>,
-        cx: &mut Context<Self>,
-    ) {
-        let what = what.into();
-        cx.spawn(async move |hub, cx| {
-            if let Err(error) = asked.await {
-                let _ = hub.update(cx, |hub, cx| {
-                    let why = hub.why(&error);
-                    let again = None;
-                    cx.emit(HubEvent::Problem(Problem { what, why, again }));
-                });
-            }
-        })
-        .detach();
     }
 
     pub fn answer_diagnostics(&mut self, share: bool, cx: &mut Context<Self>) {

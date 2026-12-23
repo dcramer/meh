@@ -41,8 +41,7 @@ impl Hub {
     }
 
     pub fn look_for_icons(&mut self, cx: &mut Context<Self>) {
-        let Some(link) = &self.link else { return };
-        drop(link.ask(LookForIcons {}));
+        self.board.says(LookForIcons {});
         self.bring_icons(cx);
     }
 

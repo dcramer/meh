@@ -694,7 +694,7 @@ impl Shell {
             return None;
         }
         let title = "Sign in to GitHub";
-        let row = match self.fields.connectors.how_far_it_is(its) {
+        let row = match self.how_far_it_is(its, cx) {
             Some(words) => {
                 let cancel = ui::button("stop-github", "Cancel", Weight::Plain, cx)
                     .on_click(cx.listener(move |shell, _, _, cx| shell.stop_waiting_for(its, cx)))

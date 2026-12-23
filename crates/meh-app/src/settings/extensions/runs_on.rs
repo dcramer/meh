@@ -227,8 +227,8 @@ impl Shell {
                 let key = SharedString::from(format!("does-{on}"));
                 let label = format!("Check {name} again");
                 ui::icon_button_with(icon, key, label, &self.holes, cx)
-                    .on_click(cx.listener(move |shell, _, _, cx| {
-                        shell.check_extension(id, on, cx);
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        shell.check_extension(id, on, window, cx);
                     }))
                     .into_any_element()
             }

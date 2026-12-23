@@ -22,6 +22,8 @@ use meh_desktop::{
     standing::Standing,
     wsl,
 };
+use meh_link::api::Hidden;
+use meh_link::api::members::{MakeCode, TypeCode};
 use meh_link::{
     api::{
         Index,
@@ -313,7 +315,7 @@ impl Shell {
     }
 
     pub fn fresh_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(link), Some(setup)) = (self.link(cx), &self.setup) else {
+        let Some(setup) = &self.setup else {
             return;
         };
         let id = setup.id;
@@ -322,20 +324,23 @@ impl Shell {
         };
         new.code = None;
         let only = new.view.lets_in();
-        let asked = match only {
-            Some(kind) => link.new_code_for(kind),
-            None => link.new_code(),
-        };
-        self.ask_either(asked, window, cx, move |shell, code, _, cx| {
-            let new = shell.new_device(id);
-            let Some(new) = new.filter(|new| new.view.lets_in() == only) else {
-                return;
-            };
-            match code {
-                Ok(code) => new.code = Some(code),
-                Err(error) => shell.setup_failed(error, cx),
-            }
-        });
+        self.does_then(
+            MakeCode { kind: only },
+            window,
+            cx,
+            move |shell, code, window, cx| {
+                let new = shell.new_device(id);
+                let Some(new) = new.filter(|new| new.view.lets_in() == only) else {
+                    return Ok(());
+                };
+                match code {
+                    Some(Ok(code)) => new.code = Some((*code).clone()),
+                    Some(Err(why)) => shell.setup_failed(why.words(), cx),
+                    None => shell.close_setup(window, cx),
+                }
+                Ok(())
+            },
+        );
     }
 
     pub fn new_device_next(&mut self, typed: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -384,15 +389,27 @@ impl Shell {
         if let Some(new) = self.new_device(id) {
             new.typed = Some(Typed { waiting });
         }
-        let Some(link) = self.link(cx) else { return };
-        let sent = link.accept_code(code.reveal().to_owned(), device);
-        self.ask_either(sent, window, cx, move |shell, accepted, window, cx| {
-            if let Err(why) = accepted
-                && shell.new_device(id).is_some_and(|new| new.typed.is_some())
-            {
-                shell.that_code_was_wrong(why, window, cx);
-            }
-        });
+        let code = Hidden(code.reveal().to_owned());
+        self.does_then(
+            TypeCode { code, device },
+            window,
+            cx,
+            move |shell, accepted, window, cx| {
+                if accepted.is_none()
+                    && let Some(new) = shell.new_device(id)
+                {
+                    new.typed = None;
+                }
+                let Some(Err(why)) = accepted else {
+                    return Ok(());
+                };
+                if shell.new_device(id).is_none_or(|new| new.typed.is_none()) {
+                    return Err(why);
+                }
+                shell.that_code_was_wrong(why.words(), window, cx);
+                Ok(())
+            },
+        );
     }
 
     fn that_code_was_wrong(&mut self, why: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -489,18 +506,27 @@ impl Shell {
             );
         };
         let gateway = link.paired().gateway;
-        self.ask_either(
-            link.new_code_for(DeviceKind::Computer),
+        let kind = Some(DeviceKind::Computer);
+        self.does_then(
+            MakeCode { kind },
             window,
             cx,
             move |shell, code, window, cx| {
                 let to = match code {
-                    Ok(code) => Joining {
+                    None => {
+                        let why = "this app left its gateway";
+                        shell.added(at, Err(why.into()), window, cx);
+                        return Ok(());
+                    }
+                    Some(Ok(code)) => Joining {
                         gateway,
-                        code: code.code.0,
-                        addresses: code.addresses,
+                        code: code.code.0.clone(),
+                        addresses: code.addresses.clone(),
                     },
-                    Err(error) => return shell.added(at, Err(error), window, cx),
+                    Some(Err(why)) => {
+                        shell.added(at, Err(why.words()), window, cx);
+                        return Ok(());
+                    }
                 };
                 let hub = shell.hub.read(cx);
                 let (network, brings) = (hub.runtime(), hub.brings_to_join());
@@ -534,6 +560,7 @@ impl Shell {
                     });
                 })
                 .detach();
+                Ok(())
             },
         );
         cx.notify();

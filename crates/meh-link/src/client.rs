@@ -334,12 +334,14 @@ struct Asks<'a> {
     route: String,
     does: Option<&'a str>,
     may_be_squeezed: bool,
+    is_safe_twice: bool,
 }
 
 impl<'a> Asks<'a> {
     fn new(method: Method, path: &'a str) -> Self {
         let route = template(path);
         Self {
+            is_safe_twice: method.is_idempotent(),
             method,
             path,
             route,
@@ -362,6 +364,7 @@ impl<'a> Asks<'a> {
             route: E::PATH.to_owned(),
             does: Some(E::NAME),
             may_be_squeezed: true,
+            is_safe_twice: E::METHOD.is_idempotent(),
         }
     }
 }
@@ -687,6 +690,14 @@ impl Client {
     }
 
     async fn asks<E: Endpoint>(&self, asked: &E) -> Result<(Answer, Arc<Way>)> {
+        self.asks_as(asked, E::METHOD.is_idempotent()).await
+    }
+
+    async fn asks_as<E: Endpoint>(
+        &self,
+        asked: &E,
+        is_safe_twice: bool,
+    ) -> Result<(Answer, Arc<Way>)> {
         let Written { path, body } = written(asked)?;
         if body.as_ref().is_some_and(|body| body.len() > E::MOST) {
             return Err(ClientError::Refused {
@@ -694,7 +705,10 @@ impl Client {
                 message: format!("{} KB is the most it can be", E::MOST / 1024),
             });
         }
-        let asks = Asks::for_one_of::<E>(&path);
+        let asks = Asks {
+            is_safe_twice,
+            ..Asks::for_one_of::<E>(&path)
+        };
         self.request(&asks, body).await
     }
 
@@ -707,6 +721,10 @@ impl Client {
 
     pub async fn ask<E: Endpoint>(&self, asked: E) -> Result<E::Answer> {
         read(self.asks(&asked).await?.0).await
+    }
+
+    pub async fn ask_once<E: Endpoint>(&self, asked: E) -> Result<E::Answer> {
+        read(self.asks_as(&asked, false).await?.0).await
     }
 
     pub async fn ask_again<E: Endpoint + Clone>(&self, asked: &E) -> Result<E::Answer> {
@@ -822,7 +840,6 @@ impl Client {
     }
 
     async fn request(&self, asks: &Asks<'_>, body: Option<Vec<u8>>) -> Result<(Answer, Arc<Way>)> {
-        let is_safe_twice = asks.method.is_idempotent();
         let slowest = match asks.method == Method::GET {
             true => SLOWEST_READ,
             false => SLOWEST_WORK,
@@ -853,7 +870,7 @@ impl Client {
             };
             self.0.ways.lost(&way);
             let may_have_arrived = !wasnt_sent || matches!(before, Some(ClientError::Lost));
-            if before.is_some() || !(wasnt_sent || is_safe_twice) {
+            if before.is_some() || !(wasnt_sent || asks.is_safe_twice) {
                 return Err(match may_have_arrived {
                     true => ClientError::Lost,
                     false => error,

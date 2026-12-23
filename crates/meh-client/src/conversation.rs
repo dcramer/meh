@@ -1277,7 +1277,7 @@ impl<V: View> Conversation<V> {
                 method,
                 params,
             } => {
-                let asked = link.ask(CallInlineApp {
+                let asked = link.tell(CallInlineApp {
                     thread,
                     seq: block.seq,
                     index: block.index,
@@ -1288,7 +1288,7 @@ impl<V: View> Conversation<V> {
                 return None;
             }
             Said::GiveSecret { request, value } => {
-                let asked = link.ask(GiveSecret {
+                let asked = link.tell(GiveSecret {
                     thread,
                     request,
                     value,

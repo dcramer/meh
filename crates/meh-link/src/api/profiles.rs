@@ -91,6 +91,8 @@ endpoint!(SignInToAgent: POST "/v2/agent-sign-ins" (), Profiles => u64);
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SendAgentSignInCode {
     pub profile: ProfileId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<u64>,
     pub code: Hidden,
 }
 
@@ -274,6 +276,7 @@ mod tests {
         };
         let code = SendAgentSignInCode {
             profile,
+            run: Some(1),
             code: Hidden("4/hush".into()),
         };
         let shown = format!("{add:?} {finish:?} {code:?}");

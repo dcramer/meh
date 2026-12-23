@@ -40,7 +40,7 @@ use gpui_kit::{
 };
 use meh_client::{settings::Wanted, sidebar::Page};
 use meh_link::load::Short;
-use meh_proto::{id::DeviceId, profile::Harness};
+use meh_proto::id::DeviceId;
 use page::page;
 use shown::Shown;
 use size_row::Saves;
@@ -62,13 +62,9 @@ pub struct Fields {
     pub extensions: extensions::State,
     pub its_view: ItsView,
     pub in_view: InputsInView,
-    pub is_getting_a_report: bool,
     pub asks_load: Option<Task<()>>,
     pub meter: Option<(DeviceId, Short)>,
     pub check: Option<devices::Check>,
-    pub asked_agent: Option<Harness>,
-    pub asked_agents: bool,
-    pub checking_skills: BTreeSet<Option<String>>,
     pub turned: BTreeSet<String>,
     refused_sizes: BTreeMap<&'static str, (String, String)>,
     searches: search::Searches,
@@ -93,7 +89,6 @@ impl Fields {
             extensions: self.extensions.start_over(),
             meter: self.meter,
             searches: self.searches,
-            checking_skills: self.checking_skills,
             ..Self::default()
         }
     }
@@ -129,7 +124,7 @@ impl Fields {
     }
 }
 
-type Save = Rc<dyn Fn(&mut Shell, String, &mut Context<Shell>)>;
+type Save = Rc<dyn Fn(&mut Shell, String, &mut Window, &mut Context<Shell>)>;
 
 impl Shell {
     pub fn arrive_at_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -182,7 +177,7 @@ impl Shell {
         key: &str,
         value: &str,
         placeholder: impl Into<SharedString>,
-        save: impl Fn(&mut Self, String, &mut Context<Self>) + 'static,
+        save: impl Fn(&mut Self, String, &mut Window, &mut Context<Self>) + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> ui::Field {
@@ -209,7 +204,7 @@ impl Shell {
         let last_saved = Rc::new(RefCell::new(value.clone()));
         let (last, just_saved) = (last_saved.clone(), Rc::new(Cell::new(false)));
         let is_saved = just_saved.clone();
-        cx.subscribe_in(&field, window, move |shell, field, event, _, cx| {
+        cx.subscribe_in(&field, window, move |shell, field, event, window, cx| {
             if matches!(event, InputEvent::Change) {
                 let typed = field.read(cx).value();
                 is_saved.set(is_saved.get() && typed.trim() == *last.borrow());
@@ -220,7 +215,7 @@ impl Shell {
                 if now != *last.borrow() {
                     last.borrow_mut().clone_from(&now);
                     is_saved.set(true);
-                    save(shell, now, cx);
+                    save(shell, now, window, cx);
                     cx.notify();
                 }
             }
@@ -287,21 +282,5 @@ impl Shell {
         });
         let gap = if at == At::Credits { px(14.) } else { px(32.) };
         page(format!("{at:?}"), gap, content, &self.fields.scroll)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::prelude::v1::test;
-
-    #[test]
-    fn a_check_for_skills_goes_on_when_you_leave_the_page() {
-        let mut fields = Fields::default();
-        let its = Some("acme/skills".to_owned());
-        fields.checking_skills.insert(its.clone());
-        let fields = fields.start_over();
-        assert!(fields.checking_skills.contains(&its));
-        assert!(!fields.checking_skills.contains(&None));
     }
 }

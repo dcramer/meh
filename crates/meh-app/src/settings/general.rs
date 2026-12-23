@@ -179,7 +179,7 @@ impl Shell {
             (false, None) => "Nothing is sent until you add it.",
             (false, Some(_)) => "",
         };
-        let save = |shell: &mut Self, typed: String, cx: &mut Context<Self>| {
+        let save = |shell: &mut Self, typed: String, _: &mut Window, cx: &mut Context<Self>| {
             let now = shell.hub.read(cx).index.state.diagnostics.clone();
             let unsaved = &mut shell.fields.diagnostics;
             unsaved.dsn_before_a_bad_one = None;
@@ -222,7 +222,7 @@ impl Shell {
     }
 
     fn debug_report_row(&self, cx: &mut Context<Self>) -> Row {
-        let asking = self.fields.is_getting_a_report;
+        let asking = self.is_doing(|_: &GetDebugReport| true, cx);
         let words = if asking {
             "Asking your devices"
         } else {
@@ -299,23 +299,14 @@ impl Shell {
     }
 
     fn copy_debug_report(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.fields.is_getting_a_report {
-            return;
-        }
-        let Some(link) = self.link(cx) else { return };
-        self.fields.is_getting_a_report = true;
-        let asked = link.ask(GetDebugReport {});
-        self.ask_either(asked, window, cx, |shell, report, _, cx| {
-            shell.fields.is_getting_a_report = false;
-            match report {
-                Ok(report) => {
-                    let app = format!("meh app {VERSION} on {}", std::env::consts::OS);
-                    shell.copy(DEBUG_REPORT, format!("{app}\n{report}"), cx);
-                }
-                Err(why) => shell.failed("Couldn't get a debug report", &why, cx),
-            }
+        self.does_then(GetDebugReport {}, window, cx, |shell, report, _, cx| {
+            let Some(report) = report else {
+                return Ok(());
+            };
+            let app = format!("meh app {VERSION} on {}", std::env::consts::OS);
+            shell.copy(DEBUG_REPORT, format!("{app}\n{}", report?), cx);
+            Ok(())
         });
-        cx.notify();
     }
 }
 

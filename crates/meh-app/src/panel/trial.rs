@@ -36,7 +36,6 @@ pub struct Trial {
     package: Option<Package>,
     pub it: Option<Arc<Extension>>,
     trouble: Option<String>,
-    is_being_kept: bool,
 }
 
 impl Trial {
@@ -184,7 +183,7 @@ impl Shell {
                 problem,
                 drew,
             };
-            shell.say_how_it_went(thread, tried, window, cx);
+            shell.say_how_it_went(thread, tried, cx);
         });
     }
 
@@ -227,20 +226,8 @@ impl Shell {
         self.has_trial_trouble() && self.side.view.is_some()
     }
 
-    fn say_how_it_went(
-        &mut self,
-        thread: ThreadId,
-        tried: Tried,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(link) = self.link(cx) else { return };
-        let said = link.ask(SayTried { thread, tried });
-        self.ask_either(said, window, cx, |_, said, _, _| {
-            if let Err(why) = said {
-                tracing::warn!("couldn't say how an extension went: {why}");
-            }
-        });
+    fn say_how_it_went(&mut self, thread: ThreadId, tried: Tried, cx: &mut Context<Self>) {
+        self.hub.read(cx).board.says(SayTried { thread, tried });
     }
 
     pub fn render_trial(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -272,7 +259,12 @@ impl Shell {
             true => "Let it run its program?",
             false => "Only in this thread",
         };
-        if trial.is_being_kept {
+        let its = self.side.trial.package.as_ref();
+        let keeps = |keeps: &AddExtension| match &keeps.from {
+            ExtensionFrom::Tried { package } => Some(package) == its,
+            _ => false,
+        };
+        if self.is_doing(keeps, cx) {
             let row = div()
                 .px(px(16.))
                 .pb(px(12.))
@@ -322,8 +314,8 @@ impl Shell {
             (format!("Keep {name}?"), "Keep it")
         };
         let (text, commands) = to_agree_to(&it);
-        let keep = then(move |shell: &mut Self, window, cx| {
-            shell.keep_extension(&name, package.clone(), window, cx);
+        let keep = then(move |shell: &mut Self, _, cx| {
+            shell.keep_extension(&name, package.clone(), cx);
         });
         let asks = match self.extension(&it.id, cx) {
             Some(had) => Permissions::since(&*it, &*had),
@@ -334,30 +326,11 @@ impl Shell {
         self.marks_as_experimental(it.is_experimental);
     }
 
-    fn keep_extension(
-        &mut self,
-        name: &str,
-        package: Package,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (Some(thread), Some(link)) = (self.side.thread, self.link(cx)) else {
+    fn keep_extension(&mut self, name: &str, package: Package, cx: &mut Context<Self>) {
+        let Some(thread) = self.side.thread else {
             return;
         };
-        self.side.trial.is_being_kept = true;
-        cx.notify();
-        let from = ExtensionFrom::Tried {
-            package: package.clone(),
-        };
-        let what = format!("Couldn't keep {name}");
-        let asked = link.ask(AddExtension { from });
-        self.ask_either(asked, window, cx, move |shell, kept, _, cx| {
-            shell.side.trial.is_being_kept = false;
-            if let Err(why) = kept {
-                return shell.failed(what, &why, cx);
-            }
-            shell.hub.update(cx, |hub, _| hub.packages.put(package));
-            shell.tell(StopTrial { thread }, cx);
-        });
+        self.hub
+            .update(cx, |hub, cx| hub.keeps_extension(name, package, thread, cx));
     }
 }

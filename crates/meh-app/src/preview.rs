@@ -4,7 +4,7 @@ use gpui_kit::{
     *,
 };
 use meh_client::{
-    link::Link,
+    live::Live,
     opening::{Opening, Screen},
     tabs::{Key, address, local_port},
 };
@@ -51,7 +51,7 @@ fn take_shortcut(pressed: &Keystroke, shell: &WeakEntity<Shell>, cx: &AsyncWindo
 
 impl Preview {
     pub fn new(
-        link: Link,
+        live: Live,
         thread: ThreadId,
         url: &str,
         only_leads_out: bool,
@@ -82,7 +82,7 @@ impl Preview {
             let builder = match port {
                 Some(port) => builder.with_asynchronous_custom_protocol(
                     SCHEME.into(),
-                    serve(link, thread, port, serves),
+                    serve(live, thread, port, serves),
                 ),
                 None => builder,
             };
@@ -227,7 +227,7 @@ fn comes_from_elsewhere(headers: &HeaderMap, port: u16) -> bool {
 }
 
 fn serve(
-    link: Link,
+    live: Live,
     thread: ThreadId,
     own: u16,
     loading: Loading,
@@ -283,11 +283,12 @@ fn serve(
             headers,
             body: Bytes(request.into_body()),
         };
+        let fetch = FetchFromPort { thread, fetch };
         let asked = match loading.lock().ok().as_deref() {
-            Some(Some(opening)) => opening.within(|| link.ask(FetchFromPort { thread, fetch })),
-            _ => link.ask(FetchFromPort { thread, fetch }),
+            Some(Some(opening)) => opening.within(|| live.fetches(fetch)),
+            _ => live.fetches(fetch),
         };
-        link.spawn(async move {
+        live.spawn(async move {
             responder.respond(match asked.await {
                 Ok(fetched) => {
                     let mut response = Response::builder().status(fetched.status);

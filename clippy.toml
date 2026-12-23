@@ -9,5 +9,5 @@ disallowed-methods = [
     { path = "tokio::process::Command::status", reason = "it has no limit, and what the program started goes on: use mehd's patience::answer_within" },
     { path = "gpui::App::write_to_clipboard", reason = "nobody sees it was copied: use Shell::copy with a copy_button" },
     { path = "meh_client::link::Link::set", reason = "the screen waits for the gateway: use Board::change" },
-    { path = "meh_client::link::Link::set_now", reason = "the screen waits for the gateway: use Board::change" },
+    { path = "meh_client::link::Link::ask_again", reason = "the screen waits for the gateway: use Board::change" },
 ]

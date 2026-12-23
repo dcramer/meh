@@ -1,7 +1,4 @@
-use meh_client::{
-    link::{Following, Link},
-    tabs::read_url,
-};
+use meh_client::{link::Following, live::Live, tabs::read_url};
 use meh_link::api::{Frame, InTurn, Input, OnScreen, Picture, screen::FollowScreen};
 use meh_proto::id::ThreadId;
 use meh_screens::viewer::Viewer;
@@ -43,8 +40,8 @@ impl Screens {
         self.open.as_ref().map(|(thread, _)| *thread)
     }
 
-    pub fn follow(&mut self, of: Option<(ThreadId, &Link)>) {
-        self.open = of.map(|(thread, link)| (thread, link.follow_screens(thread)));
+    pub fn follow(&mut self, of: Option<(ThreadId, Live)>) {
+        self.open = of.map(|(thread, live)| (thread, live.screens(thread)));
         self.viewers.clear();
     }
 
@@ -66,12 +63,12 @@ impl Screens {
     pub fn watch(
         &mut self,
         runtime: &Handle,
-        link: &Link,
+        live: &Live,
         watching: u64,
         asked: FollowScreen,
         eye: Eye,
     ) {
-        let mut frames = link.follow_screen(asked);
+        let mut frames = live.screen(asked);
         let sees = runtime.spawn(async move {
             while let Some(frame) = frames.next().await {
                 let is_late = frame.picture == Picture::Still && frames.has_more();

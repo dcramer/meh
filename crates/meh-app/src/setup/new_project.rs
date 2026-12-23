@@ -15,7 +15,7 @@ use meh_client::{now_ms, words};
 use meh_link::{
     api::{
         LooseFile, LooseFiles, Unstarted,
-        projects::{AddedProject, GetUnstarted, StartProject},
+        projects::{GetUnstarted, StartProject},
     },
     shared::Where,
 };
@@ -126,7 +126,6 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(link) = self.link(cx) else { return };
         let Some(setup) = self.setup.as_mut().filter(|setup| !setup.waiting) else {
             return;
         };
@@ -142,26 +141,30 @@ impl Shell {
         let path = making.at.as_ref().map(|at| at.path.clone());
         (setup.waiting, setup.trouble) = (true, None);
         let id = setup.id;
-        let asked = link.ask_again(StartProject {
+        let starts = StartProject {
             project: ProjectId::made_at(now_ms()),
             device: worker,
             name,
             path: path.clone(),
             commit,
-        });
-        self.ask_either(asked, window, cx, move |shell, made, window, cx| {
+        };
+        self.does_then(starts, window, cx, move |shell, made, window, cx| {
             if shell.setup.as_ref().map(|setup| setup.id) != Some(id) {
-                return;
+                return made.map_or(Ok(()), |made| made.map(drop));
             }
+            let Some(made) = made else {
+                shell.setup_waits_no_more();
+                return Ok(());
+            };
             match (made, path) {
-                (Ok(AddedProject { project, .. }), _) => {
-                    shell.leave_projects(Some(project), window, cx);
+                (Ok(added), _) => shell.leave_projects(Some(added.project), window, cx),
+                (Err(why), Some(path)) => {
+                    shell.look_for_new(worker, path, why.words(), window, cx);
                 }
-                (Err(why), Some(path)) => shell.look_for_new(worker, path, why, window, cx),
-                (Err(why), None) => shell.setup_failed(why, cx),
+                (Err(why), None) => shell.setup_failed(why.words(), cx),
             }
+            Ok(())
         });
-        cx.notify();
     }
 
     pub(super) fn render_new_project(

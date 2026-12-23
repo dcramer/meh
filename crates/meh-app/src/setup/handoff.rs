@@ -7,12 +7,9 @@ use crate::{
     ui::{self, Hangs as _, Weight, busy, field, text},
 };
 use gpui_kit::*;
-use meh_client::{agent_sign_in::AgentSignIn, sign_ins};
+use meh_client::{acts::Ended, agent_sign_in::AgentSignIn, sign_ins};
 use meh_link::{
-    api::{
-        Hidden,
-        profiles::{AgentSignInIs, EndAgentSignIn, SendAgentSignInCode, SignInToAgent},
-    },
+    api::profiles::{AgentSignInIs, EndAgentSignIn, SignInToAgent},
     habitat::HabitatKind,
 };
 use meh_proto::{
@@ -73,29 +70,57 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(link) = self.link(cx) else { return };
-        let asked = link.ask_again(SignInToAgent {
+        let signs_in = SignInToAgent {
             profile,
             device,
             harness,
             group,
             habitat: self.missing_here(device, profile, cx),
-        });
-        self.ask_either(asked, window, cx, move |shell, begun, window, cx| {
-            let Some(handoff) = shell.handoff_of(profile) else {
-                if let Ok(run) = begun {
-                    shell.ends_agent_sign_in(EndAgentSignIn { profile, run }, cx);
-                }
+        };
+        let hub = self.hub.clone();
+        let doing = hub.update(cx, |hub, cx| hub.does(signs_in, cx));
+        cx.spawn_in(window, async move |shell, cx| {
+            let begun = doing.ended().await;
+            doing.is_heard();
+            let Some(begun) = begun else {
+                let _ = shell.update(cx, |shell, cx| {
+                    if shell.handoff_of(profile).is_some() {
+                        shell.asks_which_again(cx);
+                    }
+                });
                 return;
             };
-            match begun {
-                Ok(run) => {
-                    handoff.its.has_begun(run);
-                    shell.follow_handoff(window, cx);
-                }
-                Err(error) => shell.handoff_ended(Err(error), window, cx),
+            let run = begun.as_ref().ok().map(|run| **run);
+            let is_followed = shell.update_in(cx, |shell, window, cx| {
+                shell.handoff_began(profile, begun, window, cx)
+            });
+            if let Some(run) = run.filter(|_| !is_followed.unwrap_or(false)) {
+                let ending = EndAgentSignIn { profile, run };
+                hub.update(cx, |hub, _| hub.board.ends_agent_sign_in(ending));
             }
-        });
+        })
+        .detach();
+    }
+
+    fn handoff_began(
+        &mut self,
+        profile: ProfileId,
+        begun: Ended<u64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(handoff) = self.handoff_of(profile) else {
+            return false;
+        };
+        match begun {
+            Ok(run) => {
+                handoff.its.has_begun(*run);
+                self.follow_handoff(window, cx);
+            }
+            Err(why) => self.handoff_ended(Err(why.words()), window, cx),
+        }
+        cx.notify();
+        true
     }
 
     pub fn follow_handoff(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -137,44 +162,34 @@ impl Shell {
 
     pub fn end_handoff(&mut self, cx: &mut Context<Self>) {
         if let Some(ending) = self.handoff().and_then(|its| its.its.ends()) {
-            self.ends_agent_sign_in(ending, cx);
-        }
-    }
-
-    fn ends_agent_sign_in(&self, ending: EndAgentSignIn, cx: &mut Context<Self>) {
-        if let Some(link) = self.link(cx) {
-            let ending = link.ask_again(ending);
-            link.spawn(async move { drop(ending.await) });
+            self.hub
+                .update(cx, |hub, _| hub.board.ends_agent_sign_in(ending));
         }
     }
 
     pub fn send_code(&mut self, code: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(link) = self.link(cx) else { return };
-        let Some(handoff) = self.handoff().filter(|its| its.its.takes_a_code()) else {
-            return;
-        };
         if code.is_empty() {
             return;
         }
-        handoff.its.is_sending(true);
-        let profile = handoff.its.profile;
-        let code = Hidden(code);
-        let asked = link.ask(SendAgentSignInCode { profile, code });
-        self.ask_either(asked, window, cx, move |shell, sent, _, _| {
-            if let Err(error) = sent
+        let Some(sends) = self.handoff().and_then(|its| its.its.sends(code)) else {
+            return;
+        };
+        let profile = sends.profile;
+        self.does_then(sends, window, cx, move |shell, sent, _, _| {
+            if !matches!(sent, Some(Ok(_)))
                 && let Some(handoff) = shell.handoff_of(profile)
             {
-                handoff.its.is_sending(false);
-                if let Some(setup) = &mut shell.setup {
-                    setup.trouble = Some(error);
+                handoff.its.couldnt_send();
+                if let (Some(Err(why)), Some(setup)) = (sent, &mut shell.setup) {
+                    setup.trouble = Some(why.words());
                 }
             }
+            Ok(())
         });
-        cx.notify();
     }
 
     fn show_the_terminal(&mut self, cx: &mut Context<Self>) {
-        let Some(link) = self.link(cx) else { return };
+        let Some(live) = self.live(cx) else { return };
         let Some(handoff) = self.handoff() else {
             return;
         };
@@ -188,7 +203,7 @@ impl Shell {
         else {
             return;
         };
-        let terminal = cx.new(|cx| Terminal::new(link, device, id, cx));
+        let terminal = cx.new(|cx| Terminal::new(&live, device, id, cx));
         if let Some(handoff) = self.handoff() {
             handoff.terminal = Some(terminal);
         }

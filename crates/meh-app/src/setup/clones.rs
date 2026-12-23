@@ -10,6 +10,7 @@ use crate::{
     ui::{self, Weight, busy, field, text},
 };
 use gpui_kit::*;
+use meh_client::acts::{Ended, NotDone};
 use meh_client::words;
 use meh_link::api::{
     CloneFolders, WorkerInfo,
@@ -91,32 +92,43 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(link), Some(setup)) = (self.link(cx), &mut self.setup) else {
+        let Some(setup) = &mut self.setup else {
             return;
         };
         setup.waiting = true;
-        let asked = link.ask(UseCloneFolder {
+        let uses = UseCloneFolder {
             device: worker,
             folder: Some(typed),
             move_repos: moves,
-        });
-        self.ask_either(asked, window, cx, move |shell, saved, window, cx| {
+        };
+        self.does_then(uses, window, cx, move |shell, saved, window, cx| {
             let is_open = matches!(
                 &shell.setup,
                 Some(Setup { step: Step::Clones { worker: on, .. }, .. }) if *on == worker
             );
-            let name = shell.hub.read(cx).device_name(worker);
-            match saved {
-                Ok(_) => {
-                    if is_open {
-                        shell.close_setup(window, cx);
-                    }
-                }
-                Err(why) if is_open => shell.setup_failed(why, cx),
-                Err(why) => shell.failed(format!("Couldn't change it on {name}"), &why, cx),
-            }
+            shell.folder_was_saved(is_open, saved, window, cx)
         });
-        cx.notify();
+    }
+
+    fn folder_was_saved<T>(
+        &mut self,
+        is_open: bool,
+        saved: Option<Ended<T>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), NotDone> {
+        let Some(saved) = saved else {
+            if is_open {
+                self.setup_waits_no_more();
+            }
+            return Ok(());
+        };
+        match saved {
+            Ok(_) if is_open => self.close_setup(window, cx),
+            Err(why) if is_open => self.setup_failed(why.words(), cx),
+            saved => return saved.map(drop),
+        }
+        Ok(())
     }
 
     pub fn render_clones(
@@ -306,27 +318,18 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(link) = self.link(cx) else { return };
         let (project, worker) = (asked.project, asked.device);
         if let Some(setup) = &mut self.setup {
             setup.waiting = true;
         }
-        let asked = link.ask(asked);
-        self.ask_either(asked, window, cx, move |shell, saved, window, cx| {
+        self.does_then(asked, window, cx, move |shell, saved, window, cx| {
             let is_open = matches!(
                 &shell.setup,
                 Some(Setup { step: Step::Folder { project: of, worker: on, .. }, .. })
                     if (*of, *on) == (project, worker)
             );
-            let name = shell.hub.read(cx).device_name(worker);
-            match saved {
-                Ok(_) if is_open => shell.close_setup(window, cx),
-                Ok(_) => {}
-                Err(why) if is_open => shell.setup_failed(why, cx),
-                Err(why) => shell.failed(format!("Couldn't change it on {name}"), &why, cx),
-            }
+            shell.folder_was_saved(is_open, saved, window, cx)
         });
-        cx.notify();
     }
 
     pub fn render_folder(

@@ -100,7 +100,7 @@ impl Shell {
                     ready if ready.is_empty() => {
                         self.go_from_the_bell(At::Settings(Page::Devices), window, cx);
                     }
-                    ready => self.update_devices(ready, window, cx),
+                    ready => self.update_devices(ready, cx),
                 }
             }
             What::FailedAgent { agent, .. } => {
@@ -109,7 +109,7 @@ impl Shell {
                     ready if ready.is_empty() => {
                         self.go_from_the_bell(At::Settings(Page::Profiles), window, cx);
                     }
-                    ready => self.update_agents([(agent, ready)].into(), window, cx),
+                    ready => self.update_agents([(agent, ready)].into(), cx),
                 }
             }
             What::Device {
@@ -159,10 +159,10 @@ impl Shell {
         }
     }
 
-    fn signing_in_to(&self, row: &Row) -> Option<Whose> {
+    fn signing_in_to(&self, row: &Row, cx: &App) -> Option<Whose> {
         match row.whats[..] {
             [What::SignIn(SignInTo::Connector { connector })] => {
-                let is_there = self.fields.connectors.is_signing_in(connector);
+                let is_there = self.is_signing_in(connector, cx);
                 is_there.then_some(connector)
             }
             _ => None,
@@ -191,7 +191,7 @@ impl Shell {
     }
 
     fn render_todo(&self, row: Row, cx: &mut Context<Self>) -> AnyElement {
-        if let Some(connector) = self.signing_in_to(&row) {
+        if let Some(connector) = self.signing_in_to(&row, cx) {
             let cancel = ui::button("cancel-sign-in", "Cancel", Weight::Plain, cx).on_click(
                 cx.listener(move |shell, _, _, cx| shell.stop_waiting_for(connector, cx)),
             );

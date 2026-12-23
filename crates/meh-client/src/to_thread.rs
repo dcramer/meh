@@ -32,10 +32,10 @@ macro_rules! to_thread {
             #[expect(clippy::disallowed_methods, reason = "the board shows it")]
             pub fn send(self, link: &Link) -> Asked<()> {
                 match self {
-                    Self::BeginEdit(asked) => return link.set_now(asked),
-                    Self::LeaveEdit(asked) => return link.set_now(asked),
-                    Self::EditMessage(asked) => return link.set_now(asked),
-                    Self::RemoveMessage(asked) => return link.set_now(asked),
+                    Self::BeginEdit(asked) => return link.ask_again(asked),
+                    Self::LeaveEdit(asked) => return link.ask_again(asked),
+                    Self::EditMessage(asked) => return link.ask_again(asked),
+                    Self::RemoveMessage(asked) => return link.ask_again(asked),
                     _ => {}
                 }
                 match self {

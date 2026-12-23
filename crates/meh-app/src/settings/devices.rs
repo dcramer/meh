@@ -7,7 +7,6 @@ mod load;
 
 use crate::{
     groups::Grouped,
-    hub::HubEvent,
     logos,
     look::{button_ground, look},
     names::Named as _,
@@ -21,9 +20,9 @@ use crate::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use meh_client::acts::LooksForUpdates;
 use meh_client::{
     asks::{self, About, Answer, Ask},
-    board::Problem,
     compose,
     devices::{self, Act, Shows, Sign},
     found,
@@ -36,13 +35,12 @@ use meh_client::{
 use meh_desktop::moving;
 use meh_link::{
     api::{
-        ErrorCode, WorkerInfo,
+        WorkerInfo,
         devices::{DeviceIs, DeviceState},
         members::{RemoveDevice, ResumeDevice, SettleQuestion, SuspendDevice},
         settings::{Change, Named},
-        updates::{CheckForUpdates, FoundUpdates, LookForRelease, Of, UpdateDevices, UpdateState},
+        updates::{Of, UpdateState},
     },
-    client::ClientError,
     concern::{Concern, Suspended},
     pairing::DeviceKind,
     place,
@@ -196,9 +194,9 @@ impl Shell {
         };
         let ready: Vec<_> = workers.into_iter().filter(is_ready).collect();
         (ready.len() > 1).then(|| {
-            ui::button("update-all", "Update all", Weight::Plain, cx).on_click(cx.listener(
-                move |shell, _, window, cx| shell.update_devices(ready.clone(), window, cx),
-            ))
+            ui::button("update-all", "Update all", Weight::Plain, cx).on_click(
+                cx.listener(move |shell, _, _, cx| shell.update_devices(ready.clone(), cx)),
+            )
         })
     }
 
@@ -247,9 +245,9 @@ impl Shell {
         id: DeviceId,
         cx: &Context<Self>,
     ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
-        cx.listener(move |shell, _, window, cx| {
+        cx.listener(move |shell, _, _, cx| {
             cx.stop_propagation();
-            shell.update_devices(vec![id], window, cx);
+            shell.update_devices(vec![id], cx);
         })
     }
 
@@ -376,35 +374,21 @@ impl Shell {
         if matches!(self.fields.check, Some(Check::Looking)) {
             return;
         }
-        let Some(link) = self.link(cx) else {
-            return;
-        };
         self.fields.check = Some(Check::Looking);
         self.hub.update(cx, |hub, cx| hub.check_for_update(cx));
-        let asked = async move {
-            match link.ask(CheckForUpdates {}).await {
-                Err(ClientError::Refused {
-                    code: ErrorCode::UnknownRequest,
-                    ..
-                }) => Ok(FoundUpdates {
-                    release: link.ask(LookForRelease {}).await?,
-                    ..FoundUpdates::default()
-                }),
-                found => found,
-            }
-        };
-        self.ask_either(asked, window, cx, move |shell, found, _, cx| {
+        self.does_then(LooksForUpdates, window, cx, |shell, found, _, cx| {
             let at = words::clock(meh_client::now_ms());
-            shell.fields.check = Some(Check::Done(match found {
-                Ok(found) => {
-                    let said = found::said(&shell.hub.read(cx).index, &found);
-                    format!("{said}. Checked at {at}.")
-                }
-                Err(why) => sentence(&why),
-            }));
-            cx.notify();
+            shell.fields.check = found.map(|found| {
+                Check::Done(match found {
+                    Ok(found) => {
+                        let said = found::said(&shell.hub.read(cx).index, &found);
+                        format!("{said}. Checked at {at}.")
+                    }
+                    Err(why) => sentence(&why.words()),
+                })
+            });
+            Ok(())
         });
-        cx.notify();
     }
 
     pub fn render_device(&self, id: DeviceId, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -677,58 +661,11 @@ impl Shell {
         ui::button(key, words, Weight::Plain, cx).on_click(self.starts_update(id, cx))
     }
 
-    pub fn update_devices(
-        &mut self,
-        ids: Vec<DeviceId>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.start_new_versions(&ids, window, cx);
-    }
-
-    fn start_new_versions(
-        &mut self,
-        ids: &[DeviceId],
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(link) = self.link(cx).filter(|_| !ids.is_empty()) else {
-            return;
-        };
-        let devices = ids.to_vec();
-        let asked = link.ask(UpdateDevices { devices });
-        self.hub.update(cx, |hub, cx| {
-            ids.iter().for_each(|id| hub.asked_to_start(*id, cx));
-        });
-        let ids = ids.to_vec();
-        self.ask_either(asked, window, cx, move |shell, answers, _, cx| {
-            let answers = match answers {
-                Ok(answers) => answers,
-                Err(why) => {
-                    for id in &ids {
-                        shell.hub.update(cx, |hub, cx| hub.didnt_start(*id, cx));
-                    }
-                    let hub = shell.hub.read(cx);
-                    let names: Vec<_> = ids.iter().map(|id| hub.device_name(*id)).collect();
-                    let what = format!("Couldn't update {}", words::all(&names));
-                    return shell.failed(what, &why, cx);
-                }
-            };
-            for (id, answer) in answers {
-                let Some(problem) = answer.problem else {
-                    continue;
-                };
-                let name = shell.hub.read(cx).device_name(id);
-                shell.hub.update(cx, |hub, cx| {
-                    hub.didnt_start(id, cx);
-                    cx.emit(HubEvent::Problem(Problem {
-                        what: format!("Couldn't update {name}"),
-                        why: sentence(&problem),
-                        again: None,
-                    }));
-                });
-            }
-        });
+    pub fn update_devices(&self, devices: Vec<DeviceId>, cx: &mut Context<Self>) {
+        if !devices.is_empty() {
+            self.hub
+                .update(cx, |hub, cx| hub.update_devices(devices, cx));
+        }
     }
 
     fn render_tags(

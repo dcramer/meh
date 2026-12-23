@@ -1,27 +1,16 @@
 use super::*;
 use crate::{
-    board::Stores,
-    connectors::OffersFor,
-    link::{self, Fake, Since},
-    sidebar::tests::summary,
+    board::Stores, connectors::OffersFor, link::says::Says, sidebar::tests::summary,
     things::ThingsIn,
 };
 use meh_link::{
     api::{
-        ErrorCode, Frame, Listed, ThreadNews,
+        ErrorCode, Listed,
         connectors::Offers,
-        endpoint::File,
         guide::{GetProjectGuide, ProjectGuide},
-        screen::FollowScreen,
-        terminals::TerminalNews,
-        threads::SearchThreads,
         threads::{LookInFolder, ThingPage},
         tools::GetConnectorTools,
     },
-    client::Paired,
-    keys::DeviceKey,
-    pairing::Bytes,
-    search::Results,
     shared::{For, Whose},
 };
 use meh_proto::{
@@ -30,59 +19,12 @@ use meh_proto::{
     thing::{At, Kind, Thing},
 };
 use serde_json::{Value, json};
-use std::collections::VecDeque;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
-
-impl Reads for LookInFolder {}
 
 const NOW: u64 = 1_797_300_000_000;
 
 fn thread() -> ThreadId {
     "00000000000000000000000001".parse().unwrap()
-}
-
-#[derive(Default)]
-struct Says(Mutex<VecDeque<Result<Value>>>, Mutex<Vec<&'static str>>);
-
-struct Gateway {
-    paired: Paired,
-    says: Arc<Says>,
-}
-
-impl Fake for Gateway {
-    fn paired(&self) -> &Paired {
-        &self.paired
-    }
-
-    fn ask(&self, name: &'static str, _: Value) -> BoxFuture<Result<Value>> {
-        self.says.1.lock().unwrap().push(name);
-        let next = self.says.0.lock().unwrap().pop_front();
-        Box::pin(async move { next.unwrap_or(Err(ClientError::Lost)) })
-    }
-
-    fn file(&self, _: &'static str, _: Value) -> BoxFuture<Result<File>> {
-        unreachable!()
-    }
-
-    fn follow(&self) -> UnboundedReceiver<link::Told> {
-        unreachable!()
-    }
-
-    fn follow_thread(&self, _: ThreadId, _: Since) -> UnboundedReceiver<ThreadNews> {
-        unreachable!()
-    }
-
-    fn frame(&self, _: &FollowScreen) -> Option<Frame> {
-        unreachable!()
-    }
-
-    fn search(&self, _: &SearchThreads) -> UnboundedReceiver<Result<Results>> {
-        unreachable!()
-    }
-
-    fn follow_terminal(&self, _: DeviceId, _: &str) -> UnboundedReceiver<TerminalNews> {
-        unreachable!()
-    }
 }
 
 struct Bench {
@@ -98,19 +40,7 @@ struct Bench {
 impl Bench {
     fn on(cache: &Cache) -> Self {
         let says = Arc::<Says>::default();
-        let paired = Paired {
-            device: DeviceId::made_at(1),
-            gateway: DeviceId::made_at(2),
-            gateway_key: DeviceKey::generate().public(),
-            gateway_name: "atlas".into(),
-            addresses: vec![],
-            certificate: Bytes(vec![]),
-        };
-        let gateway = Gateway {
-            paired,
-            says: says.clone(),
-        };
-        let link = Link::fake(Arc::new(gateway), tokio::runtime::Handle::current());
+        let link = says.link();
         let (tells, told) = unbounded_channel();
         Self {
             store: Store::on(cache, move |it| drop(tells.send(it))),
@@ -130,11 +60,11 @@ impl Bench {
     }
 
     fn will_say(&self, answer: Value) {
-        self.says.0.lock().unwrap().push_back(Ok(answer));
+        self.says.will_say(Ok(answer));
     }
 
     fn asked(&self) -> Vec<&'static str> {
-        std::mem::take(&mut self.says.1.lock().unwrap())
+        self.says.asked()
     }
 
     async fn goes_on(&mut self) -> Vec<&'static str> {
@@ -164,7 +94,7 @@ impl Bench {
             code: ErrorCode::Refused,
             message: "no".into(),
         };
-        self.says.0.lock().unwrap().push_back(Err(refused));
+        self.says.will_say(Err(refused));
     }
 }
 

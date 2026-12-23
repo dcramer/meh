@@ -1,6 +1,6 @@
 use meh_link::api::{
-    Index,
-    profiles::{AgentSignInIs, EndAgentSignIn},
+    Hidden, Index,
+    profiles::{AgentSignInIs, EndAgentSignIn, SendAgentSignInCode},
 };
 use meh_proto::{id::ProfileId, profile::Harness};
 
@@ -11,6 +11,7 @@ pub struct AgentSignIn {
     pub profile: ProfileId,
     harness: Harness,
     run: Option<u64>,
+    shown: Option<u64>,
     has_to_be_there: bool,
     is: AgentSignInIs,
     is_sending: bool,
@@ -22,6 +23,7 @@ impl AgentSignIn {
             profile,
             harness,
             run: None,
+            shown: None,
             has_to_be_there: false,
             is: AgentSignInIs::Starting,
             is_sending: false,
@@ -52,8 +54,20 @@ impl AgentSignIn {
         matches!(self.is(), AgentSignInIs::Open { code: None, .. })
     }
 
-    pub fn is_sending(&mut self, is_sending: bool) {
-        self.is_sending = is_sending;
+    pub fn sends(&mut self, code: String) -> Option<SendAgentSignInCode> {
+        if !self.takes_a_code() {
+            return None;
+        }
+        self.is_sending = true;
+        Some(SendAgentSignInCode {
+            profile: self.profile,
+            run: self.shown,
+            code: Hidden(code),
+        })
+    }
+
+    pub fn couldnt_send(&mut self) {
+        self.is_sending = false;
     }
 
     pub fn refused_the_code(&self) -> Option<String> {
@@ -79,6 +93,7 @@ impl AgentSignIn {
         let is = match its.filter(|its| its.run >= run) {
             Some(its) => {
                 self.has_to_be_there = true;
+                self.shown = Some(its.run);
                 its.is.clone()
             }
             None if self.has_to_be_there => AgentSignInIs::Failed {
@@ -148,7 +163,9 @@ mod tests {
         lists(&mut index, profile, 1, open(0));
         assert!(its.moves_on(&index) && its.takes_a_code());
         assert_eq!(its.refused_the_code(), None);
-        its.is_sending(true);
+        let sends = its.sends("abc".to_owned()).unwrap();
+        assert_eq!((sends.profile, sends.run), (profile, Some(1)));
+        assert!(its.sends("abc".to_owned()).is_none(), "one at a time");
         assert!(!its.moves_on(&index));
         assert_eq!(its.is(), &AgentSignInIs::Checking);
         lists(&mut index, profile, 1, open(1));

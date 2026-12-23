@@ -213,7 +213,7 @@ fn start(
         if let (Some(notifications::Tag::Door(device)), Some(action)) = (tag, &response.action_id) {
             let hub = hub::hub(cx);
             if action == hub::NOT_MINE {
-                return hub.update(cx, |hub, _| hub.turn_away(device));
+                return hub.update(cx, |hub, cx| hub.turn_away(device, cx));
             }
             hub.update(cx, |hub, cx| hub.approve(device, cx));
         }

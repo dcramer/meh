@@ -113,7 +113,11 @@ impl Office {
 
     async fn sends(&self, profile: ProfileId, code: &str) -> Result<()> {
         let code = Hidden(code.to_owned());
-        let asked = SendAgentSignInCode { profile, code };
+        let asked = SendAgentSignInCode {
+            profile,
+            run: None,
+            code,
+        };
         send_code(self.bench.gateway.clone(), self.caller(), asked).await
     }
 
@@ -163,7 +167,11 @@ impl Office {
         let gateway = self.bench.gateway.clone();
         let caller = self.caller();
         let code = Hidden("abc#123\n".into());
-        let asked = SendAgentSignInCode { profile, code };
+        let asked = SendAgentSignInCode {
+            profile,
+            run: None,
+            code,
+        };
         let sending = tokio::spawn(send_code(gateway, caller, asked));
         let types = does(
             terminal,
@@ -389,6 +397,25 @@ async fn a_link_that_drops_ends_nothing() {
     office
         .comes_to(id, AgentSignInIs::Done { profile: id })
         .await;
+}
+
+#[tokio::test]
+async fn a_code_for_the_page_before_isnt_typed_into_the_next_one() {
+    let mut office = Office::new();
+    let gateway = office.bench.gateway.clone();
+    let id = ProfileId::made_at(1);
+    office.is_opened(id).await;
+    let before = gateway.index().agent_sign_ins[&id].run;
+    office.is_opened(id).await;
+    assert!(gateway.index().agent_sign_ins[&id].run > before);
+    let asked = SendAgentSignInCode {
+        profile: id,
+        run: Some(before),
+        code: Hidden("abc#123".into()),
+    };
+    let sent = send_code(gateway, office.caller(), asked).await;
+    assert_eq!(why(sent), NOT_OPEN);
+    office.is_open(id, 0).await;
 }
 
 async fn ends(gateway: &Gateway, caller: Caller, profile: ProfileId, run: u64) {

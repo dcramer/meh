@@ -7,11 +7,8 @@ use crate::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_client::{
-    agents::{self, Act, Behind, OnDevices},
-    words,
-};
-use meh_link::api::updates::{AgentNotAsked, CheckAgent, UpdateAgent, UpdateAgents};
+use meh_client::agents::{self, Act, Behind, OnDevices};
+use meh_link::api::updates::{CheckAgent, UpdateAgent, UpdateAgents};
 use meh_proto::{id::ProfileId, profile::Harness};
 
 impl Shell {
@@ -34,7 +31,7 @@ impl Shell {
             return None;
         }
         let standing = agents::standing(index, of, meh_client::now_ms())?;
-        let is_waiting = self.fields.asked_agent == Some(of);
+        let is_waiting = self.is_bringing(Some(of), cx);
         let button = standing.act.map(|act| {
             let label = match act {
                 Act::Check => "Check now",
@@ -44,9 +41,9 @@ impl Shell {
                 .when(is_waiting, |button| button.opacity(0.5))
                 .children(names::off(is_waiting))
                 .children(ui::working(is_waiting, Weight::Plain, cx))
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.bring_agent_up_to_date(of, act, window, cx)
-                }))
+                .on_click(
+                    cx.listener(move |shell, _, _, cx| shell.bring_agent_up_to_date(of, act, cx)),
+                )
         });
         let head = Row::new(standing.title).detail(standing.checked);
         let head = match button {
@@ -68,89 +65,25 @@ impl Shell {
         Some(section(of.name(), rows.map(|row| row.render(cx))))
     }
 
-    fn bring_agent_up_to_date(
-        &mut self,
-        of: Harness,
-        act: Act,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(link) = self.link(cx).filter(|_| self.fields.asked_agent.is_none()) else {
+    fn bring_agent_up_to_date(&mut self, of: Harness, act: Act, cx: &mut Context<Self>) {
+        if self.is_bringing(None, cx) {
             return;
-        };
-        self.fields.asked_agent = Some(of);
-        cx.notify();
+        }
         match act {
-            Act::Check => self.ask_either(
-                link.ask(CheckAgent { agent: of }),
-                window,
-                cx,
-                move |shell, checked, _, cx| {
-                    shell.fields.asked_agent = None;
-                    if let Err(why) = checked {
-                        shell.failed("Couldn't check for updates", &why, cx);
-                    }
-                },
-            ),
-            Act::Update => self.ask_either(
-                link.ask(UpdateAgent { agent: of }),
-                window,
-                cx,
-                move |shell, updated, _, cx| {
-                    shell.fields.asked_agent = None;
-                    let not_asked = updated.map(|problems| {
-                        let problems = problems.into_iter();
-                        let of_one = problems.map(|(device, why)| AgentNotAsked {
-                            agent: of,
-                            device,
-                            why,
-                        });
-                        of_one.collect()
-                    });
-                    shell.werent_asked(not_asked, cx);
-                },
-            ),
+            Act::Check => self.does(CheckAgent { agent: of }, cx),
+            Act::Update => self.does(UpdateAgent { agent: of }, cx),
         }
     }
 
-    pub(crate) fn update_agents(
-        &mut self,
-        on: OnDevices,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(link) = self.link(cx).filter(|_| !self.fields.asked_agents) else {
-            return;
-        };
-        self.fields.asked_agents = true;
-        cx.notify();
-        let asked = link.ask(UpdateAgents { on });
-        self.ask_either(asked, window, cx, |shell, not_asked, _, cx| {
-            shell.fields.asked_agents = false;
-            shell.werent_asked(not_asked, cx);
-        });
+    fn is_bringing(&self, only: Option<Harness>, cx: &App) -> bool {
+        let is_it = |agent: Harness| only.is_none_or(|only| only == agent);
+        self.is_doing(|its: &CheckAgent| is_it(its.agent), cx)
+            || self.is_doing(|its: &UpdateAgent| is_it(its.agent), cx)
     }
 
-    fn werent_asked(
-        &mut self,
-        not_asked: Result<Vec<AgentNotAsked>, String>,
-        cx: &mut Context<Self>,
-    ) {
-        let not_asked = match not_asked {
-            Ok(not_asked) => not_asked,
-            Err(why) => return self.failed("Couldn't update your agents", &why, cx),
-        };
-        let Some(first) = not_asked.first() else {
-            return;
-        };
-        let hub = self.hub.read(cx);
-        let its = not_asked.iter().filter(|its| its.agent == first.agent);
-        let names: Vec<_> = its.map(|its| hub.device_name(its.device)).collect();
-        let what = format!(
-            "Couldn't update {} on {}",
-            first.agent.name(),
-            words::all(&names)
-        );
-        self.failed(what, &first.why, cx);
+    pub(crate) fn update_agents(&self, on: OnDevices, cx: &mut Context<Self>) {
+        if !self.is_doing(|_: &UpdateAgents| true, cx) {
+            self.does(UpdateAgents { on }, cx);
+        }
     }
 }

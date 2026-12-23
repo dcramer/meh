@@ -133,7 +133,7 @@ async fn board_drives_a_mock_gateway_for_pin_rename_start_and_answer() {
     let model = board.index.models[&profile].all[0].model.id.clone();
     let new_id = ThreadId::made_at(mock.now());
     let started = link
-        .ask(StartThread {
+        .tell(StartThread {
             id: new_id,
             on: Where::Anywhere,
             project,
@@ -242,7 +242,7 @@ async fn mock_serves_search_usage_load_notifications_blobs_and_settings() {
     assert!(hits >= 1);
 
     let (&project, _) = index.state.real_projects().next().unwrap();
-    link.ask(ChangeSettings {
+    link.tell(ChangeSettings {
         changes: vec![Change::Name {
             of: Named::Project(project),
             name: "renamed-project".into(),
@@ -294,7 +294,7 @@ async fn a_message_about_a_secret_makes_the_agent_ask_for_one_and_go_on() {
             content: vec![Block::text("Give me a secret")],
             seen: None,
         };
-        link.ask(message).await.unwrap();
+        link.tell(message).await.unwrap();
         let listed = async || now().await.threads[&thread].clone();
         let asks = meh_testing::until(listed, |its| its.summary.secret.is_some()).await;
         let secret = asks.summary.secret.unwrap();
@@ -307,7 +307,7 @@ async fn a_message_about_a_secret_makes_the_agent_ask_for_one_and_go_on() {
             request: secret.id,
             value: value.map(|value| Hidden(value.to_owned())),
         };
-        link.ask(given).await.unwrap();
+        link.tell(given).await.unwrap();
         let goes_on = |its: &Listed| its.summary.secret.is_none() && !its.status.is_in_a_turn();
         meh_testing::until(listed, goes_on).await;
     }
@@ -331,9 +331,9 @@ async fn a_replaced_key_is_the_same_one_and_still_works() {
             agents: [].into(),
         },
     };
-    link.ask(gives(id, None)).await.unwrap();
+    link.tell(gives(id, None)).await.unwrap();
     let new = ProfileId::made_at(1);
-    link.ask(gives(new, Some("Work"))).await.unwrap();
+    link.tell(gives(new, Some("Work"))).await.unwrap();
     let index = link.index().await.unwrap();
     let replaced = &index.state.profiles[&id].account;
     assert_ne!(replaced, &before.profiles[&id].account);

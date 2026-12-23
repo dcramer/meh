@@ -54,7 +54,7 @@ async fn main() -> Result<()> {
                 }],
                 seen: None,
             };
-            link.ask(message).await?;
+            link.tell(message).await?;
         }
         _ => return Err(USAGE.into()),
     }
@@ -109,7 +109,7 @@ async fn start(link: &Link, device: &str, repository: &str, words: &str) -> Resu
             let from = ProfileSource::Found { harness, account };
             let id = ProfileId::made_at(now_ms());
             let group = None;
-            link.ask(AddProfile { id, group, from }).await?;
+            link.tell(AddProfile { id, group, from }).await?;
         }
     }
     let from = AddProjectFrom::Folder {
@@ -117,7 +117,7 @@ async fn start(link: &Link, device: &str, repository: &str, words: &str) -> Resu
         path: repository.into(),
     };
     let project = ProjectId::made_at(now_ms());
-    let AddedProject { project, .. } = link.ask(AddProject { project, from }).await?;
+    let AddedProject { project, .. } = link.tell(AddProject { project, from }).await?;
     let (profile, choice) = can_start(link, device, project).await?;
     let id = ThreadId::made_at(now_ms());
     let start = StartThread {
@@ -135,7 +135,7 @@ async fn start(link: &Link, device: &str, repository: &str, words: &str) -> Resu
         may_wait: false,
         habitat: None,
     };
-    link.ask(start).await?;
+    link.tell(start).await?;
     Ok(id)
 }
 
