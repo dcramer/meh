@@ -70,6 +70,7 @@ Put `mise x --` before any other `cargo`, `node`, `npm` or script, or it may lac
 ## Docs
 - **By default, touch none.** If your change makes a sentence false, correct or delete only that. Add something only if you were
   asked to, or if a reader has to act to not lose work, expose a key or break something, and the program can't tell them.
+- **If correcting a sentence isn't enough,** load the skill `docs`.
 - **`docs/` tells agents** where things go, what's decided, and what the code can't enforce. Plans and research go in an issue.
 
 ## Read before you change
