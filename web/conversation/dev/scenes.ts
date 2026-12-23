@@ -452,6 +452,13 @@ export function scenes(now: number): Record<string, Scene> {
       [1, { kind: "step", id: "s2", action: "run", subject: "./dev test", status: "running" }],
     ], now),
 
+    heardBack: scene("Release 2.5", [...handedOut,
+      [6, { kind: "step", id: "s2", action: "run", subject: "./dev test", status: "done" }],
+      [6, { kind: "subthread_finished", thread: INSTALLS.windows, title: "Install on Windows", summary: "Installs and updates. SmartScreen warns once.", end: "finished" }],
+      [5, { kind: "agent_message", id: "m3", content: text("Windows works. I'm testing the updater while the other two are going.") }],
+      [1, { kind: "step", id: "s3", action: "run", subject: "./dev test updater", status: "running" }],
+    ], now),
+
     handedBack: scene("Release 2.5", [...handedOut,
       [6, { kind: "subthread_finished", thread: INSTALLS.windows, title: "Install on Windows", summary: "Installs and updates. SmartScreen warns once.", end: "finished" }],
       [5, { kind: "subthread_finished", thread: INSTALLS.macos, title: "Install on macOS", summary: "The build isn't notarized, so macOS won't open it. The release job skips that step when [`APPLE_ID`](.github/workflows/release.yml:88) isn't set.", end: "finished" }],

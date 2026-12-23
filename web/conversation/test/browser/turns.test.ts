@@ -1566,6 +1566,14 @@ test("a quiet line is close to what is above it, and everything else is evenly a
     const { tab } = await host.open(scene);
     assert.equal((await gaps(tab)).at(-1), last);
   }
+  const { tab: back, scene: heardBack } = await host.open("heardBack");
+  assert.deepEqual((await gaps(back)).slice(-4), ["fold other 24", "other agent 24", "agent fold 6", "fold now-line 6"]);
+  const tell = teller(back, heardBack);
+  await tell({ kind: "user_message", id: "ask", device: "desk", content: [{ type: "text", text: "Which tests?" }] });
+  await tell({ kind: "subthread_finished", thread: "01JTHREADLINUX000000000000", title: "Install on Linux", summary: "It installs.", end: "finished" });
+  await tell(said("answer", "The updater's."));
+  assert.equal(await back.run("return document.querySelector('.boxed + .stamped + .agent') !== null"), true);
+  assert.ok((await gaps(back)).slice(-4).includes("other agent 24"));
   const { tab: asked } = await host.open("timers");
   assert.deepEqual([...new Set(await gaps(asked))].sort(), ["agent fold 10", "fold you 24", "you agent 24"]);
 });
