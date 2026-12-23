@@ -27,12 +27,16 @@ Nothing else.
 
 ## The iPhone app
 
-It talks to your own gateway. It sends us nothing itself, unless you share **Diagnostics** with us.
+It talks to your own gateway. It sends us nothing directly unless you turn on **Diagnostics**, or allow push notifications (which
+register your Apple push token and gateway public key with our push relay so your gateway can wake a locked phone).
 
-- **It keeps** its key, where your gateway is, the look you chose and the last project you used. It saves no
-  conversations. **Settings > Unpair this iPhone** deletes the key and the address, and deleting the app deletes the rest.
-- **The camera** is only for scanning a pairing code. No picture is saved or sent.
-- **Notifications** are made on the iPhone. They don't pass through us.
+- **What it keeps:** its device key, your gateway address, appearance preferences, last project, drafts, unsent messages, and cached
+  copies of up to 50 recent threads (capped at 100 MB total) so threads open quickly. Full conversations stay on your workers.
+  **Settings > Unpair this iPhone** deletes its key and gateway address (and removing the phone from your gateway clears its cached
+  copies on next contact); deleting the app deletes everything on the phone.
+- **The camera** is used only for scanning a pairing QR code. No image is saved or sent.
+- **Notifications:** alerts while the app is open come directly from your gateway. Alerts while the app is closed pass through our
+  relay encrypted so neither we nor Apple can read them, unless you turn notifications off.
 
 ## Who else gets something
 

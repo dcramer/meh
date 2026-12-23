@@ -17,7 +17,7 @@ import Plate from "../../../drawings/Plate.astro";
   ]}
 />
 
-There are no dates. The order can change, and each page has its moon.
+There are no target dates, and priorities can change. Each phase icon below shows how far along an item is.
 
 ## First
 
@@ -25,8 +25,8 @@ There are no dates. The order can change, and each page has its moon.
 
 | | | |
 | --- | --- | --- |
-| 1 | <Phase is="partial" /> [**Mobile app**](/docs/mobile/) | It isn't in a store yet, and a locked Android phone has to ring too, since agents wait for you and you're not always at a desk |
-| 2 | <Phase is="partial" /> [**Sandbox**](/docs/sandbox/) | An agent that's tricked can do anything you can. It's the biggest risk there is. You can try one, and it isn't the default yet |
+| 1 | <Phase is="partial" /> [**Mobile app**](/docs/mobile/) | Ship to the App Store and Google Play, and deliver push alerts to locked Android phones |
+| 2 | <Phase is="partial" /> [**Sandbox**](/docs/sandbox/) | Isolate agents by default so a tricked agent cannot act as your OS user; available to opt in today |
 
 </div>
 
@@ -36,21 +36,21 @@ There are no dates. The order can change, and each page has its moon.
 
 | | | |
 | --- | --- | --- |
-| 3 | <Phase is="planned" /> **Several repositories** | One thread changes the frontend and the backend, with a pull request in each |
-| 4 | <Phase is="partial" /> **Waking the agent** | When someone reviews or comments on a pull request. Today it wakes on failed checks, conflicts, merge-queue eviction, and what it explicitly waits for |
-| 5 | <Phase is="planned" /> **Coordinator** | A chat with only what the agent tells you, asks you and shows you, not everything it did |
-| 6 | <Phase is="planned" /> **One protocol for all agents** | Less to keep working, and easier to add the next agent |
-| 7 | <Phase is="planned" /> **Grok Build** | xAI's agent, which used to be Cursor, on a plan you already pay for |
-| 8 | <Phase is="planned" /> **Moving a thread** | Hand a started thread to another device or account, taking its folder along and starting a fresh agent session |
-| 9 | <Phase is="planned" /> **Every computer a gateway** | So one that's off doesn't leave you blind, and there's none to manage ([discussion](https://github.com/dcramer/meh/issues/320)) |
-| 10 | <Phase is="partial" /> [**Extensions**](/docs/extensions/) | Add one from Git, and commands in search |
-| 11 | <Phase is="planned" /> **Localhost links** | Open a dev server on another device as if it were on yours |
-| 12 | <Phase is="planned" /> **Threads from an issue** | Start one from GitHub, Linear or Sentry, with the issue attached |
-| 13 | <Phase is="planned" /> **Open-weights models** | Through OpenRouter, Vercel and others, with an agent that runs them well, such as Pi |
-| 14 | <Phase is="planned" /> **Tailscale, set up by meh** | So you don't have to install it yourself |
-| 15 | <Phase is="planned" /> **Keeping the cache warm** | After a short wait, an agent doesn't pay full price to read everything again |
-| 16 | <Phase is="planned" /> **Skills that bring their tools** | A skill names the tools it needs, so the agent doesn't have to look for them |
-| 17 | <Phase is="planned" /> **A moon of your own** | In the sidebar. It shows how your most urgent thread is doing, and grows with each merged pull request |
+| 3 | <Phase is="planned" /> **Several repositories** | Edit both a frontend and backend repo in one thread, with a pull request in each |
+| 4 | <Phase is="partial" /> **Waking the agent on reviews** | Wake automatically when someone reviews or comments on a PR (today it wakes on failed checks, conflicts, merge-queue eviction, and explicit waits) |
+| 5 | <Phase is="planned" /> **Coordinator view** | A focused chat showing only what the agent asks, reports, and builds, hiding routine tool output |
+| 6 | <Phase is="planned" /> **One protocol for all agents** | Share a single adapter across agents so adding and maintaining new ones takes less work |
+| 7 | <Phase is="planned" /> **Grok Build** | Support xAI's coding agent on your existing plan |
+| 8 | <Phase is="planned" /> **Moving a thread** | Transfer an active thread and its folder to another device or account in a fresh session |
+| 9 | <Phase is="planned" /> **Every computer a gateway** | Remove the single-gateway bottleneck so one offline machine never blocks the rest ([discussion](https://github.com/dcramer/meh/issues/320)) |
+| 10 | <Phase is="partial" /> [**Extensions**](/docs/extensions/) | Install third-party extensions from Git URLs and add extension commands to search |
+| 11 | <Phase is="planned" /> **Localhost links** | Open a dev server running on a remote worker directly in your local browser |
+| 12 | <Phase is="planned" /> **Threads from an issue** | Start a thread directly from a GitHub, Linear, or Sentry issue with its context attached |
+| 13 | <Phase is="planned" /> **Open-weights models** | First-class support via OpenRouter, Vercel, and similar providers with agents like Pi |
+| 14 | <Phase is="planned" /> **Built-in Tailscale setup** | Connect remote devices without installing and configuring Tailscale manually |
+| 15 | <Phase is="planned" /> **Keeping the cache warm** | Avoid paying full prompt-cache rebuild costs after short waits |
+| 16 | <Phase is="planned" /> **Skills that declare tools** | Let a skill name the MCP tools it requires so agents don't have to discover them first |
+| 17 | <Phase is="planned" /> **A moon of your own** | A sidebar indicator showing your most urgent thread that grows as pull requests merge |
 
 </div>
 

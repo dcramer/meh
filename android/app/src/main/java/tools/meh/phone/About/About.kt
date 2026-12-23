@@ -32,7 +32,7 @@ internal fun AboutScreen(gateway: Gateway, back: () -> Unit, openCredits: () -> 
         SettingsGroup {
             Panel {
                 Text(
-                    "The app keeps no conversations, only its key and where your gateway is.",
+                    "The app keeps its device key, your gateway address, drafts, unsent messages, and cached copies of recent threads. Full conversations stay on your workers.",
                     style = Type.control, color = LocalLook.current.quiet
                 )
             }

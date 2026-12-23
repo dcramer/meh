@@ -62,7 +62,7 @@ struct AboutScreen: View {
                     }
                     .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
                     Panel {
-                        Text("The app keeps no conversations, only its key and where your gateway is.")
+                        Text("The app keeps its device key, your gateway address, drafts, unsent messages, and cached copies of recent threads. Full conversations stay on your workers.")
                             .font(.control)
                             .foregroundStyle(look.quiet)
                             .fixedSize(horizontal: false, vertical: true)

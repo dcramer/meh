@@ -1,133 +1,140 @@
 ---
 title: The gateway's API
-description: Everything a client can ask of a gateway, for writing your own client.
+description: HTTP and SSE API for building your own meh client or automation script.
 ---
 
-This is what the desktop app uses to talk to a [gateway](/docs/gateway/), and what your own client can use too. This page has what
-you need to get in, start threads and follow them. For the rest, read the code:
+The desktop app, mobile apps, and CLI all talk to your [gateway](/docs/gateway/) over this API, and your own client or script can
+too. This page covers pairing, authentication, streaming updates, and working with threads. For the complete endpoint list and exact
+Rust types, read the source directly:
 
-| | |
+| Source | Contents |
 | --- | --- |
-| [`requests.txt`](https://github.com/dcramer/meh/blob/main/crates/mehd/src/gateway/together/requests.txt) | Every request |
-| [`meh-link/src/api`](https://github.com/dcramer/meh/tree/main/crates/meh-link/src/api) | What each takes and answers |
-| [`meh-proto`](https://github.com/dcramer/meh/tree/main/crates/meh-proto) | Threads, events, messages and settings |
-| [`meh-client`](https://github.com/dcramer/meh/tree/main/crates/meh-client) | A complete client in Rust |
+| [`requests.txt`](https://github.com/dcramer/meh/blob/main/crates/mehd/src/gateway/together/requests.txt) | Every HTTP route and required scope |
+| [`meh-link/src/api`](https://github.com/dcramer/meh/tree/main/crates/meh-link/src/api) | Request and response payloads |
+| [`meh-proto`](https://github.com/dcramer/meh/tree/main/crates/meh-proto) | Threads, events, messages, and settings |
+| [`meh-client`](https://github.com/dcramer/meh/tree/main/crates/meh-client) | Reference Rust client implementation |
 
-A gateway understands clients one release older than itself. Ignore fields, events and news you don't know.
+A gateway supports clients up to one release older than itself. Ignore unknown fields, event types, and news messages for forward
+compatibility.
 
-## The basics
+## Transport and conventions
 
-- HTTPS with TLS 1.3 only, HTTP/1.1 or HTTP/2, usually on port 7433.
-- The gateway signs its own certificate. Remember its SHA-256 when you pair, and accept only that one afterwards.
-- Requests and replies are JSON in UTF-8. Bytes are standard base64. Public keys are base64url, without `=` at the end.
-- IDs are ULIDs. You make up the IDs of what you create, so sending the same request again after a lost reply does nothing twice.
-- Times end in `_ms`: milliseconds since 1970.
-- Nothing gives a key or a sign-in back.
+- **HTTPS with TLS 1.3 only** (HTTP/1.1 or HTTP/2), on port `7433` by default.
+- **Certificate pinning:** the gateway generates a self-signed certificate. Save its SHA-256 fingerprint when pairing and reject
+  any connection whose certificate does not match.
+- **Encoding:** UTF-8 JSON for requests and responses, standard base64 for raw bytes, and unpadded base64url (no `=`) for public
+  keys.
+- **Idempotent ULIDs:** clients generate ULIDs for created resources (threads, messages), so retrying a request after a dropped
+  connection never creates duplicates.
+- **Timestamps:** fields ending in `_ms` are Unix timestamps in milliseconds.
+- **Write-only secrets:** no API endpoint ever returns a stored API key or sign-in token.
 
-An error has a status of 400 or higher, a `code`, and a sentence to show as it is, in `detail`. It's an
-[RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem. Decide by `code`, never by the sentence. If you don't know the code, go
-by the status.
+### Errors
+
+Errors return HTTP 400 or higher using [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details with a machine-readable
+`code` and a user-facing `detail` string. Branch on `code` (or fall back to the HTTP status if the code is unrecognized), never on
+`detail`.
 
 | Code | Status | Means |
 | --- | --- | --- |
-| `unreadable` | 400 | The gateway can't read the request. It may be older than your client |
-| `bad_code` | 400 | That isn't a pairing code |
-| `signed_out` | 401 | The token is missing or has run out. Sign in again |
-| `not_paired` | 403 | This device isn't paired, or was removed. Pair again, as a new device |
-| `wrong_code` | 403 | The pairing code didn't match |
-| `unknown_request` | 404 | No such request in this release |
-| `no_thread` | 404 | No such thread |
-| `not_a_repository` | 409 | There's no repository at that path, or one with files and no commit. |
-| `no_model` | 409 | The device doesn't have that model yet, or none that could take the thread does |
-| `archived` | 409 | Only for a message with `seen`: the thread was archived since |
-| `moved_on` | 409 | Only for a message with `seen`: someone else wrote in the thread since |
-| `asked` | 409 | Only for a message with `seen`: the thread asked something since |
-| `no_message` | 409 | The message you want to change never came |
-| `taken` | 409 | The agent has that message already, so it can't be changed or removed |
-| `refused` | 409 | The device said no. `detail` says why |
-| `device_too_old` | 409 | The device needs a newer `mehd` for this |
-| `already_set_up` | 409 | That computer is paired already, as another device |
-| `gone` | 410 | What you asked for, or want to change, was removed |
-| `code_over` | 410 | The pairing code was used, or has run out |
-| `too_large` | 413 | The request is bigger than the gateway takes |
-| `moved` | 421 | Another device is the gateway now. `moved` says which |
-| `no_preview` | 422 | That picture can't have a preview. Ask for the original |
-| `suspended` | 423 | This device is suspended. Ask again now and then: it may be resumed |
-| `too_old` | 426 | Your client is too old for this gateway |
-| `busy` | 429 | This device has too many requests open at once. Try again in a moment |
-| `failed` | 500 | The gateway couldn't do it, such as save something |
-| `offline` | 503 | The device is offline. Nothing is queued |
-| `moving` | 503 | The gateway is moving to another device. Try again in a minute |
-| `too_slow` | 504 | The device took too long to answer. It may still do what you asked |
+| `unreadable` | 400 | The gateway could not parse the request (it may be older than your client) |
+| `bad_code` | 400 | Malformed pairing code |
+| `signed_out` | 401 | Missing or expired bearer token; authenticate again |
+| `not_paired` | 403 | Device is not paired or was removed; pair again with a fresh key and ID |
+| `wrong_code` | 403 | Pairing code did not match |
+| `unknown_request` | 404 | Endpoint does not exist in this gateway version |
+| `no_thread` | 404 | Thread not found |
+| `not_a_repository` | 409 | Path is not a Git repository, or has uncommitted files with no initial commit |
+| `no_model` | 409 | No eligible device has that model available yet |
+| `archived` | 409 | When sending `seen`: the thread was archived since that event |
+| `moved_on` | 409 | When sending `seen`: another message arrived since that event |
+| `asked` | 409 | When sending `seen`: the thread asked a question since that event |
+| `no_message` | 409 | Target message does not exist |
+| `taken` | 409 | Agent already consumed that message, so it cannot be edited or removed |
+| `refused` | 409 | Worker or gateway refused the action; see `detail` |
+| `device_too_old` | 409 | Target device needs a newer `mehd` |
+| `already_set_up` | 409 | That machine is already paired as another device |
+| `gone` | 410 | Requested resource was removed |
+| `code_over` | 410 | Pairing code was already used or expired |
+| `too_large` | 413 | Request body exceeds the gateway limit |
+| `moved` | 421 | Another device is now the gateway (`moved` gives its details) |
+| `no_preview` | 422 | Preview cannot be generated for that image; fetch the original instead |
+| `suspended` | 423 | Device is suspended; retry periodically in case it is resumed |
+| `too_old` | 426 | Client version is too old for this gateway |
+| `busy` | 429 | Too many concurrent requests from this device; retry shortly |
+| `failed` | 500 | Internal gateway failure (such as a storage error) |
+| `offline` | 503 | Target worker is offline (nothing was queued) |
+| `moving` | 503 | Gateway is migrating to another device; retry in a minute |
+| `too_slow` | 504 | Worker timed out; the action may still complete |
 
 ## Pairing
 
-A device needs a code once. Get one from the app under **Settings > Devices**, or with `meh setup code` on the gateway.
+Pairing happens once per device using a code from **Settings > Devices** or `meh setup code` on the gateway.
 
-Make an Ed25519 key and a device ID first. **Make new ones every time you pair.** Removing
-a device is for good, so an ID that was removed can never come back.
+Generate a new Ed25519 key pair and device ULID before every pairing. Removed device IDs are burned permanently and cannot be
+reused.
 
-1. Start SPAKE2 (Ed25519 group, side A), as in the Rust crate [`spake2`](https://docs.rs/spake2). That isn't the one
-   from RFC 9382. The password is the code in capitals, and the
-   identities are `meh device` and `meh gateway`. Send
-   `POST /v2/pairings` `{"message"}` and get `{"pairing", "message"}`. If the code is one your device made up and
-   shows, add `"own_code": true`, and ask again until somebody has typed it in.
-2. Finish SPAKE2 with the reply's message. That gives the shared key.
-3. Send `POST /v2/pairings/{pairing}/finish` `{"introduction", "confirmation"}`, where
-   `introduction` is `{"id", "key", "name", "kind"}`. `kind` is `app`, `phone`, `computer` or `script`.
-4. Get `{"welcome", "confirmation"}`, where `welcome` is `{"gateway", "key", "name", "you_are"}`. Check
-   the confirmation before you believe any of it.
+1. Start SPAKE2 (Ed25519 group, side A) matching the Rust [`spake2`](https://docs.rs/spake2) crate (not RFC 9382), using the
+   uppercase pairing code as password and identities `meh device` and `meh gateway`. Send `POST /v2/pairings` with `{"message"}`
+   and receive `{"pairing", "message"}`. If your client generated and displayed its own code, include `"own_code": true` and poll
+   until approved.
+2. Finish SPAKE2 with the gateway's message to derive the shared key.
+3. Send `POST /v2/pairings/{pairing}/finish` with `{"introduction", "confirmation"}`, where `introduction` is
+   `{"id", "key", "name", "kind"}` and `kind` is `app`, `phone`, `computer`, or `script`.
+4. Receive `{"welcome", "confirmation"}`, where `welcome` is `{"gateway", "key", "name", "you_are"}`. Verify the gateway's
+   confirmation before trusting the response.
 
-A confirmation is an HMAC-SHA256. Its key is 32 bytes of HKDF-SHA256 over the shared key,
-without a salt, with the info `meh pairing v1 device` for yours and `meh pairing v1 gateway`
-for the gateway's. It covers these parts, each after its length as 8 big-endian bytes:
+Each confirmation is an HMAC-SHA256 keyed with 32 bytes from saltless HKDF-SHA256 over the shared key, using info string
+`meh pairing v1 device` (for the client) or `meh pairing v1 gateway` (for the gateway). Hash these items in order, each prefixed
+with its length as an 8-byte big-endian integer:
 
-1. your SPAKE2 message, then the gateway's
-2. the SHA-256 of the certificate you see
-3. the introduction as JSON, without spaces, with the fields in the order above
-4. for the gateway's, also the welcome, byte for byte as you got it
+1. Client SPAKE2 message, then gateway SPAKE2 message
+2. SHA-256 fingerprint of the TLS certificate seen on this connection
+3. `introduction` JSON with no whitespace and fields in the exact order above
+4. For the gateway's confirmation only: raw `welcome` bytes exactly as received
 
-If somebody sits in between, the two sides see different certificates and this fails.
+Because both sides bind the TLS certificate hash into the confirmation, any man-in-the-middle fails verification.
 
 ### From a script
 
-On a device with mehd, `meh setup join <link> --script <name>` does all of this for you. With `MEH_APP_HOME` you
-[choose the folder](/docs/command/#a-script-as-a-device-of-its-own) for what it leaves:
+On a machine with `mehd`, `meh setup join <link> --script <name>` handles the pairing handshake for you. Set `MEH_APP_HOME` to
+[store the credentials in a dedicated folder](/docs/command/#a-script-as-a-device-of-its-own):
 
-| File | |
+| File | Contents |
 | --- | --- |
-| `device.key` | The private Ed25519 key, as its 32 bytes |
-| `app.json` | `paired` has your ID in `device`, the ID in `gateway`, its `addresses` and the SHA-256 of its `certificate` |
+| `device.key` | Raw 32-byte Ed25519 private key |
+| `app.json` | `paired` object with `device` ID, `gateway` ID, `addresses`, and gateway `certificate` SHA-256 |
 
-Sign in with those. If `meh` uses that folder too, share the receipt with it, in `device.receipt`: `{"key", "receipt"}`,
-where `key` is your public key.
+If `meh` also uses that same directory, share the sign-in receipt in `device.receipt` (`{"key", "receipt"}` where `key` is your
+public key).
 
 ## Signing in
 
-`POST /v2/challenges` gives `{"challenge"}`, good for a minute. Sign these bytes with your device's key: `meh sign-in v1`, a zero
-byte, the gateway's ID, a zero byte, the challenge. Send `POST /v2/tokens` `{"device", "challenge", "signature", "receipt"}` and get
-`{"token", "expires_in_ms", "receipt"}`.
+1. Request `POST /v2/challenges` to get a one-minute `{"challenge"}`.
+2. Sign the byte sequence `meh sign-in v1` + `0x00` + gateway ID + `0x00` + challenge using your device's Ed25519 private key.
+3. Send `POST /v2/tokens` with `{"device", "challenge", "signature", "receipt"}` to receive `{"token", "expires_in_ms", "receipt"}`.
 
-Send the token as `Authorization: Bearer …` with everything below. It lasts 10 minutes.
+Pass `Authorization: Bearer <token>` on subsequent requests. Tokens expire after 10 minutes.
 
-The receipt is how the gateway notices that two devices have the same key. Keep each one before you use the token, show it at the next
-sign-in, and send `""` while you have none. Programs that share a key share its receipt too, so let only one of them sign in at a time.
+The rotating `receipt` lets the gateway detect cloned keys. Persist each new receipt before using the token, send it on your next
+sign-in, and send `""` on the first sign-in. Processes sharing one key must serialize sign-ins and share the stored receipt.
 
-What you may ask depends on your `kind`. A `script` can do nearly all that the app can. A `phone` reads, starts and answers threads, and
-a `computer` runs them. Anything else is `refused`.
+Permissions depend on your paired `kind`: `script` has almost every desktop permission, `phone` can read, start, and answer threads
+and manage profiles, and `computer` runs threads as a worker. Disallowed calls return `refused`.
 
-## Everything at a glance
+## Reading state and streaming updates
 
-`GET /v2/index` is one `Index`: the shared settings, what each device says about itself, and the summary of each thread that's in use
-or was archived in the last 30 days. `GET /v2/threads?archived=true` pages through every archived one.
+`GET /v2/index` returns a snapshot (`Index`) containing shared settings, worker status, and summaries of every active thread plus
+threads archived in the last 30 days. Page through older archived threads with `GET /v2/threads?archived=true`.
 
-`GET /v2/news` streams the same as server-sent events, one JSON object in each. The first is `{"news": "all", "index"}`. It can come
-again if you fall behind, and then it replaces everything you had. After it comes each change, named by `news`, such as `thread`, with the ID of
-the `thread` that's new or changed and what the index says of it in `listed`. A quiet stream still sends a comment every 15 seconds, so connect again if you hear nothing for 40.
+`GET /v2/news` streams updates as Server-Sent Events (one JSON object per event). The first event is `{"news": "all", "index"}`;
+if a client falls behind, the gateway sends a fresh `all` snapshot to replace local state. Incremental updates name the change in
+`news` (for example `thread`, carrying the thread ID and its updated `listed` summary). Keepalive comments arrive every 15
+seconds; reconnect if nothing arrives for 40 seconds.
 
 ## Threads
 
-`POST /v2/threads` starts one, and answers with its ID as `thread`:
+Start a thread with `POST /v2/threads`, which returns its ID in `thread`:
 
 ```json
 {
@@ -140,57 +147,55 @@ the `thread` that's new or changed and what the index says of it in `listed`. A 
 }
 ```
 
-| | |
-| --- | --- |
-| `project`, `profile` | IDs from the index, in `state` |
-| `choice` | One of the profile's `models` in the index. The model `default` works everywhere: the agent picks |
-| `on` | `{"on": "anywhere"}`, a tag, or `{"on": "computer", "id"}`. The gateway [picks the device](/docs/placement/), or refuses and says why |
+- **`project` and `profile`:** ULIDs from `state` in the index.
+- **`choice`:** a model listed under that profile's `models` in the index (`default` lets the agent choose).
+- **`on`:** `{"on": "anywhere"}`, `{"on": "tag", "tag": "..."}`, or `{"on": "computer", "id": "..."}`. The gateway
+  [picks a matching worker](/docs/placement/) or refuses with an explanation.
 
-What you do to one is below `/v2/threads/{thread}`:
+Common thread actions live under `/v2/threads/{thread}`:
 
-| | With | |
+| Endpoint | Body fields | Action |
 | --- | --- | --- |
-| `POST …/messages` | `content`, and an `id` you make up | A message. If the agent is working, it gets it on the way. Send it again with the same `id` if you got no answer. If it waited, add `seen`, the last event you know, and it's refused if the thread moved on |
-| `POST …/questions/{question}/answer` | `answer` | Answer what it asked |
-| `POST …/stop` | | Stop this turn and all it left running |
-| `POST …/read` | `upto` | You've read up to that event |
-| `POST …/archive` | | Stops it, with its subthreads |
+| `POST …/messages` | `id`, `content`, optional `seen` | Send a message (delivered mid-turn if busy). Reuse `id` on retry. Pass `seen` (last known event seq) to reject stale offline sends if the thread moved on |
+| `POST …/questions/{question}/answer` | `answer` | Answer an agent's open question |
+| `POST …/stop` | *(none)* | Stop the active turn and any child processes it left running |
+| `POST …/read` | `upto` | Mark events read up to `upto` |
+| `POST …/archive` | *(none)* | Stop and archive the thread and its subthreads |
 
-The others are in [`requests.txt`](https://github.com/dcramer/meh/blob/main/crates/mehd/src/gateway/together/requests.txt).
+See [`requests.txt`](https://github.com/dcramer/meh/blob/main/crates/mehd/src/gateway/together/requests.txt) for all remaining
+routes.
 
 ### Following a thread
 
-`GET /v2/threads/{thread}/events?after=0` streams its events and carries on as they happen. They're numbered from 1 with no gaps, so
-connect again with `after` set to the last `seq` you have. `GET /v2/threads/{thread}/log` has the same without a
-stream, in `items`. If there are more, ask again with `after` set to `next`.
+`GET /v2/threads/{thread}/events?after=0` streams thread events in strict sequential order starting from 1 with no gaps; on
+reconnect, pass your last received `seq` as `after`. For non-streaming pagination, call `GET /v2/threads/{thread}/log` and pass the
+returned `next` value as `after`.
 
-| `type` | Means |
+| Event `type` | Meaning |
 | --- | --- |
-| `event` | `event`: the next one, in order, with none missing |
-| `live` | `live`: text as it's written. It isn't kept: a whole message comes as an event |
-| `caught_up` | You have everything so far |
-| `offline` | The device is offline. The stream stays open, and still has no gaps after |
-| `gone` | The thread was deleted |
+| `event` | Next persisted thread event in order |
+| `live` | Transient streaming tokens as the agent writes (replaced by the full persisted event) |
+| `caught_up` | All stored events up to this point have been sent |
+| `offline` | Worker is offline; the stream stays open and resumes with no gaps when it returns |
+| `gone` | Thread was deleted |
 
-A turn begins with an event of the kind `turn_started` and ends with `turn_finished`. What the agent says comes as `agent_message`, and
-what it asks as `asked`. The rest are in [`event.rs`](https://github.com/dcramer/meh/blob/main/crates/meh-proto/src/event.rs).
+Turns start with `turn_started` and end with `turn_finished`; agent replies arrive as `agent_message` and questions as `asked`. See
+[`event.rs`](https://github.com/dcramer/meh/blob/main/crates/meh-proto/src/event.rs) for all event variants.
 
-Most of a long thread is what commands printed, so that's left out. Ask for one event to get it: `/log?after=41&whole=true` has all of
-the 42nd. `GET /v2/threads/{thread}/turns` has a page of turns at a time.
+Large command outputs are omitted from bulk logs. Fetch a single full event with `/log?after=41&whole=true` (returns event 42 in
+full), or paginate turn-by-turn with `GET /v2/threads/{thread}/turns`.
 
-### Is it done?
+### Checking thread status
 
-The end of a turn needn't be the end: a thread can wait for checks and carry on by itself. The gateway says how it is in `status`, beside
-the `summary` in the index, and in `listed` with every `thread` in the news. Don't work it out from the `summary`.
+A finished turn does not always mean a thread is done, since an agent can wait for CI checks and wake up later. Read `status`
+alongside `summary` in the index (or in `listed` from `/v2/news`) instead of inferring state from `summary`:
 
-| In `status` | |
-| --- | --- |
-| `is` | `needs_you`, `failed`, `unread`, `working` or `later`. Without it, nothing goes on and there's nothing new |
-| `needs` | What it needs from you: an `answer`, a `sign_in` in the app, or a `message` |
-| `is_away` | Its device is offline, so it stands still until that's back |
-| `goes_on_ms` | When it carries on by itself, if that's known |
+- **`is`:** `needs_you`, `failed`, `unread`, `working`, or `later` (omitted when idle and read).
+- **`needs`:** what requires your action (`answer`, `sign_in`, or `message`).
+- **`is_away`:** `true` when the thread's worker is offline.
+- **`goes_on_ms`:** scheduled wake-up time in milliseconds, when known.
 
-### Files
+### Blobs
 
-`GET /v2/threads/{thread}/blobs/{blob}` gives the bytes of anything too large for an event. Agents make them, so never trust one as a
-page of your own.
+`GET /v2/threads/{thread}/blobs/{blob}` downloads raw bytes for attachments and outputs too large to embed in an event. Treat blob
+contents as untrusted agent output and never render them in a privileged origin.
