@@ -5,9 +5,8 @@ set -eu
 fail() { echo "$*" >&2; exit 1; }
 sentry() { npx --yes sentry@4.9.0 "$@"; }
 
-[ -d "${1:-}" ] || fail "say which folder has what symbols.sh kept"
+[ $# = 1 ] && [ -d "$1" ] || fail "say which folder has what symbols.sh kept"
 from=$1
-shift
 list=$(mktemp)
 trap 'rm -f "$list"' EXIT
 find "$from" -type f \( -path '*.dSYM/*/DWARF/*' -o -not -path '*.dSYM/*' \) > "$list"
@@ -17,4 +16,4 @@ while read -r program; do
     node -e 'const { is_usable, objects } = JSON.parse(fs.readFileSync(0, "utf8")); process.exit(is_usable && objects.length && objects.every((each) => each.hasDebugInfo) ? 0 : 1)' ||
     fail "$program can't turn a crash into lines of code"
 done < "$list"
-sentry debug-files upload "$from" "$@"
+sentry debug-files upload "$from" --no-wait

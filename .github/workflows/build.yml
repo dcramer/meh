@@ -284,7 +284,7 @@ jobs:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           SENTRY_ORG: meh-21
           SENTRY_PROJECT: meh
-        run: scripts/upload-symbols.sh symbols --wait=600
+        run: scripts/upload-symbols.sh symbols
 
   built:
     needs: [commit, check, mehd, app]
