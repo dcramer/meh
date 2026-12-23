@@ -398,7 +398,7 @@ mod tests {
         let kept = fs::read_to_string(&file).unwrap_or_default();
         assert_eq!(
             kept, rendered,
-            "run ./dev types after changing CLI commands or flags"
+            "run mise types after changing CLI commands or flags"
         );
     }
 

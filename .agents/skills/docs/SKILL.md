@@ -45,4 +45,4 @@ What usually goes wrong isn't corporate jargon—it's clipped riddles and crampe
 
 ## Landing
 
-Follow `AGENTS.md`: commit only your own files with `./dev test --staged`, and include a concrete `Doc-reason:` line when adding new content.
+Follow `AGENTS.md`: commit only your own files with `mise test --staged`, and include a concrete `Doc-reason:` line when adding new content.

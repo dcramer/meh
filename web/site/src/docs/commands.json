@@ -145,7 +145,7 @@
           "long": "--from",
           "value_name": "folder",
           "multiple": false,
-          "help": "Install a build you made on all your devices, from the folder ./dev put it in"
+          "help": "Install a build you made on all your devices, from the folder that mise install-meh put it in"
         }
       ]
     },
