@@ -242,9 +242,12 @@ fn has_looked(
                     });
                     source.at = Some(at);
                     source.is_now_from(mark);
-                    if let Some(mut listed) = listed {
-                        listed.gone = source.not_in(&listed);
-                        source.lists(listed);
+                    match listed {
+                        Some(mut listed) => {
+                            listed.gone = source.not_in(&listed);
+                            source.lists(listed);
+                        }
+                        None => source.settles(),
                     }
                 });
             })

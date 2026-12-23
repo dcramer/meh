@@ -455,6 +455,33 @@ async fn a_private_repositorys_skills_wait_for_the_account_that_can_read_it() {
 }
 
 #[tokio::test]
+async fn a_failure_of_an_earlier_version_goes_at_the_next_look() {
+    let home = Home::with_two().await;
+    home.turns_on("ship").await;
+    let failed = |sum: &str| {
+        let failed = model::Failed {
+            why: "it's gone".into(),
+            sum: sum.into(),
+        };
+        home.gateway().with(|core| {
+            core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+                settle(step, |all| {
+                    change_one(all, &home.from, |source| {
+                        source.entries.get_mut("ship").unwrap().failed = Some(failed);
+                    });
+                })
+            })
+            .unwrap();
+        });
+    };
+    failed("before");
+    assert!(matches!(home.is("ship").1, Some(Review::Again { .. })));
+    home.looks().await.unwrap();
+    assert_eq!(home.is("ship"), (SkillIsNow::On, None));
+    assert_eq!(home.archives(), 1, "nothing new was listed");
+}
+
+#[tokio::test]
 async fn whats_refused_is_downloaded_again_only_once_its_new_or_somebody_asks() {
     let home = Home::new().await;
     home.has_no_skills('1');
