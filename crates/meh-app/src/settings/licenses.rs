@@ -179,7 +179,7 @@ impl LicenseList {
                     .min_w_0()
                     .flex()
                     .flex_wrap()
-                    .items_baseline()
+                    .items_center()
                     .gap_x(px(8.))
                     .child(div().max_w_full().child(package.name.as_str()))
                     .child(
