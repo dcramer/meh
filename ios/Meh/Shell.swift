@@ -152,7 +152,7 @@ struct Shell: View {
                     gateway.tell(["ask": "covered", "on": covered])
                 }
             }
-            .ignoresSafeArea(keyboard.isShown ? [] : .keyboard, edges: .bottom)
+            .ignoresSafeArea(keyboard.isShown && !keyboard.isOnASheet ? [] : .keyboard, edges: .bottom)
         }
         .background {
             Color.clear
@@ -258,6 +258,7 @@ struct Shell: View {
                 coversThread: !seen(in: layout).contains(.place), isWide: $panelWide,
                 showMessage: { showMessage(in: layout) }
             ) { trail.back() }
+            .environment(\.hasKeyboard, keyboard.isShown)
         }
     }
 

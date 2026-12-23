@@ -35,6 +35,7 @@ enum Keyboard {
 @Observable
 final class KeyboardWatch {
     private(set) var isShown = false
+    private(set) var isOnASheet = false
     @ObservationIgnored nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
 
     init() {
@@ -64,11 +65,18 @@ final class KeyboardWatch {
     }
 
     private func willShow(_ frame: CGRect) {
-        if frame.isEmpty || intersectsScreen(frame) { isShown = true }
+        if frame.isEmpty || intersectsScreen(frame) { shows() }
     }
 
     private func willChange(_ frame: CGRect) {
-        if intersectsScreen(frame) { isShown = true }
+        if intersectsScreen(frame) { shows() }
+    }
+
+    private func shows() {
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+        let sheets = windows.compactMap { $0.rootViewController?.presentedViewController }
+        isOnASheet = sheets.contains(where: \.isTypedIn)
+        isShown = true
     }
 
     private func intersectsScreen(_ frame: CGRect) -> Bool {
@@ -76,6 +84,18 @@ final class KeyboardWatch {
             .compactMap { ($0 as? UIWindowScene)?.screen.bounds.height }
             .max() ?? 0
         return frame.height > 1 && frame.minY < screenHeight - 1
+    }
+}
+
+extension UIViewController {
+    fileprivate var isTypedIn: Bool {
+        viewIfLoaded?.holdsFirstResponder == true || presentedViewController?.isTypedIn == true
+    }
+}
+
+extension UIView {
+    fileprivate var holdsFirstResponder: Bool {
+        isFirstResponder || subviews.contains(where: \.holdsFirstResponder)
     }
 }
 
