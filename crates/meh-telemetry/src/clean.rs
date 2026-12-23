@@ -5,7 +5,7 @@ use std::sync::{LazyLock, RwLock};
 
 const LONGEST: usize = 400;
 
-const FACTS: [&str; 57] = [
+const FACTS: [&str; 58] = [
     "code.file.path",
     "code.function.name",
     "code.line.number",
@@ -36,6 +36,7 @@ const FACTS: [&str; 57] = [
     "meh.events",
     "meh.gateway_ms",
     "meh.panel",
+    "meh.picture",
     "meh.queued",
     "meh.screen",
     "meh.script_ms",
@@ -956,6 +957,7 @@ mod tests {
                     "gen_ai.tool.name": attribute("mcp__secret__read"),
                     "gen_ai.agent.name": attribute("Claude Code"),
                     "meh.asked": attribute("send message"),
+                    "meh.picture": attribute("preview"),
                     "server.address": attribute("secret"),
                 },
             }]}),
@@ -966,5 +968,6 @@ mod tests {
         assert_eq!(attributes["gen_ai.tool.name"]["value"], "mcp");
         assert_eq!(attributes["gen_ai.agent.name"]["value"], "Claude Code");
         assert_eq!(attributes["meh.asked"]["value"], "send message");
+        assert_eq!(attributes["meh.picture"]["value"], "preview");
     }
 }
