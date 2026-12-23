@@ -1,7 +1,7 @@
 use super::ThreadLog;
 use meh_link::{
     api::{
-        Area, Button, Choice, Frame, Input, OnScreen, Open, Picture, Pointed, Said,
+        AgentIsAt, Area, Button, Choice, Frame, Input, OnScreen, Open, Picture, Pointed, Said,
         screen::FollowScreen, threads::UseScreen,
     },
     pairing::Bytes,
@@ -96,6 +96,15 @@ pub(super) fn frame(log: &ThreadLog, asked: &FollowScreen) -> Option<Frame> {
     })
 }
 
+pub(super) fn agent(log: &ThreadLog, asked: &FollowScreen) -> Option<AgentIsAt> {
+    frame(log, asked).filter(|_| asked.takes_agent)?;
+    let (x, y) = (
+        BUTTON.x + BUTTON.width * 0.75,
+        BUTTON.y + BUTTON.height / 2.,
+    );
+    Some(AgentIsAt { x, y, clicks: 1 })
+}
+
 pub(super) fn answer(used: &UseScreen) -> Option<Said> {
     let there = Pointed {
         said: "link \"Download for Linux\"\nIn the page: main > a.primary".into(),
@@ -137,8 +146,10 @@ mod tests {
             by: screen.by,
             id: screen.id,
             takes_video: true,
-            takes_agent: false,
+            takes_agent: true,
         });
+        let mut agent = frames.agent();
+        soon(agent.wait_for(Option::is_some)).await.unwrap();
         let frame = soon(frames.next()).await.unwrap();
         assert_eq!(frame.picture, Picture::Still);
         assert!(frame.is_whole);

@@ -35,7 +35,6 @@ use meh_link::{
     shared::Where,
 };
 use meh_proto::{
-    content::Block,
     event::ModelChoice,
     extension::Notes,
     id::{DeviceId, FileId, ProfileId, ProjectId, QuestionId, ThreadId},
@@ -473,13 +472,15 @@ impl Shell {
     pub fn says_from_a_screen(
         &mut self,
         thread: ThreadId,
-        content: Vec<Block>,
+        things: &[String],
+        text: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         let can = self.can_write_to(thread, window, cx);
         if can {
-            self.say_to(thread, content, cx);
+            let written = self.hub.read(cx).board.drafts().noted(thread, things, text);
+            self.say_to(thread, written, cx);
         }
         can
     }

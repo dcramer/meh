@@ -487,6 +487,37 @@ struct Segments<Value: Hashable>: View {
     }
 }
 
+struct IconSegments<Value: Hashable>: View {
+    let choices: [(value: Value, icon: String, name: String)]
+    @Binding var chosen: Value
+    @Environment(\.look) private var look
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(choices, id: \.value) { one in
+                let isOn = chosen == one.value
+                Button {
+                    chosen = one.value
+                } label: {
+                    Icon(name: one.icon, size: Size.iconAlone)
+                        .foregroundStyle(isOn ? look.text : look.quiet)
+                        .frame(width: Size.row, height: 40)
+                        .background(
+                            !isOn ? .clear : look.isDark ? look.raise3 : look.ink,
+                            in: RoundedRectangle(cornerRadius: Rounded.control))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(one.name)
+                .accessibilityAddTraits(isOn ? .isSelected : [])
+                .named(one.name)
+            }
+        }
+        .padding(2)
+        .background(look.isDark ? look.deep : look.raise2, in: RoundedRectangle(cornerRadius: Rounded.card))
+    }
+}
+
 struct Switch: View {
     let isOn: Bool
     @Environment(\.look) private var look

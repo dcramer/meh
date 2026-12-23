@@ -1,13 +1,18 @@
+pub mod glass;
+
 use meh_client::{link::Following, live::Live, tabs::read_url};
 use meh_link::api::{Frame, InTurn, Input, OnScreen, Picture, screen::FollowScreen};
 use meh_proto::id::ThreadId;
-use meh_screens::viewer::Viewer;
+use meh_screens::{view::Side, viewer::Viewer};
 use meh_telemetry::blocking;
 use std::{
     collections::{BTreeMap, HashMap},
-    sync::Arc,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Instant,
 };
 use tokio::{runtime::Handle, task::AbortHandle};
+
+use glass::Glass;
 
 pub type Eye = Arc<dyn Fn(u64, &Frame) + Send + Sync>;
 
@@ -20,11 +25,11 @@ fn as_meant(input: Input) -> Option<Input> {
     }
 }
 
-struct Watched(AbortHandle);
+struct Watched([AbortHandle; 2]);
 
 impl Drop for Watched {
     fn drop(&mut self) {
-        self.0.abort();
+        self.0.iter().for_each(AbortHandle::abort);
     }
 }
 
@@ -33,9 +38,25 @@ pub struct Screens {
     open: Option<(ThreadId, Following<Vec<OnScreen>>)>,
     watched: BTreeMap<u64, Watched>,
     viewers: HashMap<Which, Viewer>,
+    glass: Arc<Mutex<Glass>>,
+}
+
+pub fn locked(glass: &Mutex<Glass>) -> MutexGuard<'_, Glass> {
+    glass.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Screens {
+    pub fn seen_through(glass: Arc<Mutex<Glass>>) -> Self {
+        Self {
+            glass,
+            ..Self::default()
+        }
+    }
+
+    pub fn glass(&self) -> MutexGuard<'_, Glass> {
+        locked(&self.glass)
+    }
+
     pub fn of(&self) -> Option<ThreadId> {
         self.open.as_ref().map(|(thread, _)| *thread)
     }
@@ -67,8 +88,11 @@ impl Screens {
         watching: u64,
         asked: FollowScreen,
         eye: Eye,
+        redraws: impl Fn() + Send + 'static,
     ) {
+        let which = (asked.thread, asked.by.clone(), asked.id.clone());
         let mut frames = live.screen(asked);
+        let (mut agent, glass) = (frames.agent(), self.glass.clone());
         let sees = runtime.spawn(async move {
             while let Some(frame) = frames.next().await {
                 let is_late = frame.picture == Picture::Still && frames.has_more();
@@ -81,31 +105,29 @@ impl Screens {
                 }
             }
         });
-        self.watched.insert(watching, Watched(sees.abort_handle()));
+        let follows = runtime.spawn(async move {
+            while agent.changed().await.is_ok() {
+                let at = *agent.borrow_and_update();
+                locked(&glass).agent_is(&which, at, Instant::now());
+                redraws();
+            }
+        });
+        let both = [sees.abort_handle(), follows.abort_handle()];
+        self.watched.insert(watching, Watched(both));
     }
 
     pub fn unwatch(&mut self, watching: u64) {
         self.watched.remove(&watching);
-        self.stop_pointing();
     }
 
     pub fn looks_away(&mut self) {
         self.watched.clear();
-        self.stop_pointing();
     }
 
-    pub fn points(&mut self, which: Which, is_pointing: bool) {
-        self.stop_pointing();
-        self.viewers.entry(which).or_default().points(is_pointing);
-    }
-
-    pub fn pointing(&self) -> Option<&Which> {
-        let mut all = self.viewers.iter();
-        all.find_map(|(which, viewer)| viewer.is_pointing().then_some(which))
-    }
-
-    fn stop_pointing(&mut self) {
-        self.viewers.values_mut().for_each(|it| it.points(false));
+    pub fn asks_about(&mut self, which: &Which, (x, y): Side) -> Option<(InTurn, Vec<Input>)> {
+        let viewer = self.viewers.entry(which.clone()).or_default();
+        viewer.asks_about(x, y, 1);
+        viewer.next_to_send()
     }
 
     pub fn uses(&mut self, which: &Which, inputs: Vec<Input>) -> Option<(InTurn, Vec<Input>)> {

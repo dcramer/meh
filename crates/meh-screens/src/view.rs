@@ -1,4 +1,5 @@
 use meh_link::api::Area;
+use serde::Serialize;
 
 pub const CLOSEST: f32 = 3.;
 const READABLE: f32 = 0.5;
@@ -8,7 +9,7 @@ const CALM: f32 = 0.7;
 
 pub type Side = (f32, f32);
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 pub struct View {
     pub x: f32,
     pub y: f32,

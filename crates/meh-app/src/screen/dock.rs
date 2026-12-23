@@ -1,32 +1,37 @@
-use super::{Did, Holds, Screen, paint::tones, sight::GLIDES_FOR};
+use super::{Did, Holds, Screen, paint::tones};
 use crate::{look::look, names::Named as _, rows, ui};
 use gpui_kit::*;
 use meh_link::api::Input;
-use meh_screens::view::Keeps;
+use meh_screens::{
+    mode::Mode,
+    sight::{GLIDES_FOR, button_for, can_follow, is_following, sees_it_all},
+    view::Keeps,
+};
 
 pub const HIGH: Pixels = px(60.);
-const MAP: Size<Pixels> = size(px(120.), px(44.));
+const MAP: Size<Pixels> = size(px(64.), px(44.));
 
 impl Screen {
     pub(super) fn render_dock(&self, cx: &mut Context<Self>) -> Div {
         let holes = &self.holes;
-        let segment = |id: &'static str, icon, label, observes: bool, cx: &mut Context<Self>| {
-            let on = self.is_observing == observes;
-            rows::icon_segment(id, icon, label, on, holes, cx).on_click(
-                cx.listener(move |screen, _, window, cx| screen.observes(observes, window, cx)),
+        let segment = |mode| {
+            let (id, icon, label) = match mode {
+                Mode::Observe => ("screen-observe", "eye", "Observe"),
+                Mode::Annotate => ("screen-annotate", "message-square-plus", "Annotate"),
+                Mode::Interact => ("screen-interact", "mouse-pointer-2", "Interact"),
+            };
+            rows::icon_segment(id, icon, label, self.mode == mode, holes, cx).on_click(
+                cx.listener(move |screen, _, window, cx| screen.switches(mode, window, cx)),
             )
         };
-        let modes = (!self.its.looks).then(|| {
-            let observe = segment("screen-observe", "eye", "Observe", true, cx);
-            let interact = segment("screen-interact", "mouse-pointer-2", "Interact", false, cx);
-            rows::segments([observe, interact], cx)
-        });
+        let modes = Mode::all_of(&self.its).into_iter().map(segment);
+        let modes = rows::segments(modes.collect::<Vec<_>>(), cx);
         let map = self.render_map(cx);
         let follows = ui::icon_toggle(
             "screen-follow",
             "locate-fixed",
             "Follow the agent",
-            self.is_following(),
+            is_following(&self.its, self.sight.keeps),
             holes,
             cx,
         )
@@ -35,7 +40,7 @@ impl Screen {
             "screen-whole",
             "scan",
             "See it all",
-            self.sight.keeps == Keeps::All && !self.is_with_the_agent(),
+            sees_it_all(&self.its, self.sight.keeps),
             holes,
             cx,
         )
@@ -54,7 +59,7 @@ impl Screen {
             .items_center()
             .h(HIGH)
             .gap(px(4.))
-            .children(modes)
+            .child(modes)
             .child(
                 div()
                     .flex()
@@ -66,7 +71,7 @@ impl Screen {
                     .overflow_hidden()
                     .children(map),
             )
-            .children(self.can_follow().then_some(follows))
+            .children(can_follow(&self.its).then_some(follows))
             .child(sees_all)
             .child(takes)
     }
@@ -122,36 +127,10 @@ impl Screen {
         Some(map)
     }
 
-    fn is_with_the_agent(&self) -> bool {
-        self.its.looks && {
-            let mut buttons = self.its.buttons.iter();
-            let its = buttons.find(|button| Some(&button.id) == self.its.follow.as_ref());
-            its.is_some_and(|button| button.on)
-        }
-    }
-
-    fn can_follow(&self) -> bool {
-        !self.its.looks || self.its.follow.is_some()
-    }
-
-    fn is_following(&self) -> bool {
-        match self.its.follow.is_some() {
-            true => self.is_with_the_agent(),
-            false => self.sight.keeps == Keeps::Agent,
-        }
-    }
-
     pub(super) fn keeps(&mut self, keeps: Keeps, window: &mut Window, cx: &mut Context<Self>) {
         self.closes_note(window, cx);
         self.sight.keeps = keeps;
-        let button = match keeps {
-            Keeps::Agent => self.its.follow.clone(),
-            Keeps::All => self.its.whole.clone(),
-            Keeps::Still => None,
-        };
-        if let Some(button) =
-            button.filter(|_| !(keeps == Keeps::Agent && self.is_with_the_agent()))
-        {
+        if let Some(button) = button_for(&self.its, keeps) {
             let choice = None;
             self.does(Input::Press { button, choice }, window, cx);
         }

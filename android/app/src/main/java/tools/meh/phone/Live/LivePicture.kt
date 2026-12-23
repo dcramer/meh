@@ -1,11 +1,10 @@
 package tools.meh.phone
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Outline
-import android.graphics.RectF
 import android.graphics.SurfaceTexture
-import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
@@ -20,45 +19,48 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlin.math.hypot
-import kotlin.math.ln
-import kotlin.math.min
-import kotlin.math.pow
 import kotlin.math.roundToInt
 import org.json.JSONObject
 
-private const val WHEEL_FOR_A_PINCH = 667
+private const val HOLDS_AFTER = 300L
+private const val MAP_AGAIN_AFTER = 400L
 
-internal class LivePicture(context: Context, private val send: (JSONObject) -> Unit) :
+@SuppressLint("ViewConstructor")
+internal class LivePicture(context: Context, asks: (JSONObject) -> JSONObject?, uses: (JSONObject) -> Unit) :
     FrameLayout(context), TextureView.SurfaceTextureListener {
     var texture by mutableStateOf<SurfaceTexture?>(null)
         private set
     var hasPicture by mutableStateOf(false)
         private set
-    var looks = false
-    val keys = Keys(context, send)
+    var small by mutableStateOf<Bitmap?>(null)
+        private set
+    var covered = 0
+        set(value) {
+            if (field == value) return
+            field = value
+            takesRoom()
+        }
+    val glass = Glass(asks)
+    val keys = Keys(context, uses)
+    private val marks = Marks(context)
     private val video = TextureView(context)
     private val picture = ImageView(context)
     private val frame = FrameLayout(context)
-    private var still: Bitmap? = null
+    private val density = resources.displayMetrics.density
+    private val config = ViewConfiguration.get(context)
+    private var latest: Bitmap? = null
+    private var kept: Bitmap? = null
+    private var latestSize = 0 to 0
     private var wide = 0
     private var high = 0
-    private val density = resources.displayMetrics.density
-    private val bounds = RectF()
-    private var zoom = 1f
-    private var scale = 1f
-    private val config = ViewConfiguration.get(context)
+    private var isStill = false
+    private var goesOn = false
     private var lastX = 0f
     private var lastY = 0f
-    private var draggedX = 0f
-    private var draggedY = 0f
-    private var speedX = 0f
-    private var speedY = 0f
-    private var time = 0L
     private var tracker: VelocityTracker? = null
     private var held = false
     private var moved = false
     private var pinching = false
-    private var stoppedFling = false
 
     init {
         video.surfaceTextureListener = this
@@ -69,14 +71,21 @@ internal class LivePicture(context: Context, private val send: (JSONObject) -> U
             pivotX = 0f
             pivotY = 0f
             clipToOutline = true
-            outlineProvider = object : ViewOutlineProvider() {
-                override fun getOutline(view: View, outline: Outline) {
-                    outline.setRoundRect(0, 0, view.width, view.height, Rounded.control.value * density / zoom)
-                }
-            }
+            outlineProvider = Round { Rounded.control.value * density / scaleX }
         }
-        addView(frame)
+        clipToOutline = true
+        outlineProvider = Round { Rounded.control.value * density }
+        addView(frame, 1, 1)
+        addView(marks)
         addView(keys, 1, 1)
+    }
+
+    private class Round(private val by: () -> Float) : ViewOutlineProvider() {
+        override fun getOutline(view: View, outline: Outline) = outline.setRoundRect(0, 0, view.width, view.height, by())
+    }
+
+    fun looksLike(tones: Tones) {
+        marks.tones = tones
     }
 
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
@@ -89,88 +98,102 @@ internal class LivePicture(context: Context, private val send: (JSONObject) -> U
     }
 
     override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) = Unit
-    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
+
+    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = drawsTheMap()
+
+    private val mapping = Runnable {
+        if (wide < 1 || high < 1 || latest != null) return@Runnable
+        val by = minOf(MAP_WIDE.value / wide, MAP_HIGH.value / high) * density
+        small = video.getBitmap((wide * by).roundToInt().coerceAtLeast(1), (high * by).roundToInt().coerceAtLeast(1))
+    }
+    private var isMapping = false
+
+    private fun drawsTheMap() {
+        if (isMapping || glass.looks) return
+        isMapping = true
+        postDelayed({
+            isMapping = false
+            mapping.run()
+        }, if (small == null) 0 else MAP_AGAIN_AFTER)
+    }
+
+    fun opens(vararg which: Pair<String, Any?>) {
+        does("opens", *which)
+        takesRoom()
+        if (wide > 0) does("shows", "width" to wide, "height" to high)
+    }
 
     fun show(bitmap: Bitmap?, width: Int, height: Int) {
-        if (width != wide || height != high) {
-            zoom = 1f
-            wide = width
-            high = height
-            place()
-        }
-        if (still !== bitmap) {
-            still = bitmap
-            picture.setImageBitmap(bitmap)
-        }
+        latest = bitmap
+        if (bitmap != null) small = bitmap
+        latestSize = width to height
         hasPicture = true
+        if (!isStill) showsLatest()
     }
 
-    fun snapshot(): Bitmap? = still ?: if (hasPicture) video.getBitmap(wide, high) else null
-
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) = place()
-
-    private fun place(x: Float = bounds.left, y: Float = bounds.top) {
-        if (width < 1 || height < 1 || wide < 1 || high < 1) return
-        val fit = min(min(width.toFloat() / wide, height.toFloat() / high), density)
-        scale = fit * zoom
-        val beside = width - wide * scale
-        val below = height - high * scale
-        val left = if (beside >= 0) beside / 2 else x.coerceIn(beside, 0f)
-        val top = if (below >= 0) 0f else y.coerceIn(below, 0f)
-        bounds.set(left, top, left + wide * scale, top + high * scale)
-        val w = (wide * fit).roundToInt().coerceAtLeast(1)
-        val h = (high * fit).roundToInt().coerceAtLeast(1)
-        val params = frame.layoutParams
-        if (params.width != w || params.height != h) {
-            params.width = w
-            params.height = h
-            frame.layoutParams = params
-        }
-        frame.translationX = left
-        frame.translationY = top
-        frame.scaleX = zoom
-        frame.scaleY = zoom
-        frame.invalidateOutline()
-    }
-
-    private fun x(at: Float) = ((at - bounds.left) / scale).coerceIn(0f, wide - 1f)
-    private fun y(at: Float) = ((at - bounds.top) / scale).coerceIn(0f, high - 1f)
-
-    private fun mouse(kind: String, x: Float, y: Float) {
-        send(json("do" to "mouse", "is" to kind, "x" to x, "y" to y, "button" to "left", "clicks" to 1, "on" to listOf(wide, high)))
-    }
-
-    private fun move(dx: Float, dy: Float) {
-        val left = bounds.left + dx
-        val top = bounds.top + dy
-        place(left, top)
-        if (left != bounds.left || top != bounds.top) {
-            send(json("do" to "wheel", "x" to draggedX, "y" to draggedY,
-                "dx" to (bounds.left - left) / scale, "dy" to (bounds.top - top) / scale, "on" to listOf(wide, high)))
+    private fun showsLatest() {
+        if (picture.drawable == null || kept !== latest) presents(latest)
+        if (latestSize != wide to high) {
+            wide = latestSize.first
+            high = latestSize.second
+            frame.layoutParams = LayoutParams(wide, high)
+            does("shows", "width" to wide, "height" to high)
         }
     }
+
+    private fun presents(bitmap: Bitmap?) {
+        kept = bitmap
+        picture.setImageBitmap(bitmap)
+    }
+
+    fun snapshot(): Bitmap? = kept ?: if (hasPicture) video.getBitmap(wide, high) else null
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) = takesRoom()
+
+    private fun takesRoom() {
+        if (width < 1 || height < 1) return
+        does("takes_room", "width" to width / density, "height" to height / density, "covered" to covered / density)
+    }
+
+    fun does(what: String, vararg with: Pair<String, Any?>) {
+        val drawn = glass.does(what, *with) ?: return
+        val stays = drawn.obj("note")?.bool("is_still") == true
+        if (stays && !isStill && kept == null) presents(snapshot())
+        val goesLive = isStill && !stays
+        isStill = stays
+        drawn.obj("view")?.let {
+            val scale = it.float("zoom") * density
+            frame.translationX = it.float("x") * density
+            frame.translationY = it.float("y") * density
+            if (frame.scaleX != scale) {
+                frame.scaleX = scale
+                frame.scaleY = scale
+                frame.invalidateOutline()
+            }
+        }
+        marks.drawn = drawn
+        if (drawn.bool("goes_on") && !goesOn) {
+            goesOn = true
+            postOnAnimation(next)
+        }
+        if (goesLive) showsLatest()
+    }
+
+    private val next = Runnable {
+        goesOn = false
+        does("goes")
+    }
+
+    private fun at(what: String, x: Float, y: Float, vararg with: Pair<String, Any?>) =
+        does(what, "x" to x / density, "y" to y / density, *with)
+
+    private fun drags(phase: String, x: Float, y: Float, dx: Float = 0f, dy: Float = 0f) =
+        at("drags", x, y, "is" to phase, "dx" to dx / density, "dy" to dy / density)
 
     private val hold = Runnable {
         held = true
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        mouse("down", x(lastX), y(lastY))
-    }
-
-    private val fling = object : Runnable {
-        override fun run() {
-            val now = SystemClock.uptimeMillis()
-            val elapsed = now - time
-            val decay = 0.996f.pow(elapsed.toFloat())
-            speedX *= decay
-            speedY *= decay
-            if (hypot(speedX, speedY) <= 20 * density) {
-                time = 0L
-                return
-            }
-            time = now
-            move(speedX * elapsed / 1000, speedY * elapsed / 1000)
-            postOnAnimation(this)
-        }
+        at("holds", lastX, lastY, "is" to "begins")
     }
 
     private val pinch = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
@@ -181,63 +204,52 @@ internal class LivePicture(context: Context, private val send: (JSONObject) -> U
         }
 
         override fun onScale(detector: ScaleGestureDetector): Boolean {
-            if (looks) {
-                send(json("do" to "wheel", "x" to x(detector.focusX), "y" to y(detector.focusY),
-                    "dx" to 0, "dy" to -ln(detector.scaleFactor) * WHEEL_FOR_A_PINCH))
-                return true
-            }
-            val old = zoom
-            zoom = (zoom * detector.scaleFactor).coerceIn(1f, 5f)
-            place(
-                detector.focusX - (lastX - bounds.left) * zoom / old,
-                detector.focusY - (lastY - bounds.top) * zoom / old
-            )
+            at("pinches", detector.focusX, detector.focusY, "by" to detector.scaleFactor,
+                "dx" to (detector.focusX - lastX) / density, "dy" to (detector.focusY - lastY) / density)
             lastX = detector.focusX
             lastY = detector.focusY
             return true
         }
     }).apply { isQuickScaleEnabled = false }
 
-    private fun release() {
+    private fun release(speedX: Float = 0f, speedY: Float = 0f) {
         removeCallbacks(hold)
-        if (held) mouse("up", x(lastX), y(lastY))
+        if (held) at("holds", lastX, lastY, "is" to "ends")
+        if (moved) drags("ends", lastX, lastY, speedX, speedY)
         held = false
+        moved = false
         tracker?.recycle()
         tracker = null
     }
 
     fun stop() {
-        removeCallbacks(fling)
-        time = 0L
         release()
+        does("stops")
         keys.show(false)
     }
 
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
-        if (!isEnabled || event.action != MotionEvent.ACTION_SCROLL || !bounds.contains(event.x, event.y)) {
-            return super.onGenericMotionEvent(event)
-        }
-        draggedX = x(event.x)
-        draggedY = y(event.y)
-        move(event.getAxisValue(MotionEvent.AXIS_HSCROLL) * config.scaledHorizontalScrollFactor,
-            event.getAxisValue(MotionEvent.AXIS_VSCROLL) * config.scaledVerticalScrollFactor)
+        if (!isEnabled || !hasPicture || event.action != MotionEvent.ACTION_SCROLL) return super.onGenericMotionEvent(event)
+        val across = event.getAxisValue(MotionEvent.AXIS_HSCROLL) * config.scaledHorizontalScrollFactor
+        val down = event.getAxisValue(MotionEvent.AXIS_VSCROLL) * config.scaledVerticalScrollFactor
+        at("scrolls", event.x, event.y, "dx" to across / density, "dy" to down / density)
         return true
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (!isEnabled && glass.note != null) {
+            if (event.actionMasked == MotionEvent.ACTION_UP) does("closes")
+            return true
+        }
         if (!isEnabled || !hasPicture) return false
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-            stoppedFling = time != 0L
-            removeCallbacks(fling)
-            time = 0L
-            if (!bounds.contains(event.x, event.y)) return false
             parent.requestDisallowInterceptTouchEvent(true)
             lastX = event.x
             lastY = event.y
-            moved = false
             pinching = false
             tracker = VelocityTracker.obtain()
-            if (!looks) postDelayed(hold, 300)
+            at("lands", event.x, event.y)
+            if (glass.mode == Mode.Interact) postDelayed(hold, HOLDS_AFTER)
         }
         pinch.onTouchEvent(event)
         tracker?.addMovement(event)
@@ -250,39 +262,29 @@ internal class LivePicture(context: Context, private val send: (JSONObject) -> U
                 val dx = event.x - lastX
                 val dy = event.y - lastY
                 if (held) {
-                    mouse("moved", x(event.x), y(event.y))
+                    at("holds", event.x, event.y, "is" to "moves")
                 } else {
                     if (!moved && hypot(dx, dy) < config.scaledTouchSlop) return true
-                    if (looks) {
-                        held = true
-                        mouse("down", x(lastX), y(lastY))
-                        return true
-                    }
-                    if (!moved) {
+                    if (moved) {
+                        drags("moves", event.x, event.y, dx, dy)
+                    } else {
                         removeCallbacks(hold)
-                        draggedX = x(event.x)
-                        draggedY = y(event.y)
                         moved = true
+                        drags("begins", event.x, event.y)
                     }
-                    move(dx, dy)
                 }
                 lastX = event.x
                 lastY = event.y
             }
             MotionEvent.ACTION_UP -> {
-                if (moved && !pinching) tracker?.let {
-                    it.computeCurrentVelocity(1000, config.scaledMaximumFlingVelocity.toFloat())
-                    speedX = it.xVelocity
-                    speedY = it.yVelocity
-                    time = SystemClock.uptimeMillis()
-                    postOnAnimation(fling)
+                val isTap = !held && !moved && !pinching
+                lastX = event.x
+                lastY = event.y
+                val speed = tracker?.takeIf { moved }?.apply {
+                    computeCurrentVelocity(1000, config.scaledMaximumFlingVelocity.toFloat())
                 }
-                if (!held && !moved && !pinching && !stoppedFling) {
-                    lastX = event.x
-                    lastY = event.y
-                    performClick()
-                }
-                release()
+                release(speed?.xVelocity ?: 0f, speed?.yVelocity ?: 0f)
+                if (isTap) performClick()
             }
             MotionEvent.ACTION_CANCEL -> release()
         }
@@ -292,10 +294,7 @@ internal class LivePicture(context: Context, private val send: (JSONObject) -> U
     override fun performClick(): Boolean {
         super.performClick()
         if (!hasPicture || !isEnabled) return false
-        val atX = x(lastX)
-        val atY = y(lastY)
-        mouse("down", atX, atY)
-        postDelayed({ mouse("up", atX, atY) }, 50)
+        at("taps", lastX, lastY)
         return true
     }
 }

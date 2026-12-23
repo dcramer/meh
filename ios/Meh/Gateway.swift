@@ -378,7 +378,6 @@ final class Gateway {
     var agentSignIn: AgentSignInState?
     var panelOpen: OpenPanel?
     private var openScreens: OpenScreens?
-    private(set) var pointing: ScreenRef?
     private(set) var start: StartChoices?
     private(set) var models: [String: ChoiceList] = [:]
     private(set) var news: RowState?
@@ -415,6 +414,7 @@ final class Gateway {
     let looks = Looks()
 
     @ObservationIgnored var runPage: ((String) -> Void)?
+    @ObservationIgnored weak var livePicture: LivePicture?
     @ObservationIgnored var pageAsked: ((PageAsk) -> Void)?
     @ObservationIgnored var alerted: ((Alert) -> Void)?
     @ObservationIgnored var signInAlerted: ((_ to: String, _ title: String) -> Void)?
@@ -678,6 +678,22 @@ final class Gateway {
         meh_phone_ask(phone, asked)
     }
 
+    func glass(_ does: [String: Any]) -> GlassDrawn? {
+        guard let phone, let data = try? JSONSerialization.data(withJSONObject: does),
+            let asked = String(data: data, encoding: .utf8)
+        else { return nil }
+        var drawn = Data()
+        withUnsafeMutablePointer(to: &drawn) { pointer in
+            meh_phone_glass(
+                phone, asked,
+                { context, said in
+                    guard let context, let said else { return }
+                    context.assumingMemoryBound(to: Data.self).pointee = Data(bytes: said, count: strlen(said))
+                }, pointer)
+        }
+        return Self.read(GlassDrawn.self, from: drawn)
+    }
+
     func raiseFence() -> NWEndpoint.Port {
         phone.flatMap { NWEndpoint.Port(rawValue: meh_phone_raise_fence($0)) } ?? 9
     }
@@ -743,7 +759,7 @@ final class Gateway {
             }
         case "agent_sign_in": agentSignIn = Self.read(AgentSignInState.self, from: data)
         case "screens": openScreens = Self.read(OpenScreens.self, from: data)
-        case "pointing": pointing = Self.read(Pointing.self, from: data)?.at
+        case "glass": livePicture?.does("goes")
         case "open_panel": panelOpen = Self.read(OpenPanel.self, from: data)
         case "panels": looks.hear(panels: data)
         case "look": looks.hear(look: data)

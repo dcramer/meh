@@ -10,7 +10,11 @@ use crate::{
     panel::{self, Click, Panel},
     profiles,
     savings::{self, Savings},
-    screens::{Eye, Screens, Which},
+    screens::{
+        Eye, Screens, Which,
+        glass::{Does as OnGlass, Glass, Wants as FromGlass},
+        locked,
+    },
     sign_ins::{self, Goes},
     skills,
     speech::Speech,
@@ -24,7 +28,6 @@ use meh_client::{
     agent_sign_in::AgentSignIn,
     answers::Answer,
     asks::how_to_resume,
-    attached,
     blocks::{self, Clip},
     board::{Board, Changed, Happened, Notice, Problem, Stores},
     compose,
@@ -98,7 +101,7 @@ use std::{
     io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{
     runtime::Handle,
@@ -118,6 +121,7 @@ pub struct Phone {
     asks: UnboundedSender<Asked>,
     ear: Ear,
     fence: Arc<Mutex<Fence>>,
+    glass: Arc<Mutex<Glass>>,
     speech: Speech,
     _network: Network,
 }
@@ -422,10 +426,19 @@ enum Ask {
         screen: ScreenRef,
         inputs: Vec<Input>,
     },
-    Point {
+    WhatIs {
         thread: ThreadId,
         screen: ScreenRef,
-        is_pointing: bool,
+        x: f32,
+        y: f32,
+    },
+    WriteNote {
+        thread: ThreadId,
+        text: String,
+    },
+    SendNote {
+        thread: ThreadId,
+        text: String,
     },
 }
 
@@ -451,6 +464,7 @@ impl Ask {
             | Self::Theme { .. }
             | Self::Zone { .. }
             | Self::Draft { .. }
+            | Self::WriteNote { .. }
             | Self::Attach { .. }
             | Self::Detach { .. }
             | Self::Look(_)
@@ -502,7 +516,8 @@ impl Ask {
             | Self::Dismiss
             | Self::Watch { .. }
             | Self::UseScreen { .. }
-            | Self::Point { .. }
+            | Self::WhatIs { .. }
+            | Self::SendNote { .. }
             | Self::TurnSkillOn { .. }
             | Self::LeaveSkillOff { .. }
             | Self::RenameProfile { .. }
@@ -542,7 +557,12 @@ const ISNT_OPEN: &str = "That sign-in isn't open any more";
 enum Done {
     Paired(Result<Box<(Paired, DeviceKey)>, String>, Option<u64>),
     Forgot(Option<u64>),
-    UsedScreen(Which, InTurn, bool, Result<Option<Said>, ClientError>),
+    UsedScreen(
+        Which,
+        InTurn,
+        Option<meh_screens::view::Side>,
+        Result<Option<Said>, ClientError>,
+    ),
     Titles(String, Result<ThreadsFound, ClientError>),
     DoorOpened(Option<u64>, Option<ProfileId>, Result<Door, String>),
     AgentSignInBegan(ProfileId, Option<Ended<u64>>),
@@ -578,6 +598,7 @@ impl Phone {
         let copies = Copies::ahead(&stores.local, EARLY);
         let savings = Savings::new(&home);
         let fence = Arc::new(Mutex::new(Fence::raise()));
+        let glass = Arc::<Mutex<Glass>>::default();
         let (board, happened) = Board::new(stores);
         let speech = Speech::start(&home, ear.clone(), &network.handle());
         let (page, came) = page(ear.clone(), copies.clone());
@@ -592,8 +613,7 @@ impl Phone {
             mock: None,
             ear: ear.clone(),
             eye,
-            screens: Screens::default(),
-            pointing: None,
+            screens: Screens::seen_through(glass.clone()),
             runtime: network.handle(),
             board,
             starting: Starting::default(),
@@ -633,6 +653,7 @@ impl Phone {
             .handle()
             .spawn(actor.run(heard, finished, happened, came));
         Ok(Self {
+            glass,
             asks,
             ear,
             fence,
@@ -643,6 +664,38 @@ impl Phone {
 
     pub fn speech(&self) -> &Speech {
         &self.speech
+    }
+
+    pub fn glass(&self, asked: &str) -> Option<String> {
+        let does = serde_json::from_str::<OnGlass>(asked);
+        let does = does.inspect_err(|error| tracing::warn!("odd on the glass: {error}"));
+        let now = Instant::now();
+        let mut glass = locked(&self.glass);
+        let wants = glass.does(does.ok()?, now);
+        if let Some((thread, by, id)) = glass.which().cloned() {
+            for want in wants {
+                let screen = ScreenRef {
+                    by: by.clone(),
+                    id: id.clone(),
+                };
+                let ask = match want {
+                    FromGlass::Uses(input) => Ask::UseScreen {
+                        thread,
+                        screen,
+                        inputs: vec![input],
+                    },
+                    FromGlass::AsksAbout((x, y)) => Ask::WhatIs {
+                        thread,
+                        screen,
+                        x,
+                        y,
+                    },
+                    FromGlass::Keeps(text) => Ask::WriteNote { thread, text },
+                };
+                drop(self.asks.send(Asked { id: None, ask }));
+            }
+        }
+        serde_json::to_string(&glass.drawn(now)).ok()
     }
 
     pub fn raise_fence(&self) -> u16 {
@@ -731,7 +784,6 @@ struct Actor {
     ear: Ear,
     eye: Eye,
     screens: Screens,
-    pointing: Option<Which>,
     runtime: Handle,
     board: Board,
     starting: Starting,
@@ -1164,6 +1216,8 @@ impl Actor {
             id: it.id.clone(),
         });
         self.page.has_open(thread, refs.collect());
+        self.screens.glass().has_open(thread, open);
+        self.tell(json!({"heard": "glass"}));
         self.tell(json!({"heard": "screens", "thread": thread, "open": open}));
     }
 
@@ -1180,22 +1234,12 @@ impl Actor {
         }
     }
 
-    fn tell_pointing(&mut self) {
-        let pointing = self.screens.pointing();
-        if self.pointing.as_ref() != pointing {
-            self.pointing = pointing.cloned();
-            let at = self.pointing.as_ref();
-            let at = at.map(|(_, by, id)| json!({"by": by, "id": id}));
-            self.tell(json!({"heard": "pointing", "at": at}));
-        }
-    }
-
     fn use_screen(&self, which: Which, inputs: Option<(InTurn, Vec<Input>)>) {
         let (Some((in_turn, inputs)), Some(live)) = (inputs, self.board.live()) else {
             return;
         };
         let (thread, by, id) = which.clone();
-        let points = meh_screens::viewer::asks_what_is_there(&inputs);
+        let about = meh_screens::viewer::asks_what_is_at(&inputs);
         let sent = live.uses(UseScreen {
             thread,
             by,
@@ -1205,7 +1249,7 @@ impl Actor {
         });
         let done = self.done.clone();
         self.runtime.spawn(async move {
-            let _ = done.send(Done::UsedScreen(which, in_turn, points, sent.await));
+            let _ = done.send(Done::UsedScreen(which, in_turn, about, sent.await));
         });
     }
 
@@ -1230,7 +1274,6 @@ impl Actor {
         self.dirty |= self.board.has_changed() || self.board.waiting() != self.told_outbox;
         self.follow_screens();
         self.panel.follows(&self.board, self.is_looked_at());
-        self.tell_pointing();
         self.tell_lock();
         let can_dismiss = self.page.has_something_open();
         if self.can_dismiss != can_dismiss {
@@ -1606,22 +1649,22 @@ impl Actor {
 
     fn finished(&mut self, done: Done) {
         match done {
-            Done::UsedScreen(which, in_turn, points, answer) => {
+            Done::UsedScreen(which, in_turn, about, answer) => {
                 if let Err(error) = &answer {
                     tracing::warn!("couldn't use a screen: {error}");
                 }
-                let thread = which.0;
                 let more = self.screens.arrived(&which, in_turn, answer.is_ok());
-                self.use_screen(which, more);
-                match answer {
-                    Ok(Some(said)) if points => {
-                        let said = said.words();
-                        let file = attached::pointed(&said).and_then(|it| attached::bytes(&it));
-                        if let Some((name, bytes)) = file {
-                            self.attach(None, Of::Thread(thread), name, Brings::Bytes(bytes));
-                        }
+                self.use_screen(which.clone(), more);
+                match (answer, about) {
+                    (Ok(said), Some(at)) => {
+                        let unsaid = self.board.drafts().text(&Of::note(which.0));
+                        let said = said.map(Said::pointed);
+                        self.screens.glass().found(&which, at, said, unsaid);
+                        self.tell(json!({"heard": "glass"}));
                     }
-                    Ok(Some(text)) => self.tell(json!({"heard": "copy", "text": text.words()})),
+                    (Ok(Some(text)), None) => {
+                        self.tell(json!({"heard": "copy", "text": text.words()}));
+                    }
                     _ => {}
                 }
             }
@@ -2515,13 +2558,15 @@ impl Actor {
                     by,
                     id: its,
                     takes_video,
-                    takes_agent: false,
+                    takes_agent: true,
                 };
                 let Some(live) = self.board.live() else {
                     return;
                 };
+                let ear = self.ear.clone();
+                let redraws = move || ear(json!({"heard": "glass"}).to_string());
                 self.screens
-                    .watch(&self.runtime, &live, watching, screen, eye);
+                    .watch(&self.runtime, &live, watching, screen, eye, redraws);
                 self.reply(id, Ok(Value::Null));
             }
             Ask::Unwatch { watching } => {
@@ -2538,14 +2583,22 @@ impl Actor {
                 self.use_screen(which, inputs);
                 self.reply(id, Ok(Value::Null));
             }
-            Ask::Point {
+            Ask::WhatIs {
                 thread,
                 screen: ScreenRef { by, id: its },
-                is_pointing,
+                x,
+                y,
             } => {
-                self.screens.points((thread, by, its), is_pointing);
+                let which = (thread, by, its);
+                let inputs = self.screens.asks_about(&which, (x, y));
+                self.use_screen(which, inputs);
                 self.reply(id, Ok(Value::Null));
             }
+            Ask::WriteNote { thread, text } => {
+                self.board.types(&Of::note(thread), &text);
+                self.reply(id, Ok(Value::Null));
+            }
+            Ask::SendNote { thread, text } => self.send_note(id, thread, &text),
         }
     }
 
@@ -2882,17 +2935,46 @@ impl Actor {
         self.start_over(back.project);
     }
 
+    fn can_write_to(&self, thread: ThreadId) -> Result<(), String> {
+        let listed = self.board.index.threads.get(&thread);
+        let waits_on_the_gateway = self.board.index.starting.contains_key(&thread);
+        match listed.is_some_and(is_starting) && !waits_on_the_gateway {
+            true => Err("This thread hasn't started yet. Give it a second".into()),
+            false => Ok(()),
+        }
+    }
+
+    fn send_note(&mut self, id: Option<u64>, thread: ThreadId, text: &str) {
+        let (text, glass) = (text.trim(), self.screens.glass());
+        let (which, things) = (glass.which().cloned(), glass.things());
+        drop(glass);
+        let has_all = !text.is_empty() && !things.is_empty();
+        let Some(which) = which.filter(|which| which.0 == thread && has_all) else {
+            return self.reply(id, Ok(Value::Null));
+        };
+        if let Err(why) = self.can_write_to(thread) {
+            return self.reply(id, Err(why));
+        }
+        self.board.types(&Of::note(thread), text);
+        let written = self.board.drafts().noted(thread, &things, text);
+        if self.page.write(&mut self.board, thread, written).is_none() {
+            return self.reply(id, Err("That thread isn't there any more".into()));
+        }
+        self.screens.glass().was_sent(&which);
+        self.tell(json!({"heard": "glass"}));
+        self.flush();
+        self.reply(id, Ok(Value::Null));
+    }
+
     fn say(&mut self, id: Option<u64>, thread: ThreadId, text: &str, files: &[FileId]) {
         let text = text.trim();
         if text.is_empty() && files.is_empty() {
             return self.reply(id, Ok(Value::Null));
         }
-        let listed = self.board.index.threads.get(&thread);
-        let waits_on_the_gateway = self.board.index.starting.contains_key(&thread);
-        if listed.is_some_and(is_starting) && !waits_on_the_gateway {
-            let why = "This thread hasn't started yet. Give it a second";
-            return self.reply(id, Err(why.into()));
+        if let Err(why) = self.can_write_to(thread) {
+            return self.reply(id, Err(why));
         }
+        let listed = self.board.index.threads.get(&thread);
         let asks = listed.is_some_and(|listed| listed.summary.question.is_some());
         if files.is_empty() && asks {
             let replied = self.page.reply(&self.board, text);
@@ -3199,7 +3281,6 @@ mod tests {
             ear: ear.clone(),
             eye: Arc::new(|_, _| {}),
             screens: Screens::default(),
-            pointing: None,
             runtime: runtime.handle().clone(),
             board,
             starting: Starting::default(),
@@ -4841,51 +4922,69 @@ mod tests {
             assert!(said["error"].is_null(), "{said}");
         }
 
-        let mut points = |is_pointing| {
-            bench.ask(json!({
-                "ask": "point", "id": 6, "thread": thread, "screen": screen, "is_pointing": is_pointing,
-            }));
-            bench.actor.settle();
-            let heard = bench.heard().into_iter();
-            let told: Vec<_> = heard.filter(|it| it["heard"] == "pointing").collect();
-            told
-        };
-        let lit = json!({"heard": "pointing", "at": screen});
-        let ended = json!({"heard": "pointing", "at": null});
-        assert_eq!(points(true), std::slice::from_ref(&lit));
-        assert_eq!(points(true), [] as [Value; 0], "it's told once");
-        assert_eq!(points(false), std::slice::from_ref(&ended));
-        assert_eq!(points(true), [lit]);
-
         bench.ask(json!({"ask": "in_back"}));
         bench.actor.settle();
         assert_eq!(bench.actor.screens.of(), None);
-        assert!(bench.heard().contains(&ended), "it ends when you look away");
     }
 
     #[test]
-    fn what_you_point_at_is_attached_to_your_message() {
+    fn what_you_tap_goes_with_your_note_and_the_note_is_kept_until_its_sent() {
         let mut bench = bench();
         let thread = showing(&mut bench, &json!([]));
-        bench.heard();
-        let which = (thread, "blender".to_owned(), "a".to_owned());
-        let (done, mut finished) = unbounded_channel();
-        bench.actor.done = done;
-        for said in [None, Some(Said::Words("Nose\nA cone".to_owned()))] {
+        let which = (thread, "browser".to_owned(), "a".to_owned());
+        let open = OnScreen {
+            by: "browser".into(),
+            id: "a".into(),
+            points: true,
+            ..OnScreen::default()
+        };
+        bench.actor.has_open(thread, &[open]);
+        let does_on = |bench: &Bench, does: Value| {
+            let does = serde_json::from_value(does).unwrap();
+            bench.actor.screens.glass().does(does, Instant::now())
+        };
+        let on_glass = |bench: &Bench, does: Value| {
+            does_on(bench, does);
+            json!(bench.actor.screens.glass().drawn(Instant::now()))
+        };
+        on_glass(
+            &bench,
+            json!({"do": "opens", "thread": thread, "by": "browser", "id": "a"}),
+        );
+        on_glass(
+            &bench,
+            json!({"do": "takes_room", "width": 400, "height": 400}),
+        );
+        on_glass(&bench, json!({"do": "shows", "width": 400, "height": 400}));
+        on_glass(&bench, json!({"do": "switches", "to": "annotate"}));
+        let taps = |bench: &mut Bench, said: &str| {
+            let wants = does_on(bench, json!({"do": "taps", "x": 9, "y": 9}));
+            let [FromGlass::AsksAbout(at)] = wants[..] else {
+                panic!("it asks one thing: {wants:?}");
+            };
             let in_turn = InTurn {
                 viewer: 1,
                 number: 1,
             };
-            let answered = Done::UsedScreen(which.clone(), in_turn, true, Ok(said));
+            let said = Ok(Some(Said::Words(said.to_owned())));
+            let answered = Done::UsedScreen(which.clone(), in_turn, Some(at), said);
             bench.actor.finished(answered);
-        }
-        let runtime = bench.actor.runtime.clone();
-        let kept = runtime.block_on(meh_testing::soon(finished.recv()));
-        bench.actor.finished(kept.expect("it's kept"));
-        let attached = bench.actor.board.drafts().attached(&Of::Thread(thread));
-        assert_eq!(attached[0].name, "Nose");
-        assert_eq!(attached[0].read().unwrap(), b"A cone");
-        assert_eq!(bench.heard().len(), 1);
+            on_glass(bench, json!({"do": "goes"}))["note"].clone()
+        };
+        assert_eq!(taps(&mut bench, "button \"Buy\"")["name"], "Buy");
+        bench.ask(json!({"ask": "write_note", "thread": thread, "text": "Make it"}));
+        on_glass(&bench, json!({"do": "closes"}));
+        let again = taps(&mut bench, "button \"Buy\"");
+        assert_eq!(again["text"], "Make it");
+        assert_eq!(taps(&mut bench, "text \"$38\"")["role"], "2 things");
+
+        bench.ask(json!({"ask": "send_note", "thread": thread, "text": " Make it blue "}));
+        let going = bench.actor.board.waiting();
+        assert_eq!(going, 1);
+        assert_eq!(on_glass(&bench, json!({"do": "goes"}))["note"], Value::Null);
+        assert_eq!(bench.actor.board.drafts().text(&Of::note(thread)), "");
+        bench.ask(json!({"ask": "send_note", "thread": thread, "text": "Make it blue"}));
+        assert_eq!(bench.actor.board.waiting(), 1, "it goes only once");
     }
 
     #[test]

@@ -503,3 +503,17 @@ fn only_what_was_posted_leaves_its_draft() {
     assert!(drafts.has_said(&said, NOW));
     assert_eq!(drafts.text(&of), "And this");
 }
+
+#[test]
+fn a_note_on_a_screen_takes_its_words_and_brings_what_it_is_about() {
+    let mut drafts = Drafts::memory();
+    let thread = ThreadId::made_at(1);
+    drafts.types(&Of::note(thread), "Make it blue", 1);
+    let things = ["button \"Buy\"\nIn the page".to_owned()];
+    let sent = drafts.noted(thread, &things, "Make it blue");
+    assert_eq!(sent.content.len(), 2);
+    assert_eq!(sent.content[1], Block::text("Make it blue"));
+    drafts.takes(sent.origin, true, 2);
+    assert_eq!(drafts.text(&Of::note(thread)), "");
+    assert_eq!(drafts.iter().count(), 0);
+}

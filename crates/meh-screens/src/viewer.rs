@@ -1,9 +1,8 @@
-use crate::is_answered;
-use meh_link::api::{InTurn, Input, MouseButton, MouseIs, OnScreen};
+use crate::{is_answered, view::Side};
+use meh_link::api::{InTurn, Input, MouseIs, OnScreen};
 
 const MOST_WAITING: usize = 200;
 const MOST_ON_THE_WAY: usize = 8;
-const DRAGS_FROM: f32 = 8.;
 
 struct Sent {
     number: u64,
@@ -17,15 +16,11 @@ pub struct Viewer {
     number: u64,
     waiting: Vec<Input>,
     pressed: Vec<Input>,
-    held_back: Option<Input>,
     over: Option<Input>,
     on_the_way: Vec<Sent>,
     takes_turns: bool,
     hovers: bool,
-    looks: bool,
-    is_pointing: bool,
     has_arrived: bool,
-    draws_around_things: bool,
 }
 
 impl Default for Viewer {
@@ -35,15 +30,11 @@ impl Default for Viewer {
             number: 0,
             waiting: vec![],
             pressed: vec![],
-            held_back: None,
             over: None,
             on_the_way: vec![],
             takes_turns: false,
             hovers: false,
-            looks: false,
-            is_pointing: false,
             has_arrived: false,
-            draws_around_things: false,
         }
     }
 }
@@ -59,58 +50,24 @@ fn is_same_button(one: &Input, other: &Input) -> bool {
     }
 }
 
-fn went(from: &Input, to: &Input) -> f32 {
-    match (from, to) {
-        (
-            Input::Mouse { x, y, .. },
-            Input::Mouse {
-                x: to_x, y: to_y, ..
-            },
-        ) => (to_x - x).hypot(to_y - y),
-        _ => 0.,
+fn point(x: f32, y: f32, clicks: usize, over: bool) -> Input {
+    Input::Point {
+        x,
+        y,
+        clicks,
+        over,
+        boxed: true,
     }
 }
 
 impl Viewer {
-    pub fn that_draws_around_things() -> Self {
-        Self {
-            draws_around_things: true,
-            ..Self::default()
-        }
-    }
-
-    fn point(&self, x: f32, y: f32, clicks: usize, over: bool) -> Input {
-        Input::Point {
-            x,
-            y,
-            clicks,
-            over,
-            boxed: self.draws_around_things,
-        }
-    }
-
     pub fn now_shows(&mut self, its: &OnScreen) {
         self.takes_turns = its.takes_turns;
         self.hovers = its.hovers;
-        self.looks = its.looks;
-        if !its.points {
-            self.points(false);
-        }
-    }
-
-    pub fn is_pointing(&self) -> bool {
-        self.is_pointing
-    }
-
-    pub fn points(&mut self, is_pointing: bool) {
-        if self.is_pointing != is_pointing {
-            self.is_pointing = is_pointing;
-            self.held_back = None;
-        }
     }
 
     pub fn is_over(&mut self, x: f32, y: f32) {
-        self.over = self.hovers.then(|| self.point(x, y, 0, true));
+        self.over = self.hovers.then(|| point(x, y, 0, true));
     }
 
     pub fn is_over_nothing(&mut self) {
@@ -119,63 +76,10 @@ impl Viewer {
 
     pub fn asks_about(&mut self, x: f32, y: f32, clicks: usize) {
         self.over = None;
-        let asks = self.point(x, y, clicks, false);
-        self.queue(asks);
+        self.does(point(x, y, clicks, false));
     }
 
     pub fn does(&mut self, input: Input) {
-        if self.looks || self.is_pointing {
-            let meant = self.as_meant(input);
-            meant.into_iter().for_each(|input| self.queue(input));
-        } else {
-            self.queue(input);
-        }
-    }
-
-    fn as_meant(&mut self, input: Input) -> Vec<Input> {
-        let is = match &input {
-            Input::Mouse { is, .. } => *is,
-            Input::Key { key, .. } if self.is_pointing && key == "Escape" => {
-                self.points(false);
-                return vec![];
-            }
-            _ => return vec![input],
-        };
-        match is {
-            MouseIs::Down => {
-                self.held_back = Some(input);
-                vec![]
-            }
-            MouseIs::Moved if self.is_pointing => vec![],
-            MouseIs::Moved => {
-                let is_dragged = |down: &mut Input| went(down, &input) > DRAGS_FROM;
-                let down = self.held_back.take_if(is_dragged);
-                let is_dragging = down.is_some() || !self.pressed.is_empty();
-                down.into_iter()
-                    .chain(is_dragging.then_some(input))
-                    .collect()
-            }
-            MouseIs::Up => {
-                let is_its = |down: &mut Input| is_same_button(down, &input);
-                match self.held_back.take_if(is_its) {
-                    Some(Input::Mouse {
-                        x,
-                        y,
-                        button: Some(MouseButton::Left),
-                        clicks,
-                        ..
-                    }) => {
-                        self.points(false);
-                        vec![self.point(x, y, clicks, false)]
-                    }
-                    Some(_) => vec![],
-                    None => vec![input],
-                }
-            }
-        }
-    }
-
-    fn queue(&mut self, input: Input) {
         let has_room = self.waiting.len() < MOST_WAITING;
         let held = self
             .pressed
@@ -210,7 +114,11 @@ impl Viewer {
         let inputs = match is_over {
             true if is_on_the_way(true) > 0 => return None,
             true => vec![self.over.take()?],
-            false => std::mem::take(&mut self.waiting),
+            false => {
+                let first = self.waiting.iter().position(is_answered);
+                let most = first.map_or(self.waiting.len(), |first| first + 1);
+                self.waiting.drain(..most).collect()
+            }
         };
         self.number += 1;
         let (viewer, number) = (self.its, self.number);
@@ -247,9 +155,13 @@ impl Viewer {
     }
 }
 
-pub fn asks_what_is_there(inputs: &[Input]) -> bool {
-    let is_one = |input: &Input| matches!(input, Input::Point { over: false, .. });
-    inputs.iter().any(is_one)
+pub fn asks_what_is_at(inputs: &[Input]) -> Option<Side> {
+    inputs.iter().find_map(|input| match *input {
+        Input::Point {
+            x, y, over: false, ..
+        } => Some((x, y)),
+        _ => None,
+    })
 }
 
 pub fn asks_what_its_over(inputs: &[Input]) -> bool {
@@ -291,7 +203,7 @@ fn joins(last: Option<&mut Input>, input: &Input) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::api::Held;
+    use meh_link::api::{Held, MouseButton};
 
     fn mouse(is: MouseIs, x: f32) -> Input {
         Input::Mouse {
@@ -322,10 +234,6 @@ mod tests {
         }
     }
 
-    fn point(x: f32, y: f32, clicks: usize, over: bool) -> Input {
-        Viewer::default().point(x, y, clicks, over)
-    }
-
     fn at(x: f32) -> Input {
         point(x, 0., 0, false)
     }
@@ -341,7 +249,7 @@ mod tests {
         });
         viewer.is_over(1., 1.);
         let (first, asked) = sent(&mut viewer).unwrap();
-        assert!(asks_what_its_over(&asked) && !asks_what_is_there(&asked));
+        assert!(asks_what_its_over(&asked) && asks_what_is_at(&asked).is_none());
         viewer.is_over(2., 2.);
         viewer.is_over(3., 3.);
         assert_eq!(sent(&mut viewer), None);
@@ -355,11 +263,6 @@ mod tests {
         viewer.is_over(5., 5.);
         viewer.is_over_nothing();
         assert_eq!(sent(&mut viewer), None);
-    }
-
-    fn becomes(viewer: &mut Viewer, inputs: impl IntoIterator<Item = Input>) -> Vec<Input> {
-        inputs.into_iter().for_each(|input| viewer.does(input));
-        std::mem::take(&mut viewer.waiting)
     }
 
     fn sent(viewer: &mut Viewer) -> Option<(InTurn, Vec<Input>)> {
@@ -429,95 +332,17 @@ mod tests {
         viewer.does(moved(2.));
         assert_eq!(sent(&mut viewer).unwrap().1, [moved(2.)]);
         viewer.does(at(3.));
+        viewer.does(at(4.));
+        viewer.does(typed("a"));
         assert_eq!(sent(&mut viewer), None);
         viewer.arrived(asked, true);
-        assert_eq!(sent(&mut viewer).unwrap().1, [at(3.)]);
-    }
-
-    #[test]
-    fn while_pointing_one_click_asks_what_is_there_and_the_next_is_a_click() {
-        let mut viewer = Viewer::default();
-        viewer.now_shows(&OnScreen {
-            points: true,
-            ..OnScreen::default()
-        });
-        viewer.points(true);
-        let click = || {
-            [
-                moved(1.),
-                mouse(MouseIs::Down, 1.),
-                moved(40.),
-                mouse(MouseIs::Up, 40.),
-            ]
-        };
-        assert_eq!(becomes(&mut viewer, click()), [at(1.)]);
-        assert!(!viewer.is_pointing());
-        assert_eq!(becomes(&mut viewer, click()), click());
-    }
-
-    #[test]
-    fn while_pointing_you_can_scroll_and_escape_only_ends_it() {
-        let escape = || Input::Key {
-            key: "Escape".to_owned(),
-            text: None,
-            held: Held::default(),
-        };
-        let wheel = Input::Wheel {
-            x: 1.,
-            y: 1.,
-            dx: 0.,
-            dy: 3.,
-            held: Held::default(),
-            on: None,
-        };
-        let mut viewer = Viewer::default();
-        viewer.points(true);
-        assert_eq!(becomes(&mut viewer, [wheel.clone()]), [wheel]);
-        let begun = [mouse(MouseIs::Down, 1.), escape(), mouse(MouseIs::Up, 1.)];
-        assert_eq!(becomes(&mut viewer, begun), []);
-        assert!(!viewer.is_pointing());
-        assert_eq!(becomes(&mut viewer, [escape()]), [escape()]);
-    }
-
-    #[test]
-    fn a_button_that_was_down_before_you_point_is_let_go_of() {
-        let mut viewer = Viewer::default();
-        becomes(&mut viewer, [mouse(MouseIs::Down, 1.)]);
-        viewer.points(true);
-        let up = mouse(MouseIs::Up, 2.);
-        assert_eq!(becomes(&mut viewer, [up.clone()]), [up]);
-        assert!(viewer.is_pointing());
-    }
-
-    #[test]
-    fn it_stops_pointing_when_the_screen_no_longer_can() {
-        let mut viewer = Viewer::default();
-        viewer.points(true);
-        viewer.now_shows(&OnScreen::default());
-        assert!(!viewer.is_pointing());
-    }
-
-    #[test]
-    fn what_you_only_look_at_turns_when_you_drag_and_says_what_you_click() {
-        let mut viewer = Viewer::default();
-        viewer.now_shows(&OnScreen {
-            looks: true,
-            ..OnScreen::default()
-        });
-        let click = [
-            moved(0.),
-            mouse(MouseIs::Down, 1.),
-            moved(3.),
-            mouse(MouseIs::Up, 3.),
-        ];
-        assert_eq!(becomes(&mut viewer, click), [at(1.)]);
-        let drag = [
-            mouse(MouseIs::Down, 1.),
-            moved(20.),
-            mouse(MouseIs::Up, 20.),
-        ];
-        assert_eq!(becomes(&mut viewer, drag.clone()), drag);
-        assert_eq!(becomes(&mut viewer, [moved(30.)]), []);
+        let (asked, next) = sent(&mut viewer).unwrap();
+        assert_eq!(asks_what_is_at(&next), Some((3., 0.)));
+        assert_eq!(next, [at(3.)]);
+        assert_eq!(sent(&mut viewer), None);
+        viewer.arrived(asked, true);
+        assert_eq!(sent(&mut viewer).unwrap().1, [at(4.)]);
+        assert_eq!(sent(&mut viewer).unwrap().1, [typed("a")]);
     }
 
     #[test]

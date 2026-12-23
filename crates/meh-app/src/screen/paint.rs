@@ -1,23 +1,19 @@
-use super::{
-    Screen,
-    things::{Contour, rounded},
-};
+use super::{Screen, sight::sides};
 use crate::{
     look::{Look, look, mix},
     motion,
 };
 use gpui_kit::*;
-use meh_screens::view::Side;
+use meh_link::api::Area;
+use meh_screens::{
+    mode::Mode,
+    note::{Contour, DIMMED, rounded},
+    paint::{FADED, RING, arrow, ripples},
+    view::Side,
+};
 use std::time::Instant;
 
 pub const ROUND: Pixels = px(8.);
-const DIMMED: f32 = 0.66;
-const FADED: f32 = 0.25;
-const RING: f32 = 13.;
-const RIPPLE: f32 = 16.;
-const POINTER: f32 = 22. / 24.;
-const TIP: [f32; 2] = [2., 2.];
-const ARROW: [[f32; 2]; 4] = [TIP, [9., 19.5], [11.7, 11.7], [19.5, 9.]];
 
 pub struct Tones {
     pub light: Rgba,
@@ -44,7 +40,9 @@ fn seen(colour: Rgba, by: f32) -> Rgba {
     }
 }
 
-fn fills(shapes: &[Contour], colour: Rgba, window: &mut Window) {
+type Outline = Vec<Point<Pixels>>;
+
+fn fills(shapes: &[Outline], colour: Rgba, window: &mut Window) {
     let mut path = PathBuilder::fill().with_style(PathStyle::Fill(FillOptions {
         fill_rule: FillRule::EvenOdd,
     }));
@@ -56,7 +54,7 @@ fn fills(shapes: &[Contour], colour: Rgba, window: &mut Window) {
     }
 }
 
-fn draws(shape: &Contour, width: f32, colour: Rgba, window: &mut Window) {
+fn draws(shape: &Outline, width: f32, colour: Rgba, window: &mut Window) {
     if shape.len() < 2 {
         return;
     }
@@ -84,15 +82,16 @@ fn ring(at: Point<Pixels>, radius: f32, tones: &Tones, by: f32, window: &mut Win
 
 impl Screen {
     pub(super) fn takes_room(&mut self, room: Bounds<Pixels>, window: &Window) {
-        let was = std::mem::replace(&mut self.sight.room, room);
-        if was.size != room.size {
+        self.sight.from = room.origin;
+        let was = std::mem::replace(&mut self.sight.room, sides(room.size));
+        if was != self.sight.room {
             self.settles_at_once();
             window.request_animation_frame();
         }
     }
 
     pub(super) fn paint(&self, window: &mut Window, cx: &App) {
-        let (room, look) = (self.sight.room, look(cx));
+        let (room, look) = (self.sight.space(), look(cx));
         let ground = mix(
             look.ink,
             if look.dark { look.deep } else { look.rail },
@@ -110,24 +109,34 @@ impl Screen {
         let round = Corners::all(ROUND);
         let _ = window.paint_image(seen_part, its, round, shown.image.clone(), 0, false);
         let (now, pace, tones) = (Instant::now(), motion::pace(cx), tones(&look));
+        let placed = |all: Vec<Contour>| {
+            let place = |its: Contour| its.into_iter().map(|at| self.sight.place(at)).collect();
+            all.into_iter().map(place).collect::<Vec<Outline>>()
+        };
         if let Some(note) = &self.note {
-            let mut shapes = vec![rounded(seen_part, ROUND.as_f32())];
-            shapes.extend(note.holes(&self.sight));
+            let (x, y) = self.sight.within(seen_part.origin);
+            let (width, height) = sides(seen_part.size);
+            let edge = Area {
+                x,
+                y,
+                width,
+                height,
+            };
+            let mut shapes = vec![rounded(edge, ROUND.as_f32())];
+            shapes.extend(note.holes(view));
+            let shapes = placed(shapes);
             if shapes.len() > 1 {
                 let dims = DIMMED * note.dims(now, pace);
                 fills(&shapes, seen(tones.dark, dims), window);
             }
-            let is_nested = note.things.len() > 1;
-            for shape in note.things.iter().filter(|_| is_nested) {
-                for shape in shape.contours(&self.sight) {
-                    draws(&shape, 2., tones.light, window);
-                }
+            for shape in placed(note.lines(view)) {
+                draws(&shape, 2., tones.light, window);
             }
         }
         let chosen = self.note.iter().flat_map(|note| &note.things);
         let over = self.over.as_ref();
         if let Some(over) = over.filter(|over| !chosen.clone().any(|it| it == *over)) {
-            for shape in over.contours(&self.sight) {
+            for shape in placed(over.contours(view)) {
                 draws(&shape, 5., seen(tones.dark, 0.5), window);
                 draws(&shape, 2., tones.light, window);
             }
@@ -135,7 +144,7 @@ impl Screen {
         if !self.its.looks {
             self.paint_agent(now, pace, &tones, window);
         }
-        if !self.is_observing {
+        if self.mode == Mode::Interact {
             let (clear, solid) = (transparent_black(), BorderStyle::Solid);
             window.paint_quad(quad(room, ROUND, clear, px(2.), look.focus, solid));
         }
@@ -145,25 +154,23 @@ impl Screen {
         let Some((at, view)) = self.hand.shows(now, pace).zip(self.sight.view()) else {
             return;
         };
-        let place = |at: Side| {
-            let (x, y) = view.shows(at);
-            self.sight.room.origin + point(px(x), px(y))
-        };
-        let is_yours = !self.is_observing || self.note.is_some();
+        let place = |at: Side| self.sight.place(view.shows(at));
+        let is_yours = self.mode == Mode::Interact || self.note.is_some();
         let by = if is_yours { FADED } else { 1. };
         if let Some((done, clicked)) = self.hand.ripple(now, pace).zip(self.hand.at()) {
-            let radius = RIPPLE * (0.25 + done);
-            ring(place(clicked), radius, tones, by * (1. - done), window);
+            ring(
+                place(clicked),
+                ripples(done),
+                tones,
+                by * (1. - done),
+                window,
+            );
         }
-        let at = place(at);
         if self.its.touch {
-            return ring(at, RING, tones, by, window);
+            return ring(place(at), RING, tones, by, window);
         }
-        let corner = |[x, y]: [f32; 2]| {
-            let (x, y) = ((x - TIP[0]) * POINTER, (y - TIP[1]) * POINTER);
-            at + point(px(x), px(y))
-        };
-        let arrow = ARROW.map(corner).to_vec();
+        let corners = arrow(view.shows(at)).into_iter();
+        let arrow = corners.map(|at| self.sight.place(at)).collect();
         draws(&arrow, 5., seen(tones.dark, 0.3 * by), window);
         draws(&arrow, 3., seen(tones.light, by), window);
         fills(&[arrow], seen(tones.dark, by), window);

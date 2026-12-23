@@ -683,11 +683,13 @@ impl Link {
             }
             Peer::Fake(fake) => {
                 let first = fake.frame(&asked);
+                moves.send_replace(fake.agent(&asked));
                 let follow = async move {
                     if let Some(frame) = first {
                         let _ = out.send(frame).await;
                     }
                     out.closed().await;
+                    drop(moves);
                 };
                 self.runtime.spawn(follow).abort_handle()
             }

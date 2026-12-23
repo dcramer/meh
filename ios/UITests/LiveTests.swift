@@ -12,6 +12,9 @@ final class LiveTests: PhoneTests {
         let screen = phone.openPage()
         XCTAssertEqual(screen.label, "Sign in")
         phone.shoot("live")
+        phone.tap("See it all")
+        phone.rests(screen, "all of the page")
+        phone.tap("Interact")
         at(640, 370, in: screen).tap()
         phone.tap("Type")
         let keyboard = phone.shown(phone.keyboard, "the keyboard")
@@ -33,11 +36,29 @@ final class LiveTests: PhoneTests {
         phone.see(phone.named("Remove screen.jpg"), "the picture in the message").tap()
     }
 
+    func testWhatYouTapGetsANoteThatGoesToTheAgent() {
+        let phone = Phone(paired: true)
+        let screen = phone.openPage()
+        phone.tap("See it all")
+        phone.rests(screen, "all of the page")
+        phone.tap("Annotate")
+        at(640, 370, in: screen).tap()
+        let note = phone.see(phone.named("What should change?"), "the note")
+        phone.shown(phone.keyboard, "the keyboard")
+        note.typeText("Make it bigger")
+        phone.shoot("live-note")
+        phone.tap("Send")
+        phone.gone(note, "the note")
+        phone.shoot("live-noted")
+        phone.closePanel()
+        phone.see(phone.text(saying: "Make it bigger"), "the note in the thread")
+    }
+
     func testAPageThatClosesSaysSoAndKeepsItsPicture() {
         let phone = Phone(paired: true)
         phone.openPage("browser brief")
         phone.see(phone.text(saying: "Closed"), "that it closed")
-        XCTAssertFalse(phone.named("Type").exists)
+        XCTAssertFalse(phone.keyboard.exists)
         phone.shoot("live-closed")
     }
 }

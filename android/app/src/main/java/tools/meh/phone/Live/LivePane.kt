@@ -1,6 +1,8 @@
 package tools.meh.phone
 
+import android.animation.ValueAnimator
 import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -57,8 +59,16 @@ fun LivePane(
             gateway.ask("use_screen", "thread" to thread, "screen" to ref, "inputs" to listOf(input))
         }
     }
-    val picture = remember(context, send) { LivePicture(context, send) }
-    val looks = current?.bool("looks") ?: false
+    val picture = remember(context, send) { LivePicture(context, gateway::glass, send) }
+    val glass = picture.glass
+    val isCalm = LocalStill.current || !ValueAnimator.areAnimatorsEnabled()
+    DisposableEffect(picture) {
+        picture.opens("thread" to thread, "by" to by, "id" to id, "is_calm" to isCalm)
+        val moved = { picture.does("goes") }
+        gateway.glassMoved = moved
+        onDispose { if (gateway.glassMoved === moved) gateway.glassMoved = null }
+    }
+    BackHandler(glass.note != null) { picture.does("closes") }
     val press: (JSONObject, JSONObject?) -> Unit = { button, choice ->
         val words = listOfNotNull(choice, button).firstNotNullOfOrNull { it.str("say").ifEmpty { null } }
         if (words == null) {
@@ -106,19 +116,17 @@ fun LivePane(
 
     Column(Modifier.fillMaxSize().background(look.ink)) {
         PanelHeader(title, if (closed) "Closed" else current?.str("about").orEmpty(), expanded, expand, close)
-        val points: (Boolean) -> Unit = { pointing ->
-            if (pointing) picture.keys.show(false)
-            gateway.ask("point", "thread" to thread, "screen" to ref, "is_pointing" to pointing)
-        }
-        val pointing = gateway.pointing?.let { it.str("by") == by && it.str("id") == id } ?: false
-        LiveBar(current, picture, looks, pointing, send, press, points) {
-            picture.snapshot()?.let { gateway.attachScreen(thread, it) }
-        }
-        Box(Modifier.fillMaxWidth().weight(1f).background(look.raise).padding(12.dp), contentAlignment = Alignment.Center) {
+        LiveBar(current, glass.above, send, press)
+        Box(
+            Modifier.fillMaxWidth().weight(1f).padding(horizontal = 6.dp)
+                .background(look.raise, RoundedCornerShape(Rounded.control)),
+            contentAlignment = Alignment.Center
+        ) {
+            val tones = look.tones
             AndroidView(factory = { picture }, modifier = Modifier.fillMaxSize()) {
                 it.contentDescription = title
                 it.isEnabled = !closed
-                it.looks = looks
+                it.looksLike(tones)
             }
             if (slow && !picture.hasPicture && !closed) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -126,7 +134,20 @@ fun LivePane(
                     Text("Starting", style = Type.control, color = look.quiet)
                 }
             }
+            glass.note?.let { line ->
+                Note(line, picture, Modifier.align(Alignment.BottomCenter)) { text ->
+                    try {
+                        gateway.request(json("ask" to "send_note", "thread" to thread, "text" to text))
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        gateway.trouble = error.message
+                    }
+                }
+            }
         }
+        if (glass.note != null) Spacer(Modifier.height(6.dp))
+        else Dock(picture) { picture.snapshot()?.let { gateway.attachScreen(thread, it) } }
     }
 }
 
@@ -159,22 +180,15 @@ private fun Gateway.attachScreen(thread: String, image: Bitmap) {
 @Composable
 private fun LiveBar(
     screen: JSONObject?,
-    picture: LivePicture,
-    looks: Boolean,
-    pointing: Boolean,
+    above: List<String>,
     send: (JSONObject) -> Unit,
-    press: (JSONObject, JSONObject?) -> Unit,
-    points: (Boolean) -> Unit,
-    capture: () -> Unit
+    press: (JSONObject, JSONObject?) -> Unit
 ) {
-    val buttons = screen?.rows("buttons").orEmpty()
+    val buttons = screen?.rows("buttons").orEmpty().filter { it.str("id") in above }
     val address = screen?.takeUnless { it.isNull("address") }?.str("address")
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
-        val canPoint = screen?.bool("points") ?: false
-        val ours = listOf(screen != null && !looks, canPoint, true).count { it }
-        val beside = maxWidth - Size.row * ours
-        val separate = address != null && beside < Size.row * minOf(buttons.size, 3) + 128.dp
-        val space = if (address == null || separate) beside else beside - 128.dp
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(6.dp)) {
+        val separate = address != null && maxWidth < Size.row * minOf(buttons.size, 3) + 128.dp
+        val space = if (address == null || separate) maxWidth else maxWidth - 128.dp
         val slots = (space / Size.row).toInt().coerceAtLeast(1)
         val shown = if (buttons.size <= slots) buttons.size else slots - 1
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -201,17 +215,6 @@ private fun LiveBar(
                     if (separate) Spacer(Modifier.weight(1f))
                     else Address(address, Modifier.weight(1f).padding(horizontal = 4.dp), send)
                 }
-                if (screen != null && !looks) {
-                    val typing = picture.keys.typing
-                    IconButton("keyboard", if (typing) "Hide the keyboard" else "Type", typing) {
-                        picture.keys.show(!typing)
-                    }
-                }
-                if (canPoint) {
-                    val name = if (pointing) "Stop pointing" else "Point at something"
-                    IconButton("square-dashed-mouse-pointer", name, pointing) { points(!pointing) }
-                }
-                if (picture.hasPicture) IconButton("camera", "Add a picture to your message", action = capture)
             }
             if (address != null && separate) Address(address, Modifier.fillMaxWidth(), send)
         }

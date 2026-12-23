@@ -5,175 +5,39 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     *,
 };
-use meh_client::attached;
 use meh_link::api::{Area, Pointed};
-use meh_screens::view::Side;
-use std::time::{Duration, Instant};
+use meh_screens::{
+    note::{Note, Thing},
+    view::Side,
+};
 
 const NOTE: Size<Pixels> = size(px(284.), px(74.));
 const TAG: Pixels = px(24.);
 const WIDEST_TAG: Pixels = px(260.);
 const EDGE: Pixels = px(8.);
 const GAP: Pixels = px(10.);
-const AROUND: f32 = 3.;
-const ROUND: f32 = 5.;
-const ON_A_CORNER: usize = 5;
-const DIMS_FOR: Duration = Duration::from_millis(160);
 
-pub type Contour = Vec<Point<Pixels>>;
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Thing {
-    said: String,
-    role: String,
-    name: String,
-    area: Option<Area>,
-    shape: Vec<Vec<f32>>,
+fn bounds(its: Area) -> Bounds<Pixels> {
+    Bounds::new(
+        point(px(its.x), px(its.y)),
+        size(px(its.width), px(its.height)),
+    )
 }
 
-pub struct Note {
-    pub things: Vec<Thing>,
-    pub is_still: bool,
-    at: Side,
-    opened: Instant,
-}
-
-impl Thing {
-    pub fn read(Pointed { said, area, shape }: Pointed) -> Option<Self> {
-        let line = said.lines().next().unwrap_or_default().trim();
-        if line.is_empty() {
-            return None;
-        }
-        let quoted = line.strip_suffix('"').and_then(|it| it.split_once(" \""));
-        let (role, name) = quoted.unwrap_or(("", line));
-        Some(Self {
-            role: role.to_owned(),
-            name: name.to_owned(),
-            said,
-            area,
-            shape,
-        })
-    }
-
-    fn surrounds(&self, other: &Self) -> bool {
-        let (Some(its), Some(others)) = (self.area, other.area) else {
-            return false;
-        };
-        let is_in = its.x <= others.x
-            && its.y <= others.y
-            && its.x + its.width >= others.x + others.width
-            && its.y + its.height >= others.y + others.height;
-        is_in && self != other
-    }
-
-    fn bounds(&self, sight: &Sight) -> Option<Bounds<Pixels>> {
-        let (area, view) = (self.area?, sight.view()?);
-        let (left, top) = view.shows((area.x, area.y));
-        let sides = [area.width, area.height].map(|side| px(side * view.zoom));
-        Some(Bounds::new(
-            point(px(left), px(top)),
-            size(sides[0], sides[1]),
-        ))
-    }
-
-    pub fn contours(&self, sight: &Sight) -> Vec<Contour> {
-        let Some(view) = sight.view() else {
-            return vec![];
-        };
-        let place = |at: &[f32; 2]| {
-            let (x, y) = view.shows((at[0], at[1]));
-            sight.room.origin + point(px(x), px(y))
-        };
-        if !self.shape.is_empty() {
-            let shapes = self.shape.iter();
-            let shapes = shapes.map(|its| its.as_chunks().0.iter().map(place).collect());
-            return shapes.collect();
-        }
-        let bounds = self.bounds(sight);
-        let around = bounds.map(|its| its.dilate(px(AROUND)) + sight.room.origin);
-        around.map(|its| rounded(its, ROUND)).into_iter().collect()
-    }
-}
-
-pub fn rounded(bounds: Bounds<Pixels>, by: f32) -> Contour {
-    let smallest = bounds.size.width.min(bounds.size.height).as_f32();
-    let by = by.min(smallest / 2.);
-    let (in_x, in_y) = (px(by), px(by));
-    let middles = [
-        bounds.bottom_right() - point(in_x, in_y),
-        bounds.bottom_left() + point(in_x, -in_y),
-        bounds.origin + point(in_x, in_y),
-        bounds.top_right() + point(-in_x, in_y),
-    ];
-    let corner = |(quarter, middle): (usize, Point<Pixels>)| {
-        (0..=ON_A_CORNER).map(move |step| {
-            let turned = quarter as f32 + step as f32 / ON_A_CORNER as f32;
-            let (down, across) = (turned * std::f32::consts::FRAC_PI_2).sin_cos();
-            middle + point(px(across * by), px(down * by))
-        })
+fn place(note: &Note, sight: &Sight) -> Bounds<Pixels> {
+    let room = sight.space().size;
+    let around = bounds(note.around(sight.view().unwrap_or_default()));
+    let width = NOTE.width.min(room.width - EDGE * 2.);
+    let farthest = (room.width - width - EDGE).max(EDGE);
+    let lowest = (room.height - NOTE.height - EDGE).max(EDGE);
+    let (below, above) = (around.bottom() + GAP, around.top() - GAP - NOTE.height);
+    let top = if below > lowest && above >= EDGE {
+        above
+    } else {
+        below
     };
-    middles.into_iter().enumerate().flat_map(corner).collect()
-}
-
-impl Note {
-    pub fn new(thing: Thing, at: Side) -> Self {
-        Self {
-            things: vec![thing],
-            is_still: true,
-            at,
-            opened: Instant::now(),
-        }
-    }
-
-    pub fn takes(&mut self, thing: Thing) {
-        let there = self.things.iter().position(|it| it.said == thing.said);
-        match there {
-            Some(at) => drop(self.things.remove(at)),
-            None => self.things.push(thing),
-        }
-    }
-
-    pub fn holes(&self, sight: &Sight) -> Vec<Contour> {
-        let is_seen = |thing: &&Thing| !self.things.iter().any(|it| it.surrounds(thing));
-        let seen = self.things.iter().filter(is_seen);
-        seen.flat_map(|thing| thing.contours(sight)).collect()
-    }
-
-    pub fn dims(&self, now: Instant, pace: f32) -> f32 {
-        let since = now.saturating_duration_since(self.opened);
-        (since.as_secs_f32() / DIMS_FOR.mul_f32(pace).as_secs_f32().max(0.001)).min(1.)
-    }
-
-    fn says(&self) -> (String, String) {
-        match &*self.things {
-            [one] => (one.role.clone(), one.name.clone()),
-            many => {
-                let names: Vec<_> = many.iter().map(|it| &*it.name).collect();
-                (format!("{} things", many.len()), names.join(", "))
-            }
-        }
-    }
-
-    fn place(&self, sight: &Sight) -> Bounds<Pixels> {
-        let room = sight.room.size;
-        let all = self.things.iter().filter_map(|it| it.bounds(sight));
-        let around = all.reduce(|one, other| one.union(&other));
-        let around = around.unwrap_or_else(|| {
-            let (x, y) = sight.view().unwrap_or_default().shows(self.at);
-            Bounds::new(point(px(x), px(y)), Size::default())
-        });
-        let width = NOTE.width.min(room.width - EDGE * 2.);
-        let farthest = (room.width - width - EDGE).max(EDGE);
-        let lowest = (room.height - NOTE.height - EDGE).max(EDGE);
-        let (below, above) = (around.bottom() + GAP, around.top() - GAP - NOTE.height);
-        let top = if below > lowest && above >= EDGE {
-            above
-        } else {
-            below
-        };
-        let at = point(around.left().clamp(EDGE, farthest), top.clamp(EDGE, lowest));
-        Bounds::new(at, size(width, NOTE.height))
-    }
+    let at = point(around.left().clamp(EDGE, farthest), top.clamp(EDGE, lowest));
+    Bounds::new(at, size(width, NOTE.height))
 }
 
 fn what_it_is(role: String, name: String) -> Div {
@@ -195,7 +59,8 @@ impl Screen {
             note.is_some_and(|note| note.things.contains(over))
         };
         let over = self.over.as_ref().filter(|over| !is_chosen(over))?;
-        let (its, room) = (over.bounds(&self.sight)?, self.sight.room.size);
+        let its = bounds(over.bounds(self.sight.view()?)?);
+        let room = self.sight.space().size;
         let long = |words: &str| px(ui::width_of(words, px(12.), FontWeight::NORMAL, window));
         let role = match over.role.is_empty() {
             true => px(0.),
@@ -230,7 +95,7 @@ impl Screen {
     pub(super) fn render_note(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (note, field) = (self.note.as_ref()?, self.field.as_ref()?);
         let look = look(cx);
-        let place = note.place(&self.sight);
+        let place = place(note, &self.sight);
         let (role, name) = note.says();
         let is_empty = field.read(cx).value().trim().is_empty();
         let send = div()
@@ -274,16 +139,18 @@ impl Screen {
 
     pub(super) fn found(
         &mut self,
+        at: Side,
         pointed: Option<Pointed>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(asked) = self.asked.filter(|_| self.is_observing) else {
+        let Some(asked) = self.asked.iter().position(|asked| asked.at == at) else {
             return;
         };
+        let asked = self.asked.remove(asked);
         let Some(thing) = pointed.and_then(Thing::read) else {
             if !asked.adds {
-                self.closes_note(window, cx);
+                self.puts_note_away(window, cx);
             }
             return;
         };
@@ -299,7 +166,7 @@ impl Screen {
             .as_ref()
             .is_some_and(|note| note.things.is_empty())
         {
-            return self.closes_note(window, cx);
+            return self.puts_note_away(window, cx);
         }
         self.sight.stops();
         self.over = None;
@@ -337,22 +204,23 @@ impl Screen {
         if text.is_empty() {
             return;
         }
-        let things = note.things.iter();
-        let things = things.filter_map(|it| attached::pointed(&it.said));
-        let content = attached::with_text(things, &text);
-        cx.emit(Did::Noted(content));
+        let things = note.things.iter().map(|it| it.said.clone());
+        cx.emit(Did::Noted(things.collect(), text));
     }
 
     pub fn was_sent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(field) = &self.field {
             field.update(cx, |field, cx| field.set_value("", window, cx));
         }
-        cx.emit(Did::Wrote(String::new()));
         self.closes_note(window, cx);
     }
 
     pub(super) fn closes_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.asked = None;
+        self.asked.clear();
+        self.puts_note_away(window, cx);
+    }
+
+    fn puts_note_away(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.note.take().is_none() {
             return;
         }
@@ -385,55 +253,20 @@ mod tests {
 
     fn sight() -> Sight {
         let mut sight = Sight::default();
-        sight.room = Bounds::new(point(px(100.), px(50.)), size(px(400.), px(600.)));
-        sight.its = size(px(400.), px(600.));
-        sight.jumps(sight.fits().unwrap().whole());
+        (sight.room, sight.its) = ((400., 600.), (400., 600.));
+        let whole = sight.fits().unwrap().whole();
+        sight.jumps(whole);
         sight
-    }
-
-    #[test]
-    fn it_says_what_it_is_and_its_name() {
-        let read = |said| {
-            let thing = thing(said, 0., 0., 1.);
-            (thing.role, thing.name)
-        };
-        let both = |role: &str, name: &str| (role.to_owned(), name.to_owned());
-        assert_eq!(read("button \"Buy\"\nIn the page"), both("button", "Buy"));
-        assert_eq!(read("text \"a \"b\"\""), both("text", "a \"b\""));
-        assert_eq!(read("Nose\nA cone"), both("", "Nose"));
-        assert_eq!(Thing::read(Pointed::default()), None);
-    }
-
-    #[test]
-    fn a_thing_inside_another_leaves_its_light_on() {
-        let mut note = Note::new(thing("card", 10., 10., 200.), (0., 0.));
-        note.takes(thing("button", 20., 20., 30.));
-        note.takes(thing("link", 300., 300., 30.));
-        assert_eq!(note.holes(&sight()).len(), 2);
-        assert_eq!(note.says().0, "3 things");
-        note.takes(thing("card", 10., 10., 200.));
-        assert_eq!(note.things.len(), 2);
     }
 
     #[test]
     fn a_note_opens_under_it_or_above_and_always_inside() {
         let sight = sight();
-        let place = |x, y| Note::new(thing("a", x, y, 30.), (0., 0.)).place(&sight);
+        let place = |x, y| place(&Note::new(thing("a", x, y, 30.), (0., 0.)), &sight);
         assert_eq!(place(20., 100.).origin, point(px(20.), px(140.)));
         assert_eq!(place(20., 560.).bottom(), px(550.));
         assert_eq!(place(390., 100.).right(), px(392.));
-        let all = Note::new(thing("a", 0., 0., 600.), (0., 0.)).place(&sight);
+        let all = super::place(&Note::new(thing("a", 0., 0., 600.), (0., 0.)), &sight);
         assert_eq!(all.bottom(), px(592.));
-    }
-
-    #[test]
-    fn a_thing_without_a_place_gets_its_note_where_you_clicked() {
-        let pointed = Pointed {
-            said: "Nose".to_owned(),
-            ..Pointed::default()
-        };
-        let note = Note::new(Thing::read(pointed).unwrap(), (40., 60.));
-        assert_eq!(note.place(&sight()).origin, point(px(40.), px(70.)));
-        assert!(note.holes(&sight()).is_empty());
     }
 }

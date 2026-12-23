@@ -1,19 +1,21 @@
 use super::{
     Asked, Holds, Screen,
     keys::{self, held},
-    sight::STEPS_FOR,
 };
 use crate::motion;
 use gpui_kit::*;
 use meh_link::api::{Input, MouseIs};
-use meh_screens::view::{Keeps, Side, by_wheel};
+use meh_screens::{
+    mode::Mode,
+    sight::{STEPS_FOR, WHEEL_FOR_A_PINCH},
+    view::{Keeps, Side, by_wheel},
+};
 use std::time::{Duration, Instant};
 
 const LINE: Pixels = px(20.);
 const DRAGS_FROM: f32 = 4.;
 const NUDGE: f32 = 60.;
 const STEP: f32 = 1.25;
-const WHEEL_FOR_A_PINCH: f32 = 667.;
 const ZOOMS_FOR: Duration = Duration::from_millis(120);
 const RESTS: Duration = Duration::from_millis(40);
 const LOOKS_AGAIN: Duration = Duration::from_millis(300);
@@ -27,15 +29,15 @@ struct Press {
 }
 
 impl Screen {
-    pub fn observes(&mut self, observes: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_observing == observes || (self.its.looks && !observes) {
+    pub(super) fn switches(&mut self, to: Mode, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mode == to {
             return;
         }
         self.closes_note(window, cx);
         self.is_over_nothing(cx);
-        self.is_observing = observes;
+        self.mode = to;
         self.sight.stops();
-        if !observes {
+        if to == Mode::Interact {
             self.focus.focus(window, cx);
         }
         self.settles(STEPS_FOR, cx);
@@ -79,8 +81,8 @@ impl Screen {
         } else {
             self.focus.focus(window, cx);
         }
-        let Some(at) = self.sight.finds(event.position) else {
-            if self.is_observing && self.sight.view().is_some() {
+        let Some(at) = self.sight.finds_at(event.position) else {
+            if self.mode != Mode::Interact && self.sight.view().is_some() {
                 self.closes_note(window, cx);
             }
             return;
@@ -89,11 +91,12 @@ impl Screen {
             return;
         }
         self.touched = event.position;
-        if self.is_observing {
+        let interacts = self.mode == Mode::Interact;
+        if !interacts {
             self.goes_live(window, cx);
         }
-        self.holds = Some(match self.is_observing {
-            true => Holds::View {
+        self.holds = Some(match interacts {
+            false => Holds::View {
                 which,
                 from: event.position,
                 last: event.position,
@@ -104,9 +107,9 @@ impl Screen {
                     adds: event.modifiers.shift,
                 },
             },
-            false => Holds::Button(which),
+            true => Holds::Button(which),
         });
-        if !self.is_observing {
+        if interacts {
             let press = Press {
                 which: Some(which),
                 clicks: event.click_count,
@@ -126,7 +129,10 @@ impl Screen {
         if self.holds.is_some() {
             return;
         }
-        if self.is_observing {
+        if self.mode == Mode::Observe {
+            return;
+        }
+        if self.mode == Mode::Annotate {
             let went = event.position - self.touched;
             let trembles = went.x.as_f32().hypot(went.y.as_f32()) < TREMBLES;
             if self.is_still() && trembles {
@@ -137,7 +143,7 @@ impl Screen {
             self.moved = Instant::now();
             return self.hovers(window, cx);
         }
-        if let Some(at) = self.sight.finds(event.position) {
+        if let Some(at) = self.sight.finds_at(event.position) {
             let press = Press {
                 which: None,
                 clicks: 0,
@@ -166,7 +172,7 @@ impl Screen {
             Holds::Map => return self.goes_on_the_map(to, false, cx),
             Holds::Button(which) => {
                 let which = *which;
-                if let Some(at) = self.sight.nearest(to) {
+                if let Some(at) = self.sight.nearest_to(to) {
                     self.mouse(MouseIs::Moved, at, holding(which, 0), window, cx);
                 }
                 return;
@@ -200,7 +206,7 @@ impl Screen {
             self.stays(cx);
             self.mouse(MouseIs::Down, asked.at, holding(which, 1), window, cx);
         }
-        if let Some(at) = self.sight.nearest(to) {
+        if let Some(at) = self.sight.nearest_to(to) {
             self.mouse(MouseIs::Moved, at, holding(which, 0), window, cx);
         }
     }
@@ -232,7 +238,7 @@ impl Screen {
                 is_moving && self.its.looks
             }
         };
-        if let Some(at) = self.sight.nearest(event.position).filter(|_| is_dragged) {
+        if let Some(at) = self.sight.nearest_to(event.position).filter(|_| is_dragged) {
             let press = Press {
                 which: Some(which),
                 clicks: event.click_count,
@@ -243,14 +249,20 @@ impl Screen {
     }
 
     fn asks_about(&mut self, asked: Asked, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.its.points && !self.its.looks {
+        let annotates = self.mode == Mode::Annotate;
+        if !annotates && !self.its.looks {
             return;
         }
         let comes_closer = self.its.looks && asked.clicks > 1;
         if comes_closer {
             self.closes_note(window, cx);
         }
-        self.asked = (!comes_closer).then_some(asked);
+        if !asked.adds {
+            self.asked.clear();
+        }
+        if annotates && !comes_closer {
+            self.asked.push(asked);
+        }
         let (x, y) = asked.at;
         let clicks = if comes_closer { asked.clicks } else { 1 };
         self.viewer.asks_about(x, y, clicks);
@@ -258,8 +270,8 @@ impl Screen {
     }
 
     pub(super) fn hovers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let at = self.rests_at.and_then(|at| self.sight.finds(at));
-        let Some((x, y)) = at.filter(|_| self.is_observing) else {
+        let at = self.rests_at.and_then(|at| self.sight.finds_at(at));
+        let Some((x, y)) = at.filter(|_| self.mode == Mode::Annotate) else {
             return self.is_over_nothing(cx);
         };
         self.viewer.is_over(x, y);
@@ -302,29 +314,17 @@ impl Screen {
     }
 
     fn moves_by(&mut self, by: Side, cx: &mut Context<Self>) -> Side {
-        let Some((fits, view)) = self.sight.fits().zip(self.sight.view()) else {
-            return by;
-        };
-        let (to, left) = fits.moved(view, by);
-        if to != view {
-            self.stays(cx);
-            self.sight.jumps(to);
+        let left = self.sight.moves(by);
+        if left != by {
             cx.notify();
         }
         left
     }
 
     fn zooms(&mut self, by: f32, at: Option<Point<Pixels>>, cx: &mut Context<Self>) {
-        let Some((fits, view)) = self.sight.fits().zip(self.sight.aim()) else {
-            return;
-        };
-        let middle = (fits.room.0 / 2., fits.room.1 / 2.);
-        let at = at.map_or(middle, |at| self.sight.within(at));
-        let to = fits.zoomed(view, by, at);
-        if to != view {
+        let at = at.map(|at| self.sight.within(at));
+        if self.sight.zooms(by, at, motion::paced(ZOOMS_FOR, cx)) {
             self.is_over_nothing(cx);
-            self.stays(cx);
-            self.sight.glides(to, motion::paced(ZOOMS_FOR, cx));
             cx.notify();
         }
     }
@@ -335,21 +335,16 @@ impl Screen {
         glides: bool,
         cx: &mut Context<Self>,
     ) {
-        let (map, fits, aim) = (self.map, self.sight.fits(), self.sight.aim());
-        let Some((fits, view)) = fits.zip(aim).filter(|_| !map.is_empty()) else {
+        if self.map.is_empty() {
             return;
-        };
-        let at = at - map.origin;
-        let place = (
-            at.x / map.size.width * fits.its.0,
-            at.y / map.size.height * fits.its.1,
-        );
-        self.stays(cx);
-        let to = fits.on(place, view.zoom.max(fits.near()));
-        match glides {
-            true => self.sight.glides(to, motion::paced(STEPS_FOR, cx)),
-            false => self.sight.jumps(to),
         }
+        let (at, map) = (at - self.map.origin, self.map.size);
+        let lasts = match glides {
+            true => motion::paced(STEPS_FOR, cx),
+            false => Duration::ZERO,
+        };
+        let part = (at.x / map.width, at.y / map.height);
+        self.sight.goes_on_the_map(part, lasts);
         cx.notify();
     }
 
@@ -365,7 +360,7 @@ impl Screen {
         if self.its.looks {
             return self.turns_the_wheel(event.position, by, event.modifiers, window, cx);
         }
-        if self.is_observing {
+        if self.mode != Mode::Interact {
             return self.zooms(by_wheel(by.1), Some(event.position), cx);
         }
         let left = match event.modifiers.control {
@@ -385,7 +380,7 @@ impl Screen {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((x, y)) = self.sight.finds(at).filter(|_| self.note.is_none()) else {
+        let Some((x, y)) = self.sight.finds_at(at).filter(|_| self.note.is_none()) else {
             return;
         };
         let input = Input::Wheel {
@@ -415,9 +410,12 @@ impl Screen {
     }
 
     pub(super) fn escapes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let is_moved = self.is_observing && self.sight.keeps != Keeps::All && !self.its.looks;
+        let observes = self.mode == Mode::Observe;
+        let is_moved = observes && self.sight.keeps != Keeps::All && !self.its.looks;
         if self.note.is_some() {
             self.closes_note(window, cx);
+        } else if self.mode == Mode::Annotate {
+            self.switches(Mode::Observe, window, cx);
         } else if is_moved {
             self.keeps(Keeps::All, window, cx);
         } else {
@@ -436,7 +434,7 @@ impl Screen {
         }
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
-        if self.is_observing {
+        if self.mode != Mode::Interact {
             let is_plain = !modifiers.control && !modifiers.alt && !modifiers.platform;
             if is_plain && !self.its.looks && self.takes_key(&keystroke.key, window, cx) {
                 cx.stop_propagation();

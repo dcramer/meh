@@ -1,5 +1,9 @@
 #[cfg(unix)]
 pub mod host;
+pub mod mode;
+pub mod note;
+pub mod paint;
+pub mod sight;
 pub mod view;
 pub mod viewer;
 

@@ -4,6 +4,7 @@ use gpui_kit::*;
 use meh_client::said::ScreenRef;
 use meh_link::api::{Button, OnScreen};
 use meh_proto::extension::ours_in;
+use meh_screens::sight::is_below;
 
 impl Shell {
     pub(super) fn follow_screens(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -86,11 +87,8 @@ impl Shell {
         let mut all = self.side.on_screen.iter();
         let its = all.find(|it| it.by == by && it.id == id);
         let buttons = its.map(|it| it.buttons.clone()).unwrap_or_default();
-        let is_below = |button: &Button| {
-            let below = its.map(|it| [it.follow.as_ref(), it.whole.as_ref()]);
-            below.is_some_and(|below| below.contains(&Some(&button.id)))
-        };
-        let above = buttons.into_iter().filter(|it| !is_below(it));
+        let is_above = |button: &Button| its.is_some_and(|its| !is_below(its, &button.id));
+        let above = buttons.into_iter().filter(is_above);
         let icons = above.map(|it| self.render_press(it, cx));
         let icons: Vec<_> = icons.collect();
         let about = its.map(|it| it.about.clone()).unwrap_or_default();

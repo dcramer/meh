@@ -284,6 +284,29 @@ fun <T> Segments(choices: List<Pair<T, String>>, chosen: T, hasGround: Boolean =
 }
 
 @Composable
+fun <T> IconSegments(choices: List<Triple<T, String, String>>, chosen: T, choose: (T) -> Unit) {
+    val look = LocalLook.current
+    Row(
+        Modifier.background(if (look.isDark) look.deep else look.raise2, RoundedCornerShape(Rounded.card)).padding(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        for ((value, icon, name) in choices) {
+            val isOn = chosen == value
+            val ground = if (!isOn) Color.Transparent else if (look.isDark) look.raise3 else look.ink
+            Box(
+                Modifier.size(Size.row, 40.dp).press { choose(value) }.semantics {
+                    contentDescription = name
+                    selected = isOn
+                }.background(ground, RoundedCornerShape(Rounded.control)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, Size.iconAlone, if (isOn) look.text else look.quiet)
+            }
+        }
+    }
+}
+
+@Composable
 fun Switch(isOn: Boolean) {
     val look = LocalLook.current
     val position by animateDpAsState(

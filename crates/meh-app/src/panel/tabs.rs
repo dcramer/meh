@@ -11,6 +11,7 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{
+    drafts::Of,
     files::Linked,
     query::Fresh,
     said::{BlockRef, ScreenRef},
@@ -269,8 +270,8 @@ impl Shell {
                     title: title.unwrap_or_default(),
                     ..OnScreen::default()
                 };
-                let unsaid = &self.hub.read(cx).prefs.notes;
-                let unsaid = unsaid.get(&thread).cloned().unwrap_or_default();
+                let of = Of::note(thread);
+                let unsaid = self.hub.read(cx).board.drafts().text(&of).to_owned();
                 let holes = self.holes.clone();
                 let screen = cx.new(|cx| Screen::new(live, thread, its, unsaid, holes, cx));
                 let hears = move |shell: &mut Self,
@@ -278,8 +279,8 @@ impl Shell {
                                   did: &Did,
                                   window: &mut Window,
                                   cx: &mut Context<Self>| match did {
-                    Did::Noted(content) => {
-                        if shell.says_from_a_screen(thread, content.clone(), window, cx) {
+                    Did::Noted(things, text) => {
+                        if shell.says_from_a_screen(thread, things, text, window, cx) {
                             screen.update(cx, |screen, cx| screen.was_sent(window, cx));
                             if shell.is_side_alone(window) {
                                 shell.done_unseen("Sent", cx);
@@ -287,7 +288,7 @@ impl Shell {
                         }
                     }
                     Did::Wrote(text) => shell.hub.update(cx, |hub, cx| {
-                        hub.remember(cx, |prefs| prefs.keeps_note(thread, text));
+                        hub.types(&of, text, cx);
                     }),
                     Did::Pictured(picture) => {
                         shell.side.wide = false;

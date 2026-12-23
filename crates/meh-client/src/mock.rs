@@ -1016,6 +1016,13 @@ impl Fake for Mock {
         screen::frame(self.lock().log(asked.thread).ok()?, asked)
     }
 
+    fn agent(
+        &self,
+        asked: &meh_link::api::screen::FollowScreen,
+    ) -> Option<meh_link::api::AgentIsAt> {
+        screen::agent(self.lock().log(asked.thread).ok()?, asked)
+    }
+
     fn paired(&self) -> &Paired {
         &self.0.paired
     }

@@ -272,7 +272,7 @@ final class Phone {
         start(words)
         let card = NSPredicate(format: "label BEGINSWITH 'Sign in, Live'")
         rests(shown(app.webViews.buttons.matching(card).firstMatch, "the card of the page"), "the card of the page").tap()
-        see(named("Add a picture to your message"), "that its picture is there")
+        see(named("Map"), "that its picture is there")
         return named("Screen")
     }
 

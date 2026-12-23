@@ -585,8 +585,8 @@ Each in `open` can also have:
 | `video` | `true` if it can send video, which is smoother and needs less data. Send pictures too: an app that can't show video asks for those |
 | `buttons` | 8 at most, each with an `id`, a `name` and an `icon`. With `on`, it's lit, for something that's turned on. With `choices`, a list of `id` and `name`, it opens a menu. A button or a choice with `say` puts those words in the message box, where somebody can change them before they send them. You don't hear of it |
 | `looks` | `true` for something people only look at, such as a 3D view. A click arrives as `point`, only a drag as `mouse`, and no keys arrive |
-| `points` | `true` if your program can say what's at a spot. Then people can click it to write a note about it, which arrives as `point` and touches nothing |
-| `hovers` | `true` if it can also say that quickly, so people see what's under the mouse before they click |
+| `points` | `true` if your program can say what's at a spot. Then people can turn on Annotate and click it to write a note about it, which arrives as `point` and touches nothing |
+| `hovers` | `true` if it can also say that quickly, so people who annotate see what's under the mouse before they click |
 | `agent` | Where the agent is: `x`, `y` and `clicks`, how often it clicked so far. The view follows it there, and shows its pointer |
 | `touch` | `true` for a touchscreen, so the agent gets a finger and not a pointer |
 | `follow`, `whole` | For one that `looks`: the `id` of the button that follows the agent, and of the one that shows it all. They then go below the picture, where every screen has them |

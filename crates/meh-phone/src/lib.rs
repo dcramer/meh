@@ -177,6 +177,29 @@ pub unsafe extern "C" fn meh_phone_write(asked: *const c_char, hear: Hear, conte
     }
 }
 
+#[unsafe(no_mangle)]
+#[expect(
+    clippy::missing_safety_doc,
+    reason = "the mobile apps call it, with a function and what that function gets back"
+)]
+pub unsafe extern "C" fn meh_phone_glass(
+    phone: *const Phone,
+    asked: *const c_char,
+    hear: Hear,
+    context: *mut c_void,
+) {
+    let caller = Caller {
+        hear,
+        context: context as usize,
+    };
+    let (Some(phone), Some(asked)) = (unsafe { phone.as_ref() }, text(asked)) else {
+        return;
+    };
+    if let Some(drawn) = phone.glass(&asked) {
+        caller.tell(drawn);
+    }
+}
+
 #[derive(serde::Deserialize)]
 struct NewlineAsked {
     text: String,

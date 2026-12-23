@@ -21,23 +21,25 @@ use gpui_kit::{
 };
 use meh_client::{live::Live, tabs::read_url};
 use meh_link::api::{AgentIsAt, Input, OnScreen, Said, screen::FollowScreen, threads::UseScreen};
-use meh_proto::{content::Block, id::ThreadId};
+use meh_proto::id::ThreadId;
 use meh_screens::{
+    mode::Mode,
+    note::{Note, Thing},
+    sight::{AgentsHand, GLIDES_FOR},
     view::{Keeps, Side},
-    viewer::{Viewer, asks_what_is_there, asks_what_its_over},
+    viewer::{Viewer, asks_what_is_at, asks_what_its_over},
 };
-use sight::{AgentsHand, GLIDES_FOR, Sight};
+use sight::{Sight, sides};
 use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use things::{Note, Thing};
 
 const LOOKS_IF_ITS_DRAWN: Duration = Duration::from_secs(5);
 const SAYS_IT_STARTS_AFTER: Duration = Duration::from_millis(500);
 
 pub enum Did {
-    Noted(Vec<Block>),
+    Noted(Vec<String>, String),
     Pictured(Arc<Image>),
     Wrote(String),
 }
@@ -67,7 +69,7 @@ enum Holds {
 enum Asks {
     Copy,
     Over,
-    There,
+    There(Side),
 }
 
 pub struct Screen {
@@ -83,7 +85,7 @@ pub struct Screen {
     hand: AgentsHand,
     agent: Option<AgentIsAt>,
     viewer: Viewer,
-    is_observing: bool,
+    mode: Mode,
     holds: Option<Holds>,
     map: Bounds<Pixels>,
     over: Option<Thing>,
@@ -92,7 +94,7 @@ pub struct Screen {
     looked: Instant,
     touched: Point<Pixels>,
     takes_a_breath: Option<Task<()>>,
-    asked: Option<Asked>,
+    asked: Vec<Asked>,
     note: Option<Note>,
     unsaid: String,
     field: Option<Entity<InputState>>,
@@ -139,8 +141,8 @@ impl Screen {
             sight: Sight::default(),
             hand: AgentsHand::default(),
             agent: None,
-            viewer: Viewer::that_draws_around_things(),
-            is_observing: true,
+            viewer: Viewer::default(),
+            mode: Mode::default(),
             holds: None,
             map: Bounds::default(),
             over: None,
@@ -149,7 +151,7 @@ impl Screen {
             looked: Instant::now(),
             touched: Point::default(),
             takes_a_breath: None,
-            asked: None,
+            asked: vec![],
             note: None,
             unsaid,
             field: None,
@@ -190,6 +192,9 @@ impl Screen {
     pub fn is_now(&mut self, its: &OnScreen, window: &mut Window, cx: &mut Context<Self>) {
         self.its = its.clone();
         self.viewer.now_shows(its);
+        if !Mode::all_of(its).contains(&self.mode) {
+            self.switches(Mode::Observe, window, cx);
+        }
         self.is_at(its.address.as_deref(), window, cx);
         cx.notify();
     }
@@ -310,8 +315,8 @@ impl Screen {
         if is_still {
             return;
         }
-        if self.sight.its != size {
-            self.sight.its = size;
+        if self.sight.its != sides(size) {
+            self.sight.its = sides(size);
             self.settles_at_once();
         }
         self.looks_again(window, cx);
@@ -337,7 +342,7 @@ impl Screen {
         };
         self.hand
             .is_now((x, y), clicks, Instant::now(), motion::pace(cx));
-        if self.is_observing && self.sight.keeps == Keeps::Agent {
+        if self.mode != Mode::Interact && self.sight.keeps == Keeps::Agent {
             self.settles(GLIDES_FOR, cx);
         }
         cx.notify();
@@ -360,16 +365,8 @@ impl Screen {
     }
 
     fn belongs_at(&self) -> Option<meh_screens::view::View> {
-        let (fits, aim) = (self.sight.fits()?, self.sight.aim());
-        let middle = (fits.its.0 / 2., fits.its.1 / 2.);
-        Some(match (self.sight.keeps, aim, self.hand.at()) {
-            (Keeps::All, ..) => fits.whole(),
-            (Keeps::Still, Some(view), _) => fits.held(view),
-            (Keeps::Agent, Some(view), _) if !self.is_observing => fits.held(view),
-            _ if self.its.looks => fits.on(middle, fits.near()),
-            (Keeps::Agent, Some(view), Some(at)) => fits.follows(view, at),
-            (_, _, at) => fits.agent(at),
-        })
+        let agent = self.hand.at();
+        self.sight.belongs_at(self.its.looks, self.mode, agent)
     }
 
     fn does(&mut self, input: Input, window: &mut Window, cx: &mut Context<Self>) {
@@ -382,10 +379,10 @@ impl Screen {
             return;
         };
         let (by, id) = (self.by.clone(), self.id.clone());
-        let asks = match &inputs {
-            it if asks_what_its_over(it) => Asks::Over,
-            it if asks_what_is_there(it) => Asks::There,
-            _ => Asks::Copy,
+        let asks = match asks_what_is_at(&inputs) {
+            Some(at) => Asks::There(at),
+            None if asks_what_its_over(&inputs) => Asks::Over,
+            None => Asks::Copy,
         };
         let sent = self.live.uses(UseScreen {
             thread: self.thread,
@@ -418,9 +415,9 @@ impl Screen {
         cx: &mut Context<Self>,
     ) {
         match asks {
-            Asks::There => self.found(said.map(Said::pointed), window, cx),
+            Asks::There(at) => self.found(at, said.map(Said::pointed), window, cx),
             Asks::Over => {
-                let is_there = self.is_observing && self.rests_at.is_some();
+                let is_there = self.mode == Mode::Annotate && self.rests_at.is_some();
                 let over = said.filter(|_| is_there).map(Said::pointed);
                 let over = over.and_then(Thing::read);
                 if self.over != over {
@@ -469,6 +466,7 @@ impl Screen {
                 ..
             })
         );
+        let interacts = self.mode == Mode::Interact;
         let area = div()
             .id("screen")
             .role(Role::Image)
@@ -480,8 +478,11 @@ impl Screen {
             .rounded(paint::ROUND)
             .overflow_hidden()
             .track_focus(&self.focus)
-            .when(self.is_observing, |area| area.ring(look.faint))
-            .when(!self.is_observing, |area| area.key_context("Terminal"))
+            .when(!interacts, |area| area.ring(look.faint))
+            .when(interacts, |area| area.key_context("Terminal"))
+            .when(self.mode == Mode::Annotate, |area| {
+                area.cursor(CursorStyle::Crosshair)
+            })
             .when(is_moving, |area| area.cursor(CursorStyle::ClosedHand))
             .on_key_down(cx.listener(|screen, event, window, cx| screen.key(event, window, cx)))
             .on_scroll(cx.listener(|screen, event, window, cx| screen.scrolled(event, window, cx)))

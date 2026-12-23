@@ -1,7 +1,7 @@
 use super::{Result, Since, Told};
 use meh_link::{
     api::{
-        ErrorCode, Frame, ThreadNews,
+        AgentIsAt, ErrorCode, Frame, ThreadNews,
         endpoint::File,
         files::{About, GetFile},
         screen::FollowScreen,
@@ -54,6 +54,10 @@ pub trait Fake: Send + Sync {
     fn follow_thread(&self, thread: ThreadId, since: Since) -> UnboundedReceiver<ThreadNews>;
 
     fn frame(&self, asked: &FollowScreen) -> Option<Frame>;
+
+    fn agent(&self, _: &FollowScreen) -> Option<AgentIsAt> {
+        None
+    }
 
     fn search(&self, search: &SearchThreads) -> UnboundedReceiver<Result<Results>>;
 

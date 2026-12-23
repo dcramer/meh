@@ -75,7 +75,6 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     }
 
     var screens by mutableStateOf<JSONObject?>(null)
-    var pointing by mutableStateOf<JSONObject?>(null)
     var liveReady by mutableStateOf(false)
     var panelReady by mutableStateOf(false)
     var usage by mutableStateOf<JSONObject?>(null)
@@ -146,6 +145,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     var loaded by mutableStateOf(false)
     var runPage: ((String) -> Unit)? = null
     var pageAsked: ((JSONObject) -> Unit)? = null
+    var glassMoved: (() -> Unit)? = null
     @Volatile var frame: ((Long, ByteArray, Boolean, Boolean, Int, Int) -> Unit)? = null
     private var pendingLink: Uri? = null
     internal val delivery = BackgroundDelivery(this, testing)
@@ -267,6 +267,8 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     fun ask(type: String, vararg pairs: Pair<String, Any?>) = ask(json("ask" to type, *pairs))
 
     fun ask(request: JSONObject) = Native.ask(phone, request.toString())
+
+    fun glass(does: JSONObject): JSONObject? = Native.glass(phone, does.toString())?.let { JSONObject(it) }
 
     suspend fun request(request: JSONObject): Any? = withContext(Dispatchers.Main.immediate) {
         check(phone != 0L) { "This phone couldn't start its connection." }
@@ -403,7 +405,6 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                     callback = null
                     agentSignIn = null
                     screens = null
-                    pointing = null
                     state = JSONObject()
                     start = null
                     models = JSONObject()
@@ -429,7 +430,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             "device_load" -> deviceLoad = event
             "key" -> keyPage = event
             "screens" -> screens = event
-            "pointing" -> pointing = event.optJSONObject("at")
+            "glass" -> glassMoved?.invoke()
             "sign_in" -> signIn = event
             "sign_in_page" -> if (!event.isNull("url")) {
                 pageAsked?.invoke(json("heard" to "open_link", "url" to event.str("url")))

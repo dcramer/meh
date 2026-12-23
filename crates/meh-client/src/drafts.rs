@@ -20,6 +20,7 @@ mod shelf;
 mod tests;
 
 const UNREACHABLE_FOR: Duration = Duration::from_secs(90 * 24 * 60 * 60);
+const NOTE_ON_A_SCREEN: &str = "note on a screen";
 
 pub fn folder(home: &Path) -> PathBuf {
     home.join("drafts")
@@ -34,6 +35,11 @@ pub enum Of {
 }
 
 impl Of {
+    pub fn note(thread: ThreadId) -> Self {
+        let on = NOTE_ON_A_SCREEN.to_owned();
+        Self::Field { thread, on }
+    }
+
     pub fn keyed(key: &str) -> Option<Self> {
         match key {
             compose::NEW => Some(Self::New),
@@ -480,6 +486,14 @@ impl Drafts {
                 files: files.to_vec(),
             }),
         })
+    }
+
+    pub fn noted(&self, thread: ThreadId, things: &[String], text: &str) -> Written {
+        let things = things.iter().filter_map(|said| attached::pointed(said));
+        Written {
+            content: attached::with_text(things, text),
+            origin: self.typed(&Of::note(thread), text),
+        }
     }
 
     pub fn takes(&mut self, sent: Option<Origin>, is_kept: bool, now_ms: u64) {

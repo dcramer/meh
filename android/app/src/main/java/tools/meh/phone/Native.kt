@@ -17,6 +17,7 @@ object Native {
     fun start(home: String, listener: Listener) = open(home.encodeToByteArray(), listener)
     fun ask(phone: Long, json: String) = send(phone, json.encodeToByteArray())
     fun speech(phone: Long, json: String) = dictate(phone, json.encodeToByteArray())
+    fun glass(phone: Long, json: String) = seen(phone, json.encodeToByteArray())?.decodeToString()
     fun write(json: String) = written(json.encodeToByteArray())?.decodeToString()
     fun newline(json: String) = edit(json.encodeToByteArray())?.decodeToString()
     fun listMarkers(text: String) = markers(text.encodeToByteArray())?.decodeToString()
@@ -28,6 +29,7 @@ object Native {
     private external fun open(home: ByteArray, listener: Listener): Long
     private external fun send(phone: Long, json: ByteArray)
     private external fun dictate(phone: Long, json: ByteArray)
+    private external fun seen(phone: Long, json: ByteArray): ByteArray?
     private external fun written(json: ByteArray): ByteArray?
     private external fun edit(json: ByteArray): ByteArray?
     private external fun credited(json: ByteArray): ByteArray?

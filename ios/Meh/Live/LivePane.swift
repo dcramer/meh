@@ -29,8 +29,6 @@ struct OnScreen: Decodable, Equatable, Sendable {
     let about: String
     let address: String?
     let buttons: [Button]?
-    let looks: Bool?
-    let points: Bool?
 
     var ref: ScreenRef { ScreenRef(by: by, id: id) }
 }
@@ -40,15 +38,11 @@ struct OpenScreens: Decodable, Sendable {
     let open: [OnScreen]
 }
 
-struct Pointing: Decodable, Sendable {
-    let at: ScreenRef?
-}
-
 @MainActor
 @Observable
 private final class Live {
     @ObservationIgnored let picture = LivePicture()
-    private(set) var hasPicture = false
+    private(set) var small: Still?
     private(set) var isTyping = false
     private(set) var takesVideo = true
 
@@ -60,7 +54,7 @@ private final class Live {
         do {
             for try await still in stills {
                 picture.show(still)
-                if !hasPicture { hasPicture = true }
+                small = still
                 ShotMarks.showsLive = true
             }
         } catch {
@@ -74,7 +68,7 @@ private final class Live {
 }
 
 private let saysItStartsAfter = Duration.milliseconds(500)
-private let aroundThePicture: CGFloat = 12
+private let besideThePicture: CGFloat = 6
 
 struct LivePane<Buttons: View>: View {
     let thread: String
@@ -88,6 +82,7 @@ struct LivePane<Buttons: View>: View {
     @Environment(Gateway.self) private var gateway
     @Environment(\.scenePhase) private var phase
     @Environment(\.look) private var look
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private struct Watch: Hashable {
         let isSeen: Bool
@@ -106,18 +101,38 @@ struct LivePane<Buttons: View>: View {
             } buttons: {
                 buttons
             }
-            LiveBar(
-                its: its, hasPicture: live.hasPicture, isTyping: live.isTyping, isPointing: gateway.pointing == screen,
-                does: does, presses: press, types: live.types, points: point, takesPicture: takePicture)
-            Picture(view: live.picture, name: title, isOpen: !isClosed)
+            LiveBar(its: its, above: live.picture.glass.above, does: does, presses: press)
+            Picture(view: live.picture, name: title, isOpen: !isClosed, tones: Tones(look))
+                .background(look.raise, in: RoundedRectangle(cornerRadius: Rounded.control))
                 .overlay {
-                    if isSlow, !live.hasPicture, !isClosed { ProgressView("Starting").font(.control) }
+                    if isSlow, live.small == nil, !isClosed { ProgressView("Starting").font(.control) }
                 }
-                .padding(aroundThePicture)
-                .background(look.raise.ignoresSafeArea(edges: .bottom))
+                .overlay(alignment: .bottom) {
+                    if let line = live.picture.glass.note { Note(line: line, picture: live.picture, sends: send) }
+                }
+                .padding(.horizontal, besideThePicture)
+            if live.picture.glass.note == nil {
+                Dock(
+                    picture: live.picture, small: live.small, isTyping: live.isTyping,
+                    types: live.types, takesPicture: takePicture)
+            } else {
+                Color.clear.frame(height: besideThePicture)
+            }
+        }
+        .onAppear {
+            gateway.livePicture = live.picture
+            live.picture.glass.asks = { [gateway, unowned picture = live.picture] does in
+                gateway.livePicture === picture ? gateway.glass(does) : nil
+            }
+            live.picture.opens([
+                "thread": thread, "by": screen.by, "id": screen.id, "is_calm": reduceMotion || Motion.still,
+            ])
+        }
+        .onDisappear {
+            live.picture.stops()
+            if gateway.livePicture === live.picture { gateway.livePicture = nil }
         }
         .task {
-            live.picture.does = does
             live.picture.keys.does = does
             try? await Task.sleep(for: saysItStartsAfter)
             isSlow = true
@@ -128,7 +143,6 @@ struct LivePane<Buttons: View>: View {
         }
         .onChange(of: its, initial: true) {
             if let its { last = its } else { live.types(false) }
-            live.picture.looks = its?.looks ?? false
         }
         .onChange(of: gateway.attached[thread, default: []].count) { before, now in
             if now > before { showMessage() }
@@ -139,9 +153,12 @@ struct LivePane<Buttons: View>: View {
         gateway.tell(["ask": "use_screen", "thread": thread, "screen": screen.said, "inputs": [input]])
     }
 
-    private func point(_ isPointing: Bool) {
-        if isPointing { live.types(false) }
-        gateway.tell(["ask": "point", "thread": thread, "screen": screen.said, "is_pointing": isPointing])
+    private func send(_ note: String) async {
+        do {
+            try await gateway.ask(["ask": "send_note", "thread": thread, "text": note])
+        } catch {
+            gateway.trouble = error.localizedDescription
+        }
     }
 
     private func press(_ button: OnScreen.Button, _ choice: OnScreen.Choice?) {
@@ -164,25 +181,22 @@ private struct Picture: UIViewRepresentable {
     let view: LivePicture
     let name: String
     let isOpen: Bool
+    let tones: Tones
 
     func makeUIView(context: Context) -> LivePicture { view }
 
     func updateUIView(_ view: LivePicture, context: Context) {
         view.accessibilityLabel = name
-        view.isUserInteractionEnabled = isOpen
+        view.isOpen = isOpen
+        view.look(like: tones)
     }
 }
 
 private struct LiveBar: View {
     let its: OnScreen?
-    let hasPicture: Bool
-    let isTyping: Bool
-    let isPointing: Bool
+    let above: [String]
     let does: (Input) -> Void
     let presses: (OnScreen.Button, OnScreen.Choice?) -> Void
-    let types: (Bool) -> Void
-    let points: (Bool) -> Void
-    let takesPicture: () -> Void
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -194,40 +208,20 @@ private struct LiveBar: View {
                     Spacer(minLength: 0)
                     buttons
                 }
-                ours
             }
             VStack(spacing: 4) {
-                HStack(spacing: 0) {
-                    ScrollView(.horizontal) { buttons }.scrollIndicators(.hidden)
-                    ours
-                }
+                ScrollView(.horizontal) { buttons }.scrollIndicators(.hidden)
                 if let address = its?.address { AddressField(address: address, does: does) }
             }
         }
         .frame(minHeight: Size.row)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .padding(.horizontal, besideThePicture)
+        .padding(.vertical, besideThePicture)
     }
 
     private var buttons: some View {
         HStack(spacing: 0) {
-            ForEach(its?.buttons ?? []) { LiveButton(button: $0, presses: presses) }
-        }
-    }
-
-    @ViewBuilder
-    private var ours: some View {
-        if let its, its.looks != true {
-            IconButton(icon: "keyboard", name: isTyping ? "Hide the keyboard" : "Type", isOn: isTyping) { types(!isTyping) }
-        }
-        if its?.points == true {
-            IconButton(
-                icon: "square-dashed-mouse-pointer", name: isPointing ? "Stop pointing" : "Point at something",
-                isOn: isPointing
-            ) { points(!isPointing) }
-        }
-        if hasPicture {
-            IconButton(icon: "camera", name: "Add a picture to your message", action: takesPicture)
+            ForEach((its?.buttons ?? []).filter { above.contains($0.id) }) { LiveButton(button: $0, presses: presses) }
         }
     }
 }
