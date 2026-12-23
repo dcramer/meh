@@ -78,7 +78,7 @@ const GOES_WHEN_NOTHING_HAS_IT: [(&str, &str); 4] = [
     ("services", "key"),
 ];
 
-const MADE_ANEW: [KeptKind; 2] = [KeptKind::Ran, KeptKind::ReceiptKey];
+const MADE_ANEW: [KeptKind; 3] = [KeptKind::Ran, KeptKind::ReceiptKey, KeptKind::SkillSource];
 
 const STILL_NAMED: [(What, &str, &str); 22] = [
     (Device, "audit", "the log says who did what"),

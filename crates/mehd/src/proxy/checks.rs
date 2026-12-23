@@ -3,15 +3,17 @@ use crate::{
     desk::Desk,
     mcp::{
         Refusal, Run,
-        skills::{NotWhole, Whole},
+        skills::{NotWhole, fetch},
     },
-    packs::as_text,
     process::Programs,
     secrets::heard,
+    words::say,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use meh_link::api::{ConnectorUse, order};
-use serde_json::json;
+use meh_link::{
+    answer::{Failure, FailureKind},
+    api::{ConnectorUse, order},
+};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -135,76 +137,44 @@ async fn look(desk: &Desk, setup: &Setup, run: &Run) -> Checked {
     }
 }
 
-async fn from_a_skill(
+pub async fn copy_of_a_skill(
     desk: &Desk,
     setup: &Setup,
-    run: &Run,
-    (uri, sum, path): (&str, &str, Option<&str>),
-) -> Result<Vec<u8>, String> {
+    asked: &order::CopyOfSkill,
+) -> Result<String, Failure> {
+    let gone = |why: &str| Failure::new(FailureKind::Gone, why);
     let known = desk.connectors().learned(&setup.serving);
     let all = known.map(|known| known.skills).unwrap_or_default();
-    let its = all.into_iter().find(|its| its.uri == uri);
-    let its = its.filter(|its| its.sum().as_deref() == Some(sum));
-    let its = its.ok_or("its connector lists another one now. Look at it again")?;
-    let file = path.map(|path| its.file(path).map(|file| &file.uri));
-    let file = file.transpose()?;
-    let reading = async {
+    let its = all.into_iter().find(|its| its.uri == asked.uri);
+    let its = its.ok_or("its connector didn't say if it still has that skill")?;
+    if its.sum().as_ref() != Some(&asked.sum) {
+        return Err(gone("its connector has another version now"));
+    }
+    let run = setup.run();
+    let fetching = async {
         let (thread, at) = (crate::new_thread(), At::of(&setup.serving));
-        let server = Server::start_direct(desk, thread, setup, run).await?;
+        let server = Server::start_direct(desk, thread, setup, &run).await;
+        let server = server.map_err(|why| Failure::from(why.message))?;
         let reads = async |what| {
             let asked = server
                 .reach
                 .request(desk, thread, &at, "resources/read", what);
             server.heard(desk, asked.await)
         };
-        let content = match path.zip(file) {
-            None => match Whole::fetch(&its, reads).await {
-                Ok(whole) => whole
-                    .written()
-                    .map_err(|error| NotWhole::Because(error.to_string().into())),
-                Err(why) => Err(why),
-            },
-            Some((path, uri)) => match reads(json!({"uri": uri})).await {
-                Ok(answer) => its.file_from(path, &answer).map_err(NotWhole::IsAnother),
-                Err(why) => Err(why.into()),
-            },
-        };
-        if matches!(content, Err(NotWhole::IsAnother(_) | NotWhole::IsBroken(_))) {
+        let copy = fetch(&its, reads).await;
+        if matches!(copy, Err(NotWhole::IsAnother(_))) {
             let _ = server.learn(desk, thread).await;
         }
         server.reach.end_direct().await;
-        content.map_err(|why| match why {
-            NotWhole::IsAnother(why) | NotWhole::IsBroken(why) => {
-                format!("{why}. Look at it again").into()
-            }
-            NotWhole::Because(why) => why,
+        copy.map_err(|why| match why {
+            NotWhole::IsAnother(why) => gone(&why),
+            NotWhole::Because(why) => why.message.into(),
         })
     };
-    let content: Result<_, Refusal> = timeout(LONGEST, reading)
+    let copy: Result<_, Failure> = timeout(LONGEST, fetching)
         .await
         .map_err(|_| "it took too long to answer")?;
-    Ok(content?)
-}
-
-pub async fn file_of_a_skill(
-    desk: &Desk,
-    setup: &Setup,
-    asked: &order::FileOfSkill,
-) -> Result<String, String> {
-    let run = setup.run();
-    let its = (&*asked.uri, &*asked.sum, Some(&*asked.path));
-    let content = from_a_skill(desk, setup, &run, its).await?;
-    Ok(run.words.hidden().out_of(&as_text(content)?))
-}
-
-pub async fn whole_skill(
-    desk: &Desk,
-    setup: &Setup,
-    asked: &order::WholeSkill,
-) -> Result<String, String> {
-    let its = (&*asked.uri, &*asked.sum, None);
-    let written = from_a_skill(desk, setup, &setup.run(), its).await?;
-    Ok(STANDARD.encode(written))
+    Ok(STANDARD.encode(copy?.written().map_err(say)?))
 }
 
 #[cfg(test)]

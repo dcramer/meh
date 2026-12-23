@@ -3,7 +3,7 @@ use crate::{
     adapter::skills::{BY_ITSELF, IN_A_PLUGIN},
     connectors::{
         Serving,
-        given::{Given, given, labelled, without_a_number},
+        given::{Labelled, labelled, without_a_number},
     },
     desk::Desk,
     harness::on_device,
@@ -12,6 +12,7 @@ use crate::{
     words::say,
 };
 use meh_link::{
+    api::order::GivenSkill,
     servers::{MEH, as_agents_know},
     shared::SkillsFrom,
 };
@@ -33,82 +34,46 @@ const CONNECTOR: &str = "the connector ";
 const REPOSITORY: &str = "the repository ";
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct OfRepository {
-    pub repository: String,
-    pub source: String,
-    pub sum: String,
-    pub name: String,
-    pub about: String,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum Offered {
-    Connector(Box<Given>),
-    Repository(OfRepository),
+pub struct Offered {
+    pub label: String,
+    pub serving: Option<Serving>,
+    pub is: GivenSkill,
 }
 
 impl Offered {
     pub fn called(&self) -> String {
-        match self {
-            Self::Connector(its) => its.called(),
-            Self::Repository(its) => format!("{}:{}", its.source, its.name),
-        }
+        format!("{}:{}", self.label, self.is.name)
     }
 
     pub fn asked_for_as(&self) -> String {
-        match self {
-            Self::Connector(its) => its.called(),
-            Self::Repository(its) => format!("{}:{}", its.repository, its.name),
-        }
-    }
-
-    pub fn source(&self) -> Option<SkillsFrom> {
-        match self {
-            Self::Connector(its) => its.serving.whose().map(SkillsFrom::Connector),
-            Self::Repository(its) => Some(SkillsFrom::Repository(its.repository.clone())),
+        match &self.is.from {
+            SkillsFrom::Connector(_) => self.called(),
+            SkillsFrom::Repository(repository) => format!("{repository}:{}", self.is.name),
         }
     }
 
     pub fn from(&self) -> String {
-        match self {
-            Self::Connector(its) => format!("{CONNECTOR}{}", its.serving.name),
-            Self::Repository(its) => format!("{REPOSITORY}{}", its.repository),
-        }
-    }
-
-    pub fn name(&self) -> &str {
-        match self {
-            Self::Connector(its) => &its.is.name,
-            Self::Repository(its) => &its.name,
+        match (&self.is.from, &self.serving) {
+            (SkillsFrom::Repository(repository), _) => format!("{REPOSITORY}{repository}"),
+            (_, Some(serving)) => format!("{CONNECTOR}{}", serving.name),
+            (_, None) => format!("{CONNECTOR}{}", self.label),
         }
     }
 
     pub(super) fn folder(&self) -> String {
-        match self {
-            Self::Connector(its) => folder_of(&its.serving),
-            Self::Repository(its) => {
-                let sum = sum_of(its.repository.as_bytes());
-                format!("{}-{}", pack_name(&its.repository), &sum[..SUM])
+        let named = match (&self.is.from, &self.serving) {
+            (SkillsFrom::Repository(repository), _) => pack_name(repository),
+            (_, serving) => {
+                let name = serving.as_ref().map_or(&self.label, |its| &its.name);
+                as_agents_know(name)
             }
-        }
-    }
-
-    fn label(&self) -> String {
-        match self {
-            Self::Connector(its) => its.label.clone(),
-            Self::Repository(its) => its.source.clone(),
-        }
-    }
-
-    pub fn what_for(&self) -> &str {
-        match self {
-            Self::Connector(its) => &its.is.about,
-            Self::Repository(its) => &its.about,
-        }
+        };
+        let sum = sum_of(self.is.from.to_string().as_bytes());
+        format!("{named}-{}", &sum[..SUM])
     }
 
     fn about(&self) -> String {
-        for_agents_at_most(self.what_for())
+        for_agents_at_most(&self.is.about)
     }
 
     fn shown(&self) -> Skill {
@@ -119,28 +84,31 @@ impl Offered {
     }
 
     fn is_exactly(&self, Sought { source, which }: Sought) -> bool {
-        match (self, which) {
-            (Self::Repository(its), Which::Name(name)) => {
-                let is_from = |source: &str| source.eq_ignore_ascii_case(&its.repository);
-                its.name == name && source.is_some_and(is_from)
+        match (&self.is.from, which) {
+            (SkillsFrom::Repository(repository), Which::Name(name)) => {
+                let is_from = |source: &str| source.eq_ignore_ascii_case(repository);
+                self.is.name == name && source.is_some_and(is_from)
             }
-            (Self::Connector(its), Which::Address(uri)) => {
+            (SkillsFrom::Connector(_), Which::Address(uri)) => {
                 let is_from = |source: &str| {
-                    without_a_number(&pack_name(source)) == without_a_number(&its.label)
+                    without_a_number(&pack_name(source)) == without_a_number(&self.label)
                 };
-                its.uri == uri && source.is_none_or(is_from)
+                self.is.id == uri && source.is_none_or(is_from)
             }
             _ => false,
         }
     }
 
     fn is_called_so_elsewhere(&self, name: &str) -> bool {
-        matches!(self, Self::Connector(its) if its.is_called_so_elsewhere(name))
+        self.serving.is_some()
+            && name.rsplit_once(':').is_some_and(|(label, short)| {
+                short == self.is.name && without_a_number(label) == without_a_number(&self.label)
+            })
     }
 
     fn stand_ins(&self) -> [(&'static str, String); 2] {
         [
-            (IN_A_PLUGIN, self.stand_in(self.name())),
+            (IN_A_PLUGIN, self.stand_in(&self.is.name)),
             (BY_ITSELF, self.stand_in(&self.called())),
         ]
     }
@@ -159,19 +127,10 @@ impl Offered {
     }
 }
 
-pub(super) fn folder_of(serving: &Serving) -> String {
-    let leads = serving.leads();
-    let sum = match serving.signs_in() {
-        true => sum_of(format!("{leads} signed in").as_bytes()),
-        false => sum_of(leads.as_bytes()),
-    };
-    format!("{}-{}", as_agents_know(&serving.name), &sum[..SUM])
-}
-
 fn put_stand_ins(all: &[&Offered], label: &str, sum: &str, folder: &Path) -> io::Result<()> {
     for its in all {
         for (root, stand_in) in its.stand_ins() {
-            let skill = folder.join(root).join(its.name());
+            let skill = folder.join(root).join(&its.is.name);
             fs::create_dir_all(&skill)?;
             fs::write(skill.join("SKILL.md"), stand_in)?;
         }
@@ -192,7 +151,7 @@ fn offered_as(all: Vec<Offered>, connectors: &BTreeSet<String>, name: &str) -> O
     let source = sought.source.filter(|_| !of_one_repository).map(pack_name);
     let connector = source.filter(|source| connectors.contains(source));
     if of_one_repository || matches!(sought.which, Which::Address(_)) {
-        let is_from = |its: &Offered| connector.as_ref().is_none_or(|label| its.label() == *label);
+        let is_from = |its: &Offered| connector.as_ref().is_none_or(|label| its.label == *label);
         let mut its = all
             .into_iter()
             .filter(|its| its.is_exactly(sought) && is_from(its));
@@ -223,23 +182,29 @@ impl Desk {
         all.chain([UNCOMMITTED.to_owned()]).collect()
     }
 
-    fn given_by_connectors(&self, project: ProjectId) -> Vec<Given> {
-        let state = self.state();
-        let has_any = state.agreed_skills.values().any(|its| !its.is_empty());
-        if !has_any {
-            return vec![];
+    fn every_skill_offered(&self, project: ProjectId) -> Vec<Offered> {
+        let known = self.0.skills.known.lock().unwrap().clone();
+        let mut all = known.of(project);
+        let is_a_connectors = |its: &GivenSkill| matches!(its.from, SkillsFrom::Connector(_));
+        if !known.given.iter().any(is_a_connectors) {
+            return all;
         }
-        let mut all = given(&state, project, &self.plugins(project));
-        all.retain(|its| !self.lacks_something(&its.serving));
+        for Labelled { label, serving } in self.connectors_labelled(project) {
+            let Some(whose) = serving.whose().filter(|_| !self.lacks_something(&serving)) else {
+                continue;
+            };
+            let its = known.from(SkillsFrom::Connector(whose));
+            all.extend(its.map(|is| Offered {
+                label: label.clone(),
+                serving: Some(serving.clone()),
+                is: is.clone(),
+            }));
+        }
         all
     }
 
-    fn every_skill_offered(&self, project: ProjectId) -> Vec<Offered> {
-        let known = self.0.skills.known.lock().unwrap().of(project);
-        let known = known.into_iter().map(Offered::Repository);
-        let given = self.given_by_connectors(project).into_iter();
-        let given = given.map(|its| Offered::Connector(Box::new(its)));
-        known.chain(given).collect()
+    fn connectors_labelled(&self, project: ProjectId) -> Vec<Labelled> {
+        labelled(&self.state(), project, &self.plugins(project))
     }
 
     pub fn skills_offered(&self, project: ProjectId) -> Vec<Offered> {
@@ -247,7 +212,7 @@ impl Desk {
     }
 
     pub fn skill_offered_as(&self, project: ProjectId, name: &str) -> Option<Offered> {
-        let connectors = labelled(&self.state(), project, &self.plugins(project));
+        let connectors = self.connectors_labelled(project);
         let labels = connectors.into_iter().map(|its| its.label).collect();
         offered_as(self.every_skill_offered(project), &labels, name)
     }
@@ -256,7 +221,7 @@ impl Desk {
         let all = self.skills_offered(project);
         let mut by_label: BTreeMap<String, Vec<&Offered>> = BTreeMap::new();
         for its in &all {
-            by_label.entry(its.label()).or_default().push(its);
+            by_label.entry(its.label.clone()).or_default().push(its);
         }
         let mut ready = vec![];
         for (label, all) in by_label {
@@ -296,7 +261,7 @@ impl Desk {
         let project = self.0.worker.project(thread).ok()?;
         let lines = names.into_iter().filter_map(|name| {
             let its = self.skill_offered_as(project, name)?;
-            let knows_the_name = name == its.called() || name == its.name();
+            let knows_the_name = name == its.called() || name == its.is.name;
             if knows_the_name && began_with.contains(&(its.called(), its.asked_for_as())) {
                 return None;
             }
@@ -318,7 +283,7 @@ mod tests {
         adapter::skills::{in_packs, own_names},
         packs::about::LONGEST_FOR_AGENTS,
     };
-    use meh_link::shared::{AgreedSkill, Connector, McpServer, UsedIn};
+    use meh_link::shared::{Connector, McpServer, UsedIn};
     use meh_proto::id::ConnectorId;
 
     fn why() -> String {
@@ -336,26 +301,25 @@ mod tests {
             },
             used_in: UsedIn::default(),
         };
-        Offered::Connector(Box::new(Given {
+        let id = ConnectorId::made_at(1);
+        Offered {
             label: "sentry".into(),
-            serving: Serving::connector(ConnectorId::made_at(1), &connector),
-            uri: "skill://debug-issue/SKILL.md".into(),
-            is: AgreedSkill {
+            serving: Some(Serving::connector(id, &connector)),
+            is: GivenSkill {
+                from: SkillsFrom::Connector(id.into()),
+                id: "skill://debug-issue/SKILL.md".into(),
                 name: "debug-issue".into(),
                 about: why(),
-                ..AgreedSkill::default()
+                sum: sum_of(b"it"),
             },
-        }))
+        }
     }
 
     #[test]
     fn a_name_never_leads_to_another_connector_than_the_one_thats_called_so() {
-        let its = || match of_a_connector() {
-            Offered::Connector(mut its) => {
-                its.label = "sentry-mcp".into();
-                Offered::Connector(its)
-            }
-            other => other,
+        let its = || Offered {
+            label: "sentry-mcp".into(),
+            ..of_a_connector()
         };
         let finds = |connectors: &[&str], name: &str| {
             let connectors = connectors.iter().map(|it| (*it).to_owned()).collect();
@@ -368,14 +332,34 @@ mod tests {
         assert!(finds(&["sentry", "sentry-mcp"], "sentry-mcp:debug-issue"));
     }
 
+    #[test]
+    fn a_skill_is_known_by_what_its_called_where_something_else_was_there_first() {
+        let its = of_a_connector();
+        for (name, is_it) in [
+            ("sentry:debug-issue", true),
+            ("sentry-mcp:debug-issue", true),
+            ("sentry-mcp-2:debug-issue", true),
+            ("debug-issue", false),
+            ("sentry-mcp:billing", false),
+            ("sentry-mcp-x:debug-issue", false),
+            ("acme:debug-issue", false),
+        ] {
+            assert_eq!(its.is_called_so_elsewhere(name), is_it, "{name}");
+        }
+    }
+
     fn of_a_repository() -> Offered {
-        Offered::Repository(OfRepository {
-            repository: "acme/skills".into(),
-            source: "acme-skills".into(),
-            sum: sum_of(b"it"),
-            name: "ship".into(),
-            about: why(),
-        })
+        Offered {
+            label: "acme-skills".into(),
+            serving: None,
+            is: GivenSkill {
+                from: SkillsFrom::Repository("acme/skills".into()),
+                id: "ship".into(),
+                name: "ship".into(),
+                about: why(),
+                sum: sum_of(b"it"),
+            },
+        }
     }
 
     #[test]
@@ -385,12 +369,12 @@ mod tests {
             (of_a_repository(), "acme-skills:ship", "acme/skills:ship"),
         ] {
             let folder = meh_testing::Folder::new();
-            put_stand_ins(&[&its], &its.label(), &sum_of(b"it"), &folder).unwrap();
+            put_stand_ins(&[&its], &its.label, &sum_of(b"it"), &folder).unwrap();
             let listed = in_packs(&[folder.join("")]);
             assert_eq!(listed[0].name, called);
             let by_itself = own_names(&[folder.join("")]);
             assert_eq!(by_itself[called], called, "nothing else puts it apart");
-            let sheet = folder.join(BY_ITSELF).join(its.name());
+            let sheet = folder.join(BY_ITSELF).join(&its.is.name);
             let sheet = fs::read_to_string(sheet.join("SKILL.md")).unwrap();
             assert!(sheet.contains(&json!({"skill": asked_for_as}).to_string()));
             let mut lines = sheet.lines();

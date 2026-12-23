@@ -97,6 +97,7 @@ impl Menu {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_link::shared::SkillsFrom;
     use meh_proto::id::ConnectorId;
 
     fn there(skills: impl Into<Vec<Skill>>) -> SkillsThere {
@@ -147,11 +148,11 @@ mod tests {
     #[test]
     fn a_skill_thats_off_comes_after_the_others_and_is_never_just_sent() {
         let off = |name: &str| OffSkill {
-            connector: ConnectorId::made_at(1).into(),
-            uri: format!("skill://{name}"),
+            from: SkillsFrom::Connector(ConnectorId::made_at(1).into()),
+            id: format!("skill://{name}"),
             name: name.to_owned(),
             about: String::new(),
-            has_changed: false,
+            was_on: false,
         };
         let there = SkillsThere {
             off: vec![off("sentry:debug"), off("sentry:look")],

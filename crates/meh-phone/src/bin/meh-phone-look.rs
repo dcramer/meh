@@ -12,12 +12,13 @@ use meh_link::{
         extensions::{AddExtension, ExtensionFrom, GetOfferedExtensions},
         profiles::{AddProfile, GetAccounts, ProfileSource, SignedInAccount},
         projects::{AddProject, AddProjectFrom, AddedProject, GetProjectOffers, LookIn},
-        settings::{Change, ChangeSettings, Pick},
+        settings::{Change, ChangeSettings},
+        skill_sources::SetSource,
     },
     client,
     keys::DeviceKey,
     pairing::{Code, DeviceKind, Introduction},
-    shared::{UsedIn, Where},
+    shared::{SkillsFrom, UsedIn, Where},
 };
 use meh_proto::{
     content::Block,
@@ -139,24 +140,37 @@ async fn add_calc(link: &Link, gateway: DeviceId) -> Result<ProjectId> {
 }
 
 async fn add_skills(link: &Link) -> Result<()> {
-    let every = SKILLS.map(|repository| {
-        let repository = repository.to_owned();
-        let added = Change::AddSkills {
-            repository: repository.clone(),
-            group: None,
-        };
-        let pick = Pick::All;
-        [added, Change::Skills { repository, pick }]
+    let changes = SKILLS.map(|repository| Change::AddSkills {
+        repository: repository.to_owned(),
+        group: None,
     });
-    let changes = every.into_iter().flatten().collect();
+    let changes = changes.into();
     link.ask_again(ChangeSettings { changes }).await?;
-    let are_known = |index: &Index| {
-        let mut known = SKILLS
-            .iter()
-            .map(|repository| index.skills.get(*repository));
-        known.all(|known| known.is_some_and(|known| !known.skills.is_empty()))
+    let from = SKILLS.map(|repository| SkillsFrom::Repository(repository.to_owned()));
+    let have_come = |index: &Index| {
+        let mut all = from.iter().map(|from| index.skill_source(from));
+        all.all(|its| its.is_some_and(|its| !its.skills.is_empty()))
     };
-    wait_until(link, are_known, "the gateway never read the skills").await
+    wait_until(link, have_come, "the gateway never read the skills").await?;
+    for from in &from {
+        let index = link.index().await?;
+        let source = index.skill_source(from);
+        let skills = source.into_iter().flat_map(|its| &its.skills);
+        let yes = skills.filter_map(|skill| Some((skill.id.clone(), skill.sum.clone()?)));
+        let all = SetSource {
+            from: from.clone(),
+            is_trusted: None,
+            takes_all: Some(true),
+            yes: yes.collect(),
+            off: [].into(),
+        };
+        link.tell(all).await?;
+    }
+    let are_on = |index: &Index| {
+        let mut all = from.iter().map(|from| index.skill_source(from));
+        all.all(|its| its.is_some_and(|its| its.how_many_on() == its.skills.len()))
+    };
+    wait_until(link, are_on, "the gateway never got the skills").await
 }
 
 async fn add_extension(link: &Link, gateway: DeviceId, name: &str) -> Result<()> {

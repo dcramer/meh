@@ -699,6 +699,8 @@ impl Services {
         session.user_id = granted.user_id().or(was.clone());
         if was.is_some() && session.user_id != was {
             session.who = granted.who();
+            let after = session.since_ms.map_or(0, |since| since + 1);
+            session.since_ms = Some(now_ms().max(after));
         }
         session.tokens = Some(tokens(granted, Some(old)));
         if let Some(its) = self.built_in.of(whose, session.made_for.as_ref()) {

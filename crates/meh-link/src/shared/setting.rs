@@ -140,8 +140,18 @@ impl State {
 
     pub fn remove_connector(&mut self, id: ConnectorId) {
         self.connectors.remove(&id);
-        self.agreed_skills.remove(&id.into());
-        self.skills_set_aside.remove(&id.into());
+    }
+
+    pub fn signs_in(&self, whose: Whose) -> bool {
+        let its = whose.connector().and_then(|id| self.connectors.get(&id));
+        its.is_some_and(|its| matches!(its.server, McpServer::Http { sign_in: true, .. }))
+    }
+
+    pub fn goes_on_without_a_sign_in(&mut self, id: ConnectorId) {
+        let its = self.connectors.get_mut(&id).map(|its| &mut its.server);
+        if let Some(McpServer::Http { sign_in, .. }) = its {
+            *sign_in = false;
+        }
     }
 
     pub fn installation(&self, id: &str) -> Option<String> {
@@ -285,8 +295,6 @@ impl State {
         self.extensions_used_in.remove(id);
         self.accounts.retain(|its, _| its.as_str() != id);
         self.destinations.retain(|its, _| its.as_str() != id);
-        let is_its = |whose: &Whose| whose.extension().is_some_and(|its| its.as_str() == id);
-        self.agreed_skills.retain(|whose, _| !is_its(whose));
         let mut had_choices = false;
         for project in self.projects.values_mut() {
             had_choices |= project.choices.remove(id).is_some();

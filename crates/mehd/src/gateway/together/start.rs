@@ -1,4 +1,4 @@
-use super::{counting, follow, tidying};
+use super::{connectors_skills, counting, follow, tidying};
 use crate::{
     gateway::{
         Components, Core, Keep, Result, View, While,
@@ -36,7 +36,7 @@ pub fn load(tx: &Tx, usage: usage::Book, home: &Path, from: From) -> Result<Comp
     Ok(Components {
         account: account::State::default(),
         agents: agents::load(tx, openai)?,
-        connectors: connectors::load(tx, home, internet.clone())?,
+        connectors: connectors::load(tx, internet.clone())?,
         exports: exports::load()?,
         extensions: extensions::load(tx, &apps)?,
         github: github::load(tx)?,
@@ -45,7 +45,7 @@ pub fn load(tx: &Tx, usage: usage::Book, home: &Path, from: From) -> Result<Comp
         notifications: notifications::load(tx, key)?,
         projects: projects::load(tx)?,
         sign_ins: sign_ins::State::load(tx, internet, apps.with_a_secret())?,
-        skills: skills::load(tx, home)?,
+        skills: skills::load(tx, home, connectors_skills::PROVIDER)?,
         streams: streams::State::default(),
         threads: threads::load(tx)?,
         updates: updates::load(tx, home, newest)?,

@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-const WAY: u32 = 3;
+const WAY: u32 = 4;
 const MOST_TOOLS: usize = 1000;
 const MOST_TAKEN: usize = 50;
 const MOST_REQUIRED: usize = 200;
@@ -54,6 +54,11 @@ impl Described {
     pub fn names(&self) -> Vec<String> {
         self.is.tools.iter().map(|tool| tool.name.clone()).collect()
     }
+}
+
+fn sums_of_files(its: &Served) -> BTreeMap<String, String> {
+    let sums = its.sums().unwrap_or_default().into_iter();
+    sums.map(|(path, its)| (path, its.sum)).collect()
 }
 
 struct Reader<'a> {
@@ -122,7 +127,7 @@ impl<'a> Reader<'a> {
                 name,
                 about: self.kept_of(its.about(), LONGEST_ABOUT_A_SKILL),
                 sum: its.sum(),
-                files: its.marks_of_files(),
+                files: sums_of_files(its),
             };
             let size = serde_json::to_vec(&skill).map_or(usize::MAX, |its| its.len());
             left = left.checked_sub(size)?;
@@ -550,6 +555,6 @@ mod tests {
             false,
         );
         assert!(its.is_current());
-        assert_eq!((WAY, &its.is.sum[..16]), (3, "4a10d2937837d71b"));
+        assert_eq!((WAY, &its.is.sum[..16]), (4, "4a10d2937837d71b"));
     }
 }

@@ -57,7 +57,7 @@ use meh_desktop::prefs;
 use meh_link::{
     api::{Index, threads::MarkUnread},
     recent,
-    shared::Whose,
+    shared::{SourceMark, Whose},
 };
 use meh_proto::{
     content::Block,
@@ -82,7 +82,7 @@ pub enum At {
     ConnectorTools(Whose),
     FoundConnectors,
     AddConnector(ProjectId),
-    Skills(skills::Origin),
+    Skills(SourceMark),
     Device(DeviceId),
     Project(ProjectId),
     Extension(ProjectId, extensions::Id),
@@ -167,7 +167,7 @@ impl At {
                 .whose()
                 .is_some_and(|its| connectors::row_of(index, its).is_some()),
             Self::PageOfAccount(id) => state.has_on(id.as_str()),
-            Self::Skills(origin) => skills::source(index, origin).is_some(),
+            Self::Skills(mark) => skills::marked(index, mark).is_some(),
             Self::Device(id) => state.devices.contains_key(&id),
             _ => true,
         }

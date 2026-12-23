@@ -1,18 +1,32 @@
-use super::{requests::check, *};
-use crate::gateway::{
-    Gateway, Keep, While,
-    base::{kept::KeptKind, work::Next},
-    bench::{Adds, Bench, Worker, at_once, project},
+use super::{
+    reading,
+    requests::{check, set_skills, set_source},
+    *,
 };
-use crate::now_ms;
-use axum::{Router, extract::State as Shared, http::Uri};
+use crate::{
+    gateway::{
+        Gateway, Keep, While,
+        base::work::Next,
+        bench::{Adds, Bench, Worker, at_once, project},
+        shared::access::Caller,
+    },
+    packs::copy::Copy,
+};
+use axum::{
+    Router,
+    extract::State as Shared,
+    http::{StatusCode, Uri},
+    response::{IntoResponse, Response},
+};
 use meh_link::api::{
     Scope, What,
+    connector_skills::{Difference, SkillToReview},
+    github::GitHub,
     members::RemoveDevice,
     profiles::RemoveProfile,
-    settings::{Change, Pick},
+    settings::Change,
+    skill_sources::{ReadSkill, ReadSkillFile, Review, SetSkills, SetSource, SkillIsNow},
     skills::CheckSkills,
-    todos::{Repositories, What as Todo},
 };
 use meh_proto::{
     id::{ProfileId, ProjectId},
@@ -21,231 +35,559 @@ use meh_proto::{
 use serde_json::json;
 use std::{
     fs,
-    iter::repeat_with,
+    path::PathBuf,
     sync::{Arc, Mutex},
 };
 use tokio::net::TcpListener;
 
 const ITS: &str = "acme/skills";
+const NOBODY: [&str; 0] = [];
 
-fn version(commit: &str, is_yours: bool, skills: &[(&str, &str)]) -> Version {
-    let skill = |sum: &str| Skill {
-        sum: sum.to_owned(),
-        ..Skill::default()
+fn itself(gateway: &Gateway) -> Caller {
+    gateway.lets_in(gateway.id(), &[Scope::Admin]).unwrap()
+}
+
+pub async fn reads(gateway: &Gateway, from: &SkillsFrom, id: &str) -> Result<SkillToReview> {
+    let (from, id) = (from.clone(), id.to_owned());
+    reading::read_skill(gateway.clone(), itself(gateway), ReadSkill { from, id }).await
+}
+
+pub async fn turns(gateway: &Gateway, from: &SkillsFrom, id: &str, to: Option<&str>) -> Result<()> {
+    let mut asked = SetSkills {
+        from: from.clone(),
+        yes: BTreeMap::new(),
+        off: BTreeSet::new(),
     };
-    let skills = skills.iter();
-    Version {
-        commit: commit.to_owned(),
-        is_yours,
-        skills: skills
-            .map(|(n, sum)| ((*n).to_owned(), skill(sum)))
-            .collect(),
-        ..Version::default()
+    match to {
+        Some(sum) => drop(asked.yes.insert(id.to_owned(), sum.to_owned())),
+        None => drop(asked.off.insert(id.to_owned())),
+    }
+    set_skills(gateway.clone(), itself(gateway), asked).await
+}
+
+pub async fn sets(gateway: &Gateway, asked: SetSource) -> Result<()> {
+    set_source(gateway.clone(), itself(gateway), asked).await
+}
+
+pub async fn comes(gateway: &Gateway, from: &SkillsFrom) {
+    let _ = fetching::fetches(gateway.clone(), from.to_string()).await;
+}
+
+pub fn given(gateway: &Gateway, worker: DeviceId) -> Vec<String> {
+    let given = gateway.with(|core| handing::given_to(&core.view(), worker));
+    given.into_iter().map(|its| its.name).collect()
+}
+
+pub fn copies_of(gateway: &Gateway, sum: &str) -> Vec<PathBuf> {
+    let all = fs::read_dir(gateway.folder().join("skills/copies"));
+    let all = all.into_iter().flatten().flatten();
+    let all = all.map(|source| source.path().join(sum));
+    all.filter(|copy| copy.exists()).collect()
+}
+
+pub fn loses(gateway: &Gateway, sum: &str) {
+    let newest = gateway.folder().join("skills/newest");
+    if newest.exists() {
+        fs::remove_dir_all(newest).unwrap();
+    }
+    let copies = copies_of(gateway, sum);
+    assert!(!copies.is_empty());
+    for copy in copies {
+        fs::remove_file(copy).unwrap();
     }
 }
 
-fn only(name: &str) -> Picked {
-    Picked::Only([name.to_owned()].into())
+pub async fn gets(gateway: &Gateway, worker: DeviceId, sum: &str) -> bool {
+    let caller = gateway.lets_in(worker, &[Scope::Work]).unwrap();
+    let got = skill_for(gateway.clone(), caller, sum.to_owned()).await;
+    got.is_ok_and(|got| Copy::read(&got, sum).is_ok())
 }
 
-#[test]
-fn someone_elses_change_waits_only_when_its_to_a_skill_thats_on() {
-    let before = version("1", false, &[("a", "1"), ("b", "1")]);
-    let newest = version("2", false, &[("a", "1"), ("b", "2"), ("c", "1")]);
-    let decided = |picked: &Picked| {
-        let version = decide(Some(&before), &newest, picked, true);
-        let waiting: Vec<_> = version.waiting.into_iter().collect();
-        (version.commit, waiting.join(" "))
-    };
-    assert_eq!(decided(&only("a")), ("2".into(), String::new()));
-    assert_eq!(decided(&only("b")), ("1".into(), "b".into()));
-    assert_eq!(decided(&Picked::All), ("1".into(), "b c".into()));
-    assert_eq!(decided(&Picked::default()), ("2".into(), String::new()));
-    let gone = version("3", false, &[("a", "1")]);
-    let waits = decide(Some(&before), &gone, &only("b"), true);
-    assert_eq!(waits.waiting, ["b".to_owned()].into());
-    assert_eq!(shown(&waits, "2", false).gone, ["b"]);
+#[derive(Default)]
+struct There {
+    id: u64,
+    commit: char,
+    files: BTreeMap<char, Vec<(String, String)>>,
+    archives: u32,
+    is_private: bool,
+    is_gone: bool,
 }
 
-#[test]
-fn switching_a_skill_off_and_on_doesnt_take_its_change() {
-    let before = version("1", false, &[("a", "1"), ("b", "1")]);
-    let newest = version("2", false, &[("a", "2"), ("b", "1")]);
-    let waits = decide(Some(&before), &newest, &only("a"), true);
-    let off = decide(Some(&waits), &newest, &Picked::default(), true);
-    assert_eq!((&*off.commit, off.waiting.len()), ("1", 1));
-    let on = decide(Some(&off), &newest, &Picked::All, true);
-    assert_eq!(on, waits);
-    let back = version("3", false, &[("a", "1"), ("b", "2")]);
-    assert_eq!(decide(Some(&off), &back, &only("a"), true), back);
+#[derive(Clone, Default)]
+struct Repository(Arc<Mutex<There>>);
+
+async fn answers(Shared(repository): Shared<Repository>, uri: Uri) -> Response {
+    let mut its = repository.0.lock().unwrap();
+    let commit = its.commit.to_string().repeat(40);
+    match uri.path() {
+        _ if its.is_gone => StatusCode::NOT_FOUND.into_response(),
+        "/repos/acme/skills" => {
+            let about = json!({"id": its.id, "full_name": "Acme/skills",
+                "default_branch": "main", "private": its.is_private});
+            about.to_string().into_response()
+        }
+        "/repos/acme/skills/commits/main" => commit.into_response(),
+        path => {
+            its.archives += 1;
+            let commit = path.rsplit('/').next().and_then(|its| its.chars().next());
+            let Some(files) = commit.and_then(|commit| its.files.get(&commit)) else {
+                return StatusCode::NOT_FOUND.into_response();
+            };
+            let files = files.iter();
+            let files = files.map(|(path, text)| archive::tests::Item::File(path, text));
+            archive::tests::archive(&files.collect::<Vec<_>>()).into_response()
+        }
+    }
 }
 
-#[test]
-fn the_first_version_and_every_one_of_yours_is_used() {
-    let newest = version("2", false, &[("a", "2")]);
-    assert_eq!(decide(None, &newest, &Picked::All, true), newest);
-    let before = version("1", true, &[("a", "1")]);
-    let yours = version("2", true, &[("a", "2")]);
-    let decided = decide(Some(&before), &yours, &Picked::All, true);
-    assert_eq!(decided, yours);
+struct Home {
+    bench: Bench,
+    repository: Repository,
+    from: SkillsFrom,
 }
 
-#[test]
-fn nothing_changes_by_itself_while_automatic_updates_are_off() {
-    let before = version("1", true, &[("a", "1")]);
-    let yours = version("2", true, &[("a", "2")]);
-    let waits = decide(Some(&before), &yours, &Picked::All, false);
-    assert_eq!((&*waits.commit, waits.waiting.len()), ("1", 1));
-    assert_eq!(decide(Some(&waits), &yours, &Picked::All, true), yours);
-    assert_eq!(decide(None, &yours, &Picked::All, false), yours);
-}
+impl Home {
+    async fn new() -> Self {
+        let repository = Repository::default();
+        repository.0.lock().unwrap().id = 7;
+        let router = Router::new()
+            .fallback(answers)
+            .with_state(repository.clone());
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        let home = Self {
+            bench: Bench::with_github(&at),
+            repository,
+            from: SkillsFrom::Repository(ITS.into()),
+        };
+        let gateway = home.gateway();
+        gateway.set(project(ProjectId::made_at(1), "meh")).unwrap();
+        home.adds();
+        home
+    }
 
-#[test]
-fn what_waits_says_since_when_and_anew_when_more_does() {
-    let bench = Bench::new();
-    adds(&bench);
-    let changed_ms = |newest: &Version| {
-        finds(&bench, newest);
-        bench.gateway.index().skills[ITS].changed_ms
-    };
-    assert_eq!(
-        changed_ms(&version("1", false, &[("a", "1"), ("b", "1")])),
-        0
-    );
-    let first = version("2", false, &[("a", "2"), ("b", "1")]);
-    let since = changed_ms(&first);
-    assert!(since > 0);
-    assert!(repeat_with(now_ms).any(|now| now > since));
-    assert_eq!(changed_ms(&first), since);
-    assert!(changed_ms(&version("3", false, &[("a", "2"), ("b", "2")])) > since);
-    let asks = || {
-        let todos = bench.gateway.index().todos;
-        todos.iter().map(|its| its.what).collect::<Vec<_>>()
-    };
-    let picks = |pick: Pick| {
+    async fn with_two() -> Self {
+        let home = Self::new().await;
+        home.push('1', &[("ship", "1"), ("tidy", "1")]);
+        home.looks().await.unwrap();
+        home
+    }
+
+    fn gateway(&self) -> &Gateway {
+        &self.bench.gateway
+    }
+
+    fn adds(&self) {
+        let added = Change::AddSkills {
+            repository: ITS.into(),
+            group: None,
+        };
+        self.gateway().set(added).unwrap();
+    }
+
+    fn removes(&self) {
         let repository = ITS.to_owned();
-        let picked = Change::Skills { repository, pick };
-        bench.gateway.set(picked).unwrap();
-    };
-    let review = Todo::RepositorySkills {
-        skills_in: Repositories::GitHub,
-    };
-    assert_eq!(asks(), [review]);
-    let again = changed_ms(&version("3", false, &[("a", "2"), ("b", "2")]));
-    assert!(repeat_with(now_ms).any(|now| now > again));
-    let more = changed_ms(&version("3.1", false, &[("a", "2.1"), ("b", "2")]));
-    assert!(more > again, "the same skill changed once more");
-    picks(Pick::Nothing);
-    assert_eq!(asks(), [], "what's off needs no review");
-    picks(Pick::All);
-    assert_eq!(asks(), [review]);
-    assert_eq!(
-        changed_ms(&version("4", true, &[("a", "3"), ("b", "2")])),
-        0
-    );
-    assert!(bench.gateway.index().todos.is_empty());
-}
-
-fn adds(bench: &Bench) {
-    let repository = || ITS.to_owned();
-    let added = Change::AddSkills {
-        repository: repository(),
-        group: None,
-    };
-    let picked = Change::Skills {
-        repository: repository(),
-        pick: Pick::All,
-    };
-    for change in [added, picked] {
-        bench.gateway.set(change).unwrap();
+        let removed = Change::RemoveSkills { repository };
+        self.gateway().set(removed).unwrap();
     }
-}
 
-fn removes(bench: &Bench) {
-    let repository = ITS.to_owned();
-    let gateway = &bench.gateway;
-    gateway.set(Change::RemoveSkills { repository }).unwrap();
-}
+    fn push(&self, commit: char, skills: &[(&str, &str)]) {
+        let files = skills.iter().map(|(name, text)| {
+            let sheet = format!("---\nname: {name}\ndescription: For {name}\n---\n{text}");
+            (format!("skills/{name}/SKILL.md"), sheet)
+        });
+        let mut its = self.repository.0.lock().unwrap();
+        its.commit = commit;
+        its.files.insert(commit, files.collect());
+    }
 
-fn finds(bench: &Bench, newest: &Version) {
-    let newest = newest.clone();
-    let mut core = bench.gateway.core();
-    core.save(While::ItsTheGateway, Keep::Soon, |step| {
-        settle(step, |known| {
-            known.newest.entry(ITS.into()).or_default().is = Some(newest);
+    fn has_no_skills(&self, commit: char) {
+        let mut its = self.repository.0.lock().unwrap();
+        its.commit = commit;
+        let readme = ("README.md".to_owned(), "hello".to_owned());
+        its.files.insert(commit, vec![readme]);
+    }
+
+    fn archives(&self) -> u32 {
+        self.repository.0.lock().unwrap().archives
+    }
+
+    async fn looks_on(&self, gateway: &Gateway) -> std::result::Result<Next, String> {
+        let looked = looking::look(gateway.clone(), self.from.to_string()).await;
+        self.comes_on(gateway).await;
+        looked.map_err(|failed| {
+            assert_eq!(failed.next, Some(Next::Usual), "it isn't tried sooner");
+            failed.why.words
         })
-    })
-    .unwrap();
-    changed_versions(&mut core.view());
-}
-
-fn known(bench: &Bench) -> Known {
-    bench.gateway.core().view().mine::<State>().known.clone()
-}
-
-#[test]
-fn when_it_cant_be_read_whats_in_use_the_newest_waits_until_someone_says_so() {
-    let bench = Bench::new();
-    adds(&bench);
-    finds(&bench, &version("1", false, &[("a", "1")]));
-    finds(&bench, &version("2", false, &[("a", "2")]));
-    let database = rusqlite::Connection::open(bench.database()).unwrap();
-    let change = "UPDATE kept SET held = '{' WHERE kind = 'skills in use'";
-    assert_eq!(database.execute(change, []).unwrap(), 1);
-    let again = bench.opened_again();
-    again
-        .set(project(ProjectId::made_at(9), "another"))
-        .unwrap();
-    let its = again.index().skills[ITS].clone();
-    assert_eq!((&*its.newest, &*its.changed), ("2", &["a".to_owned()][..]));
-    assert!(its.gone.is_empty());
-    assert!(its.skills.is_empty());
-    let worker = Worker::joins(&again, 5);
-    let core = &mut again.core();
-    assert_eq!(packs_for(&core.view(), worker.id), Packs::new());
-}
-
-#[test]
-fn rows_from_before_are_read_as_they_were() {
-    let bench = Bench::new();
-    adds(&bench);
-    let its = version("1", false, &[("a", "1")]);
-    let newest = version("2", false, &[("a", "2")]);
-    let waits = Version {
-        waiting: ["a".to_owned()].into(),
-        since_ms: 7,
-        ..its
-    };
-    let before = json!({
-        "is": newest, "as_of_ms": 5, "trouble": "couldn't reach GitHub", "mark": "acme/skills 2 false",
-    });
-    {
-        let core = bench.gateway.core();
-        core.store
-            .keep(KeptKind::SkillsInUse, &ITS, Some(&waits))
-            .unwrap();
-        core.store
-            .keep(KeptKind::SkillsNewest, &ITS, Some(&before))
-            .unwrap();
     }
-    let again = bench.opened_again();
-    let mut core = again.core();
-    let known = core.view().mine::<State>().known.clone();
-    assert_eq!(known.in_use[ITS], waits);
-    let its = Newest {
-        is: Some(newest),
-        as_of_ms: 5,
-        refused: None,
+
+    async fn looks(&self) -> std::result::Result<Next, String> {
+        self.looks_on(self.gateway()).await
+    }
+
+    async fn comes_on(&self, gateway: &Gateway) {
+        comes(gateway, &self.from).await;
+    }
+
+    async fn turns_on(&self, id: &str) -> SkillToReview {
+        let its = reads(self.gateway(), &self.from, id).await.unwrap();
+        turns(self.gateway(), &self.from, id, Some(&its.sum))
+            .await
+            .unwrap();
+        self.comes_on(self.gateway()).await;
+        its
+    }
+
+    async fn sets(&self, is_trusted: Option<bool>, takes_all: Option<bool>) {
+        let asked = SetSource {
+            from: self.from.clone(),
+            is_trusted,
+            takes_all,
+            yes: BTreeMap::new(),
+            off: [].into(),
+        };
+        sets(self.gateway(), asked).await.unwrap();
+        self.comes_on(self.gateway()).await;
+    }
+
+    fn shown_on(&self, gateway: &Gateway) -> SkillSource {
+        gateway.index().skill_source(&self.from).unwrap().clone()
+    }
+
+    fn shown(&self) -> SkillSource {
+        self.shown_on(self.gateway())
+    }
+
+    fn is(&self, id: &str) -> (SkillIsNow, Option<Review>) {
+        let shown = self.shown();
+        let its = shown.skill(id).unwrap();
+        (its.is, its.review.clone())
+    }
+
+    fn sources(&self) -> Sources {
+        let mut core = self.gateway().core();
+        core.view().mine::<State>().sources.clone()
+    }
+}
+
+#[tokio::test]
+async fn a_new_version_waits_and_what_was_approved_stays_live() {
+    let home = Home::with_two().await;
+    let gateway = home.gateway();
+    let worker = Worker::joins(gateway, 2).id;
+    assert_eq!(home.is("ship"), (SkillIsNow::Off, None));
+    assert_eq!(given(gateway, worker), NOBODY);
+    let first = home.turns_on("ship").await;
+    assert_eq!((&*first.name, &*first.about), ("ship", "For ship"));
+    assert_eq!(home.is("ship"), (SkillIsNow::On, None));
+    assert!(gets(gateway, worker, &first.sum).await);
+
+    home.push('2', &[("ship", "2"), ("tidy", "2")]);
+    home.looks().await.unwrap();
+    let waits = (SkillIsNow::On, Some(Review::HasChanged));
+    assert_eq!(home.is("ship"), waits);
+    assert_eq!(home.is("tidy"), (SkillIsNow::Off, None), "it isn't used");
+    let second = reads(gateway, &home.from, "ship").await.unwrap();
+    assert_eq!(second.files[0].since_last_time, Difference::Changed);
+    assert!(gets(gateway, worker, &first.sum).await);
+    assert!(!gets(gateway, worker, &second.sum).await);
+    let stale = turns(gateway, &home.from, "ship", Some(&first.sum)).await;
+    assert!(stale.unwrap_err().to_string().contains("changed just now"));
+
+    let again = home.bench.opened_again();
+    assert_eq!(home.shown_on(&again), home.shown(), "also after a restart");
+    home.turns_on("ship").await;
+    assert_eq!(home.is("ship"), (SkillIsNow::On, None));
+    assert!(gets(gateway, worker, &second.sum).await);
+    assert!(!gets(gateway, worker, &first.sum).await);
+    assert_eq!(home.archives(), 2, "each version once");
+}
+
+#[tokio::test]
+async fn a_file_is_only_shown_of_the_version_someone_looks_at() {
+    let home = Home::with_two().await;
+    let gateway = home.gateway();
+    let its = reads(gateway, &home.from, "ship").await.unwrap();
+    let file = async |sum: &str, path: &str| {
+        let asked = ReadSkillFile {
+            from: home.from.clone(),
+            id: "ship".into(),
+            sum: sum.into(),
+            path: path.into(),
+        };
+        let shown = reading::read_skill_file(gateway.clone(), itself(gateway), asked).await;
+        shown.map_err(|error| error.to_string())
     };
-    assert_eq!(known.newest[ITS], its);
-    let shown = &core.index.skills[ITS];
-    assert_eq!((&*shown.commit, &*shown.newest), ("1", "2"));
-    assert_eq!(
-        (&shown.changed, shown.updated_ms),
-        (&vec!["a".to_owned()], 7)
+    assert!(
+        file(&its.sum, "SKILL.md")
+            .await
+            .unwrap()
+            .text
+            .ends_with('1')
     );
-    let doing = &core.index.work[&key(ITS)];
-    assert_eq!((doing.last_ms, doing.trouble.as_ref()), (Some(5), None));
+    let elsewhere = file(&its.sum, "../tidy/SKILL.md").await.unwrap_err();
+    assert!(elsewhere.contains("it has no"), "{elsewhere}");
+    home.push('2', &[("ship", "2")]);
+    home.looks().await.unwrap();
+    let older = file(&its.sum, "SKILL.md").await.unwrap_err();
+    assert!(older.contains("changed just now"), "{older}");
+}
+
+#[tokio::test]
+async fn new_versions_go_live_by_themselves_only_once_somebody_said_so() {
+    let home = Home::with_two().await;
+    home.turns_on("ship").await;
+    let is_on = |sum_of: &str| {
+        let shown = home.shown();
+        let its = shown.skill(sum_of);
+        its.is_some_and(|its| its.is == SkillIsNow::On && its.review.is_none())
+    };
+    assert!(!home.shown().is_trusted && !home.shown().takes_all);
+    home.push('2', &[("new", "1"), ("ship", "2"), ("tidy", "1")]);
+    home.looks().await.unwrap();
+    assert!(!is_on("ship"));
+    home.sets(Some(true), None).await;
+    assert!(is_on("ship") && !is_on("new"), "only the ones that are on");
+    home.sets(None, Some(true)).await;
+    assert!(is_on("new") && is_on("tidy"));
+    home.sets(Some(false), None).await;
+    home.push(
+        '3',
+        &[("last", "1"), ("new", "1"), ("ship", "3"), ("tidy", "1")],
+    );
+    home.looks().await.unwrap();
+    assert_eq!(home.is("last"), (SkillIsNow::Off, Some(Review::IsNew)));
+    assert_eq!(home.is("ship"), (SkillIsNow::On, Some(Review::HasChanged)));
+    let audited = home.bench.audited().join("\n");
+    assert!(audited.contains("approved every new version from Acme/skills, without a review"));
+    let by_itself = audited.matches("approved ship from Acme/skills without a review");
+    assert_eq!(by_itself.count(), 1, "{audited}");
+}
+
+#[tokio::test]
+async fn one_thats_gone_from_its_repository_stays_on_and_says_so() {
+    let home = Home::with_two().await;
+    let its = home.turns_on("ship").await;
+    let worker = Worker::joins(home.gateway(), 2).id;
+    home.push('2', &[("tidy", "1")]);
+    home.looks().await.unwrap();
+    assert!(home.shown().skill("ship").unwrap().is_gone);
+    assert!(gets(home.gateway(), worker, &its.sum).await);
+    turns(home.gateway(), &home.from, "ship", None)
+        .await
+        .unwrap();
+    assert_eq!(home.shown().skill("ship"), None);
+    assert_eq!(given(home.gateway(), worker), NOBODY);
+}
+
+#[tokio::test]
+async fn another_repository_under_the_same_name_gets_no_approval_and_no_trust() {
+    let home = Home::with_two().await;
+    home.turns_on("ship").await;
+    home.sets(Some(true), None).await;
+    let worker = Worker::joins(home.gateway(), 2).id;
+    assert_eq!(given(home.gateway(), worker), ["ship"]);
+    let another = There {
+        id: 8,
+        ..There::default()
+    };
+    *home.repository.0.lock().unwrap() = another;
+    home.push('2', &[("ship", "2")]);
+    home.looks().await.unwrap();
+    assert!(!home.shown().is_trusted);
+    assert_eq!(given(home.gateway(), worker), NOBODY);
+    let (is, review) = home.is("ship");
+    assert_eq!(is, SkillIsNow::Off);
+    assert!(matches!(review, Some(Review::Again { .. })), "{review:?}");
+}
+
+#[tokio::test]
+async fn a_private_repositorys_skills_wait_for_the_account_that_can_read_it() {
+    let home = Home::new().await;
+    home.repository.0.lock().unwrap().is_private = true;
+    let gateway = home.gateway();
+    let signs_in = |who: &str| {
+        let github = GitHub {
+            who: Some(who.into()),
+            ..gateway.index().github
+        };
+        gateway.with(|core| {
+            core.view().show(News::GitHub { github });
+            github_changed(&mut core.view());
+        });
+    };
+    let worker = Worker::joins(gateway, 2).id;
+    home.push('1', &[("ship", "1")]);
+    signs_in("dana");
+    home.looks().await.unwrap();
+    home.turns_on("ship").await;
+    assert_eq!(given(gateway, worker), ["ship"]);
+    let is_open = |is_open: bool| home.repository.0.lock().unwrap().is_gone = !is_open;
+    is_open(false);
+    signs_in("sam");
+    let looked = looking::look(gateway.clone(), home.from.to_string()).await;
+    assert!(looked.is_err());
+    home.comes_on(gateway).await;
+    assert_eq!(given(gateway, worker), NOBODY, "dana's copy proves nothing");
+    is_open(true);
+    home.looks().await.unwrap();
+    assert_eq!(given(gateway, worker), ["ship"], "it reads the same files");
+}
+
+#[tokio::test]
+async fn whats_refused_is_downloaded_again_only_once_its_new_or_somebody_asks() {
+    let home = Home::new().await;
+    home.has_no_skills('1');
+    let no_skills = || Err("it has no skills".to_owned());
+    for _ in 0..3 {
+        assert_eq!(home.looks().await, no_skills());
+        let again = home.bench.opened_again();
+        assert_eq!(home.looks_on(&again).await, no_skills());
+        assert_eq!(home.archives(), 1);
+    }
+    let gateway = home.gateway();
+    let checks = check(gateway.clone(), itself(gateway), CheckSkills::default());
+    at_once(checks).unwrap();
+    assert!(home.looks().await.is_err());
+    assert_eq!(home.archives(), 2, "somebody asked");
+
+    home.push('2', &[("ship", "1"), ("tidy", "1")]);
+    assert_eq!(home.looks().await, Ok(Next::Usual));
+    assert_eq!(home.archives(), 3, "there's a new one");
+    home.turns_on("ship").await;
+    home.has_no_skills('3');
+    assert_eq!(home.looks().await, no_skills());
+    let shown = home.shown();
+    assert_eq!(shown.skills.len(), 1, "nobody can turn on one that's gone");
+    assert!(shown.skill("ship").unwrap().is_gone);
+    assert_eq!(home.is("ship"), (SkillIsNow::On, None));
+}
+
+#[tokio::test]
+async fn a_lost_copy_whose_commit_is_gone_waits_for_a_review_of_the_newest() {
+    let home = Home::with_two().await;
+    let gateway = home.gateway();
+    let its = home.turns_on("ship").await;
+    home.push('2', &[("ship", "2")]);
+    home.looks().await.unwrap();
+    let worker = Worker::joins(gateway, 2).id;
+    drop(tokio::spawn(gateway.clone().works()));
+    loses(gateway, &its.sum);
+    let is_cut_off = |is_cut_off| home.repository.0.lock().unwrap().is_gone = is_cut_off;
+    home.repository.0.lock().unwrap().files.remove(&'1');
+    is_cut_off(true);
+    assert!(!gets(gateway, worker, &its.sum).await);
+    home.comes_on(gateway).await;
+    assert_eq!(
+        home.is("ship").1,
+        Some(Review::HasChanged),
+        "GitHub may be back"
+    );
+    is_cut_off(false);
+    home.comes_on(gateway).await;
+    let (is, review) = home.is("ship");
+    assert_eq!(is, SkillIsNow::Off);
+    assert!(matches!(review, Some(Review::Again { .. })), "{review:?}");
+    home.turns_on("ship").await;
+    assert_eq!(home.is("ship"), (SkillIsNow::On, None));
+}
+
+#[tokio::test]
+async fn whats_removed_goes_with_its_rows_its_job_and_its_files() {
+    let home = Home::with_two().await;
+    let its = home.turns_on("ship").await;
+    let gateway = home.gateway();
+    let key = looking::key(&home.from);
+    assert!(gateway.index().work.contains_key(&key));
+    assert_eq!(copies_of(gateway, &its.sum).len(), 1);
+    home.removes();
+    assert_eq!(home.sources(), Sources::new());
+    assert!(gateway.index().skill_sources.is_empty());
+    assert!(!gateway.index().work.contains_key(&key));
+    home.looks().await.unwrap();
+    assert_eq!(home.sources(), Sources::new(), "a look that ends late");
+    looking::tidies(gateway.clone(), String::new())
+        .await
+        .unwrap();
+    let left = |folder: &str| fs::read_dir(gateway.folder().join("skills").join(folder));
+    for folder in ["copies", "newest"] {
+        assert_eq!(left(folder).unwrap().count(), 0, "{folder}");
+    }
+    let again = home.bench.opened_again();
+    assert!(again.index().skill_sources.is_empty());
+    home.adds();
+    home.looks().await.unwrap();
+    assert_eq!(home.is("ship"), (SkillIsNow::Off, None), "it's a new start");
+}
+
+#[tokio::test]
+async fn a_change_is_kept_whole_or_not_at_all() {
+    let home = Home::with_two().await;
+    let sum = home.shown().skill("ship").unwrap().sum.clone().unwrap();
+    let refused = home
+        .bench
+        .refused_at_each_write(|| at_once(turns(home.gateway(), &home.from, "ship", Some(&sum))));
+    assert!(refused > 0);
+    let is = home.is("ship").0;
+    assert_eq!(is, SkillIsNow::Coming);
+}
+
+#[tokio::test]
+async fn a_device_hears_of_its_skills_when_they_change_and_when_it_comes_back() {
+    let home = Home::with_two().await;
+    let gateway = home.gateway();
+    let mut worker = Worker::joins(gateway, 2);
+    let is_told = |what: &What| matches!(what, What::Skills(_));
+    worker.is_asked(is_told).await;
+    home.push('2', &[("ship", "1"), ("tidy", "2")]);
+    home.looks().await.unwrap();
+    assert!(worker.wasnt_asked(is_told), "none of them is on");
+    home.turns_on("ship").await;
+    worker.is_asked(is_told).await;
+    home.looks().await.unwrap();
+    assert!(worker.wasnt_asked(is_told));
+    worker.comes_back(gateway);
+    worker.is_asked(is_told).await;
+}
+
+#[tokio::test]
+async fn a_device_hears_all_that_a_skill_says_its_for_and_people_the_start_of_it() {
+    let home = Home::new().await;
+    let about = "Ships it. ".repeat(50).trim_end().to_owned();
+    home.push('1', &[(&format!("ship\ndescription: {about}\nx: x"), "1")]);
+    let (path, sheet) = home.repository.0.lock().unwrap().files[&'1'][0].clone();
+    let sheet = sheet.replace("\ndescription: For ship", "");
+    let path = path.split('\n').next().unwrap().to_owned() + "/SKILL.md";
+    home.repository.0.lock().unwrap().files = [('1', vec![(path, sheet)])].into();
+    home.looks().await.unwrap();
+    home.turns_on("ship").await;
+    let worker = Worker::joins(home.gateway(), 2).id;
+    let told = home
+        .gateway()
+        .with(|core| handing::given_to(&core.view(), worker));
+    assert_eq!(told[0].about, about);
+    let shown = home.shown().skills[0].about.clone();
+    assert!(shown.ends_with('…'), "{shown}");
+}
+
+#[tokio::test]
+async fn a_damaged_copy_is_fetched_again_and_a_lost_one_too() {
+    let home = Home::with_two().await;
+    let gateway = home.gateway();
+    let its = home.turns_on("ship").await;
+    let worker = Worker::joins(gateway, 2).id;
+    drop(tokio::spawn(gateway.clone().works()));
+    fs::remove_dir_all(gateway.folder().join("skills/newest")).unwrap();
+    let copy = copies_of(gateway, &its.sum).remove(0);
+    for damages in [
+        (|copy: &PathBuf| fs::write(copy, "Else.")) as fn(&PathBuf) -> _,
+        |copy| fs::remove_file(copy),
+    ] {
+        damages(&copy).unwrap();
+        assert!(gets(gateway, worker, &its.sum).await);
+        assert_eq!(home.is("ship"), (SkillIsNow::On, None));
+    }
 }
 
 #[test]
@@ -261,265 +603,6 @@ fn rows_from_before_lose_what_nobody_reads_now() {
     let rows = "SELECT group_concat(held, ' ') FROM kept";
     let rows: String = database.query_row(rows, [], |row| row.get(0)).unwrap();
     assert_eq!(rows, r#"{"is":{"commit":"2"},"as_of_ms":5} {"mark":"b"}"#);
-}
-
-#[test]
-fn whats_no_longer_shared_goes_with_its_rows_and_its_job() {
-    let bench = Bench::new();
-    adds(&bench);
-    finds(&bench, &version("1", false, &[("a", "1")]));
-    assert!(bench.gateway.index().work.contains_key(&key(ITS)));
-    removes(&bench);
-    assert_eq!(known(&bench), Known::default());
-    let index = bench.gateway.index();
-    assert!(index.skills.is_empty() && index.work.is_empty());
-    let again = bench.opened_again();
-    let saved = again.core().view().mine::<State>().known.clone();
-    assert_eq!(saved, Known::default());
-    finds(&bench, &version("2", false, &[]));
-    assert_eq!(known(&bench), Known::default(), "a look that ends late");
-}
-
-#[test]
-fn whats_kept_is_all_or_nothing() {
-    let bench = Bench::new();
-    adds(&bench);
-    finds(&bench, &version("1", false, &[("a", "1")]));
-    let before = bench.everything();
-    let database = bench.refuse_write(2);
-    let mut core = bench.gateway.core();
-    let newest = version("2", true, &[("a", "2")]);
-    let saved = core.save(While::ItsTheGateway, Keep::Soon, |step| {
-        settle(step, |known| {
-            known.newest.get_mut(ITS).unwrap().is = Some(newest);
-        })
-    });
-    drop(core);
-    crate::gateway::bench::allow_writes(&database);
-    assert!(saved.is_err());
-    assert_eq!(bench.everything(), before);
-}
-
-#[tokio::test]
-async fn a_device_hears_of_its_packs_when_they_change_and_when_it_comes_back() {
-    let bench = Bench::new();
-    let gateway = &bench.gateway;
-    gateway.set(project(ProjectId::made_at(1), "meh")).unwrap();
-    adds(&bench);
-    let mut worker = Worker::joins(gateway, 2);
-    let is_told = |what: &What| matches!(what, What::Skills(_));
-    worker.is_asked(is_told).await;
-    finds(&bench, &version("1", false, &[("a", "1")]));
-    worker.is_asked(is_told).await;
-    finds(&bench, &version("1", false, &[("a", "1")]));
-    assert!(worker.wasnt_asked(is_told));
-    worker.comes_back(gateway);
-    worker.is_asked(is_told).await;
-}
-
-#[tokio::test]
-async fn a_device_hears_all_that_a_skill_says_its_for_and_people_the_start_of_it() {
-    let bench = Bench::new();
-    let gateway = &bench.gateway;
-    gateway.set(project(ProjectId::made_at(1), "meh")).unwrap();
-    adds(&bench);
-    let picks = [Pick::Nothing, Pick::Also("a".into())];
-    for pick in picks {
-        let repository = ITS.to_owned();
-        gateway.set(Change::Skills { repository, pick }).unwrap();
-    }
-    let about = "Ships it. ".repeat(50);
-    let mut its = version("1", false, &[("a", "1"), ("b", "1")]);
-    its.skills.get_mut("a").unwrap().about.clone_from(&about);
-    finds(&bench, &its);
-    let mut worker = Worker::joins(gateway, 2);
-    let told = loop {
-        if let What::Skills(told) = worker.next_order().await.what {
-            break told;
-        }
-    };
-    let only_a = BTreeMap::from([("a".to_owned(), about)]);
-    assert_eq!(told.skills, BTreeMap::from([(ITS.to_owned(), only_a)]));
-    let shown = &gateway.index().skills[ITS].skills[0];
-    assert!(shown.about.ends_with('…'), "{}", shown.about);
-}
-
-#[tokio::test]
-async fn what_was_kept_with_short_descriptions_is_downloaded_once_more() {
-    let (repository, at) = Repository::starts().await;
-    repository.push('1', "skills/ship/SKILL.md");
-    let bench = Bench::with_github(&at);
-    adds(&bench);
-    let look = async || {
-        looking::look(bench.gateway.clone(), ITS.into())
-            .await
-            .unwrap()
-    };
-    look().await;
-    look().await;
-    assert_eq!(repository.archives(), 1);
-    let from_before = Version {
-        has_whole_abouts: false,
-        ..known(&bench).in_use[ITS].clone()
-    };
-    finds(&bench, &from_before);
-    look().await;
-    look().await;
-    assert_eq!(repository.archives(), 2);
-    assert!(known(&bench).in_use[ITS].has_whole_abouts);
-}
-
-#[tokio::test]
-async fn only_what_no_version_names_is_tidied_away() {
-    let bench = Bench::new();
-    let gateway = &bench.gateway;
-    adds(&bench);
-    let its = Version {
-        sum: "named".into(),
-        ..version("1", false, &[])
-    };
-    finds(&bench, &its);
-    let folder = gateway.folder().join("skills/packs");
-    fs::create_dir_all(&folder).unwrap();
-    for file in ["named", "old", "coming-1", "coming-2"] {
-        fs::write(folder.join(file), "").unwrap();
-    }
-    let long_ago = std::time::SystemTime::now() - 2 * CLOSED;
-    let left = fs::File::create(folder.join("coming-2")).unwrap();
-    left.set_modified(long_ago).unwrap();
-    let its_done = gateway.core().view().mine::<State>().tidied.clone();
-    assert_eq!(its_done, None);
-    let next = packs::tidy(gateway.clone(), String::new()).await.unwrap();
-    assert!(matches!(next, Next::At(_)), "a download may still come");
-    let mut left: Vec<_> = fs::read_dir(&folder)
-        .unwrap()
-        .map(|file| file.unwrap().file_name().into_string().unwrap())
-        .collect();
-    left.sort();
-    assert_eq!(left, ["coming-1", "named"]);
-}
-
-#[derive(Clone, Default)]
-struct Repository(Arc<Mutex<(char, String, u32, bool)>>);
-
-impl Repository {
-    async fn starts() -> (Self, String) {
-        let repository = Self::default();
-        let router = Router::new()
-            .fallback(answers)
-            .with_state(repository.clone());
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let at = format!("http://{}", listener.local_addr().unwrap());
-        tokio::spawn(async move { axum::serve(listener, router).await });
-        (repository, at)
-    }
-
-    fn push(&self, commit: char, file: &str) {
-        let mut its = self.0.lock().unwrap();
-        (its.0, its.1) = (commit, file.to_owned());
-    }
-
-    fn is_yours(&self) {
-        self.0.lock().unwrap().3 = true;
-    }
-
-    fn archives(&self) -> u32 {
-        self.0.lock().unwrap().2
-    }
-}
-
-async fn answers(Shared(repository): Shared<Repository>, uri: Uri) -> Vec<u8> {
-    let (commit, file, archives, is_yours) = &mut *repository.0.lock().unwrap();
-    match uri.path() {
-        "/repos/acme/skills" => json!({ "permissions": { "push": is_yours } })
-            .to_string()
-            .into_bytes(),
-        "/repos/acme/skills/commits/HEAD" => commit.to_string().repeat(40).into_bytes(),
-        _ => {
-            *archives += 1;
-            archive::tests::archive(&[archive::tests::Item::File(file, "")])
-        }
-    }
-}
-
-#[tokio::test]
-async fn whats_refused_is_downloaded_again_only_once_its_new_or_somebody_asks() {
-    let (repository, at) = Repository::starts().await;
-    repository.push('1', "README.md");
-    let bench = Bench::with_github(&at);
-    let gateway = &bench.gateway;
-    adds(&bench);
-    let look = async |gateway: &crate::gateway::Gateway| {
-        let did = looking::look(gateway.clone(), ITS.into()).await;
-        did.map_err(|failed| {
-            assert_eq!(failed.next, Some(Next::Usual), "it isn't tried sooner");
-            failed.why.words
-        })
-    };
-    for _ in 0..3 {
-        assert_eq!(look(gateway).await, Err("it has no skills".into()));
-        let again = bench.opened_again();
-        assert_eq!(look(&again).await, Err("it has no skills".into()));
-        assert_eq!(repository.archives(), 1);
-    }
-    let itself = gateway.lets_in(gateway.id(), &[Scope::Admin]).unwrap();
-    let checks = check(gateway.clone(), itself, CheckSkills::default());
-    at_once(checks).unwrap();
-    assert!(look(gateway).await.is_err());
-    assert_eq!(repository.archives(), 2, "somebody asked");
-
-    repository.push('2', "skills/ship/SKILL.md");
-    assert_eq!(look(gateway).await, Ok(Next::Usual));
-    assert_eq!(repository.archives(), 3, "there's a new one");
-    repository.push('3', "README.md");
-    assert!(look(gateway).await.is_err());
-    let its = known(&bench).newest[ITS].clone();
-    assert!(its.is.unwrap().commit.starts_with('2') && its.refused.is_some());
-    repository.push('2', "skills/ship/SKILL.md");
-    assert_eq!(look(gateway).await, Ok(Next::Usual));
-    assert_eq!(repository.archives(), 4, "that version is still here");
-}
-
-#[tokio::test]
-async fn only_what_will_be_used_by_itself_shows_that_its_updating() {
-    let (repository, at) = Repository::starts().await;
-    let bench = Bench::with_github(&at);
-    let gateway = &bench.gateway;
-    adds(&bench);
-    let (_, mut news) = gateway.news();
-    let mut shows = async |commit: char| {
-        repository.push(commit, "skills/ship/SKILL.md");
-        looking::look(gateway.clone(), ITS.into()).await.unwrap();
-        let told = std::iter::from_fn(|| news.try_recv().ok());
-        let is_coming =
-            |its: &News| matches!(its, News::Skills { skills } if skills[ITS].is_coming);
-        told.filter(|(_, its)| is_coming(its)).count() > 0
-    };
-    assert!(!shows('1').await, "it's read for the first time");
-    assert!(!shows('2').await, "someone else's could have to wait");
-    repository.is_yours();
-    assert!(shows('3').await);
-    assert!(!gateway.index().skills[ITS].is_coming);
-    let off = Change::AutomaticUpdates { on: false };
-    gateway.set(off).unwrap();
-    assert!(!shows('4').await);
-}
-
-#[tokio::test]
-async fn a_pack_that_comes_too_late_is_tidied_away() {
-    let (repository, at) = Repository::starts().await;
-    repository.push('1', "skills/ship/SKILL.md");
-    let bench = Bench::with_github(&at);
-    let gateway = &bench.gateway;
-    adds(&bench);
-    let tidied = || gateway.core().view().mine::<State>().tidied.clone();
-    looking::look(gateway.clone(), ITS.into()).await.unwrap();
-    packs::tidy(gateway.clone(), String::new()).await.unwrap();
-    assert_eq!(tidied(), Some(known(&bench).packs()));
-    removes(&bench);
-    packs::tidy(gateway.clone(), String::new()).await.unwrap();
-    looking::look(gateway.clone(), ITS.into()).await.unwrap();
-    assert_eq!(tidied(), None, "it's wanted again");
 }
 
 #[test]

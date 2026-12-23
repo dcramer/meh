@@ -1,6 +1,6 @@
 use super::*;
 use meh_link::{
-    api::{KnownSkill, KnownSkills, connectors::ConnectorState},
+    api::skill_sources::{SkillSource, SourceSkill},
     shared::{Connector, McpServer, Project, Skills, UsedIn},
 };
 use meh_proto::id::{ConnectorId, ThreadId};
@@ -35,22 +35,38 @@ impl Home {
             ..Skills::default()
         };
         self.index.state.skills.insert(repository.into(), skills);
-        let skill = |name: &&str| KnownSkill {
-            name: (*name).to_owned(),
-            ..KnownSkill::default()
-        };
-        let known = KnownSkills {
-            skills: names.iter().map(skill).collect(),
-            ..KnownSkills::default()
-        };
-        self.index.skills.insert(repository.into(), known);
+        let its = names.iter().map(|name| (*name, *name, SkillIsNow::Off));
+        self.has_skills(SkillsFrom::Repository(repository.into()), its);
+    }
+
+    fn has_skills<'a>(
+        &mut self,
+        from: SkillsFrom,
+        skills: impl Iterator<Item = (&'a str, &'a str, SkillIsNow)>,
+    ) {
+        let skills = skills.map(|(id, name, is)| SourceSkill {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            is,
+            ..SourceSkill::default()
+        });
+        self.index.skill_sources.push(SkillSource {
+            name: from.to_string(),
+            from,
+            is_trusted: false,
+            takes_all: false,
+            skills: skills.collect(),
+            has_more: false,
+            review: None,
+            waits_since_ms: 0,
+        });
     }
 
     fn has_connector(
         &mut self,
         name: &str,
         server: McpServer,
-        skills: &[(&str, Standing)],
+        skills: &[(&str, SkillIsNow)],
     ) -> Whose {
         let id = ConnectorId::made_at(self.index.state.connectors.len() as u64 + 1);
         let connector = Connector {
@@ -60,23 +76,12 @@ impl Home {
         };
         self.index.state.connectors.insert(id, connector);
         self.index.state.settle(1);
-        let skill = |(uri, standing): &(&str, Standing)| ConnectorSkill {
-            uri: (*uri).to_owned(),
-            name: last_part(uri).to_owned(),
-            about: String::new(),
-            standing: *standing,
-            newer_ms: None,
-            sum: None,
-        };
-        let state = ConnectorState {
-            skills: skills.iter().map(skill).collect(),
-            ..ConnectorState::default()
-        };
-        self.index.connectors.insert(id, state);
+        let its = skills.iter().map(|(uri, is)| (*uri, last_part(uri), *is));
+        self.has_skills(SkillsFrom::Connector(id.into()), its);
         id.into()
     }
 
-    fn has_service(&mut self, name: &str, skills: &[(&str, Standing)]) -> Whose {
+    fn has_service(&mut self, name: &str, skills: &[(&str, SkillIsNow)]) -> Whose {
         let server = McpServer::Http {
             url: format!("https://{}.example.com/mcp", pack_name(name)),
             secrets: BTreeMap::new(),
@@ -150,8 +155,9 @@ fn only_a_whole_name_of_what_the_project_may_use_asks_the_person() {
     ] {
         assert_eq!(home.finds(other), NOT_THERE, "{other}");
     }
-    let its = home.index.state.skills.get_mut("dana/skills").unwrap();
-    its.picked = meh_proto::skills::Picked::All;
+    for its in &mut home.index.skill_sources[0].skills {
+        its.is = SkillIsNow::On;
+    }
     assert_eq!(home.finds("dana-skills:changelog"), Found::Is(SkillIs::On));
     assert_eq!(home.finds("changelog"), NOT_THERE, "none of them is off");
 }
@@ -162,10 +168,10 @@ fn a_connectors_skill_says_how_it_stands() {
     let whose = home.has_service(
         "Acme",
         &[
-            (REFUNDS, Standing::Off),
-            ("skill://sorted/SKILL.md", Standing::On),
-            ("skill://moved/SKILL.md", Standing::Changed { since_ms: 1 }),
-            ("skill://live/SKILL.md", Standing::CantBeUsed),
+            (REFUNDS, SkillIsNow::Off),
+            ("skill://sorted/SKILL.md", SkillIsNow::On),
+            ("skill://soon/SKILL.md", SkillIsNow::Coming),
+            ("skill://live/SKILL.md", SkillIsNow::CantBeUsed),
         ],
     );
     let from = SkillsFrom::Connector(whose);
@@ -175,11 +181,7 @@ fn a_connectors_skill_says_how_it_stands() {
     }
     assert_eq!(home.wants(&format!("acme:{REFUNDS}")), refunds);
     assert_eq!(home.finds("acme:sorted"), Found::Is(SkillIs::On));
-    let name = "acme:moved".to_owned();
-    assert_eq!(
-        home.finds("acme:moved"),
-        Found::Is(SkillIs::Changed { name })
-    );
+    assert_eq!(home.finds("acme:soon"), Found::Is(SkillIs::On));
     let name = "acme:live".to_owned();
     assert_eq!(
         home.finds("acme:live"),
@@ -190,13 +192,13 @@ fn a_connectors_skill_says_how_it_stands() {
 #[test]
 fn an_address_goes_only_to_the_connector_its_from() {
     let mut home = Home::new();
-    let acme = home.has_service("Acme", &[(REFUNDS, Standing::Off)]);
+    let acme = home.has_service("Acme", &[(REFUNDS, SkillIsNow::Off)]);
     let uri = ELSEWHERE.to_owned();
     let look = Found::LookUp { whose: acme, uri };
     assert_eq!(home.finds(ELSEWHERE), look, "no other has skills");
     home.has_service("Empty", &[]);
     assert_eq!(home.finds(ELSEWHERE), look);
-    home.has_service("Tracker", &[(ELSEWHERE, Standing::Off)]);
+    home.has_service("Tracker", &[(ELSEWHERE, SkillIsNow::Off)]);
     assert!(
         home.wants(ELSEWHERE).is_some(),
         "only one is known to have it"
@@ -241,9 +243,9 @@ fn a_program_on_a_device_is_asked_there_first() {
 fn a_connector_thats_signed_out_wants_a_sign_in_and_names_none_of_its_skills() {
     let mut home = Home::new();
     let skills = [
-        (REFUNDS, Standing::Off),
-        ("skill://sorted/SKILL.md", Standing::On),
-        ("skill://moved/SKILL.md", Standing::Changed { since_ms: 1 }),
+        (REFUNDS, SkillIsNow::Off),
+        ("skill://sorted/SKILL.md", SkillIsNow::On),
+        ("skill://soon/SKILL.md", SkillIsNow::Coming),
     ];
     let acme = home.has_service("Acme", &skills);
     let id = acme.connector().unwrap();
@@ -256,7 +258,7 @@ fn a_connector_thats_signed_out_wants_a_sign_in_and_names_none_of_its_skills() {
     for asked in [
         "acme:refunds",
         "acme:sorted",
-        "acme:moved",
+        "acme:soon",
         "acme:nope",
         "acme-mcp:refunds",
         "acme:skill://acme/billing/refunds/SKILL.md",
@@ -273,8 +275,8 @@ fn a_connector_thats_signed_out_wants_a_sign_in_and_names_none_of_its_skills() {
 #[test]
 fn a_name_never_leads_to_another_connector_thats_called_almost_the_same() {
     let mut home = Home::new();
-    let acme = home.has_service("Acme", &[(REFUNDS, Standing::On)]);
-    home.has_service("Acme MCP", &[(REFUNDS, Standing::Off)]);
+    let acme = home.has_service("Acme", &[(REFUNDS, SkillIsNow::On)]);
+    home.has_service("Acme MCP", &[(REFUNDS, SkillIsNow::Off)]);
     let its = home
         .index
         .state
@@ -290,7 +292,6 @@ fn a_name_never_leads_to_another_connector_thats_called_almost_the_same() {
     home.index
         .sign_ins
         .insert(acme.connector().unwrap(), Default::default());
-    let its = home.index.connectors.get_mut(&acme.connector().unwrap());
-    its.unwrap().skills.clear();
+    home.index.skill_sources.clear();
     assert_eq!(home.finds("acme:refunds"), NOT_THERE, "it has none now");
 }

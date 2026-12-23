@@ -4,11 +4,10 @@ use crate::{
     ui::{self, sentence},
 };
 use gpui_kit::*;
-use meh_client::skills;
 use meh_link::{
     api::settings::{self, Change},
     place,
-    shared::State,
+    shared::{SkillsFrom, SourceMark, State},
 };
 use meh_proto::id::{DeviceId, ProfileId, ProjectId};
 use std::rc::Rc;
@@ -16,18 +15,23 @@ use std::rc::Rc;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Grouped {
     Profile(ProfileId),
-    Skills(skills::Id),
+    Skills(SourceMark),
     Device(DeviceId),
     Project(ProjectId),
 }
 
 pub type PickGroup = Rc<dyn Fn(&mut Shell, Option<String>, &mut Context<Shell>)>;
 
+fn repository(state: &State, mark: SourceMark) -> Option<&String> {
+    let mut all = state.skills.keys();
+    all.find(|its| SkillsFrom::Repository((*its).clone()).as_mark() == mark)
+}
+
 impl Grouped {
     pub fn group(self, state: &State) -> Option<String> {
         match self {
             Self::Profile(id) => state.profiles.get(&id)?.group.clone(),
-            Self::Skills(id) => state.skills.get(id.find(state)?)?.group.clone(),
+            Self::Skills(mark) => state.skills.get(repository(state, mark)?)?.group.clone(),
             Self::Device(id) => state.devices.get(&id)?.group.clone(),
             Self::Project(id) => state.projects.get(&id)?.group.clone(),
         }
@@ -36,7 +40,7 @@ impl Grouped {
     fn put_in(self, group: Option<String>, state: &State) -> Option<Change> {
         let of = match self {
             Self::Profile(id) => settings::Grouped::Profile(id),
-            Self::Skills(id) => settings::Grouped::Skills(id.find(state)?.clone()),
+            Self::Skills(mark) => settings::Grouped::Skills(repository(state, mark)?.clone()),
             Self::Device(id) => settings::Grouped::Device(id),
             Self::Project(id) => settings::Grouped::Project(id),
         };

@@ -24,6 +24,7 @@ use super::{
 use crate::{internet::Internet, now_ms};
 use axum::{Router, extract::Request, response::Response};
 use meh_link::{
+    answer::Failure,
     api::{
         HeldMessage, Index, Listed, Notifications, Order, Report, States, There, Threads, What,
         WorkerInfo, agents::Models, extensions::KeepExtension, mcp::Links, tools::ConnectorTools,
@@ -564,6 +565,11 @@ impl Worker {
 
     pub(super) fn answers(&self, gateway: &Gateway, order: u64, its: &(impl Serialize + ?Sized)) {
         let result = Ok(serde_json::to_value(its).unwrap());
+        self.reports(gateway, Report::Answer { order, result });
+    }
+
+    pub(super) fn refuses(&self, gateway: &Gateway, order: u64, why: Failure) {
+        let result = Err(why);
         self.reports(gateway, Report::Answer { order, result });
     }
 }

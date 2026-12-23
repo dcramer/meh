@@ -1,0 +1,375 @@
+use super::{
+    State, change_one,
+    copies::Place,
+    from_github::{self, LONGEST_LOOK, Unusable, unsaved},
+    is_as_it_says, looking,
+    model::CHANGED_SINCE,
+    name,
+    provider::Unhad,
+    settle,
+};
+use crate::packs::listed::Version;
+use crate::{
+    gateway::{
+        Gateway, GatewayError, Keep, Result, View, While,
+        base::work::{Asking, Did, Every, Failed, Job, Next},
+        shared::mismatches,
+    },
+    now_ms,
+    packs::{Saved, copy::Copy},
+};
+use meh_link::{
+    api::{
+        mismatches::Mismatch,
+        work::{Key, Kind},
+    },
+    shared::SkillsFrom,
+};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
+
+const DAILY: Duration = Duration::from_secs(24 * 60 * 60);
+const HOURLY: Duration = Duration::from_secs(60 * 60);
+const LONGEST_TIDY: Duration = Duration::from_secs(60);
+const NO_ROOM: &str = "the gateway already keeps 1 GB of skills. Turn one off first";
+const NOT_IN_IT: &str = "its repository doesn't have that version any more";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Lacks {
+    pub id: String,
+    pub is: Version,
+    pub mark: String,
+}
+
+fn key(from: &SkillsFrom) -> Key {
+    Key::new(Kind::SkillPacks, from.to_string())
+}
+
+fn tidying() -> Key {
+    Key::new(Kind::SkillPacks, "")
+}
+
+fn can_send(view: &View, from: &SkillsFrom) -> bool {
+    let provider = view.mine::<State>().provider;
+    super::whose(from).is_none_or(|whose| {
+        let says = (provider.says)(view, whose);
+        says.is_some_and(|says| says.can_send)
+    })
+}
+
+fn lacking(view: &View, from: &SkillsFrom) -> Vec<Lacks> {
+    let state = view.mine::<State>();
+    let Some(source) = state.sources.get(from) else {
+        return vec![];
+    };
+    if !is_as_it_says(view, from, source) || !can_send(view, from) {
+        return vec![];
+    }
+    let is_there = |id: &str, is: &Version| {
+        let place = Place::approved(from, &is.sum);
+        source.given(id) == Some(is) && state.copies.has(&place)
+    };
+    let lacks = source.wanted().filter(|its| !is_there(its.id, its.is));
+    let lacks = lacks.map(|its| Lacks {
+        id: its.id.to_owned(),
+        is: its.is.clone(),
+        mark: its.mark.to_owned(),
+    });
+    lacks.collect()
+}
+
+pub(super) fn follow(view: &mut View) {
+    let all: Vec<_> = view.mine::<State>().sources.keys().cloned().collect();
+    let lacked = all.into_iter().map(|from| {
+        let lacks = lacking(view, &from);
+        (from, lacks)
+    });
+    let lacked: BTreeMap<_, _> = lacked.collect();
+    let state = view.mine::<State>();
+    let has_unwanted = state.copies.has_unwanted(&state.wanted_places());
+    let before = std::mem::replace(&mut view.mine_mut::<State>().lacked, lacked.clone());
+    let mut wanted: BTreeSet<_> = lacked.keys().map(key).collect();
+    wanted.insert(tidying());
+    let every = |time| Every {
+        open: Some(time),
+        closed: Some(time),
+    };
+    let now_ms = now_ms();
+    view.work(|work| {
+        work.keep_only(Kind::SkillPacks, &wanted);
+        for (from, lacks) in &lacked {
+            let job = Job {
+                key: key(from),
+                every: every(HOURLY),
+                last_ms: Some(now_ms),
+                limit: LONGEST_LOOK,
+                is_shown: false,
+            };
+            work.want(job, fetches);
+            if !lacks.is_empty() && before.get(from) != Some(lacks) {
+                work.again(&key(from));
+            }
+        }
+        let tidy = Job {
+            key: tidying(),
+            every: every(DAILY),
+            last_ms: Some(now_ms),
+            limit: LONGEST_TIDY,
+            is_shown: false,
+        };
+        work.want(tidy, looking::tidies);
+        if has_unwanted {
+            work.again(&tidying());
+        }
+    });
+}
+
+pub(super) fn now(view: &mut View, from: &SkillsFrom) -> Asking {
+    view.work(|work| work.now(&key(from), now_ms()))
+}
+
+pub(super) async fn fetches(gateway: Gateway, which: String) -> Did {
+    let Ok(from) = which.parse::<SkillsFrom>() else {
+        return Ok(Next::Never);
+    };
+    let mut tried: Vec<Lacks> = vec![];
+    let mut trouble = None;
+    loop {
+        let next = gateway.with(|core| {
+            let lacks = lacking(&core.view(), &from).into_iter();
+            lacks.into_iter().find(|its| !tried.contains(its))
+        });
+        let Some(its) = next else { break };
+        tried.push(its.clone());
+        let came = match one_we_have(&gateway, &from, &its).await {
+            Some(copy) => Ok(copy),
+            None => fetch(&gateway, &from, &its).await,
+        };
+        let done = match came {
+            Ok(copy) => approves(&gateway, &from, &its, copy).await,
+            Err(Unhad::IsAnother(why)) => gives_up(&gateway, &from, &its, why),
+            Err(Unhad::ForNow(why)) => Err(why.into()),
+        };
+        if let Err(why) = done {
+            trouble = Some(why);
+        }
+    }
+    trouble.map_or(Ok(Next::Usual), Err)
+}
+
+pub(super) async fn read(gateway: &Gateway, place: Place) -> Saved<(Copy, Vec<u8>)> {
+    let root = gateway.with(|core| {
+        let view = core.view();
+        let copies = &view.mine::<State>().copies;
+        copies.has(&place).then(|| copies.root().to_owned())
+    });
+    let Some(root) = root else {
+        return Saved::Lacks;
+    };
+    let at = place.clone();
+    let read = meh_telemetry::blocking(move || at.read(&root)).await;
+    let read = read.unwrap_or(Saved::Lacks);
+    if !matches!(read, Saved::AsItWas(_)) {
+        gateway.with(|core| core.view().mine_mut::<State>().copies.lost(&place));
+    }
+    read
+}
+
+pub(super) async fn read_approved(
+    gateway: &Gateway,
+    from: &SkillsFrom,
+    is: &Version,
+) -> Option<Vec<u8>> {
+    match read(gateway, Place::approved(from, &is.sum)).await {
+        Saved::AsItWas((_, written)) => return Some(written),
+        Saved::Differs => {
+            let (from, name) = (from.clone(), Some(is.name.clone()));
+            mismatches::found(gateway, Mismatch::Copy { from, name });
+        }
+        Saved::Lacks => {}
+    }
+    gateway.with(|core| super::follow(&mut core.view()));
+    None
+}
+
+pub(super) async fn to_read(gateway: &Gateway, from: &SkillsFrom, its: Lacks) -> Result<Copy> {
+    let place = Place::newest(from, &its.mark, &its.is.sum);
+    let key = Key::new(Kind::SkillPacks, format!("{from}#{}", its.is.sum));
+    let (on, its_from) = (gateway.clone(), from.clone());
+    let fetches = async move { keeps_newest(&on, &its_from, &its).await };
+    let coming = gateway.with(|core| {
+        core.view()
+            .work(|work| work.once(key, LONGEST_LOOK, fetches, now_ms()))
+    });
+    coming.ends().await?;
+    match read(gateway, place).await {
+        Saved::AsItWas((copy, _)) => Ok(copy),
+        _ => Err(GatewayError::Worker(CHANGED_SINCE.into())),
+    }
+}
+
+async fn keeps_newest(
+    gateway: &Gateway,
+    from: &SkillsFrom,
+    its: &Lacks,
+) -> std::result::Result<(), Failed> {
+    let copy = fetch(gateway, from, its).await.map_err(|why| match why {
+        Unhad::IsAnother(why) => GatewayError::Worker(why.into()).into(),
+        Unhad::ForNow(why) => Failed::from(why),
+    })?;
+    let root = gateway.with(|core| core.view().mine::<State>().copies.root().to_owned());
+    let place = Place::newest(from, &its.mark, &its.is.sum);
+    let writing = meh_telemetry::blocking(move || place.write(&root, &copy)?.stays());
+    let kept = writing.await.map_err(|error| unsaved(error.into()))?;
+    let kept = kept.map_err(unsaved)?;
+    gateway.with(|core| core.view().mine_mut::<State>().copies.has_kept(kept));
+    Ok(())
+}
+
+async fn one_we_have(gateway: &Gateway, from: &SkillsFrom, its: &Lacks) -> Option<Copy> {
+    let place = Place::newest(from, &its.mark, &its.is.sum);
+    match read(gateway, place).await {
+        Saved::AsItWas((copy, _)) => Some(copy),
+        _ => None,
+    }
+}
+
+async fn fetch(
+    gateway: &Gateway,
+    from: &SkillsFrom,
+    its: &Lacks,
+) -> std::result::Result<Copy, Unhad> {
+    match from {
+        SkillsFrom::Connector(whose) => {
+            let provider = gateway.with(|core| core.view().mine::<State>().provider);
+            (provider.fetch)(gateway.clone(), *whose, its.id.clone(), its.is.clone()).await
+        }
+        SkillsFrom::Repository(repository) => from_its_commit(gateway, from, repository, its).await,
+    }
+}
+
+async fn from_its_commit(
+    gateway: &Gateway,
+    from: &SkillsFrom,
+    repository: &str,
+    its: &Lacks,
+) -> std::result::Result<Copy, Unhad> {
+    let is = &its.is;
+    let commit = is.commit.as_deref();
+    let commit = commit.ok_or_else(|| Unhad::IsAnother(NOT_IN_IT.into()))?;
+    let (github, root) = gateway.with(|core| {
+        let view = core.view();
+        let root = view.mine::<State>().copies.root().to_owned();
+        (view.github().clone(), root)
+    });
+    let opened = match from_github::fetch(&github, &root, repository, commit).await {
+        Ok(opened) => opened,
+        Err(Unusable::HasNone(_)) => return Err(Unhad::IsAnother(NOT_IN_IT.into())),
+        Err(Unusable::AsLongAsItsThis(why)) => return Err(Unhad::IsAnother(why)),
+        Err(Unusable::CantSee(_)) if from_github::head(&github, repository).await.is_ok() => {
+            return Err(Unhad::IsAnother(NOT_IN_IT.into()));
+        }
+        Err(Unusable::ForNow(trouble) | Unusable::CantSee(trouble)) => {
+            return Err(Unhad::ForNow(GatewayError::from(trouble).into()));
+        }
+    };
+    let for_now = |why: Failed| Unhad::ForNow(why.why);
+    let copy = opened.copies.get(&is.name).cloned();
+    let its_sum = opened
+        .listed
+        .skills
+        .get(&is.name)
+        .map(|its| its.sum.clone());
+    let (_, written) = looking::written(&root, from, &its.mark, opened)
+        .await
+        .map_err(for_now)?;
+    let kept = written.into_iter().map(super::copies::Written::stays);
+    let kept = kept.collect::<std::io::Result<Vec<_>>>();
+    let kept = kept.map_err(|error| for_now(unsaved(error).into()))?;
+    gateway.with(|core| {
+        let mut view = core.view();
+        let copies = &mut view.mine_mut::<State>().copies;
+        kept.into_iter().for_each(|its| copies.has_kept(its));
+    });
+    let copy = copy.filter(|_| its_sum.as_ref() == Some(&is.sum));
+    copy.ok_or_else(|| Unhad::IsAnother(NOT_IN_IT.into()))
+}
+
+async fn approves(
+    gateway: &Gateway,
+    from: &SkillsFrom,
+    its: &Lacks,
+    copy: Copy,
+) -> std::result::Result<(), Failed> {
+    let root = gateway.with(|core| core.view().mine::<State>().copies.root().to_owned());
+    let place = Place::approved(from, &its.is.sum);
+    let writing = meh_telemetry::blocking(move || place.write(&root, &copy));
+    let written = writing.await.map_err(|error| unsaved(error.into()))?;
+    let written = written.map_err(unsaved)?;
+    let is_new = gateway.with(|core| {
+        let view = core.view();
+        let source = view.mine::<State>().sources.get(from).cloned();
+        source.is_some_and(|source| !source.has_had(&its.id, &its.is))
+    });
+    let has_room = gateway.with(|core| core.view().mine::<State>().copies.has_room_for(&written));
+    if is_new && !has_room {
+        return gives_up(gateway, from, its, NO_ROOM.into());
+    }
+    gateway.with(|core| {
+        let mut kept = None;
+        let own = core.view().own();
+        core.save_by(Some(own), While::ItsTheGateway, Keep::ForSure, |step| {
+            let mut has_come = false;
+            let mut unread = None;
+            settle(step, |all| {
+                if all.contains_key(from) {
+                    change_one(all, from, |source| {
+                        let is_unread = source.comes_by_trust(&its.id);
+                        has_come = source.has_come(&its.id, &its.is, &its.mark);
+                        unread = (has_come && is_unread).then(|| source.clone());
+                    });
+                }
+            })?;
+            if let Some(source) = unread {
+                let of = name(step.settings(), from, &source);
+                let of = of.unwrap_or_else(|| from.to_string());
+                let what = &its.is.name;
+                step.log(format!("approved {what} from {of} without a review"));
+            }
+            if has_come {
+                kept = Some(written.stays().map_err(unsaved)?);
+            }
+            Ok(())
+        })?;
+        if let Some(kept) = kept {
+            core.view().mine_mut::<State>().copies.has_kept(kept);
+        }
+        super::follow(&mut core.view());
+        Result::Ok(())
+    })?;
+    Ok(())
+}
+
+fn gives_up(
+    gateway: &Gateway,
+    from: &SkillsFrom,
+    its: &Lacks,
+    why: String,
+) -> std::result::Result<(), Failed> {
+    gateway.with(|core| {
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            settle(step, |all| {
+                if all.contains_key(from) {
+                    change_one(all, from, |source| {
+                        source.cant_come(&its.id, &its.is, &its.mark, why);
+                    });
+                }
+            })
+        })?;
+        super::follow(&mut core.view());
+        Result::Ok(())
+    })?;
+    Ok(())
+}

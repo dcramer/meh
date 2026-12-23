@@ -5,7 +5,8 @@ use super::{
 };
 use crate::{
     answer::{Answer, requests, sent},
-    search, shared,
+    search,
+    shared::{self, SkillsFrom},
 };
 use meh_proto::{
     event::Event,
@@ -19,7 +20,7 @@ use meh_proto::{
     thread,
     watched::Built,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -69,14 +70,7 @@ requests! {
         TryChatGpt { account: Account, lent: Lent } => FoundAccount;
         LookAtConnector { connector: ConnectorId, lent: Lent } => ConnectorUse;
         DescribeConnector { connector: ConnectorId } => super::tools::ConnectorTools;
-        FileOfSkill {
-            connector: ConnectorId,
-            uri: String,
-            sum: String,
-            path: String,
-            lent: Lent,
-        } => String;
-        WholeSkill {
+        CopyOfSkill {
             connector: ConnectorId,
             uri: String,
             sum: String,
@@ -107,9 +101,8 @@ requests! {
         } => ();
         FoundPr { thread: ThreadId, pr: Box<Known<PrDetail>> } => ();
         Skills {
-            packs: BTreeMap<String, String>,
-            #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-            skills: BTreeMap<String, BTreeMap<String, String>>,
+            #[serde(default, deserialize_with = "none_as_it_was_before")]
+            skills: Vec<GivenSkill>,
         } => ();
         Start {
             start: Box<StartThread>,
@@ -183,6 +176,43 @@ impl Thread {
             thread,
             command: command.into(),
             parcel: None,
+        }
+    }
+}
+
+fn none_as_it_was_before<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<GivenSkill>, D::Error> {
+    let its = serde_json::Value::deserialize(from)?;
+    match its.is_object() {
+        true => Ok(vec![]),
+        false => Vec::deserialize(its).map_err(D::Error::custom),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GivenSkill {
+    pub from: SkillsFrom,
+    pub id: String,
+    pub name: String,
+    pub about: String,
+    pub sum: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{from_value, json};
+
+    #[test]
+    fn a_gateway_from_before_gives_no_skills_instead_of_leaving_the_old_ones_on() {
+        let given = json!({"from": SkillsFrom::Repository("acme/skills".into()),
+            "id": "ship", "name": "ship", "about": "", "sum": "1"});
+        for (skills, many) in [
+            (json!({"packs": {"acme/skills": "1"}}), 0),
+            (json!({"packs": {}, "skills": {"linear": {"ship": "1"}}}), 0),
+            (json!({"skills": [given]}), 1),
+        ] {
+            let read: Skills = from_value(skills).unwrap();
+            assert_eq!(read.skills.len(), many);
         }
     }
 }

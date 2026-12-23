@@ -17,7 +17,7 @@ impl Search {
 
     fn finds(&self, its: &Offered) -> bool {
         let names = [its.called(), its.asked_for_as(), its.from()].join(" ");
-        let text = format!("{names} {}", its.what_for()).to_lowercase();
+        let text = format!("{names} {}", its.is.about).to_lowercase();
         self.0.iter().all(|word| text.contains(word))
     }
 
@@ -49,7 +49,7 @@ pub fn told(on: &[Offered], arguments: &Value) -> String {
             lines.push(format!("\nFrom {from}:"));
             source = from;
         }
-        let words: Vec<_> = its.what_for().split_whitespace().collect();
+        let words: Vec<_> = its.is.about.split_whitespace().collect();
         lines.push(match &*shortened(&words.join(" ")) {
             "" => format!("- {name}"),
             what_for => format!("- {name}: {what_for}"),
@@ -76,16 +76,20 @@ pub fn told(on: &[Offered], arguments: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::desk::skills::offered::OfRepository;
+    use meh_link::{api::order::GivenSkill, shared::SkillsFrom};
 
     fn skill(source: &str, name: &str, about: &str) -> Offered {
-        Offered::Repository(OfRepository {
-            repository: source.replace('-', "/"),
-            source: source.into(),
-            sum: String::new(),
-            name: name.into(),
-            about: about.into(),
-        })
+        Offered {
+            label: source.into(),
+            serving: None,
+            is: GivenSkill {
+                from: SkillsFrom::Repository(source.replace('-', "/")),
+                id: name.into(),
+                name: name.into(),
+                about: about.into(),
+                sum: String::new(),
+            },
+        }
     }
 
     fn names(said: &str) -> Vec<&str> {

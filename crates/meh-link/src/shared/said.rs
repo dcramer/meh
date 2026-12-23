@@ -1,7 +1,7 @@
 const MOST_NAMES: usize = 3;
 const NOT_A_NAME: [&str; 3] = ["tagged ", "projects in ", "chats in "];
 
-pub(crate) fn some_of(mut names: Vec<String>) -> String {
+pub fn some_of(mut names: Vec<String>) -> String {
     let more = names.len().saturating_sub(MOST_NAMES);
     if more == 0 {
         return names.join(", ");

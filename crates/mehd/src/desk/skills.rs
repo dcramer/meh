@@ -6,7 +6,7 @@ mod uncommitted;
 
 pub use crate::repository::{guide::skills_for, shared_skills};
 
-use self::{offered::OfRepository, uncommitted::UNCOMMITTED};
+use self::{offered::Offered, uncommitted::UNCOMMITTED};
 use super::{Desk, last_used};
 use crate::{
     adapter::skills::in_packs,
@@ -17,7 +17,10 @@ use crate::{
     repository::{self, ForAgents, Toward, for_agents, included_for_agents, included_in_a_new_one},
     words::say,
 };
-use meh_link::{api::for_worker, shared::State};
+use meh_link::{
+    api::{for_worker, order::GivenSkill},
+    shared::{SkillsFrom, State},
+};
 use meh_proto::{
     id::{ProjectId, ThreadId},
     skills::{Skill, pack_name},
@@ -46,23 +49,16 @@ pub struct Skills {
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Known {
-    in_use: BTreeMap<String, InUse>,
+    given: Vec<GivenSkill>,
     for_projects: BTreeMap<ProjectId, Vec<String>>,
     sources: BTreeMap<String, String>,
-}
-
-#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-struct InUse {
-    sum: String,
-    abouts: BTreeMap<String, String>,
 }
 
 impl Known {
     fn follow(&mut self, state: &State) {
         let its = |project| {
             let its = state.skills_for(project);
-            its.map(|(repository, _)| repository.to_owned()).collect()
+            its.map(str::to_owned).collect()
         };
         let all = state
             .projects
@@ -76,21 +72,23 @@ impl Known {
         self.sources = sources.collect();
     }
 
-    fn of(&self, project: ProjectId) -> Vec<OfRepository> {
+    fn of(&self, project: ProjectId) -> Vec<Offered> {
         let repositories = self.for_projects.get(&project).into_iter().flatten();
-        let in_use = repositories.filter_map(|its| Some((its, self.in_use.get(its)?)));
-        let skills = in_use.flat_map(|(repository, its)| {
-            let source = self.sources.get(repository).cloned();
-            let source = source.unwrap_or_else(|| pack_name(repository));
-            its.abouts.iter().map(move |(name, about)| OfRepository {
-                repository: repository.clone(),
-                source: source.clone(),
-                sum: its.sum.clone(),
-                name: name.clone(),
-                about: about.clone(),
-            })
+        let skills = repositories.flat_map(|repository| {
+            let label = self.sources.get(repository).cloned();
+            let label = label.unwrap_or_else(|| pack_name(repository));
+            self.from(SkillsFrom::Repository(repository.clone()))
+                .map(move |is| Offered {
+                    label: label.clone(),
+                    serving: None,
+                    is: is.clone(),
+                })
         });
         skills.collect()
+    }
+
+    fn from(&self, from: SkillsFrom) -> impl Iterator<Item = &GivenSkill> {
+        self.given.iter().filter(move |its| its.from == from)
     }
 }
 
@@ -166,19 +164,9 @@ impl Desk {
         }
     }
 
-    pub(super) fn use_skills(
-        &self,
-        packs: BTreeMap<String, String>,
-        mut abouts: BTreeMap<String, BTreeMap<String, String>>,
-    ) {
-        let packs = packs.into_iter().filter(|(_, sum)| is_a_sum(sum));
-        let in_use = packs.map(|(repository, sum)| {
-            let mut abouts = abouts.remove(&repository).unwrap_or_default();
-            abouts.retain(|name, _| is_a_name(name));
-            (repository, InUse { sum, abouts })
-        });
-        let in_use = in_use.collect();
-        self.know_skills(|known| known.in_use = in_use);
+    pub(super) fn use_skills(&self, mut given: Vec<GivenSkill>) {
+        given.retain(|its| is_a_name(&its.name) && is_a_sum(&its.sum));
+        self.know_skills(|known| known.given = given);
     }
 
     pub(super) fn follow_skills(&self, state: &State) {
@@ -186,7 +174,7 @@ impl Desk {
     }
 
     pub(super) async fn forget_skills(&self) -> io::Result<()> {
-        self.forget_served()?;
+        self.forget_served().await?;
         self.0.skills.forget_unused().await
     }
 
@@ -351,7 +339,6 @@ impl Desk {
 mod tests {
     use super::*;
     use meh_link::shared::{Project, Skills as FromRepository};
-    use meh_proto::skills::Picked;
 
     #[test]
     fn two_that_look_alike_are_told_apart_also_when_nothing_was_heard_yet() {
@@ -360,23 +347,22 @@ mod tests {
         state.projects.insert(project, Project::default());
         let mut known = Known::default();
         for repository in ["acme/a-b", "acme/a_b"] {
-            let its = FromRepository {
-                picked: Picked::All,
-                group: None,
-            };
-            state.skills.insert(repository.into(), its);
-            let abouts = [("ship".to_owned(), String::new())].into();
-            let its = InUse {
-                abouts,
-                ..InUse::default()
-            };
-            known.in_use.insert(repository.into(), its);
+            state
+                .skills
+                .insert(repository.into(), FromRepository::default());
+            known.given.push(GivenSkill {
+                from: SkillsFrom::Repository(repository.into()),
+                id: "ship".into(),
+                name: "ship".into(),
+                about: String::new(),
+                sum: sum_of(repository.as_bytes()),
+            });
         }
         known.follow(&state);
         let saved = serde_json::to_string(&known).unwrap();
         let after_a_restart: Known = serde_json::from_str(&saved).unwrap();
         let all = after_a_restart.of(project).into_iter();
-        let sources: Vec<_> = all.map(|its| its.source).collect();
+        let sources: Vec<_> = all.map(|its| its.label).collect();
         assert_eq!(sources, ["acme-a-b", "acme-a-b-2"]);
     }
 

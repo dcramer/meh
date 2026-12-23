@@ -205,7 +205,7 @@ async fn skills_have_their_full_names_as_the_gateway_gives_them() {
     let names: Vec<_> = names.collect();
     assert_eq!(
         names,
-        ["acme-skills:review-pr", "acme-skills:release-notes"]
+        ["acme-skills:release-notes", "acme-skills:review-pr"]
     );
 }
 

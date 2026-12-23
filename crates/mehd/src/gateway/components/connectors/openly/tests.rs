@@ -2,11 +2,9 @@ use super::*;
 use crate::{
     gateway::{
         bench::{Adds, Bench, Laptop, Worker, connector, project},
-        components::connectors::{
-            copies,
-            requests::sign_out,
-            skills::{get_connector_skill, turn_connector_skill},
-            trying,
+        components::{
+            connectors::{requests::sign_out, skills::has_skills, trying},
+            skills::tests::{comes, given, reads, turns},
         },
     },
     mcp::skills::tests::resource,
@@ -20,13 +18,11 @@ use axum::{
 use meh_link::{
     api::{
         Scope,
-        connector_skills::{
-            Difference, FileToReview, GetConnectorSkill, Standing, TurnConnectorSkill,
-        },
         connectors::{SignOut, WayIn},
-        order::What,
+        order::{GivenSkill, What},
+        skill_sources::{Review, SkillIsNow, SourceSkill},
     },
-    shared::State as Settings,
+    shared::SkillsFrom,
 };
 use meh_proto::id::ProjectId;
 use serde_json::Value;
@@ -108,19 +104,22 @@ fn answers(says: &Shared, headers: &HeaderMap, asked: &Value) -> Response {
 struct Shop {
     bench: Bench,
     laptop: Laptop,
+    worker: Worker,
     says: Shared,
     url: String,
     project: ProjectId,
 }
 
-fn names_on(told: &Settings) -> Vec<String> {
-    let all = told.agreed_skills.get(&whose()).into_iter().flatten();
-    let on = all.filter(|(_, its)| its.is_on());
-    on.map(|(_, its)| its.name.clone()).collect()
+fn names(told: &[GivenSkill]) -> Vec<&str> {
+    told.iter().map(|its| &*its.name).collect()
 }
 
 fn whose() -> Whose {
     connector().into()
+}
+
+fn from() -> SkillsFrom {
+    SkillsFrom::Connector(whose())
 }
 
 impl Shop {
@@ -136,9 +135,11 @@ impl Shop {
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         let bench = Bench::new();
         let laptop = Laptop::joins(&bench.gateway);
+        let worker = Worker::joins(&bench.gateway, 2);
         let shop = Self {
             bench,
             laptop,
+            worker,
             says,
             url: format!("http://0.0.0.0:{port}/mcp"),
             project: ProjectId::made_at(1),
@@ -154,7 +155,7 @@ impl Shop {
         gateway.set(Adds::Connector { id, name, server }).unwrap();
         drop(tokio::spawn(gateway.clone().works()));
         shop.signs_in().await;
-        shop.agrees_to_all();
+        shop.approves_all().await;
         shop
     }
 
@@ -199,29 +200,19 @@ impl Shop {
             .unwrap();
     }
 
-    fn agrees_to_all(&self) {
-        let gateway = &self.bench.gateway;
-        let all = gateway.index().connectors[&connector()].skills.clone();
-        assert_eq!(all.len(), 2);
-        gateway
-            .with(|core| {
-                core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-                    step.edit(|state| {
-                        for its in all {
-                            let agreed = AgreedSkill {
-                                name: its.name,
-                                sums: its.sum.into_iter().collect(),
-                                ..AgreedSkill::default()
-                            };
-                            let mine = state.agreed_skills.entry(whose()).or_default();
-                            mine.insert(its.uri, agreed);
-                        }
-                        Ok(())
-                    })
-                })
-            })
-            .unwrap();
-        assert_eq!(self.offered(), ["billing", "refunds"]);
+    async fn approves_all(&self) {
+        let has_both = |all: &Vec<SourceSkill>| all.len() == 2;
+        let all = meh_testing::until(async || self.shown(), has_both).await;
+        let from = from();
+        for its in all {
+            let approved = turns(&self.bench.gateway, &from, &its.id, its.sum.as_deref());
+            approved.await.unwrap();
+        }
+        self.gives(BOTH).await;
+    }
+
+    async fn gives(&self, wanted: &[&str]) {
+        meh_testing::until(async || self.offered(), |names| *names == wanted).await;
     }
 
     async fn signs_out(&self) {
@@ -232,10 +223,10 @@ impl Shop {
         self.until_asked().await;
     }
 
-    async fn tells(&self, worker: &mut Worker, wanted: &[&str]) {
+    async fn tells(&mut self, wanted: &[&str]) {
         loop {
-            if let What::State(told) = worker.next_order().await.what
-                && names_on(&told.state) == wanted
+            if let What::Skills(told) = self.worker.next_order().await.what
+                && names(&told.skills) == wanted
             {
                 return;
             }
@@ -249,17 +240,8 @@ impl Shop {
         let _ = asking.ends().await;
     }
 
-    fn told(&self) -> Settings {
-        let mut state = self.bench.gateway.index().state;
-        self.bench.gateway.with(|core| {
-            let view = core.view();
-            state.leave_out_skills_unless(|whose| serving::is_let_in(&view, whose));
-        });
-        state
-    }
-
     fn offered(&self) -> Vec<String> {
-        names_on(&self.told())
+        given(&self.bench.gateway, self.worker.id)
     }
 
     fn way_in(&self) -> WayIn {
@@ -267,32 +249,40 @@ impl Shop {
         index.connectors[&connector()].way_in.clone()
     }
 
-    fn shown(&self) -> Vec<(String, Standing)> {
+    fn shown(&self) -> Vec<SourceSkill> {
         let index = self.bench.gateway.index();
-        let all = index.connectors[&connector()].skills.iter();
-        all.map(|its| (its.name.clone(), its.standing)).collect()
+        let source = index.skill_source(&from()).cloned();
+        source.map(|its| its.skills).unwrap_or_default()
+    }
+
+    fn skill(&self, name: &str) -> SourceSkill {
+        let mut all = self.shown().into_iter();
+        all.find(|its| its.name == name).unwrap()
+    }
+
+    fn mark(&self) -> Option<String> {
+        let gateway = &self.bench.gateway;
+        gateway.with(|core| has_skills(&core.view(), whose()).unwrap().mark)
     }
 }
 
-const NOTHING: [&str; 0] = [];
+const NOTHING: &[&str] = &[];
+const BOTH: &[&str] = &["billing", "refunds"];
 
 #[tokio::test]
 async fn one_that_wants_a_sign_in_gives_no_skills_until_you_are_signed_in_again() {
-    let shop = Shop::signed_in().await;
-    let mut worker = Worker::joins(&shop.bench.gateway, 2);
-    let all = ["billing", "refunds"];
-    shop.tells(&mut worker, &all).await;
+    let mut shop = Shop::signed_in().await;
+    shop.tells(BOTH).await;
     shop.says.lock().unwrap().lets_nobody_in = true;
     shop.signs_out().await;
-    shop.tells(&mut worker, &[]).await;
+    shop.tells(NOTHING).await;
     assert!(shop.says.lock().unwrap().asked > 0);
     assert_eq!(shop.way_in(), WayIn::SignedOut);
     assert_eq!(shop.offered(), NOTHING);
     let trouble = &shop.bench.gateway.index().connectors[&connector()].trouble;
     assert!(trouble.is_empty(), "{trouble:?}");
     shop.signs_in().await;
-    assert_eq!(shop.offered(), all);
-    shop.tells(&mut worker, &all).await;
+    shop.tells(BOTH).await;
 }
 
 #[tokio::test]
@@ -300,33 +290,41 @@ async fn one_that_lets_anybody_in_goes_on_with_what_it_gives_them() {
     let shop = Shop::signed_in().await;
     shop.signs_out().await;
     assert_eq!(shop.way_in(), WayIn::Nothing);
-    assert_eq!(shop.offered(), ["refunds"]);
-    assert_eq!(shop.shown(), [("refunds".to_owned(), Standing::On)]);
-    serving::look_again(&shop.bench.gateway, whose())
-        .await
-        .unwrap();
-    assert_eq!(shop.offered(), ["refunds"]);
+    shop.gives(&["refunds"]).await;
+    let looked = serving::look_again(&shop.bench.gateway, whose());
+    looked.await.unwrap();
+    shop.gives(&["refunds"]).await;
 
     shop.signs_in().await;
-    assert_eq!(
-        shop.offered(),
-        ["billing", "refunds"],
-        "nobody has to look again"
-    );
+    shop.gives(BOTH).await;
     shop.signs_out().await;
-    assert_eq!(shop.offered(), ["refunds"]);
+    shop.gives(&["refunds"]).await;
 }
 
 #[tokio::test]
-async fn a_skill_that_says_something_else_to_anybody_is_off_and_the_approved_one_is_kept() {
+async fn another_sign_in_gets_the_skills_back_once_its_files_are_the_same() {
+    let shop = Shop::signed_in().await;
+    shop.signs_out().await;
+    shop.gives(&["refunds"]).await;
+    shop.has_a_session_with(u64::MAX, Some("refresh"), 2);
+    let looked = serving::look_again(&shop.bench.gateway, whose());
+    looked.await.unwrap();
+    shop.gives(BOTH).await;
+}
+
+#[tokio::test]
+async fn a_skill_that_says_something_else_to_anybody_is_off_and_the_approved_one_comes_back() {
     let shop = Shop::signed_in().await;
     shop.says.lock().unwrap().lists_billing = true;
     shop.signs_out().await;
-    assert_eq!(shop.offered(), ["refunds"]);
-    let shown = [("billing", Standing::Off), ("refunds", Standing::On)];
-    assert_eq!(shop.shown(), shown.map(|(name, is)| (name.to_owned(), is)));
+    shop.gives(&["refunds"]).await;
+    let billing = async || shop.skill("billing");
+    let is_off = |its: &SourceSkill| {
+        its.is == SkillIsNow::Off && matches!(its.review, Some(Review::Again { .. }))
+    };
+    meh_testing::until(billing, is_off).await;
     shop.signs_in().await;
-    assert_eq!(shop.offered(), ["billing", "refunds"]);
+    shop.gives(BOTH).await;
 }
 
 #[tokio::test]
@@ -335,141 +333,57 @@ async fn one_skill_that_cant_be_checked_doesnt_keep_the_others_from_anybody() {
     shop.says.lock().unwrap().has_a_live_billing = true;
     shop.signs_out().await;
     assert_eq!(shop.way_in(), WayIn::Nothing);
-    assert_eq!(shop.offered(), ["refunds"]);
-}
-
-#[tokio::test]
-async fn saying_no_to_what_anybody_gets_keeps_the_yes_from_before() {
-    let shop = Shop::signed_in().await;
-    shop.says.lock().unwrap().lists_billing = true;
-    shop.signs_out().await;
-    let gateway = &shop.bench.gateway;
-    let caller = || gateway.lets_in(shop.laptop.id, &[Scope::Admin]).unwrap();
-    let asked = GetConnectorSkill {
-        connector: whose(),
-        uri: BILLING.into(),
-    };
-    let its = get_connector_skill(gateway.clone(), caller(), asked).await;
-    let its = its.unwrap();
-    let is_plain = |file: &FileToReview| file.since_last_time == Difference::Nothing;
-    assert!(
-        its.files.iter().all(is_plain),
-        "nobody said yes to this one"
-    );
-    for agreed_to in [Some(its.sum), None] {
-        let asked = TurnConnectorSkill {
-            connector: whose(),
-            uri: BILLING.into(),
-            agreed_to,
-        };
-        let turned = turn_connector_skill(gateway.clone(), caller(), asked);
-        turned.await.unwrap();
-    }
-    assert_eq!(shop.offered(), ["refunds"]);
-    shop.signs_in().await;
-    assert_eq!(shop.offered(), ["billing", "refunds"]);
+    shop.gives(&["refunds"]).await;
 }
 
 #[tokio::test]
 async fn one_that_lists_a_skill_but_doesnt_give_it_to_anybody_doesnt_offer_it() {
-    for method in ["skills/get", "resources/read"] {
-        let shop = Shop::signed_in().await;
-        shop.says.lock().unwrap().refuses = Some(method);
-        shop.signs_out().await;
-        assert_eq!(shop.way_in(), WayIn::Nothing, "{method}");
-        assert_eq!(shop.offered(), NOTHING, "{method}");
-        shop.signs_in().await;
-        assert_eq!(shop.offered(), ["billing", "refunds"], "{method}");
-    }
-}
-
-#[tokio::test]
-async fn a_copy_from_the_account_is_of_no_use_once_its_signed_out() {
     let shop = Shop::signed_in().await;
-    let gateway = &shop.bench.gateway;
-    let sum = gateway.index().state.agreed_skills[&whose()][REFUNDS]
-        .sums
-        .first()
-        .cloned();
-    let sum = sum.unwrap();
-    let has_a_copy = async || {
-        let kept_as = copies::agreed_as(whose(), &sum);
-        copies::written(gateway, whose(), (&kept_as, &sum))
-            .await
-            .is_some()
-    };
-    meh_testing::until(has_a_copy, |has| *has).await;
     shop.says.lock().unwrap().refuses = Some("resources/read");
     shop.signs_out().await;
-    assert!(has_a_copy().await, "it comes back with the sign-in");
-    let caller = || gateway.lets_in(shop.laptop.id, &[Scope::Admin]).unwrap();
-    let (connector, uri) = (whose(), REFUNDS.to_owned());
-    let asked = GetConnectorSkill { connector, uri };
-    assert!(
-        get_connector_skill(gateway.clone(), caller(), asked)
-            .await
-            .is_err()
-    );
-    let asked = TurnConnectorSkill {
-        connector,
-        uri: REFUNDS.into(),
-        agreed_to: Some(sum.clone()),
-    };
-    assert!(
-        turn_connector_skill(gateway.clone(), caller(), asked)
-            .await
-            .is_err()
-    );
+    assert_eq!(shop.way_in(), WayIn::Nothing);
+    let refunds = async || shop.skill("refunds");
+    meh_testing::until(refunds, |its| its.is != SkillIsNow::On).await;
+    let read = reads(&shop.bench.gateway, &from(), REFUNDS).await;
+    assert!(read.is_err(), "a copy from the account is of no use now");
     assert_eq!(shop.offered(), NOTHING);
+    shop.signs_in().await;
+    shop.gives(BOTH).await;
 }
 
 #[tokio::test]
 async fn skills_stay_while_a_sign_in_waits_to_be_renewed() {
-    let shop = Shop::signed_in().await;
-    let mut worker = Worker::joins(&shop.bench.gateway, 2);
-    shop.tells(&mut worker, &["billing", "refunds"]).await;
+    let mut shop = Shop::signed_in().await;
+    shop.tells(BOTH).await;
     shop.has_a_session(1);
-    let gateway = &shop.bench.gateway;
-    let gives = || gateway.with(|core| serving::gives_skills(&core.view(), whose()));
-    assert!(gives());
-    assert_eq!(shop.offered(), ["billing", "refunds"]);
+    assert!(shop.mark().is_some());
+    assert_eq!(shop.offered(), BOTH);
     shop.has_a_session_with(1, None, 1);
-    shop.tells(&mut worker, &[]).await;
-    assert!(!gives(), "nothing brings that sign-in back");
+    shop.tells(NOTHING).await;
+    assert_eq!(shop.mark(), None, "nothing brings that sign-in back");
     assert_eq!(shop.offered(), NOTHING);
 }
 
 #[tokio::test]
-async fn a_version_that_waits_only_counts_for_the_sign_in_that_fetched_it() {
+async fn what_was_approved_only_counts_for_the_sign_in_it_came_with() {
     let shop = Shop::signed_in().await;
-    let kept_as = || {
-        let gateway = &shop.bench.gateway;
-        gateway.with(|core| copies::pending_as(&core.view(), whose(), "sum"))
-    };
-    let yours = kept_as();
+    let yours = shop.mark();
     shop.has_a_session(2);
-    assert_eq!(kept_as(), yours, "it was only renewed");
+    assert_eq!(shop.mark(), yours, "it was only renewed");
     shop.has_a_session_with(u64::MAX, Some("refresh"), 2);
-    let anothers = kept_as();
+    let anothers = shop.mark();
     assert_ne!(anothers, yours);
     shop.has_a_session_with(u64::MAX, Some("refresh"), None);
-    let undated = kept_as();
+    let undated = shop.mark();
     shop.signs_out().await;
-    assert!(
-        ![yours, anothers, undated].contains(&kept_as()),
-        "it's nobody's"
-    );
+    let nobodys = shop.mark();
+    assert!(nobodys.is_some());
+    assert!(![yours, anothers, undated].contains(&nobodys));
 }
 
 #[tokio::test]
 async fn one_that_cant_say_what_anybody_gets_stays_signed_out() {
-    for method in [
-        "initialize",
-        "tools/list",
-        "skills/list",
-        "skills/get",
-        "resources/read",
-    ] {
+    for method in ["initialize", "tools/list", "skills/list"] {
         let shop = Shop::signed_in().await;
         shop.says.lock().unwrap().fails = Some(method);
         shop.signs_out().await;
@@ -478,7 +392,30 @@ async fn one_that_cant_say_what_anybody_gets_stays_signed_out() {
         shop.says.lock().unwrap().fails = None;
         shop.until_asked().await;
         assert_eq!(shop.way_in(), WayIn::Nothing, "it can be checked again");
-        assert_eq!(shop.offered(), ["refunds"], "{method}");
+        shop.gives(&["refunds"]).await;
+    }
+}
+
+#[tokio::test]
+async fn a_skill_that_cant_be_had_from_it_for_now_waits_and_isnt_given_up() {
+    for (method, cant_be_had, given) in [
+        ("skills/get", "billing", &["refunds"][..]),
+        ("resources/read", "refunds", NOTHING),
+    ] {
+        let shop = Shop::signed_in().await;
+        shop.says.lock().unwrap().fails = Some(method);
+        shop.signs_out().await;
+        assert_eq!(shop.way_in(), WayIn::Nothing, "{method}");
+        shop.gives(given).await;
+        comes(&shop.bench.gateway, &from()).await;
+        let its = shop.skill(cant_be_had);
+        assert_eq!((its.is, its.review), (SkillIsNow::Coming, None), "{method}");
+        shop.says.lock().unwrap().fails = None;
+        serving::look_again(&shop.bench.gateway, whose())
+            .await
+            .unwrap();
+        comes(&shop.bench.gateway, &from()).await;
+        shop.gives(&["refunds"]).await;
     }
 }
 
@@ -496,7 +433,7 @@ async fn one_that_was_signed_out_before_is_asked_when_the_gateway_starts() {
     let asked = async || shop.says.lock().unwrap().asked;
     meh_testing::until(asked, |asked| *asked > before).await;
     shop.until_asked().await;
-    assert_eq!(shop.offered(), ["refunds"]);
+    shop.gives(&["refunds"]).await;
 }
 
 #[tokio::test]
@@ -512,5 +449,5 @@ async fn a_sign_in_that_comes_first_wins() {
     shop.signs_in().await;
     goes_on(gateway, connector(), asked, found).unwrap();
     assert!(matches!(shop.way_in(), WayIn::SignedIn { .. }));
-    assert_eq!(shop.offered(), ["billing", "refunds"]);
+    shop.gives(BOTH).await;
 }

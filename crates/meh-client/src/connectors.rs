@@ -1,6 +1,5 @@
 mod page;
 mod query;
-mod skills;
 mod source;
 pub mod tools;
 mod way_in;
@@ -24,7 +23,6 @@ use meh_proto::{
 };
 pub use page::{FailedOn, failed_on, scopes};
 pub use query::{OffersFor, page_of, tools_of};
-pub use skills::{Files, Skill, Skills, ToReview};
 pub use source::{Source, by_source};
 pub use way_in::{Act, WayIn};
 use way_in::{CANT_SIGN_IN, cant_sign_in, in_the_menu, way_in};
@@ -49,7 +47,6 @@ pub struct Row {
     pub has_answered: bool,
     pub is_being_tried: bool,
     pub page: String,
-    pub skills: Skills,
 }
 
 pub(crate) const EXPIRED: &str = "Expired";
@@ -230,10 +227,6 @@ fn drawn(index: &Index, id: Whose, connector: &Connector, account: Option<&Accou
         site: state.site,
         known_as: state.known_as,
         page: state.page,
-        skills: Skills {
-            has_more: state.has_more_skills,
-            ..Skills::of(id, &connector.name, state.skills)
-        },
         way_in,
     }
 }
@@ -381,7 +374,6 @@ impl JustAdded {
             has_answered: false,
             is_being_tried: true,
             page: String::new(),
-            skills: Skills::default(),
         })
     }
 }

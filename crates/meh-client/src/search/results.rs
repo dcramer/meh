@@ -293,8 +293,9 @@ fn places_named(index: &Index, read: &Typed, pages: &Pages) -> Vec<Match> {
     let devices = devices.map(|id| (Place::Device(id), "Device", ""));
     let connectors = state.connectors.keys().copied();
     let connectors = connectors.map(|id| (Place::Connector(id), "Connector", ""));
-    let skills = skills::repositories(index).into_iter();
-    let skills = skills.map(|it| (Place::Skills(it.id), "Skills", ""));
+    let skills = skills::sources(index).into_iter();
+    let skills = skills.filter(|it| it.repository().is_some());
+    let skills = skills.map(|it| (Place::Skills(it.source_mark()), "Skills", ""));
     let profiles = state.once_for_each_key();
     let profiles = profiles.map(|(id, _)| (Place::Profile(*id), "Profile", "limits usage"));
     let all = chat.into_iter().chain(projects).chain(doing).map(plain);
@@ -342,7 +343,7 @@ pub(super) fn name(index: &Index, place: Place) -> String {
             let page = ours.as_ref().and_then(Ours::page_of_its_account);
             named(page.map(|page| &page.name))
         }
-        Place::Skills(id) => named(skills::repository(index, id).map(|its| its.name).as_ref()),
+        Place::Skills(mark) => named(skills::marked(index, mark).map(|its| its.is.name).as_ref()),
     }
 }
 

@@ -209,9 +209,10 @@ fn orders() -> Vec<Value> {
         json!({"what": "moved", "to": moved()}),
         json!({"what": "pr", "pr": pr()}),
         json!({"what": "found_pr", "thread": T, "pr": pr()}),
-        json!({"what": "skills", "packs": {"acme/skills": "0f"}}),
-        json!({"what": "skills", "packs": {"acme/skills": "0f"},
-            "skills": {"acme/skills": {"ship": "Ships it"}}}),
+        json!({"what": "skills", "skills": [{"from": "acme/skills", "id": "ship",
+            "name": "ship", "about": "Ships it", "sum": "0f"}]}),
+        json!({"what": "copy_of_skill", "connector": T, "uri": "skill://ship/SKILL.md",
+            "sum": "0f", "lent": {}}),
         json!({"what": "start", "start": start(), "from": commits()}),
         json!({"what": "start", "start": start()}),
         json!({"what": "read", "thread": T, "after": 1, "limit": 2}),
@@ -422,7 +423,7 @@ fn how_a_connector_is_reads_the_same_and_what_a_newer_gateway_adds_is_skipped() 
         "leads_to": {"type": "host", "is": "linear.app"},
         "site": "linear.app", "known_as": "Linear", "trouble": [trouble],
         "may_still_be_live": false, "has_answered": true, "is_being_tried": false, "page": "a",
-        "also": [T], "skills": [], "has_more_skills": false});
+        "also": [T]});
     same::<ConnectorState>(&state);
     same::<News>(&json!({"news": "connector", "connector": T, "state": state}));
     same::<News>(&json!({"news": "connector", "connector": T, "state": null}));

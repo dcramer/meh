@@ -10,13 +10,12 @@ use crate::{
 };
 use meh_link::{
     api::{
-        AgentFailure, AgentVersion, KnownSkill, KnownSkills, NewestAgent, NextAgent, Report, Scope,
-        WorkerInfo,
-        connector_skills::{ConnectorSkill, Standing},
+        AgentFailure, AgentVersion, NewestAgent, NextAgent, Report, Scope, WorkerInfo,
         connectors::{Act, ConnectorState, WayIn},
         extensions::{ExtensionOn, ExtensionState, RunsOn},
         members::Question,
-        settings::{Change, Pick},
+        settings::Change,
+        skill_sources::{Review, SkillSource, SourceSkill, ToReview},
         todos::PutOff,
         updates::{NewVersion, Of, Stage, Underway, Updates},
     },
@@ -701,41 +700,49 @@ fn an_extension_thats_ready_elsewhere_is_listed_only_for_a_device_picked_by_name
     assert_eq!(is(ExtensionOn::NotChosen, only_the_laptop, false), []);
 }
 
+fn one_with(id: &str, review: Option<Review>) -> SourceSkill {
+    SourceSkill {
+        id: id.to_owned(),
+        name: id.to_owned(),
+        review,
+        ..SourceSkill::default()
+    }
+}
+
 #[test]
-fn a_connectors_skills_are_listed_once_they_changed() {
+fn a_source_of_skills_is_listed_while_it_needs_a_review() {
     let home = Home::new();
-    let connector = ConnectorId::made_at(1);
-    let is_so = |standing: Standing, newer_ms: Option<u64>| {
-        let skill = ConnectorSkill {
-            uri: "skill://triage".into(),
-            name: "triage".into(),
-            about: String::new(),
-            standing,
-            newer_ms,
-            sum: None,
-        };
-        let state = ConnectorState {
-            skills: vec![skill],
-            ..ConnectorState::default()
-        };
-        let state = Some(Box::new(state));
-        home.shows(News::Connector { connector, state })
-    };
+    let from = SkillsFrom::Connector(ConnectorId::made_at(1).into());
     let what = What::Skills {
-        skills_of: connector.into(),
+        skills_from: from.as_mark(),
     };
-    let is = |standing| is_so(standing, None);
-    assert_eq!(is(Standing::On), []);
-    assert_eq!(is_so(Standing::On, Some(1)), [(what, false)]);
-    assert_eq!(is(Standing::Changed { since_ms: 1 }), [(what, false)]);
+    let needs = |review: Option<Review>, waits_since_ms: u64| {
+        let source = SkillSource {
+            from: from.clone(),
+            name: "Tracker".into(),
+            is_trusted: false,
+            takes_all: false,
+            skills: vec![one_with("triage", review.clone())],
+            has_more: false,
+            review: review.map(|is| ToReview {
+                is,
+                first: "triage".into(),
+                count: 1,
+            }),
+            waits_since_ms,
+        };
+        let sources = vec![source];
+        home.shows(News::SkillSources { sources })
+    };
+    let changed = || Some(Review::HasChanged);
+    assert_eq!(needs(None, 0), []);
+    assert_eq!(needs(changed(), 1), [(what, false)]);
     home.puts_off_what(home.laptop.id, what).unwrap();
-    assert_eq!(is(Standing::Changed { since_ms: 1 }), [(what, true)]);
+    assert_eq!(needs(changed(), 1), [(what, true)]);
     let later = now_ms() + MINUTE_MS;
-    let another = Standing::Changed { since_ms: later };
-    assert_eq!(is(another), [(what, false)], "you haven't seen that one");
-    let is = |standing| is_so(standing, None);
-    assert_eq!(is(Standing::On), []);
-    assert_eq!(is_so(Standing::On, Some(1)), [(what, false)]);
+    let another = needs(changed(), later);
+    assert_eq!(another, [(what, false)], "you haven't seen that one");
+    assert_eq!(needs(None, later), []);
 }
 
 #[test]
@@ -748,9 +755,10 @@ fn a_skill_an_agent_wants_is_listed_until_somebody_answers_and_never_again() {
         group: None,
     };
     gateway.set(adds).unwrap();
-    let from = SkillsFrom::Repository(repository.clone());
-    let wanted_from = from.as_mark();
-    let what = What::WantedSkills { wanted_from };
+    let from = SkillsFrom::Repository(repository);
+    let what = What::Skills {
+        skills_from: from.as_mark(),
+    };
     let asks = |which: &str| {
         let mut core = gateway.core();
         let asked = core.save(While::ItsTheGateway, Keep::ForSure, |step| {
@@ -759,36 +767,38 @@ fn a_skill_an_agent_wants_is_listed_until_somebody_answers_and_never_again() {
         });
         asked.unwrap()
     };
-    let has = |names: &[&str]| {
-        let skill = |name: &&str| KnownSkill {
-            name: (*name).to_owned(),
-            ..KnownSkill::default()
+    let is_wanted = |which: &str| {
+        let wanted = gateway.index().state;
+        let review = wanted.wanted_skills().find_map(|(_, id, asked)| {
+            let since_ms = asked.at_ms;
+            (id == which).then_some(Review::Wanted { since_ms })
+        });
+        let source = SkillSource {
+            from: from.clone(),
+            name: "Acme/skills".into(),
+            is_trusted: false,
+            takes_all: false,
+            skills: vec![one_with(which, review.clone())],
+            has_more: false,
+            review: review.map(|is| ToReview {
+                is,
+                first: which.to_owned(),
+                count: 1,
+            }),
+            waits_since_ms: 0,
         };
-        let known = KnownSkills {
-            skills: names.iter().map(skill).collect(),
-            ..KnownSkills::default()
-        };
-        let skills = [(repository.clone(), known)].into();
-        home.shows(News::Skills { skills })
+        let sources = vec![source];
+        home.shows(News::SkillSources { sources })
     };
-    assert_eq!(has(&["ship", "test"]), []);
+    assert_eq!(is_wanted("ship"), []);
     assert_eq!(asks("ship"), AskedFor::TheFirstTime);
-    assert_eq!(has(&["ship", "test"]), [(what, false)]);
-    assert_eq!(has(&["test"]), [], "it's gone");
-    assert_eq!(has(&["ship", "test"]), [(what, false)]);
-
+    assert_eq!(is_wanted("ship"), [(what, false)]);
     home.puts_off_what(home.laptop.id, what).unwrap();
-    assert_eq!(has(&["ship", "test"]), []);
+    assert_eq!(is_wanted("ship"), []);
     assert_eq!(asks("ship"), AskedFor::Before);
-    assert_eq!(has(&["ship", "test"]), []);
+    assert_eq!(is_wanted("ship"), []);
     assert_eq!(asks("test"), AskedFor::TheFirstTime);
-    assert_eq!(has(&["ship", "test"]), [(what, false)], "that's another");
-    let turns_on = Change::Skills {
-        repository: repository.clone(),
-        pick: Pick::Also("test".into()),
-    };
-    gateway.set(turns_on).unwrap();
-    assert_eq!(has(&["ship", "test"]), []);
+    assert_eq!(is_wanted("test"), [(what, false)], "that's another");
 }
 
 #[test]

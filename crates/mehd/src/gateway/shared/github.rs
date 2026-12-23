@@ -335,12 +335,17 @@ impl GitHub {
             200 => Ok(reply),
             401 if is_signed_in => Err(SIGNED_OUT),
             403 | 429 if !is_signed_in || is_stopped() => Err(Trouble::Limited(NAME)),
-            400..500 if let Err(why) = token => Err(refused(format!(
-                "GitHub can't find that, or it's private. {why}"
-            ))),
-            400..500 => Err(refused(
-                "GitHub can't find that, or your account can't see it",
-            )),
+            429 => Err(Trouble::Limited(NAME)),
+            status @ 400..500 => {
+                let why = match token {
+                    Err(why) => format!("GitHub can't find that, or it's private. {why}"),
+                    Ok(_) => "GitHub can't find that, or your account can't see it".to_owned(),
+                };
+                Err(match status {
+                    404 | 410 | 422 => Trouble::NotFound(why),
+                    _ => refused(why),
+                })
+            }
             _ => Err(Trouble::Unreachable(NAME)),
         }
     }

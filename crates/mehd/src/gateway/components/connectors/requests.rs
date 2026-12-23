@@ -4,7 +4,7 @@ use super::{
     keys::{remove_connector_key, set_connector_key},
     offers::get_offers,
     serving,
-    skills::{get_connector_skill, get_connector_skill_file, is_there, turn_connector_skill},
+    skills::is_there,
     state::Known,
     tools_of,
     trying::{again, asks_if_its_open, try_connector},
@@ -28,9 +28,6 @@ pub fn routes() -> Routes {
     Routes::default()
         .on(get_connector)
         .on(get_connector_tools)
-        .on(get_connector_skill)
-        .on(get_connector_skill_file)
-        .on(turn_connector_skill)
         .on(add_connector)
         .on(get_offers)
         .on(set_connector_key)

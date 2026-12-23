@@ -2,9 +2,12 @@ use crate::{
     devices::{Percent, Shows},
     words,
 };
-use meh_link::api::{
-    Index,
-    updates::{Of, Stage, Updating},
+use meh_link::{
+    api::{
+        Index,
+        updates::{Of, Stage, Updating},
+    },
+    shared::SkillsFrom,
 };
 use meh_proto::{id::DeviceId, profile::Harness};
 use std::{collections::BTreeMap, fmt};
@@ -14,7 +17,7 @@ pub enum What {
     Device(DeviceId),
     Agent(Harness),
     Extension(String),
-    Skills(String),
+    Skills(SkillsFrom),
     App,
 }
 
@@ -38,7 +41,7 @@ impl fmt::Display for What {
             Self::Device(device) => write!(out, "{device}"),
             Self::Agent(agent) => write!(out, "agent-{}", agent.slug()),
             Self::Extension(extension) => write!(out, "extension-{extension}"),
-            Self::Skills(repository) => write!(out, "skills-{repository}"),
+            Self::Skills(from) => write!(out, "skills-{from}"),
             Self::App => write!(out, "app"),
         }
     }
@@ -159,10 +162,9 @@ fn agents(index: &Index) -> Vec<Row> {
     rows.collect()
 }
 
-pub(crate) fn repository_name(index: &Index, repository: &str) -> String {
-    let known = index.skills.get(repository).map(|its| its.name.clone());
-    let known = known.filter(|name| !name.is_empty());
-    known.unwrap_or_else(|| repository.to_owned())
+pub(crate) fn source_name(index: &Index, from: &SkillsFrom) -> String {
+    let known = index.skill_source(from).map(|its| its.name.clone());
+    known.unwrap_or_else(|| from.to_string())
 }
 
 fn all_of(index: &Index) -> Vec<Row> {
@@ -189,9 +191,9 @@ fn all_of(index: &Index) -> Vec<Row> {
                 let name = index.state.extension_name(extension);
                 others.push(Row::new(What::Extension(extension.clone()), &name, shows));
             }
-            Of::Skills { repository } => {
-                let name = repository_name(index, repository);
-                others.push(Row::new(What::Skills(repository.clone()), &name, shows));
+            Of::Skills { from } => {
+                let name = source_name(index, from);
+                others.push(Row::new(What::Skills(from.clone()), &name, shows));
             }
             Of::Agent { .. } | Of::Unknown => {}
         }
@@ -378,7 +380,7 @@ mod tests {
             ),
             (
                 Of::Skills {
-                    repository: "acme/skills".into(),
+                    from: SkillsFrom::Repository("acme/skills".into()),
                 },
                 Stage::Going,
             ),

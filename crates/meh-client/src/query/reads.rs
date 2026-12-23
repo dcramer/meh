@@ -4,8 +4,6 @@ use crate::{
     link::BoxFuture,
     provider_keys::{ends_of, what_models_depend_on},
 };
-use meh_link::api::connector_skills::GetConnectorSkill;
-use meh_link::api::connector_skills::GetConnectorSkillFile;
 use meh_link::api::devices::GetCloneFolders;
 use meh_link::api::devices::GetIndex;
 use meh_link::api::guide::GetGuideFile;
@@ -14,9 +12,9 @@ use meh_link::api::moving::CheckGateway;
 use meh_link::api::profiles::GetAccounts;
 use meh_link::api::projects::GetProjectOffers;
 use meh_link::api::projects::GetUnstarted;
+use meh_link::api::skill_sources::ReadSkill;
+use meh_link::api::skill_sources::ReadSkillFile;
 use meh_link::api::skills::GetProjectSkills;
-use meh_link::api::skills::GetSkill;
-use meh_link::api::skills::GetSkillFile;
 use meh_link::api::skills::GetThreadSkills;
 use meh_link::api::threads::GetThread;
 use meh_link::api::threads::ListEvents;
@@ -154,15 +152,13 @@ reads!(
     GetActivity,
     GetBuildPart,
     GetBuildsToJoin,
-    GetConnectorSkill,
-    GetConnectorSkillFile,
     GetGuideFile,
     GetGuidePart,
     GetIndex,
     GetOffers,
     GetProjectSkills,
-    GetSkill,
-    GetSkillFile,
+    ReadSkill,
+    ReadSkillFile,
     GetThread,
     GetThreadSkills,
     GetUnstarted,

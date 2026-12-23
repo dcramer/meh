@@ -127,7 +127,7 @@ impl State {
         }
     }
 
-    pub fn leaves_skill_off(&mut self, from: &SkillsFrom, which: &str) {
+    pub fn has_answered_for_skill(&mut self, from: &SkillsFrom, which: &str) {
         let asked = self.asked_skills.get_mut(from);
         if let Some(asked) = asked.and_then(|its| its.get_mut(which)) {
             asked.is_over = true;
@@ -137,19 +137,12 @@ impl State {
     pub fn addresses_of(&self, whose: Whose) -> BTreeSet<String> {
         let asked = self.asked_skills.get(&SkillsFrom::Connector(whose));
         let asked = asked.into_iter().flat_map(BTreeMap::keys).cloned();
-        let agreed = self.agreed_skills_of(whose).map(|(uri, _)| uri.to_owned());
-        asked.chain(agreed).collect()
+        asked.collect()
     }
 
     pub(super) fn settle_asked_skills(&mut self) {
         let mut all = std::mem::take(&mut self.asked_skills);
-        all.retain(|from, its| {
-            let is_there = self.has_source(from);
-            for (which, asked) in its.iter_mut() {
-                asked.is_over |= self.has_answered(from, which);
-            }
-            is_there
-        });
+        all.retain(|from, _| self.has_source(from));
         self.asked_skills = all;
     }
 
@@ -162,27 +155,13 @@ impl State {
             SkillsFrom::Repository(repository) => self.skills.contains_key(repository),
         }
     }
-
-    fn has_answered(&self, from: &SkillsFrom, which: &str) -> bool {
-        match from {
-            SkillsFrom::Connector(whose) => {
-                let agreed = self.agreed_skills.get(whose);
-                agreed.is_some_and(|its| its.contains_key(which))
-            }
-            SkillsFrom::Repository(repository) => {
-                let its = self.skills.get(repository);
-                its.is_some_and(|its| its.picked.has(which))
-            }
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::settings::{Change, Pick};
-    use crate::shared::{AgreedSkill, Connector, McpServer, Skills};
-    use meh_proto::{id::ConnectorId, skills::Picked};
+    use crate::shared::{Connector, McpServer, Skills};
+    use meh_proto::id::ConnectorId;
 
     fn repository() -> SkillsFrom {
         SkillsFrom::Repository("dana/skills".into())
@@ -190,11 +169,8 @@ mod tests {
 
     fn with_both() -> (State, Whose) {
         let mut state = State::default();
-        let nothing = Skills {
-            picked: Picked::default(),
-            group: None,
-        };
-        state.skills.insert("dana/skills".into(), nothing);
+        let skills = Skills::default();
+        state.skills.insert("dana/skills".into(), skills);
         let connector = Connector {
             name: "Acme".into(),
             server: McpServer::Http {
@@ -253,17 +229,9 @@ mod tests {
         );
         assert_eq!(wanted(&state).len(), 3);
 
-        let on = Picked::Only(["changelog".to_owned()].into());
-        state.skills.get_mut("dana/skills").unwrap().picked = on;
+        state.has_answered_for_skill(&repository(), "changelog");
         state.settle(6);
         assert_eq!(wanted(&state), ["skill://a/SKILL.md", "ship"]);
-        state.skills.get_mut("dana/skills").unwrap().picked = Picked::default();
-        state.settle(7);
-        assert_eq!(
-            wanted(&state),
-            ["skill://a/SKILL.md", "ship"],
-            "you said no"
-        );
         assert_eq!(
             asks(&mut state, repository(), "changelog"),
             AskedFor::Before
@@ -271,9 +239,7 @@ mod tests {
 
         state.stops_wanting_skills(repository().as_mark());
         assert_eq!(wanted(&state), ["skill://a/SKILL.md"]);
-        let agreed = [("skill://a/SKILL.md".to_owned(), AgreedSkill::default())];
-        state.agreed_skills.insert(whose, agreed.into());
-        state.settle(8);
+        state.has_answered_for_skill(&of_a_connector(), "skill://a/SKILL.md");
         assert!(wanted(&state).is_empty());
         assert_eq!(state.addresses_of(whose).len(), 1);
 
@@ -281,31 +247,6 @@ mod tests {
         state.connectors.clear();
         state.settle(9);
         assert!(state.asked_skills.is_empty());
-    }
-
-    #[test]
-    fn a_no_to_one_skill_leaves_the_others_waiting() {
-        let (mut state, _) = with_both();
-        for which in ["changelog", "ship"] {
-            state.asks_for_skill(repository(), which, 5);
-        }
-        let no = Change::Skills {
-            repository: "dana/skills".into(),
-            pick: Pick::LeaveOff("ship".into()),
-        };
-        state.show(&no, 6).unwrap();
-        assert_eq!(wanted(&state), ["changelog"]);
-        let again = state.asks_for_skill(repository(), "ship", 7);
-        assert_eq!(again, AskedFor::Before);
-
-        state.skills.get_mut("dana/skills").unwrap().picked = Picked::All;
-        state.show(&no, 8).unwrap();
-        let picked = &state.skills["dana/skills"].picked;
-        assert_eq!(
-            *picked,
-            Picked::All,
-            "somebody else said yes before it came"
-        );
     }
 
     #[test]

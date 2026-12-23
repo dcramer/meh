@@ -1,7 +1,6 @@
 use crate::{
     habitat::delete,
-    mcp::skills::Whole,
-    packs::{Pack, Saved},
+    packs::{Saved, copy::Copy},
 };
 use meh_link::api::mismatches::{MOST_FILES, Was};
 use std::{
@@ -10,7 +9,7 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
-    time::{Duration, SystemTime},
+    time::SystemTime,
 };
 
 const SUM: usize = 16;
@@ -47,59 +46,50 @@ impl Kept {
         let _ = fs::File::open(place).and_then(|file| file.set_modified(SystemTime::now()));
     }
 
-    fn read<T>(&self, sum: &str, read: impl Fn(&[u8], &str) -> io::Result<T>) -> Saved<T> {
+    pub fn copy(&self, sum: &str) -> Saved<Copy> {
         let place = self.0.join(sum);
-        let its = Saved::at(&place, |written| read(written, sum));
+        let its = Saved::at(&place, |written| Copy::read(written, sum));
         if matches!(its, Saved::AsItWas(_)) {
             Self::is_used(&place);
         }
         its
     }
 
-    pub fn pack(&self, sum: &str) -> Saved<Pack> {
-        self.read(sum, Pack::read)
-    }
-
-    pub fn whole(&self, sum: &str) -> Saved<Whole> {
-        self.read(sum, Whole::read)
-    }
-
-    pub fn keep_pack(&self, sum: &str, sent: &[u8]) -> io::Result<Pack> {
-        let pack = Pack::read(sent, sum)?;
+    pub fn keep(&self, sum: &str, sent: &[u8]) -> io::Result<Copy> {
+        let copy = Copy::read(sent, sum)?;
+        let _alone = no_other_changes();
         write_whole(&self.0.join(sum), sent, READ_NOT_RUN)?;
-        Ok(pack)
+        Ok(copy)
     }
 
-    pub fn keep_whole(&self, sum: &str, sent: &[u8]) -> io::Result<Whole> {
-        let whole = Whole::read(sent, sum)?;
-        write_whole(&self.0.join(sum), sent, READ_NOT_RUN)?;
-        Ok(whole)
-    }
-}
-
-pub fn forget_unused(folders: &[PathBuf], unused_for: Duration, most: u64) -> io::Result<()> {
-    let mut all = vec![];
-    for folder in folders {
-        for one in fs::read_dir(folder)? {
+    pub fn only(&self, given: &BTreeSet<String>, most: u64) -> io::Result<()> {
+        let _alone = no_other_changes();
+        let mut all = vec![];
+        for one in fs::read_dir(&self.0)? {
             let one = one?;
             let about = one.metadata()?;
-            let age = about.modified()?.elapsed().unwrap_or_default();
-            if age > unused_for {
-                delete_one(&one.path())?;
-            } else {
-                all.push((age, about.len(), one.path()));
+            let is_given = one
+                .file_name()
+                .to_str()
+                .is_some_and(|it| given.contains(it));
+            match is_given && about.is_file() {
+                true => {
+                    let age = about.modified()?.elapsed().unwrap_or_default();
+                    all.push((age, about.len(), one.path()));
+                }
+                false => delete_one(&one.path())?,
             }
         }
-    }
-    all.sort();
-    let mut kept = 0;
-    for (_, size, place) in all {
-        kept += size;
-        if kept > most {
-            delete_one(&place)?;
+        all.sort();
+        let mut kept = 0;
+        for (_, size, place) in all {
+            kept += size;
+            if kept > most {
+                delete_one(&place)?;
+            }
         }
+        Ok(())
     }
-    Ok(())
 }
 
 fn delete_one(place: &Path) -> io::Result<()> {
@@ -296,9 +286,11 @@ fn mode(about: &fs::Metadata) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mcp::skills::tests::{REFUNDS, whole};
-
-    const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+    use crate::{
+        mcp::skills::tests::REFUNDS,
+        packs::copy::{sum_of_all, tests::files},
+    };
+    use std::time::{Duration, SystemTime};
 
     #[test]
     fn what_an_agent_got_is_put_right_and_each_file_that_wasnt_is_told() {
@@ -423,37 +415,35 @@ mod tests {
     }
 
     #[test]
-    fn what_came_before_is_used_again_unless_it_was_changed_and_until_its_long_unused() {
+    fn a_copy_is_used_again_unless_it_was_changed_and_until_its_not_given_any_more() {
         let folder = meh_testing::Folder::new();
-        let place = folder.join("sentry");
+        let place = folder.join("copies");
         let kept = Kept::in_folder(place.clone()).unwrap();
-        let (sum, its) = whole();
-        assert_eq!(kept.whole(&sum), Saved::Lacks);
-        assert!(kept.keep_whole("another", &its.written().unwrap()).is_err());
-        kept.keep_whole(&sum, &its.written().unwrap()).unwrap();
-        assert_eq!(kept.whole(&sum), Saved::AsItWas(its.clone()));
-        write_whole(&place.join(&sum), b"Else.", READ_NOT_RUN).unwrap();
-        assert_eq!(kept.whole(&sum), Saved::Differs);
-        kept.keep_whole(&sum, &its.written().unwrap()).unwrap();
-
-        let left = || fs::read_dir(&place).unwrap().count();
-        let all = [place.clone()];
-        write_whole(&place.join("another"), b"Else.", READ_NOT_RUN).unwrap();
-        forget_unused(&all, DAY, u64::MAX).unwrap();
-        assert_eq!(left(), 2);
-        let used = |ago| {
-            let another = fs::File::open(place.join("another")).unwrap();
-            another.set_modified(SystemTime::now() - ago).unwrap();
+        let copy = |sheet: &str| {
+            let its = Copy::of(files(&[("SKILL.md", sheet, false)])).unwrap();
+            (sum_of_all(&its.sums()), its)
         };
-        used(DAY / 2);
-        let size = place.join(&sum).metadata().unwrap().len();
-        forget_unused(&all, DAY, size).unwrap();
-        assert_eq!(left(), 1, "there's only room for one");
-        write_whole(&place.join("another"), b"Else.", READ_NOT_RUN).unwrap();
-        used(DAY * 2);
-        forget_unused(&all, DAY, u64::MAX).unwrap();
-        assert_eq!(left(), 1);
-        let last = kept.whole(&sum);
-        assert_eq!(last, Saved::AsItWas(its), "what was used last stays");
+        let [(sum, its), (other, another)] = [copy(REFUNDS), copy("Else.")];
+        let sent = its.written().unwrap();
+        assert_eq!(kept.copy(&sum), Saved::Lacks);
+        assert!(kept.keep(&other, &sent).is_err());
+        assert_eq!(kept.keep(&sum, &sent).unwrap(), its);
+        assert_eq!(kept.copy(&sum), Saved::AsItWas(its.clone()));
+        write_whole(&place.join(&sum), b"Else.", READ_NOT_RUN).unwrap();
+        assert_eq!(kept.copy(&sum), Saved::Differs);
+        kept.keep(&sum, &sent).unwrap();
+
+        kept.keep(&other, &another.written().unwrap()).unwrap();
+        let both: BTreeSet<_> = [sum.clone(), other.clone()].into();
+        kept.only(&both, u64::MAX).unwrap();
+        assert_eq!(kept.copy(&other), Saved::AsItWas(another));
+        let long_ago = SystemTime::now() - Duration::from_secs(60);
+        let unused = fs::File::open(place.join(&other)).unwrap();
+        unused.set_modified(long_ago).unwrap();
+        kept.only(&both, sent.len() as u64).unwrap();
+        assert_eq!(kept.copy(&other), Saved::Lacks, "there's only room for one");
+        assert_eq!(kept.copy(&sum), Saved::AsItWas(its));
+        kept.only(&BTreeSet::new(), u64::MAX).unwrap();
+        assert_eq!(kept.copy(&sum), Saved::Lacks, "nobody may use it any more");
     }
 }

@@ -1,19 +1,19 @@
 use super::{Answer, LARGEST_ANSWER, Refusal, TOO_LARGE};
 use crate::{
-    packs::{NOT_TEXT, is_a_name, is_a_sum, stays_inside, sum_of},
+    packs::{
+        NOT_TEXT, Packed,
+        copy::{Copy, Sum, Sums, sum_of_all},
+        is_a_name, is_a_sum, stays_inside, sum_of,
+    },
     rpc,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use meh_link::{
-    build::{pack, unpack_at_most},
-    pairing::Bytes,
-};
+use meh_link::pairing::Bytes;
 use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    io,
     sync::Mutex,
     time::Duration,
 };
@@ -22,14 +22,11 @@ use tokio::time::{Instant, timeout_at};
 pub const SKILLS: &str = "io.modelcontextprotocol/skills";
 pub const LIST: &str = "skills/list";
 pub const GET: &str = "skills/get";
-const PART_OF_A_SUM: usize = 12;
-pub const DIFFERS: &str = "meh/skill_differs";
 pub const SHEET: &str = "SKILL.md";
 
 const MOST_PAGES: usize = 100;
 const MOST_FILES: usize = 512;
 const MOST_BYTES: u64 = 16 * 1024 * 1024;
-const LARGEST_WRITTEN: usize = 2 * MOST_BYTES as usize;
 const LONGEST_NAME: usize = 64;
 const SUM: usize = 6;
 const MOST_LISTED: usize = 100;
@@ -189,25 +186,22 @@ impl Served {
         files.collect()
     }
 
-    pub fn marks_of_files(&self) -> BTreeMap<String, String> {
-        let files = self.files().unwrap_or_default().into_iter();
-        let mark = |digest: &str| {
-            let sum = digest.rsplit(':').next().unwrap_or_default();
-            sum[..sum.len().min(PART_OF_A_SUM)].to_owned()
+    pub fn sums(&self) -> Option<Sums> {
+        let files = self.files().ok().filter(|files| !files.is_empty())?;
+        let sum = |file: File| {
+            let sum = file.is.digest.strip_prefix("sha256:").unwrap_or_default();
+            let sum = sum.to_owned();
+            let its = Sum {
+                sum,
+                is_program: false,
+            };
+            (file.path, its)
         };
-        files
-            .map(|file| (file.path, mark(&file.is.digest)))
-            .collect()
+        Some(files.into_iter().map(sum).collect())
     }
 
     pub fn sum(&self) -> Option<String> {
-        let Resources::Fixed(all) = &self.resources else {
-            return None;
-        };
-        let mut all: Vec<_> = all.iter().collect();
-        all.sort();
-        let what = (&self.uri, &self.frontmatter, all);
-        Some(sum_of(&serde_json::to_vec(&what).ok()?))
+        self.sums().map(|sums| sum_of_all(&sums))
     }
 
     pub fn file(&self, path: &str) -> Result<&Resource, String> {
@@ -254,16 +248,9 @@ impl Served {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Whole {
-    entry: Served,
-    files: BTreeMap<String, Bytes>,
-}
-
 #[derive(Debug)]
 pub enum NotWhole {
     IsAnother(String),
-    IsBroken(String),
     Because(Refusal),
 }
 
@@ -276,86 +263,38 @@ impl From<Refusal> for NotWhole {
 impl From<NotWhole> for String {
     fn from(why: NotWhole) -> Self {
         match why {
-            NotWhole::IsAnother(why) | NotWhole::IsBroken(why) => why,
+            NotWhole::IsAnother(why) => why,
             NotWhole::Because(why) => why.message,
         }
     }
 }
 
-impl Whole {
-    pub async fn fetch<F: Future<Output = Answer>>(
-        entry: &Served,
-        read: impl Fn(Value) -> F,
-    ) -> Result<Self, NotWhole> {
-        let files = entry.files().map_err(NotWhole::IsAnother)?;
-        let (left, got) = (Mutex::new(files.iter()), Mutex::new(BTreeMap::new()));
-        let one_by_one = async || {
-            loop {
-                let next = left.lock().unwrap().next();
-                let Some(file) = next else { return Ok(()) };
-                let isnt_it = |why| NotWhole::IsAnother(format!("{}: {why}", file.path));
-                let answer = match read(json!({"uri": file.is.uri})).await {
-                    Err(why) if isnt_there(&why) => return Err(isnt_it("it isn't there".into())),
-                    answer => answer?,
-                };
-                let content = entry.file_from(&file.path, &answer).map_err(isnt_it)?;
-                let mut got = got.lock().unwrap();
-                got.insert(file.path.clone(), Bytes(content));
-            }
-        };
-        tokio::try_join!(one_by_one(), one_by_one(), one_by_one(), one_by_one())?;
-        Ok(Self {
-            entry: entry.clone(),
-            files: got.into_inner().unwrap(),
-        })
-    }
-
-    pub fn written(&self) -> io::Result<Vec<u8>> {
-        pack(&serde_json::to_vec(self)?)
-    }
-
-    pub fn read(written: &[u8], sum: &str) -> io::Result<Self> {
-        let its: Self = serde_json::from_slice(&unpack_at_most(written, LARGEST_WRITTEN)?)?;
-        its.check(sum).map_err(io::Error::other)?;
-        Ok(its)
-    }
-
-    fn check(&self, sum: &str) -> Result<(), String> {
-        let entry = Served::read(serde_json::to_value(&self.entry).map_err(|e| e.to_string())?)?;
-        if entry.sum().as_deref() != Some(sum) {
-            return Err("it's another version".to_owned());
+pub async fn fetch<F: Future<Output = Answer>>(
+    entry: &Served,
+    read: impl Fn(Value) -> F,
+) -> Result<Copy, NotWhole> {
+    let files = entry.files().map_err(NotWhole::IsAnother)?;
+    let (left, got) = (Mutex::new(files.iter()), Mutex::new(BTreeMap::new()));
+    let one_by_one = async || {
+        loop {
+            let next = left.lock().unwrap().next();
+            let Some(file) = next else { return Ok(()) };
+            let isnt_it = |why| NotWhole::IsAnother(format!("{}: {why}", file.path));
+            let answer = match read(json!({"uri": file.is.uri})).await {
+                Err(why) if isnt_there(&why) => return Err(isnt_it("it isn't there".into())),
+                answer => answer?,
+            };
+            let content = entry.file_from(&file.path, &answer).map_err(isnt_it)?;
+            let packed = Packed {
+                is_program: false,
+                content: Bytes(content),
+            };
+            got.lock().unwrap().insert(file.path.clone(), packed);
         }
-        let files = entry.files()?;
-        if files.len() != self.files.len() {
-            return Err("it has other files than its server listed".to_owned());
-        }
-        files.iter().try_for_each(|file| {
-            let content = self.files.get(&file.path);
-            let content = content.ok_or_else(|| format!("it lacks {}", file.path))?;
-            entry.check(file.is, &content.0)
-        })
-    }
-
-    pub fn entry(&self) -> &Served {
-        &self.entry
-    }
-
-    pub fn is_at(&self, uri: &str) -> bool {
-        self.entry.uri == uri
-    }
-
-    pub fn files(&self) -> impl Iterator<Item = (&str, &[u8])> {
-        let files = self.files.iter();
-        files.map(|(path, content)| (path.as_str(), content.0.as_slice()))
-    }
-
-    pub fn file(&self, path: &str) -> Result<&[u8], String> {
-        let its = self
-            .files
-            .get(path)
-            .ok_or_else(|| format!("it has no {path}"))?;
-        Ok(&its.0)
-    }
+    };
+    tokio::try_join!(one_by_one(), one_by_one(), one_by_one(), one_by_one())?;
+    let files = got.into_inner().unwrap();
+    Copy::of(files).map_err(|error| NotWhole::IsAnother(error.to_string()))
 }
 
 fn is_the_same(written: &Value, listed: &Value) -> bool {
@@ -417,6 +356,13 @@ impl Found {
         Self {
             all,
             lacks_others: has_more,
+            ..Self::default()
+        }
+    }
+
+    pub fn none_of(addresses: BTreeSet<String>) -> Self {
+        Self {
+            gone: addresses,
             ..Self::default()
         }
     }
@@ -654,15 +600,6 @@ pub mod tests {
         })
     }
 
-    pub fn whole() -> (String, Whole) {
-        let entry = read("skill://refunds");
-        let files = [("SKILL.md", REFUNDS), ("more/a b.md", "More.")];
-        let files = files.map(|(path, text)| (path.to_owned(), Bytes(text.into())));
-        let sum = entry.sum().unwrap();
-        let files = files.into();
-        (sum, Whole { entry, files })
-    }
-
     fn read(root: &str) -> Served {
         Served::read(refunds(root)).unwrap()
     }
@@ -687,37 +624,19 @@ pub mod tests {
     }
 
     #[tokio::test]
-    async fn a_whole_skill_has_exactly_the_files_its_server_lists() {
-        let (sum, its) = whole();
-        let written = its.written().unwrap();
-        let again = Whole::read(&written, &sum).unwrap();
-        assert!(again.files().eq(its.files()));
-        assert_eq!(again.file("more/a b.md").unwrap(), b"More.");
-        assert!(again.file("more").is_err());
-        assert!(Whole::read(&written, "another").is_err());
-        assert!(Whole::read(&written[..written.len() / 2], &sum).is_err());
-
-        type Edit = fn(&mut BTreeMap<String, Bytes>);
-        let edits: [Edit; 3] = [
-            |files| drop(files.remove("more/a b.md")),
-            |files| drop(files.insert("../key".into(), Bytes(vec![]))),
-            |files| drop(files.insert("more/a b.md".into(), Bytes(b"Less.".into()))),
-        ];
-        for edit in edits {
-            let (_, mut its) = whole();
-            edit(&mut its.files);
-            assert!(Whole::read(&its.written().unwrap(), &sum).is_err());
-        }
-
+    async fn a_copy_has_exactly_the_files_its_server_lists() {
+        let entry = read("skill://refunds");
         let served = Files::with_refunds();
         let fetches = async || {
             let read = async |params| {
                 let asked = json!({"method": "resources/read", "params": params});
                 served.answer(&asked).ok_or_else(|| Refusal::from("busy"))
             };
-            Whole::fetch(&its.entry, read).await
+            fetch(&entry, read).await
         };
-        assert!(fetches().await.unwrap().files().eq(its.files()));
+        let copy = fetches().await.unwrap();
+        assert_eq!(Some(copy.sums()), entry.sums());
+        assert_eq!(copy.files()["more/a b.md"].content.0, b"More.");
         served.put("skill://refunds/more/a%20b.md", "Less.");
         assert!(matches!(fetches().await, Err(NotWhole::IsAnother(_))));
         served.has_none();
@@ -836,10 +755,9 @@ pub mod tests {
         let mut moved = refunds("skill://refunds");
         moved["resources"].as_array_mut().unwrap().reverse();
         assert_eq!(Served::read(moved).unwrap().sum(), its.sum());
-        let changes: [fn(&mut Value); 3] = [
+        let changes: [fn(&mut Value); 2] = [
             |its| its["resources"][1] = resource("skill://refunds/more/a%20b.md", "Else."),
             |its| drop(its["resources"].as_array_mut().unwrap().pop()),
-            |its| its["frontmatter"]["license"] = json!("MIT"),
         ];
         for change in changes {
             let mut changed = refunds("skill://refunds");

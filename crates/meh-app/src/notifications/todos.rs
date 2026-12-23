@@ -11,8 +11,7 @@ use crate::{
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
     sidebar::Page,
-    sign_ins,
-    skills::{self, Origin},
+    sign_ins, skills,
     todos::{self, Logo, Row},
 };
 use meh_link::{
@@ -128,35 +127,18 @@ impl Shell {
             What::Extension { .. } => {
                 self.go_from_the_bell(At::Settings(Page::Extensions), window, cx);
             }
-            What::Skills { skills_of } => self.review_skills(skills_of, window, cx),
-            What::WantedSkills { wanted_from } => {
-                let its = skills::wanted(&self.hub.read(cx).index, wanted_from);
-                if let Some(its) = its {
+            What::Skills { skills_from } => {
+                let its = skills::marked(&self.hub.read(cx).index, skills_from);
+                if let Some(first) = its.and_then(|its| its.first()) {
                     self.over = None;
-                    self.show_skill(its.first, None, window, cx);
+                    self.show_skill(first, None, window, cx);
                 }
-            }
-            What::RepositorySkills { .. } => {
-                let changed = todos::changed_repositories(&self.hub.read(cx).index);
-                let at = match &changed[..] {
-                    [only] => At::Skills(Origin::Repository(only.id)),
-                    _ => At::Settings(Page::Skills),
-                };
-                self.go_from_the_bell(at, window, cx);
             }
         }
     }
 
     fn has_a_page(&self, device: DeviceId, cx: &App) -> bool {
         self.hub.read(cx).index.workers.contains_key(&device)
-    }
-
-    fn review_skills(&mut self, of: Whose, window: &mut Window, cx: &mut Context<Self>) {
-        let its = skills::source(&self.hub.read(cx).index, Origin::Connector(of));
-        if let Some(first) = its.and_then(|its| its.review?.first) {
-            self.over = None;
-            self.show_skill(first, None, window, cx);
-        }
     }
 
     fn signing_in_to(&self, row: &Row, cx: &App) -> Option<Whose> {

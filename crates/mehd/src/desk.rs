@@ -1800,14 +1800,9 @@ impl Desk {
         })
     }
 
-    async fn file_of_skill(&self, asked: order::FileOfSkill) -> Result<String, String> {
+    async fn copy_of_a_skill(&self, asked: order::CopyOfSkill) -> Result<String, Failure> {
         let setup = self.set_up_by_itself(asked.connector, &asked.lent)?;
-        self.0.proxy.file_of_a_skill(self, &setup, &asked).await
-    }
-
-    async fn whole_skill_of(&self, asked: order::WholeSkill) -> Result<String, String> {
-        let setup = self.set_up_by_itself(asked.connector, &asked.lent)?;
-        self.0.proxy.whole_skill(self, &setup, &asked).await
+        self.0.proxy.copy_of_a_skill(self, &setup, &asked).await
     }
 
     async fn look_at_connector(&self, id: ConnectorId, lent: Lent) -> Result<ConnectorUse, String> {
@@ -2069,7 +2064,7 @@ impl Session {
                 .await
             }
             What::Skills(skills) => answer_now(skills, |its| {
-                desk.use_skills(its.packs, its.skills);
+                desk.use_skills(its.skills);
                 fine(())
             }),
             What::Notice(notice) => answer_now(notice, |its| {
@@ -2096,8 +2091,7 @@ impl Session {
             What::LookAtConnector(look) => {
                 answer(look, |its| desk.look_at_connector(its.connector, its.lent)).await
             }
-            What::FileOfSkill(file) => answer(file, |its| desk.file_of_skill(its)).await,
-            What::WholeSkill(skill) => answer(skill, |its| desk.whole_skill_of(its)).await,
+            What::CopyOfSkill(skill) => answer(skill, |its| desk.copy_of_a_skill(its)).await,
             What::DescribeConnector(describe) => {
                 answer_now(describe, |its| desk.describe_connector(its.connector))
             }

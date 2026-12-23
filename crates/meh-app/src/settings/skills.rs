@@ -5,25 +5,33 @@ use crate::{
     look::{button_ground, look},
     names,
     over::{Line, then},
-    rows::{Head, Row, failed, group, needs_you, section_of},
+    rows::{Head, Row, failed, group, needs_you},
     setup::Setup,
     shell::{At, Shell},
+    switch_list::SwitchList,
     ui::{self, Weight, field, sentence},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     now_ms,
+    picker::Choice,
     sidebar::Page,
-    skills::{self, Id, Listed as Skill, Newer, Origin, Repository, Source, Waits, details::Which},
+    skills::{self, Chosen, Source, details::Which, says},
+    words::count,
 };
-use meh_link::api::skills::{CheckSkills, UpdateSkills};
-use meh_link::{api::settings::Change, shared::Whose};
+use meh_link::{
+    api::{
+        settings::Change,
+        skill_sources::{SetSource, SkillIsNow, SourceSkill},
+        skills::CheckSkills,
+    },
+    shared::{SkillsFrom, SourceMark, Whose},
+};
 use meh_proto::skills::repository_of;
 use std::{cmp::Reverse, iter};
 
 pub const SEARCH: &str = "skills";
-const CANT_BE_USED: &str = "Can't be used, since its connector doesn't say what's in it";
 const MOST_FOUND: usize = 100;
 const NARROW: f32 = 420.;
 const COUNT: f32 = 64.;
@@ -42,7 +50,7 @@ impl Shell {
         if !is_empty {
             head = head.action(self.check_all_button(&all, cx));
         }
-        let count = all.iter().map(|it| it.skills.len().max(1)).sum();
+        let count = all.iter().map(|it| it.is.skills.len().max(1)).sum();
         let search = self.search_page(Page::Skills, count, window, cx);
         let rows = match search.is_on() {
             true => self.skills_found(&all, &search, window, cx),
@@ -68,8 +76,7 @@ impl Shell {
     }
 
     fn check_all_button(&self, all: &[Source], cx: &mut Context<Self>) -> Stateful<Div> {
-        let repositories = skills::repositories(&self.hub.read(cx).index);
-        let checked = skills::last_checked(&repositories, now_ms());
+        let checked = skills::last_checked(all, now_ms());
         let words = iter::once("Check for updates".to_owned()).chain(checked);
         let words = words.collect::<Vec<_>>().join(". ");
         let is_checking = all.iter().any(|it| it.is_checking) || self.is_checking_skills(&None, cx);
@@ -96,14 +103,14 @@ impl Shell {
         let mut found = vec![];
         for source in all {
             let group = source.only_for.as_deref();
-            let its = source.skills.iter().filter_map(|skill| {
-                let also = [Some(&*source.name), group, Some(&*skill.about)];
-                let score = search.score(skill.which.name(), &also)?;
+            let its = source.is.skills.iter().filter_map(|skill| {
+                let also = [Some(&*source.is.name), group, Some(&*skill.about)];
+                let score = search.score(&skill.name, &also)?;
                 Some((score, source, Some(skill)))
             });
             found.extend(its);
-            if source.skills.is_empty()
-                && let Some(score) = search.score(&source.name, &[group])
+            if source.is.skills.is_empty()
+                && let Some(score) = search.score(&source.is.name, &[group])
             {
                 found.push((score, source, None));
             }
@@ -111,7 +118,7 @@ impl Shell {
         found.sort_by_key(|(score, ..)| Reverse(*score));
         let rows = found.into_iter().take(MOST_FOUND);
         rows.map(|(_, source, skill)| match skill {
-            Some(skill) => self.skill_line(skill, Some(source), cx),
+            Some(skill) => self.skill_line(source, skill, true, cx),
             None => self.source_line(source, window, cx),
         })
         .collect()
@@ -120,7 +127,7 @@ impl Shell {
     fn source_line(&self, it: &Source, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let look = look(cx);
         let trouble = it.trouble.as_deref().map(sentence);
-        let why = it.review.as_ref().map(|review| review.why.clone());
+        let why = it.why();
         let is_loud = trouble.is_some() || why.is_some();
         let about = why.or_else(|| trouble.clone());
         let about = SharedString::from(about.unwrap_or_else(|| it.names()));
@@ -132,7 +139,7 @@ impl Shell {
         let name = line()
             .text_size(ui::CONTROL)
             .font_weight(FontWeight::SEMIBOLD)
-            .child(it.name.clone());
+            .child(it.is.name.clone());
         let tag = it.only_for.clone().map(|name| ui::tag(name, true, cx));
         let named = div().flex().items_center().gap(px(6.)).child(name);
         let detail = line()
@@ -165,23 +172,22 @@ impl Shell {
         if it.is_reading {
             ends.push(ui::busy("Reading", cx));
         }
-        if let Some(review) = &it.review {
-            let button =
-                self.review_button(&it.name, it.origin, review.first.clone(), is_narrow, cx);
+        if let Some(first) = it.first() {
+            let button = self.review_button(&it.is.name, first, is_narrow, cx);
             ends.push(button.into_any_element());
         }
         if !it.is_reading {
             let count = ui::quiet(it.how_many(), cx).flex_none().text_right();
             let count = count.min_w(px(COUNT));
-            let count = count.when(it.is_any_on(), |count| count.text_color(look.text));
+            let count = count.when(it.is.how_many_on() > 0, |count| count.text_color(look.text));
             ends.push(count.into_any_element());
         }
-        let origin = it.origin;
-        let id = SharedString::from(format!("source-{origin:?}"));
-        let row = Row::new(it.name.clone()).two_lines(who, ends, true);
+        let mark = it.source_mark();
+        let id = SharedString::from(format!("source-{}", it.is.from));
+        let row = Row::new(it.is.name.clone()).two_lines(who, ends, true);
         let row = row.opens(
             id,
-            cx.listener(move |shell, _, window, cx| shell.go(At::Skills(origin), window, cx)),
+            cx.listener(move |shell, _, window, cx| shell.go(At::Skills(mark), window, cx)),
         );
         let described = [it.how_many(), about.to_string()].join(". ");
         let row = row.render(cx).aria_description(described);
@@ -194,14 +200,11 @@ impl Shell {
     fn review_button(
         &self,
         name: &str,
-        origin: Origin,
-        first: Option<Which>,
+        first: Which,
         is_narrow: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let key = first.as_ref().map(Which::key);
-        let key = key.unwrap_or_else(|| format!("{origin:?}"));
-        let key = SharedString::from(format!("review-{key}"));
+        let key = SharedString::from(format!("review-{}", first.key()));
         let named = format!("Review {name}");
         let button = match is_narrow {
             true => ui::icon_button_with(needs_you(cx), key, named, &self.holes, cx)
@@ -213,68 +216,44 @@ impl Shell {
         };
         button.on_click(cx.listener(move |shell, _, window, cx| {
             cx.stop_propagation();
-            match first.clone() {
-                Some(first) => shell.show_skill(first, None, window, cx),
-                None => shell.go(At::Skills(origin), window, cx),
-            }
+            shell.show_skill(first.clone(), None, window, cx);
         }))
     }
 
     fn skill_line(
         &self,
-        it: &Skill,
-        from: Option<&Source>,
+        source: &Source,
+        it: &SourceSkill,
+        says_from: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let name = it.which.name().to_owned();
-        let row = Row::new(name.clone()).in_brief();
-        let row = match from {
-            Some(from) => {
-                let tag = from.only_for.clone().map(|name| ui::tag(name, true, cx));
-                let its = ui::quiet(from.name.clone(), cx)
+        let row = Row::new(it.name.clone()).in_brief();
+        let row = match says_from {
+            true => {
+                let tag = source.only_for.clone().map(|name| ui::tag(name, true, cx));
+                let its = ui::quiet(source.is.name.clone(), cx)
                     .text_size(px(12.))
                     .font_weight(FontWeight::NORMAL);
                 let its = its.min_w_0().truncate();
                 let beside = div().min_w_0().flex().items_center().gap(px(6.));
-                row.lead(self.emblem_of(&from.icon, emblem::IN_A_ROW, cx))
+                row.lead(self.emblem_of(&source.icon, emblem::IN_A_ROW, cx))
                     .beside(Some(beside.child(its).children(tag)))
             }
-            None => row,
+            false => row,
         };
-        if !it.can_be_used {
-            return row.detail(CANT_BE_USED).render(cx);
+        let row = row.detail(says(it).unwrap_or_else(|| it.about.clone()));
+        if it.is == SkillIsNow::CantBeUsed && it.review.is_none() {
+            return row.render(cx);
         }
-        let key = it.which.key();
-        let row = match (it.why, it.which.origin()) {
-            (Some(why), Some(origin)) => {
-                let first = Some(it.which.clone());
-                let review = self.review_button(&name, origin, first, false, cx);
-                row.detail(why.words()).loud(true).control(review)
+        let of = source.which(&it.id);
+        let key = of.key();
+        let row = match it.review.is_some() {
+            true => {
+                let review = self.review_button(&it.name, of.clone(), false, cx);
+                row.loud(true).control(review)
             }
-            (None, Some(origin))
-                if it.has_its_own_review() || (from.is_some() && it.newer.is_some()) =>
-            {
-                let words = it.newer.map(Newer::words).unwrap_or_default();
-                let first = it.has_its_own_review().then(|| it.which.clone());
-                let review = self.review_button(&name, origin, first, false, cx);
-                row.detail(words).loud(true).control(review)
-            }
-            _ => {
-                let id = SharedString::from(format!("skill-{key}"));
-                let (named, of) = (name.clone(), it.which.clone());
-                let switch = ui::switch(id, name, it.is_on, cx).on_click(cx.listener(
-                    move |shell, _, _, cx| {
-                        let index = &shell.hub.read(cx).index;
-                        let turn = of.listed(index).and_then(|it| it.switched(index));
-                        if let Some(turn) = turn {
-                            shell.turn_skill(&named, turn, cx);
-                        }
-                    },
-                ));
-                row.detail(it.about.clone()).control(switch)
-            }
+            false => row.control(self.switch_of_skill(source, it, cx)),
         };
-        let of = it.which.clone();
         row.opens(
             SharedString::from(format!("open-{key}")),
             cx.listener(move |shell, _, window, cx| {
@@ -284,120 +263,139 @@ impl Shell {
         .render(cx)
     }
 
+    fn switch_of_skill(
+        &self,
+        source: &Source,
+        it: &SourceSkill,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let is_on = matches!(it.is, SkillIsNow::On | SkillIsNow::Coming);
+        let id = SharedString::from(format!("skill-{}:{}", source.is.from, it.id));
+        let (name, turn) = (it.name.clone(), source.turns(&it.id, !is_on));
+        ui::switch(id, it.name.clone(), is_on, cx).on_click(cx.listener(move |shell, _, _, cx| {
+            cx.stop_propagation();
+            if let Some(turn) = turn.clone() {
+                shell.turn_skill(&name, turn, cx);
+            }
+        }))
+    }
+
     pub(super) fn row_to_skills(&self, whose: Whose, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let origin = Origin::Connector(whose);
-        let its = skills::source(&self.hub.read(cx).index, origin)?;
+        let from = SkillsFrom::Connector(whose);
+        let its = skills::source(&self.hub.read(cx).index, &from)?;
+        let mark = its.source_mark();
         let row = Row::new("Skills")
             .icon("book-open", cx)
-            .show_some(its.review.is_some().then(|| needs_you(cx)))
+            .show_some(its.is.review.is_some().then(|| needs_you(cx)))
             .state(its.how_many(), cx)
             .opens(
                 "its-skills",
-                cx.listener(move |shell, _, window, cx| shell.go(At::Skills(origin), window, cx)),
+                cx.listener(move |shell, _, window, cx| shell.go(At::Skills(mark), window, cx)),
             );
         Some(group([row.render(cx)]))
     }
 
     pub fn render_skills_of(
         &mut self,
-        origin: Origin,
+        mark: SourceMark,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let index = &self.hub.read(cx).index;
-        let Some(source) = skills::source(index, origin) else {
+        let Some(it) = skills::marked(&self.hub.read(cx).index, mark) else {
             return vec![];
         };
-        let repository = match origin {
-            Origin::Repository(id) => skills::repository(index, id),
-            Origin::Connector(_) => None,
-        };
-        let tag = source.only_for.clone().map(|name| ui::tag(name, true, cx));
-        let head = Head::new(source.name.clone())
-            .lead(self.emblem_of(&source.icon, emblem::ON_ITS_OWN, cx))
+        let tag = it.only_for.clone().map(|name| ui::tag(name, true, cx));
+        let head = Head::new(it.is.name.clone())
+            .lead(self.emblem_of(&it.icon, emblem::ON_ITS_OWN, cx))
             .beside(tag)
-            .below(self.at, &cx.weak_entity(), cx);
-        let mut content = match (origin, &repository) {
-            (Origin::Repository(id), Some(it)) => self.above_repository(id, it, head, cx),
-            (Origin::Connector(whose), _) => {
-                let words = match whose {
-                    Whose::Connector(_) => "Open connector",
-                    Whose::Extension(_) => "Open extension",
-                };
-                let open = ui::button("open-its-page", words, Weight::Plain, cx).on_click(
-                    cx.listener(move |shell, _, window, cx| {
-                        shell.go(At::of(whose), window, cx);
-                    }),
-                );
-                vec![head.action(open).render()]
-            }
-            _ => vec![head.render()],
+            .below(self.at, &cx.weak_entity(), cx)
+            .action(self.action_of_source(&it, cx));
+        let checked = it.checked(now_ms()).filter(|_| it.trouble.is_none());
+        let head = match checked {
+            Some(checked) => head.about(ui::quiet(checked, cx)),
+            None => head,
         };
-        if !source.skills.is_empty() || source.has_more {
-            content.push(self.render_switches(&source, repository.as_ref(), window, cx));
+        let mut rows: Vec<_> = self.trouble_of_source(&it, cx).into_iter().collect();
+        rows.extend(self.row_to_approve_all(&it, cx));
+        if it.is_reading {
+            let row = Row::new("Skills").show(ui::busy("Reading", cx));
+            rows.push(row.render(cx));
+        }
+        if it.repository().is_some() {
+            rows.push(self.group_row(Grouped::Skills(mark), cx));
+        }
+        rows.push(self.trust_row(&it, cx));
+        let mut content = vec![head.render(), group(rows)];
+        if !it.is.skills.is_empty() || it.is.has_more {
+            content.push(self.render_switches(&it, window, cx));
         }
         content
     }
 
-    fn above_repository(
-        &self,
-        id: Id,
-        it: &Repository,
-        head: Head,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let more = ui::more("skills", &self.spots, &self.holes, cx)
-            .bg(button_ground(&look(cx)))
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                let at = shell.spots.menu("skills");
-                shell.show_skills_menu(id, at, window, cx)
-            }));
-        let standing = self.render_standing(it, cx);
-        let updated = it.updated(now_ms()).filter(|_| standing.is_none());
-        let head = head.action(more);
-        let head = match updated {
-            Some(updated) => head.about(ui::quiet(updated, cx)),
-            None => head,
-        };
-        let mut rows: Vec<_> = standing.into_iter().collect();
-        if it.is_reading() {
-            let row = Row::new("Skills").show(ui::busy("Reading", cx));
-            rows.push(row.render(cx));
-        }
-        rows.push(self.group_row(Grouped::Skills(id), cx));
-        vec![head.render(), group(rows)]
-    }
-
-    fn render_standing(&self, it: &Repository, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let standing = it.standing(now_ms())?;
-        let row = match (&it.trouble, &it.waits) {
-            (Some(_), _) => failed(standing.title, cx),
-            (None, Some(_)) => Row::new(standing.title).lead(needs_you(cx)),
-            (None, None) => return None,
-        };
-        let row = row.detail(standing.about);
-        let row = match &it.waits {
-            Some(waits) => Self::update_buttons(row, it, waits, cx),
-            None => {
-                let repository = Some(it.repository.clone());
-                row.control(self.check_skills_button(repository, it.is_checking, cx))
+    fn action_of_source(&self, it: &Source, cx: &mut Context<Self>) -> Stateful<Div> {
+        match it.is.from {
+            SkillsFrom::Repository(_) => {
+                let mark = it.source_mark();
+                ui::more("skills", &self.spots, &self.holes, cx)
+                    .bg(button_ground(&look(cx)))
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        let at = shell.spots.menu("skills");
+                        shell.show_skills_menu(mark, at, window, cx)
+                    }))
             }
-        };
-        Some(row.render(cx))
+            SkillsFrom::Connector(whose) => {
+                let words = match whose {
+                    Whose::Connector(_) => "Open connector",
+                    Whose::Extension(_) => "Open extension",
+                };
+                ui::button("open-its-page", words, Weight::Plain, cx).on_click(cx.listener(
+                    move |shell, _, window, cx| {
+                        shell.go(At::of(whose), window, cx);
+                    },
+                ))
+            }
+        }
     }
 
-    fn update_buttons(row: Row, it: &Repository, waits: &Waits, cx: &mut Context<Self>) -> Row {
-        let page = waits.compared.clone();
-        let see = ui::button("see-changes", "See changes", Weight::Plain, cx)
-            .on_click(move |_, _, cx| cx.open_url(&page));
-        let (repository, to) = (it.repository.clone(), waits.newest.clone());
-        let update = ui::button("update-skills", "Update", Weight::Main, cx).on_click(cx.listener(
-            move |shell, _, _, cx| {
-                let (repository, to) = (repository.clone(), to.clone());
-                shell.does(UpdateSkills { repository, to }, cx);
-            },
-        ));
-        row.control(see).control(update)
+    fn trouble_of_source(&self, it: &Source, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let trouble = it.trouble.as_deref().map(sentence)?;
+        let repository = it.repository().map(str::to_owned);
+        let row = failed(trouble, cx).detail(it.checked(now_ms()).unwrap_or_default());
+        let check = self.check_skills_button(repository, it.is_checking, cx);
+        Some(row.control(check).render(cx))
+    }
+
+    fn row_to_approve_all(&self, it: &Source, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let waits = it.waits();
+        if waits.len() < 2 {
+            return None;
+        }
+        let names: Vec<_> = waits.iter().map(|skill| &*skill.name).collect();
+        let approves = it.approves_all();
+        let approve = ui::button("approve-all-skills", "Approve all", Weight::Main, cx);
+        let approve = approve.on_click(cx.listener(move |shell, _, _, cx| {
+            shell.does(approves.clone(), cx);
+        }));
+        let row = Row::new(format!("{} to review", count(waits.len() as u64, "skill")));
+        let row = row.lead(needs_you(cx)).detail(names.join(", "));
+        Some(row.control(approve).render(cx))
+    }
+
+    fn trust_row(&self, it: &Source, cx: &mut Context<Self>) -> Stateful<Div> {
+        const NAME: &str = "Approve new versions automatically";
+        let turn = SetSource {
+            from: it.is.from.clone(),
+            is_trusted: Some(!it.is.is_trusted),
+            takes_all: None,
+            yes: [].into(),
+            off: [].into(),
+        };
+        let switch = ui::switch("trust-skills", NAME, it.is.is_trusted, cx)
+            .on_click(cx.listener(move |shell, _, _, cx| shell.does(turn.clone(), cx)));
+        Row::new(NAME)
+            .beside(Some(ui::tag("Unsafe", false, cx)))
+            .control(switch)
+            .render(cx)
     }
 
     fn check_skills_button(
@@ -424,57 +422,60 @@ impl Shell {
     fn render_switches(
         &mut self,
         it: &Source,
-        repository: Option<&Repository>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let search = self.search_for(SEARCH, "Search skills", it.skills.len(), window, cx);
-        let mut rows = vec![];
-        if let Some(repository) = repository.filter(|_| !search.is_on()) {
-            let is_all = repository.is_all();
-            let op = repository.turn_all(!is_all);
-            let switch = ui::switch("all-skills", "All", is_all, cx)
-                .on_click(cx.listener(move |shell, _, _, cx| shell.change(op.clone(), cx)));
-            let row = Row::new("All").detail("Also the ones added later");
-            rows.push(row.control(switch).render(cx));
-        }
-        let found = it.urgent_first().into_iter();
-        let found = found.filter(|skill| search.finds(skill.which.name(), &[Some(&skill.about)]));
-        rows.extend(found.map(|skill| self.skill_line(skill, None, cx)));
-        if rows.is_empty() {
-            let words = match it.skills.is_empty() {
-                true => "None that agents could use",
-                false => "No skill is called that",
-            };
-            rows.push(Row::new(words).render(cx));
-        }
-        let count = ui::quiet(it.how_many(), cx).text_size(ui::CONTROL);
-        let field = search.field.map(|field| div().w(px(220.)).child(field));
-        let beside = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(12.))
-            .child(count)
-            .children(field);
-        let more = it.has_more.then(|| {
+        let total = it.is.skills.len();
+        let search = self.search_for(SEARCH, "Search skills", total, window, cx);
+        let found = it.is.skills.iter();
+        let found = found.filter(|skill| search.finds(&skill.name, &[Some(&skill.about)]));
+        let rows = found.map(|skill| self.skill_line(it, skill, false, cx));
+        let rows = rows.collect();
+        let empty = match it.is.skills.is_empty() {
+            true => "None that agents could use",
+            false => "No skill is called that",
+        };
+        let more = it.is.has_more.then(|| {
             let more = ui::quiet("And more, which meh left out", cx);
-            more.px(px(16.)).pt(px(10.))
+            more.px(px(16.)).pt(px(10.)).into_any_element()
         });
-        section_of("Skills", beside, div().child(group(rows)).children(more))
+        SwitchList::new("Skills", it.is.how_many_on(), total)
+            .picker(self.pick_skills(it, cx))
+            .search(search.field)
+            .rows(rows)
+            .empty(empty)
+            .footer(more)
+            .render(cx)
+    }
+
+    fn pick_skills(&self, it: &Source, cx: &mut Context<Self>) -> Stateful<Div> {
+        let now = Choice::Skills(Chosen::of(&it.is));
+        let words = now.words(&self.hub.read(cx).index);
+        let then = |shell: &mut Self, from, to, _: &mut Window, cx: &mut Context<Self>| {
+            let (Choice::Skills(was), Choice::Skills(now)) = (from, to) else {
+                return;
+            };
+            if let Some(sets) = now.sets(&was) {
+                shell.does(sets, cx);
+            }
+        };
+        self.select_from("which-skills", "Turned on", words, now, then, cx)
     }
 
     fn show_skills_menu(
         &mut self,
-        id: Id,
+        mark: SourceMark,
         at: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(it) = skills::repository(&self.hub.read(cx).index, id) else {
+        let Some(it) = skills::marked(&self.hub.read(cx).index, mark) else {
             return;
         };
-        let (page, name, repository) = (it.page(), it.name, it.repository);
+        let (Some(page), Some(repository)) = (it.page(), it.repository().map(str::to_owned)) else {
+            return;
+        };
+        let name = it.is.name;
         let open = Line::new("Open on GitHub", move |_, _, cx| cx.open_url(&page));
         let remove = Line {
             danger: true,
@@ -529,10 +530,17 @@ impl Shell {
         };
         let group = setup.group.take();
         self.close_setup(window, cx);
-        let id = Id::of(&repository);
-        if id.find(&self.hub.read(cx).index.state).is_none() {
+        let mark = SkillsFrom::Repository(repository.clone()).as_mark();
+        if !self
+            .hub
+            .read(cx)
+            .index
+            .state
+            .skills
+            .contains_key(&repository)
+        {
             self.change(vec![Change::AddSkills { repository, group }], cx);
         }
-        self.go(At::Skills(Origin::Repository(id)), window, cx);
+        self.go(At::Skills(mark), window, cx);
     }
 }

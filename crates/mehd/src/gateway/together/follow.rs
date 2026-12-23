@@ -18,8 +18,7 @@ pub fn who_is_out(view: &mut View) -> Vec<DeviceId> {
 }
 
 pub fn tell_settings(view: &mut View, workers: Vec<DeviceId>) {
-    let mut state = extensions::with_files(view, view.index().state.clone());
-    state.leave_out_skills_unless(|whose| connectors::is_let_in(view, whose));
+    let state = extensions::with_files(view, view.index().state.clone());
     let hears_it_after_hello = |view: &View, worker| {
         !view.has_said_hello(worker) && place::is_chosen_by_what_it_says(view.index(), worker)
     };
@@ -108,10 +107,7 @@ pub fn follow(view: &mut View) {
 pub fn sign_ins(view: &mut View) {
     sign_ins::follow(view);
     connectors::follow(view);
-    if connectors::lets_others_in(view) {
-        let linked = view.linked();
-        tell_settings(view, linked);
-    }
+    skills::follow(view);
 }
 
 pub fn github(view: &mut View) {

@@ -785,13 +785,13 @@ mod tests {
             worker.set_setting(KEPT, &kept).unwrap();
             Connectors::new(worker.clone())
         };
-        let again = set(3);
+        let again = set(4);
         assert_eq!(
             again.described(&serving).unwrap().tools[0].about,
             "as saved"
         );
         assert!(!again.has_to_describe(&serving));
-        let newer = set(2);
+        let newer = set(3);
         assert_eq!(newer.described(&serving), None);
         assert!(newer.has_saved_what_to_describe(&serving));
         let looked_ms = newer.use_of(&serving).looked_ms;

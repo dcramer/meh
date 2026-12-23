@@ -7,31 +7,10 @@ use crate::{
     },
     proxy::{At, Proxy},
 };
-use meh_link::{
-    api::{ask::WantSkill, skills::SkillIs},
-    shared::State,
-};
-use meh_proto::{id::ThreadId, skills::short};
+use meh_link::api::{ask::WantSkill, skills::SkillIs};
+use meh_proto::id::ThreadId;
 use serde_json::json;
 use tokio::time::timeout;
-
-fn has_changed(name: &str) -> String {
-    format!(
-        "{name} changed, so it's off until the person has looked at it. They can turn it on in \
-         Settings, under Skills"
-    )
-}
-
-fn nobody_knows(state: &State, name: &str) -> String {
-    let short = short(name);
-    let mut agreed = state.agreed_skills.values().flat_map(|its| its.values());
-    match agreed.any(|its| its.name == short && !its.is_on()) {
-        true => has_changed(name),
-        false => format!(
-            "no skill called {name} is on, and the gateway can't be asked about others right now"
-        ),
-    }
-}
 
 fn said(asked: &str, is: SkillIs) -> String {
     match is {
@@ -46,7 +25,6 @@ fn said(asked: &str, is: SkillIs) -> String {
                  without it if you can. Once it's on, get it again with {TOOL}"
             )
         }
-        SkillIs::Changed { name } => has_changed(&name),
         SkillIs::CantBeUsed { name } => {
             format!("{name} can't be used, since its files can change at any time")
         }
@@ -103,7 +81,10 @@ impl Proxy {
         }
         match is {
             Ok(is) => said(skill, is),
-            Err(_) => nobody_knows(&desk.state(), skill),
+            Err(_) => format!(
+                "no skill called {skill} is on, and the gateway can't be asked about others right \
+                 now"
+            ),
         }
     }
 

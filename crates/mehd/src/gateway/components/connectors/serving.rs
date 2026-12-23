@@ -14,14 +14,17 @@ use crate::{
     gateway::{
         Gateway, GatewayError, Keep, Result, Step, View, While,
         base::{Tx, db::json},
-        shared::{api::once, sign_ins},
+        shared::{
+            api::once,
+            sign_ins::{self, SignedIn},
+        },
     },
     mcp::{
         self, Address, Answer, Cause, Client, Hidden, Listed, Place, Refusal, Room,
-        skills::{self, NotWhole, Whole},
+        skills::{self, NotWhole},
     },
     now_ms,
-    packs::as_text,
+    packs::copy::Copy,
     rpc,
 };
 use axum::response::Response;
@@ -56,6 +59,7 @@ const IS_OFF: &str = "it was removed";
 const NO_WAY_THERE: &str = "meh can't reach the internet from here";
 pub(super) const NOBODY_LOOKED: &str = "nobody has looked at its tools yet";
 const ANOTHER_VERSION: &str = "its connector has another version now";
+const NOT_SAID: &str = "its connector didn't say if it still has that skill";
 const NOT_THERE: &str = "it was removed or changed since this agent started";
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -88,7 +92,7 @@ impl PartialEq for Live {
 
 pub(super) struct Connected {
     secrets: BTreeMap<String, String>,
-    sign_in: Option<u64>,
+    sign_in: Option<SignedIn>,
     client: Arc<Client>,
 }
 
@@ -228,10 +232,6 @@ fn needs_a_sign_in(settings: &Settings, whose: Whose) -> bool {
     settings.signs_in(whose) || of(settings, whose).is_some_and(|its| its.signs_in())
 }
 
-pub fn is_let_in(view: &View, whose: Whose) -> bool {
-    !needs_a_sign_in(&view.index().state, whose) || sign_ins::lasts(view, whose)
-}
-
 pub(super) fn gives_skills(view: &View, whose: Whose) -> bool {
     let settings = &view.index().state;
     let can_be_reached = match needs_a_sign_in(settings, whose) {
@@ -239,40 +239,6 @@ pub(super) fn gives_skills(view: &View, whose: Whose) -> bool {
         false => can_be_asked(view, whose),
     };
     super::skills::is_there(settings, whose).is_ok() && is_on(settings, whose) && can_be_reached
-}
-
-pub(super) fn with_that_skill(view: &View, worker: DeviceId, sum: &str) -> BTreeMap<Whose, String> {
-    if view.still_works().is_err() {
-        return BTreeMap::new();
-    }
-    let index = view.index();
-    let settings = &index.state;
-    let mut has_it = BTreeMap::new();
-    for (whose, agreed) in &settings.agreed_skills {
-        let mut its = agreed.iter();
-        let its = its.find(|(_, its)| its.is_on() && its.covers(Some(sum)));
-        has_it.extend(its.map(|(uri, _)| (*whose, uri)));
-    }
-    has_it.retain(|whose, _| gives_skills(view, *whose));
-    if has_it.is_empty() {
-        return BTreeMap::new();
-    }
-    let projects = settings.projects.keys();
-    let projects = projects.filter(|project| {
-        let may_run = place::runs(index, worker, **project);
-        may_run.is_ok() && place::can_have(index, worker, **project).is_ok()
-    });
-    let there = projects.flat_map(|project| serving(settings, *project, vec![], None));
-    let there = there.filter_map(|its| {
-        let whose = its.whose()?;
-        Some((whose, (*has_it.get(&whose)?).clone()))
-    });
-    there.collect()
-}
-
-pub(super) fn kept_out(view: &View) -> BTreeSet<Whose> {
-    let all = view.index().state.agreed_skills.keys().copied();
-    all.filter(|whose| !is_let_in(view, *whose)).collect()
 }
 
 pub(super) fn hidden(view: &View, whose: Whose) -> Hidden {
@@ -477,11 +443,11 @@ impl<'a> Reached<'a> {
         }
     }
 
-    fn lets_in(&self) -> std::result::Result<(Secrets, Option<u64>), Refusal> {
+    fn lets_in(&self) -> std::result::Result<(Secrets, Option<SignedIn>), Refusal> {
         let whose = self.serving.whose().filter(|_| self.serving.signs_in());
         self.gateway.with(|core| {
             let view = core.view();
-            let sign_in = whose.and_then(|whose| sign_ins::signed_in_ms(view.secrets(), whose));
+            let sign_in = whose.and_then(|whose| sign_ins::signed_in(view.secrets(), whose));
             Ok((secrets_of(&view, &self.serving)?, sign_in))
         })
     }
@@ -489,7 +455,7 @@ impl<'a> Reached<'a> {
     async fn greets(
         &self,
         (secrets, token): Secrets,
-        sign_in: Option<u64>,
+        sign_in: Option<SignedIn>,
     ) -> std::result::Result<Connected, Refusal> {
         let whose = self.serving.whose().filter(|_| self.serving.signs_in());
         let hears = whose.and_then(|whose| {
@@ -514,7 +480,7 @@ impl<'a> Reached<'a> {
         let client = Arc::new(self.heard(client)?);
         let now = whose.and_then(|whose| {
             self.gateway
-                .with(|core| sign_ins::signed_in_ms(core.view().secrets(), whose))
+                .with(|core| sign_ins::signed_in(core.view().secrets(), whose))
         });
         if now != sign_in {
             return Err(ANOTHER_SIGN_IN.into());
@@ -578,7 +544,7 @@ impl<'a> Reached<'a> {
         };
         let known = self
             .gateway
-            .with(|core| core.view().index().state.addresses_of(whose));
+            .with(|core| super::skills::addresses(&core.view(), whose));
         known.into_iter().chain(also.map(str::to_owned)).collect()
     }
 
@@ -600,11 +566,15 @@ impl<'a> Reached<'a> {
         let before = known.as_deref();
         let lists = async {
             let (secrets, sign_in) = self.lets_in()?;
-            let connected = self.greets(secrets, sign_in).await?;
+            let connected = self.greets(secrets.clone(), sign_in).await?;
             let client = connected.client.clone();
             let mut looks_with = EndsIfLeft(Some(connected));
             let listed = self.lists(&client, before, also).await?;
             self.keeps_unless_one_has_a_session(&mut looks_with);
+            let still = self.lets_in()?;
+            if (&still.0.0, still.1) != (&secrets.0, sign_in) {
+                return Err(ANOTHER_SIGN_IN.into());
+            }
             Ok((client, listed))
         };
         let took_too_long = |_| self.heard(Err(Refusal::took_too_long(String::new())));
@@ -622,7 +592,9 @@ impl<'a> Reached<'a> {
     ) -> std::result::Result<Listed, Refusal> {
         let mut listed = self.heard(client.list_tools().await)?;
         let addresses = self.addresses(also);
-        if skills::are_served(client.hello()) && !addresses.is_empty() {
+        if !skills::are_served(client.hello()) {
+            listed.skills = Some(skills::Found::none_of(addresses));
+        } else if !addresses.is_empty() {
             let had = before.map(Learned::found_skills).unwrap_or_default();
             let mut its = skills::LookUps::of(&addresses, listed.skills, had);
             while let Some(uri) = its.asks() {
@@ -639,19 +611,17 @@ impl<'a> Reached<'a> {
         let gone = gone.unwrap_or_default();
         let learned = Arc::new(Learned::new(&self.serving, hello, listed, before));
         let described = Described::of(&learned, &self.hidden()).is;
-        let whose = self.serving.whose();
         let mark = self.serving.server.mark();
         self.gateway.with(|core| {
             let saved = core.save(While::ItsTheGateway, Keep::Soon, |step| {
                 match self.serving.source {
-                    Source::Connector(id) => tools_described(step, id, mark, &described)?,
+                    Source::Connector(id) => {
+                        tools_described(step, id, mark, None, &described, &gone)?;
+                    }
                     Source::Service { id, .. } => {
-                        super::skills::learn(step, id.into(), &described)?;
+                        super::skills::learn(step, id.into(), &described, &gone);
                     }
                     Source::Extension { .. } => {}
-                }
-                if let Some(whose) = whose {
-                    super::skills::are_gone(step, whose, &gone)?;
                 }
                 let known = &step.mine::<State>().services.known;
                 let mut now = known.get(&self.serving.key()).cloned().unwrap_or_default();
@@ -714,41 +684,17 @@ fn finds_for_itself(view: &View, whose: Whose) -> std::result::Result<Serving, S
     }
 }
 
-pub(super) async fn file_of_a_skill(
-    gateway: &Gateway,
-    whose: Whose,
-    uri: &str,
-    sum: &str,
-    path: &str,
-) -> Result<String> {
-    let finds = |view: &View| finds_for_itself(view, whose);
-    let reads = async {
-        let reached = Reached::with(gateway, &finds).await?;
-        let known = reached.learned().await?;
-        let its = known.skills.iter().find(|its| its.uri == uri);
-        let its = its.filter(|its| its.sum().as_deref() == Some(sum));
-        let its = its.ok_or("its connector lists another one now. Look at it again")?;
-        let file = json!({"uri": its.file(path)?.uri});
-        let answer = reached.request("resources/read", file).await?;
-        match its.file_from(path, &answer) {
-            Ok(content) => Ok(reached.hidden().out_of(&as_text(content)?)),
-            Err(why) => {
-                reached.look(|_| true, None).await?;
-                Err(format!("{why}. Look at it again").into())
-            }
-        }
-    };
-    let read = timeout(LONGEST_LOOK, unless_its_over(gateway, &finds, reads)).await;
-    let read = read.unwrap_or_else(|_| Err(Refusal::took_too_long(String::new())));
-    read.map_err(|why| GatewayError::Worker(why.message.into()))
+pub(super) fn is_gone(view: &View, whose: Whose, uri: &str) -> bool {
+    let listed = view.mine::<State>().skills.get(&whose);
+    listed.is_some_and(|listed| listed.gone.contains(uri))
 }
 
-pub(super) async fn whole_skill(
+pub(super) async fn copy_of_a_skill(
     gateway: &Gateway,
     whose: Whose,
     uri: &str,
     sum: &str,
-) -> std::result::Result<Whole, NotWhole> {
+) -> std::result::Result<Copy, NotWhole> {
     let finds = |view: &View| finds_for_itself(view, whose);
     let that_one = |known: &Learned| {
         let its = known.skills.iter().find(|its| its.uri == uri);
@@ -758,20 +704,24 @@ pub(super) async fn whole_skill(
         let reached = Reached::with(gateway, &finds).await?;
         let its = match that_one(&*reached.learned().await?) {
             Some(its) => Some(its),
-            None => that_one(&*reached.look(|_| true, None).await?),
+            None => {
+                let now = reached.look(|_| true, None).await?;
+                let is_listed = now.skills.iter().any(|its| its.uri == uri);
+                if !is_listed && !gateway.with(|core| is_gone(&core.view(), whose, uri)) {
+                    return Err(NOT_SAID.into());
+                }
+                that_one(&now)
+            }
         };
         let Some(its) = its else {
             return Ok(Err(NotWhole::IsAnother(ANOTHER_VERSION.to_owned())));
         };
         let reads = |file| reached.request("resources/read", file);
-        match Whole::fetch(&its, reads).await {
-            Ok(whole) => Ok(Ok(whole)),
-            Err(NotWhole::IsAnother(why) | NotWhole::IsBroken(why)) => {
-                let now = reached.look(|_| true, None).await?;
-                match that_one(&now) {
-                    Some(_) => Ok(Err(NotWhole::IsBroken(why))),
-                    None => Ok(Err(NotWhole::IsAnother(why))),
-                }
+        match skills::fetch(&its, reads).await {
+            Ok(copy) => Ok(Ok(copy)),
+            Err(NotWhole::IsAnother(why)) => {
+                reached.look(|_| true, None).await?;
+                Ok(Err(NotWhole::IsAnother(why)))
             }
             Err(NotWhole::Because(why)) => Err(why),
         }
@@ -873,9 +823,6 @@ pub async fn ask(
 ) -> Answer {
     mcp::check(&params)?;
     until_its_listed(gateway, asked.thread).await;
-    if method == skills::DIFFERS {
-        return super::skills::differs(gateway, worker, &asked);
-    }
     let finds = |view: &View| finds(view, worker, &asked);
     unless_its_over(gateway, &finds, answers(gateway, &finds, method, params)).await
 }

@@ -32,7 +32,6 @@ use meh_client::{
     blocks::{self, Clip},
     board::{Board, Changed, Happened, Notice, Problem, Stores},
     compose,
-    connectors::ToReview,
     conversation::{Around, Came, Conversation, Own, View, Waiting, Wants},
     copies::Copies,
     door::Door,
@@ -272,14 +271,14 @@ enum Ask {
         cursor: usize,
     },
     ReviewSkill {
-        skill: ToReview,
+        skill: skills::ToReview,
     },
     TurnSkillOn {
-        skill: ToReview,
+        skill: skills::ToReview,
         sum: String,
     },
     LeaveSkillOff {
-        skill: ToReview,
+        skill: skills::ToReview,
     },
     Usage {
         on: bool,

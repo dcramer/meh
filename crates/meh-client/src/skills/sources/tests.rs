@@ -1,0 +1,242 @@
+use super::*;
+use meh_link::{
+    api::work::{Doing, Key, Kind},
+    shared::{Connector, McpServer, Skills, UsedIn},
+};
+use meh_proto::id::ConnectorId;
+
+const REPOSITORY: &str = "acme/skills";
+const LINEAR: &str = "0000000005000000000000000Z";
+
+fn repository() -> SkillsFrom {
+    SkillsFrom::Repository(REPOSITORY.into())
+}
+
+fn its_id() -> ConnectorId {
+    LINEAR.parse().unwrap()
+}
+
+fn linear() -> SkillsFrom {
+    SkillsFrom::Connector(its_id().into())
+}
+
+fn skill(name: &str, is: SkillIsNow, review: Option<Review>) -> SourceSkill {
+    SourceSkill {
+        id: name.into(),
+        name: name.into(),
+        is,
+        sum: Some(format!("what's in {name}")),
+        review,
+        ..SourceSkill::default()
+    }
+}
+
+fn of(from: SkillsFrom, name: &str, skills: Vec<SourceSkill>) -> SkillSource {
+    let needs = skills.iter().filter(|skill| skill.review.is_some());
+    let review = skills.first().and_then(|first| {
+        Some(ToReview {
+            is: first.review.clone()?,
+            first: first.id.clone(),
+            count: needs.count() as u64,
+        })
+    });
+    SkillSource {
+        from,
+        name: name.into(),
+        is_trusted: false,
+        takes_all: false,
+        skills,
+        has_more: false,
+        review,
+        waits_since_ms: 0,
+    }
+}
+
+fn index(sources: Vec<SkillSource>) -> Index {
+    let mut index = Index {
+        skill_sources: sources,
+        ..Index::default()
+    };
+    let linear = Connector {
+        name: "Linear".into(),
+        server: McpServer::Http {
+            url: "https://mcp.linear.app/mcp".into(),
+            secrets: [].into(),
+            sign_in: false,
+        },
+        used_in: UsedIn::default(),
+    };
+    let state = &mut index.state;
+    state.connectors.insert(its_id(), linear);
+    state.skills.insert(REPOSITORY.into(), Skills::default());
+    index
+}
+
+fn looks(index: &mut Index, doing: Doing) {
+    let key = Key::new(Kind::Skills, REPOSITORY);
+    index.work.insert(key, doing);
+}
+
+#[test]
+fn sources_are_shown_as_the_gateway_lists_them() {
+    let off = skill("plan", SkillIsNow::Off, None);
+    let on = |name: &str| skill(name, SkillIsNow::On, None);
+    let index = index(vec![
+        of(linear(), "Linear", vec![off.clone(), on("triage")]),
+        of(repository(), "Acme/skills", vec![on("ship")]),
+    ]);
+    let all = sources(&index);
+    let said = all.iter().map(|its| (&*its.is.name, its.how_many()));
+    let said: Vec<_> = said.collect();
+    let is = [
+        ("Linear", "1 of 2".into()),
+        ("Acme/skills", "1 of 1".into()),
+    ];
+    assert_eq!(said, is);
+    assert_eq!(all[0].names(), "triage, plan", "what's on comes first");
+    for its in &all {
+        assert_eq!(marked(&index, its.source_mark()).as_ref(), Some(its));
+        assert_eq!(source(&index, &its.is.from).as_ref(), Some(its));
+    }
+    let page = "https://github.com/Acme/skills";
+    assert_eq!(all[1].page().as_deref(), Some(page));
+    assert_eq!(all[0].page(), None);
+}
+
+#[test]
+fn one_you_just_added_or_removed_shows_so_at_once() {
+    let mut index = index(vec![]);
+    let its = source(&index, &repository()).unwrap();
+    assert!(its.is_reading);
+    assert_eq!((&*its.is.name, its.state()), (REPOSITORY, None));
+    let ship = skill("ship", SkillIsNow::On, None);
+    index.skill_sources = vec![of(repository(), "Acme/skills", vec![ship])];
+    assert_eq!(sources(&index).len(), 1);
+    index.state.skills.clear();
+    assert!(sources(&index).is_empty());
+}
+
+#[test]
+fn a_repository_says_what_came_of_the_last_look() {
+    const MINUTE: u64 = 60_000;
+    let mut index = index(vec![]);
+    let doing = Doing {
+        since_ms: Some(9),
+        is_asked: true,
+        last_ms: Some(5 * MINUTE),
+        trouble: Some("couldn't reach GitHub".into()),
+        again_ms: None,
+    };
+    looks(&mut index, doing.clone());
+    let its = source(&index, &repository()).unwrap();
+    assert!(its.is_checking && !its.is_reading);
+    assert_eq!(its.state().as_deref(), Some("Couldn't reach GitHub."));
+    let checked = last_checked(&sources(&index), 9 * MINUTE);
+    assert_eq!(checked.as_deref(), Some("Checked 4 minutes ago"));
+    let by_itself = Doing {
+        is_asked: false,
+        trouble: None,
+        ..doing
+    };
+    looks(&mut index, by_itself);
+    let its = source(&index, &repository()).unwrap();
+    assert!(!its.is_checking, "by itself it does so unseen");
+    assert_eq!(its.state().as_deref(), Some("Up to date"));
+}
+
+#[test]
+fn why_it_needs_you_is_said_in_the_list_and_in_the_bell() {
+    let because = || "it changed".to_owned();
+    let again = || Review::Again { because: because() };
+    let wanted = || Review::Wanted { since_ms: 1 };
+    let (on, off) = (SkillIsNow::On, SkillIsNow::Off);
+    for (is, review, one, several, bell) in [
+        (
+            off,
+            again(),
+            "ship is off, since it changed",
+            "2 skills need another look",
+            "ship from Linear needs another look",
+        ),
+        (
+            on,
+            again(),
+            "ship couldn't be updated, since it changed",
+            "2 skills need another look",
+            "ship from Linear needs another look",
+        ),
+        (
+            off,
+            wanted(),
+            "An agent wants ship",
+            "Agents want 2 skills",
+            "An agent wants ship from Linear",
+        ),
+        (
+            on,
+            Review::HasChanged,
+            "ship has a new version. The old one is still on",
+            "2 skills have new versions. The old ones are still on",
+            "ship from Linear has a new version",
+        ),
+        (
+            off,
+            Review::IsNew,
+            "ship is new, and not on yet",
+            "2 skills are new, and not on yet",
+            "ship from Linear is new",
+        ),
+    ] {
+        let ship = skill("ship", is, Some(review.clone()));
+        let just_one = index(vec![of(linear(), "Linear", vec![ship.clone()])]);
+        let its = source(&just_one, &linear()).unwrap();
+        assert_eq!(its.why().as_deref(), Some(one));
+        assert_eq!(its.in_the_bell().as_deref(), Some(bell));
+        assert_eq!(its.first(), Some(its.which("ship")));
+        assert!(says(&its.is.skills[0]).is_some());
+        let both = vec![ship, skill("test", is, Some(review))];
+        let both = index(vec![of(linear(), "Linear", both)]);
+        let its = source(&both, &linear()).unwrap();
+        assert_eq!(its.why().as_deref(), Some(several));
+    }
+}
+
+#[test]
+fn a_switch_says_yes_to_exactly_what_was_listed() {
+    let unread = SourceSkill {
+        sum: None,
+        ..skill("test", SkillIsNow::CantBeUsed, None)
+    };
+    let ship = skill("ship", SkillIsNow::Off, None);
+    let index = index(vec![of(linear(), "Linear", vec![ship, unread])]);
+    let its = source(&index, &linear()).unwrap();
+    let on = its.turns("ship", true).unwrap();
+    assert_eq!(on.yes["ship"], "what's in ship");
+    assert!(on.off.is_empty());
+    let off = its.turns("ship", false).unwrap();
+    assert!(off.yes.is_empty() && off.off.contains("ship"));
+    assert_eq!(its.turns("test", true), None);
+    assert_eq!(its.turns("gone", false), None);
+}
+
+#[test]
+fn a_skill_says_what_its_doing() {
+    let on = skill("ship", SkillIsNow::On, None);
+    assert_eq!(says(&on), None);
+    let updating = SourceSkill {
+        is_updating: true,
+        ..on.clone()
+    };
+    let gone = SourceSkill {
+        is_gone: true,
+        ..on
+    };
+    let coming = skill("ship", SkillIsNow::Coming, None);
+    for (skill, words) in [
+        (updating, "Downloading its new version"),
+        (gone, "Its author took it out. Yours is still on"),
+        (coming, "Downloading"),
+    ] {
+        assert_eq!(says(&skill).as_deref(), Some(words));
+    }
+}

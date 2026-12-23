@@ -4,6 +4,7 @@ mod tests;
 use crate::{
     extensions::devices::{Where, needs},
     find::is_many,
+    skills::Chosen,
     system::{System, device_icon},
 };
 use meh_link::{
@@ -23,6 +24,7 @@ const LIKELY: usize = 6;
 pub enum Choice {
     RunsOn(ExtensionId, RunsOn),
     UsedIn(UsedIn),
+    Skills(Chosen),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -34,6 +36,7 @@ pub enum Pick {
     Project(ProjectId),
     Tag(String),
     Group(String),
+    Skill(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,6 +69,7 @@ impl Choice {
         match self {
             Self::RunsOn(id, runs_on) => runs_on.words(&index.state, needs(index, *id)),
             Self::UsedIn(used_in) => used_in.words(&index.state),
+            Self::Skills(chosen) => chosen.words(index),
         }
     }
 
@@ -73,7 +77,12 @@ impl Choice {
         match self {
             Self::RunsOn(..) => "Search devices and tags",
             Self::UsedIn(_) => "Search projects",
+            Self::Skills(_) => "Search skills",
         }
+    }
+
+    fn may_be_nothing(&self) -> bool {
+        matches!(self, Self::Skills(_))
     }
 
     fn flip(&mut self, index: &Index, pick: &Pick, on: bool) {
@@ -90,6 +99,8 @@ impl Choice {
                     its.turn_project(*id, project, on);
                 }
             }
+            (Self::Skills(its), Pick::All) => its.turn_all(index, on),
+            (Self::Skills(its), Pick::Skill(id)) => its.turn(index, id, on),
             _ => {}
         }
     }
@@ -98,6 +109,7 @@ impl Choice {
         match self {
             Self::RunsOn(id, runs_on) => devices(index, *id, runs_on),
             Self::UsedIn(used_in) => projects(index, used_in),
+            Self::Skills(chosen) => chosen.lines(index),
         }
     }
 
@@ -117,6 +129,7 @@ impl Choice {
                 let project = index.state.projects.get(id);
                 project.is_some_and(|project| its.differs_in(*id, project))
             }
+            (Self::Skills(its), Pick::Skill(id)) => its.has(id),
             _ => false,
         }
     }
@@ -185,7 +198,8 @@ impl Picker {
     }
 
     pub fn changed(self, index: &Index) -> Option<(Choice, Choice)> {
-        let is_kept = self.now == self.opened || !self.now.lines(index).has_one_on();
+        let has_none = !self.now.may_be_nothing() && !self.now.lines(index).has_one_on();
+        let is_kept = self.now == self.opened || has_none;
         (!is_kept).then_some((self.was, self.now))
     }
 }

@@ -1,8 +1,5 @@
 use super::{endpoint::endpoint, sign_ins::SignInTo};
-use crate::{
-    concern::Concern,
-    shared::{SourceMark, Whose},
-};
+use crate::{concern::Concern, shared::SourceMark};
 use meh_proto::{extension::ExtensionId, id::DeviceId, profile::Harness};
 use serde::{Deserialize, Serialize};
 
@@ -14,15 +11,7 @@ pub enum What {
     FailedUpdate { failed_update: DeviceId },
     FailedAgent { failed_on: DeviceId, agent: Harness },
     Extension { extension: ExtensionId },
-    Skills { skills_of: Whose },
-    WantedSkills { wanted_from: SourceMark },
-    RepositorySkills { skills_in: Repositories },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Repositories {
-    GitHub,
+    Skills { skills_from: SourceMark },
 }
 
 impl What {
@@ -69,7 +58,7 @@ mod tests {
     use super::*;
     use crate::{
         api::{Index, News},
-        shared::SkillsFrom,
+        shared::{SkillsFrom, Whose},
     };
     use meh_proto::id::ProfileId;
     use serde_json::json;
@@ -115,10 +104,7 @@ mod tests {
             },
             What::Extension { extension },
             What::Skills {
-                skills_of: Whose::Extension(extension),
-            },
-            What::WantedSkills {
-                wanted_from: SkillsFrom::Repository("dana/skills".into()).as_mark(),
+                skills_from: SkillsFrom::Repository("dana/skills".into()).as_mark(),
             },
         ];
         for what in all {

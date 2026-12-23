@@ -1,7 +1,7 @@
 use super::{
     State,
     keys::{self, ConnectorKey, ConnectorKeys},
-    known, servers, serving, skills,
+    known, servers, serving,
 };
 use crate::{
     gateway::{View, shared::sign_ins},
@@ -62,7 +62,6 @@ fn clean(its: &mut ConnectorUse) {
 }
 
 pub(super) struct Known<'a> {
-    view: &'a View<'a>,
     index: &'a Index,
     state: &'a State,
     sign_ins: BTreeMap<Whose, ConnectorSignIn>,
@@ -96,7 +95,6 @@ impl<'a> Known<'a> {
             turned_away: sign_ins::turned_away(view),
             signed_out: view.mine::<sign_ins::State>().signed_out().collect(),
             live: sign_ins::may_still_be_live(view),
-            view,
             index,
             state,
             get: get.collect(),
@@ -207,11 +205,6 @@ impl<'a> Known<'a> {
             also: match whose {
                 Whose::Connector(_) => vec![],
                 Whose::Extension(id) => self.connectors_beside(id, server),
-            },
-            skills: skills::shown(self.view, whose),
-            has_more_skills: {
-                let its = self.state.skills.get(&whose);
-                its.is_some_and(|its| its.has_more)
             },
             way_in,
         }

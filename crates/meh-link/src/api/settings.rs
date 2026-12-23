@@ -5,7 +5,7 @@ use crate::{
     place,
     seen::on_one_line,
     shared::{
-        SkillsFrom, State, Telemetry, UsedIn, Whose,
+        State, Telemetry, UsedIn, Whose,
         advanced::Limit,
         setting::{CantSet, Setting, has_room, named, put_in, there},
         used_in::group_named,
@@ -15,7 +15,7 @@ use meh_proto::{
     extension::{self, fits, ours_in},
     id::{ConnectorId, DeviceId, KeyId, ProfileId, ProjectId},
     profile::Harness,
-    skills::{Picked, repository_of},
+    skills::repository_of,
     words,
 };
 use serde::{Deserialize, Serialize};
@@ -24,7 +24,6 @@ use std::collections::BTreeSet;
 
 const MOST_TAGS: usize = 20;
 const MOST_CHANGES: usize = 50;
-const MOST_PICKED: usize = 1000;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ChangeSettings {
@@ -125,10 +124,6 @@ pub enum Change {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         group: Option<String>,
     },
-    Skills {
-        repository: String,
-        pick: Pick,
-    },
     RemoveSkills {
         repository: String,
     },
@@ -186,19 +181,6 @@ pub enum Change {
 pub enum SetupPart {
     Script(Option<String>),
     Cleanup(Option<String>),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Pick {
-    All,
-    Nothing,
-    Also(String),
-    Without {
-        skill: String,
-        all: BTreeSet<String>,
-    },
-    LeaveOff(String),
 }
 
 fn from_an_older_app() -> CantSet {
@@ -263,30 +245,6 @@ fn use_in_project(
     let its = there(&mut state.projects, &project, "project")?;
     used_in.turn_project(project, its, on);
     state.use_in(whose, used_in)
-}
-
-impl Pick {
-    fn change(&self, picked: &mut Picked) -> Result<(), CantSet> {
-        match (self, &mut *picked) {
-            (Self::All, _) => *picked = Picked::All,
-            (Self::Nothing, _) => *picked = Picked::default(),
-            (Self::LeaveOff(_), _) => {}
-            (Self::Also(_), Picked::All) => {}
-            (Self::Also(skill), Picked::Only(some)) => {
-                if !some.contains(skill) && some.len() >= MOST_PICKED {
-                    let why = format!("You can pick {MOST_PICKED} skills of a repository at most.");
-                    return Err(CantSet::Refused(why));
-                }
-                some.insert(skill.clone());
-            }
-            (Self::Without { skill, all }, Picked::All) => {
-                let rest = all.iter().filter(|its| *its != skill);
-                *picked = Picked::Only(rest.take(MOST_PICKED).cloned().collect());
-            }
-            (Self::Without { skill, .. }, Picked::Only(some)) => drop(some.remove(skill)),
-        }
-        Ok(())
-    }
 }
 
 impl Setting for Change {
@@ -383,14 +341,6 @@ impl Setting for Change {
                 has_room(state.skills.len(), "repositories with skills")?;
                 let group = group_in(state, group.as_ref())?;
                 state.skills.entry(repository.clone()).or_default().group = group;
-            }
-            Self::Skills { repository, pick } => {
-                let skills = there(&mut state.skills, repository, "repository of skills")?;
-                pick.change(&mut skills.picked)?;
-                if let Pick::LeaveOff(skill) = pick {
-                    let from = SkillsFrom::Repository(repository.clone());
-                    state.leaves_skill_off(&from, skill);
-                }
             }
             Self::RemoveSkills { repository } => {
                 state.skills.remove(repository);
@@ -500,15 +450,6 @@ impl Setting for Change {
                 format!("changed where the extension {extension} runs: {words}")
             }
             Self::AddSkills { repository, .. } => format!("added the skills of {repository}"),
-            Self::Skills { repository, pick } => match pick {
-                Pick::All => format!("turned all skills of {repository} on"),
-                Pick::Nothing => format!("turned all skills of {repository} off"),
-                Pick::Also(skill) => format!("turned the skill {skill} of {repository} on"),
-                Pick::Without { skill, .. } => {
-                    format!("turned the skill {skill} of {repository} off")
-                }
-                Pick::LeaveOff(skill) => format!("left the skill {skill} of {repository} off"),
-            },
             Self::RemoveSkills { repository } => format!("removed the skills of {repository}"),
             Self::KeyAgent { key, agent, on, .. } => {
                 let (agent, key) = (agent.name(), state.key_name(*key));

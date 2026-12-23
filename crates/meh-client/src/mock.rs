@@ -46,6 +46,7 @@ use meh_link::{
         provider_keys::{GetKeysCredit, GetKeysModels},
         settings::ChangeSettings,
         sign_ins::SignInTo,
+        skill_sources::SkillIsNow,
         skills::{GetProjectSkills, GetThreadSkills},
         terminals::TerminalNews,
         threads::{
@@ -672,13 +673,13 @@ impl Mock {
                 reply(&())
             }
             GetProjectSkills::NAME | GetThreadSkills::NAME => {
-                let sources = world.index.state.skill_sources();
-                let known = sources.into_iter().filter_map(|(repository, source)| {
-                    Some((source, &world.index.skills.get(repository)?.skills))
-                });
-                let skills = known.flat_map(|(source, skills)| {
-                    skills.iter().map(move |skill| Skill {
-                        name: format!("{source}:{}", skill.name),
+                let sources = world.index.skill_sources.iter();
+                let skills = sources.flat_map(|source| {
+                    let on = source.skills.iter();
+                    let on = on.filter(|skill| skill.is == SkillIsNow::On);
+                    let from = source.name.replace('/', "-");
+                    on.map(move |skill| Skill {
+                        name: format!("{from}:{}", skill.name),
                         about: skill.about.clone(),
                         ..Skill::default()
                     })

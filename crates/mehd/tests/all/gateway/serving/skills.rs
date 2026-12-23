@@ -1,14 +1,14 @@
 use super::*;
 use meh_link::{
-    api::connector_skills::{
-        ConnectorSkill, Difference, GetConnectorSkill, GetConnectorSkillFile, SkillToReview,
-        Standing, TurnConnectorSkill,
-    },
+    api::connector_skills::{Difference, SkillToReview},
     api::connectors::{ChangeConnector, RemoveConnector},
+    api::devices::GetIndex,
+    api::order::GivenSkill,
+    api::skill_sources::{ReadSkill, ReadSkillFile, Review, SetSkills, SkillIsNow, SourceSkill},
     api::skills::{GetProjectSkills, On},
     api::todos::What,
     servers::CONNECTORS_BEFORE,
-    shared::{SkillsFrom, Where, Whose},
+    shared::{SkillsFrom, Where},
 };
 use meh_proto::content::Block;
 use sha2::{Digest, Sha256};
@@ -102,30 +102,32 @@ impl Bench {
         }
     }
 
-    async fn listed(&mut self, connector: ConnectorId, wanted: Standing) -> ConnectorSkill {
-        let its = |index: &Index| index.connectors.get(&connector)?.skills.first().cloned();
-        let is_so = |standing: Standing| match wanted {
-            Standing::Changed { .. } => matches!(standing, Standing::Changed { .. }),
-            _ => standing == wanted,
-        };
-        let has = |index: &Index| its(index).is_some_and(|it| is_so(it.standing));
+    async fn listed(&mut self, connector: ConnectorId, wanted: SkillIsNow) -> SourceSkill {
+        self.becomes(connector, |its| its.is == wanted && its.review.is_none())
+            .await
+    }
+
+    async fn waits_for_a_newer_one(&mut self, connector: ConnectorId) {
+        let has_changed = |its: &SourceSkill| its.review == Some(Review::HasChanged);
+        let its = self.becomes(connector, has_changed).await;
+        assert_eq!(its.is, SkillIsNow::On);
+    }
+
+    async fn becomes(
+        &mut self,
+        connector: ConnectorId,
+        is_so: impl Fn(&SourceSkill) -> bool,
+    ) -> SourceSkill {
+        let from = from(connector);
+        let its = |index: &Index| index.skill_source(&from)?.skills.first().cloned();
+        let has = |index: &Index| its(index).is_some_and(|its| is_so(&its));
         until(&mut self.news, &mut self.index, has).await;
         its(&self.index).unwrap()
     }
 
-    async fn waits_for_a_newer_one(&mut self, connector: ConnectorId) {
-        let its = |index: &Index| index.connectors.get(&connector)?.skills.first().cloned();
-        let waits = |index: &Index| its(index).is_some_and(|its| its.newer_ms.is_some());
-        until(&mut self.news, &mut self.index, waits).await;
-        assert_eq!(its(&self.index).unwrap().standing, Standing::On);
-    }
-
     async fn reviews(&self, connector: ConnectorId, uri: &str) -> SkillToReview {
-        let asked = GetConnectorSkill {
-            connector: connector.into(),
-            uri: uri.to_owned(),
-        };
-        self.remote.app.ask(asked).await.unwrap()
+        let (from, id) = (from(connector), uri.to_owned());
+        self.remote.app.ask(ReadSkill { from, id }).await.unwrap()
     }
 
     async fn turns_on(&self, connector: ConnectorId, uri: &str) -> SkillToReview {
@@ -134,33 +136,41 @@ impl Bench {
         seen
     }
 
-    async fn turns(&self, connector: ConnectorId, uri: &str, agreed_to: Option<String>) {
-        let whose = Whose::from(connector);
-        let is_on = agreed_to.is_some();
-        let asked = TurnConnectorSkill {
-            connector: whose,
-            uri: uri.to_owned(),
-            agreed_to,
+    async fn turns(&self, connector: ConnectorId, uri: &str, to: Option<String>) {
+        let app = &self.remote.app;
+        app.ask(turns(connector, uri, to.clone())).await.unwrap();
+        let from = from(connector);
+        let has_come = async || {
+            let index = self.remote.net.gateway.index();
+            let its = index.skill_source(&from).and_then(|its| its.skill(uri));
+            let its = its.filter(|its| its.is == SkillIsNow::On && !its.is_updating);
+            its.map(|its| (its.sum.clone(), its.review.clone()))
         };
-        self.remote.app.ask(asked).await.unwrap();
-        self.device_has(connector, is_on).await;
+        let wanted = to.clone().map(|sum| (Some(sum), None));
+        meh_testing::until(has_come, |its| *its == wanted).await;
+        self.hears_its_now(connector, uri, to).await;
     }
 
-    async fn device_has(&self, connector: ConnectorId, on: bool) {
-        let has = async || {
-            let state = self.remote.desk.state();
-            state
-                .agreed_skills_of(connector.into())
-                .any(|(_, its)| its.is_on())
-        };
-        meh_testing::until(has, |has| *has == on).await;
+    async fn hears_its_now(&self, connector: ConnectorId, uri: &str, is: Option<String>) {
+        let from = from(connector);
+        let has_heard = async || self.has_heard_of(&from, uri);
+        meh_testing::until(has_heard, |sum| *sum == is).await;
+    }
+
+    fn has_heard_of(&self, from: &SkillsFrom, uri: &str) -> Option<String> {
+        let index = self.remote.net.gateway.index();
+        let its = index.skill_source(from)?.skill(uri)?;
+        let projects = index.state.projects.keys();
+        let mut offered = projects.flat_map(|id| self.remote.desk.skills_offered(*id));
+        let is_it = |one: &GivenSkill| one.from == *from && one.name == its.name;
+        offered.find(|one| is_it(&one.is)).map(|one| one.is.sum)
     }
 
     fn wants(&self) -> Vec<What> {
         let todos = self.remote.net.gateway.index().todos.into_iter();
         let whats = todos.map(|its| its.what);
         whats
-            .filter(|what| matches!(what, What::WantedSkills { .. }))
+            .filter(|what| matches!(what, What::Skills { .. }))
             .collect()
     }
 
@@ -222,6 +232,19 @@ impl Bench {
     }
 }
 
+fn from(connector: ConnectorId) -> SkillsFrom {
+    SkillsFrom::Connector(connector.into())
+}
+
+fn turns(connector: ConnectorId, uri: &str, to: Option<String>) -> SetSkills {
+    let id = || uri.to_owned();
+    SetSkills {
+        from: from(connector),
+        off: to.is_none().then(id).into_iter().collect(),
+        yes: to.map(|sum| (id(), sum)).into_iter().collect(),
+    }
+}
+
 fn folder_in(said: &str) -> PathBuf {
     let place = said.split_once("All its files are in ").unwrap().1;
     place.split_once(". They're read-only").unwrap().0.into()
@@ -236,7 +259,7 @@ fn runs_in(folder: &Path) -> String {
 async fn an_agent_gets_a_whole_skill_once_someone_said_yes() {
     let mut bench = Bench::with_triage().await;
     let tracker = bench.tracker;
-    let its = bench.listed(tracker, Standing::Off).await;
+    let its = bench.listed(tracker, SkillIsNow::Off).await;
     assert_eq!((&*its.name, &*its.about), ("triage", "Sorts a board"));
 
     let thread = bench.remote.start("One").await;
@@ -254,9 +277,9 @@ async fn an_agent_gets_a_whole_skill_once_someone_said_yes() {
     let all = ["SKILL.md", "notes.md", "scripts/lib.sh", "scripts/sort.sh"];
     assert_eq!(paths, all);
     let shown = async |path: &str| {
-        let asked = GetConnectorSkillFile {
-            connector: tracker.into(),
-            uri: URI.to_owned(),
+        let asked = ReadSkillFile {
+            from: from(tracker),
+            id: URI.to_owned(),
             sum: seen.sum.clone(),
             path: path.to_owned(),
         };
@@ -265,9 +288,9 @@ async fn an_agent_gets_a_whole_skill_once_someone_said_yes() {
     };
     assert_eq!(shown("notes.md").await.unwrap(), "Older.");
     assert!(shown("../key").await.unwrap_err().contains("no ../key"));
-    assert_eq!(bench.service.asked_for_files(), 2, "only what's looked at");
+    assert_eq!(bench.service.asked_for_files(), 4, "each file once");
     bench.turns(tracker, URI, Some(seen.sum.clone())).await;
-    bench.listed(tracker, Standing::On).await;
+    bench.listed(tracker, SkillIsNow::On).await;
 
     let before = bench.service.asked_for_files();
     bench.service.is_down.store(true, Relaxed);
@@ -306,7 +329,7 @@ async fn an_agent_gets_a_whole_skill_once_someone_said_yes() {
 async fn a_skill_its_server_doesnt_list_is_found_by_its_address_and_asked_for_once() {
     let mut bench = Bench::with_triage().await;
     let tracker = bench.tracker;
-    bench.listed(tracker, Standing::Off).await;
+    bench.listed(tracker, SkillIsNow::Off).await;
     let thread = bench.remote.start("One").await;
     let asks = async |bench: &Bench, skill: &str| bench.loads(thread, skill).await;
     let address = format!("tracker:{UNLISTED}");
@@ -324,9 +347,8 @@ async fn a_skill_its_server_doesnt_list_is_found_by_its_address_and_asked_for_on
     );
     assert!(!said.contains("Pay it back"), "{said}");
     assert_eq!(bench.service.reads_of(UNLISTED), 0);
-    let whose = SkillsFrom::Connector(tracker.into());
-    let what = What::WantedSkills {
-        wanted_from: whose.as_mark(),
+    let what = What::Skills {
+        skills_from: from(tracker).as_mark(),
     };
     assert_eq!(bench.wants(), [what]);
     for skill in [UNLISTED, &address, "tracker:refunds"] {
@@ -358,15 +380,15 @@ async fn a_skill_its_server_doesnt_list_is_found_by_its_address_and_asked_for_on
     let (said, failed) = asks(&bench, &address).await;
     assert!(!failed && said.contains("Pay it back"), "{said}");
     bench.turns_on(tracker, UNLISTED).await;
-    let is_newer = async || asks(&bench, &address).await.0;
-    meh_testing::until(is_newer, |said| said.contains("Pay it twice")).await;
+    let (said, _) = asks(&bench, &address).await;
+    assert!(said.contains("Pay it twice"), "{said}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_skill_that_changed_stays_as_it_was_until_someone_says_yes_to_the_new_one() {
     let mut bench = Bench::with_triage().await;
     let tracker = bench.tracker;
-    bench.listed(tracker, Standing::Off).await;
+    bench.listed(tracker, SkillIsNow::Off).await;
     bench.turns_on(tracker, URI).await;
     let thread = bench.remote.start("One").await;
     let folder = folder_in(&bench.gets(thread).await);
@@ -384,15 +406,15 @@ async fn a_skill_that_changed_stays_as_it_was_until_someone_says_yes_to_the_new_
     assert_eq!(since, [same, differs, differs, same]);
 
     bench.turns_on(tracker, URI).await;
-    let newest = async || folder_in(&bench.gets(thread).await);
-    let newer = meh_testing::until(newest, |its| *its != folder).await;
+    let newer = folder_in(&bench.gets(thread).await);
+    assert_ne!(newer, folder);
     let ran = [&folder, &newer].map(|folder| runs_in(folder));
     assert_eq!(ran, ["sorted\n", "other\n"], "each stays whole");
 
-    bench.service.skill.lock().unwrap().remove(URI);
+    bench.service.skill.lock().unwrap().clear();
     bench.looks_again(tracker).await;
-    bench.device_has(tracker, false).await;
-    bench.doesnt_get(thread).await;
+    bench.becomes(tracker, |its| its.is_gone).await;
+    bench.gets(thread).await;
     let notes = bench.notes_in(thread);
     assert!(notes.is_empty(), "it's among the to-dos: {notes:?}");
 }
@@ -415,12 +437,12 @@ async fn a_skill_of_a_program_on_a_device_is_also_given_by_the_gateway() {
     };
     change(&bench.remote.app, [add]).await;
     bench.looks_again(desk).await;
-    let its = bench.listed(desk, Standing::Off).await;
-    let seen = bench.turns_on(desk, &its.uri).await;
+    let its = bench.listed(desk, SkillIsNow::Off).await;
+    let seen = bench.turns_on(desk, &its.id).await;
     assert!(seen.sheet.ends_with("Tidy them.\n"), "{}", seen.sheet);
-    let asked = GetConnectorSkillFile {
-        connector: desk.into(),
-        uri: its.uri.clone(),
+    let asked = ReadSkillFile {
+        from: from(desk),
+        id: its.id.clone(),
         sum: seen.sum.clone(),
         path: "SKILL.md".to_owned(),
     };
@@ -439,7 +461,7 @@ async fn a_skill_of_a_program_on_a_device_is_also_given_by_the_gateway() {
     fs::remove_dir_all(kept).unwrap();
     let (said, failed) = bench.loads(thread, "desk:tidy").await;
     assert!(!failed && said.ends_with("Tidy them.\n"), "{said}");
-    bench.turns_on(desk, &its.uri).await;
+    bench.turns_on(desk, &its.id).await;
     let is_newer = async || bench.loads(thread, "desk:tidy").await.0;
     meh_testing::until(is_newer, |said| said.ends_with("Tidy them all.\n")).await;
 
@@ -522,7 +544,7 @@ async fn an_agent_is_told_how_to_get_a_skill_only_if_it_began_without_it() {
     let tracker = bench.tracker;
     bench.service.puts(URI, SHEET);
     bench.looks_again(tracker).await;
-    bench.listed(tracker, Standing::Off).await;
+    bench.listed(tracker, SkillIsNow::Off).await;
     let thread = bench.remote.start("One").await;
     let desk = bench.remote.desk.clone();
     let told = |text: &str| desk.about_skills(thread, &[Block::text(text)]);
@@ -558,17 +580,21 @@ async fn an_agent_is_told_how_to_get_a_skill_only_if_it_began_without_it() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_check_finds_the_skills_a_service_has_since_it_was_greeted() {
-    let bench = Bench::new().await;
-    let connector = bench.tracker.into();
-    let finds = async || {
-        let checked = bench.remote.app.ask(TryConnector { connector }).await;
-        let skills = checked.unwrap().skills.into_iter();
-        skills.map(|its| its.uri).collect::<Vec<_>>()
-    };
+    let mut bench = Bench::new().await;
     bench.looks_again(bench.tracker).await;
-    assert!(finds().await.is_empty());
+    let from = SkillsFrom::Connector(bench.tracker.into());
+    let index = bench.remote.app.ask(GetIndex::OURS).await.unwrap();
+    assert!(index.skill_source(&from).is_none());
     bench.service.puts(URI, SHEET);
-    assert_eq!(finds().await, [URI]);
+    let connector = bench.tracker.into();
+    bench
+        .remote
+        .app
+        .ask(TryConnector { connector })
+        .await
+        .unwrap();
+    let its = bench.listed(bench.tracker, SkillIsNow::Off).await;
+    assert_eq!(its.id, URI);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -577,7 +603,7 @@ async fn what_a_connector_brings_is_offered_and_goes_as_soon_as_the_gateway_says
     let tracker = bench.tracker;
     bench.service.puts(URI, SHEET);
     bench.looks_again(tracker).await;
-    let its = bench.listed(tracker, Standing::Off).await;
+    let its = bench.listed(tracker, SkillIsNow::Off).await;
     let offered = async |bench: &Bench, wait| {
         let of = GetProjectSkills {
             project: bench.remote.project,
@@ -596,18 +622,13 @@ async fn what_a_connector_brings_is_offered_and_goes_as_soon_as_the_gateway_says
     let nothing = String::new;
     assert_eq!(offered(&bench, true).await, (nothing(), triage()));
 
-    let turn = |agreed_to| TurnConnectorSkill {
-        connector: tracker.into(),
-        uri: URI.to_owned(),
-        agreed_to,
-    };
     let app = bench.remote.app.clone();
-    app.ask(turn(its.sum.clone())).await.unwrap();
+    bench.turns(tracker, URI, its.sum.clone()).await;
     assert_eq!(offered(&bench, false).await, (triage(), nothing()));
-    app.ask(turn(None)).await.unwrap();
+    bench.turns(tracker, URI, None).await;
     assert_eq!(offered(&bench, false).await, (nothing(), triage()));
 
-    bench.turns(tracker, URI, its.sum).await;
+    bench.turns(tracker, URI, its.sum.clone()).await;
     assert_eq!(offered(&bench, true).await, (triage(), nothing()));
     let connector = tracker;
     let wants_a_sign_in = |wants_one| {
@@ -620,14 +641,14 @@ async fn what_a_connector_brings_is_offered_and_goes_as_soon_as_the_gateway_says
     let thread = bench.remote.start("One").await;
     bench.gets(thread).await;
     app.ask(wants_a_sign_in(true)).await.unwrap();
-    bench.device_has(tracker, false).await;
     assert_eq!(offered(&bench, false).await, (nothing(), nothing()));
     let said = bench.doesnt_get(thread).await;
     assert!(said.contains("the person signs in to Tracker"), "{said}");
     assert!(!bench.finds(thread, json!({})).await.contains("triage"));
     app.ask(wants_a_sign_in(false)).await.unwrap();
-    bench.device_has(tracker, true).await;
-    assert_eq!(offered(&bench, false).await, (triage(), nothing()));
+    let is_back = async || offered(&bench, false).await;
+    meh_testing::until(is_back, |now| *now == (triage(), nothing())).await;
+    bench.hears_its_now(tracker, URI, its.sum).await;
     bench.gets(thread).await;
     app.ask(RemoveConnector { connector }).await.unwrap();
     assert_eq!(offered(&bench, false).await, (nothing(), nothing()));

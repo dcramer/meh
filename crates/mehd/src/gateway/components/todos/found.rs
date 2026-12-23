@@ -2,16 +2,16 @@ use meh_link::{
     api::{
         Index,
         agents::{AgentUpdate, Presence},
-        connector_skills::Standing,
         connectors::{Act, ConnectorState, WayIn},
         extensions::OnDevice,
         sign_ins::SignInTo,
-        todos::{Repositories, What},
+        skill_sources::Review,
+        todos::What,
         updates::{Of, Stage},
     },
     concern::Concern,
     place,
-    shared::{SkillsFrom, Whose},
+    shared::Whose,
 };
 use meh_proto::{
     extension::ExtensionId,
@@ -122,33 +122,21 @@ fn of_connectors(index: &Index, found: &mut Found) {
             let to = SignInTo::Connector { connector };
             found.entry(What::SignIn(to)).or_default();
         }
-        let changed = its.skills.iter().filter_map(|skill| match skill.standing {
-            Standing::Changed { since_ms } => Some(since_ms),
-            _ => skill.newer_ms,
+    }
+}
+
+fn of_skills(index: &Index, found: &mut Found) {
+    for source in &index.skill_sources {
+        let reviews = source.skills.iter().filter_map(|its| its.review.as_ref());
+        let newest_ms = reviews.map(|review| match review {
+            Review::Wanted { since_ms } => *since_ms,
+            _ => source.waits_since_ms,
         });
-        if let Some(newest_ms) = changed.max() {
-            let skills_of = connector;
-            let asks = found.entry(What::Skills { skills_of }).or_default();
+        if let Some(newest_ms) = newest_ms.max() {
+            let skills_from = source.from.as_mark();
+            let asks = found.entry(What::Skills { skills_from }).or_default();
             asks.newest_ms = Some(newest_ms);
         }
-    }
-}
-
-fn of_wanted_skills(index: &Index, found: &mut Found) {
-    for (from, _, asked) in index.wanted_skills_that_are_off() {
-        let wanted_from = from.as_mark();
-        let asks = found.entry(What::WantedSkills { wanted_from }).or_default();
-        asks.newest_ms = asks.newest_ms.max(Some(asked.at_ms));
-    }
-}
-
-fn of_repositories(index: &Index, found: &mut Found) {
-    let changed = index.skills.iter();
-    let changed = changed.filter(|(id, _)| index.skills_to_review(id).next().is_some());
-    if let Some(newest_ms) = changed.map(|(_, its)| its.changed_ms).max() {
-        let skills_in = Repositories::GitHub;
-        let asks = found.entry(What::RepositorySkills { skills_in });
-        asks.or_default().newest_ms = Some(newest_ms);
     }
 }
 
@@ -255,8 +243,7 @@ pub(super) fn found(index: &Index) -> Found {
     of_threads(index, &mut found);
     of_profiles(index, &mut found);
     of_connectors(index, &mut found);
-    of_wanted_skills(index, &mut found);
-    of_repositories(index, &mut found);
+    of_skills(index, &mut found);
     of_the_devices_themselves(index, &mut found);
     of_agents(index, &mut found);
     of_extensions(index, &mut found);
@@ -293,14 +280,6 @@ pub(super) fn shows_meanwhile(index: &Index, what: What) -> bool {
     }
 }
 
-fn hasnt_looked_at(index: &Index, whose: Whose) -> bool {
-    let is_there = match whose {
-        Whose::Connector(id) => index.state.connectors.contains_key(&id),
-        Whose::Extension(id) => index.state.has_on(id.as_str()),
-    };
-    is_there && !connectors_on(index).any(|(id, _)| id == whose)
-}
-
 pub(super) fn cant_tell_yet(index: &Index, what: What) -> bool {
     let is_a_device = |id| index.state.devices.contains_key(&id);
     match what {
@@ -326,17 +305,6 @@ pub(super) fn cant_tell_yet(index: &Index, what: What) -> bool {
             let mut questions = index.questions.iter();
             questions.any(|its| its.device == device && its.about == about)
         }
-        What::Skills { skills_of } => hasnt_looked_at(index, skills_of),
-        What::WantedSkills { wanted_from } => {
-            let mut wanted = index.state.wanted_skills();
-            wanted.any(|(from, ..)| {
-                let is_unknown = match from {
-                    SkillsFrom::Connector(whose) => hasnt_looked_at(index, *whose),
-                    SkillsFrom::Repository(its) => !index.skills.contains_key(its),
-                };
-                is_unknown && from.as_mark() == wanted_from
-            })
-        }
-        What::SignIn(SignInTo::Connector { .. }) | What::RepositorySkills { .. } => false,
+        What::SignIn(SignInTo::Connector { .. }) | What::Skills { .. } => false,
     }
 }

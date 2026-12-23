@@ -1,9 +1,9 @@
 pub mod advanced;
-mod agreed_skill;
 mod asked_skill;
 mod newer_command;
 mod provider_key;
 pub(crate) mod said;
+pub use said::some_of;
 pub mod setting;
 mod used_by;
 pub(crate) mod used_in;
@@ -18,7 +18,6 @@ use crate::{
     pairing::{Bytes, DeviceKind, Fingerprint, Introduction},
     release::Channel,
 };
-pub use agreed_skill::{AgreedSkill, AgreedSkills, NewerSkill};
 pub use asked_skill::{AskedFor, AskedSkill, AskedSkills, SkillsFrom, SourceMark};
 use meh_proto::{
     extension::{ExtensionId, Kept, Notes},
@@ -27,7 +26,7 @@ use meh_proto::{
     profile::{Account, Harness},
     readable::{WithLater, in_an_app},
     remote::{github_repository, without_a_user},
-    skills::{Picked, pack_name},
+    skills::pack_name,
 };
 use meh_telemetry::Uuid;
 pub use newer_command::{NewerCommand, NewerCommands, is_newer_than};
@@ -61,14 +60,13 @@ impl State {
         self.devices.insert(id, Device::new(name, kind, key));
     }
 
-    pub fn skills_for(&self, project: ProjectId) -> impl Iterator<Item = (&str, &Picked)> {
+    pub fn skills_for(&self, project: ProjectId) -> impl Iterator<Item = &str> {
         let project = self.projects.get(&project);
         let all = project.into_iter().flat_map(|project| {
             let its = self.skills.iter();
             its.filter(|(_, skills)| shares(&project.group, &skills.group))
         });
-        all.filter(|(_, skills)| !skills.picked.is_empty())
-            .map(|(repository, skills)| (repository.as_str(), &skills.picked))
+        all.map(|(repository, _)| repository.as_str())
     }
 
     pub fn skill_sources(&self) -> BTreeMap<&str, String> {
@@ -93,7 +91,6 @@ impl State {
         }
         self.make_room_for_chats(now_ms);
         self.share_connectors();
-        self.settle_skills_set_aside();
         self.settle_asked_skills();
     }
 
@@ -490,10 +487,23 @@ impl Profile {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Skills {
-    pub picked: Picked,
-    #[serde(default)]
     pub group: Option<String>,
+    #[serde(rename = "picked", skip_deserializing)]
+    pub for_older_devices: NothingPicked,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NothingPicked {
+    Only([String; 0]),
+}
+
+impl Default for NothingPicked {
+    fn default() -> Self {
+        Self::Only([])
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -579,18 +589,6 @@ pub struct State {
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub skills: BTreeMap<String, Skills>,
-    #[serde(
-        default,
-        deserialize_with = "in_an_app::known",
-        skip_serializing_if = "BTreeMap::is_empty"
-    )]
-    pub agreed_skills: AgreedSkills,
-    #[serde(
-        default,
-        deserialize_with = "in_an_app::known",
-        skip_serializing_if = "BTreeMap::is_empty"
-    )]
-    pub skills_set_aside: AgreedSkills,
     #[serde(
         default,
         deserialize_with = "in_an_app::known",

@@ -5,14 +5,14 @@ use crate::{
 };
 use meh_link::{
     api::{
-        ConnectorSignIn, GitHub, Index, KnownSkill, KnownSkills, Listed, Notification, States,
-        WorkerInfo,
+        ConnectorSignIn, GitHub, Index, Listed, Notification, States, WorkerInfo,
         activity::{Activity, Amounts, Details, GetActivity, MOST_ROWS, Part},
         agents::{AgentFailure, AgentVersion, AgentsThere, ModelsOf, Offered},
         mismatches::{FoundMismatch, Mismatch, Was},
         notifications::{FinishedUpdate, Happened, Updated},
         projects::ProjectsThere,
         sign_ins::SignInTo,
+        skill_sources::{SkillIsNow, SkillSource, SourceSkill},
         todos::{Todo, What},
         updates::{Of, Stage, Underway, UpdateState, Updating},
         usage::{UsageKept, Used},
@@ -35,7 +35,6 @@ use meh_proto::{
     pr::{PrCard, PrId, Size as PrSize},
     profile::{Account, Harness, Model},
     quota::Reading,
-    skills::Picked,
     thread::Summary,
 };
 use std::{
@@ -362,36 +361,35 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
         ..GitHub::default()
     };
 
-    index.state.skills.insert(
-        "acme/skills".into(),
-        Skills {
-            picked: Picked::All,
-            group: None,
-        },
-    );
-    index.skills.insert(
-        "acme/skills".into(),
-        KnownSkills {
-            name: "acme/skills".into(),
-            commit: "a1b2c3d".into(),
-            skills: vec![
-                KnownSkill {
-                    name: "review-pr".into(),
-                    about: "Check a pull request for regressions and missing tests".into(),
-                },
-                KnownSkill {
-                    name: "release-notes".into(),
-                    about: "Summarize commits since the last tag".into(),
-                },
-            ],
-            changed: vec![],
-            gone: vec![],
-            newest: "a1b2c3d".into(),
-            updated_ms: now.saturating_sub(DAY),
-            changed_ms: 0,
-            is_coming: false,
-        },
-    );
+    let repository = "acme/skills".to_owned();
+    index
+        .state
+        .skills
+        .insert(repository.clone(), Skills::default());
+    let skill = |name: &str, about: &str| SourceSkill {
+        id: name.into(),
+        name: name.into(),
+        about: about.into(),
+        is: SkillIsNow::On,
+        sum: Some(format!("what's in {name}")),
+        ..SourceSkill::default()
+    };
+    index.skill_sources = vec![SkillSource {
+        name: repository.clone(),
+        from: SkillsFrom::Repository(repository),
+        is_trusted: false,
+        takes_all: true,
+        skills: vec![
+            skill("release-notes", "Summarize commits since the last tag"),
+            skill(
+                "review-pr",
+                "Check a pull request for regressions and missing tests",
+            ),
+        ],
+        has_more: false,
+        review: None,
+        waits_since_ms: 0,
+    }];
 
     let all_projects = BTreeSet::from([calc_id, web_id, api_id]);
     let its_key = ProfileId::made_at(now.saturating_sub(2 * DAY));
@@ -1241,19 +1239,14 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
 fn updating(index: &mut Index, devices: [DeviceId; 2], now: u64) -> Vec<FinishedUpdate> {
     let [first, second] = devices;
     let [.., codex, antigravity] = Harness::IN_MEH;
-    let skills = || "acme/skills".to_owned();
+    let skills = || SkillsFrom::Repository("acme/skills".to_owned());
     let agent = |agent, on| Of::Agent { agent, on };
     let rows = [
         (Of::Device { device: first }, Stage::Going),
         (Of::Device { device: second }, Stage::Waits),
         (agent(codex, first), Stage::Going),
         (agent(antigravity, second), Stage::Waits),
-        (
-            Of::Skills {
-                repository: skills(),
-            },
-            Stage::Going,
-        ),
+        (Of::Skills { from: skills() }, Stage::Going),
     ];
     index.underway = rows.map(|(of, is)| Underway { of, is }).into();
     let sending = UpdateState {
@@ -1266,13 +1259,7 @@ fn updating(index: &mut Index, devices: [DeviceId; 2], now: u64) -> Vec<Finished
     index.updates.get_or_insert_default().insert(first, sending);
     let finished = [
         (Updated::Meh, devices.into(), 20),
-        (
-            Updated::Skills {
-                repository: skills(),
-            },
-            BTreeSet::new(),
-            95,
-        ),
+        (Updated::Skills { from: skills() }, BTreeSet::new(), 95),
         (Updated::Agent { agent: codex }, [first].into(), 400),
     ];
     let finished = finished.map(|(what, on, minutes)| FinishedUpdate {

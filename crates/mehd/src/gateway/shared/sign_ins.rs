@@ -301,6 +301,19 @@ pub fn is_your_doing(view: &View, whose: Whose, now_ms: u64) -> bool {
     is_open || mine.exchanges.is_under_way(whose) || mine.is_signed_out(whose)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SignedIn {
+    at_ms: u64,
+    since_ms: Option<u64>,
+}
+
+pub fn signed_in(secrets: &Secrets, whose: Whose) -> Option<SignedIn> {
+    held(secrets, whose).map(|(_, session)| SignedIn {
+        at_ms: session.signed_in_ms,
+        since_ms: session.since_ms,
+    })
+}
+
 pub fn signed_in_ms(secrets: &Secrets, whose: Whose) -> Option<u64> {
     held(secrets, whose).map(|(_, session)| session.signed_in_ms)
 }

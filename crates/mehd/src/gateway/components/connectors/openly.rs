@@ -4,7 +4,7 @@ mod tests;
 use super::{
     State,
     serving::{self, BYTES_AT_ONCE, EndsIfLeft, Known, now_known},
-    tools_described,
+    skills, tools_described,
 };
 use crate::{
     connectors::{Learned, Serving, Spoke, described::Described, tried::Tried},
@@ -12,14 +12,14 @@ use crate::{
         Gateway, Keep, Result, Step, View, While, base::secrets::SecretId, shared::sign_ins,
     },
     mcp::{
-        Address, Answer, Cause, Client, Hidden, Place, Refusal, Room,
-        skills::{self, NotWhole, Served, Whole},
+        Address, Client, Hidden, Place, Refusal, Room,
+        skills::{GET, LookUps, are_served},
     },
     now_ms,
 };
-use meh_link::shared::{AgreedSkill, McpServer, Whose};
+use meh_link::shared::{McpServer, Whose};
 use meh_proto::id::ConnectorId;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -33,14 +33,14 @@ struct Asked {
     was: McpServer,
     serving: Serving,
     secrets: BTreeMap<String, String>,
-    agreed: BTreeMap<String, AgreedSkill>,
+    addresses: BTreeSet<String>,
 }
 
 struct Found {
     learned: Learned,
     hidden: Hidden,
     spoke: Spoke,
-    given: BTreeSet<String>,
+    gone: BTreeSet<String>,
 }
 
 pub(super) fn lacks_a_sign_in(view: &View, whose: Whose) -> bool {
@@ -81,15 +81,11 @@ fn what_to_ask(view: &View, id: ConnectorId) -> Option<Asked> {
     }
     let held = |name: &str| sign_ins::to_lend(view.index(), view.secrets(), name);
     let (secrets, _) = serving.secrets(held).ok()?;
-    let agreed = settings.agreed_skills_of(id.into());
-    let agreed = agreed
-        .map(|(uri, its)| (uri.to_owned(), its.clone()))
-        .collect();
     Some(Asked {
         was,
         serving,
         secrets,
-        agreed,
+        addresses: skills::addresses(view, id.into()),
     })
 }
 
@@ -109,12 +105,12 @@ async fn finds(asked: &Asked) -> std::result::Result<Found, Refusal> {
     });
     let client = Arc::new(Client::connect(&place, hidden.clone(), None).await?);
     let _ends = EndsIfLeft::without_an_account(client.clone());
-    let (learned, given) = looks(&client, asked).await?;
+    let (learned, gone) = looks(&client, asked).await?;
     Ok(Found {
         learned,
         hidden,
         spoke: Spoke::now(client.era()),
-        given,
+        gone,
     })
 }
 
@@ -122,52 +118,25 @@ async fn looks(
     client: &Client,
     asked: &Asked,
 ) -> std::result::Result<(Learned, BTreeSet<String>), Refusal> {
+    let mut gone = BTreeSet::new();
     let mut listed = client.list_tools().await?;
-    let mut given = BTreeSet::new();
-    if skills::are_served(client.hello()) {
-        let Some(found) = &mut listed.skills else {
+    if are_served(client.hello()) {
+        let Some(found) = listed.skills.take() else {
             return Err("it didn't list its skills".into());
         };
-        for (uri, agreed) in &asked.agreed {
-            let Some(its) = gives(client, uri, agreed).await? else {
-                continue;
-            };
-            given.insert(uri.clone());
-            if found.all.iter().all(|other| other.uri != *uri) {
-                found.all.push(its);
-            }
+        let mut its = LookUps::of(&asked.addresses, Some(found), Default::default());
+        while let Some(uri) = its.asks() {
+            let answer = client.request(GET, json!({"uri": uri}));
+            its.hears(&uri, answer).await;
         }
+        let found = its.found();
+        gone.clone_from(&found.gone);
+        listed.skills = Some(found);
+    } else {
+        gone.clone_from(&asked.addresses);
     }
     let learned = Learned::new(&asked.serving, client.hello(), listed, None);
-    Ok((learned, given))
-}
-
-async fn gives(
-    client: &Client,
-    uri: &str,
-    agreed: &AgreedSkill,
-) -> std::result::Result<Option<Served>, Refusal> {
-    let answer = client.request(skills::GET, json!({"uri": uri})).await;
-    let Some(answer) = unless_its_not_for_anybody(answer)? else {
-        return Ok(None);
-    };
-    let its = Served::at(uri, answer).ok();
-    let Some(its) = its.filter(|its| agreed.covers(its.sum().as_deref())) else {
-        return Ok(None);
-    };
-    let reads = |file| client.request("resources/read", file);
-    match Whole::fetch(&its, reads).await {
-        Ok(_) => Ok(Some(its)),
-        Err(NotWhole::Because(why)) if why.cause != Cause::NotLetIn => Err(why),
-        Err(_) => Ok(None),
-    }
-}
-
-fn unless_its_not_for_anybody(answer: Answer) -> std::result::Result<Option<Value>, Refusal> {
-    match answer {
-        Err(why) if why.cause == Cause::NotLetIn || skills::isnt_there(&why) => Ok(None),
-        answer => answer.map(Some),
-    }
+    Ok((learned, gone))
 }
 
 fn goes_on(gateway: &Gateway, id: ConnectorId, asked: Asked, found: Found) -> Result<()> {
@@ -190,14 +159,14 @@ fn is_open(step: &mut Step, id: ConnectorId, serving: Serving, found: Found) -> 
         learned,
         hidden,
         spoke,
-        given,
+        gone,
     } = found;
     step.edit(|state| {
-        state.goes_on_without_a_sign_in(id, &given);
+        state.goes_on_without_a_sign_in(id);
         Ok(())
     })?;
     let described = Described::of(&learned, &hidden).is;
-    tools_described(step, id, serving.server.mark(), &described)?;
+    tools_described(step, id, serving.server.mark(), None, &described, &gone)?;
     let known = Known {
         learned: Some(Arc::new(learned)),
         tried: Tried::listed(now_ms()),

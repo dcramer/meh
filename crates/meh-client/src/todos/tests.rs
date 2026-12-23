@@ -2,9 +2,9 @@ use super::*;
 use crate::notifications::news;
 use meh_link::{
     api::{
-        KnownSkill, KnownSkills, WorkerInfo, connector_skills,
-        connectors::ConnectorState,
+        WorkerInfo,
         members::Question,
+        skill_sources::{Review, SkillSource, SourceSkill, ToReview},
         updates::{Act, UpdateState},
     },
     habitat::{HabitatKind, Sandboxes},
@@ -112,20 +112,32 @@ impl Home {
             used_in: UsedIn::default(),
         };
         self.index.state.connectors.insert(id, linear);
-        let skill = |name: &str| connector_skills::ConnectorSkill {
-            uri: name.into(),
-            name: name.into(),
-            about: String::new(),
-            standing: connector_skills::Standing::Changed { since_ms: 1 },
-            sum: None,
-            newer_ms: None,
-        };
-        let state = ConnectorState {
-            skills: vec![skill("triage"), skill("plan")],
-            ..ConnectorState::default()
-        };
-        self.index.connectors.insert(id, state);
         id.into()
+    }
+
+    fn has_skills(&mut self, from: SkillsFrom, name: &str, is: Review, all: &[&str]) -> What {
+        let skill = |name: &&str| SourceSkill {
+            id: (*name).to_owned(),
+            name: (*name).to_owned(),
+            review: Some(is.clone()),
+            ..SourceSkill::default()
+        };
+        let mark = from.as_mark();
+        self.index.skill_sources.push(SkillSource {
+            from,
+            name: name.to_owned(),
+            is_trusted: false,
+            takes_all: false,
+            skills: all.iter().map(skill).collect(),
+            has_more: false,
+            review: Some(ToReview {
+                first: all[0].to_owned(),
+                count: all.len() as u64,
+                is,
+            }),
+            waits_since_ms: 1,
+        });
+        What::Skills { skills_from: mark }
     }
 
     fn has_extension(&mut self, name: &str) -> What {
@@ -179,7 +191,14 @@ fn twenty_things_are_a_row_for_each_kind_with_the_most_urgent_first() {
     let mut home = Home::new(&["atlas", "forge", "truckee", "studio"]);
     let linear = home.has_linear();
     let phones = ["own:android", "own:ios", "own:web"].map(|name| home.has_extension(name));
-    home.wants([What::Skills { skills_of: linear }]);
+    let changed = ["triage", "plan"];
+    let skills = home.has_skills(
+        SkillsFrom::Connector(linear),
+        "Linear",
+        Review::HasChanged,
+        &changed,
+    );
+    home.wants([skills]);
     home.wants(phones);
     home.wants(home.all_about(Concern::Outdated));
     home.wants([What::FailedUpdate {
@@ -206,7 +225,7 @@ fn twenty_things_are_a_row_for_each_kind_with_the_most_urgent_first() {
         ("2 devices didn't update Codex", "Review"),
         ("4 devices need an update", "Update all"),
         ("3 extensions aren't set up", "Review"),
-        ("2 skills from Linear changed", "Review"),
+        ("2 skills from Linear have new versions", "Review"),
     ]);
     assert_eq!(home.says(), expected);
     home.index.updates = None;
@@ -223,49 +242,33 @@ fn twenty_things_are_a_row_for_each_kind_with_the_most_urgent_first() {
 }
 
 #[test]
-fn a_skill_an_agent_wants_says_which_and_opens_the_one_it_asked_for_first() {
+fn each_source_of_skills_is_a_row_that_says_what_it_needs() {
     let mut home = Home::new(&["atlas"]);
     let linear = home.has_linear();
-    let state = home.index.connectors.values_mut().next().unwrap();
-    for skill in &mut state.skills {
-        skill.standing = connector_skills::Standing::Off;
-    }
+    let wanted = || Review::Wanted { since_ms: 7 };
     let repository = "dana/skills".to_owned();
-    let skill = KnownSkill {
-        name: "changelog".into(),
-        ..KnownSkill::default()
-    };
-    let known = KnownSkills {
-        name: "Dana/skills".into(),
-        skills: vec![skill],
-        ..KnownSkills::default()
-    };
-    home.index.skills.insert(repository.clone(), known);
     let state = &mut home.index.state;
     state.skills.insert(repository.clone(), Skills::default());
-    let from = [
-        SkillsFrom::Connector(linear),
-        SkillsFrom::Repository(repository),
+    let repository = SkillsFrom::Repository(repository);
+    let whats = [
+        home.has_skills(
+            SkillsFrom::Connector(linear),
+            "Linear",
+            wanted(),
+            &["triage", "plan"],
+        ),
+        home.has_skills(repository, "Dana/skills", wanted(), &["changelog"]),
     ];
-    state.asks_for_skill(from[0].clone(), "triage", 7);
-    state.asks_for_skill(from[1].clone(), "changelog", 8);
-    let marks = [&from[0], &from[1]].map(SkillsFrom::as_mark);
-    home.wants(marks.map(|wanted_from| What::WantedSkills { wanted_from }));
+    home.wants(whats);
     let mut says = home.says();
     says.sort();
     let one_each = said(&[
+        ("Agents want 2 skills from Linear", "Review"),
         ("An agent wants changelog from Dana/skills", "Review"),
-        ("An agent wants triage from Linear", "Review"),
     ]);
     assert_eq!(says, one_each);
-
-    let state = &mut home.index.state;
-    state.asks_for_skill(from[0].clone(), "plan", 9);
-    let its = skills::wanted(&home.index, marks[0]).unwrap();
-    assert_eq!(its.words, "Agents want 2 skills from Linear");
-    assert_eq!(its.first.name(), "triage");
-    home.index.state.stops_wanting_skills(marks[0]);
-    assert_eq!(skills::wanted(&home.index, marks[0]), None);
+    home.index.skill_sources.clear();
+    assert!(home.says().is_empty(), "it's settled");
 }
 
 #[test]

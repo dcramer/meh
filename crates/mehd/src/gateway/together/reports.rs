@@ -16,7 +16,7 @@ use crate::{
             devices::measured,
             github,
             projects::{self, Reported},
-            threads, todos, updates,
+            skills, threads, todos, updates,
             usage::Book,
         },
         shared::devices,
@@ -210,7 +210,8 @@ fn take_in(
 fn is_followed(view: &mut View, worker: DeviceId) {
     view.devices_mut().have_changed();
     agents::has_said_what_it_has(view, worker);
-    connectors::a_device_is_heard(view);
+    connectors::show_each(view);
+    skills::follow(view);
     updates::follow(view);
     updates::changed(view);
     lending::lend(view);

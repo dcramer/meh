@@ -1,21 +1,17 @@
-use super::{Listed, Origin, source};
+use super::{Source, source};
 use crate::{
-    connectors::ToReview,
     link::Link,
     prompts::{edit_file, edit_skill},
 };
 use meh_link::{
     api::{
         Index,
-        connector_skills::{
-            Difference, FileToReview, GetConnectorSkillFile, SkillFile, SkillToReview,
-            TurnConnectorSkill,
-        },
+        connector_skills::{Difference, FileToReview, SkillFile, SkillToReview},
         guide::{GetGuideFile, GetGuidePart},
-        settings::{Change, Pick},
-        skills::{GetSkill, GetSkillFile},
+        skill_sources::{ReadSkill, ReadSkillFile, SetSkills},
     },
     client::ClientError,
+    shared::SkillsFrom,
 };
 use meh_proto::id::ProjectId;
 use std::{collections::BTreeMap, pin::Pin};
@@ -27,11 +23,10 @@ type Asked<T> = Pin<Box<dyn Future<Output = Result<T, ClientError>> + Send>>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Which {
-    Connector(ToReview),
-    Repository {
-        id: super::Id,
-        repository: String,
-        skill: String,
+    Shared {
+        from: SkillsFrom,
+        id: String,
+        name: String,
     },
     Project {
         project: ProjectId,
@@ -41,27 +36,17 @@ pub enum Which {
     },
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum Turn {
-    Connector(TurnConnectorSkill),
-    Repository(Change),
-}
-
 impl Which {
     pub fn name(&self) -> &str {
-        match self {
-            Self::Connector(it) => &it.name,
-            Self::Repository { skill, .. } => skill,
-            Self::Project { name, .. } => name,
-        }
+        let (Self::Shared { name, .. } | Self::Project { name, .. }) = self;
+        name
     }
 
     pub fn path(&self) -> Option<&str> {
         match self {
-            Self::Project { path, name, .. } => Some(path).filter(|path| *path != name),
-            Self::Connector(_) | Self::Repository { .. } => None,
+            Self::Project { path, name, .. } => Some(&**path).filter(|path| path != name),
+            Self::Shared { .. } => None,
         }
-        .map(String::as_str)
     }
 
     pub fn edits(&self) -> Option<(ProjectId, String)> {
@@ -81,50 +66,38 @@ impl Which {
         Some((*project, words))
     }
 
-    pub fn origin(&self) -> Option<Origin> {
-        match self {
-            Self::Connector(it) => Some(Origin::Connector(it.connector)),
-            Self::Repository { id, .. } => Some(Origin::Repository(*id)),
-            Self::Project { .. } => None,
-        }
-    }
-
-    pub fn also(&self) -> Option<Change> {
-        match self {
-            Self::Repository {
-                repository, skill, ..
-            } => Some(Change::Skills {
-                repository: repository.clone(),
-                pick: Pick::Also(skill.clone()),
-            }),
-            Self::Connector(_) | Self::Project { .. } => None,
-        }
-    }
-
     pub fn key(&self) -> String {
         match self {
-            Self::Connector(it) => format!("{}:{}", it.connector, it.uri),
-            Self::Repository {
-                repository, skill, ..
-            } => format!("{repository}:{skill}"),
+            Self::Shared { from, id, .. } => format!("{from}:{id}"),
             Self::Project { project, path, .. } => format!("{project}:{path}"),
         }
     }
 
-    pub fn listed(&self, index: &Index) -> Option<Listed> {
-        let its = source(index, self.origin()?)?;
-        let key = self.key();
-        its.skills.into_iter().find(|it| it.which.key() == key)
+    pub fn approves(&self, sum: String) -> Option<SetSkills> {
+        let Self::Shared { from, id, .. } = self else {
+            return None;
+        };
+        Some(SetSkills {
+            from: from.clone(),
+            yes: [(id.clone(), sum)].into(),
+            off: [].into(),
+        })
+    }
+
+    pub fn listed(&self, index: &Index) -> Option<(Source, &str)> {
+        let Self::Shared { from, id, .. } = self else {
+            return None;
+        };
+        let its = source(index, from)?;
+        its.is.skill(id)?;
+        Some((its, id))
     }
 
     pub fn reads(&self, link: &Link) -> Asked<SkillToReview> {
         match self {
-            Self::Connector(it) => Box::pin(link.ask(it.reads())),
-            Self::Repository {
-                repository, skill, ..
-            } => Box::pin(link.ask(GetSkill {
-                repository: repository.clone(),
-                skill: skill.clone(),
+            Self::Shared { from, id, .. } => Box::pin(link.ask(ReadSkill {
+                from: from.clone(),
+                id: id.clone(),
             })),
             Self::Project {
                 project, sum, path, ..
@@ -139,17 +112,9 @@ impl Which {
     pub fn reads_file(&self, link: &Link, sum: &str, path: &str) -> Asked<SkillFile> {
         let (sum, path) = (sum.to_owned(), path.to_owned());
         match self {
-            Self::Connector(it) => Box::pin(link.ask(GetConnectorSkillFile {
-                connector: it.connector,
-                uri: it.uri.clone(),
-                sum,
-                path,
-            })),
-            Self::Repository {
-                repository, skill, ..
-            } => Box::pin(link.ask(GetSkillFile {
-                repository: repository.clone(),
-                skill: skill.clone(),
+            Self::Shared { from, id, .. } => Box::pin(link.ask(ReadSkillFile {
+                from: from.clone(),
+                id: id.clone(),
                 sum,
                 path,
             })),

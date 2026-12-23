@@ -58,12 +58,13 @@ path, so that never changes for a worktree.
 **Never put the skill itself where an agent looks for skills,** also not once somebody said yes to it. MCP's skills extension forbids
 that for a connector's. The agent would run what's in it as it loads, and nothing would check it anymore.
 
-The gateway keeps a copy of each version that's on or waits for a yes. **We differ from MCP's skills extension in two ways, on
+The gateway keeps a copy of each version that's on. **We differ from MCP's skills extension in two ways, on
 purpose:**
 
 - It says to get a skill's files only when they're read. We get all of them once somebody switches it on, so that a broken one shows
   then, and agents have it while its server is down. We never get those of a skill that's off, but for what a person opens.
-- It says that a change takes the yes back. With us the version somebody said yes to stays on, and the new one waits.
+- It says that a change takes the yes back. With us the version somebody said yes to stays on, and the new one waits,
+  unless a person lets that source's new versions go live by themselves.
 
 Codex only lists their names unless `features.omit_skill_descriptions` is off, so meh turns it off.
 

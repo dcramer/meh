@@ -67,7 +67,7 @@ impl Shell {
             Page::Extensions => extensions::one_needs_setup(index),
             Page::Skills => {
                 let mut sources = skills::sources(index).into_iter();
-                sources.any(|source| source.review.is_some())
+                sources.any(|source| source.is.review.is_some())
             }
             _ => false,
         }

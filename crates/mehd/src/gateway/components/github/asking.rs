@@ -528,7 +528,7 @@ async fn how_a_run_is(github: &GitHub, of: &Watched) -> Result<Built> {
     };
     let path = format!("/repos/{repository}/actions/runs/{run}");
     let its = match read_json(github, &path).await {
-        Err(Trouble::Refused(_)) => return Ok(not_found(of)),
+        Err(Trouble::Refused(_) | Trouble::NotFound(_)) => return Ok(not_found(of)),
         its => its?,
     };
     let ended = match (its["status"].as_str(), its["conclusion"].as_str()) {

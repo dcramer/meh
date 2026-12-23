@@ -1,12 +1,96 @@
 use meh_client::{
     board::Board,
-    connectors::ToReview,
-    skills::{Menu, Offers},
+    skills::{Menu, Offers, source},
 };
-use meh_link::api::{Index, Whose, connector_skills::SkillToReview};
+use meh_link::{
+    api::{
+        Index, OffSkill, Whose,
+        connector_skills::{Difference, FileToReview, SkillToReview},
+        skill_sources::{ReadSkill, SetSkills},
+    },
+    shared::SkillsFrom,
+};
 use meh_proto::skills::being_named;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::ops::Range;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToReview {
+    from: SkillsFrom,
+    id: String,
+    name: String,
+    source: String,
+    has_changed: bool,
+}
+
+impl ToReview {
+    fn of(index: &Index, off: &OffSkill) -> Self {
+        let source = source(index, &off.from);
+        let (before, name) = off.name.rsplit_once(':').unwrap_or(("", &off.name));
+        Self {
+            from: off.from.clone(),
+            id: off.id.clone(),
+            name: name.to_owned(),
+            has_changed: off.was_on,
+            source: source.map_or_else(|| before.to_owned(), |its| its.is.name),
+        }
+    }
+
+    pub fn reads(&self) -> ReadSkill {
+        ReadSkill {
+            from: self.from.clone(),
+            id: self.id.clone(),
+        }
+    }
+
+    pub fn turns_on(&self, sum: String) -> SetSkills {
+        SetSkills {
+            from: self.from.clone(),
+            yes: [(self.id.clone(), sum)].into(),
+            off: [].into(),
+        }
+    }
+
+    pub fn turns_off(&self) -> SetSkills {
+        SetSkills {
+            from: self.from.clone(),
+            yes: [].into(),
+            off: [self.id.clone()].into(),
+        }
+    }
+
+    fn title(&self) -> String {
+        match self.has_changed {
+            true => format!("Turn on {} again?", self.name),
+            false => format!("Turn on {}?", self.name),
+        }
+    }
+
+    fn about(&self) -> String {
+        format!(
+            "It's from {}. Agents do what it says, and run what's in it, without asking.",
+            self.source
+        )
+    }
+}
+
+fn files(files: &[FileToReview]) -> Vec<Value> {
+    let since = |file: &FileToReview| match file.since_last_time {
+        Difference::Changed => Some("Changed"),
+        Difference::New => Some("New"),
+        Difference::Gone => Some("Gone"),
+        Difference::Nothing => None,
+    };
+    match files {
+        [only] if since(only).is_none() => vec![],
+        files => {
+            let files = files.iter();
+            let files = files.map(|file| json!({"path": file.path, "since": since(file)}));
+            files.collect()
+        }
+    }
+}
 
 pub fn read(
     offers: &mut Offers,
@@ -28,14 +112,12 @@ pub fn read(
 }
 
 pub fn review(of: &ToReview, is: &SkillToReview) -> Value {
-    let files = ToReview::files(&is.files).into_iter();
-    let files = files.map(|(path, since)| json!({"path": path, "since": since}));
     json!({
         "title": of.title(),
         "about": of.about(),
         "sum": is.sum,
         "sheet": is.sheet.trim_end(),
-        "files": files.collect::<Vec<_>>(),
+        "files": files(&is.files),
     })
 }
 
@@ -65,11 +147,8 @@ fn shown(index: &Index, place: Range<usize>, menu: Option<&Menu>) -> Value {
 mod tests {
     use super::*;
     use meh_client::board::Stores;
-    use meh_link::api::SkillsThere;
-    use meh_proto::{
-        id::{ConnectorId, ThreadId},
-        skills::Skill,
-    };
+    use meh_link::{api::SkillsThere, shared::Skills};
+    use meh_proto::{id::ThreadId, skills::Skill};
 
     fn whose() -> Whose {
         let thread = ThreadId::made_at(1);
@@ -130,16 +209,24 @@ mod tests {
     fn one_thats_off_comes_with_what_to_review_first() {
         let (of, mut offers) = (whose(), Offers::default());
         offers.follow(&board(), Some((of.clone(), 0)));
-        let connector = ConnectorId::made_at(1);
-        let there = json!({"skills": [], "is_all": true, "off": [{
-            "connector": connector, "uri": "skill://triage/SKILL.md",
-            "name": "tickets:triage", "has_changed": true,
+        let from = SkillsFrom::Repository("acme/tickets".into());
+        let id = "triage";
+        let there = json!({"skills": [], "is_all": true, "can_turn_on": [{
+            "from": from, "id": id, "name": "acme-tickets:triage", "was_on": true,
         }]});
         let there: SkillsThere = serde_json::from_value(there).expect("skills");
         offers.knows(there.into());
-        let menu = read(&mut offers, &board(), Some(of), "$", 1);
+        let mut index = Index::default();
+        let its = json!({"from": from, "name": "Acme/tickets", "skills": [{
+            "id": id, "name": id, "review": {"why": "again", "because": "it changed"},
+        }]});
+        let its = serde_json::from_value(its).expect("a source");
+        index.skill_sources = vec![its];
+        let state = &mut index.state;
+        state.skills.insert(from.to_string(), Skills::default());
+        let menu = shown(&index, 0..1, offers.menu(&of, "$", 1).as_ref());
         let off = &menu["choices"][0];
-        assert_eq!(off["written"], "$tickets:triage ");
+        assert_eq!(off["written"], "$acme-tickets:triage ");
         assert_eq!(off["review"]["has_changed"], true);
         let of: ToReview = serde_json::from_value(off["review"].clone()).expect("a skill");
         let is = json!({"sum": "a", "sheet": "Sort it.\n", "files": [
@@ -150,7 +237,7 @@ mod tests {
             review(&of, &is),
             json!({
                 "title": "Turn on triage again?",
-                "about": "It's from tickets. Agents do what it says, and run what's in it, without asking.",
+                "about": "It's from Acme/tickets. Agents do what it says, and run what's in it, without asking.",
                 "sum": "a", "sheet": "Sort it.",
                 "files": [{"path": "SKILL.md", "since": null}, {"path": "a.sh", "since": "New"}],
             })

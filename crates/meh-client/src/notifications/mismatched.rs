@@ -22,7 +22,7 @@ fn source(index: &Index, from: &SkillsFrom) -> Option<String> {
         SkillsFrom::Connector(Whose::Extension(id)) => {
             Some(index.state.extension_name(id.as_str()))
         }
-        SkillsFrom::Repository(repository) => Some(underway::repository_name(index, repository)),
+        SkillsFrom::Repository(_) => Some(underway::source_name(index, from)),
     }
 }
 

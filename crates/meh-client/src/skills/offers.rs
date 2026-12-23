@@ -26,7 +26,7 @@ impl Query for WantSkills {
     fn version(&self, index: &Index) -> Version {
         Version::newest_of((
             &index.state,
-            &index.skills,
+            &index.skill_sources,
             &index.connectors,
             &index.services,
             &index.sign_ins,

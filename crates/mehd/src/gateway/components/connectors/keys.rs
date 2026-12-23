@@ -194,11 +194,7 @@ pub(super) async fn set_connector_key(
     } = asked;
     gateway.with(|core| {
         core.act(&caller, Keep::ForSure, |step| {
-            set(step, connector, &name, &value)?;
-            step.edit(|state| {
-                state.brings_back_skills(connector.into());
-                Ok(())
-            })
+            set(step, connector, &name, &value)
         })?;
         trying::again(&mut core.view(), &caller, connector.into());
         Ok(())

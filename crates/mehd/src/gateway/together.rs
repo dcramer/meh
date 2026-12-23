@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod alike;
 mod checking;
+mod connectors_skills;
 mod counting;
 pub mod devices;
 pub mod errands;

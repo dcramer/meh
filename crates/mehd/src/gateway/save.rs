@@ -769,7 +769,9 @@ impl Core {
             .iter()
             .any(|news| matches!(news, News::Thread { .. } | News::ThreadGone { .. }));
         let are_models = news.iter().any(|news| matches!(news, News::Models { .. }));
-        let has_skills = news.iter().any(|news| matches!(news, News::Skills { .. }));
+        let has_skills = news
+            .iter()
+            .any(|news| matches!(news, News::SkillSources { .. }));
         news.into_iter().for_each(|news| self.index.show(news));
         if are_new_settings {
             self.show_settings();

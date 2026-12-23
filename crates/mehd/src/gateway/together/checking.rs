@@ -3,8 +3,13 @@ use crate::gateway::{
     components::{connectors, extensions, skills, updates},
     shared::{access::Caller, api::Routes},
 };
-use meh_link::api::skills::CheckSkills;
-use meh_link::api::updates::{CheckForUpdates, FoundSkills, FoundUpdates, LookForRelease};
+use meh_link::{
+    api::{
+        skills::CheckSkills,
+        updates::{CheckForUpdates, FoundSkills, FoundUpdates, LookForRelease},
+    },
+    shared::SkillsFrom,
+};
 use std::{collections::BTreeMap, time::Duration};
 use tokio::{
     join,
@@ -17,20 +22,17 @@ pub fn routes() -> Routes {
     Routes::default().on(check_for_updates).on(check_all_skills)
 }
 
-fn updated_ms(gateway: &Gateway) -> BTreeMap<String, u64> {
-    gateway.with(|core| {
-        let view = core.view();
-        let known = view.index().skills.iter();
-        known
-            .map(|(repository, its)| (repository.clone(), its.updated_ms))
-            .collect()
-    })
-}
+type Listed = BTreeMap<String, Option<String>>;
 
-fn to_review(gateway: &Gateway, repository: &str) -> bool {
+fn listed(gateway: &Gateway, repository: &str) -> (Listed, bool) {
     gateway.with(|core| {
         let view = core.view();
-        view.index().skills_to_review(repository).next().is_some()
+        let from = SkillsFrom::Repository(repository.to_owned());
+        let source = view.index().skill_source(&from);
+        let skills = source.into_iter().flat_map(|its| &its.skills);
+        let skills = skills.map(|its| (its.id.clone(), its.sum.clone()));
+        let waits = source.is_some_and(|its| its.review.is_some());
+        (skills.collect(), waits)
     })
 }
 
@@ -60,9 +62,9 @@ async fn check_skills(
     caller: &Caller,
     ends_by: Instant,
 ) -> Result<FoundUpdates> {
-    let before = updated_ms(gateway);
     let mut found = FoundUpdates::default();
     for (repository, look) in skills::look_now(gateway, caller, None)? {
+        let (before, _) = listed(gateway, &repository);
         let trouble = match timeout_at(ends_by, look.ends()).await {
             Ok(ended) => ended.err().map(|failed| failed.to_string()),
             Err(_) => {
@@ -70,15 +72,11 @@ async fn check_skills(
                 None
             }
         };
-        let is_newer = to_review(gateway, &repository);
+        let (now, waits) = listed(gateway, &repository);
+        let is_newer = waits || !before.is_empty() && before != now;
         found
             .skills
             .insert(repository, FoundSkills { is_newer, trouble });
-    }
-    let now = updated_ms(gateway);
-    for (repository, its) in &mut found.skills {
-        let before = before.get(repository).filter(|ms| **ms > 0);
-        its.is_newer |= before.is_some_and(|before| now.get(repository) > Some(before));
     }
     Ok(found)
 }

@@ -1,32 +1,6 @@
 use crate::remote::{github_repository, is_plain};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, ops::Range};
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Picked {
-    All,
-    Only(BTreeSet<String>),
-}
-
-impl Default for Picked {
-    fn default() -> Self {
-        Self::Only(BTreeSet::new())
-    }
-}
-
-impl Picked {
-    pub fn has(&self, skill: &str) -> bool {
-        match self {
-            Self::All => true,
-            Self::Only(some) => some.contains(skill),
-        }
-    }
-
-    pub fn is_empty(&self) -> bool {
-        matches!(self, Self::Only(some) if some.is_empty())
-    }
-}
+use std::ops::Range;
 
 pub fn repository_of(typed: &str) -> Option<String> {
     let typed = typed.trim().trim_end_matches('/');

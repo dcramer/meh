@@ -118,11 +118,6 @@ pub(super) fn now(view: &mut View, caller: &Caller, whose: Whose) -> Asking {
     now_by(view, by, whose)
 }
 
-pub(super) fn now_for_itself(view: &mut View, whose: Whose) -> Asking {
-    let own = view.own();
-    now_by(view, own, whose)
-}
-
 fn now_by(view: &mut View, by: DeviceId, whose: Whose) -> Asking {
     let key = wanted(view, by, whose);
     view.work(|work| work.now(&key, now_ms()))
@@ -153,10 +148,13 @@ pub(super) fn who_can(view: &View, connector: ConnectorId, needs_a_secret: bool)
         let device = state.devices.get(*id);
         device.is_some_and(|device| place::could_get_connector(device, its))
     };
-    let mut others = online.iter().filter(could_get_it);
-    let own = others.clone().find(|id| **id == view.own());
-    let other = || others.next().filter(|_| !needs_a_secret);
-    own.or_else(other).copied().into_iter().collect()
+    let own = view.own();
+    let lists = view.mine::<State>().tools.get(&connector);
+    let lists = lists.and_then(|its| its.by);
+    let others = online.iter().filter(could_get_it);
+    let others = others.filter(|id| **id == own || !needs_a_secret);
+    let best = others.min_by_key(|id| (Some(**id) != lists, **id != own));
+    best.copied().into_iter().collect()
 }
 
 pub(super) fn lent(view: &View, connector: ConnectorId) -> Result<Lent> {

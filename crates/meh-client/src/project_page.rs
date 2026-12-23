@@ -1,12 +1,13 @@
 use crate::{
     connectors::{self, InAProject, Offer, Row},
     extensions::icon_of,
-    servers, skills,
+    servers,
+    skills::{self, Source},
     words::{all, count},
 };
 use meh_link::{
-    api::{Index, connectors::OfferFrom},
-    shared::Whose,
+    api::{Index, connectors::OfferFrom, skill_sources::SkillIsNow},
+    shared::{SkillsFrom, SourceMark, Whose},
 };
 use meh_proto::{
     extension::ExtensionId,
@@ -30,7 +31,7 @@ pub struct SetupFailed {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LeadsTo {
-    Skills(skills::Origin),
+    Skills(SourceMark),
     Whose(Whose),
 }
 
@@ -137,60 +138,47 @@ pub fn shared_connectors(index: &Index, project: ProjectId) -> Shared {
 }
 
 pub fn shared_skills(index: &Index, project: ProjectId) -> Shared {
-    let picked: BTreeSet<_> = index.state.skills_for(project).map(|(it, _)| it).collect();
-    let repositories = skills::repositories(index).into_iter();
-    let repositories = repositories.filter(|it| picked.contains(&*it.repository));
-    let repositories = repositories.map(|it| {
-        let on = it.skills.iter().filter(|skill| skill.is_on).count();
-        From {
-            leads_to: LeadsTo::Skills(skills::Origin::Repository(it.id)),
-            icon: Icon::Of("book-open"),
-            name: it.name,
-            about: match on {
-                0 => String::new(),
-                on => count(on as u64, "skill"),
-            },
-            kept_in: IN_SKILLS,
-            is_for_every: it.group.is_none(),
-        }
-    });
+    let repositories: BTreeSet<_> = index.state.skills_for(project).collect();
     let its = index.state.projects.get(&project);
-    let connectors = its.into_iter().flat_map(|its| &its.connectors);
-    let connectors = connectors.filter_map(|id| {
-        let used_in = &index.state.connectors.get(id)?.used_in;
-        if used_in.differs_in(project, its?) {
-            return None;
-        }
-        let row = connectors::row_of(index, (*id).into())?;
-        let about = its_skills(&row)?;
+    let extensions: BTreeSet<_> = extensions(index, project).collect();
+    let all = skills::sources(index).into_iter().filter_map(|it| {
+        let is_for_every = match &it.is.from {
+            SkillsFrom::Repository(repository) => {
+                repositories.get(&**repository)?;
+                it.only_for.is_none()
+            }
+            SkillsFrom::Connector(whose) => {
+                let is_there = match whose {
+                    Whose::Connector(id) => its?.connectors.contains(id),
+                    Whose::Extension(id) => extensions.contains(id),
+                };
+                let used_in = index.state.used_in(*whose)?;
+                if !is_there || used_in.differs_in(project, its?) || it.is.how_many_on() == 0 {
+                    return None;
+                }
+                used_in.projects
+            }
+        };
         Some(From {
-            leads_to: LeadsTo::Skills(skills::Origin::Connector(row.id)),
-            icon: Icon::Site(row.site),
-            name: row.name,
-            about,
+            leads_to: LeadsTo::Skills(it.source_mark()),
+            about: whats_on(&it),
+            icon: it.icon,
+            name: it.is.name,
             kept_in: IN_SKILLS,
-            is_for_every: used_in.projects,
+            is_for_every,
         })
     });
-    let extensions = extensions(index, project).filter_map(|id| {
-        let about = its_skills(&connectors::row_of(index, id.into())?)?;
-        Some(From {
-            leads_to: LeadsTo::Skills(skills::Origin::Connector(id.into())),
-            kept_in: IN_SKILLS,
-            ..from_extension(index, id, about)
-        })
-    });
-    let all = repositories.chain(connectors).chain(extensions);
     shared(index, project, all.collect())
 }
 
-fn its_skills(row: &Row) -> Option<String> {
-    let on = row.skills.all.iter().filter(|skill| skill.is_on);
-    let names: Vec<_> = on.map(|skill| skill.is.name.as_str()).collect();
-    match names.len() {
-        0 => None,
-        1 | 2 => Some(names.join(", ")),
-        many => Some(count(many as u64, "skill")),
+fn whats_on(source: &Source) -> String {
+    let on = source.is.skills.iter();
+    let on = on.filter(|skill| skill.is == SkillIsNow::On);
+    let names: Vec<_> = on.map(|skill| &*skill.name).collect();
+    match (names.len(), source.repository()) {
+        (0, _) => String::new(),
+        (1 | 2, None) => names.join(", "),
+        (many, _) => count(many as u64, "skill"),
     }
 }
 
@@ -247,13 +235,14 @@ fn shared(index: &Index, project: ProjectId, mut all: Vec<From>) -> Shared {
 mod tests {
     use super::*;
     use meh_link::{
-        api::{KnownSkill, KnownSkills, projects::FailedSetup, settings::Change},
+        api::{
+            projects::FailedSetup,
+            settings::Change,
+            skill_sources::{SkillSource, SourceSkill},
+        },
         shared::{Connector, For, McpServer, Project, Skills},
     };
-    use meh_proto::{
-        id::{ConnectorId, DeviceId},
-        skills::Picked,
-    };
+    use meh_proto::id::{ConnectorId, DeviceId};
     use std::collections::BTreeMap;
 
     fn index() -> (Index, ProjectId) {
@@ -333,20 +322,25 @@ mod tests {
     #[test]
     fn a_repository_of_skills_says_how_many_are_on() {
         let (mut index, here) = index();
-        let skills = Skills {
-            picked: Picked::All,
-            ..Skills::default()
-        };
-        index.state.skills.insert("acme/pstack".into(), skills);
-        let known = |name: &str| KnownSkill {
+        let repository = "acme/pstack".to_owned();
+        let skills = Skills::default();
+        index.state.skills.insert(repository.clone(), skills);
+        let on = |name: &str| SourceSkill {
+            id: name.into(),
             name: name.into(),
-            ..KnownSkill::default()
+            is: SkillIsNow::On,
+            ..SourceSkill::default()
         };
-        let known = KnownSkills {
-            skills: vec![known("how"), known("why")],
-            ..KnownSkills::default()
-        };
-        index.skills.insert("acme/pstack".into(), known);
+        index.skill_sources = vec![SkillSource {
+            name: repository.clone(),
+            from: SkillsFrom::Repository(repository),
+            is_trusted: false,
+            takes_all: false,
+            skills: vec![on("how"), on("why")],
+            has_more: false,
+            review: None,
+            waits_since_ms: 0,
+        }];
         let shared = shared_skills(&index, here);
         assert_eq!(shared.title, "In every project");
         let its = &shared.all[0];

@@ -70,7 +70,7 @@ fn could_change_any(news: &News) -> bool {
         | News::Service { .. }
         | News::Todos { .. }
         | News::Pr { .. }
-        | News::Skills { .. }
+        | News::SkillSources { .. }
         | News::Work { .. }
         | News::Waiting { .. }
         | News::Alert { .. }

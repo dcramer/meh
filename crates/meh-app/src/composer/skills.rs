@@ -3,12 +3,9 @@ use crate::{
     shell::{At, Shell},
 };
 use gpui_kit::*;
-use meh_client::{
-    connectors::ToReview,
-    skills::{Choice, Menu, Offers, details::Which},
-};
+use meh_client::skills::{Choice, Menu, Offers, details::Which};
 use meh_link::api::{SkillsThere, Whose};
-use meh_proto::skills::being_named;
+use meh_proto::skills::{being_named, short};
 use std::{ops::Range, sync::Arc};
 
 #[derive(Default)]
@@ -51,13 +48,16 @@ impl Shell {
         };
         let place = menu.place;
         let some_are_off = menu.choices.iter().any(|choice| choice.off.is_some());
-        let index = &self.hub.read(cx).index;
         let line = |choice: Choice| {
             let (place, written) = (place.clone(), choice.written);
-            let off = choice.off.map(|off| ToReview::of(index, &off));
-            let tail = off.as_ref().map(|off| match off.has_changed {
-                true => Tail::HasChanged,
+            let tail = choice.off.as_ref().map(|off| match off.was_on {
+                true => Tail::WasOn,
                 false => Tail::TurnsOn,
+            });
+            let off = choice.off.map(|off| Which::Shared {
+                name: short(&off.name).to_owned(),
+                from: off.from,
+                id: off.id,
             });
             let write = then(move |shell: &mut Self, window, cx| {
                 shell.write_skill(place.clone(), &written, window, cx);
@@ -69,8 +69,7 @@ impl Shell {
                 tail: tail.or(some_are_off.then_some(Tail::Room)),
                 ..Line::new(choice.name, move |shell, window, cx| match &off {
                     Some(off) => {
-                        let of = Which::Connector(off.clone());
-                        shell.show_skill(of, Some(write.clone()), window, cx);
+                        shell.show_skill(off.clone(), Some(write.clone()), window, cx);
                     }
                     None => write(shell, window, cx),
                 })

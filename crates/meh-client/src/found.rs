@@ -1,5 +1,8 @@
-use crate::{agents, underway::repository_name};
-use meh_link::api::{Index, updates::FoundUpdates};
+use crate::{agents, underway::source_name};
+use meh_link::{
+    api::{Index, updates::FoundUpdates},
+    shared::SkillsFrom,
+};
 
 pub fn said(index: &Index, found: &FoundUpdates) -> String {
     let release = found.release.iter().map(|its| format!("{its} is out"));
@@ -8,7 +11,7 @@ pub fn said(index: &Index, found: &FoundUpdates) -> String {
     let mut said: Vec<_> = release.chain(trouble).collect();
     said.extend(agents::found(index, &found.agents));
     for (repository, its) in &found.skills {
-        let name = repository_name(index, repository);
+        let name = source_name(index, &SkillsFrom::Repository(repository.clone()));
         if its.is_newer {
             said.push(format!("{name} has an update"));
         } else if its.trouble.is_some() {

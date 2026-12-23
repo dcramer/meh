@@ -29,6 +29,7 @@ pub mod scope;
 pub mod screen;
 pub mod settings;
 pub mod sign_ins;
+pub mod skill_sources;
 pub mod skills;
 mod states;
 pub mod terminals;
@@ -42,7 +43,6 @@ pub mod work;
 
 pub use agents::{AgentFailure, AgentVersion, AgentsThere, NextAgent, OwnSignIn};
 pub use ask::Ask;
-pub use connector_skills::OffSkill;
 pub use connectors::{ConnectorUse, ConnectorsThere, Heard};
 pub use devices::{AppInfo, InWsl, WorkerInfo};
 pub use endpoint::Endpoint;
@@ -58,6 +58,7 @@ pub use screen::{
     AgentIsAt, Area, Button, Choice, Frame, Held, InTurn, Input, MouseButton, MouseIs, OnScreen,
     Open, Picture, Pointed, Said, Shows, Takes,
 };
+pub use skill_sources::OffSkill;
 pub use states::States;
 pub use threads::{HeldAnswer, HeldMessage, Left, Line, NotSent, Pushed, There, ThreadsThere};
 pub use updates::{AskedUpdate, NewVersion, UpdateThere};
@@ -124,8 +125,8 @@ pub struct Index {
     pub prs: BTreeMap<PrId, PrCard>,
     #[serde(default)]
     pub github: GitHub,
-    #[serde(default)]
-    pub skills: BTreeMap<String, KnownSkills>,
+    #[serde(default, deserialize_with = "those_known")]
+    pub skill_sources: Vec<skill_sources::SkillSource>,
     #[serde(default)]
     pub updates: Option<updates::Updates>,
     #[serde(default, deserialize_with = "those_known")]
@@ -216,27 +217,6 @@ impl NewestAgent {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct KnownSkills {
-    pub name: String,
-    pub commit: String,
-    pub skills: Vec<KnownSkill>,
-    pub changed: Vec<String>,
-    pub gone: Vec<String>,
-    pub newest: String,
-    pub updated_ms: u64,
-    pub changed_ms: u64,
-    pub is_coming: bool,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct KnownSkill {
-    pub name: String,
-    pub about: String,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "whose", rename_all = "snake_case")]
 pub enum Whose {
@@ -260,7 +240,7 @@ pub struct WantSkills {
 #[serde(default)]
 pub struct SkillsThere {
     pub skills: Vec<Skill>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(rename = "can_turn_on", skip_serializing_if = "Vec::is_empty")]
     pub off: Vec<OffSkill>,
     pub is_all: bool,
     pub is_looking: bool,
@@ -444,13 +424,6 @@ impl Index {
         self.state.signs_in(whose) && !whose.connector().is_some_and(is_signed_in)
     }
 
-    pub fn skills_to_review(&self, repository: &str) -> impl Iterator<Item = &String> {
-        let picked = self.state.skills.get(repository).map(|its| &its.picked);
-        let changed = self.skills.get(repository).map(|its| its.changed.iter());
-        let changed = changed.into_iter().flatten();
-        changed.filter(move |name| picked.is_some_and(|picked| picked.has(name)))
-    }
-
     pub fn apply(&mut self, news: News) {
         match news {
             News::All { index: all } => *self = *all,
@@ -542,7 +515,7 @@ impl Index {
                 None => drop(self.prs.remove(&pr)),
             },
             News::GitHub { github } => self.github = github,
-            News::Skills { skills } => self.skills = skills,
+            News::SkillSources { sources } => self.skill_sources = sources,
             News::Work { key, doing } => match doing {
                 Some(doing) => drop(self.work.insert(key, doing)),
                 None => drop(self.work.remove(&key)),
@@ -693,8 +666,8 @@ pub enum News {
     GitHub {
         github: GitHub,
     },
-    Skills {
-        skills: BTreeMap<String, KnownSkills>,
+    SkillSources {
+        sources: Vec<skill_sources::SkillSource>,
     },
     Work {
         key: work::Key,

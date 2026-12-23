@@ -1,11 +1,10 @@
-use super::{Known, Version};
+use super::Sources;
 use crate::gateway::base::{
     Tx,
-    db::Stored,
-    kept::{KeptKind, keep, kept, kept_for},
+    db::{Stored, parse, text},
+    kept::{KeptKind, keep, kept},
 };
-use serde::Serialize;
-use std::collections::BTreeMap;
+use serde_json::Value;
 
 pub const WITHOUT_MARKS: &str =
     "UPDATE kept SET held = json_remove(held, '$.mark', '$.trouble') WHERE kind = 'skills';";
@@ -13,39 +12,37 @@ pub const WITHOUT_MARKS: &str =
 pub const NOTHING_PERSONAL: &str = "DELETE FROM kept WHERE kind = 'skills brought';";
 pub const NOTHING_FROM_CONNECTORS: &str = NOTHING_PERSONAL;
 
-pub(super) fn known(tx: &Tx) -> Stored<Known> {
-    let mut in_use: BTreeMap<String, Version> = kept(tx, KeptKind::SkillsInUse)?;
-    for repository in kept_for::<String>(tx, KeptKind::SkillsInUse)? {
-        let name = repository.clone();
-        in_use.entry(repository).or_insert_with(|| Version {
-            name,
-            ..Version::default()
-        });
-    }
-    Ok(Known {
-        in_use,
-        newest: kept(tx, KeptKind::SkillsNewest)?,
-    })
+const BEFORE: &str = "SELECT id, held FROM kept WHERE kind = 'skills before'";
+const NOTHING_FROM_BEFORE: &str = "DELETE FROM kept WHERE kind = 'skills before'";
+
+pub(super) fn from_before(tx: &Tx) -> Stored<Vec<(String, Value)>> {
+    let mut query = tx.prepare(BEFORE)?;
+    let rows = query.query_map([], |row| Ok((text(row, 0)?, text(row, 1)?)))?;
+    let rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    let each = rows.into_iter().map(|(key, held)| {
+        let held = parse(&held).unwrap_or_default();
+        (key, held)
+    });
+    Ok(each.collect())
 }
 
-pub(super) fn put(tx: &Tx, before: &Known, now: &Known) -> Stored<()> {
-    put_each(tx, KeptKind::SkillsInUse, &before.in_use, &now.in_use)?;
-    put_each(tx, KeptKind::SkillsNewest, &before.newest, &now.newest)
+pub(super) fn forgets_before(tx: &Tx) -> Stored<()> {
+    tx.execute(NOTHING_FROM_BEFORE, [])?;
+    Ok(())
 }
 
-fn put_each<T: PartialEq + Serialize>(
-    tx: &Tx,
-    kind: KeptKind,
-    before: &BTreeMap<String, T>,
-    now: &BTreeMap<String, T>,
-) -> Stored<()> {
-    for (repository, held) in now {
-        if before.get(repository) != Some(held) {
-            keep(tx, kind, repository, Some(held))?;
+pub(super) fn sources(tx: &Tx) -> Stored<Sources> {
+    kept(tx, KeptKind::SkillSource)
+}
+
+pub(super) fn put(tx: &Tx, before: &Sources, now: &Sources) -> Stored<()> {
+    for (from, source) in now {
+        if before.get(from) != Some(source) {
+            keep(tx, KeptKind::SkillSource, from, Some(&**source))?;
         }
     }
-    for repository in before.keys().filter(|its| !now.contains_key(*its)) {
-        keep(tx, kind, repository, None::<&T>)?;
+    for from in before.keys().filter(|its| !now.contains_key(*its)) {
+        keep(tx, KeptKind::SkillSource, from, None::<&()>)?;
     }
     Ok(())
 }

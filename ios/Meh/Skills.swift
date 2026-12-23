@@ -11,7 +11,7 @@ struct SkillChoice: Codable, Sendable {
 
     private var standing: String {
         guard let review else { return "" }
-        return review.hasChanged ? "off, since it changed" : "not turned on yet"
+        return review.hasChanged ? "off, needs another look" : "not turned on yet"
     }
 
     var said: String {
@@ -20,14 +20,14 @@ struct SkillChoice: Codable, Sendable {
 }
 
 struct SkillToReview: Codable, Sendable {
-    let connector: String
-    let uri: String
-    let name: String
     let from: String
+    let id: String
+    let name: String
+    let source: String
     let hasChanged: Bool
 
     var asked: [String: Any] {
-        ["connector": connector, "uri": uri, "name": name, "from": from, "has_changed": hasChanged]
+        ["from": from, "id": id, "name": name, "source": source, "has_changed": hasChanged]
     }
 }
 

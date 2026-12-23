@@ -1,247 +1,153 @@
 mod archive;
 mod brought;
+mod copies;
+mod fetching;
+mod from_github;
+mod handing;
 mod looking;
-mod packs;
+mod model;
+mod older;
+mod provider;
 mod reading;
 mod requests;
+mod shown;
 mod store;
 #[cfg(test)]
-mod tests;
+pub mod tests;
 mod there;
 
-use crate::{
-    gateway::{
-        Result, Step, View,
-        base::{
-            Tx,
-            work::{Every, Job},
-        },
-        shared::access::is_for,
-    },
-    packs::about::shortened,
+use self::{
+    copies::{Copies, Place},
+    model::Source,
 };
-use meh_link::api::{
-    Index, KnownSkill, KnownSkills, News, order,
-    work::{Key, Kind},
+use crate::gateway::{Result, Step, View, base::Tx, shared::sign_ins};
+use meh_link::{
+    api::{News, github::GitHub, order::GivenSkill, skill_sources::SkillSource},
+    shared::{self, SkillsFrom, Whose},
 };
-use meh_proto::{id::DeviceId, skills::Picked};
-use serde::{Deserialize, Serialize};
+use meh_proto::id::DeviceId;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::{Path, PathBuf},
-    time::Duration,
+    path::Path,
+    sync::Arc,
 };
 
-pub use packs::pack_for;
+pub use handing::skill_for;
+pub use looking::follows_a_connector;
+pub use older::INTO_ONE_SYSTEM;
+pub use provider::{Fetching, Provider, Says, Unhad};
 pub use requests::{check, look_now, routes};
 pub use store::{NOTHING_FROM_CONNECTORS, NOTHING_PERSONAL, WITHOUT_MARKS};
 
-const OPEN: Duration = Duration::from_secs(5 * 60);
-const CLOSED: Duration = Duration::from_secs(60 * 60);
-const LONGEST_LOOK: Duration = Duration::from_secs(15 * 60);
-const LONGEST_TIDY: Duration = Duration::from_secs(60);
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-struct Version {
-    name: String,
-    commit: String,
-    sum: String,
-    is_yours: bool,
-    has_whole_abouts: bool,
-    skills: BTreeMap<String, Skill>,
-    waiting: BTreeSet<String>,
-    waits_for: BTreeMap<String, String>,
-    waiting_ms: u64,
-    since_ms: u64,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-struct Skill {
-    about: String,
-    sum: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-struct Newest {
-    is: Option<Version>,
-    as_of_ms: u64,
-    refused: Option<Refused>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-struct Refused {
-    commit: String,
-    why: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-struct Known {
-    in_use: BTreeMap<String, Version>,
-    newest: BTreeMap<String, Newest>,
-}
-
-type Packs = BTreeMap<String, String>;
-type Abouts = BTreeMap<String, BTreeMap<String, String>>;
+type Sources = BTreeMap<SkillsFrom, Arc<Source>>;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct State {
-    known: Known,
-    coming: BTreeSet<String>,
-    folder: PathBuf,
-    tidied: Option<BTreeSet<String>>,
-    told: BTreeMap<DeviceId, (Packs, Abouts)>,
+    sources: Sources,
+    copies: Copies,
+    provider: Provider,
+    said: BTreeMap<SkillsFrom, Says>,
+    lacked: BTreeMap<SkillsFrom, Vec<fetching::Lacks>>,
+    told: BTreeMap<DeviceId, Vec<GivenSkill>>,
     lists: there::Lists,
     brought: brought::Brought,
 }
 
-pub fn load(tx: &Tx, home: &Path) -> Result<State> {
+pub fn load(tx: &Tx, home: &Path, provider: Provider) -> Result<State> {
+    older::take_over(tx, home)?;
     Ok(State {
-        known: store::known(tx)?,
+        sources: store::sources(tx)?,
+        copies: Copies::load(home)?,
         brought: brought::Brought::load(tx)?,
-        folder: home.join("skills/packs"),
+        provider,
         ..State::default()
     })
 }
 
-fn key(repository: &str) -> Key {
-    Key::new(Kind::Skills, repository)
-}
-
-fn tidying() -> Key {
-    Key::new(Kind::SkillPacks, "")
-}
-
-fn changed(before: &Version, now: &Version, picked: &Picked) -> BTreeSet<String> {
-    let names: BTreeSet<_> = before.skills.keys().chain(now.skills.keys()).collect();
-    let sum =
-        |version: &Version, name: &String| version.skills.get(name).map(|skill| skill.sum.clone());
-    let matters = |name: &String| picked.has(name) || before.waiting.contains(name);
-    let differs = |name: &&String| matters(name) && sum(before, name) != sum(now, name);
-    names.into_iter().filter(differs).cloned().collect()
-}
-
-fn sum_of(version: &Version, name: &str) -> (String, String) {
-    let its = version.skills.get(name);
-    (
-        name.to_owned(),
-        its.map(|its| its.sum.clone()).unwrap_or_default(),
-    )
-}
-
-fn decide(
-    before: Option<&Version>,
-    newest: &Version,
-    picked: &Picked,
-    is_automatic: bool,
-) -> Version {
-    let takes_it = newest.is_yours && is_automatic;
-    let Some(before) = before.filter(|_| !takes_it) else {
-        return newest.clone();
-    };
-    let waiting = changed(before, newest, picked);
-    match waiting.is_empty() {
-        true => newest.clone(),
-        false => Version {
-            waits_for: waiting.iter().map(|name| sum_of(newest, name)).collect(),
-            waiting,
-            ..before.clone()
-        },
+fn whose(from: &SkillsFrom) -> Option<Whose> {
+    match from {
+        SkillsFrom::Connector(whose) => Some(*whose),
+        SkillsFrom::Repository(_) => None,
     }
 }
 
-fn since(had: Option<&Version>, version: Version, picked: &Picked, now_ms: u64) -> Version {
-    let same = had.filter(|had| changed(had, &version, picked).is_empty());
-    let waits_for_same = had.filter(|had| had.waits_for == version.waits_for);
-    Version {
-        waiting_ms: match version.waiting.is_empty() {
-            true => 0,
-            false => waits_for_same.map_or(now_ms, |had| had.waiting_ms),
-        },
-        since_ms: same.map_or(now_ms, |had| had.since_ms),
-        ..version
-    }
+fn is_there(step: &Step, from: &SkillsFrom) -> bool {
+    step.settings().has_source(from)
+        || match from {
+            SkillsFrom::Repository(repository) => step.unread_skills().contains(repository),
+            SkillsFrom::Connector(whose) => step.unread().contains(whose),
+        }
 }
 
-fn shown(version: &Version, newest: &str, is_coming: bool) -> KnownSkills {
-    let skills = version.skills.iter().map(|(name, skill)| KnownSkill {
-        name: name.clone(),
-        about: shortened(&skill.about),
-    });
-    let gone = version.waits_for.iter().filter(|(_, sum)| sum.is_empty());
-    KnownSkills {
-        name: version.name.clone(),
-        commit: version.commit.clone(),
-        skills: skills.collect(),
-        changed: version.waiting.iter().cloned().collect(),
-        gone: gone.map(|(name, _)| name.clone()).collect(),
-        newest: newest.to_owned(),
-        updated_ms: version.since_ms,
-        changed_ms: version.waiting_ms,
-        is_coming,
-    }
-}
-
-impl Known {
-    fn shown<'a>(
-        &self,
-        repositories: impl Iterator<Item = &'a String>,
-        coming: &BTreeSet<String>,
-    ) -> BTreeMap<String, KnownSkills> {
-        let shown = repositories.map(|repository| {
-            let newest = self.newest.get(repository).and_then(|its| its.is.as_ref());
-            let its = self.in_use.get(repository).map(|its| {
-                let newest = newest.map_or(&*its.commit, |newest| &*newest.commit);
-                shown(its, newest, coming.contains(repository))
-            });
-            (repository.clone(), its.unwrap_or_default())
-        });
-        shown.collect()
-    }
-
-    fn packs(&self) -> BTreeSet<String> {
-        let newest = self.newest.values().filter_map(|its| its.is.as_ref());
-        let all = self.in_use.values().chain(newest);
-        all.map(|version| version.sum.clone()).collect()
-    }
-}
-
-fn settle(step: &mut Step, change: impl FnOnce(&mut Known)) -> Result<()> {
-    let before = &step.mine::<State>().known;
-    let mut known = before.clone();
-    change(&mut known);
-    let listed = &step.settings().skills;
-    let unread = step.unread_skills();
-    let is_automatic = !step.settings().no_updates;
-    let is_there = |its: &String| listed.contains_key(its) || unread.contains(its);
-    known.newest.retain(|its, _| is_there(its));
-    known.in_use.retain(|its, _| is_there(its));
-    for (repository, its) in listed {
-        let newest = known.newest.get(repository);
-        let Some(newest) = newest.and_then(|its| its.is.as_ref()) else {
+fn follows_github(all: &mut Sources, github: &GitHub) {
+    for source in all.values_mut() {
+        let Some(mark) = source.at.as_ref().and_then(|at| at.mark(github)) else {
             continue;
         };
-        let version = decide(
-            known.in_use.get(repository),
-            newest,
-            &its.picked,
-            is_automatic,
-        );
-        let had = before.in_use.get(repository);
-        let version = since(had, version, &its.picked, step.now_ms());
-        known.in_use.insert(repository.clone(), version);
+        if source.mark != mark {
+            Arc::make_mut(source).is_now_from(mark);
+        }
     }
-    let shown = known.shown(listed.keys(), &step.mine::<State>().coming);
-    if known != *before {
-        store::put(step.tx(), before, &known)?;
-        step.change(move |state: &mut State| state.known = known);
+}
+
+fn settle(step: &mut Step, change: impl FnOnce(&mut Sources)) -> Result<()> {
+    let before = step.mine::<State>().sources.clone();
+    let mut all = before.clone();
+    change(&mut all);
+    all.retain(|from, _| is_there(step, from));
+    for repository in step.settings().skills.keys() {
+        let from = SkillsFrom::Repository(repository.clone());
+        all.entry(from).or_default();
     }
-    if step.index().skills != shown {
-        step.show(News::Skills { skills: shown });
+    follows_github(&mut all, &step.index().github);
+    all.retain(|from, source| whose(from).is_none() || !source.is_empty());
+    let (none, now_ms) = (Arc::default(), step.now_ms());
+    for (from, source) in &mut all {
+        let before = before.get(from).unwrap_or(&none);
+        if source != before {
+            Arc::make_mut(source).notes_what_waits(before, now_ms);
+        }
+    }
+    if all != before {
+        store::put(step.tx(), &before, &all)?;
+        let now = all.clone();
+        step.change(move |state: &mut State| state.sources = now);
+    }
+    let shown = shown(step.settings(), &all);
+    if step.index().skill_sources != shown {
+        step.show(News::SkillSources { sources: shown });
     }
     Ok(())
+}
+
+fn change_one(all: &mut Sources, from: &SkillsFrom, change: impl FnOnce(&mut Source)) {
+    change(Arc::make_mut(all.entry(from.clone()).or_default()));
+}
+
+fn shown(settings: &shared::State, all: &Sources) -> Vec<SkillSource> {
+    let mut wanted: BTreeMap<_, shown::WantedSince> = BTreeMap::new();
+    for (from, id, asked) in settings.wanted_skills() {
+        let its = wanted.entry(from).or_default();
+        its.insert(id.to_owned(), asked.at_ms);
+    }
+    let none = shown::WantedSince::new();
+    let each = all.iter().filter_map(|(from, source)| {
+        let name = name(settings, from, source)?;
+        let wanted = wanted.get(from).unwrap_or(&none);
+        Some(source.shown(from.clone(), name, wanted))
+    });
+    shown::in_order(each.collect())
+}
+
+fn name(settings: &shared::State, from: &SkillsFrom, source: &Source) -> Option<String> {
+    match from {
+        SkillsFrom::Connector(whose) => sign_ins::name(settings, *whose).ok(),
+        SkillsFrom::Repository(repository) => {
+            settings.skills.get(repository)?;
+            let known = source.at.as_ref().map(|at| at.name.clone());
+            Some(known.unwrap_or_else(|| repository.clone()))
+        }
+    }
 }
 
 pub fn fit(step: &mut Step) -> Result<()> {
@@ -250,79 +156,20 @@ pub fn fit(step: &mut Step) -> Result<()> {
 }
 
 pub fn show(view: &mut View) {
-    let (index, state) = (view.index(), view.mine::<State>());
-    let skills = state.known.shown(index.state.skills.keys(), &state.coming);
-    view.show(News::Skills { skills });
+    let sources = shown(&view.index().state, &view.mine::<State>().sources);
+    view.show(News::SkillSources { sources });
     follow(view);
 }
 
-fn with_coming(index: &Index, repository: &str, is_coming: bool) -> Option<News> {
-    let its = index.skills.get(repository)?;
-    if its.is_coming == is_coming {
-        return None;
-    }
-    let mut skills = index.skills.clone();
-    skills.get_mut(repository)?.is_coming = is_coming;
-    Some(News::Skills { skills })
-}
-
-fn comes(step: &mut Step, repository: String) {
-    if let Some(news) = with_coming(step.index(), &repository, true) {
-        step.show(news);
-        step.change(move |state: &mut State| {
-            state.coming.insert(repository);
-        });
-    }
-}
-
-pub fn has_looked(view: &mut View, repository: &str) {
-    view.mine_mut::<State>().coming.remove(repository);
-    if let Some(news) = with_coming(view.index(), repository, false) {
-        view.show(news);
-    }
-}
-
 pub fn follow(view: &mut View) {
-    let every = Every {
-        open: Some(if is_signed_in(view) { OPEN } else { CLOSED }),
-        closed: Some(CLOSED),
-    };
-    let known = &view.mine::<State>().known;
-    let looks = view.index().state.skills.keys().map(|repository| {
-        let newest = known.newest.get(repository);
-        Job {
-            key: key(repository),
-            every,
-            last_ms: newest
-                .filter(|its| its.refused.is_none())
-                .map(|its| its.as_of_ms),
-            limit: LONGEST_LOOK,
-            is_shown: true,
-        }
-    });
-    let looks: Vec<_> = looks.collect();
-    let wanted = looks.iter().map(|job| job.key.clone()).collect();
-    view.work(|work| {
-        work.keep_only(Kind::Skills, &wanted);
-        for job in looks {
-            work.want(job, looking::look);
-        }
-        let tidy = Job {
-            key: tidying(),
-            every: Every::ONLY_WHEN_ASKED,
-            last_ms: None,
-            limit: LONGEST_TIDY,
-            is_shown: false,
-        };
-        work.want(tidy, packs::tidy);
-    });
-    changed_versions(view);
+    looking::follow(view);
+    fetching::follow(view);
+    handing::tell_everyone(view);
 }
 
 pub fn github_changed(view: &mut View) {
     follow(view);
-    let all: Vec<_> = view.index().state.skills.keys().cloned().collect();
-    view.work(|work| all.iter().for_each(|its| work.again(&key(its))));
+    looking::all_of_github_again(view);
 }
 
 pub fn forget_devices(step: &mut Step, gone: &[DeviceId]) -> Result<()> {
@@ -335,60 +182,35 @@ pub fn forget_devices(step: &mut Step, gone: &[DeviceId]) -> Result<()> {
     Ok(())
 }
 
-fn is_signed_in(view: &View) -> bool {
-    let github = &view.index().github;
-    github.who.is_some() && !github.is_over
-}
-
-fn changed_versions(view: &mut View) {
-    for worker in view.linked() {
-        tell(view, worker);
-    }
-    let state = view.mine::<State>();
-    if state.tidied.as_ref() != Some(&state.known.packs()) {
-        view.work(|work| work.again(&tidying()));
-    }
-}
-
 pub fn connected(view: &mut View, worker: DeviceId) {
     view.mine_mut::<State>().told.remove(&worker);
-    tell(view, worker);
+    handing::tell(view, worker);
 }
 
-fn tell(view: &mut View, worker: DeviceId) {
-    let packs = packs_for(view, worker);
-    let its = (packs.clone(), abouts_of(view, packs.keys()));
-    let told = &mut view.mine_mut::<State>().told;
-    if told.get(&worker) != Some(&its) {
-        told.insert(worker, its.clone());
-        let (packs, skills) = its;
-        view.send(worker, order::Skills { packs, skills });
+fn mark_now(view: &View, from: &SkillsFrom, source: &Source) -> Option<String> {
+    match whose(from) {
+        Some(whose) => (view.mine::<State>().provider.says)(view, whose)?.mark,
+        None => source.at.as_ref()?.mark(&view.index().github),
     }
 }
 
-fn abouts_of<'a>(view: &View, repositories: impl Iterator<Item = &'a String>) -> Abouts {
-    let (listed, known) = (&view.index().state.skills, &view.mine::<State>().known);
-    let abouts = repositories.filter_map(|repository| {
-        let picked = &listed.get(repository)?.picked;
-        let skills = known.in_use.get(repository)?.skills.iter();
-        let on = skills.filter(|(name, _)| picked.has(name));
-        let on = on.map(|(name, skill)| (name.clone(), skill.about.clone()));
-        Some((repository.clone(), on.collect()))
-    });
-    abouts.collect()
+fn is_as_it_says(view: &View, from: &SkillsFrom, source: &Source) -> bool {
+    !source.mark.is_empty() && mark_now(view, from, source).as_ref() == Some(&source.mark)
 }
 
-fn packs_for(view: &View, worker: DeviceId) -> Packs {
-    let state = &view.index().state;
-    let projects = state.projects.keys().copied();
-    let its = projects.filter(|project| is_for(state, worker, *project));
-    let wanted: BTreeSet<_> = its
-        .flat_map(|project| state.skills_for(project))
-        .map(|(repository, _)| repository)
-        .collect();
-    let in_use = view.mine::<State>().known.in_use.iter();
-    let in_use = in_use.filter(|(_, version)| !version.commit.is_empty());
-    let its = in_use.filter(|(repository, _)| wanted.contains(repository.as_str()));
-    its.map(|(repository, version)| (repository.clone(), version.sum.clone()))
-        .collect()
+impl State {
+    fn wanted_places(&self) -> BTreeSet<Place> {
+        let mut all = BTreeSet::new();
+        for (from, source) in &self.sources {
+            for entry in source.entries.values() {
+                let in_use = entry.in_use.iter();
+                all.extend(in_use.map(|its| Place::approved(from, &its.is.sum)));
+                let coming = entry.coming.iter();
+                all.extend(coming.map(|its| Place::newest(from, &source.mark, &its.is.sum)));
+            }
+            let listed = source.listed.iter().flat_map(|its| its.skills.values());
+            all.extend(listed.map(|its| Place::newest(from, &source.mark, &its.sum)));
+        }
+        all
+    }
 }

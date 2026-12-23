@@ -20,7 +20,7 @@ fn about(what: &Updated) -> Option<String> {
         Updated::Meh => "update meh".to_owned(),
         Updated::Agent { agent } => format!("update agent {}", agent.slug()),
         Updated::Extension { extension } => format!("update extension {extension}"),
-        Updated::Skills { repository } => format!("update skills {repository}"),
+        Updated::Skills { from } => format!("update skills {from}"),
         Updated::Unknown => return None,
     })
 }

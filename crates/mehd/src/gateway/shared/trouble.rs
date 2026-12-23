@@ -10,6 +10,8 @@ pub enum Trouble {
     Limited(&'static str),
     #[error("{0}")]
     Refused(String),
+    #[error("{0}")]
+    NotFound(String),
 }
 
 pub type Result<T> = std::result::Result<T, Trouble>;

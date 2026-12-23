@@ -94,7 +94,7 @@ pub enum Sits {
 pub enum Tail {
     Room,
     TurnsOn,
-    HasChanged,
+    WasOn,
 }
 
 impl Tail {
@@ -102,7 +102,7 @@ impl Tail {
         match self {
             Self::Room => None,
             Self::TurnsOn => Some("Not turned on yet"),
-            Self::HasChanged => Some("Off, since it changed"),
+            Self::WasOn => Some("Off, needs another look"),
         }
     }
 
@@ -113,7 +113,7 @@ impl Tail {
                 let icon = ui::icon("plus").size(px(14.));
                 icon.text_color(look(cx).quiet).into_any_element()
             }
-            Self::HasChanged => needs_you(cx).into_any_element(),
+            Self::WasOn => needs_you(cx).into_any_element(),
         }
     }
 }

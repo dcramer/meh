@@ -23,6 +23,8 @@ pub const TOOLS: &str = "CREATE TABLE connector_tools (
          tools TEXT NOT NULL
      ) STRICT;";
 
+pub const WHO_LISTED_THEM: &str = "ALTER TABLE connector_tools ADD COLUMN worker TEXT;";
+
 pub const SERVICES: &str = "CREATE TABLE services (
          key TEXT PRIMARY KEY,
          learned TEXT,
@@ -126,9 +128,10 @@ pub(super) fn keep_services(tx: &Tx, is_there: impl Fn(&str) -> bool) -> Stored<
 }
 
 pub(super) fn described(tx: &Tx) -> Stored<BTreeMap<ConnectorId, Described>> {
-    let all = "SELECT connector, server, sum FROM connector_tools";
-    let read = |(connector, server, sum): (String, String, String)| {
-        Ok((id(&connector)?, Described { server, sum }))
+    let all = "SELECT connector, server, sum, worker FROM connector_tools";
+    let read = |(connector, server, sum, by): (String, String, String, Option<String>)| {
+        let by = by.map(|by| id(&by)).transpose()?;
+        Ok((id(&connector)?, Described { server, sum, by }))
     };
     those_read(tx, "connector_tools", all, [], read)
 }
@@ -143,7 +146,7 @@ pub(super) fn tools(db: &Connection, connector: ConnectorId) -> Stored<Option<Co
 pub(super) fn put_tools(
     tx: &Tx,
     connector: ConnectorId,
-    Described { server, sum }: &Described,
+    Described { server, sum, by }: &Described,
     tools: &ConnectorTools,
 ) -> Result<()> {
     let tools = json(tools);
@@ -151,11 +154,12 @@ pub(super) fn put_tools(
         let why = "what its tools do is too much to keep";
         return Err(GatewayError::Worker(why.into()));
     }
-    let put = "INSERT INTO connector_tools (connector, server, sum, tools)
-               VALUES (?1, ?2, ?3, ?4)
+    let put = "INSERT INTO connector_tools (connector, server, sum, tools, worker)
+               VALUES (?1, ?2, ?3, ?4, ?5)
                ON CONFLICT (connector) DO UPDATE SET server = excluded.server,
-                   sum = excluded.sum, tools = excluded.tools";
-    let row = params![connector.to_string(), server, sum, tools];
+                   sum = excluded.sum, tools = excluded.tools, worker = excluded.worker";
+    let by = by.map(|by| by.to_string());
+    let row = params![connector.to_string(), server, sum, tools, by];
     tx.execute(put, row)
         .map_err(crate::gateway::StoreError::from)?;
     Ok(())

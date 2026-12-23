@@ -1,5 +1,5 @@
 use super::{Threads, endpoint::endpoint, mismatches::FoundMismatch};
-use crate::push::PushPublicKey;
+use crate::{push::PushPublicKey, shared::SkillsFrom};
 use meh_proto::{
     readable::{known, those_known},
     {
@@ -72,7 +72,8 @@ pub enum Updated {
         extension: String,
     },
     Skills {
-        repository: String,
+        #[serde(rename = "repository")]
+        from: SkillsFrom,
     },
     #[serde(other)]
     Unknown,

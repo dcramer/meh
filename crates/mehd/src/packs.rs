@@ -1,7 +1,10 @@
+pub mod copy;
+pub mod listed;
+
 use crate::mcp::shortened;
 pub use meh_harness::skills::about;
 use meh_link::{
-    build::{hex, pack, unpack_at_most},
+    build::{hex, unpack_at_most},
     pairing::Bytes,
     seen,
 };
@@ -16,7 +19,7 @@ use std::{
 pub const MOST_BYTES: u64 = 32 * 1024 * 1024;
 pub const NOT_TEXT: &str = "it isn't text";
 const LONGEST_SHOWN: usize = 256 * 1024;
-const LARGEST_WRITTEN: usize = 2 * MOST_BYTES as usize;
+pub const LARGEST_WRITTEN: usize = 2 * MOST_BYTES as usize;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Pack {
@@ -72,9 +75,10 @@ impl<T> Saved<T> {
 }
 
 impl Pack {
+    #[cfg(test)]
     pub fn written(&self) -> io::Result<(String, Vec<u8>)> {
         let plain = serde_json::to_vec(self)?;
-        Ok((sum_of(&plain), pack(&plain)?))
+        Ok((sum_of(&plain), meh_link::build::pack(&plain)?))
     }
 
     pub fn read(written: &[u8], sum: &str) -> io::Result<Self> {

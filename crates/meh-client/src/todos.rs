@@ -1,12 +1,4 @@
-use crate::{
-    asks,
-    connectors::{self, Skill},
-    extensions,
-    provider_keys::provider_icon,
-    sign_ins,
-    skills::{self, Repository},
-    words,
-};
+use crate::{asks, connectors, extensions, provider_keys::provider_icon, sign_ins, skills, words};
 use meh_link::{
     api::{
         Index,
@@ -16,13 +8,15 @@ use meh_link::{
     concern::Concern,
     habitat::HabitatKind,
     place,
-    shared::{SourceMark, Whose},
+    shared::{SkillsFrom, SourceMark, Whose},
 };
 use meh_proto::{
     id::{DeviceId, ProfileId},
     profile::Harness,
 };
 use std::collections::BTreeMap;
+
+const REPOSITORY: &str = "book-open";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Logo {
@@ -57,9 +51,7 @@ impl Row {
             What::SignIn(SignInTo::Profile { on, .. }) => *on,
             What::SignIn(SignInTo::Connector { .. })
             | What::Extension { .. }
-            | What::Skills { .. }
-            | What::WantedSkills { .. }
-            | What::RepositorySkills { .. } => None,
+            | What::Skills { .. } => None,
         });
         all.collect()
     }
@@ -76,9 +68,7 @@ enum Kind {
     FailedAgent(Harness),
     Outdated,
     Extension,
-    Skills,
-    WantedSkills(SourceMark),
-    RepositorySkills,
+    Skills(SourceMark),
 }
 
 impl Kind {
@@ -95,9 +85,7 @@ impl Kind {
             What::FailedUpdate { .. } => Self::FailedUpdate,
             What::FailedAgent { agent, .. } => Self::FailedAgent(agent),
             What::Extension { .. } => Self::Extension,
-            What::Skills { .. } => Self::Skills,
-            What::WantedSkills { wanted_from } => Self::WantedSkills(wanted_from),
-            What::RepositorySkills { .. } => Self::RepositorySkills,
+            What::Skills { skills_from } => Self::Skills(skills_from),
         }
     }
 
@@ -112,9 +100,7 @@ impl Kind {
             Self::FailedAgent(agent) => format!("failed-{}", agent.slug()),
             Self::Outdated => "outdated".to_owned(),
             Self::Extension => "extension".to_owned(),
-            Self::Skills => "skills".to_owned(),
-            Self::WantedSkills(from) => format!("wanted-skills-{}", String::from(from)),
-            Self::RepositorySkills => "repository-skills".to_owned(),
+            Self::Skills(from) => format!("skills-{}", String::from(from)),
         }
     }
 }
@@ -188,7 +174,7 @@ fn of_profile(index: &Index, profile: ProfileId, on: &[DeviceId]) -> Option<(Log
     Some((Logo::Agent(its.harness), format!("{words}{place}")))
 }
 
-pub(crate) fn logo_of(index: &Index, connector: Whose) -> Option<(String, Logo)> {
+fn logo_of(index: &Index, connector: Whose) -> Option<(String, Logo)> {
     let its = connectors::row_of(index, connector)?;
     let logo = match connector {
         Whose::Extension(id) => Logo::Extension(extensions::icon_of(&index.state, id)),
@@ -211,48 +197,13 @@ fn of_extensions(index: &Index, whats: &[What]) -> (Logo, String) {
     }
 }
 
-fn of_skills(index: &Index, whats: &[What]) -> Option<(Logo, String)> {
-    let connectors = whats.iter().filter_map(|what| match what {
-        What::Skills { skills_of } => connectors::row_of(index, *skills_of),
-        _ => None,
-    });
-    let all: Vec<_> = connectors.collect();
-    let have_changed = |its: &connectors::Row| {
-        let changed = its.skills.all.iter();
-        let changed = changed.filter(|skill: &&Skill| skill.is.has_changed || skill.has_newer);
-        changed.count()
+fn of_skills(index: &Index, from: SourceMark) -> Option<(Logo, String)> {
+    let source = skills::marked(index, from)?;
+    let logo = match &source.is.from {
+        SkillsFrom::Connector(whose) => logo_of(index, *whose)?.1,
+        SkillsFrom::Repository(_) => Logo::Extension(REPOSITORY.to_owned()),
     };
-    let many: usize = all.iter().map(have_changed).sum();
-    let skills = words::count(many as u64, "skill");
-    let words = match &all[..] {
-        [] => return None,
-        [only] => format!("{skills} from {} changed", only.name),
-        _ => format!("{skills} changed"),
-    };
-    (many > 0).then_some((Logo::Extensions, words))
-}
-
-pub fn changed_repositories(index: &Index) -> Vec<Repository> {
-    let mut all = skills::repositories(index);
-    all.retain(|its| index.skills_to_review(&its.repository).next().is_some());
-    all
-}
-
-fn of_repositories(index: &Index) -> Option<(Logo, String)> {
-    let all = changed_repositories(index);
-    let many = all.iter();
-    let many: usize = many
-        .map(|its| index.skills_to_review(&its.repository).count())
-        .sum();
-    let skills = words::count(many as u64, "skill");
-    let words = match &all[..] {
-        [] => return None,
-        [only] => format!("{skills} changed in {}", only.name),
-        several => {
-            format!("{skills} changed in {} repositories", several.len())
-        }
-    };
-    Some((Logo::Extensions, words))
+    Some((logo, source.in_the_bell()?))
 }
 
 pub fn can_update(index: &Index, devices: &[DeviceId]) -> Vec<DeviceId> {
@@ -306,12 +257,7 @@ fn row(index: &Index, own: DeviceId, kind: Kind, whats: Vec<What>) -> Option<Row
         Kind::Outdated => (of(Concern::Outdated), "Update all"),
         Kind::Extension if is_one => (Some(of_extensions(index, &row.whats)), "Set up"),
         Kind::Extension => (Some(of_extensions(index, &row.whats)), "Review"),
-        Kind::Skills => (of_skills(index, &row.whats), "Review"),
-        Kind::WantedSkills(from) => {
-            let its = skills::wanted(index, from);
-            (its.map(|its| (its.logo, its.words)), "Review")
-        }
-        Kind::RepositorySkills => (of_repositories(index), "Review"),
+        Kind::Skills(from) => (of_skills(index, from), "Review"),
     };
     ((row.logo, row.words), row.button) = (said?, button);
     Some(row)

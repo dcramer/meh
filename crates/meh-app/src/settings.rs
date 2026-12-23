@@ -271,7 +271,7 @@ impl Shell {
             At::FoundConnectors => self.render_found_connectors(window, cx),
             At::AddConnector(project) => self.render_add_connector_for(project, window, cx),
             At::Settings(Page::Skills) => self.render_skills(window, cx),
-            At::Skills(origin) => self.render_skills_of(origin, window, cx),
+            At::Skills(mark) => self.render_skills_of(mark, window, cx),
             At::Settings(Page::Extensions) => self.render_extensions(cx),
             At::Settings(Page::Advanced) => self.render_advanced(window, cx),
             At::Settings(Page::Devices) => self.render_devices(window, cx),

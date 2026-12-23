@@ -6,7 +6,7 @@ use crate::{
         members::{RemoveDevice, ResumeDevice, SettleQuestion, SuspendDevice},
         profiles::RemoveProfile,
         projects::RemoveProject,
-        settings::{Change, ChangeSettings, Grouped, Named, Pick, SetupPart},
+        settings::{Change, ChangeSettings, Grouped, Named, SetupPart},
     },
     concern::Concern,
     habitat::HabitatKind,
@@ -20,7 +20,6 @@ use crate::{
 use meh_proto::{
     extension::{ExtensionId, Kept, Package},
     profile::{Account, Harness},
-    skills::Picked,
 };
 use serde_json::json;
 
@@ -125,10 +124,6 @@ fn each_change_says_how_it_should_be_and_what_it_did() {
     only_chats.turn_every(false);
     only_chats.turn_chats(true);
     let part = |part| Change::SetUpWorktrees { project, part };
-    let skills = |pick| Change::Skills {
-        repository: repository(),
-        pick,
-    };
     for (change, words) in [
         (
             Change::Name {
@@ -241,26 +236,6 @@ fn each_change_says_how_it_should_be_and_what_it_did() {
                 group: None,
             },
             "added the skills of acme/skills",
-        ),
-        (skills(Pick::All), "turned all skills of acme/skills on"),
-        (
-            skills(Pick::Without {
-                skill: "ship".into(),
-                all: ["ship".into(), "test".into()].into(),
-            }),
-            "turned the skill ship of acme/skills off",
-        ),
-        (
-            skills(Pick::Nothing),
-            "turned all skills of acme/skills off",
-        ),
-        (
-            skills(Pick::Also("test".into())),
-            "turned the skill test of acme/skills on",
-        ),
-        (
-            skills(Pick::LeaveOff("test".into())),
-            "left the skill test of acme/skills off",
         ),
         (
             Change::Group {
@@ -600,18 +575,10 @@ fn one_that_ships_with_meh_leaves_only_its_files_when_its_removed() {
 fn connectors_and_skills_are_in_every_project_until_theyre_in_a_group() {
     let mut all = All::new();
     let (project, connector) = (all.project, all.connector);
-    for name in ["skills", "none"] {
-        let repository = format!("acme/{name}");
-        all.does(&Change::AddSkills {
-            repository,
-            group: None,
-        });
-    }
-    let every = Change::Skills {
+    all.does(&Change::AddSkills {
         repository: "acme/skills".into(),
-        pick: Pick::All,
-    };
-    all.does(&every);
+        group: None,
+    });
     let has = |state: &State| {
         let skills = state.skills_for(project).count();
         let connectors = &state.projects[&project].connectors;
@@ -629,7 +596,6 @@ fn connectors_and_skills_are_in_every_project_until_theyre_in_a_group() {
         used_in: For::Group("Work".into()).into(),
     });
     assert_eq!(has(&all.state), (0, false));
-    all.does(&every);
     all.does(&work(Grouped::Project(project)));
     assert_eq!(has(&all.state), (1, true));
 }
@@ -740,18 +706,6 @@ fn two_people_who_change_different_things_both_keep_theirs() {
         repository: repository(),
         group: None,
     };
-    let does = |pick| Change::Skills {
-        repository: repository(),
-        pick,
-    };
-    let turns_off = |skill: &str| {
-        does(Pick::Without {
-            skill: skill.into(),
-            all: ["ship", "test", "write"].map(str::to_owned).into(),
-        })
-    };
-    let gone = CantSet::Gone("repository of skills");
-    assert_eq!(all.refuses(&does(Pick::All)), gone, "it isn't added again");
     all.does(&adds);
     all.does(&Change::AddSkills {
         repository: repository(),
@@ -761,14 +715,6 @@ fn two_people_who_change_different_things_both_keep_theirs() {
         all.state.skills["acme/skills"].group, None,
         "it was there already"
     );
-    all.does(&does(Pick::All));
-    all.does(&adds);
-    all.does(&does(Pick::Also("ship".into())));
-    assert_eq!(all.state.skills["acme/skills"].picked, Picked::All);
-    all.does(&turns_off("ship"));
-    all.does(&turns_off("test"));
-    let left = Picked::Only(["write".to_owned()].into());
-    assert_eq!(all.state.skills["acme/skills"].picked, left);
 }
 
 #[test]

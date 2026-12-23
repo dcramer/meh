@@ -239,9 +239,8 @@ fn pages_go_on_past_updates_and_past_threads() {
     let bench = having(&[("a", 1), ("b", 2)]);
     let logged = |step: &mut Step| {
         for repository in ["x", "y"] {
-            let what = Updated::Skills {
-                repository: repository.into(),
-            };
+            let from = SkillsFrom::Repository(repository.into());
+            let what = Updated::Skills { from };
             let finished = Finished {
                 what,
                 version: "1".into(),

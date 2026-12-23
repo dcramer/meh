@@ -12,7 +12,6 @@ use meh_link::{
     api::{
         Endpoint, Hidden, Index,
         agents::InstallAgent,
-        connector_skills::TurnConnectorSkill,
         connectors::{
             AddConnector, FinishSignIn, SetConnectorKey, SignOut, StartSignIn, TryConnector,
         },
@@ -25,7 +24,8 @@ use meh_link::{
             StartChatGptSignIn,
         },
         projects::{AddProject, StartProject, UseProjectFolder},
-        skills::{CheckSkills, UpdateSkills},
+        skill_sources::{SetSkills, SetSource},
+        skills::CheckSkills,
         updates::{
             AgentNotAsked, AskedUpdate, CheckAgent, CheckForUpdates, FoundUpdates, LookForRelease,
             UpdateAgent, UpdateAgents, UpdateDevices,
@@ -143,6 +143,11 @@ acts! {
         replaces (it.connector, &it.name);
     SetExport: |it, index| "send your threads there",
         replaces ();
+    SetSkills: |it, index| match it.yes.is_empty() {
+        true => "turn that skill off",
+        false => "turn that skill on",
+    };
+    SetSource: |it, index| "change that";
     SetUpExtension: |it, index| "set up that extension";
     SignInToAgent: |it, index| format!("sign in to {}", it.harness.name());
     SignOut: |it, index| format!("sign out of {}", named(index, it.connector)),
@@ -156,14 +161,7 @@ acts! {
     TryExport: |it, index| "send a test";
     TurnAway: |it, index| "turn that device away",
         same by it.device;
-    TurnConnectorSkill: |it, index| match it.agreed_to {
-        Some(_) => "turn that skill on",
-        None => "turn that skill off",
-    },
-        replaces (it.connector, &it.uri);
     TypeCode: |it, index| "let that device in";
-    UpdateSkills: |it, index| "update those skills",
-        same by it.repository;
     UseCloneFolder: |it, index| change_it_on(index, it.device),
         replaces it.device;
     UseProjectFolder: |it, index| change_it_on(index, it.device),

@@ -13,7 +13,10 @@ use meh_link::{
     place,
 };
 use meh_proto::id::{ConnectorId, DeviceId};
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 const LONGEST: Duration = Duration::from_secs(15 * 60);
 const ANSWERS_WITHIN: Duration = Duration::from_secs(14 * 60);
@@ -68,8 +71,11 @@ pub fn nobody_looked_in_the_future(step: &mut Step, worker: DeviceId, info: &mut
 fn new_tools_of(view: &View, connector: ConnectorId) -> Option<New> {
     let (index, state) = (view.index(), view.mine::<State>());
     let looked = place::looked_at_its_tools(index, connector);
-    let mut looked = looked.into_iter();
-    let (worker, its) = looked.find(|(_, its)| !its.described.is_empty())?;
+    let mut looked: Vec<_> = looked.into_iter().collect();
+    looked.retain(|(_, its)| !its.described.is_empty() && !its.lacks_its_program);
+    let before = state.tools.get(&connector).and_then(|its| its.by);
+    let before = looked.iter().find(|(worker, _)| Some(*worker) == before);
+    let (worker, its) = *before.or(looked.first())?;
     let new = New {
         connector,
         server: index.state.connectors[&connector].server.mark(),
@@ -77,7 +83,8 @@ fn new_tools_of(view: &View, connector: ConnectorId) -> Option<New> {
         link: view.link_to(worker)?,
         sum: its.described.clone(),
     };
-    let is_known = index.connector_tools.get(&connector) == Some(&new.sum);
+    let known = state.tools.get(&connector);
+    let is_known = known.is_some_and(|its| its.sum == new.sum && its.by == Some(worker));
     let is_refused = state.asking.refused.get(&connector) == Some(&new);
     (!is_known && !is_refused).then_some(new)
 }
@@ -118,7 +125,9 @@ async fn describe(gateway: Gateway, connector: ConnectorId) -> Did {
             let kept = its.and_then(|its| {
                 is_what_it_was_asked_for(&new, &its)?;
                 core.save(While::ItsTheGateway, Keep::Soon, |step| {
-                    tools_described(step, connector, new.server.clone(), &its)
+                    let gone = BTreeSet::new();
+                    let (server, by) = (new.server.clone(), Some(new.worker));
+                    tools_described(step, connector, server, by, &its, &gone)
                 })
             });
             let mut view = core.view();
@@ -151,8 +160,15 @@ fn is_what_it_was_asked_for(new: &New, its: &ConnectorTools) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gateway::bench::{Adds, Bench, Laptop, Worker, connector};
+    use crate::{
+        gateway::{
+            bench::{Adds, Bench, Laptop, Worker, connector},
+            components::connectors,
+        },
+        mcp::skills::NotWhole,
+    };
     use meh_link::{
+        answer::{Failure, FailureKind},
         api::{
             ConnectorUse, ConnectorsThere, Report, What, WorkerInfo, connectors::RemoveConnector,
             settings::Change, tools::ConnectorTool,
@@ -164,6 +180,8 @@ mod tests {
     trait Describes {
         fn has(&self, gateway: &Gateway, described: &str, looked_ms: u64);
         fn has_from(&self, server: &str, gateway: &Gateway, described: &str, looked_ms: u64);
+        fn has_no_program(&self, gateway: &Gateway, described: &str, looked_ms: u64);
+        fn says(&self, gateway: &Gateway, its: ConnectorUse);
     }
 
     impl Describes for Worker {
@@ -178,6 +196,20 @@ mod tests {
                 server: server.into(),
                 ..ConnectorUse::default()
             };
+            self.says(gateway, its);
+        }
+
+        fn has_no_program(&self, gateway: &Gateway, described: &str, looked_ms: u64) {
+            let its = ConnectorUse {
+                looked_ms,
+                described: described.into(),
+                lacks_its_program: true,
+                ..ConnectorUse::default()
+            };
+            self.says(gateway, its);
+        }
+
+        fn says(&self, gateway: &Gateway, its: ConnectorUse) {
             let info = WorkerInfo {
                 connectors: ConnectorsThere {
                     used: [(connector(), its)].into(),
@@ -272,10 +304,10 @@ mod tests {
         other.has(gateway, "a", 7);
         assert!(one.wasnt_asked(to_describe) && other.wasnt_asked(to_describe));
 
-        other.has(gateway, "b", 8);
-        let order = other.is_asked(to_describe).await;
+        one.has(gateway, "b", 8);
+        let order = one.is_asked(to_describe).await;
         one.has(gateway, "c", 9);
-        other.answers(gateway, order, &tools("b"));
+        one.answers(gateway, order, &tools("b"));
         let order = one.is_asked(to_describe).await;
         one.answers(gateway, order, &tools("c"));
         until_known(gateway, "c").await;
@@ -292,6 +324,79 @@ mod tests {
         assert!(gateway.index().connector_tools.is_empty());
         assert!(gateway.tools_of(connector()).is_err());
         assert!(bench.opened_again().index().connector_tools.is_empty());
+    }
+
+    #[tokio::test]
+    async fn one_device_says_what_it_has_until_it_has_it_no_more() {
+        let bench = that_works();
+        let gateway = &bench.gateway;
+        let (mut one, mut other) = (Worker::joins(gateway, 2), Worker::joins(gateway, 3));
+        let _laptop = has_a_connector(gateway);
+        let leads_to = |gateway: &Gateway| {
+            gateway.with(|core| {
+                let its = connectors::has_skills(&core.view(), connector().into());
+                its.unwrap().leads_to
+            })
+        };
+        one.has(gateway, "a", 5);
+        let order = one.is_asked(to_describe).await;
+        one.answers(gateway, order, &tools("a"));
+        until_known(gateway, "a").await;
+        let first = leads_to(gateway);
+        other.has(gateway, "b", 8);
+        assert!(!is_asked(gateway) && other.wasnt_asked(to_describe));
+        gateway.unlink(one.id, one.link);
+        other.has(gateway, "b", 9);
+        assert!(!is_asked(gateway), "it's only off");
+        assert_eq!(leads_to(gateway), first);
+        assert_eq!(leads_to(&bench.opened_again()), first);
+
+        one.comes_back(gateway);
+        one.has_no_program(gateway, "a", 10);
+        let order = other.is_asked(to_describe).await;
+        other.answers(gateway, order, &tools("b"));
+        until_known(gateway, "b").await;
+        assert_ne!(leads_to(gateway), first, "so trust ends");
+    }
+
+    #[tokio::test]
+    async fn only_the_device_that_lists_a_skill_can_say_its_gone() {
+        let bench = that_works();
+        let gateway = &bench.gateway;
+        let (mut one, mut other) = (Worker::joins(gateway, 2), Worker::joins(gateway, 3));
+        let _laptop = has_a_connector(gateway);
+        one.has(gateway, "a", 5);
+        let order = one.is_asked(to_describe).await;
+        one.answers(gateway, order, &tools("a"));
+        until_known(gateway, "a").await;
+        other.has(gateway, "b", 5);
+
+        let fetches = || {
+            let gateway = gateway.clone();
+            tokio::spawn(async move {
+                let whose = connector().into();
+                connectors::skills::copy_of_a_skill(&gateway, whose, "skill://notes", "2").await
+            })
+        };
+        let to_copy = |what: &What| matches!(what, What::CopyOfSkill(_));
+        let no = || Failure::new(FailureKind::Gone, "it has another version now");
+        gateway.unlink(one.id, one.link);
+        let fetched = fetches();
+        let order = other.is_asked(to_copy).await;
+        other.refuses(gateway, order, no());
+        let fetched = fetched.await.unwrap();
+        assert!(
+            matches!(fetched, Err(NotWhole::Because(_))),
+            "it's only off"
+        );
+
+        one.comes_back(gateway);
+        one.has(gateway, "a", 6);
+        let fetched = fetches();
+        let order = one.is_asked(to_copy).await;
+        one.refuses(gateway, order, no());
+        let fetched = fetched.await.unwrap();
+        assert!(matches!(fetched, Err(NotWhole::IsAnother(_))));
     }
 
     #[tokio::test]

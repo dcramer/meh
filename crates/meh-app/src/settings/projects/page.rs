@@ -338,7 +338,7 @@ impl Shell {
         let ends = [kept_in].into_iter();
         let ends = ends.chain(switch.map(IntoElement::into_any_element));
         let to = match from.leads_to {
-            LeadsTo::Skills(origin) => At::Skills(origin),
+            LeadsTo::Skills(mark) => At::Skills(mark),
             LeadsTo::Whose(Whose::Connector(id)) => At::Connector(id),
             LeadsTo::Whose(Whose::Extension(id)) => At::ExtensionSettings(id),
         };

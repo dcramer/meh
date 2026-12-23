@@ -3,7 +3,7 @@ use super::{
     brought::{self, By},
 };
 use crate::{
-    connectors::given,
+    connectors::given::{SourceThere, sources_there},
     gateway::{
         Gateway, GatewayError, Keep, Result, View, While, base::work::Failed,
         shared::access::Caller,
@@ -14,6 +14,7 @@ use meh_link::{
     answer::read,
     api::{
         Index, OffSkill, SkillsThere, Whose, for_worker, order,
+        skill_sources::SkillIsNow,
         work::{Key, Kind},
     },
     place,
@@ -23,10 +24,7 @@ use meh_proto::{
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
     skills::Skill,
 };
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    time::Duration,
-};
+use std::{collections::BTreeMap, time::Duration};
 
 const AGAIN_AFTER: Duration = Duration::from_secs(60);
 const AGAIN_AFTER_IT_FAILED: Duration = Duration::from_secs(5);
@@ -106,38 +104,44 @@ impl Lists {
     }
 }
 
-fn given(index: &Index, project: ProjectId) -> Vec<Skill> {
-    let repositories = index.state.skills_for(project);
-    let sources = index.state.skill_sources();
-    let picked = repositories.flat_map(|(repository, picked)| {
-        let source = &sources[repository];
-        let known = index.skills.get(repository);
-        let its = known.into_iter().flat_map(|known| &known.skills);
-        its.filter(|skill| picked.has(&skill.name))
-            .map(move |skill| Skill {
-                name: format!("{source}:{}", skill.name),
-                about: skill.about.clone(),
-                ..Skill::default()
-            })
-    });
-    picked.collect()
+#[derive(Clone, Debug, Default, PartialEq)]
+struct FromSources {
+    on: Vec<Skill>,
+    off: Vec<OffSkill>,
 }
 
-fn add_connectors(index: &Index, project: ProjectId, skills: &mut Vec<Skill>) -> Vec<OffSkill> {
-    let from = skills.iter().filter_map(|its| its.name.rsplit_once(':'));
-    let taken: BTreeSet<_> = from.map(|(from, _)| from.to_owned()).collect();
-    let on = given::given(&index.state, project, &taken).into_iter();
-    let on = on.filter(|its| {
-        let whose = its.serving.whose();
-        !whose.is_some_and(|whose| index.lacks_its_sign_in(whose))
-    });
-    skills.extend(on.map(|its| its.shown()));
-    given::that_are_off(index, project, &taken)
+fn from_sources(index: &Index, project: ProjectId) -> FromSources {
+    let mut found = FromSources::default();
+    let there = sources_there(index, project).into_iter();
+    for SourceThere { label, source, .. } in there.filter(|its| !its.is_signed_out) {
+        let skills = source.into_iter().flat_map(|source| &source.skills);
+        for skill in skills {
+            let (name, about) = (format!("{label}:{}", skill.name), skill.about.clone());
+            match skill.is {
+                SkillIsNow::On => found.on.push(Skill {
+                    name,
+                    about,
+                    ..Skill::default()
+                }),
+                SkillIsNow::Off if skill.sum.is_some() => {
+                    found.off.extend(source.map(|source| OffSkill {
+                        from: source.from.clone(),
+                        id: skill.id.clone(),
+                        name,
+                        about,
+                        was_on: skill.was_on,
+                    }))
+                }
+                _ => {}
+            }
+        }
+    }
+    found
 }
 
 struct Asked {
     of: By,
-    given: Vec<Skill>,
+    given: FromSources,
     runs_on: Option<Of>,
     asks: Option<Of>,
     is_sure: bool,
@@ -201,7 +205,7 @@ fn whose(index: &Index, of: &Whose) -> Result<Asked> {
     let asks = who_can_say(index, by, runs_on);
     Ok(Asked {
         of: by,
-        given: given(index, by.project),
+        given: from_sources(index, by.project),
         runs_on,
         asks,
         is_sure,
@@ -209,7 +213,7 @@ fn whose(index: &Index, of: &Whose) -> Result<Asked> {
 }
 
 fn now(view: &mut View, asked: &Asked) -> SkillsThere {
-    let given = &asked.given;
+    let given = &asked.given.on;
     let state = view.mine::<State>();
     let says_it_itself = asked.asks.filter(|_| asked.asks == asked.runs_on);
     let list = says_it_itself.and_then(|of| state.lists.0.get(&of));
@@ -220,7 +224,7 @@ fn now(view: &mut View, asked: &Asked) -> SkillsThere {
         let others = its.into_iter().filter(|skill| !is_given(skill));
         given.iter().cloned().chain(others).collect()
     });
-    let mut skills: Vec<_> = from_the_agent.unwrap_or_else(|| {
+    let skills: Vec<_> = from_the_agent.unwrap_or_else(|| {
         let index = view.index();
         let has_no_clone = |of: &Of| {
             let info = index.workers.get(&of.worker);
@@ -232,7 +236,7 @@ fn now(view: &mut View, asked: &Asked) -> SkillsThere {
     });
     let key = asked.asks.map(|of| of.key());
     SkillsThere {
-        off: add_connectors(view.index(), asked.of.project, &mut skills),
+        off: asked.given.off.clone(),
         skills,
         is_all,
         is_looking: key.is_some_and(|key| view.work(|work| work.joins(&key).is_some())),
@@ -309,10 +313,9 @@ async fn ask(gateway: Gateway, caller: Caller, of: Of) -> std::result::Result<()
 mod tests {
     use super::*;
     use meh_link::{
-        api::{KnownSkill, KnownSkills},
-        shared::{Project, Skills},
+        api::skill_sources::{SkillSource, SourceSkill},
+        shared::{Project, Skills, SkillsFrom},
     };
-    use meh_proto::skills::Picked;
 
     const START: u64 = 1_000_000_000;
 
@@ -362,26 +365,39 @@ mod tests {
     }
 
     #[test]
-    fn meh_gives_what_you_picked_in_the_repositories_a_project_shares() {
+    fn meh_gives_whats_on_in_the_repositories_a_project_shares_and_offers_the_rest() {
         let mut index = Index::default();
         let project = ProjectId::made_at(1);
         index.state.projects.insert(project, Project::default());
-        let skills = Skills {
-            picked: Picked::Only(["ship".to_owned()].into()),
-            ..Skills::default()
-        };
-        index.state.skills.insert("acme/skills".to_owned(), skills);
-        let known = |name: &str| KnownSkill {
+        let repository = || "acme/skills".to_owned();
+        index.state.skills.insert(repository(), Skills::default());
+        let is = |name: &str, is: SkillIsNow| SourceSkill {
+            id: name.to_owned(),
             name: name.to_owned(),
-            about: String::new(),
+            sum: Some("1".into()),
+            is,
+            ..SourceSkill::default()
         };
-        let known = KnownSkills {
-            skills: ["ship", "test"].map(known).into(),
-            ..KnownSkills::default()
-        };
-        index.skills.insert("acme/skills".to_owned(), known);
-        assert_eq!(given(&index, project), skill("acme-skills:ship"));
-        assert_eq!(given(&index, ProjectId::made_at(2)), []);
+        index.skill_sources = vec![SkillSource {
+            from: SkillsFrom::Repository(repository()),
+            name: repository(),
+            is_trusted: false,
+            takes_all: false,
+            skills: vec![
+                is("ship", SkillIsNow::On),
+                is("soon", SkillIsNow::Coming),
+                is("test", SkillIsNow::Off),
+            ],
+            has_more: false,
+            review: None,
+            waits_since_ms: 0,
+        }];
+        let found = from_sources(&index, project);
+        assert_eq!(found.on, skill("acme-skills:ship"));
+        let off: Vec<_> = found.off.iter().map(|its| &*its.name).collect();
+        assert_eq!(off, ["acme-skills:test"]);
+        let elsewhere = from_sources(&index, ProjectId::made_at(2));
+        assert_eq!(elsewhere, FromSources::default());
     }
 
     #[test]

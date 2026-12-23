@@ -88,12 +88,27 @@ async fn somebody_is_who_the_service_says_and_only_without_an_id_who_has_that_ad
     its.is_looked_after().await;
     assert_eq!(since(), danas);
 
+    let of_the_session = || {
+        let whose = its.acme.id.into();
+        its.acme
+            .gateway
+            .with(|core| of(&core.view(), whose).unwrap().since_ms)
+    };
+    let dana_signed_in = of_the_session();
     its.acme.has_user_id(Some("8"));
     its.is_about_to_end();
     its.is_looked_after().await;
     let another = since();
+    assert_ne!(of_the_session(), dana_signed_in, "nor for its skills");
     assert_ne!(another, danas, "it was renewed for somebody else");
     assert_eq!(its.knows().0.as_deref(), Some("8"));
+
+    its.changes(|kept| drop(kept.remove("since_ms")));
+    assert_eq!(of_the_session(), None);
+    its.acme.has_user_id(Some("7"));
+    its.is_about_to_end();
+    its.is_looked_after().await;
+    assert!(of_the_session().is_some(), "also one from before that");
     its.acme.has_user_id(Some("9"));
     its.acme.signs_in_as(kim).await;
     assert_ne!(since(), another, "the same address isn't the same person");

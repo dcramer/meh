@@ -4,24 +4,21 @@ mod tests;
 use crate::{
     connectors::{
         Serving,
-        given::{labelled, without_a_number},
+        given::{SourceThere, sources_there, without_a_number},
     },
-    gateway::{Gateway, GatewayError, Keep, Result, While, components::connectors},
+    gateway::{
+        Gateway, GatewayError, Keep, Result, While,
+        components::{connectors, skills},
+    },
 };
 use meh_link::{
-    api::{
-        Index,
-        ask::WantSkill,
-        connector_skills::{ConnectorSkill, Standing},
-        skills::SkillIs,
-    },
-    shared::{AskedFor, SkillsFrom, Whose, shares},
+    api::{Index, ask::WantSkill, skill_sources::SkillIsNow, skills::SkillIs},
+    shared::{AskedFor, SkillsFrom, Whose},
 };
 use meh_proto::{
     id::{DeviceId, ProjectId},
     skills::{Sought, Which, pack_name},
 };
-use std::collections::BTreeSet;
 
 const LONGEST_ADDRESS: usize = 2000;
 const ENDS_IN: &str = "/SKILL.md";
@@ -33,7 +30,7 @@ struct Skill {
     name: String,
     from: SkillsFrom,
     which: String,
-    is: Standing,
+    is: SkillIsNow,
 }
 
 struct Connector {
@@ -53,14 +50,6 @@ enum Found {
     Is(SkillIs),
     Wanted(Skill),
     LookUp { whose: Whose, uri: String },
-}
-
-fn skills_of(index: &Index, whose: Whose) -> &[ConnectorSkill] {
-    let state = match whose {
-        Whose::Connector(id) => index.connectors.get(&id),
-        Whose::Extension(id) => index.services.get(id.as_str()),
-    };
-    state.map_or(&[], |state| &state.skills)
 }
 
 fn those_with<'a, T>(
@@ -94,54 +83,33 @@ fn only<T>(mut all: impl Iterator<Item = T>) -> Option<T> {
 
 impl There {
     fn of(index: &Index, project: ProjectId) -> Self {
-        let mut skills = Self::from_repositories(index, project);
-        let connectors = labelled(&index.state, project, &BTreeSet::new());
-        let connectors = connectors.into_iter().filter_map(|its| {
-            Some(Connector {
-                whose: its.serving.whose()?,
-                is_signed_out: index.lacks_its_sign_in(its.serving.whose()?),
-                source: its.label,
-                serving: its.serving,
-            })
-        });
-        let connectors: Vec<_> = connectors.collect();
-        for Connector { source, whose, .. } in connectors.iter().filter(|its| !its.is_signed_out) {
-            let its = skills_of(index, *whose).iter().map(|its| Skill {
-                name: format!("{source}:{}", its.name),
-                source: source.clone(),
-                from: SkillsFrom::Connector(*whose),
-                which: its.uri.clone(),
-                is: its.standing,
-            });
-            skills.extend(its);
+        let (mut skills, mut connectors) = (vec![], vec![]);
+        for its in sources_there(index, project) {
+            let SourceThere {
+                label,
+                from,
+                serving,
+                is_signed_out,
+                source,
+            } = its;
+            let known = source.into_iter().flat_map(|source| &source.skills);
+            skills.extend(known.filter(|_| !is_signed_out).map(|its| Skill {
+                name: format!("{label}:{}", its.name),
+                source: label.clone(),
+                from: from.clone(),
+                which: its.id.clone(),
+                is: its.is,
+            }));
+            if let (SkillsFrom::Connector(whose), Some(serving)) = (from, serving) {
+                connectors.push(Connector {
+                    source: label,
+                    serving,
+                    whose,
+                    is_signed_out,
+                });
+            }
         }
         Self { skills, connectors }
-    }
-
-    fn from_repositories(index: &Index, project: ProjectId) -> Vec<Skill> {
-        let Some(project) = index.state.projects.get(&project) else {
-            return vec![];
-        };
-        let its = index.state.skills.iter();
-        let its = its.filter(|(_, its)| shares(&project.group, &its.group));
-        let sources = index.state.skill_sources();
-        let skills = its.flat_map(|(repository, its)| {
-            let source = sources[repository.as_str()].clone();
-            let known = index.skills.get(repository).into_iter();
-            known
-                .flat_map(|known| &known.skills)
-                .map(move |skill| Skill {
-                    name: format!("{source}:{}", skill.name),
-                    source: source.clone(),
-                    from: SkillsFrom::Repository(repository.clone()),
-                    which: skill.name.clone(),
-                    is: match its.picked.has(&skill.name) {
-                        true => Standing::On,
-                        false => Standing::Off,
-                    },
-                })
-        });
-        skills.collect()
     }
 
     fn finds(&self, asked: &WantSkill) -> Found {
@@ -157,7 +125,7 @@ impl There {
             (Which::Name(name), None) => {
                 let its = self.skills.iter();
                 let its = its.filter(|its| its.name.rsplit(':').next() == Some(name));
-                Found::Is(one_of(its.filter(|its| its.is == Standing::Off)))
+                Found::Is(one_of(its.filter(|its| its.is == SkillIsNow::Off)))
             }
         }
     }
@@ -239,7 +207,7 @@ impl There {
                 name: format!("{}:{}", connector.source, last_part(uri)),
                 from,
                 which: uri.to_owned(),
-                is: Standing::Off,
+                is: SkillIsNow::Off,
             }),
             false => Found::Is(SkillIs::LookThere {
                 connector: connector.serving.name.clone(),
@@ -269,10 +237,9 @@ impl Skill {
     fn found(&self) -> Found {
         let name = self.name.clone();
         match self.is {
-            Standing::On => Found::Is(SkillIs::On),
-            Standing::Changed { .. } => Found::Is(SkillIs::Changed { name }),
-            Standing::CantBeUsed => Found::Is(SkillIs::CantBeUsed { name }),
-            Standing::Off => Found::Wanted(self.clone()),
+            SkillIsNow::On | SkillIsNow::Coming => Found::Is(SkillIs::On),
+            SkillIsNow::CantBeUsed => Found::Is(SkillIs::CantBeUsed { name }),
+            SkillIsNow::Off => Found::Wanted(self.clone()),
         }
     }
 }
@@ -290,7 +257,10 @@ pub async fn wants(gateway: &Gateway, device: DeviceId, asked: WantSkill) -> Res
     let mut found = finds()?;
     if let Found::LookUp { whose, uri } = &found {
         found = match connectors::looks_up_a_skill(gateway, *whose, uri).await {
-            Ok(true) => finds()?,
+            Ok(true) => {
+                skills::follows_a_connector(gateway, *whose)?;
+                finds()?
+            }
             Ok(false) => Found::Is(SkillIs::NotThere),
             Err(why) => Found::Is(SkillIs::OutOfReach { why: why.message }),
         };

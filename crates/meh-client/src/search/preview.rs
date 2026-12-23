@@ -86,14 +86,12 @@ pub fn preview(index: &Index, place: Place, looking: &Looking, now: u64) -> Prev
                 ..Preview::default()
             }
         }
-        Place::Skills(id) => {
-            let its = skills::repository(index, id);
-            let source = skills::source(index, skills::Origin::Repository(id));
-            let facts = its.zip(source).map(|(its, source)| {
-                let standing = its.standing(now).map(|it| ("State", it.title));
-                let how_many = Some(source.how_many()).filter(|words| !words.is_empty());
+        Place::Skills(mark) => {
+            let facts = skills::marked(index, mark).map(|its| {
+                let how_many = Some(its.how_many()).filter(|words| !words.is_empty());
                 let how_many = how_many.map(|words| ("Skills", words));
-                how_many.into_iter().chain(standing).collect()
+                let state = its.state().map(|words| ("State", words));
+                how_many.into_iter().chain(state).collect()
             });
             Preview {
                 facts: facts.unwrap_or_default(),
@@ -240,11 +238,11 @@ fn of_page(index: &Index, page: Page) -> Preview {
         Page::Skills => {
             let skills = skills::sources(index).into_iter();
             let skills = skills.map(|its| {
-                let icon = match its.origin {
-                    skills::Origin::Repository(_) => "book-open",
-                    skills::Origin::Connector(_) => "plug",
+                let icon = match its.repository() {
+                    Some(_) => "book-open",
+                    None => "plug",
                 };
-                near(icon, &its.name, its.how_many())
+                near(icon, &its.is.name, its.how_many())
             });
             skills.collect()
         }

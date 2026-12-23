@@ -1,11 +1,14 @@
 use crate::{
     extensions, project_name,
     pull_request::Together,
-    skills, subthreads,
+    subthreads,
     system::{System, device_icon},
     words,
 };
-use meh_link::api::{Index, Listed, family};
+use meh_link::{
+    api::{Index, Listed, family},
+    shared::SourceMark,
+};
 use meh_proto::{
     extension::ExtensionId,
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
@@ -501,7 +504,7 @@ pub enum Place {
     Settings(Page),
     Profile(ProfileId),
     Connector(ConnectorId),
-    Skills(skills::Id),
+    Skills(SourceMark),
     Device(DeviceId),
     ProjectSettings(ProjectId),
     Extension(ProjectId, extensions::Id),

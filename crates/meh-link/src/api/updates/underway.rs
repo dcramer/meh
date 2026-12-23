@@ -1,3 +1,4 @@
+use crate::shared::SkillsFrom;
 use meh_proto::{id::DeviceId, profile::Harness};
 use serde::{Deserialize, Serialize};
 
@@ -15,7 +16,8 @@ pub enum Of {
         on: DeviceId,
     },
     Skills {
-        repository: String,
+        #[serde(rename = "repository")]
+        from: SkillsFrom,
     },
     #[default]
     #[serde(other)]

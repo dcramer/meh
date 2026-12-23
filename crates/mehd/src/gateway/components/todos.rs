@@ -170,11 +170,9 @@ pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> 
         | What::FailedAgent {
             failed_on: device, ..
         } => devices.contains(device),
-        What::SignIn(SignInTo::Connector { .. })
-        | What::Extension { .. }
-        | What::Skills { .. }
-        | What::WantedSkills { .. }
-        | What::RepositorySkills { .. } => false,
+        What::SignIn(SignInTo::Connector { .. }) | What::Extension { .. } | What::Skills { .. } => {
+            false
+        }
     };
     let stays = before.iter().filter(|(what, _)| !goes(what));
     let stays: Known = stays.map(|(what, told)| (*what, *told)).collect();
@@ -185,11 +183,11 @@ pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> 
 }
 
 fn put_off(step: &mut Step, what: What) -> Result<()> {
-    if let What::WantedSkills { wanted_from } = what {
-        return step.edit(|state| {
-            state.stops_wanting_skills(wanted_from);
+    if let What::Skills { skills_from } = what {
+        step.edit(|state| {
+            state.stops_wanting_skills(skills_from);
             Ok(())
-        });
+        })?;
     }
     let mut known = step.mine::<State>().known.clone();
     let Some(told) = known.get_mut(&what).filter(|_| what.can_wait()) else {

@@ -1,233 +1,295 @@
 use super::{
-    LONGEST_LOOK, Newest, Refused, State, Version, archive, changed_versions, comes,
-    packs::{self, Packed},
-    settle,
+    State, change_one, copies,
+    copies::{Place, Written},
+    from_github::{self, Head, LONGEST_LOOK, Opened, Unusable, unsaved},
+    model::{AtGitHub, WITH_ITS_ACCOUNT},
+    settle, whose,
 };
-use crate::gateway::{
-    Gateway, Keep, While,
-    base::work::{Did, Failed, Next},
-    shared::{
-        coming::Coming,
-        github::GitHub,
-        trouble::{Result, Trouble},
+use crate::{
+    gateway::{
+        Gateway, Keep, Result, View, While,
+        base::work::{Did, Every, Failed, Job, Next},
     },
+    now_ms,
+    packs::listed::Listed,
 };
-use meh_proto::skills::repository_of;
-use reqwest::Method;
-use serde_json::Value;
-use std::{io::Write, path::Path, time::Duration};
-use tokio::time::timeout;
+use meh_link::{
+    api::work::{Key, Kind},
+    shared::{SkillsFrom, Whose},
+};
+use std::{path::PathBuf, time::Duration};
 
-const LARGEST_ARCHIVE: u64 = 200 * 1024 * 1024;
-const SILENT_AT_MOST: Duration = Duration::from_secs(60);
-const JSON: &str = "application/vnd.github+json";
-const ONLY_THE_COMMIT: &str = "application/vnd.github.sha";
+const OPEN: Duration = Duration::from_secs(5 * 60);
+const CLOSED: Duration = Duration::from_secs(60 * 60);
 
-pub(super) struct Head {
-    pub(super) name: String,
-    pub(super) commit: String,
-    pub(super) is_yours: bool,
+pub(super) fn key(from: &SkillsFrom) -> Key {
+    Key::new(Kind::Skills, from.to_string())
 }
 
-pub(super) enum Unusable {
-    ForNow(Trouble),
-    AsLongAsItsThis(String),
+fn is_signed_in(view: &View) -> bool {
+    view.index().github.is_signed_in()
 }
 
-impl From<Trouble> for Unusable {
-    fn from(trouble: Trouble) -> Self {
-        Self::ForNow(trouble)
-    }
-}
-
-impl From<Unusable> for Failed {
-    fn from(unusable: Unusable) -> Self {
-        match unusable {
-            Unusable::ForNow(trouble) => trouble.into(),
-            Unusable::AsLongAsItsThis(why) => Self {
-                why: why.into(),
-                next: Some(Next::Usual),
-            },
+fn of_github(view: &View) -> Vec<Job> {
+    let every = Every {
+        open: Some(if is_signed_in(view) { OPEN } else { CLOSED }),
+        closed: Some(CLOSED),
+    };
+    let sources = &view.mine::<State>().sources;
+    let jobs = view.index().state.skills.keys().map(|repository| {
+        let from = SkillsFrom::Repository(repository.clone());
+        let at = sources.get(&from).and_then(|its| its.at.as_ref());
+        Job {
+            key: key(&from),
+            every,
+            last_ms: at.filter(|at| at.refused.is_none()).map(|at| at.looked_ms),
+            limit: LONGEST_LOOK,
+            is_shown: true,
         }
+    });
+    jobs.collect()
+}
+
+fn of_connectors(view: &mut View) -> (Vec<Job>, Vec<Key>) {
+    let provider = view.mine::<State>().provider;
+    let (mut jobs, mut changed) = (vec![], vec![]);
+    let mut said = std::mem::take(&mut view.mine_mut::<State>().said);
+    let all = (provider.all)(view);
+    said.retain(|from, _| whose(from).is_some_and(|its| all.contains(&its)));
+    for whose in all {
+        let from = SkillsFrom::Connector(whose);
+        let Some(says) = (provider.says)(view, whose) else {
+            continue;
+        };
+        let key = key(&from);
+        if said.get(&from) != Some(&says) {
+            said.insert(from, says);
+            changed.push(key.clone());
+        }
+        jobs.push(Job {
+            key,
+            every: Every::ONLY_WHEN_ASKED,
+            last_ms: None,
+            limit: LONGEST_LOOK,
+            is_shown: false,
+        });
+    }
+    view.mine_mut::<State>().said = said;
+    (jobs, changed)
+}
+
+pub(super) fn follow(view: &mut View) {
+    let mut jobs = of_github(view);
+    let (connectors, changed) = of_connectors(view);
+    jobs.extend(connectors);
+    let wanted = jobs.iter().map(|job| job.key.clone()).collect();
+    view.work(|work| {
+        work.keep_only(Kind::Skills, &wanted);
+        for job in jobs {
+            work.want(job, look);
+        }
+        changed.iter().for_each(|key| work.again(key));
+    });
+}
+
+pub(super) fn all_of_github_again(view: &mut View) {
+    let all = view.index().state.skills.keys();
+    let all: Vec<_> = all
+        .map(|its| key(&SkillsFrom::Repository(its.clone())))
+        .collect();
+    view.work(|work| all.iter().for_each(|key| work.again(key)));
+}
+
+pub(super) async fn look(gateway: Gateway, which: String) -> Did {
+    match which.parse() {
+        Ok(SkillsFrom::Connector(whose)) => {
+            follows_a_connector(&gateway, whose)?;
+            Ok(Next::Never)
+        }
+        Ok(SkillsFrom::Repository(repository)) => asks_github(&gateway, repository).await,
+        Err(_) => Ok(Next::Never),
     }
 }
 
-fn shows_an_update(gateway: &Gateway, repository: &str) -> crate::gateway::Result<()> {
+pub fn follows_a_connector(gateway: &Gateway, whose: Whose) -> Result<()> {
+    let from = SkillsFrom::Connector(whose);
     gateway.with(|core| {
-        let view = core.view();
-        let in_use = &view.mine::<State>().known.in_use;
-        if view.index().state.no_updates || !in_use.contains_key(repository) {
+        let provider = core.view().mine::<State>().provider;
+        let Some(says) = (provider.says)(&core.view(), whose) else {
             return Ok(());
-        }
+        };
         core.save(While::ItsTheGateway, Keep::Soon, |step| {
-            comes(step, repository.to_owned());
-            Ok(())
-        })
+            settle(step, |all| {
+                change_one(all, &from, |source| {
+                    source.leads_to(says.leads_to);
+                    let Some(mark) = says.mark else {
+                        source.was_from(WITH_ITS_ACCOUNT);
+                        return;
+                    };
+                    source.was_from(&mark);
+                    source.is_now_from(mark);
+                    if let Some(listed) = says.listed {
+                        source.lists((*listed).clone());
+                    }
+                });
+            })
+        })?;
+        super::follow(&mut core.view());
+        Ok(())
     })
 }
 
-pub(super) async fn look(gateway: Gateway, repository: String) -> Did {
-    let github = gateway.with(|core| core.view().github().clone());
-    let head = head(&github, &repository).await?;
-    let (known, folder) = gateway.with(|core| {
+struct Known {
+    at: Option<AtGitHub>,
+    root: PathBuf,
+    has_its_copies: bool,
+}
+
+fn known(gateway: &Gateway, from: &SkillsFrom, mark: &str) -> Known {
+    gateway.with(|core| {
         let view = core.view();
         let state = view.mine::<State>();
-        (
-            state.known.newest.get(&repository).cloned(),
-            state.folder.clone(),
-        )
-    });
-    let Newest { is, refused, .. } = known.unwrap_or_default();
-    if let Some(refused) = refused.filter(|its| its.commit == head.commit) {
-        return Err(Unusable::AsLongAsItsThis(refused.why).into());
+        let source = state.sources.get(from);
+        let listed = source.filter(|its| its.mark == mark);
+        let listed = listed.and_then(|its| its.listed.as_ref());
+        let is_kept = |sum: &str| state.copies.has(&Place::newest(from, mark, sum));
+        Known {
+            at: source.and_then(|its| its.at.clone()),
+            root: state.copies.root().to_owned(),
+            has_its_copies: listed.is_some_and(|its| {
+                let mut all = its.skills.values();
+                !its.skills.is_empty() && all.all(|its| is_kept(&its.sum))
+            }),
+        }
+    })
+}
+
+async fn asks_github(gateway: &Gateway, repository: String) -> Did {
+    let github = gateway.with(|core| core.view().github().clone());
+    let from = SkillsFrom::Repository(repository.clone());
+    let signed_in = gateway.with(|core| core.view().index().github.clone());
+    let head = from_github::head(&github, &repository).await?;
+    let mark = head.mark(&signed_in).ok_or_else(|| github.why_not())?;
+    let Known {
+        at,
+        root,
+        has_its_copies,
+    } = known(gateway, &from, &mark);
+    let same = at.filter(|at| at.id == head.id && at.commit == head.commit);
+    let refused = same.as_ref().and_then(|at| at.refused.clone());
+    if let Some(why) = refused {
+        return Err(Unusable::AsLongAsItsThis(why).into());
     }
-    let same = is.filter(|its| its.commit == head.commit);
-    let same = same.filter(|its| its.has_whole_abouts && folder.join(&its.sum).exists());
-    let (newest, coming) = match same {
-        Some(same) => {
-            let (name, is_yours) = (head.name, head.is_yours);
-            let same = Version {
-                name,
-                is_yours,
-                ..same
-            };
-            (Ok(same), None)
-        }
-        None => {
-            if head.is_yours {
-                shows_an_update(&gateway, &repository)?;
+    let (found, why) = match same.is_some() && has_its_copies {
+        true => (None, None),
+        false => match from_github::fetch(&github, &root, &repository, &head.commit).await {
+            Ok(opened) => (Some(written(&root, &from, &mark, opened).await?), None),
+            Err(Unusable::HasNone(why)) => (Some(Found::default()), Some(why)),
+            Err(Unusable::AsLongAsItsThis(why)) => (None, Some(why)),
+            Err(Unusable::ForNow(trouble) | Unusable::CantSee(trouble)) => {
+                return Err(trouble.into());
             }
-            match fetch(&github, &folder, &repository, &head).await {
-                Ok((version, coming)) => (Ok(version), Some(coming)),
-                Err(Unusable::AsLongAsItsThis(why)) => {
-                    let commit = head.commit;
-                    (Err(Refused { commit, why }), None)
-                }
-                Err(Unusable::ForNow(trouble)) => return Err(trouble.into()),
-            }
-        }
+        },
     };
-    let has_come = coming.is_some();
-    let why = newest.as_ref().err().map(|refused| refused.why.clone());
-    gateway.with(|core| {
-        if has_come {
-            packs::may_be_left(&mut core.view());
-        }
-        let mut view = core.view();
-        view.mine_mut::<State>().coming.remove(&repository);
-        core.save(While::ItsTheGateway, Keep::Soon, |step| {
-            if let (Some(coming), Ok(version)) = (coming, &newest) {
-                coming.stays_as(&version.sum).map_err(packs::unsaved)?;
-            }
-            let now_ms = step.now_ms();
-            settle(step, |known| {
-                let its = known.newest.entry(repository).or_default();
-                its.as_of_ms = now_ms;
-                match newest {
-                    Ok(newest) => (its.is, its.refused) = (Some(newest), None),
-                    Err(refused) => its.refused = Some(refused),
-                }
-            })
-        })
-        .map(|()| changed_versions(&mut core.view()))
-    })?;
+    has_looked(gateway, &from, mark, head, found, why.clone())?;
     match why {
         Some(why) => Err(Unusable::AsLongAsItsThis(why).into()),
         None => Ok(Next::Usual),
     }
 }
 
-fn is_a_commit(text: &str) -> bool {
-    text.len() >= 40 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
+type Found = (Listed, Vec<Written>);
 
-async fn head(github: &GitHub, repository: &str) -> Result<Head> {
-    if repository_of(repository).as_deref() != Some(repository) {
-        return Err(Trouble::Refused("that isn't a GitHub repository".into()));
-    }
-    let unreachable = |_| Trouble::Unreachable("GitHub");
-    let ask = github.rest(Method::GET, &format!("/repos/{repository}"));
-    let said = github.answered(ask.header("accept", JSON)).await?;
-    let said = said.bytes().await.map_err(unreachable)?;
-    let said: Value = serde_json::from_slice(&said).map_err(|_| Trouble::Unreachable("GitHub"))?;
-    let name = said["full_name"].as_str().unwrap_or(repository);
-    let branch = said["default_branch"].as_str().unwrap_or("HEAD");
-    let branch: String = url::form_urlencoded::byte_serialize(branch.as_bytes()).collect();
-    let path = format!("/repos/{repository}/commits/{branch}");
-    let ask = github.rest(Method::GET, &path);
-    let commit = github
-        .answered(ask.header("accept", ONLY_THE_COMMIT))
-        .await?;
-    let commit = commit.text().await.map_err(unreachable)?;
-    if !is_a_commit(&commit) {
-        return Err(Trouble::Refused("GitHub didn't say what's newest".into()));
-    }
-    Ok(Head {
-        name: name.to_owned(),
-        commit,
-        is_yours: said["permissions"]["push"] == true,
+fn has_looked(
+    gateway: &Gateway,
+    from: &SkillsFrom,
+    mark: String,
+    head: Head,
+    found: Option<Found>,
+    refused: Option<String>,
+) -> Result<()> {
+    gateway.with(|core| {
+        if head.mark(&core.view().index().github).as_ref() != Some(&mark) {
+            core.view().work(|work| work.again(&key(from)));
+            return Ok(());
+        }
+        let mut kept = vec![];
+        core.save(While::ItsTheGateway, Keep::Soon, |step| {
+            let at = AtGitHub {
+                id: head.id,
+                name: head.name,
+                commit: head.commit,
+                is_private: head.is_private,
+                looked_ms: step.now_ms(),
+                refused,
+            };
+            let listed = found.map(|(listed, copies)| {
+                let copies = copies.into_iter().map(Written::stays);
+                let copies = copies.collect::<std::io::Result<Vec<_>>>();
+                copies.map(|copies| (listed, copies)).map_err(unsaved)
+            });
+            let listed = listed.transpose()?.map(|(listed, copies)| {
+                kept = copies;
+                listed
+            });
+            settle(step, |all| {
+                change_one(all, from, |source| {
+                    source.leads_to(at.id.to_string());
+                    source.was_from(if at.is_private {
+                        WITH_ITS_ACCOUNT
+                    } else {
+                        &mark
+                    });
+                    source.at = Some(at);
+                    source.is_now_from(mark);
+                    if let Some(mut listed) = listed {
+                        listed.gone = source.not_in(&listed);
+                        source.lists(listed);
+                    }
+                });
+            })
+        })?;
+        let mut view = core.view();
+        let copies = &mut view.mine_mut::<State>().copies;
+        kept.into_iter().for_each(|its| copies.has_kept(its));
+        super::follow(&mut core.view());
+        Ok(())
     })
 }
 
-pub(super) async fn fetch(
-    github: &GitHub,
-    folder: &Path,
-    repository: &str,
-    head: &Head,
-) -> std::result::Result<(Version, Coming), Unusable> {
-    let archive = Coming::to(folder).map_err(packs::unsaved)?;
-    download(github, repository, &head.commit, &archive).await?;
-    let (folder, name) = (folder.to_owned(), repository.to_owned());
-    let opened = meh_telemetry::blocking(move || {
-        let opened = archive::open(archive.path(), &name).map_err(|why| match why {
-            archive::Unusable::Unreadable(error) if error.raw_os_error().is_some() => {
-                packs::unsaved(error).into()
-            }
-            why => Unusable::AsLongAsItsThis(why.to_string()),
-        })?;
-        packs::write(&folder, opened).map_err(|error| Unusable::ForNow(packs::unsaved(error)))
+pub(super) async fn written(
+    root: &std::path::Path,
+    from: &SkillsFrom,
+    mark: &str,
+    opened: Opened,
+) -> std::result::Result<Found, Failed> {
+    let (root, from, mark) = (root.to_owned(), from.clone(), mark.to_owned());
+    let Opened { listed, copies } = opened;
+    let writing = meh_telemetry::blocking(move || {
+        let each = listed.skills.iter().filter_map(|(id, version)| {
+            let place = Place::newest(&from, &mark, &version.sum);
+            Some(place.write(&root, copies.get(id)?))
+        });
+        let written = each.collect::<std::io::Result<Vec<_>>>();
+        written.map(|written| (listed, written))
     });
-    let opened = opened.await.map_err(|error| packs::unsaved(error.into()))?;
-    let Packed {
-        sum,
-        skills,
-        coming,
-    } = opened?;
-    let version = Version {
-        name: head.name.clone(),
-        commit: head.commit.clone(),
-        sum,
-        is_yours: head.is_yours,
-        has_whole_abouts: true,
-        skills,
-        ..Version::default()
-    };
-    Ok((version, coming))
+    let written = writing.await.map_err(|error| unsaved(error.into()))?;
+    Ok(written.map_err(unsaved)?)
 }
 
-async fn download(
-    github: &GitHub,
-    repository: &str,
-    commit: &str,
-    to: &Coming,
-) -> std::result::Result<(), Unusable> {
-    let path = format!("/repos/{repository}/tarball/{commit}");
-    let ask = github.rest(Method::GET, &path).timeout(LONGEST_LOOK);
-    let mut coming = github.answered(ask.header("accept", JSON)).await?;
-    let mut file = std::fs::File::create(to.path()).map_err(packs::unsaved)?;
-    let mut size = 0;
-    let unreachable = |_| Trouble::Unreachable("GitHub");
-    loop {
-        let part = timeout(SILENT_AT_MOST, coming.chunk()).await;
-        let part = part.map_err(|_| Trouble::Unreachable("GitHub"))?;
-        let Some(part) = part.map_err(unreachable)? else {
-            return Ok(());
-        };
-        size += part.len() as u64;
-        if size > LARGEST_ARCHIVE {
-            let why = "it's too big a repository";
-            return Err(Unusable::AsLongAsItsThis(why.into()));
-        }
-        file.write_all(&part).map_err(packs::unsaved)?;
-    }
+pub(super) fn now(view: &mut View, from: &SkillsFrom) -> crate::gateway::base::work::Asking {
+    view.work(|work| work.now(&key(from), now_ms()))
+}
+
+pub(super) async fn tidies(gateway: Gateway, _: String) -> Did {
+    let (root, gone) = gateway.with(|core| {
+        let mut view = core.view();
+        let wanted = view.mine::<State>().wanted_places();
+        let copies = &mut view.mine_mut::<State>().copies;
+        (copies.root().to_owned(), copies.leaves(&wanted))
+    });
+    let tidied = meh_telemetry::blocking(move || copies::tidy(&root, &gone));
+    let tidied = tidied.await.map_err(|error| unsaved(error.into()))?;
+    tidied.map_err(unsaved)?;
+    Ok(Next::Usual)
 }

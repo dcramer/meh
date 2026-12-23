@@ -1,7 +1,7 @@
 use super::{
     Index, SkillsThere,
-    connector_skills::{SkillFile, SkillToReview, Standing},
     endpoint::{Means, endpoint},
+    skill_sources::{SkillIsNow, SkillSource},
     work::{Doing, Key, Kind},
 };
 use crate::shared::{AskedSkill, SkillsFrom, Where, Whose};
@@ -37,32 +37,6 @@ pub struct CheckSkills {
 endpoint!(CheckSkills: POST "/v2/skills/check" (), Admin => () {
     const MEANS: Means = Means::Begun;
 });
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct UpdateSkills {
-    pub repository: String,
-    pub to: String,
-}
-
-endpoint!(UpdateSkills: POST "/v2/skills/update" (), Admin => ());
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GetSkill {
-    pub repository: String,
-    pub skill: String,
-}
-
-endpoint!(GetSkill: GET "/v2/skills/skill" (), Operate => SkillToReview);
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GetSkillFile {
-    pub repository: String,
-    pub skill: String,
-    pub sum: String,
-    pub path: String,
-}
-
-endpoint!(GetSkillFile: GET "/v2/skills/skill/file" (), Operate => SkillFile);
 
 const ANYWHERE: &str = "anywhere";
 const DEVICE: &str = "device:";
@@ -107,9 +81,6 @@ pub enum SkillIs {
         name: String,
         was_asked: bool,
     },
-    Changed {
-        name: String,
-    },
     CantBeUsed {
         name: String,
     },
@@ -145,21 +116,18 @@ impl Index {
         wanted.filter(|(from, which, _)| self.has_that_skill_off(from, which))
     }
 
+    pub fn skill_source(&self, from: &SkillsFrom) -> Option<&SkillSource> {
+        self.skill_sources.iter().find(|its| its.from == *from)
+    }
+
     fn has_that_skill_off(&self, from: &SkillsFrom, which: &str) -> bool {
-        let connector = match from {
-            SkillsFrom::Repository(repository) => {
-                let its = self.skills.get(repository).into_iter();
-                let mut skills = its.flat_map(|its| &its.skills);
-                return skills.any(|skill| skill.name == which);
-            }
-            SkillsFrom::Connector(Whose::Connector(id)) => self.connectors.get(id),
-            SkillsFrom::Connector(Whose::Extension(id)) => {
-                let its = self.services.get(id.as_str());
-                its.filter(|_| self.state.has_on(id.as_str()))
-            }
+        let is_there = match from {
+            SkillsFrom::Connector(Whose::Extension(id)) => self.state.has_on(id.as_str()),
+            _ => true,
         };
-        let mut skills = connector.into_iter().flat_map(|its| &its.skills);
-        skills.any(|skill| skill.uri == which && skill.standing == Standing::Off)
+        let source = self.skill_source(from).filter(|_| is_there);
+        let skill = source.and_then(|source| source.skill(which));
+        skill.is_some_and(|skill| skill.is == SkillIsNow::Off)
     }
 
     pub fn look_at_skills_of(&self, repository: &str) -> Doing {

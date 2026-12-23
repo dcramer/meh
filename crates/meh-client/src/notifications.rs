@@ -169,7 +169,7 @@ fn line_of_update(index: &Index, is: &FinishedUpdate, when: String) -> Option<Li
         Updated::Meh => "meh".to_owned(),
         Updated::Agent { agent } => agent.name().to_owned(),
         Updated::Extension { extension } => index.state.extension_name(extension),
-        Updated::Skills { repository } => underway::repository_name(index, repository),
+        Updated::Skills { from } => underway::source_name(index, from),
         Updated::Unknown => return None,
     };
     let on: Vec<_> = is.on.iter().copied().collect();

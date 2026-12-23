@@ -20,7 +20,6 @@ use meh_proto::{
         ThreadId,
     },
     profile::{Account, Harness},
-    skills::Picked,
 };
 use rusqlite::{Connection, params_from_iter, types::Value as Cell};
 use serde_json::{Value, json};
@@ -164,10 +163,7 @@ fn settings(db: &Connection, its: &Those) {
         group: None,
     };
     let connector = connector(its);
-    let skills = Skills {
-        picked: Picked::All,
-        group: None,
-    };
+    let skills = Skills::default();
     let package = package(its);
     let extension = json!({"package": extension::Kept::without_files(&package)});
     let gone = json!({"gone": {"ms": 1, "count": 0, "device": its.device}});
@@ -455,8 +451,7 @@ fn kept(db: &Connection, its: &Those) {
             json!([{"name": "uncommitted:mine", "about": ""}]),
         ),
         (KeptKind::Starting, starting.to_string(), json!(starts)),
-        (KeptKind::SkillsInUse, its.named("acme/skills"), json!({})),
-        (KeptKind::SkillsNewest, its.named("acme/skills"), json!({})),
+        (KeptKind::SkillSource, its.named("acme/skills"), json!({})),
         (
             KeptKind::StillOpen,
             connector.to_string(),

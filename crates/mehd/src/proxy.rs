@@ -17,6 +17,7 @@ use crate::{
 };
 use checks::Checks;
 use meh_link::{
+    answer::Failure,
     api::{ConnectorUse, order},
     seen,
     servers::{CONNECTORS, CONNECTORS_BEFORE},
@@ -511,26 +512,13 @@ impl Proxy {
         self.checks.check(desk, setup).await
     }
 
-    pub async fn file_of_a_skill(
+    pub async fn copy_of_a_skill(
         &self,
         desk: &Desk,
         setup: &Setup,
-        asked: &order::FileOfSkill,
-    ) -> Result<String, String> {
-        let read = checks::file_of_a_skill(desk, setup, asked).await;
-        if read.is_err() {
-            let _ = self.look(desk, setup).await;
-        }
-        read
-    }
-
-    pub async fn whole_skill(
-        &self,
-        desk: &Desk,
-        setup: &Setup,
-        asked: &order::WholeSkill,
-    ) -> Result<String, String> {
-        checks::whole_skill(desk, setup, asked).await
+        asked: &order::CopyOfSkill,
+    ) -> Result<String, Failure> {
+        checks::copy_of_a_skill(desk, setup, asked).await
     }
 
     fn works<T: Send + 'static>(

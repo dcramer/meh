@@ -1,12 +1,15 @@
 use super::*;
 use crate::{
     gateway::{
-        Core, While,
+        Core, Keep, While,
         bench::{Adds, Bench, Laptop, connector, project, with_a_thread},
-        components::connectors::{copies, requests::get_connector_tools},
-        shared::mismatches,
+        components::{
+            connectors::requests::get_connector_tools,
+            skills::tests::{copies_of, gets, given, loses, reads, sets, turns},
+        },
+        shared::{access::Caller, mismatches},
     },
-    mcp::skills::{DIFFERS, tests::Files},
+    mcp::skills::tests::Files,
 };
 use axum::{
     Json, Router,
@@ -17,8 +20,10 @@ use axum::{
 use meh_link::{
     api::{
         Scope,
+        connector_skills::{Difference, FileToReview, SkillToReview},
         connectors::{ChangeConnector, RemoveConnector},
         mismatches::Mismatch,
+        skill_sources::{Review, SetSource, SkillIsNow, SkillSource, SourceSkill},
         tools::GetConnectorTools,
     },
     shared::{AskedFor, McpServer},
@@ -103,86 +108,95 @@ impl Shop {
         shop
     }
 
-    async fn is_on(&self) -> SkillToReview {
-        let its = self.reads().await.unwrap();
-        self.turns(Some(&its.sum)).await.unwrap();
-        assert_eq!(self.stands(), Standing::On);
-        its
+    fn gateway(&self) -> &Gateway {
+        &self.bench.gateway
     }
 
-    async fn waits_for_a_newer_one(&self) {
-        let shown = async || self.shown().newer_ms;
-        meh_testing::until(shown, Option::is_some).await;
-        assert_eq!(self.stands(), Standing::On);
+    fn from(&self) -> SkillsFrom {
+        SkillsFrom::Connector(self.whose)
     }
 
-    async fn has_a_copy(&self, sum: &str) -> bool {
-        let gateway = &self.bench.gateway;
-        let pending = gateway.with(|core| copies::pending_as(&core.view(), self.whose, sum));
-        for kept_as in [copies::agreed_as(self.whose, sum), pending] {
-            if copies::written(gateway, self.whose, (&kept_as, sum))
-                .await
-                .is_some()
-            {
-                return true;
-            }
-        }
-        false
+    fn source(&self) -> Option<SkillSource> {
+        self.gateway().index().skill_source(&self.from()).cloned()
     }
 
-    fn shown(&self) -> ConnectorSkill {
-        let state = self.bench.gateway.index().connectors[&connector()].clone();
-        state.skills[0].clone()
+    fn its(&self) -> SourceSkill {
+        let source = self.source().unwrap();
+        assert_eq!(source.skills.len(), 1);
+        assert_eq!(source.skills[0].name, "refunds");
+        source.skills[0].clone()
+    }
+
+    fn is(&self) -> (SkillIsNow, Option<Review>) {
+        let its = self.its();
+        (its.is, its.review)
+    }
+
+    async fn becomes(&self, is: SkillIsNow, review: Option<Review>) {
+        meh_testing::until(async || self.is(), |now| *now == (is, review.clone())).await;
+    }
+
+    async fn is_in_use(&self) {
+        let is_on = |its: &SourceSkill| its.is == SkillIsNow::On && !its.is_updating;
+        meh_testing::until(async || self.its(), is_on).await;
+        assert_eq!(self.its().review, None);
+    }
+
+    async fn fails_with(&self, why: &str) {
+        let says = |(_, review): &(SkillIsNow, Option<Review>)| matches!(review, Some(Review::Again { because }) if because.contains(why));
+        meh_testing::until(async || self.is(), says).await;
     }
 
     fn caller(&self) -> Caller {
-        let gateway = &self.bench.gateway;
-        gateway.lets_in(self.laptop.id, &[Scope::Operate]).unwrap()
+        let laptop = self.laptop.id;
+        self.gateway().lets_in(laptop, &[Scope::Admin]).unwrap()
     }
 
     async fn looks(&self) {
-        serving::look_again(&self.bench.gateway, self.whose)
+        serving::look_again(self.gateway(), self.whose)
             .await
             .unwrap();
+        self.is_listed().await;
+    }
+
+    async fn is_listed(&self) {
+        let is_shown = async || {
+            let listed = self.gateway().with(|core| {
+                let view = core.view();
+                let its = view.mine::<State>().skills.get(&self.whose).cloned();
+                its.unwrap_or_default()
+            });
+            let listed = listed.skills.iter();
+            let listed = listed.map(|(uri, its)| (uri.clone(), its.sum.clone()));
+            let shown = self.source().into_iter().flat_map(|its| its.skills);
+            let shown = shown.filter_map(|its| Some((its.id, its.sum?)));
+            listed.collect::<BTreeMap<_, _>>() == shown.collect()
+        };
+        meh_testing::until(is_shown, |is_shown| *is_shown).await;
     }
 
     async fn reads(&self) -> Result<SkillToReview> {
-        let asked = GetConnectorSkill {
-            connector: self.whose,
-            uri: URI.into(),
-        };
-        get_connector_skill(self.bench.gateway.clone(), self.caller(), asked).await
+        reads(self.gateway(), &self.from(), URI).await
     }
 
-    async fn turns(&self, agreed_to: Option<&str>) -> Result<()> {
-        let asked = TurnConnectorSkill {
-            connector: self.whose,
-            uri: URI.into(),
-            agreed_to: agreed_to.map(str::to_owned),
-        };
-        turn_connector_skill(self.bench.gateway.clone(), self.caller(), asked).await
+    async fn turns(&self, to: Option<&str>) -> Result<()> {
+        turns(self.gateway(), &self.from(), URI, to).await
     }
 
-    fn stands(&self) -> Standing {
-        let state = self.bench.gateway.index().connectors[&connector()].clone();
-        assert_eq!(state.skills.len(), 1);
-        assert_eq!(state.skills[0].name, "refunds");
-        state.skills[0].standing
-    }
-
-    fn agreed(&self) -> bool {
-        let state = self.bench.gateway.index().state;
-        state
-            .agreed_skills_of(self.whose)
-            .any(|(_, its)| its.is_on())
+    async fn turns_on(&self) -> SkillToReview {
+        let its = self.reads().await.unwrap();
+        self.turns(Some(&its.sum)).await.unwrap();
+        self.is_in_use().await;
+        its
     }
 }
+
+const WAITS: (SkillIsNow, Option<Review>) = (SkillIsNow::On, Some(Review::HasChanged));
 
 #[tokio::test]
 async fn a_skill_is_off_until_somebody_says_yes_to_exactly_what_it_is() {
     let shop = Shop::new().await;
-    assert_eq!(shop.stands(), Standing::Off);
-    assert!(!shop.agreed());
+    assert_eq!(shop.is(), (SkillIsNow::Off, None));
     let its = shop.reads().await.unwrap();
     assert!(its.sheet.ends_with("Read `more/a b.md`."), "{}", its.sheet);
     assert_eq!(its.files.len(), 2);
@@ -192,45 +206,38 @@ async fn a_skill_is_off_until_somebody_says_yes_to_exactly_what_it_is() {
     shop.files.put("skill://refunds/run.sh", "echo hi");
     shop.looks().await;
     let refused = shop.turns(Some(&its.sum)).await.unwrap_err();
-    assert_eq!(refused.to_string(), CHANGED_SINCE);
-    assert_eq!(shop.stands(), Standing::Off, "it never was on");
+    assert!(refused.to_string().contains("changed just now"));
+    assert_eq!(shop.is(), (SkillIsNow::Off, None), "it never was on");
 
-    let its = shop.reads().await.unwrap();
-    shop.turns(Some(&its.sum)).await.unwrap();
-    assert_eq!(shop.stands(), Standing::On);
+    shop.turns_on().await;
     let again = shop.bench.opened_again();
-    let state = again.index().state;
-    let mut agreed = state.agreed_skills_of(shop.whose);
-    assert!(agreed.next().is_some_and(|(_, its)| its.is_on()));
-
+    let source = again.index().skill_source(&shop.from()).cloned();
+    assert_eq!(source, shop.source(), "also after a restart");
     shop.turns(None).await.unwrap();
-    assert_eq!(shop.stands(), Standing::Off);
-    assert!(shop.bench.gateway.index().state.agreed_skills.is_empty());
+    assert_eq!(shop.is(), (SkillIsNow::Off, None));
 }
 
 #[tokio::test]
 async fn one_that_changed_stays_as_it_was_until_somebody_says_yes_to_the_new_one() {
     let shop = Shop::new().await;
-    let its = shop.is_on().await;
+    let its = shop.turns_on().await;
     shop.looks().await;
-    assert_eq!(shop.shown().newer_ms, None);
+    assert_eq!(shop.is(), (SkillIsNow::On, None));
 
     shop.files.put("skill://refunds/more/a%20b.md", "Else.");
     shop.files.put("skill://refunds/run.sh", "echo hi");
     shop.looks().await;
-    shop.waits_for_a_newer_one().await;
-    assert!(shop.agreed());
+    assert_eq!(shop.is(), WAITS);
     let refused = shop.turns(Some(&its.sum)).await.unwrap_err();
-    assert_eq!(refused.to_string(), CHANGED_SINCE);
-    let since = shop.shown().newer_ms;
+    assert!(refused.to_string().contains("changed just now"));
+    let since = shop.source().unwrap().waits_since_ms;
     shop.looks().await;
-    assert_eq!(shop.shown().newer_ms, since, "it's still the same one");
+    let still = shop.source().unwrap().waits_since_ms;
+    assert_eq!(still, since, "it's still the same one");
 
     let now = shop.reads().await.unwrap();
-    let differs = now
-        .files
-        .iter()
-        .map(|file| (&*file.path, file.since_last_time));
+    let files = now.files.iter();
+    let differs = files.map(|file| (&*file.path, file.since_last_time));
     assert_eq!(
         differs.collect::<Vec<_>>(),
         [
@@ -239,164 +246,162 @@ async fn one_that_changed_stays_as_it_was_until_somebody_says_yes_to_the_new_one
             ("run.sh", Difference::New),
         ]
     );
-    assert!(shop.has_a_copy(&its.sum).await && shop.has_a_copy(&now.sum).await);
-    shop.turns(Some(&now.sum)).await.unwrap();
-    assert_eq!((shop.stands(), shop.shown().newer_ms), (Standing::On, None));
-    let agreed = &shop.bench.gateway.index().state.agreed_skills[&shop.whose][URI];
-    assert!(agreed.covers(Some(&now.sum)) && !agreed.covers(Some(&its.sum)));
+    let gateway = shop.gateway();
+    assert_eq!(copies_of(gateway, &its.sum).len(), 1);
+    assert!(copies_of(gateway, &now.sum).is_empty());
+    shop.turns_on().await;
+    assert_eq!(copies_of(gateway, &now.sum).len(), 1);
 }
 
 #[tokio::test]
 async fn a_new_version_thats_taken_back_or_cant_be_had_changes_nothing() {
     let shop = Shop::new().await;
-    let its = shop.is_on().await;
+    shop.turns_on().await;
     shop.files.put("skill://refunds/more/a%20b.md", "Else.");
     shop.looks().await;
-    shop.waits_for_a_newer_one().await;
-    let newer = shop.shown().sum;
-    let waits = shop.bench.opened_again().with(|core| {
-        crate::gateway::components::connectors::show(&mut core.view());
-        let state = core.index.connectors[&connector()].clone();
-        state.skills[0].clone()
-    });
-    assert_eq!(
-        (waits.standing, waits.sum),
-        (Standing::On, newer),
-        "also after a restart"
-    );
+    assert_eq!(shop.is(), WAITS);
     shop.files.put("skill://refunds/more/a%20b.md", "More.");
     shop.looks().await;
-    assert_eq!(shop.shown().newer_ms, None);
+    assert_eq!(shop.is(), (SkillIsNow::On, None));
 
-    shop.files
-        .lists("skill://refunds/more/a%20b.md", "Never sent.");
+    let more = "skill://refunds/more/a%20b.md";
+    shop.files.lists(more, "Never sent.");
     shop.looks().await;
-    let state = shop.bench.gateway.index().state;
-    let newer = &state.agreed_skills[&shop.whose][URI].newer;
-    let newer = newer.clone().unwrap().sum;
-    let refused = shop.turns(Some(&newer)).await.unwrap_err();
+    let newer = shop.its().sum.unwrap();
+    let refused = shop.reads().await.unwrap_err();
     assert!(refused.to_string().contains("more/a b.md"), "{refused}");
-    assert_eq!((shop.stands(), shop.shown().newer_ms), (Standing::On, None));
-    assert_eq!(shop.reads().await.unwrap().sum, its.sum, "that's what's on");
+    shop.turns(Some(&newer)).await.unwrap();
+    shop.fails_with("more/a b.md").await;
+    assert_eq!(shop.is().0, SkillIsNow::On);
+    assert!(copies_of(shop.gateway(), &newer).is_empty());
 }
 
 #[tokio::test]
 async fn it_only_goes_on_with_all_its_files_and_a_no_in_between_wins() {
     let shop = Shop::new().await;
-    let its = shop.reads().await.unwrap();
-    shop.files
-        .lists("skill://refunds/more/a%20b.md", "Never sent.");
+    let more = "skill://refunds/more/a%20b.md";
+    shop.files.lists(more, "Never sent.");
     shop.looks().await;
-    let broken = shop.reads().await.unwrap();
-    let refused = shop.turns(Some(&broken.sum)).await.unwrap_err();
-    assert!(refused.to_string().contains("more/a b.md"), "{refused}");
-    assert_eq!(shop.stands(), Standing::Off);
-    assert!(!shop.has_a_copy(&broken.sum).await);
+    let broken = shop.its().sum.unwrap();
+    shop.turns(Some(&broken)).await.unwrap();
+    shop.fails_with("more/a b.md").await;
+    assert_eq!(shop.is().0, SkillIsNow::Off);
 
-    shop.files.lists("skill://refunds/more/a%20b.md", "More.");
+    shop.files.lists(more, "More.");
     shop.looks().await;
-    let gateway = &shop.bench.gateway;
-    let turned = copies::IsTurned::begins(gateway, shop.whose, URI, &its.sum);
-    turned.has_its_copy().await.unwrap();
-    gateway.with(|core| turned.still_is(&core.view())).unwrap();
+    let now = shop.its().sum.unwrap();
+    shop.turns(Some(&now)).await.unwrap();
+    assert_eq!(shop.is(), (SkillIsNow::Coming, None));
     shop.turns(None).await.unwrap();
-    assert!(gateway.with(|core| turned.still_is(&core.view())).is_err());
+    shop.reads().await.unwrap();
+    shop.looks().await;
+    assert_eq!(shop.is(), (SkillIsNow::Off, None));
 }
 
 #[tokio::test]
-async fn one_its_server_doesnt_have_any_more_goes_and_one_without_a_copy_is_off() {
+async fn new_versions_go_live_by_themselves_only_once_somebody_said_so() {
     let shop = Shop::new().await;
-    let its = shop.is_on().await;
-    let folder = shop.bench.gateway.folder().join("skills/connectors");
-    let copy = folder.join(copies::agreed_as(shop.whose, &its.sum));
-    std::fs::write(&copy, "Else.").unwrap();
-    assert!(!shop.has_a_copy(&its.sum).await, "it isn't what it was");
-    let is_back = async || shop.has_a_copy(&its.sum).await;
-    meh_testing::until(is_back, |has| *has).await;
+    let trusts = SetSource {
+        from: shop.from(),
+        is_trusted: Some(true),
+        takes_all: Some(true),
+        yes: BTreeMap::new(),
+        off: [].into(),
+    };
+    sets(shop.gateway(), trusts).await.unwrap();
+    shop.becomes(SkillIsNow::On, None).await;
+    let first = shop.its().sum;
+    shop.files.put("skill://refunds/run.sh", "echo hi");
+    shop.looks().await;
+    shop.becomes(SkillIsNow::On, None).await;
+    let second = shop.its().sum;
+    assert_ne!(first, second);
+    let has_it = async || copies_of(shop.gateway(), second.as_ref().unwrap()).len();
+    meh_testing::until(has_it, |copies| *copies == 1).await;
+    let elsewhere = ChangeConnector {
+        connector: connector(),
+        server: at("https://shop.example.com/mcp"),
+    };
+    shop.gateway().set(elsewhere).unwrap();
+    let is_trusted = async || shop.source().is_some_and(|its| its.is_trusted);
+    meh_testing::until(is_trusted, |is_trusted| !is_trusted).await;
+}
 
-    std::fs::remove_file(&copy).unwrap();
-    shop.files.put("skill://refunds/more/a%20b.md", "Else.");
-    assert!(!shop.has_a_copy(&its.sum).await);
-    let stands = async || shop.stands();
-    let has_changed = |its: &Standing| matches!(its, Standing::Changed { .. });
-    meh_testing::until(stands, has_changed).await;
-
-    shop.is_on().await;
+#[tokio::test]
+async fn one_its_server_doesnt_have_any_more_stays_on_while_theres_a_copy() {
+    let shop = Shop::new().await;
+    let (worker, _, thread) = with_a_thread(&shop.bench);
+    can_be_cloned(shop.gateway(), thread);
+    let its = shop.turns_on().await;
     shop.files.has_none();
     shop.looks().await;
-    let index = shop.bench.gateway.index();
-    assert!(index.state.agreed_skills.is_empty());
-    assert!(index.connectors[&connector()].skills.is_empty());
+    assert!(shop.its().is_gone);
+    assert!(gets(shop.gateway(), worker, &its.sum).await);
+    loses(shop.gateway(), &its.sum);
+    assert!(!gets(shop.gateway(), worker, &its.sum).await);
+    shop.fails_with("").await;
+    assert_eq!(shop.is().0, SkillIsNow::Off);
 }
 
 #[tokio::test]
-async fn only_a_device_that_uses_it_gets_a_copy_and_only_of_what_was_agreed_to() {
+async fn only_a_device_that_uses_it_gets_a_copy_and_only_of_what_was_approved() {
     let shop = Shop::new().await;
-    let gateway = &shop.bench.gateway;
+    let gateway = shop.gateway();
     let (worker, _, thread) = with_a_thread(&shop.bench);
     can_be_cloned(gateway, thread);
-    let its = shop.is_on().await;
-    let gets = async |device, sum: &str| {
-        let caller = gateway.lets_in(device, &[Scope::Work]).unwrap();
-        let got = copies::skill_for(gateway, &caller, sum).await.unwrap();
-        got.is_some_and(|got| crate::mcp::skills::Whole::read(&got, sum).is_ok())
-    };
-    assert!(gets(worker, &its.sum).await);
-    assert!(!gets(worker, "../key").await);
+    let its = shop.turns_on().await;
+    assert!(gets(gateway, worker, &its.sum).await);
+    assert!(!gets(gateway, worker, "../key").await);
     let is_only_for = |group: Option<&str>| {
         let group = group.map(str::to_owned);
-        let changes = |step: &mut Step| {
-            step.edit(|state| {
-                state.devices.get_mut(&worker).unwrap().group = group;
-                Ok(())
-            })
-        };
-        let changed = |core: &mut Core| core.save(While::ItsTheGateway, Keep::ForSure, changes);
-        gateway.with(changed).unwrap();
+        let changed = shop.bench.edits(|state| {
+            state.devices.get_mut(&worker).unwrap().group = group;
+        });
+        changed.unwrap();
     };
     is_only_for(Some("home"));
-    assert!(!gets(worker, &its.sum).await, "it's for other projects");
+    assert!(
+        !gets(gateway, worker, &its.sum).await,
+        "it's for other projects"
+    );
     is_only_for(None);
     shop.files.put("skill://refunds/more/a%20b.md", "Else.");
     shop.looks().await;
-    shop.waits_for_a_newer_one().await;
     let newer = shop.reads().await.unwrap().sum;
-    assert!(shop.has_a_copy(&newer).await && !gets(worker, &newer).await);
-    assert!(gets(worker, &its.sum).await);
+    assert!(!gets(gateway, worker, &newer).await);
+    assert!(gets(gateway, worker, &its.sum).await);
     shop.turns(None).await.unwrap();
-    assert!(shop.has_a_copy(&its.sum).await && !gets(worker, &its.sum).await);
+    assert!(!gets(gateway, worker, &its.sum).await);
+    assert!(given(gateway, worker).is_empty());
 }
 
 #[tokio::test]
 async fn a_device_gets_it_from_whichever_connector_still_has_it() {
     let mut shop = Shop::new().await;
     let (worker, _, thread) = with_a_thread(&shop.bench);
-    let its = shop.is_on().await;
+    can_be_cloned(shop.gateway(), thread);
+    let its = shop.turns_on().await;
     let first = shop.whose;
+    let first_copy = copies_of(shop.gateway(), &its.sum).remove(0);
     let (id, name, server) = (ConnectorId::made_at(9), "Other".into(), at(&shop.url));
-    let gateway = shop.bench.gateway.clone();
-    can_be_cloned(&gateway, thread);
-    gateway.set(Adds::Connector { id, name, server }).unwrap();
+    let added = Adds::Connector { id, name, server };
+    shop.gateway().set(added).unwrap();
     shop.whose = id.into();
     shop.looks().await;
-    shop.turns(Some(&its.sum)).await.unwrap();
+    shop.turns_on().await;
     shop.files.has_none();
-    let folder = gateway.folder().join("skills/connectors");
     assert!(first < shop.whose, "it's asked first");
-    std::fs::remove_file(folder.join(copies::agreed_as(first, &its.sum))).unwrap();
-    let caller = gateway.lets_in(worker, &[Scope::Work]).unwrap();
-    let got = copies::skill_for(&gateway, &caller, &its.sum).await;
-    assert!(got.unwrap().is_some());
+    std::fs::remove_file(first_copy).unwrap();
+    assert!(gets(shop.gateway(), worker, &its.sum).await);
 }
 
 #[tokio::test]
-async fn a_damaged_copy_is_noted_only_if_it_was_agreed_to() {
+async fn a_damaged_copy_is_fetched_again_and_noted_and_a_lost_one_only_fetched() {
     let shop = Shop::new().await;
-    let gateway = &shop.bench.gateway;
+    let gateway = shop.gateway();
     let (worker, _, thread) = with_a_thread(&shop.bench);
     can_be_cloned(gateway, thread);
-    let its = shop.is_on().await;
-    let folder = gateway.folder().join("skills/connectors");
+    let its = shop.turns_on().await;
     let noted = || {
         gateway.with(|core| {
             let own = core.view().own();
@@ -406,38 +411,24 @@ async fn a_damaged_copy_is_noted_only_if_it_was_agreed_to() {
             its.collect::<Vec<_>>()
         })
     };
-    let gets = async || {
-        let caller = gateway.lets_in(worker, &[Scope::Work]).unwrap();
-        copies::skill_for(gateway, &caller, &its.sum).await.unwrap()
-    };
-    let copy = folder.join(copies::agreed_as(shop.whose, &its.sum));
-    assert!(gets().await.is_some());
+    let copy = copies_of(gateway, &its.sum).remove(0);
     std::fs::remove_file(&copy).unwrap();
-    assert!(gets().await.is_some());
+    assert!(gets(gateway, worker, &its.sum).await);
     assert_eq!(noted(), [], "it was only gone");
     std::fs::write(&copy, "Else.").unwrap();
-    assert!(gets().await.is_some());
+    assert!(gets(gateway, worker, &its.sum).await);
     let about = Mismatch::Copy {
-        from: SkillsFrom::Connector(shop.whose),
+        from: shop.from(),
         name: Some("refunds".into()),
     };
     assert_eq!(noted(), [(true, about)]);
-
-    shop.files.put("skill://refunds/more/a%20b.md", "Else.");
-    shop.looks().await;
-    shop.waits_for_a_newer_one().await;
-    let newer = shop.reads().await.unwrap().sum;
-    let pending = gateway.with(|core| copies::pending_as(&core.view(), shop.whose, &newer));
-    std::fs::write(folder.join(pending), "Else.").unwrap();
-    assert!(!shop.has_a_copy(&newer).await);
-    assert_eq!(noted(), [], "nobody agreed to that one yet");
 }
 
 #[tokio::test]
 async fn a_no_to_one_an_agent_wants_is_the_answer() {
     let shop = Shop::new().await;
     let gateway = &shop.bench.gateway;
-    let from = SkillsFrom::Connector(shop.whose);
+    let from = shop.from();
     let asks = || {
         let asked = gateway.with(|core| {
             core.save(While::ItsTheGateway, Keep::ForSure, |step| {
@@ -451,7 +442,7 @@ async fn a_no_to_one_an_agent_wants_is_the_answer() {
     assert!(is_wanted());
     shop.turns(None).await.unwrap();
     assert!(!is_wanted());
-    assert_eq!(shop.stands(), Standing::Off);
+    assert_eq!(shop.is(), (SkillIsNow::Off, None));
     assert_eq!(asks(), AskedFor::Before);
     assert!(!is_wanted());
 }
@@ -460,24 +451,26 @@ async fn a_no_to_one_an_agent_wants_is_the_answer() {
 async fn a_check_for_updates_also_asks_the_connectors_that_have_skills() {
     let shop = Shop::new().await;
     let gateway = &shop.bench.gateway;
-    let its = shop.reads().await.unwrap();
-    shop.turns(Some(&its.sum)).await.unwrap();
+    shop.turns_on().await;
     shop.files.put("skill://refunds/run.sh", "echo hi");
     let caller = shop.caller();
     gateway.with(|core| trying::looks_for_skills_now(&mut core.view(), &caller));
-    shop.waits_for_a_newer_one().await;
+    shop.becomes(WAITS.0, WAITS.1).await;
 }
 
-#[tokio::test]
-async fn one_whose_skills_cant_be_listed_is_still_asked_again() {
-    let shop = Shop::new().await;
-    let whose = shop.whose;
+#[test]
+fn one_whose_skills_cant_be_listed_is_still_asked_again() {
+    let bench = Bench::new();
+    let (id, name, server) = (connector(), "Shop".into(), at("https://shop.example.com/"));
+    let added = Adds::Connector { id, name, server };
+    bench.gateway.set(added).unwrap();
+    let whose = id.into();
     let is_asked = |has_more: bool| {
-        let listed = OfOne {
+        let listed = Listed {
             has_more,
-            ..OfOne::default()
+            ..Listed::default()
         };
-        shop.bench.gateway.with(|core| {
+        bench.gateway.with(|core| {
             let saved = core.save(While::ItsTheGateway, Keep::ForSure, |step| {
                 let listed = Arc::new(listed);
                 step.change(move |state: &mut State| drop(state.skills.insert(whose, listed)));
@@ -492,83 +485,50 @@ async fn one_whose_skills_cant_be_listed_is_still_asked_again() {
 }
 
 #[tokio::test]
-async fn a_device_that_finds_another_one_only_makes_the_gateway_look() {
-    let shop = Shop::new().await;
-    let gateway = &shop.bench.gateway;
-    let (worker, _, thread) = with_a_thread(&shop.bench);
-    can_be_cloned(gateway, thread);
-    let its = shop.reads().await.unwrap();
-    shop.turns(Some(&its.sum)).await.unwrap();
-    let leads = serving::of(&gateway.index().state, shop.whose)
-        .unwrap()
-        .leads();
-    let tells = async |worker, connector: &str, sum: &str| {
-        let connector = connector.to_owned();
-        let asked = AskConnector { thread, connector };
-        let what = json!({"uri": URI, "sums": [sum], "why": "a file\ndiffers"});
-        serving::ask(gateway, worker, asked, DIFFERS, what).await
-    };
-    tells(worker, &leads, "what it was before").await.unwrap();
-    assert!(shop.agreed());
-    assert!(tells(shop.laptop.id, &leads, &its.sum).await.is_err());
-    assert!(tells(worker, "another", &its.sum).await.is_err());
-    assert!(shop.agreed());
-    shop.files.put("skill://refunds/more/a%20b.md", "Else.");
-    tells(worker, &leads, &its.sum).await.unwrap();
-    shop.waits_for_a_newer_one().await;
-    assert!(shop.agreed());
-    let refused = shop.turns(Some(&its.sum)).await.unwrap_err();
-    assert_eq!(refused.to_string(), CHANGED_SINCE, "one that was open");
-    let now = shop.reads().await.unwrap();
-    assert_ne!(now.sum, its.sum, "what's reviewed is never the old one");
-    assert_eq!(now.files[1].since_last_time, Difference::Changed);
-}
-
-#[tokio::test]
 async fn a_file_that_isnt_the_listed_one_is_never_shown() {
     let shop = Shop::new().await;
     let sheet = crate::mcp::skills::tests::REFUNDS.replace("Read", "Skip");
     shop.files.put(URI, &sheet);
     let refused = shop.reads().await.unwrap_err().to_string();
-    assert!(refused.ends_with("Look at it again"), "{refused}");
+    assert!(!refused.contains("Skip"), "{refused}");
+    shop.is_listed().await;
     assert!(shop.reads().await.unwrap().sheet.contains("Skip"));
 }
 
 #[tokio::test]
-async fn a_yes_goes_with_its_connector_and_when_that_leads_elsewhere() {
+async fn a_yes_goes_with_its_connector_and_sleeps_while_that_leads_elsewhere() {
     let shop = Shop::new().await;
-    let gateway = &shop.bench.gateway;
-    let agrees = async || {
-        let its = shop.reads().await.unwrap();
-        shop.turns(Some(&its.sum)).await.unwrap();
-        assert!(shop.agreed());
-    };
-    agrees().await;
+    let gateway = shop.gateway();
+    let (worker, _, thread) = with_a_thread(&shop.bench);
+    can_be_cloned(gateway, thread);
+    shop.turns_on().await;
+    assert_eq!(given(gateway, worker), ["refunds"]);
     let moves = |url: &str| ChangeConnector {
         connector: connector(),
         server: at(url),
     };
     gateway.set(moves("https://shop.example.com/mcp")).unwrap();
-    assert!(gateway.index().state.agreed_skills.is_empty());
-    assert!(gateway.index().connectors[&connector()].skills.is_empty());
-
+    assert!(given(gateway, worker).is_empty());
     gateway.set(moves(&shop.url)).unwrap();
     shop.looks().await;
-    agrees().await;
+    shop.becomes(SkillIsNow::On, None).await;
+    assert_eq!(given(gateway, worker), ["refunds"], "it's the same one");
+
     let connector = connector();
     gateway.set(RemoveConnector { connector }).unwrap();
-    assert!(gateway.index().state.agreed_skills.is_empty());
+    assert_eq!(shop.source(), None);
+    assert!(given(gateway, worker).is_empty());
     assert!(shop.reads().await.is_err() && shop.turns(None).await.is_err());
 }
 
 #[tokio::test]
 async fn what_a_connector_can_do_comes_with_its_skills() {
     let shop = Shop::new().await;
-    let caller = shop.bench.gateway.lets_in(shop.laptop.id, &[Scope::Admin]);
+    let caller = shop.caller();
     let asked = GetConnectorTools {
         connector: shop.whose,
     };
-    let its = get_connector_tools(shop.bench.gateway.clone(), caller.unwrap(), asked);
+    let its = get_connector_tools(shop.bench.gateway.clone(), caller, asked);
     let its = its.await.unwrap();
     assert_eq!(its.skills.len(), 1);
     assert_eq!(its.skills[0].uri, URI);

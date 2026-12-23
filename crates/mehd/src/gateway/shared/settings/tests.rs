@@ -12,7 +12,6 @@ use meh_link::{
 use meh_proto::{
     extension,
     profile::{Account, Harness},
-    skills::Picked,
 };
 use serde_json::json;
 
@@ -109,8 +108,8 @@ fn some_of_each(state: &mut State) {
         group: None,
     };
     let skills = Skills {
-        picked: Picked::All,
         group: Some("Office".into()),
+        ..Skills::default()
     };
     let stamp = Stamp {
         ms: 5,

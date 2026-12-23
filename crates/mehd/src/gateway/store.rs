@@ -39,7 +39,7 @@ use std::{cell::Cell, collections::BTreeMap, path::Path};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-pub const STEPS: [Step; 45] = [
+pub const STEPS: [Step; 47] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -140,6 +140,8 @@ pub const STEPS: [Step; 45] = [
     Step::Sql(settings::LARGER_PARCELS),
     Step::Sql(usage::FACTS),
     Step::Sql(usage::BLOCKED),
+    Step::Sql(skills::INTO_ONE_SYSTEM),
+    Step::Sql(connectors::WHO_LISTED_THEM),
 ];
 
 fn name_this_install(tx: &rusqlite::Transaction) -> std::result::Result<(), migrate::Failure> {
@@ -687,17 +689,26 @@ mod tests {
             let its = r#"INSERT INTO kept VALUES
                  ('skills brought', 'p/p', '[{"name": "sentry-mcp:triage"}]'),
                  ('skills brought', 'p/p/laptop', '[{"name": "pstack:how", "is_only_here": true}]'),
-                 ('skills in use', 'acme/skills', '{}'), ('skills', 'acme/skills', '{}');"#;
+                 ('skills in use', 'acme/skills', '{}'), ('skills', 'acme/skills', '{}');
+                 INSERT INTO settings VALUES ('skills', 'acme/skills', '{"picked": "all"}'),
+                 ('agreed_skills', 'linear', '{}'), ('skills_set_aside', 'linear', '{}');"#;
             db.execute_batch(its).unwrap();
             migrate(&mut db, None, &STEPS).unwrap();
-            let mut left = db.prepare("SELECT kind FROM kept ORDER BY kind").unwrap();
-            let left = left.query_map([], |row| row.get(0)).unwrap();
-            let left: Vec<String> = left.map(|kind| kind.unwrap()).collect();
-            assert_eq!(
-                left,
-                ["skills", "skills in use"],
-                "what people picked stays"
-            );
+            let mut left = db.prepare("SELECT kind, id FROM kept ORDER BY id").unwrap();
+            let left = left.query_map([], |row| row.try_into()).unwrap();
+            let left: Vec<(String, String)> = left.map(|its| its.unwrap()).collect();
+            let what_people_picked = [
+                "agreed_skills linear",
+                "in_use acme/skills",
+                "skills acme/skills",
+                "skills_set_aside linear",
+            ];
+            let kept = what_people_picked.map(|id| ("skills before".to_owned(), id.to_owned()));
+            assert_eq!(left, kept);
+            let left = "SELECT kind, json FROM settings";
+            let left: (String, String) = db.query_row(left, [], |row| row.try_into()).unwrap();
+            let for_older_devices = r#"{"picked":{"only":[]}}"#.to_owned();
+            assert_eq!(left, ("skills".to_owned(), for_older_devices));
         }
     }
 
@@ -717,7 +728,7 @@ mod tests {
         let add = "INSERT INTO models VALUES (?1, ?2, ?3, ?4, ?5)";
         store.durable.0.execute(add, row).unwrap();
         let row = params![ConnectorId::made_at(1).to_string(), "a", "b", "{}"];
-        let add = "INSERT INTO connector_tools VALUES (?1, ?2, ?3, ?4)";
+        let add = "INSERT INTO connector_tools VALUES (?1, ?2, ?3, ?4, NULL)";
         store.durable.0.execute(add, row).unwrap();
     }
 

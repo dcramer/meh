@@ -4,9 +4,11 @@ use meh_link::{
         Index, WorkerInfo,
         devices::{DeviceIs, DeviceState},
         notifications::Updated,
+        skill_sources::{SkillIsNow, SkillSource},
         updates::{Of, Stage, Underway, UpdateState, Updates, Updating},
     },
     release::Version,
+    shared::SkillsFrom,
 };
 use meh_proto::{id::DeviceId, profile::Harness};
 use std::{
@@ -22,18 +24,14 @@ struct Release {
     is_proving: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-struct Skills {
-    commit: String,
-    updated_ms: u64,
-}
+type InUse = BTreeMap<String, String>;
 
 #[derive(Default)]
 struct Had {
     releases: BTreeMap<DeviceId, Release>,
     agents: BTreeMap<(DeviceId, Harness), String>,
     extensions: BTreeMap<String, String>,
-    skills: BTreeMap<String, Skills>,
+    skills: BTreeMap<SkillsFrom, InUse>,
 }
 
 #[derive(Default)]
@@ -64,6 +62,17 @@ impl Release {
         let is_another = self.is != now.is;
         !now.is_proving && !self.is.is_empty() && is_another != self.is_proving
     }
+}
+
+fn in_use(source: &SkillSource, before: Option<&InUse>) -> InUse {
+    let on = source.skills.iter().filter(|its| its.is == SkillIsNow::On);
+    let sums = on.filter_map(|its| {
+        let is_the_newest = its.review.is_none() && !its.is_updating && !its.is_gone;
+        let newest = its.sum.clone().filter(|_| is_the_newest);
+        let sum = newest.or_else(|| before?.get(&its.id).cloned())?;
+        Some((its.id.clone(), sum))
+    });
+    sums.collect()
 }
 
 impl Had {
@@ -132,31 +141,29 @@ impl Had {
     }
 
     fn skills(&mut self, index: &Index) -> Vec<Finished> {
-        let read = index
-            .skills
-            .iter()
-            .filter(|(_, its)| !its.commit.is_empty());
-        let now = read.map(|(repository, its)| {
-            let its = Skills {
-                commit: its.commit.clone(),
-                updated_ms: its.updated_ms,
+        let mut had = std::mem::take(&mut self.skills);
+        let mut finished = vec![];
+        for source in &index.skill_sources {
+            let before = had.remove(&source.from);
+            let now = in_use(source, before.as_ref());
+            let is_another = |(id, sum): (&String, &String)| {
+                before
+                    .as_ref()
+                    .and_then(|its| its.get(id))
+                    .is_some_and(|before| before != sum)
             };
-            (repository.clone(), its)
-        });
-        let had = std::mem::replace(&mut self.skills, now.collect());
-        let changed = self.skills.iter().filter(|(repository, now)| {
-            had.get(*repository)
-                .is_some_and(|had| had.commit != now.commit && had.updated_ms != now.updated_ms)
-        });
-        changed
-            .map(|(repository, now)| Finished {
-                what: Updated::Skills {
-                    repository: repository.clone(),
-                },
-                version: now.commit.clone(),
-                on: None,
-            })
-            .collect()
+            if now.iter().any(is_another) {
+                finished.push(Finished {
+                    what: Updated::Skills {
+                        from: source.from.clone(),
+                    },
+                    version: String::new(),
+                    on: None,
+                });
+            }
+            self.skills.insert(source.from.clone(), now);
+        }
+        finished
     }
 
     fn follow(&mut self, index: &Index, updates: &Updates) -> Vec<Finished> {
@@ -175,9 +182,7 @@ fn row_of(finished: &Finished) -> Option<Of> {
         (Updated::Extension { extension }, _) => Of::Extension {
             extension: extension.clone(),
         },
-        (Updated::Skills { repository }, _) => Of::Skills {
-            repository: repository.clone(),
-        },
+        (Updated::Skills { from }, _) => Of::Skills { from: from.clone() },
         (Updated::Meh | Updated::Agent { .. }, None) | (Updated::Unknown, _) => return None,
     })
 }
@@ -241,7 +246,7 @@ fn is_there(index: &Index, of: &Of) -> bool {
     match of {
         Of::Device { device } | Of::Agent { on: device, .. } => index.workers.contains_key(device),
         Of::Extension { extension } => index.state.extensions.contains_key(extension),
-        Of::Skills { repository } => index.state.skills.contains_key(repository),
+        Of::Skills { from } => index.state.has_source(from),
         Of::Unknown => true,
     }
 }
@@ -288,10 +293,11 @@ fn agents_now(index: &Index) -> Vec<Underway> {
 }
 
 fn skills_now(index: &Index) -> impl Iterator<Item = Underway> {
-    let coming = index.skills.iter().filter(|(_, its)| its.is_coming);
-    coming.map(|(repository, _)| Underway {
+    let all = index.skill_sources.iter();
+    let coming = all.filter(|its| its.skills.iter().any(|skill| skill.is_updating));
+    coming.map(|its| Underway {
         of: Of::Skills {
-            repository: repository.clone(),
+            from: its.from.clone(),
         },
         is: Stage::Going,
     })
@@ -309,12 +315,13 @@ mod tests {
     use super::*;
     use meh_link::{
         api::{
-            AgentVersion, KnownSkills, NextAgent,
+            AgentVersion, NextAgent,
+            skill_sources::{Review, SkillIsNow, SkillSource, SourceSkill},
             updates::{Again, Failing},
         },
         keys::DeviceKey,
         pairing::DeviceKind,
-        shared::{self, Device},
+        shared::{Device, Skills, SkillsFrom},
     };
     use meh_proto::extension::{Kept, Package};
 
@@ -408,16 +415,27 @@ mod tests {
             versions.insert(Harness::Codex.name().to_owned(), its);
         }
 
-        fn has_skills(&mut self, commit: &str, updated_ms: u64, is_coming: bool) {
-            let picked = shared::Skills::default();
-            self.index.state.skills.insert(SKILLS.into(), picked);
-            let its = KnownSkills {
-                commit: commit.into(),
-                updated_ms,
-                is_coming,
-                ..KnownSkills::default()
+        fn has_skills(&mut self, sum: &str, does: impl FnOnce(&mut SourceSkill)) {
+            let mut skill = SourceSkill {
+                id: "ship".into(),
+                name: "ship".into(),
+                sum: Some(sum.into()),
+                is: SkillIsNow::On,
+                ..SourceSkill::default()
             };
-            self.index.skills.insert(SKILLS.into(), its);
+            does(&mut skill);
+            let is_there = Skills::default();
+            self.index.state.skills.insert(SKILLS.into(), is_there);
+            self.index.skill_sources = vec![SkillSource {
+                from: skills(),
+                name: SKILLS.into(),
+                is_trusted: false,
+                takes_all: false,
+                skills: vec![skill],
+                has_more: false,
+                review: None,
+                waits_since_ms: 0,
+            }];
         }
 
         fn after(&mut self, seconds: u64) -> Vec<(Of, Stage)> {
@@ -428,6 +446,10 @@ mod tests {
 
     fn device(device: DeviceId) -> Of {
         Of::Device { device }
+    }
+
+    fn skills() -> SkillsFrom {
+        SkillsFrom::Repository(SKILLS.into())
     }
 
     fn arriving(percent: u8) -> Updating {
@@ -697,29 +719,23 @@ mod tests {
     #[test]
     fn skills_are_updated_when_one_you_use_changed_and_only_then() {
         let mut group = Group::new();
-        let row = |is| {
-            (
-                Of::Skills {
-                    repository: SKILLS.into(),
-                },
-                is,
-            )
-        };
+        let row = |is| (Of::Skills { from: skills() }, is);
+        let nothing = || (vec![], vec![]);
         group.shows();
-        group.has_skills("1", 5, false);
-        assert_eq!(group.follows(), (vec![], vec![]), "it was only added");
-        group.has_skills("1", 5, true);
+        group.has_skills("1", |_| ());
+        assert_eq!(group.follows(), nothing(), "it was only added");
+        group.has_skills("2", |its| its.review = Some(Review::HasChanged));
+        assert_eq!(group.follows(), nothing(), "nobody approved it");
+        group.has_skills("2", |its| its.is_updating = true);
         assert_eq!(group.follows(), (vec![row(Stage::Going)], vec![]));
-        group.has_skills("2", 5, false);
-        let others = group.follows();
-        assert_eq!(others, (vec![], vec![]), "none that you use changed");
-        group.has_skills("2", 6, false);
-        assert_eq!(group.follows(), (vec![], vec![]), "you picked another");
-        group.has_skills("3", 7, false);
-        let what = Updated::Skills {
-            repository: SKILLS.into(),
-        };
-        let finished = vec![updated(what, "3", None)];
+        let what = || Updated::Skills { from: skills() };
+        group.has_skills("2", |_| ());
+        let finished = vec![updated(what(), "", None)];
         assert_eq!(group.follows(), (vec![row(Stage::Done)], finished));
+        group.after(60);
+        group.has_skills("3", |its| its.is = SkillIsNow::Off);
+        assert_eq!(group.follows(), nothing(), "it was turned off");
+        group.has_skills("3", |_| ());
+        assert_eq!(group.follows(), nothing(), "it was only turned on");
     }
 }
