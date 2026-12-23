@@ -213,9 +213,11 @@ private final class WritingView: UITextView {
     }
 
     override func layoutSubviews() {
-        let overflows = bounds.width > 0 && wantedHeight(in: bounds.width) > bounds.height + 1
+        let overflows = bounds.width > 0 && wantedHeight(in: bounds.width) > bounds.height + 0.1
+        let startsToScroll = overflows && !isScrollEnabled
         if isScrollEnabled != overflows { isScrollEnabled = overflows }
         super.layoutSubviews()
+        if startsToScroll { scrollRangeToVisible(selectedRange) }
         asking.frame = CGRect(x: 0, y: 0, width: bounds.width, height: lineHeight.rounded(.up))
         updateMarkerLayers()
     }

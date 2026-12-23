@@ -78,6 +78,55 @@ final class ComposerTests: PhoneTests {
         phone.clear()
     }
 
+    func testTheLineYouTypeIsSeenOnceTheMessageIsFull() {
+        let phone = Phone(paired: true)
+        phone.openThread("Explain what calc does")
+        fill(in: phone, "thread")
+        phone.showSidebar()
+        phone.tap("New thread")
+        fill(in: phone, "new-thread")
+    }
+
+    private func fill(in phone: Phone, _ name: String) {
+        let message = phone.see(phone.named("Message"), "the composer")
+        message.tap()
+        phone.rests(phone.keyboard, "the keyboard")
+        message.typeText("Line")
+        var (line, height, sinceFull) = (1, message.frame.height, 0)
+        while sinceFull < 3 {
+            line += 1
+            message.typeText("\n")
+            lastLine(of: message, hasWords: false, "line \(line) in the \(name), once it's begun")
+            message.typeText("Line")
+            lastLine(of: message, hasWords: true, "line \(line) in the \(name), once it has a word")
+            sinceFull = message.frame.height > height ? 0 : sinceFull + 1
+            height = message.frame.height
+        }
+        phone.shoot("\(name)-full")
+        phone.clear()
+    }
+
+    private func lastLine(of message: XCUIElement, hasWords: Bool, _ what: String) {
+        if hasWordsInLastLine(message) == hasWords { return }
+        Phone.comes("can't see \(what)") { self.hasWordsInLastLine(message) == hasWords }
+    }
+
+    private func hasWordsInLastLine(_ message: XCUIElement) -> Bool {
+        let shot = message.screenshot().image
+        guard let whole = shot.cgImage else { return false }
+        let pastTheCursor = CGRect(x: 8, y: shot.size.height - 14, width: 24, height: 9)
+            .applying(CGAffineTransform(scaleX: shot.scale, y: shot.scale)).integral
+        guard let part = whole.cropping(to: pastTheCursor) else { return false }
+        var grays = [UInt8](repeating: 0, count: part.width * part.height)
+        grays.withUnsafeMutableBytes { bytes in
+            let drawn = CGContext(
+                data: bytes.baseAddress, width: part.width, height: part.height, bitsPerComponent: 8,
+                bytesPerRow: part.width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
+            drawn?.draw(part, in: CGRect(x: 0, y: 0, width: part.width, height: part.height))
+        }
+        return (grays.max() ?? 0) - (grays.min() ?? 0) > 60
+    }
+
     private func pressPaste(in phone: Phone, until arrived: XCUIElement) {
         let firstPressesGetLost = 3
         for _ in 0..<firstPressesGetLost {
