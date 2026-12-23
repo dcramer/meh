@@ -1,0 +1,13 @@
+id: a-tests-port-is-its-own
+language: rust
+severity: error
+message: >-
+  A port that's let go of again can be another test's by the time it's used. Hold one with Port::reserve() from
+  mehd/tests/all/main.rs, or listen on port 0 and keep the listener.
+rule:
+  kind: block
+  all:
+    - has: { pattern: 'let $FREE = $BOUND.$GETS($$$);' }
+    - has: { pattern: $FREE.local_addr().unwrap().port(), nthChild: { position: 1, reverse: true } }
+constraints:
+  BOUND: { regex: '^(\w+::)*TcpListener::bind\([^;]*\)(\s*\.await)?$' }

@@ -13,11 +13,7 @@ use mehd::{
     internet::Internet,
     runner::{ScriptKind, StartScript, client::Runners, everywhere::ItsRoom},
 };
-use std::{
-    fs,
-    net::{Ipv4Addr, TcpListener},
-    sync::Arc,
-};
+use std::{fs, sync::Arc};
 
 struct Serves(u16);
 
@@ -51,10 +47,8 @@ async fn its_dev_server_answers_outside_only_while_it_runs() {
         return;
     }
     let folder = meh_testing::Folder::new();
-    let port = {
-        let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        free.local_addr().unwrap().port()
-    };
+    let held = crate::Port::reserve();
+    let port = held.number;
     let thread = ThreadId::made_at(1);
     let room = Room::of(&folder.join("rooms"), thread);
     room.make().unwrap();
