@@ -137,6 +137,8 @@ test('the page puts what changed most first, beside the release before', () => {
     ['update-6-update.png', undefined],
   ]);
   assert.equal(all[1].share.toFixed(5), (100 / (180 * 140)).toFixed(5));
+  assert.deepEqual(all[1].marks[0], [[50 / 200, 90 / 160, 20 / 200, 20 / 160]], 'a frame around what differs');
+  assert.deepEqual(all[2].marks, [[], []]);
   assert.match(triesPage(folder), /pictures\.html shows them/);
   assert.match(readFileSync(join(folder, 'pictures.html'), 'utf8'), /update 7-updated <small>6\.35% changed/);
   writeFileSync(join(folder, 'app-1-welcome.png'), 'not a picture');

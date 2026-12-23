@@ -4,12 +4,14 @@ Add-Type -Namespace Win -Name Mouse -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr window, System.Text.StringBuilder text, int most);
+[DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr window, int what, [Out] int[] says, int size);
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern void mouse_event(uint does, uint x, uint y, uint data, UIntPtr extra);
 '@
 [void][Win.Mouse]::SetProcessDPIAware()
 $auto = [Windows.Automation.AutomationElement]
 $limit = 30
+$visibleEdges = 9
 
 function Get-Window {
   $handle = Get-Process meh -ErrorAction SilentlyContinue | ForEach-Object { $_.MainWindowHandle } | Where-Object { $_ -ne [IntPtr]::Zero } | Select-Object -First 1
@@ -59,8 +61,11 @@ foreach ($step in $args) {
       "$title"
     }
     'window' {
-      $place = (Get-Window).Current.BoundingRectangle
-      "$([int]$place.X) $([int]$place.Y) $([int]$place.Width) $([int]$place.Height)"
+      $edges = New-Object int[] 4
+      $failed = [Win.Mouse]::DwmGetWindowAttribute((Get-Window).Current.NativeWindowHandle, $visibleEdges, $edges, 16)
+      if ($failed) { throw "Windows doesn't say where the window is: $failed" }
+      $left, $top, $right, $bottom = $edges
+      "$left $top $($right - $left) $($bottom - $top)"
     }
     'within' { $limit = [int]$name }
     'wait' { [void](Wait-Until { Find-Named $name } "'$name' never came") }
