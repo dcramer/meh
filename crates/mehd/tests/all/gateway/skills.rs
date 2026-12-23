@@ -328,7 +328,7 @@ async fn a_thread_anywhere_has_the_skills_you_picked_and_others_changes_wait() {
     assert_eq!(std::fs::read_to_string(&how).unwrap(), "How.");
     std::fs::set_permissions(&how, std::fs::Permissions::from_mode(0o644)).unwrap();
     std::fs::write(&how, "Changed by an agent").unwrap();
-    let said = reads(&remote.desk, thread, "ship", &["more/"])
+    let said = reads(&remote.desk, thread, "ship", &["more/how.md"])
         .await
         .unwrap();
     assert!(said.ends_with("How."), "{said}");

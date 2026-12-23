@@ -57,9 +57,9 @@ pub fn tool() -> Value {
                 "files": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "Its other files to get before you read or run them: a file, \
-                                    such as [\"reference.md\"], a whole folder, such as \
-                                    [\"scripts/\"], or [\".\"] for all. Always get a script's \
+                    "description": "Its other files. Name a file to read it, such as \
+                                    [\"reference.md\"], or a folder to have it on disk, such as \
+                                    [\"scripts/\"]. [\".\"] is all of them. Always get a script's \
                                     whole folder before you run it, since it may need the files \
                                     beside it. Leave this out for the skill itself",
                 },
@@ -189,7 +189,7 @@ impl Reading<'_> {
         let files = its.files()?;
         let mut wanted = asked.finds(&files);
         if loads {
-            wanted.paths.insert(SHEET.to_owned());
+            wanted.begins_with_the_sheet();
         }
         let mut there = self.held.checked(&its)?;
         let needed = wanted.paths.union(&there.damaged);
@@ -220,7 +220,6 @@ impl Reading<'_> {
             from: self.from.clone(),
             all: files.iter().map(|file| file.path.clone()).collect(),
             there: there.there,
-            loads,
             wanted,
             why_not,
             place,

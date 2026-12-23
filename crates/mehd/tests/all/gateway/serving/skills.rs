@@ -249,12 +249,16 @@ async fn an_agent_gets_a_skill_once_someone_said_yes_and_only_the_files_it_asks_
 
     let (said, failed) = bench.reads(thread, "$triage", &["scripts/"]).await;
     assert!(!failed && !said.contains(SHEET), "{said}");
+    assert!(!said.contains(PROGRAM), "a folder is only saved: {said}");
     assert_eq!(folder_in(&said), folder);
     assert_eq!(there(), ["SKILL.md", "scripts/lib.sh", "scripts/sort.sh"]);
     assert_eq!(runs_in(&folder), "sorted\n");
     let older = json!({"skill": "tracker:triage", "file": "notes.md"});
     let (said, failed) = bench.reads_as(thread, older).await;
-    assert!(!failed && said.contains("Older."), "{said}");
+    assert!(!failed && said.ends_with("\n\nOlder."), "{said}");
+    let said = bench.gets(thread, &["notes.md", "scripts/sort.sh"]).await;
+    let both = format!("=== notes.md ===\nOlder.\n\n=== scripts/sort.sh ===\n{PROGRAM}");
+    assert!(said.ends_with(&both), "{said}");
     let said = bench.doesnt_get(thread, &["../key"]).await;
     assert!(said.contains("It has no ../key"), "{said}");
 
@@ -273,7 +277,8 @@ async fn an_agent_gets_a_skill_once_someone_said_yes_and_only_the_files_it_asks_
 
     bench.service.is_down.store(true, Relaxed);
     let third = bench.remote.start("Three").await;
-    let said = bench.gets(third, &["scripts/"]).await;
+    let said = bench.gets(third, &["scripts/", "notes.md"]).await;
+    assert!(said.contains(SHEET) && said.contains("Older."), "{said}");
     assert_eq!(runs_in(&folder_in(&said)), "sorted\n");
     bench.service.is_down.store(false, Relaxed);
 

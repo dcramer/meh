@@ -265,7 +265,7 @@ impl Bench {
     }
 
     async fn ask(&self, thread: ThreadId, method: &str, params: Value) -> Result<Value, String> {
-        asks(&self.remote.desk, thread, method, params).await
+        Box::pin(asks(&self.remote.desk, thread, method, params)).await
     }
 
     async fn tools(&self, thread: ThreadId) -> Vec<String> {

@@ -11,7 +11,16 @@ pub struct Asked {
 #[derive(Debug, Default, PartialEq)]
 pub struct Wanted {
     pub paths: BTreeSet<String>,
+    pub to_read: Vec<String>,
     pub unknown: Vec<String>,
+}
+
+impl Wanted {
+    pub fn begins_with_the_sheet(&mut self) {
+        self.to_read.retain(|path| path != SHEET);
+        self.to_read.insert(0, SHEET.to_owned());
+        self.paths.insert(SHEET.to_owned());
+    }
 }
 
 fn tidy(path: &str) -> String {
@@ -46,6 +55,10 @@ impl Asked {
             if its.is_empty() {
                 wanted.unknown.push(asked.clone());
             }
+            let is_a_file = its.iter().any(|file| file.path == *asked);
+            if is_a_file && !wanted.to_read.contains(asked) {
+                wanted.to_read.push(asked.clone());
+            }
             wanted
                 .paths
                 .extend(its.into_iter().map(|file| file.path.clone()));
@@ -60,7 +73,7 @@ mod tests {
     use crate::mcp::skills::Resource;
     use serde_json::json;
 
-    fn finds(arguments: Value) -> (String, String) {
+    fn wants(arguments: Value) -> Wanted {
         let is = Resource {
             uri: String::new(),
             digest: String::new(),
@@ -71,7 +84,11 @@ mod tests {
             path: path.to_owned(),
             is: &is,
         });
-        let found = Asked::read(&arguments).finds(&files);
+        Asked::read(&arguments).finds(&files)
+    }
+
+    fn finds(arguments: Value) -> (String, String) {
+        let found = wants(arguments);
         let paths: Vec<_> = found.paths.into_iter().collect();
         (paths.join(" "), found.unknown.join(" "))
     }
@@ -102,6 +119,19 @@ mod tests {
             let found = finds(asked.clone());
             assert_eq!((&*found.0, &*found.1), (wanted, unknown), "{asked}");
         }
+    }
+
+    #[test]
+    fn a_file_is_read_when_its_named_and_a_folder_is_only_got() {
+        let files = ["scripts/run.py", "a.md", "scripts/lib", "./a.md", "."];
+        let mut wanted = wants(json!({"files": files}));
+        assert_eq!(wanted.to_read, ["scripts/run.py", "a.md"]);
+        wanted.begins_with_the_sheet();
+        assert_eq!(wanted.to_read, ["SKILL.md", "scripts/run.py", "a.md"]);
+        let mut whole = wants(json!({"files": ["a.md", "SKILL.md"]}));
+        whole.begins_with_the_sheet();
+        assert_eq!(whole.to_read, ["SKILL.md", "a.md"]);
+        assert_eq!(wants(json!({"files": ["scripts/"]})).to_read.len(), 0);
     }
 
     #[test]

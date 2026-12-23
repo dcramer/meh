@@ -1,5 +1,5 @@
 use super::{
-    ANSWERS_WITHIN, SHEET,
+    ANSWERS_WITHIN,
     answer::{Read, Told},
     asked::Asked,
 };
@@ -54,13 +54,12 @@ fn puts(held: &Held, its: &Offered, mut pack: Pack, asked: &Asked) -> Result<Tol
     held.holds(&entry).map_err(said)?;
     let mut wanted = asked.finds(&files);
     if loads {
-        wanted.paths.insert(SHEET.to_owned());
+        wanted.begins_with_the_sheet();
     }
     let read = Read {
         from: its.from(),
         all: files.iter().map(|file| file.path.clone()).collect(),
         there,
-        loads,
         wanted,
         why_not: None,
         place: held.place(&entry),
