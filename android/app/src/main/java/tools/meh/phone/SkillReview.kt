@@ -49,7 +49,8 @@ fun SkillReview(gateway: Gateway, skill: JSONObject, dismiss: () -> Unit, isOn: 
                 trouble?.let { FailedLine(it) }
             }
             Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (skill.bool("has_changed")) {
+                val approves = skill.bool("has_changed")
+                if (approves) {
                     PlainButton("Leave it off") {
                         gateway.ask("leave_skill_off", "skill" to skill)
                         dismiss()
@@ -58,7 +59,7 @@ fun SkillReview(gateway: Gateway, skill: JSONObject, dismiss: () -> Unit, isOn: 
                     PlainButton("Cancel", action = dismiss)
                 }
                 SubmitButton(
-                    if (isTurning) "Turning on" else "Turn on", read != null && !isTurning, Modifier.weight(1f)
+                    if (approves) "Approve" else if (isTurning) "Turning on" else "Turn on", read != null && !isTurning, Modifier.weight(1f)
                 ) {
                     val sum = read?.str("sum") ?: return@SubmitButton
                     isTurning = true

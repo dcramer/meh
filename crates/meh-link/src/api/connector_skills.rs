@@ -21,6 +21,13 @@ pub struct SkillToReview {
     pub sheet: String,
 }
 
+impl SkillToReview {
+    pub fn is_a_new_version(&self) -> bool {
+        let mut files = self.files.iter();
+        files.any(|file| file.since_last_time != Difference::Nothing)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FileToReview {

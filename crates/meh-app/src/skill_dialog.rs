@@ -40,14 +40,16 @@ pub struct SkillDialog {
 enum Asks {
     TurnOn,
     TurnOnOrLeaveOff,
-    Update,
+    ApproveOrLeaveOff,
+    ApproveNewer,
 }
 
 impl Asks {
     fn about(skill: &SourceSkill) -> Option<Self> {
         skill.review.as_ref()?;
         Some(match skill.is {
-            SkillIsNow::On => Self::Update,
+            SkillIsNow::On => Self::ApproveNewer,
+            _ if skill.was_on => Self::ApproveOrLeaveOff,
             _ => Self::TurnOnOrLeaveOff,
         })
     }
@@ -56,7 +58,8 @@ impl Asks {
         match self {
             Self::TurnOn => ["Cancel", "Turn on"],
             Self::TurnOnOrLeaveOff => ["Leave it off", "Turn on"],
-            Self::Update => ["Not now", "Update"],
+            Self::ApproveOrLeaveOff => ["Leave it off", "Approve"],
+            Self::ApproveNewer => ["Not now", "Approve"],
         }
     }
 }
@@ -176,7 +179,7 @@ impl Shell {
         };
         let name = dialog.of.name();
         let turns = turns.said_as(match dialog.asks {
-            Some(Asks::Update) => format!("update {name}"),
+            Some(Asks::ApproveOrLeaveOff | Asks::ApproveNewer) => format!("approve {name}"),
             _ => format!("turn {name} on"),
         });
         dialog.waits = true;
@@ -217,7 +220,7 @@ impl Shell {
     ) -> AnyElement {
         let look = look(cx);
         let seen = window.viewport_size();
-        let has_a_switch = matches!(dialog.asks, None | Some(Asks::Update));
+        let has_a_switch = matches!(dialog.asks, None | Some(Asks::ApproveNewer));
         let switch = has_a_switch
             .then(|| self.switch_of_open_skill(dialog, cx))
             .flatten();
@@ -450,7 +453,8 @@ impl Shell {
     }
 
     fn buttons_of_skill(&self, dialog: &SkillDialog, asks: Asks, cx: &mut Context<Self>) -> Div {
-        let of = (asks == Asks::TurnOnOrLeaveOff).then(|| dialog.of.clone());
+        let leaves_off = matches!(asks, Asks::TurnOnOrLeaveOff | Asks::ApproveOrLeaveOff);
+        let of = leaves_off.then(|| dialog.of.clone());
         let [leave, does] = asks.words();
         let leave = ui::button("leave-skill", leave, Weight::Plain, cx);
         let leave = leave.on_click(cx.listener(move |shell, _, window, cx| {

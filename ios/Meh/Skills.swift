@@ -11,7 +11,7 @@ struct SkillChoice: Codable, Sendable {
 
     private var standing: String {
         guard let review else { return "" }
-        return review.hasChanged ? "off, needs another look" : "not turned on yet"
+        return review.hasChanged ? "off, needs approval" : "not turned on yet"
     }
 
     var said: String {

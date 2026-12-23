@@ -60,9 +60,10 @@ impl ToReview {
         }
     }
 
-    fn title(&self) -> String {
+    fn title(&self, is: &SkillToReview) -> String {
         match self.has_changed {
-            true => format!("Turn on {} again?", self.name),
+            true if is.is_a_new_version() => format!("Approve the new version of {}?", self.name),
+            true => format!("Approve {} again?", self.name),
             false => format!("Turn on {}?", self.name),
         }
     }
@@ -113,7 +114,7 @@ pub fn read(
 
 pub fn review(of: &ToReview, is: &SkillToReview) -> Value {
     json!({
-        "title": of.title(),
+        "title": of.title(is),
         "about": of.about(),
         "sum": is.sum,
         "sheet": is.sheet.trim_end(),
@@ -236,12 +237,18 @@ mod tests {
         assert_eq!(
             review(&of, &is),
             json!({
-                "title": "Turn on triage again?",
+                "title": "Approve the new version of triage?",
                 "about": "It's from Acme/tickets. Agents do what it says, and run what's in it, without asking.",
                 "sum": "a", "sheet": "Sort it.",
                 "files": [{"path": "SKILL.md", "since": null}, {"path": "a.sh", "since": "New"}],
             })
         );
+        let same = json!({"sum": "a", "sheet": "Sort it.", "files": [{"path": "SKILL.md"}]});
+        let same = serde_json::from_value(same).expect("what's in it");
+        assert_eq!(review(&of, &same)["title"], "Approve triage again?");
+        let has_changed = false;
+        let of = ToReview { has_changed, ..of };
+        assert_eq!(review(&of, &same)["title"], "Turn on triage?");
     }
 
     #[test]

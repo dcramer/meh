@@ -41,7 +41,7 @@ struct SkillReview: View {
                 } else {
                     PlainButton(words: "Cancel") { dismiss() }
                 }
-                MainButton(words: "Turn on", busy: isTurning) { turnOn() }
+                MainButton(words: skill.hasChanged ? "Approve" : "Turn on", busy: isTurning) { turnOn() }
                     .disabled(read == nil || isTurning)
             }
             .padding(16)

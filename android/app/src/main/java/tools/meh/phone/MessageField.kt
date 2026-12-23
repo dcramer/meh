@@ -306,7 +306,7 @@ private fun SkillList(
 @Composable
 private fun Mark(review: JSONObject?) {
     val says = when (review?.bool("has_changed")) {
-        true -> "Off, needs another look"
+        true -> "Off, needs approval"
         false -> "Not turned on yet"
         null -> ""
     }

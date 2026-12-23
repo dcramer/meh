@@ -102,7 +102,7 @@ impl Tail {
         match self {
             Self::Room => None,
             Self::TurnsOn => Some("Not turned on yet"),
-            Self::WasOn => Some("Off, needs another look"),
+            Self::WasOn => Some("Off, needs approval"),
         }
     }
 
