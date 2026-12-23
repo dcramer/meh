@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
     board::{Happened, Stores, tests::board},
+    link::says::Says,
     local::LocalStore,
     look::Theme,
     mock::{Mock, Pacing, Scenario},
@@ -30,7 +31,7 @@ impl View for Page {
 struct Bench {
     page: Conversation<Page>,
     board: Board,
-    _came: UnboundedReceiver<Came>,
+    came: UnboundedReceiver<Came>,
     _happened: UnboundedReceiver<Happened>,
 }
 
@@ -53,7 +54,7 @@ fn bench(threads: Threads) -> Bench {
     let mut bench = Bench {
         page,
         board,
-        _came: came,
+        came,
         _happened: happened,
     };
     bench.is_in(around());
@@ -450,6 +451,67 @@ async fn a_turn_that_runs_is_still_here_when_the_app_starts_again_without_a_gate
         Some(whole),
         "nothing was closed first"
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn older_messages_that_didnt_come_are_asked_for_again_until_they_do() {
+    let mut threads = Threads::new();
+    let thread = threads.thread("a", |_| {});
+    let mut bench = bench(threads);
+    bench.ready();
+    bench.lists(thread, |summary| summary.seq = 5);
+    bench.page.open(&bench.board, thread, None);
+    let says = Arc::new(Says::default());
+    bench.page.lock().link = Some(says.link());
+    says.will_say(Err(ClientError::Lost));
+    says.will_say(Err(ClientError::Lost));
+    let older = bench.page_of(thread, vec![skips(1, 3)], None);
+    says.will_say(Ok(serde_json::to_value(older).unwrap()));
+
+    let newest = bench.page_of(thread, vec![skips(4, 5)], Some(4));
+    bench.comes(What::News(ThreadNews::Turns {
+        page: newest.into(),
+    }));
+    bench.comes(What::News(ThreadNews::CaughtUp));
+    let came = loop {
+        let comes = tokio::time::timeout(Duration::from_secs(60), bench.came.recv());
+        let came = comes.await.expect("it's asked for again").unwrap();
+        if matches!(came.what, What::Older(_)) {
+            break came;
+        }
+    };
+    bench.page.came(came, &bench.board);
+    assert_eq!(bench.page.read(Copy::before), Some(None), "all of it");
+    assert_eq!(says.asked().len(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn older_messages_arent_asked_for_again_when_refused_or_once_you_left() {
+    let refused = || ClientError::Refused {
+        code: ErrorCode::NoThread,
+        message: "It's gone".into(),
+    };
+    for (why, leaves, asked) in [(refused(), false, 1), (ClientError::Lost, true, 1)] {
+        let mut threads = Threads::new();
+        let thread = threads.thread("a", |_| {});
+        let mut bench = bench(threads);
+        bench.ready();
+        bench.page.open(&bench.board, thread, None);
+        let says = Arc::new(Says::default());
+        bench.page.lock().link = Some(says.link());
+        says.will_say(Err(why));
+        let newest = bench.page_of(thread, vec![skips(4, 5)], Some(4));
+        bench.comes(What::News(ThreadNews::Turns {
+            page: newest.into(),
+        }));
+        bench.comes(What::News(ThreadNews::CaughtUp));
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        if leaves {
+            bench.page.close();
+        }
+        tokio::time::sleep(Duration::from_secs(300)).await;
+        assert_eq!(says.asked().len(), asked);
+    }
 }
 
 #[tokio::test]

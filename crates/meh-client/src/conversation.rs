@@ -44,6 +44,7 @@ use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
 };
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tracing::Span;
@@ -67,6 +68,12 @@ mod tests;
 
 const DRAW: &str = "draw";
 const GONE: &str = "it isn't there anymore";
+const OLDER_AGAIN_AFTER: [Duration; 4] = [
+    Duration::from_secs(1),
+    Duration::from_secs(5),
+    Duration::from_secs(15),
+    Duration::from_secs(60),
+];
 
 pub trait View {
     fn run(&self, script: &str);
@@ -342,6 +349,7 @@ pub struct Conversation<V> {
     comes: UnboundedSender<Came>,
     following: Option<Following<()>>,
     asked_before: Option<u64>,
+    brings_older: Option<Following<()>>,
     setup: Option<Setup>,
     workers_here: BTreeSet<DeviceId>,
     inset: (f32, bool),
@@ -363,6 +371,21 @@ pub struct Conversation<V> {
     asking: Option<Asking>,
     printed: BTreeMap<String, Printed>,
     edits: BTreeMap<MessageId, EditId>,
+}
+
+async fn asks_until_it_answers(link: Link, older: ListTurns) -> Option<TurnPage> {
+    let mut rests = OLDER_AGAIN_AFTER.into_iter();
+    let mut rest = Duration::ZERO;
+    loop {
+        match link.ask(older).while_its_wanted().await {
+            Ok(page) => return Some(page),
+            Err(error) if !error.is_no_answer() => return None,
+            Err(_) => {
+                rest = rests.next().unwrap_or(rest);
+                tokio::time::sleep(rest).await;
+            }
+        }
+    }
 }
 
 impl<V: View> Conversation<V> {
@@ -398,6 +421,7 @@ impl<V: View> Conversation<V> {
             comes,
             following: None,
             asked_before: None,
+            brings_older: None,
             setup: None,
             workers_here: BTreeSet::new(),
             inset: (0., false),
@@ -900,7 +924,7 @@ impl<V: View> Conversation<V> {
         self.opened += 1;
         (self.following, self.asking, self.answering) = (None, None, None);
         drop(self.stops_opening());
-        (self.finds, self.asked_before) = (None, None);
+        (self.finds, self.asked_before, self.brings_older) = (None, None, None);
         (self.listed, self.away_since_ms, self.told) = (None, None, None);
         self.shown = false;
         self.waiting = Waiting::No;
@@ -1153,12 +1177,12 @@ impl<V: View> Conversation<V> {
             before,
             limit: Some(OLDER_TURNS),
         };
-        let (asked, mail) = (link.ask(older), self.mail());
-        link.spawn(async move {
-            if let Ok(page) = asked.await {
+        let (asks, mail) = (link.clone(), self.mail());
+        self.brings_older = Some(link.following(|_| async move {
+            if let Some(page) = asks_until_it_answers(asks, older).await {
                 mail.send(What::Older(Box::new(page)));
             }
-        });
+        }));
     }
 
     fn take_older(&mut self, page: TurnPage) {
