@@ -18,7 +18,21 @@
           "own_plan": { "name": "ChatGPT plan", "signs_in": "Sign in to chatgpt.com" }
         }
       },
-      "agent": { "in_meh": "codex", "speaks": ["responses"], "makers": ["openai"] }
+      "agent": {
+        "in_meh": "codex",
+        "speaks": ["responses"],
+        "makers": ["openai"],
+        "sign_in": {
+          "at": {
+            "name": "ChatGPT",
+            "hosts": ["auth.openai.com", "chatgpt.com"],
+            "code": "shown_there",
+            "refuses_with": ["Error logging in"]
+          },
+          "ways": ["plan"]
+        },
+        "local": { "accounts": { "apiKey": { "name": "Codex's own API key", "on_a_plan": false } } }
+      }
     }
   }
 }

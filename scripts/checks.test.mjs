@@ -103,6 +103,7 @@ test('an extension is packed again when it changes, and tested when it or what i
   assert.deepEqual(tested('extensions/browser/server.mjs'), ['meh-bundle']);
   assert.deepEqual(tested('extensions/browser/test/server.test.mjs'), []);
   assert.deepEqual(tested('extensions/codex/native/src/session.rs'), ['meh-codex']);
+  assert.deepEqual(tested('extensions/codex/plugin.json'), ['meh-bundle', 'meh-proto']);
   assert.deepEqual(extensionsToTest(['extensions/browser/test/server.test.mjs', 'extensions/graph/plugin.json'], false), ['browser']);
   assert.deepEqual(extensionsToTest(['crates/meh-extensions/engine/src/meh.js'], false), ['sentry']);
   assert.deepEqual(extensionsToTest(['scripts/look/sentrys_spans.mjs'], false), ['sentry'], 'also what those read');
@@ -113,8 +114,12 @@ test('an extension is packed again when it changes, and tested when it or what i
 const filesIn = (folder) => readdirSync(join(root, folder), { recursive: true, withFileTypes: true }).filter((file) => file.isFile()).map((file) => relative(root, join(file.parentPath, file.name)));
 
 test('meh reads its extensions only from the bundle, as it would read anybody else\'s', () => {
-  const reads = filesIn('crates').filter((file) => file.endsWith('.rs') && /(\.\.|crates)\/extensions\//.test(readFileSync(join(root, file), 'utf8')));
-  assert.deepEqual(reads, ['crates/meh-bundle/src/lib.rs']);
+  const said = (file) => readFileSync(join(root, file), 'utf8');
+  const reads = filesIn('crates').filter((file) => file.endsWith('.rs') && /(\.\.|crates)\/extensions\//.test(said(file)));
+  const BUILT_IN = 'crates/meh-proto/src/profile/built_in.rs';
+  assert.deepEqual(reads.sort(), ['crates/meh-bundle/src/lib.rs', BUILT_IN]);
+  const its = [...said(BUILT_IN).matchAll(/extensions\/([^"]+)"/g)].map(([, file]) => file);
+  assert.deepEqual(its.sort(), ['antigravity', 'claude', 'codex'].map((name) => `${name}/plugin.json`), 'the base only knows what the agents in meh say of themselves');
 });
 
 test('every extension in the repository is one of ours, or an example', () => {

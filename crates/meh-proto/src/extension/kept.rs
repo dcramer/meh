@@ -78,6 +78,15 @@ fn leaves_out_what_is_newer(said: &mut Spelled, api: u32) -> Option<()> {
         leaves_out("provider", "name");
         leaves_out("provider", "icon");
     }
+    if api < ONE_SHAPE && ours.agent.as_ref().is_some_and(Agent::runs_in_a_sandbox) {
+        leaves_out("agent", "sandbox");
+    }
+    let is_in_meh = |its: &Agent| !its.has_an_adapter();
+    if api < ONE_SHAPE && ours.agent.as_ref().is_some_and(is_in_meh) {
+        for field in ["sign_in", "local", "sandbox"] {
+            leaves_out("agent", field);
+        }
+    }
     if api < SINCE_ACCOUNT_PAGES && ours.page_of_its_account().is_some() {
         all.remove("page");
     }

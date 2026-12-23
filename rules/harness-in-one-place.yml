@@ -6,7 +6,7 @@ message: >-
   meh-harness and meh-client/src/harness.rs, so a new agent only has to be described there, whoever made it.
 files: ['crates/*/src/**']
 ignores:
-  - 'crates/meh-proto/src/{profile,profile/ways}.rs'
+  - 'crates/meh-proto/src/{profile,profile/built_in}.rs'
   - 'crates/**/tests.rs'
   - 'crates/**/tests/**'
 rule:
@@ -29,7 +29,7 @@ message: >-
 files: ['crates/*/src/**']
 ignores:
   - 'crates/meh-bundle/src/lib.rs'
-  - 'crates/meh-proto/src/{profile,profile/ways}.rs'
+  - 'crates/meh-proto/src/{profile,profile/built_in}.rs'
   - 'crates/meh-client/src/harness.rs'
   - 'crates/mehd/src/gateway/store/from_changes.rs'
   - 'crates/mehd/src/install/{google,sidecar}.rs'

@@ -17,7 +17,7 @@ use meh_harness::{
 };
 use meh_link::release::Version;
 use meh_proto::{
-    extension::{Api, Provider},
+    extension::{Agent, Api, Provider},
     profile::{Account, Harness, Organization},
     quota::Reading,
 };
@@ -83,12 +83,17 @@ static PACKAGE: Package = Package {
 };
 
 const ITS_API: &str = "api.anthropic.com";
-const ITS_SIGN_IN: &str = ".credentials.json";
 const KEEPS_ITS_SIGN_IN_IN: &str = "CLAUDE_SECURESTORAGE_CONFIG_DIR";
 const ASKS: [(Method, &str); 2] = [
     (Method::POST, "/v1/messages"),
     (Method::POST, "/v1/messages/count_tokens"),
 ];
+
+fn its_sign_in() -> &'static str {
+    let its = Agent::built_in(Harness::ClaudeCode);
+    let file = its.and_then(Agent::file_for_sandboxes);
+    file.expect("its manifest says which file its sign-in is")
+}
 
 fn whose_in(own: Option<&Path>) -> Value {
     whose(&own.map_or_else(|| folder_from(HOME, ""), Path::to_owned))
@@ -145,7 +150,7 @@ impl meh_harness::OnDevice for OnDevice {
     ) -> Option<GetsToItsModels> {
         match account {
             Account::Subscription { .. } => Some(GetsToItsModels::Itself {
-                file: ITS_SIGN_IN.to_owned(),
+                file: its_sign_in().to_owned(),
                 told_in: Some(KEEPS_ITS_SIGN_IN_IN),
             }),
             Account::ApiKey { .. } => Some(GetsToItsModels::ThroughMeh {
@@ -281,7 +286,7 @@ impl meh_harness::Accounts for Accounts {
         let ids: Vec<_> = ids.into_iter().flatten().collect();
         let is_in_the_keychain = cfg!(target_os = "macos") && !ids.is_empty();
         SignOfASignIn {
-            is_kept: is_in_the_keychain || folder.join(ITS_SIGN_IN).is_file(),
+            is_kept: is_in_the_keychain || folder.join(its_sign_in()).is_file(),
             account: (!ids.is_empty()).then(|| ids.join("/")),
         }
     }

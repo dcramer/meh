@@ -28,6 +28,9 @@ impl Described {
         provider: Option<&Provider>,
     ) -> Option<GetsToItsModels> {
         let its = self.0.get(&of).filter(|_| has_an_adapter(of));
+        if its.is_some_and(|its| !its.runs_in_a_sandbox()) {
+            return None;
+        }
         let file = its.and_then(Agent::file_for_sandboxes);
         match (account, file) {
             (Account::Subscription { .. }, Some(file)) => Some(GetsToItsModels::Itself {

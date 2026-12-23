@@ -1,7 +1,7 @@
 use crate::harness::{Described, model_service::*};
 use axum::http::Method;
 use meh_proto::{
-    extension::{Api, Provider},
+    extension::{Agent, Api, Provider},
     id::KeyId,
     profile::{Account, Harness, InASandbox, Ways},
 };
@@ -196,6 +196,26 @@ fn the_apps_and_the_device_agree_on_which_accounts_can_be_in_a_sandbox() {
                 says,
                 "{of:?} with {account:?}"
             );
+        }
+    }
+    let at = json!({"name": "Acme", "hosts": ["acme.dev"], "code": "shown_there"});
+    let signs_in = json!({"at": at, "login_args": ["login"], "logout_args": ["logout"],
+        "home_env": "ACME_HOME", "watched_files": ["auth.json"]});
+    let mut with_a_file = signs_in.clone();
+    with_a_file["sandbox_file"] = json!("auth.json");
+    for its in [
+        json!({"sign_in": signs_in}),
+        json!({"sign_in": with_a_file}),
+        json!({"sign_in": signs_in, "sandbox": false}),
+        json!({"sandbox": false}),
+    ] {
+        let agent: Agent = serde_json::from_value(its.clone()).unwrap();
+        let ways = agent.ways();
+        let described = Described::by_extensions([(added, agent)]);
+        for account in accounts.iter().filter(|account| ways.takes(account)) {
+            let models = described.gets_to_its_models(added, account, Some(&provider));
+            let is_there = ways.in_a_sandbox(account) != InASandbox::CantRun;
+            assert_eq!(models.is_some(), is_there, "{its} with {account:?}");
         }
     }
 }

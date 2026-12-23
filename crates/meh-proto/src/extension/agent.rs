@@ -23,6 +23,8 @@ pub struct Agent {
     pub program: Option<Installed>,
     #[serde(default)]
     speaks: BTreeSet<Api>,
+    #[serde(default = "it_can")]
+    sandbox: bool,
     #[serde(default)]
     pub makers: BTreeSet<String>,
     #[serde(default, deserialize_with = "given")]
@@ -45,6 +47,10 @@ pub struct Adapter {
 pub struct Installed {
     pub version: String,
     pub get: BTreeMap<String, Download>,
+}
+
+fn it_can() -> bool {
+    true
 }
 
 fn given<'de, D: Deserializer<'de>, T: Deserialize<'de>>(from: D) -> Result<Option<T>, D::Error> {
@@ -77,6 +83,10 @@ impl Agent {
         self.adapter
             .as_ref()
             .map_or(PROTOCOL_WITH_KEYS_ONLY, |its| its.protocol)
+    }
+
+    pub(super) fn says_more_than_before(&self) -> bool {
+        !self.sandbox || self.in_meh.is_some() && self.has_accounts()
     }
 
     pub(super) fn needs_a_newer_api(&self) -> bool {
@@ -116,11 +126,10 @@ impl Agent {
     fn is_whole(&self) -> Result<(), String> {
         let speaks_nothing = || Err("speaks says which kinds of API it can use".to_owned());
         if let Some(slug) = &self.in_meh {
-            let brings_its_own =
-                self.adapter.is_some() || self.program.is_some() || self.has_accounts();
+            let brings_its_own = self.adapter.is_some() || self.program.is_some();
             return match self.harness(slug) {
                 Some(_) if self.speaks.is_empty() => speaks_nothing(),
-                Some(_) if !brings_its_own => Ok(()),
+                Some(_) if !brings_its_own => self.are_accounts_known(),
                 Some(_) => Err("one that's in meh brings no program".to_owned()),
                 None => Err("this meh has no such agent".to_owned()),
             };

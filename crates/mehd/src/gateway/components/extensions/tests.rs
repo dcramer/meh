@@ -27,7 +27,9 @@ use meh_link::{
     shared::{Destination, GITHUB, setting::CantSet},
 };
 use meh_proto::{
-    extension::{API, Brings, ExtensionId, Kept, Runs, SINCE_PI_MESSAGES, ours_in, own_id},
+    extension::{
+        API, Brings, ExtensionId, Kept, Runs, SINCE_PI_MESSAGES, as_written, ours_in, own_id,
+    },
     id::{ClickId, ProjectId},
     profile::Harness,
 };
@@ -641,8 +643,9 @@ async fn an_older_client_gets_the_newest_and_only_what_doesnt_draw() {
 }
 
 const KNOWN_TO_0_2_0: u32 = 8;
+const KNOWN_TO_THE_NIGHTLY_AFTER: u32 = 9;
 
-fn as_0_2_0_gets_it(gateway: &Gateway) -> [shared::State; 2] {
+fn as_an_older_one_gets_it(gateway: &Gateway, api: u32) -> [shared::State; 2] {
     let state = gateway.index().state;
     let mut core = gateway.core();
     let view = core.view();
@@ -651,13 +654,13 @@ fn as_0_2_0_gets_it(gateway: &Gateway) -> [shared::State; 2] {
         let package = &view.mine::<State>().packages[&kept.mark];
         *kept = kept.clone().with_files_of(package);
     }
-    without_newer(&mut device, KNOWN_TO_0_2_0);
-    as_known_to_a_client(&view, &mut app, KNOWN_TO_0_2_0);
+    without_newer(&mut device, api);
+    as_known_to_a_client(&view, &mut app, api);
     [device, app]
 }
 
 #[tokio::test]
-async fn a_device_and_an_app_on_0_2_0_keep_all_that_ours_bring() {
+async fn an_older_device_and_app_keep_all_that_ours_bring() {
     let its = Shipping::started().await;
     its.ships(shipped_with("c1"));
     let gateway = &its.bench.gateway;
@@ -666,7 +669,6 @@ async fn a_device_and_an_app_on_0_2_0_keep_all_that_ours_bring() {
     }
     let now = gateway.index().state;
     assert_eq!(now.extensions.len(), meh_bundle::names().count());
-    let [device, app] = as_0_2_0_gets_it(gateway);
     let brings = |kept: &Kept| {
         let ours = ours_in(&kept.manifest).unwrap();
         let drawn = ours.drawn_parts();
@@ -674,24 +676,34 @@ async fn a_device_and_an_app_on_0_2_0_keep_all_that_ours_bring() {
         let installed = ours.agent.and_then(|its| its.program);
         (drawn, of_an_account, ours.commands, installed)
     };
-    for (id, kept) in &now.extensions {
-        for gets in [&device, &app] {
-            let older = gets.extensions.get(id);
-            let older = older.unwrap_or_else(|| panic!("{id} is gone"));
-            assert!(older.is_known_to(KNOWN_TO_0_2_0), "{id}");
-            assert_eq!(gets.has_on(id), now.has_on(id), "{id}");
-            assert_eq!(brings(older), brings(kept), "{id}");
-            assert_eq!(older.account(), kept.account(), "{id}");
-            assert_eq!(older.agent(id), kept.agent(id), "{id}");
-            assert_eq!(older.name(), kept.name(), "{id}");
-            if id != "pi" {
-                assert_eq!(older.provider(), kept.provider(), "{id}");
+    for api in [KNOWN_TO_0_2_0, KNOWN_TO_THE_NIGHTLY_AFTER] {
+        let [device, app] = as_an_older_one_gets_it(gateway, api);
+        for (id, kept) in &now.extensions {
+            for gets in [&device, &app] {
+                let older = gets.extensions.get(id);
+                let older = older.unwrap_or_else(|| panic!("{id} is gone"));
+                assert!(older.is_known_to(api), "{id}");
+                assert_eq!(gets.has_on(id), now.has_on(id), "{id}");
+                assert_eq!(brings(older), brings(kept), "{id}");
+                assert_eq!(older.account(), kept.account(), "{id}");
+                assert_eq!(older.agent(id), kept.agent(id), "{id}");
+                assert_eq!(older.name(), kept.name(), "{id}");
+                if older.is_an_agent() && older.agent_with_an_adapter().is_none() {
+                    let its = &as_written(&older.manifest)["agent"];
+                    let mut all = its.as_object().unwrap().keys();
+                    let is_known =
+                        |field: &String| ["in_meh", "makers", "speaks"].contains(&&**field);
+                    assert!(all.all(is_known), "{its}");
+                }
+                if id != "pi" {
+                    assert_eq!(older.provider(), kept.provider(), "{id}");
+                }
             }
         }
+        assert!(device.has_on("own:graph") && app.has_on("own:graph"));
+        assert!(device.extensions["pi"].agent_with_an_adapter().is_some());
+        assert!(app.extensions["openrouter"].provider().is_some());
     }
-    assert!(device.has_on("own:graph") && app.has_on("own:graph"));
-    assert!(device.extensions["pi"].agent_with_an_adapter().is_some());
-    assert!(app.extensions["openrouter"].provider().is_some());
 }
 
 #[tokio::test]
@@ -715,7 +727,7 @@ async fn a_click_in_an_app_from_before_still_changes_something_at_the_service() 
     };
     let id = acme.id.as_str();
     let now = gateway.index().state.extensions[id].mark.clone();
-    let [_, app] = as_0_2_0_gets_it(gateway);
+    let [_, app] = as_an_older_one_gets_it(gateway, KNOWN_TO_0_2_0);
     let older = app.extensions[id].mark.clone();
     assert_ne!(older, now);
     for (click, mark) in [(1, &now), (2, &older)] {
@@ -1210,7 +1222,7 @@ async fn whoever_is_signed_in_to_sentry_gets_its_command_unasked_and_loses_nothi
         assert!(version.is_none_or(|it| commands[SENTRY].version() == it));
         assert_eq!(commands.len(), 1);
         assert_eq!(has(), had);
-        for older in as_0_2_0_gets_it(gateway) {
+        for older in as_an_older_one_gets_it(gateway, KNOWN_TO_0_2_0) {
             assert!(older.extensions[SENTRY].is_known_to(KNOWN_TO_0_2_0));
             assert_eq!(older.threads_go_to(), had.3, "the export stays on");
             assert_eq!(older.drawn_for(id), had.2);

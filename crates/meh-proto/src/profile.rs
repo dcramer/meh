@@ -1,10 +1,12 @@
 mod added;
+mod built_in;
 mod ways;
 
 use crate::id::KeyId;
 use added::Added;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 use std::{fmt, str::FromStr};
+pub(crate) use ways::Way;
 pub use ways::{Ends, InASandbox, PaidBy, Site, Ways};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

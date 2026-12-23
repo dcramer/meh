@@ -24,6 +24,8 @@ const ALSO_READ_BY = [
   { files: /^scripts\/(pages\.sh|packages\.sh|packages-to-install\.mjs)$/, crates: [PAGES] },
   { files: /^crates\/meh-extensions\/(meh\.d\.ts|starter\/)/, crates: ['mehd'] },
   { files: /^extensions\/[^/]+\/(?!test\/|native\/)/, crates: ['meh-bundle'] },
+  { files: /^extensions\/(claude|codex|antigravity)\/plugin\.json$/, crates: ['meh-proto'] },
+  { files: /^docs\/adapters\.md$/, crates: ['mehd'] },
   { files: /^crates\/meh-pages\/(shown\.html|looks\.json)$/, crates: ['mehd', 'meh-client'] },
   { files: /^crates\/meh-link\/src\/api\//, crates: ['mehd'] },
   { files: /^scripts\/install\.sh$/, crates: ['meh-desktop'] },
@@ -59,7 +61,7 @@ const TOUCHES_A_HARNESS = [
   /^crates\/mehd\/src\/(adapter|harness|install|mcp|worker\/actor\/(asking|cut_off|handing|resting|starting_over))(\.rs$|\/)/,
   /^crates\/mehd\/src\/(commands|streamed|cli\/commanded|desk\/commands|gateway\/components\/connectors\/door)(\.rs$|\/)/,
   /^crates\/mehd\/tests\/all\/(adapted|harness|gateway\/(sentry|github|commanding))(\.rs$|\/)/,
-  /^extensions\/((sentry|github)\/plugin\.json$|pi\/|[^/]+\/native\/)/,
+  /^extensions\/((sentry|github|claude|codex|antigravity)\/plugin\.json$|pi\/|[^/]+\/native\/)/,
 ];
 export const touchesAHarness = (changes) => !changes || changes.some((file) => TOUCHES_A_HARNESS.some((files) => files.test(file)));
 

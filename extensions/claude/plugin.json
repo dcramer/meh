@@ -18,7 +18,31 @@
           "own_plan": { "name": "Claude plan", "signs_in": "Sign in to claude.ai on each device" }
         }
       },
-      "agent": { "in_meh": "claude", "speaks": ["messages"], "makers": ["anthropic"] }
+      "agent": {
+        "in_meh": "claude",
+        "speaks": ["messages"],
+        "makers": ["anthropic"],
+        "sign_in": {
+          "at": {
+            "name": "Claude",
+            "hosts": ["claude.ai", "claude.com", "platform.claude.com"],
+            "code": { "paste_when_asked": "Paste code" },
+            "refuses_with": ["Couldn't log in: "]
+          },
+          "sandbox_file": ".credentials.json"
+        },
+        "local": {
+          "accounts": {
+            "CLAUDE_CODE_OAUTH_TOKEN": { "name": "CLAUDE_CODE_OAUTH_TOKEN on the device", "on_a_plan": true },
+            "bedrock": { "name": "Amazon Bedrock", "on_a_plan": false },
+            "vertex": { "name": "Google Cloud", "on_a_plan": false },
+            "foundry": { "name": "Microsoft Foundry", "on_a_plan": false },
+            "anthropicAws": { "name": "Claude Platform on AWS", "on_a_plan": false },
+            "gateway": { "name": "your organization's gateway", "on_a_plan": false },
+            "/login managed key": { "name": "Anthropic Console", "on_a_plan": false }
+          }
+        }
+      }
     }
   }
 }

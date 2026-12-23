@@ -21,7 +21,20 @@
           "own_plan": { "name": "Google plan or Google Cloud", "signs_in": "Sign in to google.com on each device" }
         }
       },
-      "agent": { "in_meh": "antigravity", "speaks": ["gemini"], "makers": ["google"] }
+      "agent": {
+        "in_meh": "antigravity",
+        "speaks": ["gemini"],
+        "makers": ["google"],
+        "sandbox": false,
+        "sign_in": {
+          "at": {
+            "name": "Google",
+            "hosts": ["accounts.google.com"],
+            "code": { "paste_when_asked": "paste the authorization code" }
+          },
+          "ways": ["subscription", "cloud"]
+        }
+      }
     }
   }
 }

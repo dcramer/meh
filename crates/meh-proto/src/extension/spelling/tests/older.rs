@@ -557,6 +557,23 @@ fn an_older_meh_isnt_sent_a_field_it_doesnt_know_in_any_spelling() {
 }
 
 #[test]
+fn an_older_meh_only_gets_an_agent_that_runs_in_a_sandbox() {
+    let program = one_that_signs_in()["get"].clone();
+    let to_an_older_one = |sandbox: bool| {
+        let its = json!({"speaks": ["messages"], "sandbox": sandbox,
+            "adapter": {"protocol": 1, "command": "node", "args": ["${PLUGIN_ROOT}/adapter.mjs"]},
+            "program": {"version": "1.2.0", "get": program}});
+        let its = an_agent(11, &its);
+        assert_eq!(its.is_all_known(), Ok(()));
+        Kept::without_files(&its).with_files_of(&its).as_known_to(8)
+    };
+    let older = to_an_older_one(true).unwrap();
+    assert!(older.agent_with_an_adapter().is_some());
+    assert!(!older.manifest.contains("sandbox"), "{}", older.manifest);
+    assert_eq!(to_an_older_one(false), None);
+}
+
+#[test]
 fn a_plan_works_in_a_sandbox_if_its_sign_in_is_one_file() {
     let person = Paying::Subscription {
         email: Some("dana@acme.dev".into()),

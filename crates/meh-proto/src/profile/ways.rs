@@ -1,11 +1,15 @@
 use super::{Account, Harness};
+use crate::extension::Agent;
+use serde::Deserialize;
 use std::collections::BTreeMap;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PaidBy {
     Subscription,
     Plan,
     Key,
+    #[serde(rename = "cloud")]
     AgentPlatform,
 }
 
@@ -52,20 +56,19 @@ pub enum Ends {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Way {
-    name: String,
-    is_on_a_plan: bool,
+pub(crate) struct Way {
+    pub(crate) name: String,
+    pub(crate) is_on_a_plan: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ways {
     pub site: Option<Site>,
     pub signs_in_with: Vec<PaidBy>,
-    has_accounts_on_devices: bool,
-    takes_its_makers_key: bool,
-    gets_keys_through_meh: bool,
-    signs_in_apart: bool,
-    set_up_there: BTreeMap<String, Way>,
+    pub(crate) takes_its_makers_key: bool,
+    pub(crate) gets_keys_through_meh: bool,
+    pub(crate) signs_in_apart: bool,
+    pub(crate) set_up_there: BTreeMap<String, Way>,
 }
 
 impl Default for Ways {
@@ -73,7 +76,6 @@ impl Default for Ways {
         Self {
             site: None,
             signs_in_with: vec![],
-            has_accounts_on_devices: false,
             takes_its_makers_key: false,
             gets_keys_through_meh: true,
             signs_in_apart: false,
@@ -82,92 +84,9 @@ impl Default for Ways {
     }
 }
 
-fn all(names: &[&str]) -> Vec<String> {
-    names.iter().map(|&name| name.to_owned()).collect()
-}
-
-fn there(ways: &[(&str, &str, bool)]) -> BTreeMap<String, Way> {
-    let one = |&(id, name, is_on_a_plan): &(&str, &str, bool)| {
-        let name = name.to_owned();
-        (id.to_owned(), Way { name, is_on_a_plan })
-    };
-    ways.iter().map(one).collect()
-}
-
-fn paste(asked_for_with: &str) -> Ends {
-    let asked_for_with = asked_for_with.to_owned();
-    Ends::WithACodeToPaste { asked_for_with }
-}
-
 impl Ways {
-    pub(crate) fn said(
-        site: Option<Site>,
-        signs_in_apart: bool,
-        there: impl IntoIterator<Item = (String, String, bool)>,
-    ) -> Self {
-        let there = there.into_iter();
-        let there = there.map(|(way, name, is_on_a_plan)| (way, Way { name, is_on_a_plan }));
-        Self {
-            signs_in_with: site.iter().map(|_| PaidBy::Subscription).collect(),
-            has_accounts_on_devices: site.is_some(),
-            set_up_there: there.collect(),
-            signs_in_apart,
-            site,
-            ..Self::default()
-        }
-    }
-
     pub fn as_built(of: Harness) -> Option<Self> {
-        let in_meh = Self {
-            has_accounts_on_devices: true,
-            takes_its_makers_key: true,
-            ..Self::default()
-        };
-        Some(match of {
-            Harness::ClaudeCode => Self {
-                site: Some(Site {
-                    name: "Claude".to_owned(),
-                    hosts: all(&["claude.ai", "claude.com", "platform.claude.com"]),
-                    ends: paste("Paste code"),
-                    refuses_with: all(&["Couldn't log in: "]),
-                }),
-                signs_in_with: vec![PaidBy::Subscription],
-                signs_in_apart: true,
-                set_up_there: there(&[
-                    ("CLAUDE_CODE_OAUTH_TOKEN", "", true),
-                    ("bedrock", "Amazon Bedrock", false),
-                    ("vertex", "Google Cloud", false),
-                    ("foundry", "Microsoft Foundry", false),
-                    ("anthropicAws", "Claude Platform on AWS", false),
-                    ("gateway", "your organization's gateway", false),
-                    ("/login managed key", "Anthropic Console", false),
-                ]),
-                ..in_meh
-            },
-            Harness::Codex => Self {
-                site: Some(Site {
-                    name: "ChatGPT".to_owned(),
-                    hosts: all(&["auth.openai.com", "chatgpt.com"]),
-                    ends: Ends::WithACodeToEnterThere,
-                    refuses_with: all(&["Error logging in"]),
-                }),
-                signs_in_with: vec![PaidBy::Plan],
-                set_up_there: there(&[("apiKey", "Codex's own API key", false)]),
-                ..in_meh
-            },
-            Harness::Antigravity => Self {
-                site: Some(Site {
-                    name: "Google".to_owned(),
-                    hosts: all(&["accounts.google.com"]),
-                    ends: paste("paste the authorization code"),
-                    refuses_with: vec![],
-                }),
-                signs_in_with: vec![PaidBy::Subscription, PaidBy::AgentPlatform],
-                gets_keys_through_meh: false,
-                ..in_meh
-            },
-            Harness::Added(_) => return None,
-        })
+        Agent::built_in(of).map(Agent::ways_it_says)
     }
 
     pub fn has_its_own_sign_in(&self) -> bool {
@@ -178,7 +97,7 @@ impl Ways {
         match account {
             Account::Provider { .. } => true,
             Account::ApiKey { .. } => self.takes_its_makers_key,
-            Account::Subscription { .. } => self.has_accounts_on_devices,
+            Account::Subscription { .. } => self.site.is_some(),
             Account::ChatGpt { .. } => self.signs_in_with.contains(&PaidBy::Plan),
             Account::AgentPlatform { .. } => self.signs_in_with.contains(&PaidBy::AgentPlatform),
             Account::OnDevice { .. } => !self.set_up_there.is_empty(),
@@ -205,10 +124,7 @@ impl Ways {
 
     pub fn name_of(&self, way: &str) -> String {
         let known = self.set_up_there.get(way);
-        match known.filter(|its| !its.name.is_empty()) {
-            Some(its) => its.name.clone(),
-            None => format!("{way} on the device"),
-        }
+        known.map_or_else(|| format!("{way} on the device"), |its| its.name.clone())
     }
 
     pub fn pays_per_use(&self, account: &Account) -> bool {

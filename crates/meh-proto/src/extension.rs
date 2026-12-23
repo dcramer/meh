@@ -325,6 +325,11 @@ impl Ours {
                 SINCE_PLANS_IN_SANDBOXES,
             ),
             (
+                agent(Agent::says_more_than_before),
+                "sandbox, and sign_in and local of an agent that's in meh,",
+                ONE_SHAPE,
+            ),
+            (
                 agent(Agent::has_an_adapter),
                 "an agent with an adapter",
                 SINCE_ADDED_AGENTS,

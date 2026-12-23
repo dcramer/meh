@@ -218,3 +218,62 @@ fn a_plan_works_in_a_sandbox_if_its_sign_in_is_one_file() {
     its["sign_in"]["single_account"] = json!(true);
     assert!(package(&its).is_all_known().is_err());
 }
+
+#[test]
+fn one_in_meh_says_where_people_sign_in_and_leaves_the_rest_to_its_code() {
+    let ours = json!({
+        "in_meh": "claude", "speaks": ["messages"],
+        "sign_in": {"at": {"name": "Claude", "hosts": ["claude.ai"], "code": "shown_there"},
+            "ways": ["subscription", "cloud"], "sandbox_file": ".sign-in.json"},
+        "local": {"accounts": {"bedrock": {"name": "Amazon Bedrock", "on_a_plan": false}}},
+    });
+    assert_eq!(package(&ours).is_all_known(), Ok(()));
+    let and = |part: &str, name: &str, its: Value| {
+        let mut ours = ours.clone();
+        ours[part][name] = its;
+        package(&ours).is_all_known()
+    };
+    for (part, name, its) in [
+        ("sign_in", "login_args", json!(["login"])),
+        ("sign_in", "logout_args", json!(["logout"])),
+        ("sign_in", "home_env", json!("ACME_HOME")),
+        ("sign_in", "watched_files", json!(["auth.json"])),
+        ("sign_in", "single_account", json!(true)),
+        ("local", "home", json!(".acme")),
+    ] {
+        let why = and(part, name, its).unwrap_err();
+        assert!(why.contains(name) && why.contains("adapter"), "{why}");
+    }
+    assert!(and("sign_in", "ways", json!(["key"])).is_err());
+    assert!(and("sign_in", "ways", json!(["cheque"])).is_err());
+    assert!(and("sign_in", "sandbox_file", json!("a/b")).is_err());
+    let why = with("/sign_in/ways", json!(["plan"])).unwrap_err();
+    assert!(why.contains("in meh"), "{why}");
+}
+
+#[test]
+fn any_agent_can_say_that_it_doesnt_run_in_a_sandbox() {
+    let mut its = agent();
+    its["sandbox"] = json!(false);
+    its["speaks"] = json!(["messages"]);
+    let acme = package(&its);
+    assert_eq!(acme.is_all_known(), Ok(()));
+    let ways = Kept::without_files(&acme).agent_with_an_adapter();
+    let ways = ways.unwrap().ways();
+    let key = Account::at_provider("acme", crate::id::KeyId::made_at(1), "sk-1234");
+    assert!(ways.takes(&key));
+    assert_eq!(ways.in_a_sandbox(&key), InASandbox::CantRun);
+    its["sign_in"]["sandbox_file"] = json!("auth.json");
+    assert!(package(&its).is_all_known().is_err(), "it says both");
+}
+
+#[test]
+fn what_is_new_for_agents_in_meh_needs_the_new_shape() {
+    let agent = json!({"in_meh": "codex", "speaks": ["responses"],
+        "signs_in": {"at": {"name": "ChatGPT", "hosts": ["chatgpt.com"], "code": "shown_there"},
+            "with": [], "out": []}});
+    let its = json!({"api": 10, "name": "Codex", "agent": agent});
+    let its = json!({"extensions": {"tools.meh": its}}).to_string();
+    let why = Package::new(its, "").is_all_known().unwrap_err();
+    assert!(why.contains("11"), "{why}");
+}
