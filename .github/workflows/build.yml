@@ -192,7 +192,7 @@ jobs:
           retention-days: 7
 
   app:
-    needs: [commit, mehd]
+    needs: [commit, check, mehd]
     strategy:
       fail-fast: false
       matrix:
@@ -267,7 +267,7 @@ jobs:
 
   symbols:
     if: vars.MEH_SENTRY_DSN != 'none'
-    needs: [commit, check, mehd, app]
+    needs: [commit, mehd, app]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -287,7 +287,7 @@ jobs:
         run: scripts/upload-symbols.sh symbols
 
   built:
-    needs: [commit, check, mehd, app]
+    needs: [commit, mehd, app]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
