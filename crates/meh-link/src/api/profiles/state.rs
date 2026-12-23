@@ -112,7 +112,7 @@ fn needs_sign_in(index: &Index, profile: ProfileId) -> bool {
 
 impl ProfileState {
     pub(in crate::api) fn of(index: &Index, id: ProfileId, now_ms: u64) -> Option<Self> {
-        let pays_per_use = index.state.profiles.get(&id)?.account.pays_per_use();
+        let pays_per_use = index.state.pays_per_use(index.state.profiles.get(&id)?);
         let readings = index.quotas.get(&id).map_or(&[][..], |all| all);
         let general = for_any_model(readings, now_ms);
         let models = index.models.get(&id).into_iter().flat_map(|its| &its.all);

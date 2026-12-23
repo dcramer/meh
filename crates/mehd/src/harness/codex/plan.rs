@@ -1,6 +1,7 @@
 use crate::patience::answer_within;
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     path::{Path, PathBuf},
     process::Command,
     time::Duration,
@@ -45,7 +46,13 @@ pub enum Token<'a> {
     In(&'a str),
 }
 
-pub fn settings(whose: &Whose, api: &str, token: &Token<'_>, models: Option<&Path>) -> Vec<String> {
+pub fn settings(
+    whose: &Whose,
+    api: &str,
+    token: &Token<'_>,
+    models: Option<&Path>,
+    headers: &BTreeMap<String, String>,
+) -> Vec<String> {
     let (id, name, api) = (whose.id(), json!(whose.name()), json!(api));
     let signs_in = match token {
         Token::From(command) => {
@@ -56,9 +63,16 @@ pub fn settings(whose: &Whose, api: &str, token: &Token<'_>, models: Option<&Pat
         }
         Token::In(variable) => format!("env_key={}", json!(variable)),
     };
+    let headers = headers.iter();
+    let headers = headers.map(|(name, is)| format!("{}={}", json!(name), json!(is)));
+    let headers: Vec<_> = headers.collect();
+    let headers = match headers.is_empty() {
+        true => String::new(),
+        false => format!(",http_headers={{{}}}", headers.join(",")),
+    };
     let provider = format!(
         "{{name={name},base_url={api},wire_api=\"responses\",\
-         requires_openai_auth=false,supports_websockets=false,{signs_in}}}"
+         requires_openai_auth=false,supports_websockets=false,{signs_in}{headers}}}"
     );
     let models = models.map(|file| format!("model_catalog_json={}", json!(file)));
     [

@@ -175,6 +175,11 @@ impl Inside {
         SHOWN_IN
             .iter()
             .for_each(|name| drop(parts.headers.remove(name)));
+        for (name, is) in &self.service.headers {
+            if let (Ok(name), Ok(is)) = (name.parse::<HeaderName>(), is.parse()) {
+                parts.headers.insert(name, is);
+            }
+        }
         let moved = Moved::now();
         let asks = Asks {
             method: parts.method,
@@ -289,6 +294,22 @@ mod tests {
             };
             assert!(!headers.values().any(has_the_word));
         }
+    }
+
+    #[tokio::test]
+    async fn a_provider_that_wants_a_session_gets_mehs_and_not_the_agents() {
+        let (internet, heard) = a_service().await;
+        let service = ProviderSpec {
+            headers: [("x-acme-session".to_owned(), "mehs".to_owned())].into(),
+            ..acme()
+        };
+        let door = Door::open(service, internet, None).await.unwrap();
+        let asked = asks(&door, "/messages/v1/messages").bearer_auth(door.word());
+        let asked = asked.header("x-acme-session", "the-agents");
+        assert_eq!(asked.send().await.unwrap().status(), StatusCode::OK);
+        let (_, headers) = heard.lock().unwrap().pop().unwrap();
+        let all: Vec<_> = headers.get_all("x-acme-session").iter().collect();
+        assert_eq!(all, ["mehs"]);
     }
 
     #[tokio::test]

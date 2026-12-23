@@ -560,7 +560,7 @@ impl Catalog for TestCatalog {
         Box::pin(async { Ok(Inspected::default()) })
     }
 
-    fn title<'a>(&'a self, _: ProfileId, _: &'a str, _: &'a str) -> Reply<'a, String> {
+    fn title<'a>(&'a self, _: (ThreadId, ProfileId), _: &'a str, _: &'a str) -> Reply<'a, String> {
         Box::pin(async { Ok("Title".to_owned()) })
     }
 

@@ -67,6 +67,16 @@ internal fun ColumnScope.KeySections(gateway: Gateway, key: String, name: String
             }
         }
     }
+    page.obj("limits")?.let { limits ->
+        RowGroup("Limits") {
+            Panel {
+                Box(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                    if (limits.isNull("note")) Meters(limits.rows("windows"))
+                    else Text(limits.str("note"), style = Type.control, color = look.quiet)
+                }
+            }
+        }
+    }
     RowGroup("Agents that may use it") {
         for (agent in page.rows("agents")) {
             val on = agent.bool("is_on")

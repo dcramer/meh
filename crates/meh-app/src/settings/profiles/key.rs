@@ -66,6 +66,7 @@ impl Shell {
         let mut content = vec![head.render()];
         content.extend(self.why_a_key_waits(id, key, cx));
         content.extend(self.render_credit(key, cx));
+        content.extend(self.render_limits_of(id, profile, cx));
         content.push(self.render_used(id, cx));
         let agents = provider_keys::agents(&self.hub.read(cx).index.state, key);
         let agents = agents.into_iter().map(|its| self.agent_row(key, its, cx));

@@ -249,7 +249,7 @@ pub fn build(
         "sign_ins": meh_client::sign_ins::wanted(index).map(sign_ins::id).collect::<Vec<_>>(),
         "groups": groups,
         "agent_choices": agent_choices,
-        "ways_to_pay": profiles::ways_to_pay(index),
+        "ways_to_pay": profiles::ways_to_pay(&index.state),
         "news": notifications::news(index, own).map(state),
         "updates": updates(&underway),
         "updating": underway::mark(&underway).map(mark),

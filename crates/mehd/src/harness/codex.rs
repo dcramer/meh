@@ -77,7 +77,13 @@ fn through_the_door(whose: &Whose, api: &str, tells: &ToTell<'_>) -> Told {
     let key = (KEY_INSIDE.to_owned(), tells.placeholder.to_owned());
     Told {
         environment: Environment::from([key]),
-        settings: plan::settings(whose, api, &Token::In(KEY_INSIDE), tells.models_file),
+        settings: plan::settings(
+            whose,
+            api,
+            &Token::In(KEY_INSIDE),
+            tells.models_file,
+            tells.headers,
+        ),
     }
 }
 
@@ -265,6 +271,8 @@ async fn service_settings(
         return Ok(vec![]);
     };
     let version = named(codex.version);
+    let none = BTreeMap::new();
+    let headers = sign_in.provider.as_ref().map_or(&none, |its| &its.headers);
     let (whose, api, token) = match (&sign_in.plan, &sign_in.provider) {
         (Some(of), _) => {
             let token = plan::token_command(program, socket, &of.name);
@@ -284,6 +292,7 @@ async fn service_settings(
         api,
         &Token::From(&token),
         Some(&models),
+        headers,
     ))
 }
 

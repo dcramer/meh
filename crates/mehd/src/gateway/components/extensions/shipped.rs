@@ -4,7 +4,14 @@ use crate::gateway::shared::sign_ins::{BuiltIn, WithASecret};
 use meh_extensions::IN_THE_APP;
 use meh_proto::{extension::Kept, profile::Harness};
 
-const PUT_IN: [&str; 4] = ["pi", "github", "sentry", "openrouter"];
+const PUT_IN: [&str; 6] = [
+    "pi",
+    "github",
+    "sentry",
+    "openrouter",
+    "vercel",
+    "opencode-go",
+];
 
 const SENTRYS: &str = "MEH_SENTRY_APP";
 const GITHUBS: &str = "MEH_GITHUB_APP";
@@ -167,7 +174,10 @@ mod tests {
             assert!(agents.iter().any(|agent| agent.may_use(&provider)));
             Some(offer.id.clone())
         });
-        assert_eq!(providers.collect::<Vec<_>>(), ["openrouter"]);
+        assert_eq!(
+            providers.collect::<Vec<_>>(),
+            ["openrouter", "vercel", "opencode-go"]
+        );
     }
 
     #[test]

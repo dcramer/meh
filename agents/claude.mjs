@@ -269,9 +269,12 @@ function variablesOfThePerson(params) {
   return { ...process.env, ...proxiesInTheEnvironment(), ...variablesInSettings(params) };
 }
 
-function withoutAnotherWayToPay(headers) {
+const linesOf = (headers) => String(headers ?? '').split('\n').filter((line) => line.trim());
+
+function headersBeside(mehs, own) {
   const nameIn = (line) => line.split(':')[0].trim().toLowerCase();
-  return headers.split('\n').filter((line) => !PAYS_IN_A_HEADER.includes(nameIn(line))).join('\n');
+  const taken = [...PAYS_IN_A_HEADER, ...linesOf(mehs).map(nameIn)];
+  return [...linesOf(own).filter((line) => !taken.includes(nameIn(line))), ...linesOf(mehs)].join('\n');
 }
 
 function connectionOfThePerson(params) {
@@ -288,7 +291,7 @@ function connectionOfThePerson(params) {
     ...proxies,
     ...(hasExceptions && Object.fromEntries(sameInBothSpellings('NO_PROXY'))),
     [CERTIFICATE_CHECKS]: own[CERTIFICATE_CHECKS] ?? '',
-    [HEADERS]: withoutAnotherWayToPay(String(own[HEADERS] ?? '')),
+    [HEADERS]: headersBeside(params.provider?.[HEADERS], own[HEADERS]),
   };
 }
 

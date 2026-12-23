@@ -7,7 +7,7 @@ use crate::{
         on_device, one_that_takes,
     },
     log_error, repository,
-    runner::{Cloud, ProviderSpec, SignInSpec},
+    runner::{Cloud, ProviderSpec, SignInSpec, says_its_session},
     secrets::{
         account_name, chatgpt_name, cloud_name, is_chatgpt, is_profile_key, is_provider_key,
         key_name, key_of, provider_key,
@@ -444,6 +444,8 @@ impl Desk {
     ) -> Option<SignInSpec> {
         if let Some(key) = profile.account.provider_key() {
             let its = at_its_provider(state, profile)?;
+            let session = provider_of(state, &profile.account)?.session;
+            let headers = session.map(|header| says_its_session(&header, &id.to_string()));
             let lent_as = provider_key(key);
             let offers = match profile.harness.is_added() {
                 true => self.offers_of(&lent_as, state, profile.harness),
@@ -455,6 +457,7 @@ impl Desk {
                     key: self.lent_to(id, profile)?,
                     lent_as,
                     offers,
+                    headers: headers.unwrap_or_default(),
                     ..its
                 }),
                 ..SignInSpec::default()

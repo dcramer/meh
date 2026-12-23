@@ -55,18 +55,13 @@ pub(super) fn png(sum: &str) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        super::shipped::{self, Apps},
-        *,
-    };
+    use super::*;
     use image::{ImageFormat, load_from_memory_with_format};
-    use meh_proto::extension::Kept;
 
     #[test]
-    fn all_that_ships_brings_a_drawing_that_can_be_tinted() {
-        for offer in shipped::all(&Apps::default()) {
-            let name = Kept::without_files(&offer.package).icon().unwrap();
-            let png = &ALL[&name].png;
+    fn each_is_drawn_so_that_it_can_be_tinted() {
+        assert_eq!(ALL.len(), meh_bundle::drawings().len());
+        for (name, Drawing { png, .. }) in &*ALL {
             let picture = load_from_memory_with_format(png, ImageFormat::Png).unwrap();
             let picture = picture.into_luma_alpha8();
             assert_eq!(picture.dimensions(), (SIDE, SIDE), "{name}");

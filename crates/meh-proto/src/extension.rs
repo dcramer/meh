@@ -33,13 +33,13 @@ pub use id::{ExtensionId, NotAnExtension};
 pub use needed::{FoundPrograms, Needed, PROGRAMS, lacking};
 pub use offered::OfferedModel;
 pub use program::{Program, Server, Service, in_root};
-pub use provider::{Api, Credit, Place, Provider};
+pub use provider::{Api, Credit, Limits, Place, Provider};
 
 pub const MANIFEST: &str = "plugin.json";
 pub const CODE: &str = "tools.meh/main.ts";
 pub const TYPES: &str = "tools.meh/meh.d.ts";
 pub const SERVERS: &str = "mcp.json";
-pub const API: u32 = 7;
+pub const API: u32 = 8;
 
 const SINCE_ACCOUNTS: u32 = 2;
 const SINCE_WHO: u32 = 3;
@@ -50,6 +50,7 @@ const SINCE_ON_DEVICE: u32 = 4;
 pub const SINCE_AGENTS: u32 = 5;
 const SINCE_PROGRAMS: u32 = 6;
 const SINCE_ADDED_AGENTS: u32 = 7;
+const SINCE_PLANS_OF_PROVIDERS: u32 = 8;
 const OWN: &str = "own:";
 const LONGEST_NAME: usize = 40;
 const LARGEST_NOTE: usize = 1024;
@@ -440,6 +441,11 @@ impl Ours {
         }
         if self.api < SINCE_AGENTS && self.provider.is_some() {
             return Err(needs_api("provider", SINCE_AGENTS));
+        }
+        let has_a_plan = self.provider.as_ref().is_some_and(Provider::is_a_plan);
+        if self.api < SINCE_PLANS_OF_PROVIDERS && has_a_plan {
+            let what = "a provider with limits or a session";
+            return Err(needs_api(what, SINCE_PLANS_OF_PROVIDERS));
         }
         if self.api < SINCE_PROGRAMS && !self.programs.is_empty() {
             return Err(needs_api("programs", SINCE_PROGRAMS));
@@ -1531,6 +1537,27 @@ mod tests {
         let only_a_command = Package::new(package.manifest.clone(), "");
         let kept = Kept::without_files(&only_a_command).with_files_of(&only_a_command);
         assert_eq!(kept.as_known_to(2), None, "nothing is left of it");
+    }
+
+    #[test]
+    fn a_provider_with_a_plan_needs_the_api_that_knows_plans() {
+        let said = |api: u32, also: Value| {
+            let at = json!({"at": "https://acme.dev/v1"});
+            let mut its = json!({"apis": {"responses": at}, "models": at, "check": at});
+            let also = also.as_object().unwrap().clone();
+            its.as_object_mut().unwrap().extend(also);
+            let ours = json!({"api": api, "name": "Acme", "provider": its});
+            let manifest = json!({"name": "acme", "extensions": {"tools.meh": ours}});
+            Package::new(manifest.to_string(), "").is_all_known()
+        };
+        let limits = json!({"limits": {"at": "https://acme.dev/used",
+            "windows": {"week": "/week"}, "used": "/used", "resets": "/resets"}});
+        let older = SINCE_PLANS_OF_PROVIDERS - 1;
+        for plan in [limits, json!({"session": "x-acme-session"})] {
+            assert!(said(older, plan.clone()).is_err());
+            assert_eq!(said(SINCE_PLANS_OF_PROVIDERS, plan), Ok(()));
+        }
+        assert_eq!(said(older, json!({})), Ok(()));
     }
 
     #[test]

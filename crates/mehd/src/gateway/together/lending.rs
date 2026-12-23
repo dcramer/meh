@@ -12,7 +12,7 @@ use meh_link::{
 };
 use meh_proto::{
     id::{DeviceId, ProfileId},
-    profile::{Account, Harness},
+    profile::Account,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -26,14 +26,15 @@ pub fn lend(view: &mut View) {
 fn has_a_use_for(view: &View, worker: DeviceId) -> Lend {
     let index = view.index();
     let links = view.links_as(worker);
-    let knows = |agent: Harness| {
-        let its = index.state.extensions.get(agent.slug());
+    let knows = |extension: &str| {
+        let its = index.state.extensions.get(extension);
         its.is_none_or(|its| its.is_known_to(links.knows_extensions))
     };
     let profiles = index.state.profiles.iter();
     let profiles: Vec<_> = profiles
         .filter(|(id, _)| place::could_run(index, worker, **id))
-        .filter(|(_, its)| !its.harness.is_added() || knows(its.harness))
+        .filter(|(_, its)| !its.harness.is_added() || knows(its.harness.slug()))
+        .filter(|(_, its)| its.account.provider().is_none_or(knows))
         .collect();
     let keys = profiles.iter();
     let keys = keys.filter_map(|(id, profile)| key_of(**id, profile));

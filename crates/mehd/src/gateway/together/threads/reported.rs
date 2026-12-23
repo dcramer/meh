@@ -6,7 +6,7 @@ use crate::{
     gateway::{
         Core, GatewayError, Keep, Result, While,
         components::{
-            github, notifications,
+            agents, github, notifications,
             threads::{self, Due, Left, Said},
         },
         shared::threads::Turned,
@@ -187,6 +187,7 @@ pub fn have_changed(core: &mut Core, all: &[Turned]) {
     github::threads_changed(&mut core.view(), summaries);
     ring(core, now_ms());
     let mut view = core.view();
+    agents::threads_changed(&mut view, all);
     for its in all {
         let Some(its) = has_stopped(view.index(), its.before.as_ref(), &its.now) else {
             continue;

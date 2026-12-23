@@ -64,10 +64,16 @@ struct KeyModels: Codable, Equatable, Sendable {
     let families: [ModelFamily]
 }
 
+struct KeyLimits: Codable, Equatable, Sendable {
+    let windows: [Usage.Window]
+    let note: String?
+}
+
 struct KeyPage: Codable, Equatable, Sendable {
     let key: String
     let credit: String?
     let addCredit: String?
+    let limits: KeyLimits?
     let agents: [KeyAgent]
     let on: String
     let needsAModel: Bool
@@ -107,6 +113,21 @@ struct KeySections: View {
                                     PlainButton(words: "Add credit") { openURL(url) }
                                 }
                             }
+                        }
+                    }
+                }
+                if let limits = page.limits {
+                    RowGroup(title: "Limits") {
+                        Panel {
+                            Group {
+                                if let note = limits.note {
+                                    Text(note).font(.control).foregroundStyle(look.quiet)
+                                } else {
+                                    Meters(windows: limits.windows)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 6)
                         }
                     }
                 }

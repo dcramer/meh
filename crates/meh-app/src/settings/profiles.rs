@@ -257,7 +257,9 @@ impl Shell {
                     Some(key) if provider_keys::why_its_refused(index, key).is_some() => {
                         "Needs another key".to_owned()
                     }
-                    Some(key) => self.credit_of(key).unwrap_or_default(),
+                    Some(key) => self
+                        .credit_of(key)
+                        .unwrap_or_else(|| words::room(seen.room_with(""), now)),
                     None if seen.needs_sign_in => "Not signed in".to_owned(),
                     None => words::room(seen.room_with(""), now),
                 },
@@ -286,13 +288,14 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let index = &self.hub.read(cx).index;
-        let windows = limits::limits(index, id, &[], meh_client::now_ms()).windows;
+        let limits = limits::limits(index, id, &[], meh_client::now_ms());
+        let windows = limits.windows;
         let row = if !windows.is_empty() {
             let row = panel(cx).p(px(16.));
             row.child(meters(id, windows, cx)).id("limits")
         } else {
             let row = panel(cx).min_h(px(52.)).justify_between().id("limits");
-            if profile.account.pays_per_use() {
+            if index.state.pays_per_use(profile) {
                 return None;
             }
             if let Some(elsewhere) = harness::limits_seen_elsewhere(&profile.account) {
@@ -301,6 +304,8 @@ impl Shell {
                     .on_click(|_, _, cx| cx.open_url(elsewhere.page));
                 let words = format!("{on} doesn't tell meh what's left.");
                 row.child(ui::quiet(words, cx)).child(see)
+            } else if profile.account.provider().is_some() {
+                row.child(ui::quiet(limits.about, cx))
             } else {
                 row.child(ui::quiet("Shown after its first reply.", cx))
             }

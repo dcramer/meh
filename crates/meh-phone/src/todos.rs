@@ -15,17 +15,11 @@ const A_SERVICE: &str = "plug";
 const EXTENSIONS: &str = "puzzle";
 const WARNING: &str = "triangle-alert";
 
-pub fn service_icon(index: &Index, icon: &str, or: &str) -> String {
-    let is_there = index.drawings.contains_key(icon);
-    if is_there { icon } else { or }.to_owned()
-}
-
 fn mark(index: &Index, row: &Row) -> String {
     let is_a_service = matches!(row.whats[..], [What::SignIn(_)]);
     match &row.logo {
         Logo::Agent(harness) => agent_icon(*harness),
-        Logo::Extension(icon) if is_a_service => service_icon(index, icon, A_SERVICE),
-        Logo::Extension(icon) => service_icon(index, icon, EXTENSIONS),
+        Logo::Extension(icon) => icon.clone(),
         Logo::Site(_) if is_a_service => A_SERVICE.to_owned(),
         Logo::Site(_) | Logo::Extensions => EXTENSIONS.to_owned(),
         Logo::Device(device) => icon(index, *device).to_owned(),

@@ -28,13 +28,14 @@ impl RoomDoor {
         format!("http://{secret}127.0.0.1:{port}")
     }
 
-    pub fn tells(&self, models_file: Option<&Path>) -> Told {
+    pub fn tells(&self, models_file: Option<&Path>, headers: &BTreeMap<String, String>) -> Told {
         match &self.inside.lodger.models {
             GetsToItsModels::Itself { .. } => Told::default(),
             GetsToItsModels::ThroughMeh { service, told } => told(&ToTell {
                 address: &service.over_http(),
                 placeholder: self.placeholder(),
                 models_file,
+                headers,
             }),
         }
     }

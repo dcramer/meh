@@ -72,7 +72,7 @@ const models = LIST.trim().split('\n').map((line) => {
 
 const answer = (status, body) => ({ status, body });
 
-const says = (model, text) => {
+export const says = (model, text) => {
   const usage = { input_tokens: 900, output_tokens: 40 };
   const all = [
     { type: 'message_start', message: { id: 'msg_1', type: 'message', role: 'assistant', model, content: [], usage } },

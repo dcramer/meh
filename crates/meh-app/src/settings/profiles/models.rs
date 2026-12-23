@@ -120,10 +120,6 @@ impl Shell {
                 let models = models.clone();
                 shell.change(Change::KeyModels { key, models, on }, cx);
             }));
-        let says = match family.on {
-            0 => String::new(),
-            on => format!("{on} on"),
-        };
         let name = family.name.clone();
         let unfold = cx.listener(move |shell: &mut Self, _: &ClickEvent, _, cx| {
             flip(&mut shell.fields.models.turned, name.clone());
@@ -131,7 +127,7 @@ impl Shell {
         });
         Row::new(family.name.clone())
             .lead(tick)
-            .state(says, cx)
+            .state(family.says.clone(), cx)
             .unfolds(
                 SharedString::from(format!("family-{}", family.name)),
                 is_open,

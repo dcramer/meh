@@ -188,7 +188,7 @@ pub trait Catalog: Send + Sync {
     fn limits(&self, _: ProfileId) -> Reply<'_, Option<Vec<Reading>>> {
         says_its_limits_as_it_works()
     }
-    fn title<'a>(&'a self, _: ProfileId, _: &'a str, _: &'a str) -> Reply<'a, String> {
+    fn title<'a>(&'a self, _: (ThreadId, ProfileId), _: &'a str, _: &'a str) -> Reply<'a, String> {
         Box::pin(async { Err("this agent can't write titles".to_owned()) })
     }
     fn environment(&self, thread: ThreadId, port: Option<u16>) -> Environment {

@@ -311,6 +311,15 @@ test("a provider's key goes to the provider, and nothing else pays or answers", 
   assert.equal(settings.apiKeyHelper, '');
 });
 
+test("a provider gets the header it asks for, beside the person's own", async () => {
+  const provider = { ANTHROPIC_AUTH_TOKEN: 'picked', ANTHROPIC_CUSTOM_HEADERS: 'x-acme-session: mehs' };
+  const alone = await given(everyWay, { provider });
+  assert.equal(alone.settings.env.ANTHROPIC_CUSTOM_HEADERS, 'x-acme-session: mehs');
+  const ANTHROPIC_CUSTOM_HEADERS = 'x-team: api\nX-Acme-Session: theirs\nAuthorization: Bearer theirs';
+  const { settings } = await given({ ...everyWay, ANTHROPIC_CUSTOM_HEADERS }, { provider });
+  assert.equal(settings.env.ANTHROPIC_CUSTOM_HEADERS, 'x-team: api\nx-acme-session: mehs');
+});
+
 test('in a sandbox an account goes to the address meh gave it', async () => {
   const inside = { ANTHROPIC_BASE_URL: 'http://api.anthropic.com' };
   const { settings } = await given(everyWay, { api_key: 'placeholder', env: inside });

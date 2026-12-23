@@ -2,7 +2,7 @@ use crate::keys;
 use meh_client::{
     harness::agent_icon,
     known::Shows,
-    limits::{self, LOW},
+    limits::{self, LOW, Limits},
     provider_keys::listed,
     usage::{self, DAYS_SHOWN, Used},
     words,
@@ -71,19 +71,7 @@ fn card(
     let past = known.and_then(|known| known.readings.get(&id));
     let limits = limits::limits(index, id, past.map_or(&[], Vec::as_slice), now);
     let waits = index.profile(id, now).needs_sign_in;
-    let windows: Vec<_> = limits
-        .windows
-        .iter()
-        .filter(|_| !waits)
-        .map(|window| {
-            json!({
-                "name": window.name,
-                "left": window.left,
-                "low": window.left.is_some_and(|left| left < LOW),
-                "resets": window.resets,
-            })
-        })
-        .collect();
+    let windows = if waits { vec![] } else { windows(&limits) };
     let note = if waits {
         Some("Not signed in.".to_owned())
     } else if windows.is_empty() {
@@ -103,13 +91,25 @@ fn card(
         "name": profile.name,
         "account": words::pays_with(&index.state, profile),
         "icon": match profile.account.provider() {
-            Some(provider) => keys::icon(index, provider),
+            Some(provider) => keys::icon(&index.state, provider),
             None => agent_icon(profile.harness),
         },
         "windows": windows,
         "note": note,
         "used": used,
     })
+}
+
+pub fn windows(limits: &Limits) -> Vec<Value> {
+    let windows = limits.windows.iter().map(|window| {
+        json!({
+            "name": window.name,
+            "left": window.left,
+            "low": window.left.is_some_and(|left| left < LOW),
+            "resets": window.resets,
+        })
+    });
+    windows.collect()
 }
 
 fn total(tokens: u64) -> String {

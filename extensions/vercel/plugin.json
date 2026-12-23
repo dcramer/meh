@@ -1,0 +1,28 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "vercel",
+  "description": "Models from many makers, with one key",
+  "homepage": "https://vercel.com/ai-gateway",
+  "extensions": {
+    "tools.meh": {
+      "api": 5,
+      "name": "Vercel AI Gateway",
+      "icon": "vercel",
+      "provider": {
+        "apis": {
+          "messages": { "at": "https://ai-gateway.vercel.sh" },
+          "responses": { "at": "https://ai-gateway.vercel.sh/v1" }
+        },
+        "models": { "at": "https://ai-gateway.vercel.sh/v1/models" },
+        "check": { "at": "https://ai-gateway.vercel.sh/v1/credits" },
+        "credit": {
+          "at": "https://ai-gateway.vercel.sh/v1/credits",
+          "left": "/balance",
+          "in": "usd"
+        },
+        "add_credit": "https://vercel.com/ai-gateway"
+      }
+    },
+    "tools.meh.display": { "experimental": true }
+  }
+}

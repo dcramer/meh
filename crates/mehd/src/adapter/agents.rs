@@ -112,11 +112,12 @@ impl Agents {
 
     async fn write_title(
         &self,
-        profile: ProfileId,
+        (thread, profile): (ThreadId, ProfileId),
         model: &str,
         asked: &str,
     ) -> Result<String, String> {
         let (harness, sign_in) = self.profile(profile)?;
+        let sign_in = sign_in.for_thread(thread);
         let asked = title::ask(asked);
         let probe = self.probes.of(harness);
         let asking = probe.answer_once(&self.shop, &sign_in, model, &asked);
@@ -255,7 +256,7 @@ impl Agents {
             sidecar,
             adapter,
             paid_with: sign_in.paid_with(),
-            sign_in,
+            sign_in: sign_in.for_thread(launch.thread),
             folder: launch.folder,
             title: launch.title,
             resume: launch.resume,
@@ -412,11 +413,11 @@ impl Catalog for Agents {
 
     fn title<'a>(
         &'a self,
-        profile: ProfileId,
+        of: (ThreadId, ProfileId),
         model: &'a str,
         asked: &'a str,
     ) -> Reply<'a, String> {
-        Box::pin(self.write_title(profile, model, asked))
+        Box::pin(self.write_title(of, model, asked))
     }
 
     fn environment(&self, thread: ThreadId, port: Option<u16>) -> Environment {

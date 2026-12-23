@@ -147,16 +147,16 @@ fn a_family_is_ticked_as_a_whole_and_older_ones_only_by_themselves() {
     };
     let seen = |state: &State| models(state, key, &listed, NOW).families.remove(0);
     let before = seen(&state);
-    assert_eq!((before.on, before.ticked), (0, Ticked::None));
+    assert_eq!((&*before.says, before.ticked), ("", Ticked::None));
     let says: Vec<_> = before.front.iter().map(|its| &*its.says).collect();
     assert_eq!(says, ["New. $4 in, $12.50 out", "$4 in, $12.50 out"]);
 
     turn(&mut state, ["opus-1".to_owned()].into(), true);
     let one = seen(&state);
-    assert_eq!((one.on, one.ticked), (1, Ticked::Some));
+    assert_eq!((&*one.says, one.ticked), ("1 on", Ticked::Some));
     turn(&mut state, one.turns.0, one.turns.1);
     let all = seen(&state);
-    assert_eq!((all.on, all.ticked), (3, Ticked::All));
+    assert_eq!((&*all.says, all.ticked), ("3 on", Ticked::All));
     turn(&mut state, all.turns.0, all.turns.1);
     assert_eq!(seen(&state).ticked, Ticked::None);
 
@@ -167,6 +167,42 @@ fn a_family_is_ticked_as_a_whole_and_older_ones_only_by_themselves() {
     let found = models(&state, key, &listed, NOW);
     let found = found.found("opus 2");
     assert_eq!(found[0].name, "Opus 2");
+}
+
+#[test]
+fn one_that_trains_on_what_is_sent_is_only_turned_on_where_it_says_so() {
+    let (mut state, key, _) = state();
+    let listed = |trains: [bool; 2]| {
+        let models = ["Opus 3", "Opus 2"].map(|name| listed_model(name, 1, false));
+        let mut models = Vec::from(models);
+        for (its, trains) in models.iter_mut().zip(trains) {
+            its.is.trains = trains;
+        }
+        let name = "Opus".into();
+        let families = vec![Family { name, models }];
+        KeysModels {
+            families,
+            ..KeysModels::default()
+        }
+    };
+    let (one, both) = (listed([true, false]), listed([true, true]));
+    let seen = |state: &State, listed| models(state, key, listed, NOW).families.remove(0);
+    let before = seen(&state, &one);
+    assert_eq!(before.says, "");
+    assert!(before.front[0].says.contains(TRAINS));
+    let (turned, on) = before.turns;
+    assert_eq!((&turned, on), (&["opus-2".to_owned()].into(), true));
+    let change = Change::KeyModels {
+        key,
+        models: turned,
+        on,
+    };
+    change.apply(&mut state, 0).unwrap();
+    assert_eq!(seen(&state, &one).ticked, Ticked::All);
+
+    let family = seen(&state, &both);
+    assert_eq!(family.says, TRAINS);
+    assert_eq!(family.turns, (["opus-3".to_owned()].into(), true));
 }
 
 #[test]

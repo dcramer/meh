@@ -7,6 +7,15 @@ export const EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
 export const apiOf = (model, provider) => Object.keys(APIS).find((api) => model.apis.includes(api) && provider.apis[api]);
 
+const MAKER = 'anthropic';
+const makerOf = (model) => model.maker ?? model.id.split('/')[0];
+
+const whatPiWouldGuess = (model, api) => {
+  if (api === 'chat_completions') return { compat: { supportsStore: false, maxTokensField: 'max_tokens' } };
+  if (api === 'messages' && makerOf(model) !== MAKER) return { compat: { allowEmptySignature: true } };
+  return {};
+};
+
 const asPiWants = (model, api, address) => ({
   id: model.id,
   name: model.name,
@@ -16,6 +25,7 @@ const asPiWants = (model, api, address) => ({
   thinkingLevelMap: Object.fromEntries(EFFORTS.map((effort) => [effort, model.efforts.includes(effort) ? effort : null])),
   input: model.sees_images ? ['text', 'image'] : ['text'],
   ...(model.context ? { contextWindow: model.context } : {}),
+  ...whatPiWouldGuess(model, api),
 });
 
 export const environmentFor = (provider) => {

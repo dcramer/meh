@@ -41,9 +41,25 @@ pub fn keep_newest(held: &mut Vec<Reading>, readings: impl IntoIterator<Item = R
     }
 }
 
+const HOUR: u64 = 60;
+const DAY: u64 = 24 * HOUR;
+
+pub fn window_minutes(name: &str) -> Option<u64> {
+    let each = |unit| match unit {
+        "minute" => Some(1),
+        "hour" => Some(HOUR),
+        "day" => Some(DAY),
+        "week" => Some(7 * DAY),
+        "month" => Some(30 * DAY),
+        _ => None,
+    };
+    match name.split_once('-') {
+        Some((many, unit)) => many.parse::<u64>().ok()?.checked_mul(each(unit)?),
+        None => each(name),
+    }
+}
+
 pub fn window_name(minutes: u64) -> String {
-    const HOUR: u64 = 60;
-    const DAY: u64 = 24 * HOUR;
     match minutes {
         m if m == 7 * DAY => "week".to_owned(),
         m if m > 0 && m % DAY == 0 => format!("{}-day", m / DAY),
@@ -60,6 +76,13 @@ mod tests {
     fn names_windows_by_length() {
         let names = [300, 10_080, 1_440, 43_200, 90].map(window_name);
         assert_eq!(names, ["5-hour", "week", "1-day", "30-day", "90-minute"]);
+        let minutes = names.map(|name| window_minutes(&name).unwrap());
+        assert_eq!(minutes, [300, 10_080, 1_440, 43_200, 90]);
+        assert!(window_minutes("month") > window_minutes("week"));
+        assert_eq!(
+            ["", "5-", "some-day", "sprint"].map(window_minutes),
+            [None; 4]
+        );
     }
 
     #[test]

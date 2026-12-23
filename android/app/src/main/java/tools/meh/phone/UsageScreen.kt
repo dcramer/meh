@@ -57,21 +57,24 @@ private fun ProfileCard(profile: JSONObject) {
             }
         }
         val windows = profile.rows("windows")
-        if (windows.isNotEmpty()) {
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val count = ((maxWidth + 20.dp) / 150.dp).toInt().coerceAtLeast(1)
-                val width = (maxWidth - 20.dp * (count - 1)) / count
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    for (row in windows.chunked(count)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                            for (window in row) Meter(window, Modifier.width(width))
-                        }
-                    }
-                }
-            }
-        }
+        if (windows.isNotEmpty()) Meters(windows)
         for (field in listOf("note", "used")) {
             if (!profile.isNull(field)) Text(profile.str(field), style = Type.control, color = look.quiet)
+        }
+    }
+}
+
+@Composable
+fun Meters(windows: List<JSONObject>) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val count = ((maxWidth + 20.dp) / 150.dp).toInt().coerceAtLeast(1)
+        val width = (maxWidth - 20.dp * (count - 1)) / count
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            for (row in windows.chunked(count)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                    for (window in row) Meter(window, Modifier.width(width))
+                }
+            }
         }
     }
 }

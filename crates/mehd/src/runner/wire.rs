@@ -150,6 +150,17 @@ pub struct ProviderSpec {
     pub apis: BTreeMap<Api, String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub offers: Vec<OfferedModel>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub headers: BTreeMap<String, String>,
+}
+
+pub fn says_its_session(header: &str, of: &str) -> BTreeMap<String, String> {
+    let hash = Sha256::digest(format!("a session of meh's\n{of}"));
+    let id: String = hash[..16]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    BTreeMap::from([(header.to_owned(), id)])
 }
 
 impl fmt::Debug for ProviderSpec {
@@ -179,6 +190,15 @@ pub struct SignInSpec {
 impl SignInSpec {
     pub fn is_lent(&self) -> bool {
         self.api_key.is_some() || self.plan.is_some() || self.provider.is_some()
+    }
+
+    pub fn for_thread(mut self, thread: ThreadId) -> Self {
+        if let Some(provider) = &mut self.provider {
+            let names = std::mem::take(&mut provider.headers).into_keys();
+            let its = names.flat_map(|name| says_its_session(&name, &thread.to_string()));
+            provider.headers = its.collect();
+        }
+        self
     }
 
     pub fn paid_with(&self) -> Option<String> {
@@ -956,6 +976,7 @@ mod tests {
             efforts: vec![],
             context: None,
             sees_images: false,
+            maker: None,
         });
         let others = [
             with_another_model,

@@ -1,5 +1,6 @@
 mod credit;
 mod families;
+mod limits;
 mod listed;
 #[cfg(test)]
 mod tests;
@@ -70,6 +71,8 @@ pub(super) struct List {
 pub(super) type Lists = BTreeMap<KeyId, List>;
 
 pub(super) use credit::{Credits, get_credit};
+pub(super) use limits::LastAsked;
+pub use limits::threads_changed;
 
 pub(super) fn load(tx: &Tx) -> Stored<Lists> {
     kept::kept(tx, KeptKind::ProviderModels)
@@ -197,7 +200,13 @@ pub(super) async fn add(
                 agents,
             };
             is_there(step, asked, &extension, &Secret::new(secret))
-        })
+        })?;
+        let mut view = core.view();
+        let its = view.index().state.profiles.get(&id);
+        if let Some(key) = its.and_then(|its| its.account.provider_key()) {
+            limits::asks_again(&mut view, key);
+        }
+        Ok(id)
     })
 }
 
@@ -272,6 +281,7 @@ fn replaced(step: &mut Step, key: KeyId, extension: &str, secret: &Secret) -> Re
     step.change(move |state: &mut Agents| {
         state.credits.remove(&key);
     });
+    limits::is_replaced(step, key)?;
     step.log(format!("replaced the key of {name}"));
     Ok(())
 }
@@ -310,6 +320,7 @@ pub(super) fn follow(view: &mut View) {
             work.want(wants, move |gateway, _| look(gateway, key));
         }
     });
+    limits::follow(view);
 }
 
 async fn look(gateway: Gateway, key: KeyId) -> Did {
@@ -324,7 +335,7 @@ async fn look(gateway: Gateway, key: KeyId) -> Did {
         let why = format!("{name} answered {}", status.as_u16());
         return Err(refused(why).into());
     }
-    let models = listed::read(&provider, &json);
+    let models = listed::read(&provider, &json, now_ms());
     if models.is_empty() {
         return Err(refused(format!("{name} listed no models")).into());
     }
@@ -358,8 +369,12 @@ fn is_listed(step: &mut Step, key: KeyId, list: List) -> Result<()> {
 
 pub(super) fn forget(step: &mut Step) -> Result<()> {
     let (settings, unread) = (step.settings(), step.unread_keys());
-    let lists = step.mine::<Agents>().lists.keys().copied();
-    let gone = lists.filter(|key| !settings.keys.contains_key(key) && !unread.contains(key));
+    let its = step.mine::<Agents>();
+    let known = its.lists.keys().chain(its.credits.keys());
+    let known: BTreeSet<_> = known.chain(its.limits_asked.keys()).copied().collect();
+    let gone = known
+        .into_iter()
+        .filter(|key| !settings.keys.contains_key(key) && !unread.contains(key));
     let gone: Vec<_> = gone.collect();
     for key in &gone {
         kept::keep(step.tx(), KeptKind::ProviderModels, key, None::<&List>)?;
@@ -368,6 +383,7 @@ pub(super) fn forget(step: &mut Step) -> Result<()> {
         step.change(move |state: &mut Agents| {
             state.lists.retain(|key, _| !gone.contains(key));
             state.credits.retain(|key, _| !gone.contains(key));
+            state.limits_asked.retain(|key, _| !gone.contains(key));
         });
     }
     Ok(())
@@ -396,6 +412,7 @@ pub fn details(view: &View, key: KeyId) -> Vec<OfferedModel> {
         efforts: its.efforts.clone(),
         context: its.context,
         sees_images: its.sees_images,
+        maker: its.maker.clone(),
     });
     models.collect()
 }

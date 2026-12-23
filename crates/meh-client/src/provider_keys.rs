@@ -29,6 +29,7 @@ pub const KEPT_BY_THE_GATEWAY: &str =
 const NEW_FOR_MS: u64 = 30 * words::DAY_MS;
 const OPEN_AT_ONCE: usize = 2;
 const MICROS: u64 = 1_000_000;
+const TRAINS: &str = "Trains on what you send";
 
 pub(crate) fn ends_of(state: &State, key: KeyId) -> Option<Account> {
     let its = state.paid_with(key).next();
@@ -269,7 +270,7 @@ pub struct ModelRow {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FamilyRow {
     pub name: String,
-    pub on: usize,
+    pub says: String,
     pub ticked: Ticked,
     pub turns: (BTreeSet<String>, bool),
     pub front: Vec<ModelRow>,
@@ -287,7 +288,8 @@ fn row(its: &KeysModel, on: &BTreeSet<String>, now_ms: u64) -> ModelRow {
     let is_new = its.is.came_ms;
     let is_new = is_new.is_some_and(|came_ms| now_ms.saturating_sub(came_ms) < NEW_FOR_MS);
     let new = is_new.then(|| "New".to_owned());
-    let said = new.into_iter().chain(its.is.price.map(price));
+    let trains = its.is.trains.then(|| TRAINS.to_owned());
+    let said = new.into_iter().chain(its.is.price.map(price)).chain(trains);
     ModelRow {
         id: its.is.id.clone(),
         name: its.is.name.clone(),
@@ -298,25 +300,38 @@ fn row(its: &KeysModel, on: &BTreeSet<String>, now_ms: u64) -> ModelRow {
 
 fn family(its: &Family, on: &BTreeSet<String>, now_ms: u64) -> FamilyRow {
     let (older, front): (Vec<_>, Vec<_>) = its.models.iter().partition(|its| its.is_older);
+    let trains = front.iter().filter(|its| its.is.trains);
+    let trains: BTreeSet<_> = trains.map(|its| its.is.id.clone()).collect();
+    let all_train = !front.is_empty() && trains.len() == front.len();
     let rows = |all: Vec<&KeysModel>| -> Vec<_> {
         all.into_iter().map(|its| row(its, on, now_ms)).collect()
     };
     let (front, older) = (rows(front), rows(older));
     let all = || front.iter().chain(&older);
+    let together = || {
+        front
+            .iter()
+            .filter(|its| all_train || !trains.contains(&its.id))
+    };
     let count = all().filter(|its| its.is_on).count();
     let ticked = match count {
         0 => Ticked::None,
-        _ if front.iter().all(|its| its.is_on) => Ticked::All,
+        _ if together().all(|its| its.is_on) => Ticked::All,
         _ => Ticked::Some,
     };
     let ids = |rows: Vec<&ModelRow>| rows.into_iter().map(|its| its.id.clone()).collect();
     let turns = match ticked {
         Ticked::All => (ids(all().filter(|its| its.is_on).collect()), false),
-        Ticked::None | Ticked::Some => (ids(front.iter().filter(|its| !its.is_on).collect()), true),
+        Ticked::None | Ticked::Some => (ids(together().filter(|its| !its.is_on).collect()), true),
+    };
+    let says = match count {
+        _ if all_train => TRAINS.to_owned(),
+        0 => String::new(),
+        count => format!("{count} on"),
     };
     FamilyRow {
         name: its.name.clone(),
-        on: count,
+        says,
         ticked,
         turns,
         front,

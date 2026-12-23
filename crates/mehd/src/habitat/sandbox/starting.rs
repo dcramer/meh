@@ -241,7 +241,9 @@ impl InRoom {
         spec.commands = None;
         spec.skills = self.gives_skills(&spec.skills).map_err(said)?;
         let models = self.gives_models(&spec).map_err(said)?;
-        spec.told = opened.door.tells(models.as_deref());
+        let headers = spec.sign_in.provider.as_ref();
+        let headers = headers.map(|its| its.headers.clone()).unwrap_or_default();
+        spec.told = opened.door.tells(models.as_deref(), &headers);
         if let Some((name, folder)) = self.own_sign_in(&opened) {
             let folder = folder.display().to_string();
             spec.told.environment.insert(name.to_owned(), folder);

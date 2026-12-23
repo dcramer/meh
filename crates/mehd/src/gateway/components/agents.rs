@@ -15,7 +15,7 @@ pub use chatgpt::{Error as ChatGptError, OpenAi, keep_unsaved, renew_now, token_
 #[cfg(test)]
 pub use leftover::{have_some_leftover, is_leftover};
 pub use profiles::{brings_profiles, learns_organizations};
-pub use providers::details;
+pub use providers::{details, threads_changed};
 pub use quotas::quota_read;
 pub use requests::routes;
 
@@ -56,6 +56,7 @@ pub struct State {
     said: BTreeMap<ProfileId, SaidBy>,
     lists: providers::Lists,
     credits: providers::Credits,
+    limits_asked: providers::LastAsked,
     couldnt_say: BTreeSet<(ProfileId, DeviceId)>,
     found: Vec<FoundModels>,
     chatgpt: ChatGpt,
@@ -90,6 +91,7 @@ pub fn load(tx: &Tx, openai: OpenAi) -> Result<State> {
         said: store::models(tx)?,
         lists: providers::load(tx)?,
         credits: BTreeMap::new(),
+        limits_asked: BTreeMap::new(),
         couldnt_say: BTreeSet::new(),
         found: vec![],
         chatgpt: ChatGpt::at(openai),

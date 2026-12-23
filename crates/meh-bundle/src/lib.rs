@@ -46,9 +46,11 @@ const ALL: &[Folder] = folders![
     "github" with "icon.svg" [],
     "graph" ["tools.meh/main.ts"],
     "ios-simulator" ["mcp.json", "server.mjs"],
+    "opencode-go" with "icon.svg" [],
     "openrouter" with "icon.svg" [],
     "pi" with "icon.svg" ["adapter.mjs", "asked.mjs", "inside.mjs", "lines.mjs", "probe.mjs", "session.mjs", "settings.mjs", "steps.mjs"],
     "sentry" with "icon.svg" ["mcp.json", "tools.meh/main.ts"],
+    "vercel" with "icon.svg" [],
 ];
 
 pub fn names() -> impl Iterator<Item = &'static str> {

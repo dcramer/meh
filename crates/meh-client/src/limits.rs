@@ -37,15 +37,23 @@ pub fn limits(index: &Index, id: ProfileId, past: &[Reading], now: u64) -> Limit
     };
     let its = index.profile(id, now);
     let latest = &its.meters;
-    let about = if profile.account.pays_per_use() {
+    let about = if index.state.pays_per_use(profile) {
         "Billed for what you use, with no limit of its own.".to_owned()
     } else if let Some(elsewhere) = harness::limits_seen_elsewhere(&profile.account) {
         elsewhere.about.to_owned()
     } else {
-        let elsewhere = harness::about(profile.harness).limits_elsewhere;
+        let elsewhere = match profile.account.provider() {
+            Some(_) => "",
+            None => harness::about(profile.harness).limits_elsewhere,
+        };
         match latest.iter().map(|its| its.reading.as_of_ms).max() {
+            None if profile.account.provider().is_some() => {
+                "Its limits aren't known yet.".to_owned()
+            }
             None => "Its limits show here after its first reply.".to_owned(),
-            Some(as_of) => format!("As of {}. {elsewhere}", ago(as_of, now)),
+            Some(as_of) => format!("As of {}. {elsewhere}", ago(as_of, now))
+                .trim_end()
+                .to_owned(),
         }
     };
     Limits {

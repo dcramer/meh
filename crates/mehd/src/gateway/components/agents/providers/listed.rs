@@ -1,15 +1,23 @@
 use super::super::{LONGEST_DESCRIPTION, LONGEST_NAME, MOST_EFFORTS, is_usable, words};
+use jiff::{civil::Date, tz::TimeZone};
 use meh_link::api::provider_keys::{ListedModel, Price};
-use meh_proto::extension::Provider;
+use meh_proto::extension::{Api, Place, Provider};
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 const MOST: usize = 2000;
+const FOR_A_CONVERSATION: [&str; 2] = ["chat", "language"];
+const ANSWERS_LATER: &str = "-batch";
+const THINKS_OFF: [&str; 2] = ["none", "instant"];
 
 #[derive(Deserialize)]
 struct Said {
     id: String,
+    #[serde(default)]
+    canonical_id: Option<String>,
+    #[serde(default, rename = "type")]
+    kind: Option<String>,
     #[serde(default)]
     name: Option<String>,
     #[serde(default)]
@@ -21,21 +29,100 @@ struct Said {
     #[serde(default)]
     architecture: Option<Architecture>,
     #[serde(default)]
+    modalities: Option<Modalities>,
+    #[serde(default)]
+    capabilities: Option<Capabilities>,
+    #[serde(default)]
+    api: Option<BTreeMap<String, ItsApi>>,
+    #[serde(default)]
     reasoning: Option<Reasoning>,
+    #[serde(default)]
+    reasoning_options: Option<Vec<ReasoningOption>>,
     #[serde(default)]
     pricing: Option<Pricing>,
     #[serde(default)]
     created: Option<u64>,
     #[serde(default)]
+    released: Option<u64>,
+    #[serde(default)]
+    release_date: Option<String>,
+    #[serde(default)]
+    deprecated_at: Option<u64>,
+    #[serde(default)]
     context_length: Option<u64>,
+    #[serde(default)]
+    context_window: Option<u64>,
+    #[serde(default)]
+    limit: Option<Limit>,
+    #[serde(default, rename = "go")]
+    terms: Option<Terms>,
 }
 
 #[derive(Deserialize)]
 struct Pricing {
-    #[serde(default)]
+    #[serde(default, alias = "input")]
     prompt: Value,
-    #[serde(default)]
+    #[serde(default, alias = "output")]
     completion: Value,
+}
+
+#[derive(Deserialize)]
+struct Modalities {
+    #[serde(default)]
+    output: Option<Vec<String>>,
+    #[serde(default)]
+    input: Option<Vec<String>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Capabilities {
+    tools: Option<Tools>,
+    reasoning: Option<Thinks>,
+}
+
+#[derive(Deserialize)]
+struct Tools {
+    #[serde(default)]
+    supported: Option<bool>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Thinks {
+    effort: Option<Vec<String>>,
+    default: Option<ByDefault>,
+}
+
+#[derive(Deserialize)]
+struct ByDefault {
+    #[serde(default)]
+    value: Value,
+}
+
+#[derive(Deserialize)]
+struct ItsApi {
+    base_url: String,
+}
+
+#[derive(Deserialize)]
+struct ReasoningOption {
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(default)]
+    values: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct Limit {
+    #[serde(default)]
+    context: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct Terms {
+    #[serde(default)]
+    training: bool,
 }
 
 #[derive(Deserialize)]
@@ -54,11 +141,12 @@ struct Reasoning {
     default_effort: Option<String>,
 }
 
-pub(super) fn read(provider: &Provider, answer: &Value) -> Vec<ListedModel> {
+pub(super) fn read(provider: &Provider, answer: &Value, now_ms: u64) -> Vec<ListedModel> {
     let all = answer.get("data").and_then(Value::as_array);
     let all = all.into_iter().flatten();
     let all = all.filter_map(|its| Said::deserialize(its).ok());
-    all.filter_map(|its| its.for_an_agent(provider))
+    all.filter(|its| its.is_for_a_conversation(now_ms))
+        .filter_map(|its| its.for_an_agent(provider))
         .take(MOST)
         .collect()
 }
@@ -72,6 +160,10 @@ impl Pricing {
     }
 }
 
+fn is_a_picture(kind: &str) -> bool {
+    kind == "image" || kind.starts_with("image/")
+}
+
 fn per_million(usd_a_token: &Value) -> Option<u64> {
     let usd = usd_a_token.as_f64();
     let usd = usd.or_else(|| usd_a_token.as_str()?.parse().ok())?;
@@ -79,8 +171,63 @@ fn per_million(usd_a_token: &Value) -> Option<u64> {
     (0.0..1e15).contains(&micros).then_some(micros as u64)
 }
 
+fn named(api: Api) -> &'static str {
+    match api {
+        Api::Messages => "messages",
+        Api::Responses => "responses",
+        Api::ChatCompletions => "chat-completions",
+        Api::Gemini => "generate-content",
+    }
+}
+
+fn is_there(api: Api, place: &Place, said: &str) -> bool {
+    let said = match api {
+        Api::Messages => said.strip_suffix("/v1").unwrap_or(said),
+        Api::Responses | Api::ChatCompletions | Api::Gemini => said,
+    };
+    said == place.at()
+}
+
+fn day_ms(day: &str) -> Option<u64> {
+    let day: Date = day.parse().ok()?;
+    let at = TimeZone::UTC.to_timestamp(day.at(0, 0, 0, 0)).ok()?;
+    at.as_millisecond().try_into().ok()
+}
+
 impl Said {
-    fn for_an_agent(self, provider: &Provider) -> Option<ListedModel> {
+    fn is_for_a_conversation(&self, now_ms: u64) -> bool {
+        let kind = self.kind.as_deref();
+        kind.is_none_or(|kind| FOR_A_CONVERSATION.contains(&kind))
+            && !self.id.ends_with(ANSWERS_LATER)
+            && self.deprecated_at.is_none_or(|at| at > now_ms)
+    }
+
+    fn came_ms(&self) -> Option<u64> {
+        let day = self.release_date.as_deref().and_then(day_ms);
+        let seconds = self.released.or(self.created);
+        day.or(seconds.map(|seconds| seconds.saturating_mul(1000)))
+    }
+
+    fn efforts(&mut self) -> (Vec<String>, Option<String>) {
+        let reasoning = self.reasoning.take().unwrap_or_default();
+        let options = self.reasoning_options.take().into_iter().flatten();
+        let mut options = options.filter(|its| its.kind == "effort");
+        let capable = self.capabilities.as_mut();
+        let thinks = capable.and_then(|its| its.reasoning.take());
+        let thinks = thinks.unwrap_or_default();
+        let all = reasoning.supported_efforts.or(thinks.effort);
+        let all = all.or_else(|| options.next().map(|its| its.values));
+        let all = all.into_iter().flatten().filter(|its| is_usable(its));
+        let all = all.filter(|its| !THINKS_OFF.contains(&&**its));
+        let all: Vec<_> = all.take(MOST_EFFORTS).collect();
+        let by_default = thinks.default;
+        let by_default = by_default.and_then(|its| its.value.as_str().map(str::to_owned));
+        let by_default = reasoning.default_effort.or(by_default);
+        let by_default = by_default.filter(|its| all.contains(its));
+        (all, by_default)
+    }
+
+    fn for_an_agent(mut self, provider: &Provider) -> Option<ListedModel> {
         if !is_usable(&self.id) {
             return None;
         }
@@ -88,31 +235,40 @@ impl Said {
             all.as_ref()
                 .is_none_or(|all| all.iter().any(|its| its == what))
         };
-        let (writes, reads) = self.architecture.map_or((None, None), |its| {
-            (its.output_modalities, its.input_modalities)
-        });
-        if !has(&self.supported_parameters, "tools") || !has(&writes, "text") {
+        let (efforts, default_effort) = self.efforts();
+        let came_ms = self.came_ms();
+        let (writes, reads) = match (self.architecture, self.modalities) {
+            (Some(its), _) => (its.output_modalities, its.input_modalities),
+            (None, Some(its)) => (its.output, its.input),
+            (None, None) => (None, None),
+        };
+        let tools = self.capabilities.and_then(|its| its.tools);
+        let has_none = tools.is_some_and(|its| its.supported == Some(false));
+        if has_none || !has(&self.supported_parameters, "tools") || !has(&writes, "text") {
             return None;
         }
         let apis = provider.apis.iter();
         let apis = apis.filter(|(api, place)| {
             let path = format!("{}{}", place.path(), api.path());
-            has(&self.endpoints, &path)
+            let its_own = self.api.as_ref();
+            let is_its_own = its_own.is_none_or(|all| {
+                let its = all.get(named(**api));
+                its.is_some_and(|its| is_there(**api, place, &its.base_url))
+            });
+            is_its_own && has(&self.endpoints, &path)
         });
         let apis: BTreeSet<_> = apis.map(|(api, _)| *api).collect();
         if apis.is_empty() {
             return None;
         }
-        let maker = self.id.split_once('/').map(|(maker, _)| maker.to_owned());
+        let known_as = self.canonical_id.as_ref().unwrap_or(&self.id);
+        let maker = known_as.split_once('/');
+        let maker = maker.map(|(maker, _)| words(maker, LONGEST_NAME));
         let name = self.name.unwrap_or_else(|| self.id.clone());
         let (made_by, name) = match name.split_once(": ") {
             Some((made_by, name)) => (Some(words(made_by, LONGEST_NAME)), name),
             None => (None, &*name),
         };
-        let reasoning = self.reasoning.unwrap_or_default();
-        let efforts = reasoning.supported_efforts.unwrap_or_default();
-        let efforts = efforts.into_iter().filter(|its| is_usable(its));
-        let efforts: Vec<_> = efforts.take(MOST_EFFORTS).collect();
         let description = self.description.unwrap_or_default();
         Some(ListedModel {
             name: words(name, LONGEST_NAME),
@@ -120,13 +276,17 @@ impl Said {
             description: words(&description, LONGEST_DESCRIPTION),
             maker,
             made_by,
-            default_effort: reasoning.default_effort.filter(|its| efforts.contains(its)),
+            default_effort,
             efforts,
             apis,
             price: self.pricing.and_then(|its| its.read()),
-            context: self.context_length,
-            sees_images: reads.is_some_and(|all| all.iter().any(|its| its == "image")),
-            came_ms: self.created.map(|seconds| seconds.saturating_mul(1000)),
+            context: self
+                .context_length
+                .or(self.context_window)
+                .or(self.limit.and_then(|its| its.context)),
+            sees_images: reads.is_some_and(|all| all.iter().any(|its| is_a_picture(its))),
+            came_ms,
+            trains: self.terms.is_some_and(|its| its.training),
         })
     }
 }

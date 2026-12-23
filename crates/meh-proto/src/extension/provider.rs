@@ -6,6 +6,10 @@ const KEY: &str = "${KEY}";
 const MOST_HEADERS: usize = 8;
 const LONGEST_HEADER: usize = 60;
 const LONGEST_VALUE: usize = 200;
+const MOST_WINDOWS: usize = 4;
+const LONGEST_WINDOW: usize = 20;
+const MEHS_OWN: &str = "meh-";
+const CARRIES_A_KEY: [&str; 3] = ["authorization", "x-api-key", "x-goog-api-key"];
 const NOT_FOR_A_KEY: [&str; 16] = [
     "accept",
     "accept-encoding",
@@ -136,7 +140,7 @@ impl TryFrom<SaidCredit> for Credit {
             left,
             currency,
         } = said;
-        if !left.starts_with('/') || !is_plain(&left) {
+        if !is_a_pointer(&left) {
             return Err("provider: credit needs a place in the answer, such as /left".to_owned());
         }
         if currency != "usd" {
@@ -148,6 +152,58 @@ impl TryFrom<SaidCredit> for Credit {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "SaidLimits")]
+pub struct Limits {
+    pub place: Place,
+    pub windows: BTreeMap<String, String>,
+    pub used: String,
+    pub resets: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SaidLimits {
+    at: String,
+    #[serde(default)]
+    sends: Option<BTreeMap<String, String>>,
+    windows: BTreeMap<String, String>,
+    used: String,
+    resets: String,
+}
+
+impl TryFrom<SaidLimits> for Limits {
+    type Error = String;
+
+    fn try_from(said: SaidLimits) -> Result<Self, String> {
+        let SaidLimits {
+            at,
+            sends,
+            windows,
+            used,
+            resets,
+        } = said;
+        let is_named = |name: &String| (1..=LONGEST_WINDOW).contains(&name.len()) && is_plain(name);
+        if !(1..=MOST_WINDOWS).contains(&windows.len()) || !windows.keys().all(is_named) {
+            return Err("provider: limits needs 1 to 4 windows, such as week".to_owned());
+        }
+        if !windows
+            .values()
+            .chain([&used, &resets])
+            .all(|its| is_a_pointer(its))
+        {
+            return Err("provider: limits needs places in the answer, such as /used".to_owned());
+        }
+        let place = SaidPlace { at, sends }.try_into()?;
+        Ok(Self {
+            place,
+            windows,
+            used,
+            resets,
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "Said")]
 pub struct Provider {
     pub apis: BTreeMap<Api, Place>,
@@ -155,6 +211,8 @@ pub struct Provider {
     pub check: Place,
     pub credit: Option<Credit>,
     pub add_credit: Option<String>,
+    pub limits: Option<Limits>,
+    pub session: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -167,6 +225,10 @@ struct Said {
     credit: Option<Credit>,
     #[serde(default)]
     add_credit: Option<String>,
+    #[serde(default)]
+    limits: Option<Limits>,
+    #[serde(default)]
+    session: Option<String>,
 }
 
 impl TryFrom<Said> for Provider {
@@ -179,6 +241,8 @@ impl TryFrom<Said> for Provider {
             check,
             credit,
             add_credit,
+            limits,
+            session,
         } = said;
         if apis.is_empty() {
             return Err("provider: apis says where its models are, at least one".to_owned());
@@ -192,12 +256,20 @@ impl TryFrom<Said> for Provider {
         if let Some(Err(why)) = add_credit.as_deref().map(host_of) {
             return Err(format!("provider: add_credit {why}"));
         }
+        if credit.is_some() && limits.is_some() {
+            return Err("provider: it has either credit or limits".to_owned());
+        }
+        if let Some(name) = session.as_deref().filter(|name| !is_for_a_session(name)) {
+            return Err(format!("provider: a session can't be sent as {name}"));
+        }
         Ok(Self {
             apis,
             models,
             check,
             credit,
             add_credit,
+            limits,
+            session,
         })
     }
 }
@@ -205,10 +277,23 @@ impl TryFrom<Said> for Provider {
 impl Provider {
     pub fn hosts(&self) -> BTreeSet<&str> {
         let credit = self.credit.as_ref().map(|credit| &credit.place);
-        let others = [Some(&self.models), Some(&self.check), credit];
+        let limits = self.limits.as_ref().map(|limits| &limits.place);
+        let others = [Some(&self.models), Some(&self.check), credit, limits];
         let all = self.apis.values().chain(others.into_iter().flatten());
         all.map(Place::host).collect()
     }
+
+    pub fn is_a_plan(&self) -> bool {
+        self.limits.is_some() || self.session.is_some()
+    }
+}
+
+fn is_a_pointer(place: &str) -> bool {
+    place.starts_with('/') && is_plain(place)
+}
+
+fn is_for_a_session(name: &str) -> bool {
+    is_a_header(name) && !name.starts_with(MEHS_OWN) && !CARRIES_A_KEY.contains(&name)
 }
 
 fn as_a_bearer() -> BTreeMap<String, String> {
@@ -353,6 +438,42 @@ mod tests {
         ] {
             let said = with(at, value).unwrap_err();
             assert!(said.contains(why), "{at}: {said}");
+        }
+    }
+
+    #[test]
+    fn a_plan_says_its_limits_or_credit_and_a_session_never_replaces_a_key() {
+        let limits = json!({
+            "at": "https://plan.acme.dev/left",
+            "windows": {"5-hour": "/usage/rolling", "week": "/usage/weekly"},
+            "used": "/percent",
+            "resets": "/resetsAt",
+        });
+        let both = with("/limits", limits.clone()).unwrap_err();
+        assert!(both.contains("credit"), "{both}");
+
+        let plan = |field: &str, value: Value| {
+            let mut said = said();
+            said.as_object_mut().unwrap().remove("credit");
+            said["limits"] = limits.clone();
+            said["session"] = json!("x-acme-session");
+            let (above, field) = field.rsplit_once('/').unwrap();
+            said.pointer_mut(above).unwrap()[field] = value;
+            serde_json::from_value::<Provider>(said).map_err(|why| why.to_string())
+        };
+        let fine = plan("/session", json!("x-acme-session")).unwrap();
+        assert!(fine.is_a_plan() && fine.hosts().contains("plan.acme.dev"));
+        for (at, value) in [
+            ("/session", json!("authorization")),
+            ("/session", json!("x-api-key")),
+            ("/session", json!("meh-token")),
+            ("/session", json!("X-Session")),
+            ("/limits/windows", json!({})),
+            ("/limits/windows", json!({"week": "usage"})),
+            ("/limits/at", json!("http://plan.acme.dev/left")),
+            ("/limits/used", json!("percent")),
+        ] {
+            assert!(plan(at, value.clone()).is_err(), "{at} as {value}");
         }
     }
 }

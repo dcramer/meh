@@ -5,11 +5,13 @@ import { createServer } from 'node:https';
 import { join, resolve } from 'node:path';
 import * as github from './github.mjs';
 import * as icons from './icons.mjs';
+import * as opencodeGo from './opencode-go.mjs';
 import * as openrouter from './openrouter.mjs';
 import * as sentry from './sentry.mjs';
 import { answers } from './tickets.mjs';
 
 const LIST = resolve(import.meta.dirname, '../../crates/mehd/src/gateway/components/connectors/known.rs');
+const PROVIDERS = [openrouter, opencodeGo];
 const LETS_EVERYBODY_IN = ['mcp.context7.com', 'mcp.deepwiki.com'];
 const SAYS_NO = 'mcp.notion.com';
 const SENTRY = 'mcp.sentry.dev';
@@ -70,7 +72,7 @@ export const ODD = {
   variables: { command: 'tickets', env: Object.fromEntries(many(150, (at) => [`VARIABLE_${at}`, '1'])) },
 };
 
-export const hosts = () => [...new Set([SENTRY, TAKES_A_TOKEN, ...sentry.hosts(), ...openrouter.hosts(), ...[...fs.readFileSync(LIST, 'utf8').matchAll(/"https:\/\/((?:mcp|api)\.[^/"]+)/g)].map(([, host]) => host)])];
+export const hosts = () => [...new Set([SENTRY, TAKES_A_TOKEN, ...sentry.hosts(), ...PROVIDERS.flatMap((it) => it.hosts()), ...[...fs.readFileSync(LIST, 'utf8').matchAll(/"https:\/\/((?:mcp|api)\.[^/"]+)/g)].map(([, host]) => host)])];
 
 export function certify(folder) {
   const at = (name) => join(folder, name);
@@ -107,8 +109,9 @@ async function answer(request, response) {
   for await (const part of request) parts.push(part);
   const bytes = Buffer.concat(parts);
   const body = bytes.toString();
-  if (openrouter.hosts().includes(host)) {
-    const { status, body: its, stream } = await openrouter.answers(new URL(request.url, here), request.headers.authorization, body);
+  const provider = PROVIDERS.find((it) => it.hosts().includes(host));
+  if (provider) {
+    const { status, body: its, stream } = await provider.answers(new URL(request.url, here), request.headers.authorization, body);
     return stream ? response.writeHead(status, { 'content-type': 'text/event-stream' }).end(stream) : say(its, status);
   }
   if (github.hosts().includes(host)) {

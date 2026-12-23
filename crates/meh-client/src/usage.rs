@@ -68,7 +68,7 @@ pub struct Used {
 
 fn is_billed(index: &Index, id: ProfileId) -> bool {
     let profile = index.state.profiles.get(&id);
-    profile.is_some_and(|profile| profile.account.pays_per_use())
+    profile.is_some_and(|profile| index.state.pays_per_use(profile))
 }
 
 fn dollars<'a>(used: impl IntoIterator<Item = &'a Usage>) -> Option<String> {

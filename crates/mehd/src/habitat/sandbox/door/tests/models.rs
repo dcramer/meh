@@ -151,7 +151,7 @@ async fn a_service_gets_the_key_in_the_headers_it_names_and_the_placeholder_in_n
         .map(|(name, value)| (HeaderName::from_static(name), value.to_owned()))
         .into();
     let opened = company.opens(lodger).await;
-    let at = &opened.door.tells(None).environment["ANTHROPIC_BASE_URL"];
+    let at = &opened.door.tells(None, &Default::default()).environment["ANTHROPIC_BASE_URL"];
     let own = opened.door.placeholder();
     let asks = opened.client().post(format!("{at}/v1/messages"));
     let asks = asks.header("x-api-key", own).header("x-acme-key", "mine");
@@ -321,7 +321,7 @@ async fn two_lengths_are_never_passed_on_as_two() {
 async fn each_agent_is_told_the_placeholder_and_never_a_real_key() {
     let company = Company::default();
     let claude = company.opens(with_a_key(Harness::ClaudeCode)).await;
-    let told = claude.door.tells(None);
+    let told = claude.door.tells(None, &Default::default());
     let own = claude.door.placeholder();
     assert_eq!(
         told.environment["ANTHROPIC_BASE_URL"],
@@ -331,7 +331,7 @@ async fn each_agent_is_told_the_placeholder_and_never_a_real_key() {
     assert_eq!(told.settings, Vec::<String>::new());
 
     let codex = company.opens(with_a_key(Harness::Codex)).await;
-    let told = codex.door.tells(None);
+    let told = codex.door.tells(None, &Default::default());
     assert_eq!(
         told.settings,
         ["-c", "openai_base_url=\"http://api.openai.com/v1\""]
@@ -339,7 +339,7 @@ async fn each_agent_is_told_the_placeholder_and_never_a_real_key() {
 
     let plan = company.opens(on_a_plan()).await;
     let models = std::path::Path::new("/room/models.json");
-    let told = plan.door.tells(Some(models));
+    let told = plan.door.tells(Some(models), &Default::default());
     let provider = &told.settings[3];
     assert!(
         provider.contains("base_url=\"http://api.openai.com/v1\""),
@@ -353,7 +353,7 @@ async fn each_agent_is_told_the_placeholder_and_never_a_real_key() {
     assert_eq!(told.environment["MEH_MODELS_KEY"], plan.door.placeholder());
 
     let own = company.opens(with_a_subscription()).await;
-    assert_eq!(own.door.tells(None), Told::default());
+    assert_eq!(own.door.tells(None, &Default::default()), Told::default());
     let told = own.door.environment(4000);
     assert_eq!(told["https_proxy"], own.door.proxy(4000));
     assert_eq!(told["NO_PROXY"], "localhost,127.0.0.1,::1");

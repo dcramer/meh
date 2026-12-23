@@ -35,6 +35,8 @@ pub struct ListedModel {
     pub context: Option<u64>,
     #[serde(default)]
     pub sees_images: bool,
+    #[serde(default)]
+    pub trains: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

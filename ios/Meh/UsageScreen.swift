@@ -11,7 +11,7 @@ struct Usage: Codable, Sendable {
         let used: String?
     }
 
-    struct Window: Codable, Sendable {
+    struct Window: Codable, Equatable, Sendable {
         let name: String
         let left: Double?
         let low: Bool
@@ -100,14 +100,7 @@ private struct ProfileCard: View {
                     }
                 }
                 .accessibilityElement(children: .combine)
-                if !profile.windows.isEmpty {
-                    LazyVGrid(
-                        columns: [GridItem(.adaptive(minimum: 130), spacing: 20, alignment: .top)],
-                        alignment: .leading, spacing: 14
-                    ) {
-                        ForEach(profile.windows, id: \.name) { Meter(window: $0) }
-                    }
-                }
+                if !profile.windows.isEmpty { Meters(windows: profile.windows) }
                 if let note = profile.note { quiet(note) }
                 if let used = profile.used { quiet(used) }
             }
@@ -122,6 +115,19 @@ private struct ProfileCard: View {
             .font(.control)
             .foregroundStyle(look.quiet)
             .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+struct Meters: View {
+    let windows: [Usage.Window]
+
+    var body: some View {
+        LazyVGrid(
+            columns: [GridItem(.adaptive(minimum: 130), spacing: 20, alignment: .top)],
+            alignment: .leading, spacing: 14
+        ) {
+            ForEach(windows, id: \.name) { Meter(window: $0) }
+        }
     }
 }
 

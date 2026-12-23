@@ -1,8 +1,8 @@
 use super::*;
 use crate::{
     gateway::{
-        bench::{Bench, Laptop, on_the_internet},
-        shared::access::Caller,
+        bench::{Bench, Laptop, on_the_internet, summary},
+        shared::{access::Caller, threads::Turned},
     },
     internet::Internet,
 };
@@ -12,15 +12,24 @@ use axum::{
     response::{IntoResponse as _, Response},
 };
 use meh_link::api::{
+    Listed,
     profiles::{AddProfile, ProfileSource, RemoveProfile},
     provider_keys::{CreditLeft, GetKeysCredit, Price, TurnKeysAgent, TurnKeysModels},
 };
-use meh_testing::soon;
+use meh_proto::{
+    extension::Api,
+    id::{DeviceId, ProjectId, ThreadId},
+};
+use meh_testing::{soon, until};
 use serde_json::json;
 use std::sync::{Arc, Mutex};
+use tokio::sync::oneshot;
 
 const PROVIDER: &str = "openrouter";
 const KEY: &str = "sk-or-one-4f2a";
+const GO: &str = "opencode-go";
+const GOS_KEY: &str = "sk-go-one-7b3e";
+const GOS_USAGE: &str = "opencode.ai/inference/go/v1/usage";
 const CLAUDE: Harness = Harness::ClaudeCode;
 
 fn pi() -> Harness {
@@ -30,6 +39,9 @@ fn pi() -> Harness {
 #[derive(Clone, Default)]
 struct Pretend {
     is_down: Arc<Mutex<bool>>,
+    used: Arc<Mutex<u32>>,
+    unsaid: Arc<Mutex<Vec<&'static str>>>,
+    holds: Arc<Mutex<Option<oneshot::Receiver<()>>>>,
     asked: Arc<Mutex<Vec<String>>>,
 }
 
@@ -68,10 +80,25 @@ impl Pretend {
         }
         let key = request.headers().get("authorization");
         let is_known = key.is_some_and(|key| key.to_str().unwrap().starts_with("Bearer sk-or-"));
+        let is_gos = key.is_some_and(|key| key.to_str().unwrap().starts_with("Bearer sk-go-"));
         match &*to {
             "openrouter.ai/api/v1/key" if !is_known => Status::UNAUTHORIZED.into_response(),
             "openrouter.ai/api/v1/key" => {
                 axum::Json(json!({"data": {"limit_remaining": 38.2}})).into_response()
+            }
+            GOS_USAGE if !is_gos => Status::UNAUTHORIZED.into_response(),
+            GOS_USAGE => {
+                let window = |percent: u32| json!({"status": "ok", "percent": percent, "resetsAt": "2099-01-01T00:00:00Z"});
+                let (used, none) = (window(*self.used.lock().unwrap()), window(0));
+                let mut usage = json!({"rolling": used, "weekly": none, "monthly": none});
+                for window in &*self.unsaid.lock().unwrap() {
+                    usage.as_object_mut().unwrap().remove(*window);
+                }
+                let holds = self.holds.lock().unwrap().take();
+                if let Some(holds) = holds {
+                    holds.await.unwrap();
+                }
+                axum::Json(json!({"usage": usage})).into_response()
             }
             "openrouter.ai/api/v1/models" => axum::Json(list()).into_response(),
             _ => Status::NOT_FOUND.into_response(),
@@ -125,6 +152,38 @@ impl Office {
             name: name.map(str::to_owned),
             agents: agents.into(),
         };
+        self.adds_from(id, from).await
+    }
+
+    async fn adds_gos(&self, id: ProfileId, key: &str) -> Result<ProfileId> {
+        let from = ProfileSource::Provider {
+            provider: GO.into(),
+            key: Hidden(key.into()),
+            name: None,
+            agents: [].into(),
+        };
+        self.adds_from(id, from).await
+    }
+
+    async fn sees_used(&self, percent: f64) {
+        let index = || self.bench.gateway.index();
+        let all_say = |index: &Index| {
+            let key = index.state.keys.keys().next().unwrap();
+            index.state.paid_with(*key).all(|(id, _)| {
+                let its = index.quotas.get(id).into_iter().flatten();
+                let mut its = its.filter(|its| its.window == "5-hour");
+                its.next().is_some_and(|its| its.used_percent == percent)
+            })
+        };
+        until(async || all_say(&index()), |is| *is).await;
+    }
+
+    fn times_asked_for_limits(&self) -> usize {
+        let asked = self.pretend.asked.lock().unwrap();
+        asked.iter().filter(|to| **to == GOS_USAGE).count()
+    }
+
+    async fn adds_from(&self, id: ProfileId, from: ProfileSource) -> Result<ProfileId> {
         let group = None;
         let asked = AddProfile { id, group, from };
         let gateway = self.bench.gateway.clone();
@@ -377,6 +436,215 @@ async fn whats_left_on_a_replaced_key_is_never_shown_for_the_new_one() {
     assert!(!knows);
 }
 
+fn a_turn_ended(on: DeviceId, profile: ProfileId) -> Turned {
+    let now = Listed::new(on, ProjectId::made_at(1), summary(profile));
+    let mut before = now.clone();
+    before.status.is_running = true;
+    Turned {
+        thread: ThreadId::made_at(1),
+        before: Some(before),
+        now,
+    }
+}
+
+#[tokio::test]
+async fn a_plans_limits_are_the_same_for_all_its_agents_and_read_again_after_a_turn() {
+    let office = Office::new().await;
+    let id = ProfileId::made_at(1);
+    *office.pretend.used.lock().unwrap() = 10;
+    office.adds_gos(id, GOS_KEY).await.unwrap();
+    office.sees_used(10.0).await;
+    let settings = office.settings();
+    assert_eq!(settings.paid_with(office.key()).count(), 3);
+    assert!(!settings.pays_per_use(&settings.profiles[&id]));
+
+    *office.pretend.used.lock().unwrap() = 25;
+    let (gateway, key) = (&office.bench.gateway, office.key());
+    let before = office.times_asked_for_limits();
+    let turns = [a_turn_ended(office.laptop.id, id)];
+    gateway.with(|core| limits::threads_changed(&mut core.view(), &turns));
+    assert_eq!(
+        office.times_asked_for_limits(),
+        before,
+        "once a minute at most"
+    );
+    gateway.with(|core| {
+        let mut view = core.view();
+        let asked = &mut view.mine_mut::<Agents>().limits_asked;
+        asked.get_mut(&key).unwrap().last_ms = Some(0);
+        limits::threads_changed(&mut view, &turns);
+    });
+    office.sees_used(25.0).await;
+
+    *office.pretend.used.lock().unwrap() = 0;
+    office.adds_gos(id, "sk-go-new-9c1d").await.unwrap();
+    office.sees_used(0.0).await;
+}
+
+#[tokio::test]
+async fn a_turn_that_ends_while_limits_are_read_has_them_read_once_more() {
+    let office = Office::new().await;
+    let id = ProfileId::made_at(1);
+    *office.pretend.used.lock().unwrap() = 10;
+    office.adds_gos(id, GOS_KEY).await.unwrap();
+    office.sees_used(10.0).await;
+    let (key, turns) = (office.key(), [a_turn_ended(office.laptop.id, id)]);
+    let ends_a_turn_later = || {
+        office.bench.gateway.with(|core| {
+            let mut view = core.view();
+            let asked = &mut view.mine_mut::<Agents>().limits_asked;
+            asked.get_mut(&key).unwrap().last_ms = Some(0);
+            limits::threads_changed(&mut view, &turns);
+        });
+    };
+    let before = office.times_asked_for_limits();
+    let (goes_on, holds) = oneshot::channel();
+    *office.pretend.holds.lock().unwrap() = Some(holds);
+    ends_a_turn_later();
+    until(async || office.times_asked_for_limits(), |is| *is > before).await;
+    *office.pretend.used.lock().unwrap() = 25;
+    ends_a_turn_later();
+    goes_on.send(()).unwrap();
+    office.sees_used(25.0).await;
+}
+
+#[tokio::test]
+async fn what_a_provider_says_is_left_replaces_all_it_said_before() {
+    let office = Office::new().await;
+    let id = ProfileId::made_at(1);
+    office.adds_gos(id, GOS_KEY).await.unwrap();
+    office.sees_used(0.0).await;
+    let (gateway, key) = (&office.bench.gateway, office.key());
+    let windows = || {
+        let index = gateway.index();
+        let its = index.quotas[&id].iter().map(|its| its.window.clone());
+        its.collect::<Vec<_>>()
+    };
+    assert_eq!(windows(), ["5-hour", "week", "month"]);
+
+    *office.pretend.unsaid.lock().unwrap() = vec!["weekly"];
+    soon(limits::look(gateway.clone(), key)).await.unwrap();
+    assert_eq!(windows(), ["5-hour", "month"]);
+
+    *office.pretend.unsaid.lock().unwrap() = vec!["rolling", "weekly", "monthly"];
+    let said = soon(limits::look(gateway.clone(), key)).await.unwrap_err();
+    assert_eq!(said.why.words, "OpenCode Go didn't say what's left");
+    assert_eq!(windows(), ["5-hour", "month"]);
+}
+
+#[tokio::test]
+async fn a_key_without_the_plan_is_refused() {
+    let office = Office::new().await;
+    let id = ProfileId::made_at(1);
+    let refused = office.adds_gos(id, "sk-another").await.unwrap_err();
+    assert_eq!(refused.to_string(), "OpenCode Go doesn't take that key");
+}
+
+fn reads(office: &Office, provider: &str, data: Value) -> Vec<ListedModel> {
+    let (provider, _) = provider_of(&office.settings(), provider).unwrap();
+    super::listed::read(&provider, &json!({"data": data}), 1_797_900_000_000)
+}
+
+#[tokio::test]
+async fn vercels_models_are_read_as_it_lists_them() {
+    let office = Office::new().await;
+    let one = |id: &str, also: Value| {
+        let mut its = json!({
+            "id": id, "name": "Claude Opus 5.6", "type": "language",
+            "created": 1_755_815_280, "released": 1_797_811_200, "context_window": 1_000_000,
+            "modalities": {"input": ["text", "image", "pdf"], "output": ["text"]},
+            "supported_parameters": ["max_tokens", "tools"],
+            "reasoning_options": [
+                {"type": "toggle"},
+                {"type": "effort", "values": ["none", "low", "high"]},
+            ],
+            "pricing": {"input": "0.000004", "output": "0.00002", "web_search": "10"},
+        });
+        let also = also.as_object().unwrap().clone();
+        its.as_object_mut().unwrap().extend(also);
+        its
+    };
+    let read = reads(
+        &office,
+        "vercel",
+        json!([
+            one("anthropic/claude-opus-5.6", json!({})),
+            one("anthropic/claude-opus-5.6-batch", json!({})),
+            one("google/veo", json!({"type": "video"})),
+            one("acme/gone", json!({"deprecated_at": 1_797_800_000_000_u64})),
+        ]),
+    );
+    let expected = ListedModel {
+        id: "anthropic/claude-opus-5.6".to_owned(),
+        name: "Claude Opus 5.6".to_owned(),
+        maker: Some("anthropic".to_owned()),
+        efforts: vec!["low".to_owned(), "high".to_owned()],
+        apis: [Api::Messages, Api::Responses].into(),
+        price: Some(Price {
+            micros_in: 4_000_000,
+            micros_out: 20_000_000,
+        }),
+        came_ms: Some(1_797_811_200_000),
+        context: Some(1_000_000),
+        sees_images: true,
+        ..ListedModel::default()
+    };
+    assert_eq!(read, [expected]);
+}
+
+#[tokio::test]
+async fn opencodes_models_are_read_with_the_apis_each_one_has() {
+    let office = Office::new().await;
+    let at = "https://opencode.ai/inference/go";
+    let one = |id: &str, canonical: &str, api: Value| {
+        json!({
+            "id": id, "name": id, "canonical_id": canonical, "type": "chat", "created": 1,
+            "release_date": "2026-10-07", "limit": {"context": 1_000_000},
+            "modalities": {"input": ["text", "image/png"], "output": ["text"]},
+            "capabilities": {
+                "tools": {"supported": true},
+                "reasoning": {"default": {"type": "effort", "value": "max"}, "effort": ["low", "max"]},
+            },
+            "cost": {"text": {"input": {"price": 0.1}}}, "api": api, "go": {"training": false},
+        })
+    };
+    let messages = json!({"messages": {"base_url": format!("{at}/anthropic/v1")}});
+    let elsewhere = json!({"messages": {"base_url": "https://acme.dev/anthropic/v1"}});
+    let chat = json!({"chat-completions": {"base_url": format!("{at}/openai/v1")}});
+    let mut stealth = one("iceman", "", chat.clone());
+    stealth["canonical_id"] = Value::Null;
+    stealth["go"]["training"] = json!(true);
+    let mut without_tools = one("plain", "acme/plain", chat);
+    without_tools["capabilities"]["tools"]["supported"] = json!(false);
+    let read = reads(
+        &office,
+        GO,
+        json!([
+            one("claude-haiku-5-5", "anthropic/claude-haiku-5-5", messages),
+            one("odd", "acme/odd", elsewhere),
+            stealth,
+            without_tools,
+        ]),
+    );
+    let said = read.iter().map(|its| {
+        assert!(its.sees_images && its.price.is_none());
+        assert_eq!(its.came_ms, Some(1_791_331_200_000));
+        assert_eq!(its.default_effort.as_deref(), Some("max"));
+        let apis: Vec<_> = its.apis.iter().copied().collect();
+        (&*its.id, its.maker.as_deref(), apis, its.trains)
+    });
+    let expected = [
+        (
+            "claude-haiku-5-5",
+            Some("anthropic"),
+            vec![Api::Messages],
+            false,
+        ),
+        ("iceman", None, vec![Api::ChatCompletions], true),
+    ];
+    assert_eq!(said.collect::<Vec<_>>(), expected);
+}
+
 #[tokio::test]
 async fn a_name_is_one_line_and_not_too_long() {
     let office = Office::new().await;
@@ -405,7 +673,7 @@ async fn a_provider_cant_fill_the_gateway_with_long_words() {
         listed(&format!("acme/{long}"), "Too long an ID", json!({})),
         listed("acme/two\n", "Two lines", json!({})),
     ]});
-    let read = super::listed::read(&provider, &answer);
+    let read = super::listed::read(&provider, &answer, 0);
     assert_eq!(read.len(), 1);
     assert!(serde_json::to_string(&read).unwrap().len() < 2000);
 }

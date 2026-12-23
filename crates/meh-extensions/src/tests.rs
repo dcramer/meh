@@ -1006,9 +1006,11 @@ fn all_that_meh_ships_and_every_example_can_be_kept() {
             "own:graph",
             "own:ios-simulator",
             "own:leftovers",
+            "own:opencode-go",
             "own:openrouter",
             "own:pi",
-            "own:sentry"
+            "own:sentry",
+            "own:vercel",
         ]
     );
 }

@@ -164,6 +164,13 @@ impl State {
         its.for_each(|its| its.account = account.clone());
     }
 
+    pub fn pays_per_use(&self, its: &Profile) -> bool {
+        let provider = its.account.provider();
+        let provider = provider.and_then(|id| self.extensions.get(id)?.provider());
+        let has_a_plan = provider.is_some_and(|its| its.limits.is_some());
+        its.account.pays_per_use() && !has_a_plan
+    }
+
     pub fn may_use(&self, agent: Harness, provider: &str) -> bool {
         let provider = self.extensions.get(provider);
         let provider = provider.and_then(|kept| kept.provider());

@@ -14,16 +14,17 @@ pub fn forget(step: &Step, profiles: &[ProfileId]) -> Result<()> {
 }
 
 pub fn quota_read(step: &mut Step, profile: ProfileId, readings: Vec<Reading>) -> Result<()> {
-    if !step.settings().profiles.contains_key(&profile) {
-        return Ok(());
-    }
     let before = step.index().quotas.get(&profile);
     let mut now = before.cloned().unwrap_or_default();
     keep_newest(&mut now, readings);
-    if before == Some(&now) {
+    quota_is(step, profile, now)
+}
+
+pub(super) fn quota_is(step: &mut Step, profile: ProfileId, readings: Vec<Reading>) -> Result<()> {
+    let is_there = step.settings().profiles.contains_key(&profile);
+    if !is_there || step.index().quotas.get(&profile) == Some(&readings) {
         return Ok(());
     }
-    let readings = now;
     store::put_quota(step.tx(), profile, &readings)?;
     step.show(News::Quota { profile, readings });
     Ok(())

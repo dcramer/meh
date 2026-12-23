@@ -6,7 +6,7 @@ use meh_proto::{
     profile::{Account, Harness},
 };
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 const THE_KEY: &str = "${KEY}";
 
@@ -147,6 +147,7 @@ pub struct ToTell<'a> {
     pub address: &'a str,
     pub placeholder: &'a str,
     pub models_file: Option<&'a Path>,
+    pub headers: &'a BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

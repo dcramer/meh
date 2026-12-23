@@ -1,0 +1,34 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "opencode-go",
+  "description": "A monthly plan with models from many makers",
+  "homepage": "https://opencode.ai/go",
+  "extensions": {
+    "tools.meh": {
+      "api": 8,
+      "name": "OpenCode Go",
+      "icon": "opencode-go",
+      "provider": {
+        "apis": {
+          "messages": { "at": "https://opencode.ai/inference/go/anthropic" },
+          "responses": { "at": "https://opencode.ai/inference/go/openai/v1" },
+          "chat_completions": { "at": "https://opencode.ai/inference/go/openai/v1" }
+        },
+        "models": { "at": "https://opencode.ai/inference/go/v1/models" },
+        "check": { "at": "https://opencode.ai/inference/go/v1/usage" },
+        "limits": {
+          "at": "https://opencode.ai/inference/go/v1/usage",
+          "windows": {
+            "5-hour": "/usage/rolling",
+            "week": "/usage/weekly",
+            "month": "/usage/monthly"
+          },
+          "used": "/percent",
+          "resets": "/resetsAt"
+        },
+        "session": "x-opencode-session"
+      }
+    },
+    "tools.meh.display": { "experimental": true }
+  }
+}

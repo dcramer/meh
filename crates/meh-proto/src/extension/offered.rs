@@ -13,10 +13,13 @@ pub struct OfferedModel {
     pub context: Option<u64>,
     #[serde(default)]
     pub sees_images: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maker: Option<String>,
 }
 
 impl OfferedModel {
     pub fn maker(&self) -> Option<&str> {
-        self.id.split_once('/').map(|(maker, _)| maker)
+        let in_its_id = || self.id.split_once('/').map(|(maker, _)| maker);
+        self.maker.as_deref().or_else(in_its_id)
     }
 }

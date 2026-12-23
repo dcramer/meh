@@ -1,11 +1,11 @@
-use crate::todos::service_icon;
+use crate::usage::windows;
 use meh_client::{
     agents::what_turning_off_stops,
     board::Board,
     find::is_many,
     harness::agent_icon,
     known::Showing,
-    now_ms,
+    limits, now_ms,
     provider_keys::{
         self, FamilyRow, ModelRow, Ticked, WHAT_MODELS_ARE_FOR, agents, credit_says, how_many_on,
         models, turning_agent, waits_for_models,
@@ -99,6 +99,7 @@ fn said(board: &Board, shown: &Shown, is_looked_at: bool, now_ms: u64) -> Value 
         "heard": "key",
         "key": key,
         "credit": credit_says(state, key, &shown.credit.seen(is_looked_at)),
+        "limits": limits_of(&board.index, key, now_ms),
         "add_credit": provider_keys::add_credit(state, key),
         "agents": agents.collect::<Vec<_>>(),
         "on": format!("{on} on"),
@@ -130,7 +131,7 @@ fn family(its: &FamilyRow) -> Value {
     };
     json!({
         "name": its.name,
-        "says": (its.on > 0).then(|| format!("{} on", its.on)),
+        "says": (!its.says.is_empty()).then_some(&its.says),
         "ticked": ticked,
         "turns": turns,
         "turns_on": on,
@@ -143,9 +144,19 @@ fn model(its: &ModelRow) -> Value {
     json!({"id": its.id, "name": its.name, "says": its.says, "is_on": its.is_on})
 }
 
-pub fn icon(index: &Index, provider: &str) -> String {
-    let its = provider_keys::provider_icon(&index.state, provider);
-    service_icon(index, &its, "key")
+fn limits_of(index: &Index, key: KeyId, now_ms: u64) -> Option<Value> {
+    let (id, profile) = index.state.paid_with(key).next()?;
+    if index.state.pays_per_use(profile) {
+        return None;
+    }
+    let its = limits::limits(index, *id, &[], now_ms);
+    let windows = windows(&its);
+    let note = windows.is_empty().then_some(its.about);
+    Some(json!({"windows": windows, "note": note}))
+}
+
+pub fn icon(state: &State, provider: &str) -> String {
+    provider_keys::provider_icon(state, provider)
 }
 
 #[cfg(test)]
@@ -156,6 +167,7 @@ mod tests {
         board::Stores,
         mock::{Mock, Pacing, Scenario},
     };
+    use meh_proto::extension::{Kept, Package};
 
     async fn board() -> Board {
         let mock = Mock::new(Scenario::Typical, Pacing::Instant);
@@ -210,6 +222,22 @@ mod tests {
         }
         let said = keys.news(&board, true, 0).expect("the news");
         assert_eq!(said["agents"][1]["is_on"], false);
+    }
+
+    #[tokio::test]
+    async fn a_plans_limits_show_with_its_key_and_one_billed_for_use_has_none() {
+        let mut board = board().await;
+        let key = the_key(&board.index.state);
+        assert_eq!(limits_of(&board.index, key, 0), None);
+
+        let manifest = meh_bundle::manifest("opencode-go");
+        let plan = Kept::without_files(&Package::new(manifest, ""));
+        board.index.beneath(|its| {
+            its.state.extensions.insert("openrouter".to_owned(), plan);
+        });
+        let its = limits_of(&board.index, key, 0).unwrap();
+        assert_eq!(its["note"], "Its limits aren't known yet.");
+        assert_eq!(its["windows"], json!([]));
     }
 
     #[tokio::test]
@@ -272,7 +300,7 @@ mod tests {
     #[tokio::test]
     async fn a_second_key_needs_a_name() {
         let board = board().await;
-        let ways = ways_to_pay(&board.index);
+        let ways = ways_to_pay(&board.index.state);
         let keys = ways["keys"].as_array().unwrap();
         let last = keys.last().unwrap();
         assert_eq!(last["title"], "Add another OpenRouter key");

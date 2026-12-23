@@ -4,6 +4,7 @@ use std::{cmp::Reverse, collections::BTreeSet};
 
 pub const KEY: &str = "ANTHROPIC_AUTH_TOKEN";
 const ADDRESS: &str = "ANTHROPIC_BASE_URL";
+const HEADERS: &str = "ANTHROPIC_CUSTOM_HEADERS";
 const SMALLEST_FIRST: [&str; 4] = ["haiku", "sonnet", "opus", "fable"];
 
 pub fn variables(sign_in: &SignInSpec, picked: Option<&str>) -> Option<Environment> {
@@ -18,7 +19,10 @@ pub fn variables(sign_in: &SignInSpec, picked: Option<&str>) -> Option<Environme
     });
     let way = [(ADDRESS, &its.api), (KEY, &its.key)];
     let way = way.map(|(name, value)| (name.to_owned(), value.clone()));
-    Some(way.into_iter().chain(models).collect())
+    let headers = its.headers.iter();
+    let headers: Vec<_> = headers.map(|(name, is)| format!("{name}: {is}")).collect();
+    let headers = (!headers.is_empty()).then(|| (HEADERS.to_owned(), headers.join("\n")));
+    Some(way.into_iter().chain(models).chain(headers).collect())
 }
 
 fn newest_of<'a>(family: &str, turned_on: &'a BTreeSet<String>) -> Option<&'a str> {
@@ -73,5 +77,22 @@ mod tests {
             assert_eq!(with(&[], none).len(), 2);
         }
         assert_eq!(variables(&SignInSpec::default(), None), None);
+    }
+
+    #[test]
+    fn a_provider_that_wants_a_session_is_told_one() {
+        let provider = ProviderSpec {
+            headers: [("x-acme-session".to_owned(), "a1".to_owned())].into(),
+            ..ProviderSpec::default()
+        };
+        let sign_in = SignInSpec {
+            provider: Some(provider),
+            ..SignInSpec::default()
+        };
+        assert_eq!(
+            variables(&sign_in, None).unwrap()[HEADERS],
+            "x-acme-session: a1"
+        );
+        assert!(!with(&[], None).contains_key(HEADERS));
     }
 }
