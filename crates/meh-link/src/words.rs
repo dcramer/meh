@@ -31,7 +31,8 @@ pub fn sentence(why: &str) -> String {
     let why = why.trim_end_matches('.');
     let end = if why.ends_with(['?', '!']) { "" } else { "." };
     let is_a_host = |word: &str| word.trim_end_matches([',', ':']).contains('.');
-    let is_as_written = |word: &str| word == "meh" || is_a_host(word);
+    let is_a_path = |word: &str| word.contains('/');
+    let is_as_written = |word: &str| word == "meh" || is_a_host(word) || is_a_path(word);
     if why.split(' ').next().is_some_and(is_as_written) {
         return format!("{why}{end}");
     }
@@ -49,6 +50,7 @@ mod tests {
     fn a_reason_reads_as_a_sentence_and_a_name_stays_as_its_written() {
         assert_eq!(sentence("sign in again"), "Sign in again.");
         assert_eq!(sentence("It ended. Why?"), "It ended. Why?");
+        assert_eq!(sentence("art/gone isn't there"), "art/gone isn't there.");
         assert_eq!(
             sentence("us.acme.dev answered 503"),
             "us.acme.dev answered 503."
