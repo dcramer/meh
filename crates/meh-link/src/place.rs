@@ -530,10 +530,10 @@ pub fn pick(
     model: Option<&str>,
     on: &Where,
 ) -> Result<DeviceId, NotPlaced> {
-    pick_signed_in(index, (project, Wanted::AS_PICKED), profile, model, on)
+    pick_in(index, (project, Wanted::AS_PICKED), profile, model, on)
 }
 
-pub fn pick_signed_in(
+pub fn pick_in(
     index: &Index,
     project: (ProjectId, Wanted),
     profile: ProfileId,
@@ -550,10 +550,10 @@ pub fn pick_or_wait_for_a_sign_in(
     model: Option<&str>,
     on: &Where,
 ) -> Result<DeviceId, NotPlaced> {
-    pick_to_live_in(index, (project, Wanted::AS_PICKED), profile, model, on)
+    pick_in_or_wait_for_a_sign_in(index, (project, Wanted::AS_PICKED), profile, model, on)
 }
 
-pub fn pick_to_live_in(
+pub fn pick_in_or_wait_for_a_sign_in(
     index: &Index,
     project: (ProjectId, Wanted),
     profile: ProfileId,
@@ -1374,7 +1374,7 @@ mod tests {
 
         let sandboxed = (bench.project, Wanted::Exactly(HabitatKind::Sandbox));
         let anywhere = Where::Anywhere;
-        let picked = pick_signed_in(&bench.index, sandboxed, claude, None, &anywhere);
+        let picked = pick_in(&bench.index, sandboxed, claude, None, &anywhere);
         assert_eq!(picked, Ok(linux), "the Mac can't run one");
         for id in [mac, linux] {
             bench.info(id).online = false;

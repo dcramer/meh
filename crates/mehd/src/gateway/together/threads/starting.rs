@@ -90,7 +90,7 @@ fn places(
             (device, habitat_on(device))
         }
         None => {
-            let picked = place::pick_to_live_in(
+            let picked = place::pick_in_or_wait_for_a_sign_in(
                 index,
                 (start.project, wanted),
                 start.profile,
@@ -287,7 +287,7 @@ fn picks(view: &View, start: &StartThread) -> std::result::Result<DeviceId, NotP
     let model = Some(&*start.choice.model);
     let wanted = wanted(view, start).map_err(|error| error.to_string())?;
     let project = (project, wanted);
-    place::pick_to_live_in(view.index(), project, profile, model, &start.on)
+    place::pick_in_or_wait_for_a_sign_in(view.index(), project, profile, model, &start.on)
 }
 
 fn could_be(start: &StartThread, id: DeviceId) -> bool {

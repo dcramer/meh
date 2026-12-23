@@ -454,9 +454,9 @@ pub fn signs_in_on(
     on: &Where,
 ) -> Result<Option<DeviceId>, String> {
     let model = Some(model);
-    match place::pick_signed_in(index, project, profile, model, on) {
+    match place::pick_in(index, project, profile, model, on) {
         Err(why) if !why.may_be_later() => {
-            let waits = place::pick_to_live_in(index, project, profile, model, on);
+            let waits = place::pick_in_or_wait_for_a_sign_in(index, project, profile, model, on);
             waits.map(Some).map_err(|_| sentence(&why.words))
         }
         _ => Ok(None),
