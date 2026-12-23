@@ -284,7 +284,7 @@ async fn it_goes_when_you_sign_out_or_remove_the_extension() {
     let asked = SignOut {
         connector: shop.whose,
     };
-    let out = sign_out(gateway.clone(), shop.office.caller(), asked);
+    let out = sign_out(gateway.clone(), shop.office.caller(), asked, |_, _| ());
     assert!(meh_testing::soon(out).await.unwrap().may_still_be_live);
     assert!(!shop.holds() && shop.rows().is_empty());
 
@@ -431,7 +431,12 @@ async fn an_older_meh_leaves_that_you_signed_out_and_what_may_still_be_live() {
     shop.signs_in().await;
     let connector = shop.whose;
     let gateway = shop.office.bench.gateway.clone();
-    let out = sign_out(gateway, shop.office.caller(), SignOut { connector });
+    let out = sign_out(
+        gateway,
+        shop.office.caller(),
+        SignOut { connector },
+        |_, _| (),
+    );
     assert!(meh_testing::soon(out).await.unwrap().may_still_be_live);
     let kinds: Vec<String> = {
         let database = shop.database();

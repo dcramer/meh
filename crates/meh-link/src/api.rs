@@ -411,6 +411,11 @@ pub struct ConnectorSignIn {
 }
 
 impl Index {
+    pub fn lacks_its_sign_in(&self, whose: crate::shared::Whose) -> bool {
+        let is_signed_in = |id| self.sign_ins.contains_key(&id);
+        self.state.signs_in(whose) && !whose.connector().is_some_and(is_signed_in)
+    }
+
     pub fn skills_to_review(&self, repository: &str) -> impl Iterator<Item = &String> {
         let picked = self.state.skills.get(repository).map(|its| &its.picked);
         let changed = self.skills.get(repository).map(|its| its.changed.iter());

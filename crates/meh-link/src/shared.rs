@@ -92,6 +92,7 @@ impl State {
         }
         self.make_room_for_chats(now_ms);
         self.share_connectors();
+        self.settle_skills_set_aside();
         self.settle_asked_skills();
     }
 
@@ -549,6 +550,12 @@ pub struct State {
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub agreed_skills: AgreedSkills,
+    #[serde(
+        default,
+        deserialize_with = "in_an_app::known",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub skills_set_aside: AgreedSkills,
     #[serde(
         default,
         deserialize_with = "in_an_app::known",

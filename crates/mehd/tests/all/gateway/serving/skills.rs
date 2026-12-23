@@ -4,7 +4,7 @@ use meh_link::{
         ConnectorSkill, Difference, GetConnectorSkill, GetConnectorSkillFile, SkillToReview,
         Standing, TurnConnectorSkill,
     },
-    api::connectors::RemoveConnector,
+    api::connectors::{ChangeConnector, RemoveConnector},
     api::skills::{GetProjectSkills, On},
     api::todos::What,
     shared::{SkillsFrom, Where, Whose},
@@ -567,6 +567,27 @@ async fn what_a_connector_brings_is_offered_and_goes_as_soon_as_the_gateway_says
     bench.turns(tracker, URI, its.sum).await;
     assert_eq!(offered(&bench, true).await, (triage(), nothing()));
     let connector = tracker;
+    let wants_a_sign_in = |wants_one| {
+        let mut server = bench.service.server();
+        if let McpServer::Http { sign_in, .. } = &mut server {
+            *sign_in = wants_one;
+        }
+        ChangeConnector { connector, server }
+    };
+    let thread = bench.remote.start("One").await;
+    bench.gets(thread, &[]).await;
+    app.ask(wants_a_sign_in(true)).await.unwrap();
+    bench.device_has(tracker, false).await;
+    assert_eq!(offered(&bench, false).await, (nothing(), nothing()));
+    for files in [&[][..], &["SKILL.md"]] {
+        let said = bench.doesnt_get(thread, files).await;
+        assert!(said.contains("the person signs in to Tracker"), "{said}");
+    }
+    assert!(!bench.finds(thread, json!({})).await.contains("triage"));
+    app.ask(wants_a_sign_in(false)).await.unwrap();
+    bench.device_has(tracker, true).await;
+    assert_eq!(offered(&bench, false).await, (triage(), nothing()));
+    bench.gets(thread, &[]).await;
     app.ask(RemoveConnector { connector }).await.unwrap();
     assert_eq!(offered(&bench, false).await, (nothing(), nothing()));
     bench.remote.link.abort();

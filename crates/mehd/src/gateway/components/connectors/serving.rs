@@ -42,7 +42,7 @@ use tokio::{
 use tracing::Instrument;
 
 const CALLS_AT_ONCE: usize = 32;
-const BYTES_AT_ONCE: usize = 64 * 1024 * 1024;
+pub(super) const BYTES_AT_ONCE: usize = 64 * 1024 * 1024;
 const LOOKED_UP_WITHIN: Duration = Duration::from_secs(30);
 const LONGEST_LOOK: Duration = Duration::from_secs(2 * 60);
 const MOST_LOOKS: usize = 2;
@@ -82,13 +82,23 @@ impl PartialEq for Live {
     }
 }
 
-struct Connected {
+pub(super) struct Connected {
     secrets: BTreeMap<String, String>,
     sign_in: Option<u64>,
     client: Arc<Client>,
 }
 
-struct EndsIfLeft(Option<Connected>);
+pub(super) struct EndsIfLeft(Option<Connected>);
+
+impl EndsIfLeft {
+    pub(super) fn without_an_account(client: Arc<Client>) -> Self {
+        Self(Some(Connected {
+            secrets: BTreeMap::new(),
+            sign_in: None,
+            client,
+        }))
+    }
+}
 
 impl Drop for EndsIfLeft {
     fn drop(&mut self) {
@@ -303,7 +313,7 @@ fn knows(gateway: &Gateway, serving: &Serving, change: impl FnOnce(&mut Known)) 
     });
 }
 
-fn now_known(step: &mut Step, serving: &Serving, now: Known) -> Result<()> {
+pub(super) fn now_known(step: &mut Step, serving: &Serving, now: Known) -> Result<()> {
     let key = serving.key();
     let its = serving.whose().and_then(|id| of(step.settings(), id));
     if its.is_none_or(|its| its.key() != key) {

@@ -97,7 +97,7 @@ pub async fn sign_out(
     _: SignOutOfGitHub,
 ) -> Result<SignedOutOfGitHub> {
     let connector = whose();
-    let left = sign_ins::sign_out(gateway, caller, SignOut { connector }).await?;
+    let left = sign_ins::sign_out(gateway, caller, SignOut { connector }, |_, _| ()).await?;
     Ok(SignedOutOfGitHub {
         may_still_be_live: left.may_still_be_live,
     })

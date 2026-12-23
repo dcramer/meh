@@ -140,6 +140,7 @@ impl State {
     pub fn remove_connector(&mut self, id: ConnectorId) {
         self.connectors.remove(&id);
         self.agreed_skills.remove(&id.into());
+        self.skills_set_aside.remove(&id.into());
     }
 
     pub fn installation(&self, id: &str) -> Option<String> {

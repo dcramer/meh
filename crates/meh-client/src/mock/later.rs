@@ -199,6 +199,7 @@ fn index_with_everything() -> Index {
         }),
     );
     all["drawings"] = json!({"X": "A1"});
+    all["state"]["skills_set_aside"] = json!({"coverage": {"X": {"name": "X"}}});
     all["state"]["asked_skills"] = json!({"acme/skills": {"X": {"at_ms": 1}}});
     all["state"]["extensions_used_in"] = json!({"coverage": {"chats": false}});
     all["state"]["keys"] = json!({key: {"models": ["X"], "off": [profile]}});
@@ -266,6 +267,7 @@ fn index_with_everything() -> Index {
             destinations,
             skills,
             agreed_skills,
+            skills_set_aside,
             asked_skills,
             newer_commands,
             install;

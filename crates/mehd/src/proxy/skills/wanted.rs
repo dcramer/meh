@@ -64,6 +64,10 @@ fn said(asked: &str, is: SkillIs) -> String {
              on in Settings"
         ),
         SkillIs::OutOfReach { why } => format!("couldn't look for {asked}: {why}. Try again later"),
+        SkillIs::SignedOut { connector } => format!(
+            "{asked} can't be used until the person signs in to {connector} in Settings, under \
+             Connectors. Tell them, and carry on without it if you can"
+        ),
         SkillIs::NotThere | SkillIs::LookThere { .. } => {
             format!("there's no skill called {asked}")
         }

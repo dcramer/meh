@@ -3,7 +3,7 @@ use crate::{
     adapter::skills::{BY_ITSELF, IN_A_PLUGIN},
     connectors::{
         Serving,
-        given::{Given, given, without_a_number},
+        given::{Given, given, labelled, without_a_number},
     },
     desk::Desk,
     harness::on_device,
@@ -158,7 +158,11 @@ pub(super) fn is_a_stand_in(skill: &Skill) -> bool {
 }
 
 pub(super) fn folder_of(serving: &Serving) -> String {
-    let sum = sum_of(serving.leads().as_bytes());
+    let leads = serving.leads();
+    let sum = match serving.signs_in() {
+        true => sum_of(format!("{leads} signed in").as_bytes()),
+        false => sum_of(leads.as_bytes()),
+    };
     format!("{}-{}", as_agents_know(&serving.name), &sum[..SUM])
 }
 
@@ -172,6 +176,38 @@ fn put_stand_ins(all: &[&Offered], label: &str, sum: &str, folder: &Path) -> io:
     }
     let about = format!("Skills from {}", all[0].from());
     make_a_plugin(folder, label, &about, sum)
+}
+
+fn first_of_each_name(mut all: Vec<Offered>) -> Vec<Offered> {
+    let mut names = BTreeSet::new();
+    all.retain(|its| names.insert(its.called()));
+    all
+}
+
+fn offered_as(all: Vec<Offered>, connectors: &BTreeSet<String>, name: &str) -> Option<Offered> {
+    let sought = Sought::from(name);
+    let of_one_repository = sought.source.is_some_and(|source| source.contains('/'));
+    let source = sought.source.filter(|_| !of_one_repository).map(pack_name);
+    let connector = source.filter(|source| connectors.contains(source));
+    if of_one_repository || matches!(sought.which, Which::Address(_)) {
+        let is_from = |its: &Offered| connector.as_ref().is_none_or(|label| its.label() == *label);
+        let mut its = all
+            .into_iter()
+            .filter(|its| its.is_exactly(sought) && is_from(its));
+        return its.next().filter(|_| its.next().is_none());
+    }
+    let mut all = first_of_each_name(all);
+    let shown: Vec<_> = all.iter().map(Offered::shown).collect();
+    let its = called(name, &shown).map(|its| its.name.clone());
+    let as_elsewhere = || {
+        let mut its = all.iter().filter(|its| its.is_called_so_elsewhere(name));
+        its.next()
+            .filter(|_| connector.is_none() && its.next().is_none())
+            .map(Offered::called)
+    };
+    let its = its.or_else(as_elsewhere)?;
+    let at = all.iter().position(|offered| offered.called() == its)?;
+    Some(all.swap_remove(at))
 }
 
 impl Desk {
@@ -205,32 +241,13 @@ impl Desk {
     }
 
     pub fn skills_offered(&self, project: ProjectId) -> Vec<Offered> {
-        let mut names = BTreeSet::new();
-        let mut all = self.every_skill_offered(project);
-        all.retain(|its| names.insert(its.called()));
-        all
+        first_of_each_name(self.every_skill_offered(project))
     }
 
     pub fn skill_offered_as(&self, project: ProjectId, name: &str) -> Option<Offered> {
-        let sought = Sought::from(name);
-        let of_one_repository = sought.source.is_some_and(|source| source.contains('/'));
-        if of_one_repository || matches!(sought.which, Which::Address(_)) {
-            let all = self.every_skill_offered(project).into_iter();
-            let mut its = all.filter(|its| its.is_exactly(sought));
-            return its.next().filter(|_| its.next().is_none());
-        }
-        let mut all = self.skills_offered(project);
-        let shown: Vec<_> = all.iter().map(Offered::shown).collect();
-        let its = called(name, &shown).map(|its| its.name.clone());
-        let as_elsewhere = || {
-            let mut its = all.iter().filter(|its| its.is_called_so_elsewhere(name));
-            its.next()
-                .filter(|_| its.next().is_none())
-                .map(Offered::called)
-        };
-        let its = its.or_else(as_elsewhere)?;
-        let at = all.iter().position(|offered| offered.called() == its)?;
-        Some(all.swap_remove(at))
+        let connectors = labelled(&self.state(), project, &self.plugins(project));
+        let labels = connectors.into_iter().map(|its| its.label).collect();
+        offered_as(self.every_skill_offered(project), &labels, name)
     }
 
     pub(super) async fn skill_stand_ins(&self, project: ProjectId) -> Vec<Result<PathBuf, String>> {
@@ -326,6 +343,26 @@ mod tests {
                 ..AgreedSkill::default()
             },
         }))
+    }
+
+    #[test]
+    fn a_name_never_leads_to_another_connector_than_the_one_thats_called_so() {
+        let its = || match of_a_connector() {
+            Offered::Connector(mut its) => {
+                its.label = "sentry-mcp".into();
+                Offered::Connector(its)
+            }
+            other => other,
+        };
+        let finds = |connectors: &[&str], name: &str| {
+            let connectors = connectors.iter().map(|it| (*it).to_owned()).collect();
+            offered_as(vec![its()], &connectors, name).is_some()
+        };
+        for name in ["sentry:debug-issue", "sentry:skill://debug-issue/SKILL.md"] {
+            assert!(finds(&["sentry-mcp"], name), "it's called so elsewhere");
+            assert!(!finds(&["sentry", "sentry-mcp"], name), "{name}");
+        }
+        assert!(finds(&["sentry", "sentry-mcp"], "sentry-mcp:debug-issue"));
     }
 
     fn of_a_repository() -> Offered {

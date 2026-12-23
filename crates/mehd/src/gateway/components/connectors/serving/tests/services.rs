@@ -411,7 +411,7 @@ async fn a_running_call_ends_when_its_off_signed_out_or_removed() {
     let slow = shop.calls_slowly().await;
     let connector = shop.whose;
     let out = SignOut { connector };
-    sign_ins::sign_out(shop.gateway(), shop.caller(), out)
+    sign_ins::sign_out(shop.gateway(), shop.caller(), out, |_, _| ())
         .await
         .unwrap();
     let refused = "sign in to acme in Settings, under Extensions";
@@ -526,7 +526,7 @@ async fn a_token_that_its_server_repeats_is_taken_out_of_every_answer() {
 
     let connector = shop.whose;
     let out = SignOut { connector };
-    let out = sign_ins::sign_out(shop.gateway(), shop.caller(), out);
+    let out = sign_ins::sign_out(shop.gateway(), shop.caller(), out, |_, _| ());
     out.await.unwrap();
     let tools = GetConnectorTools { connector };
     let tools = get_connector_tools(shop.gateway(), shop.caller(), tools).await;

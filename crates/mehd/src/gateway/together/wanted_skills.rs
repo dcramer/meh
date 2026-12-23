@@ -40,6 +40,7 @@ struct Connector {
     source: String,
     serving: Serving,
     whose: Whose,
+    is_signed_out: bool,
 }
 
 struct There {
@@ -98,12 +99,13 @@ impl There {
         let connectors = connectors.into_iter().filter_map(|its| {
             Some(Connector {
                 whose: its.serving.whose()?,
+                is_signed_out: index.lacks_its_sign_in(its.serving.whose()?),
                 source: its.label,
                 serving: its.serving,
             })
         });
         let connectors: Vec<_> = connectors.collect();
-        for Connector { source, whose, .. } in &connectors {
+        for Connector { source, whose, .. } in connectors.iter().filter(|its| !its.is_signed_out) {
             let its = skills_of(index, *whose).iter().map(|its| Skill {
                 name: format!("{source}:{}", its.name),
                 source: source.clone(),
@@ -147,6 +149,7 @@ impl There {
         match (which, source) {
             (Which::Address(uri), _) if !is_an_address(uri) => Found::Is(SkillIs::NotThere),
             (Which::Address(uri), source) => match self.connector_of(source, uri) {
+                Ok(connector) if connector.is_signed_out => Found::Is(connector.wants_a_sign_in()),
                 Ok(connector) => self.at(connector, uri, asked.was_found),
                 Err(is) => Found::Is(is),
             },
@@ -159,12 +162,27 @@ impl There {
         }
     }
 
+    fn has_exactly(&self, source: &str) -> bool {
+        let source = pack_name(source);
+        self.connectors.iter().any(|its| its.source == source)
+    }
+
     fn called(&self, source: &str, name: &str) -> Found {
+        let signed_out = those_with(source, &self.connectors, |its| &its.source);
+        let signed_out = only(signed_out).filter(|its| its.is_signed_out);
+        let is_exact = |its: &&Connector| its.source == pack_name(source);
+        if let Some(its) = signed_out.filter(is_exact) {
+            return Found::Is(its.wants_a_sign_in());
+        }
         let repository = SkillsFrom::Repository(source.to_ascii_lowercase());
         let its: Vec<_> = match source.contains('/') {
             true => {
                 let its = self.skills.iter();
                 its.filter(|its| its.from == repository).collect()
+            }
+            false if self.has_exactly(source) => {
+                let its = self.skills.iter();
+                its.filter(|its| its.source == pack_name(source)).collect()
             }
             false => those_with(source, &self.skills, |its| &its.source).collect(),
         };
@@ -174,6 +192,7 @@ impl There {
             .collect();
         match its[..] {
             [only] => only.found(),
+            [] => Found::Is(signed_out.map_or(SkillIs::NotThere, Connector::wants_a_sign_in)),
             _ => Found::Is(one_of(its.into_iter())),
         }
     }
@@ -228,6 +247,13 @@ impl There {
                 uri: uri.to_owned(),
             }),
         }
+    }
+}
+
+impl Connector {
+    fn wants_a_sign_in(&self) -> SkillIs {
+        let connector = self.serving.name.clone();
+        SkillIs::SignedOut { connector }
     }
 }
 

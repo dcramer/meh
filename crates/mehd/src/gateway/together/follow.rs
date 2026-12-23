@@ -9,6 +9,7 @@ use meh_link::{
     place,
 };
 use meh_proto::id::DeviceId;
+use std::collections::BTreeSet;
 
 pub fn who_is_out(view: &mut View) -> Vec<DeviceId> {
     view.ends_for_who_is_out();
@@ -18,7 +19,8 @@ pub fn who_is_out(view: &mut View) -> Vec<DeviceId> {
 }
 
 pub fn tell_settings(view: &mut View, workers: Vec<DeviceId>) {
-    let state = extensions::with_files(view, view.index().state.clone());
+    let mut state = extensions::with_files(view, view.index().state.clone());
+    state.leave_out_skills_that_need_a_sign_in(|whose| sign_ins::of(view, whose).is_some());
     let hears_it_after_hello = |view: &View, worker| {
         !view.has_said_hello(worker) && place::is_chosen_by_what_it_says(view.index(), worker)
     };
@@ -95,8 +97,17 @@ pub fn follow(view: &mut View) {
 }
 
 pub fn sign_ins(view: &mut View) {
+    let signed_in = |view: &View| -> BTreeSet<_> {
+        let all = view.index().sign_ins.keys();
+        all.copied().collect()
+    };
+    let before = signed_in(view);
     sign_ins::follow(view);
     connectors::follow(view);
+    if signed_in(view) != before {
+        let linked = view.linked();
+        tell_settings(view, linked);
+    }
 }
 
 pub fn github(view: &mut View) {

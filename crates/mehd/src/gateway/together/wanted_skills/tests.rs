@@ -235,3 +235,61 @@ fn a_program_on_a_device_is_asked_there_first() {
     let from = SkillsFrom::Connector(whose);
     assert_eq!((&*its.name, its.from), ("notes:elsewhere", from));
 }
+
+#[test]
+fn a_connector_thats_signed_out_wants_a_sign_in_and_names_none_of_its_skills() {
+    let mut home = Home::new();
+    let skills = [
+        (REFUNDS, Standing::Off),
+        ("skill://sorted/SKILL.md", Standing::On),
+        ("skill://moved/SKILL.md", Standing::Changed { since_ms: 1 }),
+    ];
+    let acme = home.has_service("Acme", &skills);
+    let id = acme.connector().unwrap();
+    let its = home.index.state.connectors.get_mut(&id).unwrap();
+    if let McpServer::Http { sign_in, .. } = &mut its.server {
+        *sign_in = true;
+    }
+    let connector = "Acme".to_owned();
+    let wants_one = Found::Is(SkillIs::SignedOut { connector });
+    for asked in [
+        "acme:refunds",
+        "acme:sorted",
+        "acme:moved",
+        "acme:nope",
+        "acme-mcp:refunds",
+        "acme:skill://acme/billing/refunds/SKILL.md",
+    ] {
+        assert_eq!(home.finds(asked), wants_one, "{asked}");
+    }
+    for asked in ["refunds", REFUNDS, "other:refunds"] {
+        assert_eq!(home.finds(asked), NOT_THERE, "{asked}");
+    }
+    home.index.sign_ins.insert(id, Default::default());
+    assert!(home.wants("acme:refunds").is_some());
+}
+
+#[test]
+fn a_name_never_leads_to_another_connector_thats_called_almost_the_same() {
+    let mut home = Home::new();
+    let acme = home.has_service("Acme", &[(REFUNDS, Standing::On)]);
+    home.has_service("Acme MCP", &[(REFUNDS, Standing::Off)]);
+    let its = home
+        .index
+        .state
+        .connectors
+        .get_mut(&acme.connector().unwrap());
+    if let McpServer::Http { sign_in, .. } = &mut its.unwrap().server {
+        *sign_in = true;
+    }
+    let connector = "Acme".to_owned();
+    let wants_one = Found::Is(SkillIs::SignedOut { connector });
+    assert_eq!(home.finds("acme:refunds"), wants_one);
+    assert!(home.wants("acme-mcp:refunds").is_some());
+    home.index
+        .sign_ins
+        .insert(acme.connector().unwrap(), Default::default());
+    let its = home.index.connectors.get_mut(&acme.connector().unwrap());
+    its.unwrap().skills.clear();
+    assert_eq!(home.finds("acme:refunds"), NOT_THERE, "it has none now");
+}

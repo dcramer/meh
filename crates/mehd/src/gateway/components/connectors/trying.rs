@@ -1,5 +1,5 @@
 use super::{
-    State, serving, skills,
+    State, openly, serving, skills,
     state::{couldnt_try, is_tried, isnt_tried, was_tried},
     was_removed,
 };
@@ -81,6 +81,17 @@ pub(super) fn whats_unknown(view: &mut View) {
     for whose in serving::unknown(view).into_iter().chain(turned_away) {
         looks_later(view, whose);
     }
+    for whose in openly::those_without_a_sign_in(view) {
+        asks_if_its_open(view, whose);
+    }
+}
+
+pub(super) fn asks_if_its_open(view: &mut View, whose: Whose) {
+    if openly::lacks_a_sign_in(view, whose) {
+        let own = view.own();
+        let key = wanted(view, own, whose);
+        view.work(|work| work.again(&key));
+    }
 }
 
 pub(super) fn whats_new(view: &mut View) {
@@ -110,7 +121,9 @@ pub(super) fn now(view: &mut View, caller: &Caller, whose: Whose) -> Asking {
 
 pub fn looks_for_skills_now(view: &mut View, caller: &Caller) {
     for whose in skills::with_some(view) {
-        if serving::can_be_asked(view, whose) && !is_under_way(view, whose) {
+        let can_be_asked =
+            serving::can_be_asked(view, whose) || openly::lacks_a_sign_in(view, whose);
+        if can_be_asked && !is_under_way(view, whose) {
             again(view, caller, whose);
         }
     }
@@ -174,6 +187,10 @@ async fn tries(gateway: Gateway, which: String) -> Did {
 
 async fn look(gateway: &Gateway, whose: Whose, by: DeviceId) -> Result<()> {
     let caller = gateway.lets_in(by, &[Scope::Admin])?;
+    let lacks_a_sign_in = gateway.with(|core| openly::lacks_a_sign_in(&core.view(), whose));
+    if let Some(id) = whose.connector().filter(|_| lacks_a_sign_in) {
+        return openly::goes_on_if_anybody_may(gateway, id).await;
+    }
     let leads_to = |view: &View| {
         let settings = &view.index().state;
         match whose {

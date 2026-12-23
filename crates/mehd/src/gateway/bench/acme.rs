@@ -237,7 +237,12 @@ impl Acme {
 
     pub async fn signs_out(&self) {
         let connector = Whose::from(self.id);
-        let out = sign_ins::sign_out(self.gateway.clone(), self.caller(), SignOut { connector });
+        let out = sign_ins::sign_out(
+            self.gateway.clone(),
+            self.caller(),
+            SignOut { connector },
+            |_, _| (),
+        );
         self.while_it_works(out).await.unwrap();
     }
 

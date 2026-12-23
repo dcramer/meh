@@ -7,7 +7,7 @@ use super::{
     skills::{get_connector_skill, get_connector_skill_file, is_there, turn_connector_skill},
     state::Known,
     tools_of,
-    trying::{again, try_connector},
+    trying::{again, asks_if_its_open, try_connector},
 };
 use crate::gateway::{
     Gateway, Result, View,
@@ -15,7 +15,10 @@ use crate::gateway::{
 };
 use meh_link::{
     api::{
-        connectors::{ChangeConnector, ConnectorPage, FinishSignIn, GetConnector, RemoveConnector},
+        connectors::{
+            ChangeConnector, ConnectorPage, FinishSignIn, GetConnector, RemoveConnector, SignOut,
+            SignedOut,
+        },
         tools::{ConnectorTools, GetConnectorTools},
     },
     shared::Whose,
@@ -34,7 +37,7 @@ pub fn routes() -> Routes {
         .on(remove_connector_key)
         .on(sign_ins::start)
         .on(finish)
-        .on(sign_ins::sign_out)
+        .on(sign_out)
         .on(try_connector)
         .on(look_for_icons)
         .file(get_icon)
@@ -44,6 +47,14 @@ pub fn routes() -> Routes {
 
 async fn finish(gateway: Gateway, caller: Caller, asked: FinishSignIn) -> Result<()> {
     sign_ins::finish(gateway, caller, asked, again).await
+}
+
+pub(super) async fn sign_out(
+    gateway: Gateway,
+    caller: Caller,
+    asked: SignOut,
+) -> Result<SignedOut> {
+    sign_ins::sign_out(gateway, caller, asked, asks_if_its_open).await
 }
 
 pub async fn get_connector(

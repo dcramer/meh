@@ -130,6 +130,9 @@ pub enum SkillIs {
     OutOfReach {
         why: String,
     },
+    SignedOut {
+        connector: String,
+    },
     #[serde(other)]
     NotThere,
 }

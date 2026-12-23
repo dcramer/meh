@@ -134,6 +134,10 @@ fn add_connectors(index: &Index, project: ProjectId, skills: &mut Vec<Skill>) ->
     let from = skills.iter().filter_map(|its| its.name.rsplit_once(':'));
     let taken: BTreeSet<_> = from.map(|(from, _)| from.to_owned()).collect();
     let on = given::given(&index.state, project, &taken).into_iter();
+    let on = on.filter(|its| {
+        let whose = its.serving.whose();
+        !whose.is_some_and(|whose| index.lacks_its_sign_in(whose))
+    });
     skills.extend(on.map(|its| its.shown()));
     given::that_are_off(index, project, &taken)
 }

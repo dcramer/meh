@@ -617,11 +617,17 @@ async fn got_too_late(
     }
 }
 
-pub async fn sign_out(gateway: Gateway, caller: Caller, asked: SignOut) -> Result<SignedOut> {
+pub async fn sign_out(
+    gateway: Gateway,
+    caller: Caller,
+    asked: SignOut,
+    then: fn(&mut View, Whose),
+) -> Result<SignedOut> {
     let SignOut { connector: whose } = asked;
     let ending = gateway.with(|core| {
         let ending = core.act(&caller, Keep::ForSure, |step| signs_out(step, whose))?;
         let mut view = core.view();
+        then(&mut view, whose);
         let ends = ending.map(|id| view.work(|work| work.now(&ending::key(id), now_ms())));
         Result::Ok(ends)
     })?;

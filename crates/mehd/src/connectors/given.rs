@@ -105,6 +105,9 @@ pub fn that_are_off(
     let all = labelled(&index.state, project, plugins);
     let all = all.into_iter().filter_map(|its| {
         let whose = its.serving.whose()?;
+        if index.lacks_its_sign_in(whose) {
+            return None;
+        }
         let state = match whose {
             Whose::Connector(id) => index.connectors.get(&id),
             Whose::Extension(id) => index.services.get(id.as_str()),

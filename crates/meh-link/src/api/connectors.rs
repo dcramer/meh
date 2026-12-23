@@ -454,6 +454,7 @@ impl Setting for ChangeConnector {
         connector.server = self.server.clone();
         if leads_elsewhere {
             state.agreed_skills.remove(&self.connector.into());
+            state.skills_set_aside.remove(&self.connector.into());
         }
         Ok(())
     }

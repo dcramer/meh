@@ -263,7 +263,7 @@ impl Office {
         let asked = SignOut {
             connector: connector().into(),
         };
-        let out = sign_out(self.bench.gateway.clone(), self.caller(), asked);
+        let out = sign_out(self.bench.gateway.clone(), self.caller(), asked, |_, _| ());
         meh_testing::soon(out).await.unwrap().may_still_be_live
     }
 
@@ -758,7 +758,7 @@ async fn one_that_shares_what_meh_published_with_another_is_only_forgotten_here(
         connector: other.into(),
     };
     let gateway = office.bench.gateway.clone();
-    let out = sign_out(gateway, caller, asked).await.unwrap();
+    let out = sign_out(gateway, caller, asked, |_, _| ()).await.unwrap();
     assert!(!out.may_still_be_live);
     office.service.until_revoked(&["refresh-2"]).await;
 }
@@ -799,6 +799,7 @@ async fn signing_out_waits_for_a_sign_in_that_would_end_with_it() {
         office.bench.gateway.clone(),
         office.caller(),
         asked,
+        |_, _| (),
     ));
     meh_testing::comes_to_rest().await;
     assert_eq!(office.service.seen.lock().unwrap().revoked.len(), 0);
