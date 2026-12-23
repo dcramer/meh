@@ -1,7 +1,7 @@
 use super::*;
 use meh_proto::{
     extension::CODE,
-    ui::{Button, Choice, Does, Point, Row, Share},
+    ui::{Around, Button, Choice, Does, Point, Row, Share, Step},
 };
 use serde_json::json;
 use std::{
@@ -381,83 +381,196 @@ async fn it_shows_only_files_that_it_may_read_and_only_beside_a_thread() {
     }
 }
 
-#[tokio::test]
-async fn files_shows_folders_first_and_what_was_edited() {
-    let it = ours_called("files");
-    let host = |ask: Ask| async move {
-        Ok(match ask {
-            Ask::Look(Look::Changes) => {
-                json!([{"path": "src/deep/a.rs", "added": 1, "removed": 0}])
-            }
-            Ask::Look(Look::List { path }) if path == "src" => {
-                json!([{"name": "b.rs", "folder": false}, {"name": "deep", "folder": true}])
-            }
-            Ask::Look(Look::List { .. }) => Value::Null,
-            Ask::Look(Look::Read { path }) if path == "logo.png" => json!({"binary": true}),
-            Ask::Look(Look::Read { .. }) => json!({"text": "fn b() {}"}),
-            _ => return Err("no".to_owned()),
-        })
-    };
-    let at = json!({"file": "src"});
-    let view = it.panel(&thread(), at, host).await.unwrap().view;
+async fn a_worktree(ask: Ask) -> Result<Value, String> {
+    Ok(match ask {
+        Ask::Look(Look::Changes) => json!([
+            {"path": "src/deep/a.rs", "added": 4, "removed": 2},
+            {"path": "src/logo.png", "added": 0, "removed": 0},
+        ]),
+        Ask::Look(Look::List { path }) if path == "src" => {
+            json!([
+                {"name": "b.rs", "folder": false},
+                {"name": "logo.png", "folder": false},
+                {"name": "deep", "folder": true},
+            ])
+        }
+        Ask::Look(Look::List { path }) if path.is_empty() => {
+            json!([{"name": "src", "folder": true}])
+        }
+        Ask::Look(Look::List { .. }) => Value::Null,
+        Ask::Look(Look::Read { path }) if path == "logo.png" => json!({"binary": true}),
+        Ask::Look(Look::Read { .. }) => json!({"text": "fn b() {}"}),
+        Ask::Look(Look::Search { words }) if words == "gone" => json!([]),
+        Ask::Look(Look::Search { .. }) => json!(["src/deep/a.rs", "a.md"]),
+        _ => return Err("no".to_owned()),
+    })
+}
+
+type Shown<'a> = (&'a str, &'a str, Option<(u32, u32)>, Value);
+
+fn rows_in(view: &View) -> Vec<Shown<'_>> {
     let View::Rows { rows, .. } = view else {
         panic!("{view:?}")
     };
-    let rows: Vec<_> = rows
-        .iter()
-        .map(|row| {
-            (
-                row.title.as_str(),
-                row.detail.as_str(),
-                row.open.clone().unwrap(),
-            )
-        })
-        .collect();
+    let its = |row: &Row| row.open.clone().unwrap();
+    let rows = rows.iter().map(|row| {
+        let (title, detail) = (row.title.as_str(), row.detail.as_str());
+        (title, detail, row.counts, its(row))
+    });
+    rows.collect()
+}
+
+#[tokio::test]
+async fn files_shows_folders_first_and_how_much_changed() {
+    let it = ours_called("files");
+    let shown = async |at: Value| it.panel(&thread(), at, a_worktree).await.unwrap();
+    let start = shown(Value::Null).await;
     assert_eq!(
-        rows,
+        rows_in(&start.view),
+        [("src", "edited", None, json!({"file": "src"}))]
+    );
+    assert_eq!((start.around.up, start.around.trail), (None, vec![]));
+    assert_eq!(start.around.search.unwrap().at("a"), json!({"typed": "a"}));
+
+    let folder = shown(json!({"file": "src"})).await;
+    assert_eq!(
+        rows_in(&folder.view),
         [
-            ("..", "", json!({"file": ""})),
-            ("deep", "edited", json!({"file": "src/deep"})),
-            ("b.rs", "", json!({"file": "src/b.rs"})),
+            ("deep", "edited", None, json!({"file": "src/deep"})),
+            ("b.rs", "", None, json!({"file": "src/b.rs"})),
+            ("logo.png", "edited", None, json!({"file": "src/logo.png"})),
         ]
     );
+    assert_eq!(folder.around.up, None, "back to where the panel starts");
+    let search = folder.around.search.unwrap();
+    assert_eq!(search.at("a"), json!({"file": "src", "typed": "a"}));
+
     let without_git = |ask: Ask| async move {
         match ask {
             Ask::Look(Look::Changes) => Err("git failed".to_owned()),
-            ask => host(ask).await,
+            ask => a_worktree(ask).await,
         }
     };
     let at = json!({"file": "src"});
     let view = it.panel(&thread(), at, without_git).await.unwrap().view;
     assert!(
-        matches!(view, View::Rows { rows, .. } if rows.iter().all(|row| row.detail.is_empty()))
+        rows_in(&view)
+            .iter()
+            .all(|(_, detail, ..)| detail.is_empty())
     );
-    let at = json!({"file": "src/b.rs"});
-    let view = it.panel(&thread(), at, host).await.unwrap().view;
-    assert_eq!(
-        view,
-        View::Code {
-            path: "src/b.rs".into(),
-            text: "fn b() {}".into(),
-            line: None,
-            saves: true,
-        }
-    );
-    let at = json!({"file": "/files/app.log"});
-    let drawn = it.panel(&thread(), at, host).await;
-    let view = drawn.unwrap().view;
-    assert!(
-        matches!(&view, View::Code { path, .. } if path == "/files/app.log"),
-        "it isn't in the worktree, so there's nothing above it: {view:?}"
-    );
-    let at = json!({"file": "src/b.rs", "line": 7});
-    let drawn = it.panel(&thread(), at, host).await;
-    let view = drawn.unwrap().view;
-    assert!(matches!(view, View::Code { line: Some(7), .. }), "{view:?}");
-    let at = json!({"file": "logo.png"});
-    let drawn = it.panel(&thread(), at, host).await;
+}
+
+#[tokio::test]
+async fn files_shows_a_file_and_the_way_to_it() {
+    let it = ours_called("files");
+    let shown = async |at: Value| it.panel(&thread(), at, a_worktree).await.unwrap();
+    let file = shown(json!({"file": "src/b.rs"})).await;
+    let code = |line| View::Code {
+        path: "src/b.rs".into(),
+        text: "fn b() {}".into(),
+        line,
+        saves: true,
+    };
+    assert_eq!(file.view, code(None));
+    assert_eq!(file.around.up, Some(json!({"file": "src"})));
+    let step = |label: &str, open: Value| Step {
+        label: label.to_owned(),
+        open: Some(open),
+    };
+    let trail = [
+        step("calc", Value::Null),
+        step("src", json!({"file": "src"})),
+        step("b.rs", json!({"file": "src/b.rs"})),
+    ];
+    assert_eq!(file.around.trail, trail);
+    let at_a_line = shown(json!({"file": "src/b.rs", "line": 7})).await;
+    assert_eq!(at_a_line.view, code(Some(7)));
+
+    for outside in ["/files/app.log", "~/app.log", "../app.log", "C:\\app.log"] {
+        let elsewhere = shown(json!({"file": outside})).await;
+        assert!(matches!(&elsewhere.view, View::Code { path, .. } if path == outside));
+        let Around { up, trail, .. } = elsewhere.around;
+        assert_eq!((up, trail), (None, vec![]), "{outside}");
+    }
+
+    let picture = shown(json!({"file": "logo.png"})).await.view;
     let path = "logo.png".to_owned();
-    assert_eq!(drawn.unwrap().view, View::File { path });
+    assert_eq!(picture, View::File { path });
+}
+
+#[tokio::test]
+async fn files_finds_a_file_anywhere_and_leads_back_to_what_it_found() {
+    let it = ours_called("files");
+    let shown = async |at: Value| it.panel(&thread(), at, a_worktree).await.unwrap();
+    let at = json!({"file": "docs", "typed": "a"});
+    let found = shown(at.clone()).await;
+    let open = |file: &str| json!({"file": file, "found": "a", "from": "docs"});
+    assert_eq!(
+        rows_in(&found.view),
+        [
+            ("a.rs", "src/deep", Some((4, 2)), open("src/deep/a.rs")),
+            ("a.md", "", None, open("a.md")),
+        ]
+    );
+    let search = found.around.search.unwrap();
+    assert_eq!(
+        (search.at(&search.typed), search.at("")),
+        (at.clone(), json!({"file": "docs"}))
+    );
+
+    let file = shown(open("src/deep/a.rs")).await;
+    assert!(matches!(file.view, View::Code { .. }));
+    assert_eq!(file.around.up, Some(at.clone()));
+    assert_eq!(file.around.search, Some(search));
+    assert_eq!(file.around.trail.len(), 4);
+
+    let from_the_start = json!({"file": "a.md", "found": "a", "from": ""});
+    let up = shown(from_the_start).await.around.up;
+    let typed_there = shown(Value::Null).await.around.search.unwrap().at("a");
+    assert_eq!(up, Some(typed_there), "so it's where you had scrolled");
+
+    let nothing = shown(json!({"typed": "gone"})).await;
+    let text = "Nothing matches.".to_owned();
+    assert_eq!(nothing.view, View::Quiet { text });
+}
+
+#[tokio::test]
+async fn a_search_is_for_a_panel_that_knows_its_api() {
+    let with = |api: u32, view: &str| {
+        let named = json!({"name": "Toy", "icon": "box"});
+        let manifest = json!({"name": "toy", "description": "", "extensions": {"tools.meh": {
+            "api": api, "panel": named, "page": named,
+        }}});
+        let draws = match api {
+            11 => format!("panel: {{ render: () => {view} }}, page: {{ render: () => {view} }}"),
+            _ => format!("panel: () => {view}"),
+        };
+        let code = format!(
+            "import {{ extension, ui }} from \"meh\";\nexport default extension({{ {draws} }});"
+        );
+        Extension::read(&Package::new(manifest.to_string(), code)).unwrap()
+    };
+    let search = "ui.search({ label: \"Find\", open: { a: 1 } }, ui.text(\"Hi\"))";
+    let trail = "ui.under(null, ui.text(\"Hi\"), { trail: [{ label: \"Hi\" }] })";
+    for view in [search, trail] {
+        assert_eq!(draw(&with(11, view)).await, Ok(text("Hi")));
+        let older = draw(&with(10, view)).await.unwrap_err();
+        assert!(older.contains("need \"api\": 11"), "{older}");
+        let project = Project {
+            id: ProjectId::made_at(1),
+            name: "calc".into(),
+        };
+        let page = with(11, view);
+        let page = page.page(&project, Value::Null, nothing).await;
+        assert!(page.unwrap_err().contains("only a panel"));
+    }
+    let odd = "ui.search({ label: \"Find\", open: \"src\" }, ui.text(\"Hi\"))";
+    assert!(
+        draw(&with(11, odd))
+            .await
+            .unwrap_err()
+            .contains("an object")
+    );
 }
 
 fn listed(id: ThreadId, parent: Option<ThreadId>, state: State) -> ThreadInList {
@@ -1878,7 +1991,7 @@ async fn a_page_of_an_account_reads_it_and_knows_no_project() {
     let host = |_| async { answers(200, json!({"name": "Dana"})) };
     let drawn = it.page_of_account(&who, json!("a"), host).await.unwrap();
     assert_eq!(drawn.view, text("account,sends_to,get,7,a,Dana"));
-    assert_eq!(drawn.up, json!(1));
+    assert_eq!(drawn.around.up, Some(json!(1)));
     let why = it.page(&project(), Value::Null, host).await.unwrap_err();
     assert!(why.contains("no page of a project"), "{why}");
     let of_a_project = with_a_page(&json!({}), "page: { render: () => ui.text(\"\") }");

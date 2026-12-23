@@ -24,13 +24,17 @@ enum PanelPage: Hashable, Sendable {
 struct OpenPanel: Equatable, Sendable {
     let thread: String
     var path: [PanelPage] = [] {
-        didSet { unfolded = unfolded.filter { path.contains(.look($0.key)) } }
+        didSet {
+            unfolded = unfolded.filter { path.contains(.look($0.key)) }
+            finds = finds.filter { path.contains(.look($0.key)) }
+        }
     }
     var typed = "" {
         didSet { if typed != oldValue { atLeast = 0 } }
     }
     var atLeast = 0
     var unfolded: [PanelPage.Look: [String]] = [:]
+    var finds: [PanelPage.Look: String] = [:]
 
     var look: PanelPage.Look? {
         if case .look(let look) = path.last { look } else { nil }
@@ -48,7 +52,8 @@ struct OpenPanel: Equatable, Sendable {
             .look(
                 Looks.Asked(
                     thread: thread, panel: look.panel, at: look.at,
-                    unfolded: unfolded[look] ?? [look.asked].compactMap { $0 }, asked: look.asked, kept: kept))
+                    unfolded: unfolded[look] ?? [look.asked].compactMap { $0 }, asked: look.asked, typed: finds[look] ?? "",
+                    kept: kept))
         }
     }
 
@@ -241,7 +246,8 @@ private struct PanelPages: View {
             ThingPage(thread: open.thread, thing: thing, buttons: buttons, back: back, again: again)
         case .look(let look):
             LookPage(
-                thread: open.thread, look: look, opened: open.unfolded[look], buttons: buttons,
+                thread: open.thread, look: look, opened: open.unfolded[look],
+                find: Binding(get: { open.finds[look] ?? "" }, set: { open.finds[look] = $0 }), buttons: buttons,
                 unfolds: { open.unfolded[look] = $0 }, again: again,
                 push: {
                     Keyboard.dismiss()
@@ -271,6 +277,7 @@ private struct LookPage: View {
     let thread: String
     let look: PanelPage.Look
     let opened: [String]?
+    @Binding var find: String
     let buttons: PanelButtons
     let unfolds: ([String]) -> Void
     let again: () -> Void
@@ -278,6 +285,7 @@ private struct LookPage: View {
     let back: () -> Void
     @State private var question: PanelQuestion?
     @State private var typed = ""
+    @State private var opensFirst = false
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var colours
 
@@ -299,10 +307,31 @@ private struct LookPage: View {
                 }
                 buttons
             }
+            if let search = shown?.search {
+                FilterField(words: search.label, typed: $find)
+                    .submitLabel(.go)
+                    .onSubmit { opensFirst = hasWords }
+                    .padding([.horizontal, .top], Layout.margin)
+            }
             content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .background(colours.ink)
+        .onChange(of: find) { opensFirst = false }
+        .onChange(of: canOpenFirst) { _, canOpen in
+            guard canOpen else { return }
+            opensFirst = false
+            if let first = shown?.first { push(first) }
+        }
         .modifier(AsksPanelQuestion(question: $question, typed: $typed))
+    }
+
+    private var hasWords: Bool { !find.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    private var canOpenFirst: Bool { opensFirst && hasWords && shown?.search?.typed == find }
+
+    private func open(_ next: String) {
+        opensFirst = false
+        push(next)
     }
 
     private func ask(_ asked: PanelQuestion) {
@@ -314,8 +343,10 @@ private struct LookPage: View {
         if let shown, let view = shown.view {
             PanelContent(
                 on: OnPanel(
-                    thread: thread, panel: look.panel, at: look.at, from: shown.from, asks: ask, again: again, push: push),
-                node: view, asked: look.asked, opened: opened, unfolds: unfolds)
+                    thread: thread, panel: look.panel, at: look.at, from: shown.from, asks: ask, again: again, push: open),
+                node: view, asked: look.asked, opened: opened, unfolds: unfolds
+            )
+            .id(shown.search?.typed)
         } else if let trouble = shown?.trouble {
             PanelFailure(words: trouble, again: again).padding(Layout.margin)
         } else if shown?.isLoading == true {

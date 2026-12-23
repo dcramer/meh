@@ -9,6 +9,7 @@ pub enum Look {
     List { path: String },
     Read { path: String },
     Find { link: String },
+    Search { words: String },
     Branch,
 }
 

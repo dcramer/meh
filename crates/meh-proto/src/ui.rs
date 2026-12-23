@@ -239,6 +239,56 @@ pub enum Does {
     Link(String),
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Step {
+    pub label: String,
+    #[serde(
+        default,
+        deserialize_with = "that_is_there",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub open: Option<Value>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Search {
+    pub label: String,
+    #[serde(default)]
+    pub typed: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open: Option<Value>,
+}
+
+impl Search {
+    pub const LONGEST: usize = 200;
+
+    pub fn at(&self, typed: &str) -> Value {
+        let typed: String = typed.trim().chars().take(Self::LONGEST).collect();
+        let open = self.open.clone().filter(Value::is_object);
+        let mut at = open.unwrap_or_default();
+        if !typed.is_empty() {
+            at["typed"] = json!(typed);
+        }
+        at
+    }
+
+    pub fn mistake(&self) -> Option<&'static str> {
+        let opens = self.open.as_ref();
+        let is_fine = opens.is_none_or(Value::is_object);
+        (!is_fine).then_some("what ui.search opens has to be an object")
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Around {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub up: Option<Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trail: Vec<Step>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search: Option<Search>,
+}
+
 impl View {
     pub fn has_a_kind(name: &str) -> bool {
         !matches!(
@@ -501,6 +551,25 @@ mod tests {
         assert_eq!((tab.name.as_str(), tab.badge), ("Changes", Some(3)));
         assert_eq!((tab.glance, tab.url, tab.below), (None, None, false));
         assert_eq!(tab.next, None);
+    }
+
+    #[test]
+    fn what_is_typed_goes_with_what_a_search_opens() {
+        let search = |open: Value| -> Search {
+            serde_json::from_value(json!({"label": "Find", "open": open})).unwrap()
+        };
+        let its = search(json!({"file": "src"}));
+        assert_eq!(its.at(" a b "), json!({"file": "src", "typed": "a b"}));
+        assert_eq!(its.at("  "), json!({"file": "src"}));
+        assert_eq!(search(Value::Null).at("a"), json!({"typed": "a"}));
+        assert_eq!(search(Value::Null).at(""), Value::Null);
+        let long = its.at(&"é".repeat(Search::LONGEST + 1));
+        let typed = long["typed"].as_str().unwrap();
+        assert_eq!(typed.chars().count(), Search::LONGEST);
+        assert_eq!(search(Value::Null).mistake(), None);
+        for odd in [json!("src"), json!(1), json!([1])] {
+            assert!(search(odd).mistake().is_some());
+        }
     }
 
     #[test]

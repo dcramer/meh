@@ -7,7 +7,7 @@ use meh_link::api::{
 use meh_proto::{
     extension::{Kept, Package},
     folder::{Entry, File, Found, Look},
-    ui::{Button, Glance, Icon, Row, Tab, View},
+    ui::{Around, Button, Glance, Icon, Row, Search, Step, Tab, View},
     words,
 };
 use serde::{Deserialize, de::DeserializeOwned};
@@ -86,11 +86,11 @@ pub fn look(index: &Index, log: &ThreadLog, asked: &LookAtPanel) -> Looked {
     let at = asked.at.clone().unwrap_or_default();
     let on = log.worker;
     let is_away = index.workers.get(&on).is_some_and(WorkerInfo::is_away);
-    let (view, up) = match its {
-        _ if is_away => (None, None),
-        Some(its) if its.opens == [CHANGE] => (changed(log, &at), None),
-        Some(_) => files(log, &at),
-        None => (None, None),
+    let (view, around) = match its {
+        _ if is_away => (None, Around::default()),
+        Some(its) if its.opens == [CHANGE] => (changed(log, &at), Around::default()),
+        Some(_) => files(log, &index.state.project_name(log.project), &at),
+        None => (None, Around::default()),
     };
     let nothing = || {
         Saw::Failed(match is_away {
@@ -100,7 +100,7 @@ pub fn look(index: &Index, log: &ThreadLog, asked: &LookAtPanel) -> Looked {
     };
     Looked {
         is: view.map_or_else(nothing, |view| Saw::View(Box::new(view))),
-        up,
+        around,
         from: its.map(|its| its.from.clone()).unwrap_or_default(),
         as_of: String::new(),
     }
@@ -138,12 +138,96 @@ pub fn says(action: &Value) -> Option<&'static str> {
     (action["does"] == "open").then_some(OPENS_ONE)
 }
 
-fn files(log: &ThreadLog, at: &Value) -> (Option<View>, Option<Value>) {
-    let path = at["file"].as_str().unwrap_or_default().to_owned();
-    let above = path.rsplit_once('/').map_or("", |(above, _)| above);
-    let up = Some(json!({"file": above}));
-    let list = found::<Option<Vec<Entry>>>(log, &Look::List { path: path.clone() });
-    let Some(entries) = list.flatten() else {
+fn above(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(above, _)| above)
+}
+
+fn at_of(path: &str) -> Value {
+    match path {
+        "" => Value::Null,
+        path => json!({"file": path}),
+    }
+}
+
+fn trail(project: &str, path: &str) -> Vec<Step> {
+    let step = |label: &str, open: &str| Step {
+        label: label.to_owned(),
+        open: Some(at_of(open)),
+    };
+    let ends = path.match_indices('/').map(|(at, _)| at);
+    let folders = ends.chain([path.len()]).map(|end| &path[..end]);
+    let folders = folders.map(|its| step(its.rsplit('/').next().unwrap_or(its), its));
+    std::iter::once(step(project, "")).chain(folders).collect()
+}
+
+fn row_of(path: &str, folder: bool, changes: &[Changed]) -> Row {
+    let its = changes.iter().find(|its| its.path == path);
+    let counts = its.map(|its| (its.added, its.removed));
+    let counts = counts.filter(|counts| *counts != (0, 0));
+    let is_edited = match folder {
+        true => changes.iter().any(|its| its.path.starts_with(path)),
+        false => its.is_some() && counts.is_none(),
+    };
+    Row {
+        icon: Some(if folder { Icon::Folder } else { Icon::File }),
+        title: path.rsplit('/').next().unwrap_or(path).to_owned(),
+        mono: true,
+        detail: if is_edited { "edited" } else { "" }.to_owned(),
+        counts,
+        open: Some(json!({"file": path})),
+        ..Row::default()
+    }
+}
+
+fn files(log: &ThreadLog, project: &str, at: &Value) -> (Option<View>, Around) {
+    let says = |name: &str| at[name].as_str().unwrap_or_default().to_owned();
+    let (path, changes) = (says("file"), changes(log));
+    let search = |typed: &str, open: &str| Search {
+        label: "Find a file".to_owned(),
+        typed: typed.to_owned(),
+        open: Some(at_of(open)).filter(Value::is_object),
+    };
+    let typed = says("typed");
+    if !typed.is_empty() {
+        let words = typed.clone();
+        let paths = found::<Vec<String>>(log, &Look::Search { words }).unwrap_or_default();
+        let rows = paths.iter().map(|its| Row {
+            detail: above(its).to_owned(),
+            open: Some(json!({"file": its, "found": typed, "from": path})),
+            ..row_of(its, false, &changes)
+        });
+        let rows: Vec<_> = rows.collect();
+        let text = "Nothing matches.".to_owned();
+        let view = match rows.is_empty() {
+            true => View::Quiet { text },
+            false => View::rows(rows),
+        };
+        let around = Around {
+            search: Some(search(&typed, &path)),
+            ..Around::default()
+        };
+        return (Some(view), around);
+    }
+    let list = found::<Option<Vec<Entry>>>(log, &Look::List { path: path.clone() }).flatten();
+    let words = says("found");
+    let (up, search) = match (words.is_empty(), &list) {
+        (false, _) => {
+            let search = search(&words, &says("from"));
+            (search.at(&words), search)
+        }
+        (true, Some(_)) => (at_of(above(&path)), search("", &path)),
+        (true, None) => (at_of(above(&path)), search("", above(&path))),
+    };
+    let is_inside = !path.is_empty() && !path.starts_with('/');
+    let around = Around {
+        up: is_inside.then_some(up).filter(Value::is_object),
+        trail: match is_inside {
+            true => trail(project, &path),
+            false => vec![],
+        },
+        search: Some(search),
+    };
+    let Some(entries) = list else {
         let read = found(log, &Look::Read { path: path.clone() });
         let view = read.map(|file| match file {
             File::Text(text) => View::Code {
@@ -154,21 +238,14 @@ fn files(log: &ThreadLog, at: &Value) -> (Option<View>, Option<Value>) {
             },
             File::TooBig(_) | File::NotText(_) => View::File { path },
         });
-        return (view, up);
+        return (view, around);
     };
     let rows = entries.into_iter().map(|Entry { name, folder }| {
         let its = match path.as_str() {
-            "" => name.clone(),
+            "" => name,
             path => format!("{path}/{name}"),
         };
-        Row {
-            icon: Some(if folder { Icon::Folder } else { Icon::File }),
-            title: name,
-            mono: true,
-            open: Some(json!({"file": its})),
-            ..Row::default()
-        }
+        row_of(&its, folder, &changes)
     });
-    let rows = rows.collect();
-    (Some(View::Rows { rows, find: None }), up)
+    (Some(View::rows(rows.collect())), around)
 }

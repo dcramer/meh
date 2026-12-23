@@ -27,7 +27,7 @@ use meh_proto::{
     extension::is_own,
     folder::Watched,
     id::ThreadId,
-    ui::{Glance, TERMINAL_PANEL, Tab, View},
+    ui::{Around, Glance, TERMINAL_PANEL, Tab, View},
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -129,15 +129,15 @@ impl Runs {
             }
             About::Account(its) => {
                 let view = self.it.settings(its, at, answers).await;
-                let up = Value::Null;
-                view.map(|view| Drawn { view, up })
+                let around = Around::default();
+                view.map(|view| Drawn { view, around })
             }
         };
         let trail = self.left()?;
         let said = match trail.is_gone {
             true => Ok(Drawn {
                 view: View::no_folder(),
-                up: Value::Null,
+                around: Around::default(),
             }),
             false => said,
         };
@@ -239,13 +239,13 @@ async fn looks_at(
         views::knows(&mut view, &as_of, rests_on);
         Ok(())
     })?;
-    let (is, up) = match said {
-        Ok(Drawn { view, up }) => (Saw::View(Box::new(view)), (!up.is_null()).then_some(up)),
-        Err(why) => (Saw::Failed(why), None),
+    let (is, around) = match said {
+        Ok(Drawn { view, around }) => (Saw::View(Box::new(view)), around),
+        Err(why) => (Saw::Failed(why), Around::default()),
     };
     Ok(Looked {
         is,
-        up,
+        around,
         from: given.from,
         as_of,
     })
@@ -296,7 +296,7 @@ async fn looks_at_mehs(
     Ok(Looked {
         as_of,
         is: Saw::View(Box::new(view)),
-        up: None,
+        around: Around::default(),
         from: String::new(),
     })
 }

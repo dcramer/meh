@@ -20,7 +20,7 @@ use meh_link::{
 use meh_proto::{
     id::{ClickId, ProjectId},
     thread::Trying,
-    ui::{Tab, View},
+    ui::{Around, Tab, View},
 };
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, sync::Arc};
@@ -54,7 +54,7 @@ fn place_of(extension: &str, inside: Inside, from: &str) -> Place {
 fn looked(title: &str, from: &str) -> Looked {
     Looked {
         is: Saw::View(Box::new(View::nothing(title, ""))),
-        up: None,
+        around: Around::default(),
         from: from.to_owned(),
         as_of: format!("{title} by {from}"),
     }
@@ -735,4 +735,8 @@ fn a_place_is_there_while_its_extension_is_on() {
     assert!(place(&index, "sentry", Inside::Settings).is_none());
     index.state.extensions_off.insert("changes".to_owned());
     assert_eq!(what_opens(&index, CHANGE), None);
+    let mut theirs = place_of("acme/tree", Inside::Thread, "a");
+    theirs.opens = vec![FILE.to_owned()];
+    index.views = Some(vec![theirs]);
+    assert_eq!(what_opens(&index, FILE), Some("acme/tree"));
 }

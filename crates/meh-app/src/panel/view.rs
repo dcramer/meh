@@ -117,6 +117,10 @@ impl Shell {
                     let shown = Some(&self.side.line).filter(|it| it.is_at(path, line));
                     (line, shown.map(|it| (it, &self.side.scroll)))
                 });
+                let name = path.rsplit('/').next();
+                let last = self.side.around.trail.last();
+                let is_said_above = last.is_some_and(|step| Some(step.label.as_str()) == name);
+                let path = (!is_said_above).then_some(path.as_str());
                 code::code(path, text, line, &key, &look)
             }
             View::Buttons { buttons } => div()
@@ -406,17 +410,24 @@ impl Shell {
         } else {
             div().text_size(ui::CONTROL).child(name.clone())
         };
+        let is_a_place = row.mono && !row.detail.is_empty();
         let head = div()
             .flex()
             .items_center()
             .gap(px(8.))
             .min_h(px(28.))
             .children(icon)
-            .child(title.flex_1().min_w_0().truncate())
+            .child(match is_a_place {
+                true => title.flex_none().max_w(relative(0.6)).truncate(),
+                false => title.flex_1().min_w_0().truncate(),
+            })
             .when(!row.detail.is_empty(), |head| {
                 head.child(
                     div()
-                        .flex_none()
+                        .map(|detail| match is_a_place {
+                            true => detail.flex_1().min_w_0().text_right().truncate(),
+                            false => detail.flex_none(),
+                        })
                         .text_color(look.faint)
                         .text_size(px(12.))
                         .child(row.detail.clone()),
@@ -444,8 +455,13 @@ impl Shell {
                 .line_height(relative(1.5))
                 .child(body)
         });
+        let is_marked = self.side.is_marked(row.open.as_ref());
+        let into_view = is_marked.then(|| self.side.brings_marked_into_view());
         let line = div()
             .id(SharedString::from(format!("row-{key}")))
+            .relative()
+            .when(is_marked, |line| line.bg(look.raise_2))
+            .children(into_view.flatten())
             .pl(px(row.indent as f32 * 16.))
             .rounded(px(6.))
             .child(head)

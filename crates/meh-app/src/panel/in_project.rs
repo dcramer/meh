@@ -153,7 +153,7 @@ impl Shell {
         let (scroll, is_deep) = (left.scroll.clone(), !left.looking.is_null());
         let now = self.in_projects.now();
         let shown = now.answer().cloned();
-        let up = shown.as_ref().and_then(|its| its.up.clone());
+        let up = shown.as_ref().and_then(|its| its.around.up.clone());
         let back = is_deep.then(|| self.back_to(up.unwrap_or_default(), cx));
         let trouble = match shown.as_ref().map(|its| &its.is) {
             Some(Saw::Failed(why)) => Some(sentence(why)),

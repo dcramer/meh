@@ -80,6 +80,7 @@ impl Scopes {
         match look {
             Look::Changes | Look::Diff { .. } => self.changes,
             Look::List { path } | Look::Read { path } => self.read.has(path),
+            Look::Search { .. } => self.read == Reads::All(true),
             Look::Branch => true,
             Look::Find { .. } => false,
         }
@@ -124,6 +125,10 @@ mod tests {
         assert!(!some.looks(&Look::Changes) && some.looks(&Look::Branch));
         let link = "coverage/a:4".to_owned();
         assert!(!scopes(json!(true)).looks(&Look::Find { link }));
+        let words = String::new();
+        let search = Look::Search { words };
+        assert!(scopes(json!(true)).looks(&search));
+        assert!(!some.looks(&search) && !scopes(json!(false)).looks(&search));
     }
 
     #[test]

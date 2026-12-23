@@ -8,7 +8,7 @@ use meh_proto::{
     id::{ClickId, ProjectId, ThreadId},
     pr::PULL_REQUEST_PANEL,
     readable::in_an_app,
-    ui::{TERMINAL_PANEL, Tab, View},
+    ui::{Around, TERMINAL_PANEL, Tab, View},
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
@@ -267,8 +267,8 @@ endpoint!(
 pub struct Looked {
     #[serde(flatten)]
     pub is: Saw,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub up: Option<Value>,
+    #[serde(flatten)]
+    pub around: Around,
     pub from: String,
     pub as_of: String,
 }
@@ -532,7 +532,10 @@ mod tests {
         ] {
             let now = Some(Looked {
                 is,
-                up: Some(json!({"file": "src"})),
+                around: Around {
+                    up: Some(json!({"file": "src"})),
+                    ..Around::default()
+                },
                 from: "a".into(),
                 as_of: "b".into(),
             });

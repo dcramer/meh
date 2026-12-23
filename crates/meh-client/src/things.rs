@@ -13,7 +13,7 @@ use meh_link::{
 use meh_proto::{event::Event, id::ThreadId, thing::Thing};
 use std::time::Duration;
 
-const TYPING_RESTS: Duration = Duration::from_millis(120);
+pub(crate) const TYPING_RESTS: Duration = Duration::from_millis(120);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ThingsIn {

@@ -33,7 +33,8 @@ export const visible = (text) =>
 const view = (kind) => (about) => ({ view: kind, ...about });
 
 export const ui = {
-  under: (up, view) => ({ ...view, up }),
+  under: (up, view, { trail } = {}) => ({ ...view, up, trail }),
+  search: ({ label, typed, open }, view) => ({ ...view, search: { label, typed, open } }),
   column: (...children) => view("column")({ children: children.flat().filter(Boolean) }),
   heading: (text) => view("heading")({ text }),
   text: (text) => view("text")({ text }),

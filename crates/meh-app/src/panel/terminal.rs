@@ -8,7 +8,7 @@ use crate::{
 use gpui_kit::*;
 use meh_client::{opening::Opening, tabs::Key};
 use meh_link::api::views::{Looked, Saw};
-use meh_proto::ui::View;
+use meh_proto::ui::{Around, View};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -73,7 +73,7 @@ impl Shell {
         }
         self.side.show(Arc::new(Looked {
             is: Saw::View(Box::new(view)),
-            up: None,
+            around: Around::default(),
             from: String::new(),
             as_of: String::new(),
         }));

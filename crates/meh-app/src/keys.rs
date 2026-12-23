@@ -1,8 +1,8 @@
 use crate::{
-    ActualSize, ClearTerminal, CloseWindow, Complete, Confirm, Dismiss, Down, FullScreen, GoIn,
-    GoOut, Jump, NewThread, NextThread, NextWaiting, OpenNth, OpenSettings, Pick, PreviousThread,
-    Quit, ShowKeys, Talk, ThreadAbove, ThreadBelow, ToggleSidebar, ToggleTerminal, Up, ZoomIn,
-    ZoomOut,
+    ActualSize, ClearTerminal, CloseWindow, Complete, Confirm, Dismiss, Down, FindFile, FullScreen,
+    GoIn, GoOut, Jump, NewThread, NextThread, NextWaiting, OpenNth, OpenSettings, Pick,
+    PreviousThread, Quit, ShowKeys, Talk, ThreadAbove, ThreadBelow, ToggleSidebar, ToggleTerminal,
+    Up, ZoomIn, ZoomOut,
 };
 #[cfg(target_os = "macos")]
 use crate::{CloseAll, Dictate, Hide, HideOthers, Minimize, MinimizeAll, ShowEmoji};
@@ -165,6 +165,7 @@ macro_rules! shortcuts {
 shortcuts! {
     main "n" => NewThread, "New thread";
     main "k" => Jump, "Jump to anything";
+    main "p" => FindFile, "Find a file";
     main "i" => Talk, "Talk. Hold, or press to start and stop";
     main "shift-n" => NextWaiting, "Next thread that needs you, or is unread";
     ctrl "tab" => NextThread, "Next thread";

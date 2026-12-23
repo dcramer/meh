@@ -1,6 +1,7 @@
 mod clicks;
 mod code;
 mod files;
+mod finding;
 mod graph;
 mod in_project;
 mod its_view;
@@ -23,17 +24,18 @@ mod typed;
 mod view;
 
 pub(crate) use self::{files::image_format, numbers::meter};
+use self::{
+    finding::{Finding, Places},
+    line::Line,
+    remembered::{Left, Remembered},
+    surface::Seen,
+    things::AllThings,
+};
 pub use self::{
     graph::Graphs,
     in_project::{InProjects, WIDEST_TEXT},
     its_view::ItsView,
     surface::InputsInView,
-};
-use self::{
-    line::Line,
-    remembered::{Left, Remembered},
-    surface::Seen,
-    things::AllThings,
 };
 use crate::{
     edge::Edge,
@@ -71,7 +73,7 @@ use meh_link::api::{
 };
 use meh_proto::{
     id::ThreadId,
-    ui::{TERMINAL_PANEL as TERMINAL, View},
+    ui::{Around, TERMINAL_PANEL as TERMINAL, View},
 };
 use serde_json::Value;
 use std::{
@@ -98,6 +100,9 @@ pub struct Side {
     all: AllThings,
     look: Option<LiveQuery<LookAtPanel>>,
     view: Option<Arc<Looked>>,
+    around: Around,
+    finding: Finding,
+    places: Places,
     opening: Option<Opening>,
     left: Left,
     remembered: Remembered,
@@ -179,6 +184,13 @@ impl Side {
         matches!(now, Some(Shows::Before { .. }))
     }
 
+    fn leads_back(&self) -> bool {
+        let search = self.around.search.as_ref();
+        let is_found = search.is_some_and(|its| !its.typed.is_empty()) && self.around.up.is_none();
+        let is_lost = self.trouble.is_some() || !is_found;
+        !self.looking.is_null() && self.around.trail.is_empty() && is_lost
+    }
+
     fn leave(&mut self) {
         let looking = std::mem::take(&mut self.looking);
         if let Some(tool) = self.tool().filter(|_| !looking.is_null()) {
@@ -186,6 +198,9 @@ impl Side {
         }
         self.look = None;
         self.view = None;
+        self.around = Around::default();
+        self.finding = Finding::default();
+        self.places = Places::default();
         self.opening = None;
         self.starting = None;
         self.shown_at = Value::Null;
@@ -376,7 +391,11 @@ impl Shell {
         let look = look(cx);
         let width = self.widths(window).panel();
         let wide = self.is_side_alone(window);
-        let deep = !self.side.looking.is_null();
+        let across = match wide {
+            true => self.room_beside(window),
+            false => width,
+        };
+        self.marks_whats_chosen(window, cx);
         let lone = wide && self.kept.sidebar_hidden;
         let start = if lone {
             zoom::room_for_lights(window, px(10.), cx)
@@ -393,15 +412,8 @@ impl Shell {
             .pl(start)
             .pr(end)
             .children(lone.then(|| self.render_sidebar_toggle(cx)))
-            .child(self.render_strip(
-                if wide {
-                    self.room_beside(window)
-                } else {
-                    width
-                } - f32::from(end - px(10.)),
-                cx,
-            ));
-        let back = deep.then(|| {
+            .child(self.render_strip(across - f32::from(end - px(10.)), cx));
+        let back = self.side.leads_back().then(|| {
             ui::button("tool-back", "Back", Weight::Quiet, cx)
                 .flex_row_reverse()
                 .justify_end()
@@ -414,7 +426,10 @@ impl Shell {
                 }))
         });
         let save = self.file_on_screen(cx);
-        let save = save.map(|linked| self.render_save(linked, cx));
+        let mut save = save.map(|linked| self.render_save(linked, cx));
+        let find = self.render_find(cx);
+        let has_a_way = !self.side.around.trail.is_empty();
+        let way = has_a_way.then(|| self.render_way(save.take(), across, cx));
         let up = (back.is_some() || save.is_some()).then(|| {
             div()
                 .flex()
@@ -482,6 +497,8 @@ impl Shell {
             .bg(look.ink)
             .rounded(px(10.))
             .child(head)
+            .children(find)
+            .children(way)
             .children(up)
             .children(self.render_trial(cx))
             .child(div().flex_1().min_h_0().child(body))

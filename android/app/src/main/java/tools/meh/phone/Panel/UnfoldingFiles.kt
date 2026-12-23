@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -24,6 +25,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -185,14 +187,17 @@ private fun FileHeading(file: ChangedFile, unfolded: Boolean, toggle: () -> Unit
 }
 
 @Composable
-fun FilterField(words: String, typed: String, type: (String) -> Unit) {
+fun FilterField(words: String, typed: String, go: (() -> Unit)? = null, type: (String) -> Unit) {
     val look = LocalLook.current
     BasicTextField(
         typed, type, Modifier.fillMaxWidth().height(Size.row)
             .background(look.raise2, RoundedCornerShape(Rounded.control))
             .padding(horizontal = 12.dp).semantics { contentDescription = words },
         textStyle = Type.control.copy(color = look.text), cursorBrush = SolidColor(look.text),
-        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false), singleLine = true
+        keyboardOptions = KeyboardOptions(
+            autoCorrectEnabled = false, imeAction = if (go == null) ImeAction.Default else ImeAction.Go
+        ),
+        keyboardActions = KeyboardActions(onGo = { go?.invoke() }), singleLine = true
     ) { field ->
         Box(contentAlignment = Alignment.CenterStart) {
             if (typed.isEmpty()) Text(words, style = Type.control, color = look.quiet)

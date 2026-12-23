@@ -27,7 +27,7 @@ pub(super) fn diff(path: &str, text: &str, key: &str, look: &Look) -> AnyElement
         })
         .collect();
     let empty = lines.is_empty();
-    code_box(path, key, look)
+    code_box(Some(path), key, look)
         .when(empty, |lines_| {
             lines_.child(div().px(px(12.)).text_color(look.quiet).child(CANT_SHOW))
         })
@@ -36,7 +36,7 @@ pub(super) fn diff(path: &str, text: &str, key: &str, look: &Look) -> AnyElement
 }
 
 pub(super) fn code(
-    path: &str,
+    path: Option<&str>,
     text: &str,
     line: Option<(u32, Option<(&Line, &ScrollHandle)>)>,
     key: &str,
@@ -64,18 +64,18 @@ pub(super) fn code(
         .into_any_element()
 }
 
-fn code_box(path: &str, key: &str, look: &Look) -> Stateful<Div> {
+fn code_box(path: Option<&str>, key: &str, look: &Look) -> Stateful<Div> {
     div()
         .id(SharedString::from(format!("code-{key}")))
         .flex()
         .flex_col()
         .mx(px(-16.))
-        .child(
+        .children(path.map(|path| {
             mono(path.to_owned())
                 .px(px(16.))
                 .pb(px(8.))
-                .text_color(look.quiet),
-        )
+                .text_color(look.quiet)
+        }))
 }
 
 fn line_list(key: &str, lines: Vec<(String, Option<Rgba>, Rgba)>) -> UniformList {

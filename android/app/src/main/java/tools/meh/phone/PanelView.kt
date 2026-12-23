@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import org.json.JSONObject
 
 class AroundPanel(
     val isExpanded: Boolean,
@@ -110,7 +111,7 @@ private fun LookPage(
 
     pages.SaveableStateProvider(page) {
         fun looks(again: Boolean = false) = gateway.looksAt(thread, looking, again)
-        LaunchedEffect(thread, looking.onScreen, unfoldsAt) { looks() }
+        LaunchedEffect(thread, looking.onScreen, unfoldsAt, looking.typedAt) { looks() }
         DisposableEffect(Unit) {
             gateway.panelReady = false
             onDispose { gateway.panelReady = false }
@@ -122,17 +123,24 @@ private fun LookPage(
             val path = shown?.str("saves").orEmpty()
             val save = { gateway.ask("save_file", "thread" to thread, "path" to path) }.takeIf { path.isNotEmpty() }
             PanelHeader(around, title, subtitle, save, sum?.counts())
+            fun push(next: String) {
+                focus.clearFocus()
+                if (looking.isBehind(next)) around.back?.invoke() else trail.looks { it.pushes(next) }
+            }
+            val search = shown?.obj("search")
+            if (search != null) FindField(search, looking.typedAt, shown?.str("first").orEmpty(), ::push) { words ->
+                trail.looks { it.finds(words) }
+            }
             val view = shown?.obj("view")
             val trouble = shown?.str("trouble").orEmpty()
             when {
                 view != null -> {
                     val on = OnPanel(
-                        gateway, thread, panel, at, shown.str("from"), { question = it }, { looks(again = true) }
-                    ) { next ->
-                        focus.clearFocus()
-                        if (looking.isBehind(next)) around.back?.invoke() else trail.looks { it.pushes(next) }
+                        gateway, thread, panel, at, shown.str("from"), { question = it }, { looks(again = true) }, ::push
+                    )
+                    key(search?.str("typed")) {
+                        PanelContent(on, view, looking) { trail.looks { its -> its.unfolds(it) } }
                     }
-                    PanelContent(on, view, looking) { trail.looks { its -> its.unfolds(it) } }
                 }
                 trouble.isNotEmpty() -> {
                     PanelFailure(trouble) { looks(again = true) }
@@ -140,6 +148,25 @@ private fun LookPage(
                 }
                 shown?.bool("is_loading") == true -> PanelLoading()
             }
+        }
+    }
+}
+
+@Composable
+private fun FindField(
+    search: JSONObject, typed: String, first: String, open: (String) -> Unit, type: (String) -> Unit
+) {
+    var opensFirst by remember { mutableStateOf(false) }
+    val hasCome = typed.isNotBlank() && search.str("typed") == typed
+    LaunchedEffect(opensFirst, hasCome, first) {
+        if (!opensFirst || !hasCome) return@LaunchedEffect
+        opensFirst = false
+        if (first.isNotEmpty()) open(first)
+    }
+    Box(Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp)) {
+        FilterField(search.str("label"), typed, go = { opensFirst = typed.isNotBlank() }) {
+            opensFirst = false
+            type(it)
         }
     }
 }

@@ -240,6 +240,12 @@ fn answer(files: &[(&str, &str)], look: &Look) -> Option<Value> {
                 saves: None,
             })
         }
+        Look::Search { words } => {
+            let words = words.to_lowercase();
+            let has_all = |path: &&str| words.split_whitespace().all(|word| path.contains(word));
+            let paths = files.iter().map(|(path, _)| *path);
+            json!(paths.filter(has_all).collect::<Vec<_>>())
+        }
         Look::Branch => json!("main"),
     })
 }

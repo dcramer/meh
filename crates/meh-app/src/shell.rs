@@ -3,9 +3,10 @@ mod coming;
 mod place;
 
 use crate::{
-    CloseWindow, Complete, Confirm, Dismiss, Down, FullScreen, GoIn, GoOut, Jump, Minimize,
-    NewThread, NextThread, NextWaiting, OpenNth, OpenSettings, Pick, PreviousThread, ShowKeys,
-    Talk as TalkAction, ThreadAbove, ThreadBelow, ToggleSidebar, ToggleTerminal, Up, ZoomWindow,
+    CloseWindow, Complete, Confirm, Dismiss, Down, FindFile, FullScreen, GoIn, GoOut, Jump,
+    Minimize, NewThread, NextThread, NextWaiting, OpenNth, OpenSettings, Pick, PreviousThread,
+    ShowKeys, Talk as TalkAction, ThreadAbove, ThreadBelow, ToggleSidebar, ToggleTerminal, Up,
+    ZoomWindow,
     activity::View,
     composer::Composer,
     door::LettingIn,
@@ -1862,6 +1863,7 @@ impl Render for Shell {
                 }
             }))
             .on_action(cx.listener(|shell, _: &Jump, window, cx| shell.show_jump(window, cx)))
+            .on_action(cx.listener(|shell, _: &FindFile, window, cx| shell.find_file(window, cx)))
             .on_action(cx.listener(|shell, _: &OpenSettings, window, cx| {
                 if shell.setup.is_none() {
                     shell.go(At::Settings(Page::General), window, cx);

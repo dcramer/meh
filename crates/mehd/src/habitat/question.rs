@@ -1,4 +1,7 @@
-use super::worktree::{self, Worktree};
+use super::{
+    search,
+    worktree::{self, Worktree},
+};
 use crate::{git::GitError, words::say, worker::WorkerError};
 use meh_proto::folder::{Entry, File, Look, Place};
 use serde::{Deserialize, Serialize};
@@ -66,6 +69,7 @@ fn look_in(tree: &Worktree, look: &Look) -> Result<Value, String> {
         Look::List { path } => json!(entries(&there(&tree.path, path)?)?),
         Look::Read { path } => json!(read_file(&there(&tree.path, path)?)?),
         Look::Find { link } => json!(find(&tree.path, link)?),
+        Look::Search { words } => json!(search::in_worktree(&tree.path, words)?),
         Look::Branch => json!(worktree::checked_out(tree).map_err(say)?),
     })
 }
@@ -80,6 +84,7 @@ fn look_in_folder(root: &Path, look: &Look) -> Result<Value, String> {
         Look::List { path } => json!(entries(&there(root, path)?)?),
         Look::Read { path } => json!(read_file(&there(root, path)?)?),
         Look::Find { link } => json!(find(root, link)?),
+        Look::Search { words } => json!(search::in_folder(root, words)),
         Look::Branch => json!(Option::<String>::None),
     })
 }
@@ -353,6 +358,8 @@ mod tests {
         assert_eq!(list(""), Ok(all));
         assert_eq!(list("src"), Ok(json!([])));
         assert_eq!(list("a.bin"), Ok(Value::Null));
+        let search = Look::Search { words: "a".into() };
+        assert_eq!(look_in_folder(&dir, &search), Ok(json!(["a.bin"])));
         assert_eq!(
             look_in(&tree, &read("a.bin")),
             Ok(json!({"not_text": true}))

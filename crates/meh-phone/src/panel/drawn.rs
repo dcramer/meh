@@ -6,7 +6,7 @@ use meh_client::{
 use meh_link::api::views::Place;
 use meh_proto::{
     id::ThreadId,
-    ui::{Icon, Row, View},
+    ui::{Row, View},
     words::count,
 };
 use serde::Serialize;
@@ -89,6 +89,20 @@ fn parts(view: &View) -> &[View] {
     }
 }
 
+pub fn fills_the_page(view: &View) -> bool {
+    matches!(
+        parts(view),
+        [View::Code { .. } | View::Diff { .. } | View::File { .. }]
+    )
+}
+
+pub fn first(view: &View) -> Option<&Value> {
+    parts(view).iter().find_map(|part| match part {
+        View::Rows { rows, .. } => rows.iter().find_map(|row| row.open.as_ref()),
+        _ => None,
+    })
+}
+
 pub fn page(view: &View, pictures: &Pictures, asked: Option<&Value>) -> Drawn {
     let all = || parts(view).iter().filter_map(unfolds).flatten();
     if all().next().is_none() {
@@ -152,22 +166,12 @@ fn drawn(view: &View, drawing: &Drawing) -> Value {
             let mark = drawing.pictures.mark(path);
             json!({"view": "picture", "path": path, "name": name, "mark": mark})
         }
-        View::Rows { rows, find: None } if is_many(rows.len()) && are_files(rows) => {
-            let find = Some(FIND_A_FILE.to_owned());
-            let rows = rows.clone();
-            json!(View::Rows { rows, find })
-        }
         its => {
             let said = json!(its);
             let is_drawn = said["view"].as_str().is_some_and(draws);
             if is_drawn { said } else { json!(View::Unknown) }
         }
     }
-}
-
-fn are_files(rows: &[Row]) -> bool {
-    let is_one = |row: &Row| matches!(row.icon, Some(Icon::File | Icon::Folder));
-    rows.iter().all(is_one)
 }
 
 fn keeps_as_text(value: &mut Value) {

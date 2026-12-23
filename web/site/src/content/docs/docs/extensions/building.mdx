@@ -252,9 +252,17 @@ For when there's nothing to show. Say why.
 </Part>
 
 <Part is="under">
-`ui.under(at, view)`
+`ui.under(at, view, { trail })`
 
 The same view, where **Back** goes to `at`. Without it, **Back** goes to the start. Not in settings. On a phone, **Back** goes to where you came from first.
+
+`trail` is the way to the view, such as `[{ label: "src", open: { file: "src" } }, { label: "a.ts" }]`. The desktop app shows it beside **Back**, and a click on a step draws the view again with its `open` as `at`. Only in a panel.
+</Part>
+
+<Part is="search">
+`ui.search({ label, typed, open }, view)`
+
+The same view with a search box above it, for what isn't in the view yet. When someone types, the view is drawn again with `open` as `at`, and what they typed in `at.typed`. Give that back as `typed`. `open` has to be an object, and can be left out. Enter opens the first row that has an `open`. Only in a panel. To filter rows that are there already, use `find` of [`ui.rows`](#rows).
 </Part>
 
 <Part is="graph">
@@ -304,6 +312,7 @@ What `render`, `glance` and an action of a panel can do with the `thread` they g
 | `thread.diff(path)` | `changes` | One file's diff |
 | `thread.list(path)` | `read` | What's in a folder, each with `name` and `folder`. `null` for a file |
 | `thread.read(path)` | `read` | `{ text }`, or `{ too_big: true }` over 512 KB, or `{ not_text: true }`. Fails if it isn't there |
+| `thread.search(words)` | `read` | The paths of up to 50 files whose path has all the words, those with the last word in their name first. Leaves out what Git ignores. Needs all of `read`, not only some paths |
 | `thread.subthreads()` | `threads` | [The threads](#pages) it started, and those they started. Archived ones only if it's archived itself. Not in `glance` |
 
 </May>

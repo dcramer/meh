@@ -1,3 +1,4 @@
+use crate::ui::Around;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -269,6 +270,14 @@ impl Ours {
             return Err(needs_api("ui.file and saves", SINCE_FILES));
         }
         self.scopes.may_show(files)
+    }
+
+    pub fn may_draw(&self, around: &Around) -> Result<(), String> {
+        let is_new = around.search.is_some() || !around.trail.is_empty();
+        match is_new && self.api < ONE_SHAPE {
+            true => Err(needs_api("ui.search and a trail", ONE_SHAPE)),
+            false => Ok(()),
+        }
     }
 
     fn since(&self) -> Vec<(&'static str, u32)> {

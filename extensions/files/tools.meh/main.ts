@@ -1,32 +1,66 @@
-import { extension, ui, type Entry, type Panel, type Row, type Thread } from "meh";
+import { extension, ui, type Change, type Entry, type Panel, type Row, type Step, type Thread } from "meh";
 
-type At = { file: string; line?: number };
+type At = { file?: string; line?: number; typed?: string; found?: string; from?: string };
 
+const at = (path: string) => (path ? { file: path } : undefined);
+const isOutside = (path: string) => /^(\/|~\/|\.\.\/|[A-Za-z]:)/.test(path);
 const above = (path: string) => path.split("/").slice(0, -1).join("/");
-const inside = (folder: string, name: string) => (folder ? `${folder}/${name}` : name);
+const inside = (path: string, name: string) => (path ? `${path}/${name}` : name);
+const name = (path: string) => path.split("/").at(-1) ?? path;
+
+const changes = (thread: Thread) => thread.changes().catch((): Change[] => []);
+
+const file = (path: string, changed: Change[], detail = "", open: At = { file: path }): Row<At> => {
+  const its = changed.find((one) => one.path === path);
+  const counts: Row["counts"] = its && its.added + its.removed ? [its.added, its.removed] : undefined;
+  return { icon: "file", title: name(path), mono: true, detail: detail || (its && !counts ? "edited" : ""), counts, open };
+};
+
+const folder = (path: string, changed: Change[]): Row<At> => {
+  const edited = changed.some((one) => one.path.startsWith(`${path}/`));
+  return { icon: "folder", title: name(path), mono: true, detail: edited ? "edited" : "", open: { file: path } };
+};
+
+const found = async (thread: Thread, typed: string, from: string) => {
+  const paths = await thread.search(typed);
+  const changed = await changes(thread);
+  const rows = paths.map((path) => file(path, changed, above(path), { file: path, found: typed, from }));
+  return rows.length ? ui.rows(rows) : ui.quiet("Nothing matches.");
+};
 
 const show = async (thread: Thread, path: string, line?: number) => {
-  const file = await thread.read(path);
-  return "text" in file ? ui.code(path, file.text, { line, saves: true }) : ui.file(path);
+  const its = await thread.read(path);
+  return "text" in its ? ui.code(path, its.text, { line, saves: true }) : ui.file(path);
 };
 
 const order = (a: Entry, b: Entry) => Number(b.folder) - Number(a.folder) || (a.name < b.name ? -1 : 1);
 
+const list = async (thread: Thread, path: string, entries: Entry[]) => {
+  const changed = await changes(thread);
+  const row = (entry: Entry) => (entry.folder ? folder : file)(inside(path, entry.name), changed);
+  return ui.rows(entries.sort(order).map(row));
+};
+
+const trail = (thread: Thread, path: string): Step[] => {
+  const parts = path.split("/");
+  const steps = parts.map((label, at) => ({ label, open: { file: parts.slice(0, at + 1).join("/") } }));
+  return [{ label: thread.project || "Files", open: null }, ...steps];
+};
+
 const panel: Panel<At> = {
-  async render(thread, at) {
-    const path = at?.file ?? "";
-    const up = { file: above(path) };
+  async render(thread, its) {
+    const { file: path = "", line, typed, found: words, from = "" } = its ?? {};
+    const label = "Find a file";
+    if (typed) return ui.search({ label, typed, open: at(path) }, await found(thread, typed, path));
     const entries = await thread.list(path);
-    if (!entries && path.startsWith("/")) return show(thread, path, at?.line);
-    if (!entries) return ui.under(up, await show(thread, path, at?.line));
-    const changed = (await thread.changes().catch(() => [])).map((change) => change.path);
-    const row = ({ name, folder }: Entry): Row<At> => {
-      const its = inside(path, name);
-      const edited = changed.some((one) => (folder ? one.startsWith(`${its}/`) : one === its));
-      return { icon: folder ? "folder" : "file", title: name, mono: true, detail: edited ? "edited" : "", open: { file: its } };
-    };
-    const back: Row<At>[] = path ? [{ icon: "folder", title: "..", mono: true, open: up }] : [];
-    return ui.under(up, ui.rows([...back, ...entries.sort(order).map(row)]));
+    const view = entries ? await list(thread, path, entries) : await show(thread, path, line);
+    if (words) {
+      const up = { ...at(from), typed: words };
+      return ui.search({ label, typed: words, open: at(from) }, ui.under(up, view, { trail: trail(thread, path) }));
+    }
+    if (!path || isOutside(path)) return ui.search({ label }, view);
+    const up = at(above(path));
+    return ui.search({ label, open: entries ? at(path) : up }, ui.under(up ?? null, view, { trail: trail(thread, path) }));
   },
 };
 

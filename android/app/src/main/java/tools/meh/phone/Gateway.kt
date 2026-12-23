@@ -313,7 +313,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         looks.keys.retainAll { (_, at) -> at in kept }
         ask(
             "look", "thread" to thread, "panel" to panel, "at" to now.at, "unfolded" to now.onScreen,
-            "asked" to now.unfoldsAt.ifEmpty { null }, "again" to again
+            "asked" to now.unfoldsAt.ifEmpty { null }, "typed" to now.typedAt, "again" to again
         )
     }
 

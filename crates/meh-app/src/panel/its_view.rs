@@ -219,7 +219,7 @@ impl ItsView {
 
     fn up(&self) -> Option<Value> {
         let good = self.good.as_ref()?;
-        let up = good.its.up.clone().unwrap_or_default();
+        let up = good.its.around.up.clone().unwrap_or_default();
         (good.is_a_step || !up.is_null()).then_some(up)
     }
 
@@ -713,7 +713,7 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_proto::ui::Choice;
+    use meh_proto::ui::{Around, Choice};
     use serde_json::json;
     use std::prelude::v1::test;
 
@@ -733,7 +733,10 @@ mod tests {
     fn looked(is: Saw, up: Option<Value>) -> Arc<Looked> {
         Arc::new(Looked {
             is,
-            up,
+            around: Around {
+                up,
+                ..Around::default()
+            },
             from: "a".to_owned(),
             as_of: String::new(),
         })

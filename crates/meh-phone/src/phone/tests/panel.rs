@@ -3,7 +3,7 @@ mod overview;
 use super::*;
 use meh_client::link::says::Says;
 use meh_link::api::views::{Inside, Looked, Place, Saw};
-use meh_proto::ui::{Button, Row, View};
+use meh_proto::ui::{Around, Button, Icon, Row, Search, View};
 
 const LOOK: &str = "LookAtPanel";
 const CLICK: &str = "ClickInPanel";
@@ -35,7 +35,7 @@ fn looked(view: View) -> Looked {
     Looked {
         as_of: json!(view).to_string(),
         is: Saw::View(Box::new(view)),
-        up: None,
+        around: Around::default(),
         from: "a".to_owned(),
     }
 }
@@ -252,6 +252,77 @@ fn whats_unfolded_is_asked_for_with_its_page() {
         .collect();
     let both = [one, other].map(str::to_owned);
     assert!(asked.is_superset(&BTreeSet::from(both)), "{asked:?}");
+}
+
+fn searched(typed: &str, found: &[&str]) -> Looked {
+    let row = |path: &&str| Row {
+        title: (*path).to_owned(),
+        icon: Some(Icon::File),
+        counts: Some((1, 1)),
+        open: Some(json!({"file": path})),
+        ..Row::default()
+    };
+    let around = Around {
+        search: Some(Search {
+            label: "Find a file".to_owned(),
+            typed: typed.to_owned(),
+            open: Some(json!({"file": "src"})),
+        }),
+        ..Around::default()
+    };
+    Looked {
+        around,
+        ..looked(View::rows(found.iter().map(row).collect()))
+    }
+}
+
+#[test]
+fn what_you_type_is_found_in_its_page_and_what_was_there_stays_until_then() {
+    let mut its = shown();
+    let at = "{\"file\":\"src\"}";
+    let shows = |said: &Value, typed: &str| said["search"]["typed"] == typed;
+    its.answers(&searched("", &["src/b.rs"]));
+    its.looks(json!({"at": at}));
+    let said = its.until(|said| shows(said, "") && !said["view"].is_null());
+    assert_eq!(said["search"]["label"], "Find a file");
+    let changed = "a folder where all has changed isn't what changed";
+    assert_eq!(said["view"]["view"], "rows", "{changed}");
+    assert_eq!((&said["first"], &said["sum"]), (&Value::Null, &Value::Null));
+
+    its.asked(LOOK);
+    its.looks(json!({"at": at, "typed": "a"}));
+    its.looks(json!({"at": at, "typed": " ab "}));
+    its.hears_no_more("look");
+    let asked = its.asks(LOOK, 1);
+    let words = json!({"file": "src", "typed": "ab"});
+    assert_eq!(asked.last().expect("a look")["at"], words);
+    its.answers(&searched("ab", &["c/ab.rs", "ab/c.rs"]));
+    let said = its.until(|said| shows(said, " ab "));
+    assert_eq!((&said["at"], &said["trouble"]), (&json!(at), &Value::Null));
+    assert_eq!(said["first"], "{\"file\":\"c/ab.rs\"}");
+    assert_eq!(said["view"]["rows"][1]["title"], "ab/c.rs");
+
+    its.looks(json!({"at": at, "typed": ""}));
+    let said = its.until(|said| shows(said, ""));
+    assert_eq!(said["view"]["rows"][0]["title"], "src/b.rs");
+}
+
+#[test]
+fn a_file_fills_the_page_without_a_search() {
+    let mut its = shown();
+    let code = View::Code {
+        path: "a.rs".to_owned(),
+        text: "fn a() {}".to_owned(),
+        line: None,
+        saves: false,
+    };
+    its.answers(&Looked {
+        is: Saw::View(Box::new(code)),
+        ..searched("", &[])
+    });
+    its.looks(json!({"at": "{\"file\":\"a.rs\"}"}));
+    let said = its.until(|said| said["view"]["view"] == "code");
+    assert_eq!(said["search"], Value::Null);
 }
 
 #[test]

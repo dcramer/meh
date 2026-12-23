@@ -2,6 +2,7 @@ mod folder;
 mod host;
 mod question;
 pub mod sandbox;
+mod search;
 mod taken;
 #[cfg(test)]
 mod tests;

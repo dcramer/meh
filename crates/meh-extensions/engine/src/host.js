@@ -23,6 +23,7 @@
     diff: (path) => wants("diff", { path }),
     list: (path = "") => wants("list", { path }),
     read: (path) => wants("read", { path }),
+    search: (words) => wants("search", { words: String(words) }),
     send: (text) => wants("send", { text: String(text) }),
   };
   const starts = ({ title, text }, keep) => wants("start", { title: String(title), text: String(text), keep });

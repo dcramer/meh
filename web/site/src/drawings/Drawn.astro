@@ -27,6 +27,7 @@ const lines = {
   {lines[is] && <><p class="path">{is === "code" ? "src/long.ts" : "src/refresh.rs"}</p><pre>{lines[is].map(([kind, line]) => <span class={kind}>{line}</span>)}</pre></>}
   {is === "nothing" && <div class="nothing"><b>Nothing long</b><p class="quiet">No file got over 200 lines.</p></div>}
   {is === "under" && <><p class="back"><svg viewBox="0 0 16 16"><path d="M9.5 4.5L6 8l3.5 3.5" /></svg>Back</p><p>login times out</p></>}
+  {is === "search" && <><p class="find typed">session</p><p class="row"><svg viewBox="0 0 16 16"><path d="M4 2h5l3 3v9H4zM9 2v3h3" /></svg><code>session.rs</code><span class="quiet">src</span></p></>}
   {is === "graph" && (
     <svg class="graph" viewBox="0 0 220 86">
       <path d="M84 43C104 43 100 20 124 20M84 43C104 43 100 66 124 66" />
@@ -48,6 +49,7 @@ const lines = {
   dt { font-weight: 400; color: var(--sl-color-gray-3); }
   .find { padding: 5px 10px; border-radius: 6px; background: var(--pick); color: var(--sl-color-gray-3); }
   .drawn .find { padding: 5px 10px; }
+  .find.typed { color: var(--sl-color-white); }
   svg { width: 14px; height: 14px; fill: none; stroke: var(--sl-color-gray-3); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
   svg.failed { stroke: var(--failed); }
   .row, .back { display: flex; align-items: center; gap: 8px; }

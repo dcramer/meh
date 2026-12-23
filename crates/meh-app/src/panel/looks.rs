@@ -9,7 +9,7 @@ use meh_client::{
     views::{CHANGE, needs_a_newer_gateway, what_opens},
 };
 use meh_link::api::views::{GetPanels, LookAtPanel, Looked, Panels, Saw};
-use meh_proto::ui::{Tab as Plugin, View};
+use meh_proto::ui::{Around, Tab as Plugin, View};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -48,19 +48,24 @@ impl Side {
     }
 
     pub(super) fn up(&self) -> Value {
-        let up = self.view.as_ref().and_then(|looked| looked.up.clone());
-        up.unwrap_or_default()
+        self.around.up.clone().unwrap_or_default()
     }
 
     pub(super) fn show(&mut self, looked: Arc<Looked>) {
         if self.shown_at != self.looking {
-            self.shown_at = self.looking.clone();
+            let left = std::mem::replace(&mut self.shown_at, self.looking.clone());
+            self.places.keep(left, self.scroll.offset());
             self.scroll = ScrollHandle::new();
+            let before = self.places.of(&self.shown_at);
+            if let Some(before) = before.filter(|_| !self.is_typing()) {
+                self.scroll.set_offset(before);
+            }
             self.line = super::Line::default();
         }
         if let Saw::View(view) = &looked.is {
             self.line.show_in(view);
         }
+        self.around = looked.around.clone();
         self.view = Some(looked);
     }
 
@@ -101,6 +106,10 @@ impl Side {
             }
             (None, trouble) => {
                 self.view = None;
+                self.around = Around {
+                    search: self.around.search.take(),
+                    ..Around::default()
+                };
                 match trouble {
                     Some(_) => Came::Trouble,
                     None => Came::Nothing,
@@ -232,11 +241,13 @@ impl Shell {
             self.open_page(&url, window, cx);
             return self.shut_tab(&at, window, cx);
         }
+        self.search_came(window, cx);
         self.follow_files(window, cx);
         self.tell_whats_open(window, cx);
     }
 
     pub(super) fn show_tool(&mut self, at: Value, window: &mut Window, cx: &mut Context<Self>) {
+        self.side.stops_typing();
         self.side.looking = at;
         self.follow_look(window, cx);
         cx.notify();
@@ -244,7 +255,7 @@ impl Shell {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use meh_client::query::Fresh;
     use serde_json::json;
@@ -258,10 +269,17 @@ mod tests {
     fn looked(is: Saw) -> Arc<Looked> {
         Arc::new(Looked {
             is,
-            up: Some(json!({"file": "src"})),
+            around: Around {
+                up: Some(json!({"file": "src"})),
+                ..Around::default()
+            },
             from: "a".to_owned(),
             as_of: "1".to_owned(),
         })
+    }
+
+    pub fn drawn_as(view: View) -> Arc<Looked> {
+        looked(Saw::View(Box::new(view)))
     }
 
     fn drawn(says: &str) -> Arc<Looked> {
@@ -301,6 +319,9 @@ mod tests {
         side.looking = json!({"file": "src"});
         side.takes(here(drawn("two")));
         assert!(!is_scrolled(&side));
+        side.looking = Value::Null;
+        side.takes(here(drawn("one")));
+        assert!(is_scrolled(&side), "you come back to where you were");
     }
 
     #[test]

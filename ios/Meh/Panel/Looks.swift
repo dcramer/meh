@@ -70,6 +70,11 @@ struct PanelLook: Decodable, Equatable, Sendable {
         let counts: [Int]
     }
 
+    struct Search: Decodable, Equatable, Sendable {
+        let label: String
+        let typed: String
+    }
+
     let thread: String
     let panel: String
     let at: String
@@ -81,6 +86,8 @@ struct PanelLook: Decodable, Equatable, Sendable {
     let isLoading: Bool
     let view: PanelNode?
     let sum: Sum?
+    let search: Search?
+    let first: String?
     let goesOnTo: String?
 }
 
@@ -93,6 +100,7 @@ final class Looks {
         let at: String
         let unfolded: [String]
         let asked: String?
+        let typed: String
         let kept: Set<String>
     }
 
@@ -184,7 +192,7 @@ final class Looks {
             }
             gateway?.tell([
                 "ask": "look", "thread": now.thread, "panel": now.panel, "at": now.at, "unfolded": now.unfolded,
-                "asked": now.asked ?? NSNull(), "again": again,
+                "asked": now.asked ?? NSNull(), "typed": now.typed, "again": again,
             ])
         case .thing(let thread, let at): gateway?.tell(["ask": "open_thing", "thread": thread, "thing": at])
         case .screen: break

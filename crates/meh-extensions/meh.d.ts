@@ -20,6 +20,7 @@ declare module "meh" {
     diff(path: string): Promise<string>;
     list(path?: string): Promise<Entry[] | null>;
     read(path: string): Promise<File>;
+    search(words: string): Promise<string[]>;
   }
 
   export interface PanelThread extends Thread {
@@ -113,9 +114,13 @@ declare module "meh" {
 
   export function visible(markdown: string | null | undefined): string;
 
+  export type Step = { label: string; open?: Json };
+  export type Search = { label: string; typed?: string; open?: { [key: string]: Json } };
+
   type Some<T> = T | false | "" | null | undefined;
   export const ui: {
-    under(up: Json, view: View): View;
+    under(up: Json, view: View, more?: { trail?: Step[] }): View;
+    search(it: Search, view: View): View;
     column(...children: Some<View>[]): View;
     heading(text: string): View;
     text(text: string): View;

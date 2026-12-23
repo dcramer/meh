@@ -76,6 +76,7 @@ actions!(
     [
         NewThread,
         Jump,
+        FindFile,
         OpenSettings,
         ToggleSidebar,
         Dismiss,

@@ -12,7 +12,7 @@ use meh_proto::{
     folder::Look,
     id::{ProjectId, ThreadId},
     thread::State,
-    ui::View,
+    ui::{Around, Search, View},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -259,8 +259,8 @@ pub struct Glance {
 pub struct Drawn {
     #[serde(flatten)]
     pub view: View,
-    #[serde(default)]
-    pub up: Value,
+    #[serde(flatten)]
+    pub around: Around,
 }
 
 #[derive(Serialize)]
@@ -475,7 +475,7 @@ impl Extension {
             };
             return Ok(Drawn {
                 view: View::nothing(title, text),
-                up: Value::Null,
+                around: Around::default(),
             });
         }
         let of = Of::Thread(self.its(thread));
@@ -601,6 +601,15 @@ impl Extension {
             return Err("only a panel can have ui.file, or code that saves".to_owned());
         }
         self.is.may_show(&files)?;
+        let Around { search, trail, .. } = &drawn.around;
+        let is_new = search.is_some() || !trail.is_empty();
+        if is_new && !matches!(call, Call::Panel { .. }) {
+            return Err("only a panel can have ui.search, or a trail".to_owned());
+        }
+        if let Some(why) = search.as_ref().and_then(Search::mistake) {
+            return Err(why.to_owned());
+        }
+        self.is.may_draw(&drawn.around)?;
         Ok(drawn)
     }
 

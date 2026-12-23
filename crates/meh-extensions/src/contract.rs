@@ -37,16 +37,17 @@ const PARTS: [&str; 23] = [
     "pull_request",
     "something_new",
 ];
-const FIELDS: [&str; 27] = [
+const FIELDS: [&str; 30] = [
     "view", "text", "title", "children", "rows", "buttons", "button", "label", "does", "action",
     "open", "thread", "url", "path", "line", "head", "boxes", "ask", "confirm", "counts", "find",
-    "options", "value", "code", "up", "detail", "saves",
+    "options", "value", "code", "up", "detail", "saves", "trail", "search", "typed",
 ];
-const METHODS: [&str; 16] = [
+const METHODS: [&str; 17] = [
     "changes",
     "diff",
     "list",
     "read",
+    "search",
     "branch",
     "subthreads",
     "send",
@@ -248,7 +249,9 @@ fn needs(ask: &Ask) -> Needs {
     const BESIDE: &[&str] = &["glance", "panel", "click"];
     const CLICKED: &[&str] = &["click"];
     let (scope, only_in): (_, &[_]) = match ask {
-        Ask::Look(Look::Read { .. } | Look::List { .. }) => (Some("read"), BESIDE),
+        Ask::Look(Look::Read { .. } | Look::List { .. } | Look::Search { .. }) => {
+            (Some("read"), BESIDE)
+        }
         Ask::Look(Look::Changes | Look::Diff { .. }) => (Some("changes"), BESIDE),
         Ask::Look(Look::Branch) => (None, BESIDE),
         Ask::Look(Look::Find { .. }) => (None, &[]),
@@ -406,9 +409,9 @@ fn ours_answer_whatever_they_are_told_and_work_afterwards() {
             is_fit_to_show(&now(it.page_of_account(&its, at.clone(), host)));
         }
         for it in &accounts {
-            let up = Value::Null;
+            let around = Around::default();
             let view = now(it.settings(&its, Some(at.clone()), host));
-            is_fit_to_show(&view.map(|view| Drawn { view, up }));
+            is_fit_to_show(&view.map(|view| Drawn { view, around }));
         }
     });
     let empty = |ask: Ask| async move {

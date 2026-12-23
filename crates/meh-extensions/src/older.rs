@@ -329,7 +329,7 @@ async fn ours_draw_the_same_in_an_older_engine() {
                 let glance = it.glance(&thread, empty).await.unwrap();
                 all.push(format!("{glance:?}"));
                 let panel = it.panel(&thread, Value::Null, empty).await.unwrap();
-                all.push(format!("{panel:?}"));
+                all.push(format!("{:?} {:?}", panel.view, panel.around.up));
             }
             if is.page_of_a_project().is_some() {
                 let page = it.page(&project, Value::Null, empty).await.unwrap();
