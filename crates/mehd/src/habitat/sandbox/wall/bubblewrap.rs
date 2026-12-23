@@ -6,7 +6,7 @@ use crate::{
     patience::output_within,
     pc, private,
     process::Process,
-    processes::Environment,
+    processes::{Environment, is_served_beside},
     runner::relay,
     scratch::Scratch,
 };
@@ -14,6 +14,7 @@ use meh_link::habitat::WhyNot;
 use meh_proto::id::ThreadId;
 use rustix::{
     fs::{MemfdFlags, memfd_create},
+    io::Errno,
     process::{Pid, Signal, kill_process, test_kill_process},
 };
 use serde::Deserialize;
@@ -201,18 +202,43 @@ fn arguments(behind: &Behind, home: &Path) -> Vec<OsString> {
     its.all
 }
 
-fn left_in(room: &Room) -> Vec<Pid> {
-    let all = fs::read_dir(room.sockets()).into_iter().flatten().flatten();
-    let its_first = |file: PathBuf| {
-        let id = file.file_name()?.to_str()?.strip_prefix("r-")?;
-        let id = id.strip_suffix(".pid")?;
-        let pid: i32 = fs::read_to_string(&file).ok()?.trim().parse().ok()?;
-        let command = fs::read(format!("/proc/{pid}/cmdline")).ok()?;
-        let mut words = command.split(|byte| *byte == 0);
-        let is_it = words.any(|word| word == id.as_bytes());
-        is_it.then(|| Pid::from_raw(pid)).flatten()
+fn unless_gone<T>(read: io::Result<T>) -> io::Result<Option<T>> {
+    match read {
+        Ok(read) => Ok(Some(read)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) if error.raw_os_error() == Some(Errno::SRCH.raw_os_error()) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn first_behind(file: &Path) -> io::Result<Option<Pid>> {
+    let name = file.file_name().and_then(OsStr::to_str);
+    let id = name.and_then(|name| name.strip_prefix("r-")?.strip_suffix(".pid"));
+    let Some(id) = id else {
+        return Ok(None);
     };
-    all.filter_map(|entry| its_first(entry.path())).collect()
+    let said = unless_gone(fs::read_to_string(file))?;
+    let Some(pid) = said.and_then(|said| said.trim().parse().ok()) else {
+        return Ok(None);
+    };
+    let command = match fs::read(format!("/proc/{pid}/cmdline")) {
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => return Ok(None),
+        command => unless_gone(command)?.unwrap_or_default(),
+    };
+    let mut words = command.split(|byte| *byte == 0);
+    let is_it = words.any(|word| word == id.as_bytes());
+    Ok(Pid::from_raw(pid).filter(|_| is_it))
+}
+
+fn left_in(room: &Room) -> io::Result<Vec<Pid>> {
+    let mut left = vec![];
+    for entry in unless_gone(fs::read_dir(room.sockets()))?
+        .into_iter()
+        .flatten()
+    {
+        left.extend(first_behind(&entry?.path())?);
+    }
+    Ok(left)
 }
 
 pub struct Bubblewrap {
@@ -352,7 +378,7 @@ impl Wall for Bubblewrap {
 
     fn ends<'a>(&'a self, room: &'a Room) -> Reply<'a, ()> {
         Box::pin(async {
-            let left = left_in(room);
+            let left = left_in(room).map_err(|error| error.to_string())?;
             for pid in &left {
                 let _ = kill_process(*pid, Signal::KILL);
             }
@@ -364,6 +390,16 @@ impl Wall for Bubblewrap {
             let ended = timeout(WITHIN, ends).await;
             ended.map_err(|_| "a sandbox doesn't end".to_owned())
         })
+    }
+
+    fn serves(&self, room: &Room, port: u16) -> io::Result<bool> {
+        for first in left_in(room)? {
+            let is_served = is_served_beside(first.as_raw_pid(), port);
+            if left_in(room)?.contains(&first) && is_served? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn runner_behind(&self, first: u32) -> u32 {

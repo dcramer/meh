@@ -12,6 +12,7 @@ use super::{Behind, Raised, Runs, Wall, WayOut};
 use crate::{
     adapter::Reply,
     habitat::sandbox::{door::Listens, room::Room},
+    ports::takes_connections,
     processes::Environment,
 };
 use block::Block;
@@ -195,6 +196,10 @@ impl Wall for Seatbelt {
 
     fn raise<'a>(&'a self, behind: &'a Behind, runs: Runs) -> Reply<'a, Raised> {
         Box::pin(self.raises(behind, runs))
+    }
+
+    fn serves(&self, _: &Room, port: u16) -> io::Result<bool> {
+        Ok(takes_connections(port))
     }
 
     fn ends<'a>(&'a self, room: &'a Room) -> Reply<'a, ()> {

@@ -334,6 +334,10 @@ impl ItsRoom for InRoom {
         self.opened.lock().unwrap().as_ref()?.leads_in
     }
 
+    fn serves(&self, port: u16) -> Result<bool, String> {
+        self.grounds.wall.serves(&self.room, port).map_err(said)
+    }
+
     fn path(&self, given: String) -> String {
         self.grounds.wall.path(&self.room, &self.reads(), given)
     }

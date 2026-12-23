@@ -34,6 +34,10 @@ impl ItsRoom for CantStart {
         None
     }
 
+    fn serves(&self, _: u16) -> Result<bool, String> {
+        Ok(false)
+    }
+
     fn path(&self, given: String) -> String {
         given
     }
@@ -344,6 +348,18 @@ async fn a_thread_whose_place_is_unknown_runs_nowhere() {
     let _ = runtime.stop_server(it.its, 1).await;
     let asked = it.liar.asked.lock().unwrap();
     assert!(asked.iter().any(|asked| asked["op"] == "stop_server"));
+}
+
+#[tokio::test]
+async fn only_its_room_says_what_a_thread_serves() {
+    let it = Setting::new().await;
+    let runtime = it.everywhere.runtime();
+    let here = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = here.local_addr().unwrap().port();
+    assert_eq!(runtime.serves(it.its, port), Ok(false));
+    assert_eq!(runtime.serves(it.other, port), Ok(true));
+    let lost = runtime.serves(it.lost, port);
+    assert_eq!(lost, Err("nobody knows where it lives".to_owned()));
 }
 
 #[tokio::test]

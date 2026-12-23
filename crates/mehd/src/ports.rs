@@ -5,13 +5,15 @@ use rustix::{
 };
 use std::{
     io,
-    net::{IpAddr, SocketAddr, TcpListener},
+    net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream},
     os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd, RawFd},
     process::Command,
     sync::Mutex,
+    time::Duration,
 };
 
 pub const PORTS: std::ops::Range<u16> = DEFAULT_PORT..DEFAULT_PORT + 1000;
+const CONNECTS_WITHIN: Duration = Duration::from_millis(200);
 const HANDED_ON: &str = "MEH_SOCKETS";
 
 #[cfg(target_os = "linux")]
@@ -28,6 +30,11 @@ struct Open {
     socket: TcpListener,
     address: SocketAddr,
     is_used: bool,
+}
+
+pub fn takes_connections(port: u16) -> bool {
+    let here = (Ipv4Addr::LOCALHOST, port).into();
+    TcpStream::connect_timeout(&here, CONNECTS_WITHIN).is_ok()
 }
 
 pub fn bind(listen: &[IpAddr], port: u16) -> io::Result<Vec<TcpListener>> {

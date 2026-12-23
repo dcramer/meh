@@ -9,6 +9,7 @@ use crate::{
     commands::{AskToRun, Run},
     connectors::Runs,
     habitat::sandbox::Asked,
+    ports::takes_connections,
 };
 use meh_link::{
     api::{InTurn, Input, OnScreen, Open},
@@ -37,6 +38,7 @@ pub trait ItsRoom: Starts {
     fn sockets(&self) -> PathBuf;
     fn opens(&self) -> Result<(), String>;
     fn leads_in(&self) -> Option<&'static str>;
+    fn serves(&self, port: u16) -> Result<bool, String>;
     fn path(&self, given: String) -> String;
     fn is_signed_in(&self) -> bool;
     fn fits(self: Arc<Self>, spec: StartSession) -> Reply<'static, StartSession>;
@@ -455,6 +457,13 @@ impl Runtime for Arc<Everywhere> {
         match self.rooms.room_of(thread).ok()? {
             Some(room) => room.leads_in(),
             None => Some(LOCALHOST),
+        }
+    }
+
+    fn serves(&self, thread: ThreadId, port: u16) -> Result<bool, String> {
+        match self.rooms.room_of(thread)? {
+            Some(room) => room.serves(port),
+            None => Ok(takes_connections(port)),
         }
     }
 

@@ -1,6 +1,6 @@
 use super::{Context, Panel, show};
 use crate::adapter::Reply;
-use crate::{habitat::sandbox::answers, words::say};
+use crate::words::say;
 use meh_link::{
     answer::Failure,
     api::{Fetch, Fetched},
@@ -31,7 +31,9 @@ impl Panel for Preview {
 
     fn tab(&self, context: &Context<'_>, tab: Tab) -> Option<Tab> {
         let port = context.desk.worker().local(context.thread).ok()?.port?;
-        is_up(port, is_apart(context).ok()?).then(|| Tab {
+        let runtime = context.desk.runtime();
+        runtime.leads_in(context.thread)?;
+        runtime.serves(context.thread, port).ok()?.then(|| Tab {
             url: Some(format!("http://localhost:{port}/")),
             ..tab
         })
@@ -60,7 +62,8 @@ impl Panel for Preview {
             }
             if url.is_none()
                 && let Some(port) = worker.local(context.thread).map_err(say)?.port
-                && serves(port, is_apart(&context)?).await?
+                && context.desk.runtime().leads_in(context.thread).is_some()
+                && serves(&context, port).await?
             {
                 url = Some(format!("http://localhost:{port}/"));
             }
@@ -69,22 +72,10 @@ impl Panel for Preview {
     }
 }
 
-fn is_apart(context: &Context<'_>) -> Result<bool, String> {
-    let is_sandboxed = context.desk.worker().is_sandboxed(context.thread);
-    is_sandboxed.map_err(say)
-}
-
-async fn serves(port: u16, is_sandboxed: bool) -> Result<bool, String> {
-    let looks = meh_telemetry::blocking(move || is_up(port, is_sandboxed));
-    looks.await.map_err(say)
-}
-
-fn is_up(port: u16, is_sandboxed: bool) -> bool {
-    if is_sandboxed {
-        return answers(port);
-    }
-    let here = (std::net::Ipv4Addr::LOCALHOST, port).into();
-    std::net::TcpStream::connect_timeout(&here, Duration::from_millis(200)).is_ok()
+async fn serves(context: &Context<'_>, port: u16) -> Result<bool, String> {
+    let (runtime, thread) = (context.desk.runtime_arc(), context.thread);
+    let looks = meh_telemetry::blocking(move || runtime.serves(thread, port));
+    looks.await.map_err(say)?
 }
 
 async fn stop(context: &Context<'_>) -> Result<(), Failure> {
@@ -94,7 +85,7 @@ async fn stop(context: &Context<'_>) -> Result<(), Failure> {
     };
     let runtime = context.desk.runtime();
     runtime.stop_server(context.thread, port).await?;
-    if serves(port, is_apart(context)?).await? {
+    if serves(context, port).await? {
         return Err(format!("something still answers on port {port}").into());
     }
     Ok(())

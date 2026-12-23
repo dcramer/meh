@@ -5,13 +5,13 @@ use mehd::{
     adapter::Reply,
     habitat::Lodging,
     habitat::sandbox::{
-        Grounds, InRoom, Landlord, answers,
+        Grounds, InRoom, Landlord,
         door::{Keeper, Lodger, Refused},
         room::Room,
     },
     home::Home,
     internet::Internet,
-    runner::{ScriptKind, StartScript, everywhere::ItsRoom},
+    runner::{ScriptKind, StartScript, client::Runners, everywhere::ItsRoom},
 };
 use std::{
     fs,
@@ -87,7 +87,7 @@ async fn its_dev_server_answers_outside_only_while_it_runs() {
         path: None,
         limit_ms: 60_000,
     };
-    let script = runners.runtime().start_script(spec).await.unwrap();
+    let script = runners.runtime().start_script(spec.clone()).await.unwrap();
     let asks = async || {
         let http = meh_link::tls::internet().no_proxy().build().unwrap();
         let its = http.get(format!("http://localhost:{port}/hello"));
@@ -96,17 +96,50 @@ async fn its_dev_server_answers_outside_only_while_it_runs() {
     let said = meh_testing::until(asks, Option::is_some).await;
     assert_eq!(said.as_deref(), Some("from inside"));
     assert!(its.leads_in().is_some());
-    assert!(
-        meh_telemetry::blocking(move || answers(port))
-            .await
-            .unwrap()
-    );
+    {
+        let _busy = does_nothing(&runners).await;
+        assert_eq!(its.serves(port), Ok(true));
+    }
 
+    runners.runtime().stop_server(thread, port).await.unwrap();
+    {
+        let _busy = does_nothing(&runners).await;
+        assert_eq!(its.serves(port), Ok(false), "its runner can't say so");
+    }
+    assert_eq!(asks().await, None);
     drop(script);
+
+    let _again = runners.runtime().start_script(spec).await.unwrap();
+    meh_testing::until(asks, Option::is_some).await;
     runners.shutdown_all().await;
-    assert!(
-        !meh_telemetry::blocking(move || answers(port))
-            .await
-            .unwrap()
-    );
+    let serves = async || its.serves(port).unwrap();
+    meh_testing::until(serves, |serves| !serves).await;
+}
+
+#[cfg(target_os = "macos")]
+async fn does_nothing(_: &Arc<Runners>) {}
+
+#[cfg(target_os = "linux")]
+struct DoesNothing(rustix::process::Pid);
+
+#[cfg(target_os = "linux")]
+impl Drop for DoesNothing {
+    fn drop(&mut self) {
+        let _ = rustix::process::kill_process(self.0, rustix::process::Signal::CONT);
+    }
+}
+
+#[cfg(target_os = "linux")]
+async fn does_nothing(runners: &Arc<Runners>) -> DoesNothing {
+    use rustix::process::{Pid, Signal, kill_process};
+    let runner = runners.runtime().runners()[0];
+    let pid = Pid::from_raw(runner.cast_signed()).unwrap();
+    let busy = DoesNothing(pid);
+    kill_process(pid, Signal::STOP).unwrap();
+    let state = async || {
+        let its = fs::read_to_string(format!("/proc/{runner}/stat")).unwrap();
+        its.rsplit_once(") ").unwrap().1.starts_with('T')
+    };
+    meh_testing::until(state, |is_stopped| *is_stopped).await;
+    busy
 }

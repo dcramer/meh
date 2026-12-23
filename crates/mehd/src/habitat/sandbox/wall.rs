@@ -63,6 +63,7 @@ pub trait Wall: Send + Sync {
     fn temporary(&self, room: &Room) -> PathBuf;
     fn raise<'a>(&'a self, behind: &'a Behind, runs: Runs) -> Reply<'a, Raised>;
     fn ends<'a>(&'a self, room: &'a Room) -> Reply<'a, ()>;
+    fn serves(&self, room: &Room, port: u16) -> io::Result<bool>;
 
     fn runner_behind(&self, first: u32) -> u32 {
         first

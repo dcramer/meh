@@ -4,6 +4,8 @@ mod mac;
 mod ports;
 
 pub use left::{left_running, stop_left};
+#[cfg(target_os = "linux")]
+pub use ports::is_served_beside;
 use ports::listening_on;
 
 use meh_proto::id::ThreadId;

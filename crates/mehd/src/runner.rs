@@ -22,6 +22,7 @@ use crate::{
     adapter::{ItsSkills, Reply, Work},
     commands::{AskToRun, Run},
     habitat::sandbox::Asked,
+    ports::takes_connections,
     processes,
     rpc::RpcError,
     tools::definitions::INSTRUCTIONS,
@@ -288,6 +289,9 @@ pub trait Runtime: Send + Sync {
     }
     fn leads_in(&self, _thread: ThreadId) -> Option<&'static str> {
         Some(LOCALHOST)
+    }
+    fn serves(&self, _thread: ThreadId, port: u16) -> Result<bool, String> {
+        Ok(takes_connections(port))
     }
     fn can_make_rooms(&self) -> Reply<'_, (), WhyNot> {
         Box::pin(async { Err("this device can't make sandboxes".into()) })

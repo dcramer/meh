@@ -1,7 +1,7 @@
 use crate::{door::bind_unix, runner::relay};
 use std::{
-    io::{self, ErrorKind, Read as _},
-    net::{Ipv4Addr, TcpListener as StdListener, TcpStream as StdStream},
+    io,
+    net::{Ipv4Addr, TcpListener as StdListener},
     path::Path,
     time::Duration,
 };
@@ -14,7 +14,6 @@ use tokio::{
 };
 
 const LEADS_IN_WITHIN: Duration = Duration::from_millis(200);
-const ENDS_WITHIN: Duration = Duration::from_millis(400);
 const AFTER_A_FAILED_ACCEPT: Duration = Duration::from_millis(200);
 
 pub struct DialledIn {
@@ -72,18 +71,6 @@ async fn lead_in(from: TcpListener, port: u16, mut next: Receiver<UnixStream>) {
     }
 }
 
-pub fn answers(port: u16) -> bool {
-    let at = (Ipv4Addr::LOCALHOST, port).into();
-    let Ok(mut stream) = StdStream::connect_timeout(&at, ENDS_WITHIN) else {
-        return false;
-    };
-    let _ = stream.set_read_timeout(Some(ENDS_WITHIN));
-    match stream.read(&mut [0; 1]) {
-        Ok(read) => read > 0,
-        Err(error) => matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -96,12 +83,6 @@ mod tests {
         let mut heard = String::new();
         browser.read_to_string(&mut heard).await.ok()?;
         (!heard.is_empty()).then_some(heard)
-    }
-
-    async fn is_up(from: u16) -> bool {
-        meh_telemetry::blocking(move || answers(from))
-            .await
-            .unwrap()
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -128,18 +109,17 @@ mod tests {
             (DialledIn::leads(outside, port, waits).unwrap(), from)
         };
         let (nobody_waits, from) = leads().await;
-        assert!(!is_up(from).await, "its runner rests");
+        assert_eq!(says(from).await, None, "its runner rests");
         drop(nobody_waits);
         relay::is_dialled_from(at.clone());
         for _ in 0..2 {
             let (_its, from) = leads().await;
             let said = until(async || says(from).await, Option::is_some).await;
             assert_eq!(said.as_deref(), Some("ask"));
-            assert!(is_up(from).await);
         }
         serves.abort();
         let _ = serves.await;
         let (_its, from) = leads().await;
-        assert!(!is_up(from).await);
+        assert_eq!(says(from).await, None);
     }
 }
