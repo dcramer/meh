@@ -42,6 +42,7 @@ use tokio::net::TcpListener;
 
 const ITS: &str = "acme/skills";
 const NOBODY: [&str; 0] = [];
+const UNREADABLE: char = 'f';
 
 fn itself(gateway: &Gateway) -> Caller {
     gateway.lets_in(gateway.id(), &[Scope::Admin]).unwrap()
@@ -130,6 +131,9 @@ async fn answers(Shared(repository): Shared<Repository>, uri: Uri) -> Response {
         path => {
             its.archives += 1;
             let commit = path.rsplit('/').next().and_then(|its| its.chars().next());
+            if commit == Some(UNREADABLE) {
+                return "no archive".into_response();
+            }
             let Some(files) = commit.and_then(|commit| its.files.get(&commit)) else {
                 return StatusCode::NOT_FOUND.into_response();
             };
@@ -452,6 +456,15 @@ async fn a_private_repositorys_skills_wait_for_the_account_that_can_read_it() {
         "it isn't signed in"
     );
     assert_eq!(home.archives(), archives, "nothing was forgotten");
+
+    home.repository.0.lock().unwrap().commit = UNREADABLE;
+    signs(Some("kim"));
+    assert!(home.looks().await.is_err(), "its newest can't be read");
+    assert_eq!(
+        given(gateway, worker),
+        ["ship"],
+        "what was approved still can"
+    );
 }
 
 #[tokio::test]

@@ -2,7 +2,7 @@ use crate::{
     gateway::{
         Gateway, View,
         base::work::{Begun, End, Failed},
-        components::updates,
+        components::{skills, updates},
         together::{follow, lending, threads::follow_their_pull_requests},
     },
     now_ms,
@@ -64,6 +64,7 @@ fn run(gateway: Gateway, view: &mut View, begun: Begun) {
                 Kind::SignIns => lending::lend(&mut view),
                 Kind::Builds => updates::changed(&mut view),
                 Kind::Skills => updates::changed(&mut view),
+                Kind::SkillPacks => skills::shows(&mut view),
                 Kind::PullRequests => follow_their_pull_requests(core),
                 _ => {}
             }

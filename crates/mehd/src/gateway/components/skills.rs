@@ -48,6 +48,7 @@ pub struct State {
     provider: Provider,
     said: BTreeMap<SkillsFrom, Says>,
     lacked: BTreeMap<SkillsFrom, Vec<fetching::Lacks>>,
+    held_up: fetching::HeldUp,
     told: BTreeMap<DeviceId, Vec<GivenSkill>>,
     lists: there::Lists,
     brought: brought::Brought,
@@ -117,7 +118,8 @@ fn settle(step: &mut Step, change: impl FnOnce(&mut Sources)) -> Result<()> {
         let now = all.clone();
         step.change(move |state: &mut State| state.sources = now);
     }
-    let shown = shown(step.settings(), &step.index().github, &all);
+    let held_up = &step.mine::<State>().held_up;
+    let shown = shown(step.settings(), &step.index().github, &all, held_up);
     if step.index().skill_sources != shown {
         step.show(News::SkillSources { sources: shown });
     }
@@ -128,7 +130,12 @@ fn change_one(all: &mut Sources, from: &SkillsFrom, change: impl FnOnce(&mut Sou
     change(Arc::make_mut(all.entry(from.clone()).or_default()));
 }
 
-fn shown(settings: &shared::State, github: &GitHub, all: &Sources) -> Vec<SkillSource> {
+fn shown(
+    settings: &shared::State,
+    github: &GitHub,
+    all: &Sources,
+    held_up: &fetching::HeldUp,
+) -> Vec<SkillSource> {
     let mut wanted: BTreeMap<_, shown::WantedSince> = BTreeMap::new();
     for (from, id, asked) in settings.wanted_skills() {
         let its = wanted.entry(from).or_default();
@@ -140,7 +147,7 @@ fn shown(settings: &shared::State, github: &GitHub, all: &Sources) -> Vec<SkillS
         let wanted = wanted.get(from).unwrap_or(&none);
         Some(SkillSource {
             lacks_its_account: source.lacks_its_account(github),
-            ..source.shown(from.clone(), name, wanted)
+            ..source.shown(from.clone(), name, wanted, held_up.get(from))
         })
     });
     shown::in_order(each.collect())
@@ -162,23 +169,24 @@ pub fn fit(step: &mut Step) -> Result<()> {
     settle(step, |_| {})
 }
 
-pub fn show(view: &mut View) {
-    let index = view.index();
-    let sources = shown(&index.state, &index.github, &view.mine::<State>().sources);
+pub fn shows(view: &mut View) {
+    view.mine_mut::<State>().held_up = fetching::held_up(view);
+    let (index, state) = (view.index(), view.mine::<State>());
+    let sources = shown(&index.state, &index.github, &state.sources, &state.held_up);
     if index.skill_sources != sources {
         view.show(News::SkillSources { sources });
     }
-    follow(view);
 }
 
 pub fn follow(view: &mut View) {
     looking::follow(view);
     fetching::follow(view);
     handing::tell_everyone(view);
+    shows(view);
 }
 
 pub fn github_changed(view: &mut View) {
-    show(view);
+    follow(view);
     looking::all_of_github_again(view);
 }
 

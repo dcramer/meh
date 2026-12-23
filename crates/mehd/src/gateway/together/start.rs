@@ -99,7 +99,7 @@ pub fn show(view: &mut View) {
     extensions::follow(view);
     github::show(view);
     notifications::show(view, now_ms());
-    skills::show(view);
+    skills::follow(view);
     tidying::follow(view);
     counting::follow(view);
     updates::follow(view);

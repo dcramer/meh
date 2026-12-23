@@ -79,6 +79,8 @@ pub enum SkillIs {
     On,
     Coming {
         name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        because: Option<String>,
     },
     Off {
         name: String,

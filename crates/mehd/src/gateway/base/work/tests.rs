@@ -43,6 +43,18 @@ fn failed() -> Did {
     Err(Failure::from("no").into())
 }
 
+#[tokio::test]
+async fn what_failed_says_why_only_until_its_tried_again() {
+    let mut office = Office::new();
+    office.wants("a", None);
+    assert_eq!(office.begins(), ["a"]);
+    assert_eq!(office.work.rests_because(&key("a")), None);
+    office.work.ended(&key("a"), End::Did(failed()), START);
+    assert_eq!(office.work.rests_because(&key("a")), Some("no"));
+    office.work.again(&key("a"));
+    assert_eq!(office.work.rests_because(&key("a")), None);
+}
+
 impl Office {
     fn new() -> Self {
         Self {

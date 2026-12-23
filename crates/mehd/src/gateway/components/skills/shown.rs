@@ -25,7 +25,7 @@ impl Source {
         Some(Review::Wanted { since_ms })
     }
 
-    fn skill(&self, id: &str, wanted: &WantedSince) -> SourceSkill {
+    fn skill(&self, id: &str, wanted: &WantedSince, held_up: Option<&String>) -> SourceSkill {
         let entry = self.entries.get(id);
         let now = self.listed.as_ref().and_then(|its| its.skills.get(id));
         let had = entry.and_then(|its| Some(&its.in_use.as_ref()?.is));
@@ -50,14 +50,21 @@ impl Source {
             review: self.review(id, wanted),
             is_gone: self.is_gone(id),
             is_updating: coming.is_some() && self.is_on(id),
+            held_up_by: held_up.filter(|_| coming.is_some() || is_asleep).cloned(),
             was_on: had.is_some(),
         }
     }
 
-    pub fn shown(&self, from: SkillsFrom, name: String, wanted: &WantedSince) -> SkillSource {
+    pub fn shown(
+        &self,
+        from: SkillsFrom,
+        name: String,
+        wanted: &WantedSince,
+        held_up: Option<&String>,
+    ) -> SkillSource {
         let listed = self.listed.iter().flat_map(|its| its.skills.keys());
         let ids: BTreeSet<_> = listed.chain(self.entries.keys()).collect();
-        let skills = ids.into_iter().map(|id| self.skill(id, wanted));
+        let skills = ids.into_iter().map(|id| self.skill(id, wanted, held_up));
         let mut skills: Vec<_> = skills.collect();
         skills.sort_by(|a, b| (&a.review, &a.name).cmp(&(&b.review, &b.name)));
         skills.sort_by_key(|skill| skill.review.is_none());
@@ -120,7 +127,12 @@ mod tests {
 
     fn shown(source: &Source, wanted: &[&str]) -> SkillSource {
         let wanted = wanted.iter().map(|id| ((*id).to_owned(), 5)).collect();
-        source.shown(from(), "acme/skills".into(), &wanted)
+        source.shown(
+            from(),
+            "acme/skills".into(),
+            &wanted,
+            Some(&"it's off".into()),
+        )
     }
 
     fn is(shown: &SkillSource, id: &str) -> (SkillIsNow, Option<Review>) {
@@ -135,7 +147,11 @@ mod tests {
         source.lists(listed(&[("ship", "1"), ("tidy", "1")]));
         assert_eq!(shown(&source, &[]).review, None);
         source.yes("ship", "1").unwrap();
-        assert_eq!(is(&shown(&source, &[]), "ship"), (SkillIsNow::Coming, None));
+        let its = shown(&source, &[]);
+        assert_eq!(is(&its, "ship"), (SkillIsNow::Coming, None));
+        let held_up = |its: &SkillSource, id| its.skill(id).unwrap().held_up_by.clone();
+        assert_eq!(held_up(&its, "ship").as_deref(), Some("it's off"));
+        assert_eq!(held_up(&its, "tidy"), None, "nothing of it is coming");
         let (_, first) = version("ship", "1");
         assert!(source.has_come("ship", &first, "mine"));
         source.lists(listed(&[("ship", "2"), ("tidy", "1")]));

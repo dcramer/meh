@@ -38,6 +38,13 @@ fn skills(many: u64) -> String {
 
 pub fn says(skill: &SourceSkill) -> Option<String> {
     let is_on = skill.is == SkillIsNow::On;
+    if let (None, Some(why)) = (&skill.review, &skill.held_up_by) {
+        let what = match is_on {
+            true => "Its new version waits",
+            false => "Waiting",
+        };
+        return Some(format!("{what}, since {why}"));
+    }
     let words = match &skill.review {
         Some(Review::Again { because }) if is_on => {
             return Some(format!("Its new version couldn't come, since {because}"));

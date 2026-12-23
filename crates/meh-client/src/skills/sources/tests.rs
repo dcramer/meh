@@ -242,7 +242,13 @@ fn a_skill_says_what_its_doing() {
         ..on
     };
     let coming = skill("ship", SkillIsNow::Coming, None);
+    let held_up = |its: &SourceSkill| SourceSkill {
+        held_up_by: Some("it's off".into()),
+        ..its.clone()
+    };
     for (skill, words) in [
+        (held_up(&coming), "Waiting, since it's off"),
+        (held_up(&updating), "Its new version waits, since it's off"),
         (updating, "Downloading its new version"),
         (gone, "Its author took it out. Yours is still on"),
         (coming, "Downloading"),

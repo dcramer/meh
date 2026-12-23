@@ -110,6 +110,7 @@ pub fn disconnected(core: &mut Core, worker: DeviceId) {
         views: _,
     } = view.parts();
     connectors::show_each(&mut view);
+    skills::follow(&mut view);
     threads::disconnected(&view, worker);
     updates::changed(&mut view);
 }

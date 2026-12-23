@@ -34,6 +34,7 @@ struct Skill {
     which: String,
     is: SkillIsNow,
     lacks_its_account: bool,
+    held_up_by: Option<String>,
 }
 
 struct Connector {
@@ -106,6 +107,7 @@ impl There {
                         which: its.id.clone(),
                         is: its.is,
                         lacks_its_account: is_signed_out,
+                        held_up_by: its.held_up_by.clone(),
                     }),
             );
             if let (SkillsFrom::Connector(whose), Some(serving)) = (from, serving) {
@@ -218,6 +220,7 @@ impl There {
                 which: uri.to_owned(),
                 is: SkillIsNow::Off,
                 lacks_its_account: false,
+                held_up_by: None,
             }),
             false => Found::Is(SkillIs::LookThere {
                 connector: connector.serving.name.clone(),
@@ -252,7 +255,10 @@ impl Skill {
         let name = self.name.clone();
         match self.is {
             SkillIsNow::On => Found::Is(SkillIs::On),
-            SkillIsNow::Coming => Found::Is(SkillIs::Coming { name }),
+            SkillIsNow::Coming => {
+                let because = self.held_up_by.clone();
+                Found::Is(SkillIs::Coming { name, because })
+            }
             SkillIsNow::CantBeUsed => Found::Is(SkillIs::CantBeUsed { name }),
             SkillIsNow::Off => Found::Wanted(self.clone()),
         }

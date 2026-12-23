@@ -3,12 +3,12 @@ use super::{
     copies::Place,
     from_github::{self, LONGEST_LOOK, Unusable, unsaved},
     is_as_it_says, looking,
-    model::CHANGED_SINCE,
+    model::{CHANGED_SINCE, Source},
     name,
     provider::Unhad,
     settle,
 };
-use crate::packs::listed::Version;
+use crate::packs::{about::shortened, listed::Version};
 use crate::{
     gateway::{
         Gateway, GatewayError, Keep, Result, View, While,
@@ -34,6 +34,8 @@ const DAILY: Duration = Duration::from_secs(24 * 60 * 60);
 const HOURLY: Duration = Duration::from_secs(60 * 60);
 const LONGEST_TIDY: Duration = Duration::from_secs(60);
 const NO_ROOM: &str = "the gateway already keeps 1 GB of skills. Turn one off first";
+const NO_ACCOUNT: &str = "GitHub isn't signed in to an account that can read it";
+const NOT_ALL_CAME: &str = "several of its skills couldn't be downloaded";
 const NOT_IN_IT: &str = "its repository doesn't have that version any more";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,12 +53,33 @@ fn tidying() -> Key {
     Key::new(Kind::SkillPacks, "")
 }
 
-fn can_send(view: &View, from: &SkillsFrom) -> bool {
+pub(super) type HeldUp = BTreeMap<SkillsFrom, String>;
+
+fn cant_send(view: &View, from: &SkillsFrom) -> Option<String> {
     let provider = view.mine::<State>().provider;
-    super::whose(from).is_none_or(|whose| {
-        let says = (provider.says)(view, whose);
-        says.is_some_and(|says| says.can_send)
-    })
+    (provider.says)(view, super::whose(from)?)?.cant_send
+}
+
+fn lacks_its_account(view: &View, source: &Source) -> Option<String> {
+    let lacks_it = source.lacks_its_account(&view.index().github);
+    lacks_it.then(|| NO_ACCOUNT.to_owned())
+}
+
+pub(super) fn held_up(view: &mut View) -> HeldUp {
+    let sources = view.mine::<State>().sources.clone();
+    let each = sources.iter().filter_map(|(from, source)| {
+        let its_key = key(from);
+        let why = cant_send(view, from).or_else(|| lacks_its_account(view, source));
+        let why = why.or_else(|| {
+            let why = view.work(|work| work.rests_because(&its_key).map(str::to_owned))?;
+            Some(match super::whose(from) {
+                Some(whose) => (view.mine::<State>().provider.without_secrets)(view, whose, &why),
+                None => why,
+            })
+        });
+        Some((from.clone(), shortened(&why?)))
+    });
+    each.collect()
 }
 
 fn lacking(view: &View, from: &SkillsFrom) -> Vec<Lacks> {
@@ -64,7 +87,7 @@ fn lacking(view: &View, from: &SkillsFrom) -> Vec<Lacks> {
     let Some(source) = state.sources.get(from) else {
         return vec![];
     };
-    if !is_as_it_says(view, from, source) || !can_send(view, from) {
+    if !is_as_it_says(view, from, source) || cant_send(view, from).is_some() {
         return vec![];
     }
     let is_there = |id: &str, is: &Version| {
@@ -130,12 +153,19 @@ pub(super) fn now(view: &mut View, from: &SkillsFrom) -> Asking {
     view.work(|work| work.now(&key(from), now_ms()))
 }
 
+fn why_of_all(before: Option<Failed>, why: Failed) -> Failed {
+    match before {
+        Some(before) if before.why != why.why => GatewayError::Worker(NOT_ALL_CAME.into()).into(),
+        _ => why,
+    }
+}
+
 pub(super) async fn fetches(gateway: Gateway, which: String) -> Did {
     let Ok(from) = which.parse::<SkillsFrom>() else {
         return Ok(Next::Never);
     };
     let mut tried: Vec<Lacks> = vec![];
-    let mut trouble = None;
+    let mut trouble: Option<Failed> = None;
     loop {
         let next = gateway.with(|core| {
             let lacks = lacking(&core.view(), &from).into_iter();
@@ -153,7 +183,8 @@ pub(super) async fn fetches(gateway: Gateway, which: String) -> Did {
             Err(Unhad::ForNow(why)) => Err(why.into()),
         };
         if let Err(why) = done {
-            trouble = Some(why);
+            tracing::warn!(%from, skill = its.id, "exception.message" = %why.why, "couldn't get a skill");
+            trouble = Some(why_of_all(trouble, why));
         }
     }
     trouble.map_or(Ok(Next::Usual), Err)
@@ -372,4 +403,22 @@ fn gives_up(
         Result::Ok(())
     })?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_kept_one_skill_isnt_said_of_another() {
+        let failed = |why: &str| Failed::from(GatewayError::Worker(why.into()));
+        let alike = why_of_all(Some(failed("it's down")), failed("it's down"));
+        assert_eq!(alike, failed("it's down"));
+        let differ = why_of_all(Some(failed("it's down")), failed("notes.md is refused"));
+        assert_eq!(differ, failed(NOT_ALL_CAME));
+        assert_eq!(
+            why_of_all(Some(differ), failed("it's down")),
+            failed(NOT_ALL_CAME)
+        );
+    }
 }

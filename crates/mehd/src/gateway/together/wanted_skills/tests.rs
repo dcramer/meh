@@ -183,7 +183,13 @@ fn a_connectors_skill_says_how_it_stands() {
     assert_eq!(home.wants(&format!("acme:{REFUNDS}")), refunds);
     assert_eq!(home.finds("acme:sorted"), Found::Is(SkillIs::On));
     let name = "acme:soon".to_owned();
-    assert_eq!(home.finds("acme:soon"), Found::Is(SkillIs::Coming { name }));
+    assert_eq!(
+        home.finds("acme:soon"),
+        Found::Is(SkillIs::Coming {
+            name,
+            because: None
+        })
+    );
     let name = "acme:live".to_owned();
     assert_eq!(
         home.finds("acme:live"),

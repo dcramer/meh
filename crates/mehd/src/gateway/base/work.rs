@@ -379,6 +379,12 @@ impl<G: Clone + 'static> Work<G> {
         Some(Asking(ends.subscribe()))
     }
 
+    pub fn rests_because(&self, key: &Key) -> Option<&str> {
+        let slot = self.slots.get(key)?;
+        let rests = slot.run.is_none() && slot.asked.is_none() && !slot.is_due;
+        slot.trouble.as_deref().filter(|_| rests)
+    }
+
     fn runs_again(&self, key: &Key) -> bool {
         let slot = self.slots.get(key);
         slot.is_some_and(|slot| slot.wanted.is_some() && slot.run.is_some() && slot.is_due)

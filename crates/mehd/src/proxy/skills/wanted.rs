@@ -15,7 +15,14 @@ use tokio::time::timeout;
 fn said(asked: &str, is: SkillIs) -> String {
     match is {
         SkillIs::On => format!("{asked} was just turned on. Get it again"),
-        SkillIs::Coming { name } => format!(
+        SkillIs::Coming {
+            name,
+            because: Some(why),
+        } => format!(
+            "{name} is on, but the gateway can't get its files now, since {why}. Tell the person, \
+             and carry on without it if you can"
+        ),
+        SkillIs::Coming { name, .. } => format!(
             "{name} is on, but the gateway doesn't have its files yet. Carry on without it if you \
              can, and get it again in a few minutes. If it still isn't there then, tell the person"
         ),

@@ -19,7 +19,7 @@ pub type Fetching = Pin<Box<dyn Future<Output = Result<Copy, Unhad>> + Send>>;
 pub struct Says {
     pub mark: Option<String>,
     pub leads_to: String,
-    pub can_send: bool,
+    pub cant_send: Option<String>,
     pub listed: Option<Arc<Listed>>,
 }
 

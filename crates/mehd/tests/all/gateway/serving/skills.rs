@@ -438,6 +438,21 @@ async fn a_skill_of_a_program_on_a_device_is_also_given_by_the_gateway() {
     change(&bench.remote.app, [add]).await;
     bench.looks_again(desk).await;
     let its = bench.listed(desk, SkillIsNow::Off).await;
+    bench.remote.link.abort();
+    bench.remote.is_offline().await;
+    let yes = turns(desk, &its.id, its.sum.clone());
+    bench.remote.app.ask(yes).await.unwrap();
+    let waits = |its: &SourceSkill| its.is == SkillIsNow::Coming && its.held_up_by.is_some();
+    let why = bench.becomes(desk, waits).await.held_up_by.unwrap();
+    assert_eq!(why, "no device that could use it is online");
+    bench.remote.link = tokio::spawn(mehd::link::stay_linked(
+        bench.remote.client.clone(),
+        bench.remote.desk.clone(),
+        Default::default(),
+        |_| {},
+    ));
+    let has_come = |its: &SourceSkill| its.is == SkillIsNow::On && its.held_up_by.is_none();
+    bench.becomes(desk, has_come).await;
     let seen = bench.turns_on(desk, &its.id).await;
     assert!(seen.sheet.ends_with("Tidy them.\n"), "{}", seen.sheet);
     let asked = ReadSkillFile {

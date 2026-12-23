@@ -22,13 +22,13 @@ fn says(view: &View, whose: Whose) -> Option<Says> {
     let connectors::HasSkills {
         mark,
         leads_to,
-        can_send,
+        cant_send,
         listed,
     } = connectors::has_skills(view, whose)?;
     Some(Says {
         mark,
         leads_to,
-        can_send,
+        cant_send: cant_send.map(str::to_owned),
         listed,
     })
 }

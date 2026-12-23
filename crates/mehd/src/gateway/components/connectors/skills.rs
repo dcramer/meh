@@ -26,6 +26,7 @@ use std::{
     time::Duration,
 };
 
+const NOT_LET_IN: &str = "its connector isn't signed in, or lacks a key";
 const ANSWERS_WITHIN: Duration = Duration::from_secs(2 * 60);
 pub(super) const NOBODY_ONLINE: &str = "no device that could use it is online";
 
@@ -34,7 +35,7 @@ pub(super) type AllListed = BTreeMap<Whose, Arc<Listed>>;
 pub struct HasSkills {
     pub mark: Option<String>,
     pub leads_to: String,
-    pub can_send: bool,
+    pub cant_send: Option<&'static str>,
     pub listed: Option<Arc<Listed>>,
 }
 
@@ -172,9 +173,13 @@ pub fn everyone(view: &View) -> Vec<Whose> {
 pub fn has_skills(view: &View, whose: Whose) -> Option<HasSkills> {
     let address = address(&view.index().state, whose)?;
     let is_let_in = serving::gives_skills(view, whose);
+    let cant_send = match is_let_in {
+        true => (!can_send(view, whose)).then_some(NOBODY_ONLINE),
+        false => Some(NOT_LET_IN),
+    };
     Some(HasSkills {
         mark: is_let_in.then(|| mark(view, whose, &address)),
-        can_send: can_send(view, whose),
+        cant_send,
         listed: view.mine::<State>().skills.get(&whose).cloned(),
         leads_to: match who_lists(view, whose) {
             Some(worker) => format!("{address}/{worker}"),

@@ -41,6 +41,8 @@ pub struct SourceSkill {
     pub is_gone: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub is_updating: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub held_up_by: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub was_on: bool,
 }
