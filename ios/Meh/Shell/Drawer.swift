@@ -51,7 +51,7 @@ struct Drawer<Main: View, Panel: View>: View {
                 panel
                     .environment(gateway)
                     .presentationDetents([.large])
-                    .presentationDragIndicator(.visible)
+                    .presentationDragIndicator(.hidden)
             }
         }
     }
