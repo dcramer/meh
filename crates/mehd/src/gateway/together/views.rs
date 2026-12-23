@@ -5,6 +5,7 @@ mod in_settings;
 mod looking;
 #[cfg(test)]
 mod tests;
+mod waiting;
 
 use crate::gateway::shared::api::Routes;
 
@@ -16,4 +17,5 @@ pub fn routes() -> Routes {
         .on(looking::look_at_settings)
         .on(clicking::click_in_panel)
         .on(clicking::click_in_settings)
+        .on(waiting::wait_for_views)
 }

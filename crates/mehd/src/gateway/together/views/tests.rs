@@ -1,4 +1,5 @@
 mod clicking;
+mod waiting;
 
 use super::looking::{get_panels, look_at_page, look_at_panel, look_at_settings};
 use crate::gateway::{
@@ -21,7 +22,7 @@ use meh_link::{
 };
 use meh_proto::{
     extension::Package,
-    folder::{Found, Look, Seen},
+    folder::{Found, Look, Seen, Watched},
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
     pr::PULL_REQUEST_PANEL,
     profile::{Account, Harness},
@@ -31,7 +32,9 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
+    time::Duration,
 };
+use tokio::sync::watch;
 
 const TOY: &str = "own:toy";
 
@@ -41,6 +44,8 @@ struct There {
     acted: Vec<Value>,
     is_gone: bool,
     is_cut_off: bool,
+    watching: usize,
+    saved: watch::Sender<()>,
     while_it_looks: Option<Box<dyn FnOnce() + Send>>,
 }
 
@@ -52,6 +57,27 @@ struct Desk {
     worker: (DeviceId, u64),
     thread: ThreadId,
     there: Arc<Mutex<There>>,
+}
+
+impl There {
+    fn finds(&self, look: &Look) -> Seen {
+        let found = match look {
+            _ if self.is_gone => Found::Gone,
+            Look::Read { path } => match self.files.get(path) {
+                Some(text) => Found::Answer(json!({"text": text})),
+                None => Found::Failed("no such file".to_owned()),
+            },
+            _ => Found::Failed("not here".to_owned()),
+        };
+        let stamp = json!(found).to_string();
+        Seen { stamp, found }
+    }
+}
+
+fn is_different(there: &Mutex<There>, watched: &[Watched]) -> bool {
+    let there = there.lock().unwrap();
+    let mut all = watched.iter();
+    all.any(|it| there.finds(&it.look).stamp != it.stamp)
 }
 
 fn toy(ours: &Value, code: &str) -> Package {
@@ -70,17 +96,7 @@ fn answers(there: &Mutex<There>, asked: ForThread) -> Value {
         ForThread::LookInFolder(for_thread::LookInFolder { look }) => {
             let does = there.lock().unwrap().while_it_looks.take();
             does.into_iter().for_each(|does| does());
-            let there = there.lock().unwrap();
-            let found = match look {
-                _ if there.is_gone => Found::Gone,
-                Look::Read { path } => match there.files.get(&path) {
-                    Some(text) => Found::Answer(json!({"text": text})),
-                    None => Found::Failed("no such file".to_owned()),
-                },
-                _ => Found::Failed("not here".to_owned()),
-            };
-            let stamp = json!(found).to_string();
-            json!(Seen { stamp, found })
+            json!(there.lock().unwrap().finds(&look))
         }
         ForThread::Panels(_) => json!([PULL_REQUEST_PANEL, TERMINAL_PANEL].map(|id| Tab {
             id: id.to_owned(),
@@ -155,6 +171,19 @@ impl Desk {
             }) = orders.recv().await
             {
                 if let What::Thread(order::Thread { command, .. }) = what {
+                    if let ForThread::WatchFolder(for_thread::WatchFolder { watched }) = command {
+                        let (its, known) = (its.clone(), known.clone());
+                        known.lock().unwrap().watching += 1;
+                        let mut saved = known.lock().unwrap().saved.subscribe();
+                        tokio::spawn(async move {
+                            while !is_different(&known, &watched) {
+                                saved.changed().await.unwrap();
+                            }
+                            let result = Ok(json!(true));
+                            let _ = its.report(id, link, vec![Report::Answer { order, result }]);
+                        });
+                        continue;
+                    }
                     let result = Ok(answers(&known, command));
                     if known.lock().unwrap().is_cut_off {
                         its.unlink(id, link);
@@ -182,8 +211,9 @@ impl Desk {
     }
 
     fn has(&self, path: &str, text: &str) {
-        let files = &mut self.there.lock().unwrap().files;
-        files.insert(path.to_owned(), text.to_owned());
+        let mut there = self.there.lock().unwrap();
+        there.files.insert(path.to_owned(), text.to_owned());
+        there.saved.send_replace(());
     }
 
     fn on_the_laptop(&self) -> Caller {

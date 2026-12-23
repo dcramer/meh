@@ -1,10 +1,10 @@
 use super::{
-    given::{About, Given, Of, package},
+    given::{About, Given, Of, is_mehs, now_of_mehs, package, tabs},
     host::{Clicks, Host, Trail, is_lost},
 };
 use crate::gateway::{
     Gateway, Result,
-    components::views::{self, RestsOn, Turn, Turns},
+    components::views::{self, Now, RestsOn, Turn, Turns},
     shared::{
         access::Caller,
         account::refused,
@@ -16,25 +16,22 @@ use meh_link::{
     answer::read,
     api::{
         Scope, for_thread, order,
-        views::{
-            GetPanels, Inside, LookAtPage, LookAtPanel, LookAtSettings, Looked, Panels, Saw,
-            mark_of,
-        },
+        views::{GetPanels, LookAtPage, LookAtPanel, LookAtSettings, Looked, Panels, Saw, mark_of},
     },
     shared::State,
 };
 use meh_proto::{
+    folder::Watched,
     id::ThreadId,
     pr::PULL_REQUEST_PANEL,
     ui::{Glance, TERMINAL_PANEL, Tab, View},
 };
 use serde::Serialize;
 use serde_json::Value;
-use std::{collections::BTreeMap, future::Future, sync::Mutex, time::Duration};
+use std::{future::Future, sync::Mutex, time::Duration};
 use tokio::{runtime::Handle, sync::oneshot, time::timeout};
 
 const LONGEST: Duration = Duration::from_secs(30);
-const MEHS_OWN: [&str; 4] = [PULL_REQUEST_PANEL, TERMINAL_PANEL, "preview", "info"];
 const ORDER: [&str; 5] = [
     "changes",
     PULL_REQUEST_PANEL,
@@ -151,12 +148,6 @@ impl Runs {
         let trail = self.left()?;
         Ok(Ran { said, trail })
     }
-
-    fn rests_on(&self, trail: Trail) -> (RestsOn, Vec<String>) {
-        let given = self.given.mark(&self.it);
-        let watched = trail.watched;
-        (RestsOn { given, watched }, trail.read)
-    }
 }
 
 pub fn is_still_from(state: &State, given: &Given, of: Of) -> bool {
@@ -176,8 +167,12 @@ async fn looks(
     let work = move || async move {
         let runs = Runs::loads(its.0, caller, its.1, Clicks::None)?;
         let Ran { said, trail } = runs.draws(of, at).await?;
-        let (rests_on, read) = runs.rests_on(trail);
-        let as_of = mark_of(&(asked, &rests_on.given, &rests_on.watched, read));
+        let given = runs.given.mark();
+        let as_of = mark_of(&(asked, &given, &trail.watched, trail.read));
+        let rests_on = RestsOn {
+            now: Now { given, seq: None },
+            watched: trail.watched,
+        };
         Ok((said, rests_on, as_of))
     };
     let turn = turns(&gateway).for_a_look().await;
@@ -205,8 +200,7 @@ async fn looks(
 pub fn is_mehs_own(gateway: &Gateway, caller: &Caller, panel: &str) -> Result<bool> {
     gateway.with(|core| {
         let view = core.view();
-        let is_an_extensions = view.index().state.extensions.contains_key(panel);
-        if is_an_extensions || !MEHS_OWN.contains(&panel) {
+        if !is_mehs(&view, panel) {
             return Ok(false);
         }
         match view.may(caller, Scope::Admin) {
@@ -228,12 +222,25 @@ async fn looks_at_mehs(
         return Err(refused("looking at a terminal would start one"));
     }
     let action = Value::Null;
-    let what = order::Thread::new(thread, for_thread::Panel { panel, action });
-    let device = gateway.with(|core| where_it_runs(&core.view(), thread))?;
+    let asked = for_thread::Panel {
+        panel: panel.clone(),
+        action,
+    };
+    let what = order::Thread::new(thread, asked);
+    let (device, now) = gateway.with(|core| {
+        let view = core.view();
+        Result::Ok((where_it_runs(&view, thread)?, now_of_mehs(&view, thread)?))
+    })?;
     let told = tells(gateway, caller, device, what.into(), LONGEST).await?;
     let view = read::<for_thread::Panel>(told)?.view;
+    let as_of = mark_of(&(thread, panel, &view));
+    let rests_on = RestsOn {
+        now,
+        watched: vec![],
+    };
+    gateway.with(|core| views::knows(&mut core.view(), &as_of, rests_on));
     Ok(Looked {
-        as_of: mark_of(&(thread, &view)),
+        as_of,
         is: Saw::View(Box::new(view)),
         up: None,
         from: String::new(),
@@ -264,7 +271,7 @@ pub async fn look_at_settings(
 
 struct Glanced {
     tab: Tab,
-    rests_on: RestsOn,
+    watched: Vec<Watched>,
 }
 
 async fn glances_at(gateway: Gateway, caller: Caller, given: Given) -> Result<Glanced> {
@@ -288,60 +295,41 @@ async fn glances_at(gateway: Gateway, caller: Caller, given: Given) -> Result<Gl
         }),
         ..Tab::default()
     };
-    let (rests_on, _) = runs.rests_on(trail);
-    Ok(Glanced { tab, rests_on })
+    let watched = trail.watched;
+    Ok(Glanced { tab, watched })
 }
 
 async fn mehs_tabs(gateway: &Gateway, caller: &Caller, asked: &GetPanels) -> Result<Vec<Tab>> {
-    let thread = asked.thread;
-    let (device, may) = gateway.with(|core| {
-        let view = core.view();
-        let device = where_it_runs(&view, thread)?;
-        Result::Ok((device, view.may(caller, Scope::Admin)))
-    })?;
-    let is_wanted = |id: &str| asked.only.as_deref().is_none_or(|only| only == id);
-    if !may || !MEHS_OWN.into_iter().any(is_wanted) {
-        return Ok(vec![]);
-    }
-    let what = order::Thread::new(thread, for_thread::Panels {}).into();
+    let device = gateway.with(|core| where_it_runs(&core.view(), asked.thread))?;
+    let what = order::Thread::new(asked.thread, for_thread::Panels {}).into();
     let told = tells(gateway, caller, device, what, LONGEST).await?;
     let mut tabs = read::<for_thread::Panels>(told)?;
-    tabs.retain(|tab| is_wanted(&tab.id));
+    tabs.retain(|tab| asked.only.as_ref().is_none_or(|only| *only == tab.id));
     Ok(tabs)
 }
 
 pub async fn get_panels(gateway: Gateway, caller: Caller, asked: GetPanels) -> Result<Panels> {
-    let thread = asked.thread;
-    let given = gateway.with(|core| {
-        let view = core.view();
-        let device = where_it_runs(&view, thread)?;
-        if !view.is_linked(device) {
-            return Ok(None);
-        }
-        let all = view.index().state.views(&BTreeMap::new()).into_iter();
-        let all = all.filter(|its| its.inside == Inside::Thread);
-        let all = all.filter(|its| {
-            asked
-                .only
-                .as_ref()
-                .is_none_or(|only| *only == its.extension)
-        });
-        let all = all.map(|its| Given::now(&view, &its.extension, Of::Thread(thread)));
-        all.collect::<Result<Vec<_>>>().map(Some)
-    })?;
-    let Some(given) = given else {
+    let its = gateway.with(|core| tabs(&core.view(), &caller, &asked))?;
+    if its.is_away {
+        let as_of = mark_of(&(&asked, &its.now.given));
+        let (now, watched) = (its.now, vec![]);
+        gateway.with(|core| views::knows(&mut core.view(), &as_of, RestsOn { now, watched }));
         return Ok(Panels {
+            tabs: vec![],
             is_away: true,
-            ..Panels::default()
+            as_of,
         });
+    }
+    let mut tabs = match its.has_mehs {
+        true => mehs_tabs(&gateway, &caller, &asked).await?,
+        false => vec![],
     };
-    let mehs = mehs_tabs(&gateway, &caller, &asked).await?;
-    let its = (gateway.clone(), caller);
+    let runs = (gateway.clone(), caller);
     let work = move || async move {
         let mut all = vec![];
-        for given in given {
+        for given in its.given {
             let id = given.id.clone();
-            match glances_at(its.0.clone(), its.1.clone(), given).await {
+            match glances_at(runs.0.clone(), runs.1.clone(), given).await {
                 Ok(glanced) => all.push(glanced),
                 Err(error) if is_lost(&error) => return Err(error),
                 Err(error) => tracing::warn!(meh.panel = id, "couldn't glance: {error}"),
@@ -351,23 +339,16 @@ pub async fn get_panels(gateway: Gateway, caller: Caller, asked: GetPanels) -> R
     };
     let turn = turns(&gateway).for_a_look().await;
     let glanced = in_turn(turn, work).await?;
-    let mut rests_on = RestsOn::default();
-    let mut given = vec![mark_of(&mehs)];
-    let mut tabs = mehs;
+    let mut watched = vec![];
     for its in glanced {
-        given.push(its.rests_on.given);
-        rests_on.watched.extend(its.rests_on.watched);
+        watched.extend(its.watched);
         tabs.push(its.tab);
     }
-    tabs.sort_by_key(|tab| {
-        ORDER
-            .iter()
-            .position(|id| *id == tab.id)
-            .unwrap_or(ORDER.len())
-    });
-    rests_on.given = mark_of(&given);
-    let as_of = mark_of(&(&asked, &rests_on.given, &rests_on.watched));
-    gateway.with(|core| views::knows(&mut core.view(), &as_of, rests_on));
+    let place = |tab: &Tab| ORDER.iter().position(|id| *id == tab.id);
+    tabs.sort_by_key(|tab| place(tab).unwrap_or(ORDER.len()));
+    let as_of = mark_of(&(&asked, &its.now.given, &tabs, &watched));
+    let now = its.now;
+    gateway.with(|core| views::knows(&mut core.view(), &as_of, RestsOn { now, watched }));
     Ok(Panels {
         tabs,
         is_away: false,

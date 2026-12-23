@@ -17,8 +17,9 @@ const LIMITS: [(&str, f64); 10] = [
     ("worker/take_build", TIMED_BY_WHATS_INSIDE),
 ];
 const PARTS_OF_A_BUILD: [&str; 2] = ["GiveBuildPart", "worker/take_part"];
-const WAIT_FOR_NEWS: [&str; 4] = [
+const WAIT_FOR_NEWS: [&str; 5] = [
     "ListScreens",
+    "WaitForViews",
     "WatchFolder",
     "thread/see_screens",
     "thread/watch_folder",

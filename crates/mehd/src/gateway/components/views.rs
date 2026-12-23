@@ -8,17 +8,21 @@ use crate::{
     },
     one_at_a_time::OneAtATime,
 };
-use meh_link::api::views::Did;
+use meh_link::api::views::{Did, mark_of};
 use meh_proto::{
     folder::Watched,
-    id::{ClickId, DeviceId},
+    id::{ClickId, DeviceId, ThreadId},
 };
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
-    sync::Arc,
+    future::Future,
+    sync::{Arc, Weak},
 };
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::{
+    sync::{OwnedSemaphorePermit, Semaphore, watch},
+    task::JoinSet,
+};
 
 const AT_ONCE: usize = 4;
 const LEFT_FOR_CLICKS: usize = 1;
@@ -27,9 +31,43 @@ const MOST_RECEIPTS: usize = 4096;
 const KEPT_FOR_MS: u64 = 60 * 60 * 1000;
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct RestsOn {
+pub struct Now {
     pub given: String,
+    pub seq: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RestsOn {
+    pub now: Now,
     pub watched: Vec<Watched>,
+}
+
+pub struct Watch {
+    has_changed: watch::Receiver<bool>,
+    _works: JoinSet<()>,
+}
+
+impl Watch {
+    fn that(works: impl Future<Output = ()> + Send + 'static) -> Self {
+        let (tells, has_changed) = watch::channel(false);
+        let mut its = JoinSet::new();
+        its.spawn(async move {
+            works.await;
+            tells.send_replace(true);
+        });
+        Self {
+            has_changed,
+            _works: its,
+        }
+    }
+
+    pub fn has_changed(&self) -> bool {
+        *self.has_changed.borrow()
+    }
+
+    pub async fn ends(&self) {
+        let _ = self.has_changed.clone().wait_for(|has| *has).await;
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -83,6 +121,7 @@ pub struct State {
     pub turns: Turns,
     pub clicking: OneAtATime<ClickId>,
     receipts: BTreeMap<ClickId, Receipt>,
+    watches: BTreeMap<(ThreadId, String), Weak<Watch>>,
     known: HashMap<String, Arc<RestsOn>>,
     oldest: VecDeque<String>,
 }
@@ -110,6 +149,30 @@ impl State {
 
 pub fn knows(view: &mut View, as_of: &str, its: RestsOn) {
     view.mine_mut::<State>().knows(as_of, its);
+}
+
+pub fn rests_on(view: &View, as_of: &str) -> Option<Arc<RestsOn>> {
+    view.mine::<State>().known.get(as_of).cloned()
+}
+
+pub fn watch<F>(
+    view: &mut View,
+    thread: ThreadId,
+    watched: &[Watched],
+    works: impl FnOnce() -> F,
+) -> Arc<Watch>
+where
+    F: Future<Output = ()> + Send + 'static,
+{
+    let all = &mut view.mine_mut::<State>().watches;
+    all.retain(|_, its| its.strong_count() > 0);
+    let key = (thread, mark_of(&watched));
+    let known = all.get(&key).and_then(Weak::upgrade);
+    known.unwrap_or_else(|| {
+        let its = Arc::new(Watch::that(works()));
+        all.insert(key, Arc::downgrade(&its));
+        its
+    })
 }
 
 pub fn receipt(view: &View, click: ClickId) -> Option<Receipt> {

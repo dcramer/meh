@@ -59,6 +59,9 @@ POST   /v2/extensions/{extension}/account admin    WriteToAccount
 GET    /v2/extensions/{extension}/account/user admin    GetAccountUser
 DELETE /v2/extensions/{extension}/destination admin    EndDestination
 PUT    /v2/extensions/{extension}/destination admin    SendThreadsTo
+POST   /v2/extensions/{extension}/page/look read     LookAtPage 1 MB
+POST   /v2/extensions/{extension}/settings/click admin    ClickInSettings 1 MB
+POST   /v2/extensions/{extension}/settings/look admin    LookAtSettings 1 MB
 POST   /v2/extensions/{extension}/setup admin    SetUpExtension
 GET    /v2/gateway                      anyone   SeeGateway
 POST   /v2/gateway/expect               app      ExpectGateway
@@ -142,6 +145,8 @@ PUT    /v2/threads/{thread}/model       operate  ChooseModel
 PUT    /v2/threads/{thread}/notes/{by}  admin    KeepNote 1 MB
 GET    /v2/threads/{thread}/panels      admin    ListPanels
 POST   /v2/threads/{thread}/panels/{panel} admin    UsePanel 1 MB
+POST   /v2/threads/{thread}/panels/{panel}/click operate  ClickInPanel 1 MB
+POST   /v2/threads/{thread}/panels/{panel}/look read     LookAtPanel 1 MB
 PUT    /v2/threads/{thread}/pinned      operate  PinThread
 DELETE /v2/threads/{thread}/questions/{question} operate  DismissQuestion
 POST   /v2/threads/{thread}/questions/{question}/answer operate  AnswerQuestion 1 MB
@@ -154,6 +159,7 @@ POST   /v2/threads/{thread}/secrets/{request} operate  GiveSecret
 GET    /v2/threads/{thread}/skills      read     GetThreadSkills
 POST   /v2/threads/{thread}/stop        operate  StopThread
 POST   /v2/threads/{thread}/suggestions/{suggestion} operate  ActOnSuggestion
+GET    /v2/threads/{thread}/tabs        read     GetPanels
 DELETE /v2/threads/{thread}/tasks/{task} operate  StopTask
 GET    /v2/threads/{thread}/things      read     ListThings
 PUT    /v2/threads/{thread}/title       operate  RenameThread
@@ -173,3 +179,4 @@ POST   /v2/updates/check                admin    CheckForUpdates
 POST   /v2/updates/look                 admin    LookForRelease
 POST   /v2/updates/own                  member   UpdateItself
 GET    /v2/usage                        read     GetUsage
+POST   /v2/views/wait                   read     WaitForViews 1 MB
