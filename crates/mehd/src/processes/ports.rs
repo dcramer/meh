@@ -1,3 +1,6 @@
+#[cfg(not(target_os = "linux"))]
+mod mac;
+
 use std::collections::BTreeSet;
 #[cfg(target_os = "linux")]
 use std::{
@@ -85,36 +88,17 @@ fn address(written: &str) -> Option<IpAddr> {
 
 #[cfg(not(target_os = "linux"))]
 pub fn ports(of: &BTreeSet<u32>) -> Vec<(u32, u16)> {
-    const LISTS_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
-    let ids: Vec<_> = of.iter().map(u32::to_string).collect();
-    let mut lsof = std::process::Command::new("/usr/sbin/lsof");
-    lsof.args(["-nP", "-iTCP", "-sTCP:LISTEN", "-a", "-Fpn", "-p"]);
-    let said = crate::patience::output_within(LISTS_WITHIN, lsof.arg(ids.join(",")));
-    said.and_then(Result::ok)
-        .map(|said| lsof_says(&String::from_utf8_lossy(&said.stdout)))
-        .unwrap_or_default()
+    let by = |id: &u32| {
+        let id = *id;
+        mac::listened_on_by(id).map(move |port| (id, port))
+    };
+    of.iter().flat_map(by).collect()
 }
 
-#[cfg(any(test, not(target_os = "linux")))]
-fn lsof_says(said: &str) -> Vec<(u32, u16)> {
-    let mut id = None;
-    let mut ports = vec![];
-    for line in said.lines() {
-        if let Some(its) = line.strip_prefix('p') {
-            id = its.parse().ok();
-        }
-        let port = line.strip_prefix('n').and_then(|at| at.rsplit_once(':'));
-        let port = port.and_then(|(_, port)| port.parse().ok());
-        ports.extend(id.zip(port));
-    }
-    ports
-}
-
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn only_what_listens_where_a_relay_connects_is_reached() {
         let line = |at: &str, state: &str| {
@@ -149,11 +133,5 @@ mod tests {
             assert_eq!(is_reached(&at, "0A"), Some(false), "{at}");
         }
         assert!(listens("  sl  local_address rem_address   st tx_queue").is_none());
-    }
-
-    #[test]
-    fn lsof_names_a_program_and_then_its_ports() {
-        let said = "p12\nf3\nn127.0.0.1:5173\nf4\nn[::1]:5174\np13\nf3\nn*:80\n";
-        assert_eq!(lsof_says(said), [(12, 5173), (12, 5174), (13, 80)]);
     }
 }
