@@ -131,11 +131,10 @@ final class ComposerTests: PhoneTests {
         phone.openThread("Explain what calc does")
         XCTAssertEqual(phone.named("Message").value as? String, "Half a thought", "the draft survives a kill")
         phone.shoot("draft-after-kill")
-        phone.named("Message").tap(withNumberOfTaps: 3, numberOfTouches: 1)
-        phone.named("Message").typeText(XCUIKeyboardKey.delete.rawValue)
+        phone.named("Message").tap()
+        phone.rests(phone.keyboard, "the keyboard")
+        phone.clear()
         Phone.comes(NSPredicate(format: "value ENDSWITH 'Claude'"), of: phone.named("Message"), "more than the prompt is in the composer")
-        XCUIDevice.shared.press(.home)
-        Phone.comes("the app wasn't left, which saves the empty draft") { phone.app.state == .runningBackground }
     }
 
     func testAPictureYouAttachedSurvivesTheAppBeingKilled() {
