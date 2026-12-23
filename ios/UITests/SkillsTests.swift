@@ -28,7 +28,9 @@ final class SkillsTests: PhoneTests {
     }
 
     private func topBar(_ phone: Phone) -> CGRect {
-        phone.named(phone.hasColumns ? "Hide the sidebar" : "Show the sidebar").frame
+        if XCUIDevice.shared.hinge == nil { return phone.named(phone.hasColumns ? "Hide the sidebar" : "Show the sidebar").frame }
+        let place = phone.named("Project")
+        return (place.exists ? place : phone.text(saying: Self.thread)).frame
     }
 
     private func press(_ key: XCUIKeyboardKey, in message: XCUIElement) {

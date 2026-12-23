@@ -35,7 +35,7 @@ final class AuditTests: PhoneTests {
             phone.openPage()
             phone.shoot("live-\(look)")
             audit("live, \(look)", of: phone)
-            phone.tap("Close panel")
+            phone.closePanel()
             phone.showSidebar()
             phone.tap("New thread")
             phone.see(phone.named("Project"), "a new thread")

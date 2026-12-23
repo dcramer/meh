@@ -163,7 +163,7 @@ final class LayoutTests: PhoneTests {
         phone.tap("Expand")
         phone.shown(phone.named("Split"), "the expanded panel")
         phone.shoot("ipad-expanded-after-typing")
-        phone.tap("Close panel")
+        phone.closePanel()
         phone.shown(phone.named("Message box"), "the thread after closing the expanded panel")
         phone.shoot("ipad-after-close")
         sharesTheBottomLine(phone, "after closing expanded panel")

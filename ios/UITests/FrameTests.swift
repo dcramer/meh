@@ -52,7 +52,8 @@ final class FrameTests: PhoneTests {
     }
 
     func testAConnectorsAppCallsItsToolsAndAsksBeforeItOpensALink() {
-        let phone = thread(saying: "connector")
+        let phone = Phone(paired: true)
+        phone.start("connector")
         phone.see(phone.page(saying: "Ticket 12 is open"), "the connector's app, with what its tool was asked")
         phone.shoot("app")
         phone.app.webViews.buttons["Close the ticket"].firstMatch.tap()

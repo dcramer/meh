@@ -18,6 +18,7 @@ class PhoneTests: XCTestCase {
 @MainActor
 final class Phone {
     static let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    private static let isGone = NSPredicate(format: "exists == false")
     private static let isAway = NSPredicate(format: "exists == false OR isHittable == false")
     static var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
@@ -103,11 +104,12 @@ final class Phone {
     func pick(_ name: String, in lists: String..., closing: Bool = true, file: StaticString = #filePath, line: UInt = #line) {
         for list in lists + [name] { choice(list, file: file, line: line).tap() }
         guard closing else { return }
-        let closed = XCTNSPredicateExpectation(predicate: Self.isAway, object: named("Close the menu"))
-        if XCTWaiter.wait(for: [closed], timeout: 1) != .completed {
-            shown(named("Close"), "Close", file: file, line: line).tap()
-            gone(named("Close the menu"), "the menu, once \(name) is picked", file: file, line: line)
-        }
+        shown(named("Close"), "Close", file: file, line: line).tap()
+        menuCloses("once \(name) is picked", file: file, line: line)
+    }
+
+    func menuCloses(_ when: String, file: StaticString = #filePath, line: UInt = #line) {
+        Self.comes(Self.isGone, of: named("Close the menu"), "the menu is still open, \(when)", file: file, line: line)
     }
 
     func startThread(in project: String, file: StaticString = #filePath, line: UInt = #line) {
@@ -151,12 +153,12 @@ final class Phone {
         } while Date() < by
     }
 
-    static func stands<Look: Equatable>(_ what: String, file: StaticString = #filePath, line: UInt = #line, _ look: () -> Look) {
+    static func stands<Look: Equatable>(_ what: String, file: StaticString = #filePath, line: UInt = #line, _ look: () throws -> Look) rethrows {
         let by = Date(timeIntervalSinceNow: patience)
-        var (before, now) = (look(), look())
+        var (before, now) = (try look(), try look())
         repeat {
             Thread.sleep(forTimeInterval: betweenLooks)
-            (before, now) = (now, look())
+            (before, now) = (now, try look())
             if before == now { return }
         } while Date() < by
         XCTFail("\(what) never stood still. Last: \(now)", file: file, line: line)
@@ -170,7 +172,15 @@ final class Phone {
     }
 
     func allRests(file: StaticString = #filePath, line: UInt = #line) {
-        Self.stands("the screen", file: file, line: line) { app.buttons.allElementsBoundByIndex.map(\.frame) }
+        do {
+            try Self.stands("the screen", file: file, line: line) { Self.buttons(in: try app.snapshot()) }
+        } catch {
+            XCTFail("the screen can't be read: \(error)", file: file, line: line)
+        }
+    }
+
+    private static func buttons(in part: any XCUIElementSnapshot) -> [CGRect] {
+        (part.elementType == .button ? [part.frame] : []) + part.children.flatMap(buttons)
     }
 
     func pictureRests(_ element: XCUIElement, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
@@ -183,8 +193,16 @@ final class Phone {
     }
 
     func showSidebar() {
-        if hasColumns { return }
+        let search = named("Jump to anything")
+        if hasColumns || (search.exists && search.isHittable) { return }
         tap(XCUIDevice.shared.hinge == nil ? "Show the sidebar" : "Threads")
+    }
+
+    func closePanel() {
+        if XCUIDevice.shared.hinge == nil { return tap("Close panel") }
+        see(named("Back"), "Back")
+        let backs = app.buttons.matching(identifier: "Back")
+        shown(backs.element(boundBy: backs.count - 1), "Back, down the side, after the page's own").tap()
     }
 
     func restart() {
@@ -213,8 +231,10 @@ final class Phone {
     func clear() {
         let message = named("Message")
         let before = message.value as? String ?? ""
-        message.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: before.count))
-        Self.comes("the draft was never emptied") { !kept.contains(before) }
+        message.press(forDuration: 1.2)
+        see(app.menuItems["Select All"], "Select All, in the menu").tap()
+        message.typeText(XCUIKeyboardKey.delete.rawValue)
+        Self.comes("the draft was never emptied") { !self.kept.contains(where: before.hasPrefix) }
     }
 
     private var kept: [String] {
@@ -227,7 +247,7 @@ final class Phone {
     }
 
     func keeps(_ draft: String, file: StaticString = #filePath, line: UInt = #line) {
-        Self.comes("“\(draft)” was never saved", file: file, line: line) { kept.contains(draft) }
+        Self.comes("“\(draft)” was never saved", file: file, line: line) { self.kept.contains(draft) }
     }
 
     func dragTheConversationDown() {
