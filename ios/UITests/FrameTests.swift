@@ -34,8 +34,7 @@ private final class Outside: @unchecked Sendable {
 final class FrameTests: PhoneTests {
     private func thread(saying words: String) -> Phone {
         let phone = Phone(paired: true)
-        phone.openThread("Explain what calc does")
-        phone.send(words)
+        phone.start(words)
         return phone
     }
 
