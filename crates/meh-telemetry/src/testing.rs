@@ -1,5 +1,5 @@
 use crate::{
-    Setting, Uuid, exception,
+    Receiver, Uuid, exception,
     outbox::{Reader, repacked},
 };
 use sentry::{
@@ -8,11 +8,21 @@ use sentry::{
     protocol::{EnvelopeItem, SpanId, TraceId},
 };
 use serde_json::Value;
-use std::{cell::Cell, collections::BTreeMap, time::SystemTime};
+use std::{cell::Cell, collections::BTreeMap, sync::RwLock, time::SystemTime};
 use tracing_subscriber::prelude::*;
 
 thread_local! {
     static CONTENT: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+static BUILT_IN: RwLock<Option<String>> = RwLock::new(None);
+
+pub fn build_in(address: &str) {
+    *BUILT_IN.write().unwrap() = Some(address.to_owned());
+}
+
+pub(crate) fn built_in() -> Option<String> {
+    BUILT_IN.read().unwrap().clone()
 }
 
 pub(crate) fn content() -> Option<bool> {
@@ -78,16 +88,11 @@ pub fn spans(content: bool, run: impl FnOnce()) -> Vec<Recorded> {
 
 pub fn happenings(run: impl FnOnce()) -> Vec<Value> {
     let envelopes = sentry::test::with_captured_envelopes(run);
-    let setting = Setting {
-        share: true,
-        dsn: Some("https://key@example.com/7".to_owned()),
-        full: false,
-        install: Some(Uuid::from_u128(7)),
-    };
-    let receiver = setting.receiver().unwrap();
+    let mut receiver = Receiver::at("https://key@example.com/7").unwrap();
+    receiver.is_for(Uuid::from_u128(7));
     let mut all = vec![];
     for envelope in &envelopes {
-        let Some(bytes) = repacked(envelope, &receiver, Reader::Anybody) else {
+        let Some(bytes) = repacked(envelope, &receiver, Reader::Us) else {
             continue;
         };
         let text = String::from_utf8(bytes).unwrap();
@@ -120,15 +125,10 @@ pub fn reports(full: bool, run: impl FnOnce()) -> Vec<Value> {
         },
         sentry::apply_defaults(options),
     );
-    let setting = Setting {
-        share: true,
-        dsn: Some("https://key@example.com/7".to_owned()),
-        full,
-        install: None,
-    };
-    let receiver = setting.receiver().unwrap();
+    let receiver = Receiver::at("https://key@example.com/7").unwrap();
+    let reader = if full { Reader::Developer } else { Reader::Us };
     let sent = envelopes.iter().map(|envelope| {
-        let bytes = repacked(envelope, &receiver, Reader::Anybody).unwrap();
+        let bytes = repacked(envelope, &receiver, reader).unwrap();
         let text = String::from_utf8(bytes).unwrap();
         serde_json::from_str(text.lines().nth(2).unwrap()).unwrap()
     });

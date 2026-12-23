@@ -327,7 +327,7 @@ impl Setup {
 
     fn unpaired(hub: &Entity<Hub>, window: &mut Window, cx: &mut Context<Shell>) -> Self {
         look_for_systems(cx);
-        let answered = hub.read(cx).prefs.diagnostics.share.unwrap_or_default();
+        let answered = hub.read(cx).prefs.diagnostics.is_on();
         Self {
             face: Some(cx.new(|_| Face::beside_questions())),
             here: standing_here(),

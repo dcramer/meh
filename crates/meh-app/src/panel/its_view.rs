@@ -421,7 +421,7 @@ impl Shell {
     fn what_is_here_of_an_account(&self, cx: &App) -> Option<Of> {
         let (id, part) = match self.at {
             At::ExtensionSettings(id) => (id, Part::Settings),
-            At::Settings(Page::General) => (self.picks_where_threads_go(cx)?, Part::Settings),
+            At::Settings(Page::Advanced) => (self.picks_where_threads_go(cx)?, Part::Settings),
             At::PageOfAccount(id) => (id, Part::Page),
             _ => return None,
         };
@@ -563,7 +563,7 @@ impl Shell {
         let picked = its.picked.as_ref();
         let picked_nothing = picked.is_some_and(|picked| picked.value.is_none());
         let inside = match self.at {
-            At::Settings(Page::General) => SettingsIn::General,
+            At::Settings(Page::Advanced) => SettingsIn::Export,
             _ => SettingsIn::Its,
         };
         let went_to = self.where_threads_went(cx);
@@ -587,7 +587,7 @@ impl Shell {
             let now = ended.as_ref().ok().and_then(|clicked| clicked.now.as_ref());
             let chose = Chose {
                 went: Went::of(&ended),
-                in_general: inside == SettingsIn::General,
+                in_general: inside == SettingsIn::Export,
                 was,
                 now: now.map(|now| now.from.clone()),
                 picked_nothing,

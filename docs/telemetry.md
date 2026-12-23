@@ -1,7 +1,8 @@
 # Errors, traces, logs and metrics
 
 In OpenTelemetry's words, sent to Sentry's kind of receiver. [Logs and reports](../web/site/src/content/docs/docs/logs.mdx)
-is what people are promised. **Nothing is sent until they say yes.**
+is what people are promised. **No report is sent until they say yes,** except
+`meh.install`, which is on until they turn it off.
 
 ## While working on meh
 
@@ -16,13 +17,10 @@ mise trace --log slow to show           what took too long to show
 mise trace --home meh-moving-2a0100c6   what one device in a test did
 ```
 
-To see what somebody's own Sentry would get, run `mise x -- sentry local --port 8979`, then choose **My own Sentry** in the app
-with `http://meh@localhost:8979/1` and **Full details**.
-
 ## Adding to it
 
 - **A new attribute has to be in `FACTS`** in [`clean.rs`](../crates/meh-telemetry/src/clean.rs), or it never leaves.
-  Everything goes out through `Outbox`, which cleans it, so nothing can get around that.
+  Everything but `meh.install` goes out through `Outbox`, which cleans it.
 - **A thing somebody did is a log line,** not a trace: `meh_telemetry::happened("open thread").took(…).tell()`. Its name has
   to be in `EVENTS`. Nothing else that's logged is sent.
 - **A new screen gets its timing from `Opening`** in `meh-client/src/opening.rs`. Start what it needs inside `within`: a span
@@ -44,6 +42,10 @@ with `http://meh@localhost:8979/1` and **Full details**.
 
 `user.id` is the install, the same on all its devices. So "users" counts installs.
 
+**`meh.install` is basic telemetry,** on until someone chooses Off. The gateway sends this metric when it starts and every hour, from
+`counting.rs`, past the `Outbox`. It has the install, the release and the environment, and people are promised nothing else is in it.
+Count installs with `count_unique(user.id)`, never by adding it up. A debug build never sends it.
+
 - **A conversation is always sent.** Another trace only if something in it failed or took over 500 ms. `LIMITS` in `shape.rs`
   has what may take longer. Each device decides about its own part, so a quick part elsewhere can be missing.
 - **`restarted`** means mehd stopped during the turn. `cancelled` is only for what a person stopped.
@@ -53,7 +55,7 @@ with `http://meh@localhost:8979/1` and **Full details**.
 
 ## Where it goes
 
-One address for everything, which the gateway keeps: meh's Sentry, or the one in Settings. meh's own is built in, from
+To meh's Sentry and nowhere else. The gateway keeps if it may. The address is built in, from
 `MEH_SENTRY_DSN` or [this clone's git settings](releasing.md#whats-set-up-once), and a build without it never asks.
 `SENTRY_DSN` and the like are ignored: those belong to whatever project the terminal is in. The environment is
 `production` only for a release, and `nightly` for a nightly.
@@ -65,6 +67,5 @@ them with [`upload-symbols.sh`](../scripts/upload-symbols.sh). `mise ios testfli
 
 ## What's private
 
-What people and agents write, names, addresses, paths, and what agents and MCP servers print never leave, unless somebody
-turned on full details for a Sentry of their own. Keys are taken out even then. What a crash says is sent only up to the
+What people and agents write, names, addresses, paths, and what agents and MCP servers print never leave. What a crash says is sent only up to the
 first thing it quotes, because Rust quotes what it was working on.

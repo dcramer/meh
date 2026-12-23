@@ -254,6 +254,7 @@ impl Gateway {
             Kind::FinishedSignIns,
             Kind::EndingSignIns,
             Kind::ExtensionUpdates,
+            Kind::InstallCount,
         ];
         self.core().view().work(|work| work.hold(&kinds))
     }

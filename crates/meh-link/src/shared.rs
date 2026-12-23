@@ -164,6 +164,10 @@ impl State {
         profiles.find(|(_, it)| is_of(it)).map(|(id, _)| *id)
     }
 
+    pub fn telemetry(&self) -> Telemetry {
+        self.diagnostics.level(self.no_basic_telemetry)
+    }
+
     pub fn apply_to_reports(&self) {
         let computers = self.devices.values().map(|device| device.name.clone());
         let projects = self.projects.values().map(|project| project.name.clone());
@@ -177,29 +181,50 @@ pub const GITHUB: &str = "github";
 pub const GITHUB_IS_OFF: &str = "GitHub was removed from meh. Add it under Settings > Extensions";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(from = "DiagnosticsBefore")]
 pub struct Diagnostics {
     pub share: Option<bool>,
-    pub dsn: Option<String>,
-    pub full: bool,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct DiagnosticsBefore {
+    share: Option<bool>,
+    dsn: Option<String>,
+}
+
+impl From<DiagnosticsBefore> for Diagnostics {
+    fn from(before: DiagnosticsBefore) -> Self {
+        let went_to_us = before.dsn.is_none();
+        let share = before.share.map(|share| share && went_to_us);
+        Self { share }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Telemetry {
+    Off,
+    Basic,
+    Diagnostics,
 }
 
 impl Diagnostics {
+    pub fn level(&self, no_basic: bool) -> Telemetry {
+        match (self.is_on(), no_basic) {
+            (true, _) => Telemetry::Diagnostics,
+            (false, true) => Telemetry::Off,
+            (false, false) => Telemetry::Basic,
+        }
+    }
+
     pub fn is_on(&self) -> bool {
         self.share == Some(true)
     }
 
     pub fn apply(&self, install: Option<Uuid>) {
-        meh_telemetry::follow(&meh_telemetry::Setting {
-            share: self.is_on(),
-            dsn: self.dsn.clone(),
-            full: self.is_full(),
-            install,
-        });
-    }
-
-    pub fn is_full(&self) -> bool {
-        self.full && self.dsn.is_some()
+        let share = self.is_on();
+        meh_telemetry::follow(&meh_telemetry::Setting { share, install });
     }
 }
 
@@ -502,6 +527,8 @@ pub struct State {
     pub no_updates: bool,
     #[serde(default)]
     pub no_push_relay: bool,
+    #[serde(default)]
+    pub no_basic_telemetry: bool,
     #[serde(
         default,
         deserialize_with = "in_an_app::if_known",

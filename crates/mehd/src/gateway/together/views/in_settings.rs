@@ -133,7 +133,7 @@ impl InSettings {
                 };
                 begins_sending(gateway, caller, asked, along).await
             }
-            None if self.inside == SettingsIn::General => {
+            None if self.inside == SettingsIn::Export => {
                 ends_sending(&gateway, &caller, &RemoveExport { click }, click, along)
             }
             None => {

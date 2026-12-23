@@ -1,4 +1,5 @@
 mod clean;
+mod counting;
 mod developing;
 mod exception;
 mod happened;
@@ -12,10 +13,11 @@ pub mod testing;
 mod trace;
 
 pub use clean::{set_names, without_keys};
+pub use counting::count;
 pub use happened::{Happened, happened};
 pub use kind::kind_of;
-pub use outbox::{content, follow, follow_ours, is_on, test};
-pub use receiver::{Ours, Receiver, Setting, is_built_in, is_dsn};
+pub use outbox::{content, follow, follow_ours, is_on};
+pub use receiver::{Ours, Receiver, Setting, is_built_in};
 pub use shape::{LEFT, UNSEEN, reaches_its_gateway_by, waits_for_news};
 pub use trace::{
     Past, answered, apart, beside, blocking, conversation, exited, failed, here, process, resume,

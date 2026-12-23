@@ -1,5 +1,4 @@
 use super::*;
-use meh_link::api::settings::ReportTo;
 use meh_link::api::{
     connectors::SetConnectorKey,
     devices::{GetDebugReport, GetReport},
@@ -41,10 +40,13 @@ async fn a_secret_is_only_in_the_gateways_database() {
     let sentry = Sentry::start().await;
     let mut net = Net::new().await;
     let app = net.app.clone();
+    for computer in [&mut net.atlas, &mut net.gpu, &mut net.laptop] {
+        computer.stop();
+        computer.traces_to = Some(sentry.address.clone());
+        computer.run(&[]);
+    }
+    linked(&app, &[&net.atlas, &net.gpu, &net.laptop]).await;
     let mut news = app.follow(FollowNews::OURS).await.unwrap();
-    let to = ReportTo::Own(sentry.address.clone());
-    let changes = [Change::Reports { to }, Change::FullReports { on: true }];
-    change(&app, changes.map(Asks::Set)).await;
     let id = net.with_secret().await;
 
     let index = app.ask(GetIndex::OURS).await.unwrap();

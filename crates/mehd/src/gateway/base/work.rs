@@ -54,6 +54,7 @@ fn most(of: Kind) -> Option<usize> {
         | Kind::Archiving
         | Kind::Changes
         | Kind::Tidying
+        | Kind::InstallCount
         | Kind::TurnedOff => None,
     }
 }

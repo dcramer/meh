@@ -6011,6 +6011,7 @@ name = "meh-telemetry"
 version = "0.2.1"
 dependencies = [
  "jiff 1.1.1",
+ "meh-telemetry",
  "meh-testing",
  "meh-version",
  "regex",

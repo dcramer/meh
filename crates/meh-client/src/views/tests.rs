@@ -613,7 +613,7 @@ async fn a_choice_that_makes_another_answer_shows_before_the_news_of_it() {
     bench.settles().await;
     let asked = ClickInSettings {
         extension: "sentry".parse().unwrap(),
-        inside: SettingsIn::General,
+        inside: SettingsIn::Export,
         click: ClickId::made_at(1),
         from: "a".into(),
         action: json!({"does": "goes"}),

@@ -34,7 +34,7 @@ use meh_link::{
         News, Why,
         members::TurnAway,
         notifications::{SayHere, SayWhatRings},
-        settings::{Change as Setting, ReportTo},
+        settings::Change as Setting,
         sign_ins::SignInTo,
         threads::AnswerQuestion,
         todos::What,
@@ -1063,24 +1063,20 @@ impl Hub {
         if self.is_mock() {
             return;
         }
-        let theirs = self.board.index.state.diagnostics.clone();
-        let ours = self.prefs.diagnostics.clone();
-        if theirs.share.is_some() || ours.share.is_none() {
-            let install = self.board.index.state.install;
+        let state = &self.board.index.state;
+        let ours = &self.prefs.diagnostics;
+        if state.diagnostics.share.is_some() || ours.share.is_none() {
+            let (theirs, install) = (state.diagnostics.clone(), state.install);
+            let no_basic = state.no_basic_telemetry;
             self.remember(cx, |prefs| {
                 (prefs.diagnostics, prefs.install) = (theirs, install);
+                prefs.no_basic_telemetry = no_basic;
             });
             self.board.index.state.apply_to_reports();
-        } else if !std::mem::replace(&mut self.answered, true) {
-            let to = match (ours.is_on(), ours.dsn) {
-                (false, _) => ReportTo::Nobody,
-                (true, None) => ReportTo::Meh,
-                (true, Some(dsn)) => ReportTo::Own(dsn),
-            };
-            let is_own = matches!(to, ReportTo::Own(_));
-            let full = (is_own && ours.full).then_some(Setting::FullReports { on: true });
-            let changes = [Setting::Reports { to }].into_iter().chain(full);
-            self.board.change_by_itself(changes.collect::<Vec<_>>());
+        } else if !self.answered {
+            let level = ours.level(self.prefs.no_basic_telemetry);
+            self.answered = true;
+            self.board.change_by_itself(Setting::Telemetry { level });
         }
     }
 

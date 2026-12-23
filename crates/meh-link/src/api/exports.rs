@@ -202,7 +202,7 @@ impl Picked {
         }
         let why = format!(
             "its DSN is at {host}, which isn't one of the hosts you agreed to. Paste it in \
-             Settings, General."
+             Settings, Advanced."
         );
         Err(CantSet::Refused(why))
     }

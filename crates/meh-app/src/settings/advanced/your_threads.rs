@@ -1,11 +1,9 @@
-use super::TestReport;
 use crate::{
     look::look,
-    names,
+    names::{self, Named as _},
     over::Line,
     panel::{Listed, Stands},
-    rows::{Row, section},
-    settings::habitat::HabitatOf,
+    rows::Row,
     shell::Shell,
     ui::{self, Weight, sentence},
 };
@@ -30,6 +28,11 @@ use std::rc::Rc;
 const HIDDEN: &str = "••••••••";
 const SENDS_THREADS: &str = "sends-threads";
 const WHAT_IS_SENT: &str = "All of each turn, once it's done.";
+
+enum TestReport {
+    Sending,
+    Done(String),
+}
 
 #[derive(Default)]
 pub struct Unsent {
@@ -140,7 +143,7 @@ fn note(sign_in: Option<&SignIn>) -> &'static str {
     }
 }
 
-fn asked_in_general(it: SignIn, brings_tools: bool) -> SignIn {
+fn asked_in_export(it: SignIn, brings_tools: bool) -> SignIn {
     if !it.was_never_signed_in || it.way_in.acts.is_empty() {
         return it;
     }
@@ -273,6 +276,7 @@ impl Shell {
         });
         ui::select(SENDS_THREADS, icon, words.clone(), &self.spots, cx)
             .aria_label(format!("Send threads to: {words}"))
+            .named(format!("Send threads to: {words}"))
             .on_click(cx.listener(move |shell, _, window, cx| {
                 let at = shell.spots.menu(SENDS_THREADS);
                 let lines = shell.lines_of_your_threads(chosen, cx);
@@ -288,15 +292,15 @@ impl Shell {
         let index = &self.hub.read(cx).index;
         let it = connectors::row_of(index, id.into())?;
         let kept = index.state.extensions.get(id.as_str())?;
-        let it = asked_in_general(it, kept.service.is_some());
+        let it = asked_in_export(it, kept.service.is_some());
         Some(self.way_in_row(&it, cx))
     }
 
-    pub(super) fn render_your_threads(
+    pub(super) fn your_threads_rows(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Vec<Stateful<Div>> {
         let now = self.your_threads_go_to(cx);
         let chosen = self.fields.your_threads.chosen(now.as_ref());
         let needs = self.what_your_threads_need(cx);
@@ -311,7 +315,7 @@ impl Shell {
             .detail(says(needs, chosen, now.as_ref(), trouble))
             .refused(trouble.is_some())
             .control(self.pick_of_your_threads(chosen, cx));
-        let mut rows = vec![self.habitat_row(HabitatOf::Everything, cx), to.render(cx)];
+        let mut rows = vec![to.render(cx)];
         match needs {
             Needs::Nothing => {}
             Needs::SignIn(id) => rows.extend(self.sign_in_of_your_threads(id, cx)),
@@ -331,7 +335,7 @@ impl Shell {
         if now.is_some() && chosen == To::now(now.as_ref()) {
             rows.push(self.export_test_row(cx).render(cx));
         }
-        section("Your threads", rows)
+        rows
     }
 
     fn export_field(
@@ -718,7 +722,7 @@ mod tests {
     #[test]
     fn signing_in_here_says_what_else_you_get_only_if_you_can() {
         let about = |it: SignIn, brings_tools: bool| {
-            let it = asked_in_general(it, brings_tools);
+            let it = asked_in_export(it, brings_tools);
             (it.way_in.about, it.way_in.needs_you)
         };
         let not_yet = || sign_in(api::WayIn::NotSignedIn, "c1");

@@ -37,7 +37,8 @@ pub fn follow_ours(ours: Ours) {
 }
 
 pub fn is_on() -> bool {
-    receiver().is_some() || is_developing()
+    let to = OUTBOX.get().and_then(|outbox| outbox.to.read().ok());
+    to.is_some_and(|to| to.is_some()) || content()
 }
 
 pub fn content() -> bool {
@@ -45,17 +46,8 @@ pub fn content() -> bool {
     if let Some(content) = crate::testing::content() {
         return content;
     }
-    receiver().is_some_and(|receiver| receiver.is_full()) || is_developing()
-}
-
-fn is_developing() -> bool {
     let outbox = OUTBOX.get();
     outbox.is_some_and(|outbox| outbox.developing.to().is_some())
-}
-
-pub(crate) fn receiver() -> Option<Receiver> {
-    let to = OUTBOX.get()?.to.read().ok()?;
-    to.as_ref().map(|to| to.receiver.clone())
 }
 
 impl Outbox {
@@ -74,14 +66,14 @@ impl Outbox {
         if to.as_ref().map(|to| &to.receiver) == receiver.as_ref() {
             return;
         }
-        let before = to.take();
-        *to = receiver.and_then(|receiver| {
+        let opened = receiver.and_then(|receiver| {
             let transport = receiver.transport()?;
             Some(To {
                 receiver,
                 transport,
             })
         });
+        let before = std::mem::replace(&mut *to, opened);
         drop(to);
         std::thread::spawn(move || drop(before));
     }
@@ -95,19 +87,18 @@ impl Transport for Outbox {
             transport.send_envelope(envelope);
         }
         let Ok(to) = self.to.read() else { return };
-        let Some(to) = to.as_ref() else { return };
-        if let Some(envelope) = packed(&envelope, &to.receiver, Reader::Anybody) {
+        if let Some(to) = &*to
+            && let Some(envelope) = packed(&envelope, &to.receiver, Reader::Us)
+        {
             to.transport.send_envelope(envelope);
         }
     }
 
     fn flush(&self, timeout: Duration) -> bool {
-        let transport = self.to.read().ok().and_then(|to| {
-            let to = to.as_ref()?;
-            Some(to.transport.clone())
-        });
+        let to = self.to.read().ok();
+        let to = to.and_then(|to| to.as_ref().map(|to| to.transport.clone()));
         let developing = self.developing.to().map(|(_, transport)| transport);
-        let all = transport.into_iter().chain(developing);
+        let all = to.into_iter().chain(developing);
         let unsent = all.filter(|transport| !transport.flush(timeout)).count();
         unsent == 0
     }
@@ -115,7 +106,7 @@ impl Transport for Outbox {
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Reader {
-    Anybody,
+    Us,
     Developer,
 }
 
@@ -151,21 +142,16 @@ pub(crate) fn repacked(
         if !is_told {
             continue;
         }
-        let body = if receiver.is_full() {
-            let mut body = body;
-            let without = match reader {
-                Reader::Anybody => clean::without_keys,
-                Reader::Developer => clean::without_known_keys,
-            };
-            clean::keys_out(&mut body, without);
-            body
-        } else {
-            let Some(body) = clean::item(&kind, body) else {
-                continue;
-            };
-            body
+        let mut body = match reader {
+            Reader::Us => match clean::item(&kind, body) {
+                Some(body) => body,
+                None => continue,
+            },
+            Reader::Developer => {
+                clean::keys_out(&mut body, clean::without_known_keys);
+                body
+            }
         };
-        let mut body = body;
         if let Some(install) = receiver.install() {
             match kind.as_str() {
                 "event" | "transaction" => body["user"] = json!({ "id": install }),
@@ -203,16 +189,7 @@ fn address(about: &mut Value, dsn: &Dsn) {
     }
 }
 
-pub async fn test() -> Result<(), String> {
-    let receiver = receiver().ok_or("Diagnostics are off")?;
-    let event = sentry::protocol::Event {
-        message: Some("A test report from meh".to_owned()),
-        level: sentry::Level::Info,
-        release: Some(crate::release().into()),
-        ..Default::default()
-    };
-    let body =
-        repacked(&event.into(), &receiver, Reader::Anybody).ok_or("Couldn't write the report")?;
+pub(crate) async fn post(receiver: &Receiver, body: Vec<u8>) -> Result<(), String> {
     let dsn = receiver.dsn();
     let client = reqwest::Client::builder();
     let client = if receiver.is_here() {
@@ -256,33 +233,33 @@ mod tests {
         protocol::{Breadcrumb, Event},
     };
 
-    fn sent(receiver: &Receiver) -> String {
-        let event = Event {
+    fn receiver() -> Receiver {
+        let mut receiver = Receiver::at("https://key@example.com/7").unwrap();
+        receiver.is_for(Uuid::from_u128(7));
+        receiver
+    }
+
+    #[test]
+    fn a_report_is_cleaned_before_it_leaves_even_while_a_developer_sees_it_all() {
+        let mut crash = Event {
             message: Some("couldn't read /home/dana/plan.md with sk-ant-REDACTED".into()),
             breadcrumbs: vec![Breadcrumb::default()].into(),
             ..Event::default()
         };
-        String::from_utf8(repacked(&event.into(), receiver, Reader::Anybody).unwrap()).unwrap()
-    }
-
-    fn receiver(full: bool) -> Receiver {
-        let setting = Setting {
-            share: true,
-            dsn: Some("https://key@example.com/7".into()),
-            full,
-            install: Some(Uuid::from_u128(7)),
+        let messages = ("gen_ai.input.messages".to_owned(), "secret-plan".into());
+        crash.extra.extend([messages]);
+        let crash = Envelope::from(crash);
+        let sent = |reader| {
+            let bytes = repacked(&crash, &receiver(), reader).unwrap();
+            String::from_utf8(bytes).unwrap()
         };
-        setting.receiver().unwrap()
-    }
-
-    #[test]
-    fn a_report_is_cleaned_before_it_leaves() {
-        let text = sent(&receiver(false));
-        assert!(text.contains("couldn't read ~/… with [key]"), "{text}");
-        assert!(!text.contains("breadcrumbs"));
-        let text = sent(&receiver(true));
-        assert!(text.contains("/home/dana/plan.md with [key]"), "{text}");
-        assert!(text.contains("breadcrumbs"));
+        let (ours, developers) = (sent(Reader::Us), sent(Reader::Developer));
+        assert!(ours.contains("couldn't read ~/… with [key]"), "{ours}");
+        for private in ["dana", "secret-plan", "breadcrumbs"] {
+            assert!(!ours.contains(private), "{ours}");
+            assert!(developers.contains(private), "{developers}");
+        }
+        assert!(!developers.contains("sk-ant"), "{developers}");
     }
 
     #[test]
@@ -294,8 +271,8 @@ mod tests {
         };
         event.user = Some(secret);
         let id = "00000000-0000-0000-0000-000000000007";
-        for full in [false, true] {
-            let bytes = repacked(&event.clone().into(), &receiver(full), Reader::Anybody);
+        for reader in [Reader::Us, Reader::Developer] {
+            let bytes = repacked(&event.clone().into(), &receiver(), reader);
             let bytes = bytes.unwrap();
             let sent = Envelope::from_slice(&bytes).unwrap();
             let user = sent.event().unwrap().user.clone().unwrap();
@@ -309,12 +286,12 @@ mod tests {
 
     #[test]
     fn a_cleaned_envelope_is_still_one_that_sentry_reads() {
-        let receiver = receiver(false);
+        let receiver = receiver();
         let event = Event {
             message: Some("couldn't read /home/dana/plan.md".into()),
             ..Event::default()
         };
-        let bytes = repacked(&event.into(), &receiver, Reader::Anybody).unwrap();
+        let bytes = repacked(&event.into(), &receiver, Reader::Us).unwrap();
         let read = Envelope::from_slice(&bytes).unwrap();
         let message = read.event().unwrap().message.as_deref();
         assert_eq!(message, Some("couldn't read ~/…"));
@@ -333,12 +310,9 @@ mod tests {
         let envelope = Envelope::from(sentry::protocol::EnvelopeItem::ItemContainer(
             vec![log].into(),
         ));
-        for full in [false, true] {
-            assert_eq!(repacked(&envelope, &receiver(full), Reader::Anybody), None);
-        }
-        let own = Receiver::own("http://key@localhost:8970/1").unwrap();
-        let sent =
-            String::from_utf8(repacked(&envelope, &own, Reader::Developer).unwrap()).unwrap();
+        assert_eq!(repacked(&envelope, &receiver(), Reader::Us), None);
+        let sent = repacked(&envelope, &receiver(), Reader::Developer).unwrap();
+        let sent = String::from_utf8(sent).unwrap();
         assert!(sent.contains("claude: [key]"), "{sent}");
     }
 
@@ -358,7 +332,7 @@ mod tests {
                 },
                 ClientOptions::new().traces_sample_rate(1.0),
             );
-            repacked(&sent[0], &receiver(false), Reader::Anybody).is_some()
+            repacked(&sent[0], &receiver(), Reader::Us).is_some()
         };
         assert!(!is_told(100, 90));
         assert!(is_told(900, 90));
@@ -407,11 +381,10 @@ mod tests {
         let outbox = Outbox::default();
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let on = || outbox.to.read().unwrap().is_some();
+        crate::testing::build_in("https://key@example.com/7");
         let mut setting = Setting {
             share: true,
-            dsn: Some("https://key@example.com/7".into()),
-            full: false,
-            install: None,
+            ..Setting::default()
         };
         assert!(!on());
         outbox.follow(&setting);

@@ -1,4 +1,4 @@
-use super::{lending, threads as its_threads};
+use super::{counting, lending, threads as its_threads};
 use crate::gateway::{
     Components, View,
     components::{agents, connectors, exports, extensions, github, skills, updates},
@@ -102,6 +102,7 @@ pub fn follow(view: &mut View) {
     updates::follow(view);
     updates::changed(view);
     lending::lend(view);
+    counting::follow(view);
 }
 
 pub fn sign_ins(view: &mut View) {

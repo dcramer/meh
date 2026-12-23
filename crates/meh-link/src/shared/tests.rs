@@ -43,13 +43,16 @@ fn a_concern_from_a_newer_gateway_is_still_a_concern() {
 }
 
 #[test]
-fn full_details_never_go_to_mehs_own() {
-    let all = Diagnostics {
-        share: Some(true),
-        dsn: None,
-        full: true,
+fn what_went_to_a_sentry_of_your_own_never_goes_to_ours() {
+    let share = |json| {
+        let read: Diagnostics = serde_json::from_str(json).unwrap();
+        read.share
     };
-    assert!(all.is_on() && !all.is_full());
+    let own = r#"{"share": true, "dsn": "https://a@example.com/1", "full": true}"#;
+    assert_eq!(share(own), Some(false));
+    assert_eq!(share(r#"{"share": true, "dsn": null}"#), Some(true));
+    assert_eq!(share(r#"{"share": false}"#), Some(false));
+    assert_eq!(share("{}"), None);
 }
 
 #[test]

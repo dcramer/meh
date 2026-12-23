@@ -124,6 +124,7 @@ fn fleet<'a>(view: &'a View) -> Fleet<'a> {
 pub fn show(view: &mut View) {
     let updates = fleet(view).states();
     let has_nightlies = view.mine::<State>().itself.has_nightlies();
+    let can_share = meh_telemetry::is_built_in();
     let mut following = std::mem::take(&mut view.mine_mut::<State>().following);
     let (underway, finished) = following.follow(view.index(), &updates, now_ms());
     let state = view.mine_mut::<State>();
@@ -134,12 +135,14 @@ pub fn show(view: &mut View) {
     let index = view.index();
     let is_same = index.updates.as_ref() == Some(&updates)
         && index.underway == underway
-        && index.has_nightlies == has_nightlies;
+        && index.has_nightlies == has_nightlies
+        && index.can_share == can_share;
     if !is_same {
         view.show(News::Updates {
             updates,
             underway,
             has_nightlies,
+            can_share,
         });
     }
 }
@@ -229,6 +232,10 @@ pub fn picks_a_channel(step: &mut Step) -> Result<()> {
         state.channel.get_or_insert(its);
         Ok(())
     })
+}
+
+pub fn has_heard_the_notice(view: &View) -> bool {
+    view.mine::<State>().itself.has_heard_the_notice()
 }
 
 pub fn is_proven(gateway: &Gateway) {

@@ -50,6 +50,7 @@ struct Computer {
     port: crate::Port,
     running: Option<Child>,
     gives_up_soon: bool,
+    traces_to: Option<String>,
 }
 
 impl Computer {
@@ -63,6 +64,7 @@ impl Computer {
             port: crate::Port::reserve(),
             running: None,
             gives_up_soon: false,
+            traces_to: None,
         }
     }
 
@@ -75,6 +77,9 @@ impl Computer {
             .env("MEH_AGENTS", self.home.join("none"))
             .env("MEH_NODE", self.home.join("none/node"))
             .env("MEH_LOG", "trace");
+        if let Some(address) = &self.traces_to {
+            command.env("MEH_TRACES_TO", address);
+        }
         if self.gives_up_soon {
             command.env("MEH_PRETEND_WAIT_FOR_START", "1");
         }

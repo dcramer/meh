@@ -205,6 +205,8 @@ fn index_with_everything() -> Index {
     all["state"]["extensions_used_in"] = json!({"coverage": {"chats": false}});
     all["state"]["keys"] = json!({key: {"models": ["X"], "off": [profile]}});
     all["state"]["no_push_relay"] = json!(true);
+    all["state"]["no_basic_telemetry"] = json!(true);
+    all["can_share"] = json!(true);
     let read: Index = serde_json::from_value(all).unwrap();
     are_full!(
         &read,
@@ -222,6 +224,7 @@ fn index_with_everything() -> Index {
             updates,
             underway,
             has_nightlies,
+            can_share,
             notifications,
             newest_agents,
             icons,
@@ -257,6 +260,7 @@ fn index_with_everything() -> Index {
             export,
             no_updates,
             no_push_relay,
+            no_basic_telemetry,
             channel,
             advanced,
             runs_on,

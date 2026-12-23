@@ -28,7 +28,7 @@ impl Developing {
 
 impl Open {
     fn new(address: String) -> Option<Self> {
-        let receiver = Receiver::own(&address).filter(Receiver::is_here)?;
+        let receiver = Receiver::at(&address).filter(Receiver::is_here)?;
         let transport = receiver.transport()?;
         Some(Self {
             address,
@@ -41,8 +41,8 @@ impl Open {
 #[cfg(debug_assertions)]
 pub(crate) fn address() -> Option<String> {
     const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/traces-to");
-    let own = std::fs::read_to_string(FILE).ok();
-    let address = own.or_else(|| std::env::var("MEH_TRACES_TO").ok())?;
+    let own = std::env::var("MEH_TRACES_TO").ok();
+    let address = own.or_else(|| std::fs::read_to_string(FILE).ok())?;
     let address = address.trim();
     (!address.is_empty()).then(|| address.to_owned())
 }
@@ -62,11 +62,11 @@ mod tests {
         let developing = Developing::default();
         let to = |address: &str| {
             let (receiver, _) = developing.at(Some(address.into()))?;
-            Some((receiver.dsn().port(), receiver.is_full()))
+            Some(receiver.dsn().port())
         };
         let session = "http://key@127.0.0.1:8970/stream/01a2/0";
-        assert_eq!(to(session), Some((8970, true)));
-        assert_eq!(to("http://key@localhost:8971/1"), Some((8971, true)));
+        assert_eq!(to(session), Some(8970));
+        assert_eq!(to("http://key@localhost:8971/1"), Some(8971));
         assert_eq!(to("https://key@example.com/1"), None);
         assert_eq!(to("nonsense"), None);
         assert!(developing.at(None).is_none());

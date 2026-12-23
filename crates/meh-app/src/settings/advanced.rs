@@ -1,3 +1,5 @@
+mod your_threads;
+
 use super::size_row::{Saves, SizeRow};
 use crate::{
     over::{Line, then},
@@ -8,6 +10,8 @@ use crate::{
 use gpui_kit::*;
 use meh_client::settings::advanced::{self, Choice, Pick, Sized, agents, asks_first, storage};
 use meh_link::{api::settings::Change, shared::advanced::Limit};
+
+pub use your_threads::Unsent;
 
 impl Shell {
     pub(super) fn render_advanced(
@@ -22,6 +26,7 @@ impl Shell {
         let taken = self.temporary_work_rows(cx);
         content.extend((!taken.is_empty()).then(|| section("Temporary work now", taken)));
         content.push(section("Agents", agents));
+        content.push(section("Export", self.your_threads_rows(window, cx)));
         content
     }
 

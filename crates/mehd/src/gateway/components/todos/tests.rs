@@ -390,6 +390,7 @@ impl Home {
             updates: Updates::new(),
             underway: vec![Underway { of, is }],
             has_nightlies: false,
+            can_share: false,
         })
     }
 

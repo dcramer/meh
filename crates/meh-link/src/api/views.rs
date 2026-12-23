@@ -264,7 +264,8 @@ endpoint!(
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SettingsIn {
-    General,
+    #[serde(rename = "general")]
+    Export,
     #[default]
     Its,
 }

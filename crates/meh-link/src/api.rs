@@ -133,6 +133,8 @@ pub struct Index {
     #[serde(default)]
     pub has_nightlies: bool,
     #[serde(default)]
+    pub can_share: bool,
+    #[serde(default)]
     pub notifications: Notifications,
     #[serde(default)]
     pub newest_agents: NewestAgents,
@@ -550,9 +552,10 @@ impl Index {
                 updates,
                 underway,
                 has_nightlies,
+                can_share,
             } => {
                 (self.updates, self.underway) = (Some(updates), underway);
-                self.has_nightlies = has_nightlies;
+                (self.has_nightlies, self.can_share) = (has_nightlies, can_share);
             }
             News::NewestAgents { newest_agents } => self.newest_agents = newest_agents,
             News::Notified {
@@ -706,6 +709,8 @@ pub enum News {
         underway: Vec<updates::Underway>,
         #[serde(default)]
         has_nightlies: bool,
+        #[serde(default)]
+        can_share: bool,
     },
     NewestAgents {
         newest_agents: NewestAgents,

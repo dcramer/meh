@@ -209,6 +209,10 @@ impl Updates {
         self.nightly.borrow().is_some() && !is_stopped
     }
 
+    pub fn has_heard_the_notice(&self) -> bool {
+        self.notices.is_none() || self.heard.borrow().is_some()
+    }
+
     pub fn running(&self) -> Option<Running> {
         self.running.borrow().clone()
     }

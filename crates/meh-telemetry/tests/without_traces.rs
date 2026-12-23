@@ -1,4 +1,6 @@
-use meh_telemetry::{Setting, follow, happened, here, leaving, start_without_traces};
+use meh_telemetry::{
+    Setting, follow, happened, here, leaving, start_without_traces, testing::build_in,
+};
 use receiver::receiver;
 
 #[path = "shared/receiver.rs"]
@@ -8,9 +10,9 @@ mod receiver;
 fn it_sends_what_went_wrong_and_what_happened_but_no_trace() {
     let _telemetry = start_without_traces("meh-phone");
     let (port, told) = receiver();
+    build_in(&format!("http://key@127.0.0.1:{port}/7"));
     follow(&Setting {
         share: true,
-        dsn: Some(format!("http://key@127.0.0.1:{port}/7")),
         ..Setting::default()
     });
     {

@@ -53,8 +53,7 @@ use std::{
 #[derive(Default)]
 pub struct Fields {
     held: BTreeMap<String, Held>,
-    pub diagnostics: general::UnsharedDiagnostics,
-    pub your_threads: general::Unsent,
+    pub your_threads: advanced::Unsent,
     pub licenses: Option<Entity<licenses::LicenseList>>,
     pub notifications: Option<AllNotifications>,
     pub activity: activity::View,
@@ -260,7 +259,7 @@ impl Shell {
         }
         let mut content: Vec<_> = tabs.into_iter().collect();
         content.extend(match at {
-            At::Settings(Page::General) => self.render_general(window, cx),
+            At::Settings(Page::General) => self.render_general(cx),
             At::Credits => self.render_credits(window, cx),
             At::Settings(Page::Profiles) => self.render_profiles(window, cx),
             At::Profile(id) => self.render_profile(id, cx),

@@ -1,77 +1,31 @@
-mod your_threads;
-
 use crate::{
     names,
     rows::{Head, Row, section, segment, segments},
+    settings::habitat::HabitatOf,
     shell::{At, Shell},
-    ui::{self, Weight, sentence},
+    ui::{self, Weight},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_client::{credits, words};
+use meh_client::credits;
 use meh_link::{
-    api::{
-        devices::GetDebugReport,
-        settings::{Change, ReportTo},
-    },
+    api::{devices::GetDebugReport, settings::Change},
     release::{VERSION, name_and_commit},
-    shared::Diagnostics,
+    shared::Telemetry,
 };
-
-pub use your_threads::Unsent;
 
 const DEBUG_REPORT: &str = "debug-report";
 
-#[derive(Default)]
-pub struct UnsharedDiagnostics {
-    chose_own_sentry: bool,
-    dsn_before_a_bad_one: Option<Option<String>>,
-    test_report: Option<TestReport>,
-}
-
-enum TestReport {
-    Sending,
-    Done(String),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Reports {
-    Off,
-    WithMeh,
-    MyOwn,
-}
-
-impl Reports {
-    fn now(now: &Diagnostics, chose_own: bool, meh_has_a_place: bool) -> Self {
-        let goes_somewhere = now.dsn.is_some() || meh_has_a_place;
-        match now.dsn {
-            None if chose_own => Self::MyOwn,
-            _ if !now.is_on() || !goes_somewhere => Self::Off,
-            Some(_) => Self::MyOwn,
-            None => Self::WithMeh,
-        }
-    }
-
-    fn to(self, now: &Diagnostics) -> Option<ReportTo> {
-        match self {
-            Self::Off => Some(ReportTo::Nobody),
-            Self::WithMeh => Some(ReportTo::Meh),
-            Self::MyOwn => now.dsn.clone().map(ReportTo::Own),
-        }
-    }
-}
-
 impl Shell {
-    pub fn render_general(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    pub fn render_general(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         vec![
             Head::new("General").render(),
             self.render_this_app(cx),
-            self.render_your_threads(window, cx),
-            self.render_diagnostics(window, cx),
+            section(
+                "Your threads",
+                [self.habitat_row(HabitatOf::Everything, cx)],
+            ),
+            self.render_telemetry(cx),
             self.render_about(cx),
         ]
     }
@@ -120,104 +74,33 @@ impl Shell {
         Some(Row::new(name).detail(detail).control(switch))
     }
 
-    fn render_diagnostics(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let now = self.hub.read(cx).index.state.diagnostics.clone();
-        let meh_has_a_place = meh_telemetry::is_built_in();
-        let chose_own = self.fields.diagnostics.chose_own_sentry;
-        let chosen = Reports::now(&now, chose_own, meh_has_a_place);
+    fn render_telemetry(&self, cx: &mut Context<Self>) -> AnyElement {
+        let can_share = self.hub.read(cx).index.can_share || meh_telemetry::is_built_in();
+        let share = can_share.then(|| self.share_row(cx));
+        let rows = share.into_iter().chain([self.debug_report_row(cx)]);
+        section("Telemetry", rows.map(|row| row.render(cx)))
+    }
+
+    fn share_row(&self, cx: &mut Context<Self>) -> Row {
+        let now = self.hub.read(cx).index.state.telemetry();
         let choices = [
-            (Reports::Off, "Off"),
-            (Reports::WithMeh, "With meh"),
-            (Reports::MyOwn, "My own Sentry"),
+            (Telemetry::Off, "Off"),
+            (Telemetry::Basic, "Basic"),
+            (Telemetry::Diagnostics, "Diagnostics"),
         ];
-        let choices = choices
-            .into_iter()
-            .filter(|(to, _)| *to != Reports::WithMeh || meh_has_a_place)
-            .map(|(to, name)| {
-                segment(("reports", to as usize), name, chosen == to, cx)
-                    .on_click(cx.listener(move |shell, _, _, cx| shell.send_reports(to, cx)))
-            })
-            .collect::<Vec<_>>();
-        let what = if now.is_full() && chosen == Reports::MyOwn {
-            "Crashes, errors, what you open and how long it takes, with full details."
-        } else {
-            "Crashes, errors, what you open and how long it takes, anonymized."
+        let choices = choices.map(|(level, name)| {
+            segment(("telemetry", level as usize), name, now == level, cx).on_click(
+                cx.listener(move |shell, _, _, cx| shell.change(Change::Telemetry { level }, cx)),
+            )
+        });
+        let what = match now {
+            Telemetry::Off => "Nothing is sent.",
+            Telemetry::Basic => "Install ID, version and channel, only to track rollouts.",
+            Telemetry::Diagnostics => "Also crashes, errors, usage and timings, anonymized.",
         };
-        let mut rows = vec![
-            Row::new("Share diagnostics")
-                .detail(what)
-                .control(segments(choices, cx)),
-        ];
-        if chosen == Reports::MyOwn {
-            rows.push(self.dsn_row(&now, window, cx));
-        }
-        if chosen == Reports::MyOwn && now.dsn.is_some() {
-            let on = !now.full;
-            let switch = ui::switch("full", "Full details", now.full, cx).on_click(cx.listener(
-                move |shell, _, _, cx| shell.change_reports(Change::FullReports { on }, cx),
-            ));
-            rows.push(
-                Row::new("Full details")
-                    .detail("Adds messages, commands, paths and names. Keys and tokens are still removed.")
-                    .control(switch),
-            );
-            rows.push(self.test_row(cx));
-        }
-        rows.push(self.debug_report_row(cx));
-        section("Diagnostics", rows.into_iter().map(|row| row.render(cx)))
-    }
-
-    fn dsn_row(&mut self, now: &Diagnostics, window: &mut Window, cx: &mut Context<Self>) -> Row {
-        let refused = self.fields.diagnostics.dsn_before_a_bad_one.as_ref() == Some(&now.dsn);
-        let detail = match (refused, &now.dsn) {
-            (true, Some(_)) => "That isn't a DSN, so meh is still using the last one.",
-            (true, None) => "That isn't a DSN. Yours is in Sentry, under Client Keys.",
-            (false, None) if now.is_on() && meh_telemetry::is_built_in() => {
-                "Reports go to meh until you add it."
-            }
-            (false, None) => "Nothing is sent until you add it.",
-            (false, Some(_)) => "",
-        };
-        let save = |shell: &mut Self, typed: String, _: &mut Window, cx: &mut Context<Self>| {
-            let now = shell.hub.read(cx).index.state.diagnostics.clone();
-            let unsaved = &mut shell.fields.diagnostics;
-            unsaved.dsn_before_a_bad_one = None;
-            if meh_telemetry::is_dsn(&typed) {
-                unsaved.chose_own_sentry = false;
-                let to = ReportTo::Own(typed);
-                shell.change_reports(Change::Reports { to }, cx);
-            } else if !typed.is_empty() || now.dsn.is_some() {
-                unsaved.dsn_before_a_bad_one = Some(now.dsn);
-                cx.notify();
-            }
-        };
-        let field = self.saved_field(
-            "dsn",
-            now.dsn.as_deref().unwrap_or_default(),
-            "https://key@o1.ingest.sentry.io/2",
-            save,
-            window,
-            cx,
-        );
-        let row = Row::new("DSN").detail(detail).refused(refused);
-        self.field_row(row, (!refused).then_some("dsn"), field, true, window, cx)
-    }
-
-    fn test_row(&self, cx: &mut Context<Self>) -> Row {
-        let test = self.fields.diagnostics.test_report.as_ref();
-        let sending = matches!(test, Some(TestReport::Sending));
-        let words = match test {
-            None => String::new(),
-            Some(TestReport::Sending) => "Sending".into(),
-            Some(TestReport::Done(words)) => words.clone(),
-        };
-        let button = ui::button("test-report", "Send a test report", Weight::Plain, cx)
-            .when(sending, |button| button.opacity(0.5))
-            .children(names::off(sending))
-            .on_click(cx.listener(|shell, _, window, cx| shell.send_test_report(window, cx)));
-        Row::new("Check that it works")
-            .detail(words)
-            .control(button)
+        Row::new("Share with the meh team")
+            .detail(what)
+            .control(segments(choices, cx))
     }
 
     fn debug_report_row(&self, cx: &mut Context<Self>) -> Row {
@@ -235,49 +118,6 @@ impl Shell {
         Row::new("Debug report")
             .detail("A checkup of each device and the end of its log, minus the secrets.")
             .control(copy)
-    }
-
-    fn send_test_report(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let test = &mut self.fields.diagnostics.test_report;
-        if matches!(test, Some(TestReport::Sending)) {
-            return;
-        }
-        *test = Some(TestReport::Sending);
-        let sent = self.hub.read(cx).runtime().spawn(meh_telemetry::test());
-        cx.spawn_in(window, async move |shell, cx| {
-            let answer = sent.await.unwrap_or_else(|error| Err(error.to_string()));
-            let _ = shell.update(cx, |shell, cx| {
-                if let Some(test @ TestReport::Sending) = &mut shell.fields.diagnostics.test_report
-                {
-                    *test = TestReport::Done(match answer {
-                        Ok(()) => {
-                            format!("Arrived at {}.", words::clock(meh_client::now_ms()))
-                        }
-                        Err(why) => sentence(&why),
-                    });
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-        cx.notify();
-    }
-
-    fn change_reports(&mut self, change: Change, cx: &mut Context<Self>) {
-        self.fields.diagnostics.test_report = None;
-        self.change(change, cx);
-        cx.notify();
-    }
-
-    fn send_reports(&mut self, to: Reports, cx: &mut Context<Self>) {
-        let now = self.hub.read(cx).index.state.diagnostics.clone();
-        let unsaved = &mut self.fields.diagnostics;
-        unsaved.chose_own_sentry = to == Reports::MyOwn && now.dsn.is_none();
-        unsaved.dsn_before_a_bad_one = None;
-        if let Some(to) = to.to(&now) {
-            self.change_reports(Change::Reports { to }, cx);
-        }
-        cx.notify();
     }
 
     fn render_about(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -303,46 +143,5 @@ impl Shell {
             shell.copy(DEBUG_REPORT, format!("{app}\n{}", report?), cx);
             Ok(())
         });
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use meh_link::shared::State;
-    use std::prelude::v1::test;
-
-    fn everything_to_your_own_sentry() -> Diagnostics {
-        Diagnostics {
-            share: Some(true),
-            dsn: Some("https://key@o1.ingest.sentry.io/2".into()),
-            full: true,
-        }
-    }
-
-    #[test]
-    fn one_choice_says_where_reports_go() {
-        let own = everything_to_your_own_sentry();
-        let after = |reports: Reports, now: &Diagnostics| {
-            let mut state = State {
-                diagnostics: now.clone(),
-                ..State::default()
-            };
-            let to = reports.to(now)?;
-            state.show(&Change::Reports { to }, 1).unwrap();
-            Some(state.diagnostics)
-        };
-        let off = after(Reports::Off, &own).unwrap();
-        assert_eq!(Reports::now(&off, false, true), Reports::Off);
-        assert_eq!(off.dsn, own.dsn, "it's kept for next time");
-        assert_eq!(after(Reports::MyOwn, &off), Some(own.clone()));
-        assert_eq!(Reports::now(&own, false, true), Reports::MyOwn);
-
-        let meh = after(Reports::WithMeh, &own).unwrap();
-        assert_eq!((meh.share, &meh.dsn, meh.full), (Some(true), &None, false));
-        assert_eq!(Reports::now(&meh, false, true), Reports::WithMeh);
-        assert_eq!(Reports::now(&meh, false, false), Reports::Off, "nowhere");
-        assert_eq!(Reports::now(&meh, true, true), Reports::MyOwn);
-        assert_eq!(after(Reports::MyOwn, &meh), None, "it needs an address");
     }
 }

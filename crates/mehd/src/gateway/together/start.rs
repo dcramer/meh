@@ -1,4 +1,4 @@
-use super::{follow, tidying};
+use super::{counting, follow, tidying};
 use crate::{
     gateway::{
         Components, Core, Keep, Result, View, While,
@@ -101,6 +101,7 @@ pub fn show(view: &mut View) {
     notifications::show(view, now_ms());
     skills::show(view);
     tidying::follow(view);
+    counting::follow(view);
     updates::follow(view);
     updates::changed(view);
     todos::follow(view, now_ms());

@@ -142,6 +142,7 @@ fn some_of_each(state: &mut State) {
     state.destinations.insert(sends, destination);
     state.diagnostics.share = Some(true);
     state.no_updates = true;
+    state.no_basic_telemetry = true;
     state.advanced.archived_days = None;
     state.share_connectors();
 }
@@ -162,6 +163,7 @@ fn each_is_a_row_and_what_goes_back_to_the_usual_has_none() {
         "where it sends threads",
         "diagnostics",
         "updates",
+        "basic telemetry",
         "advanced",
     ];
     assert_eq!(kept.count("settings"), rows.len() as i64);

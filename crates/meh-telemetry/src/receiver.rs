@@ -37,23 +37,15 @@ impl Ours {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Setting {
     pub share: bool,
-    pub dsn: Option<String>,
-    pub full: bool,
     pub install: Option<Uuid>,
 }
 
 impl Setting {
     pub(crate) fn receiver(&self) -> Option<Receiver> {
-        if !self.share {
-            return None;
-        }
-        let receiver = match &self.dsn {
-            Some(dsn) => Receiver::new(dsn.trim().parse().ok()?, self.full),
-            None => Receiver::new(ours()?, false),
-        };
+        let ours = Receiver::ours().filter(|_| self.share)?;
         Some(Receiver {
             install: self.install,
-            ..receiver
+            ..ours
         })
     }
 }
@@ -67,11 +59,11 @@ fn ours() -> Option<Dsn> {
 }
 
 fn built_in() -> Option<Dsn> {
+    #[cfg(any(test, feature = "test"))]
+    if let Some(address) = crate::testing::built_in() {
+        return address.parse().ok();
+    }
     BUILT_IN?.parse().ok()
-}
-
-pub fn is_dsn(text: &str) -> bool {
-    text.trim().parse::<Dsn>().is_ok()
 }
 
 fn is_here(dsn: &Dsn) -> bool {
@@ -85,28 +77,23 @@ fn is_here(dsn: &Dsn) -> bool {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Receiver {
     dsn: Dsn,
-    full: bool,
     install: Option<Uuid>,
 }
 
 impl Receiver {
-    fn new(dsn: Dsn, full: bool) -> Self {
-        let place = |dsn: &Dsn| (dsn.host().to_owned(), dsn.project_id().to_string());
-        let mut all_ours = built_in().into_iter().chain(ours());
-        let is_ours = all_ours.any(|ours| place(&ours) == place(&dsn));
-        Self {
-            full: full && !is_ours,
-            dsn,
-            install: None,
-        }
+    pub(crate) fn ours() -> Option<Self> {
+        let install = None;
+        ours().map(|dsn| Self { dsn, install })
     }
 
-    pub(crate) fn own(address: &str) -> Option<Self> {
-        Some(Self {
-            dsn: address.parse().ok()?,
-            full: true,
-            install: None,
-        })
+    pub(crate) fn at(address: &str) -> Option<Self> {
+        let dsn = address.parse().ok()?;
+        Some(Self { dsn, install: None })
+    }
+
+    #[cfg(any(test, feature = "test"))]
+    pub(crate) fn is_for(&mut self, install: Uuid) {
+        self.install = Some(install);
     }
 
     pub(crate) fn install(&self) -> Option<Uuid> {
@@ -115,10 +102,6 @@ impl Receiver {
 
     pub fn is_here(&self) -> bool {
         is_here(&self.dsn)
-    }
-
-    pub fn is_full(&self) -> bool {
-        self.full
     }
 
     pub(crate) fn dsn(&self) -> &Dsn {
@@ -165,32 +148,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reports_go_only_to_the_address_somebody_said_yes_to() {
-        let yes = Setting {
-            share: true,
-            dsn: Some(" https://a@example.com/2 ".into()),
-            full: true,
-            install: None,
+    fn reports_go_only_to_the_address_thats_built_in_and_only_after_a_yes() {
+        let goes_to = |share| {
+            let install = Some(Uuid::from_u128(7));
+            let receiver = Setting { share, install }.receiver()?;
+            Some((receiver.place(), receiver.install()))
         };
-        let found = yes.receiver().unwrap();
-        assert_eq!(
-            (found.place().as_str(), found.is_full()),
-            ("example.com", true)
-        );
-        let no = Setting {
-            share: false,
-            ..yes.clone()
-        };
-        assert_eq!(no.receiver(), None);
-        let cleaned = Setting { full: false, ..yes };
-        assert!(!cleaned.receiver().unwrap().is_full());
-        let garbled = Setting {
-            share: true,
-            dsn: Some("example.com".into()),
-            full: false,
-            install: None,
-        };
-        assert_eq!(garbled.receiver(), None);
+        assert_eq!(goes_to(true), None, "tests are built without one");
+        crate::testing::build_in("https://a@example.com/2");
+        let ours = Some(("example.com".to_owned(), Some(Uuid::from_u128(7))));
+        assert_eq!(goes_to(true), ours);
+        assert_eq!(goes_to(false), None);
+        assert_eq!(Setting::default().receiver(), None);
     }
 
     #[test]
@@ -218,19 +187,6 @@ mod tests {
     }
 
     #[test]
-    fn sentry_local_is_an_address_like_any_other() {
-        let local = "http://meh@localhost:8969/1";
-        assert!(is_dsn(local));
-        let setting = Setting {
-            share: true,
-            dsn: Some(local.into()),
-            full: false,
-            install: None,
-        };
-        assert_eq!(setting.receiver().unwrap().place(), "sentry local");
-    }
-
-    #[test]
     fn nothing_is_sent_on_a_connection_that_may_have_been_dropped() {
         use std::io::{Read, Write};
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
@@ -247,8 +203,8 @@ mod tests {
                 let _ = heard.send(());
             }
         });
-        let dsn = format!("http://a@127.0.0.1:{port}/0").parse().unwrap();
-        let transport = Receiver::new(dsn, true).transport().unwrap();
+        let address = format!("http://a@127.0.0.1:{port}/0");
+        let transport = Receiver::at(&address).unwrap().transport().unwrap();
         for _ in 0..2 {
             transport.send_envelope(sentry::protocol::Event::default().into());
             meh_testing::next_from(&hear);

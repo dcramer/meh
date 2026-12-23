@@ -84,6 +84,7 @@ fn whats_read_afterwards_is_what_the_changes_came_to() {
         export,
         no_updates,
         no_push_relay,
+        no_basic_telemetry,
         channel,
         advanced,
         extensions_off,
@@ -107,9 +108,10 @@ fn whats_read_afterwards_is_what_the_changes_came_to() {
     assert_eq!((connectors.len(), skills.len()), (4, 2));
     assert_eq!((export, *habitat), (&None, HabitatKind::Worktree));
     assert!(
-        diagnostics.is_on()
+        diagnostics.share == Some(false)
             && *no_updates
             && !*no_push_relay
+            && !*no_basic_telemetry
             && install.is_some()
             && channel.is_none()
     );

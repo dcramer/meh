@@ -5,7 +5,7 @@ use crate::{
     place,
     seen::on_one_line,
     shared::{
-        Diagnostics, SkillsFrom, State, UsedIn, Whose,
+        SkillsFrom, State, Telemetry, UsedIn, Whose,
         advanced::Limit,
         setting::{CantSet, Setting, has_room, named, put_in, there},
         used_in::group_named,
@@ -132,11 +132,8 @@ pub enum Change {
     RemoveSkills {
         repository: String,
     },
-    Reports {
-        to: ReportTo,
-    },
-    FullReports {
-        on: bool,
+    Telemetry {
+        level: Telemetry,
     },
     AutomaticUpdates {
         on: bool,
@@ -173,6 +170,8 @@ pub enum Change {
         rename = "project_setup",
         alias = "pick_skills",
         alias = "diagnostics",
+        alias = "reports",
+        alias = "full_reports",
         alias = "connector_for",
         alias = "used_in",
         alias = "extension_runs_on",
@@ -200,14 +199,6 @@ pub enum Pick {
         all: BTreeSet<String>,
     },
     LeaveOff(String),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ReportTo {
-    Nobody,
-    Meh,
-    Own(String),
 }
 
 fn from_an_older_app() -> CantSet {
@@ -293,19 +284,6 @@ impl Pick {
                 *picked = Picked::Only(rest.take(MOST_PICKED).cloned().collect());
             }
             (Self::Without { skill, .. }, Picked::Only(some)) => drop(some.remove(skill)),
-        }
-        Ok(())
-    }
-}
-
-impl ReportTo {
-    fn change(&self, now: &mut Diagnostics) -> Result<(), CantSet> {
-        now.share = Some(*self != Self::Nobody);
-        match self {
-            Self::Nobody => {}
-            Self::Meh => (now.dsn, now.full) = (None, false),
-            Self::Own(dsn) if meh_telemetry::is_dsn(dsn) => now.dsn = Some(dsn.clone()),
-            Self::Own(_) => return Err(CantSet::because("that isn't a DSN")),
         }
         Ok(())
     }
@@ -424,13 +402,9 @@ impl Setting for Change {
                 on,
             } => state.turn_agent(*key, *agent, *profile, *on)?,
             Self::KeyModels { key, models, on } => state.turn_models(*key, models, *on)?,
-            Self::Reports { to } => to.change(&mut state.diagnostics)?,
-            Self::FullReports { on } => {
-                if *on && state.diagnostics.dsn.is_none() {
-                    let why = "full details only go to a Sentry of your own";
-                    return Err(CantSet::because(why));
-                }
-                state.diagnostics.full = *on;
+            Self::Telemetry { level } => {
+                state.no_basic_telemetry = *level == Telemetry::Off;
+                state.diagnostics.share = Some(*level == Telemetry::Diagnostics);
             }
             Self::FromAnOlderApp {} => {
                 return Err(from_an_older_app());
@@ -548,15 +522,11 @@ impl Setting for Change {
                 let models = words::count(models.len() as u64, "model");
                 format!("turned {models} of {key} {did}")
             }
-            Self::Reports { to } => match to {
-                ReportTo::Nobody => "turned diagnostics off".to_owned(),
-                ReportTo::Meh => "sent diagnostics to meh's Sentry".to_owned(),
-                ReportTo::Own(_) => "sent diagnostics to your own Sentry".to_owned(),
+            Self::Telemetry { level } => match level {
+                Telemetry::Off => "turned telemetry off".to_owned(),
+                Telemetry::Basic => "shared basic telemetry with the meh team".to_owned(),
+                Telemetry::Diagnostics => "shared diagnostics with the meh team".to_owned(),
             },
-            Self::FullReports { on } => {
-                let did = if *on { "added" } else { "left out" };
-                format!("{did} full details in diagnostics")
-            }
             Self::FromAnOlderApp {} => "asked for what this meh changes another way".to_owned(),
             Self::AutomaticUpdates { on } => {
                 let did = if *on { "on" } else { "off" };

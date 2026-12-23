@@ -6,14 +6,14 @@ use crate::{
         members::{RemoveDevice, ResumeDevice, SettleQuestion, SuspendDevice},
         profiles::RemoveProfile,
         projects::RemoveProject,
-        settings::{Change, ChangeSettings, Grouped, Named, Pick, ReportTo, SetupPart},
+        settings::{Change, ChangeSettings, Grouped, Named, Pick, SetupPart},
     },
     concern::Concern,
     habitat::HabitatKind,
     keys::DeviceKey,
     pairing::DeviceKind,
     shared::{
-        Destination, Device, For, McpServer, Profile, Project, Setup, SignedIn, UsedIn,
+        Destination, Device, For, McpServer, Profile, Project, Setup, SignedIn, Telemetry, UsedIn,
         advanced::{Limit, TemporaryLimit},
     },
 };
@@ -124,7 +124,6 @@ fn each_change_says_how_it_should_be_and_what_it_did() {
     let mut only_chats = UsedIn::default();
     only_chats.turn_every(false);
     only_chats.turn_chats(true);
-    let own = ReportTo::Own("https://a@example.com/1".into());
     let part = |part| Change::SetUpWorktrees { project, part };
     let skills = |pick| Change::Skills {
         repository: repository(),
@@ -277,22 +276,22 @@ fn each_change_says_how_it_should_be_and_what_it_did() {
             "removed the skills of acme/skills",
         ),
         (
-            Change::Reports {
-                to: ReportTo::Nobody,
+            Change::Telemetry {
+                level: Telemetry::Off,
             },
-            "turned diagnostics off",
+            "turned telemetry off",
         ),
         (
-            Change::Reports { to: ReportTo::Meh },
-            "sent diagnostics to meh's Sentry",
+            Change::Telemetry {
+                level: Telemetry::Basic,
+            },
+            "shared basic telemetry with the meh team",
         ),
         (
-            Change::Reports { to: own },
-            "sent diagnostics to your own Sentry",
-        ),
-        (
-            Change::FullReports { on: true },
-            "added full details in diagnostics",
+            Change::Telemetry {
+                level: Telemetry::Diagnostics,
+            },
+            "shared diagnostics with the meh team",
         ),
         (
             Change::AutomaticUpdates { on: false },
@@ -351,7 +350,7 @@ fn each_change_says_how_it_should_be_and_what_it_did() {
     }
     let its = &all.state.devices[&device];
     assert_eq!((its.name.as_str(), &its.group), ("big one", &None));
-    assert!(all.state.no_updates && all.state.diagnostics.is_full());
+    assert!(all.state.no_updates && all.state.diagnostics.is_on());
 }
 
 #[test]
@@ -480,9 +479,6 @@ fn whats_too_long_or_one_too_many_is_refused() {
     all.refuses(&Change::AddSkills {
         repository: "../secrets".into(),
         group: None,
-    });
-    all.refuses(&Change::Reports {
-        to: ReportTo::Own("sentry.io".into()),
     });
     let off = |at: usize| Change::TurnExtension {
         extension: format!("own:{at}"),
@@ -773,18 +769,17 @@ fn two_people_who_change_different_things_both_keep_theirs() {
     all.does(&turns_off("test"));
     let left = Picked::Only(["write".to_owned()].into());
     assert_eq!(all.state.skills["acme/skills"].picked, left);
+}
 
-    let own = "https://a@example.com/1".to_owned();
-    let to = ReportTo::Own(own.clone());
-    all.does(&Change::Reports { to });
-    all.does(&Change::FullReports { on: true });
-    let to = ReportTo::Nobody;
-    all.does(&Change::Reports { to });
-    let kept = &all.state.diagnostics;
-    assert_eq!((kept.share, &kept.dsn), (Some(false), &Some(own)));
-    let to = ReportTo::Meh;
-    all.does(&Change::Reports { to });
-    all.refuses(&Change::FullReports { on: true });
+#[test]
+fn each_choice_of_telemetry_takes_the_place_of_the_one_before() {
+    let mut all = All::new();
+    assert_eq!(all.state.telemetry(), Telemetry::Basic);
+    let levels = [Telemetry::Off, Telemetry::Diagnostics, Telemetry::Basic];
+    for level in levels.into_iter().chain(levels.into_iter().rev()) {
+        all.does(&Change::Telemetry { level });
+        assert_eq!(all.state.telemetry(), level);
+    }
 }
 
 #[test]
@@ -796,6 +791,8 @@ fn an_older_app_hears_that_it_has_to_update() {
         json!({"type": "pick_skills", "repository": "acme/skills", "picked": "all"}),
         json!({"type": "connector_for", "connector": "x", "is_for": null}),
         json!({"type": "diagnostics", "diagnostics": {"share": true}}),
+        json!({"type": "reports", "to": "nobody"}),
+        json!({"type": "full_reports", "on": true}),
     ] {
         let change = serde_json::from_value::<Change>(old).unwrap();
         let why = all.refuses(&change).to_string();

@@ -26,5 +26,6 @@ tracing-subscriber.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+meh-telemetry = { workspace = true, features = ["test"] }
 meh-testing.workspace = true
 sentry = { workspace = true, features = ["test"] }

@@ -150,7 +150,7 @@ async fn a_choice_and_its_answer_are_kept_together_or_not_at_all() {
 async fn a_click_that_waited_doesnt_undo_a_newer_choice() {
     let office = Office::opens().await;
     let gateway = &office.acme.gateway;
-    for inside in [SettingsIn::Its, SettingsIn::General] {
+    for inside in [SettingsIn::Its, SettingsIn::Export] {
         assert_eq!(office.does("picks", "Shop").await, Did::DONE);
         let mut held = vec![];
         while held.len() < 4 {

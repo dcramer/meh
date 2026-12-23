@@ -63,6 +63,7 @@ pub struct Prefs {
     pub knows_tray: bool,
     pub knows_chatgpt_pays: bool,
     pub diagnostics: Diagnostics,
+    pub no_basic_telemetry: bool,
     pub install: Option<Uuid>,
     pub no_updates: bool,
     #[serde(deserialize_with = "readable::if_known")]

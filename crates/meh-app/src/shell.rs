@@ -121,7 +121,7 @@ impl At {
     pub fn draws_in_an_account(self) -> bool {
         matches!(
             self,
-            Self::ExtensionSettings(_) | Self::Settings(Page::General) | Self::PageOfAccount(_)
+            Self::ExtensionSettings(_) | Self::Settings(Page::Advanced) | Self::PageOfAccount(_)
         )
     }
 

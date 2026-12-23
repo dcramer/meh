@@ -1002,6 +1002,9 @@ async fn looking_for_updates_works_while_there_are_no_nightlies() {
     updates.look_now().await.unwrap();
     let offer = updates.offered(Channel::Stable).unwrap();
     assert_eq!(offer.version.to_string(), "1.1.0");
+    assert!(updates.has_heard_the_notice());
+    let kept = Updates::checked_with(keys, &Home(folder.to_path_buf()));
+    assert!(!kept.has_heard_the_notice(), "it may be an old one");
     assert!(!updates.has_nightlies());
     updates.follows(Channel::Nightly);
     updates.look_now().await.unwrap_err();

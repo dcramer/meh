@@ -1,13 +1,20 @@
 ---
 title: Logs and reports
-description: Nothing is sent until you say yes. Here's what goes then, and what never does.
+description: What meh sends its makers, how to choose, and what never leaves.
 ---
 
 import Plate from "../../../drawings/Plate.astro";
 
 <Plate name="bottle" alt="A letter in a bottle, on the sea. The cork is still in, and a moon watches." />
 
-meh asks once, during setup, whether it may report how it runs. The answer is in **Settings > General**, and every device follows it.
+**Settings > General > Share with the meh team** decides what we get, for all your devices:
+
+- **Off:** nothing.
+- **Basic:** your gateway's install ID, its version, and whether that's a release, a nightly or a development build. We use it only to
+  see how new versions roll out. It's on unless you turn it off.
+- **Diagnostics:** also how meh runs. meh asks once, during setup, and sends none until you say yes.
+
+## Diagnostics
 
 | Sent, if you say yes | Never sent |
 | --- | --- |
@@ -25,21 +32,10 @@ same for all its devices. Random IDs for the session and the thread put reports 
 
 Agents and MCP servers aren't meh. What they send is up to them.
 
-## Your own Sentry
-
-Set **Share diagnostics** to **My own Sentry** and paste its address (its DSN). Only then can you turn on **Full details**, which
-includes messages, commands and names. Keys are still taken out.
-
-Each thread is a trace, with a branch for each turn, answer and tool. The names are
-[OpenTelemetry's](https://opentelemetry.io/docs/specs/semconv/).
-
-To look without sending anything anywhere, run [`npx sentry local`](https://cli.sentry.dev/commands/local/) on each device you want to
-look at, and use `http://meh@localhost:8969/1` as the address.
-
 ## Your threads in your own tools
 
 For Sentry, [pick a project](/docs/extensions/sentry/#your-threads-as-traces). For anything else that takes
-[OpenTelemetry](https://opentelemetry.io), or a Sentry of your own, put its address or DSN in **Settings > General > Your threads**.
+[OpenTelemetry](https://opentelemetry.io), or a Sentry of your own, put its address or DSN in **Settings > Advanced > Export**.
 Your gateway then sends each turn there once it's done, as one trace: what was asked and answered, each tool, the model and its
 tokens.
 
