@@ -78,7 +78,10 @@ struct Shot: Sendable {
         var last: Data?
         for _ in 0..<tries {
             try? await Task.sleep(for: apart)
-            guard ready(), let view = Self.window().map(Self.onTop(of:)) else { continue }
+            guard ready(), let view = Self.window().map(Self.onTop(of:)), !view.bounds.isEmpty else {
+                last = nil
+                continue
+            }
             let frame = Self.picture(of: view)
             if let last, frame == last {
                 do {

@@ -148,7 +148,7 @@ struct ThreadScreen: View {
 
     private func openForShot() async {
         guard let shot = Shot.asked, [.live, .panel].contains(shot.screen) else { return }
-        if shot.screen == .panel { turnPanel() }
+        if shot.screen == .panel, !showsPanel { turnPanel() }
         var shown: Overview? { gateway.looks.overview(of: thread) }
         var page: PanelPage? {
             switch shot.panel {
