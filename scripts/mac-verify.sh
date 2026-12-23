@@ -88,9 +88,7 @@ case "${1:-}" in
     done
     if [ -n "$original_mehd" ]; then
       bundled="$app/Contents/MacOS/$(basename "$original_mehd")"
-      want_sum=$(shasum -a 256 "$original_mehd" | awk '{ print $1 }')
-      got_sum=$(shasum -a 256 "$bundled" | awk '{ print $1 }')
-      [ "$want_sum" = "$got_sum" ] || fail "$bundled changed when signing $app"
+      cmp "$original_mehd" "$bundled" > /dev/null || fail "$bundled changed when signing $app"
     fi
     ;;
   --dmg)
