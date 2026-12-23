@@ -59,13 +59,17 @@ mod tests {
             pr: PrId::new("acme/api", number).unwrap(),
             change,
         };
+        let merges = |commit: &str| PrChange::Merge {
+            seen: Some(commit.into()),
+        };
         let mut clicks = Clicks::default();
-        let merge = click(1, 7, PrChange::Merge);
+        let merge = click(1, 7, merges("a"));
         clicks.add(merge.clone(), 1_000);
         for other in [
-            click(2, 7, PrChange::Merge),
-            click(1, 8, PrChange::Merge),
-            click(1, 7, PrChange::Approve),
+            click(2, 7, merges("a")),
+            click(1, 8, merges("a")),
+            click(1, 7, merges("b")),
+            click(1, 7, PrChange::Ready),
         ] {
             assert!(!clicks.take(&other, 1_000), "{other:?}");
         }

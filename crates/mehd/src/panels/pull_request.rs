@@ -102,16 +102,23 @@ fn next(pr: &PrDetail, is_running: bool) -> Option<Button> {
     if is_running && pr.status().needs_a_fix() {
         return None;
     }
-    let is_forced = |button: &Button| !button.primary && button.does == to_merge(pr).does;
+    let is_forced = |button: &Button| {
+        !button.primary && Some(&button.does) == to_merge(pr).as_ref().map(|it| &it.does)
+    };
     steps(pr).into_iter().find(|button| !is_forced(button))
 }
 
 fn steps(pr: &PrDetail) -> Vec<Button> {
     let may_merge = pr.state == PrState::Open && pr.mergeable == Mergeable::Yes;
-    let merge = || may_merge.then(|| to_merge(pr));
+    let merge = || may_merge.then(|| to_merge(pr)).flatten();
     let ready = || (pr.state == PrState::Draft).then(to_get_ready);
     let fix = || Some(Button::new("Ask the agent to fix", json!(Tell::FixIt)).primary());
-    let later = || pr.merging.can_wait.then(|| to_merge_when_ready(pr));
+    let later = || {
+        pr.merging
+            .can_wait
+            .then(|| to_merge_when_ready(pr))
+            .flatten()
+    };
     let steps = match pr.status() {
         PrStatus::Conflicts => [fix(), ready()],
         PrStatus::ChecksFail | PrStatus::ChangesRequested | PrStatus::Dropped => {
@@ -121,10 +128,10 @@ fn steps(pr: &PrDetail) -> Vec<Button> {
         PrStatus::ChecksRun | PrStatus::InReview | PrStatus::Blocked => {
             [later().or_else(merge), None]
         }
-        PrStatus::Open => [Some(to_merge(pr)), None],
+        PrStatus::Open => [to_merge(pr), None],
         PrStatus::MergesItself => [Some(to_not_merge("Turn off auto-merge")), None],
         PrStatus::Queued => [Some(to_not_merge("Take out of the queue")), None],
-        PrStatus::Ready => [Some(to_merge(pr).primary()), None],
+        PrStatus::Ready => [to_merge(pr).map(Button::primary), None],
         PrStatus::Behind => {
             let update = Button::new("Update branch", json!(PrChange::UpdateBranch));
             [Some(update.primary()), None]
@@ -138,7 +145,14 @@ fn to_get_ready() -> Button {
     Button::new("Mark ready for review", json!(PrChange::Ready))
 }
 
-fn to_merge(pr: &PrDetail) -> Button {
+fn seen(pr: &PrDetail) -> Option<String> {
+    (!pr.head.is_empty()).then(|| pr.head.clone())
+}
+
+fn to_merge(pr: &PrDetail) -> Option<Button> {
+    let merges = PrChange::Merge {
+        seen: Some(seen(pr)?),
+    };
     let has_failed = pr.status() == PrStatus::ChecksFail;
     let but = if has_failed { "A check failed. " } else { "" };
     let (label, question) = match pr.merging.has_queue {
@@ -154,13 +168,16 @@ fn to_merge(pr: &PrDetail) -> Button {
             format!("{but}Merge #{} into {}?", pr.number, pr.goes_into()),
         ),
     };
-    Button::new(label, json!(PrChange::Merge)).confirm(question)
+    Some(Button::new(label, json!(merges)).confirm(question))
 }
 
-fn to_merge_when_ready(pr: &PrDetail) -> Button {
+fn to_merge_when_ready(pr: &PrDetail) -> Option<Button> {
+    let merges = PrChange::MergeWhenReady {
+        seen: Some(seen(pr)?),
+    };
     let into = pr.goes_into();
     let question = format!("Merge #{} into {into} once GitHub allows it?", pr.number);
-    Button::new("Merge when ready", json!(PrChange::MergeWhenReady)).confirm(question)
+    Some(Button::new("Merge when ready", json!(merges)).confirm(question))
 }
 
 fn to_not_merge(label: &str) -> Button {
@@ -495,8 +512,9 @@ fn said(comment: &Comment) -> Said {
 
 fn pull_request(pr: &PrDetail, rules: Option<&Archiving>) -> PullRequestView {
     let mut buttons = steps(pr);
-    if pr.state == PrState::Open && !pr.yours {
-        buttons.push(Button::new("Approve", json!(PrChange::Approve)));
+    if let Some(seen) = seen(pr).filter(|_| pr.state == PrState::Open && !pr.yours) {
+        let approves = PrChange::Approve { seen: Some(seen) };
+        buttons.push(Button::new("Approve", json!(approves)));
     }
     let comments = || {
         let reviews = pr.reviews.iter().filter_map(said_in_review);
@@ -526,6 +544,7 @@ mod tests {
     use meh_proto::{
         extension::{Kept, Package},
         pr::{Check, MergeMethod, Merging, Queued},
+        ui::Does,
     };
 
     #[test]
@@ -588,7 +607,7 @@ mod tests {
             changes_requested: false,
             size: None,
             yours: false,
-            head: String::new(),
+            head: "a1b2".into(),
             merges_by: MergeMethod::Merge,
             from: "acme/api".into(),
             merging: Merging::default(),
@@ -729,6 +748,31 @@ mod tests {
         assert!(!shown(&pr).contains("Approve"));
         pr.state = PrState::Merged;
         assert!(!shown(&pr).contains("Ask the agent to fix"));
+    }
+
+    #[test]
+    fn what_merges_or_approves_names_the_commit_it_was_drawn_for() {
+        let pr = passed();
+        let names_it = |button: &Button| match &button.does {
+            Does::Action(action) => action["seen"] == "a1b2",
+            Does::Link(_) => false,
+        };
+        assert!(
+            [to_merge(&pr), to_merge_when_ready(&pr)]
+                .iter()
+                .flatten()
+                .filter(|it| names_it(it))
+                .count()
+                == 2
+        );
+        assert!(next(&pr, false).is_some_and(|it| names_it(&it)));
+        let all = pull_request(&pr, None).buttons;
+        let approves = all.iter().find(|it| it.label == "Approve");
+        assert!(approves.is_some_and(names_it));
+
+        let saved_without_one = with(|it| it.head = String::new());
+        assert_eq!(next(&saved_without_one, false), None);
+        assert_eq!(pull_request(&saved_without_one, None).buttons, []);
     }
 
     #[test]

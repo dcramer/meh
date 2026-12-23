@@ -115,15 +115,35 @@ pub struct NewPr {
 #[serde(tag = "do", rename_all = "snake_case")]
 pub enum PrChange {
     Ready,
-    Approve,
+    Approve {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seen: Option<String>,
+    },
     #[serde(alias = "reply")]
     Comment {
         text: String,
     },
-    Merge,
-    MergeWhenReady,
+    Merge {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seen: Option<String>,
+    },
+    MergeWhenReady {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seen: Option<String>,
+    },
     DontMerge,
     UpdateBranch,
+}
+
+impl PrChange {
+    pub fn seen(&self) -> Option<&str> {
+        match self {
+            Self::Approve { seen } | Self::Merge { seen } | Self::MergeWhenReady { seen } => {
+                seen.as_deref()
+            }
+            Self::Ready | Self::Comment { .. } | Self::DontMerge | Self::UpdateBranch => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -530,6 +550,7 @@ impl PrDetail {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn pr() -> PrDetail {
         PrDetail {
@@ -832,6 +853,27 @@ mod tests {
         let text = "Looks good".into();
         let change = serde_json::from_str::<PrChange>(clicked).unwrap();
         assert_eq!(change, PrChange::Comment { text });
+    }
+
+    #[test]
+    fn a_click_names_the_commit_and_one_from_an_older_mehd_doesnt() {
+        let read = |clicked| serde_json::from_str::<PrChange>(clicked).unwrap();
+        let seen = |commit: &str| Some(commit.to_owned());
+        let old = read(r#"{"do":"merge"}"#);
+        assert_eq!(old, PrChange::Merge { seen: None });
+        for (did, change) in [
+            ("merge", PrChange::Merge { seen: seen("a") }),
+            ("approve", PrChange::Approve { seen: seen("a") }),
+            (
+                "merge_when_ready",
+                PrChange::MergeWhenReady { seen: seen("a") },
+            ),
+        ] {
+            assert_eq!(json!(change), json!({"do": did, "seen": "a"}));
+            assert_eq!(change.seen(), Some("a"));
+        }
+        let as_an_older_one_reads = read(r#"{"do":"dont_merge","seen":"a"}"#);
+        assert_eq!(as_an_older_one_reads, PrChange::DontMerge);
     }
 
     #[test]

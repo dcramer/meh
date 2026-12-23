@@ -192,17 +192,20 @@ pub async fn change(github: &GitHub, pr: &PrDetail, change: &PrChange) -> Result
             "markPullRequestReadyForReview",
             json!({"pullRequestId": id}),
         ),
-        PrChange::Approve => (
-            "addPullRequestReview",
-            json!({"pullRequestId": id, "event": "APPROVE"}),
-        ),
+        PrChange::Approve { seen } => {
+            let mut approves = json!({"pullRequestId": id, "event": "APPROVE"});
+            if let Some(seen) = seen {
+                approves["commitOID"] = json!(seen);
+            }
+            ("addPullRequestReview", approves)
+        }
         PrChange::Comment { text } => ("addComment", json!({"subjectId": id, "body": text})),
-        PrChange::Merge if pr.merging.has_queue => ("enqueuePullRequest", as_it_is),
-        PrChange::Merge => ("mergePullRequest", merges),
-        PrChange::MergeWhenReady if pr.merging.has_queue => {
+        PrChange::Merge { .. } if pr.merging.has_queue => ("enqueuePullRequest", as_it_is),
+        PrChange::Merge { .. } => ("mergePullRequest", merges),
+        PrChange::MergeWhenReady { .. } if pr.merging.has_queue => {
             ("enablePullRequestAutoMerge", as_it_is)
         }
-        PrChange::MergeWhenReady => ("enablePullRequestAutoMerge", merges),
+        PrChange::MergeWhenReady { .. } => ("enablePullRequestAutoMerge", merges),
         PrChange::DontMerge if pr.merging.queued.is_some() => {
             ("dequeuePullRequest", json!({"id": id}))
         }

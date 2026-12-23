@@ -37,6 +37,7 @@ pub use looking::{between, once_allowed};
 pub use telling::catch_up;
 
 const NOBODY_CLICKED: &str = "only you can change a pull request, in the app";
+const HAS_NEW_COMMITS: &str = "its commits changed since you looked";
 const BEFORE_A_CHANGE: Duration = Duration::from_secs(60);
 
 pub fn plan(view: &mut View) {
@@ -216,17 +217,24 @@ pub async fn change(
     if !was_clicked {
         return Err(GatewayError::Worker(NOBODY_CLICKED.into()));
     }
-    let before = for_device(gateway, worker, id, BEFORE_A_CHANGE).await?.is;
+    let at_most = match change.seen() {
+        Some(_) => Duration::ZERO,
+        None => BEFORE_A_CHANGE,
+    };
+    let before = for_device(gateway, worker, id, at_most).await?.is;
+    if change.seen().is_some_and(|seen| seen != before.head) {
+        return Err(GatewayError::Worker(HAS_NEW_COMMITS.into()));
+    }
     let github = gateway.with(|core| core.view().github().clone());
     let changed = asking::change(&github, &before, &change).await;
     changed.inspect_err(|_| gateway.with(|core| follow(&mut core.view())))?;
     let did = match change {
         PrChange::Ready => "marked ready",
-        PrChange::Approve => "approved",
+        PrChange::Approve { .. } => "approved",
         PrChange::Comment { .. } => "commented on",
-        PrChange::Merge if before.merging.has_queue => "queued",
-        PrChange::Merge => "merged",
-        PrChange::MergeWhenReady => "turned on auto-merge for",
+        PrChange::Merge { .. } if before.merging.has_queue => "queued",
+        PrChange::Merge { .. } => "merged",
+        PrChange::MergeWhenReady { .. } => "turned on auto-merge for",
         PrChange::DontMerge if before.merging.queued.is_some() => "took out of the merge queue",
         PrChange::DontMerge => "turned off auto-merge for",
         PrChange::UpdateBranch => "updated the branch of",

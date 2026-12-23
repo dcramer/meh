@@ -809,7 +809,7 @@ async fn a_pull_request_goes_through_the_gateway_from_start_to_end() {
         |state: PrState| move |index: &Index| card(index).is_some_and(|its| its.state == state);
     until(&mut news, &mut index, is(PrState::Draft)).await;
 
-    let by_itself = desk.change_pr(thread, PrChange::Merge).await.unwrap_err();
+    let by_itself = desk.change_pr(thread, PrChange::Ready).await.unwrap_err();
     assert!(by_itself.words.contains("only you can"), "{by_itself}");
     remote.clicks(thread, json!({"do": "ready"})).await.unwrap();
     until(&mut news, &mut index, is(PrState::Open)).await;
@@ -819,8 +819,24 @@ async fn a_pull_request_goes_through_the_gateway_from_start_to_end() {
     let merge = || remote.clicks(thread, json!({"do": "merge"}));
     let stale = refusal(merge().await);
     assert!(stale.contains("Head branch was modified"), "{stale}");
-    remote.gateway_looks().await;
-    merge().await.unwrap();
+    let before = github.told();
+    let commit = |letter: &str| letter.repeat(40);
+    for (does, seen, pushed) in [
+        ("approve", "a", "b"),
+        ("merge", "b", "c"),
+        ("merge_when_ready", "c", "d"),
+    ] {
+        github.change(482, json!({"headRefOid": commit(pushed)}));
+        let click = json!({"do": does, "seen": commit(seen)});
+        let why = refusal(remote.clicks(thread, click).await);
+        assert!(why.contains("commits changed"), "{does}: {why}");
+    }
+    assert_eq!(github.told(), before, "GitHub isn't asked");
+    let on_the_newest = |does| remote.clicks(thread, json!({"do": does, "seen": commit("d")}));
+    on_the_newest("approve").await.unwrap();
+    let approved = github.how.lock().unwrap().told.last().unwrap().1.clone();
+    assert_eq!(approved["commitOID"], commit("d"));
+    on_the_newest("merge").await.unwrap();
     until(&mut news, &mut index, is(PrState::Merged)).await;
     let told = github.told();
     assert_eq!(

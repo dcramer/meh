@@ -1223,6 +1223,7 @@ impl Shell {
         };
         self.side.waiting = true;
         let opening = Opening::of_panel(&tool, self.side.view.is_none());
+        let is_a_look = action == self.side.looking;
         if is_an_extension(&tool) {
             let all = self.extensions(cx).into_iter();
             if let Some(it) = all.into_iter().find(|it| it.id == tool) {
@@ -1263,6 +1264,9 @@ impl Shell {
                     opening.failed(shell.hub.read(cx).fails_as());
                     if shell.side.view.is_some() {
                         shell.failed("Couldn't do that", &error, cx);
+                        if !is_a_look && shell.side.there == Some(true) {
+                            shell.show_tool(shell.side.looking.clone(), window, cx);
+                        }
                     } else {
                         shell.side.trouble = Some(sentence(&error));
                     }
