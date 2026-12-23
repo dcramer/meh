@@ -80,7 +80,7 @@ final class FrameTests: PhoneTests {
         let middle = phone.app.webViews["Shown"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: -200)))
         Phone.comes("the opened page didn't scroll") { words.frame.minY < top - 100 }
-        phone.tap("Close panel")
+        phone.closePanel()
         phone.gone(words, "the page, once closed")
 
         phone.named("Conversation").swipeDown(velocity: .slow)
@@ -88,10 +88,12 @@ final class FrameTests: PhoneTests {
         let cut = opens.firstMatch.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: -100, dy: -80))
         cut.tap()
         phone.shown(words, "the page, tapped where it's cut")
-        phone.tap("Back")
+        phone.back()
         phone.shown(phone.named("Changes"), "the list, behind the page")
-        phone.tap("Close panel")
-        buttons.matching(NSPredicate(format: "label CONTAINS 'Which one should I build'")).firstMatch.tap()
+        phone.closePanel()
+        if !Phone.isPad {
+            buttons.matching(NSPredicate(format: "label CONTAINS 'Which one should I build'")).firstMatch.tap()
+        }
         phone.shown(choice, "the choices, back in sight").tap()
         phone.gone(choice, "the question, once it's answered")
     }
@@ -131,17 +133,22 @@ final class FrameTests: PhoneTests {
         phone.send("wide")
         let grow = phone.see(phone.app.webViews.buttons["Grow"].firstMatch, "the page the agent made")
         grow.tap()
-        let grew = phone.see(phone.page(saying: "It grew"), "what the tap added")
+        let first = phone.see(phone.page(saying: "It grew"), "what the tap added")
+        let all = phone.app.webViews.staticTexts.matching(NSPredicate(format: "label == 'It grew'"))
+        let last = all.element(boundBy: all.count - 1)
         phone.named("Message").tap()
         let keyboard = phone.keyboard
         phone.shown(keyboard, "the keyboard")
         phone.rests(keyboard, "the keyboard")
-        let from = phone.rests(grew, "the page, above the keyboard").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 150)))
+        func drags(_ words: XCUIElement) {
+            let from = words.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 150)))
+        }
+        drags(phone.rests(last, "the page, above the keyboard"))
         phone.gone(keyboard, "the keyboard, once the page is dragged")
         phone.rests(grow, "the page, without the keyboard")
         let before = grow.frame.minY
-        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 150)))
+        drags(first)
         Phone.comes("the conversation didn't scroll") { grow.frame.minY > before + 50 }
         phone.shoot("page-dragged")
     }
