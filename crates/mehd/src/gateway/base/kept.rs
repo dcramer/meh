@@ -39,6 +39,7 @@ kinds! {
     BroughtBy "brought_by" Stays,
     Build "build" Goes,
     Changed "changed" Goes,
+    Click "click" Goes,
     ConnectorKey "connector_key" Stays,
     Handed "handed" Goes,
     HeldAnswer "held_answer" Goes,

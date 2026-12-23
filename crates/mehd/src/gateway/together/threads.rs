@@ -1,6 +1,7 @@
 mod answering;
 mod archiving;
 mod changing;
+mod clicked;
 mod deleting;
 mod delivering;
 mod marking;
@@ -18,6 +19,7 @@ pub use changing::{
     cancel_wait, choose_model, dismiss_question, dont_resume, keep_note, mark_unread, pin_thread,
     rename_thread,
 };
+pub use clicked::does_whats_clicked;
 pub use deleting::delete_thread;
 pub use delivering::starts_what_waits;
 pub use marking::{Unheard, hear, read, read_thread};

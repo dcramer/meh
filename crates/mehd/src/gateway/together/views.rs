@@ -1,5 +1,7 @@
+mod clicking;
 mod given;
 mod host;
+mod in_settings;
 mod looking;
 #[cfg(test)]
 mod tests;
@@ -12,4 +14,6 @@ pub fn routes() -> Routes {
         .on(looking::look_at_panel)
         .on(looking::look_at_page)
         .on(looking::look_at_settings)
+        .on(clicking::click_in_panel)
+        .on(clicking::click_in_settings)
 }

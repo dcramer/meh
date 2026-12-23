@@ -50,7 +50,7 @@ pub fn load(tx: &Tx, usage: usage::Book, home: &Path, from: From) -> Result<Comp
         updates: updates::load(tx, home, newest)?,
         usage,
         todos: todos::load(tx)?,
-        views: views::State::default(),
+        views: views::load(tx)?,
     })
 }
 

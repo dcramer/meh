@@ -3,7 +3,7 @@ use crate::gateway::{
     Components, Result, Step,
     components::{
         agents, connectors, devices::measured, github, notifications, projects, skills, threads,
-        todos, updates, usage,
+        todos, updates, usage, views,
     },
     shared::{
         devices::{self, others_on_its_computer},
@@ -44,6 +44,7 @@ pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> 
         sign_ins::forget_device(step, *device);
         notifications::forget_device(step, *device)?;
         its_threads::forget_device(step, *device)?;
+        views::forget_device(step, *device)?;
         measured::forget(step, *device)?;
         updates::forget_device(step, *device)?;
         devices::forget(step, *device)?;
@@ -78,6 +79,7 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
     skills::forget_devices(step, &[old])?;
     projects::replace_device(step, old, new)?;
     threads::replace_device(step, old, new)?;
+    views::replace_device(step, old, new)?;
     measured::forget(step, old)?;
     updates::forget_device(step, old)?;
     cut_off_beside(step, old);

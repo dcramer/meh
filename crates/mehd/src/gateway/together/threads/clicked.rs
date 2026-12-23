@@ -1,0 +1,193 @@
+use super::{
+    archiving::comes_back_for, changing::changes_there, delivering, reported,
+    sending::is_too_old_to_send,
+};
+use crate::{
+    gateway::{
+        Core, Keep, Result, Step, View,
+        components::{
+            notifications,
+            threads::{self, Changed, Written},
+        },
+        shared::{
+            access::Caller,
+            account::refused,
+            api::{may_go_on, where_it_runs},
+        },
+    },
+    now_ms,
+};
+use meh_extensions::Say;
+use meh_link::{
+    answer::Failure,
+    api::{Scope, StartThread, Starting, ThreadCommand, settings::Change},
+    place,
+    shared::Where,
+};
+use meh_proto::{
+    content::Block,
+    extension::{Notes, fits, may_note, name_of},
+    id::{DeviceId, MessageId, ThreadId},
+};
+use serde_json::Value;
+
+const TOO_MUCH: &str = "that's more than an extension can keep about a thread";
+
+enum Does {
+    Sends(MessageId, Written),
+    Starts(Box<Starting>, MessageId, Written),
+    Notes(Changed),
+    Chooses(Change),
+}
+
+fn written(by: DeviceId, text: String, seen: u64) -> Result<Written> {
+    if text.trim().is_empty() {
+        return Err(refused("there's nothing in that message"));
+    }
+    Ok(Written {
+        by: Some(by),
+        from: None,
+        asked_by: None,
+        content: vec![Block::text(text)],
+        files: vec![],
+        seen: Some(seen),
+        saw_those_ahead: true,
+    })
+}
+
+fn starts_like(view: &View, thread: ThreadId, title: String, notes: Notes) -> Result<StartThread> {
+    let index = view.index();
+    let listed = &index.threads[&thread];
+    let on = Where::Computer { id: listed.worker };
+    let (project, profile) = (listed.project, listed.summary.profile);
+    let choice = listed.summary.choice.clone();
+    let wanted = index.split_off_from(thread);
+    let habitat = wanted.on(&index.state, project, listed.worker);
+    let picked = place::pick_in_or_wait_for_a_sign_in(
+        index,
+        (project, wanted),
+        profile,
+        Some(&choice.model),
+        &on,
+    );
+    if let Some(why) = picked.err().filter(|why| !why.may_be_later()) {
+        return Err(Failure::from(why).into());
+    }
+    Ok(StartThread {
+        id: ThreadId::made_at(now_ms()),
+        on,
+        project,
+        profile,
+        choice,
+        content: vec![],
+        parent: None,
+        sender: None,
+        title: Some(title),
+        notes,
+        message: Some(MessageId::made_at(now_ms())),
+        may_wait: true,
+        habitat: Some(habitat),
+    })
+}
+
+fn wants(view: &View, caller: &Caller, (thread, by): (ThreadId, &str), say: Say) -> Result<Does> {
+    let its = &view.index().threads[&thread];
+    Ok(match say {
+        Say::Send { text } => {
+            is_too_old_to_send(view, thread)?;
+            may_go_on(view, thread)?;
+            let seen = threads::seen_by_now(view.index(), thread);
+            let written = written(caller.device(), text, seen)?;
+            Does::Sends(MessageId::made_at(now_ms()), written)
+        }
+        Say::Start { title, text, keep } => {
+            if !fits(&keep) {
+                return Err(refused(TOO_MUCH));
+            }
+            let notes = (!keep.is_null()).then(|| (by.to_owned(), keep));
+            let start = starts_like(view, thread, title, notes.into_iter().collect())?;
+            let message = start
+                .message
+                .unwrap_or_else(|| MessageId::made_at(now_ms()));
+            let starting = Starting {
+                start,
+                at_ms: now_ms(),
+                on: None,
+                sent: None,
+                has_begun: false,
+            };
+            Does::Starts(starting.into(), message, written(caller.device(), text, 0)?)
+        }
+        Say::Keep { keep: note } => {
+            may_note(&its.summary.notes, by, &note).map_err(Failure::from)?;
+            let by = by.to_owned();
+            Does::Notes(Changed {
+                to: ThreadCommand::Note { by, note },
+                at_ms: now_ms(),
+            })
+        }
+        Say::Choose { choice } => {
+            if !view.may(caller, Scope::Admin) {
+                return Err(refused("choose that for the project in the desktop app"));
+            }
+            Does::Chooses(Change::ProjectChoice {
+                project: its.project,
+                by: by.to_owned(),
+                choice: Some(choice).filter(|choice| *choice != Value::Null),
+            })
+        }
+    })
+}
+
+pub fn does_whats_clicked(
+    core: &mut Core,
+    caller: &Caller,
+    (thread, by): (ThreadId, &str),
+    said: Vec<Say>,
+    keeps: impl FnOnce(&mut Step, Option<ThreadId>) -> Result<()>,
+) -> Result<Option<ThreadId>> {
+    let view = core.view();
+    let device = where_it_runs(&view, thread)?;
+    let all = said
+        .into_iter()
+        .map(|say| wants(&view, caller, (thread, by), say));
+    let all: Vec<_> = all.collect::<Result<_>>()?;
+    let sends = all.iter().any(|does| matches!(does, Does::Sends(..)));
+    if sends {
+        comes_back_for(core, thread, None, true)?;
+    }
+    let from = format!("a click in {}", name_of(by));
+    let (started, turned) = core.act(caller, Keep::ForSure, |step| {
+        let (mut started, mut turned) = (None, vec![]);
+        for does in all {
+            match does {
+                Does::Sends(message, written) => {
+                    threads::hold(step, thread, message, written)?;
+                    step.log_anyway(format!("sent a message to thread {thread}, with {from}"));
+                }
+                Does::Starts(starting, message, written) => {
+                    let new = starting.start.id;
+                    threads::holds_start(step, *starting, message, written)?;
+                    step.log_anyway(format!("started thread {new}, with {from}"));
+                    started = Some(new);
+                }
+                Does::Notes(changed) => {
+                    turned.extend(threads::changes(step, thread, changed)?);
+                    step.log_anyway(format!("kept a note about thread {thread}, with {from}"));
+                }
+                Does::Chooses(choice) => step.set(&choice)?,
+            }
+        }
+        notifications::threads_changed(step, &turned)?;
+        keeps(step, started)?;
+        Ok((started, turned))
+    })?;
+    reported::have_changed(core, &turned);
+    let mut view = core.view();
+    if !turned.is_empty() {
+        changes_there(&mut view, device);
+    }
+    let to = started.into_iter().chain(sends.then_some(thread));
+    to.for_each(|thread| delivering::delivers(&mut view, thread));
+    Ok(started)
+}

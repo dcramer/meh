@@ -91,15 +91,11 @@ fn starts_again(view: &mut View) {
     view.work(|work| work.again(&key()));
 }
 
-pub(super) async fn remove_export(gateway: Gateway, by: Caller, asked: RemoveExport) -> Result<()> {
+pub async fn remove_export(gateway: Gateway, by: Caller, asked: RemoveExport) -> Result<()> {
     ends(&gateway, &by, &asked, asked.click, |_| Ok(()))
 }
 
-pub(super) async fn end_destination(
-    gateway: Gateway,
-    by: Caller,
-    asked: EndDestination,
-) -> Result<()> {
+pub async fn end_destination(gateway: Gateway, by: Caller, asked: EndDestination) -> Result<()> {
     ends(&gateway, &by, &asked, asked.click, |settings| {
         account::is_still(settings, asked.extension, &asked.drawn_for)
     })
@@ -130,11 +126,7 @@ fn may_say_where(settings: &shared::State, id: ExtensionId, drawn_for: &str) -> 
     account::is_still(settings, id, drawn_for)
 }
 
-pub(super) async fn send_threads_to(
-    gateway: Gateway,
-    by: Caller,
-    asked: SendThreadsTo,
-) -> Result<()> {
+pub async fn send_threads_to(gateway: Gateway, by: Caller, asked: SendThreadsTo) -> Result<()> {
     Picked::check(&asked)?;
     let SendThreadsTo {
         extension,

@@ -1,3 +1,4 @@
+use super::in_settings::InSettings;
 use crate::gateway::{
     Gateway, GatewayError, Result,
     shared::{
@@ -6,7 +7,7 @@ use crate::gateway::{
         api::{tells, where_it_runs},
     },
 };
-use meh_extensions::{Ask, OfAccount, ThreadInList};
+use meh_extensions::{Ask, OfAccount, Say, ThreadInList};
 use meh_link::{
     answer::read,
     api::{extensions::ReadAccount, for_thread, order, views::mark_of},
@@ -17,14 +18,24 @@ use meh_proto::{
     id::ThreadId,
 };
 use serde_json::{Value, json};
-use std::{sync::Mutex, time::Duration};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
+const ONLY_A_CLICK: &str = "only a click can do that";
 const LOOKS_WITHIN: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SignedIn {
     pub extension: ExtensionId,
     pub drawn_for: String,
+}
+
+pub enum Clicks {
+    None,
+    InPanel(Arc<Mutex<Vec<Say>>>),
+    InSettings(Arc<InSettings>),
 }
 
 #[derive(Default)]
@@ -46,6 +57,7 @@ pub struct Host {
     pub listed: Vec<ThreadInList>,
     pub signed_in: Option<SignedIn>,
     pub trail: Mutex<Trail>,
+    pub clicks: Clicks,
 }
 
 impl Host {
@@ -84,7 +96,21 @@ impl Host {
                 self.trail.lock().unwrap().read.push(mark_of(&answer));
                 answer
             }
-            Ask::Say(_) | Ask::Account(_) => Err("only a click can do that".to_owned()),
+            Ask::Say(say) => match &self.clicks {
+                Clicks::InPanel(said) => {
+                    said.lock().unwrap().push(say);
+                    Ok(Value::Null)
+                }
+                Clicks::None | Clicks::InSettings(_) => Err(ONLY_A_CLICK.to_owned()),
+            },
+            Ask::Account(OfAccount::Post { url, body }) => match &self.clicks {
+                Clicks::InSettings(its) => its.posts(url, body).await,
+                Clicks::None | Clicks::InPanel(_) => Err(ONLY_A_CLICK.to_owned()),
+            },
+            Ask::Account(OfAccount::SendThreadsTo { to }) => match &self.clicks {
+                Clicks::InSettings(its) => its.sends_threads_to(to).await,
+                Clicks::None | Clicks::InPanel(_) => Err(ONLY_A_CLICK.to_owned()),
+            },
         }
     }
 

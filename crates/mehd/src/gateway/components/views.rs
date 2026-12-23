@@ -1,13 +1,30 @@
-use crate::gateway::View;
-use meh_proto::folder::Watched;
+use crate::{
+    gateway::{
+        GatewayError, Result, Step, View,
+        base::{
+            Tx,
+            kept::{KeptKind, keep, kept},
+        },
+    },
+    one_at_a_time::OneAtATime,
+};
+use meh_link::api::views::Did;
+use meh_proto::{
+    folder::Watched,
+    id::{ClickId, DeviceId},
+};
+use serde::{Deserialize, Serialize};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{BTreeMap, HashMap, VecDeque},
     sync::Arc,
 };
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 const AT_ONCE: usize = 4;
+const LEFT_FOR_CLICKS: usize = 1;
 const MOST_KNOWN: usize = 1024;
+const MOST_RECEIPTS: usize = 4096;
+const KEPT_FOR_MS: u64 = 60 * 60 * 1000;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RestsOn {
@@ -15,20 +32,66 @@ pub struct RestsOn {
     pub watched: Vec<Watched>,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Receipt {
+    pub by: DeviceId,
+    pub on: String,
+    pub at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub did: Option<Did>,
+}
+
+#[derive(Clone)]
+pub struct Turns {
+    all: Arc<Semaphore>,
+    looks: Arc<Semaphore>,
+}
+
+impl Default for Turns {
+    fn default() -> Self {
+        Self {
+            all: Arc::new(Semaphore::new(AT_ONCE)),
+            looks: Arc::new(Semaphore::new(AT_ONCE - LEFT_FOR_CLICKS)),
+        }
+    }
+}
+
+pub struct Turn {
+    _its: OwnedSemaphorePermit,
+    _as_a_look: Option<OwnedSemaphorePermit>,
+}
+
+impl Turns {
+    pub async fn for_a_look(self) -> Option<Turn> {
+        let as_a_look = self.looks.acquire_owned().await.ok()?;
+        Some(Turn {
+            _its: self.all.acquire_owned().await.ok()?,
+            _as_a_look: Some(as_a_look),
+        })
+    }
+
+    pub async fn for_a_click(self) -> Option<Turn> {
+        Some(Turn {
+            _its: self.all.acquire_owned().await.ok()?,
+            _as_a_look: None,
+        })
+    }
+}
+
+#[derive(Default)]
 pub struct State {
-    turns: Arc<Semaphore>,
+    pub turns: Turns,
+    pub clicking: OneAtATime<ClickId>,
+    receipts: BTreeMap<ClickId, Receipt>,
     known: HashMap<String, Arc<RestsOn>>,
     oldest: VecDeque<String>,
 }
 
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            turns: Arc::new(Semaphore::new(AT_ONCE)),
-            known: HashMap::new(),
-            oldest: VecDeque::new(),
-        }
-    }
+pub fn load(tx: &Tx) -> Result<State> {
+    Ok(State {
+        receipts: kept(tx, KeptKind::Click)?,
+        ..State::default()
+    })
 }
 
 impl State {
@@ -45,17 +108,112 @@ impl State {
     }
 }
 
-pub fn turns(view: &View) -> Arc<Semaphore> {
-    view.mine::<State>().turns.clone()
-}
-
 pub fn knows(view: &mut View, as_of: &str, its: RestsOn) {
     view.mine_mut::<State>().knows(as_of, its);
+}
+
+pub fn receipt(view: &View, click: ClickId) -> Option<Receipt> {
+    view.mine::<State>().receipts.get(&click).cloned()
+}
+
+pub fn keeps(step: &mut Step, click: ClickId, its: Receipt) -> Result<()> {
+    let now_ms = step.now_ms();
+    let all = &step.mine::<State>().receipts;
+    let is_old = |its: &Receipt| its.at_ms + KEPT_FOR_MS < now_ms;
+    let old = all.iter().filter(|(_, its)| is_old(its));
+    let old: Vec<_> = old.map(|(id, _)| *id).collect();
+    if !all.contains_key(&click) && all.len() - old.len() >= MOST_RECEIPTS {
+        return Err(GatewayError::Busy);
+    }
+    for id in &old {
+        keep(step.tx(), KeptKind::Click, id, None::<&()>)?;
+    }
+    keep(step.tx(), KeptKind::Click, &click, Some(&its))?;
+    step.change(move |state: &mut State| {
+        old.iter().for_each(|id| drop(state.receipts.remove(id)));
+        state.receipts.insert(click, its);
+    });
+    Ok(())
+}
+
+fn whose(step: &Step, device: DeviceId) -> Vec<(ClickId, Receipt)> {
+    let all = step.mine::<State>().receipts.iter();
+    let its = all.filter(|(_, its)| its.by == device);
+    its.map(|(id, its)| (*id, its.clone())).collect()
+}
+
+pub fn forget_device(step: &mut Step, device: DeviceId) -> Result<()> {
+    for (click, _) in whose(step, device) {
+        keep(step.tx(), KeptKind::Click, &click, None::<&()>)?;
+        step.change(move |state: &mut State| drop(state.receipts.remove(&click)));
+    }
+    Ok(())
+}
+
+pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<()> {
+    for (click, its) in whose(step, old) {
+        let its = Receipt { by: new, ..its };
+        keep(step.tx(), KeptKind::Click, &click, Some(&its))?;
+        step.change(move |state: &mut State| drop(state.receipts.insert(click, its)));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        gateway::{Keep, While, bench::Bench},
+        now_ms,
+    };
+
+    fn receipt_at(at_ms: u64, by: DeviceId) -> Receipt {
+        Receipt {
+            by,
+            on: "m".to_owned(),
+            at_ms,
+            did: Some(Did::DONE),
+        }
+    }
+
+    #[test]
+    fn receipts_are_kept_for_an_hour_and_a_new_click_never_pushes_one_out() {
+        let bench = Bench::new();
+        let (by, new) = (DeviceId::made_at(1), DeviceId::made_at(2));
+        let saves = |does: &dyn Fn(&mut Step) -> Result<()>| {
+            let mut core = bench.gateway.core();
+            core.save(While::ItsTheGateway, Keep::ForSure, |step| does(step))
+        };
+        let of = |click| bench.gateway.with(|core| receipt(&core.view(), click));
+        let now = now_ms();
+        let [old, one, more] = [1, 2, 3].map(ClickId::made_at);
+        let long_ago = now - KEPT_FOR_MS - 1000;
+        saves(&|step| keeps(step, old, receipt_at(long_ago, by))).unwrap();
+        saves(&|step| {
+            keeps(step, one, receipt_at(now, by))?;
+            (2..MOST_RECEIPTS).try_for_each(|_| {
+                let its = receipt_at(now, new);
+                keeps(step, ClickId::made_at(4), its)
+            })
+        })
+        .unwrap();
+        assert_eq!(of(old), None);
+        saves(&|step| keeps(step, more, receipt_at(now, by))).unwrap();
+        let full = saves(&|step| keeps(step, ClickId::made_at(5), receipt_at(now, by)));
+        assert!(matches!(full, Err(GatewayError::Busy)));
+        saves(&|step| keeps(step, one, receipt_at(now, by))).unwrap();
+
+        saves(&|step| replace_device(step, by, new)).unwrap();
+        assert_eq!(of(one).unwrap().by, new);
+        saves(&|step| forget_device(step, new)).unwrap();
+        let after = bench.opened_again();
+        for gateway in [&bench.gateway, &after] {
+            gateway.with(|core| {
+                let view = core.view();
+                assert!(view.mine::<State>().receipts.is_empty());
+            });
+        }
+    }
 
     #[test]
     fn it_forgets_the_oldest_and_never_keeps_more() {

@@ -1,3 +1,5 @@
+mod clicking;
+
 use super::looking::{get_panels, look_at_page, look_at_panel, look_at_settings};
 use crate::gateway::{
     Gateway, GatewayError, Result,
@@ -10,7 +12,7 @@ use crate::gateway::{
 };
 use meh_link::{
     api::{
-        ForThread, Order, Report, Scope, What, for_thread, order,
+        ForThread, Order, Report, Scope, What, WorkerInfo, for_thread, order,
         settings::Change,
         views::{GetPanels, LookAtPage, LookAtPanel, LookAtSettings, Looked, PageOf, Saw},
     },
@@ -22,6 +24,7 @@ use meh_proto::{
     folder::{Found, Look, Seen},
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
     pr::PULL_REQUEST_PANEL,
+    profile::{Account, Harness},
     ui::{Shown, TERMINAL_PANEL, Tab, View},
 };
 use serde_json::{Value, json};
@@ -37,11 +40,12 @@ struct There {
     files: BTreeMap<String, String>,
     acted: Vec<Value>,
     is_gone: bool,
+    is_cut_off: bool,
     while_it_looks: Option<Box<dyn FnOnce() + Send>>,
 }
 
 struct Desk {
-    _bench: Bench,
+    bench: Bench,
     gateway: Gateway,
     laptop: Laptop,
     phone: DeviceId,
@@ -84,7 +88,11 @@ fn answers(there: &Mutex<There>, asked: ForThread) -> Value {
             ..Tab::default()
         })),
         ForThread::Panel(for_thread::Panel { action, .. }) => {
-            there.lock().unwrap().acted.push(action);
+            let mut there = there.lock().unwrap();
+            there.acted.push(action);
+            if there.is_cut_off {
+                return Value::Null;
+            }
             let view = View::nothing("Pull request", "");
             json!(Shown { view, toast: None })
         }
@@ -112,11 +120,31 @@ impl Desk {
         gateway.set(Adds::Device { device }).unwrap();
         let its = ProjectId::made_at(1);
         gateway.set(project(its, "api")).unwrap();
+        let remote = Some("github.com/acme/api".to_owned());
+        gateway.set(Adds::Remote { id: its, remote }).unwrap();
+        let profile = ProfileId::made_at(1);
+        let account = Account::Subscription {
+            email: None,
+            plan: None,
+            organization: None,
+        };
+        let claude = Adds::Profile {
+            id: profile,
+            harness: Harness::ClaudeCode,
+            account,
+        };
+        gateway.set(claude).unwrap();
+        let mut info = WorkerInfo::default();
+        info.agents.profiles.insert(profile);
+        info.agents.own_sign_ins = Some(BTreeMap::new());
+        gateway
+            .report(id, link, vec![Report::Info { info }])
+            .unwrap();
         let thread = ThreadId::made_at(1);
         let listed = Report::Thread {
             thread,
             project: its,
-            summary: Box::new(summary(ProfileId::made_at(1))),
+            summary: Box::new(summary(profile)),
         };
         gateway.report(id, link, vec![listed]).unwrap();
         let there = Arc::<Mutex<There>>::default();
@@ -128,12 +156,16 @@ impl Desk {
             {
                 if let What::Thread(order::Thread { command, .. }) = what {
                     let result = Ok(answers(&known, command));
+                    if known.lock().unwrap().is_cut_off {
+                        its.unlink(id, link);
+                        return;
+                    }
                     let _ = its.report(id, link, vec![Report::Answer { order, result }]);
                 }
             }
         });
         let desk = Self {
-            _bench: bench,
+            bench,
             gateway,
             laptop,
             phone,

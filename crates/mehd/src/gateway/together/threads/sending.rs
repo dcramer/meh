@@ -284,6 +284,10 @@ impl Sent {
     }
 }
 
+pub fn is_too_old_to_send(view: &View, thread: ThreadId) -> Result<()> {
+    is_up_to_date(&view.index().state, where_it_runs(view, thread)?)
+}
+
 struct Goes {
     to: DeviceId,
     has_to_wait: bool,

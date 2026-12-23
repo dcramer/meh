@@ -1,10 +1,10 @@
 use super::{
     given::{About, Given, Of, package},
-    host::{Host, Trail, is_lost},
+    host::{Clicks, Host, Trail, is_lost},
 };
 use crate::gateway::{
     Gateway, Result,
-    components::views::{self, RestsOn},
+    components::views::{self, RestsOn, Turn, Turns},
     shared::{
         access::Caller,
         account::refused,
@@ -21,6 +21,7 @@ use meh_link::{
             mark_of,
         },
     },
+    shared::State,
 };
 use meh_proto::{
     id::ThreadId,
@@ -42,14 +43,19 @@ const ORDER: [&str; 5] = [
     "files",
 ];
 
-async fn in_turn<T, F>(gateway: &Gateway, work: impl FnOnce() -> F + Send + 'static) -> Result<T>
+pub fn turns(gateway: &Gateway) -> Turns {
+    gateway.with(|core| core.view().mine::<views::State>().turns.clone())
+}
+
+pub async fn in_turn<T, F>(
+    turn: Option<Turn>,
+    work: impl FnOnce() -> F + Send + 'static,
+) -> Result<T>
 where
     T: Send + 'static,
     F: Future<Output = Result<T>>,
 {
-    let turns = gateway.with(|core| views::turns(&core.view()));
-    let turn = turns.acquire_owned().await;
-    let turn = turn.map_err(|_| refused("meh is stopping"))?;
+    let turn = turn.ok_or_else(|| refused("meh is stopping"))?;
     let (wanted, no_longer) = oneshot::channel::<()>();
     let here = Handle::current();
     let works = meh_telemetry::blocking(move || {
@@ -73,14 +79,14 @@ struct Ran<T> {
     trail: Trail,
 }
 
-struct Runs {
-    it: Extension,
-    given: Given,
-    host: Host,
+pub struct Runs {
+    pub it: Extension,
+    pub given: Given,
+    pub host: Host,
 }
 
 impl Runs {
-    fn loads(gateway: Gateway, caller: Caller, given: Given) -> Result<Self> {
+    pub fn loads(gateway: Gateway, caller: Caller, given: Given, clicks: Clicks) -> Result<Self> {
         let package = gateway.with(|core| package(&core.view(), &given.id))?;
         let it = Extension::kept(&given.id, &package).map_err(refused)?;
         let thread = match &given.about {
@@ -94,11 +100,12 @@ impl Runs {
             listed: given.listed.clone(),
             signed_in: given.signed_in.clone(),
             trail: Mutex::default(),
+            clicks,
         };
         Ok(Self { it, given, host })
     }
 
-    fn left(&self) -> Result<Trail> {
+    pub fn left(&self) -> Result<Trail> {
         let mut trail = self.host.left();
         trail.lost.take().map_or(Ok(trail), Err)
     }
@@ -152,15 +159,8 @@ impl Runs {
     }
 }
 
-fn is_still_from(gateway: &Gateway, given: &Given, of: Of) -> Result<()> {
-    let now = gateway.with(|core| {
-        let view = core.view();
-        view.index().state.who_answers(&given.id, of.inside())
-    });
-    match now.as_ref() == Some(&given.from) {
-        true => Ok(()),
-        false => Err(refused("that changed meanwhile. Look again")),
-    }
+pub fn is_still_from(state: &State, given: &Given, of: Of) -> bool {
+    state.who_answers(&given.id, of.inside()).as_ref() == Some(&given.from)
 }
 
 async fn looks(
@@ -174,15 +174,22 @@ async fn looks(
     let given = gateway.with(|core| Given::now(&core.view(), &id, of))?;
     let its = (gateway.clone(), given.clone());
     let work = move || async move {
-        let runs = Runs::loads(its.0, caller, its.1)?;
+        let runs = Runs::loads(its.0, caller, its.1, Clicks::None)?;
         let Ran { said, trail } = runs.draws(of, at).await?;
         let (rests_on, read) = runs.rests_on(trail);
         let as_of = mark_of(&(asked, &rests_on.given, &rests_on.watched, read));
         Ok((said, rests_on, as_of))
     };
-    let (said, rests_on, as_of) = in_turn(&gateway, work).await?;
-    is_still_from(&gateway, &given, of)?;
-    gateway.with(|core| views::knows(&mut core.view(), &as_of, rests_on));
+    let turn = turns(&gateway).for_a_look().await;
+    let (said, rests_on, as_of) = in_turn(turn, work).await?;
+    gateway.with(|core| {
+        let mut view = core.view();
+        if !is_still_from(&view.index().state, &given, of) {
+            return Err(refused("that changed meanwhile. Look again"));
+        }
+        views::knows(&mut view, &as_of, rests_on);
+        Ok(())
+    })?;
     let (is, up) = match said {
         Ok(Drawn { view, up }) => (Saw::View(Box::new(view)), (!up.is_null()).then_some(up)),
         Err(why) => (Saw::Failed(why), None),
@@ -195,7 +202,7 @@ async fn looks(
     })
 }
 
-fn is_mehs_own(gateway: &Gateway, caller: &Caller, panel: &str) -> Result<bool> {
+pub fn is_mehs_own(gateway: &Gateway, caller: &Caller, panel: &str) -> Result<bool> {
     gateway.with(|core| {
         let view = core.view();
         let is_an_extensions = view.index().state.extensions.contains_key(panel);
@@ -261,7 +268,7 @@ struct Glanced {
 }
 
 async fn glances_at(gateway: Gateway, caller: Caller, given: Given) -> Result<Glanced> {
-    let runs = Runs::loads(gateway, caller, given)?;
+    let runs = Runs::loads(gateway, caller, given, Clicks::None)?;
     let Ran { said, trail } = runs.glances().await?;
     let glance = said.unwrap_or_else(|why| {
         tracing::warn!(meh.panel = runs.given.id, "couldn't glance: {why}");
@@ -342,7 +349,8 @@ pub async fn get_panels(gateway: Gateway, caller: Caller, asked: GetPanels) -> R
         }
         Ok(all)
     };
-    let glanced = in_turn(&gateway, work).await?;
+    let turn = turns(&gateway).for_a_look().await;
+    let glanced = in_turn(turn, work).await?;
     let mut rests_on = RestsOn::default();
     let mut given = vec![mark_of(&mehs)];
     let mut tabs = mehs;

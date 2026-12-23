@@ -15,7 +15,10 @@ use meh_link::{
 use meh_proto::{
     content::Block,
     extension,
-    id::{ConnectorId, DeviceId, KeyId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
+    id::{
+        ClickId, ConnectorId, DeviceId, KeyId, MessageId, ProfileId, ProjectId, QuestionId,
+        ThreadId,
+    },
     profile::{Account, Harness},
     skills::Picked,
 };
@@ -388,6 +391,11 @@ fn kept(db: &Connection, its: &Those) {
     for (kind, id, held) in [
         (KeptKind::BroughtBy, project.to_string(), json!(device)),
         (KeptKind::Build, which.to_owned(), set),
+        (
+            KeptKind::Click,
+            ClickId::made_at(its.number).to_string(),
+            json!({"by": device, "on": "m", "at_ms": now, "did": {"did": "changed"}}),
+        ),
         (
             KeptKind::ConnectorKey,
             format!("connector/{connector}/KEY"),
