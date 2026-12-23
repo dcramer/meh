@@ -144,10 +144,17 @@ impl Ask {
     fn is_for(&self, call: &Call) -> bool {
         match self {
             Self::List(List::Threads) => matches!(call, Call::Page { .. }),
-            Self::List(List::Subthreads) => matches!(call, Call::Panel { .. } | Call::Act { .. }),
-            Self::Look(_) | Self::Say(_) => {
-                matches!(call, Call::Glance | Call::Panel { .. } | Call::Act { .. })
+            Self::List(List::Subthreads) => {
+                matches!(
+                    call,
+                    Call::Panel { .. } | Call::Act { .. } | Call::Click { .. }
+                )
             }
+            Self::Look(_) => matches!(
+                call,
+                Call::Glance | Call::Panel { .. } | Call::Act { .. } | Call::Click { .. }
+            ),
+            Self::Say(_) => call.is_clicked(),
             Self::Account(OfAccount::Get { .. }) => {
                 matches!(call, Call::Settings { .. } | Call::PageOfAccount { .. })
             }
@@ -222,6 +229,10 @@ pub enum Call {
         about: Value,
         at: Value,
     },
+    Click {
+        does: String,
+        about: Value,
+    },
     Settings {
         #[serde(skip_serializing_if = "Option::is_none")]
         at: Option<Value>,
@@ -231,6 +242,12 @@ pub enum Call {
         #[serde(skip_serializing_if = "Option::is_none")]
         about: Option<Value>,
     },
+}
+
+impl Call {
+    fn is_clicked(&self) -> bool {
+        matches!(self, Self::Act { .. } | Self::Click { .. })
+    }
 }
 
 #[derive(Deserialize)]
@@ -465,6 +482,22 @@ impl Extension {
         self.draw(of, call, host).await
     }
 
+    pub async fn click<F>(
+        &self,
+        thread: &Thread,
+        (does, about): (String, Value),
+        host: impl Fn(Ask) -> F,
+    ) -> Result<(), String>
+    where
+        F: Future<Output = Result<Value, String>>,
+    {
+        if self.is.panel.is_none() {
+            return Err("it has no panel".to_owned());
+        }
+        let of = Of::Thread(self.its(thread));
+        self.run(of, &Call::Click { does, about }, host).await
+    }
+
     pub async fn page<F>(
         &self,
         project: &Project,
@@ -541,7 +574,11 @@ impl Extension {
         match call {
             Call::Settings { .. } | Call::ClickInSettings { .. } => &self.settings_wall,
             Call::PageOfAccount { .. } => &self.page_of_account_wall,
-            Call::Glance | Call::Panel { .. } | Call::Page { .. } | Call::Act { .. } => &self.wall,
+            Call::Glance
+            | Call::Panel { .. }
+            | Call::Page { .. }
+            | Call::Act { .. }
+            | Call::Click { .. } => &self.wall,
         }
     }
 
@@ -685,11 +722,10 @@ impl Extension {
             ));
         }
         if !ask.is_for(call) {
-            return Err("it can't ask for that here".to_owned());
-        }
-        let is_clicked = matches!(call, Call::Act { .. });
-        if matches!(ask, Ask::Say(_)) && !is_clicked {
-            return Err("only a click can do that".to_owned());
+            return Err(match ask {
+                Ask::Say(_) => "only a click can do that".to_owned(),
+                _ => "it can't ask for that here".to_owned(),
+            });
         }
         if ask.reaches_an_agent() && std::mem::replace(&mut so_far.has_told_an_agent, true) {
             return Err("a click can send one message, or start one thread".to_owned());

@@ -13,12 +13,12 @@ pub use trying::{reads_panel, tries_extension};
 
 pub fn routes() -> Routes {
     Routes::default()
-        .on(looking::get_panels)
-        .on(looking::look_at_panel)
-        .on(looking::look_at_page)
-        .on(looking::look_at_settings)
+        .while_wanted(looking::get_panels)
+        .while_wanted(looking::look_at_panel)
+        .while_wanted(looking::look_at_page)
+        .while_wanted(looking::look_at_settings)
         .on(clicking::click_in_panel)
         .on(clicking::click_in_settings)
-        .on(waiting::wait_for_views)
+        .while_wanted(waiting::wait_for_views)
         .on(trying::keep_tried)
 }

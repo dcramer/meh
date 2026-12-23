@@ -678,6 +678,7 @@ fn an_extension_thats_ready_elsewhere_is_listed_only_for_a_device_picked_by_name
             state,
             questions: vec![],
             may_answer: index.may_answer,
+            views: None,
         };
         let state = Some(ExtensionState {
             on: [(atlas, on.into()), (laptop, ExtensionOn::READY.into())].into(),

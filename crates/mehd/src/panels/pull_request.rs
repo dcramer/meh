@@ -82,11 +82,19 @@ impl Panel for PullRequest {
 
     fn act<'a>(&'a self, context: Context<'a>, action: Value) -> Reply<'a, Shown, Failure> {
         Box::pin(async move {
-            if !action.is_null() {
+            let has_done_it = !action.is_null();
+            if has_done_it {
                 perform(&context, serde_json::from_value(action).map_err(say)?).await?;
             }
             context.desk.look_for_pushes(vec![context.thread]).await;
-            overview(&context).await.map(show)
+            let view = overview(&context).await;
+            match view {
+                Err(why) if has_done_it => Ok(show(View::nothing(
+                    "That worked, but this can't be shown now",
+                    whole_sentence(&why.words),
+                ))),
+                view => view.map(show),
+            }
         })
     }
 }

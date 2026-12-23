@@ -1,9 +1,10 @@
 mod clicking;
+mod settings;
 mod trying;
 mod waiting;
 
 use super::{
-    looking::{get_panels, look_at_page, look_at_panel, look_at_settings},
+    looking::{get_panels, look_at_page, look_at_panel, look_at_settings, turns},
     waiting::wait_for_views,
 };
 use crate::gateway::{
@@ -46,6 +47,8 @@ use tokio::{sync::watch, task::JoinHandle};
 
 const TOY: &str = "own:toy";
 
+type Meanwhile = (fn(&Look) -> bool, Box<dyn FnOnce() + Send>);
+
 #[derive(Default)]
 struct There {
     files: BTreeMap<String, String>,
@@ -55,7 +58,7 @@ struct There {
     watching: usize,
     has_stopped: bool,
     saved: watch::Sender<()>,
-    while_it_looks: Option<Box<dyn FnOnce() + Send>>,
+    while_it_looks_at: Option<Meanwhile>,
 }
 
 struct Desk {
@@ -100,11 +103,20 @@ fn toy(ours: &Value, code: &str) -> Package {
     Package::new(manifest.to_string(), code)
 }
 
+fn acting(code: &str, change: impl FnOnce(&mut Value)) -> Package {
+    let its = package(change);
+    let mut manifest: Value = serde_json::from_str(&its.manifest).unwrap();
+    manifest["description"] = json!("");
+    Package::new(manifest.to_string(), code)
+}
+
 fn answers(there: &Mutex<There>, asked: ForThread) -> Value {
     match asked {
         ForThread::LookInFolder(for_thread::LookInFolder { look }) => {
-            let does = there.lock().unwrap().while_it_looks.take();
-            does.into_iter().for_each(|does| does());
+            let mut its = there.lock().unwrap();
+            let does = its.while_it_looks_at.take_if(|(is_it, _)| is_it(&look));
+            drop(its);
+            does.into_iter().for_each(|(_, does)| does());
             json!(there.lock().unwrap().finds(&look))
         }
         ForThread::Panels(_) => json!([PULL_REQUEST_PANEL, TERMINAL_PANEL].map(|id| Tab {
@@ -412,11 +424,51 @@ async fn a_look_by_one_that_was_removed_meanwhile_is_thrown_away() {
         let extension = TOY.to_owned();
         gateway.set(Change::RemoveExtension { extension }).unwrap();
     };
-    desk.there.lock().unwrap().while_it_looks = Some(Box::new(removes));
+    desk.there.lock().unwrap().while_it_looks_at = Some((|_| true, Box::new(removes)));
     let error = desk.looks().await.unwrap_err().to_string();
     assert!(error.contains("changed meanwhile"), "{error}");
     let error = desk.looks().await.unwrap_err().to_string();
     assert!(error.contains("shows nothing here"), "{error}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_saved_between_two_reads_of_one_look_is_different_at_once() {
+    let desk = Desk::with(toy(
+        &json!({"scopes": {"read": true}}),
+        "async panel(thread) {
+            const first = await thread.read(\"a\");
+            await thread.read(\"b\").catch(() => {});
+            await thread.read(\"a\");
+            return ui.text(first.text);
+        }",
+    ));
+    desk.has("a", "one");
+    let there = desk.there.clone();
+    let saves = move || {
+        let mut there = there.lock().unwrap();
+        there.files.insert("a".to_owned(), "two".to_owned());
+    };
+    let is_b = |look: &Look| matches!(look, Look::Read { path } if path == "b");
+    desk.there.lock().unwrap().while_it_looks_at = Some((is_b, Box::new(saves)));
+    let looked = desk.looks().await.unwrap();
+    assert_eq!(says(looked.clone()), "one");
+    let on_screen = desk.panel(TOY, &looked);
+    let waited = desk.waits(desk.on_the_laptop(), &[on_screen]).await;
+    assert_eq!(waited.unwrap(), [0]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_that_takes_long_leaves_room_for_the_others() {
+    let gateway = Bench::new().gateway.clone();
+    let slow = || turns(&gateway).for_a_look("slow");
+    let held = [slow().await, slow().await];
+    let waits = tokio::spawn(slow());
+    let other = meh_testing::soon(turns(&gateway).for_a_look("other")).await;
+    assert!(other.is_some() && !waits.is_finished());
+    let click = meh_testing::soon(turns(&gateway).for_a_click()).await;
+    assert!(click.is_some());
+    drop((held, other));
+    assert!(meh_testing::soon(waits).await.unwrap().is_some());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -457,15 +509,10 @@ async fn a_page_and_settings_know_the_account_and_nothing_of_the_one_before() {
             return ui.text(JSON.stringify(got));
         };
         export default extension({ settings: shows, page: shows });";
-    let mut its = package(|its| {
+    acme.keeps(acting(code, |its| {
         its["api"] = json!(3);
         its["page"] = json!({"name": "Things", "icon": "box", "of": "account"});
-    });
-    its.code = code.into();
-    let mut manifest: Value = serde_json::from_str(&its.manifest).unwrap();
-    manifest["description"] = json!("");
-    its.manifest = manifest.to_string().into();
-    acme.keeps(its);
+    }));
     let extension = acme.id;
     let settings = async || {
         let asked = LookAtSettings {
@@ -492,4 +539,19 @@ async fn a_page_and_settings_know_the_account_and_nothing_of_the_one_before() {
     assert!(says(after.clone()).contains('7'), "{after:?}");
     assert!(says(page().await.unwrap()).contains('7'));
     assert_ne!((after.from, after.as_of), (before.from, before.as_of));
+
+    acme.asked();
+    acme.holds_its_answers();
+    let asked = LookAtSettings {
+        extension,
+        at: None,
+    };
+    let looks = look_at_settings(acme.gateway.clone(), acme.caller(), asked);
+    let looks = tokio::spawn(looks);
+    acme.is_asked_for("https://acme.dev/things").await;
+    acme.signs_in().await;
+    acme.answers_again();
+    let of_the_one_before = meh_testing::soon(looks).await.unwrap().unwrap_err();
+    let why = of_the_one_before.to_string();
+    assert!(why.contains("changed meanwhile"), "{why}");
 }

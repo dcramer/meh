@@ -1,7 +1,8 @@
+use super::given::{Given, Of};
 use crate::gateway::{
-    Gateway, Keep, Result,
+    Gateway, Keep, Result, Step,
     components::{
-        exports::{end_destination, remove_export, send_threads_to},
+        exports::{begins_sending, ends_sending},
         views::{self, Receipt},
     },
     shared::{access::Caller, account},
@@ -66,7 +67,9 @@ impl InSettings {
             })
         });
         kept.map_err(|error| error.to_string())?;
-        self.so_far.lock().unwrap().may_have = Some(STOPPED.to_owned());
+        let mut so_far = self.so_far.lock().unwrap();
+        so_far.has_posted = true;
+        so_far.may_have = Some(STOPPED.to_owned());
         Ok(())
     }
 
@@ -82,7 +85,6 @@ impl InSettings {
         };
         let answer = account::write(&self.gateway, asked).await;
         let mut so_far = self.so_far.lock().unwrap();
-        so_far.has_posted = true;
         so_far.may_have = None;
         match answer {
             Ok(Written::Answered { status, json }) => {
@@ -97,11 +99,27 @@ impl InSettings {
         }
     }
 
+    fn is_for_who_is_signed_in(&self, step: &Step) -> Result<()> {
+        let now = step.settings().drawn_for(self.extension);
+        match now.unwrap_or_default() == self.drawn_for {
+            true => Ok(()),
+            false => Err(account::changed_meanwhile()),
+        }
+    }
+
     async fn chooses(&self, to: Option<Destination>) -> Result<()> {
         let (gateway, caller) = (self.gateway.clone(), self.caller.clone());
         let (extension, drawn_for) = (self.extension, self.drawn_for.clone());
-        let has_posted = self.so_far.lock().unwrap().has_posted;
-        let click = has_posted.then_some(self.click);
+        let click = Some(self.click);
+        let did = Some(self.once_it_chose());
+        let its = Receipt {
+            did,
+            ..self.receipt.clone()
+        };
+        let along = |step: &mut Step| {
+            self.is_for_who_is_signed_in(step)?;
+            views::keeps(step, self.click, its)
+        };
         match to {
             Some(to) => {
                 let asked = SendThreadsTo {
@@ -113,10 +131,10 @@ impl InSettings {
                     value: to.value,
                     click,
                 };
-                send_threads_to(gateway, caller, asked).await
+                begins_sending(gateway, caller, asked, along).await
             }
             None if self.inside == SettingsIn::General => {
-                remove_export(gateway, caller, RemoveExport { click }).await
+                ends_sending(&gateway, &caller, &RemoveExport { click }, click, along)
             }
             None => {
                 let asked = EndDestination {
@@ -124,27 +142,40 @@ impl InSettings {
                     drawn_for,
                     click,
                 };
-                end_destination(gateway, caller, asked).await
+                ends_sending(&gateway, &caller, &asked, click, along)
             }
         }
     }
 
     pub async fn sends_threads_to(&self, to: Option<Destination>) -> Said<Value> {
-        let before = self.so_far.lock().unwrap().may_have.clone();
-        self.is_asked()?;
         let answer = self.chooses(to).await;
-        let mut so_far = self.so_far.lock().unwrap();
-        so_far.may_have = before;
-        so_far.has_done_one |= answer.is_ok();
+        self.so_far.lock().unwrap().has_done_one |= answer.is_ok();
         answer
             .map(|()| Value::Null)
             .map_err(|error| error.to_string())
     }
 
-    pub fn did(&self, ran: Said<()>) -> Did {
+    fn once_it_chose(&self) -> Did {
+        match self.so_far.lock().unwrap().may_have.clone() {
+            Some(why) => Did::MayHaveWorked { why },
+            None => Did::DONE,
+        }
+    }
+
+    pub fn has_posted(&self) -> bool {
+        self.so_far.lock().unwrap().has_posted
+    }
+
+    pub fn did(&self, given: &Given, ran: Said<()>) -> Did {
         let so_far = self.so_far.lock().unwrap();
+        let settings = Of::Settings;
+        let is_still = || {
+            let gateway = &self.gateway;
+            gateway.with(|core| given.is_still(&core.view(), settings))
+        };
         match (so_far.may_have.clone(), ran) {
             (Some(why), _) => Did::MayHaveWorked { why },
+            (None, _) if !so_far.has_done_one && !is_still() => Did::Changed,
             (None, Ok(())) => Did::DONE,
             (None, Err(why)) if so_far.has_done_one => Did::Done {
                 thread: None,

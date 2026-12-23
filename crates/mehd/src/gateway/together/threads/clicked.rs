@@ -1,5 +1,7 @@
 use super::{
-    archiving::comes_back_for, changing::changes_there, delivering, reported,
+    archiving::{archives_there, comes_back_along},
+    changing::changes_there,
+    delivering, reported,
     sending::is_too_old_to_send,
 };
 use crate::{
@@ -139,6 +141,19 @@ fn wants(view: &View, caller: &Caller, (thread, by): (ThreadId, &str), say: Say)
     })
 }
 
+fn with_the_last_of_each(said: Vec<Say>) -> Vec<Say> {
+    let last = |is_one: fn(&Say) -> bool| said.iter().rposition(is_one);
+    let note = last(|say| matches!(say, Say::Keep { .. }));
+    let choice = last(|say| matches!(say, Say::Choose { .. }));
+    let all = said.into_iter().enumerate();
+    let counts = all.filter(|(at, say)| match say {
+        Say::Keep { .. } => Some(*at) == note,
+        Say::Choose { .. } => Some(*at) == choice,
+        Say::Send { .. } | Say::Start { .. } => true,
+    });
+    counts.map(|(_, say)| say).collect()
+}
+
 pub fn does_whats_clicked(
     core: &mut Core,
     caller: &Caller,
@@ -148,17 +163,17 @@ pub fn does_whats_clicked(
 ) -> Result<Option<ThreadId>> {
     let view = core.view();
     let device = where_it_runs(&view, thread)?;
-    let all = said
-        .into_iter()
-        .map(|say| wants(&view, caller, (thread, by), say));
+    let all = with_the_last_of_each(said).into_iter();
+    let all = all.map(|say| wants(&view, caller, (thread, by), say));
     let all: Vec<_> = all.collect::<Result<_>>()?;
     let sends = all.iter().any(|does| matches!(does, Does::Sends(..)));
-    if sends {
-        comes_back_for(core, thread, None, true)?;
-    }
     let from = format!("a click in {}", name_of(by));
     let (started, turned) = core.act(caller, Keep::ForSure, |step| {
-        let (mut started, mut turned) = (None, vec![]);
+        let mut started = None;
+        let mut turned = match sends {
+            true => comes_back_along(step, thread)?,
+            false => None,
+        };
         for does in all {
             match does {
                 Does::Sends(message, written) => {
@@ -172,12 +187,13 @@ pub fn does_whats_clicked(
                     started = Some(new);
                 }
                 Does::Notes(changed) => {
-                    turned.extend(threads::changes(step, thread, changed)?);
+                    turned = threads::changes_after(step, turned, thread, changed)?;
                     step.log_anyway(format!("kept a note about thread {thread}, with {from}"));
                 }
                 Does::Chooses(choice) => step.set(&choice)?,
             }
         }
+        let turned: Vec<_> = turned.into_iter().collect();
         notifications::threads_changed(step, &turned)?;
         keeps(step, started)?;
         Ok((started, turned))
@@ -186,6 +202,7 @@ pub fn does_whats_clicked(
     let mut view = core.view();
     if !turned.is_empty() {
         changes_there(&mut view, device);
+        archives_there(&mut view, device);
     }
     let to = started.into_iter().chain(sends.then_some(thread));
     to.for_each(|thread| delivering::delivers(&mut view, thread));

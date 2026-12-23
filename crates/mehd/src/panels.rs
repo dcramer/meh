@@ -1,4 +1,4 @@
-mod extension;
+pub mod extension;
 mod info;
 pub mod preview;
 pub mod pull_request;

@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     gateway::{
-        Gateway, GatewayError, Keep, Result, View,
+        Gateway, GatewayError, Keep, Result, Step, View,
         base::secrets::{Given, SecretId},
         shared::{
             access::Caller,
@@ -91,27 +91,31 @@ fn starts_again(view: &mut View) {
     view.work(|work| work.again(&key()));
 }
 
-pub async fn remove_export(gateway: Gateway, by: Caller, asked: RemoveExport) -> Result<()> {
-    ends(&gateway, &by, &asked, asked.click, |_| Ok(()))
+pub(super) async fn remove_export(gateway: Gateway, by: Caller, asked: RemoveExport) -> Result<()> {
+    ends_sending(&gateway, &by, &asked, asked.click, |_| Ok(()))
 }
 
-pub async fn end_destination(gateway: Gateway, by: Caller, asked: EndDestination) -> Result<()> {
-    ends(&gateway, &by, &asked, asked.click, |settings| {
-        account::is_still(settings, asked.extension, &asked.drawn_for)
+pub(super) async fn end_destination(
+    gateway: Gateway,
+    by: Caller,
+    asked: EndDestination,
+) -> Result<()> {
+    ends_sending(&gateway, &by, &asked, asked.click, |step| {
+        account::is_still(step.settings(), asked.extension, &asked.drawn_for)
     })
 }
 
-fn ends(
+pub fn ends_sending(
     gateway: &Gateway,
     by: &Caller,
     asked: &impl Setting,
     click: Option<ClickId>,
-    may: impl FnOnce(&shared::State) -> Result<()>,
+    along: impl FnOnce(&mut Step) -> Result<()>,
 ) -> Result<()> {
     gateway.with(|core| {
         account::may_choose(&core.view(), click)?;
         core.act(by, Keep::ForSure, |step| {
-            may(step.settings())?;
+            along(step)?;
             step.set(asked)
         })?;
         chose(&mut core.view(), click);
@@ -126,7 +130,20 @@ fn may_say_where(settings: &shared::State, id: ExtensionId, drawn_for: &str) -> 
     account::is_still(settings, id, drawn_for)
 }
 
-pub async fn send_threads_to(gateway: Gateway, by: Caller, asked: SendThreadsTo) -> Result<()> {
+pub(super) async fn send_threads_to(
+    gateway: Gateway,
+    by: Caller,
+    asked: SendThreadsTo,
+) -> Result<()> {
+    begins_sending(gateway, by, asked, |_| Ok(())).await
+}
+
+pub async fn begins_sending(
+    gateway: Gateway,
+    by: Caller,
+    asked: SendThreadsTo,
+    along: impl FnOnce(&mut Step) -> Result<()>,
+) -> Result<()> {
     Picked::check(&asked)?;
     let SendThreadsTo {
         extension,
@@ -156,6 +173,7 @@ pub async fn send_threads_to(gateway: Gateway, by: Caller, asked: SendThreadsTo)
         choice.still_counts(&core.view())?;
         core.act(&by, Keep::ForSure, |step| {
             may_say_where(step.settings(), extension, &drawn_for)?;
+            along(step)?;
             step.set(&picked)
         })?;
         starts_again(&mut core.view());

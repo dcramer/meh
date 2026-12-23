@@ -8,19 +8,22 @@ use crate::{
     gateway::{
         Gateway, GatewayError, Keep, Result,
         components::views::{self, Receipt},
-        shared::{access::Caller, account::refused},
+        shared::{
+            access::Caller,
+            account::{self, refused},
+        },
         together::threads::{does_whats_clicked, use_panel},
     },
     now_ms,
 };
-use meh_extensions::Call;
+use meh_link::answer::FailureKind;
 use meh_link::api::{
     threads::UsePanel,
     views::{
         ClickInPanel, ClickInSettings, Clicked, Did, LookAtPanel, LookAtSettings, Looked, mark_of,
     },
 };
-use meh_proto::id::ClickId;
+use meh_proto::{extension::ExtensionId, id::ClickId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -29,6 +32,7 @@ use std::{
 };
 use tracing::Instrument as _;
 
+const LONGEST_NAME: usize = 64;
 const NOBODY_KNOWS: &str = "meh stopped before it knew whether that worked";
 
 #[derive(Deserialize)]
@@ -53,13 +57,25 @@ fn receipt_of(caller: &Caller, asked: &impl Serialize) -> Receipt {
     }
 }
 
+struct Ended {
+    did: Did,
+    told: Option<String>,
+}
+
+impl From<Did> for Ended {
+    fn from(did: Did) -> Self {
+        Self { did, told: None }
+    }
+}
+
 async fn once<F>(
     gateway: Gateway,
+    caller: Caller,
     (click, its): (ClickId, Receipt),
     does: impl FnOnce() -> F + Send + 'static,
 ) -> Result<Did>
 where
-    F: Future<Output = Result<Did>> + Send + 'static,
+    F: Future<Output = Result<Ended>> + Send + 'static,
 {
     let works = async move {
         let alone = gateway.with(|core| {
@@ -75,7 +91,11 @@ where
             Some(known) => Ok(known.did.unwrap_or_else(|| Did::MayHaveWorked {
                 why: NOBODY_KNOWS.to_owned(),
             })),
-            None => does().await,
+            None => {
+                let ended = does().await?;
+                is_over(&gateway, &caller, (click, its), &ended)?;
+                Ok(ended.did)
+            }
         }
     };
     let works = tokio::spawn(works.in_current_span()).await;
@@ -86,11 +106,32 @@ fn keeps(gateway: &Gateway, caller: &Caller, click: ClickId, its: Receipt) -> Re
     gateway.with(|core| core.act(caller, Keep::ForSure, |step| views::keeps(step, click, its)))
 }
 
-fn is_over(gateway: &Gateway, caller: &Caller, (click, its): (ClickId, Receipt), did: &Did) {
-    let did = Some(did.clone());
-    let kept = keeps(gateway, caller, click, Receipt { did, ..its });
-    if let Err(error) = kept {
-        meh_telemetry::report!(error, "couldn't keep what a click did");
+fn is_over(
+    gateway: &Gateway,
+    caller: &Caller,
+    (click, its): (ClickId, Receipt),
+    Ended { did, told }: &Ended,
+) -> Result<()> {
+    let known = gateway.with(|core| views::receipt(&core.view(), click));
+    if known.as_ref().and_then(|its| its.did.as_ref()) == Some(did) {
+        return Ok(());
+    }
+    let its = Receipt {
+        did: Some(did.clone()),
+        ..its
+    };
+    let kept = gateway.with(|core| {
+        core.act(caller, Keep::ForSure, |step| {
+            told.iter().for_each(|told| step.log_anyway(told.clone()));
+            views::keeps(step, click, its)
+        })
+    });
+    match kept {
+        Err(error) if known.is_some() => {
+            meh_telemetry::report!(error, "couldn't keep what a click did");
+            Ok(())
+        }
+        kept => kept,
     }
 }
 
@@ -99,9 +140,9 @@ async fn in_mehs(
     caller: Caller,
     asked: ClickInPanel,
     its: Receipt,
-) -> Result<Did> {
+) -> Result<Ended> {
     let click = asked.click;
-    keeps(&gateway, &caller, click, its.clone())?;
+    keeps(&gateway, &caller, click, its)?;
     let uses = UsePanel {
         thread: asked.thread,
         panel: asked.panel,
@@ -116,12 +157,22 @@ async fn in_mehs(
         Err(error @ (GatewayError::CutOff(_) | GatewayError::TooSlow(_))) => Did::MayHaveWorked {
             why: error.to_string(),
         },
-        Err(error) => Did::Refused {
-            why: error.to_string(),
-        },
+        Err(GatewayError::Worker(why)) if why.kind == FailureKind::TimedOut => {
+            Did::MayHaveWorked { why: why.words }
+        }
+        Err(GatewayError::Worker(why)) => Did::Refused { why: why.words },
+        Err(never_sent) => {
+            gateway.with(|core| {
+                core.act(&caller, Keep::ForSure, |step| views::forgets(step, click))
+            })?;
+            return Err(never_sent);
+        }
     };
-    is_over(&gateway, &caller, (click, its), &did);
-    Ok(did)
+    Ok(did.into())
+}
+
+fn is_gone(error: &GatewayError) -> bool {
+    matches!(error, GatewayError::Worker(why) if why.kind == FailureKind::Gone)
 }
 
 async fn in_an_extensions(
@@ -129,23 +180,27 @@ async fn in_an_extensions(
     caller: Caller,
     asked: ClickInPanel,
     its: Receipt,
-) -> Result<Did> {
+) -> Result<Ended> {
     let ClickInPanel {
         thread,
         panel,
         click,
         from,
         action: about,
-        at,
+        ..
     } = asked;
-    let versions = versions(&gateway, &caller, &panel, Of::Thread(thread)).await?;
+    let versions = match versions(&gateway, &caller, &panel, Of::Thread(thread)).await {
+        Err(error) if is_gone(&error) => return Ok(Did::Changed.into()),
+        versions => versions?,
+    };
+    let may_be = |given: &Given, of| gateway.with(|core| given.may_be_clicked(&core.view(), of));
     let seen = versions.into_iter().find(|(given, _)| given.from == from);
-    let Some((given, of)) = seen else {
-        return Ok(Did::Changed);
+    let Some((given, of)) = seen.filter(|(given, of)| may_be(given, *of)) else {
+        return Ok(Did::Changed.into());
     };
     let Action { does, about } = match action(about) {
         Ok(action) => action,
-        Err(did) => return Ok(did),
+        Err(did) => return Ok(did.into()),
     };
     let said = Arc::<Mutex<Vec<_>>>::default();
     let runs = (gateway.clone(), caller.clone(), given.clone(), said.clone());
@@ -155,19 +210,16 @@ async fn in_an_extensions(
         let About::Thread(its) = &runs.given.about else {
             return Err(refused("only a panel has buttons"));
         };
-        let call = Call::Act {
-            does,
-            about: about.unwrap_or_default(),
-            at: at.unwrap_or_default(),
-        };
-        let ran = runs.it.panel(its, &call, |ask| runs.host.answer(ask)).await;
+        let what = (does, about.unwrap_or_default());
+        let ran = runs.it.click(its, what, |ask| runs.host.answer(ask)).await;
         runs.left()?;
-        Ok(ran.map(drop))
+        Ok(ran)
     };
     let turn = turns(&gateway).for_a_click().await;
-    if let Err(why) = in_turn(turn, work).await? {
-        return Ok(Did::Refused { why });
-    }
+    let ran = match in_turn(turn, work).await {
+        Err(GatewayError::Worker(why)) => Err(why.words),
+        ran => ran?,
+    };
     let said = std::mem::take(&mut *said.lock().unwrap());
     let done = |thread| Did::Done {
         thread,
@@ -175,20 +227,21 @@ async fn in_an_extensions(
         but: None,
     };
     let did = gateway.with(|core| {
-        if !given.is_still(&core.view(), of) {
-            return Ok(None);
+        if !given.may_be_clicked(&core.view(), of) {
+            return Ok(Did::Changed);
+        }
+        if let Err(why) = ran {
+            return Ok(Did::Refused { why });
         }
         let keeps = |step: &mut crate::gateway::Step, thread| {
             let did = Some(done(thread));
             views::keeps(step, click, Receipt { did, ..its })
         };
-        does_whats_clicked(core, &caller, (thread, &panel), said, keeps).map(Some)
+        does_whats_clicked(core, &caller, (thread, &panel), said, keeps).map(done)
     });
     match did {
-        Ok(Some(started)) => Ok(done(started)),
-        Ok(None) => Ok(Did::Changed),
-        Err(GatewayError::Worker(why)) => Ok(Did::Refused { why: why.words }),
-        Err(error) => Err(error),
+        Err(GatewayError::Worker(why)) => Ok(Did::Refused { why: why.words }.into()),
+        did => did.map(Ended::from),
     }
 }
 
@@ -211,7 +264,7 @@ pub async fn click_in_panel(
             false => in_an_extensions(does.0, does.1, does.2, does.3).await,
         }
     };
-    let did = once(gateway.clone(), (click, its), does).await?;
+    let did = once(gateway.clone(), caller.clone(), (click, its), does).await?;
     let now = look_at_panel(gateway, caller, look).await;
     Ok(clicked(did, now))
 }
@@ -226,7 +279,7 @@ async fn in_its_settings(
     caller: Caller,
     asked: ClickInSettings,
     its: Receipt,
-) -> Result<Did> {
+) -> Result<Ended> {
     let ClickInSettings {
         extension,
         inside,
@@ -235,41 +288,63 @@ async fn in_its_settings(
         action: about,
         ..
     } = asked;
-    let given = gateway.with(|core| Given::now(&core.view(), extension.as_str(), Of::Settings))?;
-    if given.from != from {
-        return Ok(Did::Changed);
-    }
+    let id = extension.as_str();
+    let seen = gateway.with(|core| {
+        let mut view = core.view();
+        let given = match Given::now(&view, id, Of::Settings) {
+            Err(error) if is_gone(&error) => return Ok(None),
+            given => given?,
+        };
+        if given.from != from {
+            return Ok(None);
+        }
+        let kept = view.index().state.extensions.get(id);
+        let mark = kept.map(|kept| kept.mark.clone()).unwrap_or_default();
+        account::begins(&mut view, click, extension, &mark);
+        Result::Ok(Some((given, mark)))
+    });
+    let Some((given, mark)) = seen? else {
+        return Ok(Did::Changed.into());
+    };
     let Action { does, about } = match action(about) {
         Ok(action) => action,
-        Err(did) => return Ok(did),
+        Err(did) => return Ok(did.into()),
     };
     let About::Account(account) = given.about.clone() else {
         return Err(refused("it has no settings"));
     };
-    let mark = gateway.with(|core| {
-        let view = core.view();
-        let kept = view.index().state.extensions.get(extension.as_str());
-        kept.map(|kept| kept.mark.clone()).unwrap_or_default()
-    });
     let whose = (extension, account.sign_in.clone(), mark);
-    let clicks = (click, inside, its.clone());
+    let clicks = (click, inside, its);
     let clicks = InSettings::new((gateway.clone(), caller.clone()), whose, clicks);
     let clicks = Arc::new(clicks);
-    let runs = (gateway.clone(), caller.clone(), given, clicks.clone());
+    let told = |did: &Did| told(extension, &does, did);
+    let runs = (gateway.clone(), caller, given.clone(), clicks.clone());
+    let what = does.clone();
     let work = move || async move {
         let runs = Runs::loads(runs.0, runs.1, runs.2, Clicks::InSettings(runs.3))?;
         let runs = runs.map_err(refused)?;
         let answers = |ask| runs.host.answer(ask);
         Ok(runs
             .it
-            .click_in_settings(&account, does, about, answers)
+            .click_in_settings(&account, what, about, answers)
             .await)
     };
     let turn = turns(&gateway).for_a_click().await;
     let ran = in_turn(turn, work).await;
-    let did = clicks.did(ran.unwrap_or_else(|error| Err(error.to_string())));
-    is_over(&gateway, &caller, (click, its), &did);
-    Ok(did)
+    let did = clicks.did(&given, ran.unwrap_or_else(|error| Err(error.to_string())));
+    let told = clicks.has_posted().then(|| told(&did));
+    Ok(Ended { did, told })
+}
+
+fn told(extension: ExtensionId, does: &str, did: &Did) -> String {
+    let does: String = does.chars().take(LONGEST_NAME).collect();
+    let how = match did {
+        Did::Done { but: None, .. } => "which worked",
+        Did::Done { .. } => "which worked in part",
+        Did::Refused { .. } | Did::Changed => "which did nothing",
+        Did::MayHaveWorked { .. } => "which may have worked",
+    };
+    format!("clicked {does} in the settings of {extension}, {how}")
 }
 
 pub async fn click_in_settings(
@@ -284,7 +359,7 @@ pub async fn click_in_settings(
     let (click, its) = (asked.click, receipt_of(&caller, &asked));
     let does = (gateway.clone(), caller.clone(), asked, its.clone());
     let does = move || in_its_settings(does.0, does.1, does.2, does.3);
-    let did = once(gateway.clone(), (click, its), does).await?;
+    let did = once(gateway.clone(), caller.clone(), (click, its), does).await?;
     let now = look_at_settings(gateway, caller, look).await;
     Ok(clicked(did, now))
 }

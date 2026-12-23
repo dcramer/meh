@@ -37,7 +37,10 @@ use meh_link::{
     listen::Guest,
 };
 use std::{any::TypeId, io, sync::Arc};
-use tokio::{sync::watch, task::JoinHandle};
+use tokio::{
+    sync::watch,
+    task::{AbortHandle, JoinHandle},
+};
 use tracing::{Instrument, Span};
 
 pub const LARGEST_BODY: usize = 64 * 1024 * 1024;
@@ -60,6 +63,20 @@ impl Listed {
             name: E::NAME,
             most: (!E::SENDS_A_FILE).then_some(E::MOST),
         }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum IfNobodyWaits {
+    GoesOn,
+    Ends,
+}
+
+struct EndsWithIt(AbortHandle);
+
+impl Drop for EndsWithIt {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }
 
@@ -119,10 +136,23 @@ impl Routes {
         F: Fn(Gateway, Caller, E) -> A + Clone + Send + Sync + 'static,
         A: Future<Output = Result<E::Answer>> + Send + 'static,
     {
-        self.adds(does, |answer| said::<E>(&answer))
+        self.adds((does, IfNobodyWaits::GoesOn), |answer| said::<E>(&answer))
     }
 
-    fn adds<E, F, A>(mut self, does: F, says: fn(E::Answer) -> Response) -> Self
+    pub fn while_wanted<E, F, A>(self, does: F) -> Self
+    where
+        E: Endpoint,
+        F: Fn(Gateway, Caller, E) -> A + Clone + Send + Sync + 'static,
+        A: Future<Output = Result<E::Answer>> + Send + 'static,
+    {
+        self.adds((does, IfNobodyWaits::Ends), |answer| said::<E>(&answer))
+    }
+
+    fn adds<E, F, A>(
+        mut self,
+        (does, unwanted): (F, IfNobodyWaits),
+        says: fn(E::Answer) -> Response,
+    ) -> Self
     where
         E: Endpoint,
         F: Fn(Gateway, Caller, E) -> A + Clone + Send + Sync + 'static,
@@ -137,7 +167,7 @@ impl Routes {
         let answers = move |State(gateway): State<Gateway>, request: Request| {
             let does = does.clone();
             async move {
-                let answer = answered(gateway, request, does).await;
+                let answer = answered(gateway, request, (does, unwanted)).await;
                 answer.map_or_else(|error| problem(&error), says)
             }
         };
@@ -151,7 +181,9 @@ impl Routes {
         F: Fn(Gateway, Caller, E) -> A + Clone + Send + Sync + 'static,
         A: Future<Output = Result<File>> + Send + 'static,
     {
-        self.adds::<E, _, _>(does, |File { mime, bytes }| kept_forever(&mime, bytes.0))
+        self.adds::<E, _, _>((does, IfNobodyWaits::GoesOn), |File { mime, bytes }| {
+            kept_forever(&mime, bytes.0)
+        })
     }
 
     pub fn takes_file<E, F, A>(mut self, does: F) -> Self
@@ -237,7 +269,11 @@ pub fn let_in(gateway: &Gateway, parts: &Parts, scopes: &[Scope]) -> Result<Admi
     Ok(Admitted { caller, until_out })
 }
 
-async fn answered<E, F, A>(gateway: Gateway, request: Request, does: F) -> Result<E::Answer>
+async fn answered<E, F, A>(
+    gateway: Gateway,
+    request: Request,
+    (does, unwanted): (F, IfNobodyWaits),
+) -> Result<E::Answer>
 where
     E: Endpoint,
     F: Fn(Gateway, Caller, E) -> A,
@@ -265,6 +301,10 @@ where
         work.await
     };
     let work = tokio::spawn(work.in_current_span());
+    let _ends = match unwanted {
+        IfNobodyWaits::Ends => Some(EndsWithIt(work.abort_handle())),
+        IfNobodyWaits::GoesOn => None,
+    };
     heard(is_out, work).await
 }
 

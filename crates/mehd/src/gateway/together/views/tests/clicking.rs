@@ -1,14 +1,20 @@
-use super::{
-    super::clicking::{click_in_panel, click_in_settings},
-    *,
+use super::{super::clicking::click_in_panel, *};
+use crate::{
+    gateway::{
+        Step,
+        components::views::{self, Receipt},
+        together::threads::does_whats_clicked,
+    },
+    now_ms,
 };
-use crate::gateway::together::threads::does_whats_clicked;
 use meh_extensions::Say;
-use meh_link::api::views::{ClickInPanel, ClickInSettings, Clicked, Did, Inside, SettingsIn};
-use meh_proto::id::ClickId;
+use meh_link::api::views::{ClickInPanel, Clicked, Did, Inside};
+use meh_proto::{event::Archived, id::ClickId};
 
-const DOES: &str =
-    "panel(thread) { return ui.text(`kept ${JSON.stringify(thread.kept ?? null)}`); },
+const DOES: &str = "panel(thread) {
+        if (thread.kept === \"no view\") throw new Error(\"No view\");
+        return ui.text(`kept ${JSON.stringify(thread.kept ?? null)}`);
+    },
     actions: {
         async all(thread) {
             await thread.keep({ n: 1 });
@@ -18,6 +24,12 @@ const DOES: &str =
         async chooses(thread) { await thread.keep({ n: 2 }); await thread.choose({ all: true }); },
         async reads(thread) { await thread.read(\"a\"); await thread.send(\"Read it\"); },
         async breaks(thread) { await thread.keep({ n: 3 }); throw new Error(\"No luck\"); },
+        async clears(thread) { await thread.keep({ n: 5 }); await thread.keep(undefined); },
+        async if_yes(thread) {
+            if ((await thread.read(\"a\")).text !== \"yes\") throw new Error(\"Not yet\");
+            await thread.keep({ n: 6 });
+        },
+        async too_much(thread) { await thread.keep(\"no view\"); },
         async empty(thread) { await thread.keep({ n: 4 }); await thread.send(\" \"); },
     }";
 
@@ -51,6 +63,10 @@ impl Desk {
         let held = index.held_messages.get(&self.thread);
         let held = held.into_iter().flatten();
         held.map(|its| json!(its.content).to_string()).collect()
+    }
+
+    fn is_archived(&self) {
+        self.goes_on([EventKind::archived(Archived::ByHand)]);
     }
 
     fn note(&self) -> Option<Value> {
@@ -158,7 +174,7 @@ async fn a_click_in_one_that_is_updated_meanwhile_does_nothing() {
         let its = json!({"scopes": {"say": true}});
         gateway.keeps(TOY, toy(&its, "panel() { return ui.text(\"New\"); }"));
     };
-    desk.there.lock().unwrap().while_it_looks = Some(Box::new(updates));
+    desk.there.lock().unwrap().while_it_looks_at = Some((|_| true, Box::new(updates)));
     let clicked = desk.clicks(desk.phone, &desk.click("reads", 1)).await;
     let clicked = clicked.unwrap();
     assert_eq!(clicked.did, Did::Changed);
@@ -182,18 +198,103 @@ async fn a_message_for_a_device_that_is_away_waits() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_disk_that_fails_at_any_write_leaves_nothing_of_a_click() {
     let desk = desk();
+    desk.is_archived();
     let caller = desk.clicker(desk.laptop.id);
+    let click = ClickId::made_at(1);
     let does = || {
         let said = vec![
+            Say::Keep { keep: json!(0) },
             Say::Keep { keep: json!(1) },
             Say::Send { text: "Go".into() },
             Say::Choose { choice: json!(2) },
         ];
         let its = (desk.thread, TOY);
         let mut core = desk.gateway.core();
-        does_whats_clicked(&mut core, &caller, its, said, |_, _| Ok(())).map(drop)
+        let receipt = Receipt {
+            by: caller.device(),
+            on: String::new(),
+            at_ms: now_ms(),
+            did: Some(Did::DONE),
+        };
+        let keeps = |step: &mut Step, _| views::keeps(step, click, receipt);
+        does_whats_clicked(&mut core, &caller, its, said, keeps).map(drop)
     };
-    assert!(desk.bench.refused_at_each_write(does) > 2);
+    assert!(desk.bench.refused_at_each_write(does) > 4);
+    assert_eq!(desk.note(), Some(json!(1)));
+    let summary = desk.gateway.index().threads[&desk.thread].summary.clone();
+    assert_eq!(summary.archived, None, "it's back, with its note");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_click_in_an_archived_thread_brings_it_back_only_if_it_works() {
+    let desk = desk();
+    desk.is_archived();
+    let archived = || {
+        let index = desk.gateway.index();
+        index.threads[&desk.thread].summary.archived
+    };
+    let why = refused(desk.clicks(desk.phone, &desk.click("empty", 1)).await);
+    assert!(why.contains("nothing in that message"), "{why}");
+    assert_eq!(archived(), Some(Archived::ByHand));
+    let clicked = desk.clicks(desk.phone, &desk.click("all", 2)).await;
+    assert_eq!(clicked.unwrap().did, Did::DONE);
+    assert_eq!((archived(), desk.sent().len()), (None, 1));
+    assert_eq!(desk.note(), Some(json!({"n": 1})));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_click_kept_last_is_what_counts() {
+    let desk = desk();
+    let click = desk.click("clears", 1);
+    assert_eq!(
+        desk.clicks(desk.phone, &click).await.unwrap().did,
+        Did::DONE
+    );
+    assert_eq!(desk.note(), None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_click_that_was_refused_stays_refused_when_its_sent_again() {
+    let desk = desk();
+    desk.has("a", "no");
+    let click = desk.click("if_yes", 1);
+    let old = ClickInPanel {
+        from: "older".to_owned(),
+        ..desk.click("if_yes", 2)
+    };
+    for text in ["no", "yes"] {
+        desk.has("a", text);
+        let why = refused(desk.clicks(desk.phone, &click).await);
+        assert!(why.contains("Not yet"), "{why}");
+        let did = desk.clicks(desk.phone, &old).await.unwrap().did;
+        assert_eq!(did, Did::Changed);
+    }
+    assert_eq!(desk.note(), None);
+    let anew = desk.clicks(desk.phone, &desk.click("if_yes", 3)).await;
+    assert_eq!(anew.unwrap().did, Did::DONE);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_click_counts_even_if_what_it_leads_to_cant_be_shown() {
+    let desk = desk();
+    let click = desk.click("too_much", 1);
+    let clicked = desk.clicks(desk.phone, &click).await.unwrap();
+    assert_eq!(clicked.did, Did::DONE);
+    assert_eq!(desk.note(), Some(json!("no view")));
+    assert_eq!(says(clicked.now.unwrap()), "failed: No view (main.ts:4)");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_click_in_one_that_was_removed_says_that_it_changed() {
+    let desk = desk();
+    let click = desk.click("all", 1);
+    let extension = TOY.to_owned();
+    desk.gateway
+        .set(Change::RemoveExtension { extension })
+        .unwrap();
+    let clicked = desk.clicks(desk.phone, &click).await.unwrap();
+    assert_eq!((clicked.did, clicked.now), (Did::Changed, None));
+    assert_eq!(desk.sent().len(), 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -226,62 +327,9 @@ async fn a_click_in_mehs_own_reaches_the_device_once_even_if_nobody_hears_back()
         );
     }
     assert_eq!(acted(), 2);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_click_in_settings_says_what_the_service_did() {
-    let (acme, _bench) = Acme::opens().await;
-    let code = "import { extension, ui } from \"meh\";
-        const post = (its) => its.post(\"https://acme.dev/new\", { a: 1 });
-        export default extension({
-            settings: () => ui.text(\"Settings\"),
-            settings_actions: {
-                makes: post,
-                async then_breaks(its) { await post(its); throw new Error(\"No luck\"); },
-                async hides_it(its) { await post(its).catch(() => {}); },
-            },
-        });";
-    let mut its = package(|its| {
-        its["api"] = json!(3);
-        its["settings_writes"] = json!(true);
-    });
-    its.code = code.into();
-    let mut manifest: Value = serde_json::from_str(&its.manifest).unwrap();
-    manifest["description"] = json!("");
-    its.manifest = manifest.to_string().into();
-    acme.keeps(its);
-    acme.signs_in().await;
-    let ids = [0, 1, 2, 3, 4, 5].map(ClickId::made_at);
-    let clicks = async |does: &str, at: usize| {
-        let state = acme.gateway.index().state;
-        let asked = ClickInSettings {
-            extension: acme.id,
-            inside: SettingsIn::Its,
-            click: ids[at],
-            from: state
-                .who_answers(acme.id.as_str(), Inside::Settings)
-                .unwrap(),
-            action: json!({"does": does}),
-            at: None,
-        };
-        let clicked = click_in_settings(acme.gateway.clone(), acme.caller(), asked);
-        meh_testing::soon(clicked).await.unwrap().did
-    };
-    let new = "https://acme.dev/new";
-    acme.says(new, 200, None, json!({}));
-    assert_eq!(clicks("makes", 1).await, Did::DONE);
-    assert_eq!(clicks("makes", 1).await, Did::DONE);
-    assert_eq!(acme.wrote().len(), 1);
-    let but = clicks("then_breaks", 2).await;
-    let is_it = |did: &Did| matches!(did, Did::Done { but: Some(why), .. } if why == "No luck");
-    assert!(is_it(&but), "{but:?}");
-    acme.says(new, 400, None, json!({}));
-    assert!(matches!(clicks("makes", 3).await, Did::Refused { .. }));
-    acme.says(new, 502, None, json!({}));
-    for at in [4, 4, 5] {
-        let does = if at == 5 { "hides_it" } else { "makes" };
-        let did = clicks(does, at).await;
-        assert!(matches!(did, Did::MayHaveWorked { .. }), "{did:?}");
-    }
-    assert_eq!(acme.wrote().len(), 4, "each asked once");
+    let away = merge(4);
+    assert!(desk.clicks(laptop, &away).await.unwrap_err().is_off());
+    let gateway = &desk.gateway;
+    let kept = gateway.with(|core| views::receipt(&core.view(), away.click));
+    assert_eq!(kept, None, "it never went, so it may be sent again");
 }

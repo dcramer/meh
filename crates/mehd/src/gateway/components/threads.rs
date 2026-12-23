@@ -23,7 +23,8 @@ pub use answers::{
 };
 pub use archiving::{Wanted, has_done, is_wanted, wanted_on, wants};
 pub use changing::{
-    Changed, changes, changes_on, did_change, is_taken_back, is_too_late, still_changes, waits_with,
+    Changed, changes, changes_after, changes_on, did_change, is_taken_back, is_too_late,
+    still_changes, waits_with,
 };
 pub use deleting::{
     Due, delete, deletes_there, forget_start, has_deleted, has_to_delete, is_to_delete,

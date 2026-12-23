@@ -46,6 +46,16 @@ pub struct Trail {
     pub lost: Option<GatewayError>,
 }
 
+impl Trail {
+    fn saw(&mut self, look: Look, stamp: String) {
+        match self.watched.iter().find(|it| it.look == look) {
+            None => self.watched.push(Watched { look, stamp }),
+            Some(first) if first.stamp == stamp => {}
+            Some(_) => self.read.push(stamp),
+        }
+    }
+}
+
 pub fn is_lost(error: &GatewayError) -> bool {
     error.is_off() || matches!(error, GatewayError::TooSlow(_))
 }
@@ -79,9 +89,7 @@ impl Host {
                 let seen = self.looks(look.clone()).await;
                 let seen = seen.map_err(|error| self.lost(error))?;
                 let mut trail = self.trail.lock().unwrap();
-                trail.watched.retain(|it| it.look != look);
-                let stamp = seen.stamp;
-                trail.watched.push(Watched { look, stamp });
+                trail.saw(look, seen.stamp);
                 trail.is_gone |= matches!(seen.found, Found::Gone);
                 seen.found.answer()
             }

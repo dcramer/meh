@@ -1,7 +1,7 @@
 use super::{delivering, reported::have_changed};
 use crate::{
     gateway::{
-        Core, Gateway, GatewayError, Keep, Result, View, While,
+        Core, Gateway, GatewayError, Keep, Result, Step, View, While,
         base::work::Did,
         components::{
             notifications,
@@ -10,6 +10,7 @@ use crate::{
         shared::{
             access::Caller,
             api::{tells, where_it_runs},
+            threads::Turned,
         },
     },
     log_error, now_ms,
@@ -200,6 +201,14 @@ pub fn archives_along(core: &mut Core, among: &BTreeSet<ThreadId>) {
     if !due.is_empty() {
         let put_away = wants(core, While::ItMoves, due);
         log_error("couldn't archive subthreads with their parent", put_away);
+    }
+}
+
+pub fn comes_back_along(step: &mut Step, thread: ThreadId) -> Result<Option<Turned>> {
+    let listed = step.index().threads.get(&thread);
+    match listed.is_some_and(|its| its.summary.archived.is_some()) {
+        true => threads::wants(step, thread, since_now(None)),
+        false => Ok(None),
     }
 }
 

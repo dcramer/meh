@@ -3,6 +3,7 @@ use crate::{
     connectors::{self, Serving},
     habitat::within,
     log_error,
+    panels::extension::not_from_the_gateway,
     problem::{self, Problem},
     words::say,
     worker::WorkerError,
@@ -168,7 +169,10 @@ impl Desk {
     async fn how_it_went(&self, thread: ThreadId, folder: &str) -> problem::Result<String> {
         let folder = folder.to_owned();
         let tried = self.ask(ask::TryExtension { thread, folder }).await;
-        let tried = tried.map_err(|why| Problem::from(format!("it hasn't run: {}", why.words)))?;
+        let tried = tried.map_err(|why| {
+            let why = not_from_the_gateway(why).words;
+            Problem::from(format!("it hasn't run: {why}"))
+        })?;
         if let Some(problem) = tried.problem {
             return Err(Problem::from(shortened(&problem)));
         }

@@ -25,7 +25,7 @@ use meh_link::{
 use reqwest::redirect::Policy;
 use std::{collections::BTreeSet, time::Duration};
 
-pub use requests::{end_destination, remove_export, routes, send_threads_to};
+pub use requests::{begins_sending, ends_sending, routes};
 pub use store::{GOES_TO, TABLES};
 
 const LONGEST_RUN: Duration = Duration::from_secs(30 * 60);

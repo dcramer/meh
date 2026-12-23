@@ -51,6 +51,11 @@ impl Rights<'_> {
         }
     }
 
+    fn may_look_beside(&self, thread: ThreadId) -> Result<()> {
+        only_if(self.runs(thread), NOT_ITS_OWN)?;
+        self.may_reach(thread)
+    }
+
     fn may_start(&self, start: &StartThread) -> Result<()> {
         self.may_have(start.project)?;
         let parent = start.parent.filter(|parent| self.runs(*parent));
@@ -99,8 +104,8 @@ impl Rights<'_> {
             },
             Ask::Start(its) => self.may_start(&its.start),
             Ask::Thread(its) => self.may_tell(its),
-            Ask::TryExtension(its) => only_if(self.runs(its.thread), NOT_ITS_OWN),
-            Ask::ReadPanel(its) => only_if(self.runs(its.thread), NOT_ITS_OWN),
+            Ask::TryExtension(its) => self.may_look_beside(its.thread),
+            Ask::ReadPanel(its) => self.may_look_beside(its.thread),
             Ask::Describe(its) => self.may_reach(its.thread),
             Ask::Commits(its) => self.may_reach(its.thread),
             Ask::Finished(its) => {

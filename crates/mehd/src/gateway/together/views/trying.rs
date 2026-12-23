@@ -1,7 +1,7 @@
 use super::{
-    given::{Given, Of, Tried, where_a_trial_shows, who_tries},
-    host::{Clicks, asks_folder},
-    looking::{Ran, Runs, in_turn, line, look_at_panel, turns},
+    given::{Given, Of, Tried, may_see_trials, where_a_trial_shows, who_tries},
+    host::{Clicks, asks_folder, is_lost},
+    looking::{LONGEST, Ran, Runs, in_turn, line, look_at_panel, turns},
 };
 use crate::gateway::{
     Gateway, Keep, Result, View,
@@ -28,9 +28,12 @@ use meh_proto::{
     ui::{Tab, View as Drawn},
 };
 use serde_json::{Value, json};
+use std::time::Duration;
+use tokio::time::timeout;
 
 type Said<T> = std::result::Result<T, String>;
 
+const REHEARSED_WITHIN: Duration = Duration::from_secs(20);
 const CHANGED: &str = "it changed while you looked. Look again";
 
 pub struct Found {
@@ -49,30 +52,41 @@ impl Found {
         (gateway, caller): (&Gateway, &Caller),
         (thread, folder): (ThreadId, String),
     ) -> Result<Self> {
+        let number = gateway.with(|core| views::begins_reading(&mut core.view()));
         let looks = |look| asks_folder(gateway, caller, thread, look);
-        let mut found = InFolder::look(&folder, looks).await?;
+        let found = timeout(LONGEST, InFolder::look(&folder, looks)).await;
+        let mut found = found.map_err(|_| refused("reading its folder took too long"))??;
         let files = std::mem::take(&mut found.read);
         let newest = found.package();
         let name = newest.as_ref().ok().and_then(|its| its.name().ok());
-        let extension = name.map_or_else(|| named_after(&folder), |name| own_id(&name));
-        let manifest = newest.as_ref().map(|its| its.manifest.clone());
+        let manifest = newest.as_ref().ok().map(|its| its.manifest.clone());
+        let now = newest.as_ref().ok().map(Package::mark);
         let known = gateway.with(|core| {
             let mut view = core.view();
             let listed = view.index().threads.get(&thread);
             let trying = listed.and_then(|its| its.summary.trying.clone());
             let trying = trying.filter(|its| its.folder == folder);
-            let before = views::trial(&view, thread);
+            let before = views::trial(&view, thread).filter(|its| its.folder == folder);
+            let known = before.as_ref();
+            let extension = match (name, known) {
+                (Some(name), _) => own_id(&name),
+                (None, Some(known)) => known.extension.clone(),
+                (None, None) => named_after(&folder),
+            };
+            let manifest = manifest.or_else(|| known.map(|its| its.manifest.clone()));
+            let failed = known.is_some_and(|its| its.now == now && its.fails);
+            let is_newer = known.is_none_or(|its| its.read < number);
             let trial = Trial {
                 extension,
-                manifest: manifest.unwrap_or_else(|_| {
-                    let before = before.as_ref().map(|its| its.manifest.clone());
-                    before.unwrap_or_default()
-                }),
+                manifest: manifest.unwrap_or_default(),
                 since: trying.as_ref().map_or(0, |its| its.since),
+                read: number,
+                fails: failed || now.is_none(),
+                now,
                 good: before.and_then(|its| its.good),
                 folder,
             };
-            if trying.is_some() {
+            if trying.is_some() && is_newer {
                 views::tries(&mut view, thread, trial.clone());
             }
             trial
@@ -87,10 +101,11 @@ impl Found {
 
     pub async fn now(gateway: &Gateway, caller: &Caller, thread: ThreadId) -> Result<Option<Self>> {
         let trying = gateway.with(|core| {
-            let listed = core.view().index().threads.get(&thread).cloned();
-            listed.and_then(|its| its.summary.trying)
+            let view = core.view();
+            may_see_trials(&view, caller, thread)
+                .then(|| view.index().threads[&thread].summary.trying.clone())
         });
-        match trying {
+        match trying.flatten() {
             Some(trying) => {
                 let of = (thread, trying.folder);
                 Self::reads((gateway, caller), of).await.map(Some)
@@ -104,44 +119,66 @@ impl Found {
         self.trial.good.as_ref().filter(|its| !is_newest(its))
     }
 
-    fn given(&self, view: &View, package: Said<Package>, of: Of) -> Result<Given> {
+    fn given(&self, view: &View, package: Said<Package>, of: Option<Of>) -> Result<(Given, Of)> {
         let mark = package.as_ref().map(Package::mark).map_err(Clone::clone);
-        let from = mark_of(&(who_tries(&self.trial), mark));
-        let given = Given::tried(view, (self.thread, &self.trial), of)?;
+        let from = mark_of(&(who_tries(&self.trial), &mark));
+        let manifest = package.as_ref().map(|its| its.manifest.clone());
+        let manifest = manifest.unwrap_or_else(|_| self.trial.manifest.clone());
+        let of = of.unwrap_or_else(|| where_a_trial_shows(view, self.thread, &manifest));
+        let given = Given::tried_as(view, (self.thread, &self.trial), &manifest, of)?;
         let tried = Some(Tried {
             thread: self.thread,
             package,
             files: self.files.clone(),
+            manifest,
+            newest: self.trial.now.clone(),
+            is_older: mark.is_ok_and(|mark| Some(&mark) != self.trial.now.as_ref()),
         });
-        Ok(Given {
+        let given = Given {
             from,
             tried,
             ..given
-        })
+        };
+        Ok((given, of))
     }
 
     pub fn versions(&self, gateway: &Gateway) -> Result<Vec<(Given, Of)>> {
         gateway.with(|core| {
             let view = core.view();
-            let of = where_a_trial_shows(&view, self.thread, &self.trial);
             let all = [Some(self.newest.clone()), self.older().cloned().map(Ok)];
             let all = all.into_iter().flatten();
-            all.map(|its| Ok((self.given(&view, its, of)?, of)))
-                .collect()
+            all.map(|its| self.given(&view, its, None)).collect()
         })
     }
+}
 
-    pub fn is_good(&self, gateway: &Gateway) {
-        let Ok(newest) = &self.newest else { return };
-        gateway.with(|core| {
-            let mut view = core.view();
-            if views::trial(&view, self.thread).is_some_and(|now| now.since == self.trial.since) {
-                let good = Some(newest.clone());
-                let trial = self.trial.clone();
-                views::tries(&mut view, self.thread, Trial { good, ..trial });
-            }
-        });
-    }
+pub fn turned_out(gateway: &Gateway, given: &Given, works: bool) {
+    let Some(Tried {
+        thread,
+        package: Ok(package),
+        newest,
+        is_older: false,
+        ..
+    }) = &given.tried
+    else {
+        return;
+    };
+    gateway.with(|core| {
+        let mut view = core.view();
+        let Some(trial) = given.trial(&view).filter(|its| its.now == *newest) else {
+            return;
+        };
+        let good = match works {
+            true => Some(package.clone()),
+            false => trial.good.clone(),
+        };
+        let trial = Trial {
+            fails: !works,
+            good,
+            ..trial
+        };
+        views::tries(&mut view, *thread, trial);
+    });
 }
 
 pub struct Rehearsed {
@@ -171,7 +208,8 @@ async fn runs_all(
         Result::Ok(view.index().threads[&its.thread].project)
     })?;
     let runs = |of: Of| {
-        let given = gateway.with(|core| its.given(&core.view(), Ok(package.clone()), of))?;
+        let given = gateway.with(|core| its.given(&core.view(), Ok(package.clone()), Some(of)));
+        let (given, _) = given?;
         let (gateway, caller) = (gateway.clone(), caller.clone());
         let runs = Runs::loads(gateway, caller, given, Clicks::None)?;
         runs.map_err(refused)
@@ -211,9 +249,16 @@ async fn runs_all(
 
 pub async fn rehearse(gateway: &Gateway, caller: &Caller, its: &Found) -> Result<Rehearsed> {
     let mut watched = its.files.clone();
-    let ran = runs_all((gateway, caller), its, &mut watched).await?;
-    if ran.is_ok() {
-        its.is_good(gateway);
+    let runs = runs_all((gateway, caller), its, &mut watched);
+    let ran = match timeout(REHEARSED_WITHIN, runs).await {
+        Ok(Err(error)) if is_lost(&error) => return Err(error),
+        Ok(Err(error)) => Err(error.to_string()),
+        Ok(Ok(ran)) => ran,
+        Err(_) => Err("It took too long, so meh stopped it.".to_owned()),
+    };
+    let newest = gateway.with(|core| its.given(&core.view(), its.newest.clone(), None));
+    if let Ok((newest, _)) = newest {
+        turned_out(gateway, &newest, ran.is_ok());
     }
     let shown = its.newest.as_ref().ok().filter(|_| ran.is_ok());
     let shown = shown.or(its.trial.good.as_ref());
@@ -257,7 +302,7 @@ pub async fn tries_extension(
     folder: String,
 ) -> Result<extension::Tried> {
     let its = Found::reads((&gateway, &caller), (thread, folder)).await?;
-    let turn = turns(&gateway).for_a_look().await;
+    let turn = turns(&gateway).for_a_look(&its.trial.extension).await;
     let work = move || async move { rehearse(&gateway, &caller, &its).await };
     let Rehearsed { drew, watched, .. } = in_turn(turn, work).await?;
     let (drew, problem) = match drew {
@@ -293,7 +338,12 @@ pub async fn keep_tried(gateway: Gateway, caller: Caller, asked: KeepTried) -> R
     if package.mark() != mark {
         return Err(refused(CHANGED));
     }
+    let was = its.trial;
     gateway.with(|core| {
+        let now = views::trial(&core.view(), thread);
+        if now.is_none_or(|now| who_tries(&now) != who_tries(&was) || now.now != was.now) {
+            return Err(refused(CHANGED));
+        }
         core.act(&caller, Keep::ForSure, |step| {
             extensions::keep_tried(step, package)
         })

@@ -6,14 +6,18 @@ use super::{
     *,
 };
 use crate::gateway::together::for_agents;
+use meh_link::answer::FailureKind;
 use meh_link::api::{
     ask,
+    settings::Grouped,
     views::{BeingTried, ClickInPanel, Did, Inside, KeepTried, Panels},
 };
 use meh_proto::{
     extension::{CODE, MANIFEST},
     id::ClickId,
 };
+
+use std::slice::from_ref;
 
 const FOLDER: &str = "panels/toy";
 
@@ -39,6 +43,20 @@ impl Desk {
 
     async fn is_tried(&self) -> BeingTried {
         self.panels().await.tried.unwrap()
+    }
+
+    async fn clicks_as(&self, device: DeviceId, seen: &Looked) -> Did {
+        let asked = ClickInPanel {
+            thread: self.thread,
+            panel: TOY.to_owned(),
+            click: ClickId::made_at(1),
+            from: seen.from.clone(),
+            action: json!({"does": "keeps"}),
+            at: None,
+        };
+        let by = self.gateway.lets_in(device, &[Scope::Operate]).unwrap();
+        let clicked = click_in_panel(self.gateway.clone(), by, asked);
+        meh_testing::soon(clicked).await.unwrap().did
     }
 
     async fn keeps_it(&self, mark: String) -> Result<()> {
@@ -83,11 +101,14 @@ async fn what_is_tried_takes_the_place_of_the_kept_one_and_follows_its_files() {
     let by = || desk.on_the_laptop();
     let tabs = desk.the_tabs(by(), None).await;
     let on_screen = [desk.panel(TOY, &looked), tabs];
-    let waited = desk.begins(by(), &on_screen);
+    let waits = on_screen
+        .each_ref()
+        .map(|its| desk.begins(by(), from_ref(its)));
     meh_testing::comes_to_rest().await;
     desk.writes(&shows("Two"));
-    let waited = meh_testing::soon(waited).await.unwrap().unwrap();
-    assert!(!waited.is_empty());
+    for waited in waits {
+        assert_eq!(meh_testing::soon(waited).await.unwrap().unwrap(), [0]);
+    }
     assert_eq!(desk.says().await, "Two");
 
     desk.goes_on([EventKind::Trying {
@@ -116,18 +137,84 @@ async fn the_last_one_that_worked_stays_while_a_newer_one_fails() {
         assert_eq!(is.is.unwrap().mark, shows("One").mark());
         let looked = desk.looks().await.unwrap();
         assert_eq!(says(looked.clone()), "One");
-        let asked = ClickInPanel {
-            thread: desk.thread,
-            panel: TOY.to_owned(),
-            click: ClickId::made_at(1),
-            from: looked.from,
-            action: json!({"does": "keeps"}),
-            at: None,
-        };
-        let by = desk.gateway.lets_in(desk.laptop.id, &[Scope::Operate]);
-        let clicked = click_in_panel(desk.gateway.clone(), by.unwrap(), asked);
-        assert_eq!(clicked.await.unwrap().did, Did::DONE);
+        let on_screen = desk.panel(TOY, &looked);
+        assert!(
+            desk.still_waits(desk.on_the_laptop(), from_ref(&on_screen))
+                .await
+        );
+        assert_eq!(desk.clicks_as(desk.laptop.id, &looked).await, Did::DONE);
     }
+}
+
+#[tokio::test]
+async fn a_newer_one_that_works_ends_the_buttons_of_the_one_before() {
+    let desk = Desk::with(shows("Kept"));
+    desk.tries(&shows("One"));
+    assert_eq!(desk.is_tried().await.problem, None);
+    let one = desk.looks().await.unwrap();
+    desk.writes(&shows("Two"));
+    assert_eq!(desk.clicks_as(desk.laptop.id, &one).await, Did::Changed);
+    assert_eq!(desk.says().await, "Two");
+    assert_eq!(desk.clicks_as(desk.laptop.id, &one).await, Did::Changed);
+    desk.writes(&broken());
+    assert_eq!(desk.says().await, "Two", "it worked when somebody looked");
+    assert_eq!(desk.clicks_as(desk.laptop.id, &one).await, Did::Changed);
+    let summary = &desk.gateway.index().threads[&desk.thread].summary;
+    assert!(summary.notes.is_empty());
+}
+
+#[tokio::test]
+async fn one_that_breaks_stays_what_it_was_whatever_its_folder_or_kind() {
+    let desk = Desk::with(shows("Kept"));
+    let folder = "panels/different";
+    let writes = |package: &Package| {
+        desk.has(&format!("{folder}/{MANIFEST}"), &package.manifest);
+        desk.has(&format!("{folder}/{CODE}"), &package.code);
+    };
+    writes(&shows("One"));
+    desk.goes_on([EventKind::Trying {
+        folder: Some(folder.to_owned()),
+        agreed: None,
+    }]);
+    assert_eq!(desk.is_tried().await.problem, None);
+    let mut only_a_page = broken();
+    let its = json!({"api": 3, "page": {"name": "All", "icon": "box"}});
+    let manifest = json!({"name": "toy", "description": "", "extensions": {"tools.meh": its}});
+    only_a_page.manifest = manifest.to_string().into();
+    for worse in [Package::new("{", ""), only_a_page] {
+        writes(&worse);
+        let is = desk.is_tried().await;
+        assert!(is.problem.is_some());
+        assert_eq!(is.extension, TOY);
+        let looked = desk.looks().await.unwrap();
+        assert_eq!(says(looked.clone()), "One");
+        let on_screen = desk.panel(TOY, &looked);
+        assert!(desk.still_waits(desk.on_the_laptop(), &[on_screen]).await);
+    }
+}
+
+#[tokio::test]
+async fn a_phone_sees_and_does_nothing_with_one_that_is_tried() {
+    let desk = Desk::with(shows("Kept"));
+    let phone = || desk.on_the_phone();
+    let kept = desk.looks_by(phone(), TOY, Value::Null).await.unwrap();
+    let tabs = desk.the_tabs(phone(), None).await;
+    desk.tries(&shows("One"));
+    let tried = desk.looks().await.unwrap();
+    assert_eq!(says(tried.clone()), "One");
+    let (thread, only) = (desk.thread, None);
+    let panels = get_panels(desk.gateway.clone(), phone(), GetPanels { thread, only });
+    let panels = meh_testing::soon(panels).await.unwrap();
+    assert!(panels.tried.is_none());
+    assert!(panels.tabs.iter().any(|tab| tab.id == TOY));
+    let now = desk.looks_by(phone(), TOY, Value::Null).await.unwrap();
+    assert_eq!(now, kept);
+    let on_screen = [desk.panel(TOY, &kept), tabs];
+    assert!(desk.still_waits(phone(), &on_screen).await);
+    assert_eq!(desk.clicks_as(desk.phone, &tried).await, Did::Changed);
+    assert_eq!(desk.clicks_as(desk.phone, &kept).await, Did::DONE);
+    let notes = &desk.gateway.index().threads[&desk.thread].summary.notes;
+    assert_eq!(notes.get(TOY), Some(&json!("Kept")));
 }
 
 #[tokio::test]
@@ -164,6 +251,27 @@ async fn an_agent_hears_what_it_drew_or_what_is_wrong_with_no_app_open() {
     for asked in asks {
         let answer = for_agents::answers(gateway, elses.id, asked).await;
         assert!(answer.unwrap_err().words.contains("its own threads"));
+    }
+    let project = gateway.index().threads[&thread].project;
+    for (of, group) in [
+        (Grouped::Project(project), "work"),
+        (Grouped::Device(desk.worker.0), "home"),
+    ] {
+        let group = Some(group.to_owned());
+        gateway.set(Change::Group { of, group }).unwrap();
+    }
+    let panel = TOY.to_owned();
+    let asks = [
+        ask::TryExtension {
+            thread,
+            folder: FOLDER.to_owned(),
+        }
+        .into(),
+        ask::ReadPanel { thread, panel }.into(),
+    ];
+    for asked in asks {
+        let answer = for_agents::answers(gateway, desk.worker.0, asked).await;
+        assert_eq!(answer.unwrap_err().kind, FailureKind::NoThread);
     }
 }
 

@@ -4,7 +4,7 @@ mod pages;
 mod tests;
 mod writing;
 
-pub use clicks::{State, chooses, may_choose};
+pub use clicks::{State, begins, chooses, may_choose};
 pub use writing::write;
 
 use super::sign_ins;
@@ -35,7 +35,7 @@ pub fn refused(why: impl Into<String>) -> GatewayError {
     GatewayError::Worker(why.into().into())
 }
 
-fn changed_meanwhile() -> GatewayError {
+pub fn changed_meanwhile() -> GatewayError {
     refused("that changed meanwhile. Look again")
 }
 

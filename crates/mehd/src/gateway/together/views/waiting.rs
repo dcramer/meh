@@ -62,7 +62,7 @@ impl Waits {
         if self.files.as_ref().is_some_and(|files| files.has_changed()) {
             return Is::Different;
         }
-        match gateway.with(|core| now(&core.view(), caller, &self.what)) {
+        match gateway.with(|core| now(&core.view(), caller, &self.what, was)) {
             Ok(now) if now.given != was.now.given => Is::Different,
             Ok(now) if now.seq != was.now.seq => Is::WorkedOn,
             Ok(_) => Is::Same,
@@ -100,8 +100,12 @@ fn watch(gateway: &Gateway, what: &What, was: &RestsOn) -> Option<Arc<Watch>> {
 }
 
 async fn hears(news: &mut Receiver<Heard>) {
-    if matches!(news.recv().await, Err(RecvError::Closed)) {
-        pending::<()>().await;
+    loop {
+        match news.recv().await {
+            Ok((_, News::Load { .. })) => {}
+            Err(RecvError::Closed) => pending().await,
+            Ok(_) | Err(RecvError::Lagged(_)) => break,
+        }
     }
     sleep(SETTLES_FOR).await;
     *news = news.resubscribe();

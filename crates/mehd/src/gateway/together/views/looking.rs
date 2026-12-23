@@ -1,7 +1,7 @@
 use super::{
     given::{About, Given, Of, is_mehs, now_of_mehs, tabs},
     host::{Clicks, Host, Trail, is_lost},
-    trying::{Found, Rehearsed, rehearse},
+    trying::{Found, Rehearsed, rehearse, turned_out},
 };
 use crate::gateway::{
     Gateway, Result,
@@ -17,7 +17,10 @@ use meh_link::{
     answer::read,
     api::{
         Scope, for_thread, order,
-        views::{GetPanels, LookAtPage, LookAtPanel, LookAtSettings, Looked, Panels, Saw, mark_of},
+        views::{
+            BeingTried, GetPanels, LookAtPage, LookAtPanel, LookAtSettings, Looked, Panels, Saw,
+            mark_of,
+        },
     },
 };
 use meh_proto::{
@@ -29,10 +32,15 @@ use meh_proto::{
 };
 use serde::Serialize;
 use serde_json::Value;
-use std::{future::Future, sync::Mutex, time::Duration};
-use tokio::{runtime::Handle, sync::oneshot, time::timeout};
+use std::{
+    future::Future,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::{runtime::Handle, sync::oneshot, task::JoinSet, time::timeout};
 
-const LONGEST: Duration = Duration::from_secs(30);
+pub const LONGEST: Duration = Duration::from_secs(30);
+const GLANCES_WITHIN: Duration = Duration::from_secs(10);
 const ORDER: [&str; 5] = [
     "changes",
     PULL_REQUEST_PANEL,
@@ -90,7 +98,8 @@ impl Runs {
         given: Given,
         clicks: Clicks,
     ) -> Result<std::result::Result<Self, String>> {
-        let it = match gateway.with(|core| given.it(&core.view()))? {
+        let package = gateway.with(|core| given.package(&core.view()))?;
+        let it = match package.and_then(|package| given.loads(&package)) {
             Ok(it) => it,
             Err(why) => return Ok(Err(why)),
         };
@@ -191,10 +200,11 @@ async fn looks(
         let looked = looks_at(
             (gateway.clone(), caller.clone()),
             asked.clone(),
-            (given, of),
+            (given.clone(), of),
             at.clone(),
         );
         let looked = looked.await?;
+        turned_out(&gateway, &given, matches!(looked.is, Saw::View(_)));
         match looked.is {
             Saw::View(_) => return Ok(looked),
             Saw::Failed(_) => failed.get_or_insert(looked),
@@ -212,7 +222,10 @@ async fn looks_at(
     let its = (gateway.clone(), given.clone());
     let work = move || async move {
         let given = its.1.mark();
-        let files = its.1.tried.as_ref().map(|its| its.files.clone());
+        let (files, tried_as) = match &its.1.tried {
+            Some(its) => (its.files.clone(), Some(its.manifest.clone())),
+            None => (vec![], None),
+        };
         let Ran { said, mut trail } = match Runs::loads(its.0, caller, its.1, Clicks::None)? {
             Ok(runs) => runs.draws(of, at).await?,
             Err(why) => Ran {
@@ -220,15 +233,16 @@ async fn looks_at(
                 trail: Trail::default(),
             },
         };
-        trail.watched.extend(files.unwrap_or_default());
+        trail.watched.extend(files);
         let as_of = mark_of(&(asked, &given, &trail.watched, trail.read));
         let rests_on = RestsOn {
             now: Now { given, seq: None },
             watched: trail.watched,
+            tried_as,
         };
         Ok((said, rests_on, as_of))
     };
-    let turn = turns(&gateway).for_a_look().await;
+    let turn = turns(&gateway).for_a_look(&given.id).await;
     let (said, rests_on, as_of) = in_turn(turn, work).await?;
     gateway.with(|core| {
         let mut view = core.view();
@@ -289,7 +303,7 @@ async fn looks_at_mehs(
     let as_of = mark_of(&(thread, panel, &view));
     let rests_on = RestsOn {
         now,
-        watched: vec![],
+        ..RestsOn::default()
     };
     gateway.with(|core| views::knows(&mut core.view(), &as_of, rests_on));
     Ok(Looked {
@@ -334,12 +348,19 @@ pub fn line(it: Said) -> Glance {
 struct Glanced {
     tab: Tab,
     watched: Vec<Watched>,
+    tried: Option<BeingTried>,
 }
 
 async fn glances_at(gateway: Gateway, caller: Caller, given: Given) -> Result<Glanced> {
     let runs = Runs::loads(gateway, caller, given, Clicks::None)?;
     let runs = runs.map_err(refused)?;
-    let Ran { said, trail } = runs.glances().await?;
+    let Ran { said, trail } = match timeout(GLANCES_WITHIN, runs.glances()).await {
+        Ok(ran) => ran?,
+        Err(_) => Ran {
+            said: Err("it took too long".to_owned()),
+            trail: runs.left()?,
+        },
+    };
     let glance = said.unwrap_or_else(|why| {
         tracing::warn!(meh.panel = runs.given.id, "couldn't glance: {why}");
         None
@@ -353,8 +374,42 @@ async fn glances_at(gateway: Gateway, caller: Caller, given: Given) -> Result<Gl
         glance: glance.map(line),
         ..Tab::default()
     };
-    let watched = trail.watched;
-    Ok(Glanced { tab, watched })
+    Ok(Glanced {
+        tab,
+        watched: trail.watched,
+        tried: None,
+    })
+}
+
+async fn glances_or_rehearses(
+    gateway: Gateway,
+    caller: Caller,
+    given: Given,
+    found: Option<Arc<Found>>,
+) -> Result<Option<Glanced>> {
+    let turn = turns(&gateway).for_a_look(&given.id).await;
+    let id = given.id.clone();
+    let work = move || async move {
+        let Some(found) = found else {
+            return glances_at(gateway, caller, given).await;
+        };
+        let Rehearsed {
+            tab, is, watched, ..
+        } = rehearse(&gateway, &caller, &found).await?;
+        Ok(Glanced {
+            tab,
+            watched,
+            tried: Some(is),
+        })
+    };
+    match in_turn(turn, work).await {
+        Ok(glanced) => Ok(Some(glanced)),
+        Err(error) if is_lost(&error) => Err(error),
+        Err(error) => {
+            tracing::warn!(meh.panel = id, "couldn't glance: {error}");
+            Ok(None)
+        }
+    }
 }
 
 async fn mehs_tabs(gateway: &Gateway, caller: &Caller, asked: &GetPanels) -> Result<Vec<Tab>> {
@@ -364,6 +419,14 @@ async fn mehs_tabs(gateway: &Gateway, caller: &Caller, asked: &GetPanels) -> Res
     let mut tabs = read::<for_thread::Panels>(told)?;
     tabs.retain(|tab| asked.only.as_ref().is_none_or(|only| *only == tab.id));
     Ok(tabs)
+}
+
+fn its_tabs(now: Now, watched: Vec<Watched>) -> RestsOn {
+    RestsOn {
+        now,
+        watched,
+        tried_as: None,
+    }
 }
 
 pub async fn get_panels(gateway: Gateway, caller: Caller, asked: GetPanels) -> Result<Panels> {
@@ -380,7 +443,7 @@ pub async fn get_panels(gateway: Gateway, caller: Caller, asked: GetPanels) -> R
     if its.is_away {
         let as_of = mark_of(&(&asked, &its.now.given));
         let (now, watched) = (its.now, vec![]);
-        gateway.with(|core| views::knows(&mut core.view(), &as_of, RestsOn { now, watched }));
+        gateway.with(|core| views::knows(&mut core.view(), &as_of, its_tabs(now, watched)));
         return Ok(Panels {
             tabs: vec![],
             is_away: true,
@@ -392,40 +455,34 @@ pub async fn get_panels(gateway: Gateway, caller: Caller, asked: GetPanels) -> R
         true => mehs_tabs(&gateway, &caller, &asked).await?,
         false => vec![],
     };
-    let runs = (gateway.clone(), caller);
-    let work = move || async move {
-        let mut all = vec![];
-        let mut is_tried = None;
-        for given in its.given {
-            if let Some(found) = tried.as_ref().filter(|_| given.tried.is_some()) {
-                let Rehearsed {
-                    tab, is, watched, ..
-                } = rehearse(&runs.0, &runs.1, found).await?;
-                all.push(Glanced { tab, watched });
-                is_tried = Some(is);
-                continue;
-            }
-            let id = given.id.clone();
-            match glances_at(runs.0.clone(), runs.1.clone(), given).await {
-                Ok(glanced) => all.push(glanced),
-                Err(error) if is_lost(&error) => return Err(error),
-                Err(error) => tracing::warn!(meh.panel = id, "couldn't glance: {error}"),
-            }
-        }
-        Ok((all, is_tried))
-    };
-    let turn = turns(&gateway).for_a_look().await;
-    let (glanced, tried) = in_turn(turn, work).await?;
-    let mut watched = vec![];
-    for its in glanced {
+    let found = tried.map(Arc::new);
+    let mut all = JoinSet::new();
+    for (at, given) in its.given.into_iter().enumerate() {
+        let found = found.clone().filter(|_| given.tried.is_some());
+        let (gateway, caller, of) = (gateway.clone(), caller.clone(), Of::Thread(thread));
+        all.spawn(async move {
+            let its = (gateway.clone(), given.clone());
+            let glanced = glances_or_rehearses(gateway, caller, given, found).await?;
+            let is_still = its.0.with(|core| its.1.is_still(&core.view(), of));
+            Result::Ok(glanced.filter(|_| is_still).map(|glanced| (at, glanced)))
+        });
+    }
+    let mut glanced = vec![];
+    while let Some(one) = all.join_next().await {
+        glanced.extend(one.map_err(|error| refused(error.to_string()))??);
+    }
+    glanced.sort_by_key(|(at, _)| *at);
+    let (mut watched, mut tried) = (vec![], None);
+    for (_, its) in glanced {
         watched.extend(its.watched);
         tabs.push(its.tab);
+        tried = tried.or(its.tried);
     }
     let place = |tab: &Tab| ORDER.iter().position(|id| *id == tab.id);
     tabs.sort_by_key(|tab| place(tab).unwrap_or(ORDER.len()));
     let as_of = mark_of(&(&asked, &its.now.given, &tabs, &tried, &watched));
     let now = its.now;
-    gateway.with(|core| views::knows(&mut core.view(), &as_of, RestsOn { now, watched }));
+    gateway.with(|core| views::knows(&mut core.view(), &as_of, its_tabs(now, watched)));
     Ok(Panels {
         tabs,
         is_away: false,

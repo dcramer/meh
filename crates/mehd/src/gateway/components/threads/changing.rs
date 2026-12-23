@@ -107,11 +107,20 @@ pub fn waits_with(view: &View, thread: ThreadId, change: &Changed) -> bool {
 }
 
 pub fn changes(step: &mut Step, thread: ThreadId, changed: Changed) -> Result<Option<Turned>> {
-    let before = step.index().threads.get(&thread);
-    let before = before.ok_or(GatewayError::NoThread)?.clone();
-    let mut now = before.clone();
+    changes_after(step, None, thread, changed)
+}
+
+pub fn changes_after(
+    step: &mut Step,
+    earlier: Option<Turned>,
+    thread: ThreadId,
+    changed: Changed,
+) -> Result<Option<Turned>> {
+    let listed = step.index().threads.get(&thread);
+    let listed = listed.ok_or(GatewayError::NoThread)?;
+    let mut now = earlier.as_ref().map_or(listed, |its| &its.now).clone();
     if !changed.shows(&mut now) {
-        return Ok(None);
+        return Ok(earlier);
     }
     let mut others = known(step, thread);
     others.retain(|its| !changed.is_instead_of(its));
@@ -122,7 +131,7 @@ pub fn changes(step: &mut Step, thread: ThreadId, changed: Changed) -> Result<Op
     put(step, thread, now.clone())?;
     Ok(Some(Turned {
         thread,
-        before: Some(before),
+        before: Some(listed.clone()),
         now,
     }))
 }

@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     future::Future,
-    sync::{Arc, Weak},
+    sync::{Arc, Mutex, Weak},
 };
 use tokio::{
     sync::{OwnedSemaphorePermit, Semaphore, watch},
@@ -27,6 +27,7 @@ use tokio::{
 
 const AT_ONCE: usize = 4;
 const LEFT_FOR_CLICKS: usize = 1;
+const LOOKS_FOR_EACH: usize = 2;
 const MOST_KNOWN: usize = 1024;
 const MOST_TRIED: usize = 32;
 const MOST_RECEIPTS: usize = 4096;
@@ -42,6 +43,7 @@ pub struct Now {
 pub struct RestsOn {
     pub now: Now,
     pub watched: Vec<Watched>,
+    pub tried_as: Option<Arc<str>>,
 }
 
 pub struct Watch {
@@ -85,6 +87,7 @@ pub struct Receipt {
 pub struct Turns {
     all: Arc<Semaphore>,
     looks: Arc<Semaphore>,
+    each: Arc<Mutex<BTreeMap<String, Weak<Semaphore>>>>,
 }
 
 impl Default for Turns {
@@ -92,21 +95,34 @@ impl Default for Turns {
         Self {
             all: Arc::new(Semaphore::new(AT_ONCE)),
             looks: Arc::new(Semaphore::new(AT_ONCE - LEFT_FOR_CLICKS)),
+            each: Arc::default(),
         }
     }
 }
 
 pub struct Turn {
     _its: OwnedSemaphorePermit,
-    _as_a_look: Option<OwnedSemaphorePermit>,
+    _as_a_look: Option<[OwnedSemaphorePermit; 2]>,
 }
 
 impl Turns {
-    pub async fn for_a_look(self) -> Option<Turn> {
+    fn of(&self, extension: &str) -> Arc<Semaphore> {
+        let mut each = self.each.lock().unwrap();
+        each.retain(|_, its| its.strong_count() > 0);
+        let known = each.get(extension).and_then(Weak::upgrade);
+        known.unwrap_or_else(|| {
+            let its = Arc::new(Semaphore::new(LOOKS_FOR_EACH));
+            each.insert(extension.to_owned(), Arc::downgrade(&its));
+            its
+        })
+    }
+
+    pub async fn for_a_look(self, extension: &str) -> Option<Turn> {
+        let as_its = self.of(extension).acquire_owned().await.ok()?;
         let as_a_look = self.looks.acquire_owned().await.ok()?;
         Some(Turn {
             _its: self.all.acquire_owned().await.ok()?,
-            _as_a_look: Some(as_a_look),
+            _as_a_look: Some([as_its, as_a_look]),
         })
     }
 
@@ -124,6 +140,9 @@ pub struct Trial {
     pub manifest: Arc<str>,
     pub folder: String,
     pub since: u64,
+    pub read: u64,
+    pub now: Option<String>,
+    pub fails: bool,
     pub good: Option<Package>,
 }
 
@@ -134,6 +153,7 @@ pub struct State {
     receipts: BTreeMap<ClickId, Receipt>,
     watches: BTreeMap<(ThreadId, String), Weak<Watch>>,
     trials: BTreeMap<ThreadId, Trial>,
+    reads: u64,
     known: HashMap<String, Arc<RestsOn>>,
     oldest: VecDeque<String>,
 }
@@ -168,6 +188,12 @@ pub fn trial(view: &View, thread: ThreadId) -> Option<Trial> {
     let trying = view.index().threads.get(&thread)?.summary.trying.as_ref()?;
     let is_it = (&trying.folder, trying.since) == (&its.folder, its.since);
     is_it.then(|| its.clone())
+}
+
+pub fn begins_reading(view: &mut View) -> u64 {
+    let mine = view.mine_mut::<State>();
+    mine.reads += 1;
+    mine.reads
 }
 
 pub fn tries(view: &mut View, thread: ThreadId, its: Trial) {
@@ -236,6 +262,12 @@ pub fn keeps(step: &mut Step, click: ClickId, its: Receipt) -> Result<()> {
     Ok(())
 }
 
+pub fn forgets(step: &mut Step, click: ClickId) -> Result<()> {
+    keep(step.tx(), KeptKind::Click, &click, None::<&()>)?;
+    step.change(move |state: &mut State| drop(state.receipts.remove(&click)));
+    Ok(())
+}
+
 fn whose(step: &Step, device: DeviceId) -> Vec<(ClickId, Receipt)> {
     let all = step.mine::<State>().receipts.iter();
     let its = all.filter(|(_, its)| its.by == device);
@@ -244,8 +276,7 @@ fn whose(step: &Step, device: DeviceId) -> Vec<(ClickId, Receipt)> {
 
 pub fn forget_device(step: &mut Step, device: DeviceId) -> Result<()> {
     for (click, _) in whose(step, device) {
-        keep(step.tx(), KeptKind::Click, &click, None::<&()>)?;
-        step.change(move |state: &mut State| drop(state.receipts.remove(&click)));
+        forgets(step, click)?;
     }
     Ok(())
 }

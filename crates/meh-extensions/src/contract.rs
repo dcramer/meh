@@ -7,7 +7,10 @@ use proptest::{
     test_runner::{Config, RngSeed},
 };
 use serde_json::{Map, json};
-use std::cell::RefCell;
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+};
 
 const PARTS: [&str; 22] = [
     "column",
@@ -38,12 +41,29 @@ const FIELDS: [&str; 26] = [
     "open", "thread", "url", "path", "line", "head", "boxes", "ask", "confirm", "counts", "find",
     "options", "value", "code", "up", "detail",
 ];
-const METHODS: [&str; 10] = [
-    "changes", "diff", "list", "read", "find", "branch", "send", "start", "keep", "choose",
+const METHODS: [&str; 16] = [
+    "changes",
+    "diff",
+    "list",
+    "read",
+    "branch",
+    "subthreads",
+    "send",
+    "start",
+    "keep",
+    "choose",
+    "threads",
+    "get",
+    "post",
+    "send_threads_to",
+    "find",
+    "ask",
 ];
 
 fn alike(cases: u32) -> Config {
     let usual = Config::default();
+    let asked = std::env::var_os("PROPTEST_CASES").map(|_| usual.cases);
+    let cases = asked.unwrap_or(cases);
     let rng_seed = match usual.rng_seed {
         RngSeed::Random => RngSeed::Fixed(515),
         chosen @ RngSeed::Fixed(_) => chosen,
@@ -203,43 +223,140 @@ fn whatever_it_returns_a_client_can_show_or_is_told_why_not() {
     assert!(shown.into_inner() > 300, "too few of them could be shown");
 }
 
+struct Needs {
+    scope: Option<&'static str>,
+    only_in: &'static [&'static str],
+}
+
+fn needs(ask: &Ask) -> Needs {
+    const BESIDE: &[&str] = &["glance", "panel", "act", "click"];
+    const CLICKED: &[&str] = &["act", "click"];
+    let (scope, only_in): (_, &[_]) = match ask {
+        Ask::Look(Look::Read { .. } | Look::List { .. }) => (Some("read"), BESIDE),
+        Ask::Look(Look::Changes | Look::Diff { .. }) => (Some("changes"), BESIDE),
+        Ask::Look(Look::Branch) => (None, BESIDE),
+        Ask::Look(Look::Find { .. }) => (None, &[]),
+        Ask::List(List::Subthreads) => (Some("threads"), &["panel", "act", "click"]),
+        Ask::List(List::Threads) => (Some("threads"), &["page"]),
+        Ask::Say(Say::Send { .. } | Say::Start { .. }) => (Some("say"), CLICKED),
+        Ask::Say(Say::Keep { .. } | Say::Choose { .. }) => (None, CLICKED),
+        Ask::Account(OfAccount::Get { .. }) => (None, &["settings", "page_of_account"]),
+        Ask::Account(OfAccount::Post { .. }) => (Some("settings_writes"), &["click_in_settings"]),
+        Ask::Account(OfAccount::SendThreadsTo { .. }) => {
+            (Some("sends_threads"), &["click_in_settings"])
+        }
+    };
+    Needs { scope, only_in }
+}
+
+fn that_may(has: &BTreeSet<&str>, page_of: &str) -> Extension {
+    let scopes = ["read", "changes", "threads", "say"].map(|name| (name, has.contains(name)));
+    let manifest = json!({"name": "toy", "description": "", "extensions": {"tools.meh": {
+        "api": 3,
+        "panel": {"name": "Toy", "icon": "box"},
+        "page": {"name": "Toy", "icon": "box", "of": page_of},
+        "settings": true,
+        "settings_writes": has.contains("settings_writes"),
+        "sends_threads": has.contains("sends_threads"),
+        "scopes": BTreeMap::from(scopes),
+        "account": {
+            "authorize": "https://acme.dev/authorize",
+            "token": "https://acme.dev/token",
+            "client": "c1",
+            "hosts": {"acme.dev": "Bearer"},
+        },
+    }}});
+    let code = "import { extension, ui } from \"meh\";
+        const does = (its, { does, about }) => its[does](...about);
+        const shows = async (its, at) => ui.text(`${await does(its, at)}`);
+        export default extension({
+            panel: (thread, at) => at ? shows(thread, at) : ui.text(\"\"),
+            glance: (thread) => does(thread, JSON.parse(thread.title)),
+            page: shows,
+            settings: shows,
+            actions: { go: does },
+            settings_actions: { go: does },
+        });";
+    Extension::read(&Package::new(manifest.to_string(), code)).unwrap()
+}
+
 #[test]
 fn whatever_it_asks_for_only_what_it_may_gets_through() {
-    let scopes = ["read", "changes", "threads", "say"];
-    let code =
-        "async panel(thread, at) { return ui.text(`${await thread[at.does](...at.about)}`); },
-        actions: { go: (thread, about) => thread[about.does](...about.about) }";
-    let through = RefCell::new(0);
-    proptest!(alike(256), |(
-        has in vec(any::<bool>(), scopes.len()),
+    const SCOPES: [&str; 6] = [
+        "read",
+        "changes",
+        "threads",
+        "say",
+        "settings_writes",
+        "sends_threads",
+    ];
+    const CALLS: [&str; 8] = [
+        "glance",
+        "panel",
+        "act",
+        "click",
+        "page",
+        "page_of_account",
+        "settings",
+        "click_in_settings",
+    ];
+    let through = RefCell::new(BTreeSet::new());
+    proptest!(alike(1024), |(
+        has in vec(any::<bool>(), SCOPES.len()),
         does in select(METHODS.to_vec()),
         about in vec(anything(), 0..3),
-        is_a_click in any::<bool>(),
+        call in select(CALLS.to_vec()),
     )| {
-        let its: Map<_, _> = scopes.iter().zip(has).map(|(name, on)| ((*name).to_owned(), on.into())).collect();
-        let it = made(&its.into(), code);
+        let has: BTreeSet<_> = SCOPES.into_iter().zip(has).filter(|(_, on)| *on).map(|(name, _)| name).collect();
+        let it = that_may(&has, if call == "page_of_account" { "account" } else { "project" });
         let asked = RefCell::new(vec![]);
         let host = |ask: Ask| {
             asked.borrow_mut().push(ask);
-            async { Ok(Value::Null) }
+            async { Ok(json!({"status": 200, "json": 1, "requests": 1})) }
         };
         let its = json!({"does": does, "about": about});
-        let call = match is_a_click {
-            true => Call::Act { does: "go".to_owned(), about: its, at: json!({"does": "nope", "about": []}) },
-            false => Call::Panel { at: its },
-        };
-        is_fit_to_show(&now(it.panel(&thread(), &call, host)));
+        let thread = Thread { title: its.to_string(), ..thread() };
+        let go = "go".to_owned();
+        now(async {
+            let at = Value::Null;
+            match call {
+                "glance" => drop(it.glance(&thread, host).await),
+                "panel" => is_fit_to_show(&it.panel(&thread, &Call::Panel { at: its }, host).await),
+                "act" => is_fit_to_show(&it.panel(&thread, &Call::Act { does: go, about: its, at }, host).await),
+                "click" => drop(it.click(&thread, (go, its), host).await),
+                "page" => is_fit_to_show(&it.page(&project(), its, host).await),
+                "page_of_account" => is_fit_to_show(&it.page_of_account(&in_account(), its, host).await),
+                "settings" => drop(it.settings(&in_account(), Some(its), host).await),
+                _ => drop(it.click_in_settings(&in_account(), go, Some(its), host).await),
+            }
+        });
         for ask in asked.into_inner() {
-            *through.borrow_mut() += 1;
-            prop_assert!(ask.is_allowed(&it.is), "{ask:?}");
-            prop_assert!(ask.is_for(&call), "{ask:?}");
-            prop_assert!(is_a_click || !matches!(ask, Ask::Say(_)), "{ask:?}");
+            let Needs { scope, only_in } = needs(&ask);
+            prop_assert!(scope.is_none_or(|scope| has.contains(scope)), "{ask:?} with {has:?}");
+            prop_assert!(only_in.contains(&call), "{ask:?} in {call}");
+            through.borrow_mut().insert(call);
         }
     });
-    assert!(
-        through.into_inner() > 20,
-        "too few of them asked for something"
-    );
+    let through = through.into_inner();
+    assert_eq!(through, CALLS.into(), "each may ask for something");
+}
+
+fn project() -> Project {
+    Project {
+        id: ProjectId::made_at(1),
+        name: "calc".into(),
+    }
+}
+
+fn in_account() -> InAccount {
+    InAccount {
+        sign_in: "1".into(),
+        account: Account {
+            signed_in: true,
+            user_id: Some("7".into()),
+        },
+        sends_to: None,
+    }
 }
 
 #[test]
@@ -255,18 +372,12 @@ fn ours_answer_whatever_they_are_told_and_work_afterwards() {
         accounts.collect::<Vec<_>>(),
     );
     assert!(panels.len() >= 2 && !pages.is_empty() && !accounts.is_empty());
-    let project = Project {
-        id: ProjectId::made_at(1),
-        name: "calc".into(),
-    };
-    let its = InAccount {
-        sign_in: "1".into(),
-        account: Account {
-            signed_in: true,
-            user_id: Some("7".into()),
-        },
-        sends_to: None,
-    };
+    let (project, its) = (project(), in_account());
+    let account_pages = all
+        .iter()
+        .filter(|it| it.is.page_of_its_account().is_some());
+    let account_pages: Vec<_> = account_pages.collect();
+    assert!(!account_pages.is_empty());
     proptest!(alike(96), |(at in anything(), says in vec(prop::result::maybe_err(anything(), Just(())), 1..6))| {
         let next = RefCell::new(says.into_iter().map(|its| its.map_err(|()| "no luck".to_owned())).cycle());
         let host = |ask: Ask| {
@@ -286,6 +397,9 @@ fn ours_answer_whatever_they_are_told_and_work_afterwards() {
         for it in &pages {
             is_fit_to_show(&now(it.page(&project, at.clone(), host)));
         }
+        for it in &account_pages {
+            is_fit_to_show(&now(it.page_of_account(&its, at.clone(), host)));
+        }
         for it in &accounts {
             let up = Value::Null;
             let view = now(it.settings(&its, Some(at.clone()), host));
@@ -302,5 +416,13 @@ fn ours_answer_whatever_they_are_told_and_work_afterwards() {
         let call = Call::Panel { at: Value::Null };
         let drawn = now(it.panel(&thread(), &call, empty));
         assert!(drawn.is_ok(), "{}: {drawn:?}", it.id);
+    }
+    for it in pages {
+        let drawn = now(it.page(&project, Value::Null, empty));
+        assert!(drawn.is_ok(), "{}: {drawn:?}", it.id);
+    }
+    for it in accounts {
+        let signed_out = now(it.settings(&InAccount::default(), None, empty));
+        assert!(signed_out.is_ok(), "{}: {signed_out:?}", it.id);
     }
 }

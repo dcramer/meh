@@ -156,15 +156,19 @@ struct Slow {
 impl Slow {
     fn routes(&self) -> Routes {
         let slow = self.clone();
-        Routes::default().on(move |_, _, _: GetUsage| {
-            let slow = slow.clone();
-            async move {
-                slow.began.notify_one();
-                slow.goes_on.notified().await;
-                slow.done.fetch_add(1, Ordering::SeqCst);
-                Ok(UsageKept::default())
-            }
-        })
+        Routes::default().on(move |_, _, _: GetUsage| slow.clone().answers())
+    }
+
+    fn while_wanted(&self) -> Routes {
+        let slow = self.clone();
+        Routes::default().while_wanted(move |_, _, _: GetUsage| slow.clone().answers())
+    }
+
+    async fn answers(self) -> Result<UsageKept> {
+        self.began.notify_one();
+        self.goes_on.notified().await;
+        self.done.fetch_add(1, Ordering::SeqCst);
+        Ok(UsageKept::default())
     }
 
     async fn is_done(&self) {
@@ -185,6 +189,23 @@ async fn it_goes_on_when_the_caller_hangs_up() {
     asking.abort();
     assert!(asking.await.unwrap_err().is_cancelled());
     slow.is_done().await;
+}
+
+#[tokio::test]
+async fn what_only_shows_something_ends_when_the_caller_hangs_up() {
+    let bench = Bench::new();
+    joins(&bench, DeviceKind::Phone);
+    let slow = Slow::default();
+    let mut router = only(&bench, slow.while_wanted());
+    let asking = tokio::spawn(router.call(asks("GET", "/v2/usage?since=1", "")));
+    meh_testing::soon(slow.began.notified()).await;
+    drop(router);
+    let held = || Arc::strong_count(&slow.done);
+    let before = held();
+    asking.abort();
+    assert!(asking.await.unwrap_err().is_cancelled());
+    meh_testing::until(async || held(), |now| *now < before).await;
+    assert_eq!(slow.done.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]

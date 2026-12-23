@@ -1,5 +1,8 @@
 use crate::desk::Desk;
-use meh_link::api::{ask, views::Inside};
+use meh_link::{
+    answer::{Failure, FailureKind},
+    api::{ask, views::Inside},
+};
 use meh_proto::{
     extension::{ours_in, own_id},
     id::ThreadId,
@@ -35,8 +38,18 @@ pub async fn all(desk: &Desk, thread: ThreadId) -> Vec<Drawn> {
     all
 }
 
+pub fn not_from_the_gateway(why: Failure) -> Failure {
+    match why.kind {
+        FailureKind::TooOld => {
+            let words = "your gateway's meh needs an update first";
+            Failure::new(FailureKind::TooOld, words)
+        }
+        _ => why,
+    }
+}
+
 pub async fn read(desk: &Desk, thread: ThreadId, panel: &str) -> Result<String, String> {
     let panel = panel.to_owned();
     let read = desk.ask(ask::ReadPanel { thread, panel }).await;
-    read.map_err(|why| why.words)
+    read.map_err(|why| not_from_the_gateway(why).words)
 }

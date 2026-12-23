@@ -10,48 +10,59 @@ fn chosen_meanwhile() -> GatewayError {
     refused("somewhere else was picked meanwhile")
 }
 
-struct Wrote {
+struct Click {
     click: ClickId,
     extension: ExtensionId,
     mark: String,
     after_choice: u64,
+    has_written: bool,
 }
 
 #[derive(Default)]
 pub struct State {
     choices: u64,
-    wrote: VecDeque<Wrote>,
+    clicks: VecDeque<Click>,
 }
 
 impl State {
-    pub(super) fn takes_its_place(&mut self, asked: &WriteToAccount) -> Result<()> {
-        if self.wrote.iter().any(|wrote| wrote.click == asked.click) {
-            return Err(refused("a click can make one change"));
-        }
-        self.wrote.push_back(Wrote {
-            click: asked.click,
-            extension: asked.extension,
-            mark: asked.mark.clone(),
+    fn begins(&mut self, click: ClickId, extension: ExtensionId, mark: &str) -> &mut Click {
+        self.clicks.push_back(Click {
+            click,
+            extension,
+            mark: mark.to_owned(),
             after_choice: self.choices,
+            has_written: false,
         });
-        if self.wrote.len() > REMEMBERED {
-            self.wrote.pop_front();
+        if self.clicks.len() > REMEMBERED {
+            self.clicks.pop_front();
         }
-        Ok(())
+        self.clicks.back_mut().expect("it was just added")
+    }
+
+    pub(super) fn takes_its_place(&mut self, asked: &WriteToAccount) -> Result<()> {
+        let known = self.clicks.iter().position(|its| its.click == asked.click);
+        let its = match known {
+            Some(at) => &mut self.clicks[at],
+            None => self.begins(asked.click, asked.extension, &asked.mark),
+        };
+        match std::mem::replace(&mut its.has_written, true) {
+            true => Err(refused("a click can make one change")),
+            false => Ok(()),
+        }
     }
 
     fn may_choose(&self, click: Option<ClickId>, settings: &Settings) -> Result<()> {
         let Some(click) = click else { return Ok(()) };
-        let wrote = self.wrote.iter().find(|wrote| wrote.click == click);
-        let wrote = wrote.ok_or_else(changed_meanwhile)?;
-        is_the_one_it_was_drawn_by(settings, wrote.extension, &wrote.mark)?;
-        self.is_still_the_last(wrote.after_choice)
+        let its = self.clicks.iter().find(|its| its.click == click);
+        let its = its.ok_or_else(changed_meanwhile)?;
+        is_the_one_it_was_drawn_by(settings, its.extension, &its.mark)?;
+        self.is_still_the_last(its.after_choice)
     }
 
     fn chooses(&mut self, click: Option<ClickId>) -> u64 {
         self.choices += 1;
-        let mut wrote = self.wrote.iter_mut();
-        if let Some(its) = wrote.find(|wrote| Some(wrote.click) == click) {
+        let mut clicks = self.clicks.iter_mut();
+        if let Some(its) = clicks.find(|its| Some(its.click) == click) {
             its.after_choice = self.choices;
         }
         self.choices
@@ -68,6 +79,10 @@ impl State {
 pub struct Choice {
     number: u64,
     click: Option<ClickId>,
+}
+
+pub fn begins(view: &mut View, click: ClickId, extension: ExtensionId, mark: &str) {
+    view.mine_mut::<State>().begins(click, extension, mark);
 }
 
 pub fn may_choose(view: &View, click: Option<ClickId>) -> Result<()> {

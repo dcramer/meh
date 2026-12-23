@@ -3,7 +3,7 @@ use crate::gateway::{
     Result, View,
     components::{
         extensions,
-        views::{self, Now, Trial},
+        views::{self, Now, RestsOn, Trial},
     },
     shared::{access::Caller, account, api::where_it_runs},
 };
@@ -25,7 +25,7 @@ use meh_proto::{
     ui::TERMINAL_PANEL,
 };
 use serde_json::json;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Of {
@@ -67,6 +67,9 @@ pub struct Tried {
     pub thread: ThreadId,
     pub package: std::result::Result<Package, String>,
     pub files: Vec<Watched>,
+    pub manifest: Arc<str>,
+    pub newest: Option<String>,
+    pub is_older: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -89,7 +92,16 @@ pub fn who_tries(trial: &Trial) -> String {
     mark_of(&("tries", &trial.folder, trial.since))
 }
 
-pub fn is_only_a_page(manifest: &str) -> bool {
+pub fn may_see_trials(view: &View, caller: &Caller, thread: ThreadId) -> bool {
+    let its_device = index_of(view, thread).map(|its| its.worker);
+    its_device.is_some_and(|its| its == caller.device() || view.may(caller, Scope::Admin))
+}
+
+fn trial_for(view: &View, caller: &Caller, thread: ThreadId) -> Option<Trial> {
+    views::trial(view, thread).filter(|_| may_see_trials(view, caller, thread))
+}
+
+fn is_only_a_page(manifest: &str) -> bool {
     ours_in(manifest).is_ok_and(|ours| ours.panel.is_none() && ours.page_of_a_project().is_some())
 }
 
@@ -104,23 +116,44 @@ impl Given {
     }
 
     pub fn tried(view: &View, (thread, trial): (ThreadId, &Trial), of: Of) -> Result<Self> {
+        Self::tried_as(view, (thread, trial), &trial.manifest, of)
+    }
+
+    pub fn tried_as(
+        view: &View,
+        (thread, trial): (ThreadId, &Trial),
+        manifest: &Arc<str>,
+        of: Of,
+    ) -> Result<Self> {
         let who = who_tries(trial);
-        Self::that(view, (&trial.extension, &trial.manifest, who), of).map(|its| Self {
+        Self::that(view, (&trial.extension, manifest, who), of).map(|its| Self {
             tried: Some(Tried {
                 thread,
                 package: Err("it hasn't been read yet".to_owned()),
                 files: vec![],
+                manifest: manifest.clone(),
+                newest: trial.now.clone(),
+                is_older: false,
             }),
             ..its
         })
     }
 
+    pub fn trial(&self, view: &View) -> Option<Trial> {
+        let trial = views::trial(view, self.tried.as_ref()?.thread);
+        trial.filter(|trial| who_tries(trial) == self.who)
+    }
+
+    pub fn may_be_clicked(&self, view: &View, of: Of) -> bool {
+        match (&self.tried, self.trial(view)) {
+            (Some(its), Some(trial)) => its.newest == trial.now && (!its.is_older || trial.fails),
+            _ => self.is_still(view, of),
+        }
+    }
+
     pub fn is_still(&self, view: &View, of: Of) -> bool {
         match &self.tried {
-            Some(its) => {
-                let trial = views::trial(view, its.thread);
-                trial.is_some_and(|trial| who_tries(&trial) == self.who)
-            }
+            Some(_) => self.trial(view).is_some(),
             None => {
                 let from = view.index().state.who_answers(&self.id, of.inside());
                 from.as_ref() == Some(&self.from)
@@ -128,11 +161,21 @@ impl Given {
         }
     }
 
-    pub fn it(&self, view: &View) -> Result<std::result::Result<Extension, String>> {
-        Ok(match &self.tried {
-            Some(its) => its.package.clone().and_then(|its| Extension::tried(&its)),
-            None => Extension::kept(&self.id, &package(view, &self.id)?),
-        })
+    pub fn package(&self, view: &View) -> Result<std::result::Result<Package, String>> {
+        match &self.tried {
+            Some(its) => Ok(its.package.clone()),
+            None => {
+                let package = extensions::package(view, &self.id);
+                Ok(Ok(package.ok_or_else(|| isnt_there(&self.id))?))
+            }
+        }
+    }
+
+    pub fn loads(&self, package: &Package) -> std::result::Result<Extension, String> {
+        match &self.tried {
+            Some(_) => Extension::tried(package),
+            None => Extension::kept(&self.id, package),
+        }
     }
 
     fn that(view: &View, (id, manifest, from): (&str, &str, String), of: Of) -> Result<Self> {
@@ -208,7 +251,7 @@ pub fn tabs(view: &View, caller: &Caller, asked: &GetPanels) -> Result<Tabs> {
     let state = &view.index().state;
     let has_mehs = view.may(caller, Scope::Admin) && MEHS_OWN.into_iter().any(is_wanted);
     let all = state.views(&BTreeMap::new()).into_iter();
-    let trial = views::trial(view, thread);
+    let trial = trial_for(view, caller, thread);
     let is_tried = |id: &str| trial.as_ref().is_some_and(|its| its.extension == id);
     let all = all.filter(|its| {
         let id = &its.extension;
@@ -219,7 +262,8 @@ pub fn tabs(view: &View, caller: &Caller, asked: &GetPanels) -> Result<Tabs> {
     if let Some(trial) = trial.as_ref().filter(|its| is_wanted(&its.extension)) {
         given.push(Given::tried(view, (thread, trial), Of::Thread(thread))?);
     }
-    let is_trying = index_of(view, thread).is_some_and(|its| its.summary.trying.is_some());
+    let is_trying = may_see_trials(view, caller, thread)
+        && index_of(view, thread).is_some_and(|its| its.summary.trying.is_some());
     let marks: Vec<_> = given.iter().map(Given::mark).collect();
     let now = Now {
         given: mark_of(&(is_away, has_mehs, is_trying, marks)),
@@ -241,9 +285,9 @@ fn seq(view: &View, thread: ThreadId) -> u64 {
     index_of(view, thread).map_or(0, |its| its.summary.seq)
 }
 
-pub fn where_a_trial_shows(view: &View, thread: ThreadId, trial: &Trial) -> Of {
+pub fn where_a_trial_shows(view: &View, thread: ThreadId, manifest: &str) -> Of {
     let project = index_of(view, thread).map(|its| its.project);
-    match project.filter(|_| is_only_a_page(&trial.manifest)) {
+    match project.filter(|_| is_only_a_page(manifest)) {
         Some(project) => Of::Project(project),
         None => Of::Thread(thread),
     }
@@ -251,13 +295,16 @@ pub fn where_a_trial_shows(view: &View, thread: ThreadId, trial: &Trial) -> Of {
 
 pub fn now_of_mehs(view: &View, thread: ThreadId) -> Result<Now> {
     where_it_runs(view, thread)?;
+    let index = view.index();
+    let said = index.threads[&thread].summary.pr.as_ref();
+    let card = said.and_then(|pr| index.prs.values().find(|card| card.url == pr.url));
     Ok(Now {
-        given: String::new(),
+        given: mark_of(&card),
         seq: Some(seq(view, thread)),
     })
 }
 
-pub fn now(view: &View, caller: &Caller, what: &What) -> Result<Now> {
+pub fn now(view: &View, caller: &Caller, what: &What, was: &RestsOn) -> Result<Now> {
     let (id, of) = match what {
         What::Panels(asked) => return Ok(tabs(view, caller, asked)?.now),
         What::Panel(its) if is_mehs(view, &its.panel) => return now_of_mehs(view, its.thread),
@@ -265,13 +312,14 @@ pub fn now(view: &View, caller: &Caller, what: &What) -> Result<Now> {
         What::Page(its) => (&its.extension, its.of.into()),
     };
     let trial = match of {
-        Of::Thread(thread) => views::trial(view, thread).map(|trial| (thread, trial)),
+        Of::Thread(thread) => trial_for(view, caller, thread).map(|trial| (thread, trial)),
         _ => None,
     };
     let given = match trial.filter(|(_, trial)| trial.extension == *id) {
         Some((thread, trial)) => {
-            let of = where_a_trial_shows(view, thread, &trial);
-            Given::tried(view, (thread, &trial), of)?.mark()
+            let manifest = was.tried_as.as_ref().unwrap_or(&trial.manifest);
+            let of = where_a_trial_shows(view, thread, manifest);
+            Given::tried_as(view, (thread, &trial), manifest, of)?.mark()
         }
         None => Given::now(view, id, of)?.mark(),
     };
@@ -310,9 +358,4 @@ fn in_account(view: &View, id: &str, of: Of) -> Result<InAccount> {
         sign_in: sign_in.unwrap_or_default(),
         sends_to,
     })
-}
-
-pub fn package(view: &View, id: &str) -> Result<Package> {
-    let package = extensions::package(view, id);
-    Ok(package.ok_or_else(|| isnt_there(id))?)
 }
