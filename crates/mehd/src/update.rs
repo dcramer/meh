@@ -36,6 +36,7 @@ use tokio::{sync::watch, time::Instant};
 use trial::{Failed, LastFailure, Trial};
 
 const ASK_AGAIN: Duration = Duration::from_secs(5);
+const KEEPS_BACK: Duration = Duration::from_secs(60 * 60);
 const GOES_BACK: &str = "MEH_GOES_BACK";
 
 pub const CANT_REPLACE: &str = "this meh can't replace its own file, so update it there";
@@ -491,11 +492,15 @@ impl Updates {
         }
         self.decides.send_replace(true);
         let mut channel = self.channel.subscribe();
+        let mut said = None;
         loop {
             channel.borrow_and_update();
-            if let Err(error) = self.look_for_notice().await {
-                tracing::warn!("exception.message" = %error, "couldn't look for updates");
+            let looked = self.look_for_notice().await;
+            let problem = looked.err().map(|error| error.to_string());
+            if let Some(why) = problem.as_ref().filter(|_| problem != said) {
+                tracing::warn!("exception.message" = why, "couldn't look for updates");
             }
+            said = problem;
             let rest = LOOK.mul_f32(rand::random_range(0.8..1.2));
             let _ = tokio::time::timeout(rest, channel.changed()).await;
         }
@@ -540,7 +545,7 @@ impl Updates {
                 && let Some(failed) = last.keeps_back(sent.sum())
             {
                 say(failed.clone().told());
-                self.asked_within(LOOK / 6, &mut wanted).await;
+                self.asked_within(KEEPS_BACK, &mut wanted).await;
                 continue;
             }
             say(NewVersion::default());

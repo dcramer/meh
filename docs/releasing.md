@@ -88,7 +88,7 @@ However a run ends early, also by hand, what's missing runs again by itself, 3 t
 issue "Nightlies don't get through", and closes it once one works.
 
 **To stop a bad nightly,** add `nightly none` to [`notice.txt`](../scripts/notice.txt), then
-[have it signed, and push it](#changing-something-without-a-release). Gateways read it within 6 hours, and then install none. Who has it
+[have it signed, and push it](#changing-something-without-a-release). Gateways read it within 20 minutes, and then install none. Who has it
 keeps it until the next release or nightly. So fix `main`, let the next nightly get out, and only then take the line away again:
 before that, it would offer the bad one again.
 
@@ -100,9 +100,9 @@ code it is, not which is newer. A release has a number too, and phones show it b
 
 ## Changing something without a release
 
-Every gateway and app reads the signed `meh.tools/releases/notice` every 6 hours. Change
-[`notice.txt`](../scripts/notice.txt), push that to `main`, then run `gh workflow run notice.yml`. Its page shows what gets signed.
-Once the person has approved that there, put it on the site, commit it and push again:
+Every gateway and app reads the signed `meh.tools/releases/notice` every 15 minutes. 0.1.0 and the first nightly do every 6 hours.
+Change [`notice.txt`](../scripts/notice.txt), push that to `main`, then run `gh workflow run notice.yml`. Its page shows what gets
+signed. Once the person has approved that there, put it on the site, commit it and push again:
 
 ```bash
 made=$(mktemp -d)

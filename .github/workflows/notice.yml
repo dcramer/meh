@@ -26,7 +26,7 @@ jobs:
         run: |
           says=$(./dev release says)
           printf 'says<<END_OF_NOTICE\n%s\nEND_OF_NOTICE\n' "$says" >> "$GITHUB_OUTPUT"
-          printf '# This gets signed\nEvery meh reads it within 6 hours once it is on meh.tools.\n~~~\n%s\n~~~\n' "$says" >> "$GITHUB_STEP_SUMMARY"
+          printf '# This gets signed\nEvery meh reads it within 20 minutes once it is on meh.tools, and 0.1.0 within 6 hours.\n~~~\n%s\n~~~\n' "$says" >> "$GITHUB_STEP_SUMMARY"
 
   sign:
     needs: look

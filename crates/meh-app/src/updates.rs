@@ -27,6 +27,26 @@ use std::{
 
 const DOWNLOAD: &str = "https://meh.tools";
 const STARTS_WITHIN: Duration = Duration::from_mins(5);
+const RESTS: Duration = Duration::from_hours(6);
+
+#[derive(Clone, Copy, PartialEq)]
+enum Look {
+    Round,
+    Checked,
+    Asked,
+}
+
+struct Unprepared {
+    version: Version,
+    why: String,
+    at: Instant,
+}
+
+impl Unprepared {
+    fn rests(&self, version: Version, now: Instant) -> bool {
+        self.version == version && now.duration_since(self.at) < RESTS
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Standing {
@@ -47,6 +67,7 @@ pub struct AppUpdates {
     pub trials: Trials,
     asked: BTreeMap<DeviceId, (Asked, Task<()>)>,
     prepared: Option<(Prepared, Newer)>,
+    unprepared: Option<Unprepared>,
     work: Option<Task<()>>,
 }
 
@@ -64,6 +85,7 @@ impl AppUpdates {
             trials: Trials::default(),
             asked: BTreeMap::new(),
             prepared: None,
+            unprepared: None,
             work: None,
         }
     }
@@ -129,10 +151,7 @@ impl Hub {
         }
         cx.spawn(async move |hub, cx| {
             loop {
-                let looked = hub.update(cx, |hub, cx| {
-                    let asked = false;
-                    hub.look_for_update(asked, cx);
-                });
+                let looked = hub.update(cx, |hub, cx| hub.look_for_update(Look::Round, cx));
                 if looked.is_err() {
                     return;
                 }
@@ -143,24 +162,26 @@ impl Hub {
     }
 
     pub fn update_app(&mut self, cx: &mut Context<Self>) {
-        self.look_for_update(true, cx);
+        self.look_for_update(Look::Asked, cx);
     }
 
     pub fn check_for_update(&mut self, cx: &mut Context<Self>) {
-        self.look_for_update(false, cx);
+        self.look_for_update(Look::Checked, cx);
     }
 
-    fn look_for_update(&mut self, asked: bool, cx: &mut Context<Self>) {
+    fn look_for_update(&mut self, look: Look, cx: &mut Context<Self>) {
         let Some(updater) = self.updates.updater.clone() else {
             return;
         };
+        let is_being_looked_for = self.updates.work.is_some();
         let ready = match self.updates.standing {
             Standing::Getting(_) => return,
+            Standing::Looking if look == Look::Round && is_being_looked_for => return,
             Standing::Ready(version) => Some(version),
             _ => None,
         };
         let channel = self.channel();
-        if ready.is_none() {
+        if ready.is_none() && look != Look::Round {
             self.updates.standing = Standing::Looking;
             cx.notify();
         }
@@ -179,13 +200,24 @@ impl Hub {
                 let _ = hub.update(cx, |hub, _| hub.updates.prepared = None);
             }
             let automatic = hub.read_with(cx, |hub, _| !hub.prefs.no_updates);
-            let gets_it = asked || automatic.unwrap_or(false);
+            let gets_it = look == Look::Asked || automatic.unwrap_or(false);
+            let rests = |version| {
+                let why = hub.read_with(cx, |hub, _| {
+                    let last = hub.updates.unprepared.as_ref();
+                    let rests = last.filter(|it| it.rests(version, Instant::now()));
+                    rests.map(|it| it.why.clone())
+                });
+                why.ok().flatten().filter(|_| look == Look::Round)
+            };
             let standing = match &found {
                 Err(error) => Standing::Failed(error.to_string()),
                 Ok(None) => Standing::Newest,
                 Ok(Some(Newer { version, .. })) => match updater.by_hand() {
                     Some(why) => Standing::ByHand(*version, why),
-                    None if gets_it => Standing::Getting(*version),
+                    None if gets_it => match rests(*version) {
+                        Some(why) => Standing::Failed(why),
+                        None => Standing::Getting(*version),
+                    },
                     None => Standing::Out(*version),
                 },
             };
@@ -202,18 +234,30 @@ impl Hub {
             let prepared = prepared.await.unwrap_or(Err(UpdateError::Stopped));
             let _ = hub.update(cx, |hub, cx| match prepared {
                 Ok(prepared) => {
+                    hub.updates.unprepared = None;
                     hub.updates.prepared = Some((prepared, newer));
                     hub.update_stands(Standing::Ready(version), cx);
                     if hub.channel() != channel {
-                        hub.look_for_update(false, cx);
+                        hub.look_for_update(Look::Checked, cx);
                     }
                 }
-                Err(error) => hub.update_stands(Standing::Failed(error.to_string()), cx),
+                Err(error) => {
+                    let why = error.to_string();
+                    hub.updates.unprepared = Some(Unprepared {
+                        version,
+                        why: why.clone(),
+                        at: Instant::now(),
+                    });
+                    hub.update_stands(Standing::Failed(why), cx);
+                }
             });
         }));
     }
 
     fn update_stands(&mut self, standing: Standing, cx: &mut Context<Self>) {
+        if self.updates.standing == standing {
+            return;
+        }
         if let Standing::Failed(why) = &standing {
             tracing::warn!("exception.message" = why, "couldn't update the app");
         }
@@ -238,7 +282,7 @@ impl Hub {
         });
         let gets_it = turned_on && matches!(self.updates.standing, Standing::Out(_));
         if gets_it || switched {
-            self.look_for_update(false, cx);
+            self.look_for_update(Look::Checked, cx);
         }
     }
 
@@ -389,7 +433,7 @@ impl Shell {
 
 #[cfg(test)]
 mod tests {
-    use super::{Newer, UpdateError, Version, is_still_right};
+    use super::{Instant, LOOK, Newer, RESTS, Unprepared, UpdateError, Version, is_still_right};
 
     #[test]
     fn a_version_thats_withdrawn_isnt_started() {
@@ -404,5 +448,19 @@ mod tests {
         assert!(is_still_right(ready, &Err(UpdateError::Stopped)));
         assert!(!is_still_right(ready, &Ok(None)));
         assert!(!is_still_right(ready, &newer(Version::new(0, 4, 3))));
+    }
+
+    #[test]
+    fn one_that_failed_isnt_downloaded_at_every_look() {
+        let at = Instant::now();
+        let version = Version::new(0, 4, 2);
+        let failed = Unprepared {
+            version,
+            why: "couldn't unpack it".to_owned(),
+            at,
+        };
+        assert!(failed.rests(version, at + LOOK));
+        assert!(!failed.rests(version, at + RESTS));
+        assert!(!failed.rests(Version::new(0, 4, 3), at + LOOK));
     }
 }

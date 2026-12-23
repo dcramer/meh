@@ -16,7 +16,7 @@ pub use meh_version::{
 };
 
 const RELEASES: &str = "https://meh.tools/releases";
-pub const LOOK: Duration = Duration::from_secs(6 * 60 * 60);
+pub const LOOK: Duration = Duration::from_secs(15 * 60);
 pub const MAY_BE_BEHIND: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 const LARGEST_DOWNLOAD: u64 = 1024 * 1024 * 1024;
 pub const STAYS_UP: Duration = Duration::from_secs(10);
