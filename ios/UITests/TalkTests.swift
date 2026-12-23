@@ -82,10 +82,11 @@ final class TalkTests: PhoneTests {
         let middle = talk.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         middle.press(forDuration: 1.5, thenDragTo: x)
         phone.see(phone.named("Type"), "that it stopped")
-        phone.gone(phone.named("Your words"), "the words, once you slide onto the X")
+        phone.leaves(phone.named("Your words"), "the words, once you slide onto the X,")
+        Phone.never("the words you threw away came back") { phone.named("Your words").exists }
         middle.press(forDuration: 2)
         phone.see(phone.page(saying: "say hello to everyone"), "what you said, sent")
-        phone.gone(phone.named("Your words"), "the grey words, once sent")
+        phone.leaves(phone.named("Your words"), "the grey words, once sent,")
         XCTAssertFalse(phone.keyboard.exists, "holding opened the keyboard")
         phone.shoot("sent-by-letting-go")
     }

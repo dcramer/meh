@@ -26,6 +26,7 @@ final class Phone {
     let invitation: String
     private let shots: URL?
     private let drafts: URL
+    private let began = Date.now
     private static var taken = 0
 
     init(paired: Bool, look: String? = nil, mock: String? = nil, home: String? = nil, owner: String? = nil, types: Bool = true, says: String? = nil, sees first: String = "Jump to anything") {
@@ -109,7 +110,7 @@ final class Phone {
     }
 
     func menuCloses(_ when: String, file: StaticString = #filePath, line: UInt = #line) {
-        Self.comes(Self.isGone, of: named("Close the menu"), "the menu is still open, \(when)", file: file, line: line)
+        leaves(named("Close the menu"), "the menu, \(when),", file: file, line: line)
     }
 
     func startThread(in project: String, file: StaticString = #filePath, line: UInt = #line) {
@@ -135,6 +136,10 @@ final class Phone {
 
     func gone(_ element: XCUIElement, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
         Self.comes(Self.isAway, of: element, "\(what) never went away", file: file, line: line)
+    }
+
+    func leaves(_ element: XCUIElement, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
+        Self.comes(Self.isGone, of: element, "\(what) never left", file: file, line: line)
     }
 
     @discardableResult
@@ -183,7 +188,10 @@ final class Phone {
         (part.elementType == .button ? [part.frame] : []) + part.children.flatMap(buttons)
     }
 
-    func pictureRests(_ element: XCUIElement, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
+    func pictureChanges(_ element: XCUIElement, _ what: String, file: StaticString = #filePath, line: UInt = #line, after act: () -> Void) {
+        let before = element.screenshot().pngRepresentation
+        act()
+        Self.comes("\(what) looks the same", file: file, line: line) { element.screenshot().pngRepresentation != before }
         Self.stands(what, file: file, line: line) { element.screenshot().pngRepresentation }
     }
 
@@ -231,23 +239,26 @@ final class Phone {
     func clear() {
         let message = named("Message")
         let before = message.value as? String ?? ""
+        let its = kept.filter { before.hasPrefix($0.text) }.max { $0.at < $1.at }?.file
+        let others = Set(kept.map(\.file)).subtracting([its].compactMap { $0 })
         message.press(forDuration: 1.2)
         see(app.menuItems["Select All"], "Select All, in the menu").tap()
         message.typeText(XCUIKeyboardKey.delete.rawValue)
-        Self.comes("the draft was never emptied") { !self.kept.contains(where: before.hasPrefix) }
+        Self.comes("the draft was never emptied") { !self.kept.contains { !others.contains($0.file) && before.hasPrefix($0.text) } }
     }
 
-    private var kept: [String] {
+    private var kept: [(file: String, text: String, at: Date)] {
         let all = (try? FileManager.default.contentsOfDirectory(at: drafts, includingPropertiesForKeys: nil)) ?? []
         return all.compactMap { file in
             guard file.pathExtension == "json", let data = try? Data(contentsOf: file) else { return nil }
-            let draft = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-            return draft?["text"] as? String
-        }.filter { !$0.isEmpty }
+            guard let draft = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+            guard let text = draft["text"] as? String, let at = draft["changed_ms"] as? Double, !text.isEmpty else { return nil }
+            return (file.lastPathComponent, text, Date(timeIntervalSince1970: at / 1000))
+        }
     }
 
     func keeps(_ draft: String, file: StaticString = #filePath, line: UInt = #line) {
-        Self.comes("“\(draft)” was never saved", file: file, line: line) { self.kept.contains(draft) }
+        Self.comes("“\(draft)” was never saved", file: file, line: line) { self.kept.contains { $0.text == draft && $0.at > self.began } }
     }
 
     func dragTheConversationDown() {

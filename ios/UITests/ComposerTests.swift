@@ -107,7 +107,7 @@ final class ComposerTests: PhoneTests {
         phone.see(phone.named("Remove photo.jpg"), "the pasted picture in the composer")
         phone.rests(phone.named("Message box"), "the box with the picture")
         let all = phone.app.buttons.matching(identifier: "Remove photo.jpg")
-        XCTAssertEqual(all.count, 1, "the picture is attached once")
+        Phone.never("the picture isn't attached once") { all.count != 1 }
         let said = phone.named("Message").value as? String ?? ""
         XCTAssertFalse(said.contains("\u{FFFC}"), "the picture isn't in the words too")
     }

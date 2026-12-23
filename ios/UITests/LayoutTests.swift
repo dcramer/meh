@@ -95,7 +95,7 @@ final class LayoutTests: PhoneTests {
             withVelocity: .fast,
             thenHoldForDuration: 0
         )
-        phone.gone(phone.named("Back"), "usage, once swiped back")
+        phone.leaves(phone.named("Back"), "usage, once swiped back,")
         phone.shown(phone.named("Usage"), "settings after swiping back from usage")
         phone.shown(phone.named("Show the sidebar"), "the sidebar button on settings root")
         XCTAssertFalse(sidebar.isHittable, "swiping back pops the pushed screen instead of opening the sidebar")

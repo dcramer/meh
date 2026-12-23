@@ -15,10 +15,28 @@ language: swift
 severity: error
 message: >-
   A set time is too short on a busy Mac and too long on any other. Phone.swift decides how long until something counts as
-  never. For what should come use see, shown, gone, says, keeps, or Phone.comes for anything else. For what still moves
-  use rests, allRests or pictureRests. For what may come use Phone.mayCome, and for what mustn't Phone.never.
+  never. For what should come use see, shown, gone, leaves, says, keeps, or Phone.comes for anything else. For what still moves
+  use rests, allRests or pictureChanges. For what may come use Phone.mayCome, and for what mustn't Phone.never.
 files: ['ios/UITests/**/*.swift']
 ignores: ['ios/UITests/Phone.swift']
 rule:
-  kind: call_expression
-  regex: '^(XCTNSPredicateExpectation|XCTWaiter|u?sleep|Thread\.sleep|Task\.sleep)\b|\.waitForExistence\([^()]*\)$|\.waitForNonExistence\([^()]*\)$'
+  any:
+    - kind: simple_identifier
+      regex: '^(XCTNSPredicateExpectation|XCTWaiter|u?sleep|waitForExistence|waitForNonExistence)$'
+    - kind: call_suffix
+      regex: '^\((for|timeout|until)'
+      follows: { kind: navigation_expression, regex: '\.wait$' }
+      not: { regex: '^\(timeout: \.now\(\) \+ patience\)$' }
+---
+id: phone-tests-set-up-on-top
+language: swift
+severity: error
+message: >-
+  A setUp of its own that leaves out super starts the phone the way the last test left it. Call
+  try await super.setUp() first.
+files: ['ios/UITests/**/*.swift']
+ignores: ['ios/UITests/Phone.swift']
+rule:
+  kind: function_declaration
+  has: { field: name, regex: '^setUp(WithError)?$' }
+  not: { regex: 'super\.setUp' }
