@@ -55,9 +55,13 @@ pub(super) struct Facts {
 pub(super) fn facts_of(db: &Connection, turn: &TurnUsed) -> rusqlite::Result<Facts> {
     let mut query = db.prepare_cached(
         "SELECT pull_request, messages, steps, failed, compacted, asked, commits, added, removed
-         FROM used WHERE thread = ?1 AND seq = ?2 AND work_ms IS NOT NULL",
+         FROM used WHERE thread = ?1 AND seq = ?2 AND ended_ms = ?3 AND work_ms IS NOT NULL",
     )?;
-    let its = params![turn.thread.to_string(), capped(turn.seq)];
+    let its = params![
+        turn.thread.to_string(),
+        capped(turn.seq),
+        capped(turn.ended_ms)
+    ];
     let had = query.query_row(its, |row| {
         let number = |at| {
             let number: rusqlite::Result<Option<i64>> = row.get(at);

@@ -151,6 +151,20 @@ fn an_older_copy_of_a_turn_doesnt_take_away_what_is_known_of_it() {
 }
 
 #[test]
+fn another_turn_in_the_place_of_one_doesnt_get_what_that_one_did() {
+    let folder = Folder::new();
+    let book = book(&folder);
+    let other = TurnUsed {
+        did: None,
+        ..turn(1, 1, 2 * HOUR, used(3))
+    };
+    book.take(id(1), "a", &[turn(1, 1, HOUR, used(3))]).unwrap();
+    book.take(id(1), "b", &[other]).unwrap();
+    let details = look(&book, &asks(&[0])).details;
+    assert_eq!((details.turns, details.turns_counted), (1, 0));
+}
+
+#[test]
 fn what_was_never_counted_isnt_counted_as_nothing() {
     let folder = Folder::new();
     let book = book(&folder);
