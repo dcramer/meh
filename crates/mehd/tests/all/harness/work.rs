@@ -178,7 +178,15 @@ pub async fn does_its_work(bench: Bench) {
     assert!(calls.iter().all(|(by, ..)| *by == thread));
 
     let title = match bench.harness {
-        Harness::ClaudeCode => worker.summary(thread).unwrap().title,
+        Harness::ClaudeCode => {
+            let is_named = async || {
+                let log = worker.after(thread, 0, 500).unwrap();
+                let mut kinds = log.iter().map(|event| &event.kind);
+                kinds.any(|kind| matches!(kind, EventKind::Renamed { .. }))
+            };
+            meh_testing::until(is_named, |is| *is).await;
+            worker.summary(thread).unwrap().title
+        }
         _ => {
             let asked = "add() in calc.py subtracts, please fix it";
             let model = &bench.choice.model;
