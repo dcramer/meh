@@ -7,6 +7,7 @@ use std::{
     io,
     net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream},
     os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd, RawFd},
+    path::Path,
     process::Command,
     sync::Mutex,
     time::Duration,
@@ -14,6 +15,7 @@ use std::{
 
 pub const PORTS: std::ops::Range<u16> = DEFAULT_PORT..DEFAULT_PORT + 1000;
 const CONNECTS_WITHIN: Duration = Duration::from_millis(200);
+pub const BLOCK: &str = "MEH_PORTS";
 const HANDED_ON: &str = "MEH_SOCKETS";
 
 #[cfg(target_os = "linux")]
@@ -35,6 +37,55 @@ struct Open {
 pub fn takes_connections(port: u16) -> bool {
     let here = (Ipv4Addr::LOCALHOST, port).into();
     TcpStream::connect_timeout(&here, CONNECTS_WITHIN).is_ok()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Block {
+    first: u16,
+    count: u16,
+}
+
+impl Block {
+    pub fn new(first: u16, count: u16) -> Self {
+        Self { first, count }
+    }
+
+    pub fn said(self, turn: &Path) -> String {
+        format!("{}+{}:{}", self.first, self.count, turn.display())
+    }
+
+    pub fn of_this_sandbox() -> io::Result<Option<Self>> {
+        let Ok(said) = std::env::var(BLOCK) else {
+            return Ok(None);
+        };
+        let its = Self::read(&said);
+        its.map(Some).ok_or_else(|| {
+            let why = "couldn't read which ports this sandbox has";
+            io::Error::new(io::ErrorKind::InvalidData, why)
+        })
+    }
+
+    fn read(said: &str) -> Option<Self> {
+        let (ports, _) = said.split_once(':')?;
+        let (first, count) = ports.split_once('+')?;
+        let its = Self::new(first.parse().ok()?, count.parse().ok()?);
+        let last = its.first.checked_add(its.count.checked_sub(1)?)?;
+        (its.first > 0 && last >= its.first).then_some(its)
+    }
+
+    pub async fn listens(self) -> io::Result<tokio::net::TcpListener> {
+        let begins = rand::random_range(0..self.count);
+        for at in 0..self.count {
+            let port = self.first
+                + (u32::from(begins) + u32::from(at)).rem_euclid(self.count.into()) as u16;
+            match tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await {
+                Err(error) if error.kind() == io::ErrorKind::AddrInUse => {}
+                other => return other,
+            }
+        }
+        let why = "all ports of this sandbox are in use";
+        Err(io::Error::new(io::ErrorKind::AddrInUse, why))
+    }
 }
 
 pub fn bind(listen: &[IpAddr], port: u16) -> io::Result<Vec<TcpListener>> {
@@ -169,9 +220,9 @@ fn close_every_copy(socket: TcpListener) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
     use std::{
         io::{Read, Write},
-        net::Ipv4Addr,
         os::unix::process::CommandExt,
     };
 
@@ -225,5 +276,45 @@ mod tests {
         for not_its in ["8:9,11", "7:", ":9", "9", ""] {
             assert!(handed_to(7, not_its).is_empty(), "{not_its}");
         }
+    }
+
+    #[test]
+    fn a_block_is_read_as_it_was_said() {
+        let block = Block::new(30_208, 128);
+        let said = block.said(Path::new("/rooms/one:two/next-port"));
+        assert_eq!(said, "30208+128:/rooms/one:two/next-port");
+        assert_eq!(Block::read(&said), Some(block));
+        for odd in [
+            "",
+            "30208",
+            "30208+0:/a",
+            "0+4:/a",
+            "65500+128:/a",
+            "a+b:/a",
+            "30208+128",
+        ] {
+            assert_eq!(Block::read(odd), None, "{odd}");
+        }
+    }
+
+    #[tokio::test]
+    async fn only_ports_of_the_block_are_listened_on_until_it_is_full() {
+        let free = |first: &u16| {
+            (0..3).all(|at| TcpListener::bind((Ipv4Addr::LOCALHOST, first + at)).is_ok())
+        };
+        let begins = rand::random_range(20_000..28_000);
+        let first = (begins..29_000).step_by(3).find(free).unwrap();
+        let block = Block::new(first, 3);
+        let mut held = vec![];
+        for _ in 0..3 {
+            held.push(block.listens().await.unwrap());
+        }
+        let ports: BTreeSet<_> = held
+            .iter()
+            .map(|its| its.local_addr().unwrap().port())
+            .collect();
+        assert_eq!(ports, (first..first + 3).collect());
+        let full = block.listens().await.unwrap_err();
+        assert_eq!(full.to_string(), "all ports of this sandbox are in use");
     }
 }

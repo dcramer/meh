@@ -5,6 +5,7 @@ use super::{
 };
 use crate::{
     habitat::sandbox::{room::Room, wall::Behind},
+    ports::{BLOCK, Block},
     processes::Environment,
     search_path::all_in,
 };
@@ -160,7 +161,7 @@ pub fn give(
     let its = [
         ("BASH_ENV", text(&bash)),
         ("ZDOTDIR", text(&own)),
-        ("MEH_PORTS", format!("{block}+{PORTS}:{}", turn.display())),
+        (BLOCK, Block::new(block, PORTS).said(&turn)),
         (FOLDERS_OF_ITS_OWN, name.to_owned()),
         ("GIT_CONFIG_NOSYSTEM", "1".to_owned()),
     ];

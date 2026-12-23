@@ -8,6 +8,7 @@ mod session;
 use super::{LiveEnv, LiveStart};
 use crate::{
     internet::Internet,
+    ports::Block,
     process::{Process, pipes},
     processes::Environment,
     rpc,
@@ -35,11 +36,19 @@ fn servers(meh: &Path, others: &[String], environment: &Environment) -> Vec<Serv
     [one("meh", &["mcp"])].into_iter().chain(others).collect()
 }
 
-async fn opens(its: ProviderSpec, internet: Internet) -> Result<(Door, Provider), String> {
+async fn opens(
+    its: ProviderSpec,
+    internet: Internet,
+    in_a_sandbox: bool,
+) -> Result<(Door, Provider), String> {
     let (id, name, models) = (its.id.clone(), its.name.clone(), its.offers.clone());
     let apis = its.apis.clone();
-    let door = Door::open(its, internet).await;
-    let door = door.map_err(|error| format!("couldn't lead to {name}: {error}"))?;
+    let failed = |error: std::io::Error| format!("couldn't lead to {name}: {error}");
+    let block = match in_a_sandbox {
+        true => Block::of_this_sandbox().map_err(failed)?,
+        false => None,
+    };
+    let door = Door::open(its, internet, block).await.map_err(failed)?;
     let provider = Provider {
         id,
         name,
@@ -69,7 +78,7 @@ async fn runs(
     let name = &adapter.name;
     let (door, provider) = match provider.cloned() {
         Some(provider) => {
-            let (door, provider) = opens(provider, internet).await?;
+            let (door, provider) = opens(provider, internet, adapter.in_a_sandbox).await?;
             (Some(door), Some(provider))
         }
         None => (None, None),

@@ -1,6 +1,7 @@
 use crate::{
     harness::model_service::paths_of,
     internet::Internet,
+    ports::Block,
     runner::ProviderSpec,
     streamed::Moved,
     swapping::{Asks, RealOne, is_plain, passed_on_if_any},
@@ -77,8 +78,15 @@ fn may_be_added(query: &str) -> bool {
 }
 
 impl Door {
-    pub async fn open(service: ProviderSpec, internet: Internet) -> io::Result<Self> {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+    pub async fn open(
+        service: ProviderSpec,
+        internet: Internet,
+        block: Option<Block>,
+    ) -> io::Result<Self> {
+        let listener = match block {
+            Some(block) => block.listens().await?,
+            None => TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?,
+        };
         let port = listener.local_addr()?.port();
         let word = format!("meh-{:032x}", rand::random::<u128>());
         let inside = Arc::new(Inside {
@@ -250,7 +258,7 @@ mod tests {
     #[tokio::test]
     async fn the_real_key_is_added_on_the_way_out_and_hidden_on_the_way_back() {
         let (internet, heard) = a_service().await;
-        let door = Door::open(acme(), internet).await.unwrap();
+        let door = Door::open(acme(), internet, None).await.unwrap();
         let apis = door.leads_to(&acme().apis);
         assert!(apis[&Api::Messages].ends_with("/messages"));
         for (path, leads_to) in [
@@ -286,7 +294,7 @@ mod tests {
     #[tokio::test]
     async fn only_its_own_agent_gets_through_and_only_to_models() {
         let (internet, heard) = a_service().await;
-        let door = Door::open(acme(), internet).await.unwrap();
+        let door = Door::open(acme(), internet, None).await.unwrap();
         let path = "/messages/v1/messages";
         for asked in [
             asks(&door, path),
@@ -318,7 +326,7 @@ mod tests {
     #[tokio::test]
     async fn it_closes_with_its_agent() {
         let (internet, _) = a_service().await;
-        let door = Door::open(acme(), internet).await.unwrap();
+        let door = Door::open(acme(), internet, None).await.unwrap();
         let asked = asks(&door, "/messages/v1/messages").bearer_auth(door.word());
         drop(door);
         meh_testing::until(
