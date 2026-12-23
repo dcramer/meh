@@ -47,7 +47,7 @@ Check out the tag on every computer first: `mac`, `apps` and `draft` refuse file
 with `draft`. Cancel that run, so nobody approves it later.
 
 Otherwise build them. That takes a Mac with [what signs for Apple](#signing-and-releasing-from-a-mac), Docker on Linux on x64, and
-Docker on ARM, which can be the same Mac. Run `./dev setup` and `npx sentry@4.9.0 auth login` on each.
+Docker on ARM, which can be the same Mac. Run `./dev setup` and `mise x -- sentry auth login` on each.
 
 ```bash
 ./dev release mac ~/meh-0.2.0                       # on the Mac: every mehd, and both Mac apps
@@ -250,13 +250,13 @@ Assuming you have `AuthKey_<key ID>.p8`, its key ID and issuer ID:
    `meh.githubApp` and `meh.sentryApp`):
 
    ```sh
-   npx sentry@4.9.0 auth login
+   mise x -- sentry auth login
    ```
 
    Or set `SENTRY_AUTH_TOKEN` in the environment.
 
 3. **For iOS TestFlight (`./dev ios testflight`):**
-   - Install Xcode, `brew install xcodegen`, and `rustup target add aarch64-apple-ios`.
+   - Install Xcode, and run `./dev setup`.
    - It needs the `.p8` key. Apple keeps the certificate that signs the app, so there's none on this Mac.
    - Run `./dev ios testflight` on a commit that's on `main`. Apple takes each build number once.
    - **Inviting external TestFlight testers** (uses the same `.p8` key from `~/meh_secrets.env` / `git config`):

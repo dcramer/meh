@@ -3,7 +3,7 @@
 set -eu
 
 fail() { echo "$*" >&2; exit 1; }
-sentry() { npx --yes sentry@4.9.0 "$@"; }
+command -v sentry > /dev/null || fail 'run this with ./dev, or after mise x --'
 
 [ -d "${1:-}" ] || fail "say which folder has what symbols.sh kept"
 from=$1

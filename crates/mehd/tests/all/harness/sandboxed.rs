@@ -126,6 +126,12 @@ fn git(at: PathBuf, args: &[&str]) -> String {
     String::from_utf8(done.stdout).unwrap().trim().to_owned()
 }
 
+fn node() -> PathBuf {
+    let mut asks = std::process::Command::new("node");
+    let done = asks.args(["-p", "process.execPath"]).output().unwrap();
+    String::from_utf8(done.stdout).unwrap().trim().into()
+}
+
 struct Sandboxed {
     bench: Bench,
     home: Home,
@@ -148,6 +154,7 @@ struct Running {
 impl Sandboxed {
     async fn new(harness: Harness, pays: Pays) -> Self {
         let mut bench = Bench::pretend(harness, false).await;
+        bench.node = node();
         bench.sign_in.api_key = (pays == Pays::WithAKey).then(|| REAL.to_owned());
         bench.on_a_chatgpt_plan = pays == Pays::OnAPlan;
         if pays == Pays::AtAProvider {
@@ -200,7 +207,7 @@ impl Sandboxed {
         let grounds = Grounds {
             home: self.home.clone(),
             program: program.clone(),
-            agents: vec![agents, packages],
+            agents: vec![agents, packages, bench.node.parent().unwrap().to_owned()],
             wall: of_this_system(person.clone()),
             person,
             landlord: Arc::new(Owner {

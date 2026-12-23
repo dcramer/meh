@@ -16,8 +16,8 @@ Get the app for macOS, Windows or Linux from [meh.tools](https://meh.tools). It
 
 ### Build it yourself
 
-This works on macOS, Ubuntu and Debian. On Windows, do it in WSL. First install [rustup](https://rustup.rs) and
-[Node 24](https://nodejs.org), and on a Mac also Xcode and [Homebrew](https://brew.sh). Then:
+This works on macOS, Ubuntu and Debian. On Windows, do it in WSL. First install
+[mise](https://mise.jdx.dev/installing-mise.html), and on a Mac also Xcode. Then:
 
 ```sh
 git clone https://github.com/dcramer/meh.git

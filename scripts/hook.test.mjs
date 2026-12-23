@@ -12,6 +12,7 @@ fs.writeFileSync(join(npm, 'npm'), `#!/bin/sh\nln -s '${packages}' "$2/node_modu
 test.after(() => fs.rmSync(npm, { recursive: true }));
 const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
 env.PATH = `${npm}:${env.PATH}`;
+env.MEH_TOOLS = 'yes';
 
 function repository(context) {
   const folder = fs.mkdtempSync(join(tmpdir(), 'meh-hook-'));

@@ -47,7 +47,7 @@ jobs:
       - name: Read every file
         env:
           GH_TOKEN: ${{ github.token }}
-        run: ./dev release verify "$RUNNER_TEMP/built" inspect
+        run: scripts/release-here.sh verify "$RUNNER_TEMP/built" inspect
       - name: Show what the approval is for
         env:
           TAG: ${{ inputs.tag }}

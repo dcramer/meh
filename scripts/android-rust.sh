@@ -11,6 +11,8 @@ esac
 
 sdk=${ANDROID_HOME:-$HOME/Android/Sdk}
 ndk=${ANDROID_NDK_HOME:-$sdk/ndk/29.0.14206865}
+[ -d "$ndk" ] || { echo "this needs the Android SDK, with NDK 29.0.14206865 in $ndk" >&2; exit 1; }
+rustup target add "$target"
 host=$(uname -s | tr '[:upper:]' '[:lower:]')
 bin=$ndk/toolchains/llvm/prebuilt/$host-x86_64/bin
 export PATH="$sdk/cmake/3.31.6/bin:$bin:$PATH"

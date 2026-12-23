@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { readFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,12 +7,6 @@ import { afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const SEND = fileURLToPath(new URL("send.sh", import.meta.url));
-
-const PINNED = readFileSync(fileURLToPath(new URL("zig.sh", import.meta.url)), "utf8");
-const [, ZIG] = PINNED.match(/^version=(.+)$/m);
-const [, ZIGBUILD] = PINNED.match(/^builder=(.+)$/m);
-
-const [, RCODESIGN] = readFileSync(fileURLToPath(new URL("rcodesign.sh", import.meta.url)), "utf8").match(/^version=(.+)$/m);
 
 const TARGETS = [
   "x86_64-unknown-linux-musl",
@@ -58,14 +51,10 @@ beforeEach(async () => {
   there = join(folder, "a home");
   const programs = join(folder, "programs");
   const built = TARGETS.map((target) => join(folder, "target", target, "release"));
-  const zig = join(folder, "cache/meh-dev", `zig-${ZIG}`, "ziglang");
-  const rcodesign = join(folder, "cache/meh-dev", `rcodesign-${RCODESIGN}`);
   const tools = join(folder, "rust/bin");
   const libraries = join(folder, "rust/lib");
-  await Promise.all([there, programs, zig, rcodesign, tools, libraries, ...built].map((at) => mkdir(at, { recursive: true })));
+  await Promise.all([there, programs, tools, libraries, ...built].map((at) => mkdir(at, { recursive: true })));
   await Promise.all(built.map((at) => writeFile(join(at, "mehd"), MEHD)));
-  await writeFile(join(zig, "zig"), "", { mode: 0o755 });
-  await writeFile(join(rcodesign, "rcodesign"), '#!/bin/sh\nfor program in "$@"; do :; done\nprintf "\\n# signed as %s\\n" "$3" >> "$program"\n', { mode: 0o755 });
   await writeFile(join(tools, "rust-objcopy"), '#!/bin/sh\ncp "$2" "$3"\n', { mode: 0o755 });
   const pretend = {
     ssh: SSH,
@@ -81,7 +70,9 @@ beforeEach(async () => {
       'case "$1" in\n  --verify) exit 0 ;;\n  --display) echo "Identifier=tools.meh.mehd" ;;\n  *) for program in "$@"; do :; done; printf "\\n# signed as %s\\n" "$3" >> "$program" ;;\nesac',
     rustc: `echo "${folder}/rust/lib"`,
     cargo: `[ "$1" = metadata ] && echo '{"target_directory":"${folder}/target"}' || echo "cargo $*"`,
-    "cargo-zigbuild": `echo "cargo-zigbuild ${ZIGBUILD}"`,
+    zig: "exit 0",
+    "cargo-zigbuild": "exit 0",
+    rcodesign: 'for program in "$@"; do :; done\nprintf "\\n# signed as %s\\n" "$3" >> "$program"',
   };
   for (const [name, does] of Object.entries(pretend)) {
     await writeFile(join(programs, name), `#!/bin/sh\n${does}\n`);

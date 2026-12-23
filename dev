@@ -53,10 +53,17 @@ speech_beside() {
 
 command=${1:-}
 [ $# = 0 ] || shift
-if [ "$command" != setup ]; then
-  mbx_cargo=$(env -u MISE_SHELL -u MISE_CONFIG_FILE mbx setup --status 2> /dev/null | sed -n 's/^mbx setup is installed and current: //p')
-  [ -z "$mbx_cargo" ] || export PATH="$(dirname "$mbx_cargo"):$PATH"
-fi
+case "$command-${1:-}" in
+  setup-* | -* | help-* | release- | release-draft | release-notice | release-says) ;;
+  *)
+    if [ -z "${MEH_TOOLS:-}" ]; then
+      command -v mise > /dev/null || fail 'run ./dev setup first'
+      export MEH_TOOLS=yes MEH_WAS='CARGO_HOME JAVA_HOME RUSTUP_HOME RUSTUP_TOOLCHAIN' MEH_WAS_PATH="${__MISE_ORIG_PATH:-$PATH}"
+      for name in $MEH_WAS; do eval "export MEH_WAS_$name=\"\${$name:-}\""; done
+      exec mise exec -- "$PWD/dev" "$command" "$@"
+    fi
+    ;;
+esac
 case "$command" in
   setup) exec scripts/bootstrap.sh "$@" ;;
   release) exec scripts/release-here.sh "$@" ;;
@@ -272,4 +279,4 @@ if [ "$command" = build ]; then
   echo "built $program"
   exit
 fi
-exec "$program" "$@"
+exec scripts/as-your-shell.sh "$program" "$@"

@@ -7,9 +7,9 @@ import { dirname, join, resolve } from 'node:path';
 
 const DEV = resolve(import.meta.dirname, '../dev');
 const SHELLS = 'shell/cargo';
-const MBXS = 'an mbx/bin/cargo';
+const TOOLS = 'the tools/bin/cargo';
 
-async function cargoSeenBy(asked, { mbx, env } = {}) {
+async function cargoSeenBy(asked, env = {}) {
   const folder = await realpath(await mkdtemp(join(tmpdir(), 'meh dev-')));
   try {
     const program = async (path, does = '') => {
@@ -20,9 +20,10 @@ async function cargoSeenBy(asked, { mbx, env } = {}) {
     for (const [name, path] of Object.entries({
       setup: 'scripts/bootstrap.sh',
       send: 'scripts/send.sh',
+      release: 'scripts/release-here.sh',
     })) await program(path, `echo "${name}: $(command -v cargo)"`);
-    for (const path of [SHELLS, MBXS]) await program(path);
-    await program('shell/mbx', mbx ? mbx(join(folder, MBXS)) : 'exit 127');
+    for (const path of [SHELLS, TOOLS]) await program(path);
+    await program('shell/mise', `shift 2\nPATH="${dirname(join(folder, TOOLS))}:$PATH" exec "$@"`);
     const said = execFileSync('sh', [join(folder, 'dev'), ...asked], {
       env: { PATH: `${join(folder, 'shell')}:/usr/bin:/bin`, ...env },
       encoding: 'utf8',
@@ -33,25 +34,41 @@ async function cargoSeenBy(asked, { mbx, env } = {}) {
   }
 }
 
-const isSetUp = (cargo) => `[ "$*" = 'setup --status' ] && echo 'mbx setup is installed and current: ${cargo}'`;
-const editorIsNot = (cargo) => `${isSetUp(cargo)}\necho 'rust-analyzer checks do not run through mbx'\nexit 1`;
-const asksMise = (cargo) => `[ -z "\${MISE_SHELL-}\${MISE_CONFIG_FILE-}" ] || exit 1\n${isSetUp(cargo)}`;
-const isNotSetUp = (cargo) => `echo 'mbx setup is not installed: ${cargo} is missing'\nexit 1`;
-
-test("what builds uses mbx's cargo, whatever the shell has", async () => {
-  assert.deepEqual(await cargoSeenBy(['send'], { mbx: isSetUp }), { send: MBXS });
-  assert.deepEqual(await cargoSeenBy(['send'], { mbx: editorIsNot }), { send: MBXS });
-  const env = { MISE_SHELL: 'zsh', MISE_CONFIG_FILE: '/mise.toml' };
-  assert.deepEqual(await cargoSeenBy(['send'], { mbx: asksMise, env }), { send: MBXS });
+test("what builds uses the tools mise has, and setup the shell's own", async () => {
+  assert.deepEqual(await cargoSeenBy(['send']), { send: TOOLS });
+  assert.deepEqual(await cargoSeenBy(['send'], { MEH_TOOLS: 'yes' }), { send: SHELLS });
+  assert.deepEqual(await cargoSeenBy(['setup']), { setup: SHELLS });
 });
 
-test("without mbx, or before its setup, it's the shell's", async () => {
-  assert.deepEqual(await cargoSeenBy(['send']), { send: SHELLS });
-  assert.deepEqual(await cargoSeenBy(['send'], { mbx: isNotSetUp }), { send: SHELLS });
+test("what ./dev starts for good has the shell's own settings, not mise's", async () => {
+  const folder = await realpath(await mkdtemp(join(tmpdir(), 'meh-shell-')));
+  try {
+    await Promise.all(['shell', 'scripts'].map((at) => mkdir(join(folder, at))));
+    await copyFile(DEV, join(folder, 'dev'));
+    await copyFile(resolve(import.meta.dirname, 'as-your-shell.sh'), join(folder, 'scripts/as-your-shell.sh'));
+    const ITS = { CARGO_HOME: '/its', JAVA_HOME: '/mise/installs/java', RUSTUP_HOME: '/its', RUSTUP_TOOLCHAIN: 'its', __MISE_DIFF: 'its' };
+    const sets = Object.entries(ITS).map(([name, value]) => `${name}=${value}`).join(' ');
+    const programs = {
+      'shell/mise': `shift 2\nPATH="/tools:$PATH" ${sets} exec "$@"`,
+      'scripts/send.sh': 'exec scripts/as-your-shell.sh env',
+    };
+    for (const [path, does] of Object.entries(programs)) await writeFile(join(folder, path), `#!/bin/sh\n${does}\n`, { mode: 0o755 });
+    const PATH = `${join(folder, 'shell')}:/usr/bin:/bin`;
+    const isOurs = (line) => /^(PATH|CARGO_HOME|JAVA_HOME|RUSTUP_|__MISE|MEH_)/.test(line);
+    const seen = (env) => execFileSync('sh', [join(folder, 'dev'), 'send'], { env: { PATH, ...env }, encoding: 'utf8' }).split('\n').filter(isOurs).sort();
+    assert.deepEqual(seen({}), [`PATH=${PATH}`]);
+    const mine = { CARGO_HOME: '/my own', JAVA_HOME: '/mine', RUSTUP_HOME: '/mine', RUSTUP_TOOLCHAIN: 'stable' };
+    assert.deepEqual(seen(mine), [...Object.entries(mine).map(([name, value]) => `${name}=${value}`), `PATH=${PATH}`].sort());
+    const active = { ...ITS, CARGO_HOME: '', RUSTUP_HOME: '', PATH: `/tools:${PATH}`, __MISE_ORIG_PATH: PATH, __MISE_SESSION: 'its' };
+    assert.deepEqual(seen(active), [`PATH=${PATH}`]);
+  } finally {
+    await rm(folder, { recursive: true });
+  }
 });
 
-test("setup sees the shell's own", async () => {
-  assert.deepEqual(await cargoSeenBy(['setup'], { mbx: isSetUp }), { setup: SHELLS });
+test('what signs with the release key never runs through mise, and the rest of a release does', async () => {
+  for (const step of ['draft', 'notice', 'says']) assert.deepEqual(await cargoSeenBy(['release', step]), { release: SHELLS });
+  for (const step of ['mac', 'apps', 'verify', 'ready', 'offer']) assert.deepEqual(await cargoSeenBy(['release', step]), { release: TOOLS });
 });
 
 test('what only builds needs nothing else, also after it installed something', async () => {
@@ -72,22 +89,6 @@ test('what only builds needs nothing else, also after it installed something', a
     assert.equal(status, 0, stdout);
     assert.match(stdout, /missing  packages: [^]*ok       packages[^]*Ready\./);
     assert.doesNotMatch(stdout, /cargo-deny|Node/);
-  } finally {
-    await rm(folder, { recursive: true });
-  }
-});
-
-test("setup asks for a newer sentry when what's here is too old to trace with", async () => {
-  const folder = await mkdtemp(join(tmpdir(), 'meh-sentry-'));
-  const saidWith = async (version) => {
-    await writeFile(join(folder, 'sentry'), `#!/bin/sh\necho ${version}\n`, { mode: 0o755 });
-    const env = { ...process.env, PATH: `${folder}:${process.env.PATH}` };
-    const { stdout } = spawnSync('sh', [resolve(import.meta.dirname, 'bootstrap.sh'), '--check'], { env, encoding: 'utf8' });
-    return stdout.split('\n').find((line) => line.includes('sentry')).trim();
-  };
-  try {
-    assert.match(await saidWith('0.47.0'), /^missing  sentry \d/);
-    assert.match(await saidWith('99.10.0'), /^ok       sentry 99\.10\.0/);
   } finally {
     await rm(folder, { recursive: true });
   }
@@ -116,7 +117,7 @@ test("a build takes the DSN and both apps from this clone or else GitHub, and th
     for (const [name, does] of Object.entries({
       cargo: 'echo "${MEH_SENTRY_DSN:-no DSN}, ${MEH_GITHUB_APP:-no app}, ${MEH_SENTRY_APP:-no Sentry}, ${MEH_RELEASE_KEYS:-no keys}, ${MEH_NIGHTLY_KEYS:-no nightlies}, for $MEH_BUILT_FOR"',
       gh: '[ -n "${SIGNED_IN:-}" ] && echo "its $3"',
-      mbx: 'exit 127',
+      mise: 'shift 2\nexec "$@"',
       'pkg-config': 'exit 0',
       uname: 'echo Linux',
     })) await writeFile(join(folder, 'programs', name), `#!/bin/sh\n${does}\n`, { mode: 0o755 });
@@ -147,7 +148,7 @@ const didWith = async (asked, { gateway = 'linux-x64', ...more } = {}) => {
   try {
     for (const at of ['programs', 'scripts']) await mkdir(join(folder, at));
     await copyFile(DEV, join(folder, 'dev'));
-    for (const name of ['built-in', 'keys', 'kind']) await copyFile(resolve(import.meta.dirname, `${name}.sh`), join(folder, `scripts/${name}.sh`));
+    for (const name of ['as-your-shell', 'built-in', 'keys', 'kind']) await copyFile(resolve(import.meta.dirname, `${name}.sh`), join(folder, `scripts/${name}.sh`));
     for (const of of ['release', 'nightly']) await writeFile(join(folder, `scripts/${of}-keys.txt`), 'one\n');
     const says = (name) => `echo "${name} $*" >> "$DID"`;
     for (const [path, does] of Object.entries({
@@ -170,7 +171,7 @@ done`,
       'scripts/speech.sh': 'exit 0',
       'programs/cargo': `${says('cargo')}\nmkdir -p target/debug\nprintf '#!/bin/sh\\necho opened\\n' > target/debug/meh-app\nchmod 755 target/debug/meh-app`,
       'programs/gh': 'exit 1',
-      'programs/mbx': 'exit 127',
+      'programs/mise': 'shift 2\nexec "$@"',
       'programs/node': 'exit 0',
       'programs/pkg-config': 'exit 0',
       'programs/uname': 'case "$1" in -s) echo Linux ;; *) echo x86_64 ;; esac',
@@ -252,6 +253,7 @@ test('tests started by a git hook work in their own folders, not in its reposito
     };
     await copyFile(DEV, join(folder, 'dev'));
     for (const path of ['scripts/packages.sh', 'bin/pkg-config', 'bin/cargo-nextest']) await program(path, '');
+    await program('bin/mise', 'shift 2\nexec "$@"');
     await program('bin/node', '[ "$1" != scripts/checks.mjs ] || env | grep ^GIT_ || true');
     const byGit = { GIT_DIR: '/a/.git', GIT_WORK_TREE: '/a', GIT_INDEX_FILE: '/a/index', GIT_COMMON_DIR: '/a/.git', GIT_PREFIX: 'b/' };
     const env = { PATH: `${join(folder, 'bin')}:/usr/bin:/bin`, ...byGit };

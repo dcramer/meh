@@ -32,7 +32,7 @@ test('words build nothing', () => {
 });
 
 test('agents lint with what the checks do, so nothing is linted twice', () => {
-  assert.ok(readFileSync(join(root, 'AGENTS.md'), 'utf8').includes(`| Lint | \`${LINT}\` |`));
+  assert.ok(readFileSync(join(root, 'AGENTS.md'), 'utf8').includes(`| Lint | \`mise x -- ${LINT}\` |`));
   assert.ok(!LINT.includes('-D warnings'), 'refuse warnings with CARGO_BUILD_WARNINGS, not -D warnings');
 });
 
@@ -70,7 +70,7 @@ test('the Windows app is linted when a crate it is built from changed', () => {
 });
 
 test('mehd is linked for a Mac when what that needs may have changed, or nobody says what did', () => {
-  for (const file of ['Cargo.lock', 'crates/meh-link/Cargo.toml', 'rust-toolchain.toml', 'scripts/mehd.sh', 'scripts/mac-sign.sh', 'scripts/rcodesign.sh', 'scripts/mac-frameworks/Security.tbd']) {
+  for (const file of ['Cargo.lock', 'crates/meh-link/Cargo.toml', 'rust-toolchain.toml', 'scripts/mehd.sh', 'scripts/mac-sign.sh', 'mise.toml', 'mise.lock', 'scripts/mac-frameworks/Security.tbd']) {
     assert.ok(linksForAMac(['README.md', file]), file);
   }
   assert.ok(linksForAMac(undefined));

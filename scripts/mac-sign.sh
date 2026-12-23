@@ -25,12 +25,12 @@ is_the_identifier() {
 }
 
 if [ "$(uname -s)" != Darwin ]; then
-  rcodesign=$("$(dirname "$0")/rcodesign.sh") || fail 'run ./dev setup first'
+  command -v rcodesign > /dev/null || fail 'run ./dev setup first'
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
   trap 'exit 1' INT TERM
   is_the_identifier > "$work/requirement"
-  "$rcodesign" sign --binary-identifier "$identifier" --code-requirements-file "$work/requirement" "$@" > "$work/said" 2>&1 ||
+  rcodesign sign --binary-identifier "$identifier" --code-requirements-file "$work/requirement" "$@" > "$work/said" 2>&1 ||
     fail "$(cat "$work/said")"
 elif [ -n "${MAC_IDENTITY:-}" ]; then
   if [ -n "${MAC_KEYCHAIN:-}" ]; then

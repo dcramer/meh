@@ -51,7 +51,7 @@ USAGE
 
 [ "$(uname -s)" = Darwin ] || fail 'the iPhone app is built on a Mac'
 command -v xcodebuild > /dev/null || fail 'this needs Xcode'
-command -v xcodegen > /dev/null || fail 'this needs XcodeGen: brew install xcodegen'
+command -v xcodegen > /dev/null || fail 'run ./dev setup first'
 
 checkout=$(basename "$repo" | tr -c 'A-Za-z0-9-\n' '-')
 bundle=tools.meh.phone.dev.$checkout
@@ -159,7 +159,7 @@ compile() {
 
 rust_for() {
   target=$1
-  rustup target list --installed | grep -qx "$target" || fail "this needs Rust for the iPhone: rustup target add $target"
+  rustup target add "$target"
   mkdir -p "$built"
   IPHONEOS_DEPLOYMENT_TARGET=26.0 cargo rustc --locked --quiet -p meh-phone --lib --crate-type staticlib --target "$target" \
     > "$built/rust.log" 2>&1 || { cat "$built/rust.log" >&2; fail "meh-phone doesn't build for $target"; }
@@ -455,7 +455,7 @@ Or go without, with MEH_SENTRY_DSN=none"
     app_store
     already=$(node scripts/ios-testflight.mjs has "$MEH_NAME" "$apple_build") || fail "couldn't ask Apple which builds it has"
     if [ "$already" = no ]; then
-      rustup target list --installed | grep -qx aarch64-apple-ios || fail "this needs Rust for the iPhone: rustup target add aarch64-apple-ios"
+      rustup target add aarch64-apple-ios
       release=$repo/target/ios-release.noindex
       rm -rf "$release"
       mkdir -p "$release"
@@ -471,7 +471,7 @@ Or go without, with MEH_SENTRY_DSN=none"
       give_entitlements "$release/Meh.xcarchive/Products/Applications/Meh.app"
       if [ "$MEH_SENTRY_DSN" != none ]; then
         SENTRY_ORG=meh-21 SENTRY_PROJECT=meh scripts/upload-symbols.sh "$release/Meh.xcarchive/dSYMs" ||
-          fail "Sentry didn't get the debug files, so nothing was uploaded to Apple. Sign in with: npx sentry@4.9.0 auth login"
+          fail "Sentry didn't get the debug files, so nothing was uploaded to Apple. Sign in with: mise x -- sentry auth login"
       fi
       cat > "$release/upload.plist" << PLIST
 <?xml version="1.0" encoding="UTF-8"?>
