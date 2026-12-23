@@ -43,12 +43,9 @@ test("every command and flag is on its page", () => {
   const text = page("command");
   const missing = generated.filter((name) => name !== "help" && !text.includes(`### \`meh ${name}\``));
   assert.deepEqual(missing, []);
-  const built = new URL("../dist/docs/command.md", import.meta.url);
-  if (existsSync(built)) {
-    const md = readFileSync(built, "utf8");
-    const missingFlags = metadata.commands.flatMap((c) => c.flags.map((f) => f.long)).filter((flag) => !md.includes(flag));
-    assert.deepEqual(missingFlags, []);
-  }
+  const md = read("../dist/docs/command.md");
+  const missingFlags = metadata.commands.flatMap((c) => c.flags.map((f) => f.long)).filter((flag) => !md.includes(flag));
+  assert.deepEqual(missingFlags, []);
 });
 
 test("the pages only have commands that exist", () => {
@@ -155,18 +152,15 @@ test("built HTML turns into clean Markdown for agents, without losing drawings o
   const index = llmsTxt([{ label: "Overview", pages: [{ title: "Skills", mdPath: "/docs/skills.md", description: "Add a skill once." }] }]);
   assert.match(index, /- \[Skills\]\(https:\/\/meh\.tools\/docs\/skills\.md\): Add a skill once\./);
 
-  const builtBuilding = new URL("../dist/docs/extensions/building.md", import.meta.url);
-  if (existsSync(builtBuilding)) {
-    const [, body] = page("extensions/building").match(/^---[\s\S]*?\n---\n([\s\S]*)$/);
-    const text = readFileSync(builtBuilding, "utf8");
-    const isCode = (_, at) => at % 2 === 1;
-    const code = (of) => of.split(/^(```[\s\S]*?^```)$/m).filter(isCode);
-    assert.deepEqual(code(text), code(body));
-    const words = text.split(/^```[\s\S]*?^```$/m).join("");
-    assert.doesNotMatch(words, /^<|^import |\]\(\//m);
-    const said = [...body.matchAll(/ (?:text|say|caption)(?:: |=)"([^"<]+)"/g)].map(([, words_]) => words_);
-    assert.ok(said.length > 30, `only found ${said}`);
-    assert.deepEqual(said.filter((it) => !words.includes(it)), []);
-    assert.ok(existsSync(new URL("../dist/llms.txt", import.meta.url)));
-  }
+  const [, body] = page("extensions/building").match(/^---[\s\S]*?\n---\n([\s\S]*)$/);
+  const text = read("../dist/docs/extensions/building.md");
+  const isCode = (_, at) => at % 2 === 1;
+  const code = (of) => of.split(/^(```[\s\S]*?^```)$/m).filter(isCode);
+  assert.deepEqual(code(text), code(body));
+  const words = text.split(/^```[\s\S]*?^```$/m).join("");
+  assert.doesNotMatch(words, /^<|^import |\]\(\//m);
+  const said = [...body.matchAll(/ (?:text|say|caption)(?:: |=)"([^"<]+)"/g)].map(([, words_]) => words_);
+  assert.ok(said.length > 30, `only found ${said}`);
+  assert.deepEqual(said.filter((it) => !words.includes(it)), []);
+  assert.ok(existsSync(new URL("../dist/llms.txt", import.meta.url)));
 });
