@@ -859,7 +859,7 @@ const prints = (minutesAgo: number | null, ...lines: string[]) => {
   const printed = { line: lines.at(-1) ?? null, last_ms, silent_from_ms: last_ms && last_ms + 5 * 60_000, whole: ["$ ./dev test", ...lines].join("\n") };
   return `meh.hear(${JSON.stringify({ tell: "printed", task: "b1", printed } satisfies Tell)});`;
 };
-const printsOne = prints(0, "test 1");
+const printsOne = () => prints(0, "test 1");
 
 test("something in the background shows its latest line, and opens to more", async () => {
   const { tab } = await host.open("background");
@@ -886,7 +886,7 @@ test("something in the background shows its latest line, and opens to more", asy
 
 test("a command goes silent by itself when nothing more is heard", async () => {
   const { tab } = await host.open("background");
-  await tab.run(printsOne);
+  await tab.run(printsOne());
   await tab.run("const now = Date.now; Date.now = () => now() + 40 * 60_000; document.dispatchEvent(new Event('visibilitychange'))");
   assert.equal((await behind(tab))[0], "Run the whole test suite No output for 40m 48m");
 });
@@ -895,7 +895,7 @@ test("a row of what still runs opens wherever you press it", async () => {
   for (const [platform, width] of [["desktop", 1000], ["mobile", 390]] as const) {
     const { tab, scene } = await host.open("handedOut", { platform, width });
     await teller(tab, scene)({ kind: "background", tasks: [{ id: "b1", subject: "Run the whole test suite" }] });
-    await tab.run(`${printsOne} ${atRest}`);
+    await tab.run(`${printsOne()} ${atRest}`);
     const dead = await tab.run<string[]>(`return [...document.querySelectorAll(".going > li")].flatMap((row) => {
       const { left, right, top, height } = row.getBoundingClientRect();
       const pressed = (x) => document.elementFromPoint(x, top + height / 2).closest("button");
@@ -924,7 +924,7 @@ test("rows of what still runs are alike: one line, with the time and the arrow i
   for (const width of [1000, 360]) {
     const { tab, scene } = await host.open("handedOut", { width });
     await teller(tab, scene)({ kind: "background", tasks: [{ id: "b1", subject: "Run the whole test suite", since_ms: Date.now() - 9 * 60_000 }] });
-    await tab.run(`${printsOne} ${atRest}`);
+    await tab.run(`${printsOne()} ${atRest}`);
     const rows = await tab.run<number[][]>(`return [...document.querySelectorAll(".going > li")].map((row) => {
       const box = (what) => row.querySelector(what).getBoundingClientRect();
       return [row.offsetHeight, box(".took, .facts").right, box(".is-opens").left].map(Math.round);
