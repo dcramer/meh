@@ -4,7 +4,7 @@ on:
   workflow_call:
     inputs:
       for:
-        description: Who it's for, production or nightly
+        description: Who it's for, stable or nightly
         type: string
         required: true
       ref:
@@ -312,4 +312,4 @@ jobs:
           name: built
           path: built/
           if-no-files-found: error
-          retention-days: ${{ inputs.for == 'production' && 14 || 7 }}
+          retention-days: ${{ inputs.for == 'stable' && 14 || 7 }}

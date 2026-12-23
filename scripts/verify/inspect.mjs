@@ -170,7 +170,7 @@ signed('The list of files is signed and right', () => {
   isSo(first === `mehd ${version}`, `it says it's ${first}`);
   const says = (what) => lines.filter((line) => line.startsWith(`${what} `)).map((line) => line.slice(what.length + 1));
   isSo(/^\d+$/.test(says('build').join()), "it doesn't say which build it is");
-  isSo(says('for').join() === channel, `it's for ${says('for').join(' and ')}`);
+  isSo(says('for').join() === (channel === 'stable' ? 'production' : channel), `it's for ${says('for').join(' and ')}`);
   isSo(says('key').some((key) => known.includes(key)), 'it names no key that meh knows');
   const files = lines.filter((line) => line.includes('  '));
   const listed = new Map(files.map((line) => line.split('  ')).map(([sum, name, size]) => [name, { sum, size: Number(size) }]));

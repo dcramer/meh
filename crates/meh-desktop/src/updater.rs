@@ -154,7 +154,7 @@ impl Updater {
             None => None,
         };
         let leaves_nightlies =
-            follows == Channel::Production && Channel::built_for() == Channel::Nightly;
+            follows == Channel::Stable && Channel::built_for() == Channel::Nightly;
         let own = BuildNumber::own();
         Ok(newest(&release, nightly.as_ref(), own, leaves_nightlies))
     }
@@ -461,7 +461,7 @@ mod tests {
     #[test]
     fn a_gateway_on_dev_leaves_an_app_on_its_own_channel() {
         assert_eq!(app_follows(Channel::Dev), Channel::built_for());
-        for channel in [Channel::Production, Channel::Nightly] {
+        for channel in [Channel::Stable, Channel::Nightly] {
             assert_eq!(app_follows(channel), channel);
         }
     }

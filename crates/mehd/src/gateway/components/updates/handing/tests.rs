@@ -95,7 +95,7 @@ impl Group {
 
     fn on_releases(version: &str) -> Self {
         let mut group = Self::new(version);
-        group.channel = Channel::Production;
+        group.channel = Channel::Stable;
         group
     }
 
@@ -339,7 +339,7 @@ fn a_channel_never_gets_what_isnt_for_it() {
     let worker = group.worker(LINUX, "2.0.0-dev.7");
     group.running = Some(own("2.0.0-dev.8", &[LINUX]));
     assert_eq!(group.next(), Some((worker, "2.0.0-dev.8".into())));
-    for channel in [Channel::Production, Channel::Nightly] {
+    for channel in [Channel::Stable, Channel::Nightly] {
         group.channel = channel;
         assert_eq!(group.next(), None);
     }
@@ -671,7 +671,7 @@ fn one_that_only_takes_releases_never_gets_an_own_build_but_does_get_a_release()
     assert_eq!(group.blocked(first), Some(Blocked::OnlyTakesReleases));
     assert_eq!(group.blocked(group.gateway), None);
 
-    group.channel = Channel::Production;
+    group.channel = Channel::Stable;
     group.offers("1.9.0");
     group.gets_the_release("1.9.0");
     assert_eq!(group.blocked(first), None, "it gets the release");
@@ -710,7 +710,7 @@ fn one_that_only_has_to_wait_doesnt_need_anybody() {
     assert_eq!(group.blocked(other), Some(Blocked::NothingForIt));
     assert_eq!(group.blocked(behind), None, "it's next");
 
-    group.channel = Channel::Production;
+    group.channel = Channel::Stable;
     assert_eq!(group.blocked(behind), None, "no release is known yet");
     group.offers("1.5.0");
     assert_eq!(group.blocked(behind), Some(Blocked::WaitsForTheNext));

@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../.."
 fail() { echo "$*" >&2; exit 1; }
 is_mac() { [ "$(uname -s)" = Darwin ]; }
 kept=${XDG_CACHE_HOME:-$HOME/.cache}/meh-dev/verify
-channel=production
+channel=stable
 if [ "$1" = nightly ]; then
   channel=nightly
   everything=app,update,windows,windows-update

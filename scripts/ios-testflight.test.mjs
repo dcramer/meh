@@ -60,7 +60,7 @@ test('notes that Apple refuses do not keep a build from the testers', async () =
   assert.match(asked[1][1].attributes.whatsNew, /it may break/);
   assert.ok(did(asked).includes(GIVE));
   const release = apple({ states: [['VALID', 'BETA_APPROVED']], dislikes: /^A nightly/ });
-  await offer(release.store, { ...about, channel: 'production' });
+  await offer(release.store, { ...about, channel: 'stable' });
   assert.match(release.asked[1][1].attributes.whatsNew, /^A new version/);
   const none = apple({ states: [['VALID', 'BETA_APPROVED']], dislikes: /./ });
   await offer(none.store, about);

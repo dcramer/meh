@@ -652,7 +652,7 @@ echo "signed $(basename "$last") $how with $(tr -d '\\n\\t' < "$2")" >> "${logFi
     assert.equal(release.status, 0, release.stderr);
     const released = await readFile(logFile, 'utf8');
     assert.match(released, / CURRENT_PROJECT_VERSION=42\.1 /, 'or Apple would take a nightly of the same commit for the release');
-    assert.match(released, /^node scripts\/ios-testflight\.mjs offer \S+ 42\.1 for production with IOSKEY1234$/m);
+    assert.match(released, /^node scripts\/ios-testflight\.mjs offer \S+ 42\.1 for stable with IOSKEY1234$/m);
 
     const branch = run('sh', [script('ios.sh'), 'testflight'], { ...env, ELSEWHERE: 'yes' });
     assert.equal(branch.status, 1);

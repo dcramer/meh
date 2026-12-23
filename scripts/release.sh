@@ -65,7 +65,7 @@ case "${1:-}" in
   --check) check "$2" "${3:-}"; exit ;;
 esac
 
-built_for=production
+built_for=stable
 if [ "${1:-}" = --nightly ]; then built_for=nightly; shift; fi
 key=$1
 to=$2
@@ -97,7 +97,7 @@ version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' "$he
 
 MEH_VERSION=$version
 MEH_BUILD=${MEH_BUILD:-$("$here/version.sh" --build)}
-MEH_BUILT_FOR=production
+MEH_BUILT_FOR=stable
 MEH_RELEASE_KEYS=${MEH_RELEASE_KEYS:-$(public "$key")}
 export MEH_VERSION MEH_BUILD MEH_BUILT_FOR MEH_RELEASE_KEYS
 

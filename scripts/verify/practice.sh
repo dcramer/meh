@@ -14,7 +14,7 @@ mkdir -p "$kept/scripts"
 for key in key spare; do
   [ -f "$kept/$key.pem" ] || (umask 077 && openssl ecparam -name prime256v1 -genkey -noout -out "$kept/$key.pem")
 done
-MEH_BUILT_FOR=production MEH_COMMIT=$(git rev-parse HEAD)
+MEH_BUILT_FOR=stable MEH_COMMIT=$(git rev-parse HEAD)
 MEH_RELEASE_KEYS="$(scripts/release.sh --public "$kept/key.pem") $(scripts/release.sh --public "$kept/spare.pem")"
 MEH_SENTRY_DSN=none MEH_GITHUB_APP=none MEH_SENTRY_APP=none
 export MEH_BUILT_FOR MEH_COMMIT MEH_RELEASE_KEYS MEH_SENTRY_DSN MEH_GITHUB_APP MEH_SENTRY_APP

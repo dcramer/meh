@@ -49,7 +49,7 @@ impl Keys {
             keys.any(|key| is_signed(text, signature, key))
         };
         if has(self.release) {
-            return Some(Channel::Production);
+            return Some(Channel::Stable);
         }
         has(self.nightly).then_some(Channel::Nightly)
     }
@@ -79,7 +79,7 @@ impl Set {
         let version = release.parse().map_err(|()| ReleaseError::Unreadable)?;
         let (mut files, mut keys) = (BTreeMap::new(), vec![]);
         let mut number = BuildNumber::of(&release);
-        let mut is_for = Channel::Production;
+        let mut is_for = Channel::Stable;
         for line in lines {
             let mut parts = line.split("  ");
             if let (Some(sum), Some(file), Some(size)) = (parts.next(), parts.next(), parts.next())
@@ -209,7 +209,7 @@ mod tests {
     fn a_list_from_before_numbers_is_read_if_its_known() {
         let first = Set::read("mehd 0.1.0\naa  mehd-linux-x64  7\n").unwrap();
         assert_eq!(first.number, BuildNumber::new(1441));
-        assert_eq!(first.is_for, Channel::Production);
+        assert_eq!(first.is_for, Channel::Stable);
         for wrong in ["", "mehd 0.1.1\n", "meh 0.1.0\n", "mehd 0.1.0\nfor all\n"] {
             assert!(Set::read(wrong).is_err(), "{wrong}");
         }
@@ -227,6 +227,7 @@ mod tests {
             Set::signed(text.as_bytes(), &signer.sign(text.as_bytes()), keys)
         };
         assert!(read(&release, "production").is_ok());
+        assert!(read(&release, "stable").is_ok());
         assert!(read(&nightly, "nightly").is_ok());
         for (signer, is_for) in [
             (&nightly, "production"),

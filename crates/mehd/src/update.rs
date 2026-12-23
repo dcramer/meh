@@ -84,7 +84,7 @@ impl Offer {
         Self {
             version,
             build,
-            is_for: Channel::Production,
+            is_for: Channel::Stable,
             notice: String::new(),
         }
     }
@@ -109,7 +109,7 @@ struct Wanted {
 impl Wanted {
     fn is_withdrawn(&self, notice: Option<&Notice>) -> bool {
         notice.is_some_and(|notice| match self.is_for {
-            Channel::Production => notice.version < self.version,
+            Channel::Stable => notice.version < self.version,
             Channel::Nightly => notice.no_nightlies,
             Channel::Dev => false,
         })
@@ -219,10 +219,10 @@ impl Updates {
     pub fn offered(&self, channel: Channel) -> Option<Offer> {
         self.keys?;
         let release = self.notice.borrow().clone();
-        let offers = |notice: &Notice| Offer::of(notice, Channel::Production);
+        let offers = |notice: &Notice| Offer::of(notice, Channel::Stable);
         match channel {
             Channel::Dev => None,
-            Channel::Production => release.as_ref().map(offers),
+            Channel::Stable => release.as_ref().map(offers),
             Channel::Nightly => {
                 let release = release?;
                 let heard = *self.heard.borrow();
@@ -238,7 +238,7 @@ impl Updates {
 
     pub fn newer_than(&self, runs: BuildNumber) -> Option<NewerBuild> {
         let offers = |channel| self.offered(channel).map(|offer| (channel, offer));
-        let mut all = [Channel::Production, Channel::Nightly]
+        let mut all = [Channel::Stable, Channel::Nightly]
             .into_iter()
             .filter_map(offers);
         let (channel, offer) = all.find(|(_, offer)| offer.build > runs)?;
@@ -301,22 +301,22 @@ impl Updates {
     }
 
     fn allows(&self, build: &Build) -> Result<(), Unfit> {
-        let channel = build.channel.unwrap_or(Channel::Production);
+        let channel = build.channel.unwrap_or(Channel::Stable);
         if channel == Channel::Dev {
             return Ok(());
         }
         let keys = self.keys.ok_or(Unfit::Unsigned)?;
         let set = build.is_signed_for(channel, keys)?;
         let proof = build.proof.as_ref().ok_or(Unfit::Unsigned)?;
-        if set.is_for == Channel::Production
+        if set.is_for == Channel::Stable
             && let Some(notices) = &self.notices
         {
             self.heed(notices.take(&proof.notice)?);
         }
         let notice = self.notice.borrow();
         let is_offered = match (set.is_for, notice.as_ref()) {
-            (Channel::Production, Some(notice)) => notice.version == set.version,
-            (Channel::Production, None) => false,
+            (Channel::Stable, Some(notice)) => notice.version == set.version,
+            (Channel::Stable, None) => false,
             (_, notice) => !notice.is_some_and(|notice| notice.no_nightlies),
         };
         match is_offered {
@@ -417,7 +417,7 @@ impl Updates {
         }
         let nightlies = self.nightlies.as_ref();
         let channel = *self.channel.borrow();
-        let is_on = channel != Channel::Production || !self.has_nightlies();
+        let is_on = channel != Channel::Stable || !self.has_nightlies();
         let Some(nightlies) = nightlies.filter(|_| is_on) else {
             return Ok(());
         };
@@ -568,7 +568,7 @@ impl Updates {
                 sent.sum(),
                 why_not_written(&error),
             ));
-            if is_for != Channel::Production {
+            if is_for != Channel::Stable {
                 self.wanted.send_if_modified(|wanted| {
                     wanted.take_if(|it| Arc::ptr_eq(&it.sent, &sent)).is_some()
                 });
@@ -746,7 +746,7 @@ mod tests {
         assert_eq!(newer(10), None, "nothing is known yet");
         updates.notice.send_replace(Some(notice(0, "0.2.0", 20)));
         updates.heard.send_replace(Some(Instant::now()));
-        let release = Some((Channel::Production, "0.2.0".to_owned()));
+        let release = Some((Channel::Stable, "0.2.0".to_owned()));
         assert_eq!(newer(19), release);
         assert_eq!(newer(20), None);
         updates
@@ -761,7 +761,7 @@ mod tests {
     #[tokio::test]
     async fn only_a_newer_version_thats_on_offer_is_new() {
         let updates = released();
-        updates.follows(Channel::Production);
+        updates.follows(Channel::Stable);
         assert_eq!(updates.look_now().await, Ok(None));
         for (at, version, is_new) in [(1, "99.0.0", true), (2, "0.0.1", false)] {
             updates.heed(notice(at, version, if is_new { 99_000 } else { 1 }));
@@ -898,7 +898,7 @@ mod tests {
         updates.running.send_replace(Some(running()));
         let program = home.0.join("new");
         std::fs::write(&program, "new").unwrap();
-        for channel in [None, Some(Channel::Production), Some(Channel::Nightly)] {
+        for channel in [None, Some(Channel::Stable), Some(Channel::Nightly)] {
             let build = Build {
                 channel,
                 ..sent(&program, "99.0.0")
@@ -929,7 +929,7 @@ mod tests {
                 signature: Bytes(signer.sign(&release)),
                 notice,
             }),
-            channel: Some(Channel::Production),
+            channel: Some(Channel::Stable),
             ..build.clone()
         };
 

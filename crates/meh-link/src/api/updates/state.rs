@@ -71,7 +71,7 @@ impl Blocked {
                 "Your build has nothing for this device. Install one that does."
             }
             (Self::NothingForIt, _) => "There's no build for this kind of device.",
-            (Self::WaitsForTheNext, Channel::Production) => "Updates with the next release.",
+            (Self::WaitsForTheNext, Channel::Stable) => "Updates with the next release.",
             (Self::WaitsForTheNext, Channel::Nightly) => "Updates with the next nightly.",
             (Self::WaitsForTheNext, Channel::Dev) => "Updates with your next build.",
             (Self::Unknown, _) => "",

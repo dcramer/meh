@@ -16,7 +16,7 @@ pub const ALL_LICENSES: &str = "And every package, with its license";
 
 pub fn changelog(of: Channel) -> &'static str {
     match of {
-        Channel::Production => "https://github.com/dcramer/meh/releases?q=prerelease%3Afalse",
+        Channel::Stable => "https://github.com/dcramer/meh/releases?q=prerelease%3Afalse",
         Channel::Nightly | Channel::Dev => "https://github.com/dcramer/meh/releases",
     }
 }

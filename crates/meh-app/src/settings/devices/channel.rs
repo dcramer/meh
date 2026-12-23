@@ -28,7 +28,7 @@ impl Runs {
 
 fn about(channel: Channel) -> &'static str {
     match channel {
-        Channel::Production => "Releases only.",
+        Channel::Stable => "Releases only.",
         Channel::Nightly => "A new build each night. It's newer, and it may break.",
         Channel::Dev => "Only builds of your own.",
     }
@@ -36,11 +36,11 @@ fn about(channel: Channel) -> &'static str {
 
 fn says(runs: Runs) -> &'static str {
     match (runs.channel, runs.app_is_for) {
-        (Channel::Production, _) if runs.is_past_releases() => {
+        (Channel::Stable, _) if runs.is_past_releases() => {
             "You're still on a newer build. The next release replaces it."
         }
         (Channel::Dev, Channel::Dev) => "Your own builds, for all your devices.",
-        (Channel::Dev, Channel::Production) => {
+        (Channel::Dev, Channel::Stable) => {
             "Your own builds, for all your devices. This app gets releases."
         }
         (Channel::Dev, Channel::Nightly) => {
@@ -49,7 +49,7 @@ fn says(runs: Runs) -> &'static str {
         (_, Channel::Dev) => {
             "For all your devices. You built this app, so get it from meh.tools to update it too."
         }
-        (Channel::Production, _) => "Releases only, for this app and all your devices.",
+        (Channel::Stable, _) => "Releases only, for this app and all your devices.",
         (Channel::Nightly, _) => "A new build each night, for this app and all your devices.",
     }
 }
@@ -63,7 +63,7 @@ fn is_newer(channel: Channel, version: &str) -> String {
 
 fn offered(now: Channel, has_nightlies: bool) -> Vec<Channel> {
     let is_offered = |channel: &Channel| match channel {
-        Channel::Production => true,
+        Channel::Stable => true,
         Channel::Nightly => has_nightlies || now == Channel::Nightly,
         Channel::Dev => now == Channel::Dev,
     };
@@ -138,25 +138,25 @@ mod tests {
 
     #[test]
     fn dev_is_only_there_to_leave_it_and_nightly_once_there_are_any() {
-        use Channel::{Dev, Nightly, Production};
-        assert_eq!(offered(Production, false), [Production]);
-        assert_eq!(offered(Production, true), [Production, Nightly]);
-        assert_eq!(offered(Nightly, false), [Production, Nightly]);
-        assert_eq!(offered(Dev, false), [Production, Dev]);
-        assert_eq!(offered(Dev, true), [Production, Nightly, Dev]);
+        use Channel::{Dev, Nightly, Stable};
+        assert_eq!(offered(Stable, false), [Stable]);
+        assert_eq!(offered(Stable, true), [Stable, Nightly]);
+        assert_eq!(offered(Nightly, false), [Stable, Nightly]);
+        assert_eq!(offered(Dev, false), [Stable, Dev]);
+        assert_eq!(offered(Dev, true), [Stable, Nightly, Dev]);
     }
 
     #[test]
     fn a_newer_one_goes_by_the_name_people_know() {
         let newer = |channel, version| is_newer(channel, version);
-        let release = newer(Channel::Production, "0.1.2");
+        let release = newer(Channel::Stable, "0.1.2");
         assert_eq!(release, "0.1.2 is newer than your build");
         let nightly = newer(Channel::Nightly, "0.1.3-dev.1600+abcdef0");
         assert_eq!(nightly, "There's a nightly newer than your build");
     }
 
     #[test]
-    fn after_a_switch_to_production_it_says_whats_still_installed() {
+    fn after_a_switch_to_stable_it_says_whats_still_installed() {
         let runs = |channel, release: &str, app_is_for| Runs {
             channel,
             gateway: release.parse().ok(),
@@ -165,27 +165,17 @@ mod tests {
         };
         let coming = Runs {
             gets_another: true,
-            ..runs(
-                Channel::Production,
-                "0.1.2-dev.1520+abcdef0",
-                Channel::Production,
-            )
+            ..runs(Channel::Stable, "0.1.2-dev.1520+abcdef0", Channel::Stable)
         };
         assert!(says(coming).starts_with("Releases only"), "one is coming");
         let runs = |channel, release: &str, app_is_for| says(runs(channel, release, app_is_for));
         let nightly = "0.1.2-dev.1520+abcdef0";
         let is_past = "You're still on a newer build. The next release replaces it.";
-        assert_eq!(
-            runs(Channel::Production, nightly, Channel::Production),
-            is_past
-        );
-        assert_eq!(runs(Channel::Production, nightly, Channel::Dev), is_past);
+        assert_eq!(runs(Channel::Stable, nightly, Channel::Stable), is_past);
+        assert_eq!(runs(Channel::Stable, nightly, Channel::Dev), is_past);
+        assert!(runs(Channel::Stable, "0.1.2", Channel::Stable).starts_with("Releases only"));
         assert!(
-            runs(Channel::Production, "0.1.2", Channel::Production).starts_with("Releases only")
-        );
-        assert!(
-            runs(Channel::Nightly, nightly, Channel::Production)
-                .starts_with("A new build each night")
+            runs(Channel::Nightly, nightly, Channel::Stable).starts_with("A new build each night")
         );
         assert!(runs(Channel::Nightly, nightly, Channel::Dev).contains("You built this app"));
         assert_eq!(

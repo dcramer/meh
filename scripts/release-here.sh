@@ -32,7 +32,7 @@ to=${2:-}
 case "$step" in '' | help | --help | -h) usage; exit ;; esac
 case "$step-$#" in mac-2 | apps-2 | draft-[23] | verify-[23] | ready-2 | offer-2 | says-1 | notice-[12]) ;; *) usage >&2; exit 1 ;; esac
 
-MEH_BUILT_FOR=production
+MEH_BUILT_FOR=stable
 export MEH_BUILT_FOR
 . scripts/keys.sh
 work=$(mktemp -d)

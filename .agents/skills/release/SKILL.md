@@ -25,12 +25,12 @@ who does what, what counts as proof, and what goes wrong.
 
 ## Which channel
 
-People choose Production or Nightly in the app, one for all their devices. The build number, `scripts/version.sh --build`, says which
+People choose Stable or Nightly in the app, one for all their devices. The build number, `scripts/version.sh --build`, says which
 of two builds is newer, not the name.
 
 | | What it is | How it gets out | iPhone |
 | --- | --- | --- | --- |
-| **Production** | A release, `0.2.0` | The steps below | TestFlight, and later the App Store, with the build of the tag |
+| **Stable** | A release, `0.2.0` | The steps below | TestFlight, and later the App Store, with the build of the tag |
 | **Nightly** | `main` as it is, `0.2.0-dev.1500` | GitHub makes and signs it. In a VM, only `mise release verify nightly` tries it | TestFlight, in the same run |
 | **Dev** | Somebody's own build | `mise install-meh`, only to their own devices. Never part of a release | `mise ios device` |
 

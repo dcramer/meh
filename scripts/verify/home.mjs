@@ -163,7 +163,7 @@ export class Home {
     await this.closes(at);
     this.open(at);
     await this.withoutQuestions(at, () => this.screen(at, 'within:3', 'click:Settings'), 30);
-    this.screen(at, 'click:Devices', 'click:Channel: Production', 'click:Nightly', 'wait:Channel: Nightly');
+    this.screen(at, 'click:Devices', 'click:Channel:', 'click:Nightly', 'wait:Channel: Nightly');
   }
 
   pair(guest) {

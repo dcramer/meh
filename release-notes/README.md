@@ -9,7 +9,7 @@ People who use meh. It runs coding agents, such as Claude Code, Codex and Pi, on
 desktop app or your phone. Readers want to know what they can do now, what to look out for, and if the bug they ran into is gone.
 
 - **They know these words:** thread, subthread, device, project, profile, worktree, connector, extension, skill, plan, key,
-  sandbox, the bell, Settings, Production and Nightly.
+  sandbox, the bell, Settings, Stable and Nightly.
 - **They don't know the code,** or how a thing is built. Words such as gateway, worker, mehd, client, harness, session, registration,
   metadata, turn, and the names of protocols and standards are never in a line. Say what someone sees or can do instead. If that can't be
   said, leave the line out.

@@ -441,7 +441,7 @@ project, choose this phone and build once, so Xcode makes one"
     case "$version" in
       *.changed) fail 'commit first. What testers get is built from a commit' ;;
       *-dev.*) MEH_BUILT_FOR=nightly ;;
-      *) MEH_BUILT_FOR=production ;;
+      *) MEH_BUILT_FOR=stable ;;
     esac
     git merge-base --is-ancestor HEAD refs/remotes/origin/main ||
       fail "this isn't on GitHub's main, and testers couldn't go on from it. Push it, or git fetch"

@@ -73,7 +73,7 @@ test("a build takes the DSN and both apps from this clone or else GitHub, and th
     assert.equal(builtWith(kept, { MEH_SENTRY_DSN: '' }), `no DSN, kept it's $HOME, kept, ${dev}`);
     assert.equal(builtWith(kept, { MEH_GITHUB_APP: 'own app' }), `https://kept@example.com/1, own app, kept, ${dev}`);
     assert.equal(builtWith(kept, { MEH_SENTRY_APP: 'own' }), `https://kept@example.com/1, kept it's $HOME, own, ${dev}`);
-    assert.match(builtWith(kept, { MEH_RELEASE_KEYS: 'given', MEH_NIGHTLY_KEYS: '', MEH_BUILT_FOR: 'production' }), /, given, no nightlies, for production$/);
+    assert.match(builtWith(kept, { MEH_RELEASE_KEYS: 'given', MEH_NIGHTLY_KEYS: '', MEH_BUILT_FOR: 'stable' }), /, given, no nightlies, for stable$/);
     execFileSync('git', ['init', '-q', folder]);
     const fromGitHub = `its MEH_SENTRY_DSN, its MEH_GITHUB_APP, its MEH_SENTRY_APP, ${dev}`;
     assert.equal(builtWith({}, { SIGNED_IN: 'yes' }), fromGitHub);

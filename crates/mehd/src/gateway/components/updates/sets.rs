@@ -81,7 +81,7 @@ impl Held {
     }
 
     pub fn is_release(&self) -> bool {
-        !self.is_own() && self.set.is_for == Channel::Production
+        !self.is_own() && self.set.is_for == Channel::Stable
     }
 
     pub fn build(&self, file: &str, channel: Channel) -> Option<Build> {

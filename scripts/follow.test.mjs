@@ -38,7 +38,7 @@ test('only a main that is newer than what a gateway on Dev runs goes to its devi
   assert.deepEqual(await follows('echo linux-x64 dev 2'), ['3', '']);
   assert.deepEqual(await follows('echo linux-x64 dev 3'), ['', '']);
   assert.deepEqual(await follows('echo linux-x64 dev 4'), ['', '']);
-  for (const channel of ['production', 'nightly']) assert.deepEqual(await follows(`echo linux-x64 ${channel} 2`), ['', '']);
+  for (const channel of ['stable', 'nightly']) assert.deepEqual(await follows(`echo linux-x64 ${channel} 2`), ['', '']);
   assert.deepEqual(await follows('echo no >&2; exit 4'), ['', "couldn't ask your gateway what it runs, so your devices keep the mehd they have"]);
 });
 

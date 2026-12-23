@@ -102,8 +102,8 @@ impl Build {
             return Err(Unfit::Unsigned);
         }
         match (channel, set.is_for) {
-            (Channel::Production, Channel::Production)
-            | (Channel::Nightly, Channel::Production | Channel::Nightly) => Ok(set),
+            (Channel::Stable, Channel::Stable)
+            | (Channel::Nightly, Channel::Stable | Channel::Nightly) => Ok(set),
             _ => Err(Unfit::OtherChannel),
         }
     }
@@ -244,18 +244,18 @@ mod tests {
             let proof = proof(by, &list(is_for));
             build(version, sum, Some(proof)).is_signed_for(channel, keys)
         };
-        use Channel::{Dev, Nightly, Production};
-        assert!(signed("0.4.2", "abc", &release, "production", Production).is_ok());
+        use Channel::{Dev, Nightly, Stable};
+        assert!(signed("0.4.2", "abc", &release, "production", Stable).is_ok());
         assert!(signed("0.4.2", "abc", &release, "production", Nightly).is_ok());
         assert!(signed("0.4.2", "abc", &nightly, "nightly", Nightly).is_ok());
-        for channel in [Production, Dev] {
+        for channel in [Stable, Dev] {
             let refused = signed("0.4.2", "abc", &nightly, "nightly", channel);
             assert!(matches!(refused, Err(Unfit::OtherChannel)));
         }
-        assert!(signed("0.4.2", "def", &release, "production", Production).is_err());
-        assert!(signed("0.4.3", "abc", &release, "production", Production).is_err());
-        assert!(signed("0.4.2", "abc", &other, "production", Production).is_err());
-        let unsigned = build("0.4.2", "abc", None).is_signed_for(Production, keys);
+        assert!(signed("0.4.2", "def", &release, "production", Stable).is_err());
+        assert!(signed("0.4.3", "abc", &release, "production", Stable).is_err());
+        assert!(signed("0.4.2", "abc", &other, "production", Stable).is_err());
+        let unsigned = build("0.4.2", "abc", None).is_signed_for(Stable, keys);
         assert!(matches!(unsigned, Err(Unfit::Unsigned)));
     }
 }

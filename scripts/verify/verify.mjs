@@ -15,7 +15,7 @@ const root = resolve(import.meta.dirname, '../..');
 const text = { type: 'string' };
 const { values, positionals } = parseArgs({
   allowPositionals: true,
-  options: { version: text, commit: text, keys: text, report: text, only: text, previous: text, last: text, installer: text, notes: text, 'written-notes': text, channel: { ...text, default: 'production' }, 'nightly-keys': { ...text, default: '' }, unsigned: { type: 'boolean' }, 'site-until': text },
+  options: { version: text, commit: text, keys: text, report: text, only: text, previous: text, last: text, installer: text, notes: text, 'written-notes': text, channel: { ...text, default: 'stable' }, 'nightly-keys': { ...text, default: '' }, unsigned: { type: 'boolean' }, 'site-until': text },
 });
 const release = resolve(positionals[0]);
 const { version, commit = '' } = values;

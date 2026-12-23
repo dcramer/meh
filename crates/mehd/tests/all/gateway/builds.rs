@@ -581,7 +581,7 @@ async fn leaving_dev_stops_an_own_build_and_only_an_install_picks_it() {
     group.own.gets(&[NEW]).await;
     group.own.restarts_as_new();
     let uses = |channel| group.app.ask(UseChannel { channel });
-    uses(Channel::Production).await.unwrap();
+    uses(Channel::Stable).await.unwrap();
     away.is_on(How::Works);
     group.is_done().await;
     assert!(away.versions().is_empty(), "it waits for a release");
@@ -627,7 +627,7 @@ async fn leaving_dev_while_the_gateway_tries_a_build_keeps_what_it_runs() {
     group.own.gets(&[NEW]).await;
     group.own.info.lock().unwrap().update.is_proving = true;
     group.own.restarts_as_new();
-    let channel = Channel::Production;
+    let channel = Channel::Stable;
     app.ask(UseChannel { channel }).await.unwrap();
     group.own.is_off();
     group.own.info.lock().unwrap().update.is_proving = false;
@@ -869,7 +869,7 @@ impl Releases {
     }
 
     fn has(&self, us: &Signer, version: &str, all: &[&New]) {
-        let release = list(version, Channel::Production, all);
+        let release = list(version, Channel::Stable, all);
         let mut files = self.files.lock().unwrap();
         files.insert(format!("/{version}/release.txt.sig"), us.sign(&release));
         files.insert(format!("/{version}/release.txt"), release.into());
@@ -905,7 +905,7 @@ impl Released {
         });
         let group = group.await;
         group.net.works();
-        let channel = Channel::Production;
+        let channel = Channel::Stable;
         group.app.ask(UseChannel { channel }).await.unwrap();
         group.own.info.lock().unwrap().update = Self::runs("1.0.0");
         group.own.is_on(How::Works);
@@ -994,17 +994,14 @@ async fn looking_for_updates_works_while_there_are_no_nightlies() {
     };
     let feed = Feed::at(releases.serves().await);
     let updates = Updates::checked_with(keys, &Home(folder.to_path_buf())).reading(feed);
-    updates.follows(Channel::Production);
+    updates.follows(Channel::Stable);
     let looking = tokio::spawn(updates.clone().look());
     let asked = async || releases.asked.lock().unwrap().clone();
     meh_testing::until(asked, |asked| asked.len() == 2).await;
 
     updates.look_now().await.unwrap();
     let newer = updates.newer_than(BuildNumber::new(0)).unwrap();
-    assert_eq!(
-        (newer.channel, &*newer.version),
-        (Channel::Production, "1.1.0")
-    );
+    assert_eq!((newer.channel, &*newer.version), (Channel::Stable, "1.1.0"));
     assert!(!updates.has_nightlies());
     updates.follows(Channel::Nightly);
     updates.look_now().await.unwrap_err();

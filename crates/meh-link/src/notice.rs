@@ -89,7 +89,7 @@ pub fn newest_nightly<'a>(release: &Notice, nightly: Option<&'a Notice>) -> Opti
 fn kind(of: Channel) -> &'static str {
     match of {
         Channel::Nightly => "nightly ",
-        Channel::Production | Channel::Dev => "notice ",
+        Channel::Stable | Channel::Dev => "notice ",
     }
 }
 
@@ -123,7 +123,7 @@ impl Notices {
         Self {
             feed: Feed::default(),
             keys: keys.release,
-            of: Channel::Production,
+            of: Channel::Stable,
             file: folder.join("notice"),
             taking: Arc::default(),
         }
@@ -195,7 +195,7 @@ mod tests {
         for signer in [&first, &spare] {
             let text = signer.seals(said);
             assert_eq!(
-                Notice::read(&text, &keys, Channel::Production).unwrap(),
+                Notice::read(&text, &keys, Channel::Stable).unwrap(),
                 expected(&text)
             );
         }
@@ -207,7 +207,7 @@ mod tests {
             said.to_owned(),
             String::new(),
         ] {
-            let read = Notice::read(&wrong, &keys, Channel::Production);
+            let read = Notice::read(&wrong, &keys, Channel::Stable);
             assert!(matches!(read, Err(ReleaseError::Signature)), "{wrong}");
         }
     }
@@ -217,7 +217,7 @@ mod tests {
         let signer = Signer::new();
         let reports = |line: &str| {
             let said = format!("meh notice 20\nversion 0.4.2\nbuild 7\n{line}");
-            let read = Notice::read(&signer.seals(&said), &signer.public(), Channel::Production);
+            let read = Notice::read(&signer.seals(&said), &signer.public(), Channel::Stable);
             read.unwrap().reports
         };
         assert_eq!(reports(""), Ours::BuiltIn);
@@ -239,9 +239,9 @@ mod tests {
         let nightly = "meh nightly 20\nversion 0.4.3-dev.9+abc\n";
         let build = BuildNumber::new;
         assert_eq!(read(nightly, Channel::Nightly), Some((build(9), false)));
-        assert_eq!(read(nightly, Channel::Production), None);
+        assert_eq!(read(nightly, Channel::Stable), None);
         let stops = "meh notice 20\nversion 0.4.2\nbuild 7\nnightly none\n";
-        assert_eq!(read(stops, Channel::Production), Some((build(7), true)));
+        assert_eq!(read(stops, Channel::Stable), Some((build(7), true)));
         assert_eq!(read(stops, Channel::Nightly), None);
     }
 
@@ -257,7 +257,7 @@ mod tests {
             "meh nightly 20\nversion 0.4.2\nbuild 7\n",
         ] {
             let text = signer.seals(said);
-            let read = Notice::read(&text, &signer.public(), Channel::Production);
+            let read = Notice::read(&text, &signer.public(), Channel::Stable);
             assert!(matches!(read, Err(ReleaseError::Unreadable)), "{said}");
         }
     }

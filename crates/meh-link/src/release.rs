@@ -91,7 +91,7 @@ impl Feed {
     pub async fn notice(&self, of: Channel) -> Result<String, ReleaseError> {
         let at = match of {
             Channel::Nightly => "nightly/notice",
-            Channel::Production | Channel::Dev => "notice",
+            Channel::Stable | Channel::Dev => "notice",
         };
         let notice = fetch(&format!("{}/{at}", self.0)).await?;
         String::from_utf8(notice).map_err(|_| ReleaseError::Unreadable)

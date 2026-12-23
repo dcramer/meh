@@ -67,7 +67,7 @@ pub async fn status(out: Out) -> Result<()> {
     let is_automatic = reach.as_ref().map(|reach| !reach.index.state.no_updates);
     say_what_it_needs(&info, is_automatic, out);
     let channel = reach.as_ref().and_then(|reach| reach.index.state.channel);
-    if let Some(channel) = channel.filter(|it| *it != Channel::Production) {
+    if let Some(channel) = channel.filter(|it| *it != Channel::Stable) {
         out.say(format!("Your devices are on {}.", channel.name()));
     }
     let others = reach.filter(Reach::knows_every_device);
@@ -85,7 +85,7 @@ pub async fn status(out: Out) -> Result<()> {
     data["set_up"] = json!(true);
     data["update"] = json!(info.update.next);
     data["automatic_updates"] = json!(is_automatic);
-    data["channel"] = json!(channel);
+    data["channel"] = json!(channel.map(Channel::id));
     data["problems"] = info.all_problems().collect();
     data["others"] = json!(others);
     if let Some(data) = data.as_object_mut() {

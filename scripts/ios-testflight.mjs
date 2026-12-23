@@ -7,7 +7,7 @@ const GROUP = 'Beta';
 const LONGEST_NOTES = 4000;
 const NO_NOTES = {
   nightly: "A nightly. It's newer than a release, and it may break.",
-  production: 'A new version of meh. What it brings is on GitHub.',
+  stable: 'A new version of meh. What it brings is on GitHub.',
 };
 const LOOK_EVERY = 30_000;
 const PROCESSED_WITHIN = 60 * 60_000;
@@ -117,7 +117,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     } else if (step === 'offer') {
       const written = `release-notes/${version}.md`;
       const channel = process.env.MEH_BUILT_FOR;
-      const notes = channel === 'production' && existsSync(written) ? readFileSync(written, 'utf8') : process.env.MEH_NOTES;
+      const notes = channel === 'stable' && existsSync(written) ? readFileSync(written, 'utf8') : process.env.MEH_NOTES;
       console.log(`${GROUP} has build ${build}. ${await offer(store, { version, build, notes, channel })}`);
     } else {
       throw new Error("don't know what to do: has or offer");

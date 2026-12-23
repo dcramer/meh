@@ -69,7 +69,7 @@ impl Failed {
             at_ms: now_ms(),
             sum: sum.to_owned(),
             never_ran: true,
-            tries_again: is_for == Channel::Production,
+            tries_again: is_for == Channel::Stable,
         }
     }
 
@@ -830,12 +830,8 @@ pub mod tests {
             }
             fs::create_dir_all(folder(&home)).unwrap();
             let mut last = LastFailure::of(&home);
-            let full = Failed::to_install(
-                newer,
-                Channel::Production,
-                "its sum",
-                "the disk is full".into(),
-            );
+            let full =
+                Failed::to_install(newer, Channel::Stable, "its sum", "the disk is full".into());
             last.note(full.clone());
             assert_eq!(last.keeps_back("its sum"), Some(&full));
             assert_eq!(last.keeps_back("another sum"), None);

@@ -48,7 +48,7 @@ const LONG_ENOUGH_TO_DIFFER: usize = 16;
 
 impl State {
     pub fn followed_channel(&self) -> Channel {
-        self.channel.unwrap_or(Channel::Production)
+        self.channel.unwrap_or(Channel::Stable)
     }
 
     pub fn add_device(&mut self, device: Introduction) {
