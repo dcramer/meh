@@ -53,6 +53,24 @@ const OPENS_WITHIN_MS = 10_000;
 const inPage = () => {
   const isMac = navigator.platform.startsWith("Mac");
   const tell = (what) => globalThis.meh(JSON.stringify(what));
+
+  let title;
+  const titled = () => {
+    if (document.title === title) return;
+    title = document.title;
+    tell({ title });
+  };
+  const follow = () => {
+    titled();
+    if (document.head) new MutationObserver(titled).observe(document.head, { childList: true, characterData: true, subtree: true });
+  };
+  if (window === top) {
+    if (document.readyState === "loading") addEventListener("DOMContentLoaded", follow);
+    else follow();
+  }
+
+  if (globalThis.isListening) return;
+  globalThis.isListening = true;
   let open;
 
   const close = () => {
@@ -270,20 +288,6 @@ const inPage = () => {
     },
     true,
   );
-
-  let title;
-  const titled = () => {
-    if (document.title === title) return;
-    title = document.title;
-    tell({ title });
-  };
-  const follow = () => {
-    titled();
-    if (document.head) new MutationObserver(titled).observe(document.head, { childList: true, characterData: true, subtree: true });
-  };
-  if (window !== top) return;
-  if (document.readyState === "loading") addEventListener("DOMContentLoaded", follow);
-  else follow();
 };
 
 const isUnder = function (x, y) {
