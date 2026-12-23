@@ -7,16 +7,19 @@ use meh_link::api::{
 use meh_proto::{
     extension::{Kept, Package},
     folder::{Entry, File, Found, Look},
-    ui::{Icon, Row, Tab, View},
+    ui::{Button, Glance, Icon, Row, Tab, View},
+    words,
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-const THERE: [(&str, &str, &str, &str); 2] = [
-    ("changes", "Changes", "diff", CHANGE),
-    ("files", "Files", "folder", FILE),
+const THERE: [(&str, &str, &str, &str, &[&str]); 3] = [
+    ("changes", "Changes", "diff", CHANGE, &[]),
+    ("files", "Files", "folder", FILE, &[]),
+    ("graph", "Graph", "network", "", &["graph"]),
 ];
+const OPENS_ONE: &str = "Commit what's left, then open a pull request with meh's pr_open tool.";
 
 #[derive(Deserialize)]
 struct Changed {
@@ -26,9 +29,10 @@ struct Changed {
 }
 
 pub fn adds(index: &mut Index) {
-    for (id, name, icon, opens) in THERE {
+    for (id, name, icon, opens, draws) in THERE {
+        let opens = (!opens.is_empty()).then_some(opens);
         let manifest = json!({"name": id, "extensions": {"tools.meh": {
-            "api": 1, "panel": {"name": name, "icon": icon}, "opens": opens,
+            "api": 1, "panel": {"name": name, "icon": icon, "draws": draws}, "opens": opens,
         }}});
         let kept = Kept::without_files(&Package::new(manifest.to_string(), ""));
         index.state.extensions.insert(id.to_owned(), kept);
@@ -52,7 +56,14 @@ fn changes(log: &ThreadLog) -> Vec<Changed> {
 }
 
 pub fn panels(index: &Index, log: &ThreadLog) -> Panels {
-    let count = changes(log).len() as u32;
+    let changes = changes(log);
+    let count = changes.len() as u32;
+    let sum = |of: fn(&Changed) -> u32| changes.iter().map(of).sum::<u32>();
+    let glance = Glance {
+        more: words::count(u64::from(count), "file"),
+        counts: Some((sum(|its| its.added), sum(|its| its.removed))),
+        ..Glance::default()
+    };
     let there = index.views.iter().flatten();
     let there = there.filter(|its| its.inside == Inside::Thread);
     let tabs = there.map(|its| Tab {
@@ -60,6 +71,7 @@ pub fn panels(index: &Index, log: &ThreadLog) -> Panels {
         name: its.name.clone(),
         icon: its.icon.clone(),
         badge: (count > 0 && its.opens == [CHANGE]).then_some(count),
+        glance: (count > 0 && its.opens == [CHANGE]).then(|| glance.clone()),
         ..Tab::default()
     });
     Panels {
@@ -109,10 +121,21 @@ fn changed(log: &ThreadLog, at: &Value) -> Option<View> {
     });
     let rows: Vec<_> = rows.collect();
     let text = "Files the agent edits show up here.";
-    Some(match rows.is_empty() {
-        true => View::nothing("No changes yet", text),
-        false => View::Rows { rows, find: None },
-    })
+    if rows.is_empty() {
+        return Some(View::nothing("No changes yet", text));
+    }
+    let rows = View::Rows { rows, find: None };
+    let opens = Button::new("Open a pull request", json!({"does": "open"})).primary();
+    let buttons = vec![opens];
+    let children = match log.summary.pr {
+        Some(_) => vec![rows],
+        None => vec![View::Buttons { buttons }, rows],
+    };
+    Some(View::Column { children })
+}
+
+pub fn says(action: &Value) -> Option<&'static str> {
+    (action["does"] == "open").then_some(OPENS_ONE)
 }
 
 fn files(log: &ThreadLog, at: &Value) -> (Option<View>, Option<Value>) {

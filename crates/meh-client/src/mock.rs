@@ -5,6 +5,7 @@ mod keys;
 #[cfg(test)]
 mod later;
 mod screen;
+mod shown;
 mod skills;
 #[cfg(test)]
 mod tests;
@@ -60,7 +61,7 @@ use meh_link::{
         },
         todos::{PutOff, What},
         usage::{GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
-        views::{GetPanels, LookAtPanel, WaitForViews},
+        views::{ClickInPanel, Clicked, Did, GetPanels, LookAtPanel, WaitForViews},
     },
     client::{ClientError, Paired},
     find::{titles, with_those_above},
@@ -355,6 +356,19 @@ impl Mock {
             pr,
             card: Some(Box::new(card)),
         }));
+    }
+
+    fn says(&self, thread: ThreadId, content: Vec<Block>, id: Option<MessageId>) {
+        let text = plain_text(&content);
+        let message = EventKind::UserMessage {
+            id: id.unwrap_or_else(|| MessageId::made_at(self.now())),
+            content,
+            device: Some(self.0.paired.device),
+            queued: false,
+            from: None,
+        };
+        self.append_event(thread, message);
+        agent::respond_to_prompt(self.clone(), thread, text);
     }
 
     pub(crate) fn append_event(&self, thread: ThreadId, kind: EventKind) -> Option<Event> {
@@ -714,6 +728,17 @@ impl Mock {
                 let asked: LookAtPanel = parse(body)?;
                 reply(&views::look(&world.index, world.log(thread)?, &asked))
             }
+            ClickInPanel::NAME => {
+                let ClickInPanel { action, .. } = parse(body)?;
+                let did = match views::says(&action) {
+                    Some(text) => {
+                        self.says(thread, vec![Block::text(text)], None);
+                        Did::DONE
+                    }
+                    None => Did::Changed,
+                };
+                reply(&Clicked { did, now: None })
+            }
             ListScreens::NAME => reply(&screen::open(self.lock().log(thread)?)),
             UseScreen::NAME => reply(&screen::answer(&parse(body)?)),
             LookInFolder::NAME => {
@@ -760,18 +785,7 @@ impl Mock {
             }
             SendMessage::NAME => {
                 let SendMessage { id, content, .. } = parse(body)?;
-                let text = plain_text(&content);
-                self.append_event(
-                    thread,
-                    EventKind::UserMessage {
-                        id,
-                        content,
-                        device: Some(self.0.paired.device),
-                        queued: false,
-                        from: None,
-                    },
-                );
-                agent::respond_to_prompt(self.clone(), thread, text);
+                self.says(thread, content, Some(id));
                 reply(&())
             }
             AnswerQuestion::NAME => {

@@ -12,7 +12,7 @@ use meh_proto::{
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, time::Duration};
 
-const SESSION: &str = "src/auth/session.ts";
+pub(super) const SESSION: &str = "src/auth/session.ts";
 const REFRESH: &str = "src/auth/refresh.rs";
 
 const WEB: &[(&str, &str)] = &[

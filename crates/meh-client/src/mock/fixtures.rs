@@ -41,11 +41,11 @@ use std::{
     str::FromStr,
 };
 
-const MINUTE: u64 = 60 * 1000;
+pub(super) const MINUTE: u64 = 60 * 1000;
 const HOUR: u64 = 60 * MINUTE;
 const DAY: u64 = 24 * HOUR;
 
-const CHART_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="640" height="240" viewBox="0 0 640 240"><rect width="640" height="240" fill="#191a1d"/><g fill="none" stroke="#3c3d40"><path d="M50 40h560M50 100h560M50 160h560"/></g><path d="M50 65 130 78 210 60 290 85 370 175 450 185 530 190 610 188" fill="none" stroke="#7cc4dc" stroke-width="3"/><g font-family="sans-serif" font-size="13" fill="#acabaa"><text x="50" y="24">Latency p95 (ms)</text><text x="50" y="220">before</text><text x="560" y="220">after</text></g></svg>"##;
+pub(super) const CHART_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="640" height="240" viewBox="0 0 640 240"><rect width="640" height="240" fill="#191a1d"/><g fill="none" stroke="#3c3d40"><path d="M50 40h560M50 100h560M50 160h560"/></g><path d="M50 65 130 78 210 60 290 85 370 175 450 185 530 190 610 188" fill="none" stroke="#7cc4dc" stroke-width="3"/><g font-family="sans-serif" font-size="13" fill="#acabaa"><text x="50" y="24">Latency p95 (ms)</text><text x="50" y="220">before</text><text x="560" y="220">after</text></g></svg>"##;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Scenario {
@@ -971,6 +971,23 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
     );
     index.threads.insert(offline_thread, offline_log.listed());
     threads.insert(offline_thread, offline_log);
+
+    let shown_thread = ThreadId::made_at(now.saturating_sub(6 * HOUR));
+    let started = now.saturating_sub(6 * HOUR);
+    let mut shown_log = start_log(
+        gateway_id,
+        web_id,
+        super::shown::TITLE,
+        primary_profile,
+        primary_choice.clone(),
+        None,
+        started,
+    );
+    for (at, kind) in super::shown::events(app_id, started) {
+        shown_log.push(at, kind);
+    }
+    index.threads.insert(shown_thread, shown_log.listed());
+    threads.insert(shown_thread, shown_log);
 
     if scenario == Scenario::Long {
         let long_thread = ThreadId::made_at(now.saturating_sub(5 * MINUTE));
