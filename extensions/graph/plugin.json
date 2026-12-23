@@ -6,7 +6,7 @@
   "extensions": {
     "tools.meh": {
       "api": 1,
-      "panel": { "name": "Graph", "icon": "network" },
+      "panel": { "name": "Graph", "icon": "network", "draws": ["graph"] },
       "page": { "name": "Graph", "icon": "network" },
       "scopes": { "threads": true }
     },

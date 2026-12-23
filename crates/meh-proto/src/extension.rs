@@ -1,6 +1,7 @@
 use crate::{
     folder::{Found, Look, Seen, Watched},
     profile::Harness,
+    ui::View,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
@@ -220,6 +221,7 @@ impl Needs {
 pub struct Panel {
     pub name: String,
     pub icon: String,
+    pub draws: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -334,6 +336,7 @@ impl From<Said> for Ours {
         let top = Panel {
             name: name.unwrap_or_default(),
             icon: icon.unwrap_or_default(),
+            ..Panel::default()
         };
         let called = |its: Panel| Panel {
             name: Some(its.name)
@@ -342,9 +345,14 @@ impl From<Said> for Ours {
             icon: Some(its.icon)
                 .filter(|it| !it.is_empty())
                 .unwrap_or(top.icon.clone()),
+            draws: its.draws,
         };
         let page_of = page.as_ref().map(|page| page.of);
-        let page = page.map(|Page { name, icon, .. }| Panel { name, icon });
+        let page = page.map(|Page { name, icon, .. }| Panel {
+            name,
+            icon,
+            ..Panel::default()
+        });
         let [panel, page, screens] = [panel, page, screens].map(|it| it.map(called));
         let part = panel.as_ref().or(page.as_ref()).or(screens.as_ref());
         let or_its = |own: &String, its: fn(&Panel) -> &String| match (own.is_empty(), part) {
@@ -354,10 +362,11 @@ impl From<Said> for Ours {
         let shown_as = Panel {
             name: or_its(&top.name, |its| &its.name),
             icon: or_its(&top.icon, |its| &its.icon),
+            ..Panel::default()
         };
         let page = page
             .zip(page_of)
-            .map(|(Panel { name, icon }, of)| Page { name, icon, of });
+            .map(|(Panel { name, icon, .. }, of)| Page { name, icon, of });
         Self {
             shown_as,
             api,
@@ -518,6 +527,13 @@ impl Ours {
         }
         if self.sends_threads && !self.settings {
             return Err(format!("{MANIFEST}: sends_threads needs settings"));
+        }
+        let mut draws = self.panel.iter().flat_map(|panel| &panel.draws);
+        if let Some(odd) = draws.find(|kind| !View::has_a_kind(kind)) {
+            return Err(format!(
+                "{MANIFEST}: panel: draws has {odd}, which isn't something a panel can return. \
+                 Name it as ui does, such as graph or table"
+            ));
         }
         match self.others.keys().find(|field| *field != FOR_OLDER) {
             Some(field) => Err(format!(
@@ -1343,6 +1359,23 @@ mod tests {
         assert_eq!(newer.is_all_known(), Err(why));
     }
 
+    #[test]
+    fn a_panel_says_what_it_cant_do_without_to_any_api_and_never_a_typo() {
+        let draws = |kinds: Value| {
+            let panel = json!({"name": "Toy", "icon": "box", "draws": kinds});
+            let manifest = json!({"extensions": {"tools.meh": {"api": 1, "panel": panel}}});
+            Package::new(manifest.to_string(), "")
+        };
+        let graph = draws(json!(["graph", "pull_request"]));
+        assert_eq!(graph.is_all_known(), Ok(()));
+        let panel = ours_in(&graph.manifest).unwrap().panel.unwrap();
+        assert_eq!(panel.draws, ["graph", "pull_request"]);
+        for typo in ["grahp", "Graph", "unknown", ""] {
+            let why = draws(json!([typo])).is_all_known().unwrap_err();
+            assert!(why.contains("draws has"), "{typo}: {why}");
+        }
+    }
+
     fn sentry(its: &Value, url: &str) -> Package {
         let manifest = json!({"extensions": {"tools.meh": its}});
         let server = json!({"mcpServers": {"sentry": {"type": "http", "url": url}}});
@@ -1823,6 +1856,7 @@ mod tests {
             Some(Panel {
                 name: name.into(),
                 icon: "box".into(),
+                ..Panel::default()
             })
         };
         assert_eq!((ours.panel, ours.screens), (panel("Toy"), panel("Live")));

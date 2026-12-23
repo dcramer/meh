@@ -816,6 +816,7 @@ A field that isn't here is refused.
 | --- | --- | --- |
 | `api` | `1`, or what the fields below need. A meh that's older than the number says so, and doesn't load it | |
 | `panel`, `page`, `screens` | A `name`, and an `icon` from [Lucide](https://lucide.dev/icons/), for its [panel](#panels), its [page](#pages) or [what it opens](#live-screens) | `screens`: a program |
+| `panel.draws` | The kinds of drawing its panel can't do without, such as `["graph"]`. An app that can't draw one of them leaves the panel out | |
 | `page.of` | `"account"`, for [a page of an account](#a-page-of-an-account). Otherwise it's of a project | `"api": 3`, `account` |
 | `name`, `icon` | What it's called in Settings, and what those three are called unless they say another | `"api": 2` |
 | `scopes` | Its [scopes](#scopes). Leave it out if it needs none | |

@@ -25,6 +25,7 @@ fn place(extension: &str, opens: &[&str]) -> Place {
         picture: None,
         from: "a".to_owned(),
         opens: opens.iter().map(|&what| what.to_owned()).collect(),
+        draws: vec![],
     }
 }
 

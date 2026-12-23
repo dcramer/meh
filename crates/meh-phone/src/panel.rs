@@ -325,7 +325,9 @@ pub fn is_clicking(board: &Board, thread: ThreadId, panel: &str) -> bool {
 }
 
 fn which(index: &Index, why_none: Option<&str>) -> Value {
-    let all: Vec<_> = places(index, Inside::Thread).collect();
+    let all: Vec<_> = places(index, Inside::Thread)
+        .filter(|its| drawn::can_show(its))
+        .collect();
     let names: Vec<_> = all.iter().map(|its| its.name.as_str()).collect();
     let says = match &names[..] {
         [] => "Panels".to_owned(),

@@ -47,6 +47,7 @@ fn place_of(extension: &str, inside: Inside, from: &str) -> Place {
         picture: None,
         from: from.to_owned(),
         opens: vec![],
+        draws: vec![],
     }
 }
 

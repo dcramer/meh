@@ -16,6 +16,19 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const MOST_UNFOLDED: usize = 64;
 const FIND_A_FILE: &str = "Filter files";
 
+const DRAWS: [&str; 14] = [
+    "column", "heading", "text", "quiet", "markdown", "facts", "rows", "diff", "code", "file",
+    "buttons", "bars", "meter", "nothing",
+];
+
+fn draws(kind: &str) -> bool {
+    DRAWS.contains(&kind)
+}
+
+pub fn can_show(place: &Place) -> bool {
+    place.draws.iter().all(|kind| draws(kind))
+}
+
 #[derive(Debug, Default, PartialEq, Serialize)]
 pub struct Sum {
     pub says: String,
@@ -146,7 +159,13 @@ fn drawn(view: &View, drawing: &Drawing) -> Value {
             let rows = rows.clone();
             json!(View::Rows { rows, find })
         }
-        its => json!(its),
+        its => {
+            let said = json!(its);
+            let is_drawn = said["view"].as_str().is_some_and(draws);
+            is_drawn
+                .then_some(said)
+                .unwrap_or_else(|| json!(View::Unknown))
+        }
     }
 }
 
@@ -350,9 +369,8 @@ mod tests {
         assert_ne!(had["children"][1]["mark"], now["children"][1]["mark"]);
     }
 
-    #[test]
-    fn a_page_is_named_by_the_path_it_shows() {
-        let place = |opens: &[&str]| Place {
+    fn toy(opens: &[&str]) -> Place {
+        Place {
             extension: "own:toy".to_owned(),
             inside: meh_link::api::views::Inside::Thread,
             name: "Toy".to_owned(),
@@ -360,24 +378,53 @@ mod tests {
             picture: None,
             from: String::new(),
             opens: opens.iter().map(|&what| what.to_owned()).collect(),
-        };
+            draws: vec![],
+        }
+    }
+
+    #[test]
+    fn a_page_is_named_by_the_path_it_shows() {
         let named = |name: &str, path: Option<&str>| (name.to_owned(), path.map(str::to_owned));
         let (src, start) = (json!({"file": "a/src"}), json!({"file": ""}));
         assert_eq!(
-            title(&place(&["file"]), Some(&src), None),
+            title(&toy(&["file"]), Some(&src), None),
             named("src", Some("a/src"))
         );
         assert_eq!(
-            title(&place(&["file"]), Some(&start), None),
+            title(&toy(&["file"]), Some(&start), None),
             named("Toy", None)
         );
-        assert_eq!(title(&place(&[]), Some(&src), None), named("Toy", None));
+        assert_eq!(title(&toy(&[]), Some(&src), None), named("Toy", None));
         let diff = view(json!({"view": "diff", "path": "b.rs", "text": ""}));
         assert_eq!(
-            title(&place(&[]), Some(&src), Some(&diff)),
+            title(&toy(&[]), Some(&src), Some(&diff)),
             named("b.rs", None)
         );
-        assert_eq!(title(&place(&[]), None, Some(&diff)), named("Toy", None));
+        assert_eq!(title(&toy(&[]), None, Some(&diff)), named("Toy", None));
+    }
+
+    #[test]
+    fn a_panel_that_needs_what_a_phone_doesnt_draw_isnt_for_it() {
+        let place = |kinds: &[&str]| Place {
+            draws: kinds.iter().map(|&kind| kind.to_owned()).collect(),
+            ..toy(&[])
+        };
+        assert!(DRAWS.iter().all(|kind| View::has_a_kind(kind)));
+        assert!(can_show(&place(&[])) && can_show(&place(&DRAWS)));
+        for odd in ["graph", "terminal", "a kind from later"] {
+            assert!(!can_show(&place(&["rows", odd])), "{odd}");
+        }
+        let table = json!({"view": "table", "head": ["A"], "rows": [["1"]]});
+        assert_eq!(whole(&view(table)), json!({"view": "unknown"}));
+        let shown = DRAWS.into_iter().filter_map(|kind| {
+            let its = json!({
+                "view": kind, "children": [], "text": "", "rows": [], "path": "a.png", "buttons": [],
+                "label": "", "values": [], "first": "", "last": "", "percent": 1.0, "title": "",
+            });
+            let shown = whole(&view(its))["view"].clone();
+            (shown == "unknown").then_some(kind)
+        });
+        assert_eq!(shown.collect::<Vec<_>>(), [""; 0], "what's listed is drawn");
     }
 
     #[test]

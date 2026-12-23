@@ -52,6 +52,8 @@ pub struct Place {
     pub from: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub opens: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub draws: Vec<String>,
 }
 
 impl State {
@@ -96,6 +98,10 @@ impl State {
                 from: self.answers_in(id, kept, inside),
                 opens: match inside {
                     Inside::Thread => ours.opens.iter().cloned().collect(),
+                    _ => vec![],
+                },
+                draws: match (inside, &ours.panel) {
+                    (Inside::Thread, Some(panel)) => panel.draws.clone(),
                     _ => vec![],
                 },
             })
@@ -413,6 +419,19 @@ mod tests {
             place("sentry", Inside::Settings, "Sentry"),
         ];
         assert_eq!(shown(&state), expected);
+    }
+
+    #[test]
+    fn a_place_says_what_its_panel_cant_do_without() {
+        let toy = json!({
+            "api": 1, "page": {"name": "Toy"},
+            "panel": {"name": "Toy", "icon": "box", "draws": ["graph"]},
+        });
+        let all = state(&[("own:toy", toy)]).views(&BTreeMap::new());
+        let draws: Vec<_> = all.iter().map(|it| (it.inside, it.draws.len())).collect();
+        assert_eq!(draws, [(Inside::Thread, 1), (Inside::Project, 0)]);
+        assert_eq!(json!(all[0])["draws"], json!(["graph"]));
+        assert_eq!(json!(all[1]).get("draws"), None);
     }
 
     #[test]
