@@ -7,6 +7,7 @@ mod later;
 mod screen;
 #[cfg(test)]
 mod tests;
+mod views;
 
 pub use fixtures::{Pacing, Scenario, UnknownScenario};
 
@@ -50,13 +51,14 @@ use meh_link::{
             ActOnSuggestion, AnswerQuestion, ArchiveThread, AsksAThread as _, BeginEdit,
             CancelWait, ChooseModel, DeleteThread, DismissQuestion, DontResume, EditMessage,
             EventList, GetBlob, GetThread, GiveSecret, InterruptThread, KeepNote, KeepThread,
-            LeaveEdit, LetTrialRun, ListEvents, ListPanels, ListScreens, ListThings, ListTurns,
-            LookInFolder, MarkUnread, MoveMessage, PinThread, ReadThread, ReadTurn, RemoveMessage,
-            RenameThread, RestoreThread, SearchThreads, SearchTitles, SendMessage, SendPaused,
-            StartedThread, StopTask, StopThread, StopTrial, ThingPage, ThreadsFound, UseScreen,
+            LeaveEdit, LetTrialRun, ListEvents, ListScreens, ListThings, ListTurns, LookInFolder,
+            MarkUnread, MoveMessage, PinThread, ReadThread, ReadTurn, RemoveMessage, RenameThread,
+            RestoreThread, SearchThreads, SearchTitles, SendMessage, SendPaused, StartedThread,
+            StopTask, StopThread, StopTrial, ThingPage, ThreadsFound, UseScreen,
         },
         todos::{PutOff, What},
         usage::{GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
+        views::{GetPanels, LookAtPanel, WaitForViews},
     },
     client::{ClientError, Paired},
     find::{titles, with_those_above},
@@ -162,6 +164,7 @@ impl World {
         let state = Box::new(self.index.state.clone());
         let questions = self.index.questions.clone();
         let may_answer = self.index.may_answer.clone();
+        views::follows(&mut self.index);
         let views = self.index.views.clone();
         self.broadcast(Told::News(News::State {
             state,
@@ -706,7 +709,15 @@ impl Mock {
             return Err(no_thread());
         }
         match name {
-            ListPanels::NAME => reply(&Vec::<meh_proto::ui::Tab>::new()),
+            GetPanels::NAME => {
+                let world = self.lock();
+                reply(&views::panels(&world.index, world.log(thread)?))
+            }
+            LookAtPanel::NAME => {
+                let world = self.lock();
+                let asked: LookAtPanel = parse(body)?;
+                reply(&views::look(&world.index, world.log(thread)?, &asked))
+            }
             ListScreens::NAME => reply(&screen::open(self.lock().log(thread)?)),
             UseScreen::NAME => reply(&screen::answer(&parse(body)?)),
             LookInFolder::NAME => {
@@ -1002,7 +1013,8 @@ impl Fake for Mock {
     }
 
     fn ask(&self, name: &'static str, body: Value) -> BoxFuture<Result<Value, ClientError>> {
-        if name == ListScreens::NAME && body["after"] == screen::AT {
+        let waits = name == ListScreens::NAME && body["after"] == screen::AT;
+        if waits || name == WaitForViews::NAME {
             return Box::pin(std::future::pending());
         }
         let answer = self.handle_ask(name, body);

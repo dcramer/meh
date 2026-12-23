@@ -26,20 +26,17 @@ use meh_link::{
         },
         projects::{AddProject, StartProject, UseProjectFolder},
         skills::{CheckSkills, UpdateSkills},
-        threads::UsePanel,
         updates::{
             AgentNotAsked, AskedUpdate, CheckAgent, CheckForUpdates, FoundUpdates, LookForRelease,
             UpdateAgent, UpdateAgents, UpdateDevices,
         },
+        views::KeepTried,
     },
     client::ClientError,
     shared::Whose,
     words::sentence,
 };
-use meh_proto::{
-    id::{DeviceId, ThreadId},
-    ui::Shown,
-};
+use meh_proto::id::{DeviceId, ThreadId};
 use std::{any::Any, collections::BTreeMap, time::Duration};
 
 macro_rules! acts {
@@ -137,6 +134,8 @@ acts! {
     GetDebugReport: |it, index| "get a debug report",
         same by ();
     InstallAgent: |it, index| format!("install {}", it.harness.name()),
+        same by it;
+    KeepTried: |it, index| "keep that extension",
         same by it;
     MakeCode: |it, index| "make a code";
     SendAgentSignInCode: |it, index| "send that code";
@@ -377,35 +376,6 @@ impl Act for LooksForUpdates {
                 found => found,
             }
         })
-    }
-}
-
-#[derive(Clone)]
-pub struct PressesInPanel {
-    pub asked: UsePanel,
-    pub said: Option<Posted>,
-}
-
-impl Act for PressesInPanel {
-    type Answer = Shown;
-
-    const NAME: &'static str = <UsePanel as Endpoint>::NAME;
-
-    fn to(&self, _: &Index) -> String {
-        "do that".to_owned()
-    }
-
-    fn goes_with(&self) -> Option<ThreadId> {
-        Some(self.asked.thread)
-    }
-
-    fn said(&self) -> Option<&Posted> {
-        self.said.as_ref()
-    }
-
-    fn go(&self, goes: Goes) -> BoxFuture<Result<Shown>> {
-        let asked = self.asked.clone();
-        Box::pin(async move { goes.tell(asked).await })
     }
 }
 

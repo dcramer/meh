@@ -12,7 +12,7 @@ use meh_client::{
     things::ThingsIn,
 };
 use meh_link::api::threads::ThingPage;
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 
 const SEARCH: &str = "Search what it showed";
 const ASKS_BEFORE_THE_END: usize = 20;
@@ -25,6 +25,41 @@ pub struct AllThings {
 }
 
 impl Shell {
+    pub(super) fn things_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(thread) = self.side.thread else {
+            return;
+        };
+        let newest = ThingsIn::newest(thread);
+        let board = &self.hub.read(cx).board;
+        let has_started = self.has_started(cx);
+        let its = has_started.then(|| newest.clone());
+        self.side.newest.are(board, its);
+        let is_new = |page: &&Arc<ThingPage>| !Arc::ptr_eq(page, &self.side.things);
+        let seen = self.side.newest.without_drawing(&newest);
+        let Some(things) = seen.here().filter(is_new).cloned() else {
+            return;
+        };
+        self.side.things = things;
+        let is_seen = self.kept.panel_open;
+        for shown_again in self.side.tabs.arrive(&self.side.things.items, is_seen) {
+            self.side.larges.remove(&shown_again);
+            self.side.pictures.remove(&shown_again);
+            if let Some(page) = self.side.pages.get(&shown_again) {
+                page.web().reload();
+            }
+        }
+        self.newest_things_changed(window, cx);
+        self.keep_tabs(cx);
+        self.fill_tab(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn newest_things(&self) -> Shows<ThingPage> {
+        let mut all = self.side.newest.all();
+        all.next()
+            .map_or(Shows::NotYet { is_slow: false }, LiveQuery::now)
+    }
+
     pub(super) fn open_all_things(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let tab = Tab::new(Key::Things, self.shown_by(cx), "list");
         self.open_tab(tab, window, cx);
@@ -68,7 +103,7 @@ impl Shell {
         cx.notify();
     }
 
-    pub(super) fn newest_things_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn newest_things_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(field) = self.side.all.field.clone() else {
             return;
         };

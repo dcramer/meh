@@ -623,47 +623,6 @@ impl Shell {
         self.launch(start, origin, signs_in_on, window, cx);
     }
 
-    pub fn start_like(
-        &mut self,
-        thread: ThreadId,
-        title: String,
-        text: String,
-        notes: Notes,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let index = &self.hub.read(cx).index;
-        let Some(listed) = index.threads.get(&thread) else {
-            return;
-        };
-        let on = Where::Computer { id: listed.worker };
-        let (project, profile) = (listed.project, listed.summary.profile);
-        let model = &listed.summary.choice.model;
-        let wanted = index.split_off_from(thread);
-        let kind = wanted.on(&index.state, project, listed.worker);
-        let signs_in_on = compose::signs_in_on(index, (project, wanted), profile, model, &on);
-        let signs_in_on = match signs_in_on {
-            Ok(signs_in_on) => signs_in_on,
-            Err(why) => return self.cant(why, cx),
-        };
-        let start = StartThread {
-            id: ThreadId::made_at(meh_client::now_ms()),
-            on,
-            project,
-            profile,
-            choice: listed.summary.choice.clone(),
-            content: vec![Block::text(text)],
-            parent: None,
-            sender: None,
-            title: Some(title),
-            notes,
-            message: None,
-            may_wait: false,
-            habitat: Some(kind),
-        };
-        self.launch(start, None, signs_in_on, window, cx);
-    }
-
     fn launch(
         &mut self,
         start: StartThread,

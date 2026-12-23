@@ -1,4 +1,4 @@
-use super::{extensions::draw_page, its_view::Rendered, pick::Pick};
+use super::{its_view::Rendered, looks::seen, pick::Pick};
 use crate::{
     hub::Status,
     look::look,
@@ -8,65 +8,64 @@ use crate::{
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::*;
-use meh_client::extensions::{Id, Page, PageOfAccount, Pages};
-use meh_extensions::{Extension, Project, ThreadInList};
+use meh_client::{
+    extensions::{Id, Page, PageOfAccount, Pages},
+    query::{LiveQuery, Shows},
+    views::places,
+};
+use meh_link::api::{
+    Index,
+    views::{Inside, LookAtPage, Looked, PageOf, Place, Saw},
+};
 use meh_proto::{extension::ExtensionId, id::ProjectId, ui::View};
 use serde_json::Value;
-use std::{collections::BTreeMap, sync::Arc};
+use std::collections::BTreeMap;
 
 const AROUND: f32 = 20.;
 const SMALL: f32 = 8.;
 pub const WIDEST_TEXT: Pixels = px(748.);
 const WIDEST_PICK: Pixels = px(200.);
 
-#[derive(PartialEq)]
-struct DrawnFor {
-    mark: String,
-    project: Project,
-    listed: Vec<ThreadInList>,
-}
-
 #[derive(Default)]
-pub struct InProject {
-    view: Option<View>,
-    trouble: Option<String>,
+struct Left {
     looking: Value,
-    up: Value,
-    drawn_for: Option<DrawnFor>,
-    asked: usize,
-    shown: usize,
     scroll: ScrollHandle,
 }
 
-pub type InProjects = BTreeMap<(ProjectId, Id), InProject>;
+#[derive(Default)]
+pub struct InProjects {
+    left: BTreeMap<(ProjectId, Id), Left>,
+    look: Option<LiveQuery<LookAtPage>>,
+}
+
+impl InProjects {
+    fn now(&self) -> Shows<Looked> {
+        let nothing = Shows::NotYet { is_slow: false };
+        self.look.as_ref().map_or(nothing, LiveQuery::now)
+    }
+}
+
+fn page_of(index: &Index, id: Id) -> Option<&Place> {
+    places(index, Inside::Project).find(|its| Id::of(&its.extension) == id)
+}
 
 impl Shell {
-    fn has_page(&self, id: Id, cx: &App) -> Option<Arc<Extension>> {
-        let is_it =
-            |it: &Arc<Extension>| it.is.page_of_a_project().is_some() && Id::of(&it.id) == id;
-        self.those_on(cx).into_iter().find(is_it)
-    }
-
     pub fn pages(&self, cx: &App) -> Pages {
-        let those_on = self.those_on(cx);
-        let of_accounts = those_on.iter().filter_map(|it| {
-            let page = it.is.page_of_its_account()?;
+        let index = &self.hub.read(cx).index;
+        let of_accounts = places(index, Inside::Account).filter_map(|its| {
             Some(PageOfAccount {
-                id: it.id.parse().ok()?,
-                by: it.is.shown_as().name.clone(),
-                name: page.name.clone(),
-                icon: ui::known_icon(&page.icon),
+                id: its.extension.parse().ok()?,
+                by: index.state.extension_name(&its.extension),
+                name: its.name.clone(),
+                icon: ui::known_icon(&its.icon),
             })
         });
-        let all = those_on.iter().filter_map(|it| {
-            let page = it.is.page_of_a_project()?;
-            Some(Page {
-                id: Id::of(&it.id),
-                name: page.name.clone(),
-                icon: ui::known_icon(&page.icon),
-            })
+        let all = places(index, Inside::Project).map(|its| Page {
+            id: Id::of(&its.extension),
+            name: its.name.clone(),
+            icon: ui::known_icon(&its.icon),
         });
-        let threads = &self.hub.read(cx).index.threads;
+        let threads = &index.threads;
         let here = match self.at {
             At::Thread(thread) => threads.get(&thread).map(|its| its.project),
             At::New(project) => project,
@@ -89,17 +88,8 @@ impl Shell {
         }
     }
 
-    pub(super) fn leaves_a_page_thats_gone(
-        &mut self,
-        id: Id,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let kept = self.hub.read(cx).index.state.extensions.keys();
-        let is_coming = kept
-            .filter(|kept| Id::of(kept) == id)
-            .any(|kept| self.is_extension_coming(kept, cx));
-        if self.hub.read(cx).status == Status::Online && !is_coming {
+    pub(super) fn leaves_a_page_thats_gone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.hub.read(cx).status == Status::Online {
             self.at = At::Nothing;
             self.new_thread(window, cx);
         }
@@ -107,66 +97,26 @@ impl Shell {
 
     pub fn page_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let At::Extension(project, id) = self.at else {
+            self.in_projects.look = None;
             return;
         };
-        let known = self.known_project(project, cx);
-        let (Some(it), Some(project)) = (self.has_page(id, cx), known) else {
-            return self.leaves_a_page_thats_gone(id, window, cx);
+        let hub = self.hub.read(cx);
+        let Some(its) = page_of(&hub.index, id) else {
+            return self.leaves_a_page_thats_gone(window, cx);
         };
-        let now = DrawnFor {
-            mark: it.mark.clone(),
-            listed: self.threads_for(&it, project.id, cx),
-            project,
+        let left = self.in_projects.left.entry((project, id)).or_default();
+        let next = LookAtPage {
+            extension: its.extension.clone(),
+            of: PageOf::Project { project },
+            at: Some(left.looking.clone()).filter(|at| !at.is_null()),
         };
-        let page = self.in_projects.entry((now.project.id, id)).or_default();
-        if page.drawn_for.as_ref() != Some(&now) {
-            page.drawn_for = Some(now);
-            self.draw_page_again(it, window, cx);
+        let is_the_same =
+            |look: &LookAtPage| (&look.extension, look.of) == (&next.extension, next.of);
+        match &mut self.in_projects.look {
+            Some(look) if *look.of() == next => {}
+            Some(look) if is_the_same(look.of()) => look.turns_to(next),
+            look => *look = Some(hub.board.shows(next)),
         }
-    }
-
-    pub(super) fn page_on_screen(&mut self) -> Option<&mut InProject> {
-        match self.at {
-            At::Extension(project, id) => self.in_projects.get_mut(&(project, id)),
-            _ => None,
-        }
-    }
-
-    fn draw_page_again(&mut self, it: Arc<Extension>, window: &mut Window, cx: &mut Context<Self>) {
-        let (at, link) = (self.at, self.link(cx));
-        let (Some(link), Some(page)) = (link, self.page_on_screen()) else {
-            return;
-        };
-        let Some(DrawnFor {
-            project, listed, ..
-        }) = &page.drawn_for
-        else {
-            return;
-        };
-        page.asked += 1;
-        let (project, listed, asked) = (project.clone(), listed.clone(), page.asked);
-        let looking = page.looking.clone();
-        let asked_for =
-            link.run(async move { Ok(draw_page(&it, &project, &listed, looking).await) });
-        self.ask_either(asked_for, window, cx, move |shell, drawn, _, _| {
-            let At::Extension(project, id) = at else {
-                return;
-            };
-            let Some(page) = shell.in_projects.get_mut(&(project, id)) else {
-                return;
-            };
-            if asked <= page.shown {
-                return;
-            }
-            page.shown = asked;
-            match drawn.flatten() {
-                Ok(drawn) => {
-                    (page.view, page.up) = (Some(drawn.view), drawn.up);
-                    page.trouble = None;
-                }
-                Err(why) => page.trouble = Some(sentence(&why)),
-            }
-        });
     }
 
     pub(super) fn look_in_page(
@@ -175,19 +125,17 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let At::Extension(_, id) = self.at else {
+        let At::Extension(project, id) = self.at else {
             return;
         };
         self.fields.in_view.clear();
-        let Some(it) = self.has_page(id, cx) else {
-            return;
+        let looking = Left {
+            looking: open,
+            scroll: ScrollHandle::new(),
         };
-        if let Some(page) = self.page_on_screen() {
-            page.looking = open;
-            page.shown = page.asked;
-            page.scroll = ScrollHandle::new();
-            self.draw_page_again(it, window, cx);
-        }
+        self.in_projects.left.insert((project, id), looking);
+        self.page_changed(window, cx);
+        cx.notify();
     }
 
     pub fn render_in_project(
@@ -197,15 +145,23 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let Some(page) = self.in_projects.get(&(project, id)) else {
+        let Some(left) = self.in_projects.left.get(&(project, id)) else {
             return div().into_any_element();
         };
-        let up = page.up.clone();
-        let back = (!page.looking.is_null()).then(|| self.back_to(up, cx));
-        let (scroll, trouble) = (page.scroll.clone(), page.trouble.clone());
-        if let (Some(view @ View::Graph { .. }), None) = (&page.view, &trouble) {
-            let (view, key) = (view.clone(), format!("{project}:{id:?}"));
-            let graph = self.render_view(&view, key, window, cx);
+        let (scroll, is_deep) = (left.scroll.clone(), !left.looking.is_null());
+        let now = self.in_projects.now();
+        let shown = now.answer().cloned();
+        let up = shown.as_ref().and_then(|its| its.up.clone());
+        let back = is_deep.then(|| self.back_to(up.unwrap_or_default(), cx));
+        let trouble = match shown.as_ref().map(|its| &its.is) {
+            Some(Saw::Failed(why)) => Some(sentence(why)),
+            Some(Saw::View(_)) => None,
+            None => now.why_not().map(|why| sentence(&why)),
+        };
+        let view = shown.as_deref().and_then(seen);
+        let key = format!("{project}:{id:?}");
+        if let Some(view @ View::Graph { .. }) = view {
+            let graph = self.render_view(view, key, window, cx);
             return div()
                 .size_full()
                 .flex()
@@ -221,11 +177,10 @@ impl Shell {
                 )
                 .into_any_element();
         }
-        let body = match (page.view.clone(), trouble) {
+        let body = match (view, trouble) {
             (_, Some(trouble)) => ui::quiet(trouble, cx).into_any_element(),
             (Some(view), None) => {
-                let key = format!("{project}:{id:?}");
-                let widest = (!fills_the_page(&view)).then_some(WIDEST_TEXT);
+                let widest = (!fills_the_page(view)).then_some(WIDEST_TEXT);
                 let view = self.render_view(&view.below_the_top(), key, window, cx);
                 let body = div().child(view);
                 let body = match widest {
@@ -259,12 +214,9 @@ impl Shell {
     }
 
     pub fn render_picks_on_top(&self, at: At, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
+        let now = self.in_projects.now();
         let view = match at {
-            At::Extension(project, id) => {
-                let page = self.in_projects.get(&(project, id));
-                let page = page.filter(|page| page.trouble.is_none());
-                page.and_then(|page| page.view.as_ref())
-            }
+            At::Extension(..) => now.answer().and_then(|its| seen(its)),
             At::PageOfAccount(_) => self.fields.its_view.view(),
             _ => None,
         };

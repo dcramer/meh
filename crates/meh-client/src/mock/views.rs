@@ -1,0 +1,143 @@
+use super::{ThreadLog, folder::see};
+use crate::views::{CHANGE, FILE};
+use meh_link::api::{
+    Index,
+    views::{Inside, LookAtPanel, Looked, Panels, Saw},
+};
+use meh_proto::{
+    extension::{Kept, Package},
+    folder::{Entry, File, Found, Look},
+    ui::{Icon, Row, Tab, View},
+};
+use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+const THERE: [(&str, &str, &str, &str); 2] = [
+    ("changes", "Changes", "diff", CHANGE),
+    ("files", "Files", "folder", FILE),
+];
+
+#[derive(Deserialize)]
+struct Changed {
+    path: String,
+    added: u32,
+    removed: u32,
+}
+
+pub fn adds(index: &mut Index) {
+    for (id, name, icon, opens) in THERE {
+        let manifest = json!({"name": id, "extensions": {"tools.meh": {
+            "api": 1, "panel": {"name": name, "icon": icon}, "opens": opens,
+        }}});
+        let kept = Kept::without_files(&Package::new(manifest.to_string(), ""));
+        index.state.extensions.insert(id.to_owned(), kept);
+    }
+    follows(index);
+}
+
+pub fn follows(index: &mut Index) {
+    index.views = Some(index.state.views(&BTreeMap::new()));
+}
+
+fn found<T: DeserializeOwned>(log: &ThreadLog, look: &Look) -> Option<T> {
+    match see(log, look).found {
+        Found::Answer(answer) => serde_json::from_value(answer).ok(),
+        _ => None,
+    }
+}
+
+fn changes(log: &ThreadLog) -> Vec<Changed> {
+    found(log, &Look::Changes).unwrap_or_default()
+}
+
+pub fn panels(index: &Index, log: &ThreadLog) -> Panels {
+    let count = changes(log).len() as u32;
+    let there = index.views.iter().flatten();
+    let there = there.filter(|its| its.inside == Inside::Thread);
+    let tabs = there.map(|its| Tab {
+        id: its.extension.clone(),
+        name: its.name.clone(),
+        icon: its.icon.clone(),
+        badge: (count > 0 && its.opens == [CHANGE]).then_some(count),
+        ..Tab::default()
+    });
+    Panels {
+        tabs: tabs.collect(),
+        ..Panels::default()
+    }
+}
+
+pub fn look(index: &Index, log: &ThreadLog, asked: &LookAtPanel) -> Looked {
+    let mut there = index.views.iter().flatten();
+    let its = there.find(|its| its.extension == asked.panel && its.inside == Inside::Thread);
+    let at = asked.at.clone().unwrap_or_default();
+    let (view, up) = match its {
+        Some(its) if its.opens == [CHANGE] => (changed(log, &at), None),
+        Some(_) => files(log, &at),
+        None => (None, None),
+    };
+    let nothing = || Saw::Failed("There's nothing here".to_owned());
+    Looked {
+        is: view.map_or_else(nothing, |view| Saw::View(Box::new(view))),
+        up,
+        from: its.map(|its| its.from.clone()).unwrap_or_default(),
+        as_of: String::new(),
+    }
+}
+
+fn changed(log: &ThreadLog, at: &Value) -> Option<View> {
+    if let Some(path) = at["change"].as_str() {
+        let path = path.to_owned();
+        let text = found(log, &Look::Diff { path: path.clone() })?;
+        return Some(View::Diff { path, text });
+    }
+    let rows = changes(log).into_iter().map(|its| Row {
+        open: Some(json!({"change": its.path})),
+        title: its.path,
+        mono: true,
+        counts: Some((its.added, its.removed)),
+        ..Row::default()
+    });
+    let rows: Vec<_> = rows.collect();
+    let text = "Files the agent edits show up here.";
+    Some(match rows.is_empty() {
+        true => View::nothing("No changes yet", text),
+        false => View::Rows { rows, find: None },
+    })
+}
+
+fn files(log: &ThreadLog, at: &Value) -> (Option<View>, Option<Value>) {
+    let path = at["file"].as_str().unwrap_or_default().to_owned();
+    let above = path.rsplit_once('/').map_or("", |(above, _)| above);
+    let up = Some(json!({"file": above}));
+    let list = found::<Option<Vec<Entry>>>(log, &Look::List { path: path.clone() });
+    let Some(entries) = list.flatten() else {
+        let read = found(log, &Look::Read { path: path.clone() });
+        let view = read.map(|file| match file {
+            File::Text(text) => View::Code {
+                path,
+                text,
+                line: at["line"].as_u64().map(|line| line as u32),
+                saves: true,
+            },
+            File::TooBig(_) | File::NotText(_) => View::File { path },
+        });
+        return (view, up);
+    };
+    let rows = entries.into_iter().map(|Entry { name, folder }| {
+        let its = match path.as_str() {
+            "" => name.clone(),
+            path => format!("{path}/{name}"),
+        };
+        Row {
+            icon: Some(if folder { Icon::Folder } else { Icon::File }),
+            title: name,
+            mono: true,
+            open: Some(json!({"file": its})),
+            ..Row::default()
+        }
+    });
+    let rows = rows.collect();
+    (Some(View::Rows { rows, find: None }), up)
+}

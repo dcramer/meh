@@ -2,7 +2,6 @@ use super::{Body, Collection, Limit, Log, Most, Packed};
 use meh_link::api::Index;
 use meh_proto::{
     event::Event,
-    extension::Package,
     id::{BlobId, ThreadId},
     thread::Summary,
 };
@@ -16,7 +15,6 @@ pub const ALL: &[Limit] = &[
     Limit::of::<OtherAnswers>(),
     Limit::of::<Icons>(),
     Limit::of::<Drawings>(),
-    Limit::of::<Packages>(),
     Limit::of::<Pictures>(),
 ];
 
@@ -82,16 +80,6 @@ impl Collection for Drawings {
 
     type Key = String;
     type Item = Vec<u8>;
-}
-
-pub struct Packages;
-
-impl Collection for Packages {
-    const NAME: &'static str = "packages";
-    const MOST: Most = Most::Bytes(16 * MB);
-
-    type Key = String;
-    type Item = Packed<Package>;
 }
 
 pub struct Pictures;

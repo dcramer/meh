@@ -1,241 +1,11 @@
 use crate::shell::Shell;
 use gpui_kit::App;
-use meh_client::{extensions::Kind, link::Link};
-pub use meh_extensions::Thread as Known;
-use meh_extensions::{Ask, Call, Extension, Project, Say, ThreadInList, ours, those_on};
-use meh_link::api::{threads::LookInFolder, threads_below, threads_in};
+use meh_client::{extensions::Kind, views::needs_a_newer_gateway};
 use meh_proto::{
-    extension::{API, Kept, Package, is_experimental, is_own, name_of, ours_in},
-    folder::{Found, Watched},
-    id::{ProjectId, ThreadId},
-    pr::PULL_REQUEST_PANEL,
+    extension::{API, Kept, Ours, is_experimental, name_of, ours_in},
     profile::Harness,
-    ui::{Glance, Tab as Plugin, View},
 };
-use serde_json::{Value, json};
-use std::{
-    cell::RefCell,
-    collections::BTreeMap,
-    future::Future,
-    pin::Pin,
-    sync::{Arc, Mutex},
-};
-
-#[derive(Default)]
-struct Trail {
-    watched: Vec<Watched>,
-    said: Vec<Say>,
-    gone: bool,
-}
-
-#[derive(Clone)]
-struct Host {
-    link: Link,
-    thread: ThreadId,
-    listed: Vec<ThreadInList>,
-    trail: Arc<Mutex<Trail>>,
-}
-
-type Answering = Pin<Box<dyn Future<Output = Result<Value, String>> + Send>>;
-
-impl Host {
-    fn new(link: Link, thread: ThreadId, listed: Vec<ThreadInList>) -> Self {
-        Self {
-            link,
-            thread,
-            listed,
-            trail: Arc::default(),
-        }
-    }
-
-    fn answer(&self, ask: Ask) -> Answering {
-        let host = self.clone();
-        Box::pin(async move {
-            match ask {
-                Ask::Look(look) => {
-                    let asked = LookInFolder {
-                        thread: host.thread,
-                        look: look.clone(),
-                    };
-                    let seen = host.link.ask(asked).await;
-                    let seen = seen.map_err(|error| error.to_string())?;
-                    let mut trail = host.trail.lock().unwrap();
-                    trail.watched.retain(|it| it.look != look);
-                    trail.watched.push(Watched {
-                        look,
-                        stamp: seen.stamp,
-                    });
-                    trail.gone |= matches!(seen.found, Found::Gone);
-                    seen.found.answer()
-                }
-                Ask::List(_) => Ok(json!(host.listed)),
-                Ask::Account(_) => {
-                    Err("only settings and a page of an account can ask for that".to_owned())
-                }
-                Ask::Say(say) => {
-                    host.trail.lock().unwrap().said.push(say);
-                    Ok(Value::Null)
-                }
-            }
-        })
-    }
-
-    fn left(self) -> Trail {
-        std::mem::take(&mut self.trail.lock().unwrap())
-    }
-}
-
-pub struct Drawn {
-    pub view: Result<View, String>,
-    pub up: Value,
-    pub watched: Vec<Watched>,
-    pub said: Vec<Say>,
-}
-
-pub async fn draw(
-    link: Link,
-    it: &Extension,
-    thread: Known,
-    listed: Vec<ThreadInList>,
-    call: Call,
-) -> Drawn {
-    let host = Host::new(link, thread.id, listed);
-    let drawn = it.panel(&thread, &call, |ask| host.answer(ask)).await;
-    settle(drawn, host.left())
-}
-
-pub async fn draw_page(
-    it: &Extension,
-    project: &Project,
-    listed: &[ThreadInList],
-    at: Value,
-) -> Result<meh_extensions::Drawn, String> {
-    let answer = |ask| async move {
-        match ask {
-            Ask::List(_) => Ok(json!(listed)),
-            Ask::Look(_) | Ask::Say(_) | Ask::Account(_) => {
-                Err("a page can't ask for that".to_owned())
-            }
-        }
-    };
-    it.page(project, at, answer).await
-}
-
-impl Drawn {
-    pub fn page(drawn: Result<meh_extensions::Drawn, String>) -> Self {
-        settle(drawn, Trail::default())
-    }
-}
-
-fn settle(drawn: Result<meh_extensions::Drawn, String>, trail: Trail) -> Drawn {
-    let Trail {
-        watched,
-        said,
-        gone,
-    } = trail;
-    let (view, up) = match drawn {
-        _ if gone => (Ok(View::no_folder()), Value::Null),
-        Ok(drawn) => (Ok(drawn.view), drawn.up),
-        Err(why) => (Err(why), Value::Null),
-    };
-    Drawn {
-        view,
-        up,
-        watched,
-        said,
-    }
-}
-
-pub async fn glances(
-    link: Link,
-    all: Vec<Arc<Extension>>,
-    thread: Known,
-) -> (Vec<Plugin>, Vec<Watched>) {
-    let mut plugins = vec![];
-    let mut watched = vec![];
-    for it in all.into_iter().filter(|it| it.has_tab()) {
-        let host = Host::new(link.clone(), thread.id, vec![]);
-        let glance = it.glance(&thread, |ask| host.answer(ask)).await;
-        let glance = glance.unwrap_or_else(|why| {
-            tracing::warn!(meh.panel = it.id, "couldn't glance: {why}");
-            None
-        });
-        plugins.push(Plugin {
-            id: it.id.clone(),
-            name: it.is.tab().name.clone(),
-            icon: it.is.tab().icon.clone(),
-            badge: glance.as_ref().and_then(|glance| glance.badge),
-            glance: glance.map(|it| Glance {
-                says: it.says,
-                more: it.more,
-                counts: it.counts,
-                failed: it.failed,
-            }),
-            ..Plugin::default()
-        });
-        for it in host.left().watched {
-            watched.retain(|had: &Watched| had.look != it.look);
-            watched.push(it);
-        }
-    }
-    (plugins, watched)
-}
-
-pub struct Rehearsed {
-    pub drew: Result<String, String>,
-    pub watched: Vec<Watched>,
-}
-
-#[derive(Clone)]
-pub struct Lists {
-    pub below: Vec<ThreadInList>,
-    pub project: Project,
-    pub threads: Vec<ThreadInList>,
-}
-
-pub async fn rehearse(link: Link, it: &Extension, thread: Known, lists: Lists) -> Rehearsed {
-    let host = Host::new(link.clone(), thread.id, vec![]);
-    let glance = it.glance(&thread, |ask| host.answer(ask)).await;
-    let call = Call::Panel { at: Value::Null };
-    let drawn = draw(link, it, thread, lists.below, call).await;
-    let page = match it.is.page_of_a_project() {
-        Some(_) => {
-            let page = draw_page(it, &lists.project, &lists.threads, Value::Null).await;
-            Some(page.map(|page| page.view).map_err(|why| match it.is.panel {
-                Some(_) => format!("page: {why}"),
-                None => why,
-            }))
-        }
-        None => None,
-    };
-    let drew = glance
-        .map_err(|why| format!("glance: {why}"))
-        .and_then(|glance| {
-            let panel = drawn.view?;
-            let page = page.transpose()?;
-            Ok(match (&it.is.panel, page) {
-                (Some(_), Some(page)) => json!({"overview": glance, "panel": panel, "page": page}),
-                (None, Some(page)) => json!({ "page": page }),
-                (_, None) => json!({"overview": glance, "panel": panel}),
-            }
-            .to_string())
-        });
-    let mut watched = host.left().watched;
-    let more = drawn.watched.into_iter();
-    watched.extend(
-        more.filter(|it| watched.iter().all(|had| had.look != it.look))
-            .collect::<Vec<_>>(),
-    );
-    Rehearsed { drew, watched }
-}
-
-pub fn is_an_extension(id: &str) -> bool {
-    is_own(id) || is_ours(id)
-}
-
-pub fn is_ours(id: &str) -> bool {
-    ours().iter().any(|it| it.id == id)
-}
+use serde_json::Value;
 
 pub fn in_words(all: &[String]) -> String {
     match all {
@@ -248,23 +18,26 @@ fn trust(so_only: &str) -> String {
     format!("Its program can do anything you can, so only {so_only} if you trust who made it.")
 }
 
-fn its_command(it: &Extension) -> Vec<(String, String)> {
+fn its_command(it: &Kept) -> Vec<(String, String)> {
     let program = it.program.iter();
-    let commands = program.map(|it| ("The program".to_owned(), it.words()));
+    let commands = program.map(|it| ("The program".to_owned(), it.command.clone()));
     commands.collect()
 }
 
-pub fn to_let_run(it: &Extension) -> (String, Vec<(String, String)>) {
+pub fn to_let_run(it: &Kept) -> (String, Vec<(String, String)>) {
     let text = format!("Only in this thread. {}", trust("let it"));
     (text, its_command(it))
 }
 
-pub fn to_agree_to(it: &Extension) -> (String, Vec<(String, String)>) {
-    let is_only_of_its_account = it.is.panel.is_none() && it.is.page_of_its_account().is_some();
-    let everywhere = match it.is_only_a_page() {
-        true => "You'll have it for every project. Search for it to open it.",
-        false if is_only_of_its_account => "Search for it to open it.",
-        false => "You'll have it in every thread.",
+pub fn to_agree_to(it: &Kept) -> (String, Vec<(String, String)>) {
+    let ours = ours_in(&it.manifest).ok();
+    let only_a_page = ours.as_ref().filter(|ours| ours.panel.is_none());
+    let everywhere = if only_a_page.is_some_and(|its| its.page_of_a_project().is_some()) {
+        "You'll have it for every project. Search for it to open it."
+    } else if only_a_page.is_some_and(|its| its.page_of_its_account().is_some()) {
+        "Search for it to open it."
+    } else {
+        "You'll have it in every thread."
     };
     let text = match it.program {
         Some(_) => format!("{everywhere} {}", trust("keep it")),
@@ -294,23 +67,13 @@ pub struct Listed {
 }
 
 impl Listed {
-    fn ours(it: &Extension) -> Self {
-        Self {
-            id: it.id.clone(),
-            name: it.is.shown_as().name.clone(),
-            icon: it.is.shown_as().icon.clone(),
-            about: it.about.clone(),
-            is_experimental: it.is_experimental,
-            agent: None,
-            kind: Kind::of(&it.is),
-            stands: Stands::Works,
-        }
-    }
-
-    fn kept(id: &str, kept: &Kept, is_broken: bool) -> Self {
+    fn of(id: &str, kept: &Kept, has_an_older_gateway: bool) -> Self {
         let manifest: Value = serde_json::from_str(&kept.manifest).unwrap_or_default();
         let its = &manifest["extensions"]["tools.meh"];
         let is_newer = its["api"].as_u64() > Some(API.into());
+        let ours = ours_in(&kept.manifest);
+        let is_drawn = |ours: &Ours| ours.settings || ours.panel.is_some() || ours.page.is_some();
+        let lacks_views = has_an_older_gateway && ours.as_ref().is_ok_and(is_drawn);
         Self {
             id: id.to_owned(),
             name: kept.name().unwrap_or_else(|| name_of(id).to_owned()),
@@ -321,217 +84,51 @@ impl Listed {
                 .to_owned(),
             is_experimental: is_experimental(&kept.manifest),
             agent: kept.agent(id),
-            kind: ours_in(&kept.manifest).map_or(Kind::Tool, |ours| Kind::of(&ours)),
-            stands: match is_broken {
-                _ if kept.mark.is_empty() => Stands::NeedsANewerGateway,
+            kind: ours.as_ref().map_or(Kind::Tool, Kind::of),
+            stands: match ours {
+                _ if kept.mark.is_empty() || lacks_views => Stands::NeedsANewerGateway,
                 _ if is_newer => Stands::NeedsANewerMeh,
-                true => Stands::Broken,
-                false => Stands::Works,
+                Err(_) => Stands::Broken,
+                Ok(_) => Stands::Works,
             },
         }
     }
 }
 
-type Tried = (String, Option<Arc<Extension>>);
-
-#[derive(Default)]
-pub struct Loaded(RefCell<BTreeMap<String, Tried>>);
-
-impl Loaded {
-    fn all(
-        &self,
-        kept: &BTreeMap<String, Kept>,
-        here: &BTreeMap<String, Package>,
-    ) -> Vec<Arc<Extension>> {
-        self.follow(kept, here);
-        let loaded = self.0.borrow();
-        loaded.values().filter_map(|(_, it)| it.clone()).collect()
-    }
-
-    fn listed(
-        &self,
-        kept: &BTreeMap<String, Kept>,
-        here: &BTreeMap<String, Package>,
-    ) -> Vec<Listed> {
-        self.follow(kept, here);
-        let loaded = self.0.borrow();
-        let is_broken = |id: &str| loaded.get(id).is_some_and(|(_, it)| it.is_none());
-        let all = kept.iter();
-        all.map(|(id, kept)| Listed::kept(id, kept, is_broken(id)))
-            .collect()
-    }
-
-    fn follow(&self, kept: &BTreeMap<String, Kept>, here: &BTreeMap<String, Package>) {
-        let mut loaded = self.0.borrow_mut();
-        loaded.retain(|id, _| kept.contains_key(id));
-        for (id, kept) in kept {
-            let Some(package) = here.get(&kept.mark) else {
-                continue;
-            };
-            if loaded.get(id).is_some_and(|(mark, _)| *mark == kept.mark) {
-                continue;
-            }
-            let it = Extension::kept(id, package);
-            let it = it.inspect_err(|why| {
-                tracing::warn!(meh.panel = name_of(id), "couldn't load it: {why}");
-            });
-            let it = it.ok().map(Arc::new);
-            loaded.insert(id.clone(), (kept.mark.clone(), it));
-        }
-    }
-}
-
-pub fn in_order(plugins: impl IntoIterator<Item = Plugin>) -> Vec<Plugin> {
-    const ORDER: [&str; 5] = [
-        "changes",
-        PULL_REQUEST_PANEL,
-        "terminal",
-        "preview",
-        "files",
-    ];
-    let mut all: Vec<_> = plugins.into_iter().collect();
-    all.sort_by_key(|plugin| {
-        let at = ORDER.iter().position(|id| *id == plugin.id);
-        at.unwrap_or(ORDER.len())
-    });
-    all
-}
-
 impl Shell {
-    pub fn all_extensions(&self, cx: &App) -> Vec<Arc<Extension>> {
-        let hub = self.hub.read(cx);
-        let kept = &hub.index.state.extensions;
-        ours()
-            .iter()
-            .cloned()
-            .chain(self.loaded.all(kept, hub.packages.here()))
-            .collect()
-    }
-
     pub fn listed_extensions(&self, cx: &App) -> Vec<Listed> {
-        let hub = self.hub.read(cx);
-        let kept = &hub.index.state.extensions;
-        let kept = self.loaded.listed(kept, hub.packages.here());
-        let ours = ours().iter().map(|it| Listed::ours(it));
-        let is_shown = |it: &Listed| hub.index.state.shows(&it.id);
-        ours.chain(kept).filter(is_shown).collect()
-    }
-
-    pub fn is_extension_coming(&self, id: &str, cx: &App) -> bool {
-        let hub = self.hub.read(cx);
-        let state = &hub.index.state;
-        let kept = state.extensions.get(id);
-        kept.is_some_and(|kept| !hub.packages.here().contains_key(&kept.mark)) && state.shows(id)
-    }
-
-    pub fn extension(&self, id: &str, cx: &App) -> Option<Arc<Extension>> {
-        self.all_extensions(cx).into_iter().find(|it| it.id == id)
-    }
-
-    fn on_with(&self, tried: Option<Arc<Extension>>, cx: &App) -> Vec<Arc<Extension>> {
-        let state = &self.hub.read(cx).index.state;
-        those_on(self.all_extensions(cx), state, tried)
-    }
-
-    pub fn those_on(&self, cx: &App) -> Vec<Arc<Extension>> {
-        self.on_with(None, cx)
-    }
-
-    pub fn extensions(&self, cx: &App) -> Vec<Arc<Extension>> {
-        self.on_with(self.side.trial.it.clone(), cx)
-    }
-
-    fn in_list(&self, threads: Vec<ThreadId>, cx: &App) -> Vec<ThreadInList> {
-        ThreadInList::those(threads, &self.hub.read(cx).index.threads)
-    }
-
-    pub fn threads_for(&self, it: &Extension, project: ProjectId, cx: &App) -> Vec<ThreadInList> {
-        match it.is.scopes.threads {
-            true => self.in_list(threads_in(&self.hub.read(cx).index, project), cx),
-            false => vec![],
-        }
-    }
-
-    pub fn subthreads_for(&self, it: &Extension, thread: ThreadId, cx: &App) -> Vec<ThreadInList> {
-        match it.is.scopes.threads {
-            true => self.in_list(threads_below(&self.hub.read(cx).index.threads, thread), cx),
-            false => vec![],
-        }
-    }
-
-    pub fn lists(&self, thread: ThreadId, cx: &App) -> Option<Lists> {
         let index = &self.hub.read(cx).index;
-        let project = index.threads.get(&thread)?.project;
-        Some(Lists {
-            below: self.in_list(threads_below(&index.threads, thread), cx),
-            project: self.known_project(project, cx)?,
-            threads: self.in_list(threads_in(index, project), cx),
-        })
-    }
-
-    pub fn known_project(&self, id: ProjectId, cx: &App) -> Option<Project> {
-        let its = self.hub.read(cx).index.state.projects.get(&id)?;
-        Some(Project {
-            id,
-            name: its.name.clone(),
-        })
-    }
-
-    pub fn known(&self, thread: ThreadId, cx: &App) -> Option<Known> {
-        let index = &self.hub.read(cx).index;
-        let listed = index.threads.get(&thread)?;
-        Some(Known::known(thread, listed, &index.state))
+        let is_older = needs_a_newer_gateway(index);
+        let all = index.state.extensions.iter();
+        let shown = all.filter(|(id, _)| index.state.shows(id));
+        shown
+            .map(|(id, kept)| Listed::of(id, kept, is_older))
+            .collect()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_proto::extension::Package;
+    use serde_json::json;
 
     fn toy(name: &str, api: u32) -> Package {
         let manifest = json!({"name": "toy", "description": "A toy", "extensions": {"tools.meh": {
             "api": api, "panel": {"name": name, "icon": "box"},
         }}});
-        let code = "export default { panel: () => null };";
-        Package::new(manifest.to_string(), code)
-    }
-
-    #[derive(Default)]
-    struct Office {
-        loaded: Loaded,
-        kept: BTreeMap<String, Kept>,
-        here: BTreeMap<String, Package>,
-    }
-
-    impl Office {
-        fn keeps(&mut self, id: &str, package: &Package) {
-            let kept = Kept::without_files(package);
-            self.kept.insert(id.to_owned(), kept);
-        }
-
-        fn gets(&mut self, package: Package) {
-            self.here.insert(package.mark(), package);
-        }
-
-        fn all(&self) -> Vec<Arc<Extension>> {
-            self.loaded.all(&self.kept, &self.here)
-        }
-
-        fn listed(&self) -> Vec<(String, Stands)> {
-            let listed = self.loaded.listed(&self.kept, &self.here).into_iter();
-            listed.map(|it| (it.name, it.stands)).collect()
-        }
+        Package::new(manifest.to_string(), "")
     }
 
     #[test]
     fn a_program_is_shown_and_you_are_asked_to_trust_it() {
         let mut package = toy("Toy", 1);
-        let (text, commands) = to_agree_to(&Extension::own(&package).unwrap());
+        let (text, commands) = to_agree_to(&Kept::without_files(&package));
         assert!(!text.contains("trust") && commands.is_empty(), "{text}");
         let servers = json!({"mcpServers": {"toy": {"command": "node", "args": ["a.mjs"]}}});
         let servers = servers.to_string().into();
         package.files.insert("mcp.json".to_owned(), servers);
-        let it = Extension::own(&package).unwrap();
+        let it = Kept::without_files(&package);
         let (text, commands) = to_agree_to(&it);
         assert!(text.contains("only keep it if you trust"), "{text}");
         let [(_, command)] = &commands[..] else {
@@ -548,40 +145,16 @@ mod tests {
         let manifest = json!({"name": "toy", "description": "A toy", "extensions": {"tools.meh": {
             "api": 1, "page": {"name": "States", "icon": "columns-3"},
         }}});
-        let code = "export default { page: () => null };";
-        let package = Package::new(manifest.to_string(), code);
-        let (text, _) = to_agree_to(&Extension::own(&package).unwrap());
+        let its = Kept::without_files(&Package::new(manifest.to_string(), ""));
+        let (text, _) = to_agree_to(&its);
         assert!(text.contains("for every project"), "{text}");
+        assert_eq!(Listed::of("own:toy", &its, false).name, "States");
         let of_account = manifest
             .to_string()
             .replace(r#""api":1"#, r#""api":3,"account":{"authorize":"https://acme.dev/a","token":"https://acme.dev/t","client":"1","hosts":{"acme.dev":"Bearer"}}"#)
             .replace(r#""icon":"columns-3""#, r#""icon":"columns-3","of":"account""#);
-        let of_account = Package::new(of_account, code);
-        let (text, _) = to_agree_to(&Extension::own(&of_account).unwrap());
-        assert_eq!(text, "Search for it to open it.");
-        let mut its = Office::default();
-        its.keeps("own:toy", &package);
-        assert_eq!(its.listed(), [("States".to_owned(), Stands::Works)]);
-    }
-
-    #[test]
-    fn a_kept_one_is_loaded_once_and_again_when_it_is_replaced() {
-        let (one, two) = (toy("One", 1), toy("Two", 1));
-        let mut its = Office::default();
-        its.keeps("own:toy", &one);
-        assert!(its.all().is_empty(), "its files aren't here yet");
-        assert_eq!(its.listed(), [("One".to_owned(), Stands::Works)]);
-        its.gets(one);
-        let first = its.all().remove(0);
-        assert_eq!(first.id, "own:toy");
-        assert!(Arc::ptr_eq(&first, &its.all()[0]));
-
-        its.keeps("own:toy", &two);
-        assert!(Arc::ptr_eq(&first, &its.all()[0]), "until the next is here");
-        its.gets(two);
-        assert_eq!(its.all()[0].is.shown_as().name, "Two");
-        its.kept.clear();
-        assert!(its.all().is_empty());
+        let of_account = Kept::without_files(&Package::new(of_account, ""));
+        assert_eq!(to_agree_to(&of_account).0, "Search for it to open it.");
     }
 
     #[test]
@@ -589,57 +162,42 @@ mod tests {
         let asks_sentry = json!({"name": "errors", "description": "", "extensions": {"tools.meh": {
             "api": 1, "panel": {"name": "Sentry", "icon": "bug"}, "scopes": {"ask": ["mcp.sentry.dev"]},
         }}});
-        let errors = Package::new(asks_sentry.to_string(), "export default {};");
-        let bad = Package::new("{", "");
-        let newer = toy("Newer", API + 1);
-        let mut its = Office::default();
-        for (id, package) in [
-            ("own:bad", bad),
-            ("own:errors", errors),
-            ("own:newer", newer),
-        ] {
-            its.keeps(id, &package);
-            its.gets(package);
-        }
+        let errors = Package::new(asks_sentry.to_string(), "");
+        let kept = |package: &Package| Kept::without_files(package);
         let from_an_older_gateway = serde_json::to_value(toy("Old", 1)).unwrap();
-        let kept = serde_json::from_value(from_an_older_gateway).unwrap();
-        its.kept.insert("own:old".to_owned(), kept);
-        assert!(its.all().is_empty());
-        let is = |name: &str, stands| (name.to_owned(), stands);
-        assert_eq!(
-            its.listed(),
-            [
-                is("bad", Stands::Broken),
-                is("Sentry", Stands::Broken),
-                is("Newer", Stands::NeedsANewerMeh),
-                is("Old", Stands::NeedsANewerGateway),
-            ]
-        );
-    }
-
-    #[test]
-    fn ours_stand_where_they_always_did() {
-        let plugin = |id: &str| Plugin {
-            id: id.into(),
-            ..Plugin::default()
-        };
-        let all = ["info", "files", "terminal", "changes"].map(plugin);
-        let all: Vec<_> = in_order(all).into_iter().map(|it| it.id).collect();
-        assert_eq!(all, ["changes", "terminal", "files", "info"]);
-    }
-    #[test]
-    fn without_its_folder_a_thread_says_so_whatever_the_extension_made_of_it() {
-        let trail = || Trail {
-            gone: true,
-            ..Trail::default()
-        };
-        let drawn = meh_extensions::Drawn {
-            view: View::Text { text: "0".into() },
-            up: Value::Null,
-        };
-        for made in [Err("its folder is gone".to_owned()), Ok(drawn)] {
-            let shown = settle(made, trail()).view;
-            assert!(matches!(shown, Ok(View::Nothing { title, .. }) if title == "No folder"));
+        let old: Kept = serde_json::from_value(from_an_older_gateway).unwrap();
+        for (id, its, is_older, name, stands) in [
+            (
+                "own:bad",
+                kept(&Package::new("{", "")),
+                false,
+                "bad",
+                Stands::Broken,
+            ),
+            ("own:errors", kept(&errors), false, "Sentry", Stands::Broken),
+            ("own:toy", kept(&toy("Toy", 1)), false, "Toy", Stands::Works),
+            (
+                "own:toy",
+                kept(&toy("Toy", 1)),
+                true,
+                "Toy",
+                Stands::NeedsANewerGateway,
+            ),
+            (
+                "own:newer",
+                kept(&toy("Newer", API + 1)),
+                false,
+                "Newer",
+                Stands::NeedsANewerMeh,
+            ),
+            ("own:old", old, false, "Old", Stands::NeedsANewerGateway),
+        ] {
+            let listed = Listed::of(id, &its, is_older);
+            assert_eq!(
+                (listed.name.as_str(), listed.stands),
+                (name, stands),
+                "{id}"
+            );
         }
     }
 }

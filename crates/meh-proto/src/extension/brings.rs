@@ -1,4 +1,4 @@
-use super::{Package, Server, ours_in};
+use super::{Kept, Package, Server, Service, ours_in};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,32 +27,55 @@ impl Brings {
     }
 }
 
+impl Brings {
+    fn of(manifest: &str, tools: Option<Tools>) -> Self {
+        let Ok(ours) = ours_in(manifest) else {
+            return Self {
+                tools,
+                ..Self::default()
+            };
+        };
+        Self {
+            agent: ours.agent.is_some(),
+            provider: ours.provider.is_some(),
+            tools,
+            screens: ours.screens.is_some(),
+            panel: ours.panel.is_some(),
+            page: ours.page_of_a_project().is_some(),
+            page_of_account: ours.page_of_its_account().is_some(),
+        }
+    }
+}
+
+impl Tools {
+    fn at(service: Service) -> Self {
+        Self {
+            host: Some(service.host().to_owned()),
+            server: service.name,
+        }
+    }
+
+    fn of_a_program(server: String) -> Self {
+        Self { server, host: None }
+    }
+}
+
 impl Package {
     pub fn brings(&self) -> Brings {
-        let ours = ours_in(&self.manifest).ok();
         let server = self.server().ok().flatten();
-        Brings {
-            agent: ours.as_ref().is_some_and(|it| it.agent.is_some()),
-            provider: ours.as_ref().is_some_and(|it| it.provider.is_some()),
-            tools: server.map(|server| match server {
-                Server::Program(it) => Tools {
-                    server: it.name,
-                    host: None,
-                },
-                Server::Service(it) => Tools {
-                    host: Some(it.host().to_owned()),
-                    server: it.name,
-                },
-            }),
-            screens: ours.as_ref().is_some_and(|it| it.screens.is_some()),
-            panel: ours.as_ref().is_some_and(|it| it.panel.is_some()),
-            page: ours
-                .as_ref()
-                .is_some_and(|it| it.page_of_a_project().is_some()),
-            page_of_account: ours
-                .as_ref()
-                .is_some_and(|it| it.page_of_its_account().is_some()),
-        }
+        let tools = server.map(|server| match server {
+            Server::Program(it) => Tools::of_a_program(it.name),
+            Server::Service(it) => Tools::at(it),
+        });
+        Brings::of(&self.manifest, tools)
+    }
+}
+
+impl Kept {
+    pub fn brings(&self) -> Brings {
+        let service = self.service.clone().map(Tools::at);
+        let program = || Some(Tools::of_a_program(self.program.clone()?.name));
+        Brings::of(&self.manifest, service.or_else(program))
     }
 }
 
@@ -85,6 +108,13 @@ mod tests {
             page_of_account: false,
         };
         assert_eq!(it.brings(), all);
+        assert_eq!(Kept::without_files(&it).brings(), all);
+        let service = json!({"type": "http", "url": "https://mcp.acme.dev/mcp"});
+        let servers = json!({"mcpServers": {"acme": service}}).to_string();
+        it.files.insert(SERVERS.to_owned(), servers.into());
+        let host = it.brings().tools.and_then(|its| its.host);
+        assert_eq!(host.as_deref(), Some("mcp.acme.dev"));
+        assert_eq!(Kept::without_files(&it).brings(), it.brings());
         assert!(its(json!({"api": 1, "panel": part})).brings().panel);
         assert!(its(json!({"api": 1, "page": part})).brings().page);
         let page = json!({"name": "Toy", "of": "account"});

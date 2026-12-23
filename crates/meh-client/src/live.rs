@@ -7,12 +7,16 @@ use meh_link::{
         Fetched, OnScreen, Said,
         screen::FollowScreen,
         terminals::{ResizeTerminal, TerminalNews, TypeInTerminal},
-        threads::{FetchFromPort, UseScreen},
+        threads::{FetchFromPort, UsePanel, UseScreen},
     },
     client::ClientError,
     pairing::Bytes,
 };
-use meh_proto::id::{DeviceId, ThreadId};
+use meh_proto::{
+    id::{DeviceId, ThreadId},
+    ui::{Shown, TERMINAL_PANEL},
+};
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, VecDeque},
     sync::{
@@ -109,6 +113,14 @@ impl Keys {
 impl Live {
     pub(crate) fn on(link: Link, writers: Writers) -> Self {
         Self { link, writers }
+    }
+
+    pub fn opens_terminal(&self, thread: ThreadId) -> Asked<Shown> {
+        self.link.tell(UsePanel {
+            thread,
+            panel: TERMINAL_PANEL.to_owned(),
+            action: Value::Null,
+        })
     }
 
     pub fn terminal(&self, device: DeviceId, terminal: String) -> Terminal {

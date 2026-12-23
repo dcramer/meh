@@ -1,4 +1,4 @@
-use super::{AROUND, render_markdown, typed::Typed};
+use super::{AROUND, typed::Typed, view::markdown};
 use crate::{
     look::{Look, look},
     names::Named as _,
@@ -378,7 +378,7 @@ impl Shell {
             .when(!is_whole, |body| {
                 body.max_h(px(TALLEST_OF_ONE)).overflow_hidden()
             })
-            .child(render_markdown(&said.body, &key, cx));
+            .child(markdown(&said.body, &key, cx));
         let more = is_long.then(|| {
             let words = if is_whole { "Show less" } else { "Show all" };
             let id = SharedString::from(format!("more-{key}"));

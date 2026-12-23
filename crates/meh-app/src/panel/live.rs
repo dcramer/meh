@@ -1,9 +1,75 @@
 use crate::{names, over::Line, shell::Shell, ui};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_link::api::Button;
+use meh_client::said::ScreenRef;
+use meh_link::api::{Button, OnScreen};
+use meh_proto::extension::ours_in;
 
 impl Shell {
+    pub(super) fn follow_screens(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.has_started(cx) {
+            self.side.following = None;
+            return self.see_screens(&[], window, cx);
+        }
+        let (Some(thread), Some(live)) = (self.side.thread, self.live(cx)) else {
+            return;
+        };
+        if self.side.following.is_some() {
+            return;
+        }
+        self.side.following = Some(cx.spawn_in(window, async move |shell, cx| {
+            let mut screens = live.screens(thread);
+            while let Some(all) = screens.news.recv().await {
+                let seen = shell.update_in(cx, |shell, window, cx| {
+                    shell.see_screens(&all, window, cx);
+                });
+                if seen.is_err() {
+                    return;
+                }
+            }
+        }));
+    }
+
+    pub(super) fn icon_of_screens(&self, by: &str, cx: &App) -> String {
+        let kept = self.hub.read(cx).index.state.extensions.get(by);
+        let tried = || {
+            self.tried(cx)
+                .filter(|its| its.extension == by)?
+                .is
+                .as_ref()
+        };
+        let its = tried()
+            .or(kept)
+            .and_then(|kept| ours_in(&kept.manifest).ok());
+        let icon = its.and_then(|its| Some(its.screens?.icon));
+        icon.unwrap_or_else(|| "app-window".to_owned())
+    }
+
+    fn see_screens(&mut self, all: &[OnScreen], window: &mut Window, cx: &mut Context<Self>) {
+        let all = all.iter().map(|it| {
+            let icon = Some(it.icon.clone()).filter(|icon| ui::has_icon(icon));
+            OnScreen {
+                icon: icon.unwrap_or_else(|| self.icon_of_screens(&it.by, cx)),
+                ..it.clone()
+            }
+        });
+        self.side.on_screen = all.collect();
+        if let Some(thread) = self.side.thread {
+            let open = self.side.on_screen.iter().map(|it| ScreenRef {
+                by: it.by.clone(),
+                id: it.id.clone(),
+            });
+            let open = open.collect();
+            self.page.update(cx, |page, _| page.has_open(thread, open));
+        }
+        for closed in self.side.tabs.shows(&self.side.on_screen) {
+            self.shut_tab(&closed, window, cx);
+        }
+        self.sync_screen(window, cx);
+        self.keep_tabs(cx);
+        cx.notify();
+    }
+
     pub(super) fn sync_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(screen) = self.side.screen.clone() else {
             return;

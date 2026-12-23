@@ -1,11 +1,16 @@
-use super::its_view::DrawnBy;
 use crate::shell::{At, Shell};
 use gpui_kit::{component::input::InputState, *};
 use meh_client::drafts::Posted;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-pub type Clicked = Option<DrawnBy>;
+#[derive(Clone, Debug, PartialEq)]
+pub struct Seen {
+    pub from: String,
+    pub at: Option<Value>,
+}
+
+pub type Clicked = Option<Seen>;
 pub type InputsInView = BTreeMap<String, Entity<InputState>>;
 
 impl Shell {
@@ -22,13 +27,7 @@ impl Shell {
             at if at.draws_in_an_account() => {
                 self.looks_in_its_view(open, clicked.as_ref(), window, cx)
             }
-            _ => {
-                let open = open.unwrap_or_default();
-                match self.is_a_file(&open, cx).zip(self.side.thread) {
-                    Some((path, thread)) => self.open_file(thread, path, window, cx),
-                    None => self.show_tool(open, window, cx),
-                }
-            }
+            _ => self.show_tool(open.unwrap_or_default(), window, cx),
         }
     }
 
@@ -43,22 +42,25 @@ impl Shell {
         match self.at {
             At::Extension(..) => {}
             at if at.draws_in_an_account() => {
-                self.act_in_its_settings(&action, clicked.as_ref(), window, cx)
+                self.act_in_its_settings(action, clicked.as_ref(), window, cx)
             }
-            _ => self.run_tool(action, said, window, cx),
+            _ => self.click_beside(action, said, clicked, window, cx),
         }
     }
 
     pub(super) fn view_now(&self) -> Clicked {
-        let draws = self.at.draws_in_an_account();
-        draws.then(|| self.fields.its_view.drawn_by()).flatten()
+        match self.at {
+            At::Extension(..) => None,
+            at if at.draws_in_an_account() => self.fields.its_view.seen(),
+            _ => self.side.seen(),
+        }
     }
 
-    pub(super) fn waits_in_view(&self) -> bool {
+    pub(super) fn waits_in_view(&self, cx: &App) -> bool {
         match self.at {
             At::Extension(..) => false,
             at if at.draws_in_an_account() => self.fields.its_view.waits(),
-            _ => self.side.waiting,
+            _ => self.side.is_coming() || self.is_clicking_beside(cx),
         }
     }
 

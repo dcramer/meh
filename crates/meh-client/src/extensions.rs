@@ -1,5 +1,4 @@
 pub mod devices;
-pub mod drawn;
 
 use crate::{agents::what_turning_off_stops, connectors::Row, words};
 use meh_link::{

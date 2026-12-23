@@ -8,10 +8,11 @@ use crate::{
 use gains::Gain;
 use gpui_kit::*;
 use meh_client::{harness::shown_with, words};
-use meh_extensions::Extension;
 use meh_link::{api::extensions::OfferedExtension, shared::State};
 use meh_proto::{
-    extension::{API, Account, Agent, Command, Commands, Needs, Provider, Reads, Scopes},
+    extension::{
+        API, Account, Agent, Command, Commands, Kept, Needs, Provider, Reads, Scopes, ours_in,
+    },
     profile::{Harness, Site, Ways},
 };
 use serde::Deserialize as _;
@@ -54,35 +55,31 @@ pub struct Wants {
     settings_writes: bool,
 }
 
-impl From<&Extension> for Wants {
-    fn from(it: &Extension) -> Self {
-        let agent = it.is.agent.as_ref();
-        let agent = agent.and_then(|agent| Some((agent.harness(&it.id)?, agent.ways())));
-        let brings = Gain::all(it.brings.clone(), it.is.needs).into_iter();
-        Self {
+impl Wants {
+    pub fn of_kept(id: &str, kept: &Kept) -> Option<Self> {
+        let ours = ours_in(&kept.manifest).ok()?;
+        let agent = ours.agent.as_ref();
+        let agent = agent.and_then(|agent| Some((agent.harness(id)?, agent.ways())));
+        let brings = Gain::all(kept.brings(), ours.needs).into_iter();
+        let name = ours.shown_as().name.clone();
+        Some(Self {
             brings: brings
                 .chain(agent.as_ref().and_then(Gain::plan_of))
                 .collect(),
             agent,
-            sells: it
-                .is
-                .provider
-                .clone()
-                .map(|its| Sells::of(its, &it.is.shown_as().name)),
-            scopes: it.is.scopes.clone(),
-            runs: it.program.as_ref().map(|program| Runs {
-                command: program.words(),
-                is_on_the_device: it.is.on_device,
+            sells: ours.provider.map(|its| Sells::of(its, &name)),
+            scopes: ours.scopes,
+            runs: kept.program.as_ref().map(|program| Runs {
+                command: program.command.clone(),
+                is_on_the_device: ours.on_device,
             }),
-            account: it.is.account.clone(),
-            commands: it.is.commands.clone(),
-            sends_threads: it.is.sends_threads,
-            settings_writes: it.is.settings_writes,
-        }
+            account: ours.account,
+            commands: ours.commands,
+            sends_threads: ours.sends_threads,
+            settings_writes: ours.settings_writes,
+        })
     }
-}
 
-impl Wants {
     pub fn of_an_offer(offer: &OfferedExtension) -> Option<Self> {
         let scopes = match &offer.scopes {
             Value::Null => Some(Scopes::default()),

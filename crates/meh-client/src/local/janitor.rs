@@ -135,6 +135,7 @@ impl Janitor {
         match chore {
             Chore::KeepWithinLimits => {
                 let tx = db.transaction()?;
+                drop_what_nothing_keeps(&tx, self.limits)?;
                 let most = most_in_items(&tx, self.most)?;
                 for its in self.limits {
                     let_go(&tx, its.name, share_of(self.limits, its.most, most))?;
@@ -167,6 +168,18 @@ fn most_in_items(db: &Connection, most: u64) -> Result<u64> {
         true => (u128::from(most) * u128::from(items) / u128::from(held)) as u64,
         false => most,
     })
+}
+
+fn drop_what_nothing_keeps(db: &Connection, limits: &[Limit]) -> Result<()> {
+    let mut all = db.prepare("SELECT DISTINCT collection FROM item")?;
+    let all = all.query_map([], |row| row.get::<_, String>(0))?;
+    let is_kept = |name: &String| limits.iter().any(|its| its.name == name);
+    for name in all.collect::<Result<Vec<_>>>()? {
+        if !is_kept(&name) {
+            db.execute("DELETE FROM item WHERE collection = ?1", [name])?;
+        }
+    }
+    Ok(())
 }
 
 fn let_go(db: &Connection, collection: &str, most: u64) -> Result<()> {

@@ -1,9 +1,9 @@
 use crate::{
-    door::WHAT_IT_GETS, icons::Icons, logos, look, notifications::Tag, packages::Packages,
-    setup::Pick, shell::At, speech::Speech, toasts, updates::AppUpdates,
+    door::WHAT_IT_GETS, icons::Icons, logos, look, notifications::Tag, setup::Pick, shell::At,
+    speech::Speech, toasts, updates::AppUpdates,
 };
 use gpui_kit::*;
-use meh_client::acts::{Act, Doing, InWords as _};
+use meh_client::acts::{Act, Doing};
 use meh_client::{
     answers::Answer,
     asks::{self, About, Ask},
@@ -12,7 +12,7 @@ use meh_client::{
     copies::Copies,
     crowd::Crowd,
     devices::{self, RESTARTS_WITHIN},
-    drafts::{self, Arrived, Brings, Of, Posted, Wrote},
+    drafts::{self, Arrived, Brings, Of, Wrote},
     link::{Link, Network, Told},
     look::Theme,
     mock::{Mock, Pacing, Scenario},
@@ -32,12 +32,11 @@ use meh_link::api::updates::UpdateDevices;
 use meh_link::{
     api::{
         News, Why,
-        extensions::{AddExtension, ExtensionFrom},
         members::TurnAway,
         notifications::{SayHere, SayWhatRings},
         settings::{Change as Setting, ReportTo},
         sign_ins::SignInTo,
-        threads::{AnswerQuestion, StopTrial},
+        threads::AnswerQuestion,
         todos::What,
     },
     client::Paired,
@@ -45,11 +44,7 @@ use meh_link::{
     keys::DeviceKey,
     pairing::DeviceKind,
 };
-use meh_proto::{
-    extension::Package,
-    id::{DeviceId, FileId, MessageId, QuestionId, ThreadId},
-    thread::Trying,
-};
+use meh_proto::id::{DeviceId, FileId, MessageId, QuestionId, ThreadId};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     ops::Deref,
@@ -98,7 +93,6 @@ pub struct Hub {
     hearing: Option<Task<()>>,
     pub copies: Copies,
     pub(crate) icons: Icons,
-    pub(crate) packages: Packages,
     untold: VecDeque<Problem>,
     crowd: Option<Crowd>,
     pub status: Status,
@@ -187,7 +181,6 @@ impl Hub {
             hearing: None,
             copies,
             icons: Icons::default(),
-            packages: Packages::default(),
             untold: VecDeque::new(),
             crowd,
             status: Status::Connecting,
@@ -269,7 +262,6 @@ impl Hub {
             hearing: None,
             copies,
             icons: Icons::default(),
-            packages: Packages::default(),
             untold: VecDeque::new(),
             crowd: None,
             status: Status::Connecting,
@@ -488,7 +480,6 @@ impl Hub {
             }
         }));
         self.bring_icons(cx);
-        self.bring_packages(cx);
         if in_wsl.is_some() {
             self.start_gateway(cx);
         }
@@ -609,11 +600,6 @@ impl Hub {
                 self.board
                     .index
                     .beneath(|index| crowd.iter().for_each(|crowd| crowd.join(index)));
-                if is_back {
-                    self.bring_packages_again(cx);
-                } else if settings {
-                    self.bring_packages(cx);
-                }
                 if settings {
                     self.limit_copies();
                     self.follow_settings(cx);
@@ -683,7 +669,6 @@ impl Hub {
     fn forget_copies(&mut self) {
         self.copies.forget();
         self.forget_icons();
-        self.forget_packages();
     }
 
     pub fn finish_keeping(&mut self) {
@@ -898,39 +883,6 @@ impl Hub {
         std::mem::take(&mut self.untold)
     }
 
-    fn tries_in(&self, thread: ThreadId) -> Option<Trying> {
-        let listed = self.board.index.threads.get(&thread)?;
-        listed.summary.trying.clone()
-    }
-
-    pub fn keeps_extension(
-        &mut self,
-        name: &str,
-        package: Package,
-        thread: ThreadId,
-        cx: &mut Context<Self>,
-    ) {
-        let from = ExtensionFrom::Tried {
-            package: package.clone(),
-        };
-        let keeps = AddExtension { from }.said_as(format!("keep {name}"));
-        let tried = self.tries_in(thread);
-        let doing = self.does(keeps, cx);
-        cx.spawn(async move |hub, cx| {
-            if let Some(Ok(_)) = doing.ended().await {
-                let _ = hub.update(cx, |hub, cx| {
-                    hub.packages.put(package);
-                    let now = hub.tries_in(thread);
-                    let both = tried.as_ref().zip(now.as_ref());
-                    if both.is_some_and(|(was, now)| was.is_the_same_try(now)) {
-                        hub.tell(StopTrial { thread }, cx);
-                    }
-                });
-            }
-        })
-        .detach();
-    }
-
     fn clear_answered(&mut self, cx: &mut Context<Self>) {
         let waits = |thread: &ThreadId| {
             let listed = self.board.index.threads.get(thread);
@@ -1060,11 +1012,6 @@ impl Hub {
 
     pub fn detaches(&mut self, of: &Of, file: FileId, cx: &mut Context<Self>) {
         self.board.detaches(of, file);
-        cx.notify();
-    }
-
-    pub fn has_said(&mut self, said: &Posted, cx: &mut Context<Self>) {
-        self.board.has_said(said);
         cx.notify();
     }
 

@@ -5,7 +5,8 @@ use crate::{
     ui,
 };
 use gpui_kit::*;
-use meh_client::{extensions::Id, graph::Kind};
+use meh_client::{extensions::Id, graph::Kind, views::place};
+use meh_link::api::views::Inside;
 use meh_proto::id::ProjectId;
 
 const EDGE: f32 = 10.;
@@ -109,9 +110,9 @@ impl Shell {
             return None;
         };
         let tool = self.side.tool()?;
-        let its = self.extension(&tool, cx)?;
-        its.is.page_of_a_project()?;
-        let project = self.hub.read(cx).index.threads.get(&thread)?.project;
-        Some((project, Id::of(&its.id)))
+        let index = &self.hub.read(cx).index;
+        place(index, &tool, Inside::Project)?;
+        let project = index.threads.get(&thread)?.project;
+        Some((project, Id::of(&tool)))
     }
 }

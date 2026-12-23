@@ -17,7 +17,6 @@ path = "src/main.rs"
 meh-bundle.workspace = true
 meh-client.workspace = true
 meh-desktop.workspace = true
-meh-extensions.workspace = true
 meh-link.workspace = true
 meh-pages.workspace = true
 meh-proto.workspace = true

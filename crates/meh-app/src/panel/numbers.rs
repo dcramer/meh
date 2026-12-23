@@ -1,5 +1,6 @@
 use crate::{
     look::look,
+    motion,
     rows::CORNER,
     ui::{self, Holes},
 };
@@ -183,6 +184,92 @@ pub fn table(head: &[String], rows: &[Vec<String>], cx: &App) -> AnyElement {
     let head = line(head).text_size(px(12.)).text_color(look(cx).quiet);
     let rows = rows.iter().map(|row| line(row));
     card(cx).child(head).children(rows).into_any_element()
+}
+
+pub fn bars(
+    label: &str,
+    values: &[f64],
+    [first, last]: [&str; 2],
+    say: impl Fn(usize) -> String,
+    holes: &ui::Holes,
+    cx: &App,
+) -> AnyElement {
+    let look = look(cx);
+    let most = values
+        .iter()
+        .copied()
+        .fold(0., f64::max)
+        .max(f64::MIN_POSITIVE);
+    let latest = values.len().saturating_sub(1);
+    let bars = values.iter().enumerate().map(|(at, value)| {
+        let share = (value / most).clamp(0., 1.) as f32;
+        let colour = if at == latest { look.quiet } else { look.bar };
+        div()
+            .id(("bar", at))
+            .group("bar")
+            .flex_1()
+            .h_full()
+            .flex()
+            .items_end()
+            .tooltip(ui::tip(say(at), holes))
+            .child(
+                div()
+                    .w_full()
+                    .h(relative(share.max(0.02)))
+                    .rounded_t(px(3.))
+                    .bg(colour)
+                    .group_hover("bar", |bar| bar.bg(look.text)),
+            )
+    });
+    div()
+        .max_w(px(values.len() as f32 * 50.))
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .child(ui::label(label.to_owned(), cx).whitespace_nowrap())
+        .child(
+            div()
+                .h(px(84.))
+                .flex()
+                .items_end()
+                .gap(px(4.))
+                .children(bars),
+        )
+        .child(
+            div()
+                .flex()
+                .justify_between()
+                .child(ui::quiet(first.to_owned(), cx).text_size(px(12.)))
+                .child(ui::quiet(last.to_owned(), cx).text_size(px(12.))),
+        )
+        .into_any_element()
+}
+
+pub fn meter(id: impl Into<SharedString>, label: &str, percent: f64, cx: &App) -> AnyElement {
+    let look = look(cx);
+    let share = (percent / 100.).clamp(0., 1.) as f32;
+    div()
+        .id(id.into())
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .role(Role::Meter)
+        .aria_label(label.to_owned())
+        .child(div().text_size(ui::CONTROL).child(label.to_owned()))
+        .child(
+            div()
+                .h(px(6.))
+                .rounded_full()
+                .bg(look.raise_3)
+                .child(motion::follow(
+                    div().h_full().rounded_full().bg(look.quiet),
+                    "level",
+                    share,
+                    |level, share| level.w(relative(share)),
+                    cx,
+                )),
+        )
+        .into_any_element()
 }
 
 #[cfg(test)]

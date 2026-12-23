@@ -186,7 +186,7 @@ impl Gallery {
         row()
             .child(ui::switch("switch", "Switch", self.on, cx).on_click(cx.listener(flip)))
             .child(ui::checkbox("tick", "Tick", self.on, cx).on_click(cx.listener(flip)))
-            .child(div().w(px(220.)).child(crate::panel::render_meter(
+            .child(div().w(px(220.)).child(crate::panel::meter(
                 "meter",
                 &format!("{percent:.0}% of a meter"),
                 percent,

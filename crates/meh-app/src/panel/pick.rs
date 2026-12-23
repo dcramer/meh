@@ -98,9 +98,9 @@ impl Shell {
         let waiting = is_slow.then(|| ui::spinner(&look(cx)));
         ui::select(id.clone(), waiting, words.clone(), &self.spots, cx)
             .aria_label(format!("{label}: {words}"))
-            .when(self.waits_in_view(), |select| select.opacity(0.6))
+            .when(self.waits_in_view(cx), |select| select.opacity(0.6))
             .on_click(cx.listener(move |shell, _, window, cx| {
-                if shell.waits_in_view() {
+                if shell.waits_in_view(cx) {
                     return;
                 }
                 let lines = its.all().into_iter().map(|(label, picks)| {

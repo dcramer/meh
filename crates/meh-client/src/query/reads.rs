@@ -20,13 +20,11 @@ use meh_link::api::skills::GetSkillFile;
 use meh_link::api::skills::GetThreadSkills;
 use meh_link::api::threads::GetThread;
 use meh_link::api::threads::ListEvents;
-use meh_link::api::threads::ListPanels;
 use meh_link::api::threads::ListScreens;
 use meh_link::api::threads::ListTurns;
 use meh_link::api::threads::LookInFolder;
 use meh_link::api::threads::ReadTurn;
 use meh_link::api::threads::SearchTitles;
-use meh_link::api::threads::WatchFolder;
 use meh_link::api::updates::GetBuildPart;
 use meh_link::api::updates::GetBuildsToJoin;
 use meh_link::{
@@ -35,7 +33,7 @@ use meh_link::{
         activity::GetActivity,
         connectors::{GetConnector, GetOffers},
         devices::GetLoad,
-        extensions::{GetAccountUser, GetOfferedExtensions, ReadAccount},
+        extensions::GetOfferedExtensions,
         family,
         guide::GetProjectGuide,
         notifications::ListNotifications,
@@ -145,7 +143,6 @@ macro_rules! reads {
 reads!(
     GetProjectOffers,
     CheckGateway,
-    GetAccountUser,
     GetAccounts,
     GetActivity,
     GetBuildPart,
@@ -165,13 +162,10 @@ reads!(
     GetUnstarted,
     GetUsage,
     ListEvents,
-    ListPanels,
     ListScreens,
     ListThings,
     ListTurns,
     LookInFolder,
-    ReadAccount,
     ReadTurn,
     SearchTitles,
-    WatchFolder,
 );

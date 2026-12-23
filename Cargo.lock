@@ -5736,7 +5736,6 @@ dependencies = [
  "meh-bundle",
  "meh-client",
  "meh-desktop",
- "meh-extensions",
  "meh-link",
  "meh-pages",
  "meh-proto",

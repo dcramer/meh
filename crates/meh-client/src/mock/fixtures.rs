@@ -159,7 +159,8 @@ pub struct Seed {
     pub now_ms: u64,
 }
 
-fn as_a_gateway(index: Index, now: u64) -> Index {
+fn as_a_gateway(mut index: Index, now: u64) -> Index {
+    super::views::adds(&mut index);
     let states = Some(States::of(&index, now));
     Index { states, ..index }
 }

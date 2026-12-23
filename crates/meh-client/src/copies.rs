@@ -2,7 +2,7 @@ use crate::{
     link::{Asked, Link},
     local::{
         LocalStore, LogOf, Logged, Packed,
-        collections::{Conversations, Icons, Packages, Picture, Pictures},
+        collections::{Conversations, Icons, Picture, Pictures},
     },
 };
 use meh_link::{
@@ -15,7 +15,6 @@ use meh_link::{
 };
 use meh_proto::{
     event::Event,
-    extension::Package,
     id::{BlobId, ThreadId},
     outline::Turn,
     thread::{ApplyError, Summary},
@@ -311,19 +310,6 @@ impl Copies {
             let icon = asks.icon(sum.clone()).await?;
             icons.put(&sum, icon.clone());
             Ok(icon)
-        })
-    }
-
-    pub fn package(&self, link: &Link, mark: String) -> Asked<Package> {
-        let (packages, asks) = (self.local().items::<Packages>(), link.clone());
-        link.run(async move {
-            let kept = packages.get(&mark).map(|Packed(package)| package);
-            if let Some(kept) = kept.filter(|package| package.mark() == mark) {
-                return Ok(kept);
-            }
-            let package = asks.package(mark.clone()).await?;
-            packages.put(&mark, Packed(package.clone()));
-            Ok(package)
         })
     }
 

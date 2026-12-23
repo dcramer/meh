@@ -1,4 +1,4 @@
-use super::{super::render_bars, note, work::Up};
+use super::{super::numbers::bars, note, work::Up};
 use crate::{
     look::look,
     names::Named as _,
@@ -137,7 +137,7 @@ impl Shell {
             let values: Vec<_> = turns.iter().map(|turn| *turn as f64).collect();
             let say = |at: usize| words::tokens(turns[at]);
             let ends = [first.as_str(), "Latest"];
-            render_bars("Tokens per turn", &values, ends, say, &self.holes, cx)
+            bars("Tokens per turn", &values, ends, say, &self.holes, cx)
         });
         let billed = used.and_then(|used| used.billed.clone());
         let below = used.filter(|used| !used.below.is_empty()).map(|used| {
@@ -209,7 +209,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let (rows, code) = match self.side.view.clone()? {
+        let (rows, code) = match self.side.view().cloned()? {
             View::Facts { rows, code } => (rows, code),
             other => return Some(self.render_view(&other, "info".to_owned(), window, cx)),
         };

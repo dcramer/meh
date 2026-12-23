@@ -5,7 +5,7 @@ use meh_link::{
         ThreadNews, WantSkills, Whose,
         devices::{FollowNews, GetIndex},
         endpoint::File,
-        extensions::{GetDrawing, GetExtensionPackage},
+        extensions::GetDrawing,
         files::{About, GetFile},
         icons::GetIcon,
         members::Leave,
@@ -20,10 +20,7 @@ use meh_link::{
     search::Results,
     shared::State,
 };
-use meh_proto::{
-    extension::Package,
-    id::{DeviceId, ThreadId},
-};
+use meh_proto::id::{DeviceId, ThreadId};
 use serde::Deserialize;
 use std::{sync::Arc, time::Duration};
 use tokio::{
@@ -630,9 +627,7 @@ impl Link {
     }
 
     pub fn index(&self) -> Asked<Index> {
-        self.ask(GetIndex {
-            asks_for_views: false,
-        })
+        self.ask(GetIndex::OURS)
     }
 
     pub fn follow_screens(&self, thread: ThreadId) -> Following<Vec<OnScreen>> {
@@ -753,17 +748,6 @@ impl Link {
         })
     }
 
-    pub fn package(&self, mark: String) -> Asked<Package> {
-        let peer = self.peer.clone();
-        self.run(async move {
-            let asked = GetExtensionPackage { mark: mark.clone() };
-            let file = peer.file(asked).await?.bytes.0;
-            let package = serde_json::from_slice(&file).ok();
-            let package = package.filter(|package: &Package| package.mark() == mark);
-            package.ok_or_else(|| ClientError::Unreadable("another extension".into()))
-        })
-    }
-
     pub fn is_own(&self, device: DeviceId) -> bool {
         device == self.device()
     }
@@ -810,9 +794,7 @@ async fn listen(
     patience: &mut Patience,
     absence: &mut Absence,
 ) -> ClientError {
-    let connecting = client.follow(FollowNews {
-        asks_for_views: false,
-    });
+    let connecting = client.follow(FollowNews::OURS);
     let mut stream = match absence.during(connecting).await {
         Ok(stream) => stream,
         Err(error) => return error,

@@ -3,17 +3,22 @@ use crate::{
     board::Problem,
     drafts::Posted,
     link::BoxFuture,
+    now_ms,
     query::{Queries, Query, Who},
 };
 use meh_link::{
     api::{
         Index,
-        views::{ClickInPanel, ClickInSettings, Clicked, Did, LookAtPanel, LookAtSettings, Looked},
+        views::{
+            ClickInPanel, ClickInSettings, Clicked, Did, LookAtPanel, LookAtSettings, Looked,
+            SettingsIn,
+        },
     },
     client::ClientError,
     words::sentence,
 };
-use meh_proto::id::ThreadId;
+use meh_proto::id::{ClickId, ThreadId};
+use serde_json::Value;
 use std::time::Duration;
 
 const GOES_FOR: Duration = Duration::from_secs(10 * 60);
@@ -80,6 +85,50 @@ impl ClickIn for ClickInSettings {
 pub struct Clicks<C> {
     pub asked: C,
     pub said: Option<Posted>,
+}
+
+impl Clicks<ClickInPanel> {
+    pub fn in_panel(seen: LookAtPanel, from: String, action: Value) -> Self {
+        let LookAtPanel { thread, panel, at } = seen;
+        Self {
+            asked: ClickInPanel {
+                thread,
+                panel,
+                click: ClickId::made_at(now_ms()),
+                from,
+                action,
+                at,
+            },
+            said: None,
+        }
+    }
+
+    #[must_use]
+    pub fn saying(self, said: Option<Posted>) -> Self {
+        Self { said, ..self }
+    }
+}
+
+impl Clicks<ClickInSettings> {
+    pub fn in_settings(
+        seen: LookAtSettings,
+        inside: SettingsIn,
+        from: String,
+        action: Value,
+    ) -> Self {
+        let LookAtSettings { extension, at } = seen;
+        Self {
+            asked: ClickInSettings {
+                extension,
+                inside,
+                click: ClickId::made_at(now_ms()),
+                from,
+                action,
+                at,
+            },
+            said: None,
+        }
+    }
 }
 
 impl<C: ClickIn> Act for Clicks<C> {

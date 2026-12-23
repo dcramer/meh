@@ -4,7 +4,7 @@ use crate::{
     look::look,
     names::Named as _,
     over::then,
-    panel::Permissions,
+    panel::{Permissions, Wants},
     rows::{Head, Row, group, section_of},
     shell::{At, Shell},
     ui::{self, Weight, sentence},
@@ -73,8 +73,10 @@ impl Shell {
             let last = self.what_agents_get(id, its, cx);
             content.extend((!last.is_empty()).then(|| group(last)));
         }
-        if let Some(it) = self.extension(id.as_str(), cx) {
-            let does = Permissions::of(&self.hub.read(cx).index.state, &*it).side_by_side(cx);
+        let state = &self.hub.read(cx).index.state;
+        let kept = state.extensions.get(id.as_str());
+        if let Some(wants) = kept.and_then(|kept| Wants::of_kept(id.as_str(), kept)) {
+            let does = Permissions::of(state, wants).side_by_side(cx);
             content.push(section_of("What it does", div(), does));
         }
         if let Some(its) = &its {

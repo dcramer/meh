@@ -109,10 +109,10 @@ impl Typed {
         })
     }
 
-    fn key(&self, place: &str, clicked: &Clicked) -> String {
+    fn key(&self, place: &str, from: Option<&str>) -> String {
         let action = self.sends.action();
         let Self { label, initial, .. } = self;
-        format!("{place}{:?}", (label, initial, action, clicked))
+        format!("{place}{:?}", (label, initial, action, from))
     }
 }
 
@@ -127,7 +127,8 @@ impl Shell {
         let typed = Rc::new(typed);
         let clicked = self.view_now();
         let place = format!("typed-{key}/");
-        let its = typed.key(&place, &clicked);
+        let from = clicked.as_ref().map(|clicked| clicked.from.as_str());
+        let its = typed.key(&place, from);
         let draft = self.draft_of_typed(&typed);
         let field = match self.inputs_in_view().get(&its) {
             Some(field) => field.clone(),
@@ -174,7 +175,7 @@ impl Shell {
             false => ui::button(id, typed.button.clone(), weight, cx),
         };
         let send = send
-            .when(self.waits_in_view(), |button| button.opacity(0.6))
+            .when(self.waits_in_view(cx), |button| button.opacity(0.6))
             .on_click(cx.listener(move |shell, _, window, cx| {
                 shell.send_typed(&its, &typed, &clicked, window, cx);
             }));
@@ -229,7 +230,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let field = self.inputs_in_view().get(its).cloned();
-        let Some(field) = field.filter(|_| !self.waits_in_view()) else {
+        let Some(field) = field.filter(|_| !self.waits_in_view(cx)) else {
             return;
         };
         let text = field.read(cx).value();
@@ -323,7 +324,7 @@ mod tests {
 
     #[test]
     fn a_name_for_one_team_isnt_in_the_field_of_another() {
-        let key = |about: &str| asks(Some(json!(about))).key("typed-1/", &None);
+        let key = |about: &str| asks(Some(json!(about))).key("typed-1/", None);
         assert_eq!(key("a"), key("a"));
         assert_ne!(key("a"), key("b"));
     }

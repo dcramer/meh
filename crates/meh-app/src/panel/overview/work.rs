@@ -57,7 +57,7 @@ impl Shell {
         let left = listed.map(|listed| listed.there.left.as_slice());
         let left = left.unwrap_or_default();
         let is_listed = |url: &str| left.iter().any(|its| its.port == local_port(url));
-        let servers = self.side.plugins.iter().filter_map(|plugin| {
+        let servers = self.side.there.tabs.iter().filter_map(|plugin| {
             let url = plugin.url.as_deref().filter(|url| !is_listed(url))?;
             Some(self.serves(url, plugin.name.clone()))
         });
@@ -96,7 +96,7 @@ impl Shell {
     fn render_stop_running(&self, at: usize, up: &Up, cx: &mut Context<Self>) -> Stateful<Div> {
         let server = Button::new("Stop", json!({"do": "stop"}));
         let is_it = |doing: &Button| up.task.is_none() && doing.does == server.does;
-        let is_stopping = self.side.doing.as_ref().is_some_and(is_it);
+        let is_stopping = self.side.does(is_it);
         let mark = ui::working(is_stopping, Weight::Quiet, cx);
         let mark = mark.unwrap_or_else(|| ui::stop_mark(look(cx).quiet).into_any_element());
         let (id, name) = (("stop", at), format!("Stop {}", up.name));
@@ -352,7 +352,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let is_it = |doing: &Button| doing.does == button.does;
-        let is_doing = self.side.doing.as_ref().is_some_and(is_it);
+        let is_doing = self.side.does(is_it);
         ui::button_named(
             SharedString::from(format!("does-{tool}")),
             name,

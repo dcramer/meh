@@ -18,7 +18,7 @@ use crate::{
     names::{self, PageAt},
     over::{Answer, Kind, Over, Wait, then},
     page::{self, PageEvent},
-    panel::{Graphs, InProjects, Loaded, Region, Side, WIDEST_TEXT, is_ours},
+    panel::{Graphs, InProjects, Region, Side, WIDEST_TEXT},
     peek::Peek,
     places::Places,
     saving::Saving,
@@ -161,8 +161,7 @@ impl At {
             Self::Profile(id) => state.profiles.contains_key(&id),
             Self::KeyModels(key) => state.paid_with(key).next().is_some(),
             Self::ExtensionSettings(id) => {
-                let is_there = state.extensions.contains_key(id.as_str()) || is_ours(id.as_str());
-                is_there && state.shows(id.as_str())
+                state.extensions.contains_key(id.as_str()) && state.shows(id.as_str())
             }
             Self::Connector(_) | Self::ConnectorTools(_) => self
                 .whose()
@@ -202,7 +201,6 @@ pub struct Shell {
     pub side: Side,
     pub in_projects: InProjects,
     pub graphs: Graphs,
-    pub loaded: Loaded,
     pub held: Option<WeakEntity<Held>>,
     pub setup: Option<Setup>,
     pub adding: Vec<Added>,
@@ -442,7 +440,6 @@ impl Shell {
             side: Side::default(),
             in_projects: InProjects::default(),
             graphs: Graphs::default(),
-            loaded: Loaded::default(),
             held: None,
             setup: None,
             adding: vec![],
@@ -1986,10 +1983,12 @@ mod tests {
     use std::prelude::v1::test;
 
     #[test]
-    fn the_pages_of_an_extension_are_there_until_its_removed_also_of_one_in_the_app() {
+    fn the_pages_of_an_extension_are_there_until_its_removed() {
         let mut index = Index::default();
-        let sentry = Kept::without_files(&meh_bundle::package("sentry"));
-        index.state.extensions.insert("sentry".to_owned(), sentry);
+        for name in ["files", "sentry"] {
+            let kept = Kept::without_files(&meh_bundle::package(name));
+            index.state.extensions.insert(name.to_owned(), kept);
+        }
         let id = |id: &str| id.parse::<ExtensionId>().unwrap();
         let sentry_tools = At::ConnectorTools(id("sentry").into());
         for (at, name) in [

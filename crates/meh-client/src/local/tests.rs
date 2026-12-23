@@ -288,7 +288,9 @@ fn the_janitor_keeps_each_collection_within_its_own_share() {
     store.writes(store.generation(), |db| {
         db.execute_batch(
             "UPDATE item SET used_ms = id;
-             UPDATE item SET used_ms = 100 WHERE collection = 'icons' AND name IN ('1', 'large')",
+             UPDATE item SET used_ms = 100 WHERE collection = 'icons' AND name IN ('1', 'large');
+             INSERT INTO item (collection, thread, name, app, cursor, used_ms, bytes, body)
+             VALUES ('of an older app', '', 'a', '', 0, 200, 1, x'00')",
         )
     });
     store.set_most(2_000_000);
@@ -303,6 +305,7 @@ fn the_janitor_keeps_each_collection_within_its_own_share() {
     };
     assert_eq!(names("icons"), ["1", "4"], "the last used ones that fit");
     assert_eq!(names("pictures").len(), 2, "999,000 is their share");
+    assert!(names("of an older app").is_empty());
 }
 
 #[test]

@@ -1,6 +1,7 @@
 use super::{
-    extensions::{Known, Lists, Rehearsed, rehearse, to_agree_to, to_let_run},
-    permissions::Permissions,
+    Key,
+    extensions::{to_agree_to, to_let_run},
+    permissions::{Permissions, Wants},
 };
 use crate::{
     look::look,
@@ -9,233 +10,91 @@ use crate::{
     ui::{self, Weight, mono, sentence},
 };
 use gpui_kit::*;
-use meh_client::{
-    link::Link,
-    tabs::{Key, Tab},
-};
-use meh_extensions::Extension;
-use meh_link::{
-    api::{
-        extensions::{AddExtension, ExtensionFrom},
-        threads::{LetTrialRun, LookInFolder, SayTried, StopTrial},
-    },
-    client::ClientError,
+use meh_client::{acts::InWords as _, tabs::Tab};
+use meh_link::api::{
+    threads::{LetTrialRun, StopTrial},
+    views::{BeingTried, KeepTried},
 };
 use meh_proto::{
-    extension::{InFolder, Package, Tried},
-    folder::Watched,
-    id::ThreadId,
+    extension::{is_experimental, ours_in},
     thread::Trying,
 };
-use std::sync::Arc;
 
-#[derive(Default)]
-pub struct Trial {
-    of: Option<Trying>,
-    pub files: Vec<Watched>,
-    package: Option<Package>,
-    pub it: Option<Arc<Extension>>,
-    trouble: Option<String>,
-}
-
-impl Trial {
-    pub fn is_on(&self) -> bool {
-        self.of.is_some()
-    }
-
-    pub fn is_loading(&self) -> bool {
-        self.of.is_some() && self.it.is_none() && self.trouble.is_none()
-    }
-}
-
-struct Went {
-    files: Vec<Watched>,
-    package: Option<Package>,
-    it: Option<Arc<Extension>>,
-    drew: Result<String, String>,
-    watched: Vec<Watched>,
-}
-
-type Before = Option<(Package, Arc<Extension>)>;
-
-async fn go(
-    link: Link,
-    folder: String,
-    thread: Known,
-    lists: Lists,
-    before: Before,
-) -> Result<Went, ClientError> {
-    let mut found = InFolder::look(&folder, |look| {
-        let thread = thread.id;
-        link.ask(LookInFolder { thread, look })
-    })
-    .await?;
-    let (files, package) = (std::mem::take(&mut found.read), found.package());
-    let loaded = package.as_ref().map_err(Clone::clone);
-    let loaded = loaded.and_then(|package| match before {
-        Some((was, it)) if was == *package => Ok(it),
-        _ => load(package).map(Arc::new),
-    });
-    let package = package.ok();
-    Ok(match loaded {
-        Ok(it) => {
-            let Rehearsed { drew, watched } = rehearse(link, &it, thread, lists).await;
-            Went {
-                files,
-                package,
-                it: Some(it),
-                drew,
-                watched,
-            }
-        }
-        Err(why) => Went {
-            files,
-            package,
-            it: None,
-            drew: Err(why),
-            watched: vec![],
-        },
-    })
-}
-
-fn load(package: &Package) -> Result<Extension, String> {
-    let it = Extension::tried(package)?;
-    let icons = [&it.is.shown_as().icon, &it.is.tab().icon];
-    if let Some(icon) = icons.iter().find(|icon| !ui::has_icon(icon)) {
-        return Err(format!("plugin.json: Lucide has no icon called {icon}"));
-    }
-    Ok(it)
+fn asks_to_run(tried: &BeingTried, trying: &Trying) -> bool {
+    let runs = tried.is.as_ref().is_some_and(|its| its.runs_a_program());
+    runs && trying.agreed.is_none() && tried.problem.is_none()
 }
 
 impl Shell {
-    pub fn follow_trial(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn trying<'a>(&self, cx: &'a App) -> Option<&'a Trying> {
         let threads = &self.hub.read(cx).index.threads;
-        let listed = self.side.thread.and_then(|thread| threads.get(&thread));
-        let now = listed.and_then(|listed| listed.summary.trying.clone());
-        let is_the_same = match (&self.side.trial.of, &now) {
-            (Some(was), Some(now)) => was.is_the_same_try(now),
-            (was, now) => was.is_none() && now.is_none(),
-        };
-        if is_the_same {
-            self.side.trial.of = now;
+        let listed = threads.get(&self.side.thread?)?;
+        listed.summary.trying.as_ref()
+    }
+
+    pub(super) fn tried(&self, cx: &App) -> Option<&BeingTried> {
+        let tried = self.side.there.tried.as_ref()?;
+        self.trying(cx).map(|_| tried)
+    }
+
+    fn trial_on_screen(&self, cx: &App) -> Option<&BeingTried> {
+        let is_shown = |its: &&BeingTried| self.side.tool().as_ref() == Some(&its.extension);
+        self.tried(cx).filter(is_shown)
+    }
+
+    pub(super) fn follow_trial(&mut self, cx: &mut Context<Self>) {
+        let Some((trying, tried)) = self.trying(cx).zip(self.tried(cx)) else {
             return;
+        };
+        let since = trying.since;
+        let ours = tried
+            .is
+            .as_ref()
+            .and_then(|its| ours_in(&its.manifest).ok());
+        if let Some(ours) = ours {
+            let shown = ours.tab();
+            let key = Key::Tool(tried.extension.clone());
+            let tab = Tab::new(key, &shown.name, &shown.icon);
+            self.side.tabs.tries(tab, since);
+            self.keep_tabs(cx);
         }
-        let was_on = self.side.trial.is_on();
-        self.side.trial = Trial {
-            of: now,
-            ..Trial::default()
-        };
-        if self.side.trial.is_on() {
-            self.load_trial(window, cx);
-        } else if was_on {
-            self.draw_extensions_again(window, cx);
-        }
     }
 
-    pub fn load_trial(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(thread), Some(link), Some(of)) =
-            (self.side.thread, self.link(cx), self.side.trial.of.clone())
-        else {
-            return;
-        };
-        let (Some(known), Some(lists)) = (self.known(thread, cx), self.lists(thread, cx)) else {
-            return;
-        };
-        let trial = &self.side.trial;
-        let before = trial.package.clone().zip(trial.it.clone());
-        let before = before.filter(|_| trial.trouble.is_none());
-        let going = go(link.clone(), of.folder.clone(), known, lists, before);
-        let asked = link.run(going);
-        self.ask_either(asked, window, cx, move |shell, went, window, cx| {
-            let now = shell.side.trial.of.as_ref();
-            let is_still_on = now.is_some_and(|now| now.is_the_same_try(&of));
-            if shell.side.thread != Some(thread) || !is_still_on {
-                return;
-            }
-            let Ok(went) = went else { return };
-            let read = went.files.iter().chain(&went.watched).cloned().collect();
-            let (drew, problem) = match went.drew {
-                Ok(drew) => (Some(drew), None),
-                Err(why) => (None, Some(why)),
-            };
-            let trial = &mut shell.side.trial;
-            trial.files = went.files;
-            trial.package = went.package;
-            trial.trouble.clone_from(&problem);
-            if problem.is_none() || trial.it.is_none() {
-                trial.it = went.it.or(trial.it.take());
-            }
-            if let Some(it) = &trial.it {
-                let tab = Tab::new(
-                    Key::Tool(it.id.clone()),
-                    &it.is.tab().name,
-                    &it.is.tab().icon,
-                );
-                shell.side.tabs.tries(tab, of.since);
-                shell.keep_tabs(cx);
-            }
-            if shell.shows_the_last_good_one() {
-                shell.side.watched = went.watched;
-            }
-            shell.draw_extensions_again(window, cx);
-            let tried = Tried {
-                read,
-                problem,
-                drew,
-            };
-            shell.say_how_it_went(thread, tried, cx);
-        });
+    pub(super) fn has_trial_trouble(&self, cx: &App) -> bool {
+        let tried = self.trial_on_screen(cx);
+        tried.is_some_and(|its| its.problem.is_some())
     }
 
-    fn is_trial_shown(&self) -> bool {
-        let tried = self.side.trial.it.as_ref();
-        tried.is_some_and(|it| self.side.tool().as_ref() == Some(&it.id))
-    }
-
-    fn asks_to_run(&self) -> bool {
-        let trial = &self.side.trial;
-        let has_agreed = trial.of.as_ref().is_some_and(|of| of.agreed.is_some());
-        let brings_one = trial.it.as_ref().is_some_and(|it| it.program.is_some());
-        brings_one && !has_agreed && trial.trouble.is_none()
+    fn asks_to_run(&self, tried: &BeingTried, cx: &App) -> bool {
+        self.trying(cx)
+            .is_some_and(|trying| asks_to_run(tried, trying))
     }
 
     fn let_it(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(it) = self.side.trial.it.clone() else {
+        let its = self.tried(cx).and_then(|its| Some((its.is.clone()?, its)));
+        let Some((is, tried)) = its else { return };
+        let Some(wants) = Wants::of_kept(&tried.extension, &is) else {
             return;
         };
         let agree = {
-            let it = it.clone();
+            let mark = is.mark.clone();
             then(move |shell: &mut Self, _, cx| {
-                let mark = it.mark.clone();
+                let mark = mark.clone();
                 if let Some(thread) = shell.side.thread {
                     shell.tell(LetTrialRun { thread, mark }, cx);
                 }
             })
         };
-        let title = format!("Let {} run its program?", it.is.shown_as().name);
-        let (text, commands) = to_let_run(&it);
+        let title = format!("Let {} run its program?", is.name().unwrap_or_default());
+        let (text, commands) = to_let_run(&is);
         self.confirm_with(title, text, commands, "Let it", agree, window, cx);
-        self.shows_permissions(vec![Permissions::of(&self.hub.read(cx).index.state, &*it)]);
+        let state = &self.hub.read(cx).index.state;
+        self.shows_permissions(vec![Permissions::of(state, wants)]);
     }
 
-    pub fn has_trial_trouble(&self) -> bool {
-        self.side.trial.trouble.is_some() && self.is_trial_shown()
-    }
-
-    pub fn shows_the_last_good_one(&self) -> bool {
-        self.has_trial_trouble() && self.side.view.is_some()
-    }
-
-    fn say_how_it_went(&mut self, thread: ThreadId, tried: Tried, cx: &mut Context<Self>) {
-        self.hub.read(cx).board.says(SayTried { thread, tried });
-    }
-
-    pub fn render_trial(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let trial = &self.side.trial;
-        if !self.is_trial_shown() {
-            return None;
-        }
-        let trouble = trial.trouble.as_deref().map(|why| {
+    pub(super) fn render_trial(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let tried = self.trial_on_screen(cx)?;
+        let trouble = tried.problem.as_deref().map(|why| {
             mono(sentence(why))
                 .text_size(px(12.))
                 .text_color(look(cx).failed)
@@ -244,13 +103,13 @@ impl Shell {
         let is_fine = trouble.is_none();
         let stop = ui::button("stop-trying", "Stop", Weight::Quiet, cx)
             .on_click(cx.listener(|shell, _, _, cx| shell.stop_trying(cx)));
-        let weight = match self.asks_to_run() {
+        let asks_to_run = self.asks_to_run(tried, cx);
+        let weight = match asks_to_run {
             true => Weight::Plain,
             false => Weight::Main,
         };
         let keep = ui::button("keep-extension", "Keep it", weight, cx)
             .on_click(cx.listener(|shell, _, window, cx| shell.ask_to_keep(window, cx)));
-        let asks_to_run = self.asks_to_run();
         let agree = asks_to_run.then(|| {
             ui::button("let-it", "Let it", Weight::Main, cx)
                 .on_click(cx.listener(|shell, _, window, cx| shell.let_it(window, cx)))
@@ -259,11 +118,8 @@ impl Shell {
             true => "Let it run its program?",
             false => "Only in this thread",
         };
-        let its = self.side.trial.package.as_ref();
-        let keeps = |keeps: &AddExtension| match &keeps.from {
-            ExtensionFrom::Tried { package } => Some(package) == its,
-            _ => false,
-        };
+        let thread = self.side.thread;
+        let keeps = |keeps: &KeepTried| Some(keeps.thread) == thread;
         if self.is_doing(keeps, cx) {
             let row = div()
                 .px(px(16.))
@@ -298,40 +154,69 @@ impl Shell {
     }
 
     fn ask_to_keep(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let trial = &self.side.trial;
-        let (Some(it), Some(package)) = (trial.it.clone(), trial.package.clone()) else {
+        let its = self.tried(cx).and_then(|its| Some((its.is.clone()?, its)));
+        let Some((is, tried)) = its else { return };
+        let name = is.name().unwrap_or_default();
+        let id = tried.extension.as_str();
+        let state = &self.hub.read(cx).index.state;
+        let had = state.extensions.get(id);
+        let (title, button) = match had {
+            Some(_) => (format!("Replace {name}?"), "Replace it"),
+            None => (format!("Keep {name}?"), "Keep it"),
+        };
+        let Some(wants) = Wants::of_kept(id, &is) else {
             return;
         };
-        let name = it.is.shown_as().name.clone();
-        if !package.fits() {
-            let most = format!("It can be {} KB at most.", Package::LARGEST / 1024);
-            return self.failed(format!("{name} is too big to keep"), &most, cx);
-        }
-        let state = &self.hub.read(cx).index.state;
-        let (title, button) = if state.extensions.contains_key(&it.id) {
-            (format!("Replace {name}?"), "Replace it")
-        } else {
-            (format!("Keep {name}?"), "Keep it")
+        let asks = match had.and_then(|had| Wants::of_kept(id, had)) {
+            Some(had) => Permissions::since(state, wants, had),
+            None => Permissions::of(state, wants),
         };
-        let (text, commands) = to_agree_to(&it);
+        let (text, commands) = to_agree_to(&is);
+        let is_marked = is_experimental(&is.manifest);
         let keep = then(move |shell: &mut Self, _, cx| {
-            shell.keep_extension(&name, package.clone(), cx);
+            if let Some(thread) = shell.side.thread {
+                let mark = is.mark.clone();
+                let keeps = KeepTried { thread, mark };
+                shell.does(keeps.said_as(format!("keep {name}")), cx);
+            }
         });
-        let state = &self.hub.read(cx).index.state;
-        let asks = match self.extension(&it.id, cx) {
-            Some(had) => Permissions::since(state, &*it, &*had),
-            None => Permissions::of(state, &*it),
-        };
         self.confirm_with(title, text, commands, button, keep, window, cx);
         self.shows_permissions(vec![asks]);
-        self.marks_as_experimental(it.is_experimental);
+        self.marks_as_experimental(is_marked);
     }
+}
 
-    fn keep_extension(&mut self, name: &str, package: Package, cx: &mut Context<Self>) {
-        let Some(thread) = self.side.thread else {
-            return;
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meh_proto::extension::{Kept, Package};
+    use serde_json::json;
+    use std::prelude::v1::test;
+
+    #[test]
+    fn it_asks_once_and_only_for_a_program_that_would_run() {
+        let manifest = json!({"name": "toy", "extensions": {"tools.meh": {
+            "api": 1, "panel": {"name": "Toy", "icon": "box"},
+        }}});
+        let mut package = Package::new(manifest.to_string(), "");
+        let tried = |package: &Package, problem: Option<&str>| BeingTried {
+            extension: "own:toy".to_owned(),
+            is: Some(Kept::without_files(package)),
+            program: None,
+            problem: problem.map(str::to_owned),
         };
-        self.hub
-            .update(cx, |hub, cx| hub.keeps_extension(name, package, thread, cx));
+        let trying = |agreed: Option<&str>| Trying {
+            folder: "toy".to_owned(),
+            since: 1,
+            agreed: agreed.map(str::to_owned),
+        };
+        assert!(!asks_to_run(&tried(&package, None), &trying(None)));
+        let servers = json!({"mcpServers": {"toy": {"command": "node", "args": ["a.mjs"]}}});
+        let servers = servers.to_string().into();
+        package.files.insert("mcp.json".to_owned(), servers);
+        assert!(asks_to_run(&tried(&package, None), &trying(None)));
+        assert!(!asks_to_run(&tried(&package, None), &trying(Some("1"))));
+        let broken = tried(&package, Some("it broke"));
+        assert!(!asks_to_run(&broken, &trying(None)));
     }
 }

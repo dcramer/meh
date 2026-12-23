@@ -15,6 +15,7 @@ use meh_client::{
     find::is_many,
     now_ms,
     tabs::{Tab, address, not_on},
+    views::CHANGE,
     words,
 };
 use meh_link::api::OnScreen;
@@ -52,14 +53,14 @@ fn about(thing: &Thing) -> String {
 impl Shell {
     pub fn render_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let up = self.what_is_up(cx);
-        let changes = self.that_opens("change", cx).map(|it| it.id.clone());
+        let changes = self.that_opens(CHANGE, cx);
         let has_a_place = |plugin: &&Plugin| {
             plugin.below
                 || plugin.id == PULL_REQUEST_PANEL
                 || plugin.url.is_some()
                 || Some(&plugin.id) == changes.as_ref()
         };
-        let others = self.side.plugins.iter().filter(|it| !has_a_place(it));
+        let others = self.side.there.tabs.iter().filter(|it| !has_a_place(it));
         let (say, tools): (Vec<_>, Vec<_>) = others.partition(|it| it.glance.is_some());
         let tools: Vec<_> = tools.into_iter().map(|it| render_button(it, cx)).collect();
         let say: Vec<_> = say.into_iter().map(|it| render_glance(it, cx)).collect();
@@ -67,8 +68,9 @@ impl Shell {
         let running = self.render_running(&up, cx);
         let made = self.render_made(&up, cx);
         let is_empty = work.is_none() && running.is_none() && made.is_none() && say.is_empty();
-        let is_empty = is_empty && self.newest_things().here().is_some();
-        let is_heard = self.side.heard.is_enough();
+        let is_empty =
+            is_empty && self.side.trouble.is_none() && self.newest_things().here().is_some();
+        let is_heard = self.has_heard_of_panels(cx);
         let trouble = self.side.trouble.clone();
         let body = div()
             .flex()

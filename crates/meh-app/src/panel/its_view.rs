@@ -1,3 +1,4 @@
+use super::{looks::seen, surface::Seen};
 use crate::{
     look::look,
     rows::{Row, group},
@@ -7,43 +8,39 @@ use crate::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
+    acts::Ended,
+    board::Board,
     connectors,
-    extensions::{Id, drawn::LastDrawn},
-    link::{BoxFuture, Link},
-    now_ms,
-    query::{Fresh, Gets, LiveQuery, Query, Shows, Version},
+    query::{Fresh, LiveQuery, Shows},
     sidebar::Page,
+    views::{Clicks, place, places},
 };
-use meh_extensions::{Account, Ask, Destination, Drawn, Extension, InAccount, OfAccount, SendsTo};
-use meh_link::{
-    api::{
-        Index,
-        exports::{EndDestination, RemoveExport, SendThreadsTo, SetExport},
-        extensions::{AccountAnswer, GetAccountUser, ReadAccount, WriteToAccount, Written},
-    },
-    client::ClientError,
-    shared,
+use meh_link::api::{
+    exports::SetExport,
+    views::{Clicked, Inside, LookAtPage, LookAtSettings, Looked, PageOf, Saw, SettingsIn},
 };
-use meh_proto::{extension::ExtensionId, id::ClickId, ui::View};
-use serde::Serialize;
-use serde_json::{Value, json};
-use std::{
-    rc::Rc,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
-    time::Duration,
+use meh_proto::{
+    extension::{ExtensionId, ours_in},
+    ui::View,
 };
+use serde_json::Value;
+use std::{rc::Rc, sync::Arc, time::Duration};
 
 const IS_SLOW: Duration = Duration::from_millis(400);
-const STOPPED: &str = "It was stopped";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
     Settings,
     Page,
+}
+
+impl Part {
+    fn inside(self) -> Inside {
+        match self {
+            Self::Settings => Inside::Settings,
+            Self::Page => Inside::Account,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,167 +49,78 @@ struct Of {
     part: Part,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct DrawnBy {
-    mark: String,
-    sign_in: String,
-}
-
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct DrawnFor {
-    by: DrawnBy,
-    its: InAccount,
+    from: String,
+    sign_in: String,
+    signed_in: bool,
 }
 
-#[derive(Clone)]
-struct InAnAccount {
-    it: Arc<Extension>,
-    of: Of,
-    drawn_for: DrawnFor,
-    at: Option<Value>,
+enum Look {
+    Settings(LiveQuery<LookAtSettings>),
+    Page(LiveQuery<LookAtPage>),
 }
 
-impl Query for InAnAccount {
-    type Answer = LastDrawn;
+fn settings(extension: ExtensionId, at: Option<Value>) -> LookAtSettings {
+    LookAtSettings { extension, at }
+}
 
-    const NAME: &'static str = "InAnAccount";
-
-    fn key(&self) -> String {
-        let DrawnFor { by, its } = &self.drawn_for;
-        let to = its.sends_to.as_ref();
-        let to = to.map(|to| (&to.label, &to.value));
-        let Of { id, part } = self.of;
-        json!([
-            id,
-            part,
-            by.mark,
-            by.sign_in,
-            its.account.signed_in,
-            to,
-            self.at
-        ])
-        .to_string()
-    }
-
-    fn version(&self, _: &Index) -> Version {
-        Version::newest()
-    }
-
-    fn ask(&self, _: &Index, gets: Gets<LastDrawn>) -> BoxFuture<Result<LastDrawn, ClientError>> {
-        let reader = Reader {
-            gets,
-            extension: self.of.id,
-            drawn_for: self.drawn_for.by.sign_in.clone(),
-            had_no_answer: AtomicBool::new(false),
-        };
-        let its = self.clone();
-        Box::pin(async move { reader.draws(its).await })
+fn page(extension: ExtensionId, at: Option<Value>) -> LookAtPage {
+    LookAtPage {
+        extension: extension.to_string(),
+        of: PageOf::Account,
+        at,
     }
 }
 
-struct Reader {
-    gets: Gets<LastDrawn>,
-    extension: ExtensionId,
-    drawn_for: String,
-    had_no_answer: AtomicBool,
-}
-
-impl Reader {
-    fn heard<T>(&self, answer: Result<T, ClientError>) -> Result<T, ClientError> {
-        if answer.as_ref().is_err_and(ClientError::is_no_answer) {
-            self.had_no_answer.store(true, Ordering::Relaxed);
-        }
-        answer
-    }
-
-    async fn who_it_is(&self, its: InAccount) -> Result<InAccount, ClientError> {
-        if !its.account.signed_in {
-            return Ok(its);
-        }
-        let asked = who(self.extension, &self.drawn_for);
-        let user = self.heard(self.gets.ask(asked).await)?;
-        Ok(known_as(its, user.user_id))
-    }
-
-    async fn draws(&self, its: InAnAccount) -> Result<LastDrawn, ClientError> {
-        let InAnAccount {
-            it,
-            of,
-            drawn_for,
-            at,
-        } = its;
-        let known = self.who_it_is(drawn_for.its.clone()).await;
-        let answers = |ask| self.answer(ask);
-        let drawn = match of.part {
-            Part::Settings => {
-                if known.is_err() {
-                    self.gets.lacks_something();
-                }
-                let its = known.unwrap_or(drawn_for.its);
-                let view = it.settings(&its, at, answers).await;
-                let up = Value::Null;
-                view.map(|view| Drawn { view, up })
-            }
-            Part::Page => {
-                let at = at.unwrap_or_default();
-                it.page_of_account(&known?, at, answers).await
-            }
-        };
-        match drawn {
-            Ok(Drawn { view, up }) => Ok(LastDrawn { view, up }),
-            Err(_) if self.had_no_answer.load(Ordering::Relaxed) => Err(ClientError::Lost),
-            Err(why) => Err(ClientError::GaveUp(why)),
+impl Look {
+    fn new(board: &Board, Of { id, part }: Of, at: Option<Value>) -> Self {
+        match part {
+            Part::Settings => Self::Settings(board.shows(settings(id, at))),
+            Part::Page => Self::Page(board.shows(page(id, at))),
         }
     }
 
-    async fn answer(&self, ask: Ask) -> Result<Value, String> {
-        let Ask::Account(OfAccount::Get {
-            url,
-            most_requests,
-            within_ms,
-        }) = ask
-        else {
-            return Err("only a click can ask for that".to_owned());
+    fn is_at(&self, at: Option<&Value>) -> bool {
+        let is = match self {
+            Self::Settings(shown) => &shown.of().at,
+            Self::Page(shown) => &shown.of().at,
         };
-        let asked = ReadAccount {
-            extension: self.extension,
-            drawn_for: self.drawn_for.clone(),
-            url,
-            most_requests,
-            within_ms,
-        };
-        let answer = self.heard(self.gets.ask(asked).await);
-        if may_be_there_later(&answer) {
-            self.gets.lacks_something();
+        is.as_ref() == at
+    }
+
+    fn now(&self) -> Shows<Looked> {
+        match self {
+            Self::Settings(shown) => shown.now(),
+            Self::Page(shown) => shown.now(),
         }
-        answer
-            .map(|answer| json!(answer))
-            .map_err(|error| error.to_string())
+    }
+
+    fn without_drawing(&self) -> Shows<Looked> {
+        match self {
+            Self::Settings(shown) => shown.without_drawing(),
+            Self::Page(shown) => shown.without_drawing(),
+        }
+    }
+
+    fn asks_again(&self) {
+        match self {
+            Self::Settings(shown) => shown.asks_again(),
+            Self::Page(shown) => shown.asks_again(),
+        }
     }
 }
 
-fn who(extension: ExtensionId, drawn_for: &str) -> GetAccountUser {
-    GetAccountUser {
-        extension,
-        drawn_for: drawn_for.to_owned(),
-    }
-}
-
-fn known_as(its: InAccount, user_id: Option<String>) -> InAccount {
-    let account = Account {
-        user_id,
-        ..its.account
-    };
-    InAccount { account, ..its }
-}
-
-#[derive(Clone, PartialEq)]
 struct Good {
-    view: View,
-    up: Value,
+    its: Arc<Looked>,
     at: Option<Value>,
     is_a_step: bool,
-    drawn_for: DrawnFor,
+}
+
+impl Good {
+    fn view(&self) -> Option<&View> {
+        seen(&self.its)
+    }
 }
 
 #[derive(PartialEq)]
@@ -227,27 +135,19 @@ struct Trouble {
     at: Option<Value>,
 }
 
-type Sent = Option<SendsTo>;
-
-struct Told {
-    before: Sent,
-    now: Sent,
-}
-
 #[derive(Default)]
 pub struct ItsView {
     of: Option<Of>,
     good: Option<Good>,
     trouble: Option<Trouble>,
     looking: Option<Value>,
-    shown: Option<LiveQuery<InAnAccount>>,
+    look: Option<Look>,
     is_awaited: bool,
-    drawn: Option<Arc<LastDrawn>>,
+    drawn: Option<Arc<Looked>>,
     takes_a_step: bool,
     before_a_new_one: Option<Option<Value>>,
     drawn_for: Option<DrawnFor>,
     picked: Option<Picked>,
-    told: Option<Told>,
     acting: Option<Rc<()>>,
     is_outdated: bool,
     slow: Option<Task<()>>,
@@ -277,12 +177,17 @@ impl ItsView {
     fn is_somebody_elses(&self, part: Part, now: &DrawnFor) -> bool {
         self.drawn_for.as_ref().is_some_and(|was| match part {
             Part::Page => was != now,
-            Part::Settings => was.its.account.signed_in && was.by.sign_in != now.by.sign_in,
+            Part::Settings => was.signed_in && was.sign_in != now.sign_in,
         })
     }
 
-    pub fn drawn_by(&self) -> Option<DrawnBy> {
-        self.good.as_ref().map(|good| good.drawn_for.by.clone())
+    pub fn seen(&self) -> Option<Seen> {
+        let good = self.good.as_ref()?;
+        let at = self.before_a_new_one.as_ref().unwrap_or(&good.at);
+        Some(Seen {
+            from: good.its.from.clone(),
+            at: at.clone(),
+        })
     }
 
     pub fn waits(&self) -> bool {
@@ -294,7 +199,7 @@ impl ItsView {
     }
 
     pub fn view(&self) -> Option<&View> {
-        self.good.as_ref().map(|good| &good.view)
+        self.good.as_ref().and_then(Good::view)
     }
 
     pub fn is_slow_to_open(&self) -> bool {
@@ -314,12 +219,8 @@ impl ItsView {
 
     fn up(&self) -> Option<Value> {
         let good = self.good.as_ref()?;
-        (good.is_a_step || !good.up.is_null()).then(|| good.up.clone())
-    }
-
-    fn looks(&mut self, shown: LiveQuery<InAnAccount>) {
-        self.shown = Some(shown);
-        self.awaits();
+        let up = good.its.up.clone().unwrap_or_default();
+        (good.is_a_step || !up.is_null()).then_some(up)
     }
 
     fn awaits(&mut self) {
@@ -327,64 +228,69 @@ impl ItsView {
     }
 
     fn follows(&mut self) -> bool {
-        let now = self.shown.as_ref().map(LiveQuery::without_drawing);
+        let now = self.look.as_ref().map(Look::without_drawing);
         now.is_some_and(|now| self.takes(now))
     }
 
-    fn takes(&mut self, now: Shows<LastDrawn>) -> bool {
+    fn takes(&mut self, now: Shows<Looked>) -> bool {
         if self.acting.is_some() {
             return false;
         }
         let its = now.here().cloned();
-        let is_new = |its: &Arc<LastDrawn>| {
+        let is_new = |its: &Arc<Looked>| {
             let had = self.drawn.as_ref();
             had.is_none_or(|had| !Arc::ptr_eq(had, its))
         };
         match (its, now.is()) {
             (its, Fresh::Failed(why)) if self.is_awaited => {
                 if let Some(last) = its {
-                    self.shows_the_last(&last);
+                    self.shows_the_last(last);
                 }
                 self.drew(Err(why));
+                true
             }
-            (Some(its), Fresh::Coming) if self.is_awaited && self.good.is_none() => {
-                self.shows_the_last(&its);
-            }
-            (_, Fresh::AsOf(_)) if self.is_outdated => return false,
+            (Some(its), Fresh::Coming) if self.is_awaited => self.shows_the_last(its),
+            (_, Fresh::AsOf(_)) if self.is_outdated => false,
             (Some(its), Fresh::Now | Fresh::AsOf(_)) if self.is_awaited || is_new(&its) => {
-                match &self.trouble {
-                    _ if self.is_awaited => {}
-                    Some(trouble) => self.looking = trouble.at.clone(),
-                    None => {
-                        self.shows_it_again(its);
-                        return true;
-                    }
-                }
-                self.drew(Ok(LastDrawn::clone(&its)));
-                self.drawn = Some(its);
+                self.takes_a_new_one(its)
             }
-            _ => return false,
+            _ => false,
         }
+    }
+
+    fn takes_a_new_one(&mut self, its: Arc<Looked>) -> bool {
+        self.drawn = Some(its.clone());
+        match (&its.is, &self.trouble) {
+            (Saw::Failed(why), _) => {
+                let is_awaited = self.is_awaited;
+                if is_awaited {
+                    self.drew(Err(why.clone()));
+                }
+                return is_awaited;
+            }
+            (Saw::View(_), _) if self.is_awaited => {}
+            (Saw::View(_), Some(trouble)) => self.looking = trouble.at.clone(),
+            (Saw::View(_), None) => {
+                if let Some(good) = &mut self.good {
+                    good.its = its;
+                }
+                return true;
+            }
+        }
+        self.drew(Ok(its));
         true
     }
 
-    fn shows_the_last(&mut self, last: &LastDrawn) {
-        if let Some(drawn_for) = self.drawn_for.clone().filter(|_| self.good.is_none()) {
+    fn shows_the_last(&mut self, last: Arc<Looked>) -> bool {
+        let is_good = seen(&last).is_some() && self.good.is_none();
+        if is_good {
             self.good = Some(Good {
-                view: last.view.clone(),
-                up: last.up.clone(),
+                its: last,
                 at: self.looking.clone(),
                 is_a_step: false,
-                drawn_for,
             });
         }
-    }
-
-    fn shows_it_again(&mut self, its: Arc<LastDrawn>) {
-        if let Some(good) = &mut self.good {
-            (good.view, good.up) = (its.view.clone(), its.up.clone());
-        }
-        self.drawn = Some(its);
+        is_good
     }
 
     fn has_ended(&mut self) {
@@ -401,6 +307,11 @@ impl ItsView {
         if self.acting.is_some() || self.drawn_for.as_ref() == Some(now) {
             return false;
         }
+        let is_first = self.drawn_for.replace(now.clone()).is_none();
+        let has_it = |good: &Good| good.its.from == now.from;
+        if !is_first && self.good.as_ref().is_some_and(has_it) {
+            return false;
+        }
         if let Some(trouble) = self.trouble.as_ref().filter(|_| self.is_outdated) {
             self.looking = trouble.at.clone();
         }
@@ -413,280 +324,90 @@ impl ItsView {
         }
     }
 
-    fn sends_to(&self, known: Sent) -> Sent {
-        match &self.told {
-            Some(told) if told.before == known => told.now.clone(),
-            _ => known,
-        }
-    }
-
-    fn drew(&mut self, drawn: Result<LastDrawn, String>) {
+    fn drew(&mut self, drawn: Result<Arc<Looked>, String>) {
         self.has_ended();
         self.is_awaited = false;
-        let now = self.drawn_for.clone();
-        match (drawn, now) {
-            (Ok(LastDrawn { view, up }), Some(drawn_for)) => {
+        let Some(now) = &self.drawn_for else { return };
+        let at = self.looking.clone();
+        match drawn {
+            Ok(its) => {
                 self.trouble = None;
                 self.is_outdated = false;
-                let at = self.looking.clone();
                 let shown_before = self.good.take().and_then(|good| good.at);
                 let before = self.before_a_new_one.take().unwrap_or(shown_before);
-                self.before_a_new_one = view.makes_a_new_one().then_some(before);
-                let is_picked = at.as_ref().is_some_and(|at| view.is_chosen_on_top(at));
+                let view = seen(&its);
+                let makes_one = view.is_some_and(View::makes_a_new_one);
+                let is_on_top = |at: &Value| view.is_some_and(|view| view.is_chosen_on_top(at));
+                let is_picked = at.as_ref().is_some_and(is_on_top);
+                self.before_a_new_one = makes_one.then_some(before);
                 self.good = Some(Good {
-                    view,
-                    up,
                     at,
                     is_a_step: self.takes_a_step && !is_picked,
-                    drawn_for,
+                    its,
                 });
             }
-            (Err(why), now) => {
-                self.good
-                    .take_if(|good| Some(&good.drawn_for) != now.as_ref());
-                let at = self.looking.clone();
+            Err(why) => {
+                self.good.take_if(|good| good.its.from != now.from);
                 self.trouble = Some(Trouble { why, at });
                 if let Some(good) = &self.good {
                     self.looking = good.at.clone();
                     self.takes_a_step = good.is_a_step;
                 }
             }
-            (Ok(_), None) => {}
         }
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
-enum Asked {
-    #[default]
-    No,
-    Refused,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Went {
     Done,
-    MayHaveWorked(String),
+    MayHaveWorked,
+    Not,
 }
 
-impl Asked {
-    fn failed(error: &ClientError) -> Self {
-        match error.may_have_arrived() {
-            true => Self::MayHaveWorked(error.to_string()),
-            false => Self::Refused,
+impl Went {
+    fn of(ended: &Ended<Clicked>) -> Self {
+        match ended {
+            Ok(_) => Self::Done,
+            Err(why) if why.may_have_arrived => Self::MayHaveWorked,
+            Err(_) => Self::Not,
         }
     }
 }
 
-#[derive(Debug, Default)]
-struct Did {
-    post: Asked,
-    place: Option<ClickId>,
-    choice: Asked,
-    told: Option<Sent>,
+struct Chose {
+    went: Went,
+    in_general: bool,
+    was: String,
+    now: Option<String>,
+    picked_nothing: bool,
+    had_a_destination: bool,
 }
 
-impl Did {
-    fn posted(&mut self, click: ClickId, answer: &Result<Written, ClientError>) {
-        self.post = match answer {
-            Ok(Written::Answered { status, .. }) => match status {
-                200..300 => Asked::Done,
-                _ => Asked::Refused,
-            },
-            Ok(Written::MayHaveWorked { why }) => Asked::MayHaveWorked(why.clone()),
-            Err(error) => Asked::failed(error),
-        };
-        let has_a_place = answer.is_ok() || self.post != Asked::Refused;
-        self.place = has_a_place.then_some(click);
+impl Chose {
+    fn is_elsewhere(&self) -> bool {
+        self.now.as_ref() != Some(&self.was)
     }
 
-    fn chose(&mut self, to: Sent, answer: &Result<(), ClientError>) {
-        self.choice = match answer {
-            Ok(()) => Asked::Done,
-            Err(error) => Asked::failed(error),
-        };
-        match self.choice {
-            Asked::Done => self.told = Some(to),
-            Asked::MayHaveWorked(_) => self.told = None,
-            Asked::No | Asked::Refused => {}
-        }
+    fn may_have_moved_threads(&self) -> bool {
+        self.went != Went::Not && (self.in_general || self.is_elsewhere())
     }
 
-    fn may_have_worked(&self) -> Option<&str> {
-        [&self.post, &self.choice].into_iter().find_map(|asked| {
-            let Asked::MayHaveWorked(why) = asked else {
-                return None;
-            };
-            Some(why.as_str())
-        })
+    fn ended_them(&self) -> bool {
+        let is_off = self.now.is_some() && self.is_elsewhere() || !self.had_a_destination;
+        self.went == Went::Done && self.in_general && self.picked_nothing && is_off
     }
-
-    fn may_have_changed_something(&self) -> bool {
-        self.told.is_some() || self.post == Asked::Done || self.may_have_worked().is_some()
-    }
-}
-
-struct Asker {
-    link: Link,
-    extension: ExtensionId,
-    drawn_by: DrawnBy,
-    click: ClickId,
-    off_is_for_all: bool,
-    did: Arc<Mutex<Did>>,
-}
-
-fn may_be_there_later(answer: &Result<AccountAnswer, ClientError>) -> bool {
-    match answer {
-        Ok(answer) => answer.failed.is_some() || matches!(answer.status, 429 | 500..),
-        Err(_) => true,
-    }
-}
-
-impl Asker {
-    fn new(link: &Link, extension: ExtensionId, drawn_by: DrawnBy, off_is_for_all: bool) -> Self {
-        Self {
-            link: link.clone(),
-            extension,
-            drawn_by,
-            click: ClickId::made_at(now_ms()),
-            off_is_for_all,
-            did: Arc::default(),
-        }
-    }
-
-    async fn who_it_is(&self, its: InAccount) -> Result<InAccount, ClientError> {
-        if !its.account.signed_in {
-            return Ok(its);
-        }
-        let asked = who(self.extension, &self.drawn_by.sign_in);
-        let user_id = self.link.ask(asked).await?.user_id;
-        Ok(known_as(its, user_id))
-    }
-
-    async fn posts(&self, url: String, body: Value) -> Result<Value, String> {
-        let DrawnBy { mark, sign_in } = self.drawn_by.clone();
-        self.did.lock().unwrap().post = Asked::MayHaveWorked(STOPPED.to_owned());
-        let asked = WriteToAccount {
-            extension: self.extension,
-            drawn_for: sign_in,
-            mark,
-            click: self.click,
-            url,
-            body,
-        };
-        let answer = self.link.tell(asked).await;
-        self.did.lock().unwrap().posted(self.click, &answer);
-        match answer {
-            Ok(Written::Answered { status, json }) => Ok(json!({"status": status, "json": json})),
-            Ok(Written::MayHaveWorked { why }) => Err(why),
-            Err(error) => Err(error.to_string()),
-        }
-    }
-
-    async fn sends_threads_to(&self, to: Option<Destination>) -> Result<Value, String> {
-        let (extension, drawn_for) = (self.extension, self.drawn_by.sign_in.clone());
-        let sent = to.as_ref().map(|to| SendsTo {
-            label: to.label.clone(),
-            value: to.value.clone(),
-        });
-        let click = {
-            let mut did = self.did.lock().unwrap();
-            did.choice = Asked::MayHaveWorked(STOPPED.to_owned());
-            did.place
-        };
-        let answer = match to {
-            Some(to) => {
-                let asked = SendThreadsTo {
-                    extension,
-                    drawn_for,
-                    url: to.url,
-                    pointer: to.pointer,
-                    label: to.label,
-                    value: to.value,
-                    click,
-                };
-                self.link.tell(asked).await
-            }
-            None if self.off_is_for_all => self.link.tell(RemoveExport { click }).await,
-            None => {
-                let asked = EndDestination {
-                    extension,
-                    drawn_for,
-                    click,
-                };
-                self.link.tell(asked).await
-            }
-        };
-        self.did.lock().unwrap().chose(sent, &answer);
-        answer
-            .map(|()| Value::Null)
-            .map_err(|error| error.to_string())
-    }
-
-    async fn answer(self: Arc<Self>, ask: Ask) -> Result<Value, String> {
-        match ask {
-            Ask::Account(OfAccount::Get {
-                url,
-                most_requests,
-                within_ms,
-            }) => {
-                let asked = ReadAccount {
-                    extension: self.extension,
-                    drawn_for: self.drawn_by.sign_in.clone(),
-                    url,
-                    most_requests,
-                    within_ms,
-                };
-                let answer = self.link.ask(asked).await;
-                answer
-                    .map(|answer| json!(answer))
-                    .map_err(|error| error.to_string())
-            }
-            Ask::Account(OfAccount::Post { url, body }) => self.posts(url, body).await,
-            Ask::Account(OfAccount::SendThreadsTo { to }) => self.sends_threads_to(to).await,
-            Ask::Look(_) | Ask::List(_) | Ask::Say(_) => {
-                Err("only a thread's panel can ask for that".to_owned())
-            }
-        }
-    }
-}
-
-fn known_to_send_to(state: &shared::State, id: ExtensionId) -> Sent {
-    let its = state.destinations.get(&id)?;
-    Some(SendsTo {
-        label: its.label.clone(),
-        value: its.value.clone(),
-    })
 }
 
 impl Shell {
-    fn that_draws(&self, Of { id, part }: Of, cx: &App) -> Option<(Arc<Extension>, DrawnFor)> {
-        let has_it = |it: &Arc<Extension>| match part {
-            Part::Settings => it.is.settings,
-            Part::Page => it.is.page_of_its_account().is_some(),
-        };
-        let its = |it: &Arc<Extension>| it.id == id.as_str() && has_it(it);
-        let it = self.those_on(cx).into_iter().find(its)?;
+    fn drawn_for(&self, Of { id, part }: Of, cx: &App) -> Option<DrawnFor> {
         let index = &self.hub.read(cx).index;
-        let signed_in = connectors::is_signed_in(index, id);
-        let sends_to = known_to_send_to(&index.state, id);
-        let sign_in = index.state.drawn_for(id).unwrap_or_default();
-        let its_view = &self.fields.its_view;
-        let sends_to = match its_view.of.is_some_and(|of| of.id == id) {
-            true => its_view.sends_to(sends_to),
-            false => sends_to,
-        };
-        let now = DrawnFor {
-            by: DrawnBy {
-                mark: it.mark.clone(),
-                sign_in: sign_in.clone(),
-            },
-            its: InAccount {
-                sign_in,
-                account: Account {
-                    signed_in,
-                    user_id: None,
-                },
-                sends_to,
-            },
-        };
-        Some((it, now))
+        let its = place(index, id.as_str(), part.inside())?;
+        Some(DrawnFor {
+            from: its.from.clone(),
+            sign_in: index.state.drawn_for(id).unwrap_or_default(),
+            signed_in: connectors::is_signed_in(index, id),
+        })
     }
 
     fn what_is_here_of_an_account(&self, cx: &App) -> Option<Of> {
@@ -699,35 +420,24 @@ impl Shell {
         Some(Of { id, part })
     }
 
-    fn draws_settings_ahead(&self, cx: &mut Context<Self>) {
+    fn draws_settings_ahead(&self, cx: &App) {
         let is_opening = self.fields.its_view.looking.is_none();
-        let is_here = self.what_is_here_of_an_account(cx);
-        let have_settings = self.those_on(cx).into_iter().filter(|it| it.is.settings);
-        let ids: Vec<ExtensionId> = have_settings.filter_map(|it| it.id.parse().ok()).collect();
-        for id in ids {
-            let part = Part::Settings;
-            let of = Of { id, part };
-            if is_opening && is_here == Some(of) {
-                continue;
-            }
-            let Some((it, now)) = self.that_draws(of, cx) else {
-                continue;
-            };
-            self.hub.read(cx).board.brings(&InAnAccount {
-                it,
-                of,
-                drawn_for: now,
-                at: None,
-            });
+        let here = self.what_is_here_of_an_account(cx);
+        let here = here.filter(|of| is_opening && of.part == Part::Settings);
+        let hub = self.hub.read(cx);
+        let all = places(&hub.index, Inside::Settings);
+        let all = all.filter_map(|its| its.extension.parse().ok());
+        for id in all.filter(|id| here.is_none_or(|of| of.id != *id)) {
+            hub.board.brings(&settings(id, None));
         }
     }
 
     pub fn its_view_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.draws_settings_ahead(cx);
         let its = self.what_is_here_of_an_account(cx);
-        let its = its.and_then(|of| Some((of, self.that_draws(of, cx)?.1)));
-        if let (At::PageOfAccount(id), None) = (self.at, &its) {
-            return self.leaves_a_page_thats_gone(Id::of(id.as_str()), window, cx);
+        let its = its.and_then(|of| Some((of, self.drawn_for(of, cx)?)));
+        if let (At::PageOfAccount(_), None) = (self.at, &its) {
+            return self.leaves_a_page_thats_gone(window, cx);
         }
         if self.fields.its_view.starts_over_for(its.as_ref()) {
             self.fields.in_view.clear();
@@ -737,33 +447,29 @@ impl Shell {
         }
         let Some((of, now)) = its else { return };
         if self.fields.its_view.should_draw(&now) {
-            self.draw_its_view(cx);
+            self.draw_its_view(false, cx);
         }
         self.follows_its_view(of, cx);
     }
 
-    fn draw_its_view(&mut self, cx: &mut Context<Self>) {
+    fn draw_its_view(&mut self, asks_again: bool, cx: &mut Context<Self>) {
         let Some(of) = self.what_is_here_of_an_account(cx) else {
             return;
         };
-        let Some((it, drawn_for)) = self.that_draws(of, cx) else {
-            return;
-        };
         let its = &mut self.fields.its_view;
-        its.drawn_for = Some(drawn_for.clone());
-        let next = InAnAccount {
-            it,
-            of,
-            drawn_for,
-            at: its.looking.clone(),
-        };
-        match &its.shown {
-            Some(shown) if shown.of().key() == next.key() => {
-                shown.asks_again();
-                its.awaits();
+        match its.look.take_if(|look| look.is_at(its.looking.as_ref())) {
+            Some(look) => {
+                if asks_again {
+                    look.asks_again();
+                }
+                its.look = Some(look);
             }
-            _ => its.looks(self.hub.read(cx).board.shows(next)),
+            None => {
+                let board = &self.hub.read(cx).board;
+                its.look = Some(Look::new(board, of, its.looking.clone()));
+            }
         }
+        its.awaits();
         cx.notify();
     }
 
@@ -780,32 +486,25 @@ impl Shell {
         cx.notify();
     }
 
-    fn is_still_in(
-        &mut self,
-        clicked: Option<&DrawnBy>,
-        cx: &mut Context<Self>,
-    ) -> Option<(ExtensionId, Arc<Extension>, DrawnFor)> {
-        let of = self.what_is_here_of_an_account(cx);
-        let its = of.and_then(|of| Some((of.id, self.that_draws(of, cx)?)));
-        match its {
-            Some((id, (it, now))) if clicked == Some(&now.by) => Some((id, it, now)),
-            _ => {
-                self.fields.its_view.has_ended();
-                self.failed("Couldn't do that", "That changed meanwhile", cx);
-                cx.notify();
-                None
-            }
+    fn is_still_in(&mut self, clicked: Option<&Seen>, cx: &mut Context<Self>) -> bool {
+        let now = self.fields.its_view.seen();
+        let is_it =
+            clicked.is_some() && clicked.map(|it| &it.from) == now.as_ref().map(|it| &it.from);
+        if !is_it {
+            self.fields.its_view.has_ended();
+            self.failed("Couldn't do that", "That changed meanwhile", cx);
         }
+        is_it
     }
 
     pub fn looks_in_its_view(
         &mut self,
         at: Option<Value>,
-        clicked: Option<&DrawnBy>,
+        clicked: Option<&Seen>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.is_still_in(clicked, cx).is_some() {
+        if self.is_still_in(clicked, cx) {
             self.fields.its_view.opens(at.as_ref());
             self.waits_for_its_view(None, cx);
             self.look_in_its_view(at, window, cx);
@@ -815,7 +514,7 @@ impl Shell {
     fn look_in_its_view(&mut self, at: Option<Value>, window: &mut Window, cx: &mut Context<Self>) {
         self.fields.in_view.clear();
         self.fields.its_view.looking = at;
-        self.draw_its_view(cx);
+        self.draw_its_view(true, cx);
         self.its_view_changed(window, cx);
     }
 
@@ -840,88 +539,93 @@ impl Shell {
 
     pub fn act_in_its_settings(
         &mut self,
-        action: &Value,
-        clicked: Option<&DrawnBy>,
+        action: Value,
+        clicked: Option<&Seen>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((id, it, now)) = self.is_still_in(clicked, cx) else {
-            return;
+        let of = self.what_is_here_of_an_account(cx);
+        let id = of.filter(|of| of.part == Part::Settings).map(|of| of.id);
+        let (Some(id), Some(clicked)) = (id, clicked.cloned()) else {
+            return self.fields.its_view.has_ended();
         };
-        let Some(link) = self.link(cx) else {
-            self.fields.its_view.has_ended();
-            return;
-        };
-        let does = action["does"].as_str().unwrap_or_default().to_owned();
-        let about = action.get("about").cloned();
-        let before = known_to_send_to(&self.hub.read(cx).index.state, id);
         let mine = Rc::new(());
         let its = &mut self.fields.its_view;
         its.acting = Some(mine.clone());
-        let was_drawing = std::mem::take(&mut its.is_awaited);
-        let in_general = self.at == At::Settings(Page::General);
+        let picked = its.picked.as_ref();
+        let picked_nothing = picked.is_some_and(|picked| picked.value.is_none());
+        let inside = match self.at {
+            At::Settings(Page::General) => SettingsIn::General,
+            _ => SettingsIn::Its,
+        };
         let went_to = self.where_threads_went(cx);
-        let asker = Arc::new(Asker::new(&link, id, now.by, in_general));
-        let done = asker.did.clone();
-        let did = link.run(async move {
-            let answers = |ask| asker.clone().answer(ask);
-            let its = asker.who_it_is(now.its.clone()).await.unwrap_or(now.its);
-            Ok(it.click_in_settings(&its, does, about, answers).await)
-        });
-        self.ask_either(did, window, cx, move |shell, did, window, cx| {
+        let state = &self.hub.read(cx).index.state;
+        let had_a_destination = state.destinations.contains_key(&id);
+        let kept = state.extensions.get(id.as_str());
+        let ours = kept.and_then(|kept| ours_in(&kept.manifest).ok());
+        let sends_threads = ours.is_some_and(|ours| ours.sends_threads);
+        let was = clicked.from.clone();
+        let clicks = Clicks::in_settings(settings(id, clicked.at), inside, clicked.from, action);
+        self.does_then(clicks, window, cx, move |shell, ended, window, cx| {
             let its = &mut shell.fields.its_view;
             let is_here = its.acting.take_if(|now| Rc::ptr_eq(now, &mine)).is_some();
-            let done = std::mem::take(&mut *done.lock().unwrap());
-            let (may_have_changed, has_posted) =
-                (done.may_have_changed_something(), done.post != Asked::No);
-            let may_have_worked = done.may_have_worked().map(str::to_owned);
-            let has_chosen = matches!(done.choice, Asked::Done | Asked::MayHaveWorked(_));
-            let now = done.told.filter(|_| is_here);
-            let picked_off = matches!(now, Some(None));
-            if let Some(now) = now {
-                its.told = Some(Told { before, now });
-            }
-            let did = did.flatten();
-            if is_here {
-                if did.is_err() {
+            let Some(ended) = ended else {
+                if is_here {
                     its.has_ended();
+                    shell.its_view_changed(window, cx);
                 }
-                if may_have_changed {
-                    its.leaves_the_new_one();
-                }
-                if may_have_changed || did.is_ok() {
-                    shell.fields.in_view.clear();
-                }
-                match did.is_ok() || has_posted || may_have_changed || was_drawing {
-                    true => {
-                        shell.draw_its_view(cx);
-                        shell.fields.its_view.is_outdated_until_drawn();
-                    }
-                    false => shell.its_view_changed(window, cx),
-                }
+                return Ok(());
+            };
+            let now = ended.as_ref().ok().and_then(|clicked| clicked.now.as_ref());
+            let chose = Chose {
+                went: Went::of(&ended),
+                in_general: inside == SettingsIn::General,
+                was,
+                now: now.map(|now| now.from.clone()),
+                picked_nothing,
+                had_a_destination,
+            };
+            if is_here {
+                shell.after_a_click(chose.went, now.is_some(), window, cx);
             }
-            match (may_have_worked, did) {
-                (Some(why), _) => shell.failed("That may have worked", &why, cx),
-                (_, Err(why)) => shell.failed("Couldn't do that", &why, cx),
-                (_, Ok(())) => {}
-            }
-            if has_chosen {
+            if sends_threads && chose.may_have_moved_threads() {
                 shell.stops(|_: &SetExport| true, cx);
             }
-            if picked_off && in_general {
+            if sends_threads && chose.ended_them() {
                 shell.threads_go_nowhere_now(went_to, window, cx);
             }
+            ended.map(drop)
         });
         cx.notify();
     }
 
-    fn drawn_of(&self, of: Of, cx: &mut Context<Self>) -> Option<Rendered> {
-        self.that_draws(of, cx)?;
-        let its = &self.fields.its_view;
-        if let Some(shown) = &its.shown {
-            drop(shown.now());
+    fn after_a_click(
+        &mut self,
+        went: Went,
+        has_come: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let its = &mut self.fields.its_view;
+        if went != Went::Done {
+            its.has_ended();
         }
-        let view = its.good.as_ref().map(|good| good.view.clone());
+        if went != Went::Not {
+            its.leaves_the_new_one();
+            self.fields.in_view.clear();
+        }
+        self.draw_its_view(!has_come, cx);
+        self.fields.its_view.is_outdated_until_drawn();
+        self.its_view_changed(window, cx);
+    }
+
+    fn drawn_of(&self, of: Of, cx: &mut Context<Self>) -> Option<Rendered> {
+        self.drawn_for(of, cx)?;
+        let its = &self.fields.its_view;
+        if let Some(look) = &its.look {
+            drop(look.now());
+        }
+        let view = its.view().cloned();
         let row = match its.trouble.clone() {
             Some(trouble) => Some(self.couldnt_draw(trouble, view.is_none(), cx)),
             None if view.is_none() => {
@@ -998,24 +702,15 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::api::ErrorCode;
     use meh_proto::ui::Choice;
+    use serde_json::json;
     use std::prelude::v1::test;
 
-    fn drawn_for(signed_in: bool) -> DrawnFor {
+    fn drawn_for(from: &str) -> DrawnFor {
         DrawnFor {
-            by: DrawnBy {
-                mark: String::new(),
-                sign_in: String::new(),
-            },
-            its: InAccount {
-                sign_in: String::new(),
-                account: Account {
-                    signed_in,
-                    user_id: None,
-                },
-                sends_to: None,
-            },
+            from: from.to_owned(),
+            sign_in: "dana".to_owned(),
+            signed_in: true,
         }
     }
 
@@ -1024,13 +719,21 @@ mod tests {
         View::Text { text }
     }
 
-    fn drawn(view: View) -> LastDrawn {
-        let up = Value::Null;
-        LastDrawn { view, up }
+    fn looked(is: Saw, up: Option<Value>) -> Arc<Looked> {
+        Arc::new(Looked {
+            is,
+            up,
+            from: "a".to_owned(),
+            as_of: String::new(),
+        })
     }
 
-    fn shows(says: &str, is: Fresh) -> Shows<LastDrawn> {
-        let answer = drawn(text(says)).into();
+    fn drawn(view: View) -> Arc<Looked> {
+        looked(Saw::View(Box::new(view)), None)
+    }
+
+    fn shows(says: &str, is: Fresh) -> Shows<Looked> {
+        let answer = drawn(text(says));
         Shows::Here { answer, is }
     }
 
@@ -1038,21 +741,25 @@ mod tests {
         Fresh::Failed("It answered 503.".to_owned())
     }
 
+    fn view_for(from: &str) -> ItsView {
+        ItsView {
+            drawn_for: Some(drawn_for(from)),
+            ..ItsView::default()
+        }
+    }
+
     #[test]
     fn an_error_keeps_the_last_good_view_and_the_way_back_to_it() {
-        let mut its = ItsView {
-            drawn_for: Some(drawn_for(true)),
-            looking: Some(json!("acme")),
-            ..ItsView::default()
-        };
+        let mut its = view_for("a");
+        its.looking = Some(json!("acme"));
         its.drew(Ok(drawn(text("acme"))));
         its.looking = Some(json!("berlin"));
         its.drew(Err("it answered 503".to_owned()));
-        assert_eq!(its.good.as_ref().unwrap().view, text("acme"));
+        assert_eq!(its.view(), Some(&text("acme")));
         assert_eq!(its.looking, Some(json!("acme")));
         assert_eq!(its.trouble.as_ref().unwrap().at, Some(json!("berlin")));
 
-        its.drawn_for = Some(drawn_for(false));
+        its.drawn_for = Some(drawn_for("b"));
         its.drew(Err("it answered 503".to_owned()));
         assert!(its.good.is_none(), "it's no longer true");
         assert_eq!(its.looking, Some(json!("acme")));
@@ -1060,13 +767,11 @@ mod tests {
 
     #[test]
     fn what_was_drawn_last_shows_until_its_drawn_again() {
-        let mut its = ItsView {
-            drawn_for: Some(drawn_for(true)),
-            is_awaited: true,
-            ..ItsView::default()
-        };
+        let mut its = view_for("a");
+        its.awaits();
         assert!(its.takes(shows("acme", Fresh::Coming)));
         assert_eq!(its.view(), Some(&text("acme")));
+        assert!(!its.takes(shows("acme", Fresh::Coming)), "nothing new");
         assert!(its.is_awaited && !its.waits(), "it may have changed since");
         assert!(its.takes(shows("acme", failed())));
         assert_eq!(its.view(), Some(&text("acme")));
@@ -1077,14 +782,28 @@ mod tests {
     }
 
     #[test]
-    fn whats_drawn_again_by_itself_keeps_the_step_its_at() {
-        let mut its = ItsView {
-            drawn_for: Some(drawn_for(true)),
-            is_awaited: true,
-            takes_a_step: true,
-            looking: Some(json!("a model")),
-            ..ItsView::default()
+    fn what_the_extension_couldnt_draw_is_said_only_if_it_was_waited_for() {
+        let broke = || Shows::Here {
+            answer: looked(Saw::Failed("it broke".to_owned()), None),
+            is: Fresh::Now,
         };
+        let mut its = view_for("a");
+        its.awaits();
+        assert!(its.takes(broke()));
+        assert_eq!(its.trouble.as_ref().unwrap().why, "it broke");
+        assert!(its.view().is_none());
+        assert!(its.takes(shows("acme", Fresh::Now)));
+        assert!(!its.takes(broke()), "it was drawn again by itself");
+        assert_eq!(its.view(), Some(&text("acme")));
+        assert!(its.trouble.is_none());
+    }
+
+    #[test]
+    fn whats_drawn_again_by_itself_keeps_the_step_its_at() {
+        let mut its = view_for("a");
+        its.takes_a_step = true;
+        its.looking = Some(json!("a model"));
+        its.awaits();
         let first = shows("one", Fresh::Now);
         let same = first.here().cloned().unwrap();
         assert!(its.takes(first));
@@ -1097,89 +816,49 @@ mod tests {
     }
 
     #[test]
-    fn a_view_that_lacks_what_may_come_later_isnt_kept() {
-        let answered = |status, failed: Option<&str>| {
-            Ok(AccountAnswer {
-                status,
-                json: Value::Null,
-                requests: 1,
-                failed: failed.map(str::to_owned),
-            })
-        };
-        for (answer, may_be_there) in [
-            (answered(200, None), false),
-            (answered(403, None), false),
-            (answered(429, None), true),
-            (answered(503, None), true),
-            (answered(0, Some("acme.dev took too long")), true),
-            (Err(ClientError::Lost), true),
-        ] {
-            assert_eq!(may_be_there_later(&answer), may_be_there, "{answer:?}");
-        }
-    }
-
-    #[test]
     fn nobody_sees_what_was_drawn_for_somebody_else() {
         let of = |part| Of {
             id: "acme".parse().unwrap(),
             part,
         };
-        let danas = DrawnFor {
-            by: DrawnBy {
-                mark: "1".to_owned(),
-                sign_in: "dana".to_owned(),
-            },
-            ..drawn_for(true)
+        let danas = drawn_for("a");
+        let robins = DrawnFor {
+            sign_in: "robin".to_owned(),
+            ..drawn_for("b")
         };
-        let by = |mark: &str, sign_in: &str| DrawnFor {
-            by: DrawnBy {
-                mark: mark.to_owned(),
-                sign_in: sign_in.to_owned(),
-            },
-            ..danas.clone()
-        };
-        let mut elsewhere = danas.clone();
-        elsewhere.its.sends_to = Some(SendsTo {
-            label: "acme/shop".to_owned(),
-            value: Value::Null,
-        });
         let signed_out = DrawnFor {
-            by: by("1", "").by,
-            ..drawn_for(false)
+            sign_in: String::new(),
+            signed_in: false,
+            ..drawn_for("c")
         };
-        let shows = |part, was: &DrawnFor| ItsView {
-            of: Some(of(part)),
-            good: Some(Good {
-                view: text("Dana's"),
-                up: json!(90),
-                at: Some(json!("a model")),
-                is_a_step: true,
-                drawn_for: was.clone(),
-            }),
-            drawn_for: Some(was.clone()),
-            looking: Some(json!("a model")),
-            is_awaited: true,
-            ..ItsView::default()
+        let shows = |part, was: &DrawnFor| {
+            let mut its = ItsView {
+                of: Some(of(part)),
+                looking: Some(json!("a model")),
+                ..ItsView::default()
+            };
+            its.drawn_for = Some(was.clone());
+            its.drew(Ok(drawn(text("Dana's"))));
+            its.awaits();
+            its
         };
         for (now, on_a_page, in_settings) in [
             (danas.clone(), false, false),
-            (by("1", "robin"), true, true),
+            (robins, true, true),
             (signed_out.clone(), true, true),
-            (by("2", "dana"), true, false),
-            (elsewhere, true, false),
+            (drawn_for("its next version"), true, false),
         ] {
             for (part, starts_over) in [(Part::Page, on_a_page), (Part::Settings, in_settings)] {
                 let mut its = shows(part, &danas);
                 let did = its.starts_over_for(Some(&(of(part), now.clone())));
-                let what = (part, &now.by, &now.its);
+                let what = (part, &now);
                 assert_eq!(did, starts_over, "{what:?}");
-                let is_gone = its.good.is_none() && its.up().is_none();
-                assert_eq!(is_gone, starts_over, "{what:?}");
+                assert_eq!(its.view().is_none(), starts_over, "{what:?}");
                 let looks_away = its.looking.is_none() && !its.is_awaited;
                 assert_eq!(looks_away, starts_over, "{what:?}");
                 if starts_over {
                     its.drew(Ok(drawn(text("Dana's"))));
-                    assert!(its.good.is_none(), "it was asked for before: {what:?}");
+                    assert!(its.view().is_none(), "it was asked for before: {what:?}");
                     assert!(its.should_draw(&now));
                 }
             }
@@ -1191,31 +870,27 @@ mod tests {
 
     #[test]
     fn a_row_opens_a_step_and_a_choice_doesnt() {
-        let mut its = ItsView {
-            drawn_for: Some(drawn_for(true)),
-            ..ItsView::default()
-        };
-        let looks = |its: &mut ItsView, at: Option<Value>, up: Value| {
+        let mut its = view_for("a");
+        let looks = |its: &mut ItsView, at: Option<Value>, up: Option<Value>| {
             its.opens(at.as_ref());
             its.looking = at;
-            let view = text("a page");
-            its.drew(Ok(LastDrawn { view, up }));
+            its.drew(Ok(looked(Saw::View(Box::new(text("a page"))), up)));
             its.up()
         };
-        assert_eq!(looks(&mut its, None, Value::Null), None);
+        assert_eq!(looks(&mut its, None, None), None);
         let picked = |value: Value| Picked {
             key: String::new(),
             value: Some(value),
         };
         its.picked = Some(picked(json!(90)));
-        assert_eq!(looks(&mut its, Some(json!(90)), Value::Null), None);
+        assert_eq!(looks(&mut its, Some(json!(90)), None), None);
         let row = Some(json!("a model"));
-        assert_eq!(looks(&mut its, row, Value::Null), Some(Value::Null));
+        assert_eq!(looks(&mut its, row, None), Some(Value::Null));
         its.picked = Some(picked(json!("another")));
         let another = Some(json!("another"));
-        assert_eq!(looks(&mut its, another, Value::Null), Some(Value::Null));
-        assert_eq!(looks(&mut its, Some(Value::Null), Value::Null), None);
-        let under = looks(&mut its, None, json!(90));
+        assert_eq!(looks(&mut its, another, None), Some(Value::Null));
+        assert_eq!(looks(&mut its, Some(Value::Null), None), None);
+        let under = looks(&mut its, None, Some(json!(90)));
         assert_eq!(under, Some(json!(90)));
 
         let chosen = Some(json!("a project"));
@@ -1234,7 +909,7 @@ mod tests {
             children: vec![on_top],
         })));
         assert_eq!(its.up(), None, "the same as picking it on top");
-        looks(&mut its, None, json!(90));
+        looks(&mut its, None, Some(json!(90)));
 
         its.opens(Some(&json!("broken")));
         its.looking = Some(json!("broken"));
@@ -1246,11 +921,8 @@ mod tests {
 
     #[test]
     fn what_a_click_changed_cant_be_clicked_again_until_its_drawn() {
-        let mut its = ItsView {
-            drawn_for: Some(drawn_for(true)),
-            is_awaited: true,
-            ..ItsView::default()
-        };
+        let mut its = view_for("a");
+        its.awaits();
         assert!(!its.waits(), "drawing by itself keeps nobody waiting");
         its.is_outdated_until_drawn();
         assert!(its.waits());
@@ -1266,13 +938,9 @@ mod tests {
 
     #[test]
     fn what_couldnt_be_drawn_shows_once_it_can() {
-        let now = drawn_for(true);
-        let mut its = ItsView {
-            drawn_for: Some(now.clone()),
-            looking: Some(json!("its team")),
-            is_awaited: true,
-            ..ItsView::default()
-        };
+        let mut its = view_for("a");
+        its.looking = Some(json!("its team"));
+        its.awaits();
         assert!(its.takes(shows("its team", Fresh::Now)));
         its.looking = Some(json!("acme"));
         its.awaits();
@@ -1280,7 +948,7 @@ mod tests {
         assert!(its.takes(Shows::Not { why: why.clone() }));
         assert_eq!(its.looking, Some(json!("its team")));
         assert!(!its.takes(Shows::Not { why }), "it said so");
-        assert!(!its.should_draw(&now), "the store tries again by itself");
+        assert!(!its.should_draw(&drawn_for("a")), "the store tries again");
         its.acting = Some(Rc::new(()));
         assert!(!its.takes(shows("acme", Fresh::Now)), "a click draws it");
         its.acting = None;
@@ -1288,69 +956,15 @@ mod tests {
         assert_eq!(its.view(), Some(&text("acme")));
         assert_eq!(its.looking, Some(json!("acme")));
         assert!(its.trouble.is_none());
-        assert!(its.should_draw(&drawn_for(false)));
-    }
-
-    fn refused() -> ClientError {
-        ClientError::Refused {
-            code: ErrorCode::Refused,
-            message: "No".to_owned(),
-        }
     }
 
     #[test]
-    fn a_lost_answer_isnt_a_no() {
-        let shop = Some(SendsTo {
-            label: "acme/shop".to_owned(),
-            value: Value::Null,
-        });
-        let mut did = Did::default();
-        did.chose(shop.clone(), &Err(refused()));
-        assert_eq!(did.may_have_worked(), None);
-        assert!(!did.may_have_changed_something());
-
-        did.chose(shop.clone(), &Ok(()));
-        assert_eq!(did.told, Some(shop.clone()));
-        did.chose(None, &Err(refused()));
-        assert_eq!(did.told, Some(shop.clone()), "it still goes there");
-        did.chose(None, &Err(ClientError::Lost));
-        assert_eq!(did.told, None, "nobody knows");
-        let lost = ClientError::Lost.to_string();
-        assert_eq!(did.may_have_worked(), Some(lost.as_str()));
-        assert!(did.may_have_changed_something());
-    }
-
-    #[test]
-    fn a_choice_after_a_post_has_its_place_if_the_gateway_may_know_the_click() {
-        let click = ClickId::made_at(1);
-        let answered = |status| {
-            Ok(Written::Answered {
-                status,
-                json: Value::Null,
-            })
-        };
-        let lost = Ok(Written::MayHaveWorked {
-            why: "acme.dev answered 502".to_owned(),
-        });
-        for (answer, place, post) in [
-            (answered(201), Some(click), Asked::Done),
-            (answered(409), Some(click), Asked::Refused),
-            (
-                lost,
-                Some(click),
-                Asked::MayHaveWorked("acme.dev answered 502".to_owned()),
-            ),
-            (
-                Err(ClientError::Lost),
-                Some(click),
-                Asked::MayHaveWorked(ClientError::Lost.to_string()),
-            ),
-            (Err(refused()), None, Asked::Refused),
-        ] {
-            let mut did = Did::default();
-            did.posted(click, &answer);
-            assert_eq!((did.place, &did.post), (place, &post), "{answer:?}");
-        }
+    fn its_drawn_once_more_when_another_answers_unless_a_click_already_did() {
+        let mut its = view_for("before the click");
+        its.drew(Ok(drawn(text("after it"))));
+        assert!(!its.should_draw(&drawn_for("a")), "the click drew it");
+        assert!(its.should_draw(&drawn_for("b")));
+        assert!(!its.should_draw(&drawn_for("b")));
     }
 
     #[test]
@@ -1373,16 +987,15 @@ mod tests {
                 children: vec![its],
             }
         };
-        let mut its = ItsView {
-            drawn_for: Some(drawn_for(true)),
-            looking: Some(json!("acme")),
-            ..ItsView::default()
-        };
+        let mut its = view_for("a");
+        its.looking = Some(json!("acme"));
         its.drew(Ok(drawn(text("acme"))));
         for at in ["new", "its team"] {
             its.looking = Some(json!(at));
             its.drew(Ok(drawn(making(at))));
         }
+        let clicked = its.seen().unwrap();
+        assert_eq!(clicked.at, Some(json!("acme")), "that's what comes next");
         its.leaves_the_new_one();
         assert_eq!(its.looking, Some(json!("acme")));
 
@@ -1395,22 +1008,38 @@ mod tests {
     }
 
     #[test]
-    fn what_a_click_sent_counts_until_the_gateway_says_it_too() {
-        let to = |label: &str| {
-            Some(SendsTo {
-                label: label.to_owned(),
-                value: Value::Null,
-            })
+    fn a_click_that_chose_where_threads_go_is_told_from_one_that_didnt() {
+        let chose = |went, in_general, now: Option<&str>| Chose {
+            went,
+            in_general,
+            was: "a".to_owned(),
+            now: now.map(str::to_owned),
+            picked_nothing: true,
+            had_a_destination: true,
         };
-        let its = ItsView {
-            told: Some(Told {
-                before: None,
-                now: to("acme/shop"),
-            }),
-            ..ItsView::default()
+        for (its, moved, ended) in [
+            (chose(Went::Done, false, Some("a")), false, false),
+            (chose(Went::Done, false, Some("b")), true, false),
+            (chose(Went::Done, true, Some("a")), true, false),
+            (chose(Went::Done, true, Some("b")), true, true),
+            (chose(Went::Done, true, None), true, false),
+            (chose(Went::MayHaveWorked, false, None), true, false),
+            (chose(Went::MayHaveWorked, true, None), true, false),
+            (chose(Went::Not, true, None), false, false),
+        ] {
+            let what = (its.went, its.in_general, &its.now);
+            assert_eq!(its.may_have_moved_threads(), moved, "{what:?}");
+            assert_eq!(its.ended_them(), ended, "{what:?}");
+        }
+        let nothing_was_there = Chose {
+            had_a_destination: false,
+            ..chose(Went::Done, true, Some("a"))
         };
-        assert_eq!(its.sends_to(None), to("acme/shop"));
-        assert_eq!(its.sends_to(to("acme/shop")), to("acme/shop"));
-        assert_eq!(its.sends_to(to("acme/desk")), to("acme/desk"));
+        assert!(nothing_was_there.ended_them());
+        let picked_one = Chose {
+            picked_nothing: false,
+            ..chose(Went::Done, true, Some("b"))
+        };
+        assert!(!picked_one.ended_them());
     }
 }
