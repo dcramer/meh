@@ -47,7 +47,7 @@ final class LiveTests: PhoneTests {
         phone.shown(phone.keyboard, "the keyboard")
         note.typeText("Make it bigger")
         phone.shoot("live-note")
-        phone.tap("Send")
+        phone.choice("Send").tap()
         phone.gone(note, "the note")
         phone.shoot("live-noted")
         phone.closePanel()
