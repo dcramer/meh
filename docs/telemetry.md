@@ -58,7 +58,7 @@ Count installs with `count_unique(user.id)`, never by adding it up.
 To meh's Sentry and nowhere else. The gateway keeps if it may. The address is built in, from
 `MEH_SENTRY_DSN` or [this clone's git settings](releasing.md#whats-set-up-once), and a build without it never asks.
 `SENTRY_DSN` and the like are ignored: those belong to whatever project the terminal is in. The environment is
-`production` only for a release, and `nightly` for a nightly.
+`stable` only for a release, and `nightly` for a nightly.
 
 `MEH_LOG` sets how much is logged. A shell's doesn't reach mehd's service.
 

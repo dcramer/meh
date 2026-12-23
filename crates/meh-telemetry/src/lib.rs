@@ -167,7 +167,7 @@ pub fn environment() -> &'static str {
 fn environment_of(is_debug: bool, built_for: Channel, version: Version) -> &'static str {
     match built_for {
         _ if is_debug => "development",
-        Channel::Stable if version.is_release() => "production",
+        Channel::Stable if version.is_release() => "stable",
         Channel::Nightly => "nightly",
         Channel::Stable | Channel::Dev => "development",
     }
@@ -206,7 +206,7 @@ mod tests {
             environment_of(is_debug, built_for, version.parse().unwrap())
         };
         let between = "0.1.1-dev.131+698edcc";
-        assert_eq!(of(false, Channel::Stable, "0.1.0"), "production");
+        assert_eq!(of(false, Channel::Stable, "0.1.0"), "stable");
         assert_eq!(of(false, Channel::Stable, between), "development");
         assert_eq!(of(false, Channel::Nightly, between), "nightly");
         assert_eq!(of(false, Channel::Dev, "0.1.0"), "development");
