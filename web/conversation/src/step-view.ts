@@ -1,8 +1,9 @@
 import { cut, drawValue } from "./cards.ts";
 import { clock } from "./clock.ts";
 import { el, icon, patch } from "./dom.ts";
+import { TALLEST_IN_WORK_PX, Tiles } from "./gallery.ts";
 import { type ItemView, type ViewContext, drawParts } from "./item-view.ts";
-import { type Item, type ItemOf, type PlacedStep, isRunning } from "./items.ts";
+import { type Item, type ItemOf, type Picture, type PlacedStep, isRunning, withItsOwn } from "./items.ts";
 import { type Send, codeBlock, diff } from "./markdown-view.ts";
 import { drawNotNow } from "./missing.ts";
 import { open as opens } from "./motion.ts";
@@ -12,85 +13,107 @@ import * as words from "./words.ts";
 
 const shownTime = (ms: number | null) => (ms !== null && ms >= 1000 ? spent(ms) : "");
 
-const timeOf = (step: PlacedStep, now: number) => shownTime(isRunning(step) && step.began !== null ? now - step.began : step.took);
+const isGoing = (step: PlacedStep) => withItsOwn([step]).some(isRunning);
+
+function timeOf(step: PlacedStep, now: number): string {
+  const spans = withItsOwn([step]).flatMap(({ began, took }) => (began === null ? [] : [{ began, ended: began + (took ?? 0) }]));
+  if (!spans.length) return shownTime(step.took);
+  const ended = isGoing(step) ? now : Math.max(...spans.map((span) => span.ended));
+  return shownTime(ended - Math.min(...spans.map((span) => span.began)));
+}
+
+const openKey = ({ id }: PlacedStep) => `step ${id}`;
+
+export const isOpened = (steps: PlacedStep[], opened: Set<string>) => withItsOwn(steps).some((step) => opened.has(openKey(step)));
+
+export function close(steps: PlacedStep[], opened: Set<string>) {
+  for (const step of withItsOwn(steps)) opened.delete(openKey(step));
+}
+
+export function openTo(id: string, steps: PlacedStep[], opened: Set<string>): boolean {
+  return steps.some((step) => {
+    const isOnTheWay = step.id === id || openTo(id, step.its, opened);
+    if (isOnTheWay) opened.add(openKey(step));
+    return isOnTheWay;
+  });
+}
+
+export const shownSteps = ({ key, helper, name, steps }: ItemOf<"steps">): PlacedStep[] =>
+  helper === null ? steps : [{ id: `${helper} from ${key}`, action: "other", subject: name, status: "done", seq: 0, began: null, took: null, pictures: [], its: steps }];
 
 export class StepsView implements ItemView {
   readonly el: HTMLElement;
-  #context: ViewContext;
-  #item: ItemOf<"steps">;
-  #said = el("span", { class: "said" });
-  #sentence: HTMLButtonElement;
-  #list = el("ol", { class: "steps" });
-  #rows = new Map<string, StepRow>();
+  #list: StepList;
 
   constructor(item: ItemOf<"steps">, context: ViewContext) {
-    this.#context = context;
-    this.#item = item;
-    this.#sentence = el("button", { class: "step-line", onclick: () => this.#toggle() }, this.#said, icon("opens"));
-    this.el = el("div", { class: "entry did", key: item.key }, this.#sentence, this.#list);
+    this.#list = new StepList(context);
+    this.el = el("div", { class: "entry did", key: item.key }, this.#list.el);
     this.update(item);
   }
 
-  get #key() {
-    return `steps ${this.#item.key}`;
+  update(item: Item) {
+    this.#list.show(shownSteps(item as ItemOf<"steps">));
   }
 
-  update(item: Item) {
-    this.#item = item as ItemOf<"steps">;
-    this.#draw();
+  tick(now: number) {
+    this.#list.tick(now);
+  }
+}
+
+class StepList {
+  readonly el = el("ol", { class: "steps" });
+  #context: ViewContext;
+  #rows = new Map<string, StepRow>();
+  #pictures = new Map<string, Pictures>();
+
+  constructor(context: ViewContext) {
+    this.#context = context;
+  }
+
+  show(steps: PlacedStep[]) {
+    const nodes: HTMLElement[] = [];
+    const pictures = new Map<string, Pictures>();
+    let first = "";
+    let together: Picture[] = [];
+    for (const [i, step] of steps.entries()) {
+      let row = this.#rows.get(step.id);
+      if (!row) this.#rows.set(step.id, (row = new StepRow(this.#context)));
+      row.show(step);
+      nodes.push(row.el);
+      if (!step.pictures.length) continue;
+      if (!together.length) first = step.id;
+      together.push(...step.pictures);
+      if (steps[i + 1]?.pictures.length) continue;
+      const shown = this.#pictures.get(first) ?? new Pictures(this.#context);
+      shown.show(together);
+      pictures.set(first, shown);
+      nodes.push(shown.el);
+      together = [];
+    }
+    this.#pictures = pictures;
+    const wanted = new Set(nodes);
+    for (const node of [...this.el.children]) if (!wanted.has(node as HTMLElement)) node.remove();
+    nodes.forEach((node, i) => {
+      if (this.el.children[i] !== node) this.el.insertBefore(node, this.el.children[i] ?? null);
+    });
   }
 
   tick(now: number) {
     for (const row of this.#rows.values()) row.tick(now);
   }
+}
 
-  #toggle() {
-    const { opened, keep } = this.#context;
-    keep(this.#sentence, () => {
-      if (opened.delete(this.#key)) for (const step of this.#item.steps) opened.delete(`step ${step.id}`);
-      else opened.add(this.#key);
-      this.#draw();
-      if (opened.has(this.#key)) opens(this.#list);
-    });
+class Pictures {
+  readonly el: HTMLElement;
+  #tiles: Tiles;
+
+  constructor(context: ViewContext) {
+    this.#tiles = new Tiles(context, undefined, TALLEST_IN_WORK_PX);
+    this.el = el("li", { class: "gallery" }, this.#tiles.el, this.#tiles.cleared);
   }
 
-  #draw() {
-    const { steps, helper } = this.#item;
-    const { opened, send } = this.#context;
-    const all = opened.has(this.#key);
-    const past = all || helper ? steps : steps.filter((step) => !isRunning(step));
-    const alone = steps.length === 1 && !helper;
-    const rows = steps.filter((step) => all || (alone && !isRunning(step)) || opened.has(`step ${step.id}`));
-
-    this.#sentence.hidden = alone || !past.length;
-    this.el.hidden = this.#sentence.hidden && !rows.length;
-    if (!this.#sentence.hidden) {
-      patch(this.#said, drawParts(words.stepsSentence(past, helper), send));
-      this.#sentence.setAttribute("aria-expanded", String(all));
-    }
-    this.#place(rows);
-  }
-
-  #place(steps: PlacedStep[]) {
-    const wanted = new Set(steps.map((step) => step.id));
-    const spare = [...this.#rows].filter(([id]) => !wanted.has(id));
-    let at = this.#list.firstElementChild;
-    for (const step of steps) {
-      let row = this.#rows.get(step.id);
-      if (!row) {
-        const [id, free] = spare.shift() ?? [];
-        if (id) this.#rows.delete(id);
-        row = free ?? new StepRow(this.#context, () => this.#draw());
-        this.#rows.set(step.id, row);
-      }
-      row.show(step);
-      if (row.el === at) at = at.nextElementSibling;
-      else this.#list.insertBefore(row.el, at);
-    }
-    for (const [id, row] of spare) {
-      row.el.remove();
-      this.#rows.delete(id);
-    }
+  show(pictures: Picture[]) {
+    this.#tiles.update(pictures);
   }
 }
 
@@ -106,33 +129,44 @@ class StepRow {
   #step!: PlacedStep;
   #said = el("span", { class: "said" });
   #time = el("span", { class: "took" });
+  #ring = el("span", { class: "mark" }, icon("running"));
   #button: HTMLButtonElement;
+  #its: StepList | null = null;
   #details: HTMLElement | null = null;
   #seq = 0;
 
-  constructor(context: ViewContext, changed: () => void) {
+  constructor(context: ViewContext) {
     this.#context = context;
-    this.#button = el("button", { class: "step-line", onclick: () => {
-      const key = `step ${this.#step.id}`;
-      context.keep(this.#button, () => {
-        if (!context.opened.delete(key)) context.opened.add(key);
-        changed();
-        if (this.#details) opens(this.#details);
-      });
-    } }, this.#said, icon("opens"), this.#time);
+    this.#button = el("button", { class: "step-line", onclick: () => this.#toggle() }, this.#said, this.#time, this.#ring, icon("opens"));
     this.el = el("li", {}, this.#button);
+  }
+
+  #toggle() {
+    const { opened, keep } = this.#context;
+    const step = this.#step;
+    const isOpen = opened.has(openKey(step));
+    keep(this.#button, () => {
+      if (isOpen) close([step], opened);
+      else opened.add(openKey(step));
+      this.show(step);
+      if (this.#its) opens(this.#its.el);
+      if (this.#details) opens(this.#details);
+    }, !isOpen && isGoing(step));
   }
 
   show(step: PlacedStep) {
     this.#step = step;
-    patch(this.#said, drawParts(words.stepLine(step), this.#context.send));
-    this.el.className = isRunning(step) ? "now" : "";
-    const can = canOpen(step);
-    const open = can && this.#context.opened.has(`step ${step.id}`);
+    const { what, end } = words.stepParts(step);
+    patch(this.#said, [...drawParts(what, this.#context.send), ...(end ? [el("span", { class: "end" }, end)] : [])]);
+    this.el.className = isGoing(step) ? "now" : "";
+    this.#ring.hidden = !isGoing(step);
+    const can = step.its.length > 0 || printsSomething(step);
+    const open = can && this.#context.opened.has(openKey(step));
     this.#button.disabled = !can;
     if (can) this.#button.setAttribute("aria-expanded", String(open));
     else this.#button.removeAttribute("aria-expanded");
-    if (!open) {
+    this.#showIts(open);
+    if (!open || !printsSomething(step)) {
       this.#details?.remove();
       this.#details = null;
     } else if (!this.#details || this.#seq !== step.seq) {
@@ -140,6 +174,17 @@ class StepRow {
       this.#drawDetails();
     }
     this.tick(clock());
+  }
+
+  #showIts(open: boolean) {
+    const { its } = this.#step;
+    if (!open || !its.length) {
+      this.#its?.el.remove();
+      this.#its = null;
+      return;
+    }
+    if (!this.#its) this.#button.after((this.#its = new StepList(this.#context)).el);
+    this.#its.show(its);
   }
 
   #drawDetails(failed = false) {
@@ -160,10 +205,11 @@ class StepRow {
   tick(now: number) {
     const said = timeOf(this.#step, now);
     if (this.#time.textContent !== said) this.#time.textContent = said;
+    this.#its?.tick(now);
   }
 }
 
-function canOpen(step: PlacedStep): boolean {
+function printsSomething(step: PlacedStep): boolean {
   return step.action === "run" || !!step.files?.length || !!step.brief;
 }
 

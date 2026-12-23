@@ -2,20 +2,20 @@ import { el, icon, inUse, patch, setIcon } from "./dom.ts";
 import { AwayView } from "./away-view.ts";
 import { clock } from "./clock.ts";
 import { GalleryView } from "./gallery.ts";
+import { Glimpses } from "./glimpses.ts";
 import { CardView, type ItemView, LineView, PlanView, type ViewContext, drawMark, drawParts } from "./item-view.ts";
-import { type Ask, type Item, type ItemOf, type Stretch, type Turn, answersOf, isAsk, isMade, isPending, isRunning, isUnseen, lead, runningNow, stretches, textsOf, wokenBy } from "./items.ts";
+import { type Ask, type Item, type ItemOf, type Stretch, type Turn, answersOf, isAsk, isDoingSomething, isMade, isPending, isUnseen, lead, picturesIn, runningNow, stretches, textsOf, wokenBy } from "./items.ts";
 import { drawSaid } from "./markdown-view.ts";
 import { MessageView } from "./message-view.ts";
 import { arrive } from "./motion.ts";
 import { drawPr, prIcon } from "./pr-view.ts";
-import { StepsView } from "./step-view.ts";
+import { StepsView, close, isOpened, openTo, shownSteps } from "./step-view.ts";
 import { ResultsView } from "./results-view.ts";
 import { ScreenView } from "./screen-view.ts";
 import { DismissedView } from "./dismissed-view.ts";
 import { SecretView } from "./secret-view.ts";
 import { SuggestionsView } from "./suggestions-view.ts";
 import { Stamp } from "./stamp.ts";
-import { spent } from "./time.ts";
 import type { Spot } from "./turns.ts";
 import * as words from "./words.ts";
 
@@ -37,14 +37,16 @@ export class TurnView {
   #items = new Map<string, Drawn>();
   #folds = new Map<string, Fold>();
   #stamps = new Map<string, AnswerStamp>();
-  #now: NowLine | null = null;
+  #now: NowLine;
   #made: HTMLElement | null = null;
   #rev = -1;
+  #knowsIsCalm = true;
   #fresh: ItemView[] = [];
 
   constructor(turn: Turn, context: ViewContext) {
     this.turn = turn;
     this.#context = context;
+    this.#now = new NowLine(context);
     this.el = el("section", { class: "turn", key: turn.key });
   }
 
@@ -63,7 +65,7 @@ export class TurnView {
     const { opened } = this.#context;
     const work = stretches(this.turn).find((stretch) => stretch.work.has(item));
     if (work) opened.add(`work ${work.key}`);
-    if (step) opened.add(`steps ${item.key}`).add(`step ${step}`);
+    if (step && item.is === "steps") openTo(step, shownSteps(item), opened);
     this.#draw(false);
     const view = this.#items.get(item.key)?.view;
     if (step) view?.update(item, this.turn);
@@ -85,7 +87,8 @@ export class TurnView {
   }
 
   tick(now: number) {
-    this.#now?.tick(now);
+    if (this.#isCalm !== this.#knowsIsCalm) this.#draw(false);
+    this.#now.tick();
     for (const fold of this.#folds.values()) fold.tick(now);
     for (const { view } of this.#items.values()) view.tick?.(now);
   }
@@ -105,10 +108,15 @@ export class TurnView {
     for (const { view } of this.#items.values()) view.fit?.();
   }
 
+  get #isCalm(): boolean {
+    const { trouble, isAway } = this.#context.mood;
+    return !trouble && !isAway;
+  }
+
   #toggle(fold: Fold, key: string) {
     const { opened, keep } = this.#context;
     keep(fold.el, () => {
-      if (opened.delete(key)) for (const item of fold.work) close(item, opened);
+      if (opened.delete(key)) close([...fold.work].flatMap((item) => (item.is === "steps" ? shownSteps(item) : [])), opened);
       else opened.add(key);
       this.#draw(false);
     });
@@ -116,7 +124,7 @@ export class TurnView {
 
   #stays(item: Item): boolean {
     const { opened, reading } = this.#context;
-    if (item.is === "steps" && isOpened(item, opened)) return true;
+    if (item.is === "steps" && isOpened(shownSteps(item), opened)) return true;
     const node = this.#items.get(item.key)?.view.el;
     return !!node?.isConnected && !node.classList.contains("past") && (reading(node) || inUse(node));
   }
@@ -142,6 +150,7 @@ export class TurnView {
       const key = `work ${stretch.key}`;
       const open = opened.has(key);
       let begun = false;
+      let isAnswerGiven = false;
       const add = (node: HTMLElement) => {
         if (!begun) begins.add(node);
         begun = true;
@@ -166,6 +175,8 @@ export class TurnView {
         if (isOver && item === lastWord(turn, all)) nodes.push(...this.#drawMade(news));
         const node = this.#item(item, news);
         node.classList.toggle("past", isWork && open && !stays);
+        node.classList.toggle("inside", isWork && !isAnswerGiven);
+        isAnswerGiven ||= item === stretch.answer;
         if (!isWork && node.matches(".agent")) begun = false;
         if (item === stretch.answer) add(this.#stamp(stretch.answer));
         if (isWork || isLine(node)) trail(node);
@@ -173,24 +184,27 @@ export class TurnView {
       }
     }
     if (isOver && !lastWord(turn, all)) nodes.push(...this.#drawMade(news));
+    const isHeld = turn.state === "paused" && turn.items.some((item) => item.is === "pause" && !item.over);
+    const isOpen = !!all.length && opened.has(`work ${all.at(-1)!.key}`);
+    this.#knowsIsCalm = this.#isCalm;
+    const isInTheList = isOpen && this.#isCalm && isDoingSomething(all.at(-1)!);
+    const now = turn.begun && !isOver && !isHeld && !isInTheList ? this.#now.el : null;
+    if (now) this.#now.show(turn, isOpen);
+    else this.#now.el.remove();
     const plan = all.at(-1)?.plan;
     const planNode = plan && this.#item(plan, news);
+    if (now && isOpen) nodes.push(now);
     if (planNode) {
-      planNode.classList.remove("past");
+      planNode.classList.remove("past", "inside");
       nodes.push(planNode);
     }
-    const isHeld = turn.state === "paused" && turn.items.some((item) => item.is === "pause" && !item.over);
-    if (turn.begun && !isOver && !isHeld) {
-      this.#now ??= new NowLine(this.#context, () => this.#openRunning());
-      this.#now.show(turn, opened.has(`work ${all.at(-1)!.key}`));
-      nodes.push(this.#now.el);
-    }
+    if (now && !isOpen) nodes.push(now);
     if (asks) {
       begins.add(asks);
       nodes.push(asks);
     }
     for (const node of nodes) node.classList.toggle("begins", begins.has(node));
-    this.nodes = nodes.filter((node) => !node.hidden && node !== this.#now?.el && node !== planNode);
+    this.nodes = nodes.filter((node) => !node.hidden && node !== now && node !== planNode);
     const made = new Set(turn.items.filter(isMade).map(({ key }) => this.#items.get(key)?.view.el));
     this.steady = this.nodes.filter((node) => node !== this.#made && !made.has(node));
 
@@ -211,7 +225,7 @@ export class TurnView {
       el.remove();
       this.#stamps.delete(key);
     }
-    for (const node of [this.#now?.el, this.#made]) if (node && !keep.has(node)) node.remove();
+    if (this.#made && !keep.has(this.#made)) this.#made.remove();
     let at = this.el.firstElementChild;
     for (const node of nodes) {
       if (node === at) at = at.nextElementSibling;
@@ -239,19 +253,6 @@ export class TurnView {
   #fetch(fold: Fold) {
     const away = [...fold.work].find((item) => item.is === "away");
     if (away?.is === "away") this.#context.wholeTurns.bring(away.seq, () => {});
-  }
-
-  #openRunning() {
-    const group = runningNow(this.turn);
-    if (!group) return;
-    const { opened, keep } = this.#context;
-    keep(this.#now!.el, () => {
-      opened.add(`steps ${group.key}`);
-      const running = group.steps.filter(isRunning);
-      if (running.length === 1) opened.add(`step ${running[0]!.id}`);
-      this.#items.get(group.key)?.view.update(group, this.turn);
-      this.#draw(false);
-    }, true);
   }
 
   #drawMade(news: boolean): HTMLElement[] {
@@ -332,15 +333,6 @@ function lastWord(turn: Turn, all: Stretch[]): Item | null {
   return last && last === turn.end ? last : null;
 }
 
-const isOpened = ({ key, steps }: ItemOf<"steps">, opened: Set<string>) =>
-  (steps.length > 1 && opened.has(`steps ${key}`)) || steps.some(({ id }) => opened.has(`step ${id}`));
-
-function close(item: Item, opened: Set<string>) {
-  if (item.is !== "steps") return;
-  opened.delete(`steps ${item.key}`);
-  for (const { id } of item.steps) opened.delete(`step ${id}`);
-}
-
 const isBoxed = (item: Item) => ["plan", "gallery", "card", "screen", "subthreads", "suggestions", "question"].includes(item.is) || (item.is === "secret" && item.state === "open");
 const isAnswered = (item: Item) => item.is === "question" && item.state === "answered";
 
@@ -363,6 +355,7 @@ class Fold {
   #context: ViewContext;
   #mark = el("span", { class: "mark" });
   #said = el("span");
+  #glimpses: Glimpses;
   #shown = "";
   #of: { turn: Turn; stretch: Stretch; woken: ItemOf<"waited"> | null } | null = null;
   #button: HTMLButtonElement;
@@ -371,7 +364,8 @@ class Fold {
     this.#context = context;
     this.#button = el("button", { class: "act", onclick: toggle }, this.#said, icon("opens"));
     this.#button.addEventListener("pointerenter", near);
-    this.el = el("div", { class: "entry fold" }, this.#button);
+    this.#glimpses = new Glimpses(context);
+    this.el = el("div", { class: "entry fold" }, this.#button, this.#glimpses.el);
   }
 
   show(turn: Turn, stretch: Stretch, open: boolean, woken: ItemOf<"waited"> | null) {
@@ -381,6 +375,7 @@ class Fold {
     if (canOpen) this.#button.setAttribute("aria-expanded", String(open));
     else this.#button.removeAttribute("aria-expanded");
     this.el.classList.toggle("open", open);
+    this.#glimpses.show(open ? [] : picturesIn(stretch));
     if (turn.quiet || woken) {
       this.#mark.replaceChildren(drawMark(woken ?? wokenBy(turn)));
       this.el.prepend(this.#mark);
@@ -406,41 +401,26 @@ class NowLine {
   readonly el: HTMLElement;
   #context: ViewContext;
   #mark = el("span", { class: "mark" });
-  #said = el("span");
-  #time = el("span", { class: "took" });
-  #button: HTMLButtonElement;
+  #said = el("span", { class: "says" });
   #turn: Turn | null = null;
-  #steps: ItemOf<"steps">["steps"] = [];
-  #helper: string | null = null;
-  #isTold = false;
 
-  constructor(context: ViewContext, open: () => void) {
+  constructor(context: ViewContext) {
     this.#context = context;
-    this.#button = el("button", { class: "act", onclick: open }, this.#said, this.#time, icon("opens"));
-    this.el = el("div", { class: "entry line now-line" }, this.#mark, this.#button);
+    this.el = el("div", { class: "entry line now-line" }, this.#mark, this.#said);
   }
 
   show(turn: Turn, isWorkOpen: boolean) {
     this.#turn = turn;
-    const group = runningNow(turn);
-    this.#steps = group?.steps.filter(isRunning) ?? [];
-    this.#isTold = isWorkOpen && !!group && !isOpened(group, this.#context.opened);
-    this.#helper = group?.helper ?? null;
-    this.#button.disabled = !this.#isTold;
+    this.el.classList.toggle("inside", isWorkOpen);
     setIcon(this.#mark, turn.state === "paused" ? "paused" : turn.workingSince === null ? "wait" : "running");
-    this.tick(clock());
+    this.tick();
   }
 
-  tick(now: number) {
+  tick() {
     if (!this.#turn) return;
-    const { mood, send } = this.#context;
-    const [first] = this.#steps;
-    const isTold = !!first && this.#isTold && !mood.trouble && !mood.isAway;
-    const began = isTold ? Math.min(...this.#steps.map((step) => step.began ?? now)) : now;
-    const time = now - began >= 1000 ? spent(now - began) : "";
-    if (this.#time.textContent !== time) this.#time.textContent = time;
-    const said = isTold ? words.stepsSentence(this.#steps, this.#helper) : [words.status(this.#turn, mood, first, this.#helper)];
-    patch(this.#said, drawParts(said, send));
+    const now = runningNow(this.#turn);
+    const said = words.status(this.#turn, this.#context.mood, now?.steps[0], now?.isHelper);
+    if (this.#said.textContent !== said) this.#said.textContent = said;
   }
 }
 

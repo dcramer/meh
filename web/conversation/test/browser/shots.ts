@@ -11,7 +11,7 @@ const wanted = process.argv[3];
 await mkdir(folder, { recursive: true });
 
 const unfold = `document.querySelectorAll(".fold .act:enabled").forEach((b) => b.click());`;
-const openAll = `${unfold} ${atRest} document.querySelectorAll(".log .step-line:enabled").forEach((b) => b.click()); ${atRest} document.querySelectorAll(".steps .step-line[aria-expanded=false]").forEach((b) => b.click());`;
+const openAll = `${unfold} ${atRest} document.querySelectorAll(".log .step-line:enabled").forEach((b) => b.click());`;
 const OFF = `meh.hear({ tell: "computer", name: "atlas", isOffline: true });`;
 const ON_ATLAS = `meh.hear({ tell: "computer", name: "atlas", isOffline: false });`;
 const TYPED = `${ON_ATLAS} const typed = document.querySelector(".secret input"); typed.value = "not-a-real-key-0000"; typed.dispatchEvent(new Event("input"));`;
@@ -84,7 +84,10 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "pull-conflicts", scene: "finished", height: 560, do: pull({ state: "open", status: "conflicts" }) },
   { name: "pull-queued", scene: "finished", height: 560, do: pull({ state: "open", status: "queued" }) },
   { name: "opened", scene: "finished", height: 1000, do: unfold },
-  { name: "steps", scene: "failure", height: 1100, do: `${unfold} document.querySelectorAll(".step-line").forEach((b) => b.click()); document.querySelectorAll(".steps .step-line").forEach((b) => b.click())` },
+  { name: "steps", scene: "failure", height: 1100, do: openAll },
+  { name: "looked", scene: "looked", height: 560 },
+  { name: "looked-open", scene: "looked", height: 900, do: unfold },
+  { name: "looked-all", scene: "looked", height: 2000, do: openAll },
   { name: "question", scene: "question", height: 760, inset: 96, joined: true },
   { name: "key", scene: "needsKey", height: 460 },
   { name: "key-phone", scene: "needsKey", height: 560, platform: "mobile" },

@@ -180,6 +180,11 @@ function subthreadsIn(events: Event[]): Record<string, SubthreadNow> {
   return all;
 }
 
+const BUILD_AND_SHOOT = "ls node_modules 2>/dev/null | head -5; [ -d node_modules ] || npm ci 2>&1 | tail -3; npm run build 2>&1 | tail -3; for s in opened steps running; do node test/browser/shots.ts $s; done";
+const ran = (ago: number, tookMinutes: number, step: Omit<Extract<EventKind, { kind: "step" }>, "kind" | "status"> & { status?: "failed" }): Line[] => {
+  const { result: _, files: __, brief: ___, ...begun } = step;
+  return [[ago, { ...begun, kind: "step", status: "running" }], [ago - tookMinutes, { status: "done", ...step, kind: "step" }]];
+};
 const ANALYSIS = "01JTHREADANALYSIS000000000";
 const YOUR_TURN: EventKind = { kind: "note", text: "It used up its turns without you, so now it waits for you.", waits_for_you: true };
 const INSTALLS = { windows: "01JTHREADINSTALLWINDOWS000", linux: "01JTHREADINSTALLLINUX00000", macos: "01JTHREADINSTALLMACOS00000" };
@@ -420,9 +425,11 @@ export function scenes(now: number): Record<string, Scene> {
       [3, { kind: "user_message", id: "m1", device: DESK, content: text("Add a rate limiter to /login: 5 attempts per minute per IP.") }],
       [3, { kind: "turn_started" }],
       [2.5, { kind: "agent_message", id: "m2", content: text("I'll look at how the other limits are done first.") }],
-      [2, { kind: "step", id: "h1", action: "read", subject: "src/middleware/limits.ts", status: "done", helper: "Find existing limits" }],
-      [2, { kind: "step", id: "h2", action: "read", subject: "src/middleware/index.ts", status: "done", helper: "Find existing limits" }],
-      [1.9, { kind: "step", id: "h3", action: "search", subject: "rateLimit", status: "done", helper: "Find existing limits" }],
+      [2.2, { kind: "step", id: "h", action: "other", subject: "Find existing limits", status: "running" }],
+      [2, { kind: "step", id: "h1", action: "read", subject: "src/middleware/limits.ts", status: "done", helper: "h" }],
+      [2, { kind: "step", id: "h2", action: "read", subject: "src/middleware/index.ts", status: "done", helper: "h" }],
+      [1.9, { kind: "step", id: "h3", action: "search", subject: "rateLimit", status: "done", helper: "h" }],
+      [1.8, { kind: "step", id: "h", action: "other", subject: "Find existing limits", status: "done", result: text("They are all in `limits.ts`.") }],
       [1.5, { kind: "step", id: "s1", action: "edit", subject: "src/routes/login.ts", status: "done", files: [{ path: "src/routes/login.ts", added: 24, removed: 2 }] }],
       [0.4, { kind: "step", id: "s2", action: "run", subject: "npm test -- login", status: "running" }],
     ], now, {}, {
@@ -753,6 +760,29 @@ export function scenes(now: number): Record<string, Scene> {
       [8.4, { kind: "background", tasks: [{ id: "b1", subject: "Run the whole test suite" }] }],
       [8.3, { kind: "agent_message", id: "m2", content: text("It's running. I'll look at what fails when it's done.") }],
       [8.2, { kind: "turn_finished", outcome: "finished", usage }],
+    ] as Line[], now),
+
+    looked: scene("Steps on one level", [
+      [6, { kind: "user_message", id: "m1", device: DESK, content: text("See how others do this. Some cleanup may make it easier to use.") }],
+      [6, { kind: "turn_started" }],
+      [5.9, { kind: "agent_message", id: "m2", content: text("Now the current look in a long turn, and how others handle this.") }],
+      ...ran(5.8, 0.7, { id: "s1", action: "run", subject: BUILD_AND_SHOOT }),
+      ...["Codex app \"Worked for\" collapsed activity tool calls grouped \"Explored\" \"Ran\" commands", "Claude Code desktop transcript view mode Normal Verbose Summary tool calls collapsed"].flatMap((subject, i) => ran(5, 0.1, { id: `q${i}`, action: "search", subject, result: text("8 results") })),
+      ...["opened", "steps", "running"].flatMap((name, i) => ran(4.8, 0.01, { id: `p${i}`, action: "read", subject: `/tmp/shots/${name}-1000.png`, result: [shot(i)] })),
+      ...ran(4.7, 0.02, { id: "s2", action: "run", subject: "sed -n 1,95p src/style.css; sed -n 126,175p src/style.css; sed -n 283,312p src/style.css; grep -n \"opens\" src/look.css", status: "failed" }),
+      [4.6, { kind: "step", id: "h", action: "other", subject: "How agent apps fold work", status: "running" }],
+      ...["forum.example.com/t/always-expand-the-activity-and-tool-logs/1400676", "forum.example.com/t/tool-calls-outside-the-worked-for-section/1399987", "code.example.com/docs/en/desktop"].flatMap((page, i) => ran(4.5, 0.05, { id: `w${i}`, helper: "h", action: "read", subject: `https://${page}`, result: text("403"), ...(i < 2 && { status: "failed" }) })),
+      [4.3, { kind: "step", id: "h", action: "other", subject: "How agent apps fold work", status: "done", result: text("They nest it twice, and people complain.") }],
+      [4, { kind: "agent_message", id: "m3", content: text("The page takes back a scroll that it hasn't heard of yet. I'll prove that with a test first.") }],
+      ...ran(3.9, 0.01, { id: "e0", action: "read", subject: "src/scroll.ts", result: text("export class Scroll {") }),
+      ...ran(3.8, 0.01, { id: "e1", action: "edit", subject: "test/browser/away.test.ts", files: [{ path: "test/browser/away.test.ts", added: 17, removed: 0 }] }),
+      ...ran(3.7, 0.3, { id: "t1", action: "run", subject: "node --test test/browser/away.test.ts", about: "Run the tests for scrolling away", status: "failed", brief: { exit_code: 1, tests: { passed: 3, failed: 1 } } }),
+      ...ran(3.2, 0.01, { id: "e2", action: "edit", subject: "src/scroll.ts", files: [{ path: "src/scroll.ts", added: 3, removed: 1 }] }),
+      ...ran(3, 0.2, { id: "t2", action: "run", subject: "node --test test/browser/away.test.ts", about: "Run the tests for scrolling away", brief: { tests: { passed: 4, failed: 0 } } }),
+      ...ran(2.5, 0.01, { id: "p9", action: "read", subject: "/tmp/shots/long-1000.png", result: [shot(3)] }),
+      [2, { kind: "subthread_started", thread: ANALYSIS, title: "Review: scrolls the page hasn't heard of" }],
+      [1.5, { kind: "compacted" }],
+      [0.6, { kind: "step", id: "c", action: "run", subject: "./dev test --staged && git commit -F message", about: "Test and commit what is staged", status: "running" }],
     ] as Line[], now),
 
     helpers: scene("Go through the issues", [

@@ -3,7 +3,7 @@ import { PR } from "./pr-status.ts";
 import { parse } from "./markdown.ts";
 
 export type Placed = { block: Block; ref: BlockRef };
-export type PlacedStep = Step & { seq: number; began: number | null; took: number | null; cutOff?: boolean };
+export type PlacedStep = Step & { seq: number; began: number | null; took: number | null; cutOff?: boolean; pictures: Picture[]; its: PlacedStep[] };
 export type Answers = { question: string; device: Id | null };
 export type Result = { thread: Id; title: string; tookMs: number | null; end: SubthreadEnd; said: string; asks: boolean; isLatest: boolean; now: SubthreadNow | null };
 export type Going = SubthreadNow & { thread: Id };
@@ -14,9 +14,9 @@ export type Item = { key: string; at: number; rev: number; workedMs: number } & 
   | { is: "message"; from: "you" | "thread"; sender?: Sender; isTask?: boolean; content: Placed[]; answers?: Answers }
   | { is: "said"; content: Placed[]; live: boolean }
   | { is: "reply"; content: Placed[] }
-  | { is: "steps"; helper: string | null; steps: PlacedStep[] }
+  | { is: "steps"; helper: string | null; name: string; steps: PlacedStep[] }
   | { is: "plan"; items: PlanItem[] }
-  | { is: "gallery"; pictures: Picture[]; isWork: boolean }
+  | { is: "gallery"; pictures: Picture[] }
   | { is: "card"; placed: Placed; by: Step | string }
   | { is: "screen"; by: string; id: string; title: string; about: string; picture: Picture | null; isOpen: boolean }
   | { is: "question"; id: Id; question: string; choices: string[]; pick: number | null; page: Placed | null; state: "open" | "answered" | "dropped" | "withdrawn" | "dismissed" }
@@ -58,7 +58,6 @@ export interface Turn {
   card: PrCard | null;
   passedPrOn: boolean;
   readonly stepGroups: Map<string | null, ItemOf<"steps">>;
-  workGallery: ItemOf<"gallery"> | null;
 }
 
 export function standsAlone(block: Block): boolean {
@@ -96,6 +95,8 @@ const isEmpty = (item: Item) => item.is === "subthreads" && !shownResults(item).
 
 export const isRunning = (step: Pick<PlacedStep, "status" | "cutOff">) => step.status === "running" && !step.cutOff;
 
+export const withItsOwn = (steps: PlacedStep[]): PlacedStep[] => steps.flatMap((step) => [step, ...withItsOwn(step.its)]);
+
 export const answersOf = (item: Item | undefined) => (item?.is === "message" ? (item.answers ?? null) : null);
 
 const fromYou = (item: Item | undefined): item is ItemOf<"message"> & { from: "you" } => item?.is === "message" && item.from === "you";
@@ -107,9 +108,8 @@ export const isAsk = (item: Item | undefined): item is Ask => item?.is === "ques
 const isTold = ({ state }: Ask) => state === "answered" || state === "given" || state === "declined";
 
 export function isMade(item: Item): boolean {
-  if (item.is === "gallery") return !item.isWork;
   if (item.is === "screen") return item.isOpen;
-  return item.is === "card" || item.is === "suggestions" || item.is === "subthreads";
+  return item.is === "gallery" || item.is === "card" || item.is === "suggestions" || item.is === "subthreads";
 }
 
 function isTalk(item: Item): boolean {
@@ -278,8 +278,22 @@ function beforeTheAnswer(items: Item[]): Item[] {
   return onTime.toSpliced(answer, 0, ...items.filter(isLate));
 }
 
-export function runningNow(turn: Turn): ItemOf<"steps"> | null {
+export function runningNow(turn: Turn): { steps: PlacedStep[]; isHelper: boolean } | null {
   if (turn.state !== "running") return null;
-  const running = turn.items.filter((item): item is ItemOf<"steps"> => item.is === "steps" && item.steps.some(isRunning));
-  return running.findLast(({ helper }) => !helper) ?? running.at(-1) ?? null;
+  const groups = turn.items.filter((item): item is ItemOf<"steps"> => item.is === "steps");
+  const steps = groups.findLast(({ helper, steps }) => helper === null && steps.some(isRunning))?.steps.filter(isRunning);
+  if (steps) return { steps, isHelper: false };
+  const ofHelpers = groups.flatMap(({ steps }) => withItsOwn(steps)).filter((step) => step.helper !== undefined && isRunning(step));
+  const last = ofHelpers.at(-1);
+  return last ? { steps: ofHelpers.filter(({ helper }) => helper === last.helper), isHelper: true } : null;
+}
+
+export const isDoingSomething = ({ items }: Stretch): boolean => items.some((item) => item.is === "steps" && item.helper === null && item.steps.some(isRunning));
+
+export function picturesIn({ items, work }: Stretch): Picture[] {
+  const pictures = items.filter((item) => work.has(item)).flatMap((item) => {
+    if (item.is === "steps") return withItsOwn(item.steps).flatMap(({ pictures }) => pictures);
+    return item.is === "screen" && item.picture ? [item.picture] : [];
+  });
+  return pictures.sort((a, b) => a.ref.seq - b.ref.seq || a.ref.index - b.ref.index);
 }

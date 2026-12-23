@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type Item, type ItemOf, type Turn, awaited, isPending, isUnseen, lead, shownResults, stretches } from "../src/items.ts";
-import type { Archived, Block, Event, EventKind, PrCard, Sending, SubthreadEnd, SubthreadNow, Wait } from "../src/proto.ts";
+import { type Item, type ItemOf, type PlacedStep, type Turn, awaited, isPending, isUnseen, lead, picturesIn, shownResults, stretches } from "../src/items.ts";
+import type { Archived, Block, Event, EventKind, PrCard, Sending, Step, SubthreadEnd, SubthreadNow, Wait } from "../src/proto.ts";
 import { type Queued, Turns } from "../src/turns.ts";
 import { Log } from "../src/log.ts";
 import { made, nextInPlan, restOfPlan, worked } from "../src/words.ts";
@@ -27,6 +27,7 @@ const is = (items: Item[]) => items.map((item) => item.is);
 const items = (...kinds: EventKind[]) => turnsOf(...kinds).all.flatMap((turn) => turn.items);
 const shown = (turn: Turn) => [...lead(turn), ...stretches(turn).flatMap(({ items, work }) => items.filter((item) => !work.has(item) && !isPending(item)))];
 const work = (turn: Turn) => stretches(turn).flatMap((stretch) => [...stretch.work]);
+const seenIn = (turn: Turn) => stretches(turn).map((stretch) => picturesIn(stretch).map(({ ref }) => ref));
 const only = <K extends Item["is"]>(list: Item[], kind: K): ItemOf<K> => {
   const found = list.filter((item): item is ItemOf<K> => item.is === kind);
   assert.equal(found.length, 1);
@@ -45,6 +46,7 @@ const looks = (events: Event[]) => reduced(events).all.map((turn) => ({
   said: stretches(turn).map((stretch) => [worked(stretch, turn, 0), stretch.work.size > 0, stretch.answer?.key]),
   made: made(turn),
   pictures: turn.gallery?.pictures.map(({ key }) => key),
+  seen: seenIn(turn),
 }));
 
 test("folded, a turn looks the same whether its work is here or not", () => {
@@ -592,7 +594,28 @@ test("a step's later event replaces it where it was", () => {
   assert.deepEqual([ls!.status, ls!.took, more.length], ["done", 2 * MINUTE, 0]);
 });
 
-test("a helper's steps are a line of their own, even mixed in with the agent's", () => {
+test("a helper's steps are in the step that started it, under its name", () => {
+  const starts = step("t", "other", "Find callers", { status: "running" });
+  const own = (id: string, helper: string) => step(id, "read", id, { helper });
+  const tree = (steps: PlacedStep[]): unknown[] => steps.map(({ id, status, its }) => (its.length ? [id, status, tree(its)] : id));
+  const [group, ...more] = items(starts, own("1", "t"), step("2", "read", "b"), own("3", "t"), own("4", "3"), step("t", "other", "Find callers"));
+  assert.equal(more.length, 0);
+  assert.deepEqual(group?.is === "steps" && tree(group.steps), [["t", "done", ["1", ["3", "done", ["4"]]]], "2"]);
+});
+
+test("pictures are in the order they were opened, whoever opened them", () => {
+  const seen = (id: string, more: Partial<Step> = {}) => step(id, "read", id, { result: [image], ...more });
+  const turn = turnsOf(you("a"), started, step("t", "other", "Look at both", { status: "running" }), seen("1"), seen("2", { helper: "t" }), seen("3")).last!;
+  assert.deepEqual(seenIn(turn), [[4, 5, 6].map((seq) => ({ seq, index: 0 }))]);
+});
+
+test("what a helper does in a later turn is there, under its name", () => {
+  const turns = turnsOf(you("a"), started, step("t", "other", "Find callers"), behind("t"), finished, you("b"), started, step("1", "read", "a", { helper: "t" }));
+  const group = only(turns.last!.items, "steps");
+  assert.deepEqual([group.helper, group.name, group.steps.map(({ id }) => id)], ["t", "Find callers", ["1"]]);
+});
+
+test("steps of a helper that nothing here started are a line of their own", () => {
   const list = items(step("1", "read", "a", { helper: "Find callers" }), step("2", "read", "b"), step("3", "read", "c", { helper: "Find callers" }));
   assert.deepEqual(list.map((item) => item.is === "steps" && [item.helper, item.steps.length]), [["Find callers", 2], [null, 1]]);
 });
@@ -603,20 +626,20 @@ test("picking a model and then its effort is one switch", () => {
   assert.equal(only(items(pick("a"), pick("a", "high")), "model").choice.effort, "high");
 });
 
-test("images an agent shows are one gallery, and what its steps return is with its work", () => {
+test("images an agent shows are one gallery, and what its steps return is with them", () => {
   const seen = (id: string) => step(id, "run", "bench", { result: [{ type: "text", text: "ok" }, image, file] });
   const show: EventKind = { kind: "shown", content: [image], by: "show" };
   const turn = turnsOf(you("a"), started, seen("1"), step("2", "read", "a"), show, seen("3"), said("m"), seen("4"), show, said("n"), finished).last!;
   const refs = (list: Item[]) => list.flatMap((item) => (item.is === "gallery" ? [item.pictures.map(({ ref }) => ref)] : []));
   assert.deepEqual(is(shown(turn)), ["message", "said", "said", "card", "gallery", "card", "card"]);
   assert.deepEqual(refs(shown(turn)), [[{ seq: 5, index: 0 }, { seq: 9, index: 0 }]]);
-  assert.deepEqual(is(work(turn)), ["steps", "gallery", "steps", "gallery"]);
-  assert.deepEqual(refs(work(turn)), [[{ seq: 3, index: 1 }, { seq: 6, index: 1 }], [{ seq: 8, index: 1 }]]);
+  assert.deepEqual(is(work(turn)), ["steps", "steps"]);
+  assert.deepEqual(seenIn(turn), [[{ seq: 3, index: 1 }, { seq: 6, index: 1 }], [{ seq: 8, index: 1 }]]);
 });
 
 test("an image points at the event that has its content now", () => {
   const list = items(step("1", "run", "x", { status: "running", result: [image] }), step("1", "run", "x", { result: [image] }));
-  assert.deepEqual(only(list, "gallery").pictures.map(({ ref }) => ref), [{ seq: 2, index: 0 }]);
+  assert.deepEqual(only(list, "steps").steps.map(({ pictures }) => pictures.map(({ ref }) => ref)), [[{ seq: 2, index: 0 }]]);
 });
 
 test("a question nobody can answer any more isn't left open", () => {
@@ -1098,7 +1121,7 @@ test("an agent still runs in the background when that's only known after its tur
 test("steps and pictures that come between two turns don't draw the next one's in", () => {
   const seen = { result: [image] };
   const turns = turnsOf(you("a"), started, finished, its("1", null, "done", seen), started, its("2", null, "done", seen));
-  assert.deepEqual(turns.all.map((turn) => is(turn.items)), [["message", "steps", "gallery"], ["steps", "gallery"]]);
+  assert.deepEqual(turns.all.map((turn) => is(turn.items)), [["message", "steps"], ["steps"]]);
 });
 
 test("a line about a wait stays in its turn once that's over, whatever results come later", () => {

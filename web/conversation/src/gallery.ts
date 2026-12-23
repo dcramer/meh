@@ -5,8 +5,9 @@ import type { Item, ItemOf, Picture } from "./items.ts";
 import { type Found, drawCleared, drawNotNow, isCleared, look } from "./missing.ts";
 import * as words from "./words.ts";
 
-const MOST_TILES = 4;
+export const MOST_TILES = 4;
 const TALLEST_PX = 120;
+export const TALLEST_IN_WORK_PX = 48;
 const GAP_PX = 6;
 const NARROWEST = 0.45;
 const WIDEST = 3;
@@ -44,14 +45,17 @@ export class Tiles {
   readonly cleared = el("div");
   #context: ViewContext;
   #changed: () => void;
+  #tallest: number;
   #drawn = new Map<string, { el: HTMLElement; from: string }>();
   #failing = new Set<string>();
   #notNow = el("p", { class: "not-now" });
   #more = el("span", { class: "more-pictures" });
   #pictures: Picture[] = [];
 
-  constructor(context: ViewContext, changed = () => {}) {
+  constructor(context: ViewContext, changed = () => {}, tallest = TALLEST_PX) {
     this.#context = context;
+    this.#tallest = tallest;
+    this.el.style.setProperty("--tallest", `${tallest}px`);
     this.#changed = changed;
   }
 
@@ -75,7 +79,7 @@ export class Tiles {
     const isAny = pictures.some(({ key }) => this.#failing.has(key));
     if (!isAny) return this.#notNow.remove();
     if (!this.#notNow.isConnected) this.#notNow.replaceChildren(...drawNotNow(() => this.#tryAgain()));
-    if (pictures.length === 1) this.el.firstElementChild!.append(this.#notNow);
+    if (pictures.length === 1 && this.#tallest === TALLEST_PX) this.el.firstElementChild!.append(this.#notNow);
     else this.el.after(this.#notNow);
   }
 
@@ -93,8 +97,8 @@ export class Tiles {
     this.el.className = `tiles ${pictures.length === 1 ? "one" : "several"}`;
     const across = shown.reduce((sum, picture) => sum + shapeInRow(picture), 0);
     const gaps = GAP_PX * (shown.length - 1);
-    this.el.style.width = pictures.length === 1 ? "" : `min(var(--row), ${Math.round(across * TALLEST_PX + gaps)}px)`;
-    this.el.style.setProperty("--tall", `round(down, min(${TALLEST_PX}px, (var(--row) - ${gaps}px) / ${across}), 1px)`);
+    this.el.style.width = pictures.length === 1 ? "" : `min(var(--row), ${Math.round(across * this.#tallest + gaps)}px)`;
+    this.el.style.setProperty("--tall", `round(down, min(${this.#tallest}px, (var(--row) - ${gaps}px) / ${across}), 1px)`);
     const keys = new Set(shown.map(({ key }) => key));
     for (const [key, tile] of this.#drawn) {
       if (keys.has(key)) continue;
@@ -110,7 +114,7 @@ export class Tiles {
         this.#drawn.set(picture.key, (tile = next));
       }
       if (this.el.children[i] !== tile.el) this.el.insertBefore(tile.el, this.el.children[i] ?? null);
-      shape(tile.el, picture, pictures.length === 1);
+      shape(tile.el, picture, pictures.length === 1, this.#tallest);
     });
     const left = pictures.length - MOST_TILES;
     if (left <= 0) return this.#more.remove();
@@ -152,12 +156,12 @@ function shapeInRow(picture: Picture): number {
   return size ? Math.min(WIDEST, Math.max(NARROWEST, size.width / size.height)) : UNKNOWN;
 }
 
-function shape(tile: HTMLElement, picture: Picture, alone: boolean) {
+function shape(tile: HTMLElement, picture: Picture, alone: boolean, tallest: number) {
   const size = sizeOf(picture);
   tile.classList.toggle("unsized", alone && !size);
   tile.style.flexGrow = alone ? "" : String(shapeInRow(picture));
   tile.style.aspectRatio = alone && size ? `${size.width} / ${size.height}` : "";
-  tile.style.width = alone && size ? `${Math.min(size.width, (TALLEST_PX * size.width) / size.height)}px` : "";
+  tile.style.width = alone && size ? `${Math.min(size.width, (tallest * size.width) / size.height)}px` : "";
 }
 
 export function src({ block }: Picture): string {

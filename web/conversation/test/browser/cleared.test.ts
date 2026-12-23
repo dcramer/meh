@@ -11,8 +11,7 @@ const isOff = (tab: Tab, isOffline: boolean) => tab.run(`meh.hear({ tell: "compu
 const all = (tab: Tab, nodes: string) => tab.run<string[]>(`return [...document.querySelectorAll(${JSON.stringify(nodes)})].map((node) => node.textContent)`);
 const opensAll = `
   document.querySelectorAll(".fold .act:enabled").forEach((b) => b.click()); ${atRest}
-  document.querySelectorAll(".log .step-line:enabled").forEach((b) => b.click()); ${atRest}
-  document.querySelectorAll(".steps .step-line[aria-expanded=false]").forEach((b) => b.click()); ${atRest}`;
+  document.querySelectorAll(".step-line[aria-expanded=false]").forEach((b) => b.click()); ${atRest}`;
 const text = (tab: Tab) => tab.run<string>(`return document.querySelector(".log").textContent`);
 const again = `document.querySelectorAll(".log .link").forEach((b) => b.textContent === "Try again" && b.click()); ${atRest}`;
 
@@ -76,6 +75,16 @@ test("a device that's off never looks as if something was cleared, and you can t
   assert.deepEqual(await all(tab, ".why-not"), [], "it's back, so nobody has to ask again");
   assert.deepEqual(await all(tab, ".gone"), ["Image cleared", "settings-1.png cleared", "One refresh for a burst cleared"]);
   assert.match(await text(tab), /Checked 214 files/);
+});
+
+test("a small picture on a device that's off can be tried again", async () => {
+  const { tab } = await host.open("offline", {
+    height: 1600,
+    edit: ({ events }) => events.forEach((event: Event) => event.kind === "step" && Object.assign(event, { result: [{ type: "image", mime: "image/png", name: "a.png", data: { blob: { id: "away-9", bytes: 9 } } }] })),
+  });
+  await isOff(tab, true);
+  await tab.run(opensAll);
+  assert.equal(await tab.run(`${atRest} const at = document.querySelector(".steps > .gallery .link").getBoundingClientRect(); return document.elementFromPoint(at.x + at.width / 2, at.y + at.height / 2).textContent`), "Try again");
 });
 
 test("several pictures on a device that's off say so once", async () => {

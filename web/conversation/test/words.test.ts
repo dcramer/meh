@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Block, EventKind, Names, PullRequest, Step } from "../src/proto.ts";
-import { type ItemOf, type Turn, needsFix, stretches } from "../src/items.ts";
+import { type PlacedStep, type Turn, needsFix, stretches } from "../src/items.ts";
 import { clock, spent } from "../src/time.ts";
 import { Turns } from "../src/turns.ts";
-import { asks, gallery, goesOn, headline, lastOutput, latest, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, quoted, repository, status, stepLine, stepsSentence, testResult, running, took, unanswered, waiting, worked } from "../src/words.ts";
+import { asks, gallery, goesOn, headline, lastOutput, latest, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, quoted, repository, status, stepLine, testResult, running, took, unanswered, waiting, worked } from "../src/words.ts";
 import { PR } from "../src/pr-status.ts";
 import { prIconOf } from "../src/pr-view.ts";
 import { prints, pulls } from "./from-rust.ts";
@@ -19,62 +19,51 @@ const at = (hours: number, minutes: number) => new Date(2026, 2, 4, hours, minut
 const today = at(9, 0);
 const calm = { trouble: "", isAway: false };
 
-const sentence = (...kinds: EventKind[]) => {
-  const [group, ...more] = turnsOf(...kinds).all.flatMap((turn) => turn.items).filter((item): item is ItemOf<"steps"> => item.is === "steps");
-  assert.equal(more.length, 0);
-  return words(stepsSentence(group!.steps, group!.helper));
-};
-const line = (action: Step["action"], subject: string, more: Partial<Step> = {}) => words(stepLine({ id: "1", action, subject, status: "done", ...more }));
+const placed = (action: Step["action"], subject: string, more: Partial<PlacedStep> = {}): PlacedStep => ({ id: "1", action, subject, status: "done", seq: 1, began: null, took: null, pictures: [], its: [], ...more });
+const line = (...step: Parameters<typeof placed>) => words(stepLine(placed(...step)));
 
-test("the sentence says what the steps did, in the order they started", () => {
-  assert.equal(
-    sentence(
-      step("1", "read", "src/auth/refresh.rs"),
-      step("2", "search", "refresh_token"),
-      step("3", "edit", "src/auth/refresh.rs", { files: [{ path: "src/auth/refresh.rs", added: 18, removed: 6 }] }),
-    ),
-    "Read `refresh.rs`, searched for `refresh_token`, edited `refresh.rs`",
-  );
+test("a step's line says what it did, and to what", () => {
+  assert.equal(line("read", "src/auth/refresh.rs"), "Read `refresh.rs`");
+  assert.equal(line("read", "a.rs, b.rs"), "Read 2 files");
+  assert.equal(line("read", "https://www.example.com/docs/"), "Read `example.com/docs`");
+  assert.equal(line("edit", "src/a.rs", { files: [{ path: "src/a.rs", added: 18, removed: 6 }] }), "Edited `a.rs` +18 −6");
+  assert.equal(line("edit", "a.rs", { files: [{ path: "a.rs", added: 2, removed: 0 }, { path: "b.rs", added: 1, removed: 0 }] }), "Edited 2 files +3");
 });
 
-test("the same file read or edited twice is one file", () => {
-  const edit = (id: string, path: string) => step(id, "edit", path, { files: [{ path, added: 2, removed: 1 }] });
-  assert.equal(
-    sentence(step("1", "read", "a.rs"), step("2", "read", "a.rs"), edit("3", "a.rs"), edit("4", "b.rs"), edit("5", "a.rs")),
-    "Read `a.rs`, edited 2 files",
-  );
+test("what's searched for is code only if it's a pattern", () => {
+  assert.equal(line("search", "refresh_token"), "Searched for `refresh_token`");
+  assert.equal(line("search", "fn (refresh|renew) token"), "Searched for `fn (refresh|renew) token`");
+  assert.equal(line("search", "how others fold steps"), "Searched for “how others fold steps”");
 });
 
-test("a command that is still going is in the present tense, until its turn ends", () => {
-  const list: EventKind[] = [started, step("1", "read", "a"), step("2", "run", "cargo test", { status: "running" })];
-  assert.equal(sentence(...list), "Read `a`, running `cargo test`");
-  assert.equal(sentence(...list, finished), "Read `a`, ran `cargo test`. 1 step didn't finish.");
-  assert.equal(sentence(started, step("2", "run", "ls", { status: "running" }), finished), "Ran `ls`. It didn't finish.");
+test("a command says what the agent runs it for, and is itself if that's not known", () => {
+  const about = "Run the tests for scrolling";
+  assert.equal(line("run", "node --test test/scroll.test.ts", { about }), about);
+  assert.equal(line("run", "node --test test/scroll.test.ts", { about, brief: { tests: { passed: 3, failed: 1 } } }), `${about}. 1 of 4 tests failed.`);
+  assert.equal(line("run", "npm test", { about: " " }), "Ran `npm test`");
 });
 
-test("failures are said in words", () => {
-  assert.equal(sentence(step("1", "run", "cargo build", { status: "failed" })), "Ran `cargo build`. It failed.");
-  assert.equal(sentence(step("1", "read", "a"), step("2", "run", "b", { status: "failed" })), "Read `a`, ran `b`. 1 step failed.");
+test("a command that's still going is in the present tense, until it's cut off", () => {
+  assert.equal(line("run", "cargo test", { status: "running" }), "Running `cargo test`");
+  assert.equal(line("run", "ls", { status: "running", cutOff: true }), "Ran `ls`. It didn't finish.");
 });
 
-test("a command's exit code is said as it is", () => {
-  const missing = (id: string) => step(id, "run", "ls x", { status: "failed", brief: { exit_code: 2 } });
-  assert.equal(sentence(missing("1")), "Ran `ls x`. It ended with exit code\u00a02.");
-  assert.equal(sentence(step("1", "read", "a"), missing("2")), "Read `a`, ran `ls x`. 1 command ended with exit code\u00a02.");
-  assert.equal(sentence(missing("1"), missing("2"), step("3", "run", "b", { status: "failed" })), "Ran 3 commands. 2 commands ended with an exit code. 1 step failed.");
+test("failures are said in words, and a command's exit code as it is", () => {
+  assert.equal(line("run", "cargo build", { status: "failed" }), "Ran `cargo build`. It failed.");
+  assert.equal(line("run", "ls x", { status: "failed", brief: { exit_code: 2 } }), "Ran `ls x`. It ended with exit code\u00a02.");
 });
 
-test("a sentence names the program, and a step's own line has all that fits", () => {
-  const ran = (subject: string) => sentence(step("1", "run", subject)).replace(/^Ran `|`$/g, "");
-  assert.equal(ran("cargo clippy --locked --workspace --all-targets"), "cargo clippy");
-  assert.equal(ran("env -u GIT_EDITOR RUST_LOG=debug cargo nextest run --locked -p mehd"), "cargo nextest run");
+test("a command starts at its program, and has all that fits", () => {
+  const ran = (subject: string) => line("run", subject).replace(/^Ran `|`$/g, "");
+  assert.equal(ran("cargo clippy --locked --workspace"), "cargo clippy --locked --workspace");
+  assert.equal(ran("env -u GIT_EDITOR RUST_LOG=debug cargo nextest run --locked"), "cargo nextest run --locked");
   assert.equal(ran("cd web/site && npm test -- login"), "npm test -- login");
-  assert.equal(ran("git add -A && git commit -m \"feat: Add it\""), "git add…");
-  assert.equal(ran("cat <<E\nhello\nE"), "cat…");
+  assert.equal(ran("cd web/site; npm test"), "npm test");
+  assert.equal(ran("R=$(git rev-parse --show-toplevel); ls $R"), "R=$(git rev-parse --show-toplevel); ls $R");
+  assert.equal(ran("cd web/site"), "cd web/site");
   assert.equal(ran("--help"), "--help");
-  assert.equal(ran("ls src/*.ts 2>/dev/null"), "ls src/*.ts");
-  assert.equal(line("run", "cargo clippy --locked"), "Ran `cargo clippy --locked`");
-  assert.ok(sentence(step("1", "run", "x".repeat(500))).length < 100);
+  assert.equal(ran("cat <<E\nhello\nE"), "cat <<E…");
+  assert.ok(ran("x".repeat(500)).length < 100);
   assert.equal(line("run", "cat <<E\nhello\nE", { status: "failed" }), "Ran `cat <<E…` It failed.");
 });
 
@@ -85,25 +74,23 @@ test("only what changed is counted", () => {
   assert.deepEqual(changed(0, 0), []);
 });
 
-test("other tools are named for people, and a description isn't shown as code", () => {
-  assert.equal(sentence(step("1", "other", "bench-tools.refresh")), "Used Bench tools");
-  assert.equal(sentence(step("1", "other", "Find refresh callers")), "Used “Find refresh callers”");
-  assert.equal(sentence(step("1", "other", "")), "Used a tool");
-  assert.equal(sentence(step("1", "other", "linear.get_issue"), step("2", "other", "linear.list_issues")), "Used Linear 2 times");
-});
-
-test("a helper's steps are said to be its own", () => {
-  const helper = "Find callers";
-  assert.equal(sentence(step("1", "read", "a", { helper }), step("3", "read", "c", { helper })), "A helper, Find callers, read 2 files");
+test("a helper is what it's for, and how many of its steps failed", () => {
+  const its = [placed("read", "a"), placed("run", "b", { status: "failed", brief: { exit_code: 1 } }), placed("read", "c", { status: "failed" })];
+  assert.equal(line("other", "Find callers", { its: its.slice(0, 1) }), "Helper: Find callers");
+  assert.equal(line("other", "Find callers", { its }), "Helper: Find callers. 2 of 3 steps failed.");
+  assert.equal(line("other", "Find callers", { its, status: "failed" }), "Helper: Find callers. It failed.");
+  assert.equal(line("other", "", { its: its.slice(0, 1) }), "Helper");
 });
 
 test("a step's own line names files and tools the way people do", () => {
   assert.equal(line("other", "linear.get_issue"), "Linear: get issue");
   assert.equal(line("other", "Linear.getIssue"), "Linear: get issue");
+  assert.equal(line("other", "Find refresh callers"), "Find refresh callers");
+  assert.equal(line("other", ""), "Used a tool");
   assert.equal(line("edit", "/home/you/src/Settings.tsx", { status: "running" }), "Editing `Settings.tsx`");
   assert.equal(line("run", "npm test", { brief: { tests: { passed: 48, failed: 0 } } }), "Ran `npm test`. All 48 tests pass.");
   assert.equal(line("search", "x", { status: "failed" }), "Searched for `x`. It failed.");
-  const [, file] = stepLine({ id: "1", action: "read", subject: "/home/you/a.ts", status: "done" });
+  const [, file] = stepLine(placed("read", "/home/you/a.ts"));
   assert.deepEqual(file, { code: "a.ts", title: "/home/you/a.ts" });
 });
 

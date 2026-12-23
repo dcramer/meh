@@ -1,5 +1,5 @@
 import type { BackgroundTask, Block, Event, EventKind, FileChange, Id, Live, PrCard, PullRequest, ScreenRef, Sender, Sending, Step, SubthreadNow, Wait } from "./proto.ts";
-import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Going, type Result, type Turn, isFile, isGoing, isNews, isPage, isPicture, isRunning, isUnseen, lastWords, needsFix, standsAlone } from "./items.ts";
+import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Going, type Result, type Turn, isFile, isGoing, isNews, isPage, isPicture, isRunning, isUnseen, lastWords, needsFix, standsAlone, withItsOwn } from "./items.ts";
 import { introduction } from "./words.ts";
 
 export type Unsent = Pick<Sending, "goes_back" | "busy" | "waits" | "not_sent">;
@@ -50,7 +50,7 @@ const ARCHIVED: Record<string, string> = {
 };
 
 type Of<K extends Item["is"]> = { turn: Turn; item: ItemOf<K> };
-type Begun = { readonly turn: Turn; readonly group: ItemOf<"steps">; step: PlacedStep };
+type Begun = { readonly turn: Turn; readonly group: ItemOf<"steps">; readonly among: PlacedStep[]; step: PlacedStep };
 type Fresh = Item extends infer I ? (I extends Item ? Omit<I, "at" | "rev" | "workedMs"> : never) : never;
 
 const SAYS_NOTHING_OF_THE_TURN: ReadonlySet<Event["kind"]> = new Set([
@@ -70,6 +70,7 @@ export class Turns {
   news = 0;
   #changed = new Set<Turn>();
   #steps = new Map<string, Begun>();
+  #subjects = new Map<string, string>();
   #lastOf = new Map<string, Begun[]>();
   #behind = new Set<string>();
   #questions = new Map<Id, Of<"question">>();
@@ -137,7 +138,7 @@ export class Turns {
     const keys = "id" in event ? [`answer ${event.id}`, event.id, String(seq)] : [String(seq)];
     for (const turn of this.all.toReversed()) {
       for (const item of turn.items.toReversed()) {
-        const step = item.is === "steps" ? item.steps.find((one) => one.seq === seq) : undefined;
+        const step = item.is === "steps" ? withItsOwn(item.steps).find((one) => one.seq === seq) : undefined;
         if (step || (event.kind !== "step" && (keys.includes(item.key) || (event.kind === "suggested" && item.is === "suggestions" && item.all.some(({ id }) => id === event.id))))) return { turn, item, step: step?.id ?? null };
       }
     }
@@ -250,7 +251,7 @@ export class Turns {
       case "shown": {
         const turn = this.#working();
         this.#startClock(turn, at);
-        this.#standAlone(turn, place(event.content, seq), String(seq), event.by, at, false);
+        this.#standAlone(turn, place(event.content, seq), String(seq), event.by, at);
         break;
       }
       case "screen_used": {
@@ -584,7 +585,7 @@ export class Turns {
     const turn: Turn = {
       key: `turn ${key}`, rev: 0, items: [], state: "ahead", begun: false, leadCount: 0, workedMs: 0, workingSince: null,
       answer: null, plan: null, gallery: null, suggestions: null, end: null, quiet: false, sinceLastMs: null, files: new Map(), pr: null, card: null, passedPrOn: false,
-      stepGroups: new Map(), workGallery: null,
+      stepGroups: new Map(),
     };
     this.all.push(turn);
     for (const [id, { step }] of this.#steps) if (step.status !== "running") this.#steps.delete(id);
@@ -700,7 +701,7 @@ export class Turns {
 
   #settle({ turn, group, step }: Begun, isOver = turn.state === "paused" || turn.state === "done") {
     if (step.status !== "running") return;
-    const isBehind = group.helper !== null && this.#behind.has(group.helper);
+    const isBehind = step.helper !== undefined && this.#behind.has(step.helper);
     const isCutOff = !isBehind && (isOver || step.cutOff === true);
     if (isRunning(step) !== isCutOff) return;
     if (isCutOff) step.cutOff = true;
@@ -772,20 +773,22 @@ export class Turns {
     const known = this.#begun(event, now);
     const began = known ? known.step.began : event.status === "running" ? at : null;
     const took = event.status === "running" || began === null ? null : at - began;
-    const step: PlacedStep = { ...what, seq, began, took };
+    const lifted = place(event.result ?? [], seq).filter(({ block }) => standsAlone(block));
+    const pictures = lifted.filter(({ block }) => isPicture(block)).map((placed) => ({ ...placed, key: `${event.id}/${placed.ref.index}`, by: what }));
+    const step: PlacedStep = { ...what, seq, began, took, pictures, its: known?.step.its ?? [] };
     const begun = known ?? this.#begin(step, now, at);
     const { turn, group } = begun;
     if (known) {
       count(turn, known.step, -1);
-      group.steps[group.steps.lastIndexOf(known.step)] = step;
+      known.among[known.among.lastIndexOf(known.step)] = step;
       known.step = step;
     }
     count(turn, step, 1);
     this.#startClock(turn, at);
     this.#settle(begun);
     this.#touch(turn, group);
-    const lifted = place(event.result ?? [], seq).filter(({ block }) => standsAlone(block));
-    if (lifted.length) this.#standAlone(now, lifted, event.id, step, at, true);
+    const cards = lifted.filter(({ block }) => !isPicture(block));
+    if (cards.length) this.#standAlone(now, cards, event.id, what, at);
   }
 
   #begun({ id, status, helper }: Step, now: Turn): Begun | undefined {
@@ -796,19 +799,28 @@ export class Turns {
 
   #begin(step: PlacedStep, turn: Turn, at: number): Begun {
     const helper = step.helper ?? null;
-    let group = turn.stepGroups.get(helper);
-    if (!group) {
-      group = this.#push(turn, { key: String(step.seq), is: "steps", helper, steps: [] }, at).item;
-      turn.stepGroups.set(helper, group);
-    }
-    group.steps.push(step);
-    const begun = { turn, group, step };
+    const { group, among } = this.#placeFor(helper, turn, String(step.seq), at);
+    among.push(step);
+    const begun = { turn, group, among, step };
     this.#steps.set(step.id, begun);
+    this.#subjects.set(step.id, step.subject);
     if (helper !== null) this.#lastOf.set(helper, [...(this.#lastOf.get(helper) ?? []), begun].slice(-LATEST_STEPS));
     return begun;
   }
 
-  #standAlone(turn: Turn, content: Placed[], from: string, by: Step | string, at: number, isWork: boolean) {
+  #placeFor(helper: string | null, turn: Turn, key: string, at: number): { group: ItemOf<"steps">; among: PlacedStep[] } {
+    const starter = helper === null ? undefined : this.#steps.get(helper);
+    if (starter?.turn === turn) return { group: starter.group, among: starter.step.its };
+    let group = turn.stepGroups.get(helper);
+    if (!group) {
+      const name = (helper !== null && this.#subjects.get(helper)) || "";
+      group = this.#push(turn, { key, is: "steps", helper, name, steps: [] }, at).item;
+      turn.stepGroups.set(helper, group);
+    }
+    return { group, among: group.steps };
+  }
+
+  #standAlone(turn: Turn, content: Placed[], from: string, by: Step | string, at: number) {
     for (const placed of content) {
       const key = `${from}/${placed.ref.index}`;
       if (!isPicture(placed.block)) {
@@ -821,10 +833,9 @@ export class Turns {
         continue;
       }
       const gallery = turn.items.find((item): item is ItemOf<"gallery"> => item.is === "gallery" && item.pictures.some((one) => one.key === key))
-        ?? (isWork ? turn.workGallery : turn.gallery)
-        ?? this.#push(turn, { key: `${key} gallery`, is: "gallery", pictures: [], isWork }, at).item;
-      if (isWork) turn.workGallery = gallery;
-      else turn.gallery = gallery;
+        ?? turn.gallery
+        ?? this.#push(turn, { key: `${key} gallery`, is: "gallery", pictures: [] }, at).item;
+      turn.gallery = gallery;
       const picture = { ...placed, key, by };
       const known = gallery.pictures.findIndex((one) => one.key === key);
       if (known < 0) gallery.pictures.push(picture);
@@ -861,7 +872,6 @@ export class Turns {
 
   #endStepGroups(turn: Turn) {
     turn.stepGroups.clear();
-    turn.workGallery = null;
   }
 
   #said(id: Id): Of<"said"> | null {

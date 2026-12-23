@@ -37,7 +37,7 @@ test("a running step's time doesn't move the page", async () => {
     const append = (event, at_ms) => meh.hear({ tell: "append", event: { seq: ++seq, at_ms, ...event }, summary: { ...summary, seq } });
     const height = async () => {
       await new Promise(requestAnimationFrame);
-      const line = document.querySelector(".now-line");
+      const line = document.querySelector(".steps > .now > .step-line");
       return [line.querySelector(".took").textContent !== "", line.getBoundingClientRect().height];
     };
     const step = (id) => ({ kind: "step", id, action: "edit", subject: "/home/you/src/guard.rs", status: "running" });

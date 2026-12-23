@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type Item, type Turn, isRunning, isUnseen, lead, runningNow, stretches } from "../src/items.ts";
+import { type Item, type Turn, isRunning, isUnseen, lead, picturesIn, runningNow, stretches, withItsOwn } from "../src/items.ts";
 import type { BackgroundTask, Block, Event, EventKind } from "../src/proto.ts";
 import { Turns } from "../src/turns.ts";
-import { made, status, stepsSentence, worked } from "../src/words.ts";
+import { made, status, stepLine, worked } from "../src/words.ts";
 import { MINUTE, failed, finished, interrupted, queued, delivered, replied, said, started, you } from "./log-of.ts";
 
 const HISTORIES = 1000;
@@ -35,15 +35,18 @@ function history(seed: number): Event[] {
   const asked: string[] = [];
   const secrets: string[] = [];
   const suggested: string[] = [];
+  const starters: string[] = [];
   let behind: BackgroundTask[] = [];
   let made = 0;
   const id = (what: string) => `${what}${++made}`;
   const tasks = (): EventKind => ({ kind: "background", tasks: behind });
+  const helpers = () => ["a", "b", ...starters];
   const take = (from: string[]) => from.splice(below(from.length), 1)[0];
 
   const begins = (helper?: string): EventKind => {
     const its: Its = { kind: "step", id: id("step"), action: "edit", subject: "a.ts", status: "running", ...(helper && { helper }), ...(!below(3) && { files: [{ path: `${below(3)}.ts`, added: 1 + below(9), removed: 0 }] }) };
     open.set(its.id, its);
+    if (starters.length < 2) starters.push(its.id);
     return its;
   };
   const ends = (): EventKind | undefined => {
@@ -62,11 +65,11 @@ function history(seed: number): Event[] {
     () => started, () => started, () => started,
     () => finished, () => finished, () => failed, () => interrupted,
     () => begins(), () => begins(),
-    () => begins(one(behind)?.helper), () => begins(one(["a", "b", "c"])),
+    () => begins(one(behind)?.helper), () => begins(one(helpers())),
     ends, ends, ends, ends,
     () => ({ kind: "step", id: id("step"), action: "read", subject: "a.ts", status: "done" }),
     () => {
-      behind = ["a", "b", "c"].filter(() => below(2)).map((helper) => ({ id: `task ${helper}`, subject: helper, helper }));
+      behind = helpers().filter(() => below(2)).map((helper) => ({ id: `task ${helper}`, subject: helper, helper }));
       return tasks();
     },
     () => you(id("message")),
@@ -152,15 +155,18 @@ function drawn(turn: Turn) {
 
 const looks = (turns: Turns) => turns.all.map((turn) => drawn(turn).look);
 
-const stepsOf = (turn: Turn) => turn.items.flatMap((item) => (item.is === "steps" ? item.steps : []));
+const stepsOf = (turn: Turn) => turn.items.flatMap((item) => (item.is === "steps" ? withItsOwn(item.steps) : []));
 
 function draws(turns: Turns, background: readonly BackgroundTask[]) {
   for (const { helper } of background) if (helper !== undefined) turns.latestOf(helper);
   for (const turn of turns.all) {
     const now = runningNow(turn);
     status(turn, { trouble: "", isAway: false }, now?.steps[0]);
-    if (now) stepsSentence(now.steps, now.helper);
-    for (const stretch of stretches(turn)) worked(stretch, turn, 0);
+    stepsOf(turn).forEach(stepLine);
+    for (const stretch of stretches(turn)) {
+      worked(stretch, turn, 0);
+      picturesIn(stretch);
+    }
     lead(turn);
     made(turn);
     isUnseen(turn);

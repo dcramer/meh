@@ -440,12 +440,18 @@ function put(events: Event[], fold: HTMLElement | null = null): boolean {
 function setTrouble(trouble = "") {
   if (mood.trouble === trouble) return;
   mood.trouble = trouble;
-  conversation.tick(clock());
+  moodChanged();
+}
+
+function moodChanged() {
+  scroll.resize(() => conversation.tick(clock()));
 }
 
 function setAway() {
+  const was = mood.isAway;
   mood.isAway = summary!.away_since_ms !== null;
   stopClock(summary!.away_since_ms);
+  if (mood.isAway !== was) moodChanged();
   root.toggleAttribute("data-away", mood.isAway);
 }
 

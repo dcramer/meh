@@ -41,10 +41,12 @@ test("two hundred steps move nothing you're reading under a gallery that grows, 
       }
       if (one.event?.kind === "step") {
         const isOpen = [...turn.querySelectorAll(".fold .act")].at(-1).getAttribute("aria-expanded") === "true";
-        const now = isOpen ? line.querySelector(".act:enabled") : !/^(Thinking|Writing)/.test(line.innerText);
+        const now = isOpen ? !line : !/^(Thinking|Writing)/.test(line.innerText);
         if (one.event.status === "running") { steps++; if (!now) wrong.push(what + " isn't the line at the end"); }
         else if (now) wrong.push(what + " is still at the end");
-        if (line !== turn.lastElementChild) wrong.push(what + " has something under the line at the end");
+        const last = isOpen && now ? turn.querySelector(".steps:last-child > li:last-child.now") : line;
+        const end = [...turn.children].filter((node) => !isOpen || !node.querySelector(".plan")).at(-1);
+        if (!last || !end.contains(last)) wrong.push(what + " has something under the line at the end");
       }
 
       if (reading) {

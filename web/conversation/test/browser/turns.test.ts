@@ -12,6 +12,7 @@ const host = hostForTests();
 const button = (words: string) => `[...document.querySelectorAll("button")].find((b) => (b.textContent || b.title).endsWith(${JSON.stringify(words)}))`;
 
 const unfold = `document.querySelectorAll(".turn:last-child .fold .act:enabled").forEach((button) => button.click());`;
+const goingOn = `[...document.querySelectorAll(".steps > .now > .step-line")].at(-1)`;
 const usage = { input: 0, output: 0, cache_read: 0, cache_write: 0 };
 const finished: EventKind = { kind: "turn_finished", outcome: "finished", usage };
 const said = (id: string, text: string): EventKind => ({ kind: "agent_message", id, content: [{ type: "text", text }] });
@@ -43,7 +44,7 @@ test("while it works you see quietly what it said, what it does now and how much
   assert.equal(await tab.run("return document.querySelector('.made').innerText.replace(/\\s+/g, ' ')"), "login.ts +24 −2 Open changes");
   const top = await tab.run<number>("window.line = document.querySelector('.fold .act'); return line.getBoundingClientRect().top");
   await tab.run(`line.click(); ${frame}`);
-  assert.equal(await shown("Edited login.ts"), true);
+  assert.equal(await tab.run("return document.querySelector('.log').textContent.includes('Edited login.ts +24 −2')"), true);
   assert.deepEqual(await tab.run("return [line.isConnected, line.getAttribute('aria-expanded')]"), [true, "true"]);
   assert.ok(Math.abs((await tab.run<number>("return line.getBoundingClientRect().top")) - top) < 1);
 });
@@ -109,13 +110,14 @@ test("a plan that moves doesn't move what you're reading", async () => {
 
 test("what's running opens to its command, and closes like any other step", async () => {
   const { tab } = await host.open("running");
-  assert.equal(await tab.run("return document.querySelector('.now-line .act').disabled"), true);
-  await tab.run(`${unfold} ${frame}`);
-  assert.match(await tab.run("return document.querySelector('.now-line').innerText.replace(/\\s+/g, ' ')"), /^Running npm test -- login \d\ds ?$/);
-  await tab.run(`document.querySelector(".now-line .act").click(); ${frame}`);
-  assert.match(await tab.run("return document.querySelector('.output .code').textContent"), /^\$ npm test -- login/);
   assert.equal(await tab.run("return document.querySelector('.now-line').innerText"), "Running a command.");
-  await tab.run(`[...document.querySelectorAll(".did .step-line")].findLast((b) => b.getAttribute("aria-expanded") === "true").click(); ${frame}`);
+  await tab.run(`${unfold} ${frame}`);
+  assert.equal(await tab.run("return document.querySelectorAll('.now-line').length"), 0, "it's in the list");
+  assert.match(await tab.run(`return ${goingOn}.innerText.replace(/\\s+/g, ' ').trim()`), /^Running npm test -- login \d\ds$/);
+  assert.equal(await tab.run(`return ${goingOn}.querySelector(".is-running").checkVisibility()`), true);
+  await tab.run(`${goingOn}.click(); ${frame}`);
+  assert.match(await tab.run("return document.querySelector('.output .code').textContent"), /^\$ npm test -- login/);
+  await tab.run(`${goingOn}.click(); ${frame}`);
   assert.equal(await tab.run("return document.querySelectorAll('.output').length"), 0);
 });
 
@@ -148,7 +150,7 @@ test("output you opened stays when its command ends, until you close all the wor
   const tell = teller(tab, scene);
   const outputs = () => tab.run<number>("return document.querySelectorAll('.output').length");
   await tab.run(`${unfold} ${frame}`);
-  await tab.run(`document.querySelector(".now-line .act").click(); ${frame}`);
+  await tab.run(`${goingOn}.click(); ${frame}`);
   await tell({ kind: "step", id: "s2", action: "run", subject: "npm test -- login", status: "done" });
   await tell(said("m9", "The limiter is in."));
   await tell(finished);
@@ -161,13 +163,42 @@ test("output you opened stays when its command ends, until you close all the wor
 test("a helper's work is what it does now, unless the agent does something itself", async () => {
   const { tab, scene } = await host.open("running");
   const tell = teller(tab, scene);
-  const now = () => tab.run<string>("return document.querySelector('.now-line .act > span').innerText");
-  await tell({ kind: "step", id: "h9", action: "read", subject: "src/limits.ts", status: "running", helper: "Find existing limits" });
+  const now = () => tab.run<string>("return document.querySelector('.now-line').innerText");
+  await tell({ kind: "step", id: "h9", action: "read", subject: "src/limits.ts", status: "running", helper: "h" });
   assert.equal(await now(), "Running a command.");
   await tell({ kind: "step", id: "s2", action: "run", subject: "npm test -- login", status: "done" });
   assert.equal(await now(), "A helper is reading a file.");
   await tab.run(`${unfold} ${frame}`);
-  assert.equal(await now(), "A helper, Find existing limits, reading limits.ts");
+  const lines = () => tab.run<string[]>(`return [...document.querySelectorAll(".turn:last-child .step-line .said")].map((line) => line.textContent.trim())`);
+  assert.equal((await lines())[0], "Helper: Find existing limits");
+  await tab.run(`${goingOn}.click(); ${frame}`);
+  assert.deepEqual((await lines()).slice(0, 5), ["Helper: Find existing limits", "Read limits.ts", "Read index.ts", "Searched for rateLimit", "Reading limits.ts"]);
+});
+
+test("while only a helper works, the end of the open list says so", async () => {
+  const { tab, scene } = await host.open("running");
+  const tell = teller(tab, scene);
+  await tab.run(`${unfold} ${frame}`);
+  await tell({ kind: "step", id: "h9", action: "read", subject: "src/limits.ts", status: "running", helper: "h" });
+  assert.equal(await tab.run("return document.querySelectorAll('.now-line').length"), 0);
+  await tell({ kind: "step", id: "s2", action: "run", subject: "npm test -- login", status: "done" });
+  assert.deepEqual(await tab.run("const last = document.querySelector('.turn:last-child').lastElementChild; return [last.innerText.trim(), last.matches('.now-line.inside')]"), ["A helper is reading a file.", true]);
+});
+
+test("a helper you opened in this turn stays open when you close an earlier one's work", async () => {
+  const { tab, scene } = await host.open("running");
+  const tell = teller(tab, scene);
+  const reads = (id: string) => tell({ kind: "step", id, action: "read", subject: `src/${id}.ts`, status: "done", helper: "h" });
+  await tell({ kind: "background", tasks: [{ id: "b", subject: "Find existing limits", helper: "h" }] });
+  await tell(said("m9", "The limiter is in."));
+  await tell(finished);
+  await tell({ kind: "user_message", id: "m10", device: "desk", content: [{ type: "text", text: "And signup?" }] });
+  await tell({ kind: "turn_started" });
+  await reads("a");
+  const first = `document.querySelector(".fold .act").click(); ${frame}`;
+  await tab.run(`${first} ${unfold} ${frame} [...document.querySelectorAll(".turn:last-child .step-line")].at(-1).click(); ${frame} ${first}`);
+  await reads("b");
+  assert.deepEqual(await tab.run(`return [...document.querySelectorAll(".turn:last-child .step-line")].map((line) => line.textContent.trim())`), ["Helper: Find existing limits", "Read a.ts", "Read b.ts"]);
 });
 
 const TEXT_EDGE = `
@@ -187,12 +218,12 @@ test("everything you read starts on one edge or behind a mark that does, and wha
     await tab.run(`${more} ${frame}`);
     const found = await tab.run<{ texts: Record<string, number>; grounds: Record<string, number[]>; buttons: number[] }>(`${TEXT_EDGE}
       const texts = {}, grounds = {};
-      for (const node of seen(".agent .md > p:not(:has(> code)), .act, .did > .step-line, .entry.line > :last-child, .agent .codebox, .card figcaption, .app figcaption")) {
-        if (node.textContent.trim()) texts[node.className + " " + node.textContent.trim().slice(0, 30)] = first(node) - (node.closest(".line:has(> .mark)") ? 22 : 0) - (node.closest(".codebox, .card, .app") ? 12 : 0);
+      for (const node of seen(".agent .md > p:not(:has(> code)), .act, .did > .steps > li > .step-line, .entry.line > :last-child, .agent .codebox, .card figcaption, .app figcaption")) {
+        if (node.textContent.trim()) texts[node.className + " " + node.textContent.trim().slice(0, 30)] = first(node) - (node.closest(".inside, .line:has(> .mark)") ? 22 : 0) - (node.closest(".codebox, .card, .app") ? 12 : 0);
       }
       for (const node of seen(".agent .codebox, .card, .app, .plan, .made > .pr, .did > .steps > li > .output > .code")) {
         const { left, right } = node.getBoundingClientRect();
-        grounds[node.className] = [Math.round(edge.left - left), Math.round(right - edge.right)];
+        grounds[node.className] = [Math.round(edge.left - left) + (node.closest(".inside") ? 22 : 0), Math.round(right - edge.right)];
       }
       const buttons = seen(".made > :not(.pr)").map((node) => Math.round(node.getBoundingClientRect().left - edge.left));
       return { texts, grounds, buttons };`);
@@ -205,12 +236,19 @@ test("everything you read starts on one edge or behind a mark that does, and wha
 
 test("a step's line stays one line when it's opened", async () => {
   const { tab } = await host.open("finished", { width: 560 });
-  await tab.run(`${unfold} document.querySelectorAll(".did > .step-line").forEach((b) => b.click()); ${frame}`);
+  await tab.run(`${unfold} ${frame}`);
   const row = `[...document.querySelectorAll(".steps .step-line")].find((b) => b.textContent.startsWith("Edited"))`;
   const height = `return Math.round(${row}.getBoundingClientRect().height * 100) / 100`;
   const before = await tab.run<number>(height);
   await tab.run(`${row}.click(); ${frame}`);
   assert.equal(await tab.run<number>(height), before);
+});
+
+test("the work is indented without marks, and what came after the answer isn't part of it", async () => {
+  const { tab } = await host.open("finished");
+  await tab.run(`${unfold} ${frame}`);
+  const lines = await tab.run<[string, boolean, boolean][]>(`return [...document.querySelectorAll(".turn:last-child > .line")].map((line) => [line.textContent.trim(), line.matches(".inside"), line.querySelector(".mark").checkVisibility()])`);
+  assert.deepEqual(lines, [["Started Write race test", true, false], ["Opened draft pull request #482.", false, true]]);
 });
 
 test("a pause is said once", async () => {
@@ -226,7 +264,7 @@ test("following along keeps to the end", async () => {
   for (let i = 0; i < 9; i++) await tell(said(`n${i}`, "One more thing to know about it."));
   assert.ok((await gap()) <= 1);
   await tab.run(`${unfold} ${frame} document.querySelector(".scroll").scrollTop = 1e6; ${atRest}`);
-  await tab.run(`document.querySelector(".now-line .act").click(); ${frame}`);
+  await tab.run(`${goingOn}.click(); ${frame}`);
   assert.ok((await gap()) <= 1);
 });
 
@@ -433,13 +471,11 @@ test("a timer that went off for nothing leaves nothing to see", async () => {
 test("a step opens to the end of what it printed, and all of it is a click away", async () => {
   const { tab } = await host.open("failure");
   await tab.run(`${unfold} ${frame}`);
-  await tab.run(`document.querySelector(".step-line").click(); ${frame}`);
-  assert.equal(await tab.run("return document.querySelectorAll('.output').length"), 0);
   await tab.run(`[...document.querySelectorAll(".steps .step-line")].find((b) => b.textContent.includes("bun test")).click(); ${frame}`);
   const lines = () => tab.run<string[]>("return document.querySelector('.output .code').textContent.split('\\n')");
   const some = await lines();
   assert.deepEqual([some[0], some.length, some.at(-1)], ["$ bun test", 21, `test/build.test.ts: Cannot find module "sharp"`]);
-  assert.equal(await tab.run("return document.querySelector('.output').parentElement.querySelector('.said').textContent"), "Ran bun test. It ended with exit code\u00a01.");
+  assert.equal(await tab.run("return document.querySelector('.output').parentElement.querySelector('.said').textContent"), "Ran bun testIt ended with exit code\u00a01.");
   await tab.run(`${button("Show all 61 lines")}.click(); ${frame}`);
   assert.equal((await lines()).length, 62);
 });
@@ -1190,16 +1226,57 @@ test("a page or phone an agent used has a card while it's live, and is with its 
   const { tab, scene } = await host.open("screens");
   const seen = (what: string) => tab.run<string[]>(`return [...document.querySelectorAll(${JSON.stringify(what)})].filter((one) => one.checkVisibility()).map((one) => one.innerText.replace(/\\s+/g, " ").trim())`);
   assert.deepEqual(await seen(".screen"), ["iPhone 18 Pro Live · iOS 27.3", "To-dos Live · localhost:3000"]);
-  assert.deepEqual(await seen(".tile, .used"), []);
+  assert.deepEqual(await seen(".used"), []);
   await tab.run("document.querySelector('.screen').click()");
   assert.deepEqual((await calls(tab)).map((call) => call.call === "openScreen" && call.screen), [{ by: "meh:ios-simulator", id: "phone" }]);
   await tab.run(`meh.hear({ tell: "screens", thread: ${JSON.stringify(scene.thread)}, open: [] }); ${frame}`);
-  assert.deepEqual(await seen(".screen, .used, .tile"), []);
+  assert.deepEqual(await seen(".screen, .used"), []);
   await tab.run(`document.querySelector(".fold .act").click(); ${atRest}`);
   assert.deepEqual(await seen(".used"), ["Used iPhone 18 Pro · iOS 27.3", "Used Swipe actions, explained · example.com/a/rather/long/address/that/does/not/fit", "Used To-dos · localhost:3000"]);
   assert.equal((await seen(".tile")).length, 5);
   await tab.run(`[...document.querySelectorAll(".used")].at(-1).parentElement.querySelector(".tile").click(); ${atRest}`);
   assert.equal(await tab.run("return document.querySelector('.viewer').open"), true);
+});
+
+test("pictures the agent opened are small on the line that's closed, and below their steps once it's open", async () => {
+  const { tab } = await host.open("looked");
+  const folds = () => tab.run<number[]>(`${atRest} return [...document.querySelectorAll(".fold")].map((fold) => fold.querySelectorAll(".tile").length)`);
+  assert.deepEqual(await folds(), [3, 1]);
+  await tab.run(`document.querySelectorAll(".fold .tile")[1].click(); ${atRest}`);
+  assert.deepEqual(await tab.run(`return [document.querySelector(".viewer").open, document.querySelector(".viewer-strip [aria-current=true]").getAttribute("aria-label"), document.querySelector(".fold .act").getAttribute("aria-expanded")]`), [true, "settings-2.png", "false"]);
+  await tab.run(`document.querySelector(".viewer").close(); document.querySelectorAll(".fold .act").forEach((b) => b.click()); ${atRest}`);
+  assert.deepEqual(await folds(), [0, 0]);
+  const rows = await tab.run<[string, number, number][]>(`return [...document.querySelectorAll(".steps > .gallery")].map((row) => [row.previousElementSibling.textContent.trim(), row.querySelectorAll(".tile").length, row.querySelector(".tile").offsetHeight])`);
+  assert.deepEqual(rows, [["Read running-1000.png", 3, 48], ["Read long-1000.png", 1, 48]]);
+});
+
+test("the closed line has the newest pictures as soon as the agent opens them, and how many more there are", async () => {
+  const { tab, scene } = await host.open("running");
+  const tell = teller(tab, scene);
+  const line = () => tab.run<[string[], string]>(`return [[...document.querySelectorAll(".fold .tile")].map((tile) => tile.getAttribute("aria-label") ?? tile.title), document.querySelector(".glimpses").textContent]`);
+  const height = () => tab.run<number>("return document.querySelector('.fold').offsetHeight");
+  const before = await height();
+  assert.deepEqual(await line(), [[], ""]);
+  for (let i = 0; i < 4; i++) await tell({ kind: "step", id: `look${i}`, action: "read", subject: `${i}.png`, status: "done", result: [shot(i)] });
+  await tab.run("window.third = document.querySelectorAll('.fold .tile')[2]");
+  for (let i = 4; i < 6; i++) await tell({ kind: "step", id: `look${i}`, action: "read", subject: `${i}.png`, status: "done", result: [shot(i)] });
+  assert.deepEqual(await line(), [[3, 4, 5, 6].map((n) => `Look at settings-${n}.png`), "+2"]);
+  assert.equal(await height(), before);
+  assert.deepEqual(await tab.run("return [...document.querySelectorAll('.fold .tile')].map((tile) => tile.offsetWidth)"), [33, 33, 33, 33]);
+  assert.equal(await tab.run("return third === document.querySelector('.fold .tile')"), true, "the ones that stay aren't drawn again");
+  await tell(said("m9", "The limiter is in."));
+  await tell(finished);
+  assert.equal((await line())[1], "+2");
+  for (const platform of ["desktop", "mobile"] as const) {
+    const { tab: narrow, scene: its } = await host.open("running", { platform, width: 320 });
+    const tellIt = teller(narrow, its);
+    for (let i = 0; i < 7; i++) await tellIt({ kind: "step", id: `look${i}`, action: "read", subject: `${i}.png`, status: "done", result: [shot(i)] });
+    await tellIt(said("m9", "The limiter is in."));
+    await tellIt(finished);
+    const off = await narrow.run<number[]>(`${atRest} const all = document.querySelector(".glimpses"), box = all.getBoundingClientRect();
+      return [...all.children].map((one) => one.getBoundingClientRect()).filter((one) => one.width < 12 || one.right > box.right + 0.5 || one.top > box.top + 8).map((one) => one.right - box.right)`);
+    assert.deepEqual(off, [], platform);
+  }
 });
 
 test("pictures take their place before they arrive, and a click looks at them", async () => {
@@ -1467,13 +1544,13 @@ test("what runs is marked alike, and what runs beside the agent is right below",
   assert.equal(new Set(marks).size, 1, marks.join("\n"));
   const flashes = await tab.run<string[]>(`return [".now-line", ".task", ".plan"].filter((all) => document.querySelector(all + " .icon.is-running"))`);
   assert.deepEqual(flashes, [".now-line"]);
-  const apart = await tab.run<number>(`const at = (all) => document.querySelector(all).getBoundingClientRect(); return at(".going").top - at(".now-line .act").bottom`);
+  const apart = await tab.run<number>(`const at = (all) => document.querySelector(all).getBoundingClientRect(); return at(".going").top - at(".now-line .says").bottom`);
   assert.ok(apart >= 10 && apart <= 16, `${apart}`);
   const rows = await tab.run<number[]>(`return [...document.querySelectorAll(".plan li")].map((row) => row.getBoundingClientRect().height)`);
   assert.ok(rows.every((height) => height === 20), `${rows}`);
 });
 
-test("a step by itself has its time beside it, and steps in a list have theirs in a column", async () => {
+test("a step's time is right beside it", async () => {
   const { tab, scene } = await host.open("running");
   const tell = teller(tab, scene);
   await tell({ kind: "agent_message", id: "m8", content: [{ type: "text", text: "One more." }] });
@@ -1994,7 +2071,7 @@ test("what a step printed is asked for when it opens, once, and can be asked for
   const wanted = () => tab.run<number[]>("return posted.filter((m) => m.call === 'needStep').map((m) => m.seq)");
   const step = `[...document.querySelectorAll(".steps .step-line")].find((b) => b.textContent.includes("bun test"))`;
   const output = () => tab.run<string>("return document.querySelector('.output').textContent");
-  await tab.run(`${unfold} ${frame} document.querySelector(".step-line").click(); ${frame}`);
+  await tab.run(`${unfold} ${frame}`);
   assert.deepEqual(await wanted(), []);
   await tab.run(`window.kept = steps; window.steps = {}; ${step}.click(); ${frame}`);
   assert.match(await output(), /^\$ bun test.*Couldn't load this\. Try again$/s);

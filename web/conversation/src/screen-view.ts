@@ -1,6 +1,6 @@
 import { address, cardThatOpens } from "./cards.ts";
 import { el, patch } from "./dom.ts";
-import { Tiles } from "./gallery.ts";
+import { TALLEST_IN_WORK_PX, Tiles } from "./gallery.ts";
 import { type ItemView, type ViewContext, row } from "./item-view.ts";
 import type { Item, ItemOf } from "./items.ts";
 
@@ -17,7 +17,7 @@ export class ScreenView implements ItemView {
 
   constructor(item: ItemOf<"screen">, context: ViewContext) {
     this.#item = item;
-    this.#tiles = new Tiles(context);
+    this.#tiles = new Tiles(context, undefined, TALLEST_IN_WORK_PX);
     this.#picture.alt = "";
     this.#picture.decoding = "async";
     this.#picture.onerror = () => { this.#picture.hidden = true; };

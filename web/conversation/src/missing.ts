@@ -49,9 +49,11 @@ export function drawCleared(what: string, kind: Extract<IconName, "noPicture" | 
   return el("p", { class: "gone" }, icon(kind), el("span", {}, `${what} cleared`));
 }
 
+export const whenBack = (node: HTMLElement, again: () => void) => void waiting.set(node, again);
+
 export function drawNotNow(again: () => void): (Node | string)[] {
   const why = whyNot();
-  waiting.set(why, again);
+  whenBack(why, again);
   return [why, " ", el("button", { class: "link", onclick: () => {
     waiting.delete(why);
     again();
