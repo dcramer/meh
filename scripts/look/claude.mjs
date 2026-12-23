@@ -361,6 +361,10 @@ async function turn(run, words, handover) {
       }
       return end();
     }
+    if (what === 'busy') {
+      for (let at = 1; at <= 900; at++) await step('Read', { file_path: `part-${at}.py` }, 'x = 1\n', 200);
+      return end();
+    }
     if (what === 'links') {
       await say(links(folders.get(run)));
       return end();

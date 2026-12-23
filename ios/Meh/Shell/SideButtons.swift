@@ -98,11 +98,7 @@ struct SideButtons: View {
             .named("Pull request")
         }
         Menu {
-            if let pr, !hasPullRequest, pr.each.count == 1, let one = pr.each.first {
-                Button { gateway.open(one) } label: { Label(one.says, image: one.icon) }
-                Divider()
-            }
-            ThreadMenu(thread: thread)
+            ThreadMenu(thread: thread, hasOnlyPull: !hasPullRequest)
         } label: {
             Slot(icon: "ellipsis", colour: look.quiet)
         }

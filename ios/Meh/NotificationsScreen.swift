@@ -19,13 +19,13 @@ struct NotificationLine: Codable, Identifiable, Hashable, Sendable {
     let aloud: String
 }
 
-struct NotificationDay: Codable, Identifiable, Sendable {
+struct NotificationDay: Codable, Identifiable, Equatable, Sendable {
     let name: String
     let lines: [NotificationLine]
     var id: String { name }
 }
 
-struct NotificationHistory: Codable, Sendable {
+struct NotificationHistory: Codable, Equatable, Sendable {
     let days: [NotificationDay]
     let complete: Bool
     let canClear: Bool

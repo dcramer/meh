@@ -36,7 +36,7 @@ struct SidebarRow: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
-struct SidebarSection: Codable, Identifiable, Sendable {
+struct SidebarSection: Codable, Identifiable, Equatable, Sendable {
     let id: String
     let name: String
     let group: String
@@ -68,7 +68,7 @@ extension Gateway {
     }
 }
 
-struct ThreadInfo: Codable, Sendable {
+struct ThreadInfo: Codable, Equatable, Sendable {
     let title: String
     let project: String
     let projectName: String
@@ -102,12 +102,12 @@ struct ThreadInfo: Codable, Sendable {
     }
 }
 
-struct Marks: Codable, Sendable {
+struct Marks: Codable, Equatable, Sendable {
     let `do`: String
     let words: String
 }
 
-struct Question: Codable, Sendable {
+struct Question: Codable, Equatable, Sendable {
     let title: String
     let text: String
     let button: String
@@ -118,7 +118,7 @@ struct ProjectInfo: Codable, Identifiable, Hashable, Sendable {
     let name: String
 }
 
-struct DeviceInfo: Codable, Identifiable, Sendable {
+struct DeviceInfo: Codable, Identifiable, Equatable, Sendable {
     let id: String
     let name: String
     let icon: String

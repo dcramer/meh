@@ -2,69 +2,132 @@ import SwiftUI
 
 struct ThreadMenu: View {
     let thread: String
+    var hasOnlyPull = false
+    @Environment(Gateway.self) private var gateway
+    @Environment(\.openProfile) private var openProfile
+
+    var body: some View {
+        if let info = gateway.threads[thread] {
+            let canOpen = openProfile != nil && gateway.profiles.contains { $0.id == info.profile }
+            ThreadChoices(
+                thread: thread,
+                shows: ThreadChoices.Shown(
+                    info, hasOnlyPull: hasOnlyPull, model: gateway.models[thread], canOpenProfile: canOpen)
+            )
+            .equatable()
+        }
+    }
+}
+
+private struct ThreadChoices: View, Equatable {
+    struct Model: Equatable, Sendable {
+        let name: String
+        let says: String
+    }
+
+    struct Shown: Equatable, Sendable {
+        let onlyPull: PullRequest?
+        let pulls: PullRequests?
+        let canStop: Bool
+        let pinned: Bool
+        let marks: Marks?
+        let profile: String
+        let profileName: String?
+        let profileIcon: String?
+        let canOpenProfile: Bool
+        let model: Model?
+        let modelName: String
+        let archived: Bool
+        let asksToArchive: Bool
+
+        init(_ info: ThreadInfo, hasOnlyPull: Bool, model: ChoiceList?, canOpenProfile: Bool) {
+            let each = info.pr?.each ?? []
+            onlyPull = hasOnlyPull && each.count == 1 ? each.first : nil
+            pulls = each.count > 1 ? info.pr : nil
+            canStop = info.stoppable
+            pinned = info.pinned
+            marks = info.marks
+            profile = info.profile
+            profileName = info.profileName
+            profileIcon = info.profileIcon
+            self.canOpenProfile = canOpenProfile
+            self.model = model.map { Model(name: $0.name, says: $0.says) }
+            modelName = info.modelName
+            archived = info.archived
+            asksToArchive = info.asksToArchive != nil
+        }
+    }
+
+    let thread: String
+    let shows: Shown
     @Environment(Gateway.self) private var gateway
     @Environment(Acts.self) private var acts
     @Environment(Choosing.self) private var choosing
     @Environment(\.openProfile) private var openProfile
 
+    nonisolated static func == (one: Self, other: Self) -> Bool {
+        one.thread == other.thread && one.shows == other.shows
+    }
+
     var body: some View {
-        if let info = gateway.threads[thread] {
-            if let pr = info.pr, pr.each.count > 1 {
-                PullRequestChoices(pr: pr)
-                Divider()
-            }
-            if info.stoppable {
-                Button("Stop") { acts.stop(thread) }
-                    .named("Stop")
-            }
-            Button(info.pinned ? "Unpin" : "Pin") { acts.pin(thread, !info.pinned) }
-                .named(info.pinned ? "Unpin" : "Pin")
-            if let marks = info.marks {
-                Button(marks.words) { acts.mark(thread, marks) }
-                    .named(marks.words)
-            }
-            Button("Rename") { acts.askToRename(thread) }
-                .named("Rename")
-            if info.profileName != nil || gateway.models[thread] != nil || !info.modelName.isEmpty {
-                Divider()
-            }
-            if let name = info.profileName {
-                let canOpen = openProfile != nil && gateway.profiles.contains { $0.id == info.profile }
-                Button {
-                    openProfile?(info.profile)
-                } label: {
-                    Text("Profile")
-                    Text(name)
-                    if let icon = info.profileIcon { Drawings.shared.image(icon) }
-                }
-                .disabled(!canOpen)
-                .named("Profile")
-            }
-            if let model = gateway.models[thread] {
-                Button {
-                    choosing.openModel(of: thread)
-                } label: {
-                    Text(model.name)
-                    Text(model.says)
-                }
-                .named(model.name)
-            } else if !info.modelName.isEmpty {
-                Button {} label: {
-                    Text("Model")
-                    Text(info.modelName)
-                }
-                .disabled(true)
-                .named("Model")
-            }
+        if let pull = shows.onlyPull {
+            Button { gateway.open(pull) } label: { Label(pull.says, image: pull.icon) }
             Divider()
-            if info.archived {
-                Button("Restore") { acts.restore(thread) }
-                    .named("Restore")
-            } else {
-                let archive = info.asksToArchive == nil ? "Archive" : "Archive…"
-                Button(archive) { acts.askToArchive(thread) }
-                    .named(archive)
+        }
+        if let pulls = shows.pulls {
+            PullRequestChoices(pr: pulls)
+            Divider()
+        }
+        if shows.canStop {
+            Button("Stop") { acts.stop(thread) }
+                .named("Stop")
+        }
+        Button(shows.pinned ? "Unpin" : "Pin") { acts.pin(thread, !shows.pinned) }
+            .named(shows.pinned ? "Unpin" : "Pin")
+        if let marks = shows.marks {
+            Button(marks.words) { acts.mark(thread, marks) }
+                .named(marks.words)
+        }
+        Button("Rename") { acts.askToRename(thread) }
+            .named("Rename")
+        if shows.profileName != nil || shows.model != nil || !shows.modelName.isEmpty {
+            Divider()
+        }
+        if let name = shows.profileName {
+            Button {
+                openProfile?(shows.profile)
+            } label: {
+                Text("Profile")
+                Text(name)
+                if let icon = shows.profileIcon { Drawings.shared.image(icon) }
             }
+            .disabled(!shows.canOpenProfile)
+            .named("Profile")
+        }
+        if let model = shows.model {
+            Button {
+                choosing.openModel(of: thread)
+            } label: {
+                Text(model.name)
+                Text(model.says)
+            }
+            .named(model.name)
+        } else if !shows.modelName.isEmpty {
+            Button {} label: {
+                Text("Model")
+                Text(shows.modelName)
+            }
+            .disabled(true)
+            .named("Model")
+        }
+        Divider()
+        if shows.archived {
+            Button("Restore") { acts.restore(thread) }
+                .named("Restore")
+        } else {
+            let archive = shows.asksToArchive ? "Archive…" : "Archive"
+            Button(archive) { acts.askToArchive(thread) }
+                .named(archive)
         }
     }
 }

@@ -241,6 +241,23 @@ final class ThreadTests: PhoneTests {
         XCTAssertTrue(phone.named("Settings").isHittable, "archiving the open thread closed the list")
     }
 
+    func testAMenuTakesATapWhileThreadsWork() {
+        let starts = Phone(paired: true)
+        starts.start("busy: explain calc")
+        starts.app.terminate()
+        let phone = Phone(paired: true)
+        phone.openThread("Explain what calc does")
+        for name in ["Pin", "Unpin"] {
+            phone.tap("More")
+            phone.tap(name)
+            phone.leaves(phone.named(name), "the menu, once it's told to \(name),")
+        }
+        phone.showSidebar()
+        phone.see(phone.row("Busy: explain calc"), "the row of what works").press(forDuration: 1)
+        phone.tap("Stop")
+        phone.leaves(phone.named("Stop"), "its menu, once it's told to stop,")
+    }
+
     func testArchivingWhatRunsAsksFirst() {
         let phone = Phone(paired: true)
         phone.start("slow: port calc to Go")
