@@ -136,7 +136,7 @@ impl Starting {
         let profile = self.start.profile.filter(|_| self.start.picked.profile);
         let chats = recent::chats(index, profile);
         let is_chat = state.is_for_chats(project);
-        let chat = chats.map(|id| row(id, compose::CHAT.to_owned(), is_chat));
+        let chat = chats.map(|id| row(id, compose::starts_in(index, id), is_chat));
         let real = compose::projects(index).into_iter();
         let real = real.map(|its| row(its.id, its.name, its.id == project));
         let rows: Vec<_> = chat.into_iter().chain(real).collect();

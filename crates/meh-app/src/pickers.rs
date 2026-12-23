@@ -45,10 +45,10 @@ impl Shell {
         };
         let index = &self.hub.read(cx).index;
         let is_chat = chosen.is_some_and(|project| index.state.is_for_chats(project));
-        let chat = index.state.chats().next().map(|_| Line {
-            icon: Some("message-circle"),
+        let chat = index.state.chats().next().map(|id| Line {
+            icon: Some(meh_client::project_icon(index, id)),
             on: is_chat,
-            ..Line::new(compose::CHAT, |shell, window, cx| {
+            ..Line::new(compose::starts_in(index, id), |shell, window, cx| {
                 shell.new_chat(window, cx)
             })
         });
