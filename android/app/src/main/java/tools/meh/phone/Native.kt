@@ -25,6 +25,7 @@ object Native {
     fun credits(asked: JSONObject) = JSONObject(checkNotNull(credited(asked.toString().encodeToByteArray())).decodeToString())
 
     external fun raiseFence(phone: Long): Int
+    external fun fence(phone: Long): Int
     external fun hear(phone: Long, samples: FloatArray, samplesPerSecond: Int)
     private external fun open(home: ByteArray, listener: Listener): Long
     private external fun send(phone: Long, json: ByteArray)

@@ -3,6 +3,7 @@ import MehPhone
 import Network
 import Observation
 import Synchronization
+import UIKit
 
 enum RowState: String, Codable, Sendable {
     case needsYou = "needs_you"
@@ -455,6 +456,7 @@ final class Gateway {
         }
         speech.start(phone: phone, gateway: self)
         watchNetwork()
+        raiseFenceInFront()
         if phone == nil {
             standing = .offline("This \(Platform.device) couldn't start its connection.")
         }
@@ -700,8 +702,20 @@ final class Gateway {
         return Self.read(GlassDrawn.self, from: drawn)
     }
 
-    func raiseFence() -> NWEndpoint.Port {
-        phone.flatMap { NWEndpoint.Port(rawValue: meh_phone_raise_fence($0)) } ?? 9
+    var fence: NWEndpoint.Port {
+        phone.flatMap { NWEndpoint.Port(rawValue: meh_phone_fence($0)) } ?? 9
+    }
+
+    private func raiseFence() {
+        guard let phone else { return }
+        _ = meh_phone_raise_fence(phone)
+        for case let page as PageHost in pages.objectEnumerator()?.allObjects ?? [] { page.staysBehindTheFence() }
+    }
+
+    private func raiseFenceInFront() {
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.raiseFence() } }
     }
 
     private func send(_ what: [String: Any]) {

@@ -243,6 +243,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     }
 
     fun front() {
+        if (!delivery.present) raiseFence()
         delivery.front()
         ask("zone", "name" to TimeZone.getDefault().id, "is_24_hour" to DateFormat.is24HourFormat(context))
         notifications.sayIfAllowed()
@@ -264,7 +265,12 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         delivery.back()
     }
 
-    fun raiseFence() = Native.raiseFence(phone)
+    val fence get() = Native.fence(phone)
+
+    private fun raiseFence() {
+        val port = Native.raiseFence(phone)
+        if (runPages.isNotEmpty()) keepsBehind(port, context) {}
+    }
 
     fun ask(type: String, vararg pairs: Pair<String, Any?>) = ask(json("ask" to type, *pairs))
 

@@ -739,6 +739,11 @@ impl Phone {
         fence.port()
     }
 
+    pub fn fence(&self) -> u16 {
+        let fence = self.fence.lock().unwrap_or_else(PoisonError::into_inner);
+        fence.port()
+    }
+
     pub fn ask(&self, asked: &str) {
         match serde_json::from_str::<Asked>(asked) {
             Ok(asked) => drop(self.asks.send(asked)),
@@ -3333,6 +3338,16 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn asking_for_the_fence_leaves_it_where_it_is() {
+        let Trial { phone, .. } = trial();
+        let first = phone.fence();
+        assert_eq!(phone.fence(), first);
+        let raised = phone.raise_fence();
+        assert_ne!(raised, first);
+        assert_eq!(phone.fence(), raised);
     }
 
     #[test]

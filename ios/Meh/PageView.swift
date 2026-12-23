@@ -42,7 +42,7 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
         super.init()
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = store
-        raiseFence()
+        staysBehindTheFence()
         let controller = WKUserContentController()
         controller.addUserScript(
             WKUserScript(source: Self.bridge, injectionTime: .atDocumentStart, forMainFrameOnly: true))
@@ -71,8 +71,6 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
         #endif
         gateway.pages.setObject(self, forKey: of as NSString)
         if of.isEmpty { isTheConversation() }
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(raiseFence), name: UIApplication.willEnterForegroundNotification, object: nil)
         Task {
             await blockNumbers()
             webView?.load(URLRequest(url: Self.address))
@@ -115,8 +113,8 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
         }
     }
 
-    @objc private func raiseFence() {
-        var fence = ProxyConfiguration(httpCONNECTProxy: .hostPort(host: "127.0.0.1", port: gateway.raiseFence()))
+    func staysBehindTheFence() {
+        var fence = ProxyConfiguration(httpCONNECTProxy: .hostPort(host: "127.0.0.1", port: gateway.fence))
         fence.allowFailover = false
         store.proxyConfigurations = [fence]
     }

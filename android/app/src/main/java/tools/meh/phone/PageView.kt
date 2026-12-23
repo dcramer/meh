@@ -14,8 +14,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
 import androidx.webkit.WebMessageCompat
@@ -40,20 +38,21 @@ private const val lockdown = """
     }
 """
 
+fun keepsBehind(fence: Int, context: Context, then: () -> Unit) {
+    val port = fence.takeIf { it > 0 } ?: 9
+    val config = ProxyConfig.Builder().addProxyRule("http://127.0.0.1:$port").removeImplicitRules().build()
+    ProxyController.getInstance().setProxyOverride(config, context.mainExecutor, then)
+}
+
 @Composable
 fun PageView(gateway: Gateway, of: String = "", name: String = "Conversation") {
     val look = LocalLook.current
     val focus = LocalFocusManager.current
-    var page by remember { mutableStateOf<Conversation?>(null) }
-    LifecycleEventEffect(Lifecycle.Event.ON_START) { page?.fence() }
     AndroidView(
         modifier = Modifier.fillMaxSize(),
-        factory = { context -> Conversation(context, gateway, of, name) { focus.clearFocus() }.also { page = it } },
+        factory = { context -> Conversation(context, gateway, of, name) { focus.clearFocus() } },
         update = { it.setBackgroundColor(look.ink.toArgb()) },
-        onRelease = {
-            page = null
-            it.release()
-        }
+        onRelease = { it.release() }
     )
 }
 
@@ -66,7 +65,6 @@ private class Conversation(
     val touched: () -> Unit
 ) : WebView(context) {
     private val run: (String) -> Unit = { evaluateJavascript(it, null) }
-    private var started = false
     private var released = false
 
     init {
@@ -106,21 +104,9 @@ private class Conversation(
             }
             WebViewCompat.addDocumentStartJavaScript(this, lockdown, origins)
             gateway.runPages[of] = run
-            fence()
+            keepsBehind(gateway.fence, context) { if (!released) loadUrl(address) }
         } else {
             gateway.trouble = "Update Android System WebView to open this conversation."
-        }
-    }
-
-    fun fence() {
-        if (released || gateway.runPages[of] !== run || !WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) return
-        val port = gateway.raiseFence().takeIf { it > 0 } ?: 9
-        val config = ProxyConfig.Builder().addProxyRule("http://127.0.0.1:$port").removeImplicitRules().build()
-        ProxyController.getInstance().setProxyOverride(config, context.mainExecutor) {
-            if (!released && !started) {
-                started = true
-                loadUrl(address)
-            }
         }
     }
 

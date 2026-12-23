@@ -139,6 +139,15 @@ pub unsafe extern "C" fn meh_phone_raise_fence(phone: *const Phone) -> u16 {
     clippy::missing_safety_doc,
     reason = "the mobile apps call it, with what meh_phone_start gave it"
 )]
+pub unsafe extern "C" fn meh_phone_fence(phone: *const Phone) -> u16 {
+    unsafe { phone.as_ref() }.map_or(0, Phone::fence)
+}
+
+#[unsafe(no_mangle)]
+#[expect(
+    clippy::missing_safety_doc,
+    reason = "the mobile apps call it, with what meh_phone_start gave it"
+)]
 pub unsafe extern "C" fn meh_phone_speech(phone: *const Phone, asked: *const c_char) {
     let (Some(phone), Some(asked)) = (unsafe { phone.as_ref() }, text(asked)) else {
         return;

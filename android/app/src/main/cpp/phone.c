@@ -99,6 +99,10 @@ JNIEXPORT jint JNICALL Java_tools_meh_phone_Native_raiseFence(JNIEnv *env, jobje
     return meh_phone_raise_fence((Phone *)phone);
 }
 
+JNIEXPORT jint JNICALL Java_tools_meh_phone_Native_fence(JNIEnv *env, jobject self, jlong phone) {
+    return meh_phone_fence((Phone *)phone);
+}
+
 JNIEXPORT void JNICALL Java_tools_meh_phone_Native_send(
     JNIEnv *env, jobject self, jlong phone, jbyteArray json
 ) {
