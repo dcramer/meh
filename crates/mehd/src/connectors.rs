@@ -306,6 +306,8 @@ pub struct Learned {
     pub skills: Vec<Served>,
     #[serde(default)]
     pub has_more_skills: bool,
+    #[serde(default)]
+    pub gone_skills: BTreeSet<String>,
     looked_ms: u64,
     #[serde(default)]
     fresh_for_ms: Option<u64>,
@@ -341,6 +343,7 @@ impl Learned {
             tools: listed.tools,
             has_more_skills: found.has_more(),
             skills: found.all,
+            gone_skills: found.gone,
             looked_ms: now_ms(),
             fresh_for_ms: listed.fresh_for_ms.filter(|_| serving.is_remote()),
             tokens: OnceLock::new(),

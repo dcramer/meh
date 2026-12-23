@@ -43,8 +43,13 @@ impl Described {
     pub fn of(learned: &Learned, hidden: &Hidden) -> Self {
         let mut its = Reader::new(hidden);
         let (skills, are_cut) = its.skills(&learned.skills);
-        let has_more = learned.has_more_skills || are_cut;
-        its.describe(&learned.tools, skills, has_more)
+        let has = ConnectorTools {
+            skills,
+            has_more_skills: learned.has_more_skills || are_cut,
+            gone_skills: learned.gone_skills.clone(),
+            ..ConnectorTools::default()
+        };
+        its.describe(&learned.tools, has)
     }
 
     pub fn is_current(&self) -> bool {
@@ -76,12 +81,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn describe(
-        &mut self,
-        definitions: &[Value],
-        skills: Vec<ListedSkill>,
-        has_more_skills: bool,
-    ) -> Described {
+    fn describe(&mut self, definitions: &[Value], has: ConnectorTools) -> Described {
         let named = definitions.iter().filter(|it| it["name"].is_string());
         let named: Vec<_> = named.collect();
         let mut left = MOST_TEXT;
@@ -103,14 +103,16 @@ impl<'a> Reader<'a> {
         });
         let tools: Vec<_> = tools.collect();
         let left_out = named.len() - tools.len();
-        let whole = (&tools, left_out, &skills, has_more_skills);
-        let sum = sum_of(&serde_json::to_vec(&whole).unwrap_or_default());
+        let whole = (&tools, left_out, &has.skills, has.has_more_skills);
+        let mut whole = serde_json::to_vec(&whole).unwrap_or_default();
+        if !has.gone_skills.is_empty() {
+            whole.extend(serde_json::to_vec(&has.gone_skills).unwrap_or_default());
+        }
         let is = ConnectorTools {
-            sum,
+            sum: sum_of(&whole),
             tools,
             left_out,
-            skills,
-            has_more_skills,
+            ..has
         };
         Described { way: WAY, is }
     }
@@ -304,7 +306,7 @@ mod tests {
 
     fn described(definitions: &[Value]) -> ConnectorTools {
         Reader::new(&Hidden::default())
-            .describe(definitions, vec![], false)
+            .describe(definitions, ConnectorTools::default())
             .is
     }
 
@@ -463,7 +465,7 @@ mod tests {
                 [schema, branches].map(|schema| json!({"name": "a", "inputSchema": schema}));
             let hidden = Hidden::new([&"sk-12345678".to_owned()], None);
             let mut reader = Reader::new(&hidden);
-            assert!(reader.describe(&tools, vec![], false).is.tools[0].is_shortened);
+            assert!(reader.describe(&tools, ConnectorTools::default()).is.tools[0].is_shortened);
             reader.work
         };
         assert_eq!(work(1_000), work(20_000));
@@ -477,7 +479,7 @@ mod tests {
         let tool = json!({"name": "find", "description": key.repeat(4)});
         let mut reader = Reader::new(&hidden);
         let tools = reader
-            .describe(&vec![tool; MOST_TOOLS], vec![], false)
+            .describe(&vec![tool; MOST_TOOLS], ConnectorTools::default())
             .is
             .tools;
         assert_eq!(tools.len(), MOST_TOOLS);
@@ -503,8 +505,7 @@ mod tests {
                     across(LONGEST_NAME): {"default": key},
                 }},
             })],
-            vec![],
-            false,
+            ConnectorTools::default(),
         );
         let told = serde_json::to_string(&its).unwrap();
         assert!(!told.contains("sk-") && !told.contains("abc"), "{told}");
@@ -543,6 +544,20 @@ mod tests {
     }
 
     #[test]
+    fn a_skill_thats_gone_is_told_as_something_new() {
+        let with = |gone: &[&str]| {
+            let has = ConnectorTools {
+                gone_skills: gone.iter().map(|its| (*its).to_owned()).collect(),
+                ..ConnectorTools::default()
+            };
+            Reader::new(&Hidden::default()).describe(&[], has).is
+        };
+        let gone = with(&["skill://tidy/SKILL.md"]);
+        assert_eq!(gone.gone_skills.len(), 1);
+        assert_ne!(gone.sum, with(&[]).sum);
+    }
+
+    #[test]
     fn what_is_saved_is_only_right_for_the_way_it_was_made() {
         let its = Reader::new(&Hidden::default()).describe(
             &[json!({
@@ -551,8 +566,7 @@ mod tests {
                 "annotations": {"readOnlyHint": true},
                 "inputSchema": {"properties": {"a": {"type": "string", "enum": ["b"]}}},
             })],
-            vec![],
-            false,
+            ConnectorTools::default(),
         );
         assert!(its.is_current());
         assert_eq!((WAY, &its.is.sum[..16]), (4, "4a10d2937837d71b"));

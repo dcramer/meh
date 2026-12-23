@@ -499,10 +499,10 @@ fn one_whose_name_no_agent_can_use_or_another_has_is_left_out() {
         skills,
         ..ConnectorTools::default()
     };
-    let some = super::listed(&tools(all.to_vec()), BTreeSet::new()).unwrap();
+    let some = super::listed(&tools(all.to_vec())).unwrap();
     let uris: Vec<_> = some.skills.keys().map(String::as_str).collect();
     assert_eq!((uris, some.has_more), (vec![all[0].uri.as_str()], true));
-    let only = super::listed(&tools(all[..1].to_vec()), BTreeSet::new()).unwrap();
+    let only = super::listed(&tools(all[..1].to_vec())).unwrap();
     assert!(!only.has_more);
 }
 

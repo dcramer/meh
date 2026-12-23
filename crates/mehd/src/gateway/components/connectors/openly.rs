@@ -13,7 +13,7 @@ use crate::{
     },
     mcp::{
         Address, Client, Hidden, Place, Refusal, Room,
-        skills::{GET, LookUps, are_served},
+        skills::{Found, GET, LookUps, are_served},
     },
     now_ms,
 };
@@ -36,11 +36,10 @@ struct Asked {
     addresses: BTreeSet<String>,
 }
 
-struct Found {
+struct Open {
     learned: Learned,
     hidden: Hidden,
     spoke: Spoke,
-    gone: BTreeSet<String>,
 }
 
 pub(super) fn lacks_a_sign_in(view: &View, whose: Whose) -> bool {
@@ -89,7 +88,7 @@ fn what_to_ask(view: &View, id: ConnectorId) -> Option<Asked> {
     })
 }
 
-async fn finds(asked: &Asked) -> std::result::Result<Found, Refusal> {
+async fn finds(asked: &Asked) -> std::result::Result<Open, Refusal> {
     let McpServer::Http { url, .. } = &asked.serving.server else {
         return Err("it isn't a server on the web".into());
     };
@@ -105,20 +104,15 @@ async fn finds(asked: &Asked) -> std::result::Result<Found, Refusal> {
     });
     let client = Arc::new(Client::connect(&place, hidden.clone(), None).await?);
     let _ends = EndsIfLeft::without_an_account(client.clone());
-    let (learned, gone) = looks(&client, asked).await?;
-    Ok(Found {
+    let learned = looks(&client, asked).await?;
+    Ok(Open {
         learned,
         hidden,
         spoke: Spoke::now(client.era()),
-        gone,
     })
 }
 
-async fn looks(
-    client: &Client,
-    asked: &Asked,
-) -> std::result::Result<(Learned, BTreeSet<String>), Refusal> {
-    let mut gone = BTreeSet::new();
+async fn looks(client: &Client, asked: &Asked) -> std::result::Result<Learned, Refusal> {
     let mut listed = client.list_tools().await?;
     if are_served(client.hello()) {
         let Some(found) = listed.skills.take() else {
@@ -129,17 +123,14 @@ async fn looks(
             let answer = client.request(GET, json!({"uri": uri}));
             its.hears(&uri, answer).await;
         }
-        let found = its.found();
-        gone.clone_from(&found.gone);
-        listed.skills = Some(found);
+        listed.skills = Some(its.found());
     } else {
-        gone.clone_from(&asked.addresses);
+        listed.skills = Some(Found::none_of(asked.addresses.clone()));
     }
-    let learned = Learned::new(&asked.serving, client.hello(), listed, None);
-    Ok((learned, gone))
+    Ok(Learned::new(&asked.serving, client.hello(), listed, None))
 }
 
-fn goes_on(gateway: &Gateway, id: ConnectorId, asked: Asked, found: Found) -> Result<()> {
+fn goes_on(gateway: &Gateway, id: ConnectorId, asked: Asked, found: Open) -> Result<()> {
     gateway.with(|core| {
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
             let its = step.settings().connectors.get(&id);
@@ -154,19 +145,18 @@ fn goes_on(gateway: &Gateway, id: ConnectorId, asked: Asked, found: Found) -> Re
     })
 }
 
-fn is_open(step: &mut Step, id: ConnectorId, serving: Serving, found: Found) -> Result<()> {
-    let Found {
+fn is_open(step: &mut Step, id: ConnectorId, serving: Serving, found: Open) -> Result<()> {
+    let Open {
         learned,
         hidden,
         spoke,
-        gone,
     } = found;
     step.edit(|state| {
         state.goes_on_without_a_sign_in(id);
         Ok(())
     })?;
     let described = Described::of(&learned, &hidden).is;
-    tools_described(step, id, serving.server.mark(), None, &described, &gone)?;
+    tools_described(step, id, serving.server.mark(), None, &described)?;
     let known = Known {
         learned: Some(Arc::new(learned)),
         tried: Tried::listed(now_ms()),

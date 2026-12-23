@@ -13,10 +13,7 @@ use meh_link::{
     place,
 };
 use meh_proto::id::{ConnectorId, DeviceId};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    time::Duration,
-};
+use std::{collections::BTreeMap, time::Duration};
 
 const LONGEST: Duration = Duration::from_secs(15 * 60);
 const ANSWERS_WITHIN: Duration = Duration::from_secs(14 * 60);
@@ -125,9 +122,8 @@ async fn describe(gateway: Gateway, connector: ConnectorId) -> Did {
             let kept = its.and_then(|its| {
                 is_what_it_was_asked_for(&new, &its)?;
                 core.save(While::ItsTheGateway, Keep::Soon, |step| {
-                    let gone = BTreeSet::new();
                     let (server, by) = (new.server.clone(), Some(new.worker));
-                    tools_described(step, connector, server, by, &its, &gone)
+                    tools_described(step, connector, server, by, &its)
                 })
             });
             let mut view = core.view();

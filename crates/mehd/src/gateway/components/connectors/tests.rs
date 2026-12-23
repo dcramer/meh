@@ -59,20 +59,14 @@ fn finds(about: &str) -> ConnectorTools {
         left_out: 3,
         skills: vec![],
         has_more_skills: true,
+        ..ConnectorTools::default()
     }
 }
 
 fn describe(bench: &Bench, url: &str, tools: &ConnectorTools) -> Result<()> {
     bench.gateway.with(|core| {
         core.save(While::ItMoves, Keep::Soon, |step| {
-            tools_described(
-                step,
-                connector(),
-                at(url).mark(),
-                None,
-                tools,
-                &BTreeSet::new(),
-            )
+            tools_described(step, connector(), at(url).mark(), None, tools)
         })
     })
 }

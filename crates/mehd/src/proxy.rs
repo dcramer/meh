@@ -5,7 +5,7 @@ use crate::{
     log_error,
     mcp::{
         self, Answer, Cause, Client, Hidden, Place, Refusal, Run, Token, Words,
-        skills::{GET, LookUps, are_served},
+        skills::{Found, GET, LookUps, are_served},
     },
     processes, rpc,
     runner::{
@@ -1187,6 +1187,16 @@ impl Server {
         self.learn_with(desk, thread, None).await
     }
 
+    fn addresses(&self, desk: &Desk, also: Option<&str>) -> BTreeSet<String> {
+        let Some(whose) = self.serving.whose() else {
+            return BTreeSet::new();
+        };
+        let mut all = desk.state().addresses_of(whose);
+        all.extend(desk.given_by(whose));
+        all.extend(also.map(str::to_owned));
+        all
+    }
+
     async fn learn_with(
         &self,
         desk: &Desk,
@@ -1202,10 +1212,10 @@ impl Server {
         let listed = listed.unwrap_or_else(too_long);
         let mut listed = listed.map_err(|why| self.didnt_work(desk, why))?;
         let hello = self.reach.hello().expect("local server has hello");
-        let whose = self.serving.whose().filter(|_| are_served(hello));
-        let mut addresses = whose.map_or_else(BTreeSet::new, |its| desk.state().addresses_of(its));
-        addresses.extend(whose.and(also).map(str::to_owned));
-        if !addresses.is_empty() {
+        let addresses = self.addresses(desk, also);
+        if !are_served(hello) {
+            listed.skills = Some(Found::none_of(addresses));
+        } else if !addresses.is_empty() {
             let before = desk.connectors().learned(&self.serving);
             let before = before.map(|its| its.found_skills()).unwrap_or_default();
             let mut its = LookUps::of(&addresses, listed.skills, before);

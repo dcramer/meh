@@ -485,6 +485,13 @@ async fn a_skill_of_a_program_on_a_device_is_also_given_by_the_gateway() {
     let has_it = async || bench.loads(thread, &asked).await;
     let (said, _) = meh_testing::until(has_it, |(_, failed)| !failed).await;
     assert!(said.ends_with("Tidy more.\n"), "{said}");
+    fs::write(format!("{heard}.fewer"), "").unwrap();
+    bench.looks_again(desk).await;
+    let is_gone = |index: &Index| {
+        let source = index.skill_source(&from(desk));
+        source.is_some_and(|source| source.skill(&its.id).is_some_and(|its| its.is_gone))
+    };
+    until(&mut bench.news, &mut bench.index, is_gone).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

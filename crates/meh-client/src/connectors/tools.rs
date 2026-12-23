@@ -200,14 +200,10 @@ mod tests {
     }
 
     fn tools(tools: Vec<ConnectorTool>) -> Tools {
-        let sum = "a".into();
-        let left_out = 0;
         (&ConnectorTools {
-            sum,
+            sum: "a".into(),
             tools,
-            left_out,
-            skills: vec![],
-            has_more_skills: false,
+            ..ConnectorTools::default()
         })
             .into()
     }

@@ -63,7 +63,7 @@ fn version(its: &ListedSkill) -> Option<Version> {
     })
 }
 
-fn listed(tools: &ConnectorTools, gone: BTreeSet<String>) -> Option<Listed> {
+fn listed(tools: &ConnectorTools) -> Option<Listed> {
     let mut names = BTreeSet::new();
     let fit = tools.skills.iter();
     let fit = fit.filter(|its| is_a_name(&its.name) && names.insert(&its.name));
@@ -73,7 +73,7 @@ fn listed(tools: &ConnectorTools, gone: BTreeSet<String>) -> Option<Listed> {
     let all = all.map(|its| Some((its.uri.clone(), version(its)?)));
     Some(Listed {
         skills: all.collect::<Option<_>>()?,
-        gone,
+        gone: tools.gone_skills.clone(),
         has_more: tools.has_more_skills || left_some_out,
     })
 }
@@ -83,20 +83,15 @@ pub(super) fn learned_before(view: &mut View) {
     let all = serving::everyone(settings).filter_map(|whose| {
         let again = serving::described(view, whose);
         let its = again.or_else(|_| super::requests::tools_there(view, whose));
-        let its = listed(&its.ok()?, BTreeSet::new())?;
+        let its = listed(&its.ok()?)?;
         Some((whose, Arc::new(its)))
     });
     let all: AllListed = all.collect();
     view.mine_mut::<State>().skills = all;
 }
 
-pub(super) fn learn(
-    step: &mut Step,
-    whose: Whose,
-    tools: &ConnectorTools,
-    gone: &BTreeSet<String>,
-) {
-    let now = listed(tools, gone.clone()).map(Arc::new);
+pub(super) fn learn(step: &mut Step, whose: Whose, tools: &ConnectorTools) {
+    let now = listed(tools).map(Arc::new);
     if step.mine::<State>().skills.get(&whose) == now.as_ref() {
         return;
     }

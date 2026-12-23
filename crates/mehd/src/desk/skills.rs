@@ -19,7 +19,7 @@ use crate::{
 };
 use meh_link::{
     api::{for_worker, order::GivenSkill},
-    shared::{SkillsFrom, State},
+    shared::{SkillsFrom, State, Whose},
 };
 use meh_proto::{
     id::{ProjectId, ThreadId},
@@ -167,6 +167,12 @@ impl Desk {
     pub(super) fn use_skills(&self, mut given: Vec<GivenSkill>) {
         given.retain(|its| is_a_name(&its.name) && is_a_sum(&its.sum));
         self.know_skills(|known| known.given = given);
+    }
+
+    pub fn given_by(&self, whose: Whose) -> BTreeSet<String> {
+        let known = self.0.skills.known.lock().unwrap();
+        let its = known.from(SkillsFrom::Connector(whose));
+        its.map(|skill| skill.id.clone()).collect()
     }
 
     pub(super) fn follow_skills(&self, state: &State) {

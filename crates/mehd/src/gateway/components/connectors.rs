@@ -115,7 +115,6 @@ pub fn tools_described(
     server: String,
     by: Option<DeviceId>,
     tools: &ConnectorTools,
-    gone: &BTreeSet<String>,
 ) -> Result<()> {
     let is_of = step.settings().connectors.get(&connector);
     if is_of.is_none_or(|its| its.server.mark() != server) {
@@ -127,7 +126,7 @@ pub fn tools_described(
     let sum = Some(its.sum.clone());
     step.show(News::ConnectorTools { connector, sum });
     step.change(move |state: &mut State| drop(state.tools.insert(connector, its)));
-    skills::learn(step, connector.into(), tools, gone);
+    skills::learn(step, connector.into(), tools);
     Ok(())
 }
 

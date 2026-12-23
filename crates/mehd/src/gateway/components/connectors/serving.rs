@@ -607,8 +607,6 @@ impl<'a> Reached<'a> {
     }
 
     fn learns(&self, hello: &Value, listed: Listed, before: Option<&Learned>) -> Arc<Learned> {
-        let gone = listed.skills.as_ref().map(|found| found.gone.clone());
-        let gone = gone.unwrap_or_default();
         let learned = Arc::new(Learned::new(&self.serving, hello, listed, before));
         let described = Described::of(&learned, &self.hidden()).is;
         let mark = self.serving.server.mark();
@@ -616,10 +614,10 @@ impl<'a> Reached<'a> {
             let saved = core.save(While::ItsTheGateway, Keep::Soon, |step| {
                 match self.serving.source {
                     Source::Connector(id) => {
-                        tools_described(step, id, mark, None, &described, &gone)?;
+                        tools_described(step, id, mark, None, &described)?;
                     }
                     Source::Service { id, .. } => {
-                        super::skills::learn(step, id.into(), &described, &gone);
+                        super::skills::learn(step, id.into(), &described);
                     }
                     Source::Extension { .. } => {}
                 }

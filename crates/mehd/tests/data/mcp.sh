@@ -92,10 +92,10 @@ while IFS= read -r line; do
     old-new-*'"server/discover"'*) refuse '{"code":-32601,"message":"Method not found"}' ;;
     new-old-*) refuse '{"code":-32022,"message":"Unsupported protocol version","data":{"supported":["2026-07-28"]}}' ;;
     later-*) refuse '{"code":-32022,"message":"Unsupported protocol version","data":{"supported":["2030-01-01"]}}' ;;
-    skilled-*'"skills/list"'*) answer '"skills":['"$tidy"']' ;;
+    skilled-*'"skills/list"'*) [ -f "$heard.fewer" ] && answer '"skills":[]' || answer '"skills":['"$tidy"']' ;;
     skilled-*'"skills/get"'*'skill://extra/'*) answer '"skill":'"$extra" ;;
     skilled-*'"skills/get"'*'skill://nope/'*) refuse '{"code":-32602,"message":"no such skill"}' ;;
-    skilled-*'"skills/get"'*) answer '"skill":'"$tidy" ;;
+    skilled-*'"skills/get"'*) [ -f "$heard.fewer" ] && refuse '{"code":-32602,"message":"no such skill"}' || answer '"skill":'"$tidy" ;;
     skilled-*'"resources/read"'*'skill://extra/'*) answer '"contents":[{"uri":"skill://extra/SKILL.md","text":"---\nname: extra\ndescription: Tidies more\n---\nTidy more.\n"}]' ;;
     skilled-*'"resources/read"'*) answer '"contents":[{"uri":"skill://tidy/SKILL.md","text":"---\nname: tidy\ndescription: Tidies notes\n---\n'"$notes"'\n"}]' ;;
     *'"server/discover"'*) answer '"supportedVersions":["2026-07-28","2025-06-18"],"instructions":"Look first.","capabilities":'"$can"',"ttlMs":0,"cacheScope":"private"' ;;

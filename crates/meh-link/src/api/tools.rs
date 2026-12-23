@@ -1,6 +1,7 @@
 use super::{connector_skills::ListedSkill, endpoint::endpoint};
 use crate::shared::Whose;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -13,6 +14,8 @@ pub struct ConnectorTools {
     pub skills: Vec<ListedSkill>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub has_more_skills: bool,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub gone_skills: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
