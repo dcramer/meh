@@ -41,6 +41,7 @@ const environment = (home) => ({
   MEH_NODE: process.execPath,
   MEH_GITHUB: fs.readFileSync(itsGitHub, 'utf8'),
   MEH_PRETEND_INTERNET: '127.0.0.1:9',
+  npm_config_prefer_offline: 'true',
 });
 
 function furnishBoth(mehd) {
@@ -113,6 +114,17 @@ async function startGitHub() {
 async function serveGitHub() {
   put(`${itsGitHub}.part`, await github.serve());
   fs.renameSync(`${itsGitHub}.part`, itsGitHub);
+}
+
+function fetchBrowserTools() {
+  const { mcpServers } = JSON.parse(fs.readFileSync(join(repo, 'extensions/browser/mcp.json'), 'utf8'));
+  const [, command, ...args] = mcpServers.browser.args;
+  const env = { ...environment(home), npm_config_cache: join(home, '.meh/extensions/cache/browser/npm') };
+  try {
+    execFileSync(command, [...args, '--version'], { cwd: home, env, stdio: ['ignore', 'ignore', 'inherit'] });
+  } catch (cause) {
+    fail(`npm couldn't fetch the browser's tools: ${cause.message}`);
+  }
 }
 
 function newLink() {
@@ -201,6 +213,7 @@ async function start(mehd, director, ...options) {
     fail(`mehd chose another port than ${port}, so it was stopped: ${link}`);
   }
   const phone = execFileSync(resolve(director), [link, join(second, '.meh'), ...extensions], { env: environment(home), encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
+  if (extensions.includes('browser')) fetchBrowserTools();
   startSecond(mehd);
   await startInvitations();
   if (!phone.includes(`:${port}/`)) fail(`the gateway isn't on port ${port}, so this stops: ${phone}`);
