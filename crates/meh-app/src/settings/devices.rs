@@ -439,14 +439,24 @@ impl Shell {
                 let at = shell.spots.menu("device");
                 shell.show_device_menu(id, at, window, cx)
             }));
-        let about = joined(&about);
+        let about = Some(joined(&about)).filter(|about| !about.is_empty());
+        let hardware = (device.kind == DeviceKind::Computer).then(|| {
+            let words = devices::hardware::in_a_line(&info);
+            ui::quiet(words.clone(), cx)
+                .id("hardware")
+                .truncate()
+                .tooltip(ui::tip(words, &self.holes))
+        });
+        let about = div()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .children(about.map(|about| ui::quiet(about, cx)))
+            .children(hardware);
         let head = Head::new(device.name.clone())
             .below(self.at, &cx.weak_entity(), cx)
+            .about(about)
             .action(more);
-        let head = match about.is_empty() {
-            true => head,
-            false => head.about(ui::quiet(about, cx).text_size(ui::CONTROL)),
-        };
         let mut content = vec![head.render()];
         content.extend(self.moves_the_gateway(id, cx));
         let waiting = self.what_needs_you(id, &info, &its, &update, cx);

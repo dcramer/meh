@@ -1,13 +1,13 @@
 use crate::{sign_ins, view::icon};
 use meh_client::{
     asks::{self, About},
-    devices,
+    devices::{self, hardware},
     limits::capital,
     todos,
 };
 use meh_link::{
     api::{
-        Index,
+        Index, WorkerInfo,
         agents::Presence,
         devices::{DeviceIs, DeviceState},
         sign_ins::SignInTo,
@@ -168,8 +168,13 @@ fn one(index: &Index, id: DeviceId, device: &Device, own: DeviceId, now: u64) ->
     let facts = here.iter().map(fact("Installed"));
     let facts = facts.chain(coming.iter().map(fact("Installing")));
     let system = worker.map(|it| &it.system).or(app.map(|it| &it.system));
+    let system = system.map(|system| system_name(system));
+    let system = worker.and_then(hardware::system).or(system);
     let release = worker.map(|it| &it.update.release);
     let release = release.or(app.map(|it| &it.release));
+    let nothing_said = WorkerInfo::default();
+    let graphics = || hardware::graphics(worker.unwrap_or(&nothing_said));
+    let graphics = is_computer(device).then(graphics);
     json!({
         "id": id,
         "name": device.name,
@@ -186,7 +191,8 @@ fn one(index: &Index, id: DeviceId, device: &Device, own: DeviceId, now: u64) ->
         "agents": slugs(&here),
         "installing_agents": slugs(&coming),
         "agent_facts": facts.collect::<Vec<_>>(),
-        "system": system.map(|system| system_name(system)).unwrap_or_default(),
+        "system": system.unwrap_or_default(),
+        "graphics": graphics,
         "release": release.map(|release| capital(&version_name(release))).unwrap_or_default(),
     })
 }
@@ -196,8 +202,9 @@ mod tests {
     use super::*;
     use meh_client::mock::{Mock, Pacing, Scenario};
     use meh_link::{
-        api::{AppInfo, WorkerInfo, members::Question},
+        api::{AppInfo, members::Question},
         concern::Suspended,
+        hardware::Hardware,
         keys::DeviceKey,
         load::{Load, Room},
     };
@@ -381,8 +388,26 @@ mod tests {
         assert_eq!(laptop["agents"], json!(["claude"]));
         let facts = json!([{"name": "Claude Code", "says": "Installed"}]);
         assert_eq!(laptop["agent_facts"], facts);
+        assert_eq!(laptop["graphics"], "Not known");
         assert_eq!(its(&bench, bench.phone)["system"], "iOS");
+        assert_eq!(its(&bench, bench.phone)["graphics"], Value::Null);
         assert_eq!(its(&bench, bench.app)["release"], "0.1.1");
+    }
+
+    #[test]
+    fn a_computer_says_which_system_and_graphics_it_has() {
+        let mut bench = bench();
+        let worker = bench.index.workers.get_mut(&bench.laptop).unwrap();
+        worker.hardware = Some(Hardware {
+            system: Some("macOS 26.1".into()),
+            gpus: Some(vec![]),
+            ..Hardware::default()
+        });
+        let laptop = its(&bench, bench.laptop);
+        assert_eq!(laptop["system"], "macOS 26.1");
+        assert_eq!(laptop["graphics"], "None");
+        bench.index.workers.clear();
+        assert_eq!(its(&bench, bench.laptop)["graphics"], "Not known");
     }
 
     #[test]

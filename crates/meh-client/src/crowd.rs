@@ -7,6 +7,7 @@ use meh_link::{
         updates::{Act, UpdateState},
     },
     concern::Concern,
+    hardware::{Compute, Gpu, Hardware, Maker, RunsOn, Use},
 };
 use meh_proto::{
     id::{ConnectorId, DeviceId, ProfileId, ProjectId},
@@ -21,6 +22,84 @@ const PLACES: [&str; 5] = ["atlas", "truckee", "office", "rack", "build"];
 const GROUPS: [&str; 3] = ["Work", "Personal", "Clients"];
 
 const AFTER_ANY_REAL_ONE_MS: u64 = 1 << 42;
+
+pub(crate) fn hardware() -> [Option<Hardware>; 7] {
+    let gpu = |maker, name: &str, memory_gb, compute| Gpu {
+        maker: Some(maker),
+        name: Some(name.into()),
+        memory_gb: Some(memory_gb),
+        shares_system_memory: Some(false),
+        driver_runs_on: Some(RunsOn::Linux),
+        compute: Some(compute),
+        threads_can_use_it_for: Some(vec![Use::Compute, Use::Drawing]),
+        ..Gpu::default()
+    };
+    let with = |system: &str, cpu: &str, gpus| {
+        Some(Hardware {
+            system: Some(system.into()),
+            cpu: Some(cpu.into()),
+            gpus: Some(gpus),
+            still_looking: false,
+        })
+    };
+    let geforce = |name, memory_gb| gpu(Maker::Nvidia, name, memory_gb, Compute::Cuda);
+    let ubuntu = "Ubuntu 24.04.4 LTS";
+    [
+        with(
+            ubuntu,
+            "AMD RYZEN AI MAX+ 395 w/ Radeon 8060S",
+            vec![Gpu {
+                shares_system_memory: Some(true),
+                threads_can_use_it_for: Some(vec![]),
+                ..gpu(Maker::Amd, "Radeon 8060S Graphics", 63, Compute::Rocm)
+            }],
+        ),
+        with(
+            "Debian 13",
+            "AMD Ryzen Threadripper 7980X 64-Cores",
+            vec![Gpu {
+                count: Some(2),
+                ..geforce("NVIDIA GeForce RTX 4090", 24)
+            }],
+        ),
+        with(ubuntu, "Intel(R) Xeon(R) E-2288G CPU @ 3.70GHz", vec![]),
+        None,
+        with(
+            ubuntu,
+            "13th Gen Intel(R) Core(TM) i9-13900K",
+            vec![
+                geforce("NVIDIA GeForce RTX 4080", 16),
+                Gpu {
+                    memory_gb: None,
+                    shares_system_memory: Some(true),
+                    ..gpu(
+                        Maker::Intel,
+                        "Raptor Lake-S GT1 [UHD Graphics 770]",
+                        0,
+                        Compute::None,
+                    )
+                },
+            ],
+        ),
+        with(
+            "macOS 26.1",
+            "Apple M4",
+            vec![Gpu {
+                shares_system_memory: Some(true),
+                driver_runs_on: Some(RunsOn::Macos),
+                ..gpu(Maker::Apple, "Apple M4", 16, Compute::Metal)
+            }],
+        ),
+        with(
+            ubuntu,
+            "12th Gen Intel(R) Core(TM) i9-12900K",
+            vec![Gpu {
+                driver_runs_on: Some(RunsOn::Windows),
+                ..geforce("NVIDIA GeForce RTX 3080 Ti", 12)
+            }],
+        ),
+    ]
+}
 
 pub struct Crowd(Vec<Member>);
 
@@ -57,6 +136,7 @@ impl Crowd {
         let connector = state.connectors.values().next().cloned();
         let device = worker.and_then(|id| Some((state.devices.get(&id)?, index.workers.get(&id)?)));
         let device = device.map(|(device, info)| (device.clone(), info.clone()));
+        let kinds = hardware();
         for (at, member) in self.0.iter().enumerate() {
             let team = TEAMS[at % TEAMS.len()];
             let round = at / TEAMS.len();
@@ -91,6 +171,7 @@ impl Crowd {
                 it.group = (at % 4 == 0).then(|| GROUPS[at / 4 % GROUPS.len()].to_owned());
                 info.online = at % 9 != 8;
                 info.wsl = None;
+                info.hardware = kinds[at % kinds.len()].clone();
                 let known = self.0.iter().skip(at % 3).step_by(3);
                 info.projects.has.extend(known.map(|member| member.project));
                 info.agents

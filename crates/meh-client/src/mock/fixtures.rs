@@ -1,5 +1,8 @@
 use super::keys;
-use crate::{crowd::Crowd, now_ms};
+use crate::{
+    crowd::{self, Crowd},
+    now_ms,
+};
 use meh_link::{
     api::{
         ConnectorSignIn, GitHub, Index, KnownSkill, KnownSkills, Listed, Notification, States,
@@ -1331,6 +1334,7 @@ fn worker_info(
     projects: &BTreeSet<ProjectId>,
     now: u64,
 ) -> WorkerInfo {
+    let [amds, .., a_mac, _] = crowd::hardware();
     let installed: Vec<String> = Harness::IN_MEH
         .into_iter()
         .take(2)
@@ -1354,6 +1358,11 @@ fn worker_info(
         online,
         gone_ms: (!online).then(|| now.saturating_sub(3 * HOUR)),
         system: system.into(),
+        hardware: match system {
+            "macos" => a_mac,
+            _ if online => amds,
+            _ => None,
+        },
         agents: AgentsThere {
             profiles: profiles.clone(),
             installed,

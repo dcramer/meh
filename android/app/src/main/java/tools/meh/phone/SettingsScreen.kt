@@ -316,6 +316,7 @@ private fun DeviceScreen(
             Fact("Status", status)
             Fact("Role", role)
             if (one.str("system").isNotEmpty()) Fact("System", one.str("system"))
+            if (one.str("graphics").isNotEmpty()) Fact("Graphics", one.str("graphics"))
             if (one.str("release").isNotEmpty()) Fact("Version", one.str("release"))
         }
         val agents = one.rows("agent_facts")

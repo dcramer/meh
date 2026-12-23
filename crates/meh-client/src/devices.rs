@@ -12,6 +12,7 @@ use meh_link::{
 use meh_proto::id::DeviceId;
 use std::time::Duration;
 
+pub mod hardware;
 mod trials;
 pub use meh_link::api::updates::{Act, Percent};
 pub use trials::Trials;

@@ -134,6 +134,7 @@ struct DeviceInfo: Codable, Identifiable, Sendable {
     let agentFacts: [AgentFact]
     let tags: [String]?
     let system: String
+    let graphics: String?
     let release: String
 }
 

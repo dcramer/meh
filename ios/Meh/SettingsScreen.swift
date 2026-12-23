@@ -236,6 +236,9 @@ struct DeviceScreen: View {
                             if !device.system.isEmpty {
                                 FactRow(label: "System", value: device.system)
                             }
+                            if let graphics = device.graphics {
+                                FactRow(label: "Graphics", value: graphics)
+                            }
                             if !device.release.isEmpty {
                                 FactRow(label: "Version", value: device.release)
                             }
