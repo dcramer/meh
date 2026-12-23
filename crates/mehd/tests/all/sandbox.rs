@@ -12,7 +12,6 @@ use meh_link::{
     tls::{self, GatewayCertificate},
 };
 use meh_proto::{
-    event::ModelChoice,
     id::{ProfileId, ThreadId},
     profile::{Account, Harness},
 };
@@ -621,36 +620,15 @@ pub fn leads_to(at: SocketAddr) -> Internet {
 
 fn a_session(its: &Sandboxed) -> StartSession {
     StartSession {
-        told: Default::default(),
-        paid_with: None,
-        thread: its.thread,
-        harness: Harness::Codex,
         program: ProgramSpec {
             path: "/codex".into(),
             version: None,
         },
-        sidecar: None,
-        adapter: None,
         sign_in: SignInSpec {
             api_key: Some(REAL.to_owned()),
             ..SignInSpec::default()
         },
-        folder: its.work.clone(),
-        title: None,
-        resume: None,
-        counted: Default::default(),
-        has_no_plans: false,
-        choice: ModelChoice {
-            model: "m".into(),
-            effort: None,
-        },
-        port: None,
-        path: None,
-        commands: None,
-        instructions: String::new(),
-        tools: Value::Null,
-        servers: vec![],
-        skills: vec![],
+        ..StartSession::pretend(its.thread, Harness::Codex, its.work.clone())
     }
 }
 

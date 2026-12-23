@@ -6,6 +6,7 @@ pub mod odd;
 #[cfg(feature = "test")]
 pub mod one_program;
 pub mod patience;
+mod pretend;
 pub mod process;
 pub mod processes;
 pub mod rpc;

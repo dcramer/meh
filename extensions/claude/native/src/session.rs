@@ -970,30 +970,12 @@ mod tests {
         sidecar: &Sidecar,
     ) -> (Claude, mpsc::UnboundedReceiver<Output>) {
         let spec = StartSession {
-            thread: ThreadId::made_at(1),
-            told: Default::default(),
-            paid_with: None,
-            harness: Harness::ClaudeCode,
-            program: meh_harness::ProgramSpec::default(),
-            sidecar: None,
-            adapter: None,
-            sign_in: SignInSpec::default(),
-            folder: "/work".into(),
-            title: None,
-            resume: None,
-            counted: meh_proto::tally::Tally::default(),
-            has_no_plans: false,
             choice: ModelChoice {
                 model: "sonnet".into(),
                 effort: None,
             },
-            port: None,
-            path: None,
-            commands: None,
-            instructions: String::new(),
             tools: json!([]),
-            servers: vec![],
-            skills: vec![],
+            ..StartSession::pretend(ThreadId::made_at(1), Harness::ClaudeCode, "/work".into())
         };
         let environment = BTreeMap::new();
         let start = sidecar.start(spec, &environment, Path::new("meh"));

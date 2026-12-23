@@ -2,7 +2,7 @@ use meh_link::shared::Setup;
 use meh_proto::{
     content::Block,
     event::{EventKind, ModelChoice, TurnEnd, Usage},
-    id::{DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
+    id::{DeviceId, MessageId, ProfileId, ProjectId, ThreadId},
     profile::Harness,
 };
 use mehd::{
@@ -10,121 +10,29 @@ use mehd::{
     desk::Desk,
     home::Home,
     runner::{
-        Capabilities, CloseOutcome, CloseWhen, DurableOutput, InterruptOutcome, NotSent,
-        NumberedOutput, ProgramMatch, ProgramSpec, RunningScript, Runtime, Session, SessionOutput,
-        SignInSpec, StartResult, StartScript, StartSession, StartedSession, Uses, scripts,
+        ProgramMatch, RunningScript, Runtime, SignInSpec, StartResult, StartScript, StartSession,
+        Uses,
+        pretend::{self, Says},
+        scripts,
     },
     store::Store,
     worker::{NewThread, Worker},
 };
-use std::{
-    collections::HashMap,
-    path::Path,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
-    },
-};
-use tokio::sync::{Notify, mpsc};
+use std::{collections::HashMap, path::Path, sync::Mutex};
+use tokio::sync::Notify;
 
 const MORE_THAN_THE_BROADCAST_HOLDS: usize = 1500;
 
-#[derive(Clone)]
-struct OutputSink {
-    tx: mpsc::UnboundedSender<SessionOutput>,
-    next_seq: Arc<AtomicU64>,
-}
-
-impl OutputSink {
-    fn new(tx: mpsc::UnboundedSender<SessionOutput>) -> Self {
-        Self {
-            tx,
-            next_seq: Arc::new(AtomicU64::new(0)),
-        }
-    }
-
-    fn send(&self, output: DurableOutput) {
-        let seq = self.next_seq.fetch_add(1, Ordering::Relaxed) + 1;
-        let _ = self
-            .tx
-            .send(SessionOutput::Durable(NumberedOutput { seq, output }));
-    }
-}
-
 #[derive(Default)]
 struct Office {
-    says: Mutex<HashMap<ThreadId, OutputSink>>,
+    says: Mutex<HashMap<ThreadId, Says>>,
     slow: Mutex<Option<ThreadId>>,
     is_free: Notify,
 }
 
-struct Quiet(OutputSink);
-
-impl Session for Quiet {
-    fn send<'a>(
-        &'a self,
-        handover: &'a str,
-        _: &'a [Block],
-        _: &'a ModelChoice,
-    ) -> Reply<'a, (), NotSent> {
-        self.0.send(DurableOutput::Heard {
-            handover: handover.to_owned(),
-            is_saved: true,
-        });
-        Box::pin(async { Ok(()) })
-    }
-    fn steer<'a>(&'a self, _: &'a str, _: &'a [Block]) -> Reply<'a, (), NotSent> {
-        Box::pin(async { Err(NotSent::Refused("no".into())) })
-    }
-    fn interrupt(&self, _: bool) -> Reply<'_, InterruptOutcome> {
-        Box::pin(async { Ok(InterruptOutcome::Interrupted) })
-    }
-    fn close(&self, _: CloseWhen) -> Reply<'_, CloseOutcome> {
-        Box::pin(async { Ok(CloseOutcome::Closed) })
-    }
-    fn end(&self, _: bool, _: bool, _: bool, _: Option<ProgramMatch>) -> Reply<'_, ()> {
-        Box::pin(async { Ok(()) })
-    }
-    fn stop_task<'a>(&'a self, _: &'a str) -> Reply<'a, ()> {
-        Box::pin(async { Ok(()) })
-    }
-    fn answer<'a>(&'a self, _: QuestionId, _: &'a str) -> Reply<'a, (), NotSent> {
-        Box::pin(async { Ok(()) })
-    }
-}
-
 impl Catalog for Office {
     fn prepare(&self, launch: Launch) -> Reply<'_, Prepared, NotStarted> {
-        let spec = StartSession {
-            thread: launch.thread,
-            paid_with: None,
-            told: Default::default(),
-            harness: Harness::ClaudeCode,
-            program: ProgramSpec::default(),
-            sidecar: None,
-            adapter: None,
-            sign_in: SignInSpec::default(),
-            folder: launch.folder,
-            title: launch.title,
-            resume: launch.resume,
-            counted: launch.counted,
-            has_no_plans: launch.has_no_plans,
-            choice: launch.choice,
-            port: launch.port,
-            path: None,
-            commands: None,
-            instructions: String::new(),
-            tools: serde_json::Value::Null,
-            servers: vec![],
-            skills: vec![],
-        };
-        Box::pin(async move {
-            Ok(Prepared::Ready {
-                spec: Box::new(spec),
-                program_match: None,
-                hold: None,
-            })
-        })
+        pretend::ready(launch.pretend(Harness::ClaudeCode))
     }
     fn set_profile(&self, _: ProfileId, _: Harness, _: SignInSpec) {}
     fn inspect<'a>(&'a self, _: Harness, _: &'a SignInSpec) -> Reply<'a, Inspected> {
@@ -137,25 +45,16 @@ impl Catalog for Office {
 
 impl Runtime for Office {
     fn start_session(&self, spec: StartSession, _: Option<ProgramMatch>) -> Reply<'_, StartResult> {
-        let (say, outputs) = mpsc::unbounded_channel();
-        let sink = OutputSink::new(say);
-        sink.send(DurableOutput::Event(EventKind::TurnStarted));
-        self.says.lock().unwrap().insert(spec.thread, sink.clone());
+        let (says, outputs) = Says::new();
+        says.event(EventKind::TurnStarted);
+        self.says.lock().unwrap().insert(spec.thread, says.clone());
         let is_slow = *self.slow.lock().unwrap() == Some(spec.thread);
         Box::pin(async move {
             if is_slow {
                 self.is_free.notified().await;
             }
-            static RUNS: AtomicU64 = AtomicU64::new(0);
-            let run = RUNS.fetch_add(1, Ordering::Relaxed) + 1;
-            Ok(StartResult::Started(StartedSession {
-                run_id: format!("run-{run}"),
-                runner_id: "runner-1".into(),
-                session: Box::new(Quiet(sink)),
-                id: "session".into(),
-                capabilities: Capabilities::default(),
-                outputs,
-            }))
+            let reads = |says: &Says, handover: &str, _: &[Block]| says.heard(handover);
+            Ok(pretend::started((says, outputs), reads))
         })
     }
     fn start_script(&self, spec: StartScript) -> Reply<'_, RunningScript> {
@@ -177,7 +76,7 @@ impl Office {
     async fn says(&self, thread: ThreadId, kind: EventKind) {
         let has_agent = async || self.says.lock().unwrap().contains_key(&thread);
         meh_testing::until(has_agent, |has| *has).await;
-        self.says.lock().unwrap()[&thread].send(DurableOutput::Event(kind));
+        self.says.lock().unwrap()[&thread].event(kind);
     }
 
     async fn finishes(&self, thread: ThreadId) {

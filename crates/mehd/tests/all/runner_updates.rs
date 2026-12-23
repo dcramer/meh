@@ -22,6 +22,7 @@ use mehd::{
         ProgramSpec, RunnerPush, RunnerReply, SessionOutput, SidecarSpec, SignInSpec, StartSession,
         TerminalSpec,
         client::Runners,
+        pretend,
         transport::{Connection, ReqHandler},
         wire::Inventory,
     },
@@ -518,39 +519,16 @@ impl Catalog for TestCatalog {
             ),
             Harness::Antigravity | Harness::Added(_) => unreachable!(),
         };
-        let path = std::env::var("PATH").ok();
-        let spec = StartSession {
-            thread: launch.thread,
-            paid_with: None,
-            told: Default::default(),
-            harness,
+        pretend::ready(StartSession {
             program,
             sidecar,
-            adapter: None,
             sign_in: SignInSpec {
                 home: Some(self.state_dir.clone()),
                 ..SignInSpec::default()
             },
-            folder: launch.folder,
-            title: launch.title,
-            resume: launch.resume,
-            counted: launch.counted,
-            has_no_plans: launch.has_no_plans,
-            choice: launch.choice,
-            port: launch.port,
-            path,
-            commands: None,
-            instructions: String::new(),
+            path: std::env::var("PATH").ok(),
             tools: json!([]),
-            servers: vec![],
-            skills: vec![],
-        };
-        Box::pin(async move {
-            Ok(Prepared::Ready {
-                spec: Box::new(spec),
-                program_match: None,
-                hold: None,
-            })
+            ..launch.pretend(harness)
         })
     }
 

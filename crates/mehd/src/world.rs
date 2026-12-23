@@ -12,8 +12,8 @@ use crate::{
     now_ms,
     runner::{
         Capabilities, CloseOutcome, CloseWhen, DurableOutput, InterruptOutcome, NotSent,
-        NumberedOutput, ProgramMatch, ProgramSpec, RunningScript, Runtime, Session, SessionOutput,
-        SignInSpec, StartResult, StartScript, StartSession, StartedSession, Uses, scripts,
+        NumberedOutput, ProgramMatch, RunningScript, Runtime, Session, SessionOutput, SignInSpec,
+        StartResult, StartScript, StartSession, StartedSession, Uses, pretend, scripts,
     },
     store::Store,
     worker::{NewThread, Worker},
@@ -192,36 +192,7 @@ impl Session for Member {
 
 impl Catalog for Crowd {
     fn prepare(&self, launch: Launch) -> Reply<'_, Prepared, NotStarted> {
-        let spec = StartSession {
-            thread: launch.thread,
-            told: Default::default(),
-            paid_with: None,
-            harness: Harness::IN_MEH[0],
-            program: ProgramSpec::default(),
-            sidecar: None,
-            adapter: None,
-            sign_in: SignInSpec::default(),
-            folder: launch.folder,
-            title: launch.title,
-            resume: launch.resume,
-            counted: launch.counted,
-            has_no_plans: launch.has_no_plans,
-            choice: launch.choice,
-            port: launch.port,
-            path: None,
-            commands: None,
-            instructions: String::new(),
-            tools: serde_json::Value::Null,
-            servers: vec![],
-            skills: vec![],
-        };
-        Box::pin(async move {
-            Ok(Prepared::Ready {
-                spec: Box::new(spec),
-                program_match: None,
-                hold: None,
-            })
-        })
+        pretend::ready(launch.pretend(Harness::IN_MEH[0]))
     }
     fn ask<'a>(&'a self, asks: &'a Asks) -> Reply<'a, Known> {
         let heard = self.0.lock().unwrap().heard.clone();

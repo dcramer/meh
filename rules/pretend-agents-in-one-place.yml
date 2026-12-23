@@ -1,0 +1,16 @@
+id: pretend-agents-in-one-place
+language: rust
+severity: error
+message: >-
+  What a pretend agent is started with has one list, or each new field has to be added in every test. Begin with
+  StartSession::pretend from meh-harness or Launch::pretend from runner/pretend.rs, name only what the test is about, and
+  end with the rest: ..StartSession::pretend(thread, harness, folder).
+ignores:
+  - 'crates/mehd/src/adapter/agents.rs'
+  - 'crates/mehd/src/runner/pretend.rs'
+  - 'crates/mehd/src/runner/wire.rs'
+  - 'crates/meh-harness/src/{pretend,spec}.rs'
+rule:
+  kind: struct_expression
+  has: { field: name, regex: '(^|::)StartSession$', not: { regex: 'RunnerRequest::' } }
+  not: { has: { stopBy: end, kind: base_field_initializer, inside: { kind: field_initializer_list, inside: { kind: struct_expression, has: { field: name, regex: '(^|::)StartSession$' } } } } }

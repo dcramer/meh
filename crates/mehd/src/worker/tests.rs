@@ -16,9 +16,9 @@ use crate::aside::tests::{goes_on_while_locked, locked};
 use crate::repository::fixture::{commit, give_identity};
 use crate::runner::{
     Capabilities, CloseOutcome, CloseWhen, DurableOutput, EphemeralOutput, GivenBack,
-    InterruptOutcome, NotSent, NumberedOutput, ProgramMatch, ProgramSpec, RunningScript, Runtime,
+    InterruptOutcome, NotSent, NumberedOutput, ProgramMatch, RunningScript, Runtime,
     Session as RunnerSession, SessionOutput, SignInSpec, StartResult, StartScript, StartSession,
-    StartedSession, Uses, scripts,
+    StartedSession, Uses, pretend, scripts,
 };
 use crate::spare::Spare;
 use crate::store::Change;
@@ -560,35 +560,9 @@ impl RunnerSession for FakeSession {
 
 impl Catalog for Fake {
     fn prepare(&self, launch: Launch) -> Reply<'_, Prepared, NotStarted> {
-        let spec = StartSession {
-            thread: launch.thread,
-            told: Default::default(),
-            harness: Harness::ClaudeCode,
-            program: ProgramSpec::default(),
-            sidecar: None,
-            adapter: None,
-            sign_in: SignInSpec::default(),
+        pretend::ready(StartSession {
             paid_with: self.0.lock().unwrap().key.clone(),
-            folder: launch.folder,
-            title: launch.title,
-            resume: launch.resume,
-            counted: launch.counted,
-            has_no_plans: launch.has_no_plans,
-            choice: launch.choice,
-            port: launch.port,
-            path: None,
-            commands: None,
-            instructions: String::new(),
-            tools: serde_json::Value::Null,
-            servers: vec![],
-            skills: vec![],
-        };
-        Box::pin(async move {
-            Ok(Prepared::Ready {
-                spec: Box::new(spec),
-                program_match: None,
-                hold: None,
-            })
+            ..launch.pretend(Harness::ClaudeCode)
         })
     }
     fn is_outdated(&self, _: Harness, _: Option<meh_link::release::Version>) -> bool {

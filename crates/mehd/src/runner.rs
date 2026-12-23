@@ -3,6 +3,7 @@ pub mod collector;
 pub mod engine;
 pub mod everywhere;
 mod followed;
+pub mod pretend;
 pub mod relay;
 pub mod scripts;
 pub mod server;

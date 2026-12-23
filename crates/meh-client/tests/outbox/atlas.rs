@@ -14,7 +14,7 @@ use meh_link::{
 };
 use meh_proto::{
     content::Block,
-    event::{EventKind, ModelChoice, TurnEnd, Usage},
+    event::{EventKind, TurnEnd, Usage},
     id::{DeviceId, ProfileId, ProjectId, QuestionId, ThreadId},
     profile::{Account, Harness, Model},
 };
@@ -26,9 +26,10 @@ use mehd::{
     home::Home,
     link,
     runner::{
-        Capabilities, CloseOutcome, CloseWhen, DurableOutput, InterruptOutcome, NotSent,
-        NumberedOutput, ProgramMatch, ProgramSpec, RunningScript, Runtime, Session, SessionOutput,
-        SignInSpec, StartResult, StartScript, StartSession, StartedSession, Uses, scripts,
+        ProgramMatch, RunningScript, Runtime, SignInSpec, StartResult, StartScript, StartSession,
+        Uses,
+        pretend::{self, Says},
+        scripts,
     },
     store::Store,
     worker::Worker,
@@ -37,7 +38,7 @@ use std::{
     path::Path,
     sync::{
         Arc,
-        atomic::{AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -45,113 +46,39 @@ use tokio::{
     io::{AsyncReadExt as _, AsyncWriteExt as _},
     net::{TcpListener, TcpStream},
     runtime::Handle,
-    sync::{mpsc, watch},
+    sync::watch,
 };
 
 pub const TAKES_LONG: &str = "Take your time";
 pub const ASKS: &str = "Ask me first";
 
-struct Echo {
-    tx: mpsc::UnboundedSender<SessionOutput>,
-    next_seq: AtomicU64,
-}
-
-impl Echo {
-    fn send_durable(&self, output: DurableOutput) {
-        let seq = self.next_seq.fetch_add(1, Ordering::Relaxed) + 1;
-        let _ = self
-            .tx
-            .send(SessionOutput::Durable(NumberedOutput { seq, output }));
+fn answers(says: &Says, handover: &str, content: &[Block]) {
+    says.event(EventKind::TurnStarted);
+    says.heard(handover);
+    if content.contains(&Block::text(TAKES_LONG)) {
+        return;
     }
-}
-
-impl Session for Echo {
-    fn send<'a>(
-        &'a self,
-        handover: &'a str,
-        content: &'a [Block],
-        _: &'a ModelChoice,
-    ) -> Reply<'a, (), NotSent> {
-        let heard = DurableOutput::Heard {
-            handover: handover.to_owned(),
-            is_saved: true,
-        };
-        if content.contains(&Block::text(TAKES_LONG)) {
-            self.send_durable(DurableOutput::Event(EventKind::TurnStarted));
-            self.send_durable(heard);
-            return Box::pin(async { Ok(()) });
-        }
-        let finished = EventKind::turn_finished(TurnEnd::Finished, Usage::default());
-        let asked = EventKind::Asked {
+    if content.contains(&Block::text(ASKS)) {
+        says.event(EventKind::Asked {
             id: QuestionId::made_at(now_ms()),
             question: "In place?".into(),
             choices: vec!["Yes".into()],
             pick: None,
             blocks: false,
             offer: None,
-        };
-        let asked = content.contains(&Block::text(ASKS)).then_some(asked);
-        self.send_durable(DurableOutput::Event(EventKind::TurnStarted));
-        self.send_durable(heard);
-        for kind in asked.into_iter().chain([finished]) {
-            self.send_durable(DurableOutput::Event(kind));
-        }
-        Box::pin(async { Ok(()) })
+        });
     }
-    fn steer<'a>(&'a self, _: &'a str, _: &'a [Block]) -> Reply<'a, (), NotSent> {
-        Box::pin(async { Err(NotSent::Refused("no".into())) })
-    }
-    fn interrupt(&self, _: bool) -> Reply<'_, InterruptOutcome> {
-        Box::pin(async { Ok(InterruptOutcome::Interrupted) })
-    }
-    fn close(&self, _: CloseWhen) -> Reply<'_, CloseOutcome> {
-        Box::pin(async { Ok(CloseOutcome::Closed) })
-    }
-    fn end(&self, _: bool, _: bool, _: bool, _: Option<ProgramMatch>) -> Reply<'_, ()> {
-        Box::pin(async { Ok(()) })
-    }
-    fn stop_task<'a>(&'a self, _: &'a str) -> Reply<'a, ()> {
-        Box::pin(async { Ok(()) })
-    }
-    fn answer<'a>(&'a self, _: QuestionId, _: &'a str) -> Reply<'a, (), NotSent> {
-        Box::pin(async { Ok(()) })
-    }
+    says.event(EventKind::turn_finished(
+        TurnEnd::Finished,
+        Usage::default(),
+    ));
 }
 
 struct Echoes;
 
 impl Catalog for Echoes {
     fn prepare(&self, launch: Launch) -> Reply<'_, Prepared, NotStarted> {
-        let spec = StartSession {
-            adapter: None,
-            thread: launch.thread,
-            harness: Harness::Codex,
-            program: ProgramSpec::default(),
-            sidecar: None,
-            sign_in: SignInSpec::default(),
-            paid_with: None,
-            told: Default::default(),
-            folder: launch.folder,
-            title: launch.title,
-            resume: launch.resume,
-            counted: launch.counted,
-            has_no_plans: launch.has_no_plans,
-            choice: launch.choice,
-            port: launch.port,
-            path: None,
-            commands: None,
-            instructions: String::new(),
-            tools: serde_json::Value::Null,
-            servers: vec![],
-            skills: vec![],
-        };
-        Box::pin(async move {
-            Ok(Prepared::Ready {
-                spec: Box::new(spec),
-                program_match: None,
-                hold: None,
-            })
-        })
+        pretend::ready(launch.pretend(Harness::Codex))
     }
     fn harness(&self, _: ProfileId) -> Option<Harness> {
         Some(Harness::Codex)
@@ -176,22 +103,7 @@ impl Catalog for Echoes {
 
 impl Runtime for Echoes {
     fn start_session(&self, _: StartSession, _: Option<ProgramMatch>) -> Reply<'_, StartResult> {
-        static RUNS: AtomicU64 = AtomicU64::new(0);
-        let run = RUNS.fetch_add(1, Ordering::Relaxed) + 1;
-        let (say, outputs) = mpsc::unbounded_channel();
-        Box::pin(async move {
-            Ok(StartResult::Started(StartedSession {
-                run_id: format!("run-{run}"),
-                runner_id: "runner-1".into(),
-                session: Box::new(Echo {
-                    tx: say,
-                    next_seq: AtomicU64::new(0),
-                }),
-                id: "echo".into(),
-                capabilities: Capabilities::default(),
-                outputs,
-            }))
-        })
+        Box::pin(async { Ok(pretend::started(Says::new(), answers)) })
     }
     fn start_script(&self, spec: StartScript) -> Reply<'_, RunningScript> {
         Box::pin(async move { Ok(scripts::start_script(spec)) })

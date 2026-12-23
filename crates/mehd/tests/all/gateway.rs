@@ -37,7 +37,7 @@ use meh_proto::{
         StepKind, StepStatus, TurnEnd, Usage, Wait,
     },
     extension::Works,
-    id::{ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId, WaitId},
+    id::{ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, ThreadId, WaitId},
     known::Known,
     pr::{Check, CheckState, MergeMethod, Mergeable, Merging, PrDetail, Review, Verdict},
     profile::{Account, Harness, Model},
@@ -56,10 +56,10 @@ use mehd::{
     link,
     problem::{Exit, Problem},
     runner::{
-        Capabilities, CloseOutcome, CloseWhen, Cloud, DurableOutput, InterruptOutcome,
-        LocalServerSpec, NotSent, NumberedOutput, ProgramMatch, ProgramSpec, Refusal,
-        RunningScript, Runtime, Session, SessionOutput, SignInSpec, StartResult, StartScript,
-        StartSession, StartedLocalServer, StartedSession, TerminalSpec, Used, Uses, scripts,
+        Cloud, LocalServerSpec, ProgramMatch, Refusal, RunningScript, Runtime, SignInSpec,
+        StartResult, StartScript, StartSession, StartedLocalServer, TerminalSpec, Used, Uses,
+        pretend::{self, Says},
+        scripts,
         services::{LocalServices, ServiceCallbacks},
     },
     store::Store,
@@ -72,10 +72,7 @@ use std::{
     os::unix::process::CommandExt as _,
     path::PathBuf,
     process::Command,
-    sync::{
-        Arc, Mutex, OnceLock,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
 use tokio::{
@@ -120,20 +117,6 @@ mod trying;
 mod usage;
 mod work;
 
-struct Echo {
-    tx: mpsc::UnboundedSender<SessionOutput>,
-    next_seq: AtomicU64,
-}
-
-impl Echo {
-    fn send_durable(&self, output: DurableOutput) {
-        let seq = self.next_seq.fetch_add(1, Ordering::Relaxed) + 1;
-        let _ = self
-            .tx
-            .send(SessionOutput::Durable(NumberedOutput { seq, output }));
-    }
-}
-
 const EACH_TURN_USES: u64 = 7;
 const USED_UP: &str = "use up what's left until a moment ago";
 
@@ -154,123 +137,41 @@ fn ran(command: &str) -> EventKind {
     })
 }
 
-impl Session for Echo {
-    fn send<'a>(
-        &'a self,
-        handover: &'a str,
-        content: &'a [Block],
-        _: &'a ModelChoice,
-    ) -> Reply<'a, (), NotSent> {
-        let heard = DurableOutput::Heard {
-            handover: handover.to_owned(),
-            is_saved: true,
-        };
-        let content = content.to_vec();
-        let runs = content.iter().find_map(|block| match block {
-            Block::Text { text } => text.strip_prefix("run "),
-            _ => None,
-        });
-        let ran = runs.map(ran);
-        let is_used_up = content == [Block::text(USED_UP)];
-        let said = EventKind::AgentMessage {
-            id: MessageId::made_at(1),
-            content,
-        };
-        let end = if is_used_up {
-            EventKind::Paused {
-                window: "five hours".into(),
-                until_ms: 1,
-                auto_resume: true,
-                tries_again: false,
-                cut_off: None,
-            }
-        } else {
-            EventKind::turn_finished(
-                TurnEnd::Finished,
-                Usage {
-                    output: EACH_TURN_USES,
-                    ..Usage::default()
-                },
-            )
-        };
-        self.send_durable(DurableOutput::Event(EventKind::TurnStarted));
-        self.send_durable(heard);
-        let all = [ran, Some(said), Some(end)];
-        for kind in all.into_iter().flatten() {
-            self.send_durable(DurableOutput::Event(kind));
+fn answers(says: &Says, handover: &str, content: &[Block]) {
+    let runs = content.iter().find_map(|block| match block {
+        Block::Text { text } => text.strip_prefix("run "),
+        _ => None,
+    });
+    let ran = runs.map(ran);
+    let end = if content == [Block::text(USED_UP)] {
+        EventKind::Paused {
+            window: "five hours".into(),
+            until_ms: 1,
+            auto_resume: true,
+            tries_again: false,
+            cut_off: None,
         }
-        Box::pin(async { Ok(()) })
-    }
-    fn steer<'a>(&'a self, _: &'a str, _: &'a [Block]) -> Reply<'a, (), NotSent> {
-        Box::pin(async { Err(NotSent::Refused("no".into())) })
-    }
-    fn interrupt(&self, _: bool) -> Reply<'_, InterruptOutcome> {
-        Box::pin(async { Ok(InterruptOutcome::Interrupted) })
-    }
-    fn close(&self, _: CloseWhen) -> Reply<'_, CloseOutcome> {
-        Box::pin(async { Ok(CloseOutcome::Closed) })
-    }
-    fn end(&self, _: bool, _: bool, _: bool, _: Option<ProgramMatch>) -> Reply<'_, ()> {
-        Box::pin(async { Ok(()) })
-    }
-    fn stop_task<'a>(&'a self, _: &'a str) -> Reply<'a, ()> {
-        Box::pin(async { Ok(()) })
-    }
-    fn answer<'a>(&'a self, _: QuestionId, _: &'a str) -> Reply<'a, (), NotSent> {
-        Box::pin(async { Ok(()) })
-    }
-}
-
-fn prepare_echo(launch: Launch) -> Reply<'static, Prepared, NotStarted> {
-    let spec = StartSession {
-        thread: launch.thread,
-        paid_with: None,
-        told: Default::default(),
-        harness: Harness::Codex,
-        program: ProgramSpec::default(),
-        sidecar: None,
-        adapter: None,
-        sign_in: SignInSpec::default(),
-        folder: launch.folder,
-        title: launch.title,
-        resume: launch.resume,
-        counted: launch.counted,
-        has_no_plans: launch.has_no_plans,
-        choice: launch.choice,
-        port: launch.port,
-        path: None,
-        commands: None,
-        instructions: String::new(),
-        tools: serde_json::Value::Null,
-        servers: vec![],
-        skills: vec![],
+    } else {
+        EventKind::turn_finished(
+            TurnEnd::Finished,
+            Usage {
+                output: EACH_TURN_USES,
+                ..Usage::default()
+            },
+        )
     };
-    Box::pin(async move {
-        Ok(Prepared::Ready {
-            spec: Box::new(spec),
-            program_match: None,
-            hold: None,
-        })
-    })
+    let said = EventKind::AgentMessage {
+        id: MessageId::made_at(1),
+        content: content.to_vec(),
+    };
+    says.event(EventKind::TurnStarted);
+    says.heard(handover);
+    let all = [ran, Some(said), Some(end)];
+    all.into_iter().flatten().for_each(|kind| says.event(kind));
 }
 
 fn echo() -> Reply<'static, StartResult> {
-    static RUNS: AtomicU64 = AtomicU64::new(0);
-    let run = RUNS.fetch_add(1, Ordering::Relaxed) + 1;
-    let (say, outputs) = mpsc::unbounded_channel();
-    Box::pin(async move {
-        Ok(StartResult::Started(StartedSession {
-            run_id: format!("run-{run}"),
-            runner_id: "runner-1".into(),
-            session: Box::new(Echo {
-                tx: say,
-                next_seq: AtomicU64::new(0),
-            }),
-            id: "echo".into(),
-            capabilities: Capabilities::default(),
-            outputs,
-        }))
-    })
+    Box::pin(async { Ok(pretend::started(Says::new(), answers)) })
 }
 
 struct TestServices {
@@ -328,7 +229,7 @@ impl Echoes {
 
 impl Catalog for Echoes {
     fn prepare(&self, launch: Launch) -> Reply<'_, Prepared, NotStarted> {
-        prepare_echo(launch)
+        pretend::ready(launch.pretend(Harness::Codex))
     }
     fn title<'a>(
         &'a self,
@@ -575,7 +476,7 @@ struct Stocked(Mutex<install::Agents>);
 
 impl Catalog for Stocked {
     fn prepare(&self, launch: Launch) -> Reply<'_, Prepared, NotStarted> {
-        prepare_echo(launch)
+        pretend::ready(launch.pretend(Harness::Codex))
     }
     fn set_profile(&self, _: ProfileId, _: Harness, _: SignInSpec) {}
     fn agents(&self) -> Option<install::Agents> {
