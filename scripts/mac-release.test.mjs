@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -601,6 +602,7 @@ test('ios.sh testflight signs for the team that has the app, with the .p8 from t
     await writeProgram(join(bin, 'lockf'), 'shift 4; exec "$@"');
     await writeProgram(join(bin, 'node'), `echo "node $* for $MEH_BUILT_FOR with $APPLE_KEY_ID" >> "${logFile}"; [ "$2" != has ] || echo "\${HAS:-no}"`);
     await writeProgram(join(bin, 'npm'), 'exit 0');
+    await writeProgram(join(bin, 'gh'), 'echo "${NIGHTLIES:-0}"');
     await writeProgram(
       join(bin, 'xcodebuild'),
       `printf 'xcodebuild %s\\n' "$*" >> "${logFile}"
@@ -624,12 +626,12 @@ echo "signed $(basename "$last") $how with $(tr -d '\\n\\t' < "$2")" >> "${logFi
       GIT_CONFIG_GLOBAL: '/dev/null',
     };
 
-    const res = run('sh', [script('ios.sh'), 'testflight'], env);
+    const res = run('sh', [script('ios.sh'), 'testflight', 'beta'], env);
     assert.equal(res.status, 0, res.stderr + res.stdout);
     const calls = await readFile(logFile, 'utf8');
     assert.match(calls, /^xcodegen for \d+\.\d+\.\d+ \(42\)$/m);
     const [, name] = calls.match(/^xcodegen for (\S+) /m);
-    const offered = new RegExp(`^node scripts/ios-testflight\\.mjs offer ${name.replaceAll('.', '\\.')} 42 for nightly with IOSKEY1234$`, 'm');
+    const offered = new RegExp(`^node scripts/ios-testflight\\.mjs offer ${name.replaceAll('.', '\\.')} 42 beta for nightly with IOSKEY1234$`, 'm');
     assert.match(calls, offered);
     assert.match(calls, /xcodebuild archive .* -packageAuthorizationProvider netrc /);
     assert.match(calls, /xcodebuild archive .* CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM=GYRQ5A56S5 AppIdentifierPrefix=GYRQ5A56S5\. /, 'signing it would make a new certificate on every Mac that has none');
@@ -642,21 +644,35 @@ echo "signed $(basename "$last") $how with $(tr -d '\\n\\t' < "$2")" >> "${logFi
     assert.match(calls, /xcodebuild -exportArchive .* -authenticationKeyPath .*AuthKey_IOSKEY1234\.p8 -authenticationKeyID IOSKEY1234 -authenticationKeyIssuerID 11111111-2222-3333-4444-555555555555/);
 
     await rm(logFile);
-    const again = run('sh', [script('ios.sh'), 'testflight'], { ...env, HAS: 'yes' });
+    const again = run('sh', [script('ios.sh'), 'testflight', 'beta'], { ...env, HAS: 'yes' });
     assert.equal(again.status, 0, again.stderr);
     const later = await readFile(logFile, 'utf8');
     assert.doesNotMatch(later, /xcodebuild/, 'Apple takes each build number once');
     assert.match(later, offered);
 
-    const release = run('sh', [script('ios.sh'), 'testflight'], { ...env, TAGGED: 'yes' });
+    const release = run('sh', [script('ios.sh'), 'testflight', 'beta'], { ...env, TAGGED: 'yes' });
     assert.equal(release.status, 0, release.stderr);
     const released = await readFile(logFile, 'utf8');
     assert.match(released, / CURRENT_PROJECT_VERSION=42\.1 /, 'or Apple would take a nightly of the same commit for the release');
-    assert.match(released, /^node scripts\/ios-testflight\.mjs offer \S+ 42\.1 for stable with IOSKEY1234$/m);
+    assert.match(released, /^node scripts\/ios-testflight\.mjs offer \S+ 42\.1 beta for stable with IOSKEY1234$/m);
 
-    const branch = run('sh', [script('ios.sh'), 'testflight'], { ...env, ELSEWHERE: 'yes' });
+    const branch = run('sh', [script('ios.sh'), 'testflight', 'beta'], { ...env, ELSEWHERE: 'yes' });
     assert.equal(branch.status, 1);
     assert.match(branch.stderr, /isn't on GitHub's main/);
+
+    await rm(logFile);
+    const unsaid = run('sh', [script('ios.sh'), 'testflight'], env);
+    assert.equal(unsaid.status, 1);
+    assert.match(unsaid.stderr, /say who it's for/);
+    const during = run('sh', [script('ios.sh'), 'testflight', 'team'], { ...env, NIGHTLIES: '1' });
+    assert.equal(during.status, 1, 'or Apple could refuse the lower number of the nightly');
+    assert.match(during.stderr, /a nightly is being made/);
+    assert.equal(existsSync(logFile), false, 'neither gets as far as Apple');
+    const team = run('sh', [script('ios.sh'), 'testflight', 'team'], { ...env, HAS: 'yes' });
+    assert.equal(team.status, 0, team.stderr);
+    const asked = await readFile(logFile, 'utf8');
+    assert.match(asked, /^node scripts\/ios-testflight\.mjs has \S+ 42 team /m);
+    assert.match(asked, /^node scripts\/ios-testflight\.mjs offer \S+ 42 team /m);
   } finally {
     await rm(folder, { recursive: true });
     await rm(join(root, 'target/ios-release.noindex'), { recursive: true, force: true });

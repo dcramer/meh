@@ -6,7 +6,7 @@ import { ownStore } from './app-store.mjs';
 const GROUP = 'Beta';
 const LONGEST_NOTES = 4000;
 const NO_NOTES = {
-  nightly: "A nightly. It's newer than a release, and it may break.",
+  nightly: "Straight from main. It's newer than a release, and it may break.",
   stable: 'A new version of meh. What it brings is on GitHub.',
 };
 const LOOK_EVERY = 30_000;
@@ -41,7 +41,7 @@ export async function find(store, app, { version, build }) {
   if (!data?.length) return null;
   const detail = included.find((one) => one.type === 'buildBetaDetails');
   const groups = included.filter((one) => one.type === 'betaGroups').map((one) => one.id);
-  return { id: data[0].id, processing: data[0].attributes.processingState, detail: detail?.id, outside: detail?.attributes.externalBuildState, groups };
+  return { id: data[0].id, processing: data[0].attributes.processingState, detail: detail?.id, inside: detail?.attributes.internalBuildState, outside: detail?.attributes.externalBuildState, groups };
 }
 
 export async function has(store, about) {
@@ -52,15 +52,16 @@ export async function has(store, about) {
   return data.some((one) => ON_ITS_WAY.includes(one.attributes.state?.state));
 }
 
-export async function offer(store, { version, build, notes = '', channel, rest = after, now = Date.now }) {
+export async function offer(store, { version, build, to, notes = '', channel, rest = after, now = Date.now }) {
   const app = await store.app();
-  const group = await store.group(app, GROUP);
+  const group = to === 'team' ? await store.team(app) : await store.group(app, GROUP);
+  const state = to === 'team' ? 'inside' : 'outside';
   const until = now() + PROCESSED_WITHIN;
-  const processed = async () => {
+  const processed = async (...still) => {
     for (;;) {
       const its = await find(store, app, { version, build });
-      if (its && its.processing !== 'PROCESSING' && (its.processing !== 'VALID' || (its.outside && its.outside !== 'PROCESSING'))) return its;
-      if (now() > until) throw new Error(`Apple hasn't processed build ${build} within an hour. Run this again later: it won't be uploaded twice`);
+      if (its && its.processing !== 'PROCESSING' && (its.processing !== 'VALID' || (its[state] && !['PROCESSING', ...still].includes(its[state])))) return its;
+      if (now() > until) throw new Error(`Apple didn't have build ${build} ready within an hour. Run this again later: it won't be uploaded twice`);
       await rest(LOOK_EVERY);
     }
   };
@@ -83,6 +84,11 @@ export async function offer(store, { version, build, notes = '', channel, rest =
       if (![400, 409, 422].includes(error.status)) throw error;
       console.log(`Apple didn't take the notes: ${error.message}`);
     }
+  }
+  if (to === 'team') {
+    const { inside } = await processed('READY_FOR_BETA_TESTING');
+    if (inside !== 'IN_BETA_TESTING') throw new Error(`TestFlight doesn't give build ${build} to the team: ${inside}`);
+    return `Everybody in ${group} can install it`;
   }
   await store.ask('PATCH', `/v1/buildBetaDetails/${its.detail}`, { data: { type: 'buildBetaDetails', id: its.detail, attributes: { autoNotifyEnabled: true } } });
   if (!its.groups.includes(group)) await store.ask('POST', `/v1/betaGroups/${group}/relationships/builds`, { data: [{ type: 'builds', id: its.id }] });
@@ -110,15 +116,17 @@ export async function offer(store, { version, build, notes = '', channel, rest =
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    const [step, version, build] = process.argv.slice(2);
+    const [step, version, build, to] = process.argv.slice(2);
+    if (!['team', 'beta'].includes(to)) throw new Error("say who it's for: team or beta");
     const store = ownStore();
     if (step === 'has') {
+      if (to === 'team') await store.team(await store.app());
       console.log((await has(store, { version, build })) ? 'yes' : 'no');
     } else if (step === 'offer') {
       const written = `release-notes/${version}.md`;
       const channel = process.env.MEH_BUILT_FOR;
       const notes = channel === 'stable' && existsSync(written) ? readFileSync(written, 'utf8') : process.env.MEH_NOTES;
-      console.log(`${GROUP} has build ${build}. ${await offer(store, { version, build, notes, channel })}`);
+      console.log(`${to === 'team' ? 'The team' : GROUP} has build ${build}. ${await offer(store, { version, build, to, notes, channel })}`);
     } else {
       throw new Error("don't know what to do: has or offer");
     }

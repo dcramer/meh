@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { generateKeyPairSync } from 'node:crypto';
 import { test } from 'node:test';
+import { appStore } from './app-store.mjs';
 import { forTestFlight, has, offer } from './ios-testflight.mjs';
 
 const apple = ({ states, refuses, dislikes, texts = [], groups = [], uploads = [] }) => {
@@ -7,9 +9,9 @@ const apple = ({ states, refuses, dislikes, texts = [], groups = [], uploads = [
   const left = [...states];
   const ask = async (method, path, body) => {
     if (method === 'GET' && path.startsWith('/v1/builds?')) {
-      const [processing, outside] = left.length > 1 ? left.shift() : left[0];
+      const [processing, outside, inside] = left.length > 1 ? left.shift() : left[0];
       if (!processing) return { data: [] };
-      const detail = outside ? [{ type: 'buildBetaDetails', id: 'd1', attributes: { externalBuildState: outside } }] : [];
+      const detail = outside ? [{ type: 'buildBetaDetails', id: 'd1', attributes: { externalBuildState: outside, internalBuildState: inside } }] : [];
       return { data: [{ id: 'b1', attributes: { processingState: processing } }], included: [...detail, ...groups.map((id) => ({ type: 'betaGroups', id }))] };
     }
     if (method === 'GET' && path.startsWith('/v1/apps/a1/buildUploads?')) return { data: uploads.map((state) => ({ attributes: { state: { state } } })) };
@@ -19,9 +21,9 @@ const apple = ({ states, refuses, dislikes, texts = [], groups = [], uploads = [
     if (path === '/v1/betaAppReviewSubmissions' && refuses) throw Object.assign(new Error('App Store Connect (422)'), { codes: [refuses] });
     return {};
   };
-  return { asked, store: { ask, app: async () => 'a1', group: async (_, name) => `the ${name} group` } };
+  return { asked, store: { ask, app: async () => 'a1', group: async (_, name) => `the ${name} group`, team: async () => 'Us' } };
 };
-const about = { version: '0.1.2', build: '1500', notes: 'A nightly.', channel: 'nightly', rest: async () => {} };
+const about = { version: '0.1.2', build: '1500', to: 'beta', notes: 'A nightly.', channel: 'nightly', rest: async () => {} };
 const did = (asked) => asked.map(([what]) => what);
 const NOTIFY = 'PATCH /v1/buildBetaDetails/d1';
 const GIVE = 'POST /v1/betaGroups/the Beta group/relationships/builds';
@@ -96,4 +98,24 @@ test('an upload that Apple has not turned into a build yet is not sent again', a
   assert.equal(await knows([], [['PROCESSING']]), true);
   assert.equal(await knows(['PROCESSING']), true);
   assert.equal(await knows(['AWAITING_UPLOAD', 'FAILED']), false, 'one that broke off has to be sent again');
+});
+
+test('a build for the team reaches nobody else, and asks for no review', async () => {
+  const outside = 'READY_FOR_BETA_SUBMISSION';
+  const team = { ...about, to: 'team' };
+  const { asked, store } = apple({ states: [['PROCESSING'], ['VALID', outside, 'PROCESSING'], ['VALID', outside, 'READY_FOR_BETA_TESTING'], ['VALID', outside, 'READY_FOR_BETA_TESTING'], ['VALID', outside, 'IN_BETA_TESTING']] });
+  assert.equal(await offer(store, team), 'Everybody in Us can install it');
+  assert.deepEqual(did(asked), ['POST /v1/betaBuildLocalizations']);
+  for (const inside of ['MISSING_EXPORT_COMPLIANCE', 'PROCESSING_EXCEPTION', 'EXPIRED']) {
+    await assert.rejects(offer(apple({ states: [['VALID', outside, inside]] }).store, team), new RegExp(`to the team: ${inside}`));
+  }
+});
+
+test('the team is who Apple gives every build to, and never testers from outside', async () => {
+  const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const team = (...groups) => appStore({ keyId: 'k', issuer: 'i', pem: privateKey, fetchImpl: async () => Response.json({ data: groups.map((attributes) => ({ attributes })) }) }).team('a1');
+  const beta = { name: 'Beta', isInternalGroup: false, hasAccessToAllBuilds: true };
+  const byHand = { name: 'By hand', isInternalGroup: true, hasAccessToAllBuilds: false };
+  assert.equal(await team(beta, byHand, { name: 'Us', isInternalGroup: true, hasAccessToAllBuilds: true }), 'Us');
+  await assert.rejects(team(beta, byHand), /automatic distribution on/);
 });

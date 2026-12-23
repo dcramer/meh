@@ -41,6 +41,12 @@ export function appStore({ keyId, issuer, pem, baseUrl = 'https://api.appstoreco
       if (!app) throw new Error(`couldn't find ${BUNDLE_ID} in App Store Connect`);
       return app.id;
     },
+    async team(app) {
+      const groups = await ask('GET', `/v1/apps/${app}/betaGroups`);
+      const teams = (groups.data ?? []).filter(({ attributes }) => attributes?.isInternalGroup && attributes.hasAccessToAllBuilds);
+      if (!teams.length) throw new Error('no TestFlight group for the team. In App Store Connect > meh.tools > TestFlight, add one under Internal Testing with automatic distribution on');
+      return teams.map((one) => one.attributes.name).join(', ');
+    },
     async group(app, name) {
       const groups = await ask('GET', `/v1/apps/${app}/betaGroups`);
       const group = groups.data?.find((one) => one.attributes?.name === name);

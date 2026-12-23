@@ -136,8 +136,12 @@ jobs:
 
   testflight:
     needs: [look, publish]
+    permissions:
+      actions: read
+      contents: read
     uses: ./.github/workflows/testflight.yml
     with:
       ref: ${{ needs.look.outputs.commit }}
+      to: beta
       notes: ${{ needs.publish.outputs.phone }}
     secrets: inherit

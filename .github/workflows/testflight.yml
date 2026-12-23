@@ -6,6 +6,9 @@ on:
       ref:
         type: string
         required: true
+      to:
+        type: string
+        required: true
       notes:
         description: What's new for phones, as plain text. Without it, a nightly's testers get a general line
         type: string
@@ -16,13 +19,19 @@ on:
         description: A release's tag, such as v0.2.0, or a commit of main
         type: string
         required: true
+      to:
+        description: Only the team, or everybody in Beta
+        type: choice
+        options: [team, beta]
+        default: team
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
   group: testflight
-  cancel-in-progress: false
+  queue: max
 
 jobs:
   commit:
@@ -68,6 +77,8 @@ jobs:
       - run: scripts/packages.sh web/conversation
       - name: Build it, upload it and give it to the testers
         env:
+          GH_TOKEN: ${{ github.token }}
+          TO: ${{ inputs.to }}
           MEH_SENTRY_DSN: ${{ vars.MEH_SENTRY_DSN }}
           MEH_GITHUB_APP: ${{ vars.MEH_GITHUB_APP }}
           MEH_SENTRY_APP: ${{ vars.MEH_SENTRY_APP }}
@@ -76,7 +87,9 @@ jobs:
           APPLE_KEY_ID: ${{ secrets.APPLE_KEY_ID }}
           APPLE_ISSUER: ${{ secrets.APPLE_ISSUER }}
           MEH_NOTES: ${{ inputs.notes }}
-        run: scripts/ios.sh testflight
+        run: |
+          if [ "$TO" = beta ] && ! grep -q 'mise ios testflight beta' scripts/ios.sh; then set --; else set -- "$TO"; fi
+          scripts/ios.sh testflight "$@"
       - name: Say what Xcode said
         if: failure()
         run: tail -n 80 target/ios-release.noindex/*.log

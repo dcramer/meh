@@ -11,7 +11,7 @@ who does what, what counts as proof, and what goes wrong.
 ## Rules
 
 - **Ask before each of these, every time:** pushing a tag, running the Release, Notice or TestFlight workflow, publishing the draft,
-  uploading to TestFlight. A yes to one isn't a yes to the next.
+  uploading to TestFlight. A yes to one isn't a yes to the next. Being asked for a TestFlight build is a yes to one for the team.
 - **Only the person approves signing.** The Release and Notice workflows wait for them on GitHub before they get the release key.
   You're signed in to GitHub as them, so you could approve it too: never do, not with `gh api` or a browser either, and also not if they
   say yes here. Give them the link to the run. Never open, copy or try the key, and never ask for its passphrase.
@@ -131,7 +131,15 @@ mise x -- node scripts/verify/verify.mjs $made/releases/0.0.9 --version 0.0.9 --
 | --- | --- |
 | Signed and notarized Mac app | `mise package mac --sign` |
 | Check one that's built | `scripts/mac-verify.sh --dmg <file>`, or `--binary tools.meh.mehd <file>` |
-| iPhone app to TestFlight | `gh workflow run testflight.yml -f ref=<tag or commit of main>`, or `mise ios testflight` on a Mac |
+| iPhone app to TestFlight, only for the team | `gh workflow run testflight.yml -f ref=<whole commit of main> -f to=team`, or `mise ios testflight team` on a Mac |
+| The same for everybody in Beta | `-f to=beta`, or `mise ios testflight beta` |
+
+**A TestFlight build is for the team,** unless the person says it's for the beta, everybody or a release. If you can't tell, ask
+which. Only the team's may be ahead of the last nightly, so say if it needs a newer `mehd` than that. The commit has to be on `main`,
+and one whose `scripts/ios.sh` doesn't know `testflight team` yet is refused.
+
+Apple wants each build number of a version to be higher than the last. So make none for the team while a nightly is being made, which
+the script checks, or from when a release's commit is chosen until `Cargo.toml` has the next version, which it doesn't.
 
 For the first time on a Mac, follow [Signing and releasing from a Mac](../../../docs/releasing.md#signing-and-releasing-from-a-mac).
 

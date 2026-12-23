@@ -25,8 +25,9 @@ mise ios sim stop               shut that simulator down
 mise ios qa                     tap through everything a person does, in that simulator, against a fresh
                                 throwaway gateway, with a screenshot of every step in target/ios-qa/shots
 mise ios device                 build it for the iPhone connected to this Mac, install it and open it
-mise ios testflight             build the iPhone app from a commit of main, upload it to TestFlight, and give it to the
-                                testers in Beta once Apple has processed it. The nightly job does the same
+mise ios testflight team        build the iPhone app from a commit of main, upload it to TestFlight, and give it to the
+                                team once Apple has processed it. Nobody else gets it, and Apple doesn't review it
+mise ios testflight beta        the same for everybody in Beta, as the nightly job does
 mise ios invite <email ...>     add one or more testers to the external TestFlight group (default: Beta; --list shows who's in it)
 mise ios uitest [Test ...]      run the XCUITests, which swipe, turn the iPad, fold the Duo and run Apple's
                                 accessibility audit, against a fresh throwaway gateway. Pass one or more classes
@@ -436,7 +437,7 @@ project, choose this phone and build once, so Xcode makes one"
     echo "it's on the phone, as meh $checkout. To pair it, use Add device on your computer"
     ;;
   testflight)
-    [ $# = 0 ] || fail 'testflight takes nothing else'
+    case "$*" in team | beta) to=$1 ;; *) fail "say who it's for: mise ios testflight team, or beta for everybody" ;; esac
     version=$(scripts/version.sh)
     case "$version" in
       *.changed) fail 'commit first. What testers get is built from a commit' ;;
@@ -445,6 +446,11 @@ project, choose this phone and build once, so Xcode makes one"
     esac
     git merge-base --is-ancestor HEAD refs/remotes/origin/main ||
       fail "this isn't on GitHub's main, and testers couldn't go on from it. Push it, or git fetch"
+    if [ "$to" = team ]; then
+      nightlies=$(gh run list --workflow nightly.yml --limit 5 --json status --jq '[.[] | select(.status != "completed")] | length') ||
+        fail "couldn't ask GitHub if a nightly is being made"
+      [ "$nightlies" = 0 ] || fail "a nightly is being made. Apple takes no lower build number after a higher one, so this could keep it from everybody in Beta. Run it again once that's done"
+    fi
     . scripts/built-in.sh
     [ -n "${MEH_SENTRY_DSN:-}" ] || fail "this build couldn't report to Sentry. Sign in with gh auth login, so it can read the DSN from GitHub.
 Or go without, with MEH_SENTRY_DSN=none"
@@ -454,7 +460,7 @@ Or go without, with MEH_SENTRY_DSN=none"
     apple_build=$MEH_BUILD
     [ "$MEH_BUILT_FOR" = nightly ] || apple_build=$MEH_BUILD.1
     app_store
-    already=$(node scripts/ios-testflight.mjs has "$MEH_NAME" "$apple_build") || fail "couldn't ask Apple which builds it has"
+    already=$(node scripts/ios-testflight.mjs has "$MEH_NAME" "$apple_build" "$to") || fail "couldn't ask Apple which builds it has"
     if [ "$already" = no ]; then
       rustup target add aarch64-apple-ios
       release=$repo/target/ios-release.noindex
@@ -497,7 +503,7 @@ PLIST
       [ "$status" = 0 ] || { grep -iE 'error' "$release/upload.log" >&2; fail "the upload failed. All of it is in $release/upload.log"; }
     fi
     echo "Apple has build $apple_build. It processes it first, in about 15 minutes"
-    node scripts/ios-testflight.mjs offer "$MEH_NAME" "$apple_build"
+    node scripts/ios-testflight.mjs offer "$MEH_NAME" "$apple_build" "$to"
     ;;
   invite)
     app_store

@@ -69,8 +69,8 @@ If a GPUI update changed the Windows app's shaders, `scripts/windows.sh` stops a
 
 ### The iPhone app
 
-`gh workflow run testflight.yml -f ref=v0.2.0`, or `mise ios testflight` on a Mac with the tag checked out. Either builds it,
-uploads it, waits until Apple has processed it, and gives it to the testers in `Beta`, with the release notes. Apple reviews the
+`gh workflow run testflight.yml -f ref=v0.2.0 -f to=beta`, or `mise ios testflight beta` on a Mac with the tag checked out. Either
+builds it, uploads it, waits until Apple has processed it, and gives it to the testers in `Beta`, with the release notes. Apple reviews the
 first build of a version before outside testers get it. A release's number at Apple ends in `.1`, so it's never taken for a
 nightly of the same commit. The App Store then takes that build.
 
@@ -212,7 +212,7 @@ sh -eu -c '
 '
 ```
 
-After that, `mise package mac --sign` and `mise ios testflight` work directly without loading `~/meh_secrets.env`
+After that, `mise package mac --sign` and `mise ios testflight team` work directly without loading `~/meh_secrets.env`
 each time. (On a locked Mac where the login keychain can't be unlocked, pass `MAC_CERTIFICATE` and
 `MAC_CERTIFICATE_PASSWORD` in the environment instead.)
 
@@ -255,10 +255,10 @@ Assuming you have `AuthKey_<key ID>.p8`, its key ID and issuer ID:
 
    Or set `SENTRY_AUTH_TOKEN` in the environment.
 
-3. **For iOS TestFlight (`mise ios testflight`):**
+3. **For iOS TestFlight (`mise ios testflight team` or `beta`):**
    - Install Xcode, and run `mise setup`.
    - It needs the `.p8` key. Apple keeps the certificate that signs the app, so there's none on this Mac.
-   - Run `mise ios testflight` on a commit that's on `main`. Apple takes each build number once.
+   - Run it on a commit that's on `main`. Apple takes each build number once.
    - **Inviting external TestFlight testers** (uses the same `.p8` key from `~/meh_secrets.env` / `git config`):
 
      ```sh
