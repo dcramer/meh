@@ -43,6 +43,11 @@
       "permanent": true
     },
     {
+      "source": "/docs/localhost{/}?",
+      "destination": "/docs/roadmap/",
+      "permanent": true
+    },
+    {
       "source": "/install",
       "destination": "https://github.com/dcramer/meh/releases/latest/download/install",
       "permanent": false

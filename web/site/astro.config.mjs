@@ -7,18 +7,16 @@ import { icons, sharing } from "./src/head.js";
 const site = "https://meh.tools";
 const page = (name) => `docs/${name}`;
 const sidebar = [
-  { label: "Overview", items: ["docs", ...["design", "roadmap", "setup"].map(page)] },
+  { label: "Overview", items: ["docs", ...["setup", "security", "design", "roadmap"].map(page)] },
   {
     label: "Architecture",
-    items: ["gateway", "worker", "mehd", "placement", "pairing", "moving", "updates", "security"].map(page),
+    items: ["gateway", "worker", "mehd", "placement", "pairing", "moving", "updates"].map(page),
   },
   { label: "Applications", items: ["desktop", "mobile"].map(page) },
-  { label: "Components", items: ["janitor", "speech", "mcp", "skills", "search"].map(page) },
+  { label: "Threads", items: ["new-thread", "speech", "threads", "conversation", "search", "projects", "pull-requests"].map(page) },
+  { label: "Habitats", items: ["habitats", "worktrees", "sandbox", "janitor"].map(page) },
+  { label: "Agents", items: ["agents", "profiles", "mcp", "skills", "agent-tools"].map(page) },
   { label: "Extensions", items: ["extensions", ...["building", "browser", "ios-simulator", "android-emulator", "blender", "sentry"].map((name) => `extensions/${name}`)].map(page) },
-  { label: "Threads", items: ["new-thread", "threads", "conversation", "projects", "pull-requests"].map(page) },
-  { label: "Habitats", items: ["habitats", "worktrees", "sandbox"].map(page) },
-  { label: "Agents", items: ["agents", "profiles", "agent-tools"].map(page) },
-  { label: "Not built yet", items: ["localhost"].map(page) },
   { label: "Reference", items: ["command", "api", "logs", "trouble"].map(page) },
   { label: "The fine print", items: ["privacy", "terms", "support"] },
 ];

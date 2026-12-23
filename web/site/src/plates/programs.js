@@ -267,20 +267,6 @@ export const programs = {
     },
   },
 
-  cans: {
-    size: [720, 280],
-    paint({ body, lathe, line, stars }) {
-      body("moon", 116, 140, 74, { on: "banded" });
-      body("moon", 610, 140, 82, { on: "pitted" });
-      const string = Array.from({ length: 31 }, (_, i) => [298 + (i / 30) * 136, 122 + 3 * Math.sin((i / 30) * Math.PI)]);
-      line(string, 1.8);
-      const can = [[0, 31], [0.05, 33], [0.1, 30], [0.3, 30], [0.33, 32], [0.36, 30], [0.62, 30], [0.65, 32], [0.68, 30], [0.93, 30], [1, 33]];
-      lathe([234, 128], [298, 122], can, { tilt: 0.34, cap: "open" });
-      lathe([498, 128], [434, 122], can, { tilt: 0.34, cap: "open" });
-      stars([30, 30, 5], [230, 40, 6], [366, 40, 7], [480, 36, 5], [360, 200, 5], [280, 240, 6], [460, 236, 4], [690, 34, 5], [690, 254, 5], [40, 254, 4]);
-    },
-  },
-
   microphone: {
     size: [720, 320],
     paint({ body, lathe, tube, line, stars }) {

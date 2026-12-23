@@ -21,9 +21,10 @@ work. A closed app stays in the tray or the Dock by default, so notifications ke
 
 ## The panel
 
-Beside a thread, the panel has the work itself: what changed, the [pull request](/docs/pull-requests/), a terminal, the
-worktree's files, and web pages such as the thread's dev server, [though not every one yet](/docs/localhost/). They come from
-the thread's worker, so they're there while it's on. A terminal is shared: every client that opens it sees the same screen.
+Beside a thread, the panel shows the work itself: what changed, the [pull request](/docs/pull-requests/), a terminal, the
+worktree's files, and web pages such as the thread's dev server. Pages that rely on WebSockets, such as live reload, don't fully
+work yet ([roadmap](/docs/roadmap/)). Everything in the panel comes from the thread's worker, so it's available while that device
+is online. A terminal is shared: every client that opens it sees the same screen.
 
 Changes and Files are [extensions](/docs/extensions/).
 

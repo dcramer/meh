@@ -99,6 +99,7 @@ test("the splash pages link to the pages the App Store asks for", () => {
 
 const once = {
   plugins: "",
+  localhost: "",
   browser: "how-it-works one-for-each-thread what-to-look-out-for",
   "ios-simulator": "how-it-works you-dont-have-to-be-at-the-mac one-for-each-thread what-to-look-out-for",
   extensions: "views-and-programs adding-one live-screens updates making-one whats-next",
