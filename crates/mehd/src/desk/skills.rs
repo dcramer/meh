@@ -10,6 +10,7 @@ use crate::{
     adapter::Looks,
     git::GitError,
     habitat::LivesIn,
+    harness::on_device,
     home::Home,
     log_error,
     packs::{about::shortened, is_a_name, is_a_sum, sum_of},
@@ -318,7 +319,7 @@ impl Desk {
 
     async fn ask_a_new_agent(&self, of: for_worker::Skills) -> Result<Vec<Skill>, String> {
         let agent = self.0.catalog.harness(of.profile);
-        if let Some(agent) = agent.filter(|agent| agent.is_added()) {
+        if let Some(agent) = agent.filter(|agent| on_device(*agent).waits_for_its_first_use()) {
             self.used_agent(agent);
         }
         let (folder, packs) = tokio::join!(self.its_folder(&of), self.packs(of.project));

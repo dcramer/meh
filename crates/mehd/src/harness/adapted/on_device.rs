@@ -23,6 +23,10 @@ impl OnDeviceTrait for OnDevice {
         Source::ItsExtension
     }
 
+    fn waits_for_its_first_use(&self) -> bool {
+        true
+    }
+
     fn gets_to_its_models(
         &self,
         account: &Account,

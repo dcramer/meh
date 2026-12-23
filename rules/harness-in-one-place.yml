@@ -2,17 +2,16 @@ id: harness-in-one-place
 language: rust
 severity: error
 message: >-
-  What's true of one agent goes in its extension, in extensions/*/native, or in its record in meh-client/src/harness.rs. Ask
-  through those, so a new agent only has to be described there.
+  What's true of one agent goes in its extension: how it runs in native, and what's shown in plugin.json. Ask through
+  meh-harness and meh-client/src/harness.rs, so a new agent only has to be described there, whoever made it.
 files: ['crates/*/src/**']
 ignores:
   - 'crates/meh-proto/src/profile.rs'
-  - 'crates/meh-client/src/harness.rs'
   - 'crates/**/tests.rs'
   - 'crates/**/tests/**'
 rule:
   kind: scoped_identifier
-  regex: '^(Harness|[a-z_:]+::Harness)::(ClaudeCode|Codex|Antigravity)$'
+  regex: '^(Harness|[a-z_:]+::Harness)::(ClaudeCode|Codex|Antigravity|Added)$'
   not:
     inside:
       kind: mod_item
@@ -25,8 +24,8 @@ id: harness-words-in-one-place
 language: rust
 severity: error
 message: >-
-  Words, files and settings that name an agent go in its extension, in extensions/*/native, or in its record in
-  meh-proto/src/profile.rs or meh-client/src/harness.rs. Ask through those, so a new agent only has to be described there.
+  Words, files and settings that name an agent go in its extension: in native, or in plugin.json if an app shows them.
+  What is stored or sent is in meh-proto/src/profile.rs. Ask through those, so a new agent only has to be described there.
 files: ['crates/*/src/**']
 ignores:
   - 'crates/meh-bundle/src/lib.rs'

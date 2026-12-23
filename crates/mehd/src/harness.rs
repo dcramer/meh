@@ -28,6 +28,10 @@ pub fn on_device(of: Harness) -> Box<dyn OnDevice> {
     }
 }
 
+pub fn has_an_adapter(of: Harness) -> bool {
+    NATIVE.iter().all(|its| its.of != of)
+}
+
 pub fn gets_to_its_models(
     of: Harness,
     account: &Account,

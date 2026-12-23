@@ -225,8 +225,9 @@ impl State {
 
     pub fn agents(&self) -> impl Iterator<Item = Harness> {
         let all = self.extensions.iter();
-        let added = all.filter_map(|(id, kept)| kept.agent(id).filter(|of| of.is_added()));
-        Harness::IN_MEH.into_iter().chain(added)
+        let all = all.filter_map(|(id, kept)| kept.agent(id));
+        let others = all.filter(|of| !Harness::IN_MEH.contains(of));
+        Harness::IN_MEH.into_iter().chain(others)
     }
 
     pub fn agents_on(&self) -> impl Iterator<Item = Harness> {

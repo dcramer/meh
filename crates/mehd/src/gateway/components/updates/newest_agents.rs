@@ -5,7 +5,9 @@ use crate::{
         base::work::{Did, Every, Job, Next},
         shared::{access::Caller, api::asks},
     },
-    install::{Sources, is_one_for_all, knows_system, oldest, on_offer},
+    install::{
+        Sources, is_one_for_all, its_extension_names_the_version, knows_system, oldest, on_offer,
+    },
     now_ms,
 };
 use meh_link::{
@@ -113,26 +115,28 @@ fn used(view: &View) -> BTreeSet<Harness> {
     index.state.agents_on().filter(is_used).collect()
 }
 
-fn added(state: &shared::State, of: Harness) -> Option<(Version, Agent)> {
-    let its = state.extensions.get(of.slug())?.added_agent()?;
+fn from_its_extension(state: &shared::State, of: Harness) -> Option<(Version, Agent)> {
+    let its = state.extensions.get(of.slug())?.agent_with_an_adapter()?;
     Some((its.version.parse().ok()?, its))
 }
 
-fn know_the_added(view: &mut View, used: &BTreeSet<Harness>) {
+fn know_those_from_extensions(view: &mut View, used: &BTreeSet<Harness>) {
     let state = &view.index().state;
-    let added = used.iter().filter(|of| of.is_added());
-    let added = added.filter_map(|of| Some((*of, added_version(state, *of)?)));
-    let added: BTreeMap<_, _> = added.collect();
+    let theirs = used
+        .iter()
+        .filter(|of| its_extension_names_the_version(**of));
+    let theirs = theirs.filter_map(|of| Some((*of, version_of_its_extension(state, *of)?)));
+    let theirs: BTreeMap<_, _> = theirs.collect();
     let mine = view.mine::<State>().agents.known.iter();
-    let mine = mine.filter(|(of, _)| of.is_added());
+    let mine = mine.filter(|(of, _)| its_extension_names_the_version(**of));
     let mine: BTreeMap<_, _> = mine.map(|(of, its)| (*of, its.is)).collect();
-    if mine == added {
+    if mine == theirs {
         return;
     }
     let at_ms = now_ms();
     let known = &mut view.mine_mut::<State>().agents.known;
-    known.retain(|of, _| !of.is_added());
-    known.extend(added.into_iter().map(|(of, is)| {
+    known.retain(|of, _| !its_extension_names_the_version(*of));
+    known.extend(theirs.into_iter().map(|(of, is)| {
         let elsewhere = BTreeMap::new();
         let its = Looked {
             is,
@@ -144,14 +148,14 @@ fn know_the_added(view: &mut View, used: &BTreeSet<Harness>) {
     show(view);
 }
 
-fn added_version(state: &shared::State, of: Harness) -> Option<Version> {
-    added(state, of).map(|(version, _)| version)
+fn version_of_its_extension(state: &shared::State, of: Harness) -> Option<Version> {
+    from_its_extension(state, of).map(|(version, _)| version)
 }
 
 pub fn follow(view: &mut View) {
     let mut used = used(view);
-    know_the_added(view, &used);
-    used.retain(|of| !of.is_added());
+    know_those_from_extensions(view, &used);
+    used.retain(|of| !its_extension_names_the_version(*of));
     let keys = used.iter().map(|of| key(*of)).collect();
     view.work(|work| {
         work.keep_only(Kind::NewestAgents, &keys);
@@ -245,7 +249,7 @@ pub fn tell(view: &mut View, worker: DeviceId) {
 
 pub async fn check(gateway: &Gateway, of: Harness) -> NewestAgent {
     let asked = gateway.with(|core| {
-        if of.is_added() {
+        if its_extension_names_the_version(of) {
             return None;
         }
         let (mut view, now) = (core.view(), now_ms());
@@ -280,8 +284,8 @@ pub async fn check_all(gateway: &Gateway) -> BTreeMap<String, NewestAgent> {
 async fn find(gateway: &Gateway, asked: AskForAgent) -> std::result::Result<AgentFile, String> {
     let of = asked.harness;
     knows_system(&asked.system).map_err(|error| error.to_string())?;
-    if of.is_added() {
-        let its = gateway.with(|core| added(&core.view().index().state, of));
+    if its_extension_names_the_version(of) {
+        let its = gateway.with(|core| from_its_extension(&core.view().index().state, of));
         let (version, agent) = its.ok_or_else(|| NOT_KNOWN.to_owned())?;
         let its = agent.get.get(&asked.system);
         let its = its.ok_or_else(|| format!("{} has none for {}", of.name(), asked.system))?;
@@ -535,7 +539,7 @@ mod tests {
         let bench = Bench::new().await;
         let pi = Harness::added("pi").unwrap();
         let state = bench.gateway.index().state;
-        let its = state.extensions[pi.slug()].added_agent().unwrap();
+        let its = state.extensions[pi.slug()].agent_with_an_adapter().unwrap();
         let asks = async |of: Harness, system: &str| {
             let file = file(&bench.gateway, wants(of, system, "0.0.0")).await;
             file.map_err(|error| error.to_string())

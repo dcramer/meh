@@ -471,8 +471,8 @@ impl Ours {
         if self.api < SINCE_PROGRAMS && !self.programs.is_empty() {
             return Err(needs_api("programs", SINCE_PROGRAMS));
         }
-        let is_added = self.agent.as_ref().is_some_and(Agent::is_added);
-        if self.api < SINCE_ADDED_AGENTS && is_added {
+        let has_an_adapter = self.agent.as_ref().is_some_and(Agent::has_an_adapter);
+        if self.api < SINCE_ADDED_AGENTS && has_an_adapter {
             return Err(needs_api("an agent with an adapter", SINCE_ADDED_AGENTS));
         }
         needed::are_fine(&self.programs).map_err(|why| format!("{MANIFEST}: {why}"))?;
@@ -859,8 +859,8 @@ fn names_its_agent(manifest: &str) {
         name: String,
     }
     let ours = ours_in(manifest).ok();
-    let is_added = |ours: &Ours| ours.agent.as_ref().is_some_and(Agent::is_added);
-    let ours = ours.filter(is_added);
+    let has_an_adapter = |ours: &Ours| ours.agent.as_ref().is_some_and(Agent::has_an_adapter);
+    let ours = ours.filter(has_an_adapter);
     let plugin = serde_json::from_str::<Named>(manifest).ok();
     if let Some((ours, plugin)) = ours.zip(plugin) {
         Harness::is_called(&plugin.name, &ours.shown_as().name);
@@ -909,9 +909,9 @@ impl Kept {
         ours_in(&self.manifest).ok()?.agent?.harness(id)
     }
 
-    pub fn added_agent(&self) -> Option<Agent> {
+    pub fn agent_with_an_adapter(&self) -> Option<Agent> {
         let agent = ours_in(&self.manifest).ok()?.agent?;
-        agent.is_added().then_some(agent)
+        agent.has_an_adapter().then_some(agent)
     }
 
     fn says(&self, what: &str) -> Option<String> {
@@ -1005,7 +1005,7 @@ impl Kept {
         if api < SINCE_PROGRAMS && !ours.programs.is_empty() {
             return None;
         }
-        if api < SINCE_ADDED_AGENTS && ours.agent.as_ref().is_some_and(Agent::is_added) {
+        if api < SINCE_ADDED_AGENTS && ours.agent.as_ref().is_some_and(Agent::has_an_adapter) {
             return None;
         }
         let is_newer = |kind: &Api| !kind.is_known_to(api);
@@ -1475,7 +1475,7 @@ mod tests {
         }
         let kept = Kept::without_files(&acme).with_files_of(&acme);
         assert_eq!(kept.agent("acme"), Harness::added("acme"));
-        assert!(kept.added_agent().is_some() && kept.runs_on_devices());
+        assert!(kept.agent_with_an_adapter().is_some() && kept.runs_on_devices());
         assert_eq!(kept.as_known_to(6), None);
         assert_eq!(
             kept.as_known_to(7).unwrap().agent("acme"),
@@ -1658,7 +1658,7 @@ mod tests {
         assert!(for_older.is_known_to(older));
         assert_ne!(for_older.mark, its.mark);
         let spoken = |kept: &Kept| -> Vec<Api> {
-            let agent = kept.added_agent().unwrap();
+            let agent = kept.agent_with_an_adapter().unwrap();
             agent.all_it_speaks().collect()
         };
         assert_eq!(spoken(&its), [Api::Messages, Api::PiMessages]);

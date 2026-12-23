@@ -88,6 +88,10 @@ fn system() -> Result<&'static str> {
         .ok_or_else(|| InstallError::System(unknown()))
 }
 
+pub fn its_extension_names_the_version(of: Harness) -> bool {
+    matches!(on_device(of).source(), Source::ItsExtension)
+}
+
 pub fn is_one_for_all(of: Harness) -> bool {
     matches!(on_device(of).source(), Source::Npm(_))
 }
@@ -210,9 +214,9 @@ impl Sources {
 pub type Asks = Box<dyn Fn(AskForAgent) -> Reply<'static, AgentFile> + Send + Sync>;
 
 fn kept_as(of: Harness) -> String {
-    match of.is_added() {
-        true => format!("with-{}", of.slug().replace(':', ".")),
-        false => of.slug().to_owned(),
+    match Harness::IN_MEH.contains(&of) {
+        true => of.slug().to_owned(),
+        false => format!("with-{}", of.slug().replace(':', ".")),
     }
 }
 
@@ -693,7 +697,11 @@ impl Installer {
         let archive = folder.join("package.tgz");
         download(&file.url, &file.sum, &archive).await?;
         unpack(&archive, folder, folders_around_it, "unpacking it").await?;
-        if let Some(program) = file.program.as_ref().filter(|_| of.is_added()) {
+        if let Some(program) = file
+            .program
+            .as_ref()
+            .filter(|_| its_extension_names_the_version(of))
+        {
             tokio::fs::write(folder.join(PROGRAM), program).await?;
         }
         Ok(())

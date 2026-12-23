@@ -1,5 +1,6 @@
 use crate::{
     gateway::{View, components::agents, shared::sign_ins},
+    harness::has_an_adapter,
     secrets::{
         account_name, connector_secrets, is_chatgpt, is_provider_key, key_of, profile_key,
         provider_key,
@@ -12,7 +13,7 @@ use meh_link::{
 };
 use meh_proto::{
     id::{DeviceId, ProfileId},
-    profile::Account,
+    profile::{Account, Harness},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -37,7 +38,7 @@ fn has_a_use_for(view: &View, worker: DeviceId) -> Lend {
     let profiles = index.state.profiles.iter();
     let profiles: Vec<_> = profiles
         .filter(|(id, _)| place::could_run(index, worker, **id))
-        .filter(|(_, its)| !its.harness.is_added() || knows(its.harness.slug()))
+        .filter(|(_, its)| Harness::IN_MEH.contains(&its.harness) || knows(its.harness.slug()))
         .filter(|(_, its)| its.account.provider().is_none_or(knows_provider))
         .collect();
     let keys = profiles.iter();
@@ -63,7 +64,7 @@ fn has_a_use_for(view: &View, worker: DeviceId) -> Lend {
     let theirs = connectors.iter();
     let theirs = theirs.flat_map(|(id, connector)| connector_secrets(**id, connector));
     let provider_keys = profiles.iter().filter_map(|(_, its)| {
-        let is_for_it = knows_providers && its.harness.is_added();
+        let is_for_it = knows_providers && has_an_adapter(its.harness);
         its.account.provider_key().filter(|_| is_for_it)
     });
     let offers = provider_keys.map(|key| {

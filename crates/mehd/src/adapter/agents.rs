@@ -7,8 +7,8 @@ use crate::{
     commands::stand_in,
     door::Door,
     harness::{
-        KeyCheck, OneShotShop, Probes, ProbesSet, adapted::protocol::Files, model_service::Told,
-        on_device,
+        KeyCheck, OneShotShop, Probes, ProbesSet, adapted::protocol::Files, has_an_adapter,
+        model_service::Told, on_device,
     },
     install::{self, Installer, Program},
     processes::Environment,
@@ -212,7 +212,7 @@ impl Agents {
         if let Some(session) = &launch.resume {
             self.bring(harness, &sign_in, session).await?;
         }
-        let adapter = match harness.is_added() {
+        let adapter = match has_an_adapter(harness) {
             true => {
                 let keeps_in = settings_folder(harness, &sign_in);
                 Some(self.setup.adapter(harness, keeps_in).await?)

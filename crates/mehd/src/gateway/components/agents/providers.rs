@@ -538,7 +538,9 @@ pub(super) async fn get_models(
                 agent.is_some_and(|agent| runs(agent, its))
             });
             let run_it: BTreeSet<_> = run_it.collect();
-            let known_to_older_apps = run_it.iter().copied().filter(|agent| !agent.is_added());
+            let known_to_older_apps = run_it.iter().copied();
+            let known_to_older_apps =
+                known_to_older_apps.filter(|agent| Harness::IN_MEH.contains(agent));
             (!run_it.is_empty()).then(|| KeysModel {
                 is: ListedModel {
                     apis: BTreeSet::new(),

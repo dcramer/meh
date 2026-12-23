@@ -73,9 +73,9 @@ async fn tools(programs: &Programs, info: Option<WorkerInfo>, path: Option<&str>
     let mut none = true;
     let reported = info.agents.installed.iter();
     let reported = reported.chain(info.agents.installing.iter().flatten());
-    let added = reported.filter_map(|name| Harness::reported(name).filter(|of| of.is_added()));
-    let added: BTreeSet<_> = added.collect();
-    for of in Harness::IN_MEH.into_iter().chain(added) {
+    let reported = reported.filter_map(|name| Harness::reported(name));
+    let all: BTreeSet<_> = Harness::IN_MEH.into_iter().chain(reported).collect();
+    for of in all {
         let (name, program) = (of.name(), installer.ready(of));
         let is_coming = info
             .agents

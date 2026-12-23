@@ -44,7 +44,7 @@ use crate::{
     doctor,
     files::CanSee,
     habitat::{self, LivesIn, NewSandbox, sandbox::room::Room},
-    harness::on_device,
+    harness::{has_an_adapter, on_device},
     home::Home,
     log_error, machine,
     mcp::{Hidden, Refusal, Token},
@@ -1669,8 +1669,8 @@ impl Desk {
 
     pub fn runs_extensions(&self) -> bool {
         let tried = self.0.trials.all_serving();
-        let has_an_adapter = || self.used_agents().into_iter().any(Harness::is_added);
-        !tried.is_empty() || !self.extensions(&self.state()).is_empty() || has_an_adapter()
+        let runs_an_adapter = || self.used_agents().into_iter().any(has_an_adapter);
+        !tried.is_empty() || !self.extensions(&self.state()).is_empty() || runs_an_adapter()
     }
 
     pub fn connectors(&self) -> &Connectors {

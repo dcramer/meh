@@ -297,7 +297,9 @@ fn unpack(package: &Package, root: &Path) -> io::Result<()> {
         fs::create_dir_all(&partial)?;
         fs::write(partial.join(SERVERS), &**servers)?;
     }
-    let is_an_agents = Kept::without_files(package).added_agent().is_some();
+    let is_an_agents = Kept::without_files(package)
+        .agent_with_an_adapter()
+        .is_some();
     let named = program.iter().flat_map(|program| program.files());
     let all = package.files.keys().map(String::as_str);
     for file in named.chain(all.filter(|_| is_an_agents)) {

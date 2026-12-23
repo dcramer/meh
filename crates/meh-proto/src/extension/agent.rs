@@ -35,7 +35,7 @@ impl Agent {
         }
     }
 
-    pub fn is_added(&self) -> bool {
+    pub fn has_an_adapter(&self) -> bool {
         self.in_meh.is_none()
     }
 

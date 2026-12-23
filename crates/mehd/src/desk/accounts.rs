@@ -2,8 +2,8 @@ use super::{Desk, Held};
 use crate::{
     adapter::sessions::{self, Search},
     harness::{
-        AlsoTakes, SignOfASignIn, gets_to_its_models, model_service::GetsToItsModels, on_device,
-        one_that_takes,
+        AlsoTakes, SignOfASignIn, gets_to_its_models, has_an_adapter,
+        model_service::GetsToItsModels, on_device, one_that_takes,
     },
     log_error, repository,
     runner::{Cloud, ProviderSpec, SignInSpec, says_its_session},
@@ -108,11 +108,11 @@ fn at_its_provider(state: &State, profile: &Profile) -> Option<ProviderSpec> {
     let provider = provider_of(state, account)?;
     let id = account.provider()?;
     let key = state.keys.get(&account.provider_key()?);
-    if profile.harness.is_added() {
+    if has_an_adapter(profile.harness) {
         let agent = state
             .extensions
             .get(profile.harness.slug())?
-            .added_agent()?;
+            .agent_with_an_adapter()?;
         let its = provider.apis.iter().filter(|(api, _)| agent.speaks(**api));
         let apis: BTreeMap<_, _> = its.map(|(api, at)| (*api, at.over_https())).collect();
         return Some(ProviderSpec {
@@ -344,9 +344,11 @@ impl Desk {
             on.any(|(_, profile)| profile.harness == of)
         };
         let used = |of: &Harness| match held.chosen.get(of) {
-            Some(is_chosen) if of.is_added() => *is_chosen && has_a_profile(*of),
+            Some(is_chosen) if on_device(*of).waits_for_its_first_use() => {
+                *is_chosen && has_a_profile(*of)
+            }
             Some(is_chosen) => *is_chosen,
-            None => !of.is_added() && signed_in(*of),
+            None => !on_device(*of).waits_for_its_first_use() && signed_in(*of),
         };
         let on = |of: &Harness| !held.state.agent_is_off(*of);
         held.state.agents().filter(on).filter(used).collect()
@@ -446,7 +448,7 @@ impl Desk {
             let session = provider_of(state, &profile.account)?.session;
             let headers = session.map(|header| says_its_session(&header, &id.to_string()));
             let lent_as = provider_key(key);
-            let offers = match profile.harness.is_added() {
+            let offers = match has_an_adapter(profile.harness) {
                 true => self.offers_of(&lent_as, state, profile.harness),
                 false => vec![],
             };

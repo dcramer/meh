@@ -180,7 +180,7 @@ impl Permission {
             account.map(|its| its.signs_in_at().to_owned())
         };
         if let Some(agent) = agent {
-            let has_a_plan = !agent.signs_in_with().is_empty();
+            let has_a_plan = agent.has_its_own_sign_in();
             all.push(Self::RunsOnDevices);
             all.extend(has_a_plan.then_some(Self::SignsIn(*agent)));
             all.push(Self::UsesKeys);

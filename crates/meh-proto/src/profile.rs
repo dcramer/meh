@@ -196,10 +196,6 @@ impl Harness {
         }
     }
 
-    pub fn is_added(self) -> bool {
-        matches!(self, Self::Added(_))
-    }
-
     const fn named(self) -> Option<&'static Named> {
         match self {
             Self::ClaudeCode => Some(&CLAUDE_CODE),
@@ -268,6 +264,10 @@ impl Harness {
 
     pub fn signs_in_with(self) -> &'static [PaidBy] {
         self.named().map_or(&[], |named| named.signs_in_with)
+    }
+
+    pub fn has_its_own_sign_in(self) -> bool {
+        !self.signs_in_with().is_empty()
     }
 
     pub fn takes(self, account: &Account) -> bool {

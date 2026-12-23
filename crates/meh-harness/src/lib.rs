@@ -221,6 +221,10 @@ pub trait OnDevice: Send + Sync {
         false
     }
 
+    fn waits_for_its_first_use(&self) -> bool {
+        false
+    }
+
     fn home_variable(&self) -> Option<&'static str>;
     fn temporary_variable(&self) -> Option<&'static str> {
         None

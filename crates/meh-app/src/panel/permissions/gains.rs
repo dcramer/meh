@@ -37,7 +37,7 @@ impl Runs {
 
 impl Gain {
     pub fn plan_of(agent: Harness) -> Option<Self> {
-        let has_one = !agent.signs_in_with().is_empty();
+        let has_one = agent.has_its_own_sign_in();
         has_one.then_some(Self::Plan(agent))
     }
 

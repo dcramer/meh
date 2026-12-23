@@ -1,5 +1,5 @@
 use super::{here, unpack};
-use crate::{desk::Desk, runner::AdapterSpec, words::say};
+use crate::{desk::Desk, harness::has_an_adapter, runner::AdapterSpec, words::say};
 use meh_link::{release::Version, shared::State};
 use meh_proto::{
     extension::{Agent, in_root, ours_in},
@@ -15,10 +15,13 @@ impl Desk {
         state: &State,
     ) -> BTreeMap<Harness, Version> {
         let used = self.0.here.in_use(state);
-        let all = state.agents().filter(|of| of.is_added()).filter_map(|of| {
-            let agent = ours_in(&used.get(of.slug())?.manifest).ok()?.agent?;
-            Some((of, agent.version.parse().ok()?))
-        });
+        let all = state
+            .agents()
+            .filter(|of| has_an_adapter(*of))
+            .filter_map(|of| {
+                let agent = ours_in(&used.get(of.slug())?.manifest).ok()?.agent?;
+                Some((of, agent.version.parse().ok()?))
+            });
         all.collect()
     }
 
@@ -28,7 +31,9 @@ impl Desk {
         let package = self.0.here.in_use(&state).remove(id);
         let package = package.filter(|_| state.has_on(id));
         let package = package.ok_or_else(|| format!("{} was removed", of.name()))?;
-        let agent = ours_in(&package.manifest)?.agent.filter(Agent::is_added);
+        let agent = ours_in(&package.manifest)?
+            .agent
+            .filter(Agent::has_an_adapter);
         let agent = agent.ok_or_else(|| format!("{} has no adapter", of.name()))?;
         let code = self.home().code_of_extensions().join(here::code_of(id));
         let root = code.join(package.mark());
