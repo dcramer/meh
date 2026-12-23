@@ -1,7 +1,7 @@
 use super::{ThreadLog, folder::see};
 use crate::views::{CHANGE, FILE};
 use meh_link::api::{
-    Index,
+    Index, WorkerInfo,
     views::{Inside, LookAtPanel, Looked, Panels, Saw},
 };
 use meh_proto::{
@@ -72,12 +72,20 @@ pub fn look(index: &Index, log: &ThreadLog, asked: &LookAtPanel) -> Looked {
     let mut there = index.views.iter().flatten();
     let its = there.find(|its| its.extension == asked.panel && its.inside == Inside::Thread);
     let at = asked.at.clone().unwrap_or_default();
+    let on = log.worker;
+    let is_away = index.workers.get(&on).is_some_and(WorkerInfo::is_away);
     let (view, up) = match its {
+        _ if is_away => (None, None),
         Some(its) if its.opens == [CHANGE] => (changed(log, &at), None),
         Some(_) => files(log, &at),
         None => (None, None),
     };
-    let nothing = || Saw::Failed("There's nothing here".to_owned());
+    let nothing = || {
+        Saw::Failed(match is_away {
+            true => format!("{} is offline", index.state.device_name(on)),
+            false => "There's nothing here".to_owned(),
+        })
+    };
     Looked {
         is: view.map_or_else(nothing, |view| Saw::View(Box::new(view))),
         up,

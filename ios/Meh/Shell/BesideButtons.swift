@@ -11,7 +11,7 @@ struct BesideButtons<Main: View, Panel: View>: View {
     let isPushed: Bool
     let panelIsDeep: Bool
     let go: (Place) -> Void
-    let turnPanel: (String) -> Void
+    let turnPanel: () -> Void
     @ViewBuilder let main: Main
     @ViewBuilder let panel: Panel
     @State private var barRoom: CGRect?
@@ -59,10 +59,7 @@ struct BesideButtons<Main: View, Panel: View>: View {
 
     private var backStrip: some View {
         EdgeStrip()
-            .gesture(
-                DragGesture(minimumDistance: 12).onEnded { moved in
-                    if moved.predictedEndTranslation.width > Layout.sidebar.lowerBound / 3 { act(.back) }
-                })
+            .goesBack { act(.back) }
             .allowsHitTesting(trail.last == .panel ? !panelIsDeep : !isPushed)
     }
 
@@ -72,7 +69,7 @@ struct BesideButtons<Main: View, Panel: View>: View {
         case .back: trail.back()
         case .list: listHidden.toggle()
         case .look: isLooking.toggle()
-        case .changes: turnPanel("changes")
+        case .panel: turnPanel()
         case .go(let place): go(place)
         }
     }

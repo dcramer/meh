@@ -11,8 +11,8 @@ On purpose. Anything else that differs is a bug.
 
 | | iPhone |
 | --- | --- |
-| **Layout** | The sidebar slides over a thread. From 600 points wide it's a column, on an iPad or a Mac too. A Duo has its buttons down the side where iOS puts its bars. Closed, it shows the last step of threads › thread › changes, and open, the last two. Half folded, nothing sits on the crease. No tab bar, no swipe between threads |
-| **The panel** | Changes, files, attachments and live screens, on a sheet or beside the thread. A changed file unfolds in place, and long lines wrap. Settings that manage something say that it's on your computer |
+| **Layout** | The sidebar slides over a thread. From 600 points wide it's a column, on an iPad or a Mac too. A Duo has its buttons down the side where iOS puts its bars. Closed, it shows the last step of threads › thread › panel, and open, the last two. Half folded, nothing sits on the crease. No tab bar, no swipe between threads |
+| **The panel** | What extensions show, attachments and live screens, on a sheet or beside the thread. A changed file unfolds in place, and long lines wrap. Settings that manage something say that it's on your computer |
 | **A message's time and copy** | No time. Hold the text, and Copy message is in the menu that selects it |
 | **Send while you dictate** | Stops, waits for the last words and sends |
 | **Pairing** | By camera, or a pasted `meh://pair/` link. Nobody types a code |

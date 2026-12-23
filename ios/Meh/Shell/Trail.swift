@@ -38,7 +38,7 @@ struct Trail: Equatable {
 
     var last: Step { isAtThreads ? .threads : panel == nil ? .place : .panel }
 
-    var showsFiles: Bool { panel.map { $0.screen == nil } ?? false }
+    var showsLook: Bool { panel.map { !$0.isScreen } ?? false }
 
     func shown(_ most: Int) -> [Step] {
         let all: [Step] = panel == nil ? [.threads, .place] : [.threads, .place, .panel]

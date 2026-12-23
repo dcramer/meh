@@ -391,6 +391,7 @@ final class Gateway {
     var pageWaiting: [String: String] = [:]
     var hasQueue = false
     var trouble: String?
+    var said: Said?
     var answered: Set<String> = []
     var drafts: [String: String] = [:]
     private(set) var attached: [String: [Attached]] = [:]
@@ -411,6 +412,7 @@ final class Gateway {
     let speech: Speech
     let lock = Lock()
     let awake = Awake()
+    let looks = Looks()
 
     @ObservationIgnored var runPage: ((String) -> Void)?
     @ObservationIgnored var pageAsked: ((PageAsk) -> Void)?
@@ -440,6 +442,7 @@ final class Gateway {
         Self.keepOutOfBackups(home)
         phone = meh_phone_start(home.path, hear, see, context)
         lock.start(gateway: self)
+        looks.start(gateway: self)
         sayZone()
         if let scenario = UserDefaults.standard.string(forKey: "MehMock"), !scenario.isEmpty {
             let instant = UserDefaults.standard.bool(forKey: "MehMockInstant")
@@ -741,31 +744,12 @@ final class Gateway {
         case "agent_sign_in": agentSignIn = Self.read(AgentSignInState.self, from: data)
         case "screens": openScreens = Self.read(OpenScreens.self, from: data)
         case "pointing": pointing = Self.read(Pointing.self, from: data)?.at
-        case "open_panel":
-            if let thread = said["thread"] as? String, let name = said["panel"] as? String {
-                let atJSON: String? = said["at"].flatMap { value -> String? in
-                    guard !(value is NSNull),
-                          JSONSerialization.isValidJSONObject(value),
-                          let raw = try? JSONSerialization.data(withJSONObject: value)
-                    else { return nil }
-                    return String(data: raw, encoding: .utf8)
-                }
-                let viewJSON: String? = said["view"].flatMap { value -> String? in
-                    guard JSONSerialization.isValidJSONObject(value),
-                          let raw = try? JSONSerialization.data(withJSONObject: value)
-                    else { return nil }
-                    return String(data: raw, encoding: .utf8)
-                }
-                let image = (said["image"] as? String).flatMap { Data(base64Encoded: $0) }
-                panelOpen = OpenPanel(
-                    thread: thread,
-                    panel: name,
-                    atJSON: atJSON,
-                    inlineTitle: said["title"] as? String,
-                    inlineImage: image,
-                    inlineViewJSON: viewJSON
-                )
-            }
+        case "open_panel": panelOpen = Self.read(OpenPanel.self, from: data)
+        case "panels": looks.hear(panels: data)
+        case "look": looks.hear(look: data)
+        case "looks_are_old": looks.hear(old: said)
+        case "clicking": looks.hear(clicking: said)
+        case "said": self.said = (said["text"] as? String).map { Said(text: $0) }
         case "alert":
             guard let threads = said["threads"] as? [String], !threads.isEmpty else { return }
             alerted?(
@@ -844,6 +828,8 @@ final class Gateway {
             keyPage = nil
             (todos, signIns) = ([], [])
             signInSheet = nil
+            self.said = nil
+            looks.unpaired()
         case "connecting": standing = .connecting
         case "online": standing = .online
         case "offline": standing = .offline(why)

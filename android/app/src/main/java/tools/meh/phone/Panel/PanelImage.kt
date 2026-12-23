@@ -51,10 +51,35 @@ private fun decode(panel: JSONObject): ImageBitmap {
 }
 
 @Composable
-fun PanelImage(gateway: Gateway, panel: JSONObject) {
-    var image by remember(panel) { mutableStateOf<ImageBitmap?>(null) }
-    var failed by remember(panel) { mutableStateOf(false) }
+fun PanelPicture(on: OnPanel, node: JSONObject) {
+    val path = node.str("path")
+    var picture by remember(path) { mutableStateOf<JSONObject?>(null) }
+    var trouble by remember(path) { mutableStateOf("") }
+    LaunchedEffect(path, node.str("mark")) {
+        try {
+            picture = on.gateway.request(json("ask" to "picture", "thread" to on.thread, "path" to path)) as JSONObject
+            trouble = ""
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            trouble = error.message ?: "Couldn't open that."
+            on.gateway.panelReady = true
+        }
+    }
+    val shown = picture
+    when {
+        shown != null -> PanelImage(on.gateway, shown, node.str("name"))
+        trouble.isNotEmpty() -> Box(Modifier.padding(16.dp)) { FailedLine(trouble) }
+        else -> PanelLoading()
+    }
+}
+
+@Composable
+fun PanelImage(gateway: Gateway, panel: JSONObject, title: String) {
+    var image by remember { mutableStateOf<ImageBitmap?>(null) }
+    var failed by remember { mutableStateOf(false) }
     LaunchedEffect(panel) {
+        failed = false
         try {
             image = withContext(Dispatchers.Default) { decode(panel) }
         } catch (error: CancellationException) {
@@ -66,7 +91,7 @@ fun PanelImage(gateway: Gateway, panel: JSONObject) {
     }
     val loaded = image
     when {
-        loaded != null -> ZoomableImage(loaded, panel.str("title"))
+        loaded != null -> ZoomableImage(loaded, title)
         failed -> Box(Modifier.padding(16.dp)) { FailedLine("Couldn't read that picture.") }
         else -> PanelLoading()
     }

@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct SideButtons: View {
-    enum Act { case back, list, look, changes, go(Place) }
+    enum Act { case back, list, look, panel, go(Place) }
 
     static let slot = TalkSize.besideOthers.height
     private static let gap: CGFloat = 10
@@ -89,7 +89,9 @@ struct SideButtons: View {
 
     @ViewBuilder
     private func middle(_ thread: String) -> some View {
-        button("file", "Changes and files", isOn: trail.showsFiles) { act(.changes) }
+        if gateway.looks.panels.hasSomethingToSay || trail.showsLook {
+            button("file", gateway.looks.panels.says, isOn: trail.showsLook) { act(.panel) }
+        }
         if let pr, hasPullRequest {
             PullRequestButton(pr: pr) {
                 Slot(icon: pr.icon, colour: look.colour(of: pr.tone))

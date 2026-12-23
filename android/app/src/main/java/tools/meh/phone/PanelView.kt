@@ -16,8 +16,6 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 @Composable
@@ -60,101 +58,123 @@ private fun PanelPages(
         return
     }
 
-    val focus = LocalFocusManager.current
-    val inline = !panel.isNull("image") || !panel.isNull("view")
-    val change = at?.str("change")?.takeIf { it.isNotEmpty() }
-    var tab by rememberSaveable(panel) { mutableStateOf(initial) }
-    var stack by rememberSaveable(panel) {
-        val push = at != null && change == null && !inline
-        mutableStateOf(if (push) listOf(at.toString()) else emptyList())
+    if (!panel.isNull("image") || !panel.isNull("view")) {
+        key(panel) { AttachmentPage(gateway, thread, panel, expanded, expand, close) }
+        return
     }
+    LookPages(gateway, thread, panel, expanded, expand, close)
+}
+
+@Composable
+private fun AttachmentPage(
+    gateway: Gateway, thread: String, panel: JSONObject, expanded: Boolean, expand: (() -> Unit)?, close: () -> Unit
+) {
+    DisposableEffect(Unit) {
+        gateway.panelReady = false
+        onDispose { gateway.panelReady = false }
+    }
+    Column(Modifier.fillMaxSize()) {
+        PanelHeader(panel.str("title"), "", expanded, expand, close)
+        val view = panel.obj("view")
+        if (view == null) {
+            PanelImage(gateway, panel, panel.str("title"))
+        } else {
+            PanelContent(OnPanel(gateway, thread, panel.str("panel"), "", ""), view)
+        }
+    }
+}
+
+@Composable
+private fun LookPages(
+    gateway: Gateway, thread: String, panel: JSONObject, expanded: Boolean, expand: (() -> Unit)?, close: () -> Unit
+) {
+    val focus = LocalFocusManager.current
+    var tab by rememberSaveable(panel) { mutableStateOf(panel.str("panel")) }
+    var start by rememberSaveable(panel) { mutableStateOf("") }
+    var stack by rememberSaveable(panel) { mutableStateOf(listOfNotNull(panel.str("at").ifEmpty { null })) }
+    var isLinked by rememberSaveable(panel) { mutableStateOf(stack.isNotEmpty()) }
+    var asked by rememberSaveable(panel) { mutableStateOf(panel.str("asked")) }
     val pages = rememberSaveableStateHolder()
-    val page = "${tab}/${stack.size}"
+    val at = stack.lastOrNull() ?: start
+    val page = "$tab/${stack.size}/$at/$asked"
+    val shown = gateway.look(tab, at)
+    val up = shown?.str("up").orEmpty()
+
     fun back() {
         focus.clearFocus()
         pages.removeState(page)
-        stack = stack.dropLast(1)
+        if (stack.isEmpty()) start = up else stack = stack.dropLast(1)
     }
-    BackHandler(stack.isNotEmpty()) { back() }
+
+    BackHandler(stack.isNotEmpty() || up.isNotEmpty()) { back() }
+    DisposableEffect(thread) { onDispose { gateway.looksAway() } }
+    LaunchedEffect(gateway.gonePanel) { if (gateway.gonePanel == tab) close() }
+    LaunchedEffect(isLinked, up) {
+        if (isLinked && up.isNotEmpty()) {
+            start = up
+            isLinked = false
+        }
+    }
+    val goesOnTo = shown?.str("goes_on_to").orEmpty()
+    LaunchedEffect(goesOnTo) {
+        if (goesOnTo.isNotEmpty() && stack.isEmpty()) {
+            asked = ""
+            stack = listOf(goesOnTo)
+        }
+    }
 
     pages.SaveableStateProvider(page) {
-        val pushed = stack.isNotEmpty()
-        val location = stack.lastOrNull()
-        var answer by remember(panel) { mutableStateOf(if (inline) panel else null) }
-        var trouble by remember(panel) { mutableStateOf<String?>(null) }
-        var retries by remember { mutableIntStateOf(0) }
-        DisposableEffect(panel) {
+        val unfoldsAt = if (stack.isEmpty()) asked else ""
+        var unfolded by remember { mutableStateOf(listOf(unfoldsAt).filter { it.isNotEmpty() }) }
+        fun looks(again: Boolean = false) = gateway.looksAt(thread, tab, at, unfolded, unfoldsAt, again)
+        LaunchedEffect(thread, unfolded, unfoldsAt) { looks() }
+        DisposableEffect(Unit) {
             gateway.panelReady = false
             onDispose { gateway.panelReady = false }
         }
-        LaunchedEffect(panel, retries) {
-            if (!inline) {
-                trouble = null
-                try {
-                    answer = gateway.loadPanel(thread, tab, location?.let { JSONObject(it) })
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (error: Exception) {
-                    trouble = error.message ?: "Couldn't open that."
-                }
-            }
-        }
-        val content = answer?.obj("view")
-        val title = answer?.str("title").orEmpty().ifEmpty { tab.replaceFirstChar { it.titlecase() } }
-        val subtitle = answer?.str("subtitle").orEmpty()
-        val changes = tab == "changes" && content?.str("view") == "rows"
         Column(Modifier.fillMaxSize().background(LocalLook.current.ink)) {
-            if (!pushed && !inline && (tab == "changes" || tab == "files")) {
+            val title = shown?.str("title").orEmpty()
+            val path = shown?.str("saves").orEmpty()
+            val save = { gateway.ask("save_file", "thread" to thread, "path" to path) }.takeIf { path.isNotEmpty() }
+            val panels = gateway.panels.rows("all").map { it.str("id") to it.str("name") }
+            if (stack.isEmpty() && up.isEmpty() && panels.size > 1) {
                 PanelBar(expanded, expand, close) {
-                    Segments(listOf("changes" to "Changes", "files" to "Files"), tab) {
-                        focus.clearFocus()
-                        tab = it
-                    }
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                        if (changes) ChangeSummary(content, subtitle)
-                    }
-                }
-            } else {
-                val path = answer?.str("saves").orEmpty().takeIf { it.isNotEmpty() && trouble == null }
-                val save = path?.let { { gateway.ask("save_file", "thread" to thread, "path" to it) } }
-                PanelHeader(title, subtitle, expanded, expand, close, if (pushed) ::back else null, save)
-            }
-            when {
-                trouble != null -> {
-                    PanelFailure(trouble.orEmpty()) { retries++ }
-                    SideEffect { gateway.panelReady = true }
-                }
-                answer?.isNull("image") == false -> PanelImage(gateway, checkNotNull(answer))
-                content == null -> PanelLoading()
-                changes -> ChangedFiles(gateway, thread, content, change)
-                else -> {
-                    PanelContent(gateway, content) { next ->
-                        focus.clearFocus()
-                        gateway.scope.launch {
-                            if (tab != "files" || gateway.showsFile(thread, next)) stack = stack + next.toString()
+                    Segments(panels, tab) {
+                        if (it != tab) {
+                            focus.clearFocus()
+                            asked = ""
+                            tab = it
                         }
                     }
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                        shown?.obj("sum")?.let { ChangeSummary(it) }
+                    }
+                    if (save != null) IconButton("download", "Save $title", action = save)
+                }
+            } else {
+                PanelHeader(
+                    title, shown?.str("subtitle").orEmpty(), expanded, expand, close,
+                    if (stack.isEmpty() && up.isEmpty()) null else ::back, save
+                )
+            }
+            val view = shown?.obj("view")
+            val trouble = shown?.str("trouble").orEmpty()
+            when {
+                view != null -> {
+                    val on = OnPanel(gateway, thread, tab, at, shown.str("from"), { looks(again = true) }) { next ->
+                        focus.clearFocus()
+                        if (next == up) back() else stack = stack + next
+                    }
+                    PanelContent(on, view, unfoldsAt) { unfolded = it }
+                }
+                trouble.isNotEmpty() -> {
+                    PanelFailure(trouble) { looks(again = true) }
                     SideEffect { gateway.panelReady = true }
                 }
+                shown?.bool("is_loading") == true -> PanelLoading()
             }
         }
     }
-}
-
-suspend fun Gateway.loadPanel(thread: String, tab: String, at: JSONObject? = null): JSONObject {
-    val ask = json("ask" to "panel", "thread" to thread, "panel" to tab)
-    if (at != null) ask.put("at", at)
-    return request(ask) as JSONObject
-}
-
-private suspend fun Gateway.showsFile(thread: String, at: JSONObject): Boolean = try {
-    val opened = request(json("ask" to "open_file", "thread" to thread, "at" to at)) as JSONObject
-    opened.bool("shows")
-} catch (error: CancellationException) {
-    throw error
-} catch (error: Exception) {
-    trouble = error.message
-    false
 }
 
 @Composable
@@ -203,10 +223,9 @@ private fun PanelBar(
 }
 
 @Composable
-private fun ChangeSummary(node: JSONObject, files: String) {
-    val counts = remember(node) {
-        node.rows("rows").mapNotNull { it.counts() }.fold(Counts(0, 0)) { total, next -> total + next }
-    }
+private fun ChangeSummary(sum: JSONObject) {
+    val files = sum.str("says")
+    val counts = sum.counts() ?: return
     val style = Type.mono(Size.note)
     val measurer = rememberTextMeasurer()
     BoxWithConstraints(Modifier.padding(end = 6.dp)) {

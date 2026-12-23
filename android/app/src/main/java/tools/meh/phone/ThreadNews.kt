@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -13,12 +14,26 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size as Area
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.delay
 import org.json.JSONObject
+
+private val SHOWS_FOR = 4.seconds
 
 @Composable
 fun ThreadNews(gateway: Gateway, column: ReadingColumn) {
     gateway.savings.forEach { saving ->
         SavingBar(saving, column) { gateway.ask("stop_saving", "saving" to saving.getLong("id")) }
+    }
+    gateway.said?.let { said ->
+        LaunchedEffect(said) {
+            delay(SHOWS_FOR)
+            gateway.said = null
+        }
+        ThreadBar(column) {
+            Icon("check", modifier = Modifier.padding(top = 1.dp))
+            Text(said.str("text"), Modifier.weight(1f), style = Type.control, color = LocalLook.current.text)
+        }
     }
     gateway.trouble?.let { TroubleBar(it, column) { gateway.trouble = null } }
 }

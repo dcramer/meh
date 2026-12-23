@@ -38,9 +38,9 @@ usage() {
   --browser                      with the browser extension on. It needs Chrome
   --simulator                    with the iOS Simulator extension on. Its phone counts as one of the two that may run
 ./dev ios shot <screen> <look>   build it, render one screen to target/ios-shots and quit. The screen is
-                                 pair, lock, locked, sidebar, jump, thread, live, new, usage, settings, profile, devices,
+                                 pair, lock, locked, sidebar, jump, thread, live, changes, files, new, usage, settings, profile, devices,
                                  device, speech, about, credits, licenses or notifications, the look dark or light. All but pair and locked need ./dev ios look start first
-  --thread words                 the thread whose title has these words, for thread and live
+  --thread words                 the thread whose title has these words, for thread, live, changes and files
   --typed words                  what's typed in Jump to anything, in a new thread or in licenses
   --say words                    send these in the thread first, as if typed, then take the shot
   --name name                    the picture's name, instead of <screen>-<look>
@@ -583,6 +583,10 @@ PLIST
     owner=you
     case "$screen" in
       locked) owner=someone_else mock=${mock:-typical} ;;
+      changes | files)
+        set -- "$@" -MehShotPanel "$screen"
+        screen=panel
+        ;;
     esac
     set -- -MehShot "$screen" -MehLook "$look" -MehOwner "$owner" "$@"
     look_at=$(node scripts/ios-look.mjs where)

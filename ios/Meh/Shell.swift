@@ -249,23 +249,24 @@ struct Shell: View {
         if isPushed { navPath.removeLast() }
     }
 
+    @ViewBuilder
     private func panel(_ layout: Layout) -> some View {
-        PanelPane(
-            panel: Binding(
-                get: { trail.panel ?? OpenPanel(thread: "", panel: "changes") },
-                set: { trail.open($0) }
-            ),
-            canExpand: layout.arrangement == .columns, coversThread: !seen(in: layout).contains(.place),
-            isWide: $panelWide, isDeep: $panelIsDeep,
-            showMessage: { showMessage(in: layout) }
-        ) { trail.back() }
+        if let panel = trail.panel {
+            PanelPane(
+                panel: panel, canExpand: layout.arrangement == .columns,
+                coversThread: !seen(in: layout).contains(.place), isWide: $panelWide, isDeep: $panelIsDeep,
+                showMessage: { showMessage(in: layout) }
+            ) { trail.back() }
+        }
     }
 
-    private func turnPanel(_ kind: String) {
-        if trail.showsFiles {
+    private func turnPanel() {
+        if trail.showsLook {
             trail.back()
-        } else if let thread = trail.place.thread {
-            gateway.panelOpen = OpenPanel(thread: thread, panel: kind)
+        } else if let first = gateway.looks.panels.all.first, let thread = trail.place.thread {
+            gateway.panelOpen = OpenPanel(thread: thread, shows: .look(panel: first.id, at: nil, asked: nil))
+        } else {
+            gateway.trouble = gateway.looks.panels.whyNone
         }
     }
 
@@ -284,8 +285,8 @@ struct Shell: View {
                     ThreadScreen(
                         thread: thread, host: host,
                         go: { trail.go(to: .thread($0)) },
-                        openPanel: turnPanel,
-                        showsFiles: trail.showsFiles
+                        turnPanel: turnPanel,
+                        showsLook: trail.showsLook
                     )
                 case .newThread:
                     NewThreadScreen { trail.go(to: .thread($0)) }
@@ -348,6 +349,15 @@ private struct Staying: View {
 }
 
 struct EdgeStrip: View {
+    private static let far = Layout.sidebar.lowerBound / 3
+
+    func goesBack(_ back: @escaping () -> Void) -> some View {
+        gesture(
+            DragGesture(minimumDistance: 12).onEnded { moved in
+                if moved.predictedEndTranslation.width > Self.far { back() }
+            })
+    }
+
     var body: some View {
         Color.clear
             .frame(width: Layout.margin)

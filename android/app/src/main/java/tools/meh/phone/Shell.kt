@@ -73,7 +73,7 @@ fun Shell(gateway: Gateway) {
             (gateway.shotTypes ?: typed)?.let { gateway.type(draft, it) }
         }
     }
-    LaunchedEffect(trail.thread, gateway.screens) {
+    LaunchedEffect(trail.thread, gateway.screens, gateway.panels) {
         val thread = trail.thread ?: return@LaunchedEffect
         val panel = when (gateway.shot) {
             "live" -> {
@@ -81,7 +81,11 @@ fun Shell(gateway: Gateway) {
                 val screen = screens?.rows("open")?.firstOrNull() ?: return@LaunchedEffect
                 json("thread" to thread, "panel" to "screen", "screen" to screen)
             }
-            "changes", "files", "panel" -> json("thread" to thread, "panel" to if (gateway.shot == "files") "files" else "changes")
+            "panel" -> {
+                val panels = gateway.panels.rows("all").map { it.str("id") }
+                val panel = panels.find { it == gateway.shotPanel } ?: panels.firstOrNull() ?: return@LaunchedEffect
+                json("thread" to thread, "panel" to panel)
+            }
             else -> return@LaunchedEffect
         }
         if (trail.panel == null) trail.panel = panel
@@ -122,7 +126,7 @@ fun Shell(gateway: Gateway) {
         "new" -> gateway.start != null || gateway.state.rows("projects").isEmpty()
         "usage" -> gateway.usage?.bool("is_known") == true
         "live" -> gateway.liveReady
-        "changes", "files", "panel" -> gateway.panelReady
+        "panel" -> gateway.panelReady
         "lock", "locked" -> false
         "jump" -> gateway.typed.isNullOrBlank() || gateway.found?.str("typed") == gateway.typed.trim()
         "thread", "sidebar" -> trail.thread?.let { gateway.loaded && gateway.pageWaiting[it] == "no" } ?: true

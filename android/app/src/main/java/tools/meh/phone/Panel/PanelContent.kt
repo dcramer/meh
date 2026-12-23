@@ -14,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.text.LinkAnnotation
@@ -30,10 +31,31 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import org.json.JSONObject
 
+class OnPanel(
+    val gateway: Gateway,
+    val thread: String,
+    val panel: String,
+    val at: String,
+    val from: String,
+    val again: () -> Unit = {},
+    val push: (String) -> Unit = {}
+) {
+    val isBusy get() = gateway.clicking == panel
+
+    fun click(action: String, typed: String?) = gateway.ask(
+        "click", "thread" to thread, "panel" to panel, "at" to at, "from" to from, "action" to action, "typed" to typed
+    )
+}
+
 @Composable
-fun PanelContent(gateway: Gateway, node: JSONObject, push: (JSONObject) -> Unit) {
+fun PanelContent(on: OnPanel, node: JSONObject, asked: String = "", unfolds: (List<String>) -> Unit = {}) {
     val look = LocalLook.current
+    val children = remember(node) { node.rows("children") }
+    if (children.any { it.str("view") == "unfolds" }) return UnfoldingFiles(on, children, asked, unfolds)
+    val waits = node.str("view") == "picture" || children.any { it.str("view") == "picture" }
+    if (!waits) SideEffect { on.gateway.panelReady = true }
     when (node.str("view")) {
+        "picture" -> PanelPicture(on, node)
         "code" -> {
             val lines = remember(node) { node.str("text").lines() }
             val target = node.optInt("line")
@@ -68,7 +90,7 @@ fun PanelContent(gateway: Gateway, node: JSONObject, push: (JSONObject) -> Unit)
                     val top = if (index == 0) Rounded.popup else 0.dp
                     val bottom = if (index == rows.lastIndex) Rounded.popup else 0.dp
                     Box(Modifier.clip(RoundedCornerShape(top, top, bottom, bottom))) {
-                        PanelRow(row, push)
+                        PanelRow(row, on.push)
                     }
                     Spacer(Modifier.height(2.dp))
                 }
@@ -77,7 +99,7 @@ fun PanelContent(gateway: Gateway, node: JSONObject, push: (JSONObject) -> Unit)
         else -> Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)
         ) {
-            PanelNode(gateway, node, push)
+            PanelNode(on, node)
         }
     }
 }
@@ -90,10 +112,10 @@ private fun JSONObject.filtered(typed: String): List<JSONObject> {
 }
 
 @Composable
-private fun PanelRow(row: JSONObject, push: (JSONObject) -> Unit) {
+private fun PanelRow(row: JSONObject, push: (String) -> Unit) {
     val look = LocalLook.current
-    val at = row.obj("open")
-    val press = if (at == null) Modifier else Modifier.press { push(at) }
+    val at = row.str("open")
+    val press = if (at.isEmpty()) Modifier else Modifier.press { push(at) }
     Box(press) {
         Panel {
             Row(
@@ -134,31 +156,31 @@ private fun PanelRow(row: JSONObject, push: (JSONObject) -> Unit) {
                     if (body.isNotEmpty()) Text(body, color = look.quiet, style = Type.control)
                 }
                 row.counts()?.let { LineCounts(it) }
-                if (at != null) Icon("chevron-left", 13.dp, modifier = Modifier.rotate(180f))
+                if (at.isNotEmpty()) Icon("chevron-left", 13.dp, modifier = Modifier.rotate(180f))
             }
         }
     }
 }
 
 @Composable
-private fun PanelNode(gateway: Gateway, node: JSONObject, push: (JSONObject) -> Unit) {
+fun PanelNode(on: OnPanel, node: JSONObject) {
     val look = LocalLook.current
     val text = node.str("text")
     val label = node.str("label")
     when (node.str("view")) {
         "column" -> Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            node.rows("children").forEach { PanelNode(gateway, it, push) }
+            node.rows("children").forEach { PanelNode(on, it) }
         }
         "heading" -> Text(text, style = Type.heading, color = look.text)
         "text" -> Text(text, style = Type.reading, color = look.text)
         "quiet" -> Text(text, style = Type.control, color = look.quiet)
-        "markdown" -> Text(markdown(gateway, text, look), style = Type.reading, color = look.text)
+        "markdown" -> Text(markdown(on.gateway, text, look), style = Type.reading, color = look.text)
         "rows" -> {
             var typed by rememberSaveable { mutableStateOf("") }
             val find = node.str("find")
             if (find.isNotEmpty()) FilterField(find, typed) { typed = it }
             PanelGroup {
-                for (row in node.filtered(typed)) PanelRow(row, push)
+                for (row in node.filtered(typed)) PanelRow(row, on.push)
             }
         }
         "facts" -> PanelGroup {
@@ -224,30 +246,60 @@ private fun PanelNode(gateway: Gateway, node: JSONObject, push: (JSONObject) -> 
                 }
             }
         }
-        "buttons" -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            for (button in node.rows("buttons")) {
-                val link = button.str("link")
-                if (link.isEmpty()) continue
-                val primary = button.bool("primary")
-                Box(
-                    Modifier.height(Size.row).background(if (primary) look.text else look.raise2, RoundedCornerShape(Rounded.control))
-                        .press { gateway.ask("open_link", "url" to link) }.padding(horizontal = 14.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(button.str("label"), color = if (primary) look.ink else look.text, style = Type.control)
-                }
-            }
+        "buttons" -> FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            node.rows("buttons").forEach { PanelButton(on, it) }
         }
-        "diff", "code" -> Box(Modifier.fillMaxWidth().heightIn(max = 480.dp)) {
-            PanelContent(gateway, node, push)
+        "picture", "diff", "code" -> Box(Modifier.fillMaxWidth().heightIn(max = 480.dp)) {
+            PanelContent(on, node)
         }
         "nothing" -> Column(
             Modifier.padding(vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(node.str("title"), style = Type.heading, color = look.text)
             Text(text, style = Type.control, color = look.quiet)
+            node.obj("button")?.let { Box(Modifier.padding(top = 8.dp)) { PanelButton(on, it) } }
         }
         else -> Text("Open this in meh on your computer.", style = Type.control, color = look.quiet)
+    }
+}
+
+@Composable
+private fun PanelButton(on: OnPanel, button: JSONObject) {
+    val look = LocalLook.current
+    val link = button.str("link")
+    val action = button.str("action")
+    if (link.isEmpty() && action.isEmpty()) return
+    val label = button.str("label")
+    val primary = button.bool("primary")
+    val isOn = link.isNotEmpty() || !on.isBusy
+    var asks by remember(action) { mutableStateOf(false) }
+    val confirm = button.str("confirm")
+    val field = button.obj("ask")
+    Box(
+        Modifier.alpha(if (isOn) 1f else 0.5f).height(Size.row)
+            .background(if (primary) look.text else look.raise2, RoundedCornerShape(Rounded.control))
+            .press(isOn) {
+                when {
+                    link.isNotEmpty() -> on.gateway.ask("open_link", "url" to link)
+                    field != null || confirm.isNotEmpty() -> asks = true
+                    else -> on.click(action, null)
+                }
+            }.padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label, color = if (primary) look.ink else look.text, style = Type.control)
+    }
+    if (!asks) return
+    val title = confirm.ifEmpty { label }
+    if (field == null) {
+        ConfirmAction(title, label, { asks = false }, {
+            asks = false
+            on.click(action, null)
+        }) {}
+    } else {
+        NameDialog(title, label, field.str("label"), field.str("initial"), { asks = false }) { on.click(action, it) }
     }
 }
 

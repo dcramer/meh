@@ -293,7 +293,7 @@ internal fun MenuButton(label: String, content: @Composable (() -> Unit) -> Unit
 }
 
 @Composable
-private fun NameDialog(
+internal fun NameDialog(
     title: String, action: String, label: String, initial: String, close: () -> Unit, change: (String) -> Unit
 ) {
     var typed by remember { mutableStateOf(initial) }

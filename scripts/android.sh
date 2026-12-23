@@ -85,12 +85,19 @@ boot() {
 quoted() { printf "'%s'" "$(printf %s "$1" | sed "s/'/'\\\\''/g")"; }
 
 capture() {
+  shown=$screen
+  case "$screen" in
+    changes | files)
+      shown=panel
+      set -- "$@" --es MehShotPanel "$screen"
+      ;;
+  esac
   file=$shots/$screen-$look.png
   device shell pm clear "$app" >/dev/null
   device logcat -c
   if [ "$look" = dark ]; then night=yes; else night=no; fi
   device shell cmd uimode night "$night" >/dev/null
-  device shell am start -S -W -n "$app/tools.meh.phone.MainActivity" --es MehShot "$screen" --es MehLook "$look" \
+  device shell am start -S -W -n "$app/tools.meh.phone.MainActivity" --es MehShot "$shown" --es MehLook "$look" \
     --es MehMock "$(quoted "$scenario")" --ez MehMockInstant true "$@"
   if ! device logcat -e ready -m 1 -s MehShot; then
     device logcat -d -s MehShot AndroidRuntime chromium libc >&2

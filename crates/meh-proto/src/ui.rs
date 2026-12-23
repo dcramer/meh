@@ -5,7 +5,7 @@ pub use self::pull_request::{CheckRow, Gate, PullRequestView, Said, Standing};
 
 use crate::{id::ThreadId, pr::PULL_REQUEST_PANEL};
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 pub const EXTENSION_PAGE: &str = "meh://extension/";
 
@@ -221,6 +221,14 @@ impl Asks {
         let text = typed.trim();
         let fits = !text.is_empty() && text.chars().count() <= Self::LONGEST;
         fits.then_some(text)
+    }
+
+    pub fn says(action: &Value, text: &str) -> Value {
+        let mut about = json!({"text": text});
+        if let Some(its) = action.get("about") {
+            about["about"] = its.clone();
+        }
+        json!({"does": action["does"], "about": about})
     }
 }
 
@@ -460,7 +468,6 @@ pub struct Shown {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn a_part_from_a_newer_meh_leaves_the_rest() {

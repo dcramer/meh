@@ -216,6 +216,8 @@ struct Root: View {
             return true
         case .live:
             return ShotMarks.showsLive
+        case .panel:
+            return gateway.looks.hasAnswered
         case .lock:
             return gateway.standing == .online && gateway.lock.isOffered
         case .locked:

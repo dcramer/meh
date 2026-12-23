@@ -48,11 +48,7 @@ impl Sends {
             Self::TextAnd(action) => {
                 let most = Asks::LONGEST;
                 let text = Asks::takes(typed).ok_or(format!("has 1 to {most} characters"))?;
-                let mut about = json!({"text": text});
-                if let Some(its) = action.get("about") {
-                    about["about"] = its.clone();
-                }
-                Ok(json!({"does": action["does"], "about": about}))
+                Ok(Asks::says(action, text))
             }
         }
     }

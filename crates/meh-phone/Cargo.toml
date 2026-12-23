@@ -29,5 +29,6 @@ jiff = { workspace = true, features = ["tzdb-bundle-always"] }
 
 [dev-dependencies]
 meh-bundle.workspace = true
+meh-client = { workspace = true, features = ["test"] }
 meh-telemetry = { workspace = true, features = ["test"] }
 meh-testing.workspace = true

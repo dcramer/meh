@@ -50,6 +50,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     val shotSay = if (testing) extras?.getString("MehShotSay") else null
     val shotTypes = if (testing) extras?.getString("MehShotTypes") else null
     val shotOpens = if (testing) extras?.getString("MehShotOpens")?.split('/') else null
+    val shotPanel = if (testing) extras?.getString("MehShotPanel") else null
     val says = if (testing) extras?.getString("MehSays") else null
     var shotAnswered by mutableStateOf(false)
     private val preferences = context.getSharedPreferences(if (testing) "shots" else "phone", Context.MODE_PRIVATE)
@@ -129,6 +130,15 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     var startOver by mutableStateOf<String?>(null)
     var left by mutableStateOf<String?>(null)
     var panel by mutableStateOf<JSONObject?>(null)
+    var panels by mutableStateOf(JSONObject())
+        private set
+    var gonePanel by mutableStateOf<String?>(null)
+        private set
+    var clicking by mutableStateOf<String?>(null)
+        private set
+    var said by mutableStateOf<JSONObject?>(null)
+    private val looks = mutableStateMapOf<Pair<String, String>, JSONObject>()
+    private var looking: Pair<String, String>? = null
     val pageWaiting = mutableStateMapOf<String, String>()
     val answered = mutableStateMapOf<String, Boolean>()
     val drafts = mutableStateMapOf<String, String>()
@@ -273,6 +283,27 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         }
     }
 
+    fun look(panel: String, at: String) = looks[panel to at]
+
+    fun looksAt(thread: String, panel: String, at: String, unfolded: List<String>, asked: String, again: Boolean) {
+        if (looking != thread to panel) {
+            looksAway()
+            looking = thread to panel
+        }
+        ask(
+            "look", "thread" to thread, "panel" to panel, "at" to at, "unfolded" to JSONArray(unfolded),
+            "asked" to asked.ifEmpty { null }, "again" to again
+        )
+    }
+
+    fun looksAway() {
+        looks.clear()
+        gonePanel = null
+        clicking = null
+        if (looking != null) ask("look_away")
+        looking = null
+    }
+
     fun isEmpty(key: String) = drafts[key].isNullOrBlank() && attached[key].isNullOrEmpty()
 
     fun canSend(key: String) = if (speech.talks(key)) speech.talk?.sends == null else !isEmpty(key) && !isArriving(key)
@@ -375,6 +406,8 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                     answered.clear()
                     found = null
                     panel = null
+                    panels = JSONObject()
+                    said = null
                     hasQueue = false
                 }
                 delivery.standing()
@@ -434,6 +467,17 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             "left" -> left = event.str("project")
             "found" -> found = event
             "open_panel" -> panel = event
+            "panels" -> panels = event
+            "look" -> {
+                val id = event.str("panel")
+                if (looking == thread to id) looks[id to event.str("at")] = event
+            }
+            "looks_are_old" -> {
+                looks.clear()
+                if (event.bool("is_gone")) gonePanel = event.str("panel")
+            }
+            "clicking" -> clicking = event.str("panel").takeIf { event.bool("on") }
+            "said" -> said = event
             "answered" -> answered[thread] = true
             "trouble" -> trouble = event.str("text")
             "drafts" -> {

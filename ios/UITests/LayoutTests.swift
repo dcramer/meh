@@ -157,7 +157,7 @@ final class LayoutTests: PhoneTests {
         phone.openThread("Explain what calc does")
         phone.send("quick: say hello")
         phone.see(phone.page(saying: "say hello"), "the message")
-        phone.tap("Changes and files")
+        phone.tap("Changes and Files")
         phone.shown(phone.named("Expand"), "the panel")
         phone.shoot("ipad-panel-after-typing")
         phone.tap("Expand")
@@ -200,7 +200,7 @@ final class LayoutTests: PhoneTests {
             XCTAssertEqual(list.exists, angle > 0, "the list, \(name)")
         }
 
-        phone.tap("Changes and files")
+        phone.tap("Changes and Files")
         phone.shown(back, "the changes, closed")
         XCTAssertFalse(threads.exists, "closed, the changes are all there is")
         for (name, angle) in [("open", CGFloat.pi), ("half", CGFloat.pi / 2)] {
@@ -254,7 +254,7 @@ final class LayoutTests: PhoneTests {
         onTheBottomLine(phone, ["Message box", "New thread"], "a thread, closed")
         phone.shoot("top-closed-thread")
         typesAndReturnsToTheBottomLine(phone, "closed")
-        phone.tap("Changes and files")
+        phone.tap("Changes and Files")
         onTheTopLine(phone.named("Changes"), closed, "its changes, closed")
         phone.shoot("top-closed-changes")
         for (fold, angle) in [("open", CGFloat.pi), ("half", CGFloat.pi / 2)] {
@@ -309,10 +309,10 @@ final class LayoutTests: PhoneTests {
         let phone = Phone(paired: true)
         let (message, keyboard) = (phone.named("Message"), phone.keyboard)
         phone.openThread("Explain what calc does")
-        isBesideTheButtons(phone, ["Threads", "Changes and files", "More", "New thread"], "a thread")
+        isBesideTheButtons(phone, ["Threads", "Changes and Files", "More", "New thread"], "a thread")
         message.tap()
         phone.shown(keyboard, "the keyboard, in a thread")
-        isBesideTheButtons(phone, ["Threads", "Changes and files", "More"], "a thread, while typing")
+        isBesideTheButtons(phone, ["Threads", "Changes and Files", "More"], "a thread, while typing")
         phone.tap("Threads")
         phone.gone(keyboard, "the keyboard, in the list")
         phone.tap("New thread")

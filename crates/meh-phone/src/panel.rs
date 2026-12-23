@@ -1,285 +1,305 @@
-use base64::{Engine as _, engine::general_purpose::STANDARD};
+mod drawn;
+
+use drawn::{read, text_of};
 use meh_client::{
-    files::{self, Linked},
-    link::Link,
+    board::Board,
+    query::{LiveQueries, Shows},
+    views::{Clicks, needs_a_newer_gateway, place, places},
+    words::sentence,
 };
-use meh_link::{api::threads::LookInFolder, client::ClientError};
+use meh_link::api::{
+    Index,
+    views::{ClickInPanel, Inside, LookAtPanel, Looked, Place, Saw},
+};
 use meh_proto::{
-    folder::{Entry, File, Found, Look},
     id::ThreadId,
-    ui::{Icon, Row, View},
+    ui::{Asks, View},
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
+use std::{collections::BTreeMap, sync::Arc};
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
-pub struct PanelAnswer {
-    pub title: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub subtitle: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub view: Option<View>,
-    #[serde(flatten)]
-    pub picture: Option<Picture>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub saves: Option<String>,
-}
+const MOST_UNFOLDED: usize = 64;
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct Picture {
-    image: String,
-    mime: &'static str,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-pub struct AtFile {
-    pub file: String,
-    pub line: Option<u32>,
-    pub folder: bool,
-}
-
-#[derive(Deserialize)]
-struct Change {
-    path: String,
-    added: u32,
-    removed: u32,
-}
-
-pub async fn open(
-    link: Link,
+#[derive(Debug, Deserialize)]
+pub struct OnScreen {
     thread: ThreadId,
     panel: String,
-    at: Option<Value>,
-) -> Result<PanelAnswer, ClientError> {
-    match panel.as_str() {
-        "changes" => changes(&link, thread, at).await,
-        "files" => files(&link, thread, at).await,
-        _ => Ok(PanelAnswer {
-            title: panel,
-            view: Some(View::Unknown),
-            ..PanelAnswer::default()
-        }),
+    #[serde(default)]
+    at: String,
+    #[serde(default)]
+    unfolded: Vec<String>,
+    #[serde(default)]
+    asked: Option<String>,
+    #[serde(default)]
+    again: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Click {
+    pub thread: ThreadId,
+    pub panel: String,
+    #[serde(default)]
+    at: String,
+    from: String,
+    action: String,
+    #[serde(default)]
+    typed: Option<String>,
+}
+
+#[derive(Default)]
+pub struct Panel {
+    on: Option<OnScreen>,
+    held: LiveQueries<LookAtPanel>,
+    is_held: bool,
+    told: BTreeMap<String, Told>,
+    from: String,
+    told_clicking: Option<bool>,
+    told_which: Value,
+}
+
+struct Told {
+    looked: Option<Arc<Looked>>,
+    trouble: Option<String>,
+    is_loading: bool,
+}
+
+impl PartialEq for Told {
+    fn eq(&self, other: &Self) -> bool {
+        let is_same = match (&self.looked, &other.looked) {
+            (Some(one), Some(other)) => Arc::ptr_eq(one, other) || one == other,
+            (one, other) => one.is_none() && other.is_none(),
+        };
+        is_same && self.trouble == other.trouble && self.is_loading == other.is_loading
     }
 }
 
-async fn look(link: &Link, thread: ThreadId, look: Look) -> Result<Value, ClientError> {
-    let seen = link.ask(LookInFolder { thread, look }).await?;
-    match seen.found {
-        Found::Answer(value) => Ok(value),
-        Found::Gone => Err(ClientError::GaveUp(
-            "This thread's folder isn't on that device any more.".into(),
-        )),
-        Found::Failed(why) => Err(ClientError::GaveUp(why)),
-    }
-}
-
-async fn changes(
-    link: &Link,
-    thread: ThreadId,
-    at: Option<Value>,
-) -> Result<PanelAnswer, ClientError> {
-    let path = at
-        .as_ref()
-        .and_then(|it| it.get("change").and_then(Value::as_str))
-        .filter(|path| !path.is_empty());
-    if let Some(path) = path {
-        let value = look(
-            link,
-            thread,
-            Look::Diff {
-                path: path.to_owned(),
+impl Told {
+    fn of(now: Shows<Looked>) -> Self {
+        let (looked, trouble, is_loading) = match now {
+            Shows::Here { answer, .. } => match &answer.is {
+                Saw::View(_) => (Some(answer), None, false),
+                Saw::Failed(why) => (None, Some(sentence(why)), false),
             },
-        )
-        .await?;
-        let text = value.as_str().unwrap_or_default().to_owned();
-        let name = path.rsplit('/').next().unwrap_or(path).to_owned();
-        let subtitle = (name != path).then(|| path.to_owned());
-        return Ok(PanelAnswer {
-            title: name,
-            subtitle,
-            view: Some(View::Diff {
-                path: path.to_owned(),
-                text,
-            }),
-            ..PanelAnswer::default()
-        });
+            Shows::Not { why } => (None, Some(sentence(&why)), false),
+            Shows::Before { is_slow, .. } | Shows::NotYet { is_slow } => (None, None, is_slow),
+        };
+        Self {
+            looked,
+            trouble,
+            is_loading,
+        }
     }
-    let value = look(link, thread, Look::Changes).await?;
-    let all: Vec<Change> = serde_json::from_value(value).unwrap_or_default();
-    if all.is_empty() {
-        return Ok(PanelAnswer {
-            title: "Changes".into(),
-            view: Some(View::nothing(
-                "No changes yet",
-                "Files the agent edits show up here.",
-            )),
-            ..PanelAnswer::default()
-        });
+
+    fn cant(why: &str) -> Self {
+        Self {
+            looked: None,
+            trouble: Some(sentence(why)),
+            is_loading: false,
+        }
     }
-    let count = all.len();
-    let rows = all
-        .into_iter()
-        .map(|change| Row {
-            icon: Some(Icon::File),
-            title: change.path.clone(),
-            mono: true,
-            counts: Some((change.added, change.removed)),
-            open: Some(json!({"change": change.path})),
-            ..Row::default()
-        })
-        .collect();
-    let subtitle = if count == 1 {
-        "1 file".into()
-    } else {
-        format!("{count} files")
-    };
-    Ok(PanelAnswer {
-        title: "Changes".into(),
-        subtitle: Some(subtitle),
-        view: Some(View::Rows {
-            rows,
-            find: (count > 8).then(|| "Filter files".into()),
-        }),
-        ..PanelAnswer::default()
-    })
+
+    fn view(&self) -> Option<&View> {
+        match &self.looked.as_ref()?.is {
+            Saw::View(view) => Some(view),
+            Saw::Failed(_) => None,
+        }
+    }
 }
 
-async fn file(
-    link: &Link,
-    thread: ThreadId,
-    path: String,
-    line: Option<u32>,
-) -> Result<PanelAnswer, ClientError> {
-    let read = look(link, thread, Look::Read { path: path.clone() }).await?;
-    let read: File = serde_json::from_value(read).unwrap_or(File::NotText(true));
-    let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
-    let answer = PanelAnswer {
-        title: name.clone(),
-        subtitle: (name != path).then(|| path.clone()),
-        saves: Some(path.clone()),
-        ..PanelAnswer::default()
-    };
-    if let File::Text(text) = read {
-        let view = Some(View::Code {
-            path,
-            text,
-            line,
-            saves: true,
-        });
-        return Ok(PanelAnswer { view, ..answer });
+impl OnScreen {
+    fn asks_for(&self, at: &str) -> LookAtPanel {
+        LookAtPanel {
+            thread: self.thread,
+            panel: self.panel.clone(),
+            at: read(at),
+        }
     }
-    let Some(mime) = files::picture(&path) else {
-        let view = Some(View::nothing(name, "meh can't show this file."));
-        return Ok(PanelAnswer { view, ..answer });
-    };
-    let (_, bytes) = files::whole(link, Linked { thread, path }).await?;
-    let image = STANDARD.encode(bytes);
-    let picture = Some(Picture { image, mime });
-    Ok(PanelAnswer { picture, ..answer })
+
+    fn all(&self) -> impl Iterator<Item = &String> {
+        let unfolded = self.unfolded.iter().filter(|at| **at != self.at);
+        std::iter::once(&self.at).chain(unfolded.take(MOST_UNFOLDED))
+    }
+
+    fn says(&self, at: &str, told: &Told, place: Option<&Place>) -> Value {
+        let (its, view) = (read(at), told.view());
+        let looked = told.looked.as_ref();
+        let (title, subtitle) = match place {
+            Some(place) => drawn::title(place, its.as_ref(), view),
+            None => Default::default(),
+        };
+        let asked = self.asked.as_deref().and_then(read);
+        let up = looked.and_then(|looked| looked.up.as_ref());
+        let up = up.filter(|up| its.as_ref().is_some_and(|its| its != *up));
+        let mut said = json!({
+            "heard": "look",
+            "thread": self.thread,
+            "panel": self.panel,
+            "at": at,
+            "from": looked.map(|looked| &looked.from),
+            "title": title,
+            "subtitle": subtitle,
+            "up": up.map(text_of),
+            "saves": view.and_then(drawn::saves),
+            "trouble": told.trouble,
+            "is_loading": told.is_loading,
+        });
+        let (Some(looked), Some(view)) = (looked, view) else {
+            return said;
+        };
+        if at != self.at {
+            said["view"] = drawn::whole(view, &looked.as_of);
+            return said;
+        }
+        let drawn = drawn::page(view, &looked.as_of, asked.as_ref());
+        let goes_on = drawn.sum.is_none() && !matches!(view, View::Nothing { .. });
+        said["view"] = drawn.view;
+        said["sum"] = json!(drawn.sum);
+        said["goes_on_to"] = json!(self.asked.as_ref().filter(|_| goes_on));
+        said
+    }
 }
 
-async fn files(
-    link: &Link,
-    thread: ThreadId,
-    at: Option<Value>,
-) -> Result<PanelAnswer, ClientError> {
-    let at = at.and_then(|at| serde_json::from_value::<AtFile>(at).ok());
-    let AtFile {
-        file: path, line, ..
-    } = at.unwrap_or_default();
-    let parent = above(&path);
-    let (list_result, changes_result) = tokio::join!(
-        look(link, thread, Look::List { path: path.clone() }),
-        look(link, thread, Look::Changes),
-    );
-    let list_value = list_result?;
-    let entries: Option<Vec<Entry>> = serde_json::from_value(list_value).unwrap_or(None);
-    let Some(mut entries) = entries else {
-        return file(link, thread, path, line).await;
-    };
-    entries.sort_by(|a, b| b.folder.cmp(&a.folder).then_with(|| a.name.cmp(&b.name)));
-    let changed: Vec<String> = changes_result
-        .ok()
-        .and_then(|v| serde_json::from_value::<Vec<Change>>(v).ok())
-        .unwrap_or_default()
-        .into_iter()
-        .map(|c| c.path)
-        .collect();
-    let mut rows = Vec::with_capacity(entries.len() + 1);
-    if !path.is_empty() {
-        rows.push(Row {
-            icon: Some(Icon::Folder),
-            title: "..".into(),
-            mono: true,
-            open: Some(json!({"file": parent, "folder": true})),
-            ..Row::default()
-        });
+impl Panel {
+    pub fn looks_at(&mut self, now: OnScreen) {
+        let had = self.on.as_ref();
+        let is_same = had.is_some_and(|had| (had.thread, &had.panel) == (now.thread, &now.panel));
+        if !is_same {
+            self.looks_away();
+        }
+        if had_another_page(self.on.as_ref(), &now) {
+            self.told.remove(&now.at);
+        }
+        if now.again {
+            self.held.asks_again();
+        }
+        (self.on, self.is_held) = (Some(now), false);
     }
-    for entry in entries {
-        let its = inside(&path, &entry.name);
-        let edited = changed.iter().any(|one| {
-            if entry.folder {
-                one.starts_with(&format!("{its}/"))
-            } else {
-                one == &its
+
+    pub fn looks_away(&mut self) {
+        let told_which = std::mem::take(&mut self.told_which);
+        *self = Self {
+            told_which,
+            ..Self::default()
+        };
+    }
+
+    pub fn follows(&mut self, board: &Board, is_looked_at: bool) {
+        let is_wanted = is_looked_at && !needs_a_newer_gateway(&board.index);
+        let on = self.on.as_ref().filter(|_| is_wanted);
+        if on.is_some() == self.is_held {
+            return;
+        }
+        self.is_held = on.is_some();
+        let all = on.into_iter().flat_map(|on| {
+            let all = on.all();
+            all.map(|at| on.asks_for(at))
+        });
+        self.held.are(board, all);
+    }
+
+    pub fn news(&mut self, board: &Board, why_none: Option<&str>) -> Vec<Value> {
+        let mut news = vec![];
+        let which = which(&board.index, why_none);
+        if self.told_which != which {
+            self.told_which.clone_from(&which);
+            news.push(which);
+        }
+        let Some(on) = &self.on else {
+            return news;
+        };
+        let its = place(&board.index, &on.panel, Inside::Thread);
+        let is_gone = its.is_none() && !needs_a_newer_gateway(&board.index);
+        let from = its.map(|its| its.from.as_str()).unwrap_or_default();
+        if is_gone || (!self.from.is_empty() && self.from != from) {
+            news.push(json!({
+                "heard": "looks_are_old",
+                "panel": on.panel,
+                "is_gone": is_gone,
+            }));
+            self.told.clear();
+        }
+        if is_gone {
+            self.looks_away();
+            return news;
+        }
+        self.from = from.to_owned();
+        let is_clicking = is_clicking(board, on.thread, &on.panel);
+        if self.told_clicking.replace(is_clicking) != Some(is_clicking) {
+            news.push(json!({"heard": "clicking", "panel": on.panel, "on": is_clicking}));
+        }
+        if !self.is_held && why_none.is_none() {
+            return news;
+        }
+        let mut told = std::mem::take(&mut self.told);
+        for at in on.all() {
+            let now = match why_none {
+                Some(why) => Told::cant(why),
+                None => Told::of(self.held.now(&on.asks_for(at))),
+            };
+            let had = told.remove(at);
+            if had.as_ref() != Some(&now) {
+                news.push(on.says(at, &now, its));
             }
-        });
-        rows.push(Row {
-            icon: Some(if entry.folder {
-                Icon::Folder
-            } else {
-                Icon::File
-            }),
-            title: entry.name,
-            mono: true,
-            detail: if edited {
-                "edited".into()
-            } else {
-                String::new()
-            },
-            open: Some(json!({"file": its, "folder": entry.folder})),
-            ..Row::default()
-        });
+            self.told.insert(at.clone(), now);
+        }
+        news
     }
-    let find = (rows.len() > 8).then(|| "Filter files".into());
-    Ok(PanelAnswer {
-        title: if path.is_empty() {
-            "Files".into()
-        } else {
-            path.rsplit('/').next().unwrap_or(&path).to_owned()
-        },
-        subtitle: (!path.is_empty()).then_some(path.clone()),
-        view: Some(View::Rows { rows, find }),
-        ..PanelAnswer::default()
+}
+
+fn had_another_page(had: Option<&OnScreen>, now: &OnScreen) -> bool {
+    had.is_none_or(|had| (&had.at, &had.asked) != (&now.at, &now.asked))
+}
+
+pub fn is_clicking(board: &Board, thread: ThreadId, panel: &str) -> bool {
+    board.is_doing(|its: &Clicks<ClickInPanel>| {
+        its.asked.thread == thread && its.asked.panel == panel
     })
 }
 
-fn above(path: &str) -> String {
-    match path.rsplit_once('/') {
-        Some((parent, _)) => parent.to_owned(),
-        None => String::new(),
+fn which(index: &Index, why_none: Option<&str>) -> Value {
+    let all: Vec<_> = places(index, Inside::Thread).collect();
+    let names: Vec<_> = all.iter().map(|its| its.name.as_str()).collect();
+    let says = match &names[..] {
+        [] => "Panels".to_owned(),
+        [name] => (*name).to_owned(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    };
+    let all = all
+        .iter()
+        .map(|its| json!({"id": its.extension, "name": its.name}));
+    json!({
+        "heard": "panels",
+        "all": all.collect::<Vec<_>>(),
+        "says": says,
+        "why_none": why_none.map(sentence),
+    })
+}
+
+impl Click {
+    pub fn clicks(self) -> Result<Clicks<ClickInPanel>, String> {
+        let mut action = serde_json::from_str::<Value>(&self.action)
+            .map_err(|error| format!("That button says something odd: {error}"))?;
+        if let Some(typed) = &self.typed {
+            let text = Asks::takes(typed)
+                .ok_or_else(|| format!("Type 1 to {} characters", Asks::LONGEST))?;
+            action = Asks::says(&action, text);
+        }
+        let seen = LookAtPanel {
+            thread: self.thread,
+            panel: self.panel,
+            at: read(&self.at),
+        };
+        Ok(Clicks::in_panel(seen, self.from, action))
     }
 }
 
-fn inside(folder: &str, name: &str) -> String {
-    if folder.is_empty() {
-        name.to_owned()
-    } else {
-        format!("{folder}/{name}")
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn paths_walk_up_and_down_cleanly() {
-        assert_eq!(above("crates/mehd/src/lib.rs"), "crates/mehd/src");
-        assert_eq!(above("Cargo.toml"), "");
-        assert_eq!(above(""), "");
-        assert_eq!(inside("", "Cargo.toml"), "Cargo.toml");
-        assert_eq!(inside("ios/Meh", "Shell.swift"), "ios/Meh/Shell.swift");
-    }
+pub fn opens(thread: ThreadId, panel: &str, at: Option<&Value>, asked: Option<&Value>) -> Value {
+    json!({
+        "heard": "open_panel",
+        "thread": thread,
+        "panel": panel,
+        "at": at.map(text_of),
+        "asked": asked.map(text_of),
+    })
 }

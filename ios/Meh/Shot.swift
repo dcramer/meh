@@ -9,6 +9,7 @@ enum Screen: String, CaseIterable, Sendable {
     case jump
     case thread
     case live
+    case panel
     case new
     case usage
     case settings
@@ -40,6 +41,7 @@ struct Shot: Sendable {
     let thread: String?
     let typed: String?
     let say: String?
+    let panel: String?
     let size: CGSize?
 
     static let asked: Shot? = {
@@ -56,7 +58,7 @@ struct Shot: Sendable {
             return Shot(
                 screen: screen, scheme: scheme, file: URL(fileURLWithPath: path),
                 thread: said.string(forKey: "MehShotThread"), typed: said.string(forKey: "MehShotTyped"),
-                say: said.string(forKey: "MehShotSay"),
+                say: said.string(forKey: "MehShotSay"), panel: said.string(forKey: "MehShotPanel"),
                 size: said.string(forKey: "MehShotSize").flatMap(Self.size(from:)))
         #else
             return nil

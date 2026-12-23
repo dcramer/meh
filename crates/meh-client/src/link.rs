@@ -42,8 +42,8 @@ const FRAMES_WAITING: usize = 2;
 
 mod absence;
 mod fake;
-#[cfg(test)]
-pub(crate) mod says;
+#[cfg(any(test, feature = "test"))]
+pub mod says;
 mod surroundings;
 
 use absence::Absence;

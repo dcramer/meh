@@ -31,7 +31,7 @@ sealed interface Place {
             val rows = gateway.state.rows("sections").flatMap { it.rows("rows") }
             val title = gateway.thread ?: when (gateway.shot) {
                 "live" -> "Deploy preview"
-                "changes", "files", "panel" -> "session timeout"
+                "panel" -> "session timeout"
                 else -> null
             }
             val match = title?.let { wanted ->

@@ -4,8 +4,8 @@ struct ThreadScreen: View {
     let thread: String
     let host: PageHost
     let go: (String) -> Void
-    let openPanel: (String) -> Void
-    let showsFiles: Bool
+    let turnPanel: () -> Void
+    let showsLook: Bool
     @State private var sending = false
     @State private var justSent = false
     @State private var stopping = false
@@ -77,8 +77,9 @@ struct ThreadScreen: View {
     private var menu: some View {
         if info != nil {
             HStack(spacing: 0) {
-                IconButton(icon: "file", name: "Changes and files", isOn: showsFiles) {
-                    openPanel("changes")
+                if gateway.looks.panels.hasSomethingToSay || showsLook {
+                    IconButton(
+                        icon: "file", name: gateway.looks.panels.says, isOn: showsLook, action: turnPanel)
                 }
                 Menu {
                     ThreadMenu(thread: thread)
@@ -146,9 +147,20 @@ struct ThreadScreen: View {
     }
 
     private func openForShot() async {
-        guard Shot.asked?.screen == .live else { return }
-        while gateway.screens(of: thread)?.first == nil { try? await Task.sleep(for: .milliseconds(100)) }
-        gateway.panelOpen = gateway.screens(of: thread)?.first.map { OpenPanel(thread: thread, screen: $0.ref) }
+        var shows: OpenPanel.Shows? {
+            switch Shot.asked?.screen {
+            case .live:
+                return gateway.screens(of: thread)?.first.map { .screen($0.ref) }
+            case .panel:
+                let all = gateway.looks.panels.all
+                let panel = all.first { $0.id == Shot.asked?.panel } ?? all.first
+                return panel.map { .look(panel: $0.id, at: nil, asked: nil) }
+            default: return nil
+            }
+        }
+        guard [.live, .panel].contains(Shot.asked?.screen) else { return }
+        while shows == nil { try? await Task.sleep(for: .milliseconds(100)) }
+        gateway.panelOpen = shows.map { OpenPanel(thread: thread, shows: $0) }
     }
 
     private func sayForShot() async {
