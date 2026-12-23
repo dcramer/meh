@@ -4,7 +4,7 @@ pub use bullets::{Edit, ListMarker, MarkerKind, after_newline, list_markers, new
 
 use crate::{
     outbox::{To, Unsent},
-    provider_keys,
+    provider_keys::{self, needs_a_model, or_one_with_a_model},
     words::sentence,
 };
 use meh_link::{
@@ -97,7 +97,7 @@ impl Start {
             .or(allowed.first().copied());
         Self {
             on,
-            profile,
+            profile: profile.map(|id| or_one_with_a_model(index, id)),
             model: None,
             picked: Picked::default(),
         }
@@ -169,19 +169,19 @@ impl Start {
 
     pub fn complete(&mut self, index: &Index, project: ProjectId, last: Option<&Where>) -> bool {
         let guessed_wrong = self.guessed_before_its_folder_was_known(index, project);
-        if self.on.is_some() && self.profile.is_some() && !guessed_wrong {
-            return false;
-        }
-        let usual = Self::usual(index, project, last);
         let before = self.clone();
-        if guessed_wrong {
-            self.on = usual.on.clone().or(self.on.take());
-            if !self.picked.profile {
-                self.profile = usual.profile.or(self.profile);
+        if self.on.is_none() || self.profile.is_none() || guessed_wrong {
+            let usual = Self::usual(index, project, last);
+            if guessed_wrong {
+                self.on = usual.on.clone().or(self.on.take());
+                if !self.picked.profile {
+                    self.profile = usual.profile.or(self.profile);
+                }
             }
+            self.on = self.on.take().or(usual.on);
+            self.profile = self.profile.or(usual.profile);
         }
-        self.on = self.on.take().or(usual.on);
-        self.profile = self.profile.or(usual.profile);
+        self.profile = self.profile.map(|id| or_one_with_a_model(index, id));
         if self.profile != before.profile {
             self.model = None;
         }
@@ -610,9 +610,17 @@ pub fn candidates(
     };
     let hidden = state.profiles_on().count() - allowed.len();
     let last = recent::profile(index, project);
-    let mut candidates: Vec<_> = allowed
+    let mut there = allowed;
+    there.retain(|(id, _)| !is_off_there(*id));
+    let with_a_model = there
+        .iter()
+        .filter(|(id, _)| needs_a_model(index, *id).is_none());
+    let could: BTreeSet<_> = with_a_model
+        .filter_map(|(id, _)| state.profiles[id].account.provider_key())
+        .collect();
+    there.retain(|(id, _)| needs_a_model(index, *id).is_none_or(|key| !could.contains(&key)));
+    let mut candidates: Vec<_> = there
         .into_iter()
-        .filter(|(id, _)| !is_off_there(*id))
         .map(|(id, project)| {
             let profile = &index.state.profiles[&id];
             Candidate {
@@ -652,6 +660,7 @@ mod tests {
     use meh_link::{
         api::{
             AgentFailure, AgentsThere, ProjectsThere, WorkerInfo,
+            agents::ModelsOf,
             devices::DeviceState,
             extensions::{ExtensionThere, RunsOn},
             settings::Change,
@@ -659,10 +668,11 @@ mod tests {
         habitat::Sandboxes,
         keys::DeviceKey,
         pairing::DeviceKind,
-        shared::{Device, Profile, Project},
+        shared::{Device, Profile, Project, ProviderKey},
     };
     use meh_proto::{
         extension::{Kept, Package, Works},
+        id::KeyId,
         profile::Account,
         quota::Reading,
     };
@@ -1485,6 +1495,57 @@ mod tests {
         bench.index.workers.insert(worker, both);
         started(&mut bench, project, billed, worker);
         assert_eq!(first(&bench), Some(billed), "it's what you used last");
+    }
+
+    #[test]
+    fn a_key_starts_with_an_agent_that_can_run_what_is_on() {
+        let mut bench = Bench::new();
+        bench.index.threads.clear();
+        bench.index.state.profiles.clear();
+        let (project, key) = (bench.project, KeyId::made_at(1));
+        let [claude, other] =
+            [(1, Harness::ClaudeCode), (2, Harness::Codex)].map(|(n, harness)| {
+                let id = add_profile(&mut bench, n, "key");
+                let its = bench.index.state.profiles.get_mut(&id).unwrap();
+                its.account = Account::at_provider("acme", key, "sk-acme-4f2a");
+                its.harness = harness;
+                id
+            });
+        bench.index.state.keys.insert(key, ProviderKey::default());
+        let offered = |bench: &Bench| {
+            let (all, hidden) = candidates(&bench.index, project, None, NOW);
+            assert_eq!(hidden, 0);
+            all.iter().map(|its| its.profile).collect::<BTreeSet<_>>()
+        };
+        let says = |bench: &Bench| provider_keys::no_model_is_on(&bench.index.state, claude);
+        let mut guessed = Start::usual(&bench.index, project, None);
+        let mut picked = guessed.clone();
+        picked.pick_profile(claude);
+        assert_eq!(guessed.profile, Some(claude));
+        assert_eq!(offered(&bench), [claude, other].into(), "nothing is on");
+        assert_eq!(says(&bench), "No model is on");
+
+        let turn_on = |bench: &mut Bench, id| {
+            let all = vec![model("some")];
+            let said_by = BTreeSet::new();
+            bench.index.models.insert(id, ModelsOf { said_by, all });
+            let its = bench.index.state.keys.get_mut(&key).unwrap();
+            its.models.insert(format!("acme/{id}"));
+        };
+        turn_on(&mut bench, other);
+        assert_eq!(offered(&bench), [other].into());
+        assert_eq!(says(&bench), "No model for Claude Code is on");
+        for start in [&mut guessed, &mut picked] {
+            assert!(start.complete(&bench.index, project, None));
+            assert_eq!(start.profile, Some(other));
+            assert!(!start.complete(&bench.index, project, None), "it's settled");
+        }
+        let usual = Start::usual(&bench.index, project, None);
+        assert_eq!(usual.profile, Some(other));
+
+        turn_on(&mut bench, claude);
+        assert_eq!(offered(&bench), [claude, other].into());
+        assert!(!picked.complete(&bench.index, project, None), "it can too");
     }
 
     #[test]

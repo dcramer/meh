@@ -12,7 +12,7 @@ use meh_client::{
     compose::{self, Place, ProjectChoice},
     extensions, harness, limits,
     models::{Effort, Menu, NOT_LISTED_YET, Offer},
-    provider_keys::needs_a_model,
+    provider_keys::{needs_a_model, no_model_is_on},
     sidebar::Page,
     sign_ins::{self, key_refused},
     usage, words,
@@ -254,7 +254,10 @@ impl Shell {
                     shell.go(At::KeyModels(key), window, cx);
                 })
             };
-            return below(vec![Line::note("No model is on")], vec![turn_on]);
+            return below(
+                vec![Line::note(no_model_is_on(&index.state, profile))],
+                vec![turn_on],
+            );
         }
         if menu.is_empty() {
             return vec![Line::note(NOT_LISTED_YET)];

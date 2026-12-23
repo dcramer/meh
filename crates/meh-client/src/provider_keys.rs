@@ -386,6 +386,22 @@ pub fn could_start_with(index: &Index, id: ProfileId) -> Option<ProfileId> {
     all.find(|id| index.state.is_on(*id) && needs_a_model(index, *id).is_none())
 }
 
+pub fn or_one_with_a_model(index: &Index, id: ProfileId) -> ProfileId {
+    let needs_one = needs_a_model(index, id).is_some();
+    let other = needs_one.then(|| could_start_with(index, id)).flatten();
+    other.unwrap_or(id)
+}
+
+pub fn no_model_is_on(state: &State, profile: ProfileId) -> String {
+    let its = state.profiles.get(&profile);
+    let key = its.and_then(|its| its.account.provider_key());
+    let key = key.and_then(|key| state.keys.get(&key));
+    match its.filter(|_| key.is_some_and(|key| !key.models.is_empty())) {
+        Some(its) => format!("No model for {} is on", its.harness.name()),
+        None => "No model is on".to_owned(),
+    }
+}
+
 pub fn why_its_refused(index: &Index, key: KeyId) -> Option<String> {
     let mut same = index.state.paid_with(key);
     let to = same.find_map(|(id, _)| sign_ins::of_profile(index, *id).pop())?;

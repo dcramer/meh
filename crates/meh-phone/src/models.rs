@@ -3,7 +3,7 @@ use meh_client::{
     harness::agent_icon,
     models::{Effort, Menu, NOT_LISTED_YET, Offer},
     now_ms,
-    provider_keys::needs_a_model,
+    provider_keys::{needs_a_model, no_model_is_on},
     words,
 };
 use meh_link::api::{Index, Listed, agents};
@@ -51,7 +51,7 @@ pub fn list(
     if needs_a_model(index, profile).is_some() {
         let none = Row {
             mark: logo.clone(),
-            name: "No model is on".to_owned(),
+            name: no_model_is_on(&index.state, profile),
             says: "Turn one on in its profile".to_owned(),
             is_refused: true,
             is_chosen: false,
