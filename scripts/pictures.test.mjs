@@ -67,6 +67,11 @@ test('a picture needs what it names, and no hole in the window', async (t) => {
   await assert.rejects(takes([hole], shows('Continue')), /wallpaper shows through/);
   await takes([{ at: [10, 10, 4, 4], colour: 0xff00ff }], shows('Continue'));
   await assert.rejects(takes([undefined], shows('Continue'), [10, 10, 40, 140]), /its window is only 40 by 140/);
+  await assert.rejects(takes([undefined], shows('Continue'), [10, 10, 180, 66]), /Continue isn't completely in sight: it's at 60 60 40 20, and the window at 10 10 180 66$/);
+  await assert.rejects(takes([undefined], shows('Continue'), [10, 10, 180, 74]), /isn't completely in sight/, 'the frame around the page hides its end');
+  await takes([undefined], shows('Continue'), [10, 10, 180, 78]);
+  await takes([undefined], (home) => home.isDrawn('desk', 'the button', BUTTON));
+  await assert.rejects(takes([undefined], (home) => home.isDrawn('desk', 'the button', BUTTON), [10, 10, 180, 66]), /the button isn't completely in sight/);
   const spins = Array.from({ length: 40 }, (_, colour) => ({ at: [120, 40, 5, 5], colour }));
   await assert.rejects(takes(spins, shows('Continue')), /the screen never got still$/);
   await takes([old, old, undefined], shows('Continue'));

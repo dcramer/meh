@@ -7,6 +7,7 @@ const COLOURS_IN_TEXT = 8;
 const SECONDS_FOR_A_PICTURE = 15;
 const LOOKS_OF_A_BLINK = 2;
 const EDGE = 24;
+const AROUND_THE_PAGE = 8;
 const [EVENING, MORNING] = [20, 6];
 const STARTS_AT = EVENING + 1;
 const ZONES = [{ unix: 'Etc/UTC', windows: 'UTC' }, { unix: 'Etc/GMT+8', windows: 'UTC-08' }, { unix: 'Etc/GMT-8', windows: 'Singapore Standard Time' }];
@@ -20,17 +21,21 @@ export const isSo = (claim, otherwise) => {
 export const darkZone = (now = new Date()) => ZONES[Math.floor(((now.getUTCHours() - STARTS_AT + 24) % 24) / 8)];
 
 const wallpaper = Number.parseInt(WALLPAPER, 16);
-const whyNotDrawn = (frame, place) => {
+const isIn = ([left, top, width, height], [x, y, across, down], edge = 0) =>
+  left >= x + edge && top >= y + edge && left + width <= x + across - edge && top + height <= y + down - edge;
+const whyNotDrawn = (frame, place, window, density) => {
+  const isWhole = isIn(place, window, AROUND_THE_PAGE * density) && isIn(place, [0, 0, frame.width, frame.height]);
+  if (!isWhole) return `isn't completely in sight: it's at ${place.join(' ')}, and the window at ${window.join(' ')}`;
   const colours = frame.colours(place);
   if (!colours.has(wallpaper) && colours.size >= COLOURS_IN_TEXT) return '';
   return `isn't drawn: ${colours.size} colours${colours.has(wallpaper) ? ', and one is the wallpaper' : ''}`;
 };
 const within = ([left, top, width, height]) => [left + EDGE, top + EDGE, width - 2 * EDGE, height - 2 * EDGE];
-const whatsNotDrawn = (frame, window, places, shows) => {
+const whatsNotDrawn = (frame, window, places, shows, density) => {
   const inside = window && frame.colours(within(window));
   if (inside?.size === 0) return `its window is only ${window.slice(2).join(' by ')}`;
   if (inside?.has(wallpaper)) return 'the wallpaper shows through the window';
-  const missing = shows.map((name, index) => [name, whyNotDrawn(frame, places[index])]).filter(([, why]) => why);
+  const missing = shows.map((name, index) => [name, whyNotDrawn(frame, places[index], window, density)]).filter(([, why]) => why);
   return missing.map(([name, why]) => `${name} ${why}`).join(', ');
 };
 
@@ -56,7 +61,7 @@ export const REFUSED = [6, 7, 28];
 
 export class Home {
   constructor({ name, project, itself, guests, pictures, check, drew, release, at = 'desk' }) {
-    Object.assign(this, { name, project, itself, guests, pictures, drew, at, tested: release.version });
+    Object.assign(this, { name, project, itself, guests, pictures, drew, at, tested: release.version, density: 1 });
     this.check = (what, does) => check(what, async () => {
       try {
         await does();
@@ -113,7 +118,7 @@ export class Home {
           const frame = this.guests.screen(guest);
           const isStill = seen.some((one) => one.is(frame, this.stillPart));
           seen = [frame, ...seen];
-          if (isStill) wrong = whatsNotDrawn(frame, window, places, shows);
+          if (isStill) wrong = whatsNotDrawn(frame, window, places, shows, this.density);
           if (!wrong) {
             this.keeps(frame, name);
             this.drew(`${this.name}-${name}.png`, { scenario: this.name, step: name, version: this.version, window });
@@ -137,10 +142,11 @@ export class Home {
     return this.screen(guest, `where:${name}`).split(' ').map(Number);
   }
 
-  async isDrawn(guest, name, place = this.where(guest, name)) {
+  async isDrawn(guest, name, place) {
+    const window = this.screen(guest, 'window').trim().split(' ').map(Number);
     const end = Date.now() + 10_000;
     for (;;) {
-      const why = whyNotDrawn(this.guests.screen(guest), place);
+      const why = whyNotDrawn(this.guests.screen(guest), place, window, this.density);
       if (!why) return;
       isSo(Date.now() < end, `${name} ${why}`);
       await sleep(500);

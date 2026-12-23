@@ -42,5 +42,6 @@ for _ in {1..20}; do
 done
 [ -z "$still" ] || { echo "the setup assistant stays open: $still" >&2; exit 1; }
 
+defaults write com.apple.dock tilesize -int 32
 ~/screen "wallpaper:$HOME/wallpaper.png"
 sync

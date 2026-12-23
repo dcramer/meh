@@ -19,6 +19,8 @@ const MOST_SECONDS_APART = 5;
 const ASKS_FOR_THE_TIME = 'echo ready; read -r now && date -u "$now" > /dev/null && date +"clock %s"';
 const PORT = 4000;
 const [CORES, MEGABYTES] = [4, 8192];
+export const SCREEN = { width: 2560, height: 2000, density: 2 };
+const DISPLAY = `${SCREEN.width}x${SCREEN.height}px@${SCREEN.density * 72}`;
 const TART_HOME = join(KEPT, 'tart');
 const env = { ...process.env, TART_HOME, TART_NO_AUTO_PRUNE: '1' };
 
@@ -70,7 +72,7 @@ export class Macs {
     removeLeftovers();
     running.add(this);
     tart(['clone', this.from, this.name]);
-    tart(['set', this.name, '--cpu', `${CORES}`, '--memory', `${MEGABYTES}`, '--random-mac']);
+    tart(['set', this.name, '--cpu', `${CORES}`, '--memory', `${MEGABYTES}`, '--display', DISPLAY, '--random-mac']);
     const log = openSync(join(KEPT, 'mac.log'), 'w');
     this.tart = spawn('perl', ['-e', CABLE_TO_NOWHERE, `${MOST_SECONDS}`, this.name], { env, stdio: ['ignore', log, log] });
     this.ended = once(this.tart, 'exit');
