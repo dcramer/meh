@@ -1,5 +1,6 @@
 export const BUILDS = {
   "mac-arm64": ["macOS", "Apple silicon"],
+  "mac-x64": ["macOS", "Intel"],
   "windows-x64": ["Windows", "64-bit. Agents run in WSL."],
   "linux-x64": ["Linux", "x86_64"],
   "linux-arm64": ["Linux", "arm64"],
@@ -19,8 +20,7 @@ export async function look(navigator) {
   if (phone || system === "windows" || !navigator.userAgentData?.getHighEntropyValues) return build;
   try {
     const { architecture } = await navigator.userAgentData.getHighEntropyValues(["architecture"]);
-    const exact = `${system}-${architecture === "arm" ? "arm64" : "x64"}`;
-    if (architecture && BUILDS[exact]) return exact;
+    if (architecture) return `${system}-${architecture === "arm" ? "arm64" : "x64"}`;
   } catch {}
   return build;
 }

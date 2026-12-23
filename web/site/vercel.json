@@ -58,12 +58,7 @@
       "permanent": false
     },
     {
-      "source": "/download/mac-x64",
-      "destination": "https://github.com/dcramer/meh/releases/latest",
-      "permanent": false
-    },
-    {
-      "source": "/download/:build(mac-arm64)",
+      "source": "/download/:build(mac-arm64|mac-x64)",
       "destination": "https://github.com/dcramer/meh/releases/latest/download/meh-:build.dmg",
       "permanent": false
     },
