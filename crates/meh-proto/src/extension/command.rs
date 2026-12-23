@@ -255,7 +255,7 @@ fn is_variable(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extension::{Kept, Package, SERVERS};
+    use crate::extension::{API, Kept, Package};
     use serde_json::{Value, json};
 
     fn said() -> Value {
@@ -402,59 +402,18 @@ mod tests {
         assert!(are_named(&[("../acme".to_owned(), it)].into()).is_err());
     }
 
-    fn with_a_command(service: &str) -> Value {
-        let account = json!({"authorize": "https://acme.dev/a", "token": "https://acme.dev/t",
-            "client": "1", "hosts": {"acme.dev": "Bearer", "mcp.acme.dev": "Bearer"}});
-        let get = json!({"linux-x64": {"url": "https://acme.dev/a", "sha256": "0a".repeat(32)}});
-        let env = json!({"http_proxy": "${DOOR}"});
-        json!({"api": 3, "name": "Acme", "account": account,
-            "commands": {service: {"version": "1.2.3", "get": get, "env": env}}})
-    }
-
     #[test]
-    fn a_command_needs_an_account_and_a_newer_meh() {
-        let known = |its: &Value| {
-            let manifest = json!({"extensions": {"tools.meh": its}}).to_string();
-            Package::new(manifest, "").is_all_known()
+    fn each_command_of_an_account_has_a_name() {
+        let known = |name: &str| {
+            let account = json!({"authorize": "https://acme.dev/a", "token": "https://acme.dev/t",
+                "client": "1", "hosts": {"acme.dev": "Bearer"}, "commands": {name: said()}});
+            let its = json!({"api": API, "name": "Acme", "account": account});
+            let its = Package::new(json!({"extensions": {"tools.meh": its}}).to_string(), "");
+            let named: Vec<_> = Kept::without_files(&its).commands().into_keys().collect();
+            its.can_be_yours().map(|()| named)
         };
-        let its = with_a_command("acme");
-        assert_eq!(known(&its), Ok(()), "its account needs no server");
-        for (field, value, why) in [
-            ("api", json!(2), r#""api": 3"#),
-            ("account", Value::Null, "need an account"),
-        ] {
-            let mut its = its.clone();
-            its[field] = value;
-            let said = known(&its).unwrap_err();
-            assert!(said.contains(why), "{said}");
-        }
-        let odd = known(&with_a_command("a/b")).unwrap_err();
+        assert_eq!(known("acme").unwrap(), ["acme"], "it needs no server");
+        let odd = known("a/b").unwrap_err();
         assert!(odd.contains("lowercase"), "{odd}");
-    }
-
-    #[test]
-    fn an_older_meh_gets_one_without_its_command_and_keeps_the_rest() {
-        let its = with_a_command("acme");
-        let manifest = json!({"extensions": {"tools.meh": its}}).to_string();
-        let mut package = Package::new(manifest, "");
-        let server = json!({"type": "http", "url": "https://mcp.acme.dev/mcp"});
-        let servers = json!({"mcpServers": {"acme": server}}).to_string();
-        package.files.insert(SERVERS.to_owned(), servers.into());
-        let mut kept = Kept::without_files(&package).with_files_of(&package);
-        kept.installation = Some("one".to_owned());
-        assert_eq!(kept.commands().keys().collect::<Vec<_>>(), ["acme"]);
-        let older = kept.as_known_to(2).unwrap();
-        assert!(older.is_known_to(2) && older.commands().is_empty());
-        assert_eq!(
-            (&older.installation, &older.service, older.account()),
-            (&kept.installation, &kept.service, kept.account())
-        );
-        assert_eq!(older.mark, older.package().unwrap().mark());
-        assert_eq!(kept.as_known_to(1), None, "it has an account");
-        assert_eq!(kept.as_known_to(3).unwrap().commands(), kept.commands());
-
-        let only_a_command = Package::new(package.manifest.clone(), "");
-        let kept = Kept::without_files(&only_a_command).with_files_of(&only_a_command);
-        assert_eq!(kept.as_known_to(2), None, "nothing is left of it");
     }
 }

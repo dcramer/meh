@@ -4,9 +4,9 @@
   "description": "What a thread's changes shouldn't leave behind",
   "extensions": {
     "tools.meh": {
-      "api": 1,
-      "panel": { "name": "Leftovers", "icon": "brush-cleaning" },
-      "scopes": { "changes": true, "say": true }
+      "api": 11,
+      "scopes": { "changes": true, "say": true },
+      "panel": { "name": "Leftovers", "icon": "brush-cleaning" }
     }
   }
 }

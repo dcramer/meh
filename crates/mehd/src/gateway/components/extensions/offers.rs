@@ -1,10 +1,11 @@
 use super::{State, known_to, shipped::comes_with_meh};
 use meh_link::{
-    api::extensions::{OfferedExtension, Yours},
+    api::extensions::{InPieces, OfferedExtension, Yours},
     release::Version,
     shared,
 };
-use meh_proto::extension::{Package, is_experimental, ours_in, own_id};
+use meh_proto::extension::{ONE_SHAPE, Package, as_written, is_experimental, ours_in, own_id};
+use serde::Deserialize as _;
 use serde_json::Value;
 
 const RECOMMENDED: [&str; 4] = [
@@ -43,10 +44,14 @@ impl Offer {
         let package = older.as_ref().unwrap_or(&self.package);
         let manifest: Value = serde_json::from_str(&package.manifest).unwrap_or_default();
         let text = |it: &Value| it.as_str().map(str::to_owned);
-        let its = &manifest["extensions"]["tools.meh"];
-        let ours = ours_in(&package.manifest).ok();
-        let shown_as = ours.map(|ours| ours.shown_as().clone()).unwrap_or_default();
+        let shown_as = ours_in(&package.manifest).map(|ours| ours.shown_as().clone());
+        let shown_as = shown_as.unwrap_or_default();
         let program = package.program().ok().flatten();
+        let ours = as_written(&package.manifest);
+        let (ours, to_older) = match knows < ONE_SHAPE {
+            true => (Value::Null, InPieces::deserialize(ours).unwrap_or_default()),
+            false => (ours, InPieces::default()),
+        };
         OfferedExtension {
             extension: self.id.clone(),
             name: shown_as.name,
@@ -54,20 +59,9 @@ impl Offer {
             about: text(&manifest["description"]).unwrap_or_default(),
             site: text(&manifest["homepage"]),
             brings: package.brings(),
-            api: its["api"]
-                .as_u64()
-                .and_then(|api| api.try_into().ok())
-                .unwrap_or_default(),
-            scopes: its["scopes"].clone(),
-            account: its["account"].clone(),
-            commands: its["commands"].clone(),
-            agent: its["agent"].clone(),
-            provider: its["provider"].clone(),
-            sends_threads: its["sends_threads"] == true,
-            settings_writes: its["settings_writes"] == true,
+            ours,
+            to_older,
             runs: program.map(|program| program.words()),
-            on_device: package.runs_on_the_device(),
-            needs: text(&its["needs"]),
             experimental: is_experimental(&package.manifest),
             mark: self.mark.clone(),
             yours,
@@ -147,16 +141,16 @@ pub(super) fn is_within(offered: &Package, had: &Package) -> bool {
     };
     let is_had = |(name, command)| had.commands.get(name) == Some(command);
     let has_no_other_command = new.commands.iter().all(is_had);
-    let signs_in_nowhere_else = match (new.account, had.account) {
+    let signs_in_nowhere_else = match (&new.account, &had.account) {
         (None, _) => true,
-        (Some(new), Some(had)) => new.is_within(&had),
+        (Some(new), Some(had)) => new.is_within(had),
         (Some(_), None) => false,
     };
     has_no_other_server
         && has_no_other_command
         && signs_in_nowhere_else
-        && (!new.sends_threads || had.sends_threads)
-        && (!new.settings_writes || had.settings_writes)
+        && (!new.exports_threads() || had.exports_threads())
+        && (!new.settings_write() || had.settings_write())
         && new.scopes.is_within(&had.scopes)
 }
 

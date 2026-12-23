@@ -1,7 +1,7 @@
 use super::{
-    State, drawings,
+    State, as_older_ones_know_it, drawings,
     keeping::add,
-    known_to,
+    mark_of_the_one_kept,
     offers::{self, recommended},
 };
 use crate::gateway::{
@@ -15,7 +15,6 @@ use crate::gateway::{
 };
 use meh_link::{
     api::{
-        devices::BEFORE_CLIENTS_SAID,
         endpoint::File,
         extensions::{
             AccountAnswer, AccountUser, AddExtension, CheckExtension, GetAccountUser, GetDrawing,
@@ -85,7 +84,11 @@ pub async fn write_to_account(
     _: Caller,
     asked: WriteToAccount,
 ) -> Result<Written> {
-    account::write(&gateway, asked).await
+    let mark = gateway.with(|core| {
+        let id = asked.extension.as_str();
+        mark_of_the_one_kept(&core.view(), id, asked.mark.clone())
+    });
+    account::write(&gateway, WriteToAccount { mark, ..asked }).await
 }
 
 pub async fn get_account_user(
@@ -105,8 +108,7 @@ pub async fn get_package(gateway: Gateway, _: Caller, asked: GetExtensionPackage
         let view = core.view();
         let packages = &view.mine::<State>().packages;
         let older = || {
-            let all = packages.values();
-            let mut older = all.filter_map(|it| known_to(BEFORE_CLIENTS_SAID, it));
+            let mut older = packages.values().flat_map(as_older_ones_know_it);
             older.find(|package| asked.mark == package.mark())
         };
         let package = packages.get(&asked.mark).cloned().or_else(older);

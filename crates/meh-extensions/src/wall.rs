@@ -3,7 +3,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::sync::LazyLock;
 use wasmtime::{
-    Caller, Engine, Extern, InstancePre, Linker, Memory, Module, Store, StoreLimits,
+    Caller, Engine, Extern, Instance, InstancePre, Linker, Memory, Module, Store, StoreLimits,
     StoreLimitsBuilder, TypedFunc,
 };
 
@@ -15,15 +15,17 @@ pub const MOST_WORK: u64 = 1_000_000_000;
 
 type Trouble = wasmtime::Error;
 
-static LOADED: LazyLock<InstancePre<Inside>> = LazyLock::new(|| {
+static LOADED: LazyLock<InstancePre<Inside>> = LazyLock::new(|| loaded(READY));
+
+fn loaded(ready: &[u8]) -> InstancePre<Inside> {
     let engine =
         Engine::new(&config_for(std::env::consts::OS)).expect("the engine's settings are fixed");
-    let module = unsafe { Module::deserialize(&engine, READY) };
+    let module = unsafe { Module::deserialize(&engine, ready) };
     let module = module.expect("the engine was compiled for this program");
     link(&engine)
         .and_then(|linker| linker.instantiate_pre(&module))
         .expect("the engine asks only for what's linked")
-});
+}
 
 #[derive(Debug, PartialEq)]
 pub struct Asked {
@@ -41,7 +43,6 @@ pub struct Wall {
     store: Store<Inside>,
     memory: Memory,
     room: TypedFunc<u32, u32>,
-    load: TypedFunc<(u32, u32), ()>,
     call: TypedFunc<(u32, u32), ()>,
     answer: TypedFunc<(u32, u32, u32, u32), ()>,
 }
@@ -53,39 +54,62 @@ pub enum Now {
 }
 
 impl Wall {
-    pub fn around(code: &str) -> Result<Self, String> {
+    pub fn around(code: &str, is_older: bool) -> Result<Self, String> {
+        Self::within(&LOADED, code, |it, store, (at, length)| {
+            it.get_typed_func(&mut *store, "load")?
+                .call(store, (at, length, u32::from(is_older)))
+        })
+    }
+
+    #[cfg(all(test, has_the_older_engine))]
+    pub fn of_0_2_0(code: &str) -> Result<Self, String> {
+        static OLDER: LazyLock<InstancePre<Inside>> =
+            LazyLock::new(|| loaded(include_bytes!(concat!(env!("OUT_DIR"), "/older.cwasm"))));
+        Self::within(&OLDER, code, |it, store, code| {
+            it.get_typed_func(&mut *store, "load")?.call(store, code)
+        })
+    }
+
+    fn within(
+        engine: &InstancePre<Inside>,
+        code: &str,
+        load: impl FnOnce(&Instance, &mut Store<Inside>, (u32, u32)) -> Result<(), Trouble>,
+    ) -> Result<Self, String> {
         let limits = StoreLimitsBuilder::new().memory_size(MOST_MEMORY).build();
         let inside = Inside {
             limits,
             asked: vec![],
             ended: None,
         };
-        let mut store = Store::new(LOADED.module().engine(), inside);
+        let mut store = Store::new(engine.module().engine(), inside);
         store.limiter(|inside| &mut inside.limits);
-        let mut wall = Self::build(store).map_err(|error| error.to_string())?;
+        let built = Self::build(engine, store);
+        let (mut wall, it) = built.map_err(|error| error.to_string())?;
         let code = wall.put(code)?;
-        let load = wall.load.clone();
-        wall.work(|store| load.call(store, code))?;
+        wall.work(|store| load(&it, store, code))?;
         match wall.store.data_mut().ended.take() {
             Some(Err(why)) => Err(in_a_line(&why)),
             _ => Ok(wall),
         }
     }
 
-    fn build(mut store: Store<Inside>) -> Result<Self, Trouble> {
+    fn build(
+        engine: &InstancePre<Inside>,
+        mut store: Store<Inside>,
+    ) -> Result<(Self, Instance), Trouble> {
         store.set_fuel(MOST_WORK)?;
-        let it = LOADED.instantiate(&mut store)?;
+        let it = engine.instantiate(&mut store)?;
         it.get_typed_func::<(), ()>(&mut store, "_initialize")?
             .call(&mut store, ())?;
         let memory = it.get_memory(&mut store, "memory");
-        Ok(Self {
+        let wall = Self {
             memory: memory.ok_or_else(|| Trouble::msg("the engine has no memory"))?,
             room: it.get_typed_func(&mut store, "room")?,
-            load: it.get_typed_func(&mut store, "load")?,
             call: it.get_typed_func(&mut store, "call")?,
             answer: it.get_typed_func(&mut store, "answer")?,
             store,
-        })
+        };
+        Ok((wall, it))
     }
 
     pub fn call(&mut self, call: &impl Serialize) -> Result<Now, String> {

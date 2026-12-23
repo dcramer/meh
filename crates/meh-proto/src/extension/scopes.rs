@@ -1,4 +1,4 @@
-use super::ours_in;
+use super::{MANIFEST, ours_in};
 use crate::folder::Look;
 use serde::Deserialize;
 
@@ -31,7 +31,7 @@ impl Reads {
         }
     }
 
-    pub(super) fn has(&self, path: &str) -> bool {
+    fn has(&self, path: &str) -> bool {
         match self {
             Self::All(all) => *all,
             Self::Under(_) if path.split(['/', '\\']).any(|part| part == "..") => false,
@@ -67,6 +67,15 @@ impl Scopes {
             && (!say || had.say)
     }
 
+    pub(super) fn may_show(&self, files: &[&str]) -> Result<(), String> {
+        match files.iter().find(|path| !self.read.has(path)) {
+            Some(path) => Err(format!(
+                "{MANIFEST}: scopes doesn't have {path} under read, so it can't be shown or saved"
+            )),
+            None => Ok(()),
+        }
+    }
+
     pub fn looks(&self, look: &Look) -> bool {
         match look {
             Look::Changes | Look::Diff { .. } => self.changes,
@@ -84,6 +93,7 @@ pub fn scopes_in(manifest: &str) -> Result<Scopes, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::extension::API;
     use serde_json::{Value, json};
 
     #[test]
@@ -119,12 +129,10 @@ mod tests {
     #[test]
     fn its_scopes_are_read_whole_or_not_at_all() {
         let manifest = |scopes: Value| {
-            json!({"extensions": {"tools.meh": {"api": 1, "scopes": scopes}}}).to_string()
+            json!({"extensions": {"tools.meh": {"api": API, "scopes": scopes}}}).to_string()
         };
         assert_eq!(scopes_in(&manifest(json!({}))), Ok(Scopes::default()));
         assert!(scopes_in(&manifest(json!({"say": true}))).unwrap().say);
-        let before = r#"{"extensions": {"tools.meh": {"api": 1, "may": {"say": true}}}}"#;
-        assert!(scopes_in(before).unwrap().say, "one kept since before");
         let newer = scopes_in(&manifest(json!({"say": true, "microphone": true})));
         assert!(newer.unwrap_err().contains("microphone"));
     }

@@ -93,12 +93,12 @@ fn is_different(there: &Mutex<There>, watched: &[Watched]) -> bool {
 }
 
 fn toy(ours: &Value, code: &str) -> Package {
-    let mut its = json!({"api": 3, "panel": {"name": "Toy", "icon": "box"}});
+    let mut its = json!({"api": 11, "panel": {"name": "Toy", "icon": "box"}});
     let more = ours.as_object().unwrap().clone();
     its.as_object_mut().unwrap().extend(more);
     let manifest = json!({"name": "toy", "description": "", "extensions": {"tools.meh": its}});
     let code = format!(
-        "import {{ extension, ui }} from \"meh\";\nlet draws = 0;\nexport default extension({{ {code} }});"
+        "import {{ extension, ui }} from \"meh\";\nlet draws = 0;\nexport default extension({{ panel: {{ {code} }} }});"
     );
     Package::new(manifest.to_string(), code)
 }
@@ -348,13 +348,13 @@ impl Desk {
 }
 
 const READS: &str =
-    "async panel(thread, at) { return ui.text((await thread.read(\"a\")).text ?? \"\"); }";
+    "async render(thread, at) { return ui.text((await thread.read(\"a\")).text ?? \"\"); }";
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_panel_reads_the_threads_files_and_as_of_is_of_what_it_read() {
     let desk = Desk::with(toy(
         &json!({"scopes": {"read": true}}),
-        "async panel(thread) { return ui.text(JSON.stringify(await thread.read(\"a\"))); }",
+        "async render(thread) { return ui.text(JSON.stringify(await thread.read(\"a\"))); }",
     ));
     desk.has("a", "one");
     let first = desk.looks().await.unwrap();
@@ -373,7 +373,7 @@ async fn a_panel_reads_the_threads_files_and_as_of_is_of_what_it_read() {
 async fn nothing_of_one_look_is_left_for_the_next() {
     let desk = Desk::with(toy(
         &json!({}),
-        "panel() { draws += 1; return ui.text(`${draws}`); }",
+        "render() { draws += 1; return ui.text(`${draws}`); }",
     ));
     assert_eq!(
         (desk.says().await, desk.says().await),
@@ -393,7 +393,7 @@ async fn what_breaks_in_it_is_said_and_it_may_do_nothing() {
         ("return 5;", "can't show"),
         ("return { view: \"terminal\", id: \"a\" };", "terminal"),
     ] {
-        let code = format!("async panel(thread) {{ {code} }}");
+        let code = format!("async render(thread) {{ {code} }}");
         let desk = Desk::with(toy(&json!({"scopes": {"say": true}}), &code));
         let said = desk.says().await;
         assert!(said.starts_with("failed: ") && said.contains(why), "{said}");
@@ -435,7 +435,7 @@ async fn a_look_by_one_that_was_removed_meanwhile_is_thrown_away() {
 async fn a_file_saved_between_two_reads_of_one_look_is_different_at_once() {
     let desk = Desk::with(toy(
         &json!({"scopes": {"read": true}}),
-        "async panel(thread) {
+        "async render(thread) {
             const first = await thread.read(\"a\");
             await thread.read(\"b\").catch(() => {});
             await thread.read(\"a\");
@@ -473,7 +473,7 @@ async fn one_that_takes_long_leaves_room_for_the_others() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_look_at_mehs_own_does_nothing_there_and_a_phone_gets_none() {
-    let desk = Desk::with(toy(&json!({}), "panel() { return ui.text(\"Toy\"); }"));
+    let desk = Desk::with(toy(&json!({}), "render() { return ui.text(\"Toy\"); }"));
     let merge = json!({"merge": {"commit": "abc"}});
     let laptop = || desk.on_the_laptop();
     let looked = desk.looks_by(laptop(), PULL_REQUEST_PANEL, merge.clone());
@@ -508,9 +508,8 @@ async fn a_page_and_settings_know_the_account_and_nothing_of_the_one_before() {
             const got = await get(\"https://acme.dev/things\");
             return ui.text(JSON.stringify(got));
         };
-        export default extension({ settings: shows, page: shows });";
+        export default extension({ settings: { render: shows }, page: { render: shows } });";
     acme.keeps(acting(code, |its| {
-        its["api"] = json!(3);
         its["page"] = json!({"name": "Things", "icon": "box", "of": "account"});
     }));
     let extension = acme.id;

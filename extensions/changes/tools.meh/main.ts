@@ -1,10 +1,10 @@
-import { extension, ui, type Change } from "meh";
+import { extension, ui, type Change, type Panel } from "meh";
 
 type At = { change: string };
 
 const total = (changes: Change[], of: "added" | "removed") => changes.reduce((sum, change) => sum + change[of], 0);
 
-export default extension<At>({
+const panel: Panel<At> = {
   async glance(thread) {
     const changes = await thread.changes();
     if (!changes.length) return;
@@ -15,7 +15,7 @@ export default extension<At>({
     };
   },
 
-  async panel(thread, at) {
+  async render(thread, at) {
     if (at) return ui.diff(at.change, await thread.diff(at.change));
     const changes = await thread.changes();
     if (!changes.length) return ui.nothing("No changes yet", "Files the agent edits show up here.");
@@ -33,4 +33,6 @@ export default extension<At>({
       return thread.send("Commit what's left, then open a pull request with meh's pr_open tool.");
     },
   },
-});
+};
+
+export default extension({ panel });

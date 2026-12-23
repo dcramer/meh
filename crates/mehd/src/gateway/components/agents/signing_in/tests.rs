@@ -108,7 +108,13 @@ impl Office {
     }
 
     async fn starts(&self, asked: SignInToAgent) -> Result<u64> {
-        start(self.bench.gateway.clone(), self.caller(), asked).await
+        start(
+            self.bench.gateway.clone(),
+            self.caller(),
+            asked,
+            |_, _, _| None,
+        )
+        .await
     }
 
     async fn sends(&self, profile: ProfileId, code: &str) -> Result<()> {
@@ -451,7 +457,7 @@ async fn another_app_joins_a_sign_in_and_starting_over_replaces_it() {
     let phone = Laptop::joins(&gateway).id;
     let phone = gateway.lets_in(phone, &[Scope::Admin]).unwrap();
     let asked = a_sign_in(id, office.atlas.id);
-    let joined = start(gateway.clone(), phone, asked).await;
+    let joined = start(gateway.clone(), phone, asked, |_, _, _| None).await;
     assert_eq!(joined.unwrap(), run);
     office.is_open(id, 0).await;
     assert!(office.atlas.wasnt_asked(begins));

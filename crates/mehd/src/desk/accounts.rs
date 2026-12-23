@@ -491,7 +491,7 @@ impl Desk {
     ) -> Option<SignInSpec> {
         if let Some(key) = profile.account.provider_key() {
             let its = at_its_provider(state, profile)?;
-            let session = provider_of(state, &profile.account)?.session;
+            let session = provider_of(state, &profile.account)?.session_header;
             let headers = session.map(|header| says_its_session(&header, &id.to_string()));
             let lent_as = provider_key(key);
             let offers = match has_an_adapter(profile.harness) {
@@ -1099,8 +1099,8 @@ mod tests {
     fn a_shared_key_goes_with_where_it_may_be_sent_and_the_models_that_are_on() {
         let folder = meh_testing::Folder::new();
         let desk = no_agents::desk(&folder);
-        let place = |at: &str| json!({"at": format!("https://acme.dev/{at}")});
-        let its = json!({"api": 5, "name": "Acme", "icon": "box", "provider": {
+        let place = |at: &str| json!({"url": format!("https://acme.dev/{at}")});
+        let its = json!({"api": 11, "name": "Acme", "icon": "box", "provider": {
             "apis": {"messages": place("api"), "responses": place("api/v1")},
             "models": place("models"), "check": place("key"),
         }});

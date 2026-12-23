@@ -1,29 +1,29 @@
 {
   "extensions": {
     "claude": {
-      "api": 5,
+      "api": 11,
       "name": "Claude Code",
       "icon": "box",
       "agent": { "in_meh": "claude", "speaks": ["messages"], "makers": ["anthropic"] }
     },
     "codex": {
-      "api": 5,
+      "api": 11,
       "name": "Codex",
       "icon": "box",
       "agent": { "in_meh": "codex", "speaks": ["responses"], "makers": ["openai"] }
     },
     "openrouter": {
-      "api": 5,
+      "api": 11,
       "name": "OpenRouter",
       "icon": "openrouter",
       "provider": {
         "apis": {
-          "messages": { "at": "https://openrouter.ai/api/v1" },
-          "responses": { "at": "https://openrouter.ai/api/v1" }
+          "messages": { "url": "https://openrouter.ai/api/v1" },
+          "responses": { "url": "https://openrouter.ai/api/v1" }
         },
-        "models": { "at": "https://openrouter.ai/api/v1/models" },
-        "check": { "at": "https://openrouter.ai/api/v1/key" },
-        "credit": { "at": "https://openrouter.ai/api/v1/key", "left": "/data/left", "in": "usd" },
+        "models": { "url": "https://openrouter.ai/api/v1/models" },
+        "check": { "url": "https://openrouter.ai/api/v1/key" },
+        "credit": { "url": "https://openrouter.ai/api/v1/key", "left": "/data/left", "in": "usd" },
         "add_credit": "https://openrouter.ai/credits"
       }
     }

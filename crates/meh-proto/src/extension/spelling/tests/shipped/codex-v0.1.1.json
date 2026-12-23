@@ -1,0 +1,14 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "codex",
+  "description": "With a ChatGPT plan or an OpenAI key",
+  "homepage": "https://openai.com/codex/",
+  "extensions": {
+    "tools.meh": {
+      "api": 5,
+      "name": "Codex",
+      "icon": "agent-codex",
+      "agent": { "in_meh": "codex", "speaks": ["responses"], "makers": ["openai"] }
+    }
+  }
+}

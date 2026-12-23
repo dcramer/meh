@@ -32,7 +32,7 @@ pub fn adds(index: &mut Index) {
     for (id, name, icon, opens, draws) in THERE {
         let opens = (!opens.is_empty()).then_some(opens);
         let manifest = json!({"name": id, "extensions": {"tools.meh": {
-            "api": 1, "panel": {"name": name, "icon": icon, "draws": draws}, "opens": opens,
+            "api": 11, "panel": {"name": name, "icon": icon, "opens": opens, "draws": draws},
         }}});
         let kept = Kept::without_files(&Package::new(manifest.to_string(), ""));
         index.state.extensions.insert(id.to_owned(), kept);

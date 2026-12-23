@@ -26,9 +26,8 @@ struct Runs {
 
 fn with_commands(version: &str, change: impl FnOnce(&mut Value)) -> Package {
     package(|ours| {
-        ours["api"] = json!(3);
         let get = json!({"linux-x64": {"url": "https://acme.dev/acme", "sha256": "0a".repeat(32)}});
-        ours["commands"] = json!({"acme": {"version": version, "get": get}});
+        ours["account"]["commands"] = json!({"acme": {"version": version, "get": get}});
         change(ours);
     })
 }

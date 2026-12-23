@@ -641,9 +641,9 @@ fn the_first_that_brings_a_command_keeps_it() {
     let brings = |state: &mut State, id: &str, at: u64| {
         let get = json!({"linux-x64": {"url": "https://acme.dev/a", "sha256": "0a".repeat(32)}});
         let account = json!({"authorize": "https://acme.dev/a", "token": "https://acme.dev/t",
-            "client": "c1", "hosts": {"acme.dev": "Bearer"}});
-        let ours = json!({"api": 3, "account": account,
+            "client": "c1", "hosts": {"acme.dev": "Bearer"},
             "commands": {"acme": {"version": "1.2.3", "get": get}}});
+        let ours = json!({"api": 11, "account": account});
         let manifest = json!({"name": "acme", "extensions": {"tools.meh": ours}});
         let keeps = KeepExtension {
             extension: id.to_owned(),

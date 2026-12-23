@@ -117,7 +117,7 @@ fn used(view: &View) -> BTreeSet<Harness> {
 
 fn from_its_extension(state: &shared::State, of: Harness) -> Option<(Version, Agent)> {
     let its = state.extensions.get(of.slug())?.agent_with_an_adapter()?;
-    Some((its.version.parse().ok()?, its))
+    Some((its.program.as_ref()?.version.parse().ok()?, its))
 }
 
 fn know_those_from_extensions(view: &mut View, used: &BTreeSet<Harness>) {
@@ -287,7 +287,10 @@ async fn find(gateway: &Gateway, asked: AskForAgent) -> std::result::Result<Agen
     if its_extension_names_the_version(of) {
         let its = gateway.with(|core| from_its_extension(&core.view().index().state, of));
         let (version, agent) = its.ok_or_else(|| NOT_KNOWN.to_owned())?;
-        let its = agent.get.get(&asked.system);
+        let its = agent
+            .program
+            .as_ref()
+            .and_then(|its| its.get.get(&asked.system));
         let its = its.ok_or_else(|| format!("{} has none for {}", of.name(), asked.system))?;
         return Ok(AgentFile {
             version: version.to_string(),
@@ -545,6 +548,7 @@ mod tests {
             file.map_err(|error| error.to_string())
         };
         let found = asks(pi, "darwin-arm64").await.unwrap();
+        let its = its.program.unwrap();
         let said = &its.get["darwin-arm64"];
         assert_eq!(
             (found.version, found.program),

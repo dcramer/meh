@@ -444,7 +444,7 @@ impl Setting for Change {
                 extension, runs_on, ..
             } => {
                 let kept = state.extensions.get(extension);
-                let needs = kept.and_then(|kept| ours_in(&kept.manifest).ok()?.needs);
+                let needs = kept.and_then(|kept| ours_in(&kept.manifest).ok()?.server.platform);
                 let extension = extension::name_of(extension);
                 let words = runs_on.words(state, needs);
                 format!("changed where the extension {extension} runs: {words}")

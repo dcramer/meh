@@ -1,8 +1,11 @@
 use super::{
-    Account, Agent, Api, Commands, Ours, Package, Provider, Runs, SINCE_ACCOUNT_PAGES,
-    SINCE_ACCOUNTS_OF_AGENTS, SINCE_ADDED_AGENTS, SINCE_AGENTS, SINCE_COMMANDS,
-    SINCE_NAMED_PROVIDERS, SINCE_PLANS_IN_SANDBOXES, SINCE_PROGRAMS, SINCE_WRITES, Service,
+    API, Account, Agent, Api, Commands, Ours, Package, Provider, Runs, SINCE_ACCOUNT_PAGES,
+    SINCE_ACCOUNTS, SINCE_COMMANDS, SINCE_FILES, SINCE_NAMED_PROVIDERS, SINCE_WRITES, Service,
     ours_in,
+    spelling::{
+        Manifest, ONE_SHAPE, Spelled, as_an_older_engine_loads_it, as_written, first_that_says,
+        its_provider_says,
+    },
 };
 use crate::profile::Harness;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -56,6 +59,44 @@ fn names_its_agent(manifest: &str) {
     }
 }
 
+fn leaves_out_what_is_newer(said: &mut Spelled, api: u32) -> Option<()> {
+    let ours = Ours::try_from(said.clone()).ok()?;
+    let is_newer = |kind: &Api| !kind.is_known_to(api);
+    let newer: Vec<_> = ours.kinds_of_api().filter(is_newer).collect();
+    let all = said.ours.as_object_mut()?;
+    let mut leaves_out = |part: &str, field: &str| {
+        let its = all.get_mut(part).and_then(Value::as_object_mut);
+        its.and_then(|its| its.remove(field));
+    };
+    if api < SINCE_COMMANDS {
+        leaves_out("account", "commands");
+    }
+    if api < SINCE_WRITES {
+        leaves_out("settings", "writes");
+    }
+    if api < SINCE_NAMED_PROVIDERS {
+        leaves_out("provider", "name");
+        leaves_out("provider", "icon");
+    }
+    if api < SINCE_ACCOUNT_PAGES && ours.page_of_its_account().is_some() {
+        all.remove("page");
+    }
+    for kind in newer {
+        let kind = serde_json::to_value(kind).ok()?;
+        if let Some(speaks) = all.get_mut("agent").map(|its| &mut its["speaks"]) {
+            speaks.as_array_mut()?.retain(|its| *its != kind);
+        }
+        if let Some(apis) = all.get_mut("provider").map(|its| &mut its["apis"]) {
+            apis.as_object_mut()?.remove(kind.as_str()?);
+        }
+    }
+    let sells_nothing = |its: &Value| its["apis"].as_object().is_none_or(Map::is_empty);
+    if all.contains_key("agent") && all.get("provider").is_some_and(sells_nothing) {
+        all.remove("provider");
+    }
+    Some(())
+}
+
 fn is_zero(it: &u64) -> bool {
     *it == 0
 }
@@ -97,7 +138,7 @@ impl Kept {
     }
 
     pub fn has_settings(&self) -> bool {
-        ours_in(&self.manifest).is_ok_and(|ours| ours.settings)
+        ours_in(&self.manifest).is_ok_and(|ours| ours.settings.is_some())
     }
 
     pub fn reads_its_account(&self) -> bool {
@@ -119,27 +160,12 @@ impl Kept {
         agent.has_an_adapter().then_some(agent)
     }
 
-    fn says(&self, what: &str) -> Option<String> {
-        let manifest: Value = serde_json::from_str(&self.manifest).ok()?;
-        let its = &manifest["extensions"]["tools.meh"];
-        let parts = ["panel", "page", "screens"].iter().map(|it| &its[*it]);
-        let mut all = [its].into_iter().chain(parts).map(|it| &it[what]);
-        let said = all.find_map(|it| it.as_str().filter(|it| !it.trim().is_empty()));
-        said.map(str::to_owned)
-    }
-
-    fn its_provider_says(&self, what: &str) -> Option<String> {
-        let manifest: Value = serde_json::from_str(&self.manifest).ok()?;
-        let its = manifest["extensions"]["tools.meh"]["provider"][what].as_str()?;
-        (!its.trim().is_empty()).then(|| its.to_owned())
-    }
-
     pub fn name(&self) -> Option<String> {
-        self.says("name")
+        first_that_says(&self.manifest, "name")
     }
 
     pub fn icon(&self) -> Option<String> {
-        self.says("icon")
+        first_that_says(&self.manifest, "icon")
     }
 
     pub fn makers(&self) -> BTreeSet<String> {
@@ -169,11 +195,11 @@ impl Kept {
     }
 
     pub fn provider_name(&self) -> Option<String> {
-        self.its_provider_says("name").or_else(|| self.name())
+        its_provider_says(&self.manifest, "name").or_else(|| self.name())
     }
 
     pub fn provider_icon(&self) -> Option<String> {
-        self.its_provider_says("icon").or_else(|| self.icon())
+        its_provider_says(&self.manifest, "icon").or_else(|| self.icon())
     }
 
     pub fn is_an_agent(&self) -> bool {
@@ -192,6 +218,10 @@ impl Kept {
         ours_in(&self.manifest).is_ok_and(|ours| ours.api <= api)
     }
 
+    pub fn needs_a_newer_meh(&self) -> bool {
+        as_written(&self.manifest)["api"].as_u64() > Some(API.into())
+    }
+
     pub fn can_be_known_to(&self, api: u32) -> bool {
         self.is_known_to(api) || self.manifest_for(api).is_some()
     }
@@ -203,69 +233,41 @@ impl Kept {
     }
 
     fn manifest_for(&self, api: u32) -> Option<String> {
-        let ours = ours_in(&self.manifest).ok()?;
-        if api < SINCE_AGENTS && (ours.agent.is_some() || ours.provider.is_some()) {
+        let mut manifest = Manifest::read(&self.manifest).ok()?;
+        leaves_out_what_is_newer(&mut manifest.said, api)?;
+        let ours = Ours::try_from(manifest.said.clone()).ok()?;
+        if ours.mistake.is_some() {
             return None;
         }
-        if api < SINCE_PROGRAMS && !ours.programs.is_empty() {
-            return None;
-        }
-        if api < SINCE_ADDED_AGENTS && ours.agent.as_ref().is_some_and(Agent::has_an_adapter) {
-            return None;
-        }
-        let mut agent = ours.agent.iter();
-        if api < SINCE_ACCOUNTS_OF_AGENTS && agent.any(Agent::needs_a_newer_api) {
-            return None;
-        }
-        let mut agent = ours.agent.iter();
-        if api < SINCE_PLANS_IN_SANDBOXES && agent.any(Agent::signs_in_for_sandboxes) {
-            return None;
-        }
-        let is_newer = |kind: &Api| !kind.is_known_to(api);
-        let newer: Vec<_> = ours.kinds_of_api().filter(is_newer).collect();
-        let has_a_newer_page = api < SINCE_ACCOUNT_PAGES && ours.page_of_its_account().is_some();
-        let mut manifest: Value = serde_json::from_str(&self.manifest).ok()?;
-        let ours = manifest["extensions"]["tools.meh"].as_object_mut()?;
-        for (field, since) in [
-            ("commands", SINCE_COMMANDS),
-            ("settings_writes", SINCE_WRITES),
-        ] {
-            if api < since {
-                ours.remove(field);
-            }
-        }
-        if has_a_newer_page {
-            ours.remove("page");
-        }
-        for kind in newer {
-            let kind = serde_json::to_value(kind).ok()?;
-            if let Some(speaks) = ours.get_mut("agent").map(|its| &mut its["speaks"]) {
-                speaks.as_array_mut()?.retain(|its| *its != kind);
-            }
-            if let Some(apis) = ours.get_mut("provider").map(|its| &mut its["apis"]) {
-                apis.as_object_mut()?.remove(kind.as_str()?);
-            }
-        }
-        if let Some(provider) = ours.get_mut("provider").and_then(Value::as_object_mut) {
-            if api < SINCE_NAMED_PROVIDERS {
-                provider.remove("name");
-                provider.remove("icon");
-            }
-            let sells_nothing = provider["apis"].as_object().is_none_or(Map::is_empty);
-            if sells_nothing && ours.contains_key("agent") {
-                ours.remove("provider");
-            }
-        }
-        ours.insert("api".to_owned(), api.into());
-        let manifest = manifest.to_string();
+        let since = ours.since().into_iter().map(|(_, since)| since);
+        let service = self.service.as_ref().map(|_| SINCE_ACCOUNTS);
+        let code = self.code.as_ref().filter(|code| !code.is_empty());
+        let files = code.and((api >= SINCE_FILES).then_some(SINCE_FILES));
+        let keeps_its_shape = api >= ONE_SHAPE && !ours.is_in_the_old_shape();
+        let shape = keeps_its_shape.then_some(ONE_SHAPE);
+        let least = since.chain(service).chain(files).chain(shape);
+        let least = least.max().unwrap_or(1);
+        let manifest = manifest.written_for(least.min(api))?;
         let is_known = ours_in(&manifest).is_ok_and(|ours| ours.is_all_known().is_ok());
         is_known.then_some(manifest)
     }
 
     #[must_use]
     pub fn as_known_to(&self, api: u32) -> Option<Self> {
+        let manifest: Arc<str> = self.manifest_for(api)?.into();
+        let is_in_the_old_shape = |manifest: &str| {
+            let ours = ours_in(manifest);
+            ours.is_ok_and(|ours| ours.is_in_the_old_shape())
+        };
+        let changes_shape = !is_in_the_old_shape(&self.manifest) && is_in_the_old_shape(&manifest);
+        let code = self.code.clone();
+        let code = code.map(|code| match changes_shape && !code.is_empty() {
+            true => as_an_older_engine_loads_it(&code).into(),
+            false => code,
+        });
         let mut kept = Self {
-            manifest: self.manifest_for(api)?.into(),
+            manifest,
+            code,
             ..self.clone()
         };
         let package = kept.package()?;
@@ -307,7 +309,7 @@ impl Kept {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extension::{API, SERVERS, SINCE_PI_MESSAGES};
+    use crate::extension::SERVERS;
     use serde_json::json;
 
     #[test]
@@ -351,91 +353,5 @@ mod tests {
         let its = kept(json!({"command": "node", "env": {"TOKEN": "hush"}}));
         assert!(!json!(its).to_string().contains("hush"));
         assert!(!its.runs_a_program(), "one with values isn't taken at all");
-    }
-
-    #[test]
-    fn an_older_meh_gets_an_agent_without_the_kinds_of_api_it_doesnt_know() {
-        let system = json!({"url": "https://acme.dev/acme.tar.gz", "sha256": "0".repeat(64), "file": "acme"});
-        let agent = json!({"protocol": 1, "command": "node", "version": "1.0.0",
-            "speaks": ["messages", "pi_messages"], "get": {"linux-x64": system}});
-        let at = json!({"at": "https://acme.dev/v1"});
-        let sells = |apis: Value| json!({"apis": apis, "models": at, "check": at});
-        let kept = |api: u32, field: &str, its: Value| {
-            let ours = json!({"api": api, "name": "Acme", field: its});
-            let manifest = json!({"name": "acme", "extensions": {"tools.meh": ours}});
-            let package = Package::new(manifest.to_string(), "");
-            let known = package.is_all_known();
-            let kept = Kept::without_files(&package).with_files_of(&package);
-            (kept, known)
-        };
-        let older = SINCE_PI_MESSAGES - 1;
-        assert!(kept(older, "agent", agent.clone()).1.is_err());
-
-        let (its, known) = kept(SINCE_PI_MESSAGES, "agent", agent.clone());
-        assert_eq!(known, Ok(()));
-        assert!(!its.is_known_to(older) && its.can_be_known_to(older));
-        let for_older = its.as_known_to(older).unwrap();
-        assert!(for_older.is_known_to(older));
-        assert_ne!(for_older.mark, its.mark);
-        let spoken = |kept: &Kept| -> Vec<Api> {
-            let agent = kept.agent_with_an_adapter().unwrap();
-            agent.all_it_speaks().collect()
-        };
-        assert_eq!(spoken(&its), [Api::Messages, Api::PiMessages]);
-        assert_eq!(spoken(&for_older), [Api::Messages]);
-
-        let both = json!({"api": SINCE_PI_MESSAGES, "name": "Acme", "icon": "acme", "agent": agent.clone(),
-            "provider": {"name": "Acme Cloud", "icon": "cloud", "apis": {"pi_messages": at}, "models": at, "check": at}});
-        let with_both = |ours: &Value| {
-            let manifest = json!({"name": "acme", "extensions": {"tools.meh": ours}});
-            let package = Package::new(manifest.to_string(), "");
-            assert_eq!(package.is_all_known(), Ok(()));
-            Kept::without_files(&package).with_files_of(&package)
-        };
-        let called = |its: &Kept| {
-            [
-                its.name(),
-                its.provider_name(),
-                its.icon(),
-                its.provider_icon(),
-            ]
-            .map(Option::unwrap)
-        };
-        let its = with_both(&both);
-        assert_eq!(called(&its), ["Acme", "Acme Cloud", "acme", "cloud"]);
-        assert!(its.provider_known_to(SINCE_PI_MESSAGES).is_some());
-        assert_eq!(its.provider_known_to(older), None);
-        assert_eq!(its.provider_known_to(API + 1), its.provider());
-        let mut later = both.clone();
-        later["api"] = json!(API + 1);
-        later["provider"]["thinks"] = json!(true);
-        let manifest = json!({"extensions": {"tools.meh": later}}).to_string();
-        let later = Kept::without_files(&Package::new(manifest, ""));
-        assert_eq!(later.provider(), None);
-        assert_eq!(called(&later), called(&its));
-        let for_older = its.as_known_to(older).unwrap();
-        assert!(for_older.is_an_agent() && for_older.provider().is_none());
-
-        let mut also_sells_others = both;
-        also_sells_others["provider"]["apis"]["messages"] = at.clone();
-        let its = with_both(&also_sells_others);
-        let for_older = its.as_known_to(older).unwrap();
-        assert_eq!(for_older.provider(), its.provider_known_to(older));
-        assert_eq!(called(&for_older), ["Acme", "Acme", "acme", "acme"]);
-
-        let mut only_newer = agent;
-        only_newer["speaks"] = json!(["pi_messages"]);
-        let (its, known) = kept(SINCE_PI_MESSAGES, "agent", only_newer);
-        assert_eq!(known, Ok(()));
-        assert!(!its.can_be_known_to(older));
-
-        let only_newer = sells(json!({"pi_messages": at}));
-        let (its, known) = kept(SINCE_PI_MESSAGES, "provider", only_newer);
-        assert_eq!(known, Ok(()));
-        assert!(!its.can_be_known_to(older) && its.as_known_to(older).is_none());
-        let both = sells(json!({"pi_messages": at, "messages": at}));
-        let (its, _) = kept(SINCE_PI_MESSAGES, "provider", both);
-        let sold = its.as_known_to(older).unwrap().provider().unwrap().apis;
-        assert_eq!(sold.into_keys().collect::<Vec<_>>(), [Api::Messages]);
     }
 }

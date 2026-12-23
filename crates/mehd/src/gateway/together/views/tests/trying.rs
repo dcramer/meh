@@ -74,14 +74,14 @@ fn shows(text: &str) -> Package {
     toy(
         &json!({"scopes": {"say": true}}),
         &format!(
-            "panel() {{ return ui.text(\"{text}\"); }},
-            actions: {{ async keeps(thread) {{ await thread.keep(\"{text}\"); }} }}"
+            "render() {{ return ui.text(\"{text}\"); }},
+            actions: {{ async keeps(thread) {{ await thread.save(\"{text}\"); }} }}"
         ),
     )
 }
 
 fn broken() -> Package {
-    toy(&json!({}), "panel() { throw new Error(\"No luck\"); }")
+    toy(&json!({}), "render() { throw new Error(\"No luck\"); }")
 }
 
 #[tokio::test]
@@ -178,7 +178,7 @@ async fn one_that_breaks_stays_what_it_was_whatever_its_folder_or_kind() {
     }]);
     assert_eq!(desk.is_tried().await.problem, None);
     let mut only_a_page = broken();
-    let its = json!({"api": 3, "page": {"name": "All", "icon": "box"}});
+    let its = json!({"api": 11, "page": {"name": "All", "icon": "box"}});
     let manifest = json!({"name": "toy", "description": "", "extensions": {"tools.meh": its}});
     only_a_page.manifest = manifest.to_string().into();
     for worse in [Package::new("{", ""), only_a_page] {
@@ -234,18 +234,21 @@ async fn an_agent_hears_what_it_drew_or_what_is_wrong_with_no_app_open() {
     desk.writes(&broken());
     assert!(tries().await.problem.unwrap().contains("No luck"));
     let only_draws = "import { extension, ui } from \"meh\";
-        export default extension({ panel: () => ui.text(\"One\") });";
+        export default extension({ panel: { render: () => ui.text(\"One\") } });";
     let with_settings = acting(only_draws, |its| {
         its["panel"] = json!({"name": "Toy", "icon": "box"});
     });
     desk.writes(&with_settings);
     let missing = tries().await.problem.unwrap();
-    assert!(missing.contains("main.ts has none"), "{missing}");
+    assert!(
+        missing.contains("main.ts has no settings.render"),
+        "{missing}"
+    );
 
-    let its = json!({"api": 3, "page": {"name": "All", "icon": "box"}});
+    let its = json!({"api": 11, "page": {"name": "All", "icon": "box"}});
     let manifest = json!({"name": "toy", "description": "", "extensions": {"tools.meh": its}});
     let code = "import { extension, ui } from \"meh\";
-        export default extension({ page: (project) => ui.text(project.name) });";
+        export default extension({ page: { render: (project) => ui.text(project.name) } });";
     desk.tries(&Package::new(manifest.to_string(), code));
     assert!(tries().await.drew.unwrap().contains("api"));
     assert_eq!(desk.says().await, "api", "its page is what there is to see");

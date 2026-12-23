@@ -76,7 +76,7 @@ fn why_it_runs_nowhere(index: &Index, id: ExtensionId, state: &ExtensionState) -
 
 pub(crate) fn needs(index: &Index, id: ExtensionId) -> Option<Needs> {
     let kept = index.state.extensions.get(id.as_str())?;
-    ours_in(&kept.manifest).ok()?.needs
+    ours_in(&kept.manifest).ok()?.server.platform
 }
 
 fn tags_to_pick(index: &Index, state: &ExtensionState) -> BTreeSet<String> {

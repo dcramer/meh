@@ -148,10 +148,9 @@ impl Needed {
 
 pub fn are_fine(needed: &[Needed]) -> Result<(), String> {
     if needed.len() > MOST {
-        return Err(format!("programs: at most {MOST}"));
+        return Err(format!("at most {MOST}"));
     }
-    let mut all = needed.iter().map(Needed::is_fine);
-    all.try_for_each(|it| it.map_err(|why| format!("programs: {why}")))
+    needed.iter().try_for_each(Needed::is_fine)
 }
 
 pub fn lacking(needed: &[&Needed]) -> Works {

@@ -297,7 +297,9 @@ async fn an_agent_someone_sets_up_again_stays() {
             group: None,
             habitat: None,
         };
-        tokio::spawn(async move { drop(signing_in::start(gateway, caller, asked).await) })
+        tokio::spawn(async move {
+            drop(signing_in::start(gateway, caller, asked, |_, _, _| None).await)
+        })
     };
     let adds_a_key: Asks = |gateway, caller, device| {
         let from = ProfileSource::Key {

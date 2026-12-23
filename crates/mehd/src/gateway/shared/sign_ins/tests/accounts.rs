@@ -69,7 +69,7 @@ fn manifest(change: impl FnOnce(&mut Value)) -> Package {
         "hosts": {"acme.dev": "Bearer"},
     });
     change(&mut account);
-    let ours = json!({"api": 2, "name": "Acme", "account": account});
+    let ours = json!({"api": 11, "name": "Acme", "account": account});
     let all = json!({"name": "acme", "extensions": {"tools.meh": ours}});
     Package::new(all.to_string(), "")
 }
@@ -343,6 +343,42 @@ async fn a_meh_that_cant_read_its_row_or_its_extension_leaves_it() {
         let kept = kept.secrets().unwrap();
         assert!(kept.get(&SecretId::SignIn { whose }).is_some());
     }
+}
+
+#[tokio::test]
+async fn one_that_0_2_0_stored_is_there_before_and_after_its_extension_has_the_new_shape() {
+    let shop = Shop::new().await;
+    let works = shop.office.works();
+    shop.signs_in().await;
+    works.abort();
+    let token = shop.token();
+    assert!(token.is_some());
+
+    let who = r#"{"url": "https://acme.dev/me", "at": "/login"}"#;
+    let account = json!({
+        "authorize": "https://acme.dev/authorize", "token": "https://acme.dev/token",
+        "client": "c1", "scopes": ["org:read"], "hosts": {"acme.dev": "Bearer"},
+        "who": serde_json::from_str::<Value>(who).unwrap(),
+    });
+    let old = json!({"api": 3, "name": "Acme", "account": account, "settings": true});
+    let old = json!({"name": "acme", "extensions": {"tools.meh": old}});
+    let database = shop.database();
+    let older_session = "UPDATE secrets SET value = json_set(value, '$.made_for.who', json(?1))
+                     WHERE name = 'account/own:acme'";
+    assert_eq!(database.execute(older_session, [who]).unwrap(), 1);
+    let rewrite = "UPDATE settings SET json = json_set(json, '$.package.manifest', ?1)
+                    WHERE kind = 'extension' AND id = ?2";
+    let kept = database.execute(rewrite, [old.to_string(), ID.to_owned()]);
+    assert_eq!(kept.unwrap(), 1);
+
+    let again = shop.office.bench.opened_again();
+    assert_eq!(shop.token_at(&again), token);
+    let extension = ID.to_owned();
+    let package = manifest(|its| {
+        its["who"] = json!({"url": "https://acme.dev/me", "pointer": "/login"});
+    });
+    again.set(KeepExtension { extension, package }).unwrap();
+    assert_eq!(shop.token_at(&again), token, "it's the same account");
 }
 
 #[tokio::test]

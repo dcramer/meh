@@ -238,7 +238,7 @@ impl Shell {
         let all = self.listed_extensions(cx).into_iter();
         let all = all.filter_map(|it| {
             let id: ExtensionId = it.id.parse().ok()?;
-            let sends = ours_in(&kept.get(&it.id)?.manifest).ok()?.sends_threads;
+            let sends = ours_in(&kept.get(&it.id)?.manifest).ok()?.exports_threads();
             let works = it.stands == Stands::Works || chosen == To::Extension(id);
             (sends && works).then_some((id, it))
         });
@@ -686,7 +686,7 @@ mod tests {
 
     fn sign_in(is: api::WayIn, client: &str) -> SignIn {
         let ours = json!({
-            "api": 2, "name": "Acme", "icon": "box", "settings": true, "sends_threads": true,
+            "api": 11, "name": "Acme", "icon": "box", "settings": {"exports": "sentry"},
             "account": {
                 "authorize": "https://acme.dev/authorize",
                 "token": "https://acme.dev/token",

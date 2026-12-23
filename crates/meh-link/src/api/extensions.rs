@@ -16,7 +16,7 @@ use crate::shared::{
     setting::{CantSet, Setting, has_room},
 };
 use meh_proto::{
-    extension::{self, API, Brings, ExtensionId, Kept, Package, Works, is_own},
+    extension::{self, API, Brings, ExtensionId, Kept, Ours, Package, Works, is_own},
     id::{ClickId, DeviceId, ProfileId, ThreadId},
 };
 use serde::{Deserialize, Serialize};
@@ -57,6 +57,19 @@ pub struct OfferedExtension {
     pub about: String,
     pub site: Option<String>,
     pub brings: Brings,
+    #[serde(skip_serializing_if = "Value::is_null")]
+    pub ours: Value,
+    #[serde(flatten, skip_serializing_if = "InPieces::is_nothing")]
+    pub to_older: InPieces,
+    pub runs: Option<String>,
+    pub experimental: bool,
+    pub mark: String,
+    pub yours: Yours,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InPieces {
     pub api: u32,
     #[serde(alias = "may")]
     pub scopes: Value,
@@ -66,12 +79,30 @@ pub struct OfferedExtension {
     pub provider: Value,
     pub sends_threads: bool,
     pub settings_writes: bool,
-    pub runs: Option<String>,
     pub on_device: bool,
     pub needs: Option<String>,
-    pub experimental: bool,
-    pub mark: String,
-    pub yours: Yours,
+}
+
+impl InPieces {
+    fn is_nothing(&self) -> bool {
+        *self == Self::default()
+    }
+
+    fn together(&self) -> Value {
+        let mut all = serde_json::to_value(self).unwrap_or_default();
+        all["settings"] = (self.sends_threads || self.settings_writes).into();
+        all
+    }
+}
+
+impl OfferedExtension {
+    pub fn ours(&self) -> Result<Ours, String> {
+        let block = match self.ours.is_null() {
+            true => self.to_older.together(),
+            false => self.ours.clone(),
+        };
+        Ours::read(block)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

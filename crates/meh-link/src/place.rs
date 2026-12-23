@@ -1003,7 +1003,7 @@ mod tests {
         keys::DeviceKey,
         shared::{Connector, For, McpServer, Profile, UsedIn},
     };
-    use meh_proto::extension::{Fix, Kept, Package, SINCE_AGENTS};
+    use meh_proto::extension::{API, Fix, Kept, Package};
     use meh_proto::profile::Harness;
     use meh_proto::{
         event::{Event, EventKind, ModelChoice},
@@ -1521,7 +1521,7 @@ mod tests {
         let nowhere = refused("Codex is off on every device");
         assert_eq!(bench.pick(codex, "anywhere"), nowhere);
 
-        let its = json!({"api": SINCE_AGENTS, "agent": {"in_meh": Harness::Codex.slug(), "speaks": ["responses"]}});
+        let its = json!({"api": API, "agent": {"in_meh": Harness::Codex.slug(), "speaks": ["responses"]}});
         let manifest = json!({"extensions": {"tools.meh": its}}).to_string();
         let kept = Kept::without_files(&Package::new(manifest, ""));
         let state = &mut bench.index.state;

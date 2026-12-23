@@ -141,7 +141,7 @@ impl State {
         let kept = self.extensions.get(id.as_str());
         let sends = kept.is_some_and(|kept| {
             let ours = ours_in(&kept.manifest);
-            ours.is_ok_and(|ours| ours.sends_threads)
+            ours.is_ok_and(|ours| ours.exports_threads())
         });
         let signed_in = self.accounts.get(&id).filter(|_| self.is_signed_in(id));
         let is_theirs = signed_in.is_some_and(|now| now.since_ms == its.signed_in_ms);

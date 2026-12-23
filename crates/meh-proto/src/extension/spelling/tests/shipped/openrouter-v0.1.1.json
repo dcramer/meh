@@ -1,0 +1,29 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "openrouter",
+  "description": "Models from many makers, with one key",
+  "homepage": "https://openrouter.ai/",
+  "extensions": {
+    "tools.meh": {
+      "api": 5,
+      "name": "OpenRouter",
+      "icon": "openrouter",
+      "provider": {
+        "apis": {
+          "messages": { "at": "https://openrouter.ai/api" },
+          "responses": { "at": "https://openrouter.ai/api/v1" },
+          "chat_completions": { "at": "https://openrouter.ai/api/v1" }
+        },
+        "models": { "at": "https://openrouter.ai/api/v1/models" },
+        "check": { "at": "https://openrouter.ai/api/v1/key" },
+        "credit": {
+          "at": "https://openrouter.ai/api/v1/key",
+          "left": "/data/limit_remaining",
+          "in": "usd"
+        },
+        "add_credit": "https://openrouter.ai/credits"
+      }
+    },
+    "tools.meh.display": { "experimental": true }
+  }
+}

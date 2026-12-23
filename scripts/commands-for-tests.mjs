@@ -11,8 +11,8 @@ const system = `${process.platform}-${process.arch}`;
 
 const programsOf = (extension) => {
   const manifest = readFileSync(resolve(root, `extensions/${extension}/plugin.json`), 'utf8');
-  const { commands = {}, agent } = JSON.parse(manifest).extensions['tools.meh'];
-  return [...Object.entries(commands), ...(agent ? [[extension, { ...agent, isWhole: true }]] : [])];
+  const { account, agent } = JSON.parse(manifest).extensions['tools.meh'];
+  return [...Object.entries(account?.commands ?? {}), ...(agent ? [[extension, { ...agent.program, isWhole: true }]] : [])];
 };
 
 rmSync(here, { recursive: true, force: true });

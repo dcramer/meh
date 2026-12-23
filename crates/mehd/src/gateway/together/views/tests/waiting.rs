@@ -33,7 +33,7 @@ async fn a_file_that_changes_ends_the_wait_and_only_for_what_read_it() {
 async fn what_it_was_given_ends_the_wait_and_other_things_dont() {
     let desk = Desk::with(toy(
         &json!({"scopes": {"say": true}}),
-        "panel(thread) { return ui.text(thread.title); }",
+        "render(thread) { return ui.text(thread.title); }",
     ));
     let toy = desk.panel(TOY, &desk.looks().await.unwrap());
     let phone = || desk.on_the_phone();
@@ -48,7 +48,7 @@ async fn what_it_was_given_ends_the_wait_and_other_things_dont() {
     assert_eq!(waited.unwrap(), [0]);
     let toy = desk.panel(TOY, &desk.looks().await.unwrap());
     let its = json!({});
-    let new = super::toy(&its, "panel() { return ui.text(\"New\"); }");
+    let new = super::toy(&its, "render() { return ui.text(\"New\"); }");
     desk.keeps(new);
     assert_eq!(desk.waits(phone(), &[toy]).await.unwrap(), [0]);
 }

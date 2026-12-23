@@ -17,7 +17,7 @@ use meh_link::{
     coming_back::is_published,
     shared::{Whose, is_this_device},
 };
-use meh_proto::extension::Account;
+use meh_proto::extension::{Account, saved_with_a_sign_in};
 use reqwest::{
     StatusCode,
     header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, WWW_AUTHENTICATE},
@@ -99,7 +99,11 @@ pub struct Session {
     pub signed_in_ms: u64,
     #[serde(default)]
     scope: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "saved_with_a_sign_in"
+    )]
     pub made_for: Option<Account>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_id: Option<String>,

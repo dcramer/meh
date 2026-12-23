@@ -126,7 +126,7 @@ fn asking(view: &View, key: KeyId) -> Result<Asking> {
 
 fn headers(place: &Place, secret: &str) -> Option<HeaderMap> {
     let mut all = HeaderMap::from_iter([(ACCEPT, HeaderValue::from_static("application/json"))]);
-    for (name, value) in place.sends(secret) {
+    for (name, value) in place.headers_with(secret) {
         let mut value = HeaderValue::from_str(&value).ok()?;
         value.set_sensitive(true);
         all.insert(name.parse::<HeaderName>().ok()?, value);
@@ -138,7 +138,7 @@ async fn ask(http: &Client, place: &Place, secret: &str) -> Result<(StatusCode, 
     let host = place.host();
     let headers = headers(place, secret).ok_or_else(|| refused("that isn't a key"))?;
     let asked = async {
-        let answer = http.get(place.at()).headers(headers).send().await;
+        let answer = http.get(place.url()).headers(headers).send().await;
         let answer = answer.map_err(|error| {
             tracing::warn!("exception.message" = %error.without_url(), "couldn't ask a provider");
             refused(format!("couldn't reach {host}"))

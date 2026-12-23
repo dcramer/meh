@@ -1,4 +1,4 @@
-import { extension, ui, type Entry, type Row, type Thread } from "meh";
+import { extension, ui, type Entry, type Panel, type Row, type Thread } from "meh";
 
 type At = { file: string; line?: number };
 
@@ -12,8 +12,8 @@ const show = async (thread: Thread, path: string, line?: number) => {
 
 const order = (a: Entry, b: Entry) => Number(b.folder) - Number(a.folder) || (a.name < b.name ? -1 : 1);
 
-export default extension<At>({
-  async panel(thread, at) {
+const panel: Panel<At> = {
+  async render(thread, at) {
     const path = at?.file ?? "";
     const up = { file: above(path) };
     const entries = await thread.list(path);
@@ -28,4 +28,6 @@ export default extension<At>({
     const back: Row<At>[] = path ? [{ icon: "folder", title: "..", mono: true, open: up }] : [];
     return ui.under(up, ui.rows([...back, ...entries.sort(order).map(row)]));
   },
-});
+};
+
+export default extension({ panel });

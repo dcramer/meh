@@ -5,14 +5,22 @@
   "homepage": "https://meh.tools/docs/extensions/blender/",
   "extensions": {
     "tools.meh": {
-      "api": 6,
-      "programs": [
-        { "program": "blender", "app": "Blender", "name": "Blender", "version": "5.2", "from": "https://www.blender.org/download/" },
-        { "program": "uv", "from": "https://docs.astral.sh/uv/" }
-      ],
-      "checks": true,
-      "screens": { "name": "Blender", "icon": "box" }
-    },
-    "tools.meh.display": { "experimental": true }
+      "api": 11,
+      "display": { "experimental": true },
+      "server": {
+        "requires": [
+          {
+            "program": "blender",
+            "app": "Blender",
+            "name": "Blender",
+            "version": "5.2",
+            "from": "https://www.blender.org/download/"
+          },
+          { "program": "uv", "from": "https://docs.astral.sh/uv/" }
+        ],
+        "check": true,
+        "screens": { "name": "Blender", "icon": "box" }
+      }
+    }
   }
 }

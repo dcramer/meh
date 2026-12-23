@@ -349,13 +349,15 @@ async fn an_agent_reads_any_panel_beside_its_thread() {
     let manifest = json!({
         "name": "notes",
         "description": "Notes",
-        "extensions": {"tools.meh": {"api": 1, "panel": {"name": "Field notes", "icon": "file"}}},
+        "extensions": {"tools.meh": {"api": 11, "panel": {"name": "Field notes", "icon": "file"}}},
     });
     let code = r#"
         import { extension, ui } from "meh";
         export default extension({
-            async panel(thread) {
-                return ui.column(ui.heading(thread.title), ui.text("Day 1"));
+            panel: {
+                async render(thread) {
+                    return ui.column(ui.heading(thread.title), ui.text("Day 1"));
+                },
             },
         });
     "#;

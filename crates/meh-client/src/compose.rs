@@ -710,7 +710,8 @@ mod tests {
         bench.index.workers.clear();
         let project = bench.project;
         let phone = "own:phone".to_owned();
-        let ours = json!({"api": 1, "name": "iPhone", "icon": "smartphone", "checks": true});
+        let ours =
+            json!({"api": 11, "name": "iPhone", "icon": "smartphone", "server": {"check": true}});
         let manifest = json!({"name": "phone", "extensions": {"tools.meh": ours}});
         let kept = Kept::without_files(&Package::new(manifest.to_string(), ""));
         bench.index.state.extensions.insert(phone.clone(), kept);

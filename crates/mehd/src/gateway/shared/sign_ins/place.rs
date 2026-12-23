@@ -59,7 +59,7 @@ mod tests {
         let place = |id: &str, client: &str| {
             let account = json!({"authorize": "https://acme.dev/a", "token": "https://acme.dev/t",
                 "client": client, "hosts": {"acme.dev": "Bearer"}});
-            let ours = json!({"api": 2, "account": account});
+            let ours = json!({"api": 11, "account": account});
             let manifest = json!({"extensions": {"tools.meh": ours}}).to_string();
             let kept = Kept::without_files(&Package::new(manifest, ""));
             let mut settings = State::default();

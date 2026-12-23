@@ -67,7 +67,7 @@ const SIZE: &str = "(() => { const root = document.documentElement; \
 
 static DRAWING: Semaphore = Semaphore::const_new(AT_ONCE);
 static BROWSERS: LazyLock<Vec<Needed>> = LazyLock::new(|| {
-    ours_in(meh_bundle::manifest("browser")).map_or_else(|_| vec![], |ours| ours.programs)
+    ours_in(meh_bundle::manifest("browser")).map_or_else(|_| vec![], |ours| ours.server.requires)
 });
 static LOOK: LazyLock<Value> = LazyLock::new(|| serde_json::from_str(LOOKS).unwrap_or_default());
 

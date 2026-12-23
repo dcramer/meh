@@ -4,11 +4,10 @@
   "description": "What a thread changed",
   "extensions": {
     "tools.meh": {
-      "api": 1,
-      "panel": { "name": "Changes", "icon": "diff" },
-      "opens": "change",
-      "scopes": { "changes": true, "say": true }
-    },
-    "tools.meh.display": { "experimental": true }
+      "api": 11,
+      "display": { "experimental": true },
+      "scopes": { "changes": true, "say": true },
+      "panel": { "name": "Changes", "icon": "diff", "opens": "change" }
+    }
   }
 }

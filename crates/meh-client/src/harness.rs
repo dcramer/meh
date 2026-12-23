@@ -159,7 +159,7 @@ mod tests {
     use meh_proto::extension::{Kept, Package};
 
     fn told(id: &str, display: Value) -> State {
-        let its = json!({"extensions": {"tools.meh.display": display}}).to_string();
+        let its = json!({"extensions": {"tools.meh": {"api": 11, "display": display}}}).to_string();
         let kept = Kept::without_files(&Package::new(its, ""));
         let mut state = State::default();
         state.extensions.insert(id.to_owned(), kept);
@@ -220,11 +220,11 @@ mod tests {
     fn an_added_agent_has_words_for_its_site_and_can_say_its_own() {
         let acme = Harness::added("acme").unwrap();
         let state = |display: Value| {
-            let agent = json!({"protocol": 2, "command": "node", "signs_in": {
+            let agent = json!({"adapter": {"protocol": 2, "command": "node"}, "sign_in": {
                 "at": {"name": "Acme", "hosts": ["acme.dev"], "code": "shown_there"},
-                "with": ["login"], "out": ["logout"], "one_a_device": true}});
+                "login_args": ["login"], "logout_args": ["logout"], "single_account": true}});
             let its = json!({"extensions": {
-                "tools.meh": {"api": 9, "agent": agent}, "tools.meh.display": display}});
+                "tools.meh": {"api": 11, "agent": agent, "display": display}}});
             let kept = Kept::without_files(&Package::new(its.to_string(), ""));
             let mut state = State::default();
             state.extensions.insert("acme".to_owned(), kept);

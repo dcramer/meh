@@ -211,7 +211,7 @@ fn is_there(api: Api, place: &Place, said: &str) -> bool {
         Api::Messages => said.strip_suffix("/v1").unwrap_or(said),
         Api::Responses | Api::ChatCompletions | Api::Gemini | Api::PiMessages => said,
     };
-    said == place.at()
+    said == place.url()
 }
 
 fn day_ms(day: &str) -> Option<u64> {

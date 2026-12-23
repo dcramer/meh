@@ -6,7 +6,9 @@ mod wall;
 
 use meh_proto::{
     event::PullRequest,
-    extension::{self, API, Brings, Notes, Ours, Package, Program, Service, is_experimental},
+    extension::{
+        self, API, Brings, Notes, Ours, Package, Program, Service, is_experimental, ours_in,
+    },
     folder::Look,
     id::{ProjectId, ThreadId},
     thread::State,
@@ -34,16 +36,9 @@ struct Kept {
 }
 
 #[derive(Deserialize)]
-struct Clients {
-    #[serde(rename = "tools.meh")]
-    meh: Ours,
-}
-
-#[derive(Deserialize)]
 struct Manifest {
     name: String,
     description: String,
-    extensions: Clients,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -135,8 +130,8 @@ impl Ask {
             Self::Say(Say::Send { .. } | Say::Start { .. }) => scopes.say,
             Self::Say(Say::Keep { .. } | Say::Choose { .. }) => true,
             Self::Account(OfAccount::Get { .. }) => is.account.is_some(),
-            Self::Account(OfAccount::SendThreadsTo { .. }) => is.sends_threads,
-            Self::Account(OfAccount::Post { .. }) => is.settings_writes,
+            Self::Account(OfAccount::SendThreadsTo { .. }) => is.exports_threads(),
+            Self::Account(OfAccount::Post { .. }) => is.settings_write(),
         }
     }
 
@@ -349,13 +344,14 @@ impl Extension {
     pub fn read(package: &Package) -> Result<Self, String> {
         let it: Manifest = serde_json::from_str(&package.manifest)
             .map_err(|error| format!("plugin.json can't be read: {error}"))?;
-        if it.extensions.meh.api > API {
+        let is = ours_in(&package.manifest)?;
+        if is.api > API {
             return Err("it's made for a newer meh".to_owned());
         }
         Ok(Self {
             id: it.name,
             about: it.description,
-            is: it.extensions.meh,
+            is,
             mark: package.mark(),
             program: package.program()?,
             service: package.service()?,
@@ -384,16 +380,14 @@ impl Extension {
                 "plugin.json: name can only have lowercase letters, digits and hyphens".to_owned(),
             );
         }
-        let Ours {
-            panel,
-            page,
-            screens,
-            ..
-        } = &it.is;
+        let (panel, page) = (it.is.panel.as_ref(), it.is.page.as_ref());
         let all = [
-            ("panel", panel.as_ref().map(|its| &its.name)),
-            ("page", page.as_ref().map(|its| &its.name)),
-            ("screens", screens.as_ref().map(|its| &its.name)),
+            ("panel", panel.map(|its| &its.named.name)),
+            ("page", page.map(|its| &its.named.name)),
+            (
+                "screens",
+                it.is.server.screens.as_ref().map(|its| &its.name),
+            ),
         ];
         let is_unnamed = |name: &String| name.trim().is_empty();
         if let Some((what, _)) = all.iter().find(|(_, name)| name.is_some_and(is_unnamed)) {
@@ -407,7 +401,7 @@ impl Extension {
         if it.is.shown_as().name.trim().is_empty() {
             return Err("plugin.json: it needs a name in tools.meh".to_owned());
         }
-        if it.is.screens.is_some() && it.program.is_none() {
+        if it.is.server.screens.is_some() && it.program.is_none() {
             return Err("plugin.json: screens needs a server in mcp.json".to_owned());
         }
         Ok(Self {
@@ -429,10 +423,17 @@ impl Extension {
         if parts.is_empty() {
             return Ok(());
         }
-        match Wall::around(&self.code)?.call(&json!({"call": "check", "parts": parts}))? {
+        match self
+            .wall()?
+            .call(&json!({"call": "check", "parts": parts}))?
+        {
             Now::Failed(why) => Err(why),
             Now::Said(_) | Now::Asks(_) => Ok(()),
         }
+    }
+
+    fn wall(&self) -> Result<Wall, String> {
+        Wall::around(&self.code, self.is.is_in_the_old_shape())
     }
 
     pub fn has_tab(&self) -> bool {
@@ -563,7 +564,7 @@ impl Extension {
     }
 
     fn has_settings(&self) -> Result<(), String> {
-        match self.is.settings && !self.is_tried {
+        match self.is.settings.is_some() && !self.is_tried {
             true => Ok(()),
             false => Err("it has no settings".to_owned()),
         }
@@ -628,7 +629,7 @@ impl Extension {
         let ready = behind.lock().unwrap().take();
         let mut wall = match ready.filter(|kept| kept.of == account) {
             Some(kept) => kept.wall,
-            None => Wall::around(&self.code)?,
+            None => self.wall()?,
         };
         let keep = |wall| *behind.lock().unwrap() = Some(Kept { of: account, wall });
         let asked = Asked { call, of };
@@ -749,5 +750,7 @@ fn only_shows(drawn: Drawn) -> Result<Drawn, String> {
 
 #[cfg(test)]
 mod contract;
+#[cfg(all(test, has_the_older_engine))]
+mod older;
 #[cfg(test)]
 mod tests;

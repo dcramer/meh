@@ -571,7 +571,7 @@ impl Shell {
         let had_a_destination = state.destinations.contains_key(&id);
         let kept = state.extensions.get(id.as_str());
         let ours = kept.and_then(|kept| ours_in(&kept.manifest).ok());
-        let sends_threads = ours.is_some_and(|ours| ours.sends_threads);
+        let sends_threads = ours.is_some_and(|ours| ours.exports_threads());
         let was = clicked.from.clone();
         let clicks = Clicks::in_settings(settings(id, clicked.at), inside, clicked.from, action);
         self.does_then(clicks, window, cx, move |shell, ended, window, cx| {

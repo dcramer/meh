@@ -117,7 +117,7 @@ pub struct Acme {
 
 pub fn package(change: impl FnOnce(&mut Value)) -> Package {
     let mut ours = json!({
-        "api": 2, "name": "Acme", "settings": true, "sends_threads": true,
+        "api": 11, "name": "Acme", "settings": {"exports": "sentry"},
         "account": {
             "authorize": "https://acme.dev/authorize",
             "token": "https://acme.dev/token",

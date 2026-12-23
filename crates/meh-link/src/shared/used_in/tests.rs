@@ -540,7 +540,7 @@ fn a_removed_project_takes_along_only_what_was_for_it_alone() {
 }
 
 fn extension(all: &mut All, id: &str, server: Value) -> ExtensionId {
-    let ours = json!({"api": 2, "name": "Acme", "icon": "box"});
+    let ours = json!({"api": 11, "name": "Acme", "icon": "box"});
     let manifest = json!({"name": "acme", "extensions": {"tools.meh": ours}});
     let mut package = Package::new(manifest.to_string(), "");
     let servers = json!({"mcpServers": server}).to_string();

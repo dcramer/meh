@@ -11,27 +11,27 @@ use meh_extensions::Say;
 use meh_link::api::views::{ClickInPanel, Clicked, Did, Inside};
 use meh_proto::{event::Archived, id::ClickId};
 
-const DOES: &str = "panel(thread) {
-        if (thread.kept === \"no view\") throw new Error(\"No view\");
-        return ui.text(`kept ${JSON.stringify(thread.kept ?? null)}`);
+const DOES: &str = "render(thread) {
+        if (thread.saved === \"no view\") throw new Error(\"No view\");
+        return ui.text(`kept ${JSON.stringify(thread.saved ?? null)}`);
     },
     actions: {
         async all(thread) {
-            await thread.keep({ n: 1 });
+            await thread.save({ n: 1 });
             await thread.send(\"Fix it\");
         },
-        async starts(thread) { await thread.start({ title: \"New\", text: \"Go\", keep: 7 }); },
-        async chooses(thread) { await thread.keep({ n: 2 }); await thread.choose({ all: true }); },
+        async starts(thread) { await thread.start({ title: \"New\", text: \"Go\", save: 7 }); },
+        async chooses(thread) { await thread.save({ n: 2 }); await thread.save_for_project({ all: true }); },
         async reads(thread) { await thread.read(\"a\"); await thread.send(\"Read it\"); },
         looks() {},
-        async breaks(thread) { await thread.keep({ n: 3 }); throw new Error(\"No luck\"); },
-        async clears(thread) { await thread.keep({ n: 5 }); await thread.keep(undefined); },
+        async breaks(thread) { await thread.save({ n: 3 }); throw new Error(\"No luck\"); },
+        async clears(thread) { await thread.save({ n: 5 }); await thread.save(undefined); },
         async if_yes(thread) {
             if ((await thread.read(\"a\")).text !== \"yes\") throw new Error(\"Not yet\");
-            await thread.keep({ n: 6 });
+            await thread.save({ n: 6 });
         },
-        async too_much(thread) { await thread.keep(\"no view\"); },
-        async empty(thread) { await thread.keep({ n: 4 }); await thread.send(\" \"); },
+        async too_much(thread) { await thread.save(\"no view\"); },
+        async empty(thread) { await thread.save({ n: 4 }); await thread.send(\" \"); },
     }";
 
 fn desk() -> Desk {
@@ -175,7 +175,7 @@ async fn a_click_in_one_that_is_updated_meanwhile_does_nothing() {
     let gateway = desk.gateway.clone();
     let updates = move || {
         let its = json!({"scopes": {"say": true}});
-        gateway.keeps(TOY, toy(&its, "panel() { return ui.text(\"New\"); }"));
+        gateway.keeps(TOY, toy(&its, "render() { return ui.text(\"New\"); }"));
     };
     desk.there.lock().unwrap().while_it_looks_at = Some((|_| true, Box::new(updates)));
     let clicked = desk.clicks(desk.phone, &desk.click("reads", 1)).await;

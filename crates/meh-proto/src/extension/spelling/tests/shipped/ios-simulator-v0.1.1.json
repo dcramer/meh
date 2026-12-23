@@ -1,0 +1,17 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "ios-simulator",
+  "description": "An iPhone or iPad for your agents to try apps on",
+  "homepage": "https://meh.tools/docs/extensions/ios-simulator/",
+  "extensions": {
+    "tools.meh": {
+      "api": 4,
+      "on_device": true,
+      "needs": "mac",
+      "checks": true,
+      "tags": ["ready"],
+      "screens": { "name": "iOS Simulator", "icon": "smartphone" }
+    },
+    "tools.meh.display": { "experimental": true }
+  }
+}

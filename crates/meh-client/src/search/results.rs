@@ -341,7 +341,7 @@ pub(super) fn name(index: &Index, place: Place) -> String {
             let kept = state.extensions.get(id.as_str());
             let ours = kept.and_then(|kept| ours_in(&kept.manifest).ok());
             let page = ours.as_ref().and_then(Ours::page_of_its_account);
-            named(page.map(|page| &page.name))
+            named(page.map(|page| &page.named.name))
         }
         Place::Skills(mark) => named(skills::marked(index, mark).map(|its| its.is.name).as_ref()),
     }

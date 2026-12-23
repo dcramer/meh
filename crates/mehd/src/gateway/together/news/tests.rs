@@ -179,7 +179,11 @@ async fn an_older_client_gets_each_extension_as_it_knows_it() {
     };
     let older = offered(serde_json::from_str("{}").unwrap()).await;
     let newest = offered(GetOfferedExtensions::OURS).await;
-    assert_eq!(older.api, BEFORE_CLIENTS_SAID);
-    assert!(newest.api > BEFORE_CLIENTS_SAID);
+    assert!(older.ours.is_null() && newest.ours.is_object());
+    assert!((1..=BEFORE_CLIENTS_SAID).contains(&older.to_older.api));
+    assert_eq!(
+        older.ours().unwrap().agent.unwrap().harness("pi"),
+        pi.agent("pi")
+    );
     assert_eq!(older.mark, newest.mark, "that's what is added");
 }

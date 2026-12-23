@@ -85,9 +85,7 @@ async fn a_page_reads_its_account_without_settings() {
     let (acme, _bench) = Acme::opens().await;
     let only_a_page = |page: Value| {
         package(|its| {
-            its["api"] = json!(3);
-            its["settings"] = json!(false);
-            its["sends_threads"] = json!(false);
+            its["settings"] = Value::Null;
             its["page"] = page;
         })
     };
@@ -217,7 +215,7 @@ async fn it_reads_nothing_for_one_thats_off_has_no_settings_or_went_meanwhile() 
     acme.signs_in().await;
     reads(&acme, THINGS).await.unwrap();
 
-    acme.keeps(package(|its| its["settings"] = json!(false)));
+    acme.keeps(package(|its| its["settings"] = Value::Null));
     assert!(why(&acme, THINGS).await.contains("nothing in it reads"));
     acme.keeps(package(|_| ()));
     acme.asked();

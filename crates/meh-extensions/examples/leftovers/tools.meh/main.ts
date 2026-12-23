@@ -1,4 +1,4 @@
-import { extension, ui, type Thread } from "meh";
+import { extension, ui, type Panel, type Thread } from "meh";
 
 type At = { change: string };
 type Found = { path: string; line: number; text: string; kind: string };
@@ -43,13 +43,13 @@ const leftovers = async (thread: Thread) => {
 
 const count = (all: Found[]) => (all.length === 1 ? "1 to look at" : `${all.length} to look at`);
 
-export default extension<At>({
+const panel: Panel<At> = {
   async glance(thread) {
     const { all } = await leftovers(thread);
     return all.length ? { badge: all.length, more: count(all) } : { more: "Nothing left behind" };
   },
 
-  async panel(thread, at) {
+  async render(thread, at) {
     if (at) return ui.diff(at.change, await thread.diff(at.change));
     const { all, missed } = await leftovers(thread);
     if (!all.length && !missed) return ui.nothing("Nothing left behind", "To-dos, debugging and skipped tests in the changes show up here.");
@@ -73,4 +73,6 @@ export default extension<At>({
       await thread.send(`Your changes still have these. Finish or remove each one, and tell me about any that should stay:\n\n${list}`);
     },
   },
-});
+};
+
+export default extension({ panel });

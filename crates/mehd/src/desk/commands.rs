@@ -489,14 +489,15 @@ mod tests {
             .map(get)
             .into_iter()
             .collect();
-        let account = json!({
-            "authorize": "https://acme.dev/authorize", "token": "https://acme.dev/token",
-            "client": "c", "scopes": ["all"], "hosts": {"acme.dev": "Bearer"},
-        });
         let mut state = State::default();
         for (id, command) in [("acme", "acme"), ("own:git", "git")] {
             let commands = json!({command: {"version": "1.2.3", "get": get}});
-            let ours = json!({"api": 3, "name": id, "account": account, "commands": commands});
+            let account = json!({
+                "authorize": "https://acme.dev/authorize", "token": "https://acme.dev/token",
+                "client": "c", "scopes": ["all"], "hosts": {"acme.dev": "Bearer"},
+                "commands": commands,
+            });
+            let ours = json!({"api": 11, "name": id, "account": account});
             let name = id.trim_start_matches("own:");
             let manifest = json!({"name": name, "extensions": {"tools.meh": ours}});
             let kept = Kept::without_files(&Package::new(manifest.to_string(), ""));

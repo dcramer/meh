@@ -178,7 +178,7 @@ fn on_device(
     info: &WorkerInfo,
 ) -> OnDevice {
     let ours = ours_in(&kept.manifest).ok();
-    let needs = ours.as_ref().and_then(|ours| ours.needs);
+    let needs = ours.as_ref().and_then(|ours| ours.server.platform);
     if let Some(needs) = needs.filter(|needs| !info.system.is_empty() && !needs.fits(&info.system))
     {
         let why = needs.words().to_owned();
@@ -190,7 +190,7 @@ fn on_device(
     if !index.state.has_on(id) {
         return OnDevice::default();
     }
-    if ours.is_some_and(|ours| !ours.has_to_be_checked()) {
+    if ours.is_some_and(|ours| !ours.server.has_to_be_checked()) {
         return ExtensionOn::READY.into();
     }
     if info.extensions.checked.is_none() && info.tags.contains(&ready_tag(id)) {

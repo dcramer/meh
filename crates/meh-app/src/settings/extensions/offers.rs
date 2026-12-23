@@ -141,8 +141,7 @@ mod tests {
             extension: "own:toy".into(),
             mark: "2".into(),
             yours,
-            api,
-            scopes,
+            ours: json!({"api": api, "scopes": scopes}),
             ..OfferedExtension::default()
         }
     }

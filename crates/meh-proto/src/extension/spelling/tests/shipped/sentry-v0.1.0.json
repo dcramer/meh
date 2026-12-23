@@ -1,0 +1,73 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "sentry",
+  "description": "Its tools for your agents, and your threads as traces",
+  "homepage": "https://meh.tools/docs/extensions/sentry/",
+  "extensions": {
+    "tools.meh": {
+      "api": 3,
+      "name": "Sentry",
+      "icon": "sentry",
+      "page": { "name": "Over time", "icon": "chart-line", "of": "account" },
+      "settings": true,
+      "settings_writes": true,
+      "account": {
+        "authorize": "https://sentry.io/oauth/authorize/",
+        "token": "https://sentry.io/oauth/token/",
+        "client": "MEH_SENTRY_APP",
+        "scopes": [
+          "org:read",
+          "project:write",
+          "team:write",
+          "event:write",
+          "alerts:write",
+          "dashboard:read",
+          "dashboard:write",
+          "saved_query:read",
+          "saved_query:write"
+        ],
+        "hosts": {
+          "sentry.io": "Bearer",
+          "us.sentry.io": "Bearer",
+          "de.sentry.io": "Bearer",
+          "mcp.sentry.dev": "Sentry-Bearer"
+        }
+      },
+      "commands": {
+        "sentry": {
+          "version": "4.8.0",
+          "get": {
+            "linux-x64": {
+              "url": "https://github.com/getsentry/toolkit/releases/download/cli%404.8.0/sentry-linux-x64",
+              "sha256": "0ac44db107fe7e5dfb607f9d2274aa608ddd947f707c7f6530c76e90e5c3a1b2"
+            },
+            "linux-arm64": {
+              "url": "https://github.com/getsentry/toolkit/releases/download/cli%404.8.0/sentry-linux-arm64",
+              "sha256": "523ca99d6ce368092281b8525491d972380540d63ba84eb39711895b33228bc8"
+            },
+            "darwin-x64": {
+              "url": "https://github.com/getsentry/toolkit/releases/download/cli%404.8.0/sentry-darwin-x64",
+              "sha256": "fc3ab2fb4b4355441c5e1af9ec95f6c7733f894c4d85b76f4f1e526235821756"
+            },
+            "darwin-arm64": {
+              "url": "https://github.com/getsentry/toolkit/releases/download/cli%404.8.0/sentry-darwin-arm64",
+              "sha256": "62a02bfd80bd9ef8fa4100c301b868872988650e3f6eb6f4dae9bbe7dc1f3459"
+            }
+          },
+          "env": {
+            "http_proxy": "${DOOR}",
+            "https_proxy": "${DOOR}",
+            "SENTRY_HOST": "http://sentry.io",
+            "SENTRY_AUTH_TOKEN": "${KEY}",
+            "SENTRY_FORCE_ENV_TOKEN": "1",
+            "SENTRY_CONFIG_DIR": "${FILES}",
+            "SENTRY_NO_CACHE": "1",
+            "SENTRY_CLI_NO_UPDATE_CHECK": "1"
+          }
+        }
+      },
+      "sends_threads": true
+    },
+    "tools.meh.display": { "experimental": true }
+  }
+}

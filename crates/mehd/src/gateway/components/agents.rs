@@ -41,6 +41,7 @@ use std::{
 use chatgpt::ChatGpt;
 use leftover::Leftover;
 use signing_in::SignIns;
+pub use signing_in::start as sign_in;
 pub use store::{MODELS, a_key_of_its_own_for_each_profile};
 
 const MOST_MODELS: usize = 100;

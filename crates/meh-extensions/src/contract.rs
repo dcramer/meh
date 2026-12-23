@@ -51,8 +51,8 @@ const METHODS: [&str; 16] = [
     "subthreads",
     "send",
     "start",
-    "keep",
-    "choose",
+    "save",
+    "save_for_project",
     "threads",
     "get",
     "post",
@@ -192,7 +192,7 @@ fn thread() -> Thread {
 
 fn made(scopes: &Value, code: &str) -> Extension {
     let manifest = json!({"name": "toy", "description": "", "extensions": {"tools.meh": {
-        "api": 10, "panel": {"name": "Toy", "icon": "box"}, "scopes": scopes,
+        "api": 11, "panel": {"name": "Toy", "icon": "box"}, "scopes": scopes,
     }}});
     let code = format!(
         "import {{ extension, ui }} from \"meh\";\nexport default extension({{ {code} }});"
@@ -222,7 +222,7 @@ fn is_fit_to_show(drawn: &Result<Drawn, String>) {
 fn whatever_it_returns_a_client_can_show_or_is_told_why_not() {
     let it = made(
         &json!({"read": ["code"]}),
-        "panel: (thread, at) => at as never",
+        "panel: { render: (thread, at) => at as never }",
     );
     let nothing = |_: Ask| async { Err("there's nothing here".to_owned()) };
     let shown = RefCell::new(0);
@@ -257,10 +257,8 @@ fn needs(ask: &Ask) -> Needs {
         Ask::Say(Say::Send { .. } | Say::Start { .. }) => (Some("say"), CLICKED),
         Ask::Say(Say::Keep { .. } | Say::Choose { .. }) => (None, CLICKED),
         Ask::Account(OfAccount::Get { .. }) => (None, &["settings", "page_of_account"]),
-        Ask::Account(OfAccount::Post { .. }) => (Some("settings_writes"), &["click_in_settings"]),
-        Ask::Account(OfAccount::SendThreadsTo { .. }) => {
-            (Some("sends_threads"), &["click_in_settings"])
-        }
+        Ask::Account(OfAccount::Post { .. }) => (Some("writes"), &["click_in_settings"]),
+        Ask::Account(OfAccount::SendThreadsTo { .. }) => (Some("exports"), &["click_in_settings"]),
     };
     Needs { scope, only_in }
 }
@@ -268,12 +266,13 @@ fn needs(ask: &Ask) -> Needs {
 fn that_may(has: &BTreeSet<&str>, page_of: &str) -> Extension {
     let scopes = ["read", "changes", "threads", "say"].map(|name| (name, has.contains(name)));
     let manifest = json!({"name": "toy", "description": "", "extensions": {"tools.meh": {
-        "api": 3,
+        "api": 11,
         "panel": {"name": "Toy", "icon": "box"},
         "page": {"name": "Toy", "icon": "box", "of": page_of},
-        "settings": true,
-        "settings_writes": has.contains("settings_writes"),
-        "sends_threads": has.contains("sends_threads"),
+        "settings": {
+            "writes": has.contains("writes"),
+            "exports": has.contains("exports").then_some("sentry"),
+        },
         "scopes": BTreeMap::from(scopes),
         "account": {
             "authorize": "https://acme.dev/authorize",
@@ -286,26 +285,20 @@ fn that_may(has: &BTreeSet<&str>, page_of: &str) -> Extension {
         const does = (its, { does, about }) => its[does](...about);
         const shows = async (its, at) => ui.text(`${await does(its, at)}`);
         export default extension({
-            panel: (thread, at) => at ? shows(thread, at) : ui.text(\"\"),
-            glance: (thread) => does(thread, JSON.parse(thread.title)),
-            page: shows,
-            settings: shows,
-            actions: { go: does },
-            settings_actions: { go: does },
+            panel: {
+                render: (thread, at) => at ? shows(thread, at) : ui.text(\"\"),
+                glance: (thread) => does(thread, JSON.parse(thread.title)),
+                actions: { go: does },
+            },
+            page: { render: shows },
+            settings: { render: shows, actions: { go: does } },
         });";
     Extension::read(&Package::new(manifest.to_string(), code)).unwrap()
 }
 
 #[test]
 fn whatever_it_asks_for_only_what_it_may_gets_through() {
-    const SCOPES: [&str; 6] = [
-        "read",
-        "changes",
-        "threads",
-        "say",
-        "settings_writes",
-        "sends_threads",
-    ];
+    const SCOPES: [&str; 6] = ["read", "changes", "threads", "say", "writes", "exports"];
     const CALLS: [&str; 7] = [
         "glance",
         "panel",
@@ -378,7 +371,7 @@ fn ours_answer_whatever_they_are_told_and_work_afterwards() {
     let all: Vec<_> = all.map(Result::unwrap).collect();
     let panels = all.iter().filter(|it| it.is.panel.is_some());
     let pages = all.iter().filter(|it| it.is.page_of_a_project().is_some());
-    let accounts = all.iter().filter(|it| it.is.settings);
+    let accounts = all.iter().filter(|it| it.is.settings.is_some());
     let (panels, pages, accounts) = (
         panels.collect::<Vec<_>>(),
         pages.collect::<Vec<_>>(),

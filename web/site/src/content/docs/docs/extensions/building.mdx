@@ -52,7 +52,7 @@ it asks for two [scopes](#scopes): to see what changed, and to send a message.
   "description": "Files this thread added a lot to",
   "extensions": {
     "tools.meh": {
-      "api": 1,
+      "api": 11,
       "panel": { "name": "Long files", "icon": "ruler" },
       "scopes": { "changes": true, "say": true }
     }
@@ -63,19 +63,19 @@ it asks for two [scopes](#scopes): to see what changed, and to send a message.
 ### main.ts
 
 ```ts
-import { extension, ui } from "meh";
+import { extension, ui, type Panel } from "meh";
 
 type At = { file: string };
 
 const LONG = 200;
 
-export default extension<At>({
+const panel: Panel<At> = {
   async glance(thread) {
     const long = (await thread.changes()).filter((it) => it.added > LONG);
     return long.length ? { more: `${long.length} over ${LONG} lines` } : undefined;
   },
 
-  async panel(thread, at) {
+  async render(thread, at) {
     if (at) return ui.diff(at.file, await thread.diff(at.file));
     const long = (await thread.changes()).filter((it) => it.added > LONG);
     if (!long.length) return ui.nothing("Nothing long", `No file got more than ${LONG} new lines.`);
@@ -89,8 +89,14 @@ export default extension<At>({
   actions: {
     split: (thread, about) => thread.send(`Split these into smaller files:\n\n${(about as string[]).join("\n")}`),
   },
-});
+};
+
+export default extension({ panel });
 ```
+
+`plugin.json` and `main.ts` use the same three names for what's drawn: `panel`, `page` and `settings`. Each has a `render`, and a panel and
+settings can have `actions`.
+
 
 It can only import `"meh"`. All types are in [`meh.d.ts`](https://github.com/dcramer/meh/blob/main/crates/meh-extensions/meh.d.ts), and if
 this page says something else, the types are right. There are more [examples](https://github.com/dcramer/meh/tree/main/crates/meh-extensions/examples).
@@ -132,7 +138,7 @@ Its settings, its commands and a server at an address only work once you keep it
 
 <Route
   stops={[
-    { name: "It's opened", text: "meh calls your panel function" },
+    { name: "It's opened", text: "meh calls render of your panel" },
     { name: "You see it", text: "It reads what it needs, and returns a view" },
     { name: "You click", text: "A button runs its action. A row says what to show next", is: "you" },
     { name: "It's drawn again" },
@@ -142,11 +148,11 @@ Its settings, its commands and a server at an address only work once you keep it
 
 | You write | |
 | --- | --- |
-| `panel` | Gets the thread and `at`, and returns [what to draw](#drawing). `at` is the `open` of the row that was clicked, and nothing at first |
-| `glance` | Gets the thread, and returns [its line on the overview](#overview-line). Optional |
-| `actions` | A function for each button, by its action's name. It gets the thread, and the button's `about` |
+| `panel.render` | Gets the thread and `at`, and returns [what to draw](#drawing). `at` is the `open` of the row that was clicked, and nothing at first |
+| `panel.glance` | Gets the thread, and returns [its line on the overview](#overview-line). Optional |
+| `panel.actions` | A function for each button, by its action's name. It gets the thread, and the button's `about` |
 
-`main.ts` can be started anew at any time, so a variable can be gone by the next call. What should last goes in `thread.keep`.
+`main.ts` can be started anew at any time, so a variable can be gone by the next call. What should last goes in `thread.save`.
 
 ### Overview line
 
@@ -156,7 +162,7 @@ Its settings, its commands and a server at an address only work once you keep it
 What `glance` returns, in the order you see it. All are optional. `counts` are lines added and removed. If it returns nothing, it's a button on the overview.
 </Part>
 
-An extension that `opens` a change can also return a `badge`: how many files changed. The app shows it while the panel is closed.
+A panel that `opens` a change can also return a `badge`: how many files changed. The app shows it while the panel is closed.
 
 ### Drawing<a id="what-it-draws" />
 
@@ -230,7 +236,7 @@ A file, in colour. It opens at `line` and marks it. `saves: true` says that `pat
 
 `ui.file(path)`
 
-A file that isn't text. A picture is shown. If a panel has one file, it can be saved, whatever it is. This and `saves` need `"api": 10`, and work only in a panel, for a path that `thread.read` may read.
+A file that isn't text. A picture is shown. If a panel has one file, it can be saved, whatever it is. This and `saves` work only in a panel, for a path that `thread.read` may read.
 </Part>
 
 <Part is="diff">
@@ -273,7 +279,7 @@ The same view, where **Back** goes to `at`. Without it, **Back** goes to the sta
 
 ### The thread
 
-What `panel`, `glance` and an action can do with the `thread` they get. All that's called returns a promise.
+What `render`, `glance` and an action of a panel can do with the `thread` they get. All that's called returns a promise.
 
 <May when="always" title="Always">
 
@@ -285,8 +291,8 @@ What `panel`, `glance` and an action can do with the `thread` they get. All that
 | `thread.branch()` | The branch that's checked out, or `null` |
 | `thread.pull_request` | `number`, `url` and `state`, if it has one |
 | `thread.github` | `repository`, such as `acme/api`, if the project is on GitHub |
-| `thread.kept` | What this extension kept about the thread |
-| `thread.chosen` | What was chosen in this extension for the whole project |
+| `thread.saved` | What this extension saved about the thread |
+| `thread.saved_for_project` | What it saved for the whole project |
 
 </May>
 
@@ -307,15 +313,15 @@ What `panel`, `glance` and an action can do with the `thread` they get. All that
 | | |
 | --- | --- |
 | `thread.send(text)` | Sends a message to this thread. Needs the scope `say` |
-| `thread.start({ title, text, keep })` | Starts a thread in the same project. Needs `say` too. `keep` is what the new one has in `kept` |
-| `thread.keep(what)` | Keeps JSON of up to 1 KB about this thread, on all your devices. `undefined` removes it |
-| `thread.choose(what)` | The same for the project, such as which label to show |
+| `thread.start({ title, text, save })` | Starts a thread in the same project. Needs `say` too. `save` is what the new one has in `saved` |
+| `thread.save(what)` | Saves JSON of up to 1 KB about this thread, on all your devices. `undefined` removes it |
+| `thread.save_for_project(what)` | The same for the project, such as which label to show |
 
 </May>
 
 - **Paths start at the thread's worktree.** Anything outside it is refused, also through a link, and so is `.git`.
-- **What an action does happens after it.** If the action fails, nothing was sent, started or kept.
-- **What it kept and chose goes when it's removed,** everywhere. Replacing it keeps that.
+- **What an action does happens after it.** If the action fails, nothing was sent, started or saved.
+- **What it saved goes when it's removed,** everywhere. Replacing it keeps that.
 
 ### Sending text safely<a id="what-an-agent-is-sent" />
 
@@ -337,21 +343,23 @@ A page is about a project, not a thread. You open it from **Jump to anything**, 
 
 ```tsx
 export default extension({
-  async page(project) {
-    const threads = await project.threads();
-    return ui.graph(threads.map((it) => ({ thread: it.id, below: it.parent })));
+  page: {
+    async render(project) {
+      const threads = await project.threads();
+      return ui.graph(threads.map((it) => ({ thread: it.id, below: it.parent })));
+    },
   },
 });
 ```
 
 | | |
 | --- | --- |
-| `page` | Gets the project and `at`, and returns [what to draw](#drawing). `at` is the same as for a panel |
+| `page.render` | Gets the project and `at`, and returns [what to draw](#drawing). `at` is the same as for a panel |
 | `project.id`, `project.name` | |
 | `project.threads()` | A promise of its open threads, each with `id`, `title`, `state`, and `parent` if another thread started it. Needs the scope `threads` |
 | `state` | What a thread's mark says: `needs_you`, `failed`, `unread`, `working`, `later` or `quiet` |
 
-When a thread starts, ends or gets another state, the page is drawn again. A page can't send, start or keep anything, so its buttons can
+When a thread starts, ends or gets another state, the page is drawn again. A page can't send, start or save anything, so its buttons can
 only be links. If you try an extension that has both, you see its panel, and the agent hears what both drew.
 
 ### A page of an account
@@ -364,12 +372,12 @@ once, and on the extension's page in Settings.
 ```
 
 ```tsx
-import { extension, ui, type Account } from "meh";
+import { extension, ui, type Account, type Page } from "meh";
 
 type Errors = { day: string; count: number }[];
 
-export default extension({
-  async page({ account, get }: Account, days: number = 7) {
+const page: Page<number, Account> = {
+  async render({ account, get }, days = 7) {
     if (!account.signed_in) return ui.nothing("Not signed in", "Sign in under Settings > Extensions.");
     const errors = await get<Errors>(`https://acme.dev/api/errors?user=${account.user_id}&days=${days}`);
     const trend = errors.map(({ day, count }) => ({ value: count, says: `${count} on ${day}` }));
@@ -378,7 +386,9 @@ export default extension({
       ui.rows([{ title: "Errors", trend }]),
     );
   },
-});
+};
+
+export default extension({ page });
 ```
 
 It gets [what a settings view reads](#settings), and nothing else: `account`, `sends_to` and `get`. No project, no threads and no notes.
@@ -465,15 +475,16 @@ port and no `?`. A key can't be in it. If it needs one, give the extension an [a
 
 ### Programs it needs
 
-List them in `programs`, and meh does the rest: it looks for them on each device, compares versions, and says what's missing in the same words
+List them in `requires`, and meh does the rest: it looks for them on each device, compares versions, and says what's missing in the same words
 as for every other extension. **Set up** then hands that to an agent, in one thread for all the devices.
 
 ```json
-"api": 6,
-"programs": [
-  { "program": "blender", "app": "Blender", "name": "Blender", "version": "5.2", "from": "https://www.blender.org/download/" },
-  { "program": "uv", "from": "https://docs.astral.sh/uv/" }
-]
+"server": {
+  "requires": [
+    { "program": "blender", "app": "Blender", "name": "Blender", "version": "5.2", "from": "https://www.blender.org/download/" },
+    { "program": "uv", "from": "https://docs.astral.sh/uv/" }
+  ]
+}
 ```
 
 | | |
@@ -486,7 +497,7 @@ as for every other extension. **Set up** then hands that to an agent, in one thr
 
 ### Checking a device<a id="what-a-device-lacks" />
 
-For anything else it depends on, such as a phone to simulate. With `"checks": true` in `plugin.json`, meh starts it on each device it's meant for, with
+For anything else it depends on, such as a phone to simulate. With `"server": { "check": true }` in `plugin.json`, meh starts it on each device it's meant for, with
 `MEH_FOR` set to `check`. There's no thread then, so no `MEH_SCREEN`. It has a minute to print one of these as its last line, and to exit
 without an error:
 
@@ -530,10 +541,10 @@ disk your extension uses. They go when the thread is done and its
 ## Live screens<a id="a-live-screen" />
 
 For a program that uses something you'd want to see, such as a browser. Each thing it has open gets a panel of its own, where you can
-watch, move around, and take over. An extension with `screens` needs no `panel` and no `main.ts`, but it can have both.
+watch, move around, and take over. An extension with these needs no `panel` and no `main.ts`, but it can have both.
 
 ```json
-"screens": { "name": "Browser", "icon": "app-window" }
+"server": { "screens": { "name": "Browser", "icon": "app-window" } }
 ```
 
 The program connects to the Unix socket at `MEH_SCREEN`. Both sides send JSON, one message on each line.
@@ -633,7 +644,7 @@ agent or code of the extension gets it.
 | `authorize`, `token` | Where you sign in, with OAuth and PKCE. Both on the same host, without a `?` |
 | `client` | The ID of the app you made at the service. It has no secret, and allows `http://127.0.0.1/auth/callback` with any port |
 | `scopes` | What it asks the service for. Leave it out if the service needs none |
-| `who` | Where the service says who signed in, as a [JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901) into the answer: `{ "url": "https://api.acme.dev/me", "at": "/login" }`. On one of the `hosts`. A name, a login or an email: one line of 100 characters at most, or meh doesn't show it. Without it, meh only shows since when |
+| `who` | Where the service says who signed in, as a [JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901) into the answer: `{ "url": "https://api.acme.dev/me", "pointer": "/login" }`. On one of the `hosts`. A name, a login or an email: one line of 100 characters at most, or meh doesn't show it. Without it, meh only shows since when |
 | `hosts` | Who gets the sign-in, and the word before it: `Bearer`, unless the service says another. `Basic acme` sends it as the password of `acme`. Whole names, 16 at most. A server on any other host is called without it |
 
 You see where you sign in and which other hosts get it before you add the extension. If an update changes any of this, you sign in again.
@@ -641,15 +652,16 @@ You see where you sign in and which other hosts get it before you add the extens
 ## Settings<a id="its-settings" />
 
 A view on the extension's page in **Settings > Extensions**, for what somebody chooses once. Only this and
-[a page of an account](#a-page-of-an-account) can reach a service. It needs an [account](#account), and `"settings": true`.
+[a page of an account](#a-page-of-an-account) can reach a service. It needs an [account](#account), and `"settings": {}` in `plugin.json`. This one also
+chooses [where threads go](#sending-threads), so it has `"settings": { "exports": "sentry" }`.
 
 ```ts
-import { extension, ui, type Choice } from "meh";
+import { extension, ui, type Choice, type Settings } from "meh";
 
 type Project = { id: string; name: string };
 
-export default extension({
-  async settings(its) {
+const settings: Settings = {
+  async render(its) {
     if (!its.account.signed_in) return ui.quiet("Sign in to pick a project.");
     const projects = await its.get<Project[]>("https://acme.dev/api/projects");
     return ui.pick(
@@ -659,28 +671,30 @@ export default extension({
     );
   },
 
-  settings_actions: {
+  actions: {
     send(its, picked?: Choice<string>) {
       if (!picked) return its.send_threads_to(undefined);
       const url = `https://acme.dev/api/projects/${encodeURIComponent(picked.value)}/keys`;
       return its.send_threads_to({ url, pointer: "/0/dsn/public", ...picked });
     },
   },
-});
+};
+
+export default extension({ settings });
 ```
 
-| In `settings(its, at)` | |
+| In `settings.render(its, at)` | |
 | --- | --- |
 | `its.account.signed_in` | Whether somebody is signed in, and `false` once that expired. Who it is, and the buttons for it, are drawn by meh |
 | `its.account.user_id` | The service's own ID of who signed in, if it ever said one. Each span that meh sends has it as `user.id` |
 | `its.get(url)` | A promise of the JSON at an address on one of the account's `hosts`. The gateway asks, and adds the sign-in |
 | `its.sends_to` | The `label` and `value` of where threads go, if this extension chose it |
-| `at` | What was picked in a `ui.pick` without `does`, and `undefined` at first. Its type is the second of `extension<At, SettingsAt>` |
+| `at` | What was picked in a `ui.pick` without `does`, and `undefined` at first. Its type is the one in `Settings<At>` |
 
-An action in `settings_actions` gets `its.account` and `its.sends_to` too, but can't `get`. From a `ui.pick`, it also gets the `Choice` with
+An action in `settings.actions` gets `its.account` and `its.sends_to` too, but can't `get`. From a `ui.pick`, it also gets the `Choice` with
 its `label` and `value`, or `undefined` for `none`. An `Error` that it throws is shown as you wrote it.
 
-With `"settings_writes": true`, it can also change something at the service:
+With `"settings": { "writes": true }`, it can also change something at the service:
 
 ```ts
 async create(its, { text, about }: Typed<string>) {
@@ -705,7 +719,7 @@ async create(its, { text, about }: Typed<string>) {
 
 ### Sending threads<a id="where-your-threads-are-sent" />
 
-With `"sends_threads": true`, an action in `settings_actions` can call `its.send_threads_to`. From then on the gateway sends each turn there once
+With `"settings": { "exports": "sentry" }`, an action in `settings.actions` can call `its.send_threads_to`. From then on the gateway sends each turn there once
 it's done, [all of it](/docs/logs/#your-threads-in-your-own-tools).
 
 <Seq
@@ -737,7 +751,7 @@ it's done, [all of it](/docs/logs/#your-threads-in-your-own-tools).
 ## Commands<a id="a-command" />
 
 A program that agents run in their shell, such as a service's own command line tool. It's signed in with the extension's [account](#account), and never
-has the sign-in.
+has the sign-in. Commands go in `account`, beside its `hosts`:
 
 ```json
 "commands": {
@@ -807,34 +821,69 @@ These two are at the top:
 | `name` | Lowercase letters, digits and hyphens, 40 at most. Keeping one with the same name replaces it |
 | `description` | One line |
 
-The rest is under `extensions`, in `tools.meh`. It needs at least a `panel`, a `page`, `settings`, `screens` or a server.
-A field that isn't here is refused.
+The rest is under `extensions`, in `tools.meh`. Each part of the extension is one field there, with all that's about it inside:
+
+```json
+"tools.meh": {
+  "api": 11, "name": "Acme", "icon": "box",
+  "display": { "experimental": true },
+  "scopes": { "changes": true },
+  "panel": { "name": "Checks", "opens": "change" },
+  "page": { "name": "Errors", "icon": "bug", "of": "account" },
+  "settings": { "writes": true, "exports": "sentry" },
+  "server": { "platform": "mac", "check": true },
+  "account": { "authorize": "https://acme.dev/oauth/authorize", … }
+}
+```
+
+It needs at least a `panel`, a `page`, `settings`, `server.screens` or a server in `mcp.json`. A field that isn't here is refused.
 
 <div class="stacks">
 
-| | | Needs |
-| --- | --- | --- |
-| `api` | `1`, or what the fields below need. A meh that's older than the number says so, and doesn't load it | |
-| `panel`, `page`, `screens` | A `name`, and an `icon` from [Lucide](https://lucide.dev/icons/), for its [panel](#panels), its [page](#pages) or [what it opens](#live-screens) | `screens`: a program |
-| `panel.draws` | The kinds of drawing its panel can't do without, such as `["graph"]`. An app that can't draw one of them leaves the panel out | |
-| `page.of` | `"account"`, for [a page of an account](#a-page-of-an-account). Otherwise it's of a project | `"api": 3`, `account` |
-| `name`, `icon` | What it's called in Settings, and what those three are called unless they say another | `"api": 2` |
-| `scopes` | Its [scopes](#scopes). Leave it out if it needs none | |
-| `opens` | `"file"` or `"change"`, if its panel should open when one is clicked elsewhere in the app. `at` is then `{ file: "src/a.ts" }` or `{ change: "src/a.ts" }`. A link to a line also gives its `line`: `{ file: "src/a.ts", line: 41 }`. Files and Changes come first while they're on | |
-| `needs` | `"mac"`, if it only works there. Its program then never starts on another system | |
-| `programs` | The [programs it needs](#programs-it-needs) on a device | `"api": 6`, a program |
-| `checks` | `true`, if [a device can lack](#checking-a-device) something else that its program depends on | A program |
-| `account` | A service that you [sign in to](#account) | `"api": 2`, or `3` with its `who` or `Basic` |
-| `settings` | `true`, for [a view in Settings](#settings) | `"api": 2`, `account` |
-| `settings_writes` | `true`, if a click in that view [changes something](#settings) at the service | `"api": 3`, `settings` |
-| `sends_threads` | `true`, if that view chooses [where your threads are sent](#sending-threads) | `"api": 2`, `settings` |
-| `commands` | [Commands](#commands) that agents can run | `"api": 3`, `account` |
+| | |
+| --- | --- |
+| `api` | `11`. A meh that's older than the number says so, and doesn't load it |
+| `name`, `icon` | What it's called in Settings, with an icon from [Lucide](https://lucide.dev/icons/). A panel, a page and screens are called that too, unless they say another |
+| `display.experimental` | `true`, if yours isn't done. meh says so next to its name |
+| `scopes` | Its [scopes](#scopes). Leave it out if it needs none |
+| `panel` | The `name` and `icon` of its [panel](#panels) |
+| `panel.opens` | `"file"` or `"change"`, if its panel should open when one is clicked elsewhere in the app. `at` is then `{ file: "src/a.ts" }` or `{ change: "src/a.ts" }`. A link to a line also gives its `line`: `{ file: "src/a.ts", line: 41 }`. Files and Changes come first while they're on |
+| `panel.draws` | The kinds of drawing its panel can't do without, such as `["graph"]`. An app that can't draw one of them leaves the panel out |
+| `page` | The `name` and `icon` of its [page](#pages) |
+| `page.of` | `"account"`, for [a page of an account](#a-page-of-an-account). Otherwise it's of a project |
+| `settings` | `{}`, for [a view in Settings](#settings). Needs an `account` |
+| `settings.writes` | `true`, if a click in that view [changes something](#settings) at the service |
+| `settings.exports` | `"sentry"`, if that view chooses [where your threads are sent](#sending-threads), as a Sentry DSN |
+| `server.platform` | `"mac"`, if its program only works there. It then never starts on another system |
+| `server.requires` | The [programs it needs](#programs-it-needs) on a device |
+| `server.check` | `true`, if [a device can lack](#checking-a-device) something else that its program depends on |
+| `server.screens` | The `name` and `icon` of [what its program opens](#live-screens) |
+| `account` | A service that you [sign in to](#account) |
+| `account.commands` | [Commands](#commands) that agents can run |
 
 </div>
 
-A server at an address needs `"api": 2` too.
+`server` is about the program in `mcp.json`, which has the command itself.
 
-If yours isn't done, add `"tools.meh.display": { "experimental": true }` beside `tools.meh`, and meh says so next to its name.
+### The older shape
+
+An extension with `"api": 10` or lower has these fields in other places. It goes on working, and you don't have to change it. To move one, set
+`api` to `11` and change both files at once. meh refuses a `plugin.json` that mixes the two, and says what the field it found is called now.
+
+| Before | Now |
+| --- | --- |
+| `opens` | `panel.opens` |
+| `settings: true`, `settings_writes`, `sends_threads` | `settings: {}`, `settings.writes`, `settings.exports: "sentry"` |
+| `needs`, `programs`, `checks`, `screens` | `server.platform`, `server.requires`, `server.check`, `server.screens` |
+| `commands`, and `at` in `who` | `account.commands`, and `pointer` |
+| `tools.meh.display`, beside `tools.meh` | `display`, in it |
+| `panel()`, `glance()` and `actions` in `main.ts` | `panel: { render, glance, actions }` |
+| `page()` | `page: { render }` |
+| `settings()` and `settings_actions` | `settings: { render, actions }` |
+| `thread.kept`, `thread.keep()` | `thread.saved`, `thread.save()` |
+| `thread.chosen`, `thread.choose()` | `thread.saved_for_project`, `thread.save_for_project()` |
+
+What was kept and chosen before is still there after the move.
 
 ## Scopes
 
@@ -860,8 +909,8 @@ Some parts get a row by themselves:
 | [A program](#tools-for-agents) | Run a program on your devices |
 | [An account](#account) | Sign in to acme.dev and read from your account |
 | [A command](#commands) | Give your agents the acme command |
-| `sends_threads` | Choose where at acme.dev your threads are sent |
-| `settings_writes` | Make changes at acme.dev from its settings |
+| `settings.exports` | Choose where at acme.dev your threads are sent |
+| `settings.writes` | Make changes at acme.dev from its settings |
 
 There's no scope for sending without a click, using the network, reading a conversation, starting a program or seeing a sign-in. A meh that
 doesn't know a scope doesn't load the extension, and says which one it is.
@@ -887,13 +936,14 @@ doesn't know a scope doesn't load the extension, and says which one it is.
 | It says | What to do |
 | --- | --- |
 | `this meh doesn't know <field>` | Check the field's name in [plugin.json](#pluginjson). If it's right, update meh |
-| `it's made for a newer meh` | Update meh, or lower `api` |
-| `… need "api": 2` | Raise `api` in `plugin.json` to that number |
+| `it's made for a newer meh` | Update meh |
+| `<field> need "api": 11` | Raise `api` in `plugin.json` to that number |
+| `<field> is <new name> since "api": 11` | Use the new name. Part of the file still has the [older shape](#the-older-shape) |
 | `<name> didn't say in plugin.json that it does that` | Add the [scope](#scopes) that the call needs |
-| `only a click can do that` | Move the call to `actions`, and draw a button for it |
+| `only a click can do that` | Move the call to the `actions` of the panel, and draw a button for it |
 | `a click can send one message, or start one thread` | Put it all in one message, or ask for a second click |
 | `a click can post once` | Send it all in one `post`, or ask for a second click |
-| `it can't ask for that here` | That call is for another view. `its.get` is only for `settings` and a page of an account, and `project.threads` only for a page of a project |
+| `it can't ask for that here` | That call is for another view. `its.get` is only for `settings.render` and a page of an account, and `project.threads` only for a page of a project |
 | `a row has either thread or open, not both` | Leave one out |
 | `a page can't have buttons with an action, only a panel can` | Use `ui.link`, or a panel |
 | `a page of an account can't have a graph` | Use `ui.rows`. A row opens a thread too |

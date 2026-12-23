@@ -1,5 +1,6 @@
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use super::{Commands, spelling::account_once_saved};
+use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
+use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 const LONGEST: usize = 500;
@@ -27,7 +28,7 @@ pub struct Account {
 #[serde(deny_unknown_fields)]
 pub struct Who {
     url: String,
-    at: String,
+    pointer: String,
 }
 
 impl Who {
@@ -36,7 +37,7 @@ impl Who {
     }
 
     pub fn is_in<'a>(&self, answer: &'a Value) -> Option<&'a str> {
-        let who = answer.pointer(&self.at)?.as_str()?;
+        let who = answer.pointer(&self.pointer)?.as_str()?;
         Some(who).filter(|who| !who.trim().is_empty())
     }
 }
@@ -91,12 +92,12 @@ impl TryFrom<Said> for Account {
         {
             return Err(format!("account: {word:?} can't come before a token"));
         }
-        if let Some(Who { url, at: place }) = &who {
+        if let Some(Who { url, pointer }) = &who {
             let host = host_of(url).map_err(|why| at("who", why))?;
             if !hosts.contains_key(host) {
                 return refused("who isn't on one of its hosts");
             }
-            if !place.starts_with('/') || !is_plain(place) {
+            if !pointer.starts_with('/') || !is_plain(pointer) {
                 return refused("who needs a place in the answer, such as /login");
             }
         }
@@ -109,6 +110,40 @@ impl TryFrom<Said> for Account {
             hosts,
         })
     }
+}
+
+#[derive(Deserialize)]
+#[serde(try_from = "Map<String, Value>")]
+pub(super) struct WithCommands {
+    account: Account,
+    commands: Commands,
+}
+
+impl TryFrom<Map<String, Value>> for WithCommands {
+    type Error = serde_json::Error;
+
+    fn try_from(mut said: Map<String, Value>) -> Result<Self, serde_json::Error> {
+        let commands = said.remove("commands").map(serde_json::from_value);
+        Ok(Self {
+            commands: commands.transpose()?.unwrap_or_default(),
+            account: serde_json::from_value(said.into())?,
+        })
+    }
+}
+
+impl WithCommands {
+    pub(super) fn apart(self) -> (Account, Commands) {
+        (self.account, self.commands)
+    }
+}
+
+pub fn saved_with_a_sign_in<'de, D>(from: D) -> Result<Option<Account>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let saved = Option::<Value>::deserialize(from)?.map(account_once_saved);
+    let saved = saved.map(serde_json::from_value).transpose();
+    saved.map_err(D::Error::custom)
 }
 
 impl Account {
@@ -223,7 +258,6 @@ pub(super) fn is_public_host(host: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extension::Package;
     use serde_json::{Value, json};
 
     fn said() -> Value {
@@ -255,7 +289,7 @@ mod tests {
 
     #[test]
     fn it_says_who_you_are_where_its_token_may_go() {
-        let who = |url: &str, at: &str| with("who", json!({"url": url, "at": at}));
+        let who = |url: &str, at: &str| with("who", json!({"url": url, "pointer": at}));
         let it = who("https://acme.dev/user", "/user/login").unwrap();
         let who_is = |answer: &Value| it.who().unwrap().is_in(answer).map(str::to_owned);
         let dana = json!({"user": {"login": "dana"}});
@@ -282,7 +316,7 @@ mod tests {
             assert_eq!(name_in(word), None, "{word}");
         }
         assert!(!it.is_of_an_older_api());
-        let who = json!({"url": "https://acme.dev/user", "at": "/login"});
+        let who = json!({"url": "https://acme.dev/user", "pointer": "/login"});
         assert!(!with("who", who).unwrap().is_of_an_older_api());
         assert!(with("client", json!("")).unwrap().is_of_an_older_api());
     }
@@ -394,29 +428,6 @@ mod tests {
             ),
         ] {
             assert!(!with(field, value).unwrap().is_within(&had), "{field}");
-        }
-    }
-
-    #[test]
-    fn what_an_account_says_since_api_3_needs_it() {
-        let account = |also: Value| {
-            let mut account = json!({"authorize": "https://acme.dev/a",
-                "token": "https://acme.dev/t", "client": "1", "hosts": {"acme.dev": "Bearer"}});
-            let also = also.as_object().unwrap().clone();
-            account.as_object_mut().unwrap().extend(also);
-            account
-        };
-        let known = |api: u32, account: &Value| {
-            let its = json!({"api": api, "account": account, "settings": true});
-            let manifest = json!({"extensions": {"tools.meh": its}}).to_string();
-            Package::new(manifest, "").is_all_known()
-        };
-        let who = json!({"who": {"url": "https://acme.dev/user", "at": "/login"}});
-        let basic = json!({"hosts": {"acme.dev": "Basic x-access-token"}});
-        for account in [account(who), account(basic)] {
-            let why = known(2, &account).unwrap_err();
-            assert!(why.contains(r#""api": 3"#), "{why}");
-            assert_eq!(known(3, &account), Ok(()));
         }
     }
 }

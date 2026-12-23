@@ -760,6 +760,73 @@ pub mod tests {
         assert_eq!(Trial::resume(&home), None);
     }
 
+    fn everything_in(db: &Path) -> Vec<String> {
+        let db = Connection::open(db).unwrap();
+        let version: i64 = db
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        let mut all = vec![format!("version {version}")];
+        let tables = "SELECT name FROM sqlite_schema WHERE type = 'table'
+                      AND name NOT LIKE 'sqlite_%' AND sql NOT LIKE 'CREATE VIRTUAL%' ORDER BY name";
+        let mut tables = db.prepare(tables).unwrap();
+        let tables = tables.query_map([], |row| row.get::<_, String>(0)).unwrap();
+        for table in tables.map(Result::unwrap) {
+            let mut rows = db.prepare(&format!("SELECT * FROM {table}")).unwrap();
+            let columns = rows.column_count();
+            let mut rows = rows.query([]).unwrap();
+            while let Some(row) = rows.next().unwrap() {
+                let row: Vec<_> = (0..columns).map(|at| row.get_ref(at).unwrap()).collect();
+                all.push(format!("{table}: {row:?}"));
+            }
+        }
+        all
+    }
+
+    #[test]
+    fn going_back_from_the_new_shape_brings_back_each_database_by_itself() {
+        let old = r#"{"extensions": {"tools.meh": {"api": 3, "settings": true}}}"#;
+        let new = r#"{"extensions": {"tools.meh": {"api": 11, "settings": {}}}}"#;
+        let manifests = |shape: &str| {
+            let shape = shape.replace('\'', "''");
+            let gateway = format!(
+                "INSERT OR REPLACE INTO settings VALUES ('extension', 'own:acme', '{shape}');
+                 DELETE FROM packages;
+                 INSERT INTO packages VALUES ('mark of {}', '{shape}');
+                 INSERT OR REPLACE INTO secrets (name, value, since_ms)
+                     VALUES ('account/own:acme', '{shape}', 1);",
+                shape.len()
+            );
+            let threads = format!("INSERT OR REPLACE INTO settings VALUES ('tried', '{shape}');");
+            [(GATEWAY, gateway), (THREADS, threads)]
+        };
+        let opens = |name: &str, path: &Path| match name {
+            GATEWAY => drop(crate::gateway::OpenStore::open(path).unwrap()),
+            _ => drop(crate::store::Store::open(path).unwrap()),
+        };
+        for ((name, before), (_, after)) in manifests(old).into_iter().zip(manifests(new)) {
+            let home = home();
+            let path = home.0.join(name);
+            opens(name, &path);
+            let db = Connection::open(&path).unwrap();
+            db.execute_batch(&before).unwrap();
+            let steps: i64 = db
+                .pragma_query_value(None, "user_version", |row| row.get(0))
+                .unwrap();
+            db.pragma_update(None, "user_version", steps - 1).unwrap();
+            drop(db);
+            let was = everything_in(&path);
+
+            let (own, trial) = on_trial(&home);
+            opens(name, &path);
+            let db = Connection::open(&path).unwrap();
+            db.execute_batch(&after).unwrap();
+            drop(db);
+            assert_ne!(everything_in(&path), was, "{name}");
+            trial.give_up(&home, &own, "can't start").unwrap();
+            assert_eq!(everything_in(&path), was, "{name}");
+        }
+    }
+
     #[test]
     fn going_back_never_restores_what_an_earlier_build_of_that_number_kept() {
         let home = home();

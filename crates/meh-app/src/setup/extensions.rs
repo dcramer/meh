@@ -26,7 +26,10 @@ fn what_they_may(offers: &[OfferedExtension]) -> String {
         [_] => "It runs a program on your devices.",
         _ => "Each runs a program on your devices.",
     };
-    let on_the_device = offers.iter().filter(|offer| offer.on_device);
+    let on_the_device = offers.iter().filter(|offer| {
+        let ours = offer.ours();
+        ours.is_ok_and(|ours| ours.server.runs_on.is_some())
+    });
     let on_the_device: Vec<_> = on_the_device.map(|offer| offer.name.clone()).collect();
     match on_the_device.is_empty() {
         true => runs.to_owned(),
@@ -186,22 +189,23 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use std::prelude::v1::test;
 
     #[test]
     fn it_names_what_isnt_sandboxed() {
-        let offer = |name: &str, on_device| OfferedExtension {
+        let offer = |name: &str, runs_on: Option<&str>| OfferedExtension {
             name: name.to_owned(),
-            on_device,
+            ours: json!({"api": 11, "server": {"runs_on": runs_on}}),
             ..OfferedExtension::default()
         };
-        let (browser, phone) = (offer("Browser", false), offer("Phone", true));
+        let (browser, phone) = (offer("Browser", None), offer("Phone", Some("host")));
         assert_eq!(
             what_they_may(std::slice::from_ref(&browser)),
             "It runs a program on your devices."
         );
         assert_eq!(
-            what_they_may(&[browser, phone.clone(), offer("Tablet", true)]),
+            what_they_may(&[browser, phone.clone(), offer("Tablet", Some("host"))]),
             "Each runs a program on your devices. Apps in Phone and Tablet aren't sandboxed."
         );
         assert_eq!(

@@ -43,18 +43,18 @@ impl Described {
     }
 
     pub fn that_sign_in(&self) -> impl Iterator<Item = Harness> {
-        let all = self.0.iter().filter(|(_, its)| its.signs_in.is_some());
+        let all = self.0.iter().filter(|(_, its)| its.sign_in.is_some());
         all.map(|(of, _)| *of)
     }
 
     pub fn that_run_as_it_is(&self) -> impl Iterator<Item = Harness> {
-        let all = self.0.iter().filter(|(_, its)| its.keeps.is_some());
+        let all = self.0.iter().filter(|(_, its)| its.local.is_some());
         all.map(|(of, _)| *of)
     }
 
     pub fn made_for(&self) -> BTreeMap<Harness, Version> {
         let all = self.0.iter();
-        all.filter_map(|(of, its)| Some((*of, its.version.parse().ok()?)))
+        all.filter_map(|(of, its)| Some((*of, its.program.as_ref()?.version.parse().ok()?)))
             .collect()
     }
 }

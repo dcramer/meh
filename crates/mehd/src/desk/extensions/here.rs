@@ -49,7 +49,7 @@ pub struct Here {
 const SHIPPED: &str = "meh_";
 
 pub fn fits_here(ours: &Ours) -> bool {
-    let needs = ours.needs.as_ref();
+    let needs = ours.server.platform.as_ref();
     needs.is_none_or(|needs| needs.fits(std::env::consts::OS))
 }
 
@@ -100,7 +100,7 @@ impl Here {
     pub fn in_use(&self, state: &State) -> BTreeMap<String, Package> {
         let on = state.extensions.keys().filter_map(|id| {
             let (newest, ours) = kept(state, id)?;
-            let package = match ours.has_to_be_checked() {
+            let package = match ours.server.has_to_be_checked() {
                 true => self.record(state, id)?.package,
                 false => newest,
             };
@@ -194,7 +194,7 @@ impl Desk {
     fn unchecked(&self, state: &State) -> Vec<Wanted> {
         let wanted = state.extensions.keys().filter_map(|id| {
             let (package, ours) = kept(state, id)?;
-            ours.has_to_be_checked().then(|| Wanted {
+            ours.server.has_to_be_checked().then(|| Wanted {
                 id: id.clone(),
                 installation: state.installation(id),
                 mark: package.mark(),
@@ -252,7 +252,7 @@ impl Desk {
     pub async fn check_extension(&self, id: &str, again: bool) {
         let _only_one = self.0.here.one_at_a_time.lock().await;
         let state = self.state();
-        let kept = kept(&state, id).filter(|(_, ours)| ours.has_to_be_checked());
+        let kept = kept(&state, id).filter(|(_, ours)| ours.server.has_to_be_checked());
         let Some((package, ours)) = kept else {
             return;
         };

@@ -150,12 +150,13 @@ pub fn icon_of(state: &State, id: ExtensionId) -> String {
 }
 
 pub fn to_recommend(index: &Index, known: &OfferedExtensions) -> Vec<OfferedExtension> {
-    let could_run = |offer: &&OfferedExtension| match offer.needs.as_deref() {
-        None => true,
-        Some(needs) => Needs::named(needs).is_some_and(|needs| {
+    let could_run = |offer: &&OfferedExtension| {
+        let fits = |platform: Needs| {
             let mut devices = index.workers.values();
-            devices.any(|its| needs.fits(&its.system))
-        }),
+            devices.any(|its| platform.fits(&its.system))
+        };
+        let ours = offer.ours();
+        ours.is_ok_and(|ours| ours.server.platform.is_none_or(fits))
     };
     let is_new = |id: &&String| !index.state.extensions.contains_key(*id);
     let ids = known.recommended.iter().filter(is_new);
@@ -217,7 +218,7 @@ mod tests {
 
     fn with(all: &[(&str, Works, Check)]) -> Index {
         let mut index = Index::default();
-        let manifest = r#"{"extensions": {"tools.meh": {"api": 1, "checks": true}}}"#;
+        let manifest = r#"{"extensions": {"tools.meh": {"api": 11, "server": {"check": true}}}}"#;
         let mut kept = Kept::without_files(&Package::new(manifest, ""));
         kept.program = Some(Runs {
             name: "phone".to_owned(),
@@ -294,7 +295,7 @@ mod tests {
     fn whats_recommended_is_new_in_the_gateways_order_and_can_run_somewhere() {
         let offer = |id: &str, needs: Option<&str>| OfferedExtension {
             extension: id.to_owned(),
-            needs: needs.map(str::to_owned),
+            ours: serde_json::json!({"api": 11, "server": {"platform": needs}}),
             ..OfferedExtension::default()
         };
         let ids = ["own:web", "own:mac", "own:odd", PHONE, "own:gone"];

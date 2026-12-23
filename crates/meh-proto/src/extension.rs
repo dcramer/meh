@@ -1,4 +1,3 @@
-use crate::ui::View;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -21,10 +20,12 @@ mod program;
 mod provider;
 mod scopes;
 mod server;
+mod settings;
+mod spelling;
 
-pub use account::{Account, Who, name_in};
+pub use account::{Account, Who, name_in, saved_with_a_sign_in};
 pub(crate) use agent::may_be_an_agents;
-pub use agent::{Agent, Keeps, PROTOCOL, SignsIn};
+pub use agent::{Agent, Local, PROTOCOL, SignIn};
 pub use brings::{Brings, Tools};
 pub use check::{Answer, Checked, Fix, Lack, Works};
 pub use command::{Command, Commands, Download, FilledIn, Packed};
@@ -43,13 +44,19 @@ pub use panel::Panel;
 pub use program::{Program, Runs, Server, Service, in_root};
 pub use provider::{Api, Credit, Limits, Place, Provider};
 pub use scopes::{Reads, Scopes, scopes_in};
-pub use server::{FoundPrograms, Needed, Needs, PROGRAMS, lacking};
+pub use server::{AroundServer, FoundPrograms, Needed, Needs, PROGRAMS, RunsOn, lacking};
+pub use settings::{Exports, Settings};
+
+use account::WithCommands;
+use spelling::{Manifest, Spelled};
+pub use spelling::{ONE_SHAPE, as_written};
 
 pub const MANIFEST: &str = "plugin.json";
 pub const CODE: &str = "tools.meh/main.ts";
 pub const TYPES: &str = "tools.meh/meh.d.ts";
 pub const SERVERS: &str = "mcp.json";
-pub const API: u32 = 10;
+pub const API: u32 = 11;
+const FOR_A_NEWER_MEH: &str = "it's made for a newer meh";
 
 const SINCE_ACCOUNTS: u32 = 2;
 const SINCE_WHO: u32 = 3;
@@ -66,31 +73,22 @@ const SINCE_NAMED_PROVIDERS: u32 = 9;
 const SINCE_ACCOUNTS_OF_AGENTS: u32 = 9;
 const SINCE_PLANS_IN_SANDBOXES: u32 = 10;
 const SINCE_FILES: u32 = 10;
-const FOR_OLDER: &str = "tags";
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(from = "Said")]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Ours {
     pub api: u32,
+    pub scopes: Scopes,
     pub panel: Option<Panel>,
     pub page: Option<Page>,
-    pub screens: Option<Panel>,
-    pub opens: Option<String>,
-    pub scopes: Scopes,
-    pub needs: Option<Needs>,
-    pub programs: Vec<Needed>,
-    pub checks: bool,
+    pub settings: Option<Settings>,
+    pub server: AroundServer,
     pub account: Option<Account>,
-    pub settings: bool,
-    pub settings_writes: bool,
-    pub sends_threads: bool,
     pub commands: Commands,
-    pub on_device: bool,
     pub agent: Option<Agent>,
     pub provider: Option<Provider>,
     is_named: bool,
-    shown_as: Panel,
-    others: BTreeMap<String, Value>,
+    shown_as: Named,
+    mistake: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -101,132 +99,122 @@ struct Said {
     #[serde(default)]
     icon: Option<String>,
     #[serde(default)]
+    scopes: Scopes,
+    #[serde(default)]
     panel: Option<Panel>,
     #[serde(default)]
     page: Option<Page>,
     #[serde(default)]
-    screens: Option<Panel>,
+    settings: Option<Settings>,
     #[serde(default)]
-    opens: Option<String>,
-    #[serde(default, alias = "may")]
-    scopes: Scopes,
+    server: AroundServer,
     #[serde(default)]
-    needs: Option<Needs>,
-    #[serde(default)]
-    programs: Vec<Needed>,
-    #[serde(default)]
-    checks: bool,
-    #[serde(default)]
-    account: Option<Account>,
-    #[serde(default)]
-    settings: bool,
-    #[serde(default)]
-    settings_writes: bool,
-    #[serde(default)]
-    sends_threads: bool,
-    #[serde(default)]
-    commands: Commands,
-    #[serde(default)]
-    on_device: bool,
+    account: Option<WithCommands>,
     #[serde(default)]
     agent: Option<Agent>,
     #[serde(default)]
     provider: Option<Provider>,
+    #[serde(default, rename = "display")]
+    _display: Value,
     #[serde(flatten)]
     others: BTreeMap<String, Value>,
 }
 
-impl From<Said> for Ours {
-    fn from(said: Said) -> Self {
-        let Said {
-            api,
-            name,
-            icon,
-            panel,
-            page,
-            screens,
-            opens,
-            scopes,
-            needs,
-            programs,
-            checks,
-            account,
-            settings,
-            settings_writes,
-            sends_threads,
-            commands,
-            on_device,
-            agent,
-            provider,
-            others,
-        } = said;
-        let is_named = name.is_some() || icon.is_some();
-        let top = Panel {
-            name: name.unwrap_or_default(),
-            icon: icon.unwrap_or_default(),
-            ..Panel::default()
-        };
-        let called = |its: Panel| Panel {
-            name: Some(its.name)
-                .filter(|it| !it.is_empty())
-                .unwrap_or(top.name.clone()),
-            icon: Some(its.icon)
-                .filter(|it| !it.is_empty())
-                .unwrap_or(top.icon.clone()),
-            draws: its.draws,
-        };
-        let page_of = page.as_ref().map(|page| page.of);
-        let page = page.map(|Page { name, icon, .. }| Panel {
-            name,
-            icon,
-            ..Panel::default()
-        });
-        let [panel, page, screens] = [panel, page, screens].map(|it| it.map(called));
-        let part = panel.as_ref().or(page.as_ref()).or(screens.as_ref());
-        let or_its = |own: &String, its: fn(&Panel) -> &String| match (own.is_empty(), part) {
-            (true, Some(part)) => its(part).clone(),
-            _ => own.clone(),
-        };
-        let shown_as = Panel {
-            name: or_its(&top.name, |its| &its.name),
-            icon: or_its(&top.icon, |its| &its.icon),
-            ..Panel::default()
-        };
-        let page = page
-            .zip(page_of)
-            .map(|(Panel { name, icon, .. }, of)| Page { name, icon, of });
-        Self {
-            shown_as,
-            api,
-            panel,
-            page,
-            screens,
-            opens,
-            scopes,
-            needs,
-            programs,
-            checks,
-            account,
-            settings,
-            settings_writes,
-            sends_threads,
-            commands,
-            on_device,
-            agent,
-            provider,
-            is_named,
-            others,
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Named {
+    pub name: String,
+    pub icon: String,
+}
+
+impl Named {
+    fn or(&mut self, other: &Self) {
+        for (its, others) in [(&mut self.name, &other.name), (&mut self.icon, &other.icon)] {
+            if its.is_empty() {
+                its.clone_from(others);
+            }
         }
     }
 }
 
+impl TryFrom<Spelled> for Ours {
+    type Error = String;
+
+    fn try_from(Spelled { ours, mistake }: Spelled) -> Result<Self, String> {
+        let is_newer = ours["api"].as_u64() > Some(API.into());
+        let said = serde_json::from_value(ours);
+        let Said {
+            api,
+            name,
+            icon,
+            scopes,
+            mut panel,
+            mut page,
+            settings,
+            mut server,
+            account,
+            agent,
+            provider,
+            _display,
+            others,
+        } = said.map_err(|error| match is_newer {
+            true => FOR_A_NEWER_MEH.to_owned(),
+            false => format!("{MANIFEST} can't be read: {error}"),
+        })?;
+        let is_named = name.is_some() || icon.is_some();
+        let mut shown_as = Named {
+            name: name.unwrap_or_default(),
+            icon: icon.unwrap_or_default(),
+        };
+        let parts = [
+            panel.as_mut().map(|its| &mut its.named),
+            page.as_mut().map(|its| &mut its.named),
+            server.screens.as_mut(),
+        ];
+        let mut first = None;
+        for part in parts.into_iter().flatten() {
+            part.or(&shown_as);
+            first.get_or_insert_with(|| part.clone());
+        }
+        shown_as.or(&first.unwrap_or_default());
+        let unknown = others.into_keys().next().map(|field| {
+            format!("{MANIFEST}: this meh doesn't know {field}. Check its name, or update meh")
+        });
+        let (account, commands) = account.map(WithCommands::apart).unzip();
+        Ok(Self {
+            api,
+            scopes,
+            panel,
+            page,
+            settings,
+            server,
+            account,
+            commands: commands.unwrap_or_default(),
+            agent,
+            provider,
+            is_named,
+            shown_as,
+            mistake: mistake.or(unknown),
+        })
+    }
+}
+
 impl Ours {
-    pub fn shown_as(&self) -> &Panel {
+    pub fn read(block: Value) -> Result<Self, String> {
+        spelling::read_block(block)?.try_into()
+    }
+
+    pub fn shown_as(&self) -> &Named {
         &self.shown_as
     }
 
-    pub fn tab(&self) -> &Panel {
-        self.panel.as_ref().unwrap_or(&self.shown_as)
+    pub fn tab(&self) -> &Named {
+        let panel = self.panel.as_ref();
+        panel.map_or(&self.shown_as, |panel| &panel.named)
+    }
+
+    pub fn is_in_the_old_shape(&self) -> bool {
+        self.api < ONE_SHAPE
     }
 
     fn page_of(&self, of: PageOf) -> Option<&Page> {
@@ -242,11 +230,15 @@ impl Ours {
     }
 
     pub fn reads_its_account(&self) -> bool {
-        self.settings || self.page_of_its_account().is_some()
+        self.settings.is_some() || self.page_of_its_account().is_some()
     }
 
-    pub fn has_to_be_checked(&self) -> bool {
-        self.checks || !self.programs.is_empty()
+    pub fn settings_write(&self) -> bool {
+        self.settings.is_some_and(|settings| settings.writes)
+    }
+
+    pub fn exports_threads(&self) -> bool {
+        self.settings.is_some_and(|its| its.exports.is_some())
     }
 
     fn kinds_of_api(&self) -> impl Iterator<Item = Api> {
@@ -262,122 +254,113 @@ impl Ours {
         let all = [
             ("panel", self.panel.is_some()),
             ("page", self.page.is_some()),
-            ("settings", self.settings),
+            ("settings", self.settings.is_some()),
         ];
         let there = all.into_iter().filter(|(_, is_there)| *is_there);
         there.map(|(name, _)| name).collect()
     }
 
     fn needs_code(&self) -> bool {
-        !self.drawn_parts().is_empty() || (self.screens.is_none() && !self.is_named)
+        !self.drawn_parts().is_empty() || (self.server.screens.is_none() && !self.is_named)
     }
 
     pub fn may_show(&self, files: &[&str]) -> Result<(), String> {
         if !files.is_empty() && self.api < SINCE_FILES {
             return Err(needs_api("ui.file and saves", SINCE_FILES));
         }
-        match files.iter().find(|path| !self.scopes.read.has(path)) {
-            Some(path) => Err(format!(
-                "{MANIFEST}: scopes doesn't have {path} under read, so it can't be shown or saved"
-            )),
-            None => Ok(()),
-        }
+        self.scopes.may_show(files)
+    }
+
+    fn since(&self) -> Vec<(&'static str, u32)> {
+        let agent = |is: fn(&Agent) -> bool| self.agent.as_ref().is_some_and(is);
+        let provider = |is: fn(&Provider) -> bool| self.provider.as_ref().is_some_and(is);
+        let account = self.account.as_ref();
+        let has_an_account = self.is_named || account.is_some() || self.settings.is_some();
+        let newest_kind = self.kinds_of_api().map(Api::since).max();
+        let all = [
+            (
+                has_an_account,
+                "account, settings, sends_threads, name and icon",
+                SINCE_ACCOUNTS,
+            ),
+            (
+                account.is_some_and(|its| !its.is_of_an_older_api()),
+                "who, and Basic with a name,",
+                SINCE_WHO,
+            ),
+            (!self.commands.is_empty(), "commands", SINCE_COMMANDS),
+            (self.settings_write(), "settings_writes", SINCE_WRITES),
+            (
+                self.page_of_its_account().is_some(),
+                "a page of an account",
+                SINCE_ACCOUNT_PAGES,
+            ),
+            (self.server.runs_on.is_some(), "on_device", SINCE_ON_DEVICE),
+            (self.agent.is_some(), "agent", SINCE_AGENTS),
+            (self.provider.is_some(), "provider", SINCE_AGENTS),
+            (
+                provider(Provider::is_a_plan),
+                "a provider with limits or a session",
+                SINCE_PLANS_OF_PROVIDERS,
+            ),
+            (
+                provider(Provider::is_called_its_own),
+                "a provider with a name or an icon",
+                SINCE_NAMED_PROVIDERS,
+            ),
+            (
+                newest_kind.is_some(),
+                "one of its kinds of API",
+                newest_kind.unwrap_or_default(),
+            ),
+            (!self.server.requires.is_empty(), "programs", SINCE_PROGRAMS),
+            (
+                agent(Agent::needs_a_newer_api),
+                "an agent that signs in, or speaks protocol 2,",
+                SINCE_ACCOUNTS_OF_AGENTS,
+            ),
+            (
+                agent(Agent::signs_in_for_sandboxes),
+                "for_sandboxes",
+                SINCE_PLANS_IN_SANDBOXES,
+            ),
+            (
+                agent(Agent::has_an_adapter),
+                "an agent with an adapter",
+                SINCE_ADDED_AGENTS,
+            ),
+        ];
+        let there = all.into_iter().filter(|(is_there, ..)| *is_there);
+        there.map(|(_, what, since)| (what, since)).collect()
     }
 
     fn is_all_known(&self) -> Result<(), String> {
         if self.api > API {
-            return Err("it's made for a newer meh".to_owned());
+            return Err(FOR_A_NEWER_MEH.to_owned());
         }
-        let is_newer = self.is_named || self.account.is_some() || self.settings;
-        if self.api < SINCE_ACCOUNTS && (is_newer || self.sends_threads) {
-            let what = "account, settings, sends_threads, name and icon";
-            return Err(needs_api(what, SINCE_ACCOUNTS));
+        let mut all = self.since().into_iter();
+        if let Some((what, since)) = all.find(|(_, since)| self.api < *since) {
+            return Err(needs_api(what, since));
         }
-        let mut account = self.account.iter();
-        if self.api < SINCE_WHO && !account.all(Account::is_of_an_older_api) {
-            return Err(needs_api("who, and Basic with a name,", SINCE_WHO));
+        if let Some(mistake) = &self.mistake {
+            return Err(mistake.clone());
         }
-        if self.api < SINCE_COMMANDS && !self.commands.is_empty() {
-            return Err(needs_api("commands", SINCE_COMMANDS));
-        }
-        if self.api < SINCE_WRITES && self.settings_writes {
-            return Err(needs_api("settings_writes", SINCE_WRITES));
-        }
-        if self.api < SINCE_ACCOUNT_PAGES && self.page_of_its_account().is_some() {
-            return Err(needs_api("a page of an account", SINCE_ACCOUNT_PAGES));
-        }
-        if self.api < SINCE_ON_DEVICE && self.on_device {
-            return Err(needs_api("on_device", SINCE_ON_DEVICE));
-        }
-        if self.api < SINCE_AGENTS && self.agent.is_some() {
-            return Err(needs_api("agent", SINCE_AGENTS));
-        }
-        if self.api < SINCE_AGENTS && self.provider.is_some() {
-            return Err(needs_api("provider", SINCE_AGENTS));
-        }
-        let has_a_plan = self.provider.as_ref().is_some_and(Provider::is_a_plan);
-        if self.api < SINCE_PLANS_OF_PROVIDERS && has_a_plan {
-            let what = "a provider with limits or a session";
-            return Err(needs_api(what, SINCE_PLANS_OF_PROVIDERS));
-        }
-        let mut provider = self.provider.iter();
-        if self.api < SINCE_NAMED_PROVIDERS && provider.any(Provider::is_called_its_own) {
-            let what = "a provider with a name or an icon";
-            return Err(needs_api(what, SINCE_NAMED_PROVIDERS));
-        }
-        if let Some(newer) = self.kinds_of_api().map(Api::since).max()
-            && self.api < newer
-        {
-            return Err(needs_api("one of its kinds of API", newer));
-        }
-        if self.api < SINCE_PROGRAMS && !self.programs.is_empty() {
-            return Err(needs_api("programs", SINCE_PROGRAMS));
-        }
-        let has_an_adapter = self.agent.as_ref().is_some_and(Agent::has_an_adapter);
-        let mut agent = self.agent.iter();
-        if self.api < SINCE_ACCOUNTS_OF_AGENTS && agent.any(Agent::needs_a_newer_api) {
-            let what = "an agent that signs in, or speaks protocol 2,";
-            return Err(needs_api(what, SINCE_ACCOUNTS_OF_AGENTS));
-        }
-        let mut agent = self.agent.iter();
-        if self.api < SINCE_PLANS_IN_SANDBOXES && agent.any(Agent::signs_in_for_sandboxes) {
-            return Err(needs_api("for_sandboxes", SINCE_PLANS_IN_SANDBOXES));
-        }
-        if self.api < SINCE_ADDED_AGENTS && has_an_adapter {
-            return Err(needs_api("an agent with an adapter", SINCE_ADDED_AGENTS));
-        }
-        server::are_fine(&self.programs).map_err(|why| format!("{MANIFEST}: {why}"))?;
-        let agent = self.agent.as_ref().map_or(Ok(()), Agent::is_all_known);
-        agent.map_err(|why| format!("{MANIFEST}: agent: {why}"))?;
-        command::are_named(&self.commands).map_err(|why| format!("{MANIFEST}: {why}"))?;
-        if !self.commands.is_empty() && self.account.is_none() {
-            return Err(format!("{MANIFEST}: commands need an account"));
-        }
-        if self.settings && self.account.is_none() {
+        let has_an_account = self.account.is_some();
+        if self.settings.is_some() && !has_an_account {
             return Err(format!("{MANIFEST}: settings needs an account"));
         }
-        if self.page_of_its_account().is_some() && self.account.is_none() {
+        if self.page_of_its_account().is_some() && !has_an_account {
             return Err(format!("{MANIFEST}: a page of an account needs an account"));
         }
-        if self.settings_writes && !self.settings {
-            return Err(format!("{MANIFEST}: settings_writes needs settings"));
-        }
-        if self.sends_threads && !self.settings {
-            return Err(format!("{MANIFEST}: sends_threads needs settings"));
-        }
-        let mut draws = self.panel.iter().flat_map(|panel| &panel.draws);
-        if let Some(odd) = draws.find(|kind| !View::has_a_kind(kind)) {
-            return Err(format!(
-                "{MANIFEST}: panel: draws has {odd}, which isn't something a panel can return. \
-                 Name it as ui does, such as graph or table"
-            ));
-        }
-        match self.others.keys().find(|field| *field != FOR_OLDER) {
-            Some(field) => Err(format!(
-                "{MANIFEST}: this meh doesn't know {field}. Check its name, or update meh"
-            )),
-            None => Ok(()),
-        }
+        let parts = [
+            self.panel.as_ref().map_or(Ok(()), Panel::is_all_known),
+            self.server.is_all_known(),
+            command::are_named(&self.commands),
+            self.agent.as_ref().map_or(Ok(()), Agent::is_all_known),
+        ];
+        let is_known = parts.into_iter().collect::<Result<Vec<_>, _>>();
+        is_known.map_err(|why| format!("{MANIFEST}: {why}"))?;
+        Ok(())
     }
 }
 
@@ -386,18 +369,7 @@ fn needs_api(what: &str, since: u32) -> String {
 }
 
 pub fn ours_in(manifest: &str) -> Result<Ours, String> {
-    #[derive(Deserialize)]
-    struct Clients {
-        #[serde(rename = "tools.meh")]
-        meh: Ours,
-    }
-    #[derive(Deserialize)]
-    struct Manifest {
-        extensions: Clients,
-    }
-    let it: Manifest = serde_json::from_str(manifest)
-        .map_err(|error| format!("{MANIFEST} can't be read: {error}"))?;
-    Ok(it.extensions.meh)
+    Manifest::read(manifest)?.said.try_into()
 }
 
 #[cfg(test)]
@@ -405,23 +377,12 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    #[test]
-    fn a_new_one_is_refused_for_a_field_that_a_kept_one_may_have() {
-        let package = |its: Value| {
-            let manifest = json!({"homepage": "", "extensions": {"tools.meh": its, "other": {}}});
-            Package::new(manifest.to_string(), "")
-        };
-        let known = package(json!({"api": 1, "may": {}, "tags": ["ready"], "checks": true}));
-        assert_eq!(known.is_all_known(), Ok(()));
-        let typo = package(json!({"api": 1, "pannel": {"name": "Toy", "icon": "box"}}));
-        assert!(typo.is_all_known().unwrap_err().contains("pannel"));
-        assert!(ours_in(&typo.manifest).is_ok(), "one kept since before");
-        let newer = package(json!({"api": API + 1, "microphone": true}));
-        let why = "it's made for a newer meh".to_owned();
-        assert_eq!(newer.is_all_known(), Err(why));
+    fn account() -> Value {
+        json!({"authorize": "https://acme.dev/a", "token": "https://acme.dev/t",
+            "client": "1", "hosts": {"mcp.acme.dev": "Bearer"}})
     }
 
-    fn sentry(its: &Value, url: &str) -> Package {
+    fn with_a_server(its: &Value, url: &str) -> Package {
         let manifest = json!({"extensions": {"tools.meh": its}});
         let server = json!({"mcpServers": {"sentry": {"type": "http", "url": url}}});
         let mut it = Package::new(manifest.to_string(), "");
@@ -431,109 +392,108 @@ mod tests {
     }
 
     #[test]
-    fn one_with_an_account_or_a_service_says_that_it_needs_a_newer_meh() {
-        let account = json!({"authorize": "https://acme.dev/a", "token": "https://acme.dev/t",
-            "client": "1", "hosts": {"mcp.acme.dev": "Bearer"}});
-        let its = json!({"api": 2, "name": "Acme", "icon": "acme", "account": account});
+    fn a_field_that_this_meh_doesnt_know_is_named() {
+        let package = |its: Value| {
+            let manifest = json!({"homepage": "", "extensions": {"tools.meh": its, "other": {}}});
+            Package::new(manifest.to_string(), "")
+        };
+        let known = package(json!({"api": API, "scopes": {}, "server": {"check": true}}));
+        assert_eq!(known.is_all_known(), Ok(()));
+        for (typo, its) in [
+            ("pannel", json!({"pannel": {"name": "Toy", "icon": "box"}})),
+            ("glances", json!({"panel": {"glances": true}})),
+            ("write", json!({"settings": {"write": true}})),
+            ("tags", json!({"tags": ["ready"]})),
+        ] {
+            let mut its = its;
+            its["api"] = json!(API);
+            let why = package(its).is_all_known().unwrap_err();
+            assert!(why.contains(typo), "{typo}: {why}");
+        }
+        for newer in [
+            json!({"microphone": true}),
+            json!({"server": {"timeout": 3}}),
+            json!({"scopes": {"microphone": true}}),
+        ] {
+            let mut newer = newer;
+            newer["api"] = json!(API + 1);
+            let why = "it's made for a newer meh".to_owned();
+            assert_eq!(package(newer).is_all_known(), Err(why));
+        }
+    }
+
+    #[test]
+    fn an_account_can_be_only_for_a_service() {
+        let its = json!({"api": API, "name": "Acme", "icon": "acme", "account": account()});
         let at = "https://mcp.acme.dev/mcp";
-        let it = sentry(&its, at);
-        assert_eq!(it.is_all_known(), Ok(()));
+        let it = with_a_server(&its, at);
+        assert_eq!(it.can_be_yours(), Ok(()));
         let ours = ours_in(&it.manifest).unwrap();
         assert_eq!((&*ours.shown_as().name, ours.needs_code()), ("Acme", false));
         let kept = Kept::without_files(&it);
         assert_eq!(kept.service.as_ref().unwrap().url, at);
         assert!(kept.account().is_some());
 
-        let elsewhere = sentry(&its, "https://mcp.other.dev/mcp");
+        let elsewhere = with_a_server(&its, "https://mcp.other.dev/mcp");
         assert_eq!(elsewhere.is_all_known(), Ok(()));
-        let with_a_key = sentry(&its, "https://mcp.acme.dev/mcp?key=1");
-        assert!(
-            with_a_key
-                .is_all_known()
-                .unwrap_err()
-                .contains("without a ?")
-        );
+        let with_a_key = with_a_server(&its, "https://mcp.acme.dev/mcp?key=1");
+        let why = with_a_key.is_all_known().unwrap_err();
+        assert!(why.contains("without a ?"), "{why}");
         let mut without = it;
         without.files.clear();
         let why = without.can_be_yours().unwrap_err();
         assert!(why.contains("nothing uses it"), "{why}");
-
-        let mut older = its.clone();
-        older["api"] = json!(1);
-        for its in [older, json!({"api": 1})] {
-            let why = sentry(&its, at).is_all_known().unwrap_err();
-            assert!(why.contains(r#""api": 2"#), "{why}");
-        }
         let mut nobody = its;
         nobody["account"]["client"] = json!("");
-        let why = sentry(&nobody, at).is_all_known().unwrap_err();
+        let why = with_a_server(&nobody, at).is_all_known().unwrap_err();
         assert!(why.contains("client is empty"), "{why}");
     }
 
     #[test]
-    fn settings_use_an_account_and_only_they_say_where_threads_go() {
-        let account = json!({"authorize": "https://acme.dev/a", "token": "https://acme.dev/t",
-            "client": "1", "hosts": {"acme.dev": "Bearer"}});
-        let known = |api: u32, account: &Value, settings: bool, sends_threads: bool| {
-            let its = json!({"api": api, "account": account, "settings": settings,
-                "sends_threads": sends_threads});
-            let manifest = json!({"extensions": {"tools.meh": its}}).to_string();
-            assert!(!settings || ours_in(&manifest).unwrap().needs_code());
-            Package::new(manifest, "").can_be_yours()
+    fn settings_use_an_account_and_say_if_they_write_and_where_threads_go() {
+        let its = |settings: Value| {
+            let its = json!({"api": API, "account": account(), "settings": settings});
+            Package::new(json!({"extensions": {"tools.meh": its}}).to_string(), "")
         };
-        assert_eq!(known(2, &account, true, false), Ok(()));
-        assert_eq!(known(2, &account, true, true), Ok(()));
-        for (it, why) in [
-            (known(2, &account, false, false), "nothing uses it"),
-            (known(2, &Value::Null, true, false), "needs an account"),
-            (known(2, &account, false, true), "needs settings"),
-            (known(1, &Value::Null, true, false), r#""api": 2"#),
+        for (settings, writes, exports) in [
+            (json!({}), false, false),
+            (json!({"writes": true}), true, false),
+            (json!({"exports": "sentry"}), false, true),
         ] {
-            let said = it.unwrap_err();
-            assert!(said.contains(why), "{said}");
-        }
-    }
-
-    #[test]
-    fn settings_that_write_need_settings_and_an_older_meh_gets_them_without() {
-        let account = json!({"authorize": "https://acme.dev/a", "token": "https://acme.dev/t",
-            "client": "1", "hosts": {"acme.dev": "Bearer"}});
-        let its = |api: u32, settings: bool| {
-            let its = json!({"api": api, "account": account, "settings": settings,
-                "settings_writes": true});
-            let manifest = json!({"extensions": {"tools.meh": its}}).to_string();
-            Package::new(manifest, "")
-        };
-        assert_eq!(its(3, true).can_be_yours(), Ok(()));
-        for (it, why) in [
-            (its(2, true), r#""api": 3"#),
-            (its(3, false), "needs settings"),
-        ] {
-            let said = it.is_all_known().unwrap_err();
-            assert!(
-                said.contains("settings_writes") && said.contains(why),
-                "{said}"
+            let its = its(settings);
+            assert_eq!(its.can_be_yours(), Ok(()));
+            let ours = ours_in(&its.manifest).unwrap();
+            assert!(ours.needs_code());
+            assert_eq!(
+                (ours.settings_write(), ours.exports_threads()),
+                (writes, exports)
             );
         }
-        let kept = Kept::without_files(&its(3, true)).with_files_of(&its(3, true));
-        let older = kept.as_known_to(2).unwrap();
-        assert!(older.has_settings() && !ours_in(&older.manifest).unwrap().settings_writes);
+        let alone = its(Value::Null).can_be_yours().unwrap_err();
+        assert!(alone.contains("nothing uses it"), "{alone}");
+        for odd in [json!(true), json!({"exports": "smoke"})] {
+            assert!(its(odd.clone()).is_all_known().is_err(), "{odd}");
+        }
+        let manifest = json!({"extensions": {"tools.meh": {"api": API, "settings": {}}}});
+        let why = Package::new(manifest.to_string(), "").is_all_known();
+        assert!(why.unwrap_err().contains("needs an account"));
     }
 
     #[test]
     fn a_name_and_an_icon_are_said_once() {
-        let its = json!({"api": 2, "name": "Toy", "icon": "box", "panel": {},
-            "screens": {"name": "Live"}});
+        let its = json!({"api": API, "name": "Toy", "icon": "box", "panel": {},
+            "server": {"screens": {"name": "Live"}}});
         let manifest = json!({"extensions": {"tools.meh": its}}).to_string();
         let ours = ours_in(&manifest).unwrap();
-        let panel = |name: &str| {
-            Some(Panel {
-                name: name.into(),
-                icon: "box".into(),
-                ..Panel::default()
-            })
+        let named = |name: &str| Named {
+            name: name.into(),
+            icon: "box".into(),
         };
-        assert_eq!((ours.panel, ours.screens), (panel("Toy"), panel("Live")));
+        let panel = ours.panel.map(|panel| panel.named);
+        assert_eq!(
+            (panel, ours.server.screens),
+            (Some(named("Toy")), Some(named("Live")))
+        );
     }
 
     #[test]
@@ -544,12 +504,12 @@ mod tests {
             [ours.shown_as(), ours.tab()].map(|it| format!("{} {}", it.name, it.icon))
         };
         let page = json!({"name": "Issues", "icon": "bug"});
-        let its = json!({"api": 2, "name": "Sentry", "icon": "sentry", "page": page});
+        let its = json!({"api": API, "name": "Sentry", "icon": "sentry", "page": page});
         assert_eq!(shown(its), ["Sentry sentry", "Sentry sentry"]);
-        let its = json!({"api": 2, "name": "Sentry", "panel": page});
+        let its = json!({"api": API, "name": "Sentry", "panel": page});
         assert_eq!(shown(its), ["Sentry bug", "Issues bug"]);
         assert_eq!(
-            shown(json!({"api": 1, "page": page})),
+            shown(json!({"api": API, "page": page})),
             ["Issues bug", "Issues bug"]
         );
     }

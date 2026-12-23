@@ -198,7 +198,7 @@ mod tests {
     #[test]
     fn it_asks_once_and_only_for_a_program_that_would_run() {
         let manifest = json!({"name": "toy", "extensions": {"tools.meh": {
-            "api": 1, "panel": {"name": "Toy", "icon": "box"},
+            "api": 11, "panel": {"name": "Toy", "icon": "box"},
         }}});
         let mut package = Package::new(manifest.to_string(), "");
         let tried = |package: &Package, problem: Option<&str>| BeingTried {

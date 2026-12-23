@@ -68,62 +68,62 @@ impl Api {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "SaidPlace")]
 pub struct Place {
-    at: String,
-    sends: BTreeMap<String, String>,
+    url: String,
+    headers: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SaidPlace {
-    at: String,
+    url: String,
     #[serde(default)]
-    sends: Option<BTreeMap<String, String>>,
+    headers: Option<BTreeMap<String, String>>,
 }
 
 impl TryFrom<SaidPlace> for Place {
     type Error = String;
 
-    fn try_from(SaidPlace { at, sends }: SaidPlace) -> Result<Self, String> {
-        let refused = |why: &str| Err(format!("provider: {at} {why}"));
-        if let Err(why) = host_of(&at) {
+    fn try_from(SaidPlace { url, headers }: SaidPlace) -> Result<Self, String> {
+        let refused = |why: &str| Err(format!("provider: {url} {why}"));
+        if let Err(why) = host_of(&url) {
             return refused(&why);
         }
-        if !path_of(&at).split('/').skip(1).all(is_a_step) {
+        if !path_of(&url).split('/').skip(1).all(is_a_step) {
             return refused("needs a plain path, without a / at its end");
         }
-        let sends = sends.unwrap_or_else(as_a_bearer);
-        if sends.len() > MOST_HEADERS || !sends.values().any(|value| value.contains(KEY)) {
+        let headers = headers.unwrap_or_else(as_a_bearer);
+        if headers.len() > MOST_HEADERS || !headers.values().any(|value| value.contains(KEY)) {
             return refused("needs 1 to 8 headers, and one with ${KEY}");
         }
-        if let Some(name) = sends.keys().find(|name| !is_a_header(name)) {
+        if let Some(name) = headers.keys().find(|name| !is_a_header(name)) {
             return refused(&format!("can't be sent {name}"));
         }
-        if let Some(value) = sends.values().find(|value| !is_a_value(value)) {
+        if let Some(value) = headers.values().find(|value| !is_a_value(value)) {
             return refused(&format!("can't be sent {value:?}"));
         }
-        Ok(Self { at, sends })
+        Ok(Self { url, headers })
     }
 }
 
 impl Place {
-    pub fn at(&self) -> &str {
-        &self.at
+    pub fn url(&self) -> &str {
+        &self.url
     }
 
     pub fn host(&self) -> &str {
-        host_of(&self.at).unwrap_or_default()
+        host_of(&self.url).unwrap_or_default()
     }
 
     pub fn path(&self) -> &str {
-        path_of(&self.at)
+        path_of(&self.url)
     }
 
     pub fn over_https(&self) -> String {
         format!("https://{}{}", self.host(), self.path())
     }
 
-    pub fn sends<'a>(&'a self, key: &'a str) -> impl Iterator<Item = (&'a str, String)> {
-        let all = self.sends.iter();
+    pub fn headers_with<'a>(&'a self, key: &'a str) -> impl Iterator<Item = (&'a str, String)> {
+        let all = self.headers.iter();
         all.map(move |(name, value)| (name.as_str(), value.replace(KEY, key)))
     }
 }
@@ -138,9 +138,9 @@ pub struct Credit {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SaidCredit {
-    at: String,
+    url: String,
     #[serde(default)]
-    sends: Option<BTreeMap<String, String>>,
+    headers: Option<BTreeMap<String, String>>,
     left: String,
     #[serde(rename = "in")]
     currency: String,
@@ -151,8 +151,8 @@ impl TryFrom<SaidCredit> for Credit {
 
     fn try_from(said: SaidCredit) -> Result<Self, String> {
         let SaidCredit {
-            at,
-            sends,
+            url,
+            headers,
             left,
             currency,
         } = said;
@@ -162,7 +162,7 @@ impl TryFrom<SaidCredit> for Credit {
         if currency != "usd" {
             return Err("provider: credit can only be in usd".to_owned());
         }
-        let place = SaidPlace { at, sends }.try_into()?;
+        let place = SaidPlace { url, headers }.try_into()?;
         Ok(Self { place, left })
     }
 }
@@ -179,9 +179,9 @@ pub struct Limits {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SaidLimits {
-    at: String,
+    url: String,
     #[serde(default)]
-    sends: Option<BTreeMap<String, String>>,
+    headers: Option<BTreeMap<String, String>>,
     windows: BTreeMap<String, String>,
     used: String,
     resets: String,
@@ -192,8 +192,8 @@ impl TryFrom<SaidLimits> for Limits {
 
     fn try_from(said: SaidLimits) -> Result<Self, String> {
         let SaidLimits {
-            at,
-            sends,
+            url,
+            headers,
             windows,
             used,
             resets,
@@ -209,7 +209,7 @@ impl TryFrom<SaidLimits> for Limits {
         {
             return Err("provider: limits needs places in the answer, such as /used".to_owned());
         }
-        let place = SaidPlace { at, sends }.try_into()?;
+        let place = SaidPlace { url, headers }.try_into()?;
         Ok(Self {
             place,
             windows,
@@ -230,7 +230,7 @@ pub struct Provider {
     pub credit: Option<Credit>,
     pub add_credit: Option<String>,
     pub limits: Option<Limits>,
-    pub session: Option<String>,
+    pub session_header: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -250,7 +250,7 @@ struct Said {
     #[serde(default)]
     limits: Option<Limits>,
     #[serde(default)]
-    session: Option<String>,
+    session_header: Option<String>,
 }
 
 impl TryFrom<Said> for Provider {
@@ -266,7 +266,7 @@ impl TryFrom<Said> for Provider {
             credit,
             add_credit,
             limits,
-            session,
+            session_header,
         } = said;
         let is_blank = |its: &Option<String>| its.as_ref().is_some_and(|its| its.trim().is_empty());
         if is_blank(&name) || is_blank(&icon) {
@@ -275,10 +275,10 @@ impl TryFrom<Said> for Provider {
         if apis.is_empty() {
             return Err("provider: apis says where its models are, at least one".to_owned());
         }
-        if let Some(odd) = apis.values().find(|place| place.sends != as_a_bearer()) {
-            let at = &odd.at;
+        if let Some(odd) = apis.values().find(|place| place.headers != as_a_bearer()) {
+            let url = &odd.url;
             return Err(format!(
-                "provider: {at} has to take its key as a bearer, which is all agents can send"
+                "provider: {url} has to take its key as a bearer, which is all agents can send"
             ));
         }
         if let Some(Err(why)) = add_credit.as_deref().map(host_of) {
@@ -287,7 +287,10 @@ impl TryFrom<Said> for Provider {
         if credit.is_some() && limits.is_some() {
             return Err("provider: it has either credit or limits".to_owned());
         }
-        if let Some(name) = session.as_deref().filter(|name| !is_for_a_session(name)) {
+        if let Some(name) = session_header
+            .as_deref()
+            .filter(|name| !is_for_a_session(name))
+        {
             return Err(format!("provider: a session can't be sent as {name}"));
         }
         Ok(Self {
@@ -299,7 +302,7 @@ impl TryFrom<Said> for Provider {
             credit,
             add_credit,
             limits,
-            session,
+            session_header,
         })
     }
 }
@@ -318,7 +321,7 @@ impl Provider {
     }
 
     pub fn is_a_plan(&self) -> bool {
-        self.limits.is_some() || self.session.is_some()
+        self.limits.is_some() || self.session_header.is_some()
     }
 }
 
@@ -359,21 +362,21 @@ fn is_a_value(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extension::{Kept, Package, SINCE_PLANS_OF_PROVIDERS};
+    use crate::extension::{API, Kept, Package};
     use serde_json::{Value, json};
 
     fn said() -> Value {
         json!({
             "apis": {
-                "messages": {"at": "https://models.acme.dev/api"},
-                "responses": {"at": "https://acme.dev"},
+                "messages": {"url": "https://models.acme.dev/api"},
+                "responses": {"url": "https://acme.dev"},
             },
             "models": {
-                "at": "https://models.acme.dev/api/v1/models",
-                "sends": {"x-acme-key": "${KEY}", "x-acme-team": "a b"},
+                "url": "https://models.acme.dev/api/v1/models",
+                "headers": {"x-acme-key": "${KEY}", "x-acme-team": "a b"},
             },
-            "check": {"at": "https://models.acme.dev/api/v1/key"},
-            "credit": {"at": "https://pay.acme.dev/left", "left": "/data/left", "in": "usd"},
+            "check": {"url": "https://models.acme.dev/api/v1/key"},
+            "credit": {"url": "https://pay.acme.dev/left", "left": "/data/left", "in": "usd"},
             "add_credit": "https://acme.dev/credits",
         })
     }
@@ -390,7 +393,7 @@ mod tests {
         let its: Provider = serde_json::from_value(said()).unwrap();
         let sent = |place: &Place| {
             let all = place
-                .sends("k1")
+                .headers_with("k1")
                 .map(|(name, value)| (name.to_owned(), value));
             all.collect::<Vec<_>>()
         };
@@ -420,7 +423,12 @@ mod tests {
             "https://acme.dev/a%2fb",
             "https://acme.dev/api?key=1",
         ] {
-            for place in ["/apis/messages/at", "/models/at", "/check/at", "/credit/at"] {
+            for place in [
+                "/apis/messages/url",
+                "/models/url",
+                "/check/url",
+                "/credit/url",
+            ] {
                 assert!(with(place, json!(odd)).is_err(), "{place} at {odd}");
             }
         }
@@ -433,37 +441,37 @@ mod tests {
             ("/apis", json!({}), "at least one"),
             (
                 "/apis/telepathy",
-                json!({"at": "https://acme.dev"}),
+                json!({"url": "https://acme.dev"}),
                 "unknown variant",
             ),
-            ("/apis/messages/sends", json!({}), "one with ${KEY}"),
+            ("/apis/messages/headers", json!({}), "one with ${KEY}"),
             (
-                "/apis/messages/sends",
+                "/apis/messages/headers",
                 json!({"x-api-key": "${KEY}"}),
                 "as a bearer",
             ),
             (
-                "/apis/messages/sends",
+                "/apis/messages/headers",
                 json!({"x-key": "mine"}),
                 "one with ${KEY}",
             ),
             (
-                "/check/sends",
+                "/check/headers",
                 json!({"host": "${KEY}"}),
                 "can't be sent host",
             ),
             (
-                "/check/sends",
+                "/check/headers",
                 json!({"X-Key": "${KEY}"}),
                 "can't be sent X-Key",
             ),
             (
-                "/check/sends",
+                "/check/headers",
                 json!({"x-key": "${KEY}\n"}),
                 "can't be sent",
             ),
             (
-                "/check/sends",
+                "/check/headers",
                 json!({"x-key": "${KEY} ${HOME}"}),
                 "can't be sent",
             ),
@@ -479,7 +487,7 @@ mod tests {
     #[test]
     fn a_plan_says_its_limits_or_credit_and_a_session_never_replaces_a_key() {
         let limits = json!({
-            "at": "https://plan.acme.dev/left",
+            "url": "https://plan.acme.dev/left",
             "windows": {"5-hour": "/usage/rolling", "week": "/usage/weekly"},
             "used": "/percent",
             "resets": "/resetsAt",
@@ -491,21 +499,21 @@ mod tests {
             let mut said = said();
             said.as_object_mut().unwrap().remove("credit");
             said["limits"] = limits.clone();
-            said["session"] = json!("x-acme-session");
+            said["session_header"] = json!("x-acme-session");
             let (above, field) = field.rsplit_once('/').unwrap();
             said.pointer_mut(above).unwrap()[field] = value;
             serde_json::from_value::<Provider>(said).map_err(|why| why.to_string())
         };
-        let fine = plan("/session", json!("x-acme-session")).unwrap();
+        let fine = plan("/session_header", json!("x-acme-session")).unwrap();
         assert!(fine.is_a_plan() && fine.hosts().contains("plan.acme.dev"));
         for (at, value) in [
-            ("/session", json!("authorization")),
-            ("/session", json!("x-api-key")),
-            ("/session", json!("meh-token")),
-            ("/session", json!("X-Session")),
+            ("/session_header", json!("authorization")),
+            ("/session_header", json!("x-api-key")),
+            ("/session_header", json!("meh-token")),
+            ("/session_header", json!("X-Session")),
             ("/limits/windows", json!({})),
             ("/limits/windows", json!({"week": "usage"})),
-            ("/limits/at", json!("http://plan.acme.dev/left")),
+            ("/limits/url", json!("http://plan.acme.dev/left")),
             ("/limits/used", json!("percent")),
         ] {
             assert!(plan(at, value.clone()).is_err(), "{at} as {value}");
@@ -514,14 +522,8 @@ mod tests {
 
     #[test]
     fn only_one_from_meh_brings_a_provider_and_it_runs_nothing() {
-        let brings = |api: u32| {
-            let place = json!({"at": "https://acme.dev/v1/models"});
-            let provider = json!({"apis": {"messages": {"at": "https://acme.dev"}},
-                "models": place, "check": place});
-            let its = json!({"api": api, "name": "Acme", "provider": provider});
-            Package::new(json!({"extensions": {"tools.meh": its}}).to_string(), "")
-        };
-        let acme = brings(5);
+        let its = json!({"api": API, "name": "Acme", "provider": said()});
+        let acme = Package::new(json!({"extensions": {"tools.meh": its}}).to_string(), "");
         assert_eq!(acme.is_all_known(), Ok(()));
         assert!(acme.brings().provider && !acme.brings().agent);
         let why = acme.can_be_yours().unwrap_err();
@@ -529,32 +531,7 @@ mod tests {
             why.contains("provider") && why.contains("come with meh"),
             "{why}"
         );
-        let why = brings(4).is_all_known().unwrap_err();
-        assert!(why.contains(r#""api": 5"#), "{why}");
-        let kept = Kept::without_files(&acme).with_files_of(&acme);
+        let kept = Kept::without_files(&acme);
         assert!(kept.provider().is_some() && !kept.runs_on_devices());
-        assert_eq!(kept.as_known_to(4), None);
-        assert_eq!(kept.as_known_to(5).unwrap().provider(), kept.provider());
-    }
-
-    #[test]
-    fn a_provider_with_a_plan_needs_the_api_that_knows_plans() {
-        let said = |api: u32, also: Value| {
-            let at = json!({"at": "https://acme.dev/v1"});
-            let mut its = json!({"apis": {"responses": at}, "models": at, "check": at});
-            let also = also.as_object().unwrap().clone();
-            its.as_object_mut().unwrap().extend(also);
-            let ours = json!({"api": api, "name": "Acme", "provider": its});
-            let manifest = json!({"name": "acme", "extensions": {"tools.meh": ours}});
-            Package::new(manifest.to_string(), "").is_all_known()
-        };
-        let limits = json!({"limits": {"at": "https://acme.dev/used",
-            "windows": {"week": "/week"}, "used": "/used", "resets": "/resets"}});
-        let older = SINCE_PLANS_OF_PROVIDERS - 1;
-        for plan in [limits, json!({"session": "x-acme-session"})] {
-            assert!(said(older, plan.clone()).is_err());
-            assert_eq!(said(SINCE_PLANS_OF_PROVIDERS, plan), Ok(()));
-        }
-        assert_eq!(said(older, json!({})), Ok(()));
     }
 }

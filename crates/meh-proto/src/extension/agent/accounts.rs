@@ -68,18 +68,18 @@ const BEGIN_WHAT_MEANS_MORE: [&str; 19] = [
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct SignsIn {
+pub struct SignIn {
     at: At,
-    with: Vec<String>,
-    out: Vec<String>,
+    login_args: Vec<String>,
+    logout_args: Vec<String>,
     #[serde(default)]
-    pub folder_in: Option<String>,
+    pub home_env: Option<String>,
     #[serde(default)]
-    pub leaves: Vec<String>,
+    pub watched_files: Vec<String>,
     #[serde(default)]
-    pub one_a_device: bool,
+    pub single_account: bool,
     #[serde(default, deserialize_with = "super::given")]
-    pub for_sandboxes: Option<String>,
+    pub sandbox_file: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -101,8 +101,9 @@ enum Code {
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Keeps {
-    pub usual: String,
+pub struct Local {
+    pub home: String,
+    pub accounts: BTreeMap<String, Way>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -206,53 +207,54 @@ impl At {
     }
 }
 
-impl SignsIn {
-    pub fn with(&self, folder: &str) -> Vec<String> {
-        filled_in(&self.with, folder)
+impl SignIn {
+    pub fn login(&self, folder: &str) -> Vec<String> {
+        filled_in(&self.login_args, folder)
     }
 
-    pub fn out(&self, folder: &str) -> Vec<String> {
-        filled_in(&self.out, folder)
+    pub fn logout(&self, folder: &str) -> Vec<String> {
+        filled_in(&self.logout_args, folder)
     }
 
     fn has_a_folder(&self) -> bool {
         let is_told = |args: &[String]| args.iter().any(|arg| arg.contains(FOLDER));
-        self.folder_in.is_some() || is_told(&self.with) && is_told(&self.out)
+        self.home_env.is_some() || is_told(&self.login_args) && is_told(&self.logout_args)
     }
 
     fn is_all_known(&self) -> Result<(), String> {
         let at = self.at.is_all_known();
         at.map_err(|why| format!("at: {why}"))?;
-        are_arguments(&self.with, "with")?;
-        are_arguments(&self.out, "out")?;
-        if let Some(name) = &self.folder_in
+        are_arguments(&self.login_args, "login_args")?;
+        are_arguments(&self.logout_args, "logout_args")?;
+        if let Some(name) = &self.home_env
             && !is_free_for_a_folder(name)
         {
             return Err(format!(
-                "folder_in can't be {name}, only a variable of its own, such as ACME_HOME"
+                "home_env can't be {name}, only a variable of its own, such as ACME_HOME"
             ));
         }
-        if !self.has_a_folder() && !self.one_a_device {
+        if !self.has_a_folder() && !self.single_account {
             return Err(format!(
-                "it needs a folder for each account: folder_in, or {FOLDER} in with and out. \
-                 If its program has only one account on a device, say one_a_device"
+                "it needs a folder for each account: home_env, or {FOLDER} in login_args and logout_args. \
+                 If its program has only one account on a device, say single_account"
             ));
         }
-        if !self.leaves.iter().all(|path| is_a_path(path)) || self.leaves.len() > MOST {
-            return Err("leaves has files in its folder, such as auth.json".to_owned());
+        if !self.watched_files.iter().all(|path| is_a_path(path)) || self.watched_files.len() > MOST
+        {
+            return Err("watched_files has files in its folder, such as auth.json".to_owned());
         }
-        if !self.leaves.is_empty() && !self.has_a_folder() {
-            return Err("leaves is only for a folder that meh gives it".to_owned());
+        if !self.watched_files.is_empty() && !self.has_a_folder() {
+            return Err("watched_files is only for a folder that meh gives it".to_owned());
         }
-        let Some(file) = &self.for_sandboxes else {
+        let Some(file) = &self.sandbox_file else {
             return Ok(());
         };
         if !is_a_path(file) || file.contains('/') {
-            return Err("for_sandboxes is one file in its folder, such as auth.json".to_owned());
+            return Err("sandbox_file is one file in its folder, such as auth.json".to_owned());
         }
-        match self.has_a_folder() && !self.one_a_device {
+        match self.has_a_folder() && !self.single_account {
             true => Ok(()),
-            false => Err("for_sandboxes needs a folder for each account".to_owned()),
+            false => Err("sandbox_file needs a folder for each account".to_owned()),
         }
     }
 }
@@ -262,26 +264,30 @@ fn filled_in(args: &[String], folder: &str) -> Vec<String> {
     all.collect()
 }
 
-impl Keeps {
+impl Local {
     fn is_all_known(&self) -> Result<(), String> {
-        let name = self.usual.strip_prefix('.').unwrap_or_default();
+        let name = self.home.strip_prefix('.').unwrap_or_default();
         let is_one = is_a_path(name) && !name.contains('/') && !name.starts_with('.');
         let mut taken = Harness::IN_MEH.iter().map(|ours| ours.slug());
         let mut taken = taken.by_ref().chain(KEPT_BY_OTHERS);
-        match is_one && !taken.any(|taken| taken.eq_ignore_ascii_case(name)) {
+        if !is_one || taken.any(|taken| taken.eq_ignore_ascii_case(name)) {
+            return Err("home is its own folder in the home folder, such as .acme".to_owned());
+        }
+        let is_named = |(way, its): (&String, &Way)| is_words(way) && is_words(&its.name);
+        match (1..=MOST).contains(&self.accounts.len()) && self.accounts.iter().all(is_named) {
             true => Ok(()),
-            false => Err("usual is its own folder in the home folder, such as .acme".into()),
+            false => Err("accounts: each needs a name, such as Acme Cloud".to_owned()),
         }
     }
 }
 
 impl Agent {
     pub(super) fn has_accounts(&self) -> bool {
-        self.signs_in.is_some() || self.keeps.is_some() || self.as_it_is.is_some()
+        self.sign_in.is_some() || self.local.is_some()
     }
 
     pub fn file_for_sandboxes(&self) -> Option<&str> {
-        self.signs_in.as_ref()?.for_sandboxes.as_deref()
+        self.sign_in.as_ref()?.sandbox_file.as_deref()
     }
 
     pub fn signs_in_for_sandboxes(&self) -> bool {
@@ -289,33 +295,20 @@ impl Agent {
     }
 
     pub(super) fn are_accounts_known(&self) -> Result<(), String> {
-        if let Some(its) = &self.signs_in {
-            its.is_all_known()
-                .map_err(|why| format!("signs_in: {why}"))?;
-        }
-        if let Some(its) = &self.keeps {
-            its.is_all_known().map_err(|why| format!("keeps: {why}"))?;
-        }
-        if self.as_it_is.is_some() != self.keeps.is_some() {
-            return Err("as_it_is and keeps need each other".to_owned());
-        }
-        if self.signs_in.is_none() && self.as_it_is.is_some() {
-            return Err("as_it_is needs signs_in, which is how people add a profile".to_owned());
-        }
-        let is_named = |(way, its): (&String, &Way)| is_words(way) && is_words(&its.name);
-        let is_known = |all: &BTreeMap<String, Way>| {
-            (1..=MOST).contains(&all.len()) && all.iter().all(is_named)
-        };
-        match self.as_it_is.as_ref().is_none_or(is_known) {
-            true => Ok(()),
-            false => Err("as_it_is: each way needs a name, such as Acme Cloud".to_owned()),
+        let sign_in = self.sign_in.as_ref().map_or(Ok(()), SignIn::is_all_known);
+        sign_in.map_err(|why| format!("sign_in: {why}"))?;
+        let local = self.local.as_ref().map_or(Ok(()), Local::is_all_known);
+        local.map_err(|why| format!("local: {why}"))?;
+        match self.local.is_some() && self.sign_in.is_none() {
+            true => Err("local needs sign_in, which is how people add a profile".to_owned()),
+            false => Ok(()),
         }
     }
 
     pub(super) fn ways_it_says(&self) -> Ways {
-        let there = self.as_it_is.iter().flatten();
+        let there = self.local.iter().flat_map(|its| &its.accounts);
         let there = there.map(|(way, its)| (way.clone(), its.name.clone(), its.on_a_plan));
-        let site = self.signs_in.as_ref().map(|its| its.at.site());
+        let site = self.sign_in.as_ref().map(|its| its.at.site());
         Ways::said(site, self.signs_in_for_sandboxes(), there)
     }
 }

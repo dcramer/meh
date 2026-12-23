@@ -35,7 +35,10 @@ fn an_agent_can() -> Fix {
 
 impl Bench {
     fn new(devices: &[(&str, &str, Works)]) -> Self {
-        Self::of(json!({"api": 1, "name": "Phone", "checks": true}), devices)
+        Self::of(
+            json!({"api": 11, "name": "Phone", "server": {"check": true}}),
+            devices,
+        )
     }
 
     fn of(ours: Value, devices: &[(&str, &str, Works)]) -> Self {
@@ -151,7 +154,7 @@ fn the_list_says_only_what_keeps_it_from_working() {
 
 #[test]
 fn one_for_a_mac_can_be_picked_only_where_it_could_run() {
-    let ours = json!({"api": 1, "checks": true, "needs": "mac"});
+    let ours = json!({"api": 11, "server": {"check": true, "platform": "mac"}});
     let devices = [
         ("atlas", "linux", Works::Unknown),
         ("mini", "macos", Works::READY),

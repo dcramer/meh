@@ -84,7 +84,7 @@ const pretendTools = (endpoint) => {
 
 const programs = () => {
   const { extensions } = JSON.parse(readFileSync(join(import.meta.dirname, "..", "plugin.json"), "utf8"));
-  const [{ program, app }] = extensions["tools.meh"].programs;
+  const [{ program, app }] = extensions["tools.meh"].server.requires;
   const inPath = program.flatMap((name) => process.env.PATH.split(delimiter).map((folder) => join(folder, name)));
   const apps = app.map((name) => `/Applications/${name}.app/Contents/MacOS/${name}`);
   return JSON.stringify({ [program[0]]: [...inPath, ...apps].find((path) => existsSync(path)) });

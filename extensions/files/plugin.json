@@ -4,11 +4,10 @@
   "description": "Everything in a thread's worktree",
   "extensions": {
     "tools.meh": {
-      "api": 10,
-      "panel": { "name": "Files", "icon": "folder" },
-      "opens": "file",
-      "scopes": { "read": true, "changes": true }
-    },
-    "tools.meh.display": { "experimental": true }
+      "api": 11,
+      "display": { "experimental": true },
+      "scopes": { "read": true, "changes": true },
+      "panel": { "name": "Files", "icon": "folder", "opens": "file" }
+    }
   }
 }

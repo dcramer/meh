@@ -14,7 +14,7 @@ fn extension(state: &mut State, id: &str, its: Value) {
 
 fn agent(state: &mut State, agent: Harness, speaks: &str, makers: &[&str]) {
     let slug = agent.slug();
-    let its = json!({"api": 5, "name": agent.name(), "icon": "box",
+    let its = json!({"api": 11, "name": agent.name(), "icon": "box",
         "agent": {"in_meh": slug, "speaks": [speaks], "makers": makers}});
     extension(state, slug, its);
 }
@@ -24,8 +24,8 @@ fn state() -> (State, KeyId, ProfileId) {
     agent(&mut state, Harness::ClaudeCode, "messages", &["anthropic"]);
     agent(&mut state, Harness::Codex, "responses", &["openai"]);
     agent(&mut state, Harness::Antigravity, "gemini", &[]);
-    let place = |at: &str| json!({"at": format!("https://acme.dev/{at}")});
-    let its = json!({"api": 5, "name": "Acme", "icon": "globe", "provider": {
+    let place = |at: &str| json!({"url": format!("https://acme.dev/{at}")});
+    let its = json!({"api": 11, "name": "Acme", "icon": "globe", "provider": {
         "apis": {"messages": place("api"), "responses": place("api")},
         "models": place("models"), "check": place("key"), "add_credit": "https://acme.dev/pay",
     }});

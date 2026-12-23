@@ -216,7 +216,7 @@ mod tests {
     #[test]
     fn a_window_is_read_where_the_provider_says_and_left_out_if_it_isnt_there() {
         let limits: Limits = serde_json::from_value(json!({
-            "at": "https://acme.dev/usage",
+            "url": "https://acme.dev/usage",
             "windows": {"5-hour": "/usage/rolling", "week": "/usage/weekly", "month": "/usage/monthly", "day": "/usage/none"},
             "used": "/percent",
             "resets": "/resetsAt",

@@ -39,7 +39,7 @@ fn trouble(error: CaughtError<'_>) -> String {
     }
 }
 
-fn start(code: String) -> rquickjs::Result<Context> {
+fn start(code: String, is_older: bool) -> rquickjs::Result<Context> {
     let runtime = Runtime::new()?;
     runtime.set_max_stack_size(STACK);
     runtime.set_loader(
@@ -55,6 +55,7 @@ fn start(code: String) -> rquickjs::Result<Context> {
         globals.set("__done", Function::new(ctx.clone(), is_done)?)?;
         let has_failed = |words: String| say(failed, &words);
         globals.set("__failed", Function::new(ctx.clone(), has_failed)?)?;
+        globals.set("__is_older", is_older)?;
         let mut options = EvalOptions::default();
         options.global = true;
         ctx.eval_with_options::<(), _>(HOST, options)?;
@@ -99,9 +100,9 @@ pub extern "C" fn room(length: usize) -> *mut u8 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn load(words: *mut u8, length: usize) {
+pub unsafe extern "C" fn load(words: *mut u8, length: usize, is_older: u32) {
     let code = unsafe { taken(words, length) };
-    match start(code) {
+    match start(code, is_older != 0) {
         Ok(context) => ENGINE.set(Some(context)),
         Err(error) => say(failed, &error.to_string()),
     }

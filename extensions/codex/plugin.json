@@ -5,22 +5,20 @@
   "homepage": "https://openai.com/codex/",
   "extensions": {
     "tools.meh": {
-      "api": 5,
+      "api": 11,
       "name": "Codex",
       "icon": "agent-codex",
+      "display": {
+        "agent": {
+          "maker": "OpenAI",
+          "ways": { "plan": { "name": "ChatGPT", "detail": "Plus, Pro, Business or Enterprise" } },
+          "key": { "from": "OpenAI", "starts": "sk-…" },
+          "accounts": { "plan_of": "ChatGPT ", "nameless": "Subscription" },
+          "limits_elsewhere": "Codex on the web and on other devices uses the same limits, and shows up here after this profile's next reply.",
+          "own_plan": { "name": "ChatGPT plan", "signs_in": "Sign in to chatgpt.com" }
+        }
+      },
       "agent": { "in_meh": "codex", "speaks": ["responses"], "makers": ["openai"] }
-    },
-    "tools.meh.display": {
-      "agent": {
-        "maker": "OpenAI",
-        "ways": {
-          "plan": { "name": "ChatGPT", "detail": "Plus, Pro, Business or Enterprise" }
-        },
-        "key": { "from": "OpenAI", "starts": "sk-…" },
-        "accounts": { "plan_of": "ChatGPT ", "nameless": "Subscription" },
-        "limits_elsewhere": "Codex on the web and on other devices uses the same limits, and shows up here after this profile's next reply.",
-        "own_plan": { "name": "ChatGPT plan", "signs_in": "Sign in to chatgpt.com" }
-      }
     }
   }
 }

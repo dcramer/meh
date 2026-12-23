@@ -36,26 +36,32 @@ impl Desk {
         let agent = ours_in(&package.manifest)?
             .agent
             .filter(Agent::has_an_adapter);
-        let agent = agent.ok_or_else(|| format!("{} has no adapter", of.name()))?;
+        let none = || format!("{} has no adapter", of.name());
+        let agent = agent.ok_or_else(none)?;
+        let adapter = agent.adapter.as_ref().ok_or_else(none)?;
         let code = self.home().code_of_extensions().join(here::code_of(id));
         let root = code.join(package.mark());
         let to = root.clone();
         let unpacking = meh_telemetry::blocking(move || unpack(&package, &to));
         unpacking.await.map_err(say)?.map_err(say)?;
         let within = root.to_string_lossy();
-        let command = match &*agent.command {
+        let command = match &*adapter.command {
             NODE => self.0.catalog.node().await?,
             command => in_root(command, &within).into(),
         };
         Ok(AdapterSpec {
             name: of.name().to_owned(),
             command,
-            args: agent.args.iter().map(|arg| in_root(arg, &within)).collect(),
+            args: adapter
+                .args
+                .iter()
+                .map(|arg| in_root(arg, &within))
+                .collect(),
             keeps_in,
             in_a_sandbox: false,
             protocol: agent.protocol(),
             ways: agent.set_up_there().map(str::to_owned).collect(),
-            one_a_device: agent.signs_in.is_some_and(|its| its.one_a_device),
+            one_a_device: agent.sign_in.is_some_and(|its| its.single_account),
         })
     }
 }

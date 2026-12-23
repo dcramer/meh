@@ -4,9 +4,9 @@
   "description": "How much of what a thread changed is tested",
   "extensions": {
     "tools.meh": {
-      "api": 1,
-      "panel": { "name": "Coverage", "icon": "gauge" },
-      "scopes": { "read": ["coverage/", "lcov.info"], "changes": true, "say": true }
+      "api": 11,
+      "scopes": { "read": ["coverage/", "lcov.info"], "changes": true, "say": true },
+      "panel": { "name": "Coverage", "icon": "gauge" }
     }
   }
 }

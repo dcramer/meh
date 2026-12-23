@@ -1,0 +1,15 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "android-emulator",
+  "description": "A phone or tablet for your agents to try apps on",
+  "homepage": "https://meh.tools/docs/extensions/android-emulator/",
+  "extensions": {
+    "tools.meh": {
+      "api": 1,
+      "checks": true,
+      "tags": ["ready"],
+      "screens": { "name": "Android Emulator", "icon": "smartphone" }
+    },
+    "tools.meh.display": { "experimental": true }
+  }
+}

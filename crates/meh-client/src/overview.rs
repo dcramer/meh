@@ -111,7 +111,7 @@ pub fn icon_or_puzzle(icon: &str) -> &str {
 
 pub fn icon_of_screens(by: Option<&Kept>) -> String {
     let its = by.and_then(|kept| ours_in(&kept.manifest).ok());
-    let icon = its.and_then(|its| Some(its.screens?.icon));
+    let icon = its.and_then(|its| Some(its.server.screens?.icon));
     icon.unwrap_or_else(|| "app-window".to_owned())
 }
 

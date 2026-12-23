@@ -38,7 +38,8 @@ impl Bench {
 
     fn with_devices(needs: Option<&str>, devices: &[(&str, &str, &[&str])]) -> Self {
         let mut bench = Self::new();
-        let ours = json!({"api": 1, "name": "Phone", "checks": true, "needs": needs});
+        let ours =
+            json!({"api": 11, "name": "Phone", "server": {"check": true, "platform": needs}});
         let manifest = json!({"name": "phone", "extensions": {"tools.meh": ours}});
         let mut package = Package::new(manifest.to_string(), "");
         let server = json!({"mcpServers": {"phone": {"command": "node"}}});

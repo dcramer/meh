@@ -83,7 +83,7 @@ impl Landlord for Owner {
 }
 
 fn acme() -> Provider {
-    let at = |path: &str| json!({"at": format!("https://models.acme.dev{path}")});
+    let at = |path: &str| json!({"url": format!("https://models.acme.dev{path}")});
     let its = json!({
         "apis": {"messages": at(""), "responses": at("/v1")},
         "models": at("/v1/models"),

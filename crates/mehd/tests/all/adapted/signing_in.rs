@@ -65,21 +65,20 @@ fn its_extension() -> Package {
 
 fn extension_with(one_a_device: bool) -> Package {
     let mut agent = json!({
-        "protocol": 2, "command": "node", "args": ["${PLUGIN_ROOT}/adapter.mjs"],
-        "version": "1.2.0",
-        "get": {"linux-x64": {"url": "https://acme.dev/it.tar.gz", "sha256": "0".repeat(64),
-            "file": "acme/acme"}},
-        "signs_in": {
+        "adapter": {"protocol": 2, "command": "node", "args": ["${PLUGIN_ROOT}/adapter.mjs"]},
+        "program": {"version": "1.2.0", "get": {"linux-x64": {
+            "url": "https://acme.dev/it.tar.gz", "sha256": "0".repeat(64), "file": "acme/acme"}}},
+        "sign_in": {
             "at": {"name": "Acme", "hosts": ["acme.dev"],
                 "code": {"paste_when_asked": "Paste the code"}},
-            "with": ["login"], "out": ["logout"], "folder_in": "ACME_HOME",
-            "leaves": ["auth.json"], "one_a_device": one_a_device,
+            "login_args": ["login"], "logout_args": ["logout"], "home_env": "ACME_HOME",
+            "watched_files": ["auth.json"], "single_account": one_a_device,
         },
     });
     if !one_a_device {
-        agent["signs_in"]["for_sandboxes"] = json!("auth.json");
+        agent["sign_in"]["sandbox_file"] = json!("auth.json");
     }
-    let its = json!({"api": 10, "name": "Acme", "agent": agent});
+    let its = json!({"api": 11, "name": "Acme", "agent": agent});
     let manifest = json!({"name": ACME, "extensions": {"tools.meh": its}});
     let mut package = Package::new(manifest.to_string(), "");
     let adapter = include_str!("agent.mjs").into();

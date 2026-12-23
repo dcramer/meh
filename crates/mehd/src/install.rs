@@ -1222,13 +1222,14 @@ pub(crate) mod tests {
         #[ignore = "downloads Pi from GitHub"]
         async fn pi_comes_from_where_its_extension_says() {
             let manifest = meh_bundle::manifest("pi");
-            let agent = meh_proto::extension::ours_in(manifest)
+            let program_of = meh_proto::extension::ours_in(manifest)
                 .unwrap()
                 .agent
+                .and_then(|agent| agent.program)
                 .unwrap();
-            let its = &agent.get[system().unwrap()];
+            let its = &program_of.get[system().unwrap()];
             let file = AgentFile {
-                version: agent.version.clone(),
+                version: program_of.version.clone(),
                 url: its.url.clone(),
                 sum: its.sha256.clone(),
                 signature: None,
@@ -1237,12 +1238,12 @@ pub(crate) mod tests {
             let home = meh_testing::Folder::new();
             let of = Harness::added("pi").unwrap();
             let program = only_from(&home, file).need(of).await.unwrap();
-            assert_eq!(program.version, agent.version.parse().ok());
+            assert_eq!(program.version, program_of.version.parse().ok());
             let said = std::process::Command::new(&program.path)
                 .arg("--version")
                 .output();
             let said = String::from_utf8(said.unwrap().stdout).unwrap();
-            assert!(said.contains(&agent.version), "{said}");
+            assert!(said.contains(&program_of.version), "{said}");
         }
     }
 

@@ -104,7 +104,7 @@ impl Shell {
         let tried = || {
             let its = self.tried(cx).filter(|its| its.extension == id)?;
             let ours = ours_in(&its.is.as_ref()?.manifest).ok()?;
-            ours.panel.map(|its| (its.name, its.icon))
+            ours.panel.map(|its| (its.named.name, its.named.icon))
         };
         let its = place.map(|its| (its.name.clone(), its.icon.clone()));
         let (name, icon) = its.or_else(tried).unwrap_or_else(|| match id {

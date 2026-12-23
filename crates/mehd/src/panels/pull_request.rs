@@ -561,7 +561,7 @@ mod tests {
             let account = json!({"authorize": "https://github.com/a",
                 "token": "https://github.com/t", "client": client,
                 "hosts": {"github.com": "Bearer"}});
-            let ours = json!({"api": 3, "account": account});
+            let ours = json!({"api": 11, "account": account});
             let manifest = json!({"extensions": {"tools.meh": ours}}).to_string();
             let kept = Kept::without_files(&Package::new(manifest, ""));
             let mut settings = State::default();

@@ -1,10 +1,8 @@
+use super::spelling::display_in;
 use serde_json::Value;
 
-const DISPLAY: &str = "tools.meh.display";
-
 pub fn display(manifest: &str) -> Value {
-    let it: Value = serde_json::from_str(manifest).unwrap_or_default();
-    it["extensions"][DISPLAY].clone()
+    display_in(manifest)
 }
 
 pub fn is_experimental(manifest: &str) -> bool {
@@ -14,14 +12,14 @@ pub fn is_experimental(manifest: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extension::Package;
+    use crate::extension::{API, Package};
     use serde_json::json;
 
     #[test]
     fn how_one_is_shown_never_decides_whether_it_works() {
         let its = |display: Value| {
-            let ours = json!({"api": 1, "panel": {"name": "Toy"}});
-            json!({"extensions": {"tools.meh": ours, DISPLAY: display}}).to_string()
+            let ours = json!({"api": API, "panel": {"name": "Toy"}, "display": display});
+            json!({"extensions": {"tools.meh": ours}}).to_string()
         };
         for (display, is_marked) in [
             (json!({"experimental": true}), true),

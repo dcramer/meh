@@ -11,12 +11,11 @@ use meh_client::{harness::shown_with, words};
 use meh_link::{api::extensions::OfferedExtension, shared::State};
 use meh_proto::{
     extension::{
-        API, Account, Agent, Command, Commands, Kept, Needs, Provider, Reads, Scopes, ours_in,
+        API, Account, Agent, Brings, Command, Commands, Kept, Ours, Provider, Reads, Scopes,
+        ours_in,
     },
     profile::{Harness, Site, Ways},
 };
-use serde::Deserialize as _;
-use serde_json::Value;
 
 const RUNS_A_PROGRAM: &str = "Run a program on your devices";
 const COLUMN: Pixels = px(220.);
@@ -75,78 +74,49 @@ pub struct Wants {
 impl Wants {
     pub fn of_kept(id: &str, kept: &Kept) -> Option<Self> {
         let ours = ours_in(&kept.manifest).ok()?;
+        let runs = kept.runs_a_program();
+        let runs = runs.then(|| kept.program.clone().map_or_default(|its| its.command));
         let agent = ours.agent.as_ref();
         let agent = agent.and_then(|agent| Works::of(agent, id));
-        let brings = Gain::all(kept.brings(), ours.needs).into_iter();
         let name = ours.shown_as().name.clone();
-        Some(Self {
+        Some(Self::of(ours, agent, &name, kept.brings(), runs))
+    }
+
+    pub fn of_an_offer(offer: &OfferedExtension) -> Option<Self> {
+        let ours = offer.ours().ok().filter(|ours| ours.api <= API)?;
+        let agent = match &ours.agent {
+            Some(agent) => Some(Works::of(agent, &offer.extension)?),
+            None => None,
+        };
+        let (brings, runs) = (offer.brings.clone(), offer.runs.clone());
+        Some(Self::of(ours, agent, &offer.name, brings, runs))
+    }
+
+    fn of(
+        ours: Ours,
+        agent: Option<Works>,
+        name: &str,
+        brings: Brings,
+        runs: Option<String>,
+    ) -> Self {
+        let brings = Gain::all(brings, ours.server.platform).into_iter();
+        let runs = runs.map(|command| Runs {
+            command,
+            is_on_the_device: ours.server.runs_on.is_some(),
+        });
+        Self {
             brings: brings
                 .chain(agent.as_ref().and_then(Gain::plan_of))
                 .collect(),
             agent,
-            sells: ours.provider.map(|its| Sells::of(its, &name)),
+            runs,
+            sends_threads: ours.exports_threads(),
+            settings_writes: ours.settings_write(),
+            sells: ours.provider.map(|its| Sells::of(its, name)),
             scopes: ours.scopes,
-            runs: kept.runs_a_program().then(|| Runs {
-                command: kept.program.clone().map_or_default(|its| its.command),
-                is_on_the_device: ours.on_device,
-            }),
             account: ours.account,
             commands: ours.commands,
-            sends_threads: ours.sends_threads,
-            settings_writes: ours.settings_writes,
-        })
-    }
-
-    pub fn of_an_offer(offer: &OfferedExtension) -> Option<Self> {
-        let scopes = match &offer.scopes {
-            Value::Null => Some(Scopes::default()),
-            scopes => Scopes::deserialize(scopes).ok(),
-        };
-        let needs = offer.needs.as_deref().and_then(Needs::named);
-        let agent = match &offer.agent {
-            Value::Null => None,
-            agent => {
-                let agent = Agent::deserialize(agent).ok()?;
-                Some(Works::of(&agent, &offer.extension)?)
-            }
-        };
-        let sells = match &offer.provider {
-            Value::Null => None,
-            provider => Some(Sells::of(
-                Provider::deserialize(provider).ok()?,
-                &offer.name,
-            )),
-        };
-        let brings = Gain::all(offer.brings.clone(), needs).into_iter();
-        let brings = brings
-            .chain(agent.as_ref().and_then(Gain::plan_of))
-            .collect();
-        let runs = offer.runs.clone().map(|command| Runs {
-            command,
-            is_on_the_device: offer.on_device,
-        });
-        let account = match &offer.account {
-            Value::Null => None,
-            account => Some(Account::deserialize(account).ok()?),
-        };
-        let commands = match &offer.commands {
-            Value::Null => Commands::new(),
-            commands => Commands::deserialize(commands).ok()?,
-        };
-        let knows_needs = |needs: &String| Needs::named(needs).is_some();
-        let is_known = offer.api <= API && offer.needs.iter().all(knows_needs);
-        let scopes = scopes.filter(|_| is_known);
-        scopes.map(|scopes| Self {
-            brings,
-            agent,
-            sells,
-            scopes,
-            runs,
-            account,
-            commands,
-            sends_threads: offer.sends_threads,
-            settings_writes: offer.settings_writes,
-        })
+        }
     }
 
     pub fn is_only_a_program(&self) -> bool {
@@ -425,8 +395,8 @@ impl Permissions {
 mod tests {
     use super::*;
     use crate::logos::Assets;
-    use meh_proto::extension::{Brings, Tools};
-    use serde_json::json;
+    use meh_proto::extension::{API, Brings, Tools, as_written};
+    use serde_json::{Value, json};
     use std::{collections::BTreeMap, fmt, prelude::v1::test};
 
     impl fmt::Display for Says {
@@ -662,13 +632,11 @@ mod tests {
     #[test]
     fn an_offered_agent_or_provider_says_the_same_as_once_you_have_it() {
         let read = |name: &str| {
-            let manifest: Value = serde_json::from_str(meh_bundle::manifest(name)).unwrap();
-            let its = &manifest["extensions"]["tools.meh"];
+            let ours = as_written(meh_bundle::manifest(name));
             let offer = OfferedExtension {
                 extension: name.to_owned(),
-                name: its["name"].as_str().unwrap().to_owned(),
-                agent: its["agent"].clone(),
-                provider: its["provider"].clone(),
+                name: ours["name"].as_str().unwrap().to_owned(),
+                ours,
                 ..OfferedExtension::default()
             };
             Permissions::of(&State::default(), Wants::of_an_offer(&offer).unwrap())
@@ -689,7 +657,7 @@ mod tests {
 
         let later = OfferedExtension {
             extension: "codex".to_owned(),
-            agent: json!({"thinks": true}),
+            ours: json!({"api": API, "agent": {"thinks": true}}),
             ..OfferedExtension::default()
         };
         assert_eq!(Wants::of_an_offer(&later), None);
@@ -697,24 +665,22 @@ mod tests {
 
     #[test]
     fn what_runs_on_the_device_says_that_apps_on_it_arent_sandboxed() {
-        let offer = |on_device| OfferedExtension {
+        let offer = |runs_on: Value, scopes: Value| OfferedExtension {
             runs: Some("node server.mjs".to_owned()),
-            on_device,
+            ours: json!({"api": API, "scopes": scopes, "server": {"runs_on": runs_on}}),
             ..OfferedExtension::default()
         };
+        let (host, no_scopes) = (json!("host"), json!({}));
         let wants = |offer| Wants::of_an_offer(&offer).unwrap();
-        assert!(wants(offer(true)).is_only_a_program());
-        let and_says = OfferedExtension {
-            scopes: json!({"say": true}),
-            ..offer(true)
-        };
+        assert!(wants(offer(host.clone(), no_scopes.clone())).is_only_a_program());
+        let and_says = offer(host.clone(), json!({"say": true}));
         assert!(!wants(and_says).is_only_a_program());
         assert!(!wants(OfferedExtension::default()).is_only_a_program());
-        let says = |on_device| all_of(&wants(offer(on_device)));
+        let says = |runs_on| all_of(&wants(offer(runs_on, no_scopes.clone())));
         let row = "Run a program on your devices";
-        assert_eq!(says(false), [row]);
+        assert_eq!(says(Value::Null), [row]);
         let also = "Apps your agents run on it aren't sandboxed";
-        assert_eq!(says(true), [format!("{row}: {also}")]);
+        assert_eq!(says(host), [format!("{row}: {also}")]);
     }
 
     #[test]

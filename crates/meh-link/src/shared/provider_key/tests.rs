@@ -22,7 +22,7 @@ fn extension(state: &mut State, id: &str, its: Value) {
 
 fn agent(state: &mut State, agent: Harness, speaks: &str) {
     let slug = agent.slug();
-    let its = json!({"api": 5, "name": agent.name(), "icon": "box",
+    let its = json!({"api": 11, "name": agent.name(), "icon": "box",
         "agent": {"in_meh": slug, "speaks": [speaks]}});
     extension(state, slug, its);
 }
@@ -40,8 +40,8 @@ impl Bench {
         agent(&mut state, Harness::ClaudeCode, "messages");
         agent(&mut state, Harness::Codex, "responses");
         agent(&mut state, Harness::Antigravity, "gemini");
-        let place = |at: &str| json!({"at": format!("https://acme.dev/{at}")});
-        let its = json!({"api": 5, "name": "Acme", "icon": "box", "provider": {
+        let place = |at: &str| json!({"url": format!("https://acme.dev/{at}")});
+        let its = json!({"api": 11, "name": "Acme", "icon": "box", "provider": {
             "apis": {"messages": place("api"), "responses": place("api")},
             "models": place("models"), "check": place("key"),
         }});
@@ -182,14 +182,14 @@ fn agents_tell_the_profiles_of_one_key_apart_by_name() {
 #[test]
 fn an_extension_has_one_name_even_if_nothing_here_can_read_the_rest() {
     let mut state = State::default();
-    extension(&mut state, "acme", json!({"api": 5, "name": "Acme"}));
+    extension(&mut state, "acme", json!({"api": 11, "name": "Acme"}));
     extension(
         &mut state,
         "own:toy",
-        json!({"api": 5, "panel": {"name": "Toy", "icon": "box"}}),
+        json!({"api": 11, "panel": {"name": "Toy", "icon": "box"}}),
     );
-    extension(&mut state, "own:plain", json!({"api": 5, "name": " "}));
-    let later = json!({"api": 99, "name": "Later", "programs": "all of them"});
+    extension(&mut state, "own:plain", json!({"api": 11, "name": " "}));
+    let later = json!({"api": 99, "name": "Later", "server": "all of them"});
     extension(&mut state, "own:later", later);
     let names = [
         ("acme", "Acme"),

@@ -9,8 +9,7 @@ const CHANGED: &str = "that changed meanwhile. Look again";
 
 fn that_writes() -> meh_proto::extension::Package {
     package(|its| {
-        its["api"] = json!(3);
-        its["settings_writes"] = json!(true);
+        its["settings"]["writes"] = json!(true);
     })
 }
 

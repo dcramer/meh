@@ -5,7 +5,7 @@ change starts there, and tests run its example. This is what was decided, and wh
 was measured are in [#313](https://github.com/dcramer/meh/issues/313).
 
 A **view** runs behind a wall, on the gateway. A **program** runs on the device of the thread that uses it (as you in a worktree
-or when marked `on_device`, and inside the sandbox for a sandboxed thread otherwise). The gateway
+or with `"runs_on": "host"`, and inside the sandbox for a sandboxed thread otherwise). The gateway
 keeps an extension's **account**, calls its **server at an address**, passes on what its **commands** ask, reads for its **settings** and a
 **page of the account**, and sends threads where those say.
 
@@ -26,9 +26,13 @@ keeps an extension's **account**, calls its **server at an address**, passes on 
   against an extension that lies: it could point at what somebody else wrote there, or read a project's keys itself. Whoever
   adds it trusts it with that.
 - **Scopes are all or nothing, in meh's words.** One that this meh doesn't know stops it from loading.
+- **A manifest has one shape inside meh.** Since `"api": 11` each part has one field with everything about it. Only
+  `crates/meh-proto/src/extension/spelling.rs` knows the names from before. Somebody's own extension with those is never rewritten, so its mark stays. An app or a
+  device that doesn't know the new shape gets the old names, a line in front of the code, and a mark of exactly that. An offer
+  always has its real mark.
 - **Adding one is the only decision it needs.** It's then on every device where it works. Someone can choose devices or tags
   for its program instead, or leave some out, and the gateway alone knows the choice: any other device hears that
-  it's off. What only works on a Mac says `needs`, and a tag such as
+  it's off. What only works on a Mac says so with `platform`, and a tag such as
   `ios-simulator:ready` leads agents there.
 - **No store and no review.** So the wall and what you agreed to are all there is.
 - **Agents can write one and never install one.**
@@ -36,7 +40,7 @@ keeps an extension's **account**, calls its **server at an address**, passes on 
 ## What gets around the wall
 
 - **A command it brings runs as you,** from a file with a fixed hash. The sign-in it uses stays on the gateway.
-- **A program it brings runs as you outside a sandbox** (and always as you if marked `on_device`). So its exact command is shown, `npx` and the like need an exact
+- **A program it brings runs as you outside a sandbox** (and always as you with `"runs_on": "host"`). So its exact command is shown, `npx` and the like need an exact
   version, it gets no variables of its own, and any update of one that isn't from meh waits for a yes.
 - **`say` reaches an agent,** which has no sandbox. A new version that isn't from meh waits for a yes.
 - **What strangers write** reaches an agent when it reads a panel with `panel_read`, marked as something to look at and not a

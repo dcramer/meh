@@ -40,7 +40,7 @@ impl Bench {
     }
 
     fn checked() -> Self {
-        Self::new(json!({"api": 1, "checks": true}))
+        Self::new(json!({"api": 11, "server": {"check": true}}))
     }
 
     fn device(&mut self, name: &str, works: Works, check: Check) -> DeviceId {
@@ -256,7 +256,7 @@ fn a_tag_covers_who_gets_it_later() {
 
 #[test]
 fn only_a_mac_gets_what_needs_one() {
-    let mut bench = Bench::new(json!({"api": 1, "needs": "mac"}));
+    let mut bench = Bench::new(json!({"api": 11, "server": {"platform": "mac"}}));
     let mac = bench.device("mac", Works::Unknown, Check::Over);
     let other = bench.device("atlas", Works::Unknown, Check::Over);
     let state = bench.state();

@@ -11,7 +11,7 @@ use crate::{
 use meh_link::{api::ask, pairing::DeviceKind};
 use meh_proto::{
     event::EventKind,
-    extension::{CODE, InFolder, MANIFEST, Package, Server, TYPES, is_name, own_id},
+    extension::{API, CODE, InFolder, MANIFEST, Package, Server, TYPES, is_name, own_id},
     id::{DeviceId, ThreadId},
 };
 use serde_json::{Value, json};
@@ -33,24 +33,27 @@ const ALL_TYPES: &str = include_str!("../../../meh-extensions/meh.d.ts");
 const HOW: &str = "\
 - `tools.meh/meh.d.ts` has everything it can use. Read that first, and leave it as it is.
 - `tools.meh/main.ts` is the panel. It's about this thread. For something about the whole project, \
-write `page` in place of `panel`, or both, in it and in `plugin.json`.
+write a `page` with a `render` in place of `panel`, or both, in it and in `plugin.json`.
 - `plugin.json` has its name, a Lucide icon, and in `scopes` what it \
 needs: `\"read\": [\"coverage/\"]` for files there or `true` for any, `\"changes\": true`, `\"threads\": true` to list threads, and \
 `\"say\": true` to message this thread or start another. They see all of it before they agree, so ask for no more than it needs.
 - It knows the thread's project, repository, pull request and branch without asking for anything.
 - It's drawn again when you save, and when something it read is different.
-- It can send, start or keep something only from an action, which somebody has to click. \
+- It can send, start or save something only from an action, which somebody has to click. \
 There's no network, and no programs, timers, Node or npm.
 - `mcp.json` beside plugin.json can bring one MCP server, which gives you tools: `{\"mcpServers\": \
 {\"coverage\": {\"command\": \"node\", \"args\": [\"${PLUGIN_ROOT}/server.mjs\"]}}}`. Name each of its files \
 like that, and give npx packages an exact version. One at an address is `{\"type\": \"http\", \"url\": \"https://…\"}`, \
-needs `\"api\": 2` in `plugin.json`, and works once it's kept. A program runs as them, so nothing of it starts before they agree \
+and works once it's kept. A program runs as them, so nothing of it starts before they agree \
 beside this thread, and again each time you change it.
 - Once kept it's in every thread, also of other projects, and a page is for every project. Reading a file that isn't there throws: \
 catch that, and say what's missing with ui.nothing.
 - Call extension_try again after each change, to see what it drew or what's wrong.
 - When they like it, they click Keep it beside this thread. Then this \
 folder isn't needed. Don't commit it unless they ask you to.";
+const HAS_THE_OLD_SHAPE: &str = "\
+It has the shape from before `\"api\": 11`, which goes on working, but `meh.d.ts` has the new one: either keep to \
+the names it uses now, or move all of plugin.json and main.ts to the new shape at once.\n";
 
 struct Agreed {
     mark: String,
@@ -135,6 +138,10 @@ impl Desk {
         let tree = habitat.opened().map_err(say)?;
         let kept = self.state().extensions.remove(&own_id(name));
         let kept = kept.and_then(|kept| kept.package());
+        let shape = match kept.as_ref().is_some_and(Package::is_in_the_old_shape) {
+            true => HAS_THE_OLD_SHAPE,
+            false => "",
+        };
         let made = {
             let (folder, name) = (folder.to_owned(), name.to_owned());
             let make = move || make(&tree, &folder, &name, kept.as_ref());
@@ -161,7 +168,7 @@ impl Desk {
             }
             Made::FromKept => format!(
                 "They have an extension called {name} already, so {folder} now has a copy of it. \
-                 If they keep this one, it takes the other's place.\n{HOW}\n\n{ran}"
+                 If they keep this one, it takes the other's place.\n{shape}{HOW}\n\n{ran}"
             ),
         })
     }
@@ -390,7 +397,7 @@ fn starting_with(name: &str) -> Value {
         "name": name,
         "description": "What this panel is for",
         "extensions": {"tools.meh": {
-            "api": 1,
+            "api": API,
             "panel": {"name": title, "icon": "puzzle"},
             "scopes": {"changes": true, "say": true},
         }},

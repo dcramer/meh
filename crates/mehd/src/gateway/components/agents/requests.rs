@@ -10,7 +10,6 @@ pub fn routes() -> Routes {
         .on(adding::get_accounts)
         .on(adding::add)
         .on(adding::install)
-        .on(signing_in::start)
         .on(signing_in::send_code)
         .on(signing_in::end)
         .on(chatgpt::start)

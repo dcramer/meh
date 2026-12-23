@@ -1,4 +1,4 @@
-import { extension, ui, type Account, type Choice, type Json, type Point, type Refused, type Typed, type View } from "meh";
+import { extension, ui, type Account, type Choice, type Json, type Page, type Point, type Refused, type Settings, type Typed, type View } from "meh";
 
 type Organization = { slug: string; links: { regionUrl: string } };
 type Project = { id: string; slug: string };
@@ -522,8 +522,8 @@ const opened = async (its: Reads, { title, detail, trend, since, threads, from }
   return ui.under(from, ui.column(ui.rows([{ title, detail, trend }]), ui.heading(heading), list.length > 0 ? ui.rows(list) : ui.quiet("None.")));
 };
 
-export default extension<Shown | Opened, string | New, Account>({
-  async page({ account, sends_to, get }, at) {
+const page: Page<Shown | Opened, Account> = {
+  async render({ account, sends_to, get }, at) {
     if (!account.signed_in) return ui.nothing("Not signed in", "Sign in to Sentry under Settings > Extensions.");
     if (!sends_to) return ui.nothing("Your threads don't go to Sentry", "Pick a project for them under Settings > Extensions.");
     if (!account.user_id) return ui.nothing("Sign in again", "Sentry hasn't said who you are. Sign out and in under Settings > Extensions.");
@@ -532,7 +532,10 @@ export default extension<Shown | Opened, string | New, Account>({
     const its = { get, sent: sends_to.value as Sent, userId: account.user_id, project: shown.project, start: dayAt(0), end: Date.now() };
     return isOpened ? opened(its, at) : overTime(its, shown);
   },
-  async settings({ account, sends_to, get }, at) {
+};
+
+const settings: Settings<string | New> = {
+  async render({ account, sends_to, get }, at) {
     if (!account.signed_in) {
       return ui.quiet(sends_to ? `Your threads still go to ${sends_to.label}. Sign in to change that.` : "Sign in to choose where your threads are sent.");
     }
@@ -573,7 +576,8 @@ export default extension<Shown | Opened, string | New, Account>({
       (projects.failed || teams?.failed) && ui.buttons(ui.button("Try again", "again")),
     );
   },
-  settings_actions: {
+
+  actions: {
     again() {},
     async send({ send_threads_to }, picked?: Choice<Sent>) {
       return send_threads_to(picked && destinationOf(picked.value));
@@ -596,4 +600,6 @@ export default extension<Shown | Opened, string | New, Account>({
       });
     },
   },
-});
+};
+
+export default extension({ page, settings });

@@ -117,15 +117,15 @@ impl Ready {
         path: Option<Variable>,
     ) -> Result<Checked, String> {
         let folders = folders_in(path.as_ref().map(|(_, path)| path));
-        let found = programs::places(&ours.programs, &folders);
-        let lacks = programs::lacks(&ours.programs, &found, &folders).await;
+        let found = programs::places(&ours.server.requires, &folders);
+        let lacks = programs::lacks(&ours.server.requires, &found, &folders).await;
         if !lacks.is_empty() {
             return Ok(Checked {
                 works: lacking(&lacks),
                 reads: vec![],
             });
         }
-        let mut checked = match ours.checks {
+        let mut checked = match ours.server.check {
             true => self.run_with(name, path).await?,
             false => Checked {
                 works: Works::READY,
@@ -236,7 +236,7 @@ impl Desk {
                 (data, all.join(CACHE).join(folder))
             }
         };
-        let programs = ours_in(&package.manifest)?.programs;
+        let programs = ours_in(&package.manifest)?.server.requires;
         let ready = Ready {
             root,
             data,
@@ -278,7 +278,7 @@ impl Desk {
             data: cache.clone(),
             cache,
             node: self.0.catalog.node().await?,
-            programs: ours.programs.clone(),
+            programs: ours.server.requires.clone(),
         };
         ready.unpack(package.clone()).await?;
         ready.check(name, &ours).await

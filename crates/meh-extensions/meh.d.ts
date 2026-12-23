@@ -13,8 +13,8 @@ declare module "meh" {
     readonly is_chat: boolean;
     readonly pull_request?: PullRequest;
     readonly github?: { readonly repository: string };
-    readonly kept?: Json;
-    readonly chosen?: Json;
+    readonly saved?: Json;
+    readonly saved_for_project?: Json;
     branch(): Promise<string | null>;
     changes(): Promise<Change[]>;
     diff(path: string): Promise<string>;
@@ -28,9 +28,9 @@ declare module "meh" {
 
   export interface ClickedThread extends PanelThread {
     send(text: string): Promise<void>;
-    start(it: { title: string; text: string; keep?: Json }): Promise<void>;
-    keep(what: Json | undefined): Promise<void>;
-    choose(what: Json | undefined): Promise<void>;
+    start(it: { title: string; text: string; save?: Json }): Promise<void>;
+    save(what: Json | undefined): Promise<void>;
+    save_for_project(what: Json | undefined): Promise<void>;
   }
 
   export type State = "needs_you" | "failed" | "unread" | "working" | "later" | "quiet";
@@ -73,12 +73,12 @@ declare module "meh" {
 
   export interface Panel<At = Json> {
     glance?(thread: Thread): Promise<Glance | undefined> | Glance | undefined;
-    panel(thread: PanelThread, at?: At): Promise<View> | View;
+    render(thread: PanelThread, at?: At): Promise<View> | View;
     actions?: Record<string, Action<ClickedThread>>;
   }
 
   export interface Page<At = Json, Of extends Project | Account = Project> {
-    page(of: Of, at?: At): Promise<View> | View;
+    render(of: Of, at?: At): Promise<View> | View;
   }
 
   interface AccountKnows {
@@ -95,22 +95,21 @@ declare module "meh" {
     send_threads_to(it: Destination | undefined): Promise<void>;
   }
 
-  export interface SettingsView<At = Json> {
-    settings(its: Account, at?: At): Promise<View> | View;
-    settings_actions?: Record<string, Action<ClickedAccount>>;
+  export interface Settings<At = Json> {
+    render(its: Account, at?: At): Promise<View> | View;
+    actions?: Record<string, Action<ClickedAccount>>;
   }
 
-  type Views<At, SettingsAt, Of extends Project | Account> = Panel<At> & Page<At, Of> & SettingsView<SettingsAt>;
-  export type Extension<At = Json, SettingsAt = Json, Of extends Project | Account = Project> = (
-    | Panel<At>
-    | Page<At, Of>
-    | SettingsView<SettingsAt>
-  ) &
-    Partial<Views<At, SettingsAt, Of>>;
+  interface Parts<Of extends Project | Account> {
+    panel: Panel;
+    page: Page<Json, Of>;
+    settings: Settings;
+  }
+  export type Extension<Of extends Project | Account = Project> = {
+    [Part in keyof Parts<Of>]: Pick<Parts<Of>, Part> & Partial<Parts<Of>>;
+  }[keyof Parts<Of>];
 
-  export function extension<At = Json, SettingsAt = Json, Of extends Project | Account = Project>(
-    it: Extension<At, SettingsAt, Of>,
-  ): Extension<At, SettingsAt, Of>;
+  export function extension<Of extends Project | Account = Project>(it: Extension<Of>): Extension<Of>;
 
   export function visible(markdown: string | null | undefined): string;
 

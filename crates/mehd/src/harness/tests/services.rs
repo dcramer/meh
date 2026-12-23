@@ -16,7 +16,7 @@ fn takes(of: Harness, method: Method, asked: &str) -> bool {
 }
 
 fn a_provider() -> Provider {
-    let at = |path: &str| json!({"at": format!("https://models.acme.dev{path}")});
+    let at = |path: &str| json!({"url": format!("https://models.acme.dev{path}")});
     let its = json!({
         "apis": {"messages": at("/api"), "responses": at("/api/v1")},
         "models": at("/api/v1/models"),
@@ -51,7 +51,7 @@ fn a_provider_is_only_asked_for_answers_and_where_it_says() {
 
 #[test]
 fn an_added_agent_reaches_each_api_its_provider_has_on_one_host() {
-    let at = |at: &str| json!({"at": at});
+    let at = |at: &str| json!({"url": at});
     let its = json!({
         "apis": {
             "messages": at("https://models.acme.dev/api"),

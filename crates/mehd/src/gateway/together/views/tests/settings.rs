@@ -20,15 +20,14 @@ const CODE: &str = "import { extension, ui } from \"meh\";
     const picks = (its, label) =>
         its.send_threads_to({ url: \"https://acme.dev/keys\", pointer: \"/dsn\", label });
     export default extension({
-        settings: () => ui.text(\"Settings\"),
-        settings_actions: {
+        settings: { render: () => ui.text(\"Settings\"), actions: {
             makes: post,
             async then_breaks(its) { await post(its); throw new Error(\"No luck\"); },
             looks() {},
             async hides_it(its) { await post(its).catch(() => {}); },
             picks,
             ends: (its) => its.send_threads_to(null),
-        },
+        } },
     });";
 
 struct Office {
@@ -40,8 +39,7 @@ impl Office {
     async fn opens() -> Self {
         let (acme, bench) = Acme::opens().await;
         acme.keeps(acting(CODE, |its| {
-            its["api"] = json!(3);
-            its["settings_writes"] = json!(true);
+            its["settings"]["writes"] = json!(true);
         }));
         acme.signs_in().await;
         acme.says(NEW, 200, None, json!({}));

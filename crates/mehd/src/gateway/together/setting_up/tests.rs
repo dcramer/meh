@@ -82,7 +82,7 @@ impl Home {
             if has_a_profile {
                 state.profiles.insert(profile, its);
             }
-            let ours = json!({"api": 1, "name": "Toy", "checks": true});
+            let ours = json!({"api": 11, "name": "Toy", "server": {"check": true}});
             let manifest = json!({"name": "toy", "extensions": {"tools.meh": ours}});
             let mut package = Package::new(manifest.to_string(), "");
             let server = json!({"mcpServers": {"toy": {"command": "node"}}});

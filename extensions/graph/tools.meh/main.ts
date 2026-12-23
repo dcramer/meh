@@ -13,13 +13,17 @@ const going = (all: Listed[]) => {
 };
 
 export default extension({
-  async page(project) {
-    const threads = going(await project.threads());
-    if (!threads.length) return ui.nothing("Nothing going on", "Threads that work show up here, with the ones they started.");
-    return ui.graph(threads.map(box));
+  panel: {
+    async render(thread) {
+      return ui.graph([{ thread: thread.id }, ...(await thread.subthreads()).map(box)]);
+    },
   },
 
-  async panel(thread) {
-    return ui.graph([{ thread: thread.id }, ...(await thread.subthreads()).map(box)]);
+  page: {
+    async render(project) {
+      const threads = going(await project.threads());
+      if (!threads.length) return ui.nothing("Nothing going on", "Threads that work show up here, with the ones they started.");
+      return ui.graph(threads.map(box));
+    },
   },
 });

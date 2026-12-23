@@ -56,6 +56,8 @@ const TOOK_TOO_LONG: &str = "it took too long. Start again";
 const STOPPED: &str = "the gateway stopped it. Start again";
 const ENDED: &str = "somebody ended it";
 
+pub type MarkOn = fn(&View, &str, u32) -> Option<String>;
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct SignIns {
     runs: BTreeMap<ProfileId, Run>,
@@ -133,6 +135,7 @@ struct Ours {
     is: Asked,
     site: Site,
     mark: Option<String>,
+    mark_on: MarkOn,
     terminal: Option<u64>,
     is_there: bool,
     codes_heard: usize,
@@ -284,7 +287,12 @@ pub(super) fn is_back(view: &View, device: DeviceId) {
     }
 }
 
-pub(super) async fn start(gateway: Gateway, caller: Caller, asked: SignInToAgent) -> Result<u64> {
+pub async fn start(
+    gateway: Gateway,
+    caller: Caller,
+    asked: SignInToAgent,
+    mark_on: MarkOn,
+) -> Result<u64> {
     let SignInToAgent {
         profile,
         device,
@@ -364,15 +372,15 @@ pub(super) async fn start(gateway: Gateway, caller: Caller, asked: SignInToAgent
             is_shown: false,
         };
         view.work(|work| {
-            work.want(job, runs);
+            work.want(job, move |gateway, which| runs(gateway, which, mark_on));
             work.again(&key);
         });
         Ok(number)
     })
 }
 
-async fn runs(gateway: Gateway, which: String) -> Did {
-    let taken = whose(&which).and_then(|(profile, number)| Ours::takes(&gateway, profile, number));
+async fn runs(gateway: Gateway, which: String, mark_on: MarkOn) -> Did {
+    let taken = whose(&which).and_then(|its| Ours::takes(&gateway, its, mark_on));
     let Some((mut ours, at)) = taken else {
         return Ok(Next::Never);
     };
@@ -391,7 +399,11 @@ enum At {
 }
 
 impl Ours {
-    fn takes(gateway: &Gateway, profile: ProfileId, number: u64) -> Option<(Self, At)> {
+    fn takes(
+        gateway: &Gateway,
+        (profile, number): (ProfileId, u64),
+        mark_on: MarkOn,
+    ) -> Option<(Self, At)> {
         gateway.with(|core| {
             let mut view = core.view();
             let runs = &mut view.mine_mut::<State>().sign_ins.runs;
@@ -417,6 +429,7 @@ impl Ours {
                 is: run.is,
                 site: run.site.clone(),
                 mark: run.mark.clone(),
+                mark_on,
                 terminal: run.terminal,
                 is_there: false,
                 codes_heard: 0,
@@ -598,9 +611,8 @@ impl Ours {
         self.gateway.with(|core| {
             let view = core.view();
             let knows = view.links_as(self.is.device).knows_extensions;
-            let extensions = &view.index().state.extensions;
-            let is_sent = extensions.get(self.is.harness.slug())?.is_known_to(knows);
-            self.mark.clone().filter(|_| is_sent)
+            self.mark.as_ref()?;
+            (self.mark_on)(&view, self.is.harness.slug(), knows)
         })
     }
 

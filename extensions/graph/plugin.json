@@ -5,11 +5,11 @@
   "homepage": "https://meh.tools/docs/extensions/",
   "extensions": {
     "tools.meh": {
-      "api": 1,
+      "api": 11,
+      "display": { "experimental": true },
+      "scopes": { "threads": true },
       "panel": { "name": "Graph", "icon": "network", "draws": ["graph"] },
-      "page": { "name": "Graph", "icon": "network" },
-      "scopes": { "threads": true }
-    },
-    "tools.meh.display": { "experimental": true }
+      "page": { "name": "Graph", "icon": "network" }
+    }
   }
 }

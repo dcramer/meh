@@ -1,11 +1,14 @@
 use std::{env, fs, path::Path};
+
 use wasmtime::Engine;
+
+const FOR_TESTS: &str = "src/older/engine.wasm";
 
 #[path = "src/config.rs"]
 mod config;
 
 fn main() {
-    for file in ["build.rs", "engine.wasm", "src/config.rs"] {
+    for file in ["build.rs", "engine.wasm", "src/config.rs", FOR_TESTS] {
         println!("cargo:rerun-if-changed={file}");
     }
     let target = env::var("TARGET").unwrap();
@@ -15,9 +18,15 @@ fn main() {
         config.target(&target).unwrap();
     }
     let engine = Engine::new(&config).unwrap();
-    let ready = engine
-        .precompile_module(&fs::read("engine.wasm").unwrap())
-        .unwrap();
-    let to = Path::new(&env::var_os("OUT_DIR").unwrap()).join("engine.cwasm");
-    fs::write(to, ready).unwrap();
+    let to = env::var_os("OUT_DIR").unwrap();
+    let make = |from: &str, name: &str| {
+        let ready = engine.precompile_module(&fs::read(from).unwrap()).unwrap();
+        fs::write(Path::new(&to).join(name), ready).unwrap();
+    };
+    make("engine.wasm", "engine.cwasm");
+    println!("cargo:rustc-check-cfg=cfg(has_the_older_engine)");
+    if env::var("PROFILE").unwrap() == "debug" {
+        println!("cargo:rustc-cfg=has_the_older_engine");
+        make(FOR_TESTS, "older.cwasm");
+    }
 }

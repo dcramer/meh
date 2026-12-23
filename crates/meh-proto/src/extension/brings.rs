@@ -39,7 +39,7 @@ impl Brings {
             agent: ours.agent.is_some(),
             provider: ours.provider.is_some(),
             tools,
-            screens: ours.screens.is_some(),
+            screens: ours.server.screens.is_some(),
             panel: ours.panel.is_some(),
             page: ours.page_of_a_project().is_some(),
             page_of_account: ours.page_of_its_account().is_some(),
@@ -82,7 +82,7 @@ impl Kept {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extension::SERVERS;
+    use crate::extension::{API, SERVERS};
     use serde_json::json;
 
     #[test]
@@ -92,7 +92,7 @@ mod tests {
             Package::new(manifest.to_string(), "")
         };
         let part = json!({"name": "Toy", "icon": "box"});
-        let mut it = its(json!({"api": 1, "screens": part, "tools": ["fly"]}));
+        let mut it = its(json!({"api": API, "server": {"screens": part}, "tools": ["fly"]}));
         assert!(it.brings().tools.is_none() && it.brings().screens);
         let servers = json!({"mcpServers": {"toy": {"command": "node"}}});
         it.files
@@ -115,10 +115,10 @@ mod tests {
         let host = it.brings().tools.and_then(|its| its.host);
         assert_eq!(host.as_deref(), Some("mcp.acme.dev"));
         assert_eq!(Kept::without_files(&it).brings(), it.brings());
-        assert!(its(json!({"api": 1, "panel": part})).brings().panel);
-        assert!(its(json!({"api": 1, "page": part})).brings().page);
+        assert!(its(json!({"api": API, "panel": part})).brings().panel);
+        assert!(its(json!({"api": API, "page": part})).brings().page);
         let page = json!({"name": "Toy", "of": "account"});
-        let brings = its(json!({"api": 3, "page": page})).brings();
+        let brings = its(json!({"api": API, "page": page})).brings();
         assert!(brings.page_of_account && !brings.page);
         assert_eq!(Package::new("{", "").brings(), Brings::default());
     }

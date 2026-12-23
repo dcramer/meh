@@ -1,7 +1,7 @@
 use super::endpoint::endpoint;
 use crate::{build::hex, shared::State};
 use meh_proto::{
-    extension::{API, ExtensionId, Kept, Ours, Page, ours_in},
+    extension::{API, ExtensionId, Kept, Named, Ours, Page, ours_in},
     id::{ClickId, ProjectId, ThreadId},
     readable::in_an_app,
     ui::{Tab, View},
@@ -96,8 +96,8 @@ impl State {
                 name,
                 icon,
                 from: self.answers_in(id, kept, inside),
-                opens: match inside {
-                    Inside::Thread => ours.opens.iter().cloned().collect(),
+                opens: match (inside, &ours.panel) {
+                    (Inside::Thread, Some(panel)) => panel.opens.iter().cloned().collect(),
                     _ => vec![],
                 },
                 draws: match (inside, &ours.panel) {
@@ -110,19 +110,17 @@ impl State {
     }
 }
 
-type Named = (String, String);
+type Called = (String, String);
 
-fn places_of(ours: &Ours, itself: Named) -> Vec<(Inside, String, String)> {
-    let page = |page: &Page| (page.name.clone(), page.icon.clone());
+fn places_of(ours: &Ours, itself: Called) -> Vec<(Inside, String, String)> {
+    let named = |its: &Named| (its.name.clone(), its.icon.clone());
+    let page = |page: &Page| named(&page.named);
     let panel = ours.panel.as_ref();
     let all = [
-        (
-            Inside::Thread,
-            panel.map(|its| (its.name.clone(), its.icon.clone())),
-        ),
+        (Inside::Thread, panel.map(|its| named(&its.named))),
         (Inside::Project, ours.page_of_a_project().map(page)),
         (Inside::Account, ours.page_of_its_account().map(page)),
-        (Inside::Settings, ours.settings.then_some(itself)),
+        (Inside::Settings, ours.settings.map(|_| itself)),
     ];
     let there = all.into_iter();
     let there = there.filter_map(|(inside, named)| named.map(|(name, icon)| (inside, name, icon)));
@@ -396,10 +394,10 @@ mod tests {
     #[test]
     fn each_place_has_its_own_name_and_whats_off_or_too_new_has_none() {
         let sentry = json!({
-            "api": 3, "name": "Sentry", "icon": "sentry", "settings": true,
+            "api": 11, "name": "Sentry", "icon": "sentry", "settings": {},
             "page": {"name": "Over time", "icon": "chart-line", "of": "account"},
         });
-        let panel = |name| json!({"api": 1, "panel": {"name": name, "icon": "box"}});
+        let panel = |name| json!({"api": 11, "panel": {"name": name, "icon": "box"}});
         let mut state = state(&[
             ("files", panel("Files")),
             ("changes", panel("Changes")),
@@ -424,7 +422,7 @@ mod tests {
     #[test]
     fn a_place_says_what_its_panel_cant_do_without() {
         let toy = json!({
-            "api": 1, "page": {"name": "Toy"},
+            "api": 11, "page": {"name": "Toy"},
             "panel": {"name": "Toy", "icon": "box", "draws": ["graph"]},
         });
         let all = state(&[("own:toy", toy)]).views(&BTreeMap::new());
@@ -438,7 +436,7 @@ mod tests {
     fn who_answers_is_another_one_after_an_update_and_a_new_installation() {
         let mut state = state(&[(
             "own:toy",
-            json!({"api": 1, "panel": {"name": "Toy", "icon": "box"}}),
+            json!({"api": 11, "panel": {"name": "Toy", "icon": "box"}}),
         )]);
         let from = |state: &State| state.views(&BTreeMap::new())[0].from.clone();
         let mut had = vec![from(&state)];
@@ -461,7 +459,7 @@ mod tests {
         let mut state = state(&[(
             "sentry",
             json!({
-                "api": 9, "settings": true, "panel": {"name": "Toy", "icon": "box"},
+                "api": 11, "settings": {}, "panel": {"name": "Toy", "icon": "box"},
                 "page": {"name": "Over time", "icon": "chart-line", "of": "account"},
             }),
         )]);

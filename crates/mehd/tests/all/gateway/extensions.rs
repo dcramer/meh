@@ -24,7 +24,7 @@ const TOY: &str = "own:toy";
 fn package(server: &str) -> Package {
     let its = json!({"command": "node", "args": ["${PLUGIN_ROOT}/toy.mjs"]});
     let servers = json!({"mcpServers": {"toy": its}}).to_string();
-    let its_api = json!({"tools.meh": {"api": 2, "name": "Toy", "icon": "box"}});
+    let its_api = json!({"tools.meh": {"api": 11, "name": "Toy", "icon": "box"}});
     let manifest = json!({"name": "toy", "description": "A toy", "extensions": its_api});
     Package {
         files: [
@@ -376,7 +376,7 @@ async fn one_on_the_device_gets_paths_from_the_worktree_and_is_no_part_of_it() {
     let kept = state.extensions.get_mut(TOY).unwrap();
     let its = Package {
         manifest:
-            json!({"name": "toy", "extensions": {"tools.meh": {"api": 4, "on_device": true}}})
+            json!({"name": "toy", "extensions": {"tools.meh": {"api": 11, "server": {"runs_on": "host"}}}})
                 .to_string()
                 .into(),
         ..kept.package().unwrap()
@@ -446,10 +446,10 @@ async fn an_agent_reads_that_a_folder_is_gone_as_the_person_sees_it() {
 async fn an_agent_reads_a_panel_also_where_its_program_may_not_run() {
     let remote = remote().await;
     remote.ready().await;
-    let panel = json!({"api": 1, "panel": {"name": "Toys", "icon": "box"}});
+    let panel = json!({"api": 11, "panel": {"name": "Toys", "icon": "box"}});
     let manifest = json!({"name": "toy", "description": "", "extensions": {"tools.meh": panel}});
     let code = r#"import { extension, ui } from "meh";
-export default extension({ panel: () => ui.text("3 toys") });"#;
+export default extension({ panel: { render: () => ui.text("3 toys") } });"#;
     let its = Package {
         files: package(include_str!("toy.mjs")).files,
         ..Package::new(manifest.to_string(), code)
@@ -777,7 +777,7 @@ async fn what_an_extension_kept_goes_when_its_removed_and_only_then() {
 async fn one_that_needs_a_mac_only_brings_its_tools_there() {
     let remote = remote().await;
     remote.ready().await;
-    let needs = json!({"name": "toy", "extensions": {"tools.meh": {"api": 1, "needs": "mac"}}});
+    let needs = json!({"name": "toy", "extensions": {"tools.meh": {"api": 11, "server": {"platform": "mac"}}}});
     let toy = Package {
         manifest: needs.to_string().into(),
         ..package(include_str!("toy.mjs"))
@@ -790,7 +790,8 @@ async fn one_that_needs_a_mac_only_brings_its_tools_there() {
 }
 
 fn checking(code: &str) -> Package {
-    let its = json!({"name": "toy", "extensions": {"tools.meh": {"api": 1, "checks": true}}});
+    let its =
+        json!({"name": "toy", "extensions": {"tools.meh": {"api": 11, "server": {"check": true}}}});
     Package {
         manifest: its.to_string().into(),
         ..package(code)
@@ -1150,9 +1151,6 @@ async fn a_tried_one_has_no_server_at_an_address_until_its_kept() {
     let at = json!({"mcpServers": {"toy": {"type": "http", "url": "https://mcp.toy.dev/mcp"}}});
     let servers = at.to_string().into();
     package.files = [(SERVERS.to_owned(), servers)].into();
-    let mut manifest: Value = serde_json::from_str(&package.manifest).unwrap();
-    manifest["extensions"]["tools.meh"]["api"] = json!(2);
-    package.manifest = manifest.to_string().into();
     trial.writes(&package);
     let said = trial.says_it_works().await;
     assert!(said.contains("only have them once it's kept"), "{said}");

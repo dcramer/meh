@@ -5,22 +5,20 @@
   "homepage": "https://claude.com/product/claude-code",
   "extensions": {
     "tools.meh": {
-      "api": 5,
+      "api": 11,
       "name": "Claude Code",
       "icon": "agent-claude",
+      "display": {
+        "agent": {
+          "maker": "Anthropic",
+          "ways": { "subscription": { "name": "Claude", "detail": "Pro, Max, Team or Enterprise" } },
+          "key": { "from": "Anthropic", "starts": "sk-ant-…" },
+          "accounts": { "plan_starts": "Claude ", "nameless": "Subscription" },
+          "limits_elsewhere": "Claude on the web and on other devices uses the same limits, and shows up here after this profile's next reply.",
+          "own_plan": { "name": "Claude plan", "signs_in": "Sign in to claude.ai on each device" }
+        }
+      },
       "agent": { "in_meh": "claude", "speaks": ["messages"], "makers": ["anthropic"] }
-    },
-    "tools.meh.display": {
-      "agent": {
-        "maker": "Anthropic",
-        "ways": {
-          "subscription": { "name": "Claude", "detail": "Pro, Max, Team or Enterprise" }
-        },
-        "key": { "from": "Anthropic", "starts": "sk-ant-…" },
-        "accounts": { "plan_starts": "Claude ", "nameless": "Subscription" },
-        "limits_elsewhere": "Claude on the web and on other devices uses the same limits, and shows up here after this profile's next reply.",
-        "own_plan": { "name": "Claude plan", "signs_in": "Sign in to claude.ai on each device" }
-      }
     }
   }
 }

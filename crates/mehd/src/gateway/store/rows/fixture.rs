@@ -217,7 +217,7 @@ fn package(its: &Those) -> extension::Package {
         "authorize": "https://docs.invalid/authorize", "token": "https://docs.invalid/token",
         "client": "c1", "hosts": {"docs.invalid": "Bearer"},
     });
-    let ours = json!({"api": 2, "name": "Docs", "account": account});
+    let ours = json!({"api": 11, "name": "Docs", "account": account});
     let manifest = json!({"extensions": {"tools.meh": ours}});
     let code = its.named("code");
     let mut package = extension::Package::new(manifest.to_string(), code.as_str());

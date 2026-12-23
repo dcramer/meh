@@ -634,7 +634,7 @@ mod tests {
     #[test]
     fn an_extension_that_needs_a_sign_in_is_called_by_its_name() {
         let mut index = Index::default();
-        let kept = json!({"extensions": {"tools.meh": {"api": 2, "name": "GitHub"}}});
+        let kept = json!({"extensions": {"tools.meh": {"api": 11, "name": "GitHub"}}});
         let kept = Kept::without_files(&Package::new(kept.to_string(), ""));
         index.state.extensions.insert("github".to_owned(), kept);
         let id: ExtensionId = "github".parse().unwrap();

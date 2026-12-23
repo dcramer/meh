@@ -1,6 +1,6 @@
 (() => {
-  const { __ask: ask, __done: done, __failed: failed } = globalThis;
-  for (const name of ["__ask", "__done", "__failed"]) delete globalThis[name];
+  const { __ask: ask, __done: done, __failed: failed, __is_older: isOlder } = globalThis;
+  for (const name of ["__ask", "__done", "__failed", "__is_older"]) delete globalThis[name];
   const waiting = new Map();
   let last = 0;
   let it;
@@ -16,11 +16,7 @@
   const words = (error) =>
     error instanceof Error ? `${error.message}\n${error.stack ?? ""}` : String(error);
 
-  const threadOf = ({ kept, chosen, github, ...known }) => ({
-    ...known,
-    github: github ?? undefined,
-    kept: kept ?? undefined,
-    chosen: chosen ?? undefined,
+  const looksOf = {
     subthreads: () => wants("subthreads"),
     branch: () => wants("branch"),
     changes: () => wants("changes"),
@@ -28,7 +24,36 @@
     list: (path = "") => wants("list", { path }),
     read: (path) => wants("read", { path }),
     send: (text) => wants("send", { text: String(text) }),
-    start: ({ title, text, keep }) => wants("start", { title: String(title), text: String(text), keep }),
+  };
+  const starts = ({ title, text }, keep) => wants("start", { title: String(title), text: String(text), keep });
+
+  const onlyShown = ({ number, url, state }) => ({ number, url, state });
+
+  const threadOf = ({ kept, chosen, github, pull_request, ...known }) => ({
+    ...known,
+    ...looksOf,
+    github: github ?? undefined,
+    pull_request: pull_request ? onlyShown(pull_request) : undefined,
+    saved: kept ?? undefined,
+    saved_for_project: chosen ?? undefined,
+    start: (it) => starts(it, it.save),
+    async save(what) {
+      await wants("keep", { keep: what });
+      this.saved = what ?? undefined;
+    },
+    async save_for_project(what) {
+      await wants("choose", { choice: what });
+      this.saved_for_project = what ?? undefined;
+    },
+  });
+
+  const olderThreadOf = ({ kept, chosen, github, ...known }) => ({
+    ...known,
+    ...looksOf,
+    github: github ?? undefined,
+    kept: kept ?? undefined,
+    chosen: chosen ?? undefined,
+    start: (it) => starts(it, it.keep),
     async keep(what) {
       await wants("keep", { keep: what });
       this.kept = what ?? undefined;
@@ -66,16 +91,42 @@
 
   const projectOf = (known) => ({ ...known, threads: () => wants("threads") });
 
-  const draws = (what) => {
-    if (typeof it[what] !== "function") throw new Error(`plugin.json has ${what === "settings" ? what : `a ${what}`}, and main.ts has none`);
-    return it[what].bind(it);
+  const isFunction = (it) => typeof it === "function";
+  const has = (what) => `plugin.json has ${what === "settings" ? what : `a ${what}`}, and main.ts has no`;
+
+  const shape = {
+    threadOf,
+    isOne: (it) => ["panel", "page", "settings"].some((part) => isFunction(it?.[part]?.render)),
+    example: "extension({ panel: { render } })",
+    draws(what) {
+      if (!isFunction(it[what]?.render)) throw new Error(`${has(what)} ${what}.render`);
+      return it[what].render.bind(it[what]);
+    },
+    glance: (thread) => it.panel?.glance?.(thread),
+    actions: (what) => it[what]?.actions,
   };
 
-  globalThis.__load = (extension) => {
-    if (![extension?.panel, extension?.page, extension?.settings].some((it) => typeof it === "function"))
-      throw new Error("main.ts has to export default extension({ panel }), or one with a page or settings");
+  const olderShape = {
+    threadOf: olderThreadOf,
+    isOne: (it) => ["panel", "page", "settings"].some((part) => isFunction(it?.[part])),
+    example: "extension({ panel })",
+    draws(what) {
+      if (!isFunction(it[what])) throw new Error(`${has(what)}ne`);
+      return it[what].bind(it);
+    },
+    glance: (thread) => it.glance?.(thread),
+    actions: (what) => (what === "panel" ? it.actions : it.settings_actions),
+  };
+
+  const { isOne, example, draws, glance, actions, threadOf: shown } = isOlder ? olderShape : shape;
+
+  const load = (extension) => {
+    if (!isOne(extension)) throw new Error(`main.ts has to export default ${example}, or one with a page or settings`);
     it = extension;
   };
+  const onlyThis = { get: () => load, set: () => {} };
+  Object.defineProperty(globalThis, "__load", isOlder ? { value: load, writable: true } : onlyThis);
+
   const actionOf = (all, does) => {
     const action = all?.[does];
     if (!action) throw new Error(`there's no action called ${does}`);
@@ -96,10 +147,10 @@
     if (call === "page") return draws("page")(projectOf(project), at ?? undefined);
     if (call === "page_of_account") return draws("page")(readsOf(account), at ?? undefined);
     if (call === "settings") return isInSettings(await draws("settings")(readsOf(account), at));
-    if (call === "click_in_settings") return clicks(it.settings_actions, does, clickedOf(account), about);
-    const thread = threadOf(known);
-    if (call === "glance") return it.glance?.(thread);
-    if (call === "click") return clicks(it.actions, does, thread, about);
+    if (call === "click_in_settings") return clicks(actions("settings"), does, clickedOf(account), about);
+    const thread = shown(known);
+    if (call === "glance") return glance(thread);
+    if (call === "click") return clicks(actions("panel"), does, thread, about);
     return draws("panel")(thread, at ?? undefined);
   };
 

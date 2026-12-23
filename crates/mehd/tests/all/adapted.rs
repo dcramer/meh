@@ -236,9 +236,9 @@ impl Keeper for Owner {
 impl Landlord for Owner {
     fn lodger(&self, thread: ThreadId) -> Result<Lodger, String> {
         let its = json!({
-            "apis": {"chat_completions": {"at": AT}},
-            "models": {"at": format!("{AT}/models")},
-            "check": {"at": format!("{AT}/key")},
+            "apis": {"chat_completions": {"url": AT}},
+            "models": {"url": format!("{AT}/models")},
+            "check": {"url": format!("{AT}/key")},
         });
         let provider: Provider = serde_json::from_value(its).unwrap();
         let account = Account::at_provider("acme", KeyId::made_at(1), REAL);

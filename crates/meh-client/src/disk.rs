@@ -239,7 +239,7 @@ mod tests {
 
     fn with_extensions(mut index: Index) -> Index {
         for (id, name) in [("a", "A"), ("b", "B"), ("phone", "Phone")] {
-            let manifest = json!({"extensions": {"tools.meh": {"api": 1, "name": name}}});
+            let manifest = json!({"extensions": {"tools.meh": {"api": 11, "name": name}}});
             let kept = Kept::without_files(&Package::new(manifest.to_string(), ""));
             index.state.extensions.insert(id.to_owned(), kept);
         }

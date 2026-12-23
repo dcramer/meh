@@ -75,8 +75,7 @@ impl Desk {
 
     fn that_writes(&self) {
         self.acme.keeps(package(|its| {
-            its["api"] = json!(3);
-            its["settings_writes"] = json!(true);
+            its["settings"]["writes"] = json!(true);
         }));
     }
 
@@ -222,8 +221,7 @@ async fn it_takes_only_a_public_dsn_at_one_of_the_accounts_hosts() {
     desk.acme.turned(true);
     desk.acme.signs_in().await;
     desk.acme.asked();
-    desk.acme
-        .keeps(package(|its| its["sends_threads"] = json!(false)));
+    desk.acme.keeps(package(|its| its["settings"] = json!({})));
     assert!(desk.why_not(SHOP).await.contains("didn't say"));
     assert!(desk.acme.asked().is_empty());
 }
@@ -266,10 +264,7 @@ async fn what_waited_goes_with_the_choice_it_waited_for() {
             );
             at_once(removes).unwrap();
         },
-        &|desk| {
-            desk.acme
-                .keeps(package(|its| its["sends_threads"] = json!(false)))
-        },
+        &|desk| desk.acme.keeps(package(|its| its["settings"] = json!({}))),
     ];
     for (number, end) in (10..).zip(ends) {
         desk.picks(SHOP).await;
@@ -509,8 +504,7 @@ async fn an_update_of_the_extension_ends_what_a_click_of_the_older_one_began() {
     let desk = Desk::opens().await;
     let updates = |code: &str| {
         let mut newer = package(|its| {
-            its["api"] = json!(3);
-            its["settings_writes"] = json!(true);
+            its["settings"]["writes"] = json!(true);
         });
         newer.code = code.into();
         desk.acme.keeps(newer);

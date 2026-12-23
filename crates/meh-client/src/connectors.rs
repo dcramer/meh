@@ -878,7 +878,7 @@ mod tests {
     }
 
     fn acme(client: &str, server: &str) -> (Index, Whose) {
-        let ours = json!({"api": 2, "name": "Acme", "icon": "box", "account": {
+        let ours = json!({"api": 11, "name": "Acme", "icon": "box", "account": {
             "authorize": "https://acme.dev/authorize", "token": "https://acme.dev/token",
             "client": client, "hosts": {"mcp.acme.dev": "Bearer"},
         }});
@@ -1023,10 +1023,11 @@ mod tests {
 
     fn brings_acme(index: &mut Index, id: &str, on_since_ms: u64) -> ExtensionId {
         let get = json!({"linux-x64": {"url": "https://acme.dev/a", "sha256": "0a".repeat(32)}});
-        let ours = json!({"api": 3, "name": id.to_uppercase(), "account": {
+        let ours = json!({"api": 11, "name": id.to_uppercase(), "account": {
             "authorize": "https://acme.dev/authorize", "token": "https://acme.dev/token",
             "client": "c1", "hosts": {"acme.dev": "Bearer"},
-        }, "commands": {"acme": {"version": "1.2.3", "get": get}}});
+            "commands": {"acme": {"version": "1.2.3", "get": get}},
+        }});
         let manifest = json!({"name": "acme", "extensions": {"tools.meh": ours}});
         let mut kept = Kept::without_files(&Package::new(manifest.to_string(), ""));
         kept.on_since_ms = on_since_ms;

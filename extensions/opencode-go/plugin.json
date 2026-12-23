@@ -5,30 +5,26 @@
   "homepage": "https://opencode.ai/go",
   "extensions": {
     "tools.meh": {
-      "api": 8,
+      "api": 11,
       "name": "OpenCode Go",
       "icon": "opencode-go",
+      "display": { "experimental": true },
       "provider": {
         "apis": {
-          "messages": { "at": "https://opencode.ai/inference/go/anthropic" },
-          "responses": { "at": "https://opencode.ai/inference/go/openai/v1" },
-          "chat_completions": { "at": "https://opencode.ai/inference/go/openai/v1" }
+          "messages": { "url": "https://opencode.ai/inference/go/anthropic" },
+          "responses": { "url": "https://opencode.ai/inference/go/openai/v1" },
+          "chat_completions": { "url": "https://opencode.ai/inference/go/openai/v1" }
         },
-        "models": { "at": "https://opencode.ai/inference/go/v1/models" },
-        "check": { "at": "https://opencode.ai/inference/go/v1/usage" },
+        "models": { "url": "https://opencode.ai/inference/go/v1/models" },
+        "check": { "url": "https://opencode.ai/inference/go/v1/usage" },
         "limits": {
-          "at": "https://opencode.ai/inference/go/v1/usage",
-          "windows": {
-            "5-hour": "/usage/rolling",
-            "week": "/usage/weekly",
-            "month": "/usage/monthly"
-          },
+          "url": "https://opencode.ai/inference/go/v1/usage",
+          "windows": { "5-hour": "/usage/rolling", "week": "/usage/weekly", "month": "/usage/monthly" },
           "used": "/percent",
           "resets": "/resetsAt"
         },
-        "session": "x-opencode-session"
+        "session_header": "x-opencode-session"
       }
-    },
-    "tools.meh.display": { "experimental": true }
+    }
   }
 }

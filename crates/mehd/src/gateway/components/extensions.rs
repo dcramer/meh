@@ -22,9 +22,14 @@ pub use store::packages_of_their_own;
 pub use updating::{forget_what_acts_while_off, look_now, put_in};
 
 use crate::gateway::{Result, View, base::Tx};
-use meh_link::{api::Index, place, release::Version, shared};
+use meh_link::{
+    api::{Index, devices::BEFORE_CLIENTS_SAID},
+    place,
+    release::Version,
+    shared,
+};
 use meh_proto::{
-    extension::{Kept, Package, ours_in},
+    extension::{API, Kept, Package, ours_in},
     id::DeviceId,
 };
 use offers::Offer;
@@ -71,10 +76,26 @@ pub fn as_known_to_a_client(view: &View, state: &mut shared::State, knows: u32) 
 
 fn known_to(knows: u32, package: &Package) -> Option<Package> {
     let kept = Kept::without_files(package);
-    if kept.is_known_to(knows) || !package.code.is_empty() {
+    let is_somebodys = !package.code.is_empty() && package.is_in_the_old_shape();
+    if kept.is_known_to(knows) || is_somebodys {
         return None;
     }
     kept.with_files_of(package).as_known_to(knows)?.package()
+}
+
+fn as_older_ones_know_it(package: &Package) -> impl Iterator<Item = Package> {
+    (BEFORE_CLIENTS_SAID..API).filter_map(|knows| known_to(knows, package))
+}
+
+fn mark_of_the_one_kept(view: &View, id: &str, mark: String) -> String {
+    let is_older = |package: &Package| {
+        let mut older = as_older_ones_know_it(package);
+        older.any(|older| older.mark() == mark)
+    };
+    let kept = view.index().state.extensions.get(id);
+    let kept = kept
+        .filter(|kept| kept.mark != mark && package(view, id).is_some_and(|its| is_older(&its)));
+    kept.map_or(mark.clone(), |kept| kept.mark.clone())
 }
 
 fn newest_if_gone<'a>(view: &'a View, id: &str, kept: &mut Kept) -> Option<&'a Package> {
@@ -87,14 +108,24 @@ fn newest_if_gone<'a>(view: &'a View, id: &str, kept: &mut Kept) -> Option<&'a P
     packages.get(&kept.mark)
 }
 
+fn as_a_device_knows_it(kept: &Kept, knows: u32) -> Option<Kept> {
+    match kept.is_known_to(knows) {
+        true => Some(kept.clone()),
+        false => kept.as_known_to(knows),
+    }
+}
+
+pub fn mark_on_a_device(view: &View, id: &str, knows: u32) -> Option<String> {
+    let kept = view.index().state.extensions.get(id)?.clone();
+    let kept = kept.with_files_of(&package(view, id)?);
+    as_a_device_knows_it(&kept, knows).map(|its| its.mark)
+}
+
 pub fn without_newer(state: &mut shared::State, knows: u32) {
     let (off, runs_on) = (&mut state.extensions_off, &mut state.runs_on);
     state.extensions.retain(|id, kept| {
-        if kept.is_known_to(knows) {
-            return true;
-        }
         let is_for_agents = kept.is_an_agent() || kept.provider().is_some();
-        match kept.as_known_to(knows) {
+        match as_a_device_knows_it(kept, knows) {
             Some(older) => *kept = older,
             None if is_for_agents => {
                 off.remove(id);
@@ -122,7 +153,7 @@ pub fn only_the_chosen(state: &mut shared::State, index: &Index, worker: DeviceI
         .collect();
     for id in not_chosen {
         let checks =
-            |kept: &Kept| ours_in(&kept.manifest).is_ok_and(|ours| ours.has_to_be_checked());
+            |kept: &Kept| ours_in(&kept.manifest).is_ok_and(|ours| ours.server.has_to_be_checked());
         if let Some(kept) = state.extensions.get_mut(&id)
             && !(has_threads && (had_it(&id, kept) || !checks(kept)))
         {

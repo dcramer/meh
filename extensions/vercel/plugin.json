@@ -5,24 +5,20 @@
   "homepage": "https://vercel.com/ai-gateway",
   "extensions": {
     "tools.meh": {
-      "api": 5,
+      "api": 11,
       "name": "Vercel AI Gateway",
       "icon": "vercel",
+      "display": { "experimental": true },
       "provider": {
         "apis": {
-          "messages": { "at": "https://ai-gateway.vercel.sh" },
-          "responses": { "at": "https://ai-gateway.vercel.sh/v1" }
+          "messages": { "url": "https://ai-gateway.vercel.sh" },
+          "responses": { "url": "https://ai-gateway.vercel.sh/v1" }
         },
-        "models": { "at": "https://ai-gateway.vercel.sh/v1/models" },
-        "check": { "at": "https://ai-gateway.vercel.sh/v1/credits" },
-        "credit": {
-          "at": "https://ai-gateway.vercel.sh/v1/credits",
-          "left": "/balance",
-          "in": "usd"
-        },
+        "models": { "url": "https://ai-gateway.vercel.sh/v1/models" },
+        "check": { "url": "https://ai-gateway.vercel.sh/v1/credits" },
+        "credit": { "url": "https://ai-gateway.vercel.sh/v1/credits", "left": "/balance", "in": "usd" },
         "add_credit": "https://vercel.com/ai-gateway"
       }
-    },
-    "tools.meh.display": { "experimental": true }
+    }
   }
 }

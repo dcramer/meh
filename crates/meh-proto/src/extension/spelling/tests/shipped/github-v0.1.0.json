@@ -1,0 +1,74 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "github",
+  "description": "Pull requests, and the gh command for your agents",
+  "homepage": "https://github.com/",
+  "extensions": {
+    "tools.meh": {
+      "api": 3,
+      "name": "GitHub",
+      "icon": "github",
+      "account": {
+        "authorize": "https://github.com/login/oauth/authorize",
+        "token": "https://github.com/login/oauth/access_token",
+        "client": "MEH_GITHUB_APP",
+        "scopes": ["repo", "workflow"],
+        "who": { "url": "https://api.github.com/user", "at": "/login" },
+        "hosts": {
+          "github.com": "Basic x-access-token",
+          "api.github.com": "Bearer",
+          "uploads.github.com": "Bearer"
+        }
+      },
+      "commands": {
+        "gh": {
+          "version": "2.108.0",
+          "get": {
+            "linux-x64": {
+              "url": "https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_linux_amd64.tar.gz",
+              "sha256": "09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e",
+              "file": "gh_2.108.0_linux_amd64/bin/gh"
+            },
+            "linux-arm64": {
+              "url": "https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_linux_arm64.tar.gz",
+              "sha256": "46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02",
+              "file": "gh_2.108.0_linux_arm64/bin/gh"
+            },
+            "darwin-x64": {
+              "url": "https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_macOS_amd64.zip",
+              "sha256": "6cbee34b495083414c5d24539741b1cd0628ac96f8ee1007ca205f1a4a3f50c4",
+              "file": "gh_2.108.0_macOS_amd64/bin/gh"
+            },
+            "darwin-arm64": {
+              "url": "https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_macOS_arm64.zip",
+              "sha256": "1d64e18a3b08c9c22109179b4c7e71efee59851afdcf36a67f0dbedbb77dc509",
+              "file": "gh_2.108.0_macOS_arm64/bin/gh"
+            }
+          },
+          "files": {
+            "config.yml": "version: \"1\"\nhttp_unix_socket: \"${SOCKET}\"\nprompt: disabled\n",
+            "gitconfig": "[url \"http://github.com/\"]\n\tinsteadOf = https://github.com/\n\tinsteadOf = git@github.com:\n\tinsteadOf = ssh://git@github.com/\n\tpushInsteadOf = https://github.com/\n\tpushInsteadOf = git@github.com:\n\tpushInsteadOf = ssh://git@github.com/\n[http \"http://github.com/\"]\n\textraHeader = Authorization:\n[http \"https://github.com/\"]\n\textraHeader = Authorization:\n[http \"https://*.github.com/\"]\n\textraHeader = Authorization:\n[http \"https://*.ghe.com/\"]\n\textraHeader = Authorization:\n[include]\n\tpath = /etc/gitconfig\n"
+          },
+          "env": {
+            "GH_CONFIG_DIR": "${FILES}",
+            "XDG_CACHE_HOME": "${FILES}",
+            "GH_TOKEN": "${KEY}",
+            "GH_TELEMETRY": "0",
+            "GH_NO_UPDATE_NOTIFIER": "1",
+            "GH_NO_EXTENSION_UPDATE_NOTIFIER": "1",
+            "GIT_CONFIG_SYSTEM": "${FILES}/gitconfig",
+            "GIT_CONFIG_NOSYSTEM": "0",
+            "GIT_CONFIG_COUNT": "3",
+            "GIT_CONFIG_KEY_0": "credential.${DOOR}.helper",
+            "GIT_CONFIG_VALUE_0": "",
+            "GIT_CONFIG_KEY_1": "http.http://github.com/.proxy",
+            "GIT_CONFIG_VALUE_1": "${DOOR}",
+            "GIT_CONFIG_KEY_2": "http.http://github.com/.proxyAuthMethod",
+            "GIT_CONFIG_VALUE_2": "basic"
+          }
+        }
+      }
+    },
+    "tools.meh.display": { "experimental": true }
+  }
+}

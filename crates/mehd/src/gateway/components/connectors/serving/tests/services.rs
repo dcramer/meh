@@ -115,7 +115,7 @@ fn package(url: &str) -> Package {
         "scopes": ["org:read"],
         "hosts": {"acme.dev": "Bearer", "mcp.acme.dev": "Acme-Bearer"},
     });
-    let ours = json!({"api": 2, "name": "Acme", "account": account});
+    let ours = json!({"api": 11, "name": "Acme", "account": account});
     let all = json!({"name": "acme", "extensions": {"tools.meh": ours}});
     let mut package = Package::new(all.to_string(), "");
     let servers = json!({"mcpServers": {"acme": {"type": "http", "url": url}}});

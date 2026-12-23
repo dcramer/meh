@@ -1,0 +1,14 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "claude",
+  "description": "With a Claude plan or an Anthropic key",
+  "homepage": "https://claude.com/product/claude-code",
+  "extensions": {
+    "tools.meh": {
+      "api": 5,
+      "name": "Claude Code",
+      "icon": "agent-claude",
+      "agent": { "in_meh": "claude", "speaks": ["messages"], "makers": ["anthropic"] }
+    }
+  }
+}

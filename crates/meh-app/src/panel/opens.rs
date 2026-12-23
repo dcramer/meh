@@ -27,7 +27,10 @@ impl Shell {
         its.or_else(|| {
             let tried = self.tried(cx)?;
             let ours = ours_in(&tried.is.as_ref()?.manifest).ok()?;
-            (ours.opens.as_deref() == Some(what)).then(|| tried.extension.clone())
+            (ours
+                .panel
+                .is_some_and(|its| its.opens.as_deref() == Some(what)))
+            .then(|| tried.extension.clone())
         })
     }
 
@@ -38,7 +41,10 @@ impl Shell {
         let state = &self.hub.read(cx).index.state;
         let opens = |manifest: &str| {
             let ours = ours_in(manifest).ok();
-            ours.is_some_and(|ours| ours.opens.as_deref() == Some(what))
+            ours.is_some_and(|ours| {
+                ours.panel
+                    .is_some_and(|its| its.opens.as_deref() == Some(what))
+            })
         };
         let all = state.extensions.iter();
         let removed = all.filter(|(id, kept)| !state.shows(id) && opens(&kept.manifest));

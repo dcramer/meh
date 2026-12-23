@@ -5,17 +5,27 @@
   "homepage": "https://meh.tools/docs/extensions/browser/",
   "extensions": {
     "tools.meh": {
-      "api": 6,
-      "programs": [
-        {
-          "program": ["google-chrome-stable", "google-chrome", "microsoft-edge-stable", "microsoft-edge", "brave-browser", "chromium", "chromium-browser"],
-          "app": ["Google Chrome", "Microsoft Edge", "Brave Browser", "Chromium"],
-          "name": "Chrome",
-          "from": "https://www.google.com/chrome/"
-        }
-      ],
-      "screens": { "name": "Browser", "icon": "app-window" }
-    },
-    "tools.meh.display": { "experimental": true }
+      "api": 11,
+      "display": { "experimental": true },
+      "server": {
+        "requires": [
+          {
+            "program": [
+              "google-chrome-stable",
+              "google-chrome",
+              "microsoft-edge-stable",
+              "microsoft-edge",
+              "brave-browser",
+              "chromium",
+              "chromium-browser"
+            ],
+            "app": ["Google Chrome", "Microsoft Edge", "Brave Browser", "Chromium"],
+            "name": "Chrome",
+            "from": "https://www.google.com/chrome/"
+          }
+        ],
+        "screens": { "name": "Browser", "icon": "app-window" }
+      }
+    }
   }
 }

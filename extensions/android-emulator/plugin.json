@@ -5,12 +5,9 @@
   "homepage": "https://meh.tools/docs/extensions/android-emulator/",
   "extensions": {
     "tools.meh": {
-      "api": 4,
-      "on_device": true,
-      "checks": true,
-      "tags": ["ready"],
-      "screens": { "name": "Android Emulator", "icon": "smartphone" }
-    },
-    "tools.meh.display": { "experimental": true }
+      "api": 11,
+      "display": { "experimental": true },
+      "server": { "check": true, "screens": { "name": "Android Emulator", "icon": "smartphone" }, "runs_on": "host" }
+    }
   }
 }

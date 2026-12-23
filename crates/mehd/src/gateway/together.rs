@@ -16,6 +16,7 @@ pub mod removal;
 pub mod reports;
 pub mod requests;
 pub mod setting_up;
+mod signing_in;
 pub mod skill_files;
 pub mod start;
 pub mod threads;

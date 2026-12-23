@@ -1,10 +1,10 @@
 use super::{
     offers::{Offer, yours},
-    requests::{add_extension, get_offers, get_package},
+    requests::{add_extension, get_offers, get_package, write_to_account},
     *,
 };
 use crate::gateway::{
-    GatewayError, Keep, While,
+    Gateway, GatewayError, Keep, While,
     bench::{
         Bench, Laptop, Worker,
         acme::{self, Acme},
@@ -16,8 +16,8 @@ use meh_link::{
     api::{
         News, Report, Scope, What, WorkerInfo,
         extensions::{
-            AddExtension, ExtensionFrom, GetExtensionPackage, GetOfferedExtensions,
-            OfferedExtension, RunsOn, Yours,
+            AddExtension, ExtensionFrom, GetExtensionPackage, GetOfferedExtensions, InPieces,
+            OfferedExtension, RunsOn, WriteToAccount, Written, Yours,
         },
         mcp::Links,
         settings::Change,
@@ -27,8 +27,8 @@ use meh_link::{
     shared::{Destination, GITHUB, setting::CantSet},
 };
 use meh_proto::{
-    extension::{API, Brings, ExtensionId, Kept, Runs, SINCE_PI_MESSAGES, ours_in},
-    id::ProjectId,
+    extension::{API, Brings, ExtensionId, Kept, Runs, SINCE_PI_MESSAGES, ours_in, own_id},
+    id::{ClickId, ProjectId},
     profile::Harness,
 };
 use serde_json::{Value, json};
@@ -41,7 +41,7 @@ fn toy(scopes: &Value, code: &str) -> Package {
     let manifest = json!({
         "name": "toy", "description": "A toy", "homepage": "https://toy.dev",
         "extensions": {"tools.meh": {
-            "api": 1, "panel": {"name": "Toy", "icon": "box"}, "scopes": scopes,
+            "api": 11, "panel": {"name": "Toy", "icon": "box"}, "scopes": scopes,
         }},
     });
     Package::new(manifest.to_string(), code)
@@ -64,7 +64,7 @@ fn reaching(url: &str, scope: &str) -> Package {
         "authorize": "https://toy.dev/authorize", "token": "https://toy.dev/token",
         "client": "c1", "scopes": [scope], "hosts": {"mcp.toy.dev": "Bearer"},
     });
-    let ours = json!({"api": 2, "name": "Toy", "account": account});
+    let ours = json!({"api": 11, "name": "Toy", "account": account});
     let all = json!({"name": "toy", "extensions": {"tools.meh": ours}});
     let mut package = Package::new(all.to_string(), "");
     let servers = json!({"mcpServers": {"toy": {"type": "http", "url": url}}});
@@ -77,15 +77,14 @@ fn with_a_command(mut package: Package, version: &str) -> Package {
     let mut manifest: Value = serde_json::from_str(&package.manifest).unwrap();
     let get = json!({"linux-x64": {"url": "https://toy.dev/toy", "sha256": "0a".repeat(32)}});
     let ours = &mut manifest["extensions"]["tools.meh"];
-    ours["api"] = json!(3);
-    ours["commands"] = json!({"toy": {"version": version, "get": get}});
+    ours["account"]["commands"] = json!({"toy": {"version": version, "get": get}});
     package.manifest = manifest.to_string().into();
     package
 }
 
 fn checking(mut package: Package) -> Package {
     let mut manifest: Value = serde_json::from_str(&package.manifest).unwrap();
-    manifest["extensions"]["tools.meh"]["checks"] = json!(true);
+    manifest["extensions"]["tools.meh"]["server"] = json!({"check": true});
     package.manifest = manifest.to_string().into();
     package
 }
@@ -250,17 +249,9 @@ async fn an_offer_is_added_as_it_was_shown_and_only_once() {
             panel: true,
             ..Brings::default()
         },
-        api: 1,
-        scopes: json!({"say": true}),
-        account: Value::Null,
-        commands: Value::Null,
-        agent: Value::Null,
-        provider: Value::Null,
-        sends_threads: false,
-        settings_writes: false,
+        ours: json!({"api": 11, "panel": {"name": "Toy", "icon": "box"}, "scopes": {"say": true}}),
+        to_older: InPieces::default(),
         runs: None,
-        on_device: false,
-        needs: None,
         experimental: false,
         mark: package.mark(),
         yours: Yours::Nothing,
@@ -500,19 +491,16 @@ fn whats_newer_and_wants_more_is_judged_by_release_and_contents() {
     let further = reaching("https://mcp.toy.dev/all", reads);
     assert_eq!(is(had(), &further), older(true));
     assert_eq!(is(had(), &reaching(at, "org:write")), older(true));
-    let saying = |what: &str, says: bool| {
-        let mut its = acme::package(|its| {
-            its["api"] = json!(3);
-            its[what] = json!(says);
-        });
+    let saying = |settings: Value| {
+        let mut its = acme::package(|its| its["settings"] = settings);
         its.manifest = its
             .manifest
             .replace(r#""name":"acme""#, r#""name":"toy""#)
             .into();
         from(before, its)
     };
-    for more in ["sends_threads", "settings_writes"] {
-        let (without, with) = (|| saying(more, false), || saying(more, true));
+    for more in [json!({"exports": "sentry"}), json!({"writes": true})] {
+        let (without, with) = (|| saying(json!({})), || saying(more.clone()));
         assert_eq!(is(without(), &with()), older(true), "{more}");
         assert_eq!(is(with(), &without()), older(false), "{more}");
     }
@@ -622,14 +610,7 @@ async fn the_news_has_no_files_and_an_order_for_a_worker_has_them() {
 #[tokio::test]
 async fn an_older_client_gets_the_newest_and_only_what_doesnt_draw() {
     let its = Office::offering(toy(&json!({}), "0"));
-    let known = |mut package: Package, was: &str| {
-        let newer = package.manifest.replace(was, r#""api":9"#);
-        assert_ne!(*newer, *package.manifest);
-        package.manifest = newer.into();
-        package
-    };
-    let reaches = |scope| known(reaching("https://mcp.toy.dev", scope), r#""api":2"#);
-    let draws = known(toy(&json!({}), "1"), r#""api":1"#);
+    let reaches = |scope| reaching("https://mcp.toy.dev", scope);
     let told = |mut state: shared::State| {
         let mut core = its.bench.gateway.core();
         as_known_to_a_client(&core.view(), &mut state, 8);
@@ -643,9 +624,111 @@ async fn an_older_client_gets_the_newest_and_only_what_doesnt_draw() {
     let late = told(before);
     assert!(late.is_known_to(8) && late.manifest.contains("write"));
 
+    let draws = toy(&json!({}), "ui.text(1)");
     its.keeps(draws.clone()).await.unwrap();
+    let kept = told(its.bench.gateway.index().state);
+    assert!(kept.is_known_to(8) && kept.mark != draws.mark());
+    let sent = its.files(kept.mark.clone()).await.unwrap();
+    assert_eq!((sent.mark(), &sent.manifest), (kept.mark, &kept.manifest));
+    assert!(sent.code.ends_with(&*draws.code) && sent.code != draws.code);
+
+    let mut from_before = toy(&json!({}), "1");
+    from_before.manifest = from_before.manifest.replace("11", "9").into();
+    its.keeps(from_before.clone()).await.unwrap();
     let same = told(its.bench.gateway.index().state);
-    assert_eq!((same.mark, same.manifest), (draws.mark(), draws.manifest));
+    let is = (from_before.mark(), from_before.manifest);
+    assert_eq!((same.mark, same.manifest), is);
+}
+
+const KNOWN_TO_0_2_0: u32 = 8;
+
+fn as_0_2_0_gets_it(gateway: &Gateway) -> [shared::State; 2] {
+    let state = gateway.index().state;
+    let mut core = gateway.core();
+    let view = core.view();
+    let (mut device, mut app) = (state.clone(), state.clone());
+    for kept in device.extensions.values_mut() {
+        let package = &view.mine::<State>().packages[&kept.mark];
+        *kept = kept.clone().with_files_of(package);
+    }
+    without_newer(&mut device, KNOWN_TO_0_2_0);
+    as_known_to_a_client(&view, &mut app, KNOWN_TO_0_2_0);
+    [device, app]
+}
+
+#[tokio::test]
+async fn a_device_and_an_app_on_0_2_0_keep_all_that_ours_bring() {
+    let its = Shipping::started().await;
+    its.ships(shipped_with("c1"));
+    let gateway = &its.bench.gateway;
+    for name in meh_bundle::names().filter(|name| !shipped::comes_with_meh(name)) {
+        gateway.keeps(&own_id(name), meh_bundle::package(name));
+    }
+    let now = gateway.index().state;
+    assert_eq!(now.extensions.len(), meh_bundle::names().count());
+    let [device, app] = as_0_2_0_gets_it(gateway);
+    let brings = |kept: &Kept| {
+        let ours = ours_in(&kept.manifest).unwrap();
+        let drawn = ours.drawn_parts();
+        let of_an_account = (ours.settings_write(), ours.exports_threads());
+        let installed = ours.agent.and_then(|its| its.program);
+        (drawn, of_an_account, ours.commands, installed)
+    };
+    for (id, kept) in &now.extensions {
+        for gets in [&device, &app] {
+            let older = gets.extensions.get(id);
+            let older = older.unwrap_or_else(|| panic!("{id} is gone"));
+            assert!(older.is_known_to(KNOWN_TO_0_2_0), "{id}");
+            assert_eq!(gets.has_on(id), now.has_on(id), "{id}");
+            assert_eq!(brings(older), brings(kept), "{id}");
+            assert_eq!(older.account(), kept.account(), "{id}");
+            assert_eq!(older.agent(id), kept.agent(id), "{id}");
+            assert_eq!(older.name(), kept.name(), "{id}");
+            if id != "pi" {
+                assert_eq!(older.provider(), kept.provider(), "{id}");
+            }
+        }
+    }
+    assert!(device.has_on("own:graph") && app.has_on("own:graph"));
+    assert!(device.extensions["pi"].agent_with_an_adapter().is_some());
+    assert!(app.extensions["openrouter"].provider().is_some());
+}
+
+#[tokio::test]
+async fn a_click_in_an_app_from_before_still_changes_something_at_the_service() {
+    let (acme, _bench) = Acme::opens().await;
+    let gateway = &acme.gateway;
+    acme.keeps(acme::package(|its| its["settings"]["writes"] = json!(true)));
+    acme.signs_in().await;
+    let things = "https://acme.dev/things";
+    acme.says(things, 201, None, json!({"id": "7"}));
+    let writes = async |click: u64, mark: &str| {
+        let asked = WriteToAccount {
+            extension: acme.id,
+            drawn_for: acme.drawn_for(),
+            mark: mark.to_owned(),
+            click: ClickId::made_at(click),
+            url: things.to_owned(),
+            body: json!({"name": "a"}),
+        };
+        write_to_account(gateway.clone(), acme.caller(), asked).await
+    };
+    let id = acme.id.as_str();
+    let now = gateway.index().state.extensions[id].mark.clone();
+    let [_, app] = as_0_2_0_gets_it(gateway);
+    let older = app.extensions[id].mark.clone();
+    assert_ne!(older, now);
+    for (click, mark) in [(1, &now), (2, &older)] {
+        let wrote = writes(click, mark).await.unwrap();
+        assert!(matches!(wrote, Written::Answered { status: 201, .. }));
+    }
+    acme.keeps(acme::package(|its| {
+        its["settings"] = json!({"writes": true})
+    }));
+    for (click, mark) in [(3, &now), (4, &older)] {
+        let why = writes(click, mark).await.unwrap_err();
+        assert!(why.to_string().contains("changed meanwhile"), "{why}");
+    }
 }
 
 #[tokio::test]
@@ -679,7 +762,7 @@ async fn a_device_that_doesnt_know_what_one_is_made_for_hears_that_its_off_but_t
     assert!(gateway.index().state.has_on(TOY), "it's on for the others");
     let from_before: Links = serde_json::from_value(json!({"asks_for_tools": true})).unwrap();
     assert_eq!(from_before, as_one_that);
-    let path = "/link/orders?asks_for_tools=true&knows_extensions=10&knows_mixed_choices=true&asks_for_views=true";
+    let path = "/link/orders?asks_for_tools=true&knows_extensions=11&knows_mixed_choices=true&asks_for_views=true";
     assert_eq!(Links::OURS.path(), path);
 }
 
@@ -689,7 +772,7 @@ async fn a_device_that_isnt_chosen_gets_the_view_and_never_the_program() {
     let gateway = &its.bench.gateway;
     let mut worker = Worker::joins(gateway, 2);
     let mut checks = running(toy(&json!({}), "1"), "node");
-    let ours = json!({"api": 1, "checks": true});
+    let ours = json!({"api": 11, "server": {"check": true}});
     let manifest = json!({"name": "toy", "extensions": {"tools.meh": ours}});
     checks.manifest = manifest.to_string().into();
     its.has(checks);
@@ -850,7 +933,20 @@ fn what_meh_offers_can_be_read_and_kept() {
         let shown = offer.shown(Yours::Nothing, API);
         let words = [&shown.name, &shown.icon, &shown.about];
         assert!(words.iter().all(|it| !it.is_empty()), "{shown:?}");
-        assert!(shown.site.is_some() && shown.api > 0, "{shown:?}");
+        assert!(shown.site.is_some() && shown.ours.is_object(), "{shown:?}");
+        let said = serde_json::to_value(&shown).unwrap();
+        let older = serde_json::to_value(offer.shown(Yours::Nothing, 1)).unwrap();
+        for before in [
+            "api",
+            "scopes",
+            "provider",
+            "sends_threads",
+            "on_device",
+            "needs",
+        ] {
+            assert!(said.get(before).is_none(), "{before} in {said}");
+            assert!(older.get(before).is_some(), "{before} in {older}");
+        }
         offer.package.is_all_known().unwrap();
         assert_eq!(
             shown.runs,
@@ -944,8 +1040,9 @@ async fn what_ships_with_meh_is_on_from_the_start_and_comes_back_after_its_remov
         assert!(!gateway.index().state.has_on(id), "{id}");
         let offer = offered(id).await.unwrap();
         assert_eq!(offer.yours, Yours::Nothing, "{id}");
-        assert_eq!(offer.agent.is_null(), id != "codex", "{id}");
-        assert_eq!(offer.provider.is_null(), id != "openrouter", "{id}");
+        let ours = offer.ours().unwrap();
+        assert_eq!(ours.agent.is_some(), id == "codex", "{id}");
+        assert_eq!(ours.provider.is_some(), id == "openrouter", "{id}");
         adds(offer).await.unwrap();
         assert!(!gateway.index().state.extensions_off.contains(id), "{id}");
         assert_eq!(offered(id).await, None, "{id}");
@@ -1002,7 +1099,7 @@ fn a_device_that_doesnt_know_commands_never_hears_of_gh() {
     let mut all = shipped_with("c1").into_iter();
     let github = all.find(|offer| offer.id == GITHUB).unwrap().package;
     let hears = |knows: u32| {
-        let kept = Kept::without_files(&github);
+        let kept = Kept::without_files(&github).with_files_of(&github);
         let mut state = shared::State::default();
         state.extensions.insert(GITHUB.to_owned(), kept);
         without_newer(&mut state, knows);
@@ -1066,8 +1163,8 @@ async fn whoever_is_signed_in_to_sentry_gets_its_command_unasked_and_loses_nothi
     let gateway = &its.bench.gateway;
     let id: ExtensionId = SENTRY.parse().unwrap();
     let before = its.ships(sentry_as(|ours| {
-        ours["api"] = json!(2);
-        ours.as_object_mut().unwrap().remove("commands");
+        let account = ours["account"].as_object_mut().unwrap();
+        account.remove("commands");
     }));
     let is_kept = async |mark: &str| {
         let kept = its.is_kept_as(|kept| kept.mark == mark);
@@ -1104,7 +1201,8 @@ async fn whoever_is_signed_in_to_sentry_gets_its_command_unasked_and_loses_nothi
     assert_eq!((had.0.len(), had.1.is_some()), (1, true));
     assert!(had.2.is_some() && had.3.is_some());
 
-    let newer = sentry_as(|ours| ours["commands"]["sentry"]["version"] = json!("99.0.0"));
+    let newer =
+        sentry_as(|ours| ours["account"]["commands"]["sentry"]["version"] = json!("99.0.0"));
     for (shipped, version) in [(shipped_with("c1"), None), (newer, Some("99.0.0"))] {
         let mark = its.ships(shipped);
         assert_eq!(has(), had, "nothing is missing until it's there");
@@ -1112,6 +1210,11 @@ async fn whoever_is_signed_in_to_sentry_gets_its_command_unasked_and_loses_nothi
         assert!(version.is_none_or(|it| commands[SENTRY].version() == it));
         assert_eq!(commands.len(), 1);
         assert_eq!(has(), had);
+        for older in as_0_2_0_gets_it(gateway) {
+            assert!(older.extensions[SENTRY].is_known_to(KNOWN_TO_0_2_0));
+            assert_eq!(older.threads_go_to(), had.3, "the export stays on");
+            assert_eq!(older.drawn_for(id), had.2);
+        }
     }
 }
 

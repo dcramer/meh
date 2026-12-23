@@ -70,8 +70,12 @@ impl Package {
     pub fn can_be_yours(&self) -> Result<(), String> {
         self.is_all_known()?;
         let ours = ours_in(&self.manifest)?;
+        let runs_on = match ours.is_in_the_old_shape() {
+            true => "on_device",
+            false => "server.runs_on",
+        };
         let only_mehs = [
-            (ours.on_device, "on_device"),
+            (ours.server.runs_on.is_some(), runs_on),
             (ours.agent.is_some(), "agent"),
             (ours.provider.is_some(), "provider"),
         ];
@@ -88,8 +92,12 @@ impl Package {
         Ok(())
     }
 
+    pub fn is_in_the_old_shape(&self) -> bool {
+        ours_in(&self.manifest).is_ok_and(|ours| ours.is_in_the_old_shape())
+    }
+
     pub fn runs_on_the_device(&self) -> bool {
-        ours_in(&self.manifest).is_ok_and(|ours| ours.on_device)
+        ours_in(&self.manifest).is_ok_and(|ours| ours.server.runs_on.is_some())
     }
 
     pub fn is_same(&self, other: &Self) -> bool {

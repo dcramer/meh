@@ -39,7 +39,7 @@ use std::{cell::Cell, collections::BTreeMap, path::Path};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-pub const STEPS: [Step; 47] = [
+pub const STEPS: [Step; 48] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -142,6 +142,7 @@ pub const STEPS: [Step; 47] = [
     Step::Sql(usage::BLOCKED),
     Step::Sql(skills::INTO_ONE_SYSTEM),
     Step::Sql(connectors::WHO_LISTED_THEM),
+    Step::Saves(&["Extension: one_shape"]),
 ];
 
 fn name_this_install(tx: &rusqlite::Transaction) -> std::result::Result<(), migrate::Failure> {

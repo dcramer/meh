@@ -111,7 +111,7 @@ async function draws(slug, { at, account = { signed_in: true, user_id: "1" }, is
     return answer;
   };
   const sends_to = slug && { label: `acme/${slug}`, value: { region: US, organization: "acme", project: PROJECTS.get(slug) ?? "0", slug } };
-  const view = await sentry.page({ account, sends_to, get }, at).catch((error) => error);
+  const view = await sentry.page.render({ account, sends_to, get }, at).catch((error) => error);
   return { view, asked, all: view.children ?? [view] };
 }
 

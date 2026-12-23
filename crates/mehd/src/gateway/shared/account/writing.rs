@@ -18,7 +18,7 @@ use tokio::time::timeout;
 use url::Url;
 
 fn is_agreed_to(settings: &Settings, asked: &WriteToAccount) -> Result<()> {
-    if !that_is_on(settings, asked.extension)?.settings_writes {
+    if !that_is_on(settings, asked.extension)?.settings_write() {
         return Err(refused("it didn't say that it makes changes"));
     }
     is_the_one_it_was_drawn_by(settings, asked.extension, &asked.mark)

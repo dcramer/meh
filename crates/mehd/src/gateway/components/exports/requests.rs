@@ -124,7 +124,7 @@ pub fn ends_sending(
 }
 
 fn may_say_where(settings: &shared::State, id: ExtensionId, drawn_for: &str) -> Result<()> {
-    if !account::that_is_on(settings, id)?.sends_threads {
+    if !account::that_is_on(settings, id)?.exports_threads() {
         return Err(refused("it didn't say that it chooses where threads go"));
     }
     account::is_still(settings, id, drawn_for)
