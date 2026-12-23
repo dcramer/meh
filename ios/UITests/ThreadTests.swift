@@ -191,7 +191,7 @@ final class ThreadTests: PhoneTests {
         phone.see(phone.text(saying: "The binary has the new timer"), "what the file says")
         phone.shoot("file")
         save.tap()
-        let cancel = phone.shown(phone.app.navigationBars.buttons["Cancel"].firstMatch, "the system's save sheet")
+        let cancel = phone.rests(phone.app.buttons["Cancel"].firstMatch, "Cancel, in the system's save sheet")
         phone.shoot("save-sheet")
         cancel.tap()
         phone.gone(cancel, "the save sheet")
