@@ -126,7 +126,7 @@ pub enum SshError {
     )]
     RunsFor(String),
     #[error(
-        "it isn't on a private network, so nothing else can connect to it. Install Tailscale on both, then try again"
+        "it only has a public address, and for security meh doesn't listen on public ones. Put it and this computer on the same VPN, such as Tailscale or WireGuard, then try again"
     )]
     ShutIn,
     #[error("{0}")]
@@ -484,7 +484,7 @@ fn why_it_failed(status: &str, said: &str, goal: &Goal, there: &There) -> SshErr
         ) => SshError::RunsFor(gateway.clone()),
         (_, Goal::Join { .. }) if is_out_of_reach && there.role != "gateway" => {
             let why = problem.details.first().map(String::as_str);
-            let why = why.unwrap_or("Put both on one network, or on Tailscale.");
+            let why = why.unwrap_or("Put both on the same network or VPN.");
             SshError::CantReach(why.to_owned())
         }
         _ => SshError::Said(from_there(&problem)),

@@ -26,8 +26,9 @@ Agents don't ask first, and can do anything your user can. Every app you connect
 Choose **No, set up a server** and type what you'd type after `ssh`, such as `atlas` or `you@192.168.1.24`. The app puts mehd there and
 connects to it. Without SSH, choose **Use a command**, run it there, and paste the link it prints back into the app.
 
-The app and your other devices have to reach the gateway, on the same network or
-[through Tailscale](/docs/gateway/#away-from-home). It never has to reach them.
+SSH is only for setting the server up. After that, the app and your other devices have to reach the gateway on the same
+network or [through a VPN](/docs/gateway/#away-from-home). It never has to reach them. For security, it doesn't listen on
+public addresses, so a rented server needs a VPN.
 
 ## If you already have meh
 

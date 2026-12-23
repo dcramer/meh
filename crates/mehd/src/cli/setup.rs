@@ -141,7 +141,7 @@ fn cant_reach(tried: &[String]) -> Problem {
 
 fn why_not(tried: &[String], is_on_a_vpn: bool, is_mac: bool) -> String {
     if tried.iter().all(|address| listen::is_itself(address)) {
-        return "That gateway only answers on its own device. Put both on one network, or on Tailscale."
+        return "That gateway only answers on its own device. Put both on the same network or VPN."
             .to_owned();
     }
     let otherwise = match is_on_a_vpn {
@@ -198,7 +198,7 @@ async fn show_gateway(home: &Home, config: &Config, code: Option<Code>, out: Out
     let name = &config.name;
     if is_alone {
         out.say(format!("{name} is a gateway now, but only an app on this device can connect. It isn't on a private network"));
-        out.say("To let others in, install Tailscale here, then run: meh setup code");
+        out.say("To let others in, put it on a VPN such as Tailscale or WireGuard, then run: meh setup code");
         out.say("To use a public address anyway, run: meh setup gateway --listen <address>");
         out.say(format!(
             "\nFor an app on this device, paste this link into it:\n\n  {link}\n"
