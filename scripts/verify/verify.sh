@@ -52,7 +52,7 @@ if [ "$answer" = unsigned ]; then
 fi
 [ -f "$from/notice" ] || fail "there's no $from/notice. What the Release workflow signed has it, and so does the folder that ./dev release draft signed"
 if [ "$only" = site ]; then
-  verify "$from" --only site
+  verify "$from" --only site ${3:+--site-until "$3"}
   exit
 fi
 

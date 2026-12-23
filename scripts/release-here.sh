@@ -13,7 +13,8 @@ usage() {
                                     <folder>.verified, and offer needs it there. Add mac, mac-x64, mac-command or
                                     mac-update to run only that
 ./dev release ready <folder>        before you publish: do both records say that exactly this draft works?
-./dev release offer <folder>        once it's published: put the notice that was verified on meh.tools
+./dev release offer <folder>        once it's published, on main as GitHub has it: push the notice that was verified, wait for
+                                    meh.tools to have it, and check the site. If it was stopped, run it again
 
 The Release and Notice workflows do the rest. Only when GitHub can't run them, do it here:
 ./dev release mac <folder>          on a Mac: every mehd and both Mac apps, signed, into an empty folder
@@ -58,11 +59,12 @@ may_be_offered() {
   [ "$next" != "$offered" ] && [ "$(printf '%s\n%s\n' "$offered" "$next" | sort -V | tail -n 1)" = "$next" ] ||
     fail "Cargo.toml says $next. It needs a version after $offered first, or what's built from now on counts as older than this release"
 }
+on_the_site=web/site/public/releases/notice
 put_on_the_site() {
   may_be_offered "$(sed -n 's/^version //p' "$1")"
   mkdir -p web/site/public/releases
-  cp "$1" web/site/public/releases/notice
-  echo "web/site/public/releases/notice offers $offered. Commit it and push main, and meh.tools says so"
+  cp "$1" "$on_the_site"
+  echo "$on_the_site offers $offered. Commit it and push main, and meh.tools says so"
 }
 
 tag_on_github() { git ls-remote origin "refs/tags/v$1" "refs/tags/v$1^{}" | tail -n 1 | cut -f 1; }
@@ -70,11 +72,12 @@ is_verified() {
   [ "$(cat "$to/build")" = "$1 $(tag_on_github "$1")" ] || fail "$to is of $(cat "$to/build"), and the tag v$1 on GitHub is another commit"
   gh release view "v$1" --json assets --jq '.assets[] | "\(.digest) \(.name)"' > "$work/on-github" || fail "GitHub didn't say which files $1 has"
   before=$(scripts/verify/previous.sh "$1") || fail "GitHub didn't say which release comes before $1"
-  node scripts/verify/may-offer.mjs "$(cd "$to" && pwd).verified" "$1" "$to/notice" "$work/on-github" "$before" "$step"
+  node scripts/verify/may-offer.mjs "$(cd "$to" && pwd).verified" "$1" "$work/notice" "$work/on-github" "$before" "$step"
 }
 if [ "$step" = ready ] || [ "$step" = offer ]; then
   [ -f "$to/notice" ] || fail "there's no $to/notice. What the Release workflow signed has it, and so does the folder that ./dev release draft signed"
-  version=$(sed -n 's/^version //p' "$to/notice")
+  cp "$to/notice" "$work/notice"
+  version=$(sed -n 's/^version //p' "$work/notice")
 fi
 
 if [ "$step" = ready ]; then
@@ -85,19 +88,60 @@ if [ "$step" = ready ]; then
 fi
 
 if [ "$step" = offer ]; then
-  made() { sed -n '1s/^meh notice //p' "$1"; }
+  seconds_for_the_site=900
+  seconds_between_looks=15
+  seconds_for_a_look=10
+  made() { sed -n '1s/^meh notice \([0-9][0-9]*\)$/\1/p' "$1"; }
   says() { sed '1d; /^build /d; $d' "$1"; }
-  [ "$(says "$to/notice")" = "$(sed "s/^version latest$/version $version/" scripts/notice.txt)" ] ||
-    fail "scripts/notice.txt says something else by now, so sign a new one with the Notice workflow"
-  now=web/site/public/releases/notice
-  [ ! -f "$now" ] || [ "$(made "$to/notice")" -gt "$(made "$now")" ] ||
-    fail "meh.tools has a newer notice, which every meh would keep. Sign a new one with the Notice workflow"
+  git fetch --quiet origin main
+  main=$(git rev-parse FETCH_HEAD)
+  git show "$main:$on_the_site" > "$work/on-main" 2> /dev/null || true
+  is_there=''
+  ! cmp -s "$work/notice" "$work/on-main" || is_there=yes
+  if [ -z "$is_there" ]; then
+    [ "$(git rev-parse HEAD)" = "$main" ] || fail "this isn't main as GitHub has it. Check that out, and run it again"
+    git diff --quiet HEAD -- || fail "commit or put away what you changed first"
+    [ "$(says "$work/notice")" = "$(sed "s/^version latest$/version $version/" scripts/notice.txt)" ] ||
+      fail "scripts/notice.txt says something else by now, so sign a new one with the Notice workflow"
+    [ ! -s "$work/on-main" ] || [ "$(made "$work/notice")" -gt "$(made "$work/on-main")" ] ||
+      fail "meh.tools has a newer notice, which every meh would keep. Sign a new one with the Notice workflow"
+  fi
   latest=$(gh release view --json tagName --jq .tagName) || fail "GitHub didn't say what the latest release is"
   [ "$latest" = "v$version" ] || fail "GitHub's latest release is $latest, so the links on meh.tools don't lead to $version. Publish it, and not as a pre-release"
   is_verified "$version" || fail "so $version isn't offered to anybody"
-  git fetch --quiet origin main
-  git merge-base --is-ancestor FETCH_HEAD HEAD || fail "this isn't on top of main. Rebase, and run it again"
-  put_on_the_site "$to/notice"
+  may_be_offered "$version"
+
+  if [ -z "$is_there" ]; then
+    (
+      export GIT_INDEX_FILE="$work/index"
+      git read-tree "$main"
+      git update-index --add --cacheinfo "100644,$(git hash-object -w "$work/notice"),$on_the_site"
+      signs=''
+      [ "$(git config --bool commit.gpgsign)" != true ] || signs=-S
+      git commit-tree $signs "$(git write-tree)" -p "$main" -m "chore(release): Offer $version" > "$work/commit"
+    )
+    commit=$(cat "$work/commit")
+    git push --quiet origin "$commit:refs/heads/main" || {
+      git fetch --quiet origin main || fail "GitHub doesn't answer, so it isn't clear if main offers $version by now. Run this again once it does"
+      git merge-base --is-ancestor "$commit" FETCH_HEAD ||
+        fail "GitHub didn't take it, so $version isn't offered, and nothing changed here. If main moved, get it and run this again.
+If only a pull request may change main, open one that puts $to/notice at $on_the_site, and run this once it's merged"
+    }
+    git merge --quiet --ff-only "$commit" || echo "main has it, but this checkout doesn't yet: git pull" >&2
+    echo "main offers $version since $commit"
+  fi
+
+  later="Later, check it with: ./dev release verify $to site"
+  echo "waiting for meh.tools, at most $((seconds_for_the_site / 60)) minutes"
+  end=$(($(date +%s) + seconds_for_the_site))
+  until curl -fsSL --max-time "$seconds_for_a_look" -H 'Cache-Control: no-cache' -o "$work/served" https://meh.tools/releases/notice && cmp -s "$work/notice" "$work/served"; do
+    now=$(made "$work/served" 2> /dev/null || true)
+    [ "${now:-0}" -le "$(made "$work/notice")" ] || fail "meh.tools has a newer notice than this one by now. Look at who changed $on_the_site on main"
+    [ $((end - $(date +%s))) -gt $((seconds_between_looks + seconds_for_a_look)) ] || fail "main offers $version, but after $((seconds_for_the_site / 60)) minutes meh.tools still doesn't. Vercel says why, at the commit on GitHub.
+$later"
+    sleep "$seconds_between_looks"
+  done
+  scripts/verify/verify.sh "$to" site "$end" || fail "$version is on offer, but the site isn't right, or too slow to check in time. $later"
   exit 0
 fi
 

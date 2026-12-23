@@ -27,9 +27,8 @@ install it in throwaway VMs, and the person publishes it.
    `./dev release ready ~/meh-0.2.0` then says if anything is missing.
 8. Publish the draft on GitHub. New downloads get it at once. Never mark it as a pre-release: the links on meh.tools would skip
    it.
-9. On `main`, `./dev release offer ~/meh-0.2.0` puts the notice that was verified on the site. Commit it and push. Gateways and
-   apps then update.
-10. `./dev release verify ~/meh-0.2.0 site` checks what meh.tools serves by now.
+9. On `main`, `./dev release offer ~/meh-0.2.0` pushes the notice that was verified, waits until meh.tools has it, and checks what the
+   site serves. Gateways and apps then update.
 
 | Verifies | Needs |
 | --- | --- |

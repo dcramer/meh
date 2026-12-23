@@ -6,18 +6,18 @@ import { listedIn } from './record.mjs';
 const SITE = 'https://meh.tools';
 const PROGRAMS = { mac: 'dmg', windows: 'exe' };
 
-const get = async (path) => {
-  const answer = await fetch(`${SITE}${path}`, { cache: 'no-store' });
-  if (!answer.ok) throw new Error(`${path} answers ${answer.status}`);
-  return answer;
-};
-const served = async (path) => {
-  const sum = createHash('sha256');
-  for await (const part of (await get(path)).body) sum.update(part);
-  return sum.digest('hex');
-};
-const isThe = async (path, expected, what) => {
-  if (!expected || (await served(path)) !== expected) throw new Error(`${path} isn't the ${what} that was verified`);
+const readsUntil = (signal) => {
+  const get = async (path) => {
+    const answer = await fetch(`${SITE}${path}`, { cache: 'no-store', signal });
+    if (!answer.ok) throw new Error(`${path} answers ${answer.status}`);
+    return answer;
+  };
+  const isThe = async (path, expected, what) => {
+    const sum = createHash('sha256');
+    for await (const part of (await get(path)).body) sum.update(part);
+    if (!expected || sum.digest('hex') !== expected) throw new Error(`${path} isn't the ${what} that was verified`);
+  };
+  return { get, isThe };
 };
 
 export const notOffered = (names) => {
@@ -25,7 +25,8 @@ export const notOffered = (names) => {
   return names.filter((name) => name.startsWith('meh-') && !offered.includes(name));
 };
 
-export async function site({ check, release: { version }, notice, sums }) {
+export async function site({ check, release: { version }, notice, sums, until }) {
+  const { get, isThe } = readsUntil(AbortSignal.timeout(Math.max(until * 1000 - Date.now(), 0)));
   const files = new Map();
   await check(`meh.tools offers ${version}, as it was verified`, async () => {
     const offered = createHash('sha256').update(readFileSync(notice)).digest('hex');

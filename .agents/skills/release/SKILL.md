@@ -88,9 +88,9 @@ Follow the steps in `docs/releasing.md`, with this in addition.
 
 - They publish it. From then on its files can't change any more.
 - Run `./dev release offer <folder>` right after, on `main`: `/install` and updates read the version from it. If it names a download that
-  the site has no button for, put that back in the same commit.
+  the site has no button for, land that on `main` first.
 - Give the person the post again, ready to paste. They post it, never you.
-- Check the site once it deployed. Then ask about the iPhone app. The log of that run says if the testers have it, or if Apple reviews it
+- Once the site is right, ask about the iPhone app. The log of that run says if the testers have it, or if Apple reviews it
   first.
 
 ## A nightly

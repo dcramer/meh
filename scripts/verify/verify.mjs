@@ -10,16 +10,17 @@ import { triesPage } from './pictures.mjs';
 import { site } from './site.mjs';
 import { windows, windowsUpdate } from './windows.mjs';
 
+const SECONDS_FOR_THE_SITE = 900;
 const root = resolve(import.meta.dirname, '../..');
 const text = { type: 'string' };
 const { values, positionals } = parseArgs({
   allowPositionals: true,
-  options: { version: text, commit: text, keys: text, report: text, only: text, previous: text, last: text, installer: text, notes: text, 'written-notes': text, channel: { ...text, default: 'production' }, 'nightly-keys': { ...text, default: '' }, unsigned: { type: 'boolean' } },
+  options: { version: text, commit: text, keys: text, report: text, only: text, previous: text, last: text, installer: text, notes: text, 'written-notes': text, channel: { ...text, default: 'production' }, 'nightly-keys': { ...text, default: '' }, unsigned: { type: 'boolean' }, 'site-until': text },
 });
 const release = resolve(positionals[0]);
 const { version, commit = '' } = values;
 const report = resolve(values.report);
-const known = process.platform === 'darwin' ? macs : { inspect, ...scenarios, windows, 'windows-update': windowsUpdate, site };
+const known = process.platform === 'darwin' ? { ...macs, site } : { inspect, ...scenarios, windows, 'windows-update': windowsUpdate, site };
 const chosen = Object.keys(known).filter((name) => values.only.split(',').includes(name));
 if (chosen.length !== values.only.split(',').length) throw new Error(`don't know ${values.only}. There's ${Object.keys(known).join(', ')}`);
 
@@ -100,6 +101,7 @@ const run = async (scenario) => {
       previous: values.previous && about(resolve(values.previous)),
       notice: scenario === 'site' ? join(release, 'notice') : undefined,
       sums,
+      until: Number(values['site-until'] ?? Date.now() / 1000 + SECONDS_FOR_THE_SITE),
     });
     record.checks[scenario].pop();
   } catch (error) {
@@ -113,5 +115,5 @@ for (const scenario of chosen) await run(scenario);
 const toSign = values.unsigned ? record.checks.inspect.filter(({ outcome }) => outcome === 'not applicable') : [];
 const wrong = whatsWrong(record, chosen).filter((its) => !toSign.some(({ name }) => its === `inspect: ${name} (not applicable)`));
 const left = values.unsigned || values.channel === 'nightly' ? [] : whatsWrong(record, HERE.needed.filter((name) => !chosen.includes(name)));
-console.log(`\n${wrong.length ? `Not fine:\n${wrong.join('\n')}` : 'Everything that ran is fine.'}\n${left.length ? `\nStill open from before:\n${left.join('\n')}\n` : ''}\n\nNever tried here:\n${HERE.notTried.join('\n')}\n\n${triesPage(report)}`);
+console.log(`\n${wrong.length ? `Not fine:\n${wrong.join('\n')}` : 'Everything that ran is fine.'}\n${left.length ? `\nStill open from before:\n${left.join('\n')}\n` : ''}\n\nNever tried here:\n${HERE.notTried.join('\n')}\n${onlySite ? '' : `\n${triesPage(report)}`}`);
 process.exitCode = wrong.length ? 1 : 0;

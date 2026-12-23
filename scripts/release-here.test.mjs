@@ -74,7 +74,10 @@ before(async () => {
   const [first, spare] = [makeKey('first.pem'), makeKey('spare.pem')];
   key = first[0];
   keys = `${first[1]} ${spare[1]}`;
+  await writeFile(join(repo, 'scripts/verify/verify.sh'), `#!/bin/sh\necho "verify $*" >> '${folder}/calls'\n`, { mode: 0o755 });
   git('init', '-q', '-b', 'main');
+  git('config', 'user.name', 'T');
+  git('config', 'user.email', 't@example.com');
   git('add', '-A');
   git('commit', '-qm', 'one');
   execFileSync('git', ['init', '-q', '--bare', join(folder, 'origin')]);
@@ -169,10 +172,22 @@ test('only what was verified and published goes on the site, and without the key
   const buttons = join(repo, 'web/site/src/download.js');
   await mkdir(join(repo, 'web/site/src'), { recursive: true });
   const offers = (...builds) => writeFile(buttons, `export const BUILDS = ${JSON.stringify(Object.fromEntries(builds.map((build) => [build, []])))};\n`);
+  const onMain = () => {
+    git('add', '-A');
+    git('commit', '-qm', 'more');
+    git('push', '-qf', 'origin', 'HEAD:main');
+  };
   await offers('mac-arm64', 'windows-x64', 'linux-x64', 'linux-arm64');
+  git('push', '-q', 'origin', 'HEAD:main');
   await writeFile(text, 'version latest\nagent codex 0.200.3\n');
+  await refuses(['offer', built], /commit or put away/);
+  git('add', '-A');
+  git('commit', '-qm', 'an agent');
+  await refuses(['offer', built], /isn't main as GitHub has it/);
+  git('push', '-qf', 'origin', 'HEAD:main');
   await refuses(['offer', built], /says something else by now/);
   await writeFile(text, 'version latest\n');
+  onMain();
 
   const sums = { ...sumsIn(built), 'release.txt': 'list', 'release.txt.sig': 'signature', install: 'command' };
   const { notice: _, ...published } = sums;
@@ -237,16 +252,62 @@ test('only what was verified and published goes on the site, and without the key
   await assert.rejects(readFile(on), { code: 'ENOENT' });
   await refuses(['offer', built], /no button for meh-mac-x64\.dmg/);
   await offers('mac-arm64', 'mac-x64', 'windows-x64', 'linux-x64', 'linux-arm64');
-  git('push', '-q', 'origin', `${git('commit-tree', '-p', 'HEAD', '-m', 'theirs', 'HEAD^{tree}')}:refs/heads/main`);
-  await refuses(['offer', built], /isn't on top of main/);
-  git('push', '-qf', 'origin', 'HEAD:main');
+  onMain();
   await refuses(['offer', built], /says 0\.1\.0\. It needs a version after/);
   await writeFile(cargo, '[workspace.package]\nversion = "0.1.1"\n');
-  const { status, stderr } = await release('offer', built);
-  assert.equal(status, 0, stderr);
+  onMain();
+
+  const mains = () => git('ls-remote', 'origin', 'refs/heads/main').split('\t')[0];
+  const before = mains();
+  const hook = join(folder, 'origin/hooks/pre-receive');
+  await writeFile(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  await refuses(['offer', built], /GitHub didn't take it.*nothing changed here/s);
+  assert.deepEqual([mains(), git('rev-parse', 'HEAD'), git('status', '--porcelain')], [before, before, '']);
+  await rm(hook);
+
+  const clock = join(folder, 'clock');
+  await program('date', `[ "$*" = +%s ] && cat '${clock}'`);
+  await program('sleep', `echo $(($(cat '${clock}') + $1)) > '${clock}'`);
+  const serves = (does) => program('curl', `while [ "$1" != -o ]; do shift; done; ${does}`);
+  await writeFile(clock, '1000\n');
+  await serves(`echo 'meh notice 1' > "$2"`);
+  const tooLate = await release('offer', built);
+  assert.equal(tooLate.status, 1);
+  assert.match(tooLate.stderr, /main offers 0\.1\.0, but after 15 minutes meh\.tools still doesn't.*\.\/dev release verify .*built site/s);
+  assert.equal(readFileSync(clock, 'utf8'), '1885\n', 'one more look could take longer than 15 minutes');
+  assert.doesNotMatch(tooLate.calls, /^verify/m);
+  const commit = mains();
+  assert.equal(git('rev-parse', 'HEAD'), commit);
+  assert.equal(git('status', '--porcelain'), '');
+  assert.equal(git('log', '-1', '--format=%P %s'), `${before} chore(release): Offer 0.1.0`);
+  assert.equal(git('show', '--name-only', '--format='), 'web/site/public/releases/notice');
   assert.equal(await readFile(on, 'utf8'), signed);
+
+  await serves(`echo 'meh notice 9999999999' > "$2"`);
+  await refuses(['offer', built], /meh\.tools has a newer notice than this one by now/);
+  await serves(`[ "$(cat '${clock}')" -ge 2000 ] && cp '${join(built, 'notice')}' "$2"`);
+  const again = await release('offer', built);
+  assert.equal(again.status, 0, again.stderr);
+  assert.match(again.calls, /^verify .*built site \d+$/m);
+  assert.equal(mains(), commit, 'what main has already is not pushed again');
+
+  git('reset', '-q', '--hard', before);
+  const stopped = await release('offer', built);
+  assert.equal(stopped.status, 0, `it was stopped after the push, before this checkout had it: ${stopped.stderr}`);
+  git('push', '-qf', 'origin', `${before}:refs/heads/main`);
+  await program('git', `/usr/bin/env PATH='${process.env.PATH}' git "$@" || exit; [ "$1" != push ]`);
+  const unheard = await release('offer', built);
+  await rm(join(folder, 'bin/git'));
+  assert.equal(git('rev-parse', 'HEAD~1'), before);
+  assert.equal(unheard.status, 0, `GitHub took it, and its answer was lost: ${unheard.stderr}`);
+  assert.equal(git('rev-parse', 'HEAD'), mains());
+
+  await writeFile(on, signed.replace(/^meh notice \d+/, 'meh notice 9999999999'));
+  git('commit', '-qam', 'a newer one');
+  git('push', '-q', 'origin', 'HEAD:main');
   await refuses(['offer', built], /has a newer notice/);
   await rm(on);
+  for (const name of ['date', 'sleep', 'curl']) await rm(join(folder, 'bin', name));
 });
 
 test('the notice offers only what is published, signed with a key every meh trusts', async () => {
