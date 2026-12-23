@@ -12,7 +12,7 @@ use crate::gateway::{
         api::{tells, where_it_runs},
     },
 };
-use meh_extensions::{Call, Drawn, Extension, Glance as Said};
+use meh_extensions::{Drawn, Extension, Glance as Said};
 use meh_link::{
     answer::read,
     api::{
@@ -128,12 +128,7 @@ impl Runs {
         let answers = |ask| self.host.answer(ask);
         let from_the_start = || at.clone().unwrap_or_default();
         let said = match &self.given.about {
-            About::Thread(its) => {
-                let call = Call::Panel {
-                    at: from_the_start(),
-                };
-                self.it.panel(its, &call, answers).await
-            }
+            About::Thread(its) => self.it.panel(its, from_the_start(), answers).await,
             About::Project(its) => self.it.page(its, from_the_start(), answers).await,
             About::Account(its) if of == Of::Account => {
                 self.it

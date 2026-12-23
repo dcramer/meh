@@ -45,7 +45,7 @@ async fn nothing(_: Ask) -> Result<Value, String> {
 }
 
 async fn draw(it: &Extension) -> Result<View, String> {
-    it.panel(&thread(), &Call::Panel { at: Value::Null }, nothing)
+    it.panel(&thread(), Value::Null, nothing)
         .await
         .map(|it| it.view)
 }
@@ -69,8 +69,7 @@ async fn a_thread_that_never_answers_holds_up_no_other() {
         title: "Stuck".into(),
         ..thread()
     };
-    let call = Call::Panel { at: Value::Null };
-    let waits = it.panel(&stuck, &call, |_| std::future::pending());
+    let waits = it.panel(&stuck, Value::Null, |_| std::future::pending());
     tokio::select! {
         biased;
         _ = waits => panic!("nobody answered it"),
@@ -93,40 +92,10 @@ async fn what_a_new_one_starts_from_works() {
     };
     let glance = it.glance(&thread(), host).await.unwrap().unwrap();
     assert_eq!(glance.more, "1 file changed");
-    let act = Call::Act {
-        does: "explain".into(),
-        about: Value::Null,
-        at: Value::Null,
-    };
-    let drawn = it.panel(&thread(), &act, host).await.unwrap();
+    let explains = ("explain".into(), Value::Null);
+    it.click(&thread(), explains, host).await.unwrap();
+    let drawn = it.panel(&thread(), Value::Null, host).await.unwrap();
     assert!(matches!(drawn.view, View::Column { children } if children.len() == 3));
-}
-
-#[test]
-fn the_one_being_tried_takes_the_place_of_its_namesake_and_is_never_off() {
-    let made = |name: &str, about: &str| {
-        let manifest = json!({"name": name, "description": about, "extensions": {"tools.meh": {
-            "api": 1, "panel": {"name": "Toy", "icon": "box"},
-        }}});
-        Package::new(manifest.to_string(), "export default {};")
-    };
-    let kept = ["a", "b", "c"].map(|name| Extension::own(&made(name, "kept")).unwrap());
-    let kept = kept.map(Arc::new);
-    let mut state = shared::State {
-        extensions_off: ["own:b", "own:c"].map(str::to_owned).into(),
-        ..shared::State::default()
-    };
-    let on = |state: &shared::State, tried| {
-        let all = those_on(kept.clone(), state, tried).into_iter();
-        all.map(|it| format!("{} {}", it.id, it.about))
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(on(&state, None), ["own:a kept"]);
-    let tries = |name| Some(Arc::new(Extension::tried(&made(name, "tried")).unwrap()));
-    assert_eq!(on(&state, tries("a")), ["own:a tried"]);
-    assert_eq!(on(&state, tries("c")), ["own:a kept", "own:c tried"]);
-    state.off_only_here = ["own:b".to_owned()].into();
-    assert_eq!(on(&state, None), ["own:a kept", "own:b kept"]);
 }
 
 #[test]
@@ -162,21 +131,15 @@ async fn it_gets_only_what_it_said_it_may() {
 async fn drawing_says_nothing_to_agents() {
     let code = "import { extension, ui } from \"meh\";
 export default extension({
-  panel: async (thread, at) => ui.text(at ? \"sent\" : `${await thread.send(\"Hi\")}`),
+  panel: async (thread) => ui.text(`${await thread.send(\"Hi\")}`),
   actions: { greet: (thread) => thread.send(\"Hi\") },
 });";
     let it = made(&json!({"say": true}), code);
     let fine = |_: Ask| async { Ok(Value::Null) };
-    let call = Call::Panel { at: Value::Null };
-    let why = it.panel(&thread(), &call, fine).await.unwrap_err();
+    let why = it.panel(&thread(), Value::Null, fine).await.unwrap_err();
     assert!(why.starts_with("only a click can do that"), "{why}");
-    let call = Call::Act {
-        does: "greet".into(),
-        about: Value::Null,
-        at: json!({}),
-    };
-    let sent = it.panel(&thread(), &call, fine).await;
-    assert_eq!(sent.map(|it| it.view), Ok(text("sent")));
+    let greets = ("greet".into(), Value::Null);
+    assert_eq!(it.click(&thread(), greets, fine).await, Ok(()));
 }
 
 #[tokio::test]
@@ -199,7 +162,7 @@ async fn an_endless_loop_is_stopped_and_it_works_again() {
         Err("It took too long, so meh stopped it.".into())
     );
     let at = json!({"fine": true});
-    let again = it.panel(&thread(), &Call::Panel { at }, nothing).await;
+    let again = it.panel(&thread(), at, nothing).await;
     assert_eq!(again.map(|it| it.view), Ok(text("1")));
 }
 
@@ -236,15 +199,11 @@ export default extension({
         *sent.borrow_mut() += 1;
         async { Ok(Value::Null) }
     };
-    let call = Call::Act {
-        does: "greet".into(),
-        about: Value::Null,
-        at: json!({}),
-    };
-    let why = it.panel(&thread(), &call, host).await.unwrap_err();
+    let greets = || ("greet".into(), Value::Null);
+    let why = it.click(&thread(), greets(), host).await.unwrap_err();
     assert!(why.starts_with("a click can send one message"), "{why}");
     assert_eq!(*sent.borrow(), 1);
-    assert!(it.panel(&thread(), &call, host).await.is_err());
+    assert!(it.click(&thread(), greets(), host).await.is_err());
     assert_eq!(*sent.borrow(), 2);
 }
 
@@ -272,8 +231,8 @@ async fn what_never_ends_is_an_error() {
     assert_eq!(draw(&it).await, Err("It never finished.".into()));
 }
 
-fn ours_called(id: &str) -> &'static Extension {
-    ours().iter().find(|it| it.id == id).unwrap()
+fn ours_called(id: &str) -> Extension {
+    Extension::read(&meh_bundle::package(id)).unwrap()
 }
 
 #[tokio::test]
@@ -299,11 +258,7 @@ async fn changes_lists_files_and_opens_one() {
         (Some(2), Some((4, 1)), "2 files")
     );
 
-    let view = it
-        .panel(&thread(), &Call::Panel { at: Value::Null }, host)
-        .await
-        .unwrap()
-        .view;
+    let view = it.panel(&thread(), Value::Null, host).await.unwrap().view;
     let row = |path: &str, counts| Row {
         title: path.into(),
         mono: true,
@@ -320,7 +275,7 @@ async fn changes_lists_files_and_opens_one() {
         is_chat: true,
         ..thread()
     };
-    let drawn = it.panel(&chat, &Call::Panel { at: Value::Null }, host);
+    let drawn = it.panel(&chat, Value::Null, host);
     let View::Column { children } = drawn.await.unwrap().view else {
         panic!("a chat lists its files too");
     };
@@ -330,11 +285,7 @@ async fn changes_lists_files_and_opens_one() {
     );
 
     let at = json!({"change": "a.rs"});
-    let view = it
-        .panel(&thread(), &Call::Panel { at }, host)
-        .await
-        .unwrap()
-        .view;
+    let view = it.panel(&thread(), at, host).await.unwrap().view;
     assert_eq!(
         view,
         View::Diff {
@@ -344,15 +295,11 @@ async fn changes_lists_files_and_opens_one() {
     );
 
     said.borrow_mut().clear();
-    let act = Call::Act {
-        does: "open".into(),
-        about: Value::Null,
-        at: Value::Null,
-    };
-    it.panel(&thread(), &act, host).await.unwrap();
+    let opens = ("open".into(), Value::Null);
+    it.click(&thread(), opens, host).await.unwrap();
     let said = said.into_inner();
     assert!(
-        matches!(&said[..], [Ask::Say(Say::Send { text }), Ask::Look(Look::Changes)] if text.starts_with("Commit")),
+        matches!(&said[..], [Ask::Say(Say::Send { text })] if text.starts_with("Commit")),
         "{said:?}"
     );
     let has_one = Thread {
@@ -392,8 +339,7 @@ async fn it_shows_only_files_that_it_may_read_and_only_beside_a_thread() {
         (8, &json!(true), within(file("a.png")), Some(r#""api": 9"#)),
     ] {
         let it = that_shows(api, read);
-        let call = Call::Panel { at: at.clone() };
-        let drawn = it.panel(&thread(), &call, nothing).await;
+        let drawn = it.panel(&thread(), at.clone(), nothing).await;
         match why {
             None => assert!(drawn.is_ok(), "{at}: {drawn:?}"),
             Some(why) => assert!(drawn.unwrap_err().contains(why), "{at}"),
@@ -421,11 +367,7 @@ async fn files_shows_folders_first_and_what_was_edited() {
         })
     };
     let at = json!({"file": "src"});
-    let view = it
-        .panel(&thread(), &Call::Panel { at }, host)
-        .await
-        .unwrap()
-        .view;
+    let view = it.panel(&thread(), at, host).await.unwrap().view;
     let View::Rows { rows, .. } = view else {
         panic!("{view:?}")
     };
@@ -448,11 +390,7 @@ async fn files_shows_folders_first_and_what_was_edited() {
         ]
     );
     let at = json!({"file": "src/b.rs"});
-    let view = it
-        .panel(&thread(), &Call::Panel { at }, host)
-        .await
-        .unwrap()
-        .view;
+    let view = it.panel(&thread(), at, host).await.unwrap().view;
     assert_eq!(
         view,
         View::Code {
@@ -463,18 +401,18 @@ async fn files_shows_folders_first_and_what_was_edited() {
         }
     );
     let at = json!({"file": "/files/app.log"});
-    let drawn = it.panel(&thread(), &Call::Panel { at }, host).await;
+    let drawn = it.panel(&thread(), at, host).await;
     let view = drawn.unwrap().view;
     assert!(
         matches!(&view, View::Code { path, .. } if path == "/files/app.log"),
         "it isn't in the worktree, so there's nothing above it: {view:?}"
     );
     let at = json!({"file": "src/b.rs", "line": 7});
-    let drawn = it.panel(&thread(), &Call::Panel { at }, host).await;
+    let drawn = it.panel(&thread(), at, host).await;
     let view = drawn.unwrap().view;
     assert!(matches!(view, View::Code { line: Some(7), .. }), "{view:?}");
     let at = json!({"file": "logo.png"});
-    let drawn = it.panel(&thread(), &Call::Panel { at }, host).await;
+    let drawn = it.panel(&thread(), at, host).await;
     let path = "logo.png".to_owned();
     assert_eq!(drawn.unwrap().view, View::File { path });
 }
@@ -551,8 +489,7 @@ async fn beside_a_thread_graph_shows_it_and_what_it_started() {
             Ask::List(List::Subthreads) => Ok(serde_json::to_value(&all).unwrap()),
             other => panic!("{other:?}"),
         };
-        let call = Call::Panel { at: Value::Null };
-        it.panel(&thread, &call, all).await.unwrap().view
+        it.panel(&thread, Value::Null, all).await.unwrap().view
     };
     let [it_itself, cart] = [thread.id, ThreadId::made_at(2)];
     let its = vec![listed(cart, Some(it_itself), State::Quiet)];
@@ -643,12 +580,8 @@ async fn clicks<F: Future<Output = Result<Value, String>>>(
     does: &str,
     host: impl Fn(Ask) -> F,
 ) {
-    let act = Call::Act {
-        does: does.into(),
-        about: Value::Null,
-        at: Value::Null,
-    };
-    it.panel(&thread(), &act, host).await.unwrap();
+    let clicked = (does.into(), Value::Null);
+    it.click(&thread(), clicked, host).await.unwrap();
 }
 
 #[tokio::test]
@@ -718,7 +651,7 @@ async fn coverage_shows_what_changed_from_any_report() {
         let glance = it.glance(&thread(), host).await.unwrap().unwrap();
         assert_eq!(glance.more, "1 below 60%", "{at}");
         let at = Value::Null;
-        let drawn = it.panel(&thread(), &Call::Panel { at }, host).await;
+        let drawn = it.panel(&thread(), at, host).await;
         let View::Column { children } = drawn.unwrap().view else {
             panic!("a column")
         };
@@ -766,9 +699,8 @@ async fn it_knows_its_repository_and_only_its_own_notes() {
         choices: [("toy".to_owned(), json!({"a": 1}))].into(),
         ..thread()
     };
-    let call = Call::Panel { at: Value::Null };
     let it = made(&json!({}), code);
-    let drawn = it.panel(&its, &call, nothing).await.unwrap();
+    let drawn = it.panel(&its, Value::Null, nothing).await.unwrap();
     assert_eq!(
         drawn.view,
         text("[{\"repository\":\"acme/api\"},12,{\"a\":1}]")
@@ -787,21 +719,14 @@ async fn only_a_click_starts_a_thread_or_keeps_a_note() {
         said.borrow_mut().push(ask);
         Ok(Value::Null)
     };
-    let drawn = it
-        .panel(&thread(), &Call::Panel { at: json!(1) }, host)
-        .await;
+    let drawn = it.panel(&thread(), json!(1), host).await;
     assert_eq!(
         drawn.unwrap_err().lines().next(),
         Some("only a click can do that")
     );
     assert!(said.borrow().is_empty());
-    let act = Call::Act {
-        does: "both".into(),
-        about: Value::Null,
-        at: Value::Null,
-    };
-    let drawn = it.panel(&thread(), &act, host).await.unwrap();
-    assert_eq!(drawn.view, text("{\"n\":1}"));
+    let both = ("both".into(), Value::Null);
+    it.click(&thread(), both, host).await.unwrap();
     let start = Say::Start {
         title: "T".into(),
         text: "Go".into(),
@@ -817,10 +742,8 @@ async fn only_a_click_starts_a_thread_or_keeps_a_note() {
 async fn markdown_has_nothing_in_it_that_isnt_shown() {
     let shown = async |markdown: &str| {
         let it = toy("return ui.markdown(at);");
-        let call = Call::Panel {
-            at: json!(markdown),
-        };
-        match it.panel(&thread(), &call, nothing).await.unwrap().view {
+        let at = json!(markdown);
+        match it.panel(&thread(), at, nothing).await.unwrap().view {
             View::Markdown { text } => text,
             other => panic!("{other:?}"),
         }
@@ -931,22 +854,19 @@ async fn the_example_in_the_spec_works() {
     let glance = it.glance(&thread(), about_changes).await.unwrap().unwrap();
     assert_eq!(glance.more, "1 over 200 lines");
     let at = json!({"file": "a.ts"});
-    let one = it
-        .panel(&thread(), &Call::Panel { at }, about_changes)
-        .await;
+    let one = it.panel(&thread(), at, about_changes).await;
     assert!(matches!(one.unwrap().view, View::Diff { text, .. } if text == "+ a.ts"));
-    let all = Call::Panel { at: Value::Null };
-    let all = it.panel(&thread(), &all, about_changes).await.unwrap();
+    let all = it
+        .panel(&thread(), Value::Null, about_changes)
+        .await
+        .unwrap();
     let does = buttons_of(&all.view).remove(0).does;
     let meh_proto::ui::Does::Action(action) = does else {
         panic!("{does:?}")
     };
-    let split = Call::Act {
-        does: action["does"].as_str().unwrap().into(),
-        about: action["about"].clone(),
-        at: Value::Null,
-    };
-    it.panel(&thread(), &split, about_changes).await.unwrap();
+    let does = action["does"].as_str().unwrap().to_owned();
+    let split = (does, action["about"].clone());
+    it.click(&thread(), split, about_changes).await.unwrap();
 }
 
 #[test]
@@ -1004,8 +924,7 @@ async fn one_that_only_opens_screens_needs_no_code_but_a_server() {
     let it = Extension::own(&only_screens).unwrap();
     assert_eq!(it.is.shown_as().name, "Toy");
     assert_eq!(it.glance(&thread(), nothing).await, Ok(None));
-    let call = Call::Panel { at: Value::Null };
-    let drawn = it.panel(&thread(), &call, nothing).await.unwrap();
+    let drawn = it.panel(&thread(), Value::Null, nothing).await.unwrap();
     assert!(matches!(drawn.view, View::Nothing { .. }));
 }
 

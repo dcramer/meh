@@ -227,7 +227,7 @@ fn whatever_it_returns_a_client_can_show_or_is_told_why_not() {
     let nothing = |_: Ask| async { Err("there's nothing here".to_owned()) };
     let shown = RefCell::new(0);
     proptest!(alike(1024), |(at in prop_oneof![3 => a_view(), 1 => anything()])| {
-        let drawn = now(it.panel(&thread(), &Call::Panel { at }, nothing));
+        let drawn = now(it.panel(&thread(), at, nothing));
         *shown.borrow_mut() += u32::from(drawn.is_ok());
         let files = drawn.iter().flat_map(|its| its.view.files());
         for path in files {
@@ -245,14 +245,14 @@ struct Needs {
 }
 
 fn needs(ask: &Ask) -> Needs {
-    const BESIDE: &[&str] = &["glance", "panel", "act", "click"];
-    const CLICKED: &[&str] = &["act", "click"];
+    const BESIDE: &[&str] = &["glance", "panel", "click"];
+    const CLICKED: &[&str] = &["click"];
     let (scope, only_in): (_, &[_]) = match ask {
         Ask::Look(Look::Read { .. } | Look::List { .. }) => (Some("read"), BESIDE),
         Ask::Look(Look::Changes | Look::Diff { .. }) => (Some("changes"), BESIDE),
         Ask::Look(Look::Branch) => (None, BESIDE),
         Ask::Look(Look::Find { .. }) => (None, &[]),
-        Ask::List(List::Subthreads) => (Some("threads"), &["panel", "act", "click"]),
+        Ask::List(List::Subthreads) => (Some("threads"), &["panel", "click"]),
         Ask::List(List::Threads) => (Some("threads"), &["page"]),
         Ask::Say(Say::Send { .. } | Say::Start { .. }) => (Some("say"), CLICKED),
         Ask::Say(Say::Keep { .. } | Say::Choose { .. }) => (None, CLICKED),
@@ -306,10 +306,9 @@ fn whatever_it_asks_for_only_what_it_may_gets_through() {
         "settings_writes",
         "sends_threads",
     ];
-    const CALLS: [&str; 8] = [
+    const CALLS: [&str; 7] = [
         "glance",
         "panel",
-        "act",
         "click",
         "page",
         "page_of_account",
@@ -334,11 +333,9 @@ fn whatever_it_asks_for_only_what_it_may_gets_through() {
         let thread = Thread { title: its.to_string(), ..thread() };
         let go = "go".to_owned();
         now(async {
-            let at = Value::Null;
             match call {
                 "glance" => drop(it.glance(&thread, host).await),
-                "panel" => is_fit_to_show(&it.panel(&thread, &Call::Panel { at: its }, host).await),
-                "act" => is_fit_to_show(&it.panel(&thread, &Call::Act { does: go, about: its, at }, host).await),
+                "panel" => is_fit_to_show(&it.panel(&thread, its, host).await),
                 "click" => drop(it.click(&thread, (go, its), host).await),
                 "page" => is_fit_to_show(&it.page(&project(), its, host).await),
                 "page_of_account" => is_fit_to_show(&it.page_of_account(&in_account(), its, host).await),
@@ -406,8 +403,7 @@ fn ours_answer_whatever_they_are_told_and_work_afterwards() {
             }
         };
         for it in &panels {
-            let call = Call::Panel { at: at.clone() };
-            is_fit_to_show(&now(it.panel(&thread(), &call, host)));
+            is_fit_to_show(&now(it.panel(&thread(), at.clone(), host)));
             let _ = now(it.glance(&thread(), host));
         }
         for it in &pages {
@@ -429,8 +425,7 @@ fn ours_answer_whatever_they_are_told_and_work_afterwards() {
         })
     };
     for it in panels {
-        let call = Call::Panel { at: Value::Null };
-        let drawn = now(it.panel(&thread(), &call, empty));
+        let drawn = now(it.panel(&thread(), Value::Null, empty));
         assert!(drawn.is_ok(), "{}: {drawn:?}", it.id);
     }
     for it in pages {

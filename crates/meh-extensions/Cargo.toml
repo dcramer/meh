@@ -10,7 +10,6 @@ publish = false
 workspace = true
 
 [dependencies]
-meh-bundle.workspace = true
 meh-link.workspace = true
 meh-proto.workspace = true
 rand.workspace = true
@@ -27,5 +26,6 @@ wasmtime = { version = "51", default-features = false, features = ["runtime", "s
 wasmtime = { version = "51", default-features = false, features = ["all-arch", "cranelift", "parallel-compilation", "runtime", "std", "pulley"] }
 
 [dev-dependencies]
+meh-bundle.workspace = true
 tokio.workspace = true
 proptest = { version = "1.12", default-features = false, features = ["std"] }

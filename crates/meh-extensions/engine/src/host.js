@@ -99,7 +99,6 @@
     const thread = threadOf(known);
     if (call === "glance") return it.glance?.(thread);
     if (call === "click") return clicks(it.actions, does, thread, about);
-    if (call === "act") await actionOf(it.actions, does)(thread, about);
     return draws("panel")(thread, at ?? undefined);
   };
 

@@ -4,7 +4,6 @@ mod strip;
 mod together;
 mod wall;
 
-use meh_link::shared;
 use meh_proto::{
     event::PullRequest,
     extension::{self, API, Brings, Notes, Ours, Package, Program, Service, is_experimental},
@@ -17,7 +16,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
     future::Future,
-    sync::{Arc, LazyLock, Mutex},
+    sync::Mutex,
     time::{Duration, Instant},
 };
 use together::together;
@@ -145,15 +144,9 @@ impl Ask {
         match self {
             Self::List(List::Threads) => matches!(call, Call::Page { .. }),
             Self::List(List::Subthreads) => {
-                matches!(
-                    call,
-                    Call::Panel { .. } | Call::Act { .. } | Call::Click { .. }
-                )
+                matches!(call, Call::Panel { .. } | Call::Click { .. })
             }
-            Self::Look(_) => matches!(
-                call,
-                Call::Glance | Call::Panel { .. } | Call::Act { .. } | Call::Click { .. }
-            ),
+            Self::Look(_) => matches!(call, Call::Glance | Call::Panel { .. } | Call::Click { .. }),
             Self::Say(_) => call.is_clicked(),
             Self::Account(OfAccount::Get { .. }) => {
                 matches!(call, Call::Settings { .. } | Call::PageOfAccount { .. })
@@ -213,7 +206,7 @@ pub struct GitHub {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "call", rename_all = "snake_case")]
-pub enum Call {
+enum Call {
     Glance,
     Panel {
         at: Value,
@@ -222,11 +215,6 @@ pub enum Call {
         at: Value,
     },
     PageOfAccount {
-        at: Value,
-    },
-    Act {
-        does: String,
-        about: Value,
         at: Value,
     },
     Click {
@@ -246,7 +234,7 @@ pub enum Call {
 
 impl Call {
     fn is_clicked(&self) -> bool {
-        matches!(self, Self::Act { .. } | Self::Click { .. })
+        matches!(self, Self::Click { .. })
     }
 }
 
@@ -462,7 +450,7 @@ impl Extension {
     pub async fn panel<F>(
         &self,
         thread: &Thread,
-        call: &Call,
+        at: Value,
         host: impl Fn(Ask) -> F,
     ) -> Result<Drawn, String>
     where
@@ -479,7 +467,7 @@ impl Extension {
             });
         }
         let of = Of::Thread(self.its(thread));
-        self.draw(of, call, host).await
+        self.draw(of, &Call::Panel { at }, host).await
     }
 
     pub async fn click<F>(
@@ -574,11 +562,9 @@ impl Extension {
         match call {
             Call::Settings { .. } | Call::ClickInSettings { .. } => &self.settings_wall,
             Call::PageOfAccount { .. } => &self.page_of_account_wall,
-            Call::Glance
-            | Call::Panel { .. }
-            | Call::Page { .. }
-            | Call::Act { .. }
-            | Call::Click { .. } => &self.wall,
+            Call::Glance | Call::Panel { .. } | Call::Page { .. } | Call::Click { .. } => {
+                &self.wall
+            }
         }
     }
 
@@ -599,7 +585,7 @@ impl Extension {
             return Err(why.to_owned());
         }
         let files = drawn.view.files();
-        if !files.is_empty() && !matches!(call, Call::Panel { .. } | Call::Act { .. }) {
+        if !files.is_empty() && !matches!(call, Call::Panel { .. }) {
             return Err("only a panel can have ui.file, or code that saves".to_owned());
         }
         self.is.may_show(&files)?;
@@ -748,29 +734,6 @@ fn only_shows(drawn: Drawn) -> Result<Drawn, String> {
         true => Err("a page can't have buttons with an action, only a panel can".to_owned()),
         false => Ok(drawn),
     }
-}
-
-pub const IN_THE_APP: [&str; 2] = ["changes", "files"];
-
-pub fn those_on(
-    all: impl IntoIterator<Item = Arc<Extension>>,
-    state: &shared::State,
-    tried: Option<Arc<Extension>>,
-) -> Vec<Arc<Extension>> {
-    let is_replaced = |id: &str| tried.as_ref().is_some_and(|tried| tried.id == id);
-    let on = |it: &Arc<Extension>| state.shows(&it.id) && !is_replaced(&it.id);
-    let mut all: Vec<_> = all.into_iter().filter(on).collect();
-    all.extend(tried);
-    all
-}
-
-pub fn ours() -> &'static [Arc<Extension>] {
-    static OURS: LazyLock<Vec<Arc<Extension>>> = LazyLock::new(|| {
-        let all = IN_THE_APP.map(meh_bundle::package).into_iter();
-        let all = all.map(|package| Extension::read(&package).map(Arc::new));
-        all.collect::<Result<_, _>>().expect("a test reads ours")
-    });
-    &OURS
 }
 
 #[cfg(test)]
