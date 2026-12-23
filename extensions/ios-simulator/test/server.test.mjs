@@ -245,7 +245,7 @@ const pretendIdb = (...args) => {
       return layers.flat().findLast((it) => isIn(it, x, y)) ?? [];
     }
     if (isBefore("draws-at") || isBefore("icons-at")) return STATUS_BAR;
-    if (isBefore("silent-until")) return SILENT;
+    if (isSilent()) return SILENT;
     if (existsSync(join(FOLDER, "tabs"))) return asked[8] === 3 ? VIEWS : TABBED;
     if (asked[8] === 3 && isBefore("page-at")) return EMPTY_PAGE;
     if (asked[8] === 3) return isHome() ? [] : existsSync(join(FOLDER, "covered")) ? [...PAGE, BENEATH] : PAGE;
@@ -254,6 +254,8 @@ const pretendIdb = (...args) => {
     if (existsSync(join(FOLDER, "covered"))) return [...ELEMENTS, UNNAMED_TAB, COVERED, { ...COVERED, AXLabel: "Search", type: "TextField", frame: { x: 16, y: 200, width: 370, height: 40 } }];
     return held && held % 2 === 0 && !existsSync(join(FOLDER, "no-menu")) ? [...ELEMENTS, PASTE] : ELEMENTS;
   };
+  let ignored = 0;
+  const isSilent = () => existsSync(join(FOLDER, "ignores")) && ignored < Number(readFileSync(join(FOLDER, "ignores"), "utf8"));
   const answers = {
     screenshot: () => Buffer.concat([bytes(1, jpeg(looks())), bytes(4, isWide() ? size(2622, 1206) : size(1206, 2622)), double(5, 3)]),
     accessibility_info: (asked) => bytes(1, Buffer.from(JSON.stringify(seen(asked)))),
@@ -298,7 +300,8 @@ const pretendIdb = (...args) => {
       if (method === "accessibility_info" && isBefore("app-at")) {
         refused = { "grpc-status": "13", "grpc-message": "The%20service%20named%20no%20frontmost%20application" };
       }
-      if (method === "accessibility_info" && asked[8] === 3 && isBefore("silent-until")) {
+      if (method === "accessibility_info" && asked[8] === 3 && isSilent()) {
+        ignored += 1;
         refused = { "grpc-status": "13", "grpc-message": encodeURIComponent(NO_ANSWER) };
       }
       const answer = answers[method]?.(asked);
@@ -564,11 +567,11 @@ const tests = () => {
   });
 
   test("an app that never answers is named, without waiting for it", async () => {
-    writeFileSync(join(folder, "silent-until"), `${Date.now() + 9000}`);
+    writeFileSync(join(folder, "ignores"), "12");
     const stuck = /^com\.example\.toy doesn't answer.*start it again with run/;
     assert.match(await works("run", { url: "toy://1" }), stuck);
     assert.match((await call("tap", { name: "Log in" })).text, stuck);
-    rmSync(join(folder, "silent-until"));
+    rmSync(join(folder, "ignores"));
     assert.match(await works("look"), /Log in/);
   });
 
