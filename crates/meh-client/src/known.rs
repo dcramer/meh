@@ -1039,9 +1039,10 @@ impl<K: Knowable> Default for Showings<K> {
 
 impl<K: Knowable + PartialEq> Showings<K> {
     pub fn are(&mut self, board: &Board, all: impl IntoIterator<Item = K>) {
-        let all = all.into_iter().map(|its| (name_of(&its), its));
+        let all: BTreeMap<_, _> = all.into_iter().map(|its| (name_of(&its), its)).collect();
         let mut had = std::mem::take(&mut self.0);
         self.0 = all
+            .into_iter()
             .map(|(name, its)| {
                 let shown = match had.remove(&name) {
                     Some(shown) if *shown.of() == its => shown,

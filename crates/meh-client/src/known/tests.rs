@@ -1,5 +1,6 @@
 use super::*;
 use crate::{
+    board::Stores,
     connectors::OffersFor,
     link::{self, Fake, Since},
     sidebar::tests::summary,
@@ -174,7 +175,7 @@ fn here<T: Clone>(shows: Shows<T>) -> (T, Fresh) {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct PanelOf {
     thread: ThreadId,
     at: &'static str,
@@ -688,4 +689,23 @@ async fn whats_only_partly_there_shows_and_isnt_kept() {
     assert_eq!(here(shown.now()), ("some of it".into(), Fresh::Now));
     let after = Bench::on(&cache);
     assert_eq!(after.store.shows(Partly).now().here(), None);
+}
+
+#[test]
+fn whats_shown_twice_at_once_is_looked_at_once_and_then_its_quiet() {
+    let (mut board, mut happened) = Board::new(Stores::memory());
+    let mut settle = |board: &mut Board| {
+        let mut all = 0;
+        while let Ok(what) = happened.try_recv() {
+            all += 1;
+            board.happened(what);
+        }
+        all
+    };
+    let twice = || [file("a.rs"), file("a.rs")];
+    let mut shown = Showings::default();
+    shown.are(&board, twice());
+    assert_eq!((settle(&mut board), shown.all().count()), (1, 1));
+    shown.are(&board, twice());
+    assert_eq!(settle(&mut board), 0, "nothing changed");
 }
