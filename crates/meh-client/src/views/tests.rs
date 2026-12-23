@@ -1,0 +1,539 @@
+use super::*;
+use crate::{
+    board::{Board, Happened, Notice, Problem, Stores},
+    drafts::Of,
+    link::says::Says,
+    local::LocalStore,
+    query::{Fresh, LiveQuery, Shows},
+    sidebar::tests::Bench as Threads,
+};
+use meh_link::{
+    api::{
+        News,
+        views::{
+            ClickInPanel, ClickInSettings, Clicked, Did, GetPanels, LookAtPage, LookAtPanel,
+            LookAtSettings, Looked, PageOf, Panels, Saw, SettingsIn, WaitForViews,
+        },
+    },
+    client::ClientError,
+};
+use meh_proto::{
+    id::{ClickId, ProjectId},
+    thread::Trying,
+    ui::{Tab, View},
+};
+use serde_json::{Value, json};
+use std::{collections::BTreeSet, sync::Arc};
+use tokio::sync::mpsc::UnboundedReceiver;
+
+const LOOK: &str = "LookAtPanel";
+const WAIT: &str = "WaitForViews";
+
+struct Bench {
+    board: Board,
+    happened: UnboundedReceiver<Happened>,
+    says: Arc<Says>,
+    index: Index,
+    thread: ThreadId,
+    project: ProjectId,
+}
+
+fn place_of(extension: &str, inside: Inside, from: &str) -> Place {
+    Place {
+        extension: extension.to_owned(),
+        inside,
+        name: extension.to_owned(),
+        icon: "box".into(),
+        picture: None,
+        from: from.to_owned(),
+        opens: vec![],
+    }
+}
+
+fn looked(title: &str, from: &str) -> Looked {
+    Looked {
+        is: Saw::View(Box::new(View::nothing(title, ""))),
+        up: None,
+        from: from.to_owned(),
+        as_of: format!("{title} by {from}"),
+    }
+}
+
+fn title(shown: Shows<Looked>) -> Option<(String, Fresh)> {
+    let is = shown.is();
+    let answer = shown.here()?.clone();
+    let title = answer.as_of.split(" by ").next()?.to_owned();
+    Some((title, is))
+}
+
+impl Bench {
+    fn on(stores: Stores) -> Self {
+        let mut threads = Threads::new();
+        let (thread, project) = (threads.thread("Cart", |_| {}), threads.project);
+        let mut index = threads.index;
+        let all = [Inside::Thread, Inside::Project, Inside::Account];
+        let toys = all.map(|inside| place_of("own:toy", inside, "a"));
+        let settings = place_of("sentry", Inside::Settings, "a");
+        index.views = Some(toys.into_iter().chain([settings]).collect());
+        Self::with(stores, index, thread, project)
+    }
+
+    fn with(stores: Stores, index: Index, thread: ThreadId, project: ProjectId) -> Self {
+        let says = Arc::<Says>::default();
+        for name in [LOOK, WAIT, "LookAtPage", "LookAtSettings", "GetPanels"] {
+            says.holds(name);
+        }
+        for name in ["ClickInPanel", "ClickInSettings"] {
+            says.holds(name);
+        }
+        let (mut board, happened) = Board::new(stores);
+        board.connects(says.link());
+        let mut bench = Self {
+            board,
+            happened,
+            says,
+            index,
+            thread,
+            project,
+        };
+        bench.hears();
+        bench
+    }
+
+    fn new() -> Self {
+        Self::on(Stores::memory())
+    }
+
+    fn hears(&mut self) {
+        let index = Box::new(self.index.clone());
+        self.board.hears(News::All { index });
+    }
+
+    fn drops(&mut self) {
+        self.board.is_cut_off();
+        self.hears();
+    }
+
+    fn answers_as(&mut self, from: &str) {
+        for place in self.index.views.iter_mut().flatten() {
+            from.clone_into(&mut place.from);
+        }
+        self.board.hears(News::State {
+            state: Box::new(self.index.state.clone()),
+            questions: vec![],
+            may_answer: BTreeSet::new(),
+            views: self.index.views.clone(),
+        });
+    }
+
+    async fn settles(&mut self) -> Vec<Notice> {
+        let mut notices = vec![];
+        loop {
+            meh_testing::comes_to_rest().await;
+            let Ok(it) = self.happened.try_recv() else {
+                notices.retain(|it| matches!(it, Notice::Problem(_)));
+                return notices;
+            };
+            notices.extend(self.board.happened(it));
+        }
+    }
+
+    fn says(&self, name: &'static str, answer: impl serde::Serialize) {
+        self.says.will_say_to(name, Ok(json!(answer)));
+    }
+
+    fn at(&self, at: Option<Value>) -> LookAtPanel {
+        LookAtPanel {
+            thread: self.thread,
+            panel: "own:toy".into(),
+            at,
+        }
+    }
+
+    async fn looks(&mut self, title: &str) -> LiveQuery<LookAtPanel> {
+        let shown = self.board.shows(self.at(None));
+        self.says(LOOK, looked(title, "a"));
+        self.settles().await;
+        shown
+    }
+
+    fn click(&self) -> Clicks<ClickInPanel> {
+        Clicks {
+            asked: ClickInPanel {
+                thread: self.thread,
+                panel: "own:toy".into(),
+                click: ClickId::made_at(1),
+                from: "a".into(),
+                action: json!({"does": "merge"}),
+                at: None,
+            },
+            said: None,
+        }
+    }
+
+    fn asked(&self, name: &str) -> Vec<Value> {
+        let all = self.says.asked_for().into_iter();
+        let all = all.filter(|(asked, _)| *asked == name);
+        all.map(|(_, body)| body).collect()
+    }
+}
+
+fn now(title: &str) -> Option<(String, Fresh)> {
+    Some((title.to_owned(), Fresh::Now))
+}
+
+#[tokio::test]
+async fn whats_from_the_account_before_is_gone_at_once_and_asked_for_again() {
+    let mut bench = Bench::new();
+    let extension = "sentry".parse().unwrap();
+    let settings = LookAtSettings {
+        extension,
+        at: None,
+    };
+    let shown = bench.board.shows(settings);
+    bench.says("LookAtSettings", looked("Ada's", "a"));
+    bench.settles().await;
+    assert_eq!(title(shown.now()), now("Ada's"));
+    bench.answers_as("b");
+    assert_eq!(title(shown.now()), None);
+    assert!(!matches!(shown.now(), Shows::Before { .. }));
+    bench.says("LookAtSettings", looked("Bo's", "b"));
+    bench.settles().await;
+    assert_eq!(title(shown.now()), now("Bo's"));
+}
+
+#[tokio::test]
+async fn whats_on_the_disk_shows_at_once_unless_somebody_else_answers_now() {
+    for (from, shows) in [("a", true), ("b", false)] {
+        let local = LocalStore::memory();
+        let stores = || Stores {
+            local: local.clone(),
+            ..Stores::memory()
+        };
+        let mut before = Bench::on(stores());
+        drop(before.looks("Whole").await);
+        before.board.finish_keeping();
+        let Bench {
+            index,
+            thread,
+            project,
+            ..
+        } = before;
+        let mut after = Bench::with(stores(), index, thread, project);
+        after.answers_as(from);
+        after.board.is_cut_off();
+        let shown = after.board.shows(after.at(None));
+        assert_eq!(shown.now().here().is_some(), shows, "{from}");
+        let mut other = after.board.shows(after.at(Some(json!(1))));
+        other.turns_to(after.at(None));
+        after.settles().await;
+        assert_eq!(other.now().here().is_some(), shows, "{from}");
+    }
+}
+
+#[tokio::test]
+async fn what_somebody_looked_at_before_goes_with_the_account_too() {
+    let mut bench = Bench::new();
+    let mut shown = bench.looks("Whole").await;
+    shown.turns_to(bench.at(Some(json!("part"))));
+    assert!(matches!(shown.now(), Shows::Before { .. }));
+    bench.answers_as("b");
+    assert!(matches!(shown.now(), Shows::NotYet { .. }));
+}
+
+#[tokio::test]
+async fn whats_being_tried_shows_though_the_index_names_another() {
+    let mut bench = Bench::new();
+    let thread = bench.thread;
+    let trying = |since| Trying {
+        folder: "/toy".into(),
+        since,
+        agreed: None,
+    };
+    bench.index.threads.get_mut(&thread).unwrap().summary.trying = Some(trying(1));
+    bench.hears();
+    let shown = bench.board.shows(bench.at(None));
+    bench.says(LOOK, looked("Mine", "tried"));
+    bench.settles().await;
+    assert_eq!(title(shown.now()), now("Mine"));
+    bench.index.threads.get_mut(&thread).unwrap().summary.trying = None;
+    bench.hears();
+    assert_eq!(title(shown.now()), None);
+}
+
+#[tokio::test]
+async fn mehs_own_panels_answer_for_nobody() {
+    let mut bench = Bench::new();
+    let asked = LookAtPanel {
+        panel: "pull_request".into(),
+        ..bench.at(None)
+    };
+    let shown = bench.board.shows(asked);
+    bench.says(LOOK, looked("#7", ""));
+    bench.settles().await;
+    bench.answers_as("b");
+    assert_eq!(title(shown.now()).unwrap().0, "#7");
+}
+
+#[tokio::test]
+async fn while_the_device_is_away_the_tabs_stay() {
+    let mut bench = Bench::new();
+    let thread = bench.thread;
+    let shown = bench.board.shows(GetPanels { thread, only: None });
+    let toy = Tab {
+        id: "own:toy".into(),
+        ..Tab::default()
+    };
+    let there = Panels {
+        tabs: vec![toy],
+        as_of: "1".into(),
+        ..Panels::default()
+    };
+    bench.says("GetPanels", &there);
+    bench.settles().await;
+    shown.asks_again();
+    let away = Panels {
+        is_away: true,
+        as_of: "2".into(),
+        ..Panels::default()
+    };
+    bench.says("GetPanels", &away);
+    bench.settles().await;
+    bench.drops();
+    bench.settles().await;
+    let here = shown.now().here().unwrap().clone();
+    assert_eq!((here.tabs.len(), here.is_away), (1, true));
+}
+
+#[tokio::test]
+async fn one_wait_has_whats_on_the_screen_and_marks_whats_different_old() {
+    let mut bench = Bench::new();
+    let toy = bench.looks("Toy").await;
+    let page = LookAtPage {
+        extension: "own:toy".into(),
+        of: PageOf::Project {
+            project: bench.project,
+        },
+        at: None,
+    };
+    let page = bench.board.shows(page);
+    let settings = LookAtSettings {
+        extension: "sentry".parse().unwrap(),
+        at: None,
+    };
+    let _settings = bench.board.shows(settings);
+    bench.asked("");
+    bench.says("LookAtPage", looked("Page", "a"));
+    bench.says("LookAtSettings", looked("Settings", "a"));
+    bench.settles().await;
+    let waits = bench.asked(WAIT);
+    let views = waits.last().unwrap()["views"].as_array().unwrap().clone();
+    let what = |view: &Value| (view["what"].clone(), view["as_of"].clone());
+    let what: BTreeSet<_> = views.iter().map(|it| json!(what(it)).to_string()).collect();
+    let expected = [
+        json!(["page", "Page by a"]).to_string(),
+        json!(["panel", "Toy by a"]).to_string(),
+    ];
+    assert_eq!(what, expected.into(), "settings aren't watched");
+    let at = views.iter().position(|it| it["what"] == "page").unwrap();
+    bench.says(WAIT, [at]);
+    bench.settles().await;
+    assert_eq!(page.now().is(), Fresh::Coming);
+    assert_eq!(toy.now().is(), Fresh::Now);
+    let waits = bench.asked(WAIT);
+    assert_eq!(waits.len(), 1, "it goes on with the rest");
+    assert_eq!(waits[0]["views"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn it_goes_on_waiting_when_nothing_was_different_and_stops_when_nobody_looks() {
+    let mut bench = Bench::new();
+    let toy = bench.looks("Toy").await;
+    assert_eq!(bench.asked(WAIT).len(), 1);
+    bench.settles().await;
+    assert_eq!(bench.asked(WAIT).len(), 0, "one is enough");
+    bench.says(WAIT, Vec::<usize>::new());
+    bench.settles().await;
+    assert_eq!(bench.asked(WAIT).len(), 1);
+    drop(toy);
+    bench.hears();
+    bench.says(WAIT, [0]);
+    bench.settles().await;
+    assert_eq!(bench.asked(WAIT).len(), 0);
+}
+
+#[tokio::test]
+async fn whats_old_or_couldnt_be_asked_for_isnt_waited_for() {
+    let mut bench = Bench::new();
+    let toy = bench.looks("Toy").await;
+    bench.asked(WAIT);
+    let _failed = bench.board.shows(bench.at(Some(json!("gone"))));
+    bench.says.will_say_to(LOOK, Err(ClientError::Lost));
+    bench.settles().await;
+    toy.is_old();
+    bench.settles().await;
+    assert_eq!(bench.asked(WAIT), Vec::<Value>::new());
+}
+
+#[tokio::test]
+async fn it_waits_for_as_many_as_one_screen_shows() {
+    let mut bench = Bench::new();
+    let mut all = vec![];
+    for at in 0..WaitForViews::MOST_AT_ONCE + 3 {
+        all.push(bench.board.shows(bench.at(Some(json!(at)))));
+        bench.says(LOOK, looked(&at.to_string(), "a"));
+    }
+    bench.settles().await;
+    let waits = bench.asked(WAIT);
+    let most = waits.iter().map(|it| it["views"].as_array().unwrap().len());
+    assert_eq!(most.max(), Some(WaitForViews::MOST_AT_ONCE));
+}
+
+fn clicked(did: Did) -> Clicked {
+    let now = Some(looked("After", "a"));
+    Clicked { did, now }
+}
+
+#[tokio::test]
+async fn what_a_click_answered_shows_at_once_and_isnt_asked_for_again() {
+    let mut bench = Bench::new();
+    let shown = bench.looks("Before").await;
+    bench.asked("");
+    let doing = bench.board.does(bench.click());
+    bench.says("ClickInPanel", clicked(Did::DONE));
+    bench.settles().await;
+    assert_eq!(title(shown.now()), now("After"));
+    assert_eq!(bench.asked(LOOK).len(), 0);
+    let ended = doing.ended().await.unwrap().unwrap();
+    assert_eq!(ended.did, Did::DONE);
+}
+
+#[tokio::test]
+async fn a_choice_that_makes_another_answer_shows_before_the_news_of_it() {
+    let mut bench = Bench::new();
+    let settings = LookAtSettings {
+        extension: "sentry".parse().unwrap(),
+        at: None,
+    };
+    let shown = bench.board.shows(settings);
+    bench.says("LookAtSettings", looked("Off", "a"));
+    bench.settles().await;
+    let asked = ClickInSettings {
+        extension: "sentry".parse().unwrap(),
+        inside: SettingsIn::General,
+        click: ClickId::made_at(1),
+        from: "a".into(),
+        action: json!({"does": "goes"}),
+        at: None,
+    };
+    let _doing = bench.board.does(Clicks { asked, said: None });
+    let now_shows = Some(looked("On", "b"));
+    let did = Did::DONE;
+    bench.says(
+        "ClickInSettings",
+        Clicked {
+            did,
+            now: now_shows,
+        },
+    );
+    bench.settles().await;
+    assert_eq!(title(shown.now()), now("On"));
+    bench.answers_as("b");
+    assert_eq!(title(shown.now()), now("On"));
+    bench.answers_as("c");
+    assert_eq!(title(shown.now()), None);
+}
+
+#[tokio::test]
+async fn each_outcome_of_a_click_says_what_happened() {
+    let couldnt = |why: &str| Problem::once("Couldn't do that", why);
+    let but = Did::Done {
+        thread: None,
+        says: None,
+        but: Some("my-app is there, but your threads don't go there".into()),
+    };
+    let refused = Did::Refused {
+        why: "it's merged already".into(),
+    };
+    let may = Did::MayHaveWorked {
+        why: "Sentry didn't answer".into(),
+    };
+    let unsure = "meh tried to do that, but Sentry didn't answer";
+    for (did, problem) in [
+        (Did::DONE, None),
+        (
+            but,
+            Some(Problem::once(
+                "Not all of that worked",
+                "My-app is there, but your threads don't go there.",
+            )),
+        ),
+        (refused, Some(couldnt("it's merged already"))),
+        (
+            Did::Changed,
+            Some(couldnt("it changed meanwhile. Look at it again")),
+        ),
+        (may, Some(Problem::once("That may have worked", unsure))),
+    ] {
+        let mut bench = Bench::new();
+        let of = Of::Field {
+            thread: bench.thread,
+            on: "own:toy".into(),
+        };
+        bench.board.types(&of, "ship it");
+        let mut click = bench.click();
+        let is_done = matches!(did, Did::Done { .. });
+        click.said = bench.board.drafts().says(&of, "ship it");
+        let doing = bench.board.does(click);
+        bench.says("ClickInPanel", clicked(did));
+        let mut told = bench.settles().await;
+        let ended = doing.ended().await.unwrap();
+        assert_eq!(ended.is_ok(), is_done);
+        drop((ended, doing));
+        told.extend(bench.settles().await);
+        let expected: Vec<_> = problem.into_iter().map(Notice::Problem).collect();
+        assert_eq!(told, expected);
+        let is_left = !bench.board.drafts().text(&of).is_empty();
+        assert_eq!(is_left, !is_done, "only what was sent goes");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_click_whose_answer_was_lost_goes_again_as_the_same_one() {
+    let mut bench = Bench::new();
+    let doing = bench.board.does(bench.click());
+    bench
+        .says
+        .will_say_to("ClickInPanel", Err(ClientError::Lost));
+    bench.says("ClickInPanel", clicked(Did::DONE));
+    let ended = async {
+        loop {
+            let it = bench.happened.recv().await.unwrap();
+            bench.board.happened(it);
+            if !bench.board.is_doing(|_: &Clicks<ClickInPanel>| true) {
+                return;
+            }
+        }
+    };
+    ended.await;
+    assert!(doing.ended().await.unwrap().is_ok());
+    let sent = bench.asked("ClickInPanel");
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0], sent[1]);
+}
+
+#[test]
+fn a_place_is_there_while_its_extension_is_on() {
+    let mut index = Index::default();
+    assert!(needs_a_newer_gateway(&index));
+    let mut diff = place_of("changes", Inside::Thread, "a");
+    diff.opens = vec![CHANGE.to_owned()];
+    index.views = Some(vec![diff, place_of("sentry", Inside::Account, "a")]);
+    assert!(!needs_a_newer_gateway(&index));
+    assert_eq!(what_opens(&index, CHANGE), Some("changes"));
+    assert_eq!(what_opens(&index, FILE), None);
+    assert!(place(&index, "sentry", Inside::Account).is_some());
+    assert!(place(&index, "sentry", Inside::Settings).is_none());
+    index.state.extensions_off.insert("changes".to_owned());
+    assert_eq!(what_opens(&index, CHANGE), None);
+}

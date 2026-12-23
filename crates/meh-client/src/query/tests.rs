@@ -514,20 +514,22 @@ async fn a_window_nobody_sees_doesnt_try_again_either() {
 }
 
 #[tokio::test]
-async fn what_a_button_answered_shows_at_once_and_is_asked_for_again() {
+async fn what_a_button_answered_shows_at_once_and_is_right() {
     let mut bench = Bench::on(&LocalStore::memory());
     bench.store.is_back();
     let shown = bench.store.shows(file("a.rs"));
     bench.goes_on().await;
     drop(shown.now());
-    bench.goes_on().await;
-    assert!(matches!(shown.now(), Shows::Not { .. }));
-    bench.store.keeps(&file("a.rs"), "merged".into());
-    assert_eq!(here(shown.now()), ("merged".into(), Fresh::Coming));
-    bench.store.keeps(&file("b.rs"), "nobody looks".into());
-    bench.will_say(found("merged, and more"));
-    assert_eq!(bench.goes_on().await.len(), 1);
-    assert_eq!(here(shown.now()), ("merged, and more".into(), Fresh::Now));
+    let before = bench.next();
+    let merged = "merged".to_owned();
+    bench.store.shows_now(&file("a.rs"), merged, Who::CantSay);
+    for asked in before.asks {
+        meh_testing::soon(asked).await;
+    }
+    bench.hears();
+    bench.asked();
+    assert!(bench.goes_on().await.is_empty());
+    assert_eq!(here(shown.now()), ("merged".into(), Fresh::Now));
 }
 
 #[tokio::test]

@@ -12,15 +12,17 @@ use meh_link::{
 use meh_proto::id::{DeviceId, ThreadId};
 use serde_json::Value;
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     sync::{Arc, Mutex},
 };
-use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::{Notify, mpsc::UnboundedReceiver};
 
 #[derive(Default)]
 pub struct Says {
     next: Mutex<VecDeque<Result<Value>>>,
     asked: Mutex<Vec<(&'static str, Value)>>,
+    to: Mutex<BTreeMap<&'static str, VecDeque<Result<Value>>>>,
+    said: Notify,
 }
 
 impl Says {
@@ -40,6 +42,34 @@ impl Says {
 
     pub fn will_say(&self, answer: Result<Value>) {
         self.next.lock().unwrap().push_back(answer);
+    }
+
+    pub fn holds(&self, name: &'static str) {
+        self.to.lock().unwrap().entry(name).or_default();
+    }
+
+    pub fn will_say_to(&self, name: &'static str, answer: Result<Value>) {
+        let mut all = self.to.lock().unwrap();
+        all.entry(name).or_default().push_back(answer);
+        self.said.notify_waiters();
+    }
+
+    fn is_held(&self, name: &str) -> bool {
+        self.to.lock().unwrap().contains_key(name)
+    }
+
+    async fn says_to(&self, name: &str) -> Result<Value> {
+        loop {
+            let said = self.said.notified();
+            let next = {
+                let mut all = self.to.lock().unwrap();
+                all.get_mut(name).and_then(VecDeque::pop_front)
+            };
+            if let Some(next) = next {
+                return next;
+            }
+            said.await;
+        }
     }
 
     pub fn asked(&self) -> Vec<&'static str> {
@@ -63,6 +93,10 @@ impl Fake for Gateway {
 
     fn ask(&self, name: &'static str, body: Value) -> BoxFuture<Result<Value>> {
         self.says.asked.lock().unwrap().push((name, body));
+        if self.says.is_held(name) {
+            let says = self.says.clone();
+            return Box::pin(async move { says.says_to(name).await });
+        }
         let next = self.says.next.lock().unwrap().pop_front();
         Box::pin(async move { next.unwrap_or(Err(ClientError::Lost)) })
     }

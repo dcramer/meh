@@ -11,7 +11,10 @@ use crate::{
 };
 use look::{Has, Look};
 use meh_link::{
-    api::{Endpoint, Index},
+    api::{
+        Endpoint, Index,
+        views::{OnScreen, WaitForViews},
+    },
     client::ClientError,
     icons::sum_of,
     release::VERSION,
@@ -28,8 +31,11 @@ use std::{
 };
 use tokio::sync::oneshot;
 
+pub use stands::Who;
+
 mod look;
 mod reads;
+mod stands;
 #[cfg(test)]
 mod tests;
 
@@ -119,6 +125,18 @@ pub trait Query: Clone + Send + Sync + 'static {
 
     fn has_enough(&self, _: &Self::Answer) -> bool {
         true
+    }
+
+    fn answered_by(&self, _: &Self::Answer) -> Option<String> {
+        None
+    }
+
+    fn who_answers(&self, _: &Index) -> Who {
+        Who::CantSay
+    }
+
+    fn on_screen(&self, _: &Self::Answer) -> Option<OnScreen> {
+        None
     }
 
     fn ask(&self, index: &Index, gets: Gets<Self::Answer>) -> BoxFuture<Result<Self::Answer>>;
@@ -236,6 +254,7 @@ struct Answered {
     is_from_this_app: bool,
     is_whole: bool,
     bytes: usize,
+    who: stands::Whose,
 }
 
 impl Answered {
@@ -254,6 +273,7 @@ struct Failed {
 
 struct Asking {
     number: u64,
+    who: Who,
     _until_dropped: oneshot::Sender<()>,
 }
 
@@ -334,6 +354,9 @@ trait Asks: Send + Sync {
     fn version(&self, index: &Index) -> Version;
     fn at_most_every_ms(&self, index: &Index) -> u64;
     fn has_enough(&self, answer: &AnyAnswer) -> bool;
+    fn answered_by(&self, answer: &AnyAnswer) -> Option<String>;
+    fn who_answers(&self, index: &Index) -> Who;
+    fn on_screen(&self, answer: &AnyAnswer) -> Option<OnScreen>;
     fn goes_with(&self) -> Option<ThreadId>;
     fn ask(
         &self,
@@ -375,6 +398,18 @@ impl<K: Query> Asks for K {
     fn has_enough(&self, answer: &AnyAnswer) -> bool {
         let answer = answer.downcast_ref();
         answer.is_some_and(|its| Query::has_enough(self, its))
+    }
+
+    fn answered_by(&self, answer: &AnyAnswer) -> Option<String> {
+        Query::answered_by(self, answer.downcast_ref()?)
+    }
+
+    fn who_answers(&self, index: &Index) -> Who {
+        Query::who_answers(self, index)
+    }
+
+    fn on_screen(&self, answer: &AnyAnswer) -> Option<OnScreen> {
+        Query::on_screen(self, answer.downcast_ref()?)
     }
 
     fn goes_with(&self) -> Option<ThreadId> {
@@ -424,6 +459,7 @@ fn kept<K: Query>(local: &LocalStore, its: &K, name: &str) -> Option<Answered> {
     let json = unpack_json(&packed?)?;
     let kept: Written<K::Answer> = serde_json::from_str(&json).ok()?;
     Some(Answered {
+        who: stands::Whose::kept(its.answered_by(&kept.answer)),
         its: Arc::new(kept.answer),
         at_ms: kept.at_ms,
         version: kept.version,
@@ -449,7 +485,7 @@ struct All {
     away: Option<String>,
     back_ms: u64,
     connection: u64,
-    gateways: u64,
+    eras: u64,
     numbers: u64,
     uses: u64,
     is_asked: bool,
@@ -494,6 +530,21 @@ impl Entry {
         }
     }
 
+    fn shown(&self) -> Option<&Answered> {
+        self.answered.as_ref().filter(|its| its.who.is_checked())
+    }
+
+    fn is_from_another(&mut self, index: &Index) -> Option<bool> {
+        let answered = self.answered.as_mut()?;
+        let (was_shown, now) = (answered.who.is_checked(), self.asks.who_answers(index));
+        if answered.who.still_stands(&now) {
+            return (!was_shown).then_some(false);
+        }
+        (self.answered, self.wanted, self.failed) = (None, None, None);
+        (self.is_stale, self.is_drawn, self.came_ms) = (false, true, None);
+        Some(true)
+    }
+
     fn has_all(&self) -> bool {
         self.answered.as_ref().is_some_and(|its| its.is_whole)
     }
@@ -535,7 +586,7 @@ impl Entry {
     }
 
     fn has(&self, is_away: bool) -> Has {
-        match (&self.answered, &self.failed) {
+        match (self.shown(), &self.failed) {
             (Some(_), _) => Has::AnAnswer,
             (None, Some(its)) if its.was_refused => Has::ARefusal,
             (None, failed) => Has::Nothing {
@@ -545,7 +596,7 @@ impl Entry {
     }
 
     fn says_loading_at(&self) -> Option<u64> {
-        let is_empty = self.looks > 0 && self.answered.is_none();
+        let is_empty = self.looks > 0 && self.shown().is_none();
         is_empty.then_some(self.looked_ms + SAYS_LOADING_AFTER_MS)
     }
 
@@ -630,7 +681,7 @@ impl Queries {
             away: None,
             back_ms: 0,
             connection: 0,
-            gateways: 0,
+            eras: 0,
             numbers: 0,
             uses: 0,
             is_asked: false,
@@ -658,22 +709,60 @@ impl Queries {
         all.wakes();
     }
 
-    pub fn keeps<K: Query>(&self, its: &K, answer: K::Answer) {
+    pub(crate) fn shows_now<K: Query>(&self, its: &K, answer: K::Answer, was: Who) {
         let mut all = self.all();
+        let connection = all.connection;
         let (entry, _) = all.entry(its);
-        entry.wanted = None;
+        let at_ms = now_ms();
         entry.answered = Some(Answered {
+            who: stands::Whose::heard(its.answered_by(&answer), was),
             its: Arc::new(answer),
-            at_ms: now_ms(),
+            at_ms,
             version: Version::newest(),
-            connection: None,
+            connection: Some(connection),
             is_from_this_app: true,
             is_whole: true,
             bytes: 0,
         });
-        (entry.asking, entry.failed, entry.came_ms) = (None, None, None);
-        (entry.is_stale, entry.is_drawn, entry.tries) = (true, true, 0);
+        (entry.asking, entry.failed, entry.wanted) = (None, None, None);
+        (entry.is_stale, entry.is_drawn, entry.tries) = (false, true, 0);
+        entry.came_ms = Some(at_ms);
         all.wakes();
+    }
+
+    pub(crate) fn follows(&self, index: &Index) -> bool {
+        let mut all = self.all();
+        let all = &mut *all;
+        let changed = all
+            .entries
+            .values_mut()
+            .filter_map(|it| it.is_from_another(index));
+        let changed: Vec<_> = changed.collect();
+        all.eras += u64::from(changed.contains(&true));
+        !changed.is_empty()
+    }
+
+    pub(crate) fn on_screen(&self) -> Vec<(String, OnScreen)> {
+        let all = self.all();
+        let shown = all.entries.iter().filter_map(|(name, it)| {
+            let its = it.shown().filter(|its| {
+                its.is_whole && its.connection == Some(all.connection) && !it.is_stale
+            })?;
+            let is_quiet = it.looks > 0 && it.asking.is_none() && it.failed.is_none();
+            let on_screen = it.asks.on_screen(&its.its).filter(|_| is_quiet)?;
+            Some((it.looked_ms, name.clone(), on_screen))
+        });
+        let mut shown: Vec<_> = shown.collect();
+        shown.sort_by_key(|(looked_ms, ..)| std::cmp::Reverse(*looked_ms));
+        shown.truncate(WaitForViews::MOST_AT_ONCE);
+        let shown = shown.into_iter();
+        shown
+            .map(|(_, name, on_screen)| (name, on_screen))
+            .collect()
+    }
+
+    pub(crate) fn is_different(&self, names: &[&str]) {
+        self.turns_old(|(name, _)| names.contains(&name.as_str()));
     }
 
     fn holds<K: Query>(&self, its: &K) -> Held {
@@ -716,7 +805,7 @@ impl Queries {
         let mut all = self.all();
         all.local = local;
         (all.is_online, all.away) = (false, None);
-        all.gateways += 1;
+        all.eras += 1;
         all.entries.retain(|_, it| it.looks > 0);
         all.entries.values_mut().for_each(Entry::forgets);
         all.wakes();
@@ -729,9 +818,9 @@ impl Queries {
         link: Option<&Link>,
         now_ms: u64,
     ) -> Next {
+        let mut shows_more = self.follows(index);
         let mut all = self.all();
         all.is_asked = false;
-        let mut shows_more = false;
         let shown = all.entries.values().filter_map(Entry::says_loading_at);
         let mut again_ms = shown.filter(|at| *at > now_ms).min();
         let mut asks = vec![];
@@ -794,6 +883,7 @@ impl Queries {
                 let (until_dropped, dropped) = oneshot::channel::<()>();
                 entry.asking = Some(Asking {
                     number,
+                    who: entry.asks.who_answers(index),
                     _until_dropped: until_dropped,
                 });
                 (entry.is_stale, entry.is_drawn) = (false, false);
@@ -833,12 +923,14 @@ impl Queries {
         if !came.is_whole && entry.has_all() {
             return;
         }
+        let was = asking.map_or(Who::CantSay, |it| it.who.clone());
         if came.is_whole {
             (entry.asking, entry.is_ahead) = (None, false);
         }
         match came.answer {
             Ok(got) => {
                 entry.answered = Some(Answered {
+                    who: stands::Whose::heard(entry.asks.answered_by(&got.its), was),
                     its: got.its,
                     at_ms: got.at_ms,
                     version: came.version,
@@ -935,8 +1027,7 @@ impl<K: Query> LiveQuery<K> {
     }
 
     fn answer(entry: &Entry) -> Option<Arc<K::Answer>> {
-        let answered = entry.answered.as_ref()?;
-        answered.its.clone().downcast().ok()
+        entry.shown()?.its.clone().downcast().ok()
     }
 
     pub fn now(&self) -> Shows<K::Answer> {
@@ -969,11 +1060,11 @@ impl<K: Query> LiveQuery<K> {
         };
         let failed = entry.why_not();
         let is_right = entry.wanted.as_ref().is_some_and(|(version, _)| {
-            let its = entry.answered.as_ref();
+            let its = entry.shown();
             let has_enough = its.is_some_and(|its| entry.asks.has_enough(&its.its));
             entry.asking.is_none() && has_enough && entry.is_right(version, all.connection)
         });
-        let is = match (&entry.answered, failed) {
+        let is = match (entry.shown(), failed) {
             (Some(its), _) if is_away && its.holds(entry.wanted.as_ref()) => Fresh::Now,
             (Some(its), _) if is_away => Fresh::AsOf(as_of(its.at_ms)),
             (_, Some(why)) => Fresh::Failed(why.to_owned()),
@@ -982,7 +1073,7 @@ impl<K: Query> LiveQuery<K> {
         };
         let is_slow = now_ms().saturating_sub(entry.looked_ms) >= SAYS_LOADING_AFTER_MS;
         let before = self.before.as_ref();
-        let before = before.filter(|(from, _)| *from == all.gateways);
+        let before = before.filter(|(from, _)| *from == all.eras);
         match (Self::answer(entry), away.or(failed), before) {
             (Some(answer), _, _) => Shows::Here { answer, is },
             (None, Some(why), _) => Shows::Not {
@@ -1000,7 +1091,7 @@ impl<K: Query> LiveQuery<K> {
         let had = {
             let all = self.held.all.all();
             let had = all.entries.get(&self.held.name).and_then(Self::answer);
-            had.map(|had| (all.gateways, had))
+            had.map(|had| (all.eras, had))
         };
         self.before = had.or(self.before.take());
         self.held = self.held.all.holds(&next);

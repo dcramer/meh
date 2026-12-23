@@ -77,6 +77,7 @@ pub mod to_thread;
 pub mod todos;
 pub mod underway;
 pub mod usage;
+pub mod views;
 pub mod words;
 
 #[cfg(test)]

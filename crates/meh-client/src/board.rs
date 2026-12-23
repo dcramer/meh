@@ -1,6 +1,7 @@
 mod beside;
 mod does;
 mod kept_index;
+mod waits;
 
 use crate::{
     acts::{Acts, may_have_arrived},
@@ -54,6 +55,7 @@ use tokio::sync::{
     oneshot,
 };
 use tracing::Instrument as _;
+use waits::Waits;
 
 const NEWS_FOLLOWS_WITHIN: Duration = Duration::from_secs(5);
 const ASKS_FOR_A_THREAD_AGAIN_AFTER: Duration = Duration::from_secs(5);
@@ -141,6 +143,7 @@ pub struct Board {
     acts: Acts,
     gateways: Arc<AtomicU64>,
     writers: Writers,
+    waits: Waits,
 }
 
 fn may_change_skills(news: &News) -> bool {
@@ -173,6 +176,7 @@ enum What {
     OpensPage(does::Which, String),
     Acted(does::Acted),
     Unheard(u64, Box<Problem>),
+    Different(waits::Different),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -286,6 +290,7 @@ impl Board {
             acts: Acts::default(),
             gateways: Arc::default(),
             writers: Writers::default(),
+            waits: Waits::default(),
         };
         (board, happened)
     }
@@ -648,7 +653,9 @@ impl Board {
     }
 
     pub fn shows<K: Query>(&self, its: K) -> LiveQuery<K> {
-        self.queries.shows(its)
+        let shown = self.queries.shows(its);
+        self.queries.follows(&self.index);
+        shown
     }
 
     pub fn brings<K: Query>(&self, its: &K) {
@@ -670,6 +677,7 @@ impl Board {
         if let Some(at) = next.again_ms {
             self.looks_again_at(at);
         }
+        self.waits_for_whats_shown();
     }
 
     fn looks_again_at(&mut self, at_ms: u64) {
@@ -743,6 +751,7 @@ impl Board {
 
     fn is_not_there(&mut self) {
         (self.is_online, self.has_the_list) = (false, false);
+        self.waits_for_whats_shown();
         self.queries.is_cut_off(None);
     }
 
@@ -1312,6 +1321,10 @@ impl Board {
             What::Notice(notice) => vec![*notice],
             What::OpensPage(which, url) => self.opens_page(&which, url),
             What::Acted(ends) => ends(self),
+            What::Different(which) => {
+                self.are_different(&which);
+                vec![]
+            }
             What::Unheard(gateway, problem) => self.is_unheard(gateway, *problem),
             What::Looks => {
                 self.is_looking = false;

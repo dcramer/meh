@@ -70,11 +70,22 @@ pub trait Act: Send + Sync + 'static {
 
     fn makes_old(&self, _: &Queries) {}
 
+    fn shows(&self, _: &Self::Answer, _: &Queries) {}
+
+    fn didnt(&self, _: &Self::Answer) -> Option<Didnt> {
+        None
+    }
+
     fn but(&self, _: &Self::Answer, _: &Index) -> Vec<Problem> {
         vec![]
     }
 
     fn go(&self, goes: Goes) -> BoxFuture<Result<Self::Answer>>;
+}
+
+pub struct Didnt {
+    pub why: String,
+    pub may_have_worked: bool,
 }
 
 pub trait Repeats: Endpoint + Clone {}

@@ -1,4 +1,4 @@
-use super::{Act, FOR_A_DROP, Goes, Repeats, Result, sum_of};
+use super::{Act, Didnt, FOR_A_DROP, Goes, Repeats, Result, sum_of};
 use crate::{
     board::Problem,
     connectors::{self, OffersFor},
@@ -217,6 +217,14 @@ impl<A: Act> Act for Said<A> {
 
     fn makes_old(&self, queries: &Queries) {
         self.act.makes_old(queries);
+    }
+
+    fn shows(&self, answer: &A::Answer, queries: &Queries) {
+        self.act.shows(answer, queries);
+    }
+
+    fn didnt(&self, answer: &A::Answer) -> Option<Didnt> {
+        self.act.didnt(answer)
     }
 
     fn itself(&self) -> &dyn Any {

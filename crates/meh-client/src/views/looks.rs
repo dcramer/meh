@@ -1,0 +1,137 @@
+use super::{is_being_tried, needs_a_newer_gateway};
+use crate::{
+    link::BoxFuture,
+    query::{Gets, Query, Reads, Version, Who},
+};
+use meh_link::{
+    api::{
+        Endpoint, Index,
+        views::{
+            GetPanels, Inside, LookAtPage, LookAtPanel, LookAtSettings, Looked, OnScreen, PageOf,
+            Panels, WaitForViews, What,
+        },
+    },
+    client::ClientError,
+};
+use meh_proto::id::ThreadId;
+
+type Result<T> = std::result::Result<T, ClientError>;
+
+impl Reads for WaitForViews {}
+impl Reads for GetPanels {}
+impl Reads for LookAtPanel {}
+impl Reads for LookAtPage {}
+impl Reads for LookAtSettings {}
+
+fn who(index: &Index, extension: &str, inside: Inside) -> Who {
+    let Some(all) = &index.views else {
+        return Who::CantSay;
+    };
+    let its = all
+        .iter()
+        .find(|its| its.extension == extension && its.inside == inside);
+    its.map_or(Who::Nobody, |its| Who::Is(its.from.clone()))
+}
+
+fn answered_by(looked: &Looked) -> Option<String> {
+    Some(looked.from.clone()).filter(|from| !from.is_empty())
+}
+
+macro_rules! looks {
+    ($($request:ident: |$it:ident, $index:ident| $who:expr
+        $(, with $thread:expr)? $(, waits as $what:expr)?;)*) => {
+        $(
+            impl Query for $request {
+                type Answer = Looked;
+
+                const NAME: &'static str = <Self as Endpoint>::NAME;
+
+                fn key(&self) -> String {
+                    serde_json::to_string(self).unwrap_or_default()
+                }
+
+                fn version(&self, _: &Index) -> Version {
+                    Version::newest()
+                }
+
+                fn answered_by(&self, answer: &Looked) -> Option<String> {
+                    answered_by(answer)
+                }
+
+                fn who_answers(&self, $index: &Index) -> Who {
+                    let $it = self;
+                    $who
+                }
+
+                $(fn goes_with(&self) -> Option<ThreadId> {
+                    let $it = self;
+                    Some($thread)
+                })?
+
+                $(fn on_screen(&self, answer: &Looked) -> Option<OnScreen> {
+                    Some(OnScreen {
+                        what: $what(self.clone()),
+                        as_of: answer.as_of.clone(),
+                    })
+                })?
+
+                fn ask(&self, _: &Index, gets: Gets<Looked>) -> BoxFuture<Result<Looked>> {
+                    let asked = self.clone();
+                    Box::pin(async move { gets.ask(asked).await })
+                }
+            }
+        )*
+    };
+}
+
+looks! {
+    LookAtPanel: |it, index| match is_being_tried(index, it.thread, &it.panel) {
+        true => Who::CantSay,
+        false => who(index, &it.panel, Inside::Thread),
+    },
+        with it.thread, waits as What::Panel;
+    LookAtPage: |it, index| who(index, &it.extension, match it.of {
+        PageOf::Project { .. } => Inside::Project,
+        PageOf::Account => Inside::Account,
+    }), waits as What::Page;
+    LookAtSettings: |it, index| who(index, it.extension.as_str(), Inside::Settings);
+}
+
+impl Query for GetPanels {
+    type Answer = Panels;
+
+    const NAME: &'static str = <Self as Endpoint>::NAME;
+
+    fn key(&self) -> String {
+        serde_json::to_string(self).unwrap_or_default()
+    }
+
+    fn version(&self, index: &Index) -> Version {
+        Version::newest_of(needs_a_newer_gateway(index))
+    }
+
+    fn goes_with(&self) -> Option<ThreadId> {
+        Some(self.thread)
+    }
+
+    fn on_screen(&self, answer: &Panels) -> Option<OnScreen> {
+        Some(OnScreen {
+            what: What::Panels(self.clone()),
+            as_of: answer.as_of.clone(),
+        })
+    }
+
+    fn ask(&self, _: &Index, gets: Gets<Panels>) -> BoxFuture<Result<Panels>> {
+        let asked = self.clone();
+        Box::pin(async move {
+            let now = gets.ask(asked).await?;
+            Ok(match gets.had().filter(|_| now.is_away) {
+                Some(had) => Panels {
+                    tabs: had.answer.tabs.clone(),
+                    ..now
+                },
+                None => now,
+            })
+        })
+    }
+}

@@ -183,11 +183,13 @@ impl Board {
             return vec![];
         }
         self.has_changed = true;
-        let outcome = match &answer {
-            Ok(_) => "",
-            Err(_) if is_unsure => "unsure",
-            Err(error) if error.is_no_answer() => "away",
-            Err(_) => "refused",
+        let didnt = answer.as_ref().ok().and_then(|answer| act.didnt(answer));
+        let outcome = match (&answer, &didnt) {
+            (Ok(_), None) => "",
+            (Ok(_), Some(didnt)) if didnt.may_have_worked => "unsure",
+            (Err(_), _) if is_unsure => "unsure",
+            (Err(error), _) if error.is_no_answer() => "away",
+            (Err(_) | Ok(_), _) => "refused",
         };
         let about = [("rpc.method", A::NAME), ("error.type", outcome)];
         meh_telemetry::timed("meh.act.duration", at.elapsed(), &about);
@@ -195,16 +197,25 @@ impl Board {
             self.queries.is_old_with(thread);
         }
         act.makes_old(&self.queries);
+        if let Ok(answer) = &answer {
+            act.shows(answer, &self.queries);
+        }
         let mut notices = vec![];
         match answer {
-            Ok(answer) => {
-                if let Some(said) = act.said() {
-                    self.has_said(said);
+            Ok(answer) => match didnt {
+                Some(it) => {
+                    let not_done = self.wasnt_done(&*act, it.why, None, it.may_have_worked);
+                    one.ends(Err(not_done));
                 }
-                let problems = act.but(&answer, &self.index).into_iter();
-                notices.extend(problems.map(Notice::Problem));
-                one.ends(Ok(Arc::new(answer)));
-            }
+                None => {
+                    if let Some(said) = act.said() {
+                        self.has_said(said);
+                    }
+                    let problems = act.but(&answer, &self.index).into_iter();
+                    notices.extend(problems.map(Notice::Problem));
+                    one.ends(Ok(Arc::new(answer)));
+                }
+            },
             Err(error) => {
                 let why = match &error {
                     ClientError::Unreachable { .. } | ClientError::Lost if is_unsure => {
