@@ -951,6 +951,7 @@ pub fn switch(
     div()
         .id(id.clone())
         .role(Role::Switch)
+        .aria_toggled(on.into())
         .named(label.into())
         .tab_index(0)
         .flex_none()
