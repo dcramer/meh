@@ -36,7 +36,7 @@ const ALSO_READ_BY = [
   { files: /^ios\/Meh\/Assets\.xcassets\/Icons\//, crates: ['meh-phone'] },
 ];
 const DECIDES_WHAT_A_MAC_LINKS =
-  /^(Cargo\.(toml|lock)|crates\/[^/]+\/Cargo\.toml|extensions\/[^/]+\/native\/Cargo\.toml|\.cargo\/.+|rust-toolchain\.toml|scripts\/((mehd|zig|rcodesign|mac-sign|symbols|built-in)\.sh|mac-frameworks\/.+))$/;
+  /^(Cargo\.(toml|lock)|crates\/[^/]+\/Cargo\.toml|extensions\/[^/]+\/native\/Cargo\.toml|\.cargo\/.+|rust-toolchain\.toml|mise\.(toml|lock)|scripts\/((mehd|mac-sign|symbols|built-in)\.sh|mac-frameworks\/.+))$/;
 
 export const linksForAMac = (changes) => !changes || changes.some((file) => DECIDES_WHAT_A_MAC_LINKS.test(file));
 
@@ -212,7 +212,7 @@ async function buildTests(crates) {
 }
 
 async function linkForAMac(changes) {
-  if (!succeeds('scripts/zig.sh') || !succeeds('scripts/rcodesign.sh')) {
+  if (!succeeds('zig', 'version') || (process.platform !== 'darwin' && !succeeds('rcodesign', '--version'))) {
     console.log('skipped building mehd for a Mac, which needs ./dev setup');
     return;
   }

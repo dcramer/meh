@@ -17,7 +17,6 @@ test('everything that names a Node line names the one meh brings', () => {
   assert.equal(conversation.engines.node, `${line}.x`);
   assert.equal(site.engines.node, `${line}.x`);
   assert.ok(conversation.devDependencies['@types/node'].startsWith(`^${line}.`));
-  assert.match(read('README.md'), new RegExp(`\\[Node ${line}\\]`));
 });
 
 test('Node stays on its line, and a new one waits three days unless it fixes security', () => {

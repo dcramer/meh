@@ -63,11 +63,10 @@ To run and change meh yourself, install what the [README](README.md#build-it-you
 | `./dev trace` | See what your build did, and what was slow or failed |
 | `npm run dev` | In `web/conversation` or `web/site`, work on only that page |
 
-`./dev` lists everything else. For the mobile apps, `./dev ios` needs a Mac with Xcode and XcodeGen, and `./dev android` the
+`./dev` lists everything else. For the mobile apps, `./dev ios` needs a Mac with Xcode, and `./dev android` the
 Android SDK and NDK.
 
-If `cargo` says `output file … is not writeable`, your shell isn't using the one that `./dev setup` made.
-`./dev setup --check` says how to fix it.
+If your shell has no `cargo`, `node` or `npm`, or `cargo` says `output file … is not writeable`, put `mise x --` before it.
 
 ### Beside your own meh
 

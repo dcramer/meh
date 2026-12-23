@@ -13,8 +13,6 @@ for option in "$@"; do
   esac
 done
 
-mbx=2.5.1
-sentry=4.9.0
 missing=''
 ok() { printf '  ok       %s\n' "$*"; }
 lacks() { printf '  missing  %s\n' "$*"; missing=yes; }
@@ -25,18 +23,7 @@ get() {
   "$@"
 }
 
-is_at_least() {
-  printf '%s\n' "$1" "$2" | sort -C -V
-}
-get_sentry() {
-  has sentry || { get npm install --global "sentry@$sentry"; return; }
-  folder=$(dirname "$(command -v sentry)")
-  if [ "$folder" = "$(npm prefix --global)/bin" ]; then
-    get npm install --global "sentry@$sentry"
-  else
-    get env SENTRY_INSTALL_DIR="$folder" sh -c 'curl -fsSL https://cli.sentry.dev/install | sh -s -- --version "$1" --no-modify-path --no-completions --no-agent-skills' sh "$sentry"
-  fi
-}
+[ -z "$web" ] || has mise || { echo 'Install mise first, then run this again: https://mise.jdx.dev/installing-mise.html' >&2; exit 1; }
 
 echo 'System'
 case "$(uname -s)" in
@@ -70,99 +57,41 @@ case "$(uname -s)" in
     else
       lacks 'Xcode, from the App Store. Open it once after installing it'
     fi
-    if has cmake; then
-      ok 'CMake'
-    else
-      lacks 'CMake, for speech to text'
-      ! has brew || get brew install cmake
-    fi
     ;;
   *) echo 'meh is built on Linux or macOS. On Windows, run this in WSL' >&2; exit 1 ;;
 esac
 
-echo 'Rust'
-rust=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
-if ! has rustup; then
-  lacks 'rustup. Get it from https://rustup.rs, then run this again'
-elif version=$(RUSTUP_AUTO_INSTALL=0 rustc --version 2> /dev/null); then
-  ok "$version"
-else
-  lacks "Rust $rust"
-  get rustup toolchain install --no-self-update
-fi
 if [ -z "$web" ]; then
-  :
-elif has cargo-deny; then
-  ok 'cargo-deny'
-else
-  lacks 'cargo-deny'
-  ! has cargo || get cargo install --locked cargo-deny
-fi
-if [ -z "$web" ]; then
-  :
-elif has cargo-nextest; then
-  ok 'cargo-nextest'
-else
-  lacks 'cargo-nextest'
-  ! has cargo || get cargo install --locked cargo-nextest
-fi
-if [ -z "$web" ]; then
-  :
-elif scripts/zig.sh > /dev/null; then
-  ok 'Zig, for mehd on every kind of device'
-else
-  lacks 'Zig and cargo-zigbuild, for mehd on every kind of device'
-  ! has cargo || get scripts/zig.sh --install
-fi
-if [ -z "$web" ] || [ "$(uname -s)" != Linux ]; then
-  :
-elif scripts/rcodesign.sh > /dev/null; then
-  ok 'rcodesign, to sign mehd for a Mac'
-else
-  lacks 'rcodesign, to sign mehd for a Mac'
-  get scripts/rcodesign.sh --install
-fi
-if [ -n "$web" ]; then
-  if has mbx && is_at_least "$mbx" "$(mbx --version | awk '{ print $2 }')"; then
-    ok "$(mbx --version)"
+  echo 'Rust'
+  rust=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+  if ! has rustup; then
+    lacks 'rustup. Get it from https://rustup.rs, then run this again'
+  elif version=$(RUSTUP_AUTO_INSTALL=0 rustc --version 2> /dev/null); then
+    ok "$version"
   else
-    lacks "mbx $mbx, which shares what's compiled between worktrees"
-    ! has cargo || get cargo install --locked "mbx@$mbx"
+    lacks "Rust $rust"
+    get rustup toolchain install --no-self-update
   fi
-  if has mbx; then
-    shim=$(mbx doctor 2> /dev/null | sed -n 's/^ *\([a-z]*\) *setup  *\(.*\)/\1 \2/p')
-    case "$shim" in
-      'ok '*) ok 'cargo runs through mbx' ;;
-      *)
-        lacks "cargo through mbx: ${shim#* }"
-        get mbx setup
-        ;;
-    esac
+else
+  echo 'Tools'
+  if mise install --dry-run-code > /dev/null 2>&1; then
+    ok 'what mise.toml lists'
+  else
+    lacks 'what mise.toml lists'
+    get mise install
   fi
 fi
 
-node=$(cat .node-version)
-[ -z "$web" ] || echo 'Node'
-if [ -z "$web" ]; then
-  :
-elif has node && [ "$(node -p 'process.versions.node.split(".")[0]')" = "${node%%.*}" ]; then
-  ok "$(node --version)"
+if [ -n "$web" ]; then
+  echo 'Web pages'
   for folder in web/conversation web/site; do
-    if lacking=$(node scripts/packages-to-install.mjs "$folder") && [ -z "$lacking" ]; then
+    if lacking=$(MISE_EXEC_AUTO_INSTALL=0 mise exec -- node scripts/packages-to-install.mjs "$folder" 2> /dev/null) && [ -z "$lacking" ]; then
       ok "$folder"
     else
       lacks "$folder's packages"
-      get scripts/packages.sh "$folder"
+      get mise exec -- scripts/packages.sh "$folder"
     fi
   done
-  if has sentry && is_at_least "$sentry" "$(sentry --version)"; then
-    ok "sentry $(sentry --version), for ./dev trace"
-  else
-    lacks "sentry $sentry, for ./dev trace"
-    get_sentry
-  fi
-else
-  lacks "Node ${node%%.*}, for the app and the web pages. Get it from https://nodejs.org, then run this again"
 fi
 
 if [ -n "$web" ] && git rev-parse --git-dir > /dev/null 2>&1; then

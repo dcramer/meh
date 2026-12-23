@@ -370,7 +370,7 @@ test('dev --sign validates cert and .p8 key before building, and refuses non-mac
   try {
     const bin = join(folder, 'bin');
     await writeProgram(join(bin, 'uname'), 'case "$1" in -s) echo Darwin ;; -m) echo arm64 ;; esac');
-    await writeProgram(join(bin, 'mbx'), 'exit 127');
+    await writeProgram(join(bin, 'mise'), 'shift 2\nexec "$@"');
     await writeProgram(
       join(bin, 'security'),
       'if [ "$1" = find-identity ]; then printf "%s\\n" "${MOCK_IDENTITIES:-}"; fi',

@@ -115,7 +115,7 @@ Read the report and `*-failed-*.png` before you run it again, and never repeat a
 `./dev release verify <folder> app`, `windows` for the Windows app, or `mac` on a Mac, find out if it's meh or the VM, and say which. A
 fault in meh is an issue, and usually stops the release: let the person decide.
 
-To work on the verifier, `scripts/verify/practice.sh` makes two small releases for the computer it runs on, signed with keys of its own.
+To work on the verifier, `mise x -- scripts/verify/practice.sh` makes two small releases for the computer it runs on, signed with keys of its own.
 On a Mac it also has Apple notarize both, so ask first, and use `mac-command,mac-update`:
 
 ```sh

@@ -17,8 +17,8 @@
 
 | Task | Command |
 | --- | --- |
-| Test one module | `cargo nextest run --locked --workspace -E 'package(mehd) & test(worker::)'` |
-| Lint | `cargo clippy --locked --workspace --all-targets` |
+| Test one module | `mise x -- cargo nextest run --locked --workspace -E 'package(mehd) & test(worker::)'` |
+| Lint | `mise x -- cargo clippy --locked --workspace --all-targets` |
 | Build the Android app, or see it on a throwaway emulator | `./dev android` |
 | See what it did, and why it's slow, stuck or flaky | `./dev trace` |
 

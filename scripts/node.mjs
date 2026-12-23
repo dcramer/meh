@@ -53,5 +53,7 @@ if (process.argv[1] === import.meta.filename) {
   } else if (!isCheck) {
     writeFileSync(VERSION, version);
     writeFileSync(SUMS, sums);
+    const { status } = spawnSync('mise', ['lock', 'node'], { cwd: root, stdio: 'inherit' });
+    process.exitCode = status ?? 1;
   }
 }

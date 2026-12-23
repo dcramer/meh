@@ -59,7 +59,7 @@ put_here() {
   chmod 755 "$bin/mehd.new"
   mv -f "$bin/mehd.new" "$bin/mehd"
   ln -sf mehd "$bin/meh"
-  why=$("$bin/meh" start 2>&1) && started=0 || started=$?
+  why=$(scripts/as-your-shell.sh "$bin/meh" start 2>&1) && started=0 || started=$?
   if [ "$started" != 0 ] && [ "$started" != "$not_set_up" ]; then
     [ -z "$old" ] || mv -f "$old" "$bin/mehd"
     fail "$why${old:+
