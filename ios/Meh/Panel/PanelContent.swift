@@ -229,7 +229,7 @@ private struct PanelButtonView: View {
 
 struct AsksPanelQuestion: ViewModifier {
     @Binding var question: PanelQuestion?
-    @State private var typed = ""
+    @Binding var typed: String
     @Environment(Gateway.self) private var gateway
 
     func body(content: Content) -> some View {
@@ -242,7 +242,6 @@ struct AsksPanelQuestion: ViewModifier {
                 }
                 Button("Cancel", role: .cancel) {}
             }
-            .onChange(of: question?.button.ask) { _, ask in typed = ask?.initial ?? "" }
     }
 }
 

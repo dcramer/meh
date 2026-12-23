@@ -297,6 +297,7 @@ private struct LookPage: View {
     let push: (String) -> Void
     let back: () -> Void
     @State private var question: PanelQuestion?
+    @State private var typed = ""
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
     @Environment(\.hasSideButtons) private var hasSideButtons
@@ -310,7 +311,7 @@ private struct LookPage: View {
             content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .background(look.ink)
-        .modifier(AsksPanelQuestion(question: $question))
+        .modifier(AsksPanelQuestion(question: $question, typed: $typed))
     }
 
     private var header: some View {
@@ -345,6 +346,10 @@ private struct LookPage: View {
         }
     }
 
+    private func ask(_ asked: PanelQuestion) {
+        (typed, question) = (asked.button.ask?.initial ?? "", asked)
+    }
+
     private func says(_ sum: PanelLook.Sum, files: Bool) -> some View {
         HStack(spacing: 8) {
             if files { Text(sum.says) }
@@ -362,8 +367,7 @@ private struct LookPage: View {
         if let shown, let view = shown.view {
             PanelContent(
                 on: OnPanel(
-                    thread: thread, panel: panel, at: at, from: shown.from, asks: { question = $0 }, again: again,
-                    push: push),
+                    thread: thread, panel: panel, at: at, from: shown.from, asks: ask, again: again, push: push),
                 node: view, asked: asked, opened: opened, unfolds: unfolds)
         } else if let trouble = shown?.trouble {
             PanelFailure(words: trouble, again: again).padding(Layout.margin)
