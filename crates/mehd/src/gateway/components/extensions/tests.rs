@@ -1127,7 +1127,8 @@ async fn the_program_of_one_kept_before_it_was_told_is_filled_in() {
             })
         })
         .unwrap();
-    assert!(!kept().unwrap().runs_a_program());
+    let now = kept().unwrap();
+    assert!(now.program.is_none() && now.runs_a_program());
     drop(tokio::spawn(its.bench.gateway.clone().works()));
     follow(&mut its.bench.gateway.core().view());
     let is_back = |now: &Option<Kept>| now.as_ref() == Some(&had);

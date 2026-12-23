@@ -69,8 +69,8 @@ impl Wants {
             agent,
             sells: ours.provider.map(|its| Sells::of(its, &name)),
             scopes: ours.scopes,
-            runs: kept.program.as_ref().map(|program| Runs {
-                command: program.command.clone(),
+            runs: kept.runs_a_program().then(|| Runs {
+                command: kept.program.clone().map_or_default(|its| its.command),
                 is_on_the_device: ours.on_device,
             }),
             account: ours.account,
@@ -687,6 +687,20 @@ mod tests {
         assert_eq!(says(false), [row]);
         let also = "Apps your agents run on it aren't sandboxed";
         assert_eq!(says(true), [format!("{row}: {also}")]);
+    }
+
+    #[test]
+    fn a_program_of_one_from_an_older_gateway_is_listed_though_nobody_says_which() {
+        let mut kept = json!(Kept::without_files(&meh_bundle::package("browser")));
+        let had = kept.as_object_mut().unwrap().remove("program");
+        assert!(had.is_some());
+        let kept: Kept = serde_json::from_value(kept).unwrap();
+        let wants = Wants::of_kept("browser", &kept).unwrap();
+        let says = all_of(&wants);
+        assert!(
+            says.iter().any(|it| it.starts_with(RUNS_A_PROGRAM)),
+            "{says:?}"
+        );
     }
 
     #[test]

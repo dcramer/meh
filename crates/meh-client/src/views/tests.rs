@@ -485,8 +485,9 @@ async fn whats_old_or_couldnt_be_asked_for_isnt_waited_for() {
 }
 
 #[tokio::test]
-async fn it_waits_for_as_many_as_one_screen_shows() {
+async fn it_waits_for_as_many_as_one_screen_shows_and_always_for_what_was_opened_first() {
     let mut bench = Bench::new();
+    let _first = bench.looks("First").await;
     let mut all = vec![];
     for at in 0..WaitForViews::MOST_AT_ONCE + 3 {
         all.push(bench.board.shows(bench.at(Some(json!(at)))));
@@ -494,8 +495,11 @@ async fn it_waits_for_as_many_as_one_screen_shows() {
     }
     bench.settles().await;
     let waits = bench.asked(WAIT);
-    let most = waits.iter().map(|it| it["views"].as_array().unwrap().len());
+    let views = |it: &Value| it["views"].as_array().unwrap().clone();
+    let most = waits.iter().map(|it| views(it).len());
     assert_eq!(most.max(), Some(WaitForViews::MOST_AT_ONCE));
+    let has_the_first = |it: &Value| views(it).iter().any(|its| its["as_of"] == "First by a");
+    assert!(waits.iter().all(has_the_first), "{waits:?}");
 }
 
 fn clicked(did: Did) -> Clicked {

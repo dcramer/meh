@@ -917,7 +917,7 @@ impl Kept {
     }
 
     pub fn runs_a_program(&self) -> bool {
-        self.program.is_some()
+        self.has_program || self.program.is_some()
     }
 
     pub fn has_the_server_of(&self, other: &Self) -> bool {

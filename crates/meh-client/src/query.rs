@@ -293,6 +293,7 @@ struct Entry {
     looks: usize,
     is_ahead: bool,
     used: u64,
+    held: u64,
     look: Look,
 }
 
@@ -528,6 +529,7 @@ impl Entry {
             looks: 0,
             is_ahead: false,
             used: 0,
+            held: 0,
             look: Look::default(),
         }
     }
@@ -771,10 +773,10 @@ impl Queries {
             })?;
             let is_quiet = it.looks > 0 && it.asking.is_none() && it.failed.is_none();
             let on_screen = it.asks.on_screen(&its.its).filter(|_| is_quiet)?;
-            Some((it.looked_ms, name.clone(), on_screen))
+            Some((it.held, name.clone(), on_screen))
         });
         let mut shown: Vec<_> = shown.collect();
-        shown.sort_by_key(|(looked_ms, ..)| std::cmp::Reverse(*looked_ms));
+        shown.sort_by_key(|(held, ..)| *held);
         shown.truncate(WaitForViews::MOST_AT_ONCE);
         let shown = shown.into_iter();
         shown
@@ -797,7 +799,7 @@ impl Queries {
             let was_just_told = told_ms.is_some_and(|at| now < at + AT_MOST_EVERY_MS);
             let may_be_old = answered.is_some_and(|its| !its.version.is_exact);
             entry.is_stale |= may_be_old && !was_just_told;
-            entry.looked_ms = now;
+            (entry.looked_ms, entry.held) = (now, entry.used);
             entry.look = Look::default();
             (entry.failed, entry.tries, entry.came_ms) = (None, 0, None);
         }
