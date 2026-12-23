@@ -4,7 +4,8 @@
 change starts there, and tests run its example. This is what was decided, and what bites. The plan, the research and what
 was measured are in [#313](https://github.com/dcramer/meh/issues/313).
 
-A **view** runs behind a wall, on the gateway. A **program** runs as you on the device of the thread that uses it. The gateway
+A **view** runs behind a wall, on the gateway. A **program** runs on the device of the thread that uses it (as you in a worktree
+or when marked `on_device`, and inside the sandbox for a sandboxed thread otherwise). The gateway
 keeps an extension's **account**, calls its **server at an address**, passes on what its **commands** ask, reads for its **settings** and a
 **page of the account**, and sends threads where those say.
 
@@ -15,7 +16,7 @@ keeps an extension's **account**, calls its **server at an address**, passes on 
   after a change to `engine/`. An extension is only text and has no build step.
 - **It draws with a `View`,** in meh's own parts and colours. A part this meh doesn't know says to update meh.
 - **It only watches.** What sends, starts or keeps something works only after a click, so two open apps never act twice, and an
-  agent that reads a panel does nothing with it. No timers. When every app is closed, only an agent's read runs it.
+  agent that reads a panel does nothing with it. No timers. When every app is closed, only an agent's read or `extension_try` runs it.
 - **A hook goes in when something real needs it,** and none needs a handler: what an extension read is looked at again,
   and it's drawn again when that's different. A closed panel asks for nothing.
 - **Its code has no network, no files and no sign-in.** The gateway sends an account's token to the hosts in the manifest,
@@ -35,7 +36,7 @@ keeps an extension's **account**, calls its **server at an address**, passes on 
 ## What gets around the wall
 
 - **A command it brings runs as you,** from a file with a fixed hash. The sign-in it uses stays on the gateway.
-- **A program it brings runs as you.** So its exact command is shown, `npx` and the like need an exact
+- **A program it brings runs as you outside a sandbox** (and always as you if marked `on_device`). So its exact command is shown, `npx` and the like need an exact
   version, it gets no variables of its own, and any update of one that isn't from meh waits for a yes.
 - **`say` reaches an agent,** which has no sandbox. A new version that isn't from meh waits for a yes.
 - **What strangers write** reaches an agent when it reads a panel with `panel_read`, marked as something to look at and not a
@@ -81,7 +82,7 @@ a new kind must not need a change to it.
 
 - **It never comes to the front by itself.** Closing its tab doesn't close it, since an agent may be using it.
 - **The size stays the agent's.** Looking must not change the page under it.
-- **Pictures are sent only while somebody looks,** and the next only once the last arrived.
+- **Frames are sent only while somebody looks.** Still pictures wait for the last one to arrive; H.264 video streams continuously.
 - **A phone or browser is the thread's own,** never yours, and goes with it. Memory is what runs out, so none starts until an
   agent opens one, and it's off once nobody uses it.
 - **A browser starts empty.** Chrome's sandbox stays on. It needs

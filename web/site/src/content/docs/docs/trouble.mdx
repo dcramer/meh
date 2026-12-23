@@ -1,47 +1,87 @@
 ---
 title: When something's wrong
-description: What meh doctor checks, and what to do about the most common problems.
+description: Start with meh doctor, and find what the most common error messages mean and how to fix them.
 ---
 
-Run `meh doctor` on the device with the problem. It says what's wrong and what to do. If you don't know which one it is,
-[`meh`](/docs/command/) on your gateway names each one that has a problem.
+Start by running `meh doctor` on the device with the problem—it checks the service, gateway connection, startup setup, and agents,
+and tells you how to fix what's broken. If you aren't sure which device has the issue, run [`meh`](/docs/command/) on your gateway
+to list every device with a problem.
 
 ```text
 ✓ atlas belongs to forge
-✓ mehd 0.1.0 is running
+✓ mehd 0.2.1 is running
 ✗ not connected to forge. Check that it's on, and on the same network
   or VPN as this device
 ✓ it starts by itself
 ✓ Claude Code: 2.1.352 (Claude Code), with no sign-in of its own
 ```
 
-## What you see
+## Common messages
 
-Most messages say what to do. These need more:
+Most messages tell you what to do right away. These need extra context:
 
-| | Why | What to do |
-| --- | --- | --- |
-| **“atlas is offline”** | It's off, asleep, or can't reach the gateway | Wake it, then run `meh doctor` there. If mehd is gone or won't start, [bring it back](/docs/setup/#bring-a-device-back) |
-| **“Can't reach atlas”** | Your gateway is off, or you're on another network | Turn on the gateway or your VPN. If it has a new address, choose **Change address**. If it's gone, see [Losing it](/docs/moving/#losing-it) |
-| **Offline after a restart, or once you log out** | mehd only runs there while you're logged in, or nothing starts it | On a Mac, log in. Then run `meh doctor` there, which gives the command that fixes it |
-| **A thread won't start** | No worker fits | See [Where a thread runs](/docs/placement/) |
-| **“It keeps being cut off, so now it waits for you”** | mehd or the agent stopped more than three times in an hour | Look at what the turn was doing, such as using up the device's memory. Then send a message |
-| **“…own record of this thread is gone, so it started over from meh's”** | The agent's own files for it were deleted | Nothing. If it forgot a detail, say it again. See [what it hears](/docs/agents/#two-records-of-one-conversation) |
-| **“…can't find this thread's session, but it may still be there”** | meh can't look in one of the agent's folders | Make the folder in the message readable for your user, or mount its drive. Then send a message |
-| **“Something in this thread keeps going wrong in meh”** | A bug in meh keeps coming up | Run `meh restart` on that device, then send a message |
-| **“The disk on atlas is full”** | meh can't write the thread's log, so it stopped the agent | Make some room there. Then send a message |
-| **“This would be paid with…”** | Your company manages Claude Code on that device, and its settings choose another account | Start a new thread with that account, or ask who manages them |
-| **“Couldn't set up atlas”** | `ssh` couldn't get in, or something is missing there | Try `ssh atlas` in a terminal, or choose **Use a command** |
-| **The command to add a device can't connect** | That device can't reach your app, which it [gets mehd from](/docs/setup/#where-the-command-gets-mehd) | Leave the app on the page with the command, and let meh through that computer's firewall |
-| **“Another computer can't reach” your gateway** | It's in WSL, which usually only its own PC can connect to | Type the other device's name anyway. It becomes your gateway, and WSL goes on running threads |
-| **“Other devices can't connect to” your gateway** | It isn't on a private network | Put it on your network, or on [a VPN](/docs/gateway/#away-from-home) |
-| **An account from your shell is missing**, such as Amazon Bedrock | mehd takes only `PATH` from your shell | Put variables such as `CLAUDE_CODE_USE_BEDROCK` under `env` in `~/.claude/settings.json` |
-| **“zsh didn't start within 10 s”**, or it ended first | A startup file, such as `.zshrc`, waits for something or starts another program | Skip that part [while mehd asks for `PATH`](/docs/mehd/#how-it-finds-programs) |
-| **An agent can't find a program** you just installed | It keeps the `PATH` it started with | Start a new thread |
-| **The code doesn't work** | It was used, mistyped 5 times, or is older than 10 minutes | Get a new one in **Settings > Devices**, or with `meh setup code` |
-| **“meh is already set up on this device”** | Another copy of meh runs there, maybe as another user | Use that one, or remove it in **Settings > Devices** first |
+### A device is offline
+
+- **"atlas is offline":** the worker `atlas` is off, asleep, or can't reach your gateway. Wake it and run `meh doctor` there. If
+  `mehd` was removed or won't start, [bring the device back](/docs/setup/#bring-a-device-back).
+- **"Can't reach forge":** your gateway `forge` is stopped, or you're on a different network. Start your gateway or connect your
+  VPN. If the gateway is on this same computer, click **Start it**; if it's on another computer whose address changed, click
+  **Change address**. If the gateway machine is gone, see [Losing it](/docs/moving/#losing-it).
+- **Offline after a restart or logout:** `mehd` isn't configured to start automatically or stops when you log out. On macOS, log
+  in (or enable automatic login on a headless Mac). On Linux or macOS, run `meh doctor` to get the exact command that fixes
+  startup or user lingering.
+
+### A thread stopped or won't start
+
+- **A thread won't start:** no worker currently satisfies all placement checks—see [Where a thread runs](/docs/placement/).
+- **"It keeps being cut off, so now it waits for you":** `mehd` or the agent stopped more than **3 times in an hour**. Check the
+  thread's last output and `meh logs` on that worker (for example, to see if a build ran out of memory), then send a message to
+  continue.
+- **"...own record of this thread is gone, so it started over from meh's":** the agent's own session files were deleted (for
+  example, by Claude Code's 30-day cleanup). No action is needed—if it missed an earlier detail, remind it. See
+  [what gets replayed](/docs/agents/#two-records-of-one-conversation).
+- **"...can't find this thread's session, but it may still be there":** meh couldn't read one of the agent's session folders. Make
+  sure the path named in the message is readable by your user (or its drive is mounted), then send a message.
+- **"Something in this thread keeps going wrong in meh":** an internal meh error keeps recurring on this thread. Run `meh restart`
+  on that worker, then send a message.
+- **"The disk on atlas is full":** meh couldn't write to the thread log and paused the agent. Free disk space on that machine,
+  then send a message.
+- **"This would be paid with…":** organization-managed Claude Code settings on that device select a different billing account.
+  Start a new thread using a [profile configured outside meh](/docs/profiles/#kinds-of-account) for that account, or check with
+  whoever manages the device's Claude settings.
+
+### Adding a device fails
+
+- **"Couldn't get into atlas":** `ssh` couldn't log in to that host. Test `ssh atlas` in a terminal, or click **Use a command
+  instead**. (During first-time setup of meh, both SSH and setup failures show **"Couldn't set up"**.)
+- **"Couldn't set up atlas":** SSH connected, but setup failed on the remote host (for example, a missing prerequisite). Fix what
+  the message names and click **Try again**, or use **Use a command instead**.
+- **The add-a-device command can't connect:** the new machine can't reach your desktop app, which serves the
+  [`mehd` download](/docs/setup/#where-the-command-gets-mehd). Keep the app open on the command screen and allow meh through that
+  computer's firewall.
+- **"Another computer can't reach" your gateway:** your gateway is running inside WSL, which by default is reachable only from its
+  own Windows PC. Enter the other computer's name anyway so it can take over as your gateway while WSL continues running threads
+  as a worker.
+- **"Other devices can't connect to" your gateway:** the gateway isn't reachable on a private network. Put both machines on the
+  same local network or on [a VPN](/docs/gateway/#away-from-home).
+- **The pairing code doesn't work:** codes expire after **10 minutes**, work **once**, and lock after **5 wrong tries**. Generate
+  a fresh one in **Settings > Devices** or with `meh setup code`.
+- **"meh is already set up on this device":** another `mehd` installation is already running there (possibly under another OS
+  user or paired with another gateway). Use that installation, remove it in **Settings > Devices** if it belongs to your gateway,
+  or run `meh setup uninstall` on that machine first.
+
+### An agent can't find a program or account
+
+- **An account from your shell is missing (such as Amazon Bedrock):** `mehd` imports only `PATH` from your shell startup files,
+  not other environment variables. For Claude Code, put variables such as `CLAUDE_CODE_USE_BEDROCK` under `env` in
+  `~/.claude/settings.json`; for service-wide variables, set them on [`mehd`'s service](/docs/mehd/#variables-for-its-service).
+- **"zsh didn't start within 10 s" (or exited early):** a shell startup file such as `.zshrc` is waiting for input or running
+  `exec tmux`. Guard that block [while `mehd` checks `PATH`](/docs/mehd/#how-it-finds-programs).
+- **An agent can't find a newly installed program:** running agents keep the `PATH` they started with. Start a new thread so the
+  agent picks up your updated `PATH`.
 
 ## Asking for help
 
-**Debug report**, in **Settings > General**, collects what every device finds, with the end of its log. What looks like a secret, email
-addresses and your user name are taken out. Device names and folders stay, so read it before you share it.
+Choose **Debug report** under **Settings > General** to bundle status checks and the tail of `mehd.log` from every device.
+Secrets, email addresses, and your username are scrubbed automatically, but **device names, folder paths, IP addresses, and any
+extra `MEH_LOG=debug`/`trace` details remain in the report**—review it before sharing publicly.

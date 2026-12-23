@@ -1,30 +1,32 @@
 ---
 title: iOS Simulator
-description: An iPhone or iPad that agents try your app on. It runs on a Mac, and you can watch from any computer.
+description: A simulated iPhone or iPad that agents build and test your app on, streamed live to any device.
 plate: puppet
 ---
 
-import Route from "../../../../drawings/Route.astro";
-import Sees from "../../../../drawings/Sees.astro";
 import Sky from "../../../../drawings/Sky.astro";
 
-An agent runs your app on a simulated iPhone or iPad, and finds out by itself that the button it added doesn't fit. You watch in a
-panel beside the conversation, and can use it too: click to tap, drag to swipe, and type with your own keyboard.
+The **iOS Simulator** extension lets an agent build, launch, and interact with your iOS or iPadOS app on a Mac—spotting layout
+issues or broken flows itself. The agent reads iOS's VoiceOver accessibility tree (so buttons missing accessibility labels are hard
+for agents to find too) and can open, run (an `.app` bundle or URL), inspect, tap, type, swipe, press hardware buttons, and close
+the simulator. You watch live video from any desktop or phone—click to tap, drag to swipe, and type with your own keyboard.
 
-<Sees is="phone" />
+## Requirements and how it works<a id="how-it-works" />
 
-The text is what iOS tells VoiceOver, the screen reader. So a button without a label is hard to find for an agent too.
+Running the extension requires a **Mac with Apple silicon**, full **Xcode** (selected with `xcode-select` and its license
+accepted), and an installed **iOS simulator runtime** (over 8 GB download).
 
-## How it works
+[The extension](https://github.com/dcramer/meh/tree/main/extensions/ios-simulator) drives the simulator through Meta's
+[`idb`](https://github.com/meta/idb) companion (downloaded and hash-verified by meh on first use).
 
 <Sky
-  zones={[{ name: "A Mac with Xcode", has: ["agent", "tools", "phone", "xcode"] }]}
+  zones={[{ name: "Apple silicon Mac with Xcode", has: ["agent", "tools", "phone", "xcode"] }]}
   bodies={{
     agent: { is: "moon", at: [0, 0], name: "Agent" },
-    tools: { is: "craft", at: [1, 0], name: "The extension", text: "Taps, types, reads and films" },
-    phone: { is: "phone", at: [2, 0], name: "iPhone", text: "Without a window" },
-    you: { is: "star", at: [3, 0], name: "You", text: "On any computer" },
-    xcode: { is: "craft", at: [2, 1], name: "Xcode", text: "Builds it when the agent asks" },
+    tools: { is: "craft", at: [1, 0], name: "The extension", text: "Taps, types, reads, films" },
+    phone: { is: "phone", at: [2, 0], name: "iPhone", text: "Headless simulator" },
+    you: { is: "star", at: [3, 0], name: "You", text: "Desktop or mobile" },
+    xcode: { is: "craft", at: [2, 1], name: "Xcode", text: "Builds your app" },
   }}
   beams={[
     { from: "agent", to: "tools", say: "Tap", back: "Text" },
@@ -32,37 +34,29 @@ The text is what iOS tells VoiceOver, the screen reader. So a button without a l
     { from: "phone", to: "you", say: "Video", back: "Clicks, keys" },
     { from: "xcode", to: "phone", say: "Your app" },
   ]}
-  caption="<a href='https://github.com/dcramer/meh/tree/main/extensions/ios-simulator'>The extension</a> controls the phone with <a href='https://github.com/meta/idb'>idb</a>, a tool from Meta. meh downloads it the first time."
+  caption="Xcode builds your app and the extension streams the headless simulator to any desktop or phone."
 />
 
-How the video gets to you is the same for every [live screen](/docs/extensions/#live-screens).
+Streaming works the same way as every other [live screen](/docs/extensions/#live-screens).
 
 ## From another device<a id="you-dont-have-to-be-at-the-mac" />
 
-<Route
-  stops={[
-    { name: "A thread", text: "Needs an iPhone", say: "It's on the Mac", isLong: true },
-    { name: "Your app runs", text: "On the Mac" },
-  ]}
-  turns={[{ from: 0, to: 1, name: "It's on another device", text: "It hands this to a subthread on the Mac" }]}
-  caption="The Mac gets a <a href='/docs/placement/#tags'>tag</a>, so an agent elsewhere knows which device can."
-/>
+Once a Mac passes the extension's checks, it gets the `ios-simulator:ready` [tag](/docs/placement/#tags). A thread running on
+Linux or another machine can commit its changes and hand simulator checks to a subthread on that Mac.
 
 ## An iPhone for each thread<a id="one-for-each-thread" />
 
-<Route
-  wanes
-  stops={[
-    { name: "First use", text: "An agent needs a phone" },
-    { name: "Its own iPhone", text: "Never one of yours" },
-    { name: "Deleted", text: "With the thread's worktree" },
-  ]}
-  turns={[{ from: 1, to: 1, name: "Unused for a while", text: "It turns off. The next use turns it on, with your app still there" }]}
-  caption="A phone needs a lot of memory, so a Mac has only a few on at a time."
-/>
+The first time an agent needs a simulator, meh creates a dedicated device (defaulting to the newest iPhone Pro; iPads are supported
+too) rather than touching your own simulators.
+
+- **Idle shutdown:** turns off after **10 minutes** unused, keeping your installed app intact for the next boot.
+- **Cleanup:** deleted automatically when the [janitor](/docs/janitor/) removes the thread's worktree after archiving.
+- **Resource limits:** a Mac runs at most **1 simulator per 8 GB of RAM** (at least 1). Each simulator uses about 3 GB of disk and
+  won't start if less than **10 GB** of disk space is free.
 
 ## Security<a id="what-to-look-out-for" />
 
-It runs as you, like [the browser](/docs/extensions/browser/#security), and so does your app, also when the thread is in a
-[sandbox](/docs/sandbox/). What you sign in to on the phone, the agent can use, so
-sign in with an account for testing.
+:::caution[Runs as your OS user—even for sandboxed threads]
+The iOS Simulator and the app inside it always run on the Mac host as your OS user, even when the thread runs in a
+[sandbox](/docs/sandbox/). Anything you sign in to inside the simulator can be used by the agent, so use test accounts only.
+:::

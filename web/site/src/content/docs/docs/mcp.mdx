@@ -6,8 +6,9 @@ plate: plug
 
 import Sky from "../../../drawings/Sky.astro";
 
-An issue tracker, a browser, a database: add it in **Settings > Connectors**, and agents get its tools in every thread, on every
-device.
+A **connector** is an MCP server—such as an issue tracker, a documentation server, or a database—added once under **Settings >
+Connectors** so every agent on every device can use its tools. Some connector tools also render an interactive **app** (such as a
+clickable chart) inline inside the conversation.
 
 <Sky
   zones={[{ name: "The thread's device", has: ["agent", "meh", "command"] }]}
@@ -24,58 +25,76 @@ device.
     { from: "gateway", to: "service", say: "With key" },
     { from: "meh", to: "command", say: "Runs it" },
   ]}
-  caption="A service's key never leaves the gateway, so no agent or worker gets it."
+  caption="Remote services are called through your gateway so their keys never reach workers. Local commands run on the thread's device."
 />
 
-Some tools come with an **app**: a small page in the conversation, such as a chart you can click.
+## Where connector keys live
 
-## Adding one
+- **Remote services (`https://…`):** your gateway keeps the API key or OAuth sign-in and attaches it on each request. The key
+  never leaves the gateway, so neither agents nor workers ever see it.
+- **Local commands and localhost addresses (`http://localhost:…`):** a local command runs directly on the thread's device and
+  receives its key when started; a localhost address is called directly from the thread's device with its configured key or
+  header.
 
-Choose **+** beside one that's listed. If it needs you to sign in, your browser opens, once for all your devices.
-
-- **Popular services** are listed first, such as Linear and Notion.
-- **Found on your devices,** below them, leads to what else you've set up in Claude Code or Codex, and what a project's
-  `.mcp.json` has. Anybody who can change the repository can write that.
-
-One that you've set up in Claude Code or Codex already brings its key along. Under each name is the host or the command
-it leads to, since a familiar name can hide another address. For anything that isn't exactly a service meh knows, you see the
-whole command or address before it's added.
-
-For anything else, choose **Add your own**:
-
-| | You enter | It runs |
-| --- | --- | --- |
-| **A command** | `npx -y linear-mcp` | Once per thread, on the thread's device |
-| **An address** | `https://mcp.example.com` | Somewhere else. Your gateway has to reach it |
-
-An address on the device itself, such as `http://localhost:3000`, is called there.
-
-A connector works everywhere until you turn it off: in chats, in all projects, or in some. Your email can be for chats alone. In a
-[group](/docs/profiles/#keeping-work-and-personal-apart), it's for that group's chats and projects. One added to a single project is
-used there instead of a shared one with the same name.
-
-:::caution[A command runs as your user]
-Only add ones you'd install yourself, and give them keys that can do no more than they need. On the same device, an agent could
-find one.
+:::caution[Local connector commands run as your user]
+Only add local commands you would install and run yourself, and give them keys scoped no wider than needed. Outside a sandbox, an
+agent running on the same device can read a local command's environment or files.
 :::
+
+## Adding a connector
+
+Open **Settings > Connectors** and click **+** next to a connector. If it uses OAuth, your browser opens once and the sign-in
+works across all your devices.
+
+- **Start with one of these** (or **Add more** once you have connectors): curated remote services such as Linear and Notion.
+  GitHub and Sentry are built-in [extensions](/docs/extensions/) rather than plain connectors.
+- **Found on your devices:** MCP servers already configured in Claude Code or Codex (which bring their existing keys along) and
+  servers declared in a project's `.mcp.json` (keep in mind anyone with commit access to a repository can edit `.mcp.json`).
+
+Under every entry, meh shows the actual host or command it points to so a familiar name can't hide an unexpected server. Before
+adding any unfamiliar connector, meh shows the complete command or address along with the names of any environment variables or
+keys it asks for.
+
+### Adding your own
+
+Choose **Add your own** and enter a command or URL in **Address or command** (meh prompts for OAuth sign-in, API keys, or
+environment variables on the next step if the server needs them):
+
+- **A command** (such as `npx -y linear-mcp`): runs once per thread on the thread's device.
+- **A remote address** (such as `https://mcp.example.com`): runs remotely and must be reachable from your gateway.
+- **A local address** (such as `http://localhost:3000`): called directly from the thread's device.
+
+Use **Used in** on the connector's page to decide where it is active: in chats, across all projects, in specific projects, or
+within a [group](/docs/profiles/#keeping-work-and-personal-apart). A connector configured on a single project's settings page
+overrides a shared connector with the same name.
 
 ## Its page
 
-| | |
-| --- | --- |
-| **How it gets in** | Who's signed in, or which key it uses and where that came from |
-| **Tools** | What each says it does. **Destructive** means that it can overwrite or delete. That's the server's word, and meh can't check it |
-| **Skills** | Only if it brings some. An agent gets those you [switch on](/docs/skills/) |
-| **Devices** | Only for a command, or an address on the device itself: where it doesn't work, and why not |
+Opening a connector in **Settings > Connectors** shows:
 
-**Sign out** keeps the connector and asks the service to end its access. If the service doesn't confirm that, the page says that
-access may still be live. Remove it there then. Until you sign in again, agents get only the tools and skills that the service gives
-to anybody. The skills you switched on come back with the sign-in.
+- **Sign-in or key:** who is signed in, or which key it uses and where it came from.
+- **Used in:** which chats, projects, or group can use the connector.
+- **Skills:** shown if the connector provides [skills](/docs/skills/); agents receive only the ones you turn on.
+- **Tools** (or **What it brings**): each tool's description. Badges such as **Destructive** (can overwrite or delete data) and
+  **Adds** (creates new data) come from the MCP server itself—meh displays what the server declares and can't verify it.
+- **Devices:** shown only when a local command or localhost connector fails on a device, explaining why.
 
-## Agents only get what's here
+### Signing out or removing
 
-The MCP servers in an agent's own settings are off, so a thread has the same tools on every device. Add the ones you want to keep.
+**Sign out** keeps the connector configured and asks the service to revoke its access. If the service doesn't confirm revocation,
+meh warns *"Its access at &lt;place&gt; may still be live"* so you can revoke it directly on that service. While signed out,
+agents receive only whatever unauthenticated tools or skills the service exposes publicly; any skills you previously approved
+return automatically when you sign back in.
 
-A thread keeps its list of tools until its agent starts again. It starts with only their names and looks one up when it needs it, so
-having many connectors costs little. The exceptions read all of them in each thread: GPT-5.5 on a ChatGPT plan, and Codex with a
-[provider](/docs/profiles/) such as OpenRouter.
+Removing a connector blocks further calls to it immediately and deletes its stored key or sign-in from your gateway (without
+modifying any local Claude Code, Codex, or `.mcp.json` files). Note that a running agent keeps the old tool names in its context
+until restarted, and if you want to revoke an OAuth grant with the provider itself, click **Sign out** first.
+
+## Why an agent's own MCP servers are off
+
+meh turns off MCP servers configured in an agent's local files so every thread has the same tools regardless of which worker runs
+it. Add any MCP server you want to keep under **Settings > Connectors**.
+
+A running thread keeps its current tool list until its agent restarts. By default, agents see only tool names at startup and look
+up full schemas when needed, so having many connectors costs very little context. Two setups are exceptions that load every tool
+schema up front: GPT-5.5 on a ChatGPT plan, and Codex using a shared [provider](/docs/profiles/) such as OpenRouter.

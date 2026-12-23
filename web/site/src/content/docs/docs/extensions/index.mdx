@@ -1,32 +1,39 @@
 ---
 title: Overview
 alone: Extensions
-description: An extension adds a panel for you, tools and commands for your agents, or all of them. Here's what it's made of, and where it runs.
+description: An extension adds a panel, page, agent, provider, or toolset to meh without changing how agents run.
 plate: jigsaw
 ---
 
-import Route from "../../../../drawings/Route.astro";
 import Sky from "../../../../drawings/Sky.astro";
 import Status from "../../../../drawings/Status.astro";
 
-<Status is="partial">The ones from meh and your own are here. Adding one from Git isn't.</Status>
+<Status is="partial">Built-in extensions and local ones you write work today. Installing an extension from Git isn't built yet.</Status>
 
-An extension only adds to meh. It never changes how an agent runs.
+An extension adds capabilities to meh—panels, pages, live screens, tools, CLI commands, accounts, agents, or model providers—and
+never changes how an agent runs.
 
-| From meh | It adds |
-| --- | --- |
-| **Changes**, **Files** | The [panels](/docs/desktop/#the-panel) beside a conversation that show what a thread did |
-| [**GitHub**](/docs/pull-requests/) | `gh` for your agents, a panel with a thread's pull request, and your repos when you add a project |
-| [**Sentry**](/docs/extensions/sentry/) | Its tools for your agents, and your threads as traces |
-| [**Browser**](/docs/extensions/browser/) | A browser that agents use and you can watch |
-| [**iOS Simulator**](/docs/extensions/ios-simulator/) | An iPhone or iPad that agents try your app on |
-| [**Android Emulator**](/docs/extensions/android-emulator/) | An Android phone or tablet that agents try your app on |
-| [**Blender**](/docs/extensions/blender/) | A Blender that agents make models in, and you can watch |
-| **Graph** | A map of which thread started which, and what each is doing |
+| Extension | Status | What it adds |
+| --- | --- | --- |
+| **Claude Code, Codex, Antigravity, Pi** | On by default | Built-in coding [agents](/docs/agents/) |
+| **OpenRouter, Vercel AI Gateway, OpenCode Go** | On by default | Shared model [providers](/docs/profiles/#kinds-of-account) |
+| **Changes**, **Files** | On by default | [Panels](/docs/desktop/#the-panel) showing what a thread modified |
+| [**GitHub**](/docs/pull-requests/) | On by default | `gh` CLI for agents, pull-request panel, and repository list when adding projects |
+| [**Sentry**](/docs/extensions/sentry/) | On by default | Sentry tools, `sentry` CLI, **Over time** account page, and thread trace export |
+| [**Browser**](/docs/extensions/browser/) | Add in Settings | Headless browser agents drive and you can watch |
+| [**iOS Simulator**](/docs/extensions/ios-simulator/) | Add in Settings | Simulated iPhone or iPad for testing apps on a Mac |
+| [**Android Emulator**](/docs/extensions/android-emulator/) | Add in Settings | Emulated Android phone or tablet on Linux or macOS |
+| [**Blender**](/docs/extensions/blender/) | Add in Settings | Headless Blender where agents model in Python and you inspect the scene |
+| **Graph** | Add in Settings | Thread relationship map (panel and project page) |
 
-Changes, Files, GitHub and Sentry are on from the start. Add the others in **Settings > Extensions**.
+Add any of the optional built-in extensions under **Settings > Extensions**.
 
 ## How it works<a id="views-and-programs" />
+
+An extension is built from any combination of a **view** (runs in an isolated WebAssembly runtime on your gateway with no network
+or file access while you look at it), a **program** (runs on the thread's device to give agents tools or live screens), and a
+**remote service** (called through your gateway, which holds your sign-in). Programs and services keep working even when every app
+is closed.
 
 <Sky
   zones={[
@@ -38,8 +45,8 @@ Changes, Files, GitHub and Sentry are on from the start. Add the others in **Set
     view: { is: "window", at: [0, 0], name: "A view", text: "Makes a panel. Reaches only what its permissions say" },
     gateway: { is: "sun", at: [1, 0], name: "Gateway", text: "Keeps each extension and its sign-in" },
     agent: { is: "moon", at: [2, 1], name: "Agent" },
-    program: { is: "craft", at: [2, 0], name: "A program", text: "Gives agents tools. Runs as you, and reaches what you can" },
-    service: { is: "far", at: [1, 1], name: "A service", text: "Such as Sentry. Agents reach its tools and commands through the gateway" },
+    program: { is: "craft", at: [2, 0], name: "A program", text: "Gives agents tools and live screens" },
+    service: { is: "far", at: [1, 1], name: "A service", text: "Such as Sentry. Reached through the gateway" },
   }}
   beams={[
     { from: "gateway", to: "view", say: "Runs it" },
@@ -48,76 +55,54 @@ Changes, Files, GitHub and Sentry are on from the start. Add the others in **Set
     { from: "view", to: "app", say: "What to show" },
     { from: "agent", to: "program", say: "Over MCP" },
   ]}
-  caption="An extension is a view, a program, a service, or any of these together. A view is there while you look at it. The other two go on with every app closed."
+  caption="Views run behind a wall on the gateway; programs run on the thread's worker; remote service sign-ins stay on the gateway."
 />
 
 ## Adding an extension<a id="adding-one" />
 
-You do it once, in any desktop app. From then on it's one of your [shared settings](/docs/gateway/#shared-settings).
+Add an extension once from any desktop app under **Settings > Extensions** after reviewing its permissions. The choice becomes part
+of your [shared settings](/docs/gateway/#shared-settings) and applies to every device—or only the devices you pick on its settings
+page.
 
-<Route
-  stops={[
-    { name: "You add it", text: "After you've seen its permissions", is: "you" },
-    { name: "Each device", text: "Or only those you choose, gets it and tries it" },
-    { name: "Agents have it", text: "From their next start" },
-    { name: "It gets a tag", text: "So other agents can hand it work" },
-  ]}
-  turns={[{ from: 1, name: "It can't work there", text: "Its page says what's missing, such as Chrome, and how to get it" }]}
-  caption="Removing it reaches every device too. More about <a href='/docs/placement/#tags'>tags</a>."
-/>
+Each worker checks whether the extension's prerequisites are installed (such as Chrome or Xcode). If something is missing, the
+extension's page tells you what to install; once a worker is ready, it automatically gets a `<name>:ready`
+[tag](/docs/placement/#tags) so agents know where to route work. Agents pick up newly added extension tools the next time they
+start. Removing an extension turns it off across every device.
 
 ## Live screens
 
-A web page or a phone that an agent has open gets a panel. It's the same one the agent uses, so you can take over halfway.
+When an extension opens a browser, simulator, or emulator, meh shows it in a live panel beside the conversation on desktop apps,
+iPhone, iPad, and Android. The stream only encodes while someone is watching, and you can click, swipe, or type to take over
+halfway (for example, to sign in). On Linux desktop, H.264 video decodes with the system's `libavcodec`, falling back to still
+pictures only if that library is missing or lacks H.264 support.
 
-<Sky
-  zones={[{ name: "The thread's device", has: ["program", "agent"] }]}
-  bodies={{
-    you: { is: "star", at: [0, 0], name: "You", text: "On any computer or iPhone" },
-    gateway: { is: "sun", at: [1, 0], name: "Gateway", text: "Passes it on" },
-    program: { is: "window", at: [2, 0], name: "Browser or phone", text: "Films itself only while you look" },
-    agent: { is: "moon", at: [2, 1], name: "Agent" },
-  }}
-  beams={[
-    { from: "you", to: "gateway", say: "Clicks, keys", back: "Video" },
-    { from: "gateway", to: "program", say: "Clicks, keys", back: "Video" },
-    { from: "agent", to: "program", say: "Uses it too" },
-  ]}
-  caption="The app doesn't know if it's a browser or a phone, so one viewer is enough for whatever comes next. On Linux you get pictures instead of video."
-/>
+## Updates and security<a id="updates" />
 
-## Updates
+Extensions shipped by meh follow your [automatic update setting](/docs/updates/): with automatic updates on, they update
+automatically; with automatic updates off, clicking **Update** shows any permission changes before installing.
 
-<Route
-  stops={[
-    { name: "A new version", text: "From meh" },
-    { name: "It updates", text: "By itself" },
-  ]}
-  turns={[{ from: 0, to: 1, is: "you", name: "Updates are off", text: "The old one goes on until you press Update" }]}
-/>
+There is no extension store and meh does not review third-party extensions. Permissions are summarized in meh's own words rather
+than the author's:
 
-There's no store, and we don't review what other people write. Its permissions are listed in meh's words, not the author's. But
-nothing holds a program back, so add one only if you'd install it yourself.
+- **Outside a sandbox,** an extension's program runs as your OS user with full access to everything you can reach—only install
+  programs you trust.
+- **Inside a [sandbox](/docs/sandbox/),** extension programs run inside the sandbox too, *except* **iOS Simulator** and **Android
+  Emulator**, which always run on the host device as your user (and **Blender**, which cannot yet start inside a sandbox on
+  macOS).
+- **Grouped devices:** workers assigned to any [group](/docs/profiles/#keeping-work-and-personal-apart) (such as Work) do not
+  receive extension CLI commands (such as `gh` or `sentry`) because those commands use a single gateway-wide sign-in rather than a
+  group-scoped one.
 
 ## Making your own<a id="making-one" />
 
-<Route
-  stops={[
-    { name: "You ask", text: "“Show me how much of this is tested”", is: "you" },
-    { name: "The agent writes it" },
-    { name: "It's in the panel", text: "New with each change" },
-    { name: "You keep it", text: "In every thread, on all your computers", is: "you" },
-  ]}
-  turns={[{ from: 2, to: 1, name: "Not yet", text: "You say what to change" }]}
-  caption="Only you can keep one, not the agent."
-/>
+Ask an agent in any thread to build a custom panel (for example, *"Show me test coverage for this repository"*). The agent writes
+the extension and previews it beside the conversation with `extension_try`, updating live as you refine it. Only you—never the
+agent—can click **Keep** to save it across all your threads and devices.
 
-[Building an extension](/docs/extensions/building/) has every file, call and message. To give agents a service's tools, you don't need an
-extension: add a [connector](/docs/mcp/).
+See [Building an extension](/docs/extensions/building/) for the full manifest, API, and message reference. If you only need to give
+agents a service's MCP tools, add a [connector](/docs/mcp/) instead.
 
 ## Not built yet<a id="whats-next" />
 
-| | |
-| --- | --- |
-| **Add one from Git** | Yours or somebody else's, by its address |
-| **Commands for you** | In search and in a thread's menu |
+Installing third-party extensions from a Git URL and adding custom commands to search or thread menus are on the
+[roadmap](/docs/roadmap/).

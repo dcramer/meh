@@ -1,32 +1,34 @@
 ---
 title: Why it's like this
-description: What meh is for, and the choices that follow. Each one has a price.
+description: What meh is for, and the architectural choices—and trade-offs—that follow from it.
 plate: scales
 ---
 
-meh exists so you can stop watching agents. You give them work, do something else, and hear about it when it's
-done or when only you can decide.
+meh exists so you can stop babysitting agents. Hand them work, go do something else, and hear from them only when a task finishes
+or when only you can decide.
 
-## What we hold on to
+## Principles
 
-1. **Few ideas.** You think about projects, threads and accounts. Worktrees and syncing look after themselves.
-2. **The conversation comes first.** Everything else is beside it.
-3. **Interrupt rarely.** A question or a failure, once, on one device.
-4. **Private.** No account, and nothing you do passes through us. meh only asks us if there's a new version.
-5. **Light.** The agents are heavy enough.
-6. **Good on bad internet.** What you saw is still there, and what you do gets there.
-7. **Simple beats complete.** Each feature and each setting has to earn its place.
+1. **Few ideas.** You think in projects, threads, and profiles. Worktrees and syncing look after themselves.
+2. **The conversation comes first.** Everything else stays beside it.
+3. **Interrupt rarely.** A question or failure rings once, on the device you're using.
+4. **Private by default.** No meh account is required, and your code and conversations stay on your own devices. meh contacts
+   `meh.tools` only to check for [updates](/docs/updates/) (which you can point at your own mirror), relay encrypted phone push
+   alerts (which you can turn off), and send diagnostics if you opt in.
+5. **Light.** The agents are heavy enough on their own.
+6. **Good on unreliable internet.** What you've seen stays cached locally, and replies you queue deliver when you reconnect.
+7. **Simple beats complete.** Every feature and setting has to earn its place.
 
-## The choices
+## Trade-offs
 
-| We chose | Because | The price |
+| We chose | Because | The trade-off |
 | --- | --- | --- |
-| **Agents never ask for permission** | If you approve each step, you're watching again | Nothing holds a tricked agent back outside a [sandbox](/docs/sandbox/) |
-| **The real agents,** unchanged | Your sign-ins and instructions still work, and their makers keep improving them | We follow what three makers change, and [a few of their features are off](/docs/agents/#what-meh-changes) |
-| **[Only the gateway listens](/docs/gateway/)** | One door to guard, and workers can be behind any router | When it's off, you see only what your device kept. Whoever controls it controls everything |
-| **[A thread stays where it started](/docs/worker/)** | Its files are there, and there's never a second version to compare | When that device is off, so is the thread |
-| **[A log you only add to](/docs/threads/)** | Everything else is made from it, so every client shows the same | It keeps everything, secrets included |
-| **[A worktree for each thread](/docs/worktrees/)** | Ten threads don't get in each other's way, or in yours | Disk space, and a setup script |
-| **[Agents wait, and don't look](/docs/agent-tools/#waiting)** | Each look costs a reading of the whole conversation | mehd has to watch for them |
-| **[Groups](/docs/profiles/#keeping-work-and-personal-apart),** not permissions | One word on an account, and work stays apart from personal | They prevent mistakes, not attacks |
-| **[A web page in the app](/docs/conversation/#none-of-it-is-trusted)** for conversations | Agents make pages, and those need a browser | It has to feel like the rest of the app |
+| **Agents never ask for permission** | Approving every step puts you back to babysitting | Outside a [sandbox](/docs/sandbox/), nothing holds a tricked agent back |
+| **Real, unmodified agents** | Your subscriptions, prompt caches, and repo instructions keep working as makers improve them | We track changes across four agents (Claude Code, Codex, Antigravity, Pi) and [turn off a few local features](/docs/agents/#what-meh-changes) |
+| **[Only the gateway listens](/docs/gateway/)** | One door to guard, and workers connect out from behind any router | When the gateway is offline, you see only cached copies; whoever controls the gateway controls every worker |
+| **[A thread stays where it started](/docs/worker/)** | Its files stay local with no conflicting copies to merge | When that worker is offline, its threads pause |
+| **[An append-only thread log](/docs/threads/)** | Every client renders the exact same state from one log | Messages stay until you delete the thread (command output and images stay for 30 days after archiving by default; see [Janitor](/docs/janitor/)), secrets included |
+| **[A worktree or sandbox per thread](/docs/worktrees/)** | Ten threads never collide with each other or your own checkout | Extra disk space, plus a setup script if your repo needs build prep |
+| **[Agents wait instead of polling](/docs/agent-tools/#waiting)** | Every poll forces an agent to re-read its entire conversation | `mehd` has to track watches and wake threads itself |
+| **[Groups](/docs/profiles/#keeping-work-and-personal-apart) instead of ACLs** | One word on a profile, device, project, connector, or skill keeps work separate from personal | Prevents mix-ups, not compromised devices |
+| **[A web view for conversations](/docs/conversation/#none-of-it-is-trusted)** | Agents produce interactive HTML and diagrams that need a real browser engine | Extra care to keep it looking and feeling native |

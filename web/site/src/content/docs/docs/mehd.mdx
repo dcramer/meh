@@ -1,41 +1,54 @@
 ---
 title: mehd
-description: The program behind the gateway and the workers, what it starts and where it keeps things.
+description: The background service behind your gateway and workers—what it starts, how it finds programs, and what it stores.
 plate: lantern
 ---
 
-mehd runs in the background on each of your devices. It's a [worker](/docs/worker/) everywhere, and the
-[gateway](/docs/gateway/) on one of them. You talk to it with the app. [`meh`](/docs/command/) sets it up, and says what's
-wrong if the app can't.
+`mehd` is the background service running on every computer in your setup. It acts as a [worker](/docs/worker/) on each machine and
+as the [gateway](/docs/gateway/) on one of them. You normally interact with it through the desktop or mobile app;
+[the `meh` command](/docs/command/) is for initial setup and troubleshooting when the app can't help.
 
 ## What it starts
 
 ```text
 mehd
-└─ mehd runner            stays while mehd updates
-   ├─ node claude.mjs     one helper for all Claude threads
+└─ mehd runner            stays alive while mehd updates
+   ├─ node claude.mjs     one helper for all Claude Code threads
    │  ├─ claude           a thread
    │  └─ claude           another thread
    ├─ codex app-server    a Codex thread
    ├─ agy acp             an Antigravity thread
+   ├─ pi --mode rpc       a Pi thread (or another added agent)
    ├─ zsh                 a terminal you opened
-   └─ npx some-mcp-server a connector
+   └─ npx some-mcp-server a local connector
 ```
 
-All of it runs as your user, never as root. systemd starts mehd with the device. On a Mac it starts when you log in, so a Mac
-without a screen needs automatic login. Where neither can, `meh doctor` says what to run.
+Everything runs as your own OS user—never as `root`.
 
-If mehd stops, [the turns that were running carry on](/docs/threads/#when-a-turn-is-cut-off) once it's back.
+- **Linux:** `systemd` starts `mehd` at boot. For `mehd` to stay running after you log out, user lingering must be enabled—meh
+  tries to turn lingering on automatically during setup, and if it can't, `meh doctor` prints the command to fix it.
+- **macOS:** `launchd` starts `mehd` when you log in, so a headless Mac needs automatic login enabled.
+- **Other environments:** where neither service manager is available, `meh doctor` tells you how to start `mehd`.
+
+### What happens if mehd stops
+
+- **During an update:** `mehd runner` stays alive across the restart and hands running processes to the new `mehd`, so running
+  agent turns aren't interrupted.
+- **On `meh stop`, `meh restart`, or a crash:** running turns are cut off and
+  [resume automatically](/docs/threads/#when-a-turn-is-cut-off) once `mehd` comes back. If a crash leaves `mehd runner` orphaned
+  without `mehd`, it exits on its own after 10 minutes.
 
 ## How it finds programs
 
-Agents, scripts, connectors and git find the programs you'd find in a new terminal, also what you just installed.
+Agents, setup scripts, local connectors, and Git need the same programs you get in an interactive terminal—including tools you
+installed via version managers.
 
-Before an agent starts, mehd opens your shell without a window, lets it read its startup files, such as `.zshrc`, and takes over its
-`PATH`. Nothing else from those files gets through.
+Before starting an agent, script, connector, or Git command, `mehd` launches your login shell non-interactively, lets it read its
+startup files (such as `.zshrc`), and copies only its `PATH`. Nothing else from your shell startup files is imported. If your shell
+doesn't finish within **10 seconds**, `mehd` falls back to its previous `PATH` (or the service's default `PATH` on first start).
 
-A startup file that ends in `exec tmux` never answers, because there's no terminal to type in. `MEH_ASKS_FOR_PATH` is set while mehd
-asks, so your file can skip that part:
+If a startup file ends with `exec tmux` (or anything waiting for a TTY), it hangs without a terminal. `mehd` sets
+`MEH_ASKS_FOR_PATH` while probing, so you can guard that line:
 
 ```sh
 [ -n "$MEH_ASKS_FOR_PATH" ] || [ -n "$TMUX" ] || exec tmux
@@ -43,8 +56,8 @@ asks, so your file can skip that part:
 
 ## Variables for its service
 
-systemd or launchd starts mehd, not your shell. So a variable such as [`MEH_LOG`](/docs/logs/#the-log-on-your-device) has no
-effect from a terminal or `.zshrc`.
+Because `systemd` or `launchd` starts `mehd` rather than your terminal, environment variables in `.zshrc` or your current shell
+(such as [`MEH_LOG`](/docs/logs/#the-log-on-your-device)) don't reach `mehd`.
 
 On Linux, run `systemctl --user edit mehd` and add:
 
@@ -53,31 +66,44 @@ On Linux, run `systemctl --user edit mehd` and add:
 Environment=MEH_LOG=debug
 ```
 
-On a Mac, this lasts until you log out:
+Then run `meh restart`. (`meh restart` rewrites the base unit file, while keeping drop-in overrides from `systemctl --user edit`
+intact.)
+
+On macOS, set the variable for your login session (lasts until you log out) and restart:
 
 ```sh
 launchctl setenv MEH_LOG debug
+meh restart
 ```
 
-Then run `meh restart`. Without systemd, `MEH_LOG=debug meh restart` is all it takes, each time you start it.
+Without `systemd` or `launchd`, pass the variable directly whenever you start `mehd`: `MEH_LOG=debug meh restart`.
 
 ## What it keeps
 
 ```text
 ~/.meh
-├─ threads.db       every conversation
-├─ output.db        what commands in them printed, and pictures
-├─ worktrees/       a folder per thread
-├─ repositories/    projects it cloned, unless you chose another folder
-├─ agents/          its own copies of agents
-├─ accounts/        sign-ins made in meh
-├─ updates/         the version before this one, and its databases
-├─ device.key       proves which device this is
-├─ mehd.log         what it did
-├─ app/             the app's settings, its key and copies of threads
+├─ threads.db       every conversation on this worker
+├─ output.db        command output and images from threads
+├─ worktrees/       a Git worktree per thread
+├─ chats/           temporary folders and files for chats
+├─ repositories/    cloned projects (unless you chose another folder)
+├─ agents/          meh's own copies of each agent
+├─ accounts/        agent sign-ins made inside meh
+├─ extensions/      installed extensions and their data
+├─ skills/          cached skill files
+├─ files/           files attached or loaded for threads
+├─ stores/          extension state stores
+├─ rooms/           sandbox and runner workspaces
+├─ updates/         previous binary and database backups for rollback
+├─ device.key       this device's identity key
+├─ gateway.crt      pinned certificate of your gateway
+├─ meh.json         local device configuration
+├─ mehd.log         local service log (rotates at 10 MB)
+├─ app/             desktop app settings, key, and cached thread copies
 │
-├─ gateway.db       only on the gateway: settings, thread list, keys and secrets
-└─ gateway.key      only on the gateway: proves that it's yours
+├─ gateway.db       only on the gateway: shared settings, thread index, keys, and secrets
+└─ gateway.key      only on the gateway: gateway identity key
 ```
 
-Only your user can open this folder. Nothing in it is encrypted, so turn on your disk's encryption.
+`~/.meh` is created readable only by your OS user. Files inside it are not encrypted by meh, so enable full-disk encryption on
+every device—especially your gateway.

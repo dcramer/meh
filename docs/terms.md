@@ -47,7 +47,7 @@ about 250 characters of it, and gives the rest with each tool it looks up. Claud
 ## Skills
 
 Each agent gets a stand-in for each, the way its maker documents: Claude Code as a plugin with nothing but skills, Codex with
-`skills/extraRoots/set`, Antigravity in ACP's `additionalDirectories`. It has the skill's name and what it's for, and says to get the
+`skills/extraRoots/set`, Antigravity in ACP's `additionalDirectories`, and Pi with `--skill`. It has the skill's name and what it's for, and says to get the
 rest with `skill_load`, from the MCP server `meh`. That puts the whole skill with the thread's files, since scripts need a
 folder.
 
@@ -74,15 +74,17 @@ and `--gemini-dir` in Antigravity.
 
 ## What says that an agent heard something
 
-After a crash, meh asks the agent's own session what it heard before it says anything again. It reads no session file itself.
+After a crash, meh asks the agent's own session what it heard before it says anything again. Claude Code and Codex are queried
+through their own APIs without reading session files directly; Pi's adapter reads Pi's session file.
 
 | | A message's ID | How its session is asked |
 | --- | --- | --- |
 | **Claude Code** | `uuid` | `getSessionMessages()` and `getSessionInfo()` |
 | **Codex** | `clientUserMessageId`. "OK" to `turn/steer` doesn't say it was read | `thread/turns/list`, in a new `app-server` |
 | **Antigravity** | None | It can't be, so it hears the message again, with a warning |
+| **Pi** | Message entry | Reads Pi's session file in `extensions/pi/probe.mjs` |
 
-Both name a message a moment before they save it, so the last one named is asked about too.
+Claude Code and Codex name a message a moment before they save it, so the last one named is asked about too.
 
 ## Testing it
 

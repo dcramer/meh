@@ -49,6 +49,6 @@ neither can be undone.
 
 ## Changing a file's name
 
-These have to agree: `mehd.sh`, `package.sh`, `release.sh`, `install.sh`, `package()` in `updater.rs`, `KINDS` in
-`build.rs`, `file_name()` in `update.rs`, and the redirects in [`vercel.json`](../web/site/vercel.json). Versions that are
+These have to agree: `mehd.sh`, `package.sh`, `release.sh`, `install.sh`, `package()` in `updater.rs`, `System` in
+`crates/meh-proto/src/system.rs`, and the redirects in [`vercel.json`](../web/site/vercel.json). Versions that are
 out look for the old name, so they'd stop updating.

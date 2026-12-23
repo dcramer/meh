@@ -1,69 +1,103 @@
 ---
 title: Profiles
-description: A profile is a plan or a key, and the agents that use it.
+description: A profile is an agent, an account, and an optional group.
 plate: coins
 ---
 
 import Grid from "../../../drawings/Grid.astro";
-import Groups from "../../../drawings/Groups.astro";
 
-“Claude, with your work account” is a profile. Each thread uses one from start to end, and only that account pays for it.
-
-Sign in once on each worker, in meh, also if the agent is already signed in there outside meh. Add more in **Settings > Profiles**.
+A **profile** pairs an agent with an account and an optional group—for example, "Claude, with your work account." Each thread uses
+one profile from start to finish, and only that account pays for it. You can add and manage profiles under **Settings >
+Profiles**.
 
 ## Kinds of account
 
-| | You sign in |
-| --- | --- |
-| **The agent's own sign-in,** such as a Claude subscription | On each worker |
-| **API key** from the agent's maker, or from OpenRouter for several agents | Once |
-| **Sign in with ChatGPT,** for Codex | Once |
-| **Agent Platform,** for Antigravity | On each worker, with `gcloud` |
-| **What Claude Code or Codex is set up with there,** such as Amazon Bedrock | On each worker, outside meh |
+### The agent's own sign-in
 
-To sign in to a subscription, meh runs the agent's own command and you sign in on its maker's page. The agent keeps the sign-in,
-and meh never reads it.
+For subscriptions such as a Claude plan or a Google account for Antigravity, you sign in once on each worker inside meh—even if
+the agent is already signed in there for your terminal. meh runs the agent's own login command and opens the maker's page; the
+agent keeps its own sign-in and meh never reads it.
+
+### API key or shared provider
+
+You enter an API key once, and the gateway shares it with your workers. You can use a direct key from an agent's maker or a shared
+provider—**OpenRouter**, **Vercel AI Gateway**, **OpenCode Go**, or **Radius** (all marked experimental; Radius is offered
+alongside Pi and still requires your own key). When you add a shared provider key, you choose which agents may use it and which
+models to turn on (creating profiles for those agents). Pi and other added agents accept only shared provider keys unless their
+extension declares another sign-in method.
+
+### Sign in with ChatGPT
+
+For Codex, you sign in with ChatGPT once. The gateway holds the sign-in and hands workers short-lived passes as needed.
+
+### Agent Platform
+
+For Antigravity on Google Cloud, you configure your project and location and use each worker's local `gcloud` login.
+
+### Set up outside meh
+
+On each worker, you can also use an account already configured outside meh—such as Claude Code with Amazon Bedrock, Vertex AI,
+Foundry, Claude Platform on AWS, an organization's gateway, Console, or a long-lived token, or Codex with its own API key or a
+company provider.
 
 ### A worker where nobody is signed in
 
-meh can't pass a Claude or Google sign-in on to your other devices: their makers don't allow it. So a new worker asks you in the
-bell. **Sign in** opens the maker's page on the computer you're at. **Don't run threads**, in **Settings >
-Devices**, stops it asking.
+Because Claude and Google don't allow meh to copy your subscription sign-in between devices, a new worker that needs one asks you
+in the notification bell. Click **Sign in** to open the maker's login page on the computer you're using, or click **Don't run
+threads** in that notification (or turn off **Run threads** under **Settings > Devices**) if you don't want threads on that
+device.
 
-A thread started there first waits, and starts by itself once you've signed in.
+If you start a thread on a worker before signing in, the thread waits and starts automatically once you finish signing in.
 
 ## Where sign-ins are kept
 
 <Grid
   columns={["Gateway", "Workers"]}
   rows={[
-    ["The agent's own sign-in", false, { yes: "Kept" }],
-    ["API key", { yes: "Kept" }, { partly: "Lent" }],
+    ["The agent's own sign-in (or outside setup / gcloud)", false, { yes: "Kept" }],
+    ["API key or provider key", { yes: "Kept" }, { partly: "Lent" }],
     ["Sign in with ChatGPT", { yes: "Kept" }, { partly: "Lent, a short pass at a time" }],
-    ["A connector's key", { yes: "Kept" }, { partly: "Only for a command" }],
-    ["GitHub", { yes: "Kept" }, false],
+    ["Connector keys (remote vs local command)", { yes: "Kept" }, { partly: "Only for a local command" }],
+    ["GitHub extension sign-in", { yes: "Kept" }, false],
   ]}
-  caption="Lent means in memory only, and gone when mehd stops. Clients never have any of these."
+  caption="Lent keys stay in memory only and disappear when mehd stops. Desktop apps and phones never hold any of these."
 />
 
-Claude Code and Antigravity get an API key as an environment variable, and Codex gets one from OpenRouter that way, so commands they run can use it too. With ChatGPT, the sign-in never leaves the gateway, and a worker gets a pass that soon runs out.
+Lent keys stay in worker memory only and are cleared whenever `mehd` stops; desktop apps and phones never receive them.
 
-Remove a profile and meh deletes its key, or signs out of ChatGPT. A sign-in kept on a device can only be signed out there, so the
-app shows you the command.
+How an agent receives an API or provider key depends on the agent and habitat:
+
+- **Claude Code and Antigravity** receive API keys as environment variables in a worktree, so commands they run there can read
+  them.
+- **Codex** receives an OpenAI API key through its own login call (held in memory). Outside a sandbox, it fetches a shared
+  provider key via `mehd token` instead of an environment variable; inside a [sandbox](/docs/sandbox/), requests go through meh's
+  gateway proxy so the real key never enters the sandbox.
+- **Pi** routes requests through meh's local proxy and never receives the real key directly.
+
+With ChatGPT, your sign-in stays on the gateway and workers receive only short-lived passes.
+
+When you remove a profile, the gateway deletes its stored key or signs out of ChatGPT; existing threads keep their history but
+can't run new turns on the removed profile. Subscription sign-ins kept locally on a worker can only be signed out on that device,
+so the app shows you the command to run.
 
 ## When a sign-in stops working
 
-Its threads say “Sign in to Claude on linux-02 again” and wait. You get one notification per device. Sign in from any of them, and
-all of them carry on.
+If an account expires or stops working, affected threads pause and wait—and resume automatically once you sign in again. You get
+one notification per device:
+
+- Subscription on a worker: *"Sign in to Claude on &lt;device&gt; again"*
+- ChatGPT: *"Sign in to ChatGPT again"*
+- API or provider key: *"Enter a new key for &lt;provider&gt;"*
 
 ## Keeping work and personal apart
 
-Put a profile in a **group**, and only that group's projects can use it. Connectors, skills and devices can be in one too.
+Assign a profile to a **group** (such as `Work`) under its settings so only projects in that group—and
+[chats](/docs/new-thread/#without-a-project) started with that profile—can use it. Devices, projects, connectors, and skills can
+each belong to one group too; anything without a group works everywhere.
 
-<Groups />
+Groups fill in automatically where unambiguous: a newly added project joins a group only if *all* of your existing projects from
+the same GitHub owner are already in that group, and any project or profile added from a grouped device inherits that device's
+group.
 
-Groups mostly fill themselves: a new project joins the group your others from the same GitHub owner are in, and what a device in a
-group brings along joins that one.
-
-Agents are held to it in every thread they start, and can't change it. It keeps accounts from being mixed up, but it isn't a wall
-between your devices, which [all trust each other](/docs/security/).
+Agents stay inside their thread's group for every subthread they start and can't change groups. Groups prevent accidental mix-ups
+between accounts, but they aren't a security boundary between devices that share a gateway—see [Security](/docs/security/).

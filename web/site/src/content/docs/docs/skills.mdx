@@ -1,42 +1,51 @@
 ---
 title: Skills
-description: Add a skill once, and every agent on every device can use it.
+description: Add a skill once, and every agent on every device can load it on demand.
 plate: reading
 ---
 
-import Route from "../../../drawings/Route.astro";
 import Sky from "../../../drawings/Sky.astro";
 
-A [skill](https://agentskills.io) teaches an agent one kind of work, such as how your team writes a pull request. It's a folder with
-instructions in `SKILL.md`, and sometimes scripts.
+A [skill](https://agentskills.io) is a folder with instructions in `SKILL.md` (and optional reference files or scripts) that teaches
+an agent a repeatable workflow, such as how your team reviews or ships code.
 
 ## Where skills come from
 
 ### Your project
 
-Commit a skill to `.agents/skills`, the one folder used by every agent, Claude Code included. Nothing needs your approval, and changes
-show up in new threads. meh ignores personal folders such as `~/.claude/skills` because your other devices don't have them.
+Put shared project skills in `.agents/skills`—every agent reads them (including Claude Code, alongside `.claude/skills` for Claude
+and `.codex/skills` for Codex). No approval is needed, and changes apply to new threads right away; uncommitted skills in your
+local checkout are also offered to new threads on that device as `uncommitted:<name>`.
+
+meh ignores personal skill folders such as `~/.claude/skills` because your other workers don't have them (except for accounts
+[configured outside meh](/docs/profiles/#kinds-of-account) such as Bedrock, which run in their normal home directories).
 
 ### A GitHub repository
 
-Add the repository in **Settings > Skills**. Its skills stay off until you turn them on, individually or with **All**, which includes
-skills added later. New versions [wait](#when-a-skill-changes) until you click **Update**. If you can push to the repository, they
-update by themselves.
+Add a repository under **Settings > Skills**, then turn on individual skills—or turn on **All** to include new ones as they appear.
+Skills start off until you approve them. If you have push access to the repository and automatic updates are on (with GitHub signed
+in), changes update automatically. Otherwise, updates wait for you to click **Update**—including new skills added to a repository
+you can't push to, even when **All** is turned on. The gateway checks repositories every **5 minutes** while an app is open and
+GitHub is signed in, or hourly otherwise.
 
 ### A connector
 
-Add the [connector](/docs/mcp/). Its skills stay off until you turn them on in **Settings > Skills**, and new versions wait until you
-click **Update**.
+Add a [connector](/docs/mcp/), then enable the skills it offers under **Settings > Skills**. Connector skills start off until you
+turn them on, and updates always wait for **Update**. Connector skills whose files can change dynamically at any time cannot be
+enabled.
 
 :::caution[A skill's scripts run without asking]
-Read a skill before you turn it on. Its scripts run without asking you and have your rights on that device, unless the thread runs in
-a [sandbox](/docs/sandbox/).
+Read a skill before enabling it—and be cautious with untrusted repositories, since project skills in `.agents/skills` require no
+approval. Outside a [sandbox](/docs/sandbox/), scripts inside a skill run without asking and have your full OS user permissions on
+that worker.
 :::
 
 ## Asking for a skill by name
 
-At the start of a thread, the agent sees each skill's name and description and decides when one fits. To ask for one directly, type
-`$` in your message and pick it: `$ship` from your project, `$acme-skills:ship` from `acme/skills`, or `$sentry:debug` from Sentry.
+At the start of a thread, the agent sees every enabled skill's name and description and decides when to load one. To invoke a skill
+explicitly, type `$` or `/` in your message and pick it—for example, `$ship` (or `/ship`) from your project,
+`$uncommitted:ship` for an uncommitted local skill, `$acme-skills:ship` from `acme/skills`, or `$sentry:debug` (or `/sentry:debug`)
+from Sentry.
 
 ## How an agent loads a skill
 
@@ -55,11 +64,11 @@ At the start of a thread, the agent sees each skill's name and description and d
     { from: "gateway", to: "agent", say: "When needed" },
     { from: "project", to: "agent" },
   ]}
-  caption="The gateway keeps a copy of each skill you turn on, so agents on every device can load it even when GitHub or a connector is down."
+  caption="The gateway caches a copy of each enabled skill so agents on every worker can load it even when GitHub or a connector is down."
 />
 
-A project's skills are already in the thread's worktree, so the agent reads them there. For each repository or connector skill
-that's on, the agent starts with a placeholder `SKILL.md` instead. It says what the skill is for and how to load the rest:
+Project skills already live inside the thread's worktree, so the agent reads them directly. For each enabled repository or connector
+skill, the agent starts with a small stand-in `SKILL.md` telling it what the skill does and how to fetch the full files:
 
 ```md wrap title="SKILL.md"
 ---
@@ -81,7 +90,7 @@ When the agent needs the skill, it calls `skill_load`:
 skill_load  sentry:debug
 ```
 
-meh puts the skill's files on the thread's device, read-only, and replies with `SKILL.md` and where the files are:
+meh writes the skill's files to the thread's device **read-only** and replies with `SKILL.md` plus their directory path:
 
 ```text wrap
 From the connector Sentry. All its files are in ~/.meh/files/…/debug.
@@ -101,30 +110,23 @@ description: Find what causes an error in Sentry. Use when someone asks why some
 …
 ```
 
-If you turn on a skill after a thread starts, the agent can find it with `skill_list`. If it calls `skill_load` for a skill that's
-off, you get a notification to turn it on or leave it off. Turn it on and tell the agent to try again; leave it off and you won't be
-asked about it again.
+If you enable a skill after a thread has already started, the agent can discover it with `skill_list`. If an agent calls
+`skill_load` on a disabled skill, meh notifies you so you can enable it (and tell the agent to retry) or dismiss the request (and
+not be asked again).
 
-## When a skill changes
+## When a skill changes or is turned off
 
-A new version from a repository or connector waits for you:
+When a repository or connector publishes a new version, your previously approved version stays active across devices until it
+updates—either automatically (for a GitHub repo you can push to, with [GitHub signed in](/docs/pull-requests/#signing-in) and
+automatic updates on) or when you click **Update** under **Settings > Skills**.
 
-<Route
-  stops={[
-    { name: "A new version comes out", text: "The gateway finds it" },
-    { name: "You click Update", is: "you", text: "Until then, agents use the old one" },
-    { name: "Agents use the new one", text: "On every device" },
-  ]}
-  turns={[
-    { from: 0, to: 2, name: "A repository you can push to", text: "Updates without a click" },
-  ]}
-  caption="To update without a click, meh needs your <a href='/docs/pull-requests/#signing-in'>GitHub sign-in</a>, and automatic updates left on."
-/>
-
-Agents can't load a skill anymore if you turn it off, if its connector stops offering it, or if you
-[sign out](/docs/mcp/#its-page) of a connector whose skill needs that sign-in. A thread that already loaded it keeps its files.
+Agents can no longer load a skill if you turn it off, if its connector stops offering it, or if you
+[sign out](/docs/mcp/#its-page) of a connector that requires authentication. Any thread that already loaded the skill keeps its
+copy on disk.
 
 ## What a skill may still need
 
-- **Commands.** If a skill runs a command such as `sentry-cli`, install it and sign in to it on each device.
-- **MCP servers.** meh takes only the skills from a repository. If they need an MCP server, add it as a [connector](/docs/mcp/).
+- **CLI commands:** if a skill runs an external command (such as `sentry-cli`), install and authenticate that command on each
+  worker that runs it.
+- **MCP servers:** meh imports only the skills from a GitHub repository. If a skill depends on an MCP server, add that server
+  separately under [Connectors](/docs/mcp/).

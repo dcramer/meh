@@ -1,36 +1,41 @@
 ---
 title: Search
-description: Find what was said and done, in any thread on any device.
+description: Full-text search across every thread, message, and touched file on your online workers.
 plate: glass
 ---
 
-import Steps from "../../../drawings/Steps.astro";
+Press **Cmd+K** (macOS) or **Ctrl+K** (Linux and Windows) in the desktop app and type at least two characters. Matching threads,
+projects, and settings appear first, followed by matching lines from inside conversations (up to 30 threads total). Click a result
+to jump straight to that line with your terms highlighted.
 
-Press **Mod+K** and type. Under the threads, projects and settings with that name is what was said and done, with the
-line it's in. Open one to go to that line in its thread, with the words marked.
+Narrow results with two filters (alone, combined, or alongside search words):
 
-Two things narrow it down, with or without other words:
-
-| | |
+| Filter | Matches |
 | --- | --- |
-| `in:api` | Only threads in that project. The start of its name is enough |
-| `file:due.rs` | Only threads that changed a file with that in its path |
+| `in:api` | Threads whose project name starts with `api` |
+| `file:due.rs` | Threads that modified a file whose path contains `due.rs` |
 
-Conversations stay on their workers, so that's where they're searched. Nothing is copied to the gateway.
+## How search works
 
-<Steps
-  steps={[
-    ["You ask", "“refresh token”"],
-    ["It's passed on", "By the gateway, to every worker"],
-    ["Each one looks", "In an index of its own"],
-    ["You see them", "Threads and the line it's in, as they come in"],
-  ]}
-  caption="A device that's off can't answer, and the results say so."
-/>
+Search uses SQLite full-text indexing (FTS5)—not semantic or fuzzy search. Every word you type must match by prefix (so `ref tok`
+matches *"refresh token"*). Archived threads are included automatically.
 
-It covers messages, answers, commands, file names and pull requests. What was said comes before what was done, and newer before
-older. Every word you type has to be there, but the start of one is enough. What commands print is left out: it's long, and it's
-where secrets turn up.
+- **What is indexed:** messages, questions and answers, thread suggestions, agent steps and touched file paths, and pull request
+  notes. Command output is excluded because it's large and noisy.
+- **Where it runs:** thread titles are stored and searched on your gateway, while full conversation text stays on each worker and
+  is searched there. Each online worker has **10 seconds** to reply; offline or unresponsive workers are listed under *"Not
+  searched: …"*. Results stream back through the gateway as workers answer.
+- **Ordering:** threads are ordered by most recent activity; within a thread, matches prioritize what was said over what was done,
+  and newer lines over older ones.
+- **On mobile:** open search from the thread list on iPhone, iPad, or Android; mobile searches thread titles, projects, and
+  settings only—not full conversation text.
 
-Agents get it [as a tool](/docs/agent-tools/), for their own project and with the same `file`: what did we try
-last time?
+:::note[Secrets pasted into messages are indexed]
+Because search indexes everything people and agents write in messages, any secret pasted directly into a message stays searchable
+until that thread is deleted. Use [`user_secret`](/docs/agent-tools/) instead of pasting secrets into chat.
+:::
+
+## Agent search
+
+Agents can search past work in their own project with the [`thread_search`](/docs/agent-tools/) tool (including `file:` filters) to
+see what was tried before.

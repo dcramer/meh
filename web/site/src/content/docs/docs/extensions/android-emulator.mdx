@@ -1,26 +1,35 @@
 ---
 title: Android Emulator
-description: An Android phone or tablet that agents try your app on. It runs on Linux or Mac, and you can watch from any computer.
+description: An emulated Android phone or tablet that agents test your app on, running on Linux or macOS and streamed to any device.
 plate: clockwork
 ---
 
-import Route from "../../../../drawings/Route.astro";
 import Sky from "../../../../drawings/Sky.astro";
 
-An agent runs your app on an emulated Android phone or tablet, and finds out by itself that the button it added doesn't fit. You
-watch in a panel beside the conversation: click to tap, drag to swipe, and type with your own keyboard.
+The **Android Emulator** extension lets an agent install, launch, and interact with your Android app—checking layouts and user
+flows itself. The agent reads Android's accessibility hierarchy via `uiautomator` (so unlabeled buttons are hard for agents to find
+too) and can open, run (an `.apk`, installed package name, or URL—localhost URLs automatically get `adb reverse`), inspect, tap,
+type, swipe, press buttons, and close the emulator. You watch live video from any desktop or phone: click to tap, drag to swipe,
+and type with your keyboard.
 
-The text is Android's accessibility hierarchy, from `uiautomator`. So a button without a label is hard to find for an agent too.
+## Requirements and how it works
 
-## How it works
+The extension runs on **Linux and macOS** (Windows is not supported). Each worker needs:
+
+- The Android SDK (`emulator` and `adb`)
+- A system image matching the machine's CPU architecture (around 2 GB)
+- Hardware acceleration (on Linux, read and write access to `/dev/kvm`)
+
+[The extension](https://github.com/dcramer/meh/tree/main/extensions/android-emulator) communicates with the emulator over its
+token-protected gRPC port and `adb`.
 
 <Sky
-  zones={[{ name: "A device with the Android SDK", has: ["agent", "tools", "phone", "sdk"] }]}
+  zones={[{ name: "Linux or Mac with Android SDK", has: ["agent", "tools", "phone", "sdk"] }]}
   bodies={{
     agent: { is: "moon", at: [0, 0], name: "Agent" },
-    tools: { is: "craft", at: [1, 0], name: "The extension", text: "Taps, types, reads and films" },
-    phone: { is: "phone", at: [2, 0], name: "Android", text: "Without a window" },
-    you: { is: "star", at: [3, 0], name: "You", text: "On any computer" },
+    tools: { is: "craft", at: [1, 0], name: "The extension", text: "Taps, types, reads, films" },
+    phone: { is: "phone", at: [2, 0], name: "Android", text: "Headless emulator" },
+    you: { is: "star", at: [3, 0], name: "You", text: "Desktop or mobile" },
     sdk: { is: "craft", at: [2, 1], name: "Android SDK", text: "Emulator and adb" },
   }}
   beams={[
@@ -29,36 +38,30 @@ The text is Android's accessibility hierarchy, from `uiautomator`. So a button w
     { from: "phone", to: "you", say: "Video", back: "Clicks, keys" },
     { from: "sdk", to: "phone", say: "Your app" },
   ]}
-  caption="<a href='https://github.com/dcramer/meh/tree/main/extensions/android-emulator'>The extension</a> talks to the emulator over its built-in gRPC port and <code>adb</code>."
+  caption="The extension controls a headless Android emulator over gRPC and adb and streams live video to any desktop or phone."
 />
 
-How the video gets to you is the same for every [live screen](/docs/extensions/#live-screens).
+Streaming works the same way as every other [live screen](/docs/extensions/#live-screens).
 
-## You don't have to be at the machine
+## From another device
 
-<Route
-  stops={[
-    { name: "A thread", text: "Needs Android", say: "It has the SDK", isLong: true },
-    { name: "Your app runs", text: "There" },
-  ]}
-  turns={[{ from: 0, to: 1, name: "It's on another device", text: "It hands this to a subthread where Android is ready" }]}
-  caption="A device with the Android SDK, emulator, hardware acceleration and a system image gets an <code>android-emulator:ready</code> <a href='/docs/placement/#tags'>tag</a>."
-/>
+Any worker with the SDK, emulator, hardware acceleration, and a system image gets the `android-emulator:ready`
+[tag](/docs/placement/#tags), so threads on another machine can delegate Android tests to a subthread there.
 
-## One for each thread
+## One emulator per thread
 
-<Route
-  wanes
-  stops={[
-    { name: "First use", text: "An agent needs Android" },
-    { name: "Its own AVD", text: "Never one of yours" },
-    { name: "Deleted", text: "With the thread's worktree" },
-  ]}
-  turns={[{ from: 1, to: 1, name: "Unused for a while", text: "It turns off. The next use turns it on, with your app still there" }]}
-  caption="Each emulator needs gigabytes of memory, so a device keeps only a few on at a time."
-/>
+The first time an agent needs Android, meh creates a dedicated AVD (defaulting to **Pixel 9 Pro**; **Pixel 9**, **Pixel 8**, and
+**Pixel Tablet** are also available) rather than modifying your own AVDs.
 
-## What to look out for
+- **Idle shutdown:** turns off after **10 minutes** unused, keeping your installed app for the next run.
+- **Cleanup:** deleted automatically when the [janitor](/docs/janitor/) removes the thread's worktree after archiving.
+- **Resource limits:** runs at most **1 emulator per 4 GB of RAM** (at least 1) and won't start if less than **10 GB** of disk
+  space is free.
 
-It runs as you, like [the browser](/docs/extensions/browser/#what-to-look-out-for). What you sign in to on the phone, the agent can use, so
-sign in with an account for testing.
+## Security<a id="what-to-look-out-for" />
+
+:::caution[Runs as your OS user—even for sandboxed threads]
+Like [iOS Simulator](/docs/extensions/ios-simulator/#security), the Android Emulator always runs on the host machine as your OS
+user, even when the thread runs inside a [sandbox](/docs/sandbox/). Apps are installed with `adb install -r -g`, granting all
+runtime permissions automatically. Anything you sign in to on the emulator can be used by the agent, so use test accounts only.
+:::

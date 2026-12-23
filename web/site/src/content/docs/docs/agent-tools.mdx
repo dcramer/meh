@@ -1,51 +1,50 @@
 ---
 title: Agent tools
-description: What an agent can ask of meh. To ask you something, to wait, and to hand on work.
+description: What an agent can ask of meh—to ask you a question, wait for events, or delegate work to a subthread.
 ---
 
 import Plate from "../../../drawings/Plate.astro";
-import Steps from "../../../drawings/Steps.astro";
 
-Every agent gets the same tools, over MCP. [The `meh` command](/docs/command/) is for people.
+Every agent gets the same built-in tools over MCP so it can interact with you, inspect panels, open pull requests, and coordinate
+other threads. ([The `meh` command](/docs/command/) is for people, not agents.)
 
-| Tool | |
+| Tool | What it does |
 | --- | --- |
-| `user_reply` | Tell you something before its turn is over. Without it, its last message is the answer |
-| `user_ask` | Ask you something, once its turn ends. Your answer comes as its next message |
-| `user_secret` | Ask you for a password or key, which it gets in a file. Giving it puts it in neither the conversation nor meh's databases, and the file is deleted after the time the card shows, or once the thread is archived. The agent can read it, so if a command prints it, that stays |
-| `wait` | Be told when threads finish or need you, checks are done, a review comes or time is up |
-| `plan_update` | Keep the plan you see, and say if what you asked for is [a new task](#a-new-task) |
-| `user_notify` | Leave a note in the conversation |
-| `html_check` | See a page it wrote, before you do |
-| `html_show` | Show you a page it wrote, such as a mockup |
-| `image_show` | Show you images and 3D models, such as a screenshot |
+| `user_reply` | Send you a message before the turn finishes (without it, the agent's final message is its answer) |
+| `user_ask` | Ask you a question (with up to 9 choices) once the turn ends; your reply becomes its next message |
+| `user_secret` | Request a password or key delivered in a temporary file—never written to the conversation or meh's databases, and deleted after the card's timeout (60 minutes by default, up to 24 hours) or when the thread is archived. Note that if a command prints the secret, that output remains in the thread |
+| `wait` | Pause until subthreads finish or need you, PR checks complete, a review arrives, or a deadline expires (1 hour by default, up to 24 hours) |
+| `plan_update` | Update the live plan shown in the UI and flag when a request looks like [a new task](#a-new-task) |
+| `user_notify` | Post a short status note in the conversation |
+| `html_check` | Render and inspect an HTML page the agent wrote before showing it to you |
+| `html_show` | Display an HTML page (such as a visual mockup) inline in the conversation |
+| `image_show` | Show you images or 3D models (such as screenshots or renders) |
 | `page_open` | Open a website in a [tab beside the conversation](/docs/desktop/#the-panel) |
-| `panel_list` | List the [panels](/docs/desktop/#the-panel) beside the conversation |
-| `panel_read` | See one of them, and what's in your terminal there |
-| `extension_try` | Put [a panel it writes](/docs/extensions/#making-your-own) beside the thread |
-| `skill_load` | [Get a skill](/docs/skills/#how-an-agent-loads-a-skill) with all its files |
-| `skill_list` | Find skills that are on |
-| `pr_open` | Push, and open a [pull request](/docs/pull-requests/) |
-| `pr_status` | Read its checks, reviews and comments |
-| `thread_offer` | Ask you if a new task gets its own thread |
-| `thread_suggest` | [Suggest work](#work-it-noticed) it noticed, which you can start |
-| `thread_unsuggest` | Take a suggestion back |
-| `thread_start` | Hand work to a new thread |
-| `thread_send` | Send a thread a message |
-| `thread_answer` | Answer what a thread it started asks, if it knows |
-| `thread_read` | Read a thread's messages |
-| `thread_search` | [Find what was said and done](/docs/search/) before in the project |
-| `thread_list` | List threads in the project |
-| `thread_stop` | Stop a thread it started |
-| `thread_update` | Rename its thread, or rename or archive one it started |
-| `device_list` | List devices that could run a thread, and [how busy](/docs/worker/#how-busy-it-is) each is |
-| `profile_list` | List profiles a thread could use, with their models |
-
+| `panel_list` | List the [panels](/docs/desktop/#the-panel) open beside the conversation |
+| `panel_read` | Read a panel's content, including output from your terminal panel |
+| `extension_try` | Open [a panel extension the agent wrote](/docs/extensions/#making-one) beside the thread for you to preview |
+| `skill_load` | [Load a skill](/docs/skills/#how-an-agent-loads-a-skill) along with all of its files |
+| `skill_list` | List skills that are currently enabled |
+| `pr_open` | Push commits and open (or update) a [pull request](/docs/pull-requests/) |
+| `pr_status` | Read the pull request's checks, reviews, and comments |
+| `thread_offer` | Ask whether an unrelated request should start in its own thread |
+| `thread_suggest` | [Suggest follow-up work](#work-it-noticed) it spotted so you can start a thread with one click |
+| `thread_unsuggest` | Withdraw an earlier thread suggestion |
+| `thread_start` | Delegate work to a new subthread |
+| `thread_send` | Send a message to another thread |
+| `thread_answer` | Answer a question asked by a subthread it started, if it knows the answer |
+| `thread_read` | Read another thread's messages |
+| `thread_search` | [Search past threads](/docs/search/) in the same project |
+| `thread_list` | List threads in the same project |
+| `thread_stop` | Stop a subthread it started |
+| `thread_update` | Rename its own thread, or rename or archive a subthread it started |
+| `device_list` | List devices that can run threads and [how busy](/docs/worker/#how-busy-it-is) each is |
+| `profile_list` | List profiles a thread can use, along with their available models |
 ## Waiting
 
-Agents wait a lot: for checks, for each other, for you. Each time an agent looks whether something is done, it reads its whole
-conversation again, and you pay for that. So it doesn't look. It says what it's waiting for and ends its turn, and the worker
-wakes it.
+Agents often wait for CI checks, subthreads, or your review. If an agent polls in a loop, every check forces it to re-read its
+entire conversation—burning tokens and money. Instead, it calls `wait` to declare what it's waiting for and ends its turn; the
+worker watches and wakes it once the condition is met.
 
 <Plate
   name="waits"
@@ -54,47 +53,46 @@ wakes it.
     [160, 46, "Looking"],
     [160, 140, "Waiting"],
   ]}
-  caption="Checks that take 30 minutes. Each star is the agent reading its whole conversation."
+  caption="Checks that take 30 minutes. Each star is the agent re-reading its whole conversation."
 />
 
-Every wait has a deadline, of a day at most.
+Every `wait` has a deadline—1 hour by default, up to 24 hours at most.
 
 ## A new task
 
-An agent that's asked for something unrelated to its thread doesn't start on it. It asks if the task gets its own thread.
-**New thread** starts one from the default branch, with the same profile and model. **Do it here** goes on in this one.
+If you ask an agent in a project thread for something unrelated to its current work, it uses `thread_offer` (or flags it via
+`plan_update`) to ask whether to split it out instead of mixing the changes together. Choose **New thread** to start a fresh thread
+with the same profile and model, or **Do it here** to keep going in the current thread. (In a
+[chat](/docs/new-thread/#without-a-project), agents never ask to split out a new thread.)
 
 ## Work it noticed
 
-When an agent notices something outside its task, such as an unused module, it can suggest a thread for it and carry on. That
-doesn't mark the thread as needing you.
+When an agent spots something outside its current task—such as a bug in another module or dead code—it can call `thread_suggest`
+to offer a follow-up thread and keep working without marking the thread as waiting on you. Each suggestion offers **Start
+thread**, **Do it here**, or **Dismiss**.
 
 ## Handing work on
 
-A thread that another thread starts is a **subthread**.
+A thread started by another thread via `thread_start` is a **subthread**. The parent thread commits any changes it wants to share
+before calling `thread_start`, so the subthread starts from that commit in its own worktree—even on a different worker (such as a
+machine with a GPU). Subthread work stays on the subthread's own branch rather than being merged automatically into the parent, so
+the parent decides what to merge or review.
 
-<Steps
-  steps={[
-    ["Commits", "The thread, so its work can be shared"],
-    ["Hands on", "It calls <code>thread_start</code> with the task"],
-    ["Works", "The subthread, in a worktree from that commit"],
-    ["Reports", "“Finished: added 2 tests”"],
-  ]}
-  caption="It can run on another worker, such as one with a GPU. Its commits come back as a branch."
-/>
-
-It gets the same device, profile and model, unless the agent names others. The thread that started it hears when it's finished,
-failed, was stopped or needs you. That news isn't lost when a device stops or is off.
-
-If you still have to sign in on the device it picked, the subthread waits and meh asks you.
+A subthread inherits its parent's device, profile, and model unless the agent requests different ones. If the chosen worker still
+needs you to sign in to that profile, the subthread waits and meh prompts you. The parent thread is notified automatically when
+its subthread finishes, fails, stops, or asks a question—even across restarts or brief offline gaps.
 
 ## What keeps them in check
 
-| What could go wrong | |
-| --- | --- |
-| Threads that start threads without end | 6 running at once for each thread, 2 deep |
-| Reading other projects | A thread's tools only see its own project. In a [chat](/docs/new-thread/#without-a-project), they see the chats of its group |
-| Posing as another thread, or as you | Each thread has its own key, and a message from another thread says which |
-| Changing meh's settings | No tool can |
+- **Subthread limits:** each thread can have at most **6 subthreads running at once** by default (configurable in **Settings >
+  Advanced > Subthreads at once**), nested at most **2 levels deep** (a thread can start a subthread, and that subthread can start
+  one more level beneath it; fixed).
+- **Project boundaries:** all thread tools (`thread_read`, `thread_search`, `thread_send`, `thread_start`, and the rest) are
+  scoped to the thread's own project. In a [chat](/docs/new-thread/#without-a-project), they can only see chats in its group.
+- **Sandbox boundaries:** a thread inside a [sandbox](/docs/sandbox/) can only reach other sandboxed threads in its project and
+  can only start subthreads on its own device.
+- **Identity and settings:** every thread authenticates to meh with its own per-thread key, messages from another thread identify
+  their sender, and no built-in agent tool can modify meh's settings.
 
-This stops mistakes. An agent that was [tricked](/docs/security/) can get around it, because it runs as your user.
+These guardrails prevent mistakes. Outside a [sandbox](/docs/sandbox/), an agent runs as your OS user—so a
+[tricked agent](/docs/security/#if-an-agent-is-tricked) can still act directly on anything your user account can reach.

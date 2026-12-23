@@ -1,39 +1,57 @@
 ---
 title: Starting a thread
-description: Type and send. The rest is filled in from last time.
+description: Type and send. Project, device, profile, and model carry over from last time.
 ---
 
-import Composer from "../../../drawings/Composer.astro";
 import Plate from "../../../drawings/Plate.astro";
+import Shot from "../../../drawings/Shot.astro";
 
-<Composer />
+<Shot
+  name="story/ask"
+  widths={[436, 872]}
+  sizes="(max-width: 50rem) 100vw, 45rem"
+  alt="The new-thread composer showing the message box above selectors for project, device, profile, and model with effort."
+/>
 
-**New thread** opens an empty message. The choices under it start with what you used last, so mostly you just type and send. If
-something won't work or has to wait, such as for a device that's off, a line above your message says so before you send.
+Choosing **New thread** opens an empty composer pre-filled with your last choices, so usually you just type and send:
 
-Once you send, the thread keeps its [device](/docs/placement/) and its [profile](/docs/profiles/). You can change the model at
-any time, from the next turn on.
+- **Project:** defaults to the last project you used. Choose **New project** to [create one](/docs/projects/#starting-a-new-one)
+  right from the composer.
+- **Device:** pick a specific computer, a tag, or **Anywhere** (see [Where a thread runs](/docs/placement/)).
+- **Profile:** which agent and account pays for the thread (see [Profiles](/docs/profiles/)).
+- **Model and effort:** which model and reasoning effort to start with.
 
-For something brand new, choose **New project**. [It only needs a name](/docs/projects/#starting-a-new-one).
+If something will block or delay the thread—such as a chosen device being offline—a notice appears above the message box before
+you send.
+
+Once sent, a thread keeps its device and profile for its lifetime. You can switch models or effort at any time, and the change
+applies on the next turn. If a new model doesn't support your current effort level, meh adjusts it automatically and tells you (for
+example, *"Sonnet has no max effort, so it's on high."*).
 
 ## Without a project
 
-For a question, or work that has no repository, choose **Chat**. Its agent works in an empty folder of its
-own, which [comes and goes like a worktree](/docs/worktrees/#a-chats-folder), files included.
+For a quick question or work that doesn't belong in a Git repository, choose **Chat** instead of a project. The agent works in an
+empty temporary folder that [comes and goes like a worktree](/docs/worktrees/#a-chats-folder)—any files created in it are deleted
+after the chat is archived and cleaned up by the [janitor](/docs/janitor/).
 
-Its profile decides its [group](/docs/profiles/#keeping-work-and-personal-apart): with a profile in Work, it gets the connectors
-and devices of Work.
+A chat inherits its [group](/docs/profiles/#keeping-work-and-personal-apart) from its profile—so a chat started with a Work
+profile gets your Work connectors and devices.
 
-A chat can't become a project yet. Ask its agent to copy the files where you want them.
+A chat can't be converted into a Git project. If you want to keep files from a chat, ask the agent to copy them into a project
+folder.
 
 ## Choosing a model
 
-The menu lists what the agent offers, and a new model shows up by itself. If only some of your devices have it, the menu says
-which. A model you pick yourself is never swapped for another.
+For direct agent accounts, the model menu lists every model the agent offers, and new models appear automatically when the agent
+updates. If a model is only available on some of your devices (for example, because another worker hasn't updated yet), the menu
+names which devices have it, and [placement](/docs/placement/) routes the thread only to workers that offer it.
+
+For a shared provider key (such as OpenRouter, Vercel AI Gateway, OpenCode Go, or Radius), the menu shows only the models you
+turned on for that profile, with **Turn one on…** to add more.
 
 ## What's left of a limit
 
-On a subscription, the limit is what runs out. So you see it where you choose the account.
+Subscription accounts show remaining usage right beside the account selector so you can see when a window is getting low.
 
 <Plate
   name="eclipse"
@@ -45,8 +63,13 @@ On a subscription, the limit is what runs out. So you see it where you choose th
   ]}
 />
 
-When it's out, the button says **Send at 14:30**. Your message waits until then, or you pick a profile with room. meh never
-switches accounts for you to get around a limit.
+When a limit is reached, the send button changes to **Send at 14:30** (naming the day if it isn't today). You can queue your
+message for when the window resets, or start a new thread on another profile with room—meh never switches accounts automatically to
+bypass a limit.
 
-The numbers are from the agent's last reply. An API key shows what you spent this month instead, and ChatGPT shows its limits in
-its own settings.
+How usage is reported depends on the account:
+
+- **Claude Code** and **Codex** (device sign-ins) report remaining limits from the agent's replies.
+- **Antigravity** (Google accounts) checks usage separately via `agy usage` after turns.
+- **ChatGPT** shows a **See in ChatGPT** link instead of a percentage.
+- **API keys** show your spend so far (*"$… this month"*).
