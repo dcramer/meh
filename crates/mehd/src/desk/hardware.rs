@@ -176,7 +176,8 @@ fn gpus(root: &Path, cards: &Cards, nvidia: &Nvidia) -> Option<Vec<Gpu>> {
             ..Gpu::default()
         });
     }
-    (cards.are_all || !gpus.is_empty()).then_some(gpus)
+    let are_all = cards.are_all && *nvidia != Nvidia::HasntAnswered;
+    (are_all || !gpus.is_empty()).then_some(gpus)
 }
 
 fn on_linux(root: &Path, card: &Card) -> Gpu {

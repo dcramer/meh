@@ -330,6 +330,18 @@ fn what_cant_be_read_is_unknown_and_not_none() {
 }
 
 #[test]
+fn no_card_on_pci_isnt_none_until_nvidias_tool_has_answered() {
+    let its = Computer::new();
+    its.has("sys/bus/pci/devices/0000:00:1f.0/vendor", "0x8086\n");
+    its.has("sys/bus/pci/devices/0000:00:1f.0/class", "0x060100\n");
+    assert_eq!(its.gpus(Nvidia::HasntAnswered), Value::Null);
+    let none = json!([]);
+    for answer in [Nvidia::Lists(vec![]), Nvidia::Fails, Nvidia::CantSay] {
+        assert_eq!(its.gpus(answer), none);
+    }
+}
+
+#[test]
 fn a_name_thats_empty_isnt_a_name() {
     let its = with_an_amd_chip();
     its.has("proc/cpuinfo", "model name\t:  \n");
