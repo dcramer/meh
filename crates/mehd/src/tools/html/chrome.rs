@@ -16,7 +16,7 @@ use std::{
     path::{Path, PathBuf},
     process::Stdio,
     sync::LazyLock,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
@@ -37,7 +37,7 @@ const MOST_SAID: usize = 20;
 const LONGEST_SAID: usize = 300;
 const ERRORS: &str = "errors";
 const STOPPED: &str = "Chrome stopped before the page was drawn";
-const OPTIONS: [&str; 12] = [
+const OPTIONS: [&str; 13] = [
     "--headless",
     "--remote-debugging-pipe",
     "--no-first-run",
@@ -46,6 +46,7 @@ const OPTIONS: [&str; 12] = [
     "--disable-component-update",
     "--disable-default-apps",
     "--disable-extensions",
+    "--disable-features=MacAppCodeSignClone",
     "--disable-sync",
     "--hide-scrollbars",
     "--password-store=basic",
@@ -86,10 +87,10 @@ pub struct Drawn {
 impl Page {
     pub async fn draw(&self) -> problem::Result<Drawn> {
         let program = installed().await.ok_or_else(no_chrome)?;
-        self.draw_with(&program).await
+        self.draw_with(&program, DRAWS_WITHIN).await
     }
 
-    async fn draw_with(&self, program: &Path) -> problem::Result<Drawn> {
+    async fn draw_with(&self, program: &Path, within: Duration) -> problem::Result<Drawn> {
         let _turn = DRAWING.acquire().await.map_err(say)?;
         let scratch = Scratch::new().map_err(say)?;
         let errors = File::create(scratch.join(ERRORS)).map_err(say)?;
@@ -108,23 +109,29 @@ impl Page {
             .map_err(say)?;
         let (output, input) = pipes(&mut child)?;
         let process = Process::new(child);
-        let chrome = Chrome {
+        let mut chrome = Chrome {
             input,
             output: BufReader::new(output),
             last: 0,
+            started_in: None,
+            waits_for: "Chrome to get ready",
             session: None,
             page: self.answer(),
             is_loaded: false,
             said: vec![],
         };
-        let drawn = timeout(DRAWS_WITHIN, chrome.draw(self)).await;
-        process.end().await;
-        let late = || format!("the page wasn't drawn within {} s", DRAWS_WITHIN.as_secs());
-        let drawn = drawn.map_err(|_| late())?;
-        Ok(drawn.map_err(|why| match last_words(&scratch) {
-            Some(said) if why == STOPPED => format!("{why}: {said}"),
-            _ => why,
-        })?)
+        let drawn = timeout(within, chrome.draw(self)).await;
+        process.kill().await;
+        let why = match drawn {
+            Ok(Ok(drawn)) => return Ok(drawn),
+            Ok(Err(why)) if why != STOPPED => return Err(why.into()),
+            Ok(Err(why)) => why,
+            Err(_) => late(within, chrome.started_in, chrome.waits_for),
+        };
+        Err(match last_words(&scratch) {
+            Some(said) => format!("{why}. The last error Chrome wrote: {said}").into(),
+            None => why.into(),
+        })
     }
 
     fn look(&self) -> &Value {
@@ -160,6 +167,17 @@ async fn installed() -> Option<PathBuf> {
     programs::places(&BROWSERS, &path).into_values().next()
 }
 
+fn late(within: Duration, started_in: Option<Duration>, waits_for: &str) -> String {
+    let within = within.as_secs();
+    let Some(started_in) = started_in else {
+        return format!("Chrome didn't start within {within} s");
+    };
+    format!(
+        "the page wasn't drawn within {within} s. Chrome took {:.1} s to start, and was still waiting for {waits_for}",
+        started_in.as_secs_f32()
+    )
+}
+
 fn last_words(scratch: &Path) -> Option<String> {
     let said = std::fs::read(scratch.join(ERRORS)).ok()?;
     let said = String::from_utf8_lossy(&said);
@@ -171,6 +189,8 @@ struct Chrome {
     input: ChildStdin,
     output: BufReader<ChildStdout>,
     last: u64,
+    started_in: Option<Duration>,
+    waits_for: &'static str,
     session: Option<String>,
     page: Value,
     is_loaded: bool,
@@ -178,9 +198,11 @@ struct Chrome {
 }
 
 impl Chrome {
-    async fn draw(mut self, page: &Page) -> Result<Drawn, String> {
+    async fn draw(&mut self, page: &Page) -> Result<Drawn, String> {
+        let begun = Instant::now();
         let blank = json!({"url": "about:blank"});
         let target = self.ask("Target.createTarget", blank).await?["targetId"].take();
+        self.started_in = Some(begun.elapsed());
         let attach = json!({"targetId": target, "flatten": true});
         let attached = self.ask("Target.attachToTarget", attach).await?;
         self.session = attached["sessionId"].as_str().map(str::to_owned);
@@ -194,6 +216,7 @@ impl Chrome {
         let media = json!({"features": [{"name": "prefers-color-scheme", "value": scheme}]});
         self.ask("Emulation.setEmulatedMedia", media).await?;
         self.resize(page.width, FIRST_HEIGHT).await?;
+        self.waits_for = "the page to load";
         let mut address = url::Url::parse(ADDRESS).map_err(say)?;
         address.set_fragment(Some(&encoded(&look.to_string())));
         let opened = self
@@ -205,15 +228,19 @@ impl Chrome {
         while !self.is_loaded {
             self.hear().await?;
         }
+        self.waits_for = "its fonts and its first frame";
         let card = &look["colours"]["raise"];
         self.evaluate(&format!("({ON_ITS_CARD})({card})")).await?;
         self.evaluate(IS_DRAWN).await?;
+        self.waits_for = "its size";
         let size = self.evaluate(SIZE).await?;
         let of = |at: usize| u32::try_from(size[at].as_u64().unwrap_or_default());
         let (content_width, height) = (of(0).map_err(say)?, of(1).map_err(say)?.max(1));
         let pictured = height.min(PICTURE_HEIGHT * MOST_PICTURES);
+        self.waits_for = "a frame at its full height";
         self.resize(page.width, pictured).await?;
         self.evaluate(IS_DRAWN).await?;
+        self.waits_for = "its pictures";
         let mut pictures = vec![];
         for top in (0..pictured).step_by(PICTURE_HEIGHT as usize) {
             let tall = PICTURE_HEIGHT.min(pictured - top);
@@ -228,7 +255,7 @@ impl Chrome {
             content_width,
             pictured,
             pictures,
-            said: self.said,
+            said: std::mem::take(&mut self.said),
         })
     }
 
@@ -378,7 +405,7 @@ mod tests {
             is_dark: true,
         };
         let program = installed().await?;
-        Some(page.draw_with(&program).await.unwrap())
+        Some(page.draw_with(&program, DRAWS_WITHIN).await.unwrap())
     }
 
     #[tokio::test]
@@ -460,7 +487,24 @@ mod tests {
             width: 700,
             is_dark: true,
         };
-        let why = page.draw_with(&program).await.err().unwrap();
+        let why = page.draw_with(&program, DRAWS_WITHIN).await.err().unwrap();
         assert!(why.to_string().contains("no room to draw"), "{why}");
+        std::fs::write(&program, "#!/bin/sh\nexec sleep 60\n").unwrap();
+        let why = page
+            .draw_with(&program, Duration::ZERO)
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(why.to_string(), "Chrome didn't start within 0 s");
+    }
+
+    #[test]
+    fn a_page_that_took_too_long_says_where_it_got_to() {
+        let started_in = Some(Duration::from_millis(17_240));
+        assert_eq!(
+            late(DRAWS_WITHIN, started_in, "the page to load"),
+            "the page wasn't drawn within 20 s. Chrome took 17.2 s to start, and was still waiting for \
+             the page to load"
+        );
     }
 }

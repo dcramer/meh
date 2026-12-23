@@ -9,6 +9,9 @@ command = { command-line = "scripts/group-for-tests.sh", relative-to = "workspac
 [scripts.wrapper.one-test]
 command = { command-line = "scripts/one-test.sh 2000 20", relative-to = "workspace-root" }
 
+[test-groups]
+chrome = { max-threads = 1 }
+
 [profile.default]
 fail-fast = false
 failure-output = "final"
@@ -24,3 +27,7 @@ run-wrapper = "one-test"
 [[profile.default.overrides]]
 filter = 'binary(all) & test(/^harness::claude::(only|headers|an)_|^harness::hearing::/)'
 threads-required = 4
+
+[[profile.default.overrides]]
+filter = 'test(/^tools::html::chrome::/) | (binary(all) & test(=tools::an_agent_checks_its_page_alone_and_then_shows_it))'
+test-group = 'chrome'

@@ -88,6 +88,16 @@ impl Process {
         }
     }
 
+    pub async fn kill(&self) {
+        let group = self.0.lock().unwrap().take();
+        if let Some(mut group) = group {
+            group.signal(Signal::KILL);
+            let goes_on_without_us =
+                tokio::spawn(async move { timeout(DYING, group.is_over()).await });
+            let _ = goes_on_without_us.await;
+        }
+    }
+
     pub async fn exits(&self) {
         while !self.has_exited() {
             sleep(BETWEEN_LOOKS).await;
@@ -181,6 +191,26 @@ mod tests {
                 assert!(!left.unwrap().status.success(), "{script}");
             }
         }
+    }
+
+    #[tokio::test]
+    async fn a_killed_process_and_what_it_started_get_no_time_to_finish() {
+        let stays = "trap 'echo asked' TERM; echo ready; while :; do sleep 0.1; done";
+        let mut child = tokio::process::Command::new("sh")
+            .args(["-c", &format!("({stays}) & {stays}")])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let (mut out, _stdin) = pipes(&mut child).unwrap();
+        out.read_exact(&mut [0; "ready\nready\n".len()])
+            .await
+            .unwrap();
+        Process::new(child).kill().await;
+        let mut said = String::new();
+        out.read_to_string(&mut said).await.unwrap();
+        assert_eq!(said, "");
     }
 
     #[tokio::test]
