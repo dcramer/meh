@@ -6,6 +6,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 const IMAGE = 'meh-verify';
 const MOST_SECONDS = 3600;
+const SSH_PORTS = [2201, 2202];
 export const running = new Set();
 export const KEPT = join(process.env.XDG_CACHE_HOME ?? join(homedir(), '.cache'), 'meh-dev/verify');
 const here = import.meta.dirname;
@@ -36,6 +37,7 @@ export class Guests {
     this.name = name;
     this.count = 0;
     this.ports = new Map();
+    this.cards = new Map();
     const user = `${process.getuid()}:${statSync('/dev/kvm').gid}`;
     docker(['run', '--detach', '--rm', '--init', '--name', name, '--network', 'none', '--cap-drop', 'ALL',
       '--security-opt', 'no-new-privileges', '--device', '/dev/kvm', '--user', user, '--env', 'HOME=/tmp',
@@ -80,9 +82,10 @@ export class Guests {
 
   boot(guest, { image = 'linux', memory = '4G', cores = 4 } = {}) {
     const number = (this.count += 1);
-    this.ports.set(guest, 2200 + number);
+    this.ports.set(guest, SSH_PORTS[number - 1]);
     const disk = `file=/tmp/run/${guest}.qcow2,cache=unsafe`;
-    const card = `netdev=card,mac=52:54:00:12:34:5${number}`;
+    this.cards.set(guest, `52:54:00:12:34:5${number}`);
+    const card = `netdev=card,mac=${this.cards.get(guest)}`;
     this.inside('qemu-img', 'create', '-q', '-f', 'qcow2', '-F', 'qcow2', '-b', `/kept/${image}.qcow2`, `/tmp/run/${guest}.qcow2`);
     if (image === 'windows') this.inside('cp', '/kept/windows.vars', `/tmp/run/${guest}.vars`);
     const machine = image === 'windows'
@@ -117,6 +120,18 @@ export class Guests {
     }
     const { code, out, wrong } = answer;
     return { ok: code === 0, code, said: `${out}${wrong}`.trim(), out: out.trim() };
+  }
+
+  async finds(guest, seconds) {
+    const end = Date.now() + seconds * 1000;
+    for (;;) {
+      for (const port of SSH_PORTS) {
+        this.ports.set(guest, port);
+        if (this.try(guest, `grep -qx ${this.cards.get(guest)} /sys/class/net/*/address`, { seconds: 10, connects: 3 }).ok) return;
+      }
+      if (Date.now() > end) throw new Error(`${guest} never answered within ${seconds} seconds`);
+      await sleep(1000);
+    }
   }
 
   run(guest, script, options) {

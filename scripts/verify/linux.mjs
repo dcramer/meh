@@ -15,6 +15,7 @@ export class Linux extends Home {
 
   async add(guest) {
     this.guests.boot(guest);
+    await this.guests.finds(guest, 90);
     await this.guests.until(guest, 'pgrep -x gnome-shell', 'its desktop', 90);
     const certificate = this.guests.inside('cat', '/tmp/state/ca.pem');
     this.guests.run(guest, `sudo hostnamectl set-hostname ${guest} && sudo tee /usr/local/share/ca-certificates/verify.crt > /dev/null &&
