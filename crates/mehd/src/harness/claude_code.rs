@@ -111,8 +111,6 @@ fn whose(folder: &Path) -> Value {
     about["oauthAccount"].take()
 }
 
-pub const EXTENSION: &str = include_str!("../../../meh-extensions/extensions/claude/plugin.json");
-
 pub struct OnDevice;
 
 impl super::OnDevice for OnDevice {

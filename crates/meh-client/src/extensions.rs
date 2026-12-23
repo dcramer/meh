@@ -266,9 +266,7 @@ mod tests {
     }
 
     fn ours_of(name: &str) -> Ours {
-        let all = "../meh-extensions/extensions";
-        let manifest = std::fs::read_to_string(format!("{all}/{name}/plugin.json"));
-        ours_in(&manifest.unwrap()).unwrap()
+        ours_in(meh_bundle::manifest(name)).unwrap()
     }
 
     #[test]
@@ -298,8 +296,7 @@ mod tests {
             kept.release = release.map(str::to_owned);
             index.state.extensions.insert(id.to_owned(), kept);
         };
-        let codex = std::fs::read_to_string("../meh-extensions/extensions/codex/plugin.json");
-        keeps("codex", &codex.unwrap(), Some("1.0.0"));
+        keeps("codex", meh_bundle::manifest("codex"), Some("1.0.0"));
         keeps("own:mine", "{}", None);
         keeps("own:web", "{}", Some("1.0.0"));
         assert!(says(&index, "own:mine").contains("for good"));

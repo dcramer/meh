@@ -1,0 +1,13 @@
+[package]
+name = "meh-bundle"
+description = "The extensions that meh brings, packed from the folder extensions"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+meh-proto.workspace = true

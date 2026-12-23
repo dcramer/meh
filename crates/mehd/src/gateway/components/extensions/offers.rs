@@ -1,10 +1,10 @@
-use super::State;
+use super::{State, shipped::comes_with_meh};
 use meh_link::{
     api::extensions::{OfferedExtension, Yours},
     release::Version,
     shared,
 };
-use meh_proto::extension::{CODE, Package, is_experimental, ours_in, own_id};
+use meh_proto::extension::{Package, is_experimental, ours_in, own_id};
 use serde_json::Value;
 
 const RECOMMENDED: [&str; 4] = [
@@ -74,15 +74,9 @@ impl Offer {
 }
 
 pub(super) fn all() -> Vec<Offer> {
-    let all = packages![
-        "android-emulator" ["mcp.json", "server.mjs"],
-        "blender" ["mcp.json", "server.mjs", "view.py"],
-        "browser" ["mcp.json", "server.mjs"],
-        "graph" ["tools.meh/main.ts"],
-        "ios-simulator" ["mcp.json", "server.mjs"],
-    ];
-    let all = all.into_iter();
-    all.map(|package| Offer::of(package).expect("a test reads what's offered"))
+    let all = meh_bundle::names().filter(|name| !comes_with_meh(name));
+    let all = all.map(|name| Offer::of(meh_bundle::package(name)));
+    all.map(|offer| offer.expect("a test reads what's offered"))
         .collect()
 }
 

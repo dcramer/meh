@@ -27,7 +27,6 @@ use tokio::{
 
 const BEFORE: &str = include_str!("../../../../meh-pages/shown.html");
 const LOOKS: &str = include_str!("../../../../meh-pages/looks.json");
-const BROWSER: &str = include_str!("../../../../meh-extensions/extensions/browser/plugin.json");
 const ADDRESS: &str = "http://page.meh.localhost/";
 const DRAWS_WITHIN: Duration = Duration::from_secs(20);
 const AT_ONCE: usize = 2;
@@ -64,8 +63,9 @@ const SIZE: &str = "(() => { const root = document.documentElement; \
     return [root.scrollWidth, Math.ceil(Math.max(root.getBoundingClientRect().height, below))]; })()";
 
 static DRAWING: Semaphore = Semaphore::const_new(AT_ONCE);
-static BROWSERS: LazyLock<Vec<Needed>> =
-    LazyLock::new(|| ours_in(BROWSER).map_or_else(|_| vec![], |ours| ours.programs));
+static BROWSERS: LazyLock<Vec<Needed>> = LazyLock::new(|| {
+    ours_in(meh_bundle::manifest("browser")).map_or_else(|_| vec![], |ours| ours.programs)
+});
 static LOOK: LazyLock<Value> = LazyLock::new(|| serde_json::from_str(LOOKS).unwrap_or_default());
 
 pub struct Page {

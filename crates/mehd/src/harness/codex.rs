@@ -84,8 +84,6 @@ fn through_the_door(whose: &Whose, api: &str, tells: &ToTell<'_>) -> Told {
 
 const ASKS_A_PROVIDER: [(Method, &str); 1] = [(Method::POST, "/responses")];
 
-pub const EXTENSION: &str = include_str!("../../../meh-extensions/extensions/codex/plugin.json");
-
 pub struct OnDevice;
 
 impl super::OnDevice for OnDevice {

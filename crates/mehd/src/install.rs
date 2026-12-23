@@ -1225,7 +1225,7 @@ pub(crate) mod tests {
         #[tokio::test]
         #[ignore = "downloads Pi from GitHub"]
         async fn pi_comes_from_where_its_extension_says() {
-            let manifest = include_str!("../../meh-extensions/extensions/pi/plugin.json");
+            let manifest = meh_bundle::manifest("pi");
             let agent = meh_proto::extension::ours_in(manifest)
                 .unwrap()
                 .agent

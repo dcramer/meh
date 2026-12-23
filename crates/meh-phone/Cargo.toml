@@ -28,5 +28,6 @@ tracing.workspace = true
 jiff = { workspace = true, features = ["tzdb-bundle-always"] }
 
 [dev-dependencies]
+meh-bundle.workspace = true
 meh-telemetry = { workspace = true, features = ["test"] }
 meh-testing.workspace = true

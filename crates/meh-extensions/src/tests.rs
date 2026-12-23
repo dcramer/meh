@@ -1,10 +1,13 @@
 use super::*;
-use meh_proto::ui::{Button, Choice, Does, Point, Row, Share};
+use meh_proto::{
+    extension::CODE,
+    ui::{Button, Choice, Does, Point, Row, Share},
+};
 use serde_json::json;
 use std::{
     cell::RefCell,
     fs,
-    path::{Path, PathBuf},
+    path::Path,
     sync::Mutex,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
@@ -449,9 +452,7 @@ fn boxes(view: View) -> Vec<(ThreadId, Option<String>)> {
 }
 
 fn graph() -> Extension {
-    let manifest = include_str!("../extensions/graph/plugin.json");
-    let code = include_str!("../extensions/graph/tools.meh/main.ts");
-    Extension::own(&Package::new(manifest, code)).unwrap()
+    Extension::own(&meh_bundle::package("graph")).unwrap()
 }
 
 #[tokio::test]
@@ -962,31 +963,31 @@ fn the_specs_server_is_the_one_our_browser_brings() {
     let its = its.filter_map(|rest| rest.split("```").next());
     let its: Vec<_> = its.filter(|it| it.contains("mcpServers")).collect();
     let [shown] = its[..] else { panic!("{its:?}") };
-    let browser = extension::Server::read(include_str!("../extensions/browser/mcp.json"));
-    assert_eq!(extension::Server::read(shown), browser);
+    let browser = meh_bundle::package("browser").server();
+    assert_eq!(extension::Server::read(shown).map(Some), browser);
 }
 
 #[test]
 fn all_that_meh_ships_and_every_example_can_be_kept() {
-    let all = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let read = |file: PathBuf| fs::read_to_string(file).ok();
-    let folders = ["extensions", "examples"].map(|its| fs::read_dir(all.join(its)).unwrap());
-    let folders = folders.into_iter().flatten().map(|it| it.unwrap().path());
-    let kept = folders.map(|folder| {
-        let manifest = read(folder.join(extension::MANIFEST)).unwrap();
-        let mut package = Package::new(manifest, read(folder.join(CODE)).unwrap_or_default());
-        if let Some(servers) = read(folder.join(extension::SERVERS)) {
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let examples = fs::read_dir(examples).unwrap().map(|folder| {
+        let folder = folder.unwrap().path();
+        let read = |file| fs::read_to_string(folder.join(file)).unwrap();
+        let mut package = Package::new(read(extension::MANIFEST), read(CODE));
+        if folder.join(extension::SERVERS).exists() {
+            let servers = read(extension::SERVERS);
             let its = extension::Server::read(&servers).unwrap();
-            package
-                .files
-                .insert(extension::SERVERS.to_owned(), servers.into());
-            for file in its.program().iter().flat_map(|its| its.files()) {
-                let its = read(folder.join(file)).unwrap();
-                package.files.insert(file.to_owned(), its.into());
-            }
+            let program = its.program();
+            let files = program.iter().flat_map(|its| its.files());
+            let files = files.map(|file| (file.to_owned(), read(file).into()));
+            package.files = files.collect();
+            let servers = (extension::SERVERS.to_owned(), servers.into());
+            package.files.extend([servers]);
         }
-        Extension::own(&package).unwrap().id
+        package
     });
+    let all = meh_bundle::names().map(meh_bundle::package).chain(examples);
+    let kept = all.map(|package| Extension::own(&package).unwrap().id);
     let mut kept: Vec<_> = kept.collect();
     kept.sort();
     assert_eq!(
@@ -1423,13 +1424,7 @@ async fn one_thats_only_being_tried_has_no_settings() {
 const ORGANIZATIONS: &str = "https://sentry.io/api/0/organizations/";
 
 fn sentry() -> Extension {
-    let mut package = Package::new(
-        include_str!("../extensions/sentry/plugin.json"),
-        include_str!("../extensions/sentry/tools.meh/main.ts"),
-    );
-    let servers = include_str!("../extensions/sentry/mcp.json").into();
-    package.files.insert("mcp.json".to_owned(), servers);
-    Extension::read(&package).unwrap()
+    Extension::read(&meh_bundle::package("sentry")).unwrap()
 }
 
 fn teams_of(region: &str, slug: &str) -> String {

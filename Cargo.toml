@@ -2,7 +2,7 @@
 resolver = "3"
 members = ["crates/*"]
 exclude = ["crates/meh-extensions/engine"]
-default-members = ["crates/meh-client", "crates/meh-desktop", "crates/meh-extensions", "crates/meh-link", "crates/meh-proto", "crates/meh-screens", "crates/meh-telemetry", "crates/meh-testing", "crates/meh-thread", "crates/meh-version", "crates/meh-video", "crates/mehd"]
+default-members = ["crates/meh-bundle", "crates/meh-client", "crates/meh-desktop", "crates/meh-extensions", "crates/meh-link", "crates/meh-proto", "crates/meh-screens", "crates/meh-telemetry", "crates/meh-testing", "crates/meh-thread", "crates/meh-version", "crates/meh-video", "crates/mehd"]
 
 [workspace.package]
 version = "0.1.1"
@@ -45,6 +45,7 @@ opt-level = 3
 debug = true
 
 [workspace.dependencies]
+meh-bundle = { path = "crates/meh-bundle" }
 meh-extensions = { path = "crates/meh-extensions" }
 meh-link = { path = "crates/meh-link" }
 meh-mac-room = { path = "crates/meh-mac-room" }

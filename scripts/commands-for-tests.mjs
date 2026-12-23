@@ -10,7 +10,7 @@ const here = resolve(root, 'agents/commands');
 const system = `${process.platform}-${process.arch}`;
 
 const programsOf = (extension) => {
-  const manifest = readFileSync(resolve(root, `crates/meh-extensions/extensions/${extension}/plugin.json`), 'utf8');
+  const manifest = readFileSync(resolve(root, `extensions/${extension}/plugin.json`), 'utf8');
   const { commands = {}, agent } = JSON.parse(manifest).extensions['tools.meh'];
   return [...Object.entries(commands), ...(agent ? [[extension, { ...agent, isWhole: true }]] : [])];
 };

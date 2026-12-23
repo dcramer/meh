@@ -112,7 +112,7 @@ const tests = () => {
     NODE_TEST_CONTEXT: "",
     PRETEND_FOLDER: folder,
   };
-  const command = [join(import.meta.dirname, "server.mjs"), join(import.meta.dirname, "view.py")];
+  const command = [join(import.meta.dirname, "..", "server.mjs"), join(import.meta.dirname, "..", "view.py")];
   const log = () => (existsSync(join(folder, "log")) ? readFileSync(join(folder, "log"), "utf8").trim().split("\n") : []);
 
   before(async () => {

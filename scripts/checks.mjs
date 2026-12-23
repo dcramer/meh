@@ -2,7 +2,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, resolve } from 'node:path';
+import { dirname, relative, resolve } from 'node:path';
 import { CHROME } from '../web/conversation/test/browser/installed.ts';
 import { some, watched, whatIsnt, whatsStaged } from './staged.mjs';
 
@@ -12,6 +12,7 @@ const PAGES = 'meh-pages';
 
 const BUILT_INTO_NOTHING = [
   /^(\.agents|\.claude|\.githooks|\.github|brand|docs|ios|rules|web\/site)\//,
+  /^extensions\/[^/]+\/test\//,
   /^scripts\/(?!agents-for-tests|commands-for-tests|checks|keep-log|room-for-tests|group-for-tests|one-test|staged)/,
   /^[^/]+\.md$/,
   /^(\.gitignore|LICENSE|deny\.toml|sgconfig\.yml)$/,
@@ -21,7 +22,8 @@ const ALSO_READ_BY = [
   { files: /^web\/conversation\//, crates: [APP, PAGES], browser: true },
   { files: /^web\/conversation\/(src\/proto\.ts|src\/pr-status\.ts|src\/column\.css|src\/corners\.css|dev\/looks\.ts|test\/from-rust\.ts)$/, crates: ['meh-client'] },
   { files: /^scripts\/(pages\.sh|packages\.sh|packages-to-install\.mjs)$/, crates: [PAGES] },
-  { files: /^crates\/meh-extensions\/(meh\.d\.ts|starter\/|extensions\/)/, crates: ['mehd', 'meh-app', 'meh-client', 'meh-phone'] },
+  { files: /^crates\/meh-extensions\/(meh\.d\.ts|starter\/)/, crates: ['mehd'] },
+  { files: /^extensions\/[^/]+\/(?!test\/)/, crates: ['meh-bundle'] },
   { files: /^crates\/meh-pages\/(shown\.html|looks\.json)$/, crates: ['mehd', 'meh-client'] },
   { files: /^crates\/meh-link\/src\/api\//, crates: ['mehd'] },
   { files: /^crates\/meh-app\/assets\/licenses\.json$/, crates: ['meh-desktop'] },
@@ -54,9 +56,31 @@ const TOUCHES_A_HARNESS = [
   /^crates\/mehd\/src\/(adapter|harness|install|mcp|processes|rpc|worker\/actor\/(asking|cut_off|handing|resting|starting_over))(\.rs$|\/)/,
   /^crates\/mehd\/src\/(commands|streamed|cli\/commanded|desk\/commands|gateway\/components\/connectors\/door)(\.rs$|\/)/,
   /^crates\/mehd\/tests\/all\/(adapted|harness|gateway\/(sentry|github|commanding))(\.rs$|\/)/,
-  /^crates\/meh-extensions\/extensions\/((sentry|github)\/plugin\.json$|pi\/)/,
+  /^extensions\/((sentry|github)\/plugin\.json$|pi\/)/,
 ];
 export const touchesAHarness = (changes) => !changes || changes.some((file) => TOUCHES_A_HARNESS.some((files) => files.test(file)));
+
+export const testsOf = (extension) => {
+  const folder = resolve(root, 'extensions', extension, 'test');
+  return existsSync(folder) ? readdirSync(folder).map((name) => resolve(folder, name)) : [];
+};
+function readBy(file, found = new Set()) {
+  for (const [, path] of readFileSync(file, 'utf8').matchAll(/['"](\.{1,2}\/[^'"\s]+)['"]/g)) {
+    const read = resolve(dirname(file), path);
+    if (found.has(read)) continue;
+    found.add(read);
+    if (/\.(mjs|js|ts)$/.test(read) && existsSync(read)) readBy(read, found);
+  }
+  return found;
+}
+
+export function extensionsToTest(changes, harnesses) {
+  const isTouched = (name) => {
+    const reads = testsOf(name).flatMap((test) => [...readBy(test)].map((file) => relative(root, file)));
+    return changes.some((file) => file.startsWith(`extensions/${name}/`) || reads.includes(file)) || (harnesses && reads.some((file) => file.startsWith('agents/')));
+  };
+  return readdirSync(resolve(root, 'extensions')).filter((name) => testsOf(name).length && (!changes || isTouched(name)));
+}
 
 export const cratesHere = () => readdirSync(resolve(root, 'crates'));
 
@@ -139,10 +163,15 @@ const quickChecks = () => [
   run('extension types', ['web/conversation/node_modules/.bin/tsc', '-p', 'crates/meh-extensions']),
   run('conversation', ['npm', '--prefix', 'web/conversation', 'test']),
   run('site', ['npm', '--prefix', 'web/site', 'test']),
-  run('the Sentry extension', ['node', '--test', 'crates/meh-extensions/extensions/sentry/main.test.mjs']),
   run('scripts', ['node', '--test', 'scripts/**/*.test.mjs', 'agents/claude.test.mjs']),
   run('licenses', ['node', 'scripts/licenses/licenses.mjs', '--check']),
 ];
+
+async function testExtension(name) {
+  const said = await run(`the extension ${name}`, ['node', '--test', `extensions/${name}/test/*.test.mjs`]);
+  const [, skipped] = said.match(/^\S+ skipped ([1-9]\d*)$/m) ?? [];
+  if (skipped) console.log(`skipped ${skipped} of the tests of ${name}, which need a program that isn't here`);
+}
 
 const succeeds = (program, ...args) => {
   try {
@@ -206,12 +235,7 @@ async function check(changes, isStillThat = () => {}) {
   const which = andWhatUsesThem(crates);
   const chosen = harnesses ? ['--run-ignored', 'all', '-E', `(${which}) - test(${COSTS_OR_MEASURES})`] : ['-E', which];
   const tests = crates.size ? [run('Rust tests', [...NEXTEST, ...chosen])] : [];
-  if (crates.has('meh-extensions') && has('google-chrome')) tests.push(run('the browser extension', ['node', '--test', 'crates/meh-extensions/extensions/browser/server.test.mjs']));
-  if (harnesses) tests.push(run("Pi's adapter", ['node', '--test', 'crates/meh-extensions/extensions/pi/adapter.test.mjs']));
-  if (crates.has('meh-extensions')) tests.push(run('the Blender extension', ['node', '--test', 'crates/meh-extensions/extensions/blender/server.test.mjs']));
-  if (crates.has('meh-extensions') && has('blender')) tests.push(run('Blender itself', ['node', '--test', 'crates/meh-extensions/extensions/blender/view.test.mjs']));
-  if (crates.has('meh-extensions')) tests.push(run('the Android emulator extension', ['node', '--test', 'crates/meh-extensions/extensions/android-emulator/server.test.mjs']));
-  if (crates.has('meh-extensions')) tests.push(run('the iOS simulator extension', ['node', '--test', 'crates/meh-extensions/extensions/ios-simulator/server.test.mjs']));
+  for (const name of extensionsToTest(changes, harnesses)) tests.push(testExtension(name));
   if (browser && has(CHROME)) tests.push(run('conversation in a browser', ['npm', '--prefix', 'web/conversation', 'run', 'test:browser']));
   else if (browser) console.log('skipped the browser tests, which need Chrome. CHROME can say where it is');
   await together(tests);

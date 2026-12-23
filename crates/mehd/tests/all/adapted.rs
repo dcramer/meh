@@ -765,8 +765,11 @@ async fn a_small_agent_does_all_that_meh_asks_of_one() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs scripts/agents-for-tests.sh"]
 async fn pi_does_all_that_meh_asks_of_an_agent() {
-    let shipped = Path::new(env!("CARGO_MANIFEST_DIR")).join("../meh-extensions/extensions");
-    let adapter = shipped.join("pi/adapter.mjs");
+    let shipped = meh_testing::Folder::new();
+    for (name, text) in meh_bundle::package("pi").files {
+        std::fs::write(shipped.join(name), &*text).unwrap();
+    }
+    let adapter = shipped.join("adapter.mjs");
     let fetched = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../agents/commands/pi");
     let program = fetched.canonicalize().unwrap();
     Agent { adapter, program }.passes().await;

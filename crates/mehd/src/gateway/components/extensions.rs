@@ -1,25 +1,3 @@
-macro_rules! packages {
-    ($($folder:literal [$($file:literal),*]),* $(,)?) => {
-        [$({
-            let mut package = Package::new(from!($folder, "plugin.json"), "");
-            $(package.files.insert($file.to_owned(), from!($folder, $file).into());)*
-            package.code = package.files.remove(CODE).unwrap_or_default();
-            package
-        }),*]
-    };
-}
-
-macro_rules! from {
-    ($folder:literal, $file:literal) => {
-        include_str!(concat!(
-            "../../../../../meh-extensions/extensions/",
-            $folder,
-            "/",
-            $file
-        ))
-    };
-}
-
 mod keeping;
 mod newer_commands;
 mod offers;

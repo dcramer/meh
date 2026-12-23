@@ -5718,6 +5718,7 @@ dependencies = [
  "gtk",
  "image",
  "ksni",
+ "meh-bundle",
  "meh-client",
  "meh-desktop",
  "meh-extensions",
@@ -5752,6 +5753,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "meh-bundle"
+version = "0.1.1"
+dependencies = [
+ "meh-proto",
+]
+
+[[package]]
 name = "meh-client"
 version = "0.1.1"
 dependencies = [
@@ -5759,6 +5767,7 @@ dependencies = [
  "base64 0.23.1",
  "flate2",
  "futures-core",
+ "meh-bundle",
  "meh-link",
  "meh-pages",
  "meh-proto",
@@ -5800,6 +5809,7 @@ dependencies = [
 name = "meh-extensions"
 version = "0.1.1"
 dependencies = [
+ "meh-bundle",
  "meh-link",
  "meh-proto",
  "rand 0.10.5",
@@ -5866,6 +5876,7 @@ version = "0.1.1"
 dependencies = [
  "base64 0.23.1",
  "jiff 1.1.1",
+ "meh-bundle",
  "meh-client",
  "meh-link",
  "meh-pages",
@@ -5997,6 +6008,7 @@ dependencies = [
  "landlock",
  "libc",
  "mdns-sd",
+ "meh-bundle",
  "meh-client",
  "meh-extensions",
  "meh-link",

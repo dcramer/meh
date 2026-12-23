@@ -65,7 +65,7 @@ const pretendTools = (endpoint) => {
 };
 
 const programs = () => {
-  const { extensions } = JSON.parse(readFileSync(join(import.meta.dirname, "plugin.json"), "utf8"));
+  const { extensions } = JSON.parse(readFileSync(join(import.meta.dirname, "..", "plugin.json"), "utf8"));
   const [{ program, app }] = extensions["tools.meh"].programs;
   const inPath = program.flatMap((name) => process.env.PATH.split(delimiter).map((folder) => join(folder, name)));
   const apps = app.map((name) => `/Applications/${name}.app/Contents/MacOS/${name}`);
@@ -90,7 +90,7 @@ const tests = () => {
     const listening = createServer();
     await new Promise((done) => listening.listen(join(folder, "screen"), done));
     const connected = new Promise((done) => listening.once("connection", done));
-    server = spawn(process.execPath, [join(import.meta.dirname, "server.mjs"), process.execPath, import.meta.filename, "tools"], {
+    server = spawn(process.execPath, [join(import.meta.dirname, "..", "server.mjs"), process.execPath, import.meta.filename, "tools"], {
       env: { ...process.env, npm_config_registry: "http://127.0.0.1:1/", NODE_TEST_CONTEXT: "", PLUGIN_DATA: folder, MEH_SCREEN: join(folder, "screen"), MEH_PROGRAMS: programs() },
       stdio: ["pipe", "pipe", "inherit"],
     });
@@ -364,4 +364,5 @@ const tests = () => {
 };
 
 if (process.argv[2] === "tools") pretendTools(process.argv[process.argv.indexOf("--cdp-endpoint") + 1]);
+else if (programs() === "{}") test("all of it", { skip: "needs a browser" });
 else tests();

@@ -1006,14 +1006,8 @@ mod tests {
         };
         let mut state = State::default();
         state.extensions.extend([
-            kept(
-                "pi",
-                include_str!("../../../meh-extensions/extensions/pi/plugin.json"),
-            ),
-            kept(
-                "openrouter",
-                include_str!("../../../meh-extensions/extensions/openrouter/plugin.json"),
-            ),
+            kept("pi", meh_bundle::manifest("pi")),
+            kept("openrouter", meh_bundle::manifest("openrouter")),
         ]);
         let (key, ids) = (KeyId::made_at(1), [1, 2].map(ProfileId::made_at));
         let its = [Harness::Codex, pi].map(|harness| Profile {

@@ -99,7 +99,8 @@ device becomes a gateway. With `--join`, it joins the one on this computer.
 | [`ios`](ios), [`android`](android), [`crates/meh-phone`](crates/meh-phone) | The mobile apps, and the Rust they share |
 | [`crates/meh-client`](crates/meh-client) | What all the apps share |
 | [`crates/meh-proto`](crates/meh-proto), [`crates/meh-link`](crates/meh-link) | What the apps and mehd say to each other |
-| [`crates/meh-extensions`](crates/meh-extensions) | Extensions, and what runs them |
+| [`extensions`](extensions) | The extensions that meh brings, each in a folder of its own |
+| [`crates/meh-extensions`](crates/meh-extensions) | What runs extensions |
 | [`web/conversation`](web/conversation) | The conversation, a web page inside every app |
 | [`web/site`](web/site) | [meh.tools](https://meh.tools) and its docs |
 

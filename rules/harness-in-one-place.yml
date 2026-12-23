@@ -31,6 +31,7 @@ message: >-
   meh-proto/src/profile.rs or meh-client/src/harness.rs. Ask through those, so a new agent only has to be described there.
 files: ['crates/*/src/**']
 ignores:
+  - 'crates/meh-bundle/src/lib.rs'
   - 'crates/meh-proto/src/profile.rs'
   - 'crates/meh-client/src/harness.rs'
   - 'crates/mehd/src/harness/**'

@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { test } from "node:test";
 
-const MEH = new URL("../../engine/src/meh.js", import.meta.url).href;
+const MEH = new URL("../../../crates/meh-extensions/engine/src/meh.js", import.meta.url).href;
 registerHooks({ resolve: (name, about, next) => (name === "meh" ? { url: MEH, format: "module", shortCircuit: true } : next(name, about)) });
 
-const { compare, default: sentry, RESPONSES, RUNS } = await import("./tools.meh/main.ts");
-const { reads } = await import("../../../../scripts/look/sentrys_api.mjs");
+const { compare, default: sentry, RESPONSES, RUNS } = await import("../tools.meh/main.ts");
+const { reads } = await import("../../../scripts/look/sentrys_api.mjs");
 
 const DAYS = 29;
 const LATELY = 22;

@@ -495,11 +495,9 @@ mod tests {
 
     #[test]
     fn the_phone_draws_the_buttons_of_every_extension_we_ship() {
-        let all = Path::new(env!("CARGO_MANIFEST_DIR")).join("../meh-extensions/extensions");
-        let programs = std::fs::read_dir(all).expect("the extensions");
-        let programs = programs.filter_map(|its| {
-            let its = its.expect("an extension").path().join("server.mjs");
-            std::fs::read_to_string(its).ok()
+        let programs = meh_bundle::names().filter_map(|name| {
+            let mut package = meh_bundle::package(name);
+            package.files.remove("server.mjs")
         });
         let mut drawn = 0;
         for program in programs {

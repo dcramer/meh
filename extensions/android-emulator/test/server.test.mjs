@@ -308,7 +308,7 @@ const tests = () => {
     MEH_SCREEN: join(folder, "screen"),
     MEH_WORKTREE_NAME: "fix-login",
   };
-  const server = join(import.meta.dirname, "server.mjs");
+  const server = join(import.meta.dirname, "..", "server.mjs");
   let screen;
   let running;
   let last = 0;

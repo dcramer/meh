@@ -140,7 +140,7 @@ const startSecond = (mehd) => run(mehd, [], second, secondPid, 'second');
 function deletePhones() {
   const data = join(home, '.meh/extensions/data');
   if (!fs.existsSync(data)) return;
-  const server = join(repo, 'crates/meh-extensions/extensions/ios-simulator/server.mjs');
+  const server = join(repo, 'extensions/ios-simulator/server.mjs');
   const all = fs.readdirSync(data).map((thread) => join(data, thread, 'ios-simulator'));
   for (const its of all.filter((its) => fs.existsSync(join(its, 'phones.json')))) {
     execFileSync(process.execPath, [server], { env: { ...process.env, PLUGIN_DATA: its, MEH_CACHE: base, MEH_CLEAN_UP: '1' }, stdio: ['ignore', 'ignore', 'inherit'] });

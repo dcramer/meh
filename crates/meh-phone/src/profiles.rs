@@ -319,7 +319,7 @@ fn remove_summary(index: &Index, id: ProfileId, profile: &Profile) -> String {
 mod tests {
     use super::*;
     use meh_link::{api::WorkerInfo, keys::DeviceKey, shared::Device};
-    use meh_proto::extension::{Kept, Package};
+    use meh_proto::extension::Kept;
     use std::collections::BTreeSet;
 
     #[test]
@@ -485,10 +485,8 @@ mod tests {
 
     #[test]
     fn an_added_agent_has_no_page_or_key_of_its_own() {
-        let manifest = include_str!("../../meh-extensions/extensions/pi/plugin.json");
-        let package = Package::new(manifest.to_owned(), "");
         let mut state = State::default();
-        let kept = Kept::without_files(&package);
+        let kept = Kept::without_files(&meh_bundle::package("pi"));
         state.extensions.insert("pi".to_owned(), kept);
         let agents = agent_choices(&state);
         let pi = agents.iter().find(|its| its["harness"] == "pi").unwrap();

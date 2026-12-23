@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import test from 'node:test';
-import { andWhatUsesThem, changedBy, cratesHere, inTree, LINT, linksForAMac, touchesAHarness, whatAMacLinks } from './checks.mjs';
+import { andWhatUsesThem, changedBy, cratesHere, extensionsToTest, inTree, LINT, linksForAMac, touchesAHarness, whatAMacLinks } from './checks.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const crates = cratesHere();
@@ -92,11 +92,42 @@ test('mehd is linked for a Mac again only when what it links differs, whichever 
 });
 
 test('the real agents run when what meh does with them changes, or nobody says what did', () => {
-  for (const file of ['agents/claude.mjs', 'crates/mehd/src/adapter.rs', 'crates/mehd/src/adapter/agents.rs', 'crates/mehd/src/harness/codex.rs', 'crates/mehd/src/worker/actor/asking.rs', 'crates/mehd/src/worker/actor/resting.rs', 'crates/mehd/tests/all/harness/mind.rs', 'crates/mehd/tests/all/adapted.rs', 'crates/meh-extensions/extensions/pi/session.mjs']) {
+  for (const file of ['agents/claude.mjs', 'crates/mehd/src/adapter.rs', 'crates/mehd/src/adapter/agents.rs', 'crates/mehd/src/harness/codex.rs', 'crates/mehd/src/worker/actor/asking.rs', 'crates/mehd/src/worker/actor/resting.rs', 'crates/mehd/tests/all/harness/mind.rs', 'crates/mehd/tests/all/adapted.rs', 'extensions/pi/session.mjs']) {
     assert.ok(existsSync(join(root, file)) && touchesAHarness(['README.md', file]), file);
   }
   assert.ok(touchesAHarness(undefined));
   assert.ok(!touchesAHarness(['crates/mehd/src/gateway.rs', 'crates/mehd/src/worker/actor.rs', 'crates/mehd/tests/all/moving.rs', 'web/conversation/src/turns.ts']));
+});
+
+test('an extension is packed again when it changes, and tested when it or what its tests read does', () => {
+  assert.deepEqual(tested('extensions/browser/server.mjs'), ['meh-bundle']);
+  assert.deepEqual(tested('extensions/browser/test/server.test.mjs'), []);
+  assert.deepEqual(extensionsToTest(['extensions/browser/test/server.test.mjs', 'extensions/graph/plugin.json'], false), ['browser']);
+  assert.deepEqual(extensionsToTest(['crates/meh-extensions/engine/src/meh.js'], false), ['sentry']);
+  assert.deepEqual(extensionsToTest(['scripts/look/sentrys_spans.mjs'], false), ['sentry'], 'also what those read');
+  assert.deepEqual(extensionsToTest(['agents/claude.mjs'], true), ['pi']);
+  assert.ok(extensionsToTest(undefined, false).includes('blender'));
+});
+
+const filesIn = (folder) => readdirSync(join(root, folder), { recursive: true, withFileTypes: true }).filter((file) => file.isFile()).map((file) => relative(root, join(file.parentPath, file.name)));
+
+test('meh reads its extensions only from the bundle, as it would read anybody else\'s', () => {
+  const reads = filesIn('crates').filter((file) => file.endsWith('.rs') && /(\.\.|crates)\/extensions\//.test(readFileSync(join(root, file), 'utf8')));
+  assert.deepEqual(reads, ['crates/meh-bundle/src/lib.rs']);
+});
+
+test('every extension in the repository is one of ours, or an example', () => {
+  const elsewhere = filesIn('crates').filter((file) => /(^|\/)plugin\.json$/.test(file) && !file.startsWith('crates/meh-extensions/examples/'));
+  assert.deepEqual(elsewhere, [], 'ours go in extensions/');
+});
+
+test('an extension uses nothing outside its folder, so it works on its own', () => {
+  for (const file of filesIn('extensions').filter((file) => /\.(mjs|ts)$/.test(file) && !/^extensions\/[^/]+\/test\//.test(file))) {
+    const [, name] = file.split('/');
+    for (const [, path] of readFileSync(join(root, file), 'utf8').matchAll(/(?:from|import\()\s*['"](\.[^'"]+)['"]/g)) {
+      assert.ok(relative(root, resolve(dirname(join(root, file)), path)).startsWith(`extensions/${name}/`), `${file} reads ${path}`);
+    }
+  }
 });
 
 test('the page is tested in a browser and in the app', () => {

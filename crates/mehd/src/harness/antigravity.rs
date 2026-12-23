@@ -34,9 +34,6 @@ const HARNESS: Harness = Harness::Antigravity;
 const FOLDER: &str = ".gemini";
 const ONE_PROCESS_LEAVES_ANOTHERS_THREADS_ALONE: Version = Version::new(1, 5, 28);
 
-pub const EXTENSION: &str =
-    include_str!("../../../meh-extensions/extensions/antigravity/plugin.json");
-
 pub struct OnDevice;
 
 impl OnDeviceTrait for OnDevice {

@@ -1953,14 +1953,13 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_proto::extension::{Kept, Package};
+    use meh_proto::extension::Kept;
     use std::prelude::v1::test;
 
     #[test]
     fn the_pages_of_an_extension_are_there_until_its_removed_also_of_one_in_the_app() {
         let mut index = Index::default();
-        let sentry = std::fs::read_to_string("../meh-extensions/extensions/sentry/plugin.json");
-        let sentry = Kept::without_files(&Package::new(sentry.unwrap(), ""));
+        let sentry = Kept::without_files(&meh_bundle::package("sentry"));
         index.state.extensions.insert("sentry".to_owned(), sentry);
         let id = |id: &str| id.parse::<ExtensionId>().unwrap();
         let sentry_tools = At::ConnectorTools(id("sentry").into());

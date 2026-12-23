@@ -587,9 +587,7 @@ mod tests {
     #[test]
     fn an_offered_agent_or_provider_says_the_same_as_once_you_have_it() {
         let read = |name: &str| {
-            let all = "../meh-extensions/extensions";
-            let manifest = std::fs::read_to_string(format!("{all}/{name}/plugin.json"));
-            let manifest: Value = serde_json::from_str(&manifest.unwrap()).unwrap();
+            let manifest: Value = serde_json::from_str(meh_bundle::manifest(name)).unwrap();
             let its = &manifest["extensions"]["tools.meh"];
             let offer = OfferedExtension {
                 extension: name.to_owned(),

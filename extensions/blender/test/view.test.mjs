@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { createInterface } from "node:readline";
 import { after, before, test } from "node:test";
+
+const skip = !process.env.PATH.split(delimiter).some((folder) => existsSync(join(folder, "blender"))) && "needs Blender";
 
 const PATIENCE_MS = 30_000;
 const SERVER = `
@@ -69,10 +71,11 @@ const about = () => said.findLast((it) => it.about)?.about;
 const pictures = () => said.filter((it) => it.picture && !it.answer).length;
 
 before(async () => {
+  if (skip) return;
   mkdirSync(join(folder, "blender_mcp_addon"));
   writeFileSync(join(folder, "blender_mcp_addon/__init__.py"), "");
   writeFileSync(join(folder, "blender_mcp_addon/mcp_to_blender_server.py"), SERVER);
-  const view = join(import.meta.dirname, "view.py");
+  const view = join(import.meta.dirname, "..", "view.py");
   const how = ["--background", "--factory-startup", "--python-exit-code", "1", "--python", view, "--", folder, port];
   blender = spawn("blender", how, { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], env: { ...process.env, TMPDIR: folder } });
   for (const link of blender.stdio.slice(3)) link.on("error", () => {});
@@ -85,11 +88,11 @@ before(async () => {
 });
 
 after(() => {
-  blender.kill("SIGKILL");
+  blender?.kill("SIGKILL");
   rmSync(folder, { recursive: true, force: true, maxRetries: 10 });
 });
 
-test("whoever watches sees it grow, even halfway through a script", async () => {
+test("whoever watches sees it grow, even halfway through a script", { skip }, async () => {
   assert.deepEqual(await ask("open", { file }), { is_new: true });
   tell({ do: "watch" });
   await until(() => pictures() === 1);
@@ -106,7 +109,7 @@ const nextPicture = async (from) => (await until(() => said.slice(from).find((it
 const BALL = [1164, 116];
 const AWAY = 66;
 
-test("a click finds what's there, also from the side somebody turned to", async () => {
+test("a click finds what's there, also from the side somebody turned to", { skip }, async () => {
   await ask("look", { side: "front" });
   assert.match(await points(640, 250), /^Nose\n.*"Nose" in a\.blend/);
   assert.match(await points(640, 550), /^Body\n/);
@@ -122,7 +125,7 @@ test("a click finds what's there, also from the side somebody turned to", async 
   assert.ok(Math.abs(Math.abs(place.turn[0]) - 35) < 1, JSON.stringify(place));
 });
 
-test("each choice is told before it's drawn, and then looks different", async () => {
+test("each choice is told before it's drawn, and then looks different", { skip }, async () => {
   let last;
   for (const [button, kind, is] of [["follow", "side", "agent"], ["materials", "shading", "materials"], ["solid", "shading", "solid"]]) {
     const before = said.length;
@@ -142,7 +145,7 @@ const followsFrom = async (side) => {
   await until(() => about().side === "agent");
 };
 
-test("the axis ball turns to a side, and all the way around when it's there already", async () => {
+test("the axis ball turns to a side, and all the way around when it's there already", { skip }, async () => {
   await followsFrom("front");
   const [x, y] = BALL;
   const turns = [[x, y - AWAY, "top"], [x, y + AWAY, "front"], [x + AWAY, y, "right"], [x, y, "left"]];
@@ -152,7 +155,7 @@ test("the axis ball turns to a side, and all the way around when it's there alre
   }
 });
 
-test("what you click is outlined until you click beside it", async () => {
+test("what you click is outlined until you click beside it", { skip }, async () => {
   await followsFrom("front");
   const looksAfter = async (x, y) => {
     const before = said.length;
@@ -167,7 +170,7 @@ test("what you click is outlined until you click beside it", async () => {
   assert.deepEqual(await looksAfter(5, 5), ["", plain]);
 });
 
-test("a double-click comes closer to a part, and beside it shows all again", async () => {
+test("a double-click comes closer to a part, and beside it shows all again", { skip }, async () => {
   const far = async () => {
     const { place } = await ask("look", { side: "person" });
     return Math.abs(place.at[1]);
@@ -181,7 +184,7 @@ test("a double-click comes closer to a part, and beside it shows all again", asy
   assert.ok(Math.abs((await far()) - before) < 0.01);
 });
 
-test("what isn't saved is never dropped, and reading changes nothing", async () => {
+test("what isn't saved is never dropped, and reading changes nothing", { skip }, async () => {
   assert.match((await ask("open", { file: join(folder, "b.blend") })).error, /aren't saved/);
   assert.match((await ask("close")).error, /aren't saved/);
   await runs("bpy.ops.wm.save_mainfile()");
@@ -191,7 +194,7 @@ test("what isn't saved is never dropped, and reading changes nothing", async () 
   assert.equal(about().unsaved, false);
 });
 
-test("a file that changed on disk is read again, unless it has changes here", async () => {
+test("a file that changed on disk is read again, unless it has changes here", { skip }, async () => {
   const touches = () => utimesSync(file, new Date(), new Date(statSync(file).mtimeMs + 5000));
   touches();
   assert.match((await runs("pass", false)).note, /was opened again/);
@@ -204,7 +207,7 @@ test("a file that changed on disk is read again, unless it has changes here", as
   assert.match((await runs("pass", false)).note, /Saving now replaces/);
 });
 
-test("it ends without a crash", async () => {
+test("it ends without a crash", { skip }, async () => {
   await runs("bpy.ops.wm.save_mainfile()");
   const isOver = new Promise((done) => blender.once("exit", done));
   await ask("close");

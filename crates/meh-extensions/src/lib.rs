@@ -7,7 +7,7 @@ mod wall;
 use meh_link::shared;
 use meh_proto::{
     event::PullRequest,
-    extension::{self, API, Brings, CODE, Notes, Ours, Package, Program, Service, is_experimental},
+    extension::{self, API, Brings, Notes, Ours, Package, Program, Service, is_experimental},
     folder::Look,
     id::{ProjectId, ThreadId},
     thread::State,
@@ -709,22 +709,7 @@ fn only_shows(drawn: Drawn) -> Result<Drawn, String> {
     }
 }
 
-macro_rules! packages {
-    ($($folder:literal $([$($file:literal),*])?),*) => {
-        [$({
-            let mut package = Package::new(
-                include_str!(concat!("../", $folder, "/plugin.json")),
-                "",
-            );
-            $($(
-                let text = include_str!(concat!("../", $folder, "/", $file)).into();
-                package.files.insert($file.to_owned(), text);
-            )*)?
-            package.code = package.files.remove(CODE).unwrap_or_default();
-            package
-        }),*]
-    };
-}
+pub const IN_THE_APP: [&str; 2] = ["changes", "files"];
 
 pub fn those_on(
     all: impl IntoIterator<Item = Arc<Extension>>,
@@ -740,12 +725,8 @@ pub fn those_on(
 
 pub fn ours() -> &'static [Arc<Extension>] {
     static OURS: LazyLock<Vec<Arc<Extension>>> = LazyLock::new(|| {
-        let read = |package: Package| Extension::read(&package).map(Arc::new);
-        let all = packages![
-            "extensions/changes"["tools.meh/main.ts"],
-            "extensions/files"["tools.meh/main.ts"]
-        ];
-        let all = all.into_iter().map(read);
+        let all = IN_THE_APP.map(meh_bundle::package).into_iter();
+        let all = all.map(|package| Extension::read(&package).map(Arc::new));
         all.collect::<Result<_, _>>().expect("a test reads ours")
     });
     &OURS

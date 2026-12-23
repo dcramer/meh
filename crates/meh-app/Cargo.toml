@@ -42,6 +42,7 @@ wry = "0.58"
 qrcode = { version = "0.15", default-features = false }
 
 [dev-dependencies]
+meh-bundle.workspace = true
 meh-telemetry = { workspace = true, features = ["test"] }
 
 [build-dependencies]

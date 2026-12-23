@@ -45,12 +45,6 @@ pub enum AlsoTakes {
     CloudProject,
 }
 
-pub const EXTENSIONS: [&str; 3] = [
-    claude_code::EXTENSION,
-    codex::EXTENSION,
-    antigravity::EXTENSION,
-];
-
 fn within(folder: &Path, path: &str) -> String {
     match Path::new(path).strip_prefix(folder) {
         Ok(rest) if !rest.as_os_str().is_empty() => rest.display().to_string(),

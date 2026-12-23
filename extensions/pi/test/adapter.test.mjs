@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { eachLine, writeLine } from './lines.mjs';
+import { eachLine, writeLine } from '../lines.mjs';
 
-const program = join(import.meta.dirname, '../../../../agents/commands/pi');
+const program = [join(import.meta.dirname, '../../../agents/commands/pi')].find((path) => existsSync(path));
 const LIMIT = 20_000;
 let folder;
 let service;
@@ -54,7 +54,7 @@ class Adapter {
   goesOn = (go) => go();
 
   constructor(what = 'session') {
-    this.#program = spawn(process.execPath, [join(import.meta.dirname, 'adapter.mjs')], { stdio: ['pipe', 'pipe', 'inherit'], env: { PATH: process.env.PATH, HOME: folder, MEH_FOR: what } });
+    this.#program = spawn(process.execPath, [join(import.meta.dirname, '../adapter.mjs')], { stdio: ['pipe', 'pipe', 'inherit'], env: { PATH: process.env.PATH, HOME: folder, MEH_FOR: what } });
     open.add(this);
     this.gone = new Promise((done) => this.#program.on('exit', done)).then(() => open.delete(this));
     eachLine(this.#program.stdout, (line) => this.#hears(JSON.parse(line)));

@@ -1,10 +1,10 @@
 use super::offers::Offer;
 pub use crate::gateway::shared::sign_ins::App;
-use crate::{
-    gateway::shared::sign_ins::{BuiltIn, WithASecret},
-    harness::EXTENSIONS,
-};
-use meh_proto::extension::{CODE, Kept, Package};
+use crate::gateway::shared::sign_ins::{BuiltIn, WithASecret};
+use meh_extensions::IN_THE_APP;
+use meh_proto::{extension::Kept, profile::Harness};
+
+const PUT_IN: [&str; 4] = ["pi", "github", "sentry", "openrouter"];
 
 const SENTRYS: &str = "MEH_SENTRY_APP";
 const GITHUBS: &str = "MEH_GITHUB_APP";
@@ -48,44 +48,49 @@ fn read(text: &str) -> String {
     }
 }
 
-fn shipped(package: Package, stands_for: &str, client: &str) -> Offer {
-    let manifest = package.manifest.replace(stands_for, client).into();
-    let package = Package {
-        manifest,
-        ..package
+fn shipped(apps: &Apps, name: &str) -> Offer {
+    let mut package = meh_bundle::package(name);
+    let client = match name {
+        "github" => {
+            let app = apps.github.as_ref();
+            Some((GITHUBS, app.map_or("", |app| &*app.id)))
+        }
+        "sentry" => Some((SENTRYS, &*apps.sentry)),
+        _ => None,
     };
+    if let Some((stands_for, client)) = client {
+        package.manifest = package.manifest.replace(stands_for, &read(client)).into();
+    }
     Offer::shipped(package).expect("a test reads what ships")
 }
 
 fn github(apps: &Apps) -> Offer {
-    let [github] = packages!["github"[]];
-    let client = apps.github.as_ref().map_or("", |app| &*app.id);
-    shipped(github, GITHUBS, &read(client))
+    shipped(apps, "github")
 }
 
 pub(super) fn all(apps: &Apps) -> Vec<Offer> {
-    let [sentry] = packages!["sentry"["mcp.json", "tools.meh/main.ts"]];
-    let agents = EXTENSIONS.map(|manifest| Package::new(manifest, ""));
-    let [pi] = packages!["pi"["adapter.mjs", "asked.mjs", "inside.mjs", "lines.mjs", "probe.mjs", "session.mjs", "settings.mjs", "steps.mjs"]];
-    let agents = agents.into_iter().chain([pi]);
-    let agents = agents.map(|package| Offer::shipped(package).expect("a test reads what ships"));
-    let others = [github(apps), shipped(sentry, SENTRYS, &apps.sentry)];
-    let providers = packages!["openrouter"[]]
-        .map(|package| Offer::shipped(package).expect("a test reads what ships"));
-    agents.chain(others).chain(providers).collect()
+    put_in().map(|name| shipped(apps, name)).collect()
+}
+
+fn put_in() -> impl Iterator<Item = &'static str> {
+    Harness::IN_MEH.into_iter().map(Harness::slug).chain(PUT_IN)
 }
 
 pub(super) fn in_the_app() -> Vec<Offer> {
-    let all = packages!["changes"["tools.meh/main.ts"], "files"["tools.meh/main.ts"],];
-    all.map(|package| Offer::shipped(package).expect("a test reads what ships"))
+    IN_THE_APP
+        .map(|name| shipped(&Apps::default(), name))
         .into()
+}
+
+pub(super) fn comes_with_meh(name: &str) -> bool {
+    put_in().chain(IN_THE_APP).any(|its| its == name)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use meh_link::api::extensions::Yours;
-    use meh_proto::{extension::Account, profile::Harness};
+    use meh_proto::extension::Account;
 
     #[test]
     fn a_client_is_filled_in_and_a_build_without_one_still_has_it() {
