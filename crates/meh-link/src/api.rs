@@ -17,6 +17,7 @@ pub mod guide;
 pub mod icons;
 pub mod mcp;
 pub mod members;
+pub mod mismatches;
 pub mod moving;
 pub mod notifications;
 pub mod order;

@@ -1,3 +1,5 @@
+mod mismatched;
+
 use crate::{
     NONE, Named,
     board::Board,
@@ -7,6 +9,7 @@ use crate::{
 };
 use meh_link::api::{
     Index, Threads,
+    mismatches::FoundMismatch,
     notifications::{
         About, FinishedUpdate, Happened, ListNotifications, Notification, NotificationPage,
         Notifications, Updated,
@@ -26,6 +29,7 @@ fn newest() -> ListNotifications {
     ListNotifications {
         after: None,
         limit: Some(PAGE),
+        mismatches: true,
     }
 }
 
@@ -54,8 +58,9 @@ impl Line {
 
     pub fn aloud(&self) -> String {
         if self.thread.is_none() {
-            let said = [&self.title, &self.detail, &self.when].into_iter();
-            let said = said.filter(|said| !said.is_empty()).map(String::as_str);
+            let words = self.words.as_deref().unwrap_or_default();
+            let said = [&*self.title, words, &*self.detail, &*self.when].into_iter();
+            let said = said.filter(|said| !said.is_empty());
             return said.collect::<Vec<_>>().join(", ");
         }
         let state = match self.state {
@@ -258,6 +263,7 @@ pub struct History {
     pages: LiveQueries<ListNotifications>,
     all: Vec<Notification>,
     updates: Vec<FinishedUpdate>,
+    mismatches: Vec<FoundMismatch>,
     besides: Threads,
     newest: Option<Arc<NotificationPage>>,
     paged: BTreeSet<String>,
@@ -318,12 +324,14 @@ impl History {
         }
         let threads = newest.items.iter().map(|is| (is.at_ms, &is.id));
         let updates = newest.updates.iter().map(|is| (is.at_ms, &is.id));
-        let oldest = threads.chain(updates).min();
+        let mismatches = newest.mismatches.iter().map(|is| (is.at_ms, &is.id));
+        let oldest = threads.chain(updates).chain(mismatches).min();
         let joins = oldest.is_some_and(|(_, oldest)| self.paged.contains(oldest));
         let next = self.next.take();
         if !joins {
             self.all.retain(|is| is.read_ms.is_none());
             self.updates.clear();
+            self.mismatches.clear();
             self.paged.clear();
         }
         self.add(&newest);
@@ -373,6 +381,11 @@ impl History {
             self.updates.push(is.clone());
             self.paged.insert(is.id.clone());
         }
+        for is in &page.mismatches {
+            self.mismatches.retain(|own| own.id != is.id);
+            self.mismatches.push(is.clone());
+            self.paged.insert(is.id.clone());
+        }
         self.sort();
     }
 
@@ -388,6 +401,7 @@ impl History {
         after.map(|after| ListNotifications {
             after: Some(after),
             limit: Some(PAGE),
+            mismatches: true,
         })
     }
 
@@ -423,6 +437,11 @@ impl History {
         let updates = self.updates.iter().filter(|is| is.at_ms > cleared_ms);
         lines.extend(updates.filter_map(|is| {
             let line = line_of_update(index, is, when(is.at_ms))?;
+            Some((is.at_ms, line))
+        }));
+        let mismatches = self.mismatches.iter().filter(|is| is.at_ms > cleared_ms);
+        lines.extend(mismatches.filter_map(|is| {
+            let line = mismatched::line(index, is, when(is.at_ms))?;
             Some((is.at_ms, line))
         }));
         lines.sort_by_key(|(at_ms, _)| Reverse(*at_ms));

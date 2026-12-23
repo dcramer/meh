@@ -1,3 +1,4 @@
+mod mismatched;
 mod news;
 pub mod push;
 mod requests;
@@ -5,6 +6,7 @@ mod ringing;
 mod store;
 mod updated;
 
+pub use mismatched::{found_here, found_on};
 #[cfg(test)]
 pub use news::whats_news;
 pub use push::{enqueue as enqueue_push, enqueue_clear as enqueue_push_clear};
@@ -25,7 +27,10 @@ use crate::gateway::{
 use meh_link::{
     api::{
         Listed, News, Threads,
-        notifications::{Happened, Notification, NotificationPage, PushRegistration, SayWhatRings},
+        notifications::{
+            Happened, ListNotifications, Notification, NotificationPage, PushRegistration,
+            SayWhatRings,
+        },
     },
     keys::DeviceKey,
 };
@@ -37,7 +42,7 @@ use news::{Around, Next, next};
 use ringing::{is_away, last_used_ms};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use store::Entry;
+use store::{Asked, Entry};
 
 const MINUTE_MS: u64 = 60 * 1000;
 const HOUR_MS: u64 = 60 * MINUTE_MS;
@@ -398,39 +403,46 @@ fn see(step: &mut Step) -> Result<()> {
 }
 
 pub fn clear(step: &mut Step) -> Result<()> {
-    let before = step.index().notifications.cleared_ms;
-    let at_ms = step.now_ms().max(before + 1);
+    let had = &step.index().notifications;
+    let at_ms = step.now_ms().max(had.updated_ms).max(had.cleared_ms + 1);
     kept::keep(step.tx(), KeptKind::Notifications, &CLEARED, Some(&at_ms))?;
     step.show(News::NotificationsCleared { at_ms });
     Ok(())
 }
 
-fn page(view: &View, after: Option<&str>, limit: usize) -> Result<NotificationPage> {
+fn page(view: &View, asked: &ListNotifications, limit: usize) -> Result<NotificationPage> {
     let shown = &view.index().notifications;
     let is_shown = |thread: &ThreadId| shown.unread.contains_key(thread);
     let unread = view.mine::<State>().unread.keys();
     let hidden = unread.filter(|thread| !is_shown(thread)).count();
-    let rows = view.read(|db| store::page(db, after, limit + hidden + 1, shown.cleared_ms))?;
+    let wanted = Asked {
+        after: asked.after.as_deref(),
+        limit: limit + hidden + 1,
+        mismatches: asked.mismatches,
+    };
+    let rows = view.read(|db| store::page(db, &wanted, shown.cleared_ms))?;
     let came = rows.into_iter().filter(|entry| match entry {
-        Entry::OfAThread(row) => row.is.read_ms.is_some() || is_shown(&row.is.thread),
-        Entry::OfAnUpdate(_) => true,
+        Entry::Thread(row) => row.is.read_ms.is_some() || is_shown(&row.is.thread),
+        Entry::Update(_) | Entry::Mismatch(_) => true,
     });
     let mut came: Vec<_> = came.collect();
     let has_more = came.len() > limit;
     came.truncate(limit);
     let next = came.last().filter(|_| has_more);
     let next = next.map(|entry| entry.id().to_owned());
-    let (mut items, mut updates) = (vec![], vec![]);
+    let (mut items, mut updates, mut mismatches) = (vec![], vec![], vec![]);
     for entry in came {
         match entry {
-            Entry::OfAThread(row) => items.push(row.is),
-            Entry::OfAnUpdate(logged) => updates.push(logged.is),
+            Entry::Thread(row) => items.push(row.is),
+            Entry::Update(logged) => updates.push(logged.is),
+            Entry::Mismatch(noted) => mismatches.push(noted.found),
         }
     }
     let not_on_the_list = view.not_on_the_list(items.iter().map(|is| is.thread));
     Ok(NotificationPage {
         items,
         updates,
+        mismatches,
         next,
         not_on_the_list,
     })

@@ -120,6 +120,7 @@ impl Rights<'_> {
             | Ask::WantSkill(_)
             | Ask::GitHubToken(_)
             | Ask::TurnsUsed(_)
+            | Ask::Mismatches(_)
             | Ask::Measured(_) => Ok(()),
         }
     }

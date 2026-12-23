@@ -1,6 +1,7 @@
 mod rights;
 
 use super::{
+    notifications::found_on,
     reports,
     threads::{
         GIVES_UP_AFTER, Sent, passes, searches, sends_or_holds, starts, stays_open_at_the_gateway,
@@ -182,6 +183,9 @@ pub async fn answers(gateway: &Gateway, device: DeviceId, what: Ask) -> Answer {
         }
         Ask::GitHubToken(token) => answer_now(token, |_| fine(())),
         Ask::TurnsUsed(used) => answer_now(used, |its| turns_ended(gateway, device, &its)),
+        Ask::Mismatches(its) => {
+            answer_now(its, |its| gateway.with(|core| found_on(core, device, its)))
+        }
         Ask::Measured(measured) => answer_now(measured, |its| {
             gateway.with(|core| reports::has_measured(core, device, &its))
         }),

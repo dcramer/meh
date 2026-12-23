@@ -430,7 +430,15 @@ impl Shell {
                 .child(div().min_w_0().truncate().child(title.clone()))
         });
         let words = line.words.as_ref();
-        let words = words.map(|words| div().flex_1().min_w_0().truncate().child(words.clone()));
+        let words = words.map(|words| {
+            div()
+                .id("words")
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .tooltip(ui::tip_in_list(words.clone(), &self.holes))
+                .child(words.clone())
+        });
         let below = (within.is_some() || words.is_some()).then(|| {
             div()
                 .flex()

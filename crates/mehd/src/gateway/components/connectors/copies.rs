@@ -6,7 +6,7 @@ use crate::{
         shared::{
             access::Caller,
             coming::{Coming, NOBODY_FINISHES, is_coming},
-            sign_ins,
+            mismatches, sign_ins,
         },
     },
     mcp::{
@@ -14,12 +14,15 @@ use crate::{
         skills::{NotWhole, Whole},
     },
     now_ms,
-    packs::is_a_sum,
+    packs::{Saved, is_a_sum},
 };
 use meh_link::{
-    api::work::{Key, Kind},
+    api::{
+        mismatches::Mismatch,
+        work::{Key, Kind},
+    },
     icons::sum_of,
-    shared::{AgreedSkill, AgreedSkills, Whose},
+    shared::{AgreedSkill, AgreedSkills, SkillsFrom, Whose},
 };
 use meh_proto::id::DeviceId;
 use std::{
@@ -389,7 +392,7 @@ pub(super) async fn read_for_review(
     let Some(before) = gateway.with(|core| is_in(&core.view())) else {
         return Ok(None);
     };
-    let Some((whole, _)) = written(gateway, &before.0, sum).await else {
+    let Some((whole, _)) = written(gateway, whose, (&before.0, sum)).await else {
         return Ok(None);
     };
     gateway.with(|core| {
@@ -403,8 +406,8 @@ pub(super) async fn read_for_review(
 
 pub(super) async fn written(
     gateway: &Gateway,
-    kept_as: &str,
-    sum: &str,
+    whose: Whose,
+    (kept_as, sum): (&str, &str),
 ) -> Option<(Whole, Vec<u8>)> {
     let place = gateway.with(|core| {
         let view = core.view();
@@ -413,12 +416,22 @@ pub(super) async fn written(
     })?;
     let name = sum.to_owned();
     let read = meh_telemetry::blocking(move || {
-        let written = fs::read(&place).ok()?;
-        let whole = Whole::read(&written, &name).ok()?;
-        let _ = fs::File::open(&place).and_then(|file| file.set_modified(SystemTime::now()));
-        Some((whole, written))
+        let saved = Saved::at(&place, |written| {
+            Whole::read(written, &name).map(|whole| (whole, written.to_vec()))
+        });
+        if matches!(saved, Saved::AsItWas(_)) {
+            let _ = fs::File::open(&place).and_then(|file| file.set_modified(SystemTime::now()));
+        }
+        saved
     });
-    let read = read.await.ok().flatten();
+    let read = match read.await.unwrap_or(Saved::Lacks) {
+        Saved::AsItWas(read) => Some(read),
+        Saved::Differs => {
+            isnt_what_was_agreed_to(gateway, whose, (kept_as, sum));
+            None
+        }
+        Saved::Lacks => None,
+    };
     if read.is_none() {
         gateway.with(|core| {
             let mut view = core.view();
@@ -428,6 +441,23 @@ pub(super) async fn written(
         });
     }
     read
+}
+
+fn isnt_what_was_agreed_to(gateway: &Gateway, whose: Whose, (kept_as, sum): (&str, &str)) {
+    if kept_as != agreed_as(whose, sum) {
+        return;
+    }
+    let name = gateway.with(|core| {
+        let view = core.view();
+        let agreed = view.index().state.agreed_skills.get(&whose);
+        let mut agreed = agreed.into_iter().flat_map(|its| its.values());
+        let its = agreed.find(|its| its.sums.contains(sum));
+        its.map(|its| its.name.clone())
+    });
+    if name.is_some() {
+        let from = SkillsFrom::Connector(whose);
+        mismatches::found(gateway, Mismatch::Copy { from, name });
+    }
 }
 
 async fn bring(gateway: &Gateway, its: &Lacks) -> Result<()> {
@@ -495,9 +525,17 @@ impl IsTurned {
     }
 
     pub(super) async fn has_its_copy(&self) -> Result<()> {
-        let Lacks { kept_as, sum, .. } = &self.its;
+        let Lacks {
+            whose,
+            kept_as,
+            sum,
+            ..
+        } = &self.its;
         bring(&self.gateway, &self.its).await?;
-        if written(&self.gateway, kept_as, sum).await.is_none() {
+        if written(&self.gateway, *whose, (kept_as, sum))
+            .await
+            .is_none()
+        {
             bring(&self.gateway, &self.its).await?;
         }
         Ok(())
@@ -573,7 +611,7 @@ pub async fn skill_for(gateway: &Gateway, caller: &Caller, sum: &str) -> Result<
     }
     let is_still_its = |its: &Lacks| may_have().contains(its);
     for its in &all {
-        let there = written(gateway, &its.kept_as, sum).await;
+        let there = written(gateway, its.whose, (&its.kept_as, sum)).await;
         if let Some((_, written)) = there.filter(|_| is_still_its(its)) {
             return Ok(Some(written));
         }
@@ -583,7 +621,7 @@ pub async fn skill_for(gateway: &Gateway, caller: &Caller, sum: &str) -> Result<
         let (gateway, sum) = (gateway.clone(), sum.to_owned());
         let comes = async move {
             bring(&gateway, &its).await?;
-            let there = written(&gateway, &its.kept_as, &sum).await;
+            let there = written(&gateway, its.whose, (&its.kept_as, &sum)).await;
             let gone = || GatewayError::Worker(GONE.into());
             there.map(|(_, written)| (its, written)).ok_or_else(gone)
         };

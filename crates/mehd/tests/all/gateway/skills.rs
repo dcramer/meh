@@ -12,6 +12,8 @@ use meh_link::api::settings::Pick;
 use meh_link::api::{
     KnownSkills, SkillsThere, Whose,
     guide::{GetGuideFile, GetGuidePart, GetProjectGuide, ProjectGuide},
+    mismatches::{FoundMismatch, Mismatch, Was},
+    notifications::ListNotifications,
     skills::{
         CheckSkills, GetProjectSkills, GetSkill, GetSkillFile, GetThreadSkills, On, UpdateSkills,
     },
@@ -44,6 +46,24 @@ const SHIP_CHANGED: Files = &[
     ("skills/ship/SKILL.md", "---\nname: ship\n---\n2"),
     ("skills/test/SKILL.md", "Test."),
 ];
+
+fn acme() -> SkillsFrom {
+    SkillsFrom::Repository("acme/skills".into())
+}
+
+async fn found_in(remote: &Remote) -> FoundMismatch {
+    let all = async || {
+        remote.net.gateway.tick(super::ages::now_ms());
+        let asked = ListNotifications {
+            mismatches: true,
+            ..ListNotifications::default()
+        };
+        remote.app.ask(asked).await.unwrap().mismatches
+    };
+    let mut all = meh_testing::until(all, |all| !all.is_empty()).await;
+    assert_eq!(all.len(), 1);
+    all.remove(0)
+}
 
 const SHIP: &str = "acme-skills:ship";
 const NOT_COMMITTED: &str = "uncommitted:not-committed";
@@ -328,6 +348,15 @@ async fn a_thread_anywhere_has_the_skills_you_picked_and_others_changes_wait() {
     let again = loads(&remote.desk, thread, "ship").await.unwrap();
     assert_eq!(folder_in(&again), first);
     assert_eq!(std::fs::read_to_string(&how).unwrap(), "How.");
+    let changed = [("more/how.md".to_owned(), Was::Changed)];
+    let found = found_in(&remote).await;
+    assert_eq!(
+        (found.on, found.what),
+        (
+            remote.desk.own(),
+            Mismatch::of_files(acme(), "ship", changed)
+        )
+    );
 
     repository.push('2', SHIP_CHANGED);
     look_again(&remote, "acme/skills").await;
@@ -706,6 +735,12 @@ async fn yours_follow_by_themselves_and_a_gateway_fetches_what_it_damaged() {
     })
     .await;
     assert_eq!(repository.archives(), 3, "one more for what was damaged");
+    let copy = Mismatch::Copy {
+        from: acme(),
+        name: None,
+    };
+    let found = found_in(&remote).await;
+    assert_eq!((found.on, found.what), (gateway.id(), copy));
     watching.abort();
 }
 

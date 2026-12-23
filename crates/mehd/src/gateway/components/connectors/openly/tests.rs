@@ -394,7 +394,9 @@ async fn a_copy_from_the_account_is_of_no_use_once_its_signed_out() {
     let sum = sum.unwrap();
     let has_a_copy = async || {
         let kept_as = copies::agreed_as(whose(), &sum);
-        copies::written(gateway, &kept_as, &sum).await.is_some()
+        copies::written(gateway, whose(), (&kept_as, &sum))
+            .await
+            .is_some()
     };
     meh_testing::until(has_a_copy, |has| *has).await;
     shop.says.lock().unwrap().refuses = Some("resources/read");

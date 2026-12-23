@@ -72,7 +72,7 @@ async fn loads(desk: &Desk, thread: ThreadId, given: &Given) -> Result<(String, 
     sums.sort_by_key(|sum| here.as_ref() != Some(*sum));
     let mut whole = Err(NOT_THERE.to_owned());
     for sum in sums {
-        whole = desk.whole_skill(serving, sum).await;
+        whole = desk.whole_skill(given, sum).await;
         if let Ok(whole) = whole {
             if !is_a_service {
                 let (its, at) = (desk.clone(), At::of(serving));

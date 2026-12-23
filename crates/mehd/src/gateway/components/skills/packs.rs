@@ -12,13 +12,20 @@ use crate::{
         shared::{
             access::Caller,
             coming::{Coming, NOBODY_FINISHES, is_coming},
+            mismatches,
             trouble::Trouble,
         },
     },
     now_ms,
-    packs::{Pack, sum_of},
+    packs::{Pack, Saved, sum_of},
 };
-use meh_link::api::work::{Key, Kind};
+use meh_link::{
+    api::{
+        mismatches::Mismatch,
+        work::{Key, Kind},
+    },
+    shared::SkillsFrom,
+};
 use std::{
     collections::BTreeMap,
     fs, io,
@@ -59,13 +66,24 @@ pub(super) fn write(folder: &Path, opened: Opened) -> io::Result<Packed> {
     })
 }
 
-async fn read(folder: &Path, sum: &str) -> Option<Vec<u8>> {
+async fn read(
+    gateway: &Gateway,
+    repository: &str,
+    (folder, sum): (&Path, &str),
+) -> Option<Vec<u8>> {
     let (path, sum) = (folder.join(sum), sum.to_owned());
-    let whole = meh_telemetry::blocking(move || {
-        let pack = fs::read(path).ok()?;
-        Pack::read(&pack, &sum).is_ok().then_some(pack)
+    let read = meh_telemetry::blocking(move || {
+        Saved::at(&path, |pack| Pack::read(pack, &sum).map(|_| pack.to_vec()))
     });
-    whole.await.ok().flatten()
+    match read.await.ok()? {
+        Saved::AsItWas(pack) => Some(pack),
+        Saved::Differs => {
+            let from = SkillsFrom::Repository(repository.to_owned());
+            mismatches::found(gateway, Mismatch::Copy { from, name: None });
+            None
+        }
+        Saved::Lacks => None,
+    }
 }
 
 fn gone() -> GatewayError {
@@ -91,17 +109,18 @@ pub(super) async fn bring(
     (repository, version, folder): (String, Version, PathBuf),
 ) -> Result<Vec<u8>> {
     let sum = version.sum.clone();
-    if let Some(pack) = read(&folder, &sum).await {
+    if let Some(pack) = read(gateway, &repository, (&folder, &sum)).await {
         return Ok(pack);
     }
     let key = Key::new(Kind::SkillPacks, sum.clone());
-    let again = fetch_again(gateway.clone(), repository, version);
+    let again = fetch_again(gateway.clone(), repository.clone(), version);
     let fetching = gateway.with(|core| {
         let mut view = core.view();
         view.work(|work| work.once(key, LONGEST_LOOK, again, now_ms()))
     });
     fetching.ends().await?;
-    read(&folder, &sum).await.ok_or_else(gone)
+    let pack = read(gateway, &repository, (&folder, &sum)).await;
+    pack.ok_or_else(gone)
 }
 
 async fn fetch_again(
@@ -113,7 +132,10 @@ async fn fetch_again(
         let view = core.view();
         (view.github().clone(), view.mine::<State>().folder.clone())
     });
-    if read(&folder, &version.sum).await.is_some() {
+    if read(&gateway, &repository, (&folder, &version.sum))
+        .await
+        .is_some()
+    {
         return Ok(());
     }
     let head = Head {

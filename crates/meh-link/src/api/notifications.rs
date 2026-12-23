@@ -1,4 +1,4 @@
-use super::{Threads, endpoint::endpoint};
+use super::{Threads, endpoint::endpoint, mismatches::FoundMismatch};
 use crate::push::PushPublicKey;
 use meh_proto::{
     readable::{known, those_known},
@@ -111,6 +111,8 @@ pub struct ListNotifications {
     pub after: Option<String>,
     #[serde(default)]
     pub limit: Option<usize>,
+    #[serde(default)]
+    pub mismatches: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -118,6 +120,8 @@ pub struct NotificationPage {
     pub items: Vec<Notification>,
     #[serde(default, deserialize_with = "those_known")]
     pub updates: Vec<FinishedUpdate>,
+    #[serde(default, deserialize_with = "those_known")]
+    pub mismatches: Vec<FoundMismatch>,
     #[serde(default)]
     pub next: Option<String>,
     #[serde(default)]

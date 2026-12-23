@@ -1,4 +1,8 @@
-use super::{Row, updated::Logged};
+use super::{
+    Row,
+    mismatched::{ABOUT, Noted},
+    updated::Logged,
+};
 use crate::gateway::base::{
     StoreError, Tx,
     db::{Stored, json, parse, unless_unread},
@@ -10,15 +14,17 @@ use serde::{Deserialize, de::DeserializeOwned};
 #[derive(Deserialize)]
 #[serde(untagged)]
 pub(super) enum Entry {
-    OfAThread(Row),
-    OfAnUpdate(Logged),
+    Thread(Row),
+    Update(Logged),
+    Mismatch(Noted),
 }
 
 impl Entry {
     pub(super) fn id(&self) -> &str {
         match self {
-            Self::OfAThread(row) => &row.is.id,
-            Self::OfAnUpdate(logged) => &logged.is.id,
+            Self::Thread(row) => &row.is.id,
+            Self::Update(logged) => &logged.is.id,
+            Self::Mismatch(noted) => &noted.found.id,
         }
     }
 }
@@ -65,20 +71,36 @@ pub(super) fn last_logged(db: &Connection, about: &str) -> Stored<Option<Logged>
     last_about(db, about)
 }
 
-pub(super) fn page(
-    db: &Connection,
-    after: Option<&str>,
-    limit: usize,
-    cleared_ms: u64,
-) -> Stored<Vec<Entry>> {
+pub(super) fn last_noted(db: &Connection, about: &str) -> Stored<Option<Noted>> {
+    last_about(db, about)
+}
+
+pub(super) struct Asked<'a> {
+    pub(super) after: Option<&'a str>,
+    pub(super) limit: usize,
+    pub(super) mismatches: bool,
+}
+
+pub(super) fn page(db: &Connection, asked: &Asked, cleared_ms: u64) -> Stored<Vec<Entry>> {
     let sql = "SELECT row FROM notifications
                WHERE (?1 IS NULL OR (at_ms, id) < (
                    SELECT at_ms, id FROM notifications WHERE id = ?1))
                AND (is_read = 0 OR
                    CASE WHEN json_valid(row) THEN
                        coalesce(json_extract(row, '$.is.read_ms'), at_ms) END > ?2)
+               AND (?3 OR substr(thread, 1, length(?4)) <> ?4)
                ORDER BY at_ms DESC, id DESC";
-    rows(db, sql, params![after, cleared_ms as i64], limit)
+    let Asked {
+        after,
+        limit,
+        mismatches,
+    } = *asked;
+    rows(
+        db,
+        sql,
+        params![after, cleared_ms as i64, mismatches, ABOUT],
+        limit,
+    )
 }
 
 struct Written<'a> {
@@ -119,6 +141,17 @@ pub(super) fn log(tx: &Tx, about: &str, logged: &Logged) -> Stored<()> {
         at_ms: logged.is.at_ms,
         is_read: true,
         row: json(logged),
+    };
+    write(tx, &its)
+}
+
+pub(super) fn note(tx: &Tx, about: &str, noted: &Noted) -> Stored<()> {
+    let its = Written {
+        id: &noted.found.id,
+        about,
+        at_ms: noted.found.at_ms,
+        is_read: true,
+        row: json(noted),
     };
     write(tx, &its)
 }

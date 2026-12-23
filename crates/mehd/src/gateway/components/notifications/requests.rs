@@ -28,7 +28,7 @@ pub async fn list_notifications(
     asked: ListNotifications,
 ) -> Result<NotificationPage> {
     let limit = asked.limit.unwrap_or(USUAL).clamp(1, MOST);
-    gateway.with(|core| page(&core.view(), asked.after.as_deref(), limit))
+    gateway.with(|core| page(&core.view(), &asked, limit))
 }
 
 pub async fn see_notifications(gateway: Gateway, _: Caller, _: SeeNotifications) -> Result<()> {

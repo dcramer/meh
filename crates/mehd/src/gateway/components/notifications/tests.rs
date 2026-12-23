@@ -5,7 +5,13 @@ use crate::gateway::{
     shared::finished::Finished,
 };
 use crate::now_ms;
-use meh_link::api::notifications::{FinishedUpdate, Happened, Updated};
+use meh_link::{
+    api::{
+        mismatches::{FoundMismatch, Mismatch, NumberedMismatch, Was},
+        notifications::{FinishedUpdate, Happened, Updated},
+    },
+    shared::{Skills, SkillsFrom},
+};
 use meh_proto::{
     id::{ProfileId, ProjectId, QuestionId},
     profile::Harness,
@@ -41,8 +47,16 @@ fn having(rows: &[(&str, u64)]) -> Bench {
     bench
 }
 
+fn asked(after: Option<&str>) -> ListNotifications {
+    ListNotifications {
+        after: after.map(str::to_owned),
+        limit: None,
+        mismatches: true,
+    }
+}
+
 fn page_of(bench: &Bench, after: Option<&str>) -> (Vec<String>, Option<String>) {
-    let page = page(&bench.gateway.core().view(), after, 2).unwrap();
+    let page = page(&bench.gateway.core().view(), &asked(after), 2).unwrap();
     let ids = page.items.into_iter().map(|is| is.id);
     (ids.collect(), page.next)
 }
@@ -183,7 +197,7 @@ fn a_finished_update_is_read_and_joins_the_others_of_its_version() {
             have_updated(step, finished)
         });
         saved.unwrap();
-        let page = page(&core.view(), None, 50).unwrap();
+        let page = page(&core.view(), &asked(None), 50).unwrap();
         assert!(page.items.is_empty());
         page.updates
     };
@@ -209,6 +223,8 @@ fn a_finished_update_is_read_and_joins_the_others_of_its_version() {
     let mut core = bench.gateway.core();
     core.save(While::ItsTheGateway, Keep::Soon, clear).unwrap();
     let cleared = core.view().index().notifications.cleared_ms;
+    let left = page(&core.view(), &asked(None), 50).unwrap().updates;
+    assert_eq!(left, [], "also what was logged in the same moment");
     drop(core);
     assert!(repeat_with(now_ms).any(|now| now > cleared));
     let after = logs(&[Finished {
@@ -239,7 +255,7 @@ fn pages_go_on_past_updates_and_past_threads() {
     core.save(While::ItsTheGateway, Keep::Soon, logged).unwrap();
     let view = core.view();
     let of = |after: Option<&str>, limit| {
-        let page = page(&view, after, limit).unwrap();
+        let page = page(&view, &asked(after), limit).unwrap();
         (page.items.len(), page.updates.len(), page.next)
     };
     let (threads, updates, next) = of(None, 1);
@@ -247,4 +263,115 @@ fn pages_go_on_past_updates_and_past_threads() {
     let (threads, updates, next) = of(next.as_deref(), 2);
     assert_eq!((threads, updates, next.as_deref()), (1, 1, Some("b")));
     assert_eq!(of(next.as_deref(), 2), (1, 0, None));
+}
+
+fn acme() -> SkillsFrom {
+    SkillsFrom::Repository("acme/skills".into())
+}
+
+fn knowing_acme() -> Bench {
+    let bench = Bench::new();
+    let mut core = bench.gateway.core();
+    let adds = |step: &mut Step| {
+        step.edit(|state| {
+            state.skills.insert("acme/skills".into(), Skills::default());
+            Ok(())
+        })
+    };
+    core.save(While::ItsTheGateway, Keep::Soon, adds).unwrap();
+    drop(core);
+    bench
+}
+
+fn files(name: &str, all: &[(&str, Was)]) -> Mismatch {
+    let all = all.iter().map(|(path, was)| ((*path).to_owned(), *was));
+    Mismatch::of_files(acme(), name, all)
+}
+
+fn finds(bench: &Bench, on: DeviceId, number: u64, what: Mismatch) -> Vec<FoundMismatch> {
+    let mut core = bench.gateway.core();
+    let found = vec![NumberedMismatch { number, what }];
+    let saves = |step: &mut Step| found_on(step, on, found);
+    core.save(While::ItMoves, Keep::ForSure, saves).unwrap();
+    page(&core.view(), &asked(None), 50).unwrap().mismatches
+}
+
+#[test]
+fn whats_found_is_one_line_an_hour_for_each_skill_and_device() {
+    let bench = knowing_acme();
+    let [atlas, forge] = [1, 2].map(DeviceId::made_at);
+    let changed = files("ship", &[("a.md", Was::Changed)]);
+    let first = finds(&bench, atlas, 5, changed.clone());
+    assert_eq!((first.len(), first[0].on), (1, atlas));
+    assert_eq!(first[0].what, changed);
+    let index = bench.gateway.index();
+    assert!(index.notifications.unread.is_empty());
+    assert!(index.notifications.updated_ms >= first[0].at_ms);
+
+    let missing = files("ship", &[("b.sh", Was::Missing)]);
+    let joined = finds(&bench, atlas, 6, missing);
+    assert_eq!((joined.len(), &joined[0].id), (1, &first[0].id));
+    let both = files("ship", &[("a.md", Was::Changed), ("b.sh", Was::Missing)]);
+    assert_eq!(joined[0].what, both);
+    assert_eq!(finds(&bench, forge, 5, changed.clone()).len(), 2);
+    let another = files("test", &[("a.md", Was::Changed)]);
+    assert_eq!(finds(&bench, atlas, 7, another).len(), 3);
+    let copy = Mismatch::Copy {
+        from: acme(),
+        name: None,
+    };
+    assert_eq!(finds(&bench, atlas, 8, copy).len(), 4);
+
+    let an_hour_ago = |step: &mut Step| {
+        let earlier = format!("$.began_ms', json_extract(row, '$.began_ms') - {HOUR_MS}");
+        let all = format!("UPDATE notifications SET row = json_set(row, '{earlier})");
+        step.tx().execute(&all, []).unwrap();
+        Ok(())
+    };
+    let mut core = bench.gateway.core();
+    core.save(While::ItsTheGateway, Keep::Soon, an_hour_ago)
+        .unwrap();
+    drop(core);
+    let later = finds(&bench, atlas, 9, changed);
+    assert_eq!(later.len(), 5, "however often it came back since");
+}
+
+#[test]
+fn whats_told_twice_stays_cleared_and_whats_new_shows() {
+    let bench = knowing_acme();
+    let atlas = DeviceId::made_at(1);
+    let changed = || files("ship", &[("a.md", Was::Changed)]);
+    assert_eq!(finds(&bench, atlas, 5, changed()).len(), 1);
+    let mut core = bench.gateway.core();
+    core.save(While::ItsTheGateway, Keep::Soon, clear).unwrap();
+    drop(core);
+    assert!(finds(&bench, atlas, 5, changed()).is_empty());
+    assert_eq!(finds(&bench, atlas, 6, changed()).len(), 1, "at once");
+}
+
+#[test]
+fn only_what_can_be_shown_is_logged_and_only_to_who_asks() {
+    let bench = knowing_acme();
+    let atlas = DeviceId::made_at(1);
+    let unknown = Mismatch::Copy {
+        from: SkillsFrom::Repository("else/where".into()),
+        name: None,
+    };
+    let changed = &[("a.md", Was::Changed)];
+    for what in [unknown, files("../ship", changed), Mismatch::Unknown] {
+        assert!(finds(&bench, atlas, 5, what).is_empty());
+    }
+    assert_eq!(bench.gateway.index().notifications.updated_ms, 0);
+
+    let long = format!("a\n{}", "b".repeat(300));
+    let shown = finds(&bench, atlas, 5, files("ship", &[(&long, Was::Added)]));
+    let Mismatch::Files { files, .. } = &shown[0].what else {
+        panic!("it's about files");
+    };
+    let path = files.keys().next().unwrap();
+    assert!(path.starts_with("a b") && path.len() == 200, "{path}");
+
+    let core = &mut bench.gateway.core();
+    let older = page(&core.view(), &ListNotifications::default(), 1).unwrap();
+    assert_eq!((older.mismatches.len(), older.next), (0, None));
 }

@@ -55,6 +55,22 @@ pub fn stays_inside(path: &str) -> bool {
     !path.is_empty() && parts.all(|part| matches!(part, Component::Normal(_)))
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum Saved<T> {
+    AsItWas(T),
+    Differs,
+    Lacks,
+}
+
+impl<T> Saved<T> {
+    pub fn at(place: &Path, read: impl FnOnce(&[u8]) -> io::Result<T>) -> Self {
+        match std::fs::read(place) {
+            Ok(written) => read(&written).map_or(Self::Differs, Self::AsItWas),
+            Err(_) => Self::Lacks,
+        }
+    }
+}
+
 impl Pack {
     pub fn written(&self) -> io::Result<(String, Vec<u8>)> {
         let plain = serde_json::to_vec(self)?;

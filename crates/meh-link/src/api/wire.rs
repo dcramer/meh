@@ -161,6 +161,12 @@ fn asks() -> Vec<Value> {
         json!({"ask": "change_pr", "pr": "a/b#1", "change": {"do": "merge"}}),
         json!({"ask": "github_token"}),
         json!({"ask": "turns_used", "ledger": "a", "turns": [turn_used()]}),
+        json!({"ask": "mismatches", "found": [
+            {"number": 7, "what": {"is": "files", "from": "acme/skills", "name": "ship",
+                "files": {"go.sh": "missing", "how.md": "changed", "x.py": "added"}, "has_more": false}},
+            {"number": 8, "what": {"is": "copy", "from": "acme/skills", "name": null}},
+            {"number": 9, "what": {"is": "copy", "from": T, "name": "debug"}},
+        ]}),
         json!({
             "ask": "measured",
             "load": {

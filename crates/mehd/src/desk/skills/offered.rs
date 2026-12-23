@@ -11,7 +11,10 @@ use crate::{
     proxy::skills::TOOL,
     words::say,
 };
-use meh_link::servers::{CONNECTORS, as_agents_know};
+use meh_link::{
+    servers::{CONNECTORS, as_agents_know},
+    shared::SkillsFrom,
+};
 use meh_proto::{
     content::Block,
     id::{ProjectId, ThreadId},
@@ -56,6 +59,13 @@ impl Offered {
         match self {
             Self::Connector(its) => its.called(),
             Self::Repository(its) => format!("{}:{}", its.repository, its.name),
+        }
+    }
+
+    pub fn source(&self) -> Option<SkillsFrom> {
+        match self {
+            Self::Connector(its) => its.serving.whose().map(SkillsFrom::Connector),
+            Self::Repository(its) => Some(SkillsFrom::Repository(its.repository.clone())),
         }
     }
 

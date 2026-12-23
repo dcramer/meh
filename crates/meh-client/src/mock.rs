@@ -36,6 +36,7 @@ use meh_link::{
         endpoint::File,
         family,
         files::GetFile,
+        mismatches::FoundMismatch,
         notifications::{
             ClearNotifications, FinishedUpdate, ListNotifications, Notification, NotificationPage,
             ReadNotifications, SeeNotifications,
@@ -101,6 +102,7 @@ struct World {
     loads: HashMap<DeviceId, LoadReport>,
     history: Vec<Notification>,
     updates: Vec<FinishedUpdate>,
+    mismatches: Vec<FoundMismatch>,
     offline: Option<String>,
     refused: Option<String>,
     is_suspended: bool,
@@ -119,6 +121,7 @@ impl World {
             loads: seed.loads,
             history: seed.history,
             updates: seed.updates,
+            mismatches: seed.mismatches,
             offline: seed.initial_offline,
             refused: seed.initial_refused,
             is_suspended: seed.is_suspended,
@@ -327,6 +330,7 @@ impl Mock {
         world.loads = seed.loads;
         world.history = seed.history;
         world.updates = seed.updates;
+        world.mismatches = seed.mismatches;
         world.offline = seed.initial_offline;
         world.refused = seed.initial_refused;
         world.is_suspended = seed.is_suspended;
@@ -499,6 +503,10 @@ impl Mock {
                     items,
                     updates: match start {
                         0 => world.updates.clone(),
+                        _ => vec![],
+                    },
+                    mismatches: match start {
+                        0 => world.mismatches.clone(),
                         _ => vec![],
                     },
                     next,

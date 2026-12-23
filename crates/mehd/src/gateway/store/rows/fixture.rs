@@ -413,6 +413,11 @@ fn kept(db: &Connection, its: &Those) {
             device.to_string(),
             json!(BTreeMap::from([(Harness::IN_MEH[0], json!({}))])),
         ),
+        (
+            KeptKind::Mismatch,
+            its.number.to_string(),
+            json!({"on": device, "what": {"is": "copy", "from": "acme/skills", "name": null}}),
+        ),
         (KeptKind::MadeOn, project.to_string(), json!(device)),
         (
             KeptKind::Placed,

@@ -30,7 +30,11 @@ impl Remote {
     async fn page(&self, after: Option<&str>, limit: usize) -> NotificationPage {
         let after = after.map(str::to_owned);
         let limit = Some(limit);
-        let asked = ListNotifications { after, limit };
+        let asked = ListNotifications {
+            after,
+            limit,
+            mismatches: true,
+        };
         self.app.ask(asked).await.unwrap()
     }
 
@@ -397,6 +401,7 @@ async fn notifications_are_seen_read_and_cleared_a_page_at_a_time() {
     let one = |after| ListNotifications {
         after,
         limit: Some(1),
+        mismatches: true,
     };
     let first = app.ask(one(None)).await.unwrap();
     let second = app.ask(one(first.next)).await.unwrap();

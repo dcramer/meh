@@ -9,6 +9,7 @@ use meh_link::{
         WorkerInfo,
         activity::{Activity, Amounts, Details, GetActivity, MOST_ROWS, Part},
         agents::{AgentFailure, AgentVersion, AgentsThere, ModelsOf, Offered},
+        mismatches::{FoundMismatch, Mismatch, Was},
         notifications::{FinishedUpdate, Happened, Updated},
         projects::ProjectsThere,
         sign_ins::SignInTo,
@@ -22,7 +23,7 @@ use meh_link::{
     keys::DeviceKey,
     load::{Load, LoadReport, MOMENT_MS, Moment, Room, ThreadLoad, moment_of},
     pairing::{Bytes, DeviceKind},
-    shared::{Connector, Device, Gateway, McpServer, Profile, Project, Skills, UsedIn},
+    shared::{Connector, Device, Gateway, McpServer, Profile, Project, Skills, SkillsFrom, UsedIn},
 };
 use meh_proto::{
     content::{Block, Data, Size as ImageSize},
@@ -153,6 +154,7 @@ pub struct Seed {
     pub loads: HashMap<DeviceId, LoadReport>,
     pub history: Vec<Notification>,
     pub updates: Vec<FinishedUpdate>,
+    pub mismatches: Vec<FoundMismatch>,
     pub initial_offline: Option<String>,
     pub initial_refused: Option<String>,
     pub is_suspended: bool,
@@ -278,6 +280,7 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
             loads: HashMap::new(),
             history: vec![],
             updates: vec![],
+            mismatches: vec![],
             initial_offline: None,
             initial_refused: None,
             is_suspended: false,
@@ -1207,6 +1210,10 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
         Scenario::Long => updating(&mut index, [gateway_id, studio_id], now),
         _ => vec![],
     };
+    let mismatches = match scenario {
+        Scenario::Long => mismatches([gateway_id, studio_id], now),
+        _ => vec![],
+    };
     let initial_offline =
         (scenario == Scenario::Offline).then(|| "macbook is offline (simulated)".into());
     let initial_refused =
@@ -1220,6 +1227,7 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
         loads,
         history,
         updates,
+        mismatches,
         initial_offline,
         initial_refused,
         is_suspended: scenario == Scenario::Suspended,
@@ -1271,6 +1279,29 @@ fn updating(index: &mut Index, devices: [DeviceId; 2], now: u64) -> Vec<Finished
         on,
     });
     finished.into()
+}
+
+fn mismatches([gateway, studio]: [DeviceId; 2], now: u64) -> Vec<FoundMismatch> {
+    let from = || SkillsFrom::Repository("acme/skills".into());
+    let files = [
+        ("reference.md".to_owned(), Was::Changed),
+        ("scripts/collect.sh".to_owned(), Was::Missing),
+    ];
+    let copy = Mismatch::Copy {
+        from: from(),
+        name: None,
+    };
+    let all = [
+        (studio, Mismatch::of_files(from(), "triage", files), 35),
+        (gateway, copy, 130),
+    ];
+    let all = all.map(|(on, what, minutes)| FoundMismatch {
+        id: format!("mismatch {minutes}"),
+        at_ms: now.saturating_sub(minutes * 60 * 1000),
+        on,
+        what,
+    });
+    all.into()
 }
 
 fn start_log(

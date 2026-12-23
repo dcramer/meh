@@ -46,6 +46,7 @@ kinds! {
     Icon "icon" Goes,
     LeftoverAgents "leftover agents" Goes,
     MadeOn "made_on" Stays,
+    Mismatch "mismatch" Goes,
     Notifications "notifications" Goes,
     Placed "placed" Goes,
     ProviderModels "provider_models" Goes,

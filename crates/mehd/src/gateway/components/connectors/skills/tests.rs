@@ -4,6 +4,7 @@ use crate::{
         Core, While,
         bench::{Adds, Bench, Laptop, connector, project, with_a_thread},
         components::connectors::{copies, requests::get_connector_tools},
+        shared::mismatches,
     },
     mcp::skills::{DIFFERS, tests::Files},
 };
@@ -17,6 +18,7 @@ use meh_link::{
     api::{
         Scope,
         connectors::{ChangeConnector, RemoveConnector},
+        mismatches::Mismatch,
         tools::GetConnectorTools,
     },
     shared::{AskedFor, McpServer},
@@ -118,7 +120,10 @@ impl Shop {
         let gateway = &self.bench.gateway;
         let pending = gateway.with(|core| copies::pending_as(&core.view(), self.whose, sum));
         for kept_as in [copies::agreed_as(self.whose, sum), pending] {
-            if copies::written(gateway, &kept_as, sum).await.is_some() {
+            if copies::written(gateway, self.whose, (&kept_as, sum))
+                .await
+                .is_some()
+            {
                 return true;
             }
         }
@@ -382,6 +387,50 @@ async fn a_device_gets_it_from_whichever_connector_still_has_it() {
     let caller = gateway.lets_in(worker, &[Scope::Work]).unwrap();
     let got = copies::skill_for(&gateway, &caller, &its.sum).await;
     assert!(got.unwrap().is_some());
+}
+
+#[tokio::test]
+async fn a_damaged_copy_is_noted_only_if_it_was_agreed_to() {
+    let shop = Shop::new().await;
+    let gateway = &shop.bench.gateway;
+    let (worker, _, thread) = with_a_thread(&shop.bench);
+    can_be_cloned(gateway, thread);
+    let its = shop.is_on().await;
+    let folder = gateway.folder().join("skills/connectors");
+    let noted = || {
+        gateway.with(|core| {
+            let own = core.view().own();
+            let taken = core.save(While::ItsTheGateway, Keep::ForSure, mismatches::take);
+            let taken = taken.unwrap().into_iter();
+            let its = taken.map(|its| (its.on == own, its.what));
+            its.collect::<Vec<_>>()
+        })
+    };
+    let gets = async || {
+        let caller = gateway.lets_in(worker, &[Scope::Work]).unwrap();
+        copies::skill_for(gateway, &caller, &its.sum).await.unwrap()
+    };
+    let copy = folder.join(copies::agreed_as(shop.whose, &its.sum));
+    assert!(gets().await.is_some());
+    std::fs::remove_file(&copy).unwrap();
+    assert!(gets().await.is_some());
+    assert_eq!(noted(), [], "it was only gone");
+    std::fs::write(&copy, "Else.").unwrap();
+    assert!(gets().await.is_some());
+    let about = Mismatch::Copy {
+        from: SkillsFrom::Connector(shop.whose),
+        name: Some("refunds".into()),
+    };
+    assert_eq!(noted(), [(true, about)]);
+
+    shop.files.put("skill://refunds/more/a%20b.md", "Else.");
+    shop.looks().await;
+    shop.waits_for_a_newer_one().await;
+    let newer = shop.reads().await.unwrap().sum;
+    let pending = gateway.with(|core| copies::pending_as(&core.view(), shop.whose, &newer));
+    std::fs::write(folder.join(pending), "Else.").unwrap();
+    assert!(!shop.has_a_copy(&newer).await);
+    assert_eq!(noted(), [], "nobody agreed to that one yet");
 }
 
 #[tokio::test]

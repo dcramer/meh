@@ -6,10 +6,10 @@ use crate::gateway::{
         notifications::{self, Due, Ringing},
         todos, updates,
     },
-    shared::{access::Caller, api::Routes},
+    shared::{access::Caller, api::Routes, mismatches},
 };
 use meh_link::api::{
-    News,
+    News, ask,
     notifications::{ClearNotifications, ReadNotifications},
     todos::What,
 };
@@ -78,25 +78,44 @@ pub fn tick(core: &mut Core, now_ms: u64) {
         return;
     }
     notifications::show_what_came(&mut view, now_ms);
-    log_updates(core);
+    log_what_happened(core);
     ring(core, now_ms);
     ring_for_todos(core, now_ms);
     ring_at_the_door(core, now_ms);
 }
 
-fn log_updates(core: &mut Core) {
-    let finished = updates::finished(&core.view());
-    if finished.is_empty() {
+pub fn found_on(core: &mut Core, device: DeviceId, its: ask::Mismatches) -> Result<u64> {
+    let through = its.found.iter().map(|its| its.number).max();
+    core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+        notifications::found_on(step, device, its.found)
+    })?;
+    Ok(through.unwrap_or_default())
+}
+
+fn log_what_happened(core: &mut Core) {
+    let view = core.view();
+    let finished = updates::finished(&view);
+    let are_waiting = mismatches::are_waiting(&view);
+    if finished.is_empty() && !are_waiting {
         return;
     }
-    let saved = core.save(While::ItsTheGateway, Keep::Soon, |step| {
-        notifications::have_updated(step, &finished)
+    let keep = match are_waiting {
+        true => Keep::ForSure,
+        false => Keep::Soon,
+    };
+    let saved = core.save(While::ItsTheGateway, keep, |step| {
+        let found = mismatches::take(step)?;
+        notifications::found_here(step, found)?;
+        match finished.is_empty() {
+            true => Ok(()),
+            false => notifications::have_updated(step, &finished),
+        }
     });
     let is_new = updates::starts_to_fail(&mut core.view(), saved.is_err());
     match saved {
         Ok(()) => updates::were_logged(&mut core.view()),
         Err(error) if is_new => {
-            meh_telemetry::report!(error, "couldn't save what was updated");
+            meh_telemetry::report!(error, "couldn't save what was updated or found");
         }
         Err(_) => {}
     }

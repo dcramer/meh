@@ -18,6 +18,7 @@ use super::{
         api::Room,
         devices::Devices,
         github::GitHub,
+        mismatches,
         settings::{self, Id, StagedSettings},
         sign_ins, streams,
     },
@@ -48,6 +49,7 @@ pub struct Components {
     pub(super) extensions: extensions::State,
     pub(super) github: github::State,
     pub(super) members: members::State,
+    pub(super) mismatches: mismatches::State,
     pub(super) notifications: notifications::State,
     pub(super) projects: projects::State,
     pub(super) sign_ins: sign_ins::State,
@@ -132,6 +134,16 @@ impl Part for members::State {
 
     fn of_mut(all: &mut Components) -> &mut Self {
         &mut all.members
+    }
+}
+
+impl Part for mismatches::State {
+    fn of(all: &Components) -> &Self {
+        &all.mismatches
+    }
+
+    fn of_mut(all: &mut Components) -> &mut Self {
+        &mut all.mismatches
     }
 }
 

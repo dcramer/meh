@@ -1,5 +1,6 @@
 use super::{
     Listed, StartThread, ThreadCommand, UsableProfile,
+    mismatches::NumberedMismatch,
     order::{Commits, Describe, Finished},
     parcels::Parcel,
     skills::SkillIs,
@@ -82,6 +83,9 @@ requests! {
         TurnsUsed {
             ledger: String,
             turns: Vec<TurnUsed>,
+        } => u64;
+        Mismatches {
+            found: Vec<NumberedMismatch>,
         } => u64;
         Measured {
             load: Load,

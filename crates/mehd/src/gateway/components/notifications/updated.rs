@@ -25,11 +25,16 @@ fn about(what: &Updated) -> Option<String> {
     })
 }
 
+pub(super) fn logs_at(step: &Step) -> u64 {
+    let had = &step.index().notifications;
+    step.now_ms().max(had.cleared_ms.max(had.updated_ms) + 1)
+}
+
 fn log(step: &mut Step, its: &Finished) -> Result<()> {
     let Some(about) = about(&its.what) else {
         return Ok(());
     };
-    let (now_ms, cleared_ms) = (step.now_ms(), step.index().notifications.cleared_ms);
+    let (now_ms, cleared_ms) = (logs_at(step), step.index().notifications.cleared_ms);
     let last = store::last_logged(step.tx(), &about)?;
     let joins = last.filter(|last| {
         last.version == its.version
@@ -53,7 +58,7 @@ fn log(step: &mut Step, its: &Finished) -> Result<()> {
 
 pub fn have_updated(step: &mut Step, finished: &[Finished]) -> Result<()> {
     finished.iter().try_for_each(|its| log(step, its))?;
-    let at_ms = step.now_ms();
+    let at_ms = logs_at(step);
     step.show(News::UpdatesFinished { at_ms });
     Ok(())
 }

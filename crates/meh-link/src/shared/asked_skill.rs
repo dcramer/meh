@@ -144,19 +144,23 @@ impl State {
     pub(super) fn settle_asked_skills(&mut self) {
         let mut all = std::mem::take(&mut self.asked_skills);
         all.retain(|from, its| {
-            let is_there = match from {
-                SkillsFrom::Connector(Whose::Connector(id)) => self.connectors.contains_key(id),
-                SkillsFrom::Connector(Whose::Extension(id)) => {
-                    self.extensions.contains_key(id.as_str())
-                }
-                SkillsFrom::Repository(repository) => self.skills.contains_key(repository),
-            };
+            let is_there = self.has_source(from);
             for (which, asked) in its.iter_mut() {
                 asked.is_over |= self.has_answered(from, which);
             }
             is_there
         });
         self.asked_skills = all;
+    }
+
+    pub fn has_source(&self, from: &SkillsFrom) -> bool {
+        match from {
+            SkillsFrom::Connector(Whose::Connector(id)) => self.connectors.contains_key(id),
+            SkillsFrom::Connector(Whose::Extension(id)) => {
+                self.extensions.contains_key(id.as_str())
+            }
+            SkillsFrom::Repository(repository) => self.skills.contains_key(repository),
+        }
     }
 
     fn has_answered(&self, from: &SkillsFrom, which: &str) -> bool {
