@@ -256,8 +256,13 @@ final class LayoutTests: PhoneTests {
         phone.tap("Changes and Files")
         onTheTopLine(phone.named("Changes"), closed, "its changes, closed")
         phone.shoot("top-closed-changes")
+        let (folded, unfolded) = (phone.named("src/auth/refresh.rs"), phone.named("tests/auth_refresh.rs"))
+        unfolded.tap()
+        folded.tap()
+        foldsAsYouLeftIt(folded, unfolded, "closed")
         for (fold, angle) in [("open", CGFloat.pi), ("half", CGFloat.pi / 2)] {
             hinge.angle = angle
+            foldsAsYouLeftIt(folded, unfolded, fold)
             onTheTopLine(phone.named("Changes"), open, "its changes, \(fold)")
             onTheTopLine(name, open, "a thread beside its changes, \(fold)")
             onTheBottomLine(phone, ["Message box", "New thread"], "a thread beside its changes, \(fold)")
@@ -344,6 +349,14 @@ final class LayoutTests: PhoneTests {
         phone.gone(phone.named("Hide the sidebar"), "the column, folded across")
         clearOfTheCrease(phone, "a thread above the list")
         phone.shoot("half-upright")
+    }
+
+    private func foldsAsYouLeftIt(_ folded: XCUIElement, _ unfolded: XCUIElement, _ fold: String) {
+        for (file, value) in [(folded, "Folded"), (unfolded, "Unfolded")] {
+            Phone.comes("a changed file isn't \(value) any more, \(fold)") {
+                file.exists && file.value as? String == value
+            }
+        }
     }
 
     private func onTheTopLine(_ element: XCUIElement, _ height: CGFloat, _ what: String) {
