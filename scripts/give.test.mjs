@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { chmod, copyFile, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const GIVE = fileURLToPath(new URL("give.sh", import.meta.url));
+const HERE = fileURLToPath(new URL("mehd-here.sh", import.meta.url));
 const CHIP = process.arch === "arm64" ? "arm64" : "x64";
 let folder;
 
@@ -19,7 +21,7 @@ const writes = async (at, text, mode = 0o644) => {
 const program = (at, does) => writes(at, `#!/bin/sh\n${does}\n`, 0o755);
 
 beforeEach(async () => {
-  folder = await mkdtemp(join(tmpdir(), "meh-give-"));
+  folder = await realpath(await mkdtemp(join(tmpdir(), "meh-give-")));
   await program(`set/mehd-${process.platform}-${CHIP}`, 'echo "$(basename "$0") $* through ${MEH_APP_HOME:-its own}"');
 });
 
@@ -45,6 +47,28 @@ test("the new mehd gives its set by itself, or only asks what the gateway runs",
   assert.equal(gives("--runs"), "mehd gateway-runs through its own");
   await program("home/.local/bin/mehd", 'echo "the installed one: $*"');
   assert.equal(speaks("--runs"), "the installed one: gateway-runs");
+});
+
+test("without an installed mehd it's the one that runs here, wherever that is", async () => {
+  const [home, running] = [join(folder, "home"), join(folder, "a build/debug/mehd")];
+  const finds = () => spawnSync("sh", [HERE], { env: { PATH: process.env.PATH, HOME: home }, encoding: "utf8" }).stdout.trim();
+  await mkdir(dirname(running), { recursive: true });
+  await copyFile(process.execPath, running);
+  const mehd = spawn(running, ["-e", "console.log('runs'); setInterval(() => {}, 1000)"]);
+  try {
+    await once(mehd.stdout, "data");
+    assert.equal(finds(), "");
+    await writes("home/.meh/run/mehd.pid", `${mehd.pid}`);
+    assert.equal(finds(), running);
+    await writes("home/.meh/run/mehd.pid", `${process.pid}`);
+    assert.equal(finds(), "", "another program has that number now");
+    await writes("home/.meh/run/mehd.pid", `${mehd.pid}`);
+    await program("home/.local/bin/mehd", "");
+    assert.equal(finds(), join(home, ".local/bin/mehd"));
+  } finally {
+    mehd.kill();
+    await once(mehd, "exit");
+  }
 });
 
 test("in WSL it goes through the Windows app only if that one's paired, and WSL isn't the gateway", async () => {

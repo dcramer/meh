@@ -9,7 +9,7 @@ only_asks=''
 if [ "${1:-}" = --runs ]; then only_asks=yes; shift; fi
 from=${1:-}
 program=$from/mehd-$(scripts/kind.sh)
-[ -z "$only_asks" ] || [ -n "$from" ] || program=$HOME/.local/bin/mehd
+[ -z "$only_asks" ] || [ -n "$from" ] || program=$(scripts/mehd-here.sh) || exit
 [ -f "$program" ] || fail 'say which folder has the mehds, with the one for this computer'
 
 speaks=$(mktemp -d)
