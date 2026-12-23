@@ -122,6 +122,10 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
         true
     }
 
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        if scrollView.contentOffset != .zero { scrollView.contentOffset = .zero }
+    }
+
     func viewForZooming(in scrollView: UIScrollView) -> UIView? {
         nil
     }
