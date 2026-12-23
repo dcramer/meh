@@ -7,7 +7,8 @@ use super::{
     wire::{
         AttachRequest, CallId, CloseOutcome, CloseWhen, GivenBack, HostReply, HostRequest,
         InterruptOutcome, Inventory, NotSent, PendingCallInfo, RunnerPush, RunnerReply,
-        RunnerRequest, ScriptInventory, ScriptKind, SessionInventory, WireRefusal,
+        RunnerRequest, ScriptInventory, ScriptKind, SessionInventory, TerminalInventory,
+        WireRefusal,
     },
 };
 use crate::{
@@ -23,7 +24,7 @@ use crate::{
     worker::WorkerError,
 };
 use meh_harness::Host;
-use meh_link::{api::Takes, pretend, release::Version};
+use meh_link::{api::Takes, pairing::Bytes, pretend, release::Version};
 use meh_proto::{
     event::EventKind,
     id::{MessageId, QuestionId, ThreadId},
@@ -63,6 +64,7 @@ struct AttachedLink {
     began: bool,
     detaching: bool,
     says_may_go_on: bool,
+    said_were_open: Vec<TerminalInventory>,
 }
 
 struct SessionState {
@@ -756,6 +758,7 @@ impl Engine {
                 began: false,
                 detaching: false,
                 says_may_go_on: req.says_may_go_on,
+                said_were_open: vec![],
             })
         };
         if let Some(previous) = previous {
@@ -764,6 +767,11 @@ impl Engine {
         self.goes_once_empty.store(false, Ordering::SeqCst);
         self.attached_changed.notify_waiters();
         let inventory = self.inventory();
+        let mut attached = self.attached.lock().unwrap();
+        if let Some(link) = attached.as_mut().filter(|link| link.id == conn_id) {
+            link.said_were_open.clone_from(&inventory.terminals);
+        }
+        drop(attached);
         RunnerReply::Inventory(Box::new(inventory))
     }
 
@@ -774,7 +782,7 @@ impl Engine {
         acked: BTreeMap<RunId, u64>,
     ) -> RunnerReply {
         *self.tokens.lock().unwrap() = tokens;
-        let (conn, replays, paths_changed) = {
+        let (conn, replays, paths_changed, were_open) = {
             let mut attached = self.attached.lock().unwrap();
             let Some(link) = attached.as_mut().filter(|link| link.id == conn_id) else {
                 return RunnerReply::Error {
@@ -784,6 +792,7 @@ impl Engine {
             link.began = true;
             link.detaching = false;
             let conn = link.conn.clone();
+            let were_open = std::mem::take(&mut link.said_were_open);
 
             let mut removed_any = false;
             {
@@ -850,8 +859,9 @@ impl Engine {
                 })
                 .collect();
 
-            (conn, replays, removed_any)
+            (conn, replays, removed_any, were_open)
         };
+        self.says_which_closed(&conn, were_open);
 
         if paths_changed {
             self.push_using_paths();
@@ -860,6 +870,23 @@ impl Engine {
             self.dispatch_host_call(conn.clone(), call_id, req);
         }
         RunnerReply::Ok
+    }
+
+    fn says_which_closed(&self, conn: &Connection, were_open: Vec<TerminalInventory>) {
+        let (open, succeeded) = self.services.terminal_inventories();
+        for TerminalInventory { id, end } in were_open {
+            if open.iter().any(|its| its.id == id) {
+                continue;
+            }
+            if succeeded.contains(&id) {
+                let _ = conn.send_push(&RunnerPush::TerminalSucceeded { id: id.clone() });
+            }
+            let _ = conn.send_push(&RunnerPush::TerminalOutput {
+                id,
+                at: end,
+                bytes: Bytes(vec![]),
+            });
+        }
     }
 
     fn inventory(&self) -> Inventory {
@@ -2013,6 +2040,16 @@ mod tests {
             answers: impl Fn() -> Value + Send + Sync + 'static,
             pushed: impl Fn(Value) + Send + Sync + 'static,
         ) -> Connection {
+            let mehd = self.attaches(answers, pushed);
+            self.begins();
+            mehd
+        }
+
+        fn attaches(
+            &self,
+            answers: impl Fn() -> Value + Send + Sync + 'static,
+            pushed: impl Fn(Value) + Send + Sync + 'static,
+        ) -> Connection {
             let (ours, theirs) = UnixStream::pair().unwrap();
             let mehd = Connection::spawn(
                 theirs,
@@ -2033,8 +2070,11 @@ mod tests {
                 says_may_go_on: true,
             };
             self.engine.attach(1, conn, request);
-            self.engine.begin(1, BTreeMap::new(), BTreeMap::new());
             mehd
+        }
+
+        fn begins(&self) {
+            self.engine.begin(1, BTreeMap::new(), BTreeMap::new());
         }
     }
 
@@ -2062,6 +2102,40 @@ mod tests {
                 &DurableOutput::Ended { error: None }
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn a_terminal_that_ends_while_mehd_attaches_isnt_open_for_ever() {
+        for (exits, succeeds) in [("read x", true), ("read x; exit 1", false)] {
+            let bench = Bench::new();
+            let services = &bench.engine.services;
+            let ran = services.start_terminal(&super::super::TerminalSpec {
+                id: "t".to_owned(),
+                command: ["sh", "-c", exits].map(str::to_owned).to_vec(),
+                folder: std::env::temp_dir(),
+                environment: BTreeMap::new(),
+            });
+            ran.unwrap();
+            let (push, mut pushed) = mpsc::unbounded_channel();
+            let _mehd = bench.attaches(
+                || Value::Null,
+                move |body| push.send(serde_json::from_value(body).unwrap()).unwrap(),
+            );
+            services.write_terminal("t", b"\n".to_vec()).unwrap();
+            meh_testing::until(async || services.is_terminal_open("t"), |is_open| !is_open).await;
+            bench.begins();
+            if succeeds {
+                let id = "t".to_owned();
+                let succeeded = RunnerPush::TerminalSucceeded { id };
+                assert_eq!(soon(pushed.recv()).await, Some(succeeded));
+            }
+            let closed = soon(pushed.recv()).await;
+            assert!(
+                matches!(&closed, Some(RunnerPush::TerminalOutput { id, bytes, .. })
+                    if id == "t" && bytes.0.is_empty()),
+                "{closed:?}"
+            );
+        }
     }
 
     #[tokio::test]
