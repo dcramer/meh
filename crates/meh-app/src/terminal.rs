@@ -1,4 +1,5 @@
 use crate::{
+    ClearTerminal,
     look::{Look, MONO, look},
     middle_click::MiddleClick as _,
     ui,
@@ -18,7 +19,7 @@ use meh_client::{
 };
 use meh_link::api::terminals::TerminalNews;
 use meh_proto::id::DeviceId;
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 const LINE: Pixels = px(19.);
 const PAD: Pixels = px(12.);
@@ -52,13 +53,31 @@ impl EventListener for Asked {
     }
 }
 
+#[derive(Default)]
+struct Cleared(HashMap<(DeviceId, String), u64>);
+
+impl Global for Cleared {}
+
+impl Cleared {
+    fn within(&mut self, name: &(DeviceId, String), at: u64, end: u64, so_far: bool) -> usize {
+        let upto = self.0.get(name).copied().unwrap_or(0);
+        if !so_far || upto > end {
+            self.0.remove(name);
+            return 0;
+        }
+        upto.saturating_sub(at) as usize
+    }
+}
+
 pub struct Terminal {
     keys: Keys,
+    device: DeviceId,
     pub id: String,
     term: Term<Asked>,
     parser: Processor,
     asked: Asked,
     has_shown: bool,
+    seen: u64,
     dims: Dims,
     sent: Option<Dims>,
     pub closed: bool,
@@ -90,11 +109,13 @@ impl Terminal {
         };
         Self {
             keys,
+            device,
             id,
             term: Term::new(config, &dims, asked.clone()),
             parser: Processor::new(),
             asked,
             has_shown: false,
+            seen: 0,
             dims,
             sent: None,
             closed: false,
@@ -107,18 +128,27 @@ impl Terminal {
     }
 
     fn show(&mut self, news: TerminalNews, window_focused: bool, cx: &mut Context<Self>) {
-        let (bytes, so_far) = match news {
-            TerminalNews::Output { bytes, so_far, .. } => (bytes.0, so_far),
+        let (at, bytes, so_far) = match news {
+            TerminalNews::Output { at, bytes, so_far } => (at, bytes.0, so_far),
             TerminalNews::Offline => return,
             TerminalNews::Closed => {
                 self.closed = true;
                 self.keys.are_over();
+                cx.default_global::<Cleared>().0.remove(&self.name());
                 return cx.notify();
             }
         };
-        let is_from_before = so_far && !self.has_shown;
+        let is_first = !self.has_shown;
+        let is_from_before = so_far && is_first;
         self.has_shown = true;
-        self.parser.advance(&mut self.term, &bytes);
+        self.seen = at + bytes.len() as u64;
+        let cleared = if is_first {
+            let all = cx.default_global::<Cleared>();
+            all.within(&self.name(), at, self.seen, so_far)
+        } else {
+            0
+        };
+        print(&mut self.parser, &mut self.term, &bytes, cleared);
         let answers = self.asked.0.take();
         if window_focused && !is_from_before {
             answers
@@ -126,6 +156,18 @@ impl Terminal {
                 .for_each(|text| self.write(text.into_bytes()));
         }
         cx.notify();
+    }
+
+    fn name(&self) -> (DeviceId, String) {
+        (self.device, self.id.clone())
+    }
+
+    fn clear(&mut self, cx: &mut Context<Self>) {
+        if self.has_shown && clear(&mut self.term) {
+            let name = self.name();
+            cx.default_global::<Cleared>().0.insert(name, self.seen);
+            cx.notify();
+        }
     }
 
     fn write(&self, bytes: Vec<u8>) {
@@ -308,6 +350,41 @@ async fn follow(
             return;
         }
     }
+}
+
+fn print<T: EventListener>(
+    parser: &mut Processor,
+    term: &mut Term<T>,
+    bytes: &[u8],
+    cleared: usize,
+) {
+    let (before, after) = bytes.split_at(cleared);
+    if !before.is_empty() {
+        parser.advance(term, before);
+        clear(term);
+    }
+    parser.advance(term, after);
+}
+
+fn clear<T: EventListener>(term: &mut Term<T>) -> bool {
+    if term.mode().contains(TermMode::ALT_SCREEN) {
+        return false;
+    }
+    term.selection = None;
+    let (rows, last) = (term.screen_lines() as i32, term.last_column());
+    let grid = term.grid_mut();
+    let mut first = grid.cursor.point.line;
+    while first > Line(0)
+        && grid[Line(first.0 - 1)][last]
+            .flags
+            .contains(Flags::WRAPLINE)
+    {
+        first = Line(first.0 - 1);
+    }
+    grid.scroll_up(&(Line(0)..Line(rows)), first.0 as usize);
+    grid.cursor.point.line -= first.0;
+    grid.clear_history();
+    true
 }
 
 fn paste(text: &str, bracketed: bool) -> Vec<u8> {
@@ -557,6 +634,7 @@ impl Render for Terminal {
             .size_full()
             .overflow_hidden()
             .cursor_text()
+            .on_action(cx.listener(|terminal, _: &ClearTerminal, _, cx| terminal.clear(cx)))
             .on_key_down(cx.listener(|terminal, event, _, cx| terminal.key(event, cx)))
             .on_scroll(cx.listener(|terminal, event, _, cx| terminal.scroll(event, cx)))
             .on_mouse_down(
@@ -615,6 +693,7 @@ impl Render for Terminal {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alacritty_terminal::vte::ansi::StdSyncHandler;
     use std::prelude::v1::test;
 
     fn sends(key: &'static str, mode: TermMode) -> Option<String> {
@@ -641,6 +720,78 @@ mod tests {
         }
         assert_eq!(sends("up", TermMode::APP_CURSOR).as_deref(), Some("\x1bOA"));
         assert_eq!(sends("cmd-k", plain), None);
+    }
+
+    fn printed(text: &str) -> Term<Asked> {
+        let dims = Dims {
+            rows: 4,
+            columns: 10,
+        };
+        let mut term = Term::new(Config::default(), &dims, Asked::default());
+        Processor::<StdSyncHandler>::new().advance(&mut term, text.as_bytes());
+        term
+    }
+
+    fn all_of(term: &Term<Asked>) -> String {
+        let from = Cell::new(term.topmost_line(), Column(0));
+        let to = Cell::new(term.bottommost_line(), term.last_column());
+        term.bounds_to_string(from, to).trim_end().to_owned()
+    }
+
+    #[test]
+    fn clearing_leaves_only_the_line_you_type_on() {
+        let mut term = printed("1\r\n2\r\n3\r\n4\r\n5\r\n$ ls");
+        term.scroll_display(Scroll::Top);
+        assert!(clear(&mut term));
+        assert_eq!(all_of(&term), "$ ls");
+        assert_eq!(term.grid().cursor.point, Cell::new(Line(0), Column(4)));
+        assert_eq!(term.grid().display_offset(), 0);
+        Processor::<StdSyncHandler>::new().advance(&mut term, b" -a\r\nfile");
+        assert_eq!(all_of(&term), "$ ls -a\nfile");
+    }
+
+    #[test]
+    fn clearing_keeps_all_of_a_line_that_wraps() {
+        let mut term = printed("old\r\n$ echo abcdefgh");
+        assert!(clear(&mut term));
+        assert_eq!(all_of(&term), "$ echo abcdefgh");
+        assert_eq!(term.grid().cursor.point.line, Line(1));
+    }
+
+    #[test]
+    fn what_was_cleared_stays_so_when_it_is_printed_again() {
+        let (before, after) = ("1\r\n2\r\n3\r\n4\r\n5\r\n$ ", "ls\r\nfile\r\n$ ");
+        let all = format!("{before}{after}");
+        let name = (DeviceId::made_at(1), "thread".to_owned());
+        let end = all.len() as u64;
+        let mut cleared = Cleared::default();
+        assert_eq!(cleared.within(&name, 0, end, true), 0);
+        cleared.0.insert(name.clone(), before.len() as u64);
+        let upto = cleared.within(&name, 0, end, true);
+        let mut term = printed("");
+        print(&mut Processor::new(), &mut term, all.as_bytes(), upto);
+        assert_eq!(all_of(&term), "$ ls\nfile\n$");
+        assert_eq!(cleared.within(&name, 5, end, true), before.len() - 5);
+        assert_eq!(cleared.within(&name, end - 1, end, true), 0);
+    }
+
+    #[test]
+    fn a_new_shell_is_not_cleared_where_the_last_one_was() {
+        let name = (DeviceId::made_at(1), "thread".to_owned());
+        let mut cleared = Cleared::default();
+        cleared.0.insert(name.clone(), 100);
+        assert_eq!(cleared.within(&name, 0, 10, true), 0);
+        assert_eq!(cleared.within(&name, 0, 200, true), 0);
+        cleared.0.insert(name.clone(), 100);
+        assert_eq!(cleared.within(&name, 0, 150, false), 0);
+        assert_eq!(cleared.within(&name, 0, 200, true), 0);
+    }
+
+    #[test]
+    fn clearing_leaves_a_full_screen_program_alone() {
+        let mut term = printed("old\r\n\x1b[?1049h\x1b[Hone\r\ntwo");
+        assert!(!clear(&mut term));
+        assert_eq!(all_of(&term), "one\ntwo");
     }
 
     #[test]

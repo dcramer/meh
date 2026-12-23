@@ -1,7 +1,8 @@
 use crate::{
-    ActualSize, CloseWindow, Complete, Confirm, Dismiss, Down, FullScreen, GoIn, GoOut, Jump,
-    NewThread, NextThread, NextWaiting, OpenNth, OpenSettings, Pick, PreviousThread, Quit,
-    ShowKeys, Talk, ThreadAbove, ThreadBelow, ToggleSidebar, ToggleTerminal, Up, ZoomIn, ZoomOut,
+    ActualSize, ClearTerminal, CloseWindow, Complete, Confirm, Dismiss, Down, FullScreen, GoIn,
+    GoOut, Jump, NewThread, NextThread, NextWaiting, OpenNth, OpenSettings, Pick, PreviousThread,
+    Quit, ShowKeys, Talk, ThreadAbove, ThreadBelow, ToggleSidebar, ToggleTerminal, Up, ZoomIn,
+    ZoomOut,
 };
 #[cfg(target_os = "macos")]
 use crate::{CloseAll, Dictate, Hide, HideOthers, Minimize, MinimizeAll, ShowEmoji};
@@ -139,6 +140,9 @@ macro_rules! shortcuts {
             all.extend(what_the_system_has());
             for keys in ["tab", "shift-tab", "ctrl-c"] {
                 all.push(KeyBinding::new(keys, NoAction, Some("Terminal")));
+            }
+            if IS_MAC {
+                all.push(KeyBinding::new("cmd-k", ClearTerminal, Some("Terminal")));
             }
             for context in ["List", "List > Input"] {
                 all.push(KeyBinding::new("up", Up, Some(context)));
@@ -318,6 +322,13 @@ mod tests {
         assert_eq!(runs("ctrl-`", &terminal), ["meh::ToggleTerminal"]);
         assert_eq!(runs("ctrl-tab", &terminal), ["meh::NextThread"]);
         assert_eq!(runs("ctrl-shift-tab", &terminal), ["meh::PreviousThread"]);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_terminal_on_a_mac_is_cleared_and_not_left() {
+        let terminal = ["Root", "Shell", "Terminal"];
+        assert_eq!(runs("cmd-k", &terminal)[0], "meh::ClearTerminal");
     }
 
     #[cfg(target_os = "macos")]
