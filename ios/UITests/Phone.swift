@@ -20,6 +20,7 @@ final class Phone {
     static let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
     private static let isGone = NSPredicate(format: "exists == false")
     private static let isAway = NSPredicate(format: "exists == false OR isHittable == false")
+    static let homes = URL(fileURLWithPath: ProcessInfo.processInfo.environment["MEH_HOMES"] ?? NSTemporaryDirectory())
     static var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
     let app = XCUIApplication()
@@ -35,8 +36,7 @@ final class Phone {
         invitation = invitations.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
         shots = said["MEH_SHOTS"].map { URL(fileURLWithPath: $0) }
         if invitation.isEmpty { XCTFail("mise ios uitest sets MEH_INVITATIONS, MEH_HOMES and MEH_SHOTS") }
-        let homes = URL(fileURLWithPath: said["MEH_HOMES"] ?? NSTemporaryDirectory())
-        let home = homes.appendingPathComponent(home ?? (paired && mock == nil ? "paired" : UUID().uuidString))
+        let home = Self.homes.appendingPathComponent(home ?? (paired && mock == nil ? "paired" : UUID().uuidString))
         drafts = home.appendingPathComponent("drafts")
         app.launchArguments = ["-MehHome", home.path]
         if types { app.launchArguments += ["-composes", "typing"] }

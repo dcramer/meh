@@ -9,6 +9,8 @@ import { escape, wide } from './escape.mjs';
 import { fix, heardIn, kind, links, long, picture, saveHeard, skills, sleep, title } from './pretend.mjs';
 import { known, works_on } from './storefront.mjs';
 
+const signs = join(import.meta.dirname, '../../target/ios-uitest/homes');
+
 if (process.argv.includes('--version')) {
   console.log('2.1.0 (Claude Code)');
   process.exit();
@@ -240,7 +242,9 @@ async function turn(run, words, handover) {
         await say('All the tests pass.');
         end({ origin: { kind: 'task-notification' } });
       };
-      const timer = setTimeout(goesOn, /\bshort\b/i.test(words) ? 6000 : 600_000);
+      const [, sign] = /\bbackground until (\d+)/i.exec(words) ?? [];
+      const isGiven = () => existsSync(join(signs, sign));
+      const timer = sign ? setInterval(() => isGiven() && goesOn(), 100) : setTimeout(goesOn, /\bshort\b/i.test(words) ? 6000 : 600_000);
       const forget = () => [clearTimeout(timer), clearInterval(tests), left.delete(run)];
       left.set(run, { forget, stopped: () => [forget(), runs()] });
       await say("The tests are running. I'll carry on when they finish.");

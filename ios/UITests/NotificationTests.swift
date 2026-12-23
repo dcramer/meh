@@ -81,17 +81,21 @@ final class NotificationTests: PhoneTests {
         var phone = Phone(paired: true)
         letItNotify()
         phone.tap("New thread")
-        phone.send("background short: run every test")
+        let sign = String(Int.random(in: 1000...9999))
+        phone.send("background until \(sign)")
         phone.tap("Overview")
+        phone.shown(phone.named("Files"), "the panel")
         if Phone.isPad {
             phone.tap("Expand")
             phone.shown(phone.named("Split"), "the panel, over the conversation")
-        } else {
+        }
+        XCTAssertTrue(FileManager.default.createFile(atPath: Phone.homes.appendingPathComponent(sign).path, contents: nil))
+        if !Phone.isPad {
             phone.see(phone.page(saying: "All the tests pass"), "what it said under the panel")
             phone.shoot("said-under-a-panel")
             phone = Phone(paired: true)
         }
-        let unread = NSPredicate(format: "identifier BEGINSWITH 'Background short' AND label CONTAINS 'unread'")
+        let unread = NSPredicate(format: "identifier BEGINSWITH 'Background until' AND label CONTAINS 'unread'")
         let row = phone.app.buttons.matching(unread).firstMatch
         phone.see(row, "its row, unread")
         phone.shoot("unread-after-a-panel")
