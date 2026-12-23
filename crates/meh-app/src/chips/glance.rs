@@ -139,6 +139,9 @@ impl Shell {
         let past = past.as_deref();
         let readings = past.and_then(|past| past.readings.get(&id));
         let limits = limits::limits(index, id, readings.map_or(&[], Vec::as_slice), now);
+        if has_choices && limits.windows.is_empty() {
+            return None;
+        }
         let spent = past.and_then(|past| usage::spent(index, &past.used, id, now));
         let about = limits.windows.is_empty().then_some(limits.about);
         let notes = [limits.pace, spent.map(|spent| format!("{spent}.")), about];

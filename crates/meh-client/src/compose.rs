@@ -556,7 +556,6 @@ pub struct Candidate {
     pub account: String,
     pub room: Room,
     pub signed_in: bool,
-    pub used_last: bool,
 }
 
 pub fn what_removing_does(index: &Index, id: ProfileId) -> String {
@@ -620,7 +619,6 @@ pub fn candidates(
         there.peek().is_some() && there.all(|on| place::why_off(index, Some(*on), id).is_some())
     };
     let hidden = state.profiles_on().count() - allowed.len();
-    let last = recent::profile(index, project);
     let mut there = allowed;
     there.retain(|(id, _)| !is_off_there(*id));
     there.retain(|(id, _)| place::needs_a_model(index, *id).is_none());
@@ -635,7 +633,6 @@ pub fn candidates(
                 account: crate::words::pays_with(state, profile),
                 room: index.profile(id, now).room.clone(),
                 signed_in: on.is_none_or(|on| is_signed_in_at(index, project, id, on)),
-                used_last: last == Some(id),
             }
         })
         .collect();

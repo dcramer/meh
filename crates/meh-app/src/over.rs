@@ -157,7 +157,7 @@ pub struct Line {
     pub age: String,
     pub is_over: bool,
     pub place: Option<Place>,
-    pub meters: Vec<(String, f64, bool)>,
+    pub button: Option<&'static str>,
     pub off: bool,
     pub danger: bool,
     pub on: bool,
@@ -1538,28 +1538,10 @@ impl Shell {
                 let ground = if chosen { look.raise_3 } else { look.pop };
                 themes::dots(theme, ground, cx)
             }))
-            .when(!line.meters.is_empty(), |row| {
-                let each = line.meters.iter().map(|(window, left, old)| {
-                    let number = if *old { look.faint } else { look.quiet };
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(7.))
-                        .h(px(18.))
-                        .text_size(px(12.))
-                        .text_color(look.beside(chosen))
-                        .child(div().flex_1().text_right().child(window.clone()))
-                        .child(ui::meter(*left, 36., *old, &look))
-                        .child(
-                            div()
-                                .w(px(30.))
-                                .text_right()
-                                .text_color(number)
-                                .child(format!("{left:.0}%")),
-                        )
-                });
-                row.child(div().flex_none().flex().flex_col().children(each))
-            })
+            .children(
+                line.button
+                    .map(|words| ui::button(("line-button", at), words, ui::Weight::Plain, cx)),
+            )
             .when(has_right, |row| {
                 row.child(
                     div()

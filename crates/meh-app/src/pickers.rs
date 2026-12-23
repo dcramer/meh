@@ -10,12 +10,12 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     compose::{self, Place, ProjectChoice},
-    extensions, harness, limits,
+    extensions, harness,
     models::{Effort, Menu, NOT_LISTED_YET, Offer},
     provider_keys::no_model_is_on,
     sidebar::Page,
     sign_ins::{self, key_refused},
-    usage, words,
+    words,
 };
 use meh_link::{
     api::{agents, profiles::Room, threads::ChooseModel},
@@ -156,31 +156,21 @@ impl Shell {
         };
         let (candidates, hidden) = compose::candidates(&hub.index, project, on, now);
         let now_on = self.composer.start().profile;
-        let past = self.usage_to_pick_by();
-        let past = past.as_deref();
-        let spent = |id| past.and_then(|past| usage::spent(&hub.index, &past.used, id, now));
         let mut lines = vec![];
         for candidate in candidates {
             let (id, harness) = (candidate.profile, candidate.harness);
             let on = now_on == Some(id);
-            let used_last = candidate.used_last.then(|| "last used here".to_owned());
-            let also = candidate.account.clone();
-            let detail = [candidate.account, used_last.unwrap_or_default()]
-                .into_iter()
-                .filter(|part| !part.is_empty())
-                .collect::<Vec<_>>();
             let line = Line {
                 harness: Some(harness),
-                detail: detail.join(", "),
-                also,
+                also: candidate.account,
                 on,
                 ..Line::default()
             };
             lines.push(if !candidate.signed_in {
                 Line {
-                    detail: key_refused(&hub.index, id)
+                    about: key_refused(&hub.index, id)
                         .unwrap_or_else(|| format!("Not signed in on {place}")),
-                    right: sign_ins::button(&hub.index.state.profiles[&id].account).into(),
+                    button: Some(sign_ins::button(&hub.index.state.profiles[&id].account)),
                     title: candidate.name,
                     then: Some(then(move |shell, window, cx| {
                         shell.sign_in_to(id, window, cx)
@@ -188,22 +178,17 @@ impl Shell {
                     ..line
                 }
             } else {
-                let out = candidate.room.is_out();
-                let meters = if out || on {
-                    vec![]
-                } else {
-                    limits::meters(&hub.index.profile(id, now), now)
-                };
-                let right = match (&candidate.room, spent(id)) {
-                    _ if on || !meters.is_empty() => String::new(),
-                    (Room::PerUse, Some(spent)) => spent,
-                    (room, _) => words::room(room, now),
+                let room = words::room(&candidate.room, now);
+                let (right, about) = match &candidate.room {
+                    Room::Left { percent, .. } => (format!("{percent:.0}%"), room),
+                    Room::Out { .. } => (room, String::new()),
+                    Room::PerUse | Room::Unknown => Default::default(),
                 };
                 Line {
                     title: candidate.name,
                     right,
-                    meters,
-                    off: out,
+                    about,
+                    off: candidate.room.is_out(),
                     then: Some(then(move |shell, window, cx| {
                         shell.pick_profile(id, window, cx);
                     })),
