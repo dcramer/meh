@@ -39,7 +39,7 @@ Choose **+** beside one that's listed. If it needs you to sign in, your browser 
 - **Found on your devices,** below them, leads to what else you've set up in Claude Code or Codex, and what a project's
   `.mcp.json` has. Anybody who can change the repository can write that.
 
-A popular one that you've set up in Claude Code or Codex already brings its key along. Under each name is the host or the command
+One that you've set up in Claude Code or Codex already brings its key along. Under each name is the host or the command
 it leads to, since a familiar name can hide another address. For anything that isn't exactly a service meh knows, you see the
 whole command or address before it's added.
 
@@ -67,7 +67,8 @@ find one.
 | --- | --- |
 | **How it gets in** | Who's signed in, or which key it uses and where that came from |
 | **Tools** | What each says it does. **Destructive** means that it can overwrite or delete. That's the server's word, and meh can't check it |
-| **Devices** | Only for a command: where it doesn't work, and why not |
+| **Skills** | Only if it brings some. An agent gets those you [switch on](/docs/skills/) |
+| **Devices** | Only for a command, or an address on the device itself: where it doesn't work, and why not |
 
 **Sign out** keeps the connector and asks the service to end its access. If the service doesn't confirm that, the page says that
 access may still be live. Remove it there then.
@@ -75,7 +76,7 @@ access may still be live. Remove it there then.
 ## Agents only get what's here
 
 The MCP servers in an agent's own settings are off, so a thread has the same tools on every device. Add the ones you want to keep.
-Antigravity can't turn its own off, so it has both.
 
 A thread keeps its list of tools until its agent starts again. It starts with only their names and looks one up when it needs it, so
-having many connectors costs little. GPT-5.5 on a ChatGPT plan is the exception: it reads all of them in each thread.
+having many connectors costs little. The exceptions read all of them in each thread: GPT-5.5 on a ChatGPT plan, and Codex with a
+[provider](/docs/profiles/) such as OpenRouter.

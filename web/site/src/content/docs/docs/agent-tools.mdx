@@ -39,6 +39,9 @@ Every agent gets the same tools, over MCP. [The `meh` command](/docs/command/) i
 | `device_list` | List devices that could run a thread, and [how busy](/docs/worker/#how-busy-it-is) each is |
 | `profile_list` | List profiles a thread could use, with their models |
 
+If skills are on, or a [connector](/docs/mcp/) can bring some, it also gets `skill_read` and `skill_list`, to
+[use skills](/docs/skills/#how-an-agent-uses-one). They come with the connectors' tools.
+
 ## Waiting
 
 Agents wait a lot: for checks, for each other, for you. Each time an agent looks whether something is done, it reads its whole

@@ -34,9 +34,9 @@ without meh, but for [skills](#skills), and that never changes on the way. Only 
 model, or a yes to a program they're trying.
 
 **Every agent has to look tools up when it needs them,** by itself, since one connector can have 80. An agent that can't
-isn't added. The exception is GPT-5.5 on a ChatGPT plan, which gets every definition. meh's own tools are always in view in
-Codex, with `omit_tools_from`. On a plan, `supports_search_tool` is off for models that would send OpenAI a `tool_search`,
-which fails there.
+isn't added. The exceptions, which get every definition, are GPT-5.5 on a ChatGPT plan and Codex with a provider's key. meh's
+own tools are always in view in Codex, with `omit_tools_from`. On a plan, `supports_search_tool` is off for models that would
+send OpenAI a `tool_search`, which fails there.
 
 What meh says of itself is in its MCP server's `instructions`. Codex counts on the first 512 characters, and Antigravity puts
 them in a file, so what matters most is in the tools' descriptions too.
@@ -46,8 +46,13 @@ about 250 characters of it, and gives the rest with each tool it looks up. Claud
 
 ## Skills
 
-Each agent gets them the way its maker documents: Claude Code as a plugin with nothing but skills, Codex with
-`skills/extraRoots/set`, Antigravity in ACP's `additionalDirectories`.
+Each agent gets a stand-in for each, the way its maker documents: Claude Code as a plugin with nothing but skills, Codex with
+`skills/extraRoots/set`, Antigravity in ACP's `additionalDirectories`. It has the skill's name and what it's for, and says to get the
+rest with `skill_read`, from the MCP server `connectors`.
+
+**Never put the skill itself where an agent looks for skills,** also not once somebody said yes to it. MCP's skills extension forbids
+that for a connector's. The agent would run what's in it as it loads, and nothing would check it anymore. `skill_read` saves what an
+agent asks for with the thread's files, since scripts need a folder.
 
 Codex only lists their names unless `features.omit_skill_descriptions` is off, so meh turns it off.
 

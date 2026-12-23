@@ -20,7 +20,8 @@ instructions, and sometimes scripts. The agent sees which skills there are, and 
 | **A [connector](/docs/mcp/)** | Some bring skills. Switch them on in **Settings > Skills** too |
 | **Your project** | Nothing to do. Agents find the skills in the project's own repository by themselves |
 
-Every new thread has the skills you switched on, with every agent and on every device.
+Every new thread has the skills you switched on, with every agent and on every device. If a repository or a connector is only for a
+[group](/docs/profiles/#keeping-work-and-personal-apart) or some projects, so are its skills.
 
 :::caution[Read a skill before you switch it on]
 Its instructions and scripts can make an agent do anything you could do on that device, unless the thread runs in a
@@ -31,14 +32,14 @@ Its instructions and scripts can make an agent do anything you could do on that 
 
 Agents don't always notice that a skill fits. To make sure, type `/` in a message and pick one. `$` does the same.
 
-A skill's full name starts with where it's from: `ship` from the repository `acme/skills` is `/acme-skills:ship`. `/ship` is enough if
-only one is called that.
+A skill's full name starts with where it's from: `ship` from the repository `acme/skills` is `/acme-skills:ship`, and `debug` from the
+connector Sentry is `/sentry:debug`. `/ship` is enough if only one is called that.
 
 ## How an agent uses one
 
-An agent starts with only each skill's name and what it's for. To use one, it calls `skill_read`, a tool that meh gives every agent.
-That gives it the skill's instructions, which are in a file called `SKILL.md`. When they mention another file, it asks for that one and
-gets its text too. meh also saves what it gets in a folder on the device, because a script has to be on disk to run.
+An agent reads your project's own skills straight from the repository. Of the others, it starts with only each one's name and what it's
+for. To use one, it calls `skill_read`, a tool from meh that works the same with every agent. That gives it the skill's instructions,
+which are in a file called `SKILL.md`. When they mention another file, it asks for that one and gets its text too.
 
 Here an agent uses the skill `debug` from the connector Sentry:
 
@@ -61,12 +62,12 @@ Here an agent uses the skill `debug` from the connector Sentry:
     { from: "meh", to: "Agent", say: "Its text" },
     { later: "When it needs a script" },
     { from: "Agent", to: "meh", say: "<code>skill_read</code>: <code>sentry:debug</code>, <code>scripts/</code>" },
-    { from: "meh", to: "Sentry", say: "What's in <code>scripts/</code>, please" },
+    { from: "meh", to: "Sentry", say: "Each file in <code>scripts/</code>, please" },
     { from: "Sentry", to: "meh", say: "The files" },
     { at: "meh", do: "Checks them, and saves them on the device" },
     { from: "meh", to: "Agent", say: "They're in the skill's folder" },
   ]}
-  caption="The files stay on the device. Next time, meh only asks Sentry if the skill is still the same."
+  caption="meh checks every file against its fingerprint, and keeps it on the device. Next time, it only asks Sentry if the skill is still the same."
 />
 
 ### The skill itself
@@ -87,7 +88,8 @@ On disk:
 - SKILL.md
 
 Not on disk yet. With skill_read and "files", name a file to read it,
-such as ["reference.md"], or a folder to run what's in it, such as ["scripts/"]:
+such as ["reference.md"], or a folder to run what's in it,
+such as ["scripts/"]:
 - reference.md
 - scripts/ (2): collect.sh, report.py
 
@@ -119,8 +121,47 @@ A script may need the files beside it, so it asks for the whole folder:
 
 Now the scripts are in the skill's folder too, and the agent runs `collect.sh` from there. Their text isn't in the answer.
 
-A skill from a repository needs only the first call: meh already has the repository, so it saves all the files at once, and the agent
+A skill from a repository needs only the first call: your gateway already has all its files, so meh saves them at once, and the agent
 reads them there.
+
+### Finding one
+
+With another tool, `skill_list`, it can search the skills from repositories and connectors that are on, also those you switched on after
+it started:
+
+```json
+{ "search": "error" }
+```
+
+meh answers with their names, which `skill_read` takes:
+
+```text
+From the connector Sentry:
+- sentry:debug: For finding what causes an error
+
+Only skills that are on are listed. Others can be asked for
+with skill_read, by their whole name.
+```
+
+## What's on disk
+
+Switching a skill on puts none of its files where your threads run. They come once an agent uses it, because a script has to be on
+disk to run:
+
+<Route
+  stops={[
+    { name: "You switch it on", is: "you" },
+    { name: "A thread starts", text: "The agent gets a stand-in, which says to call skill_read" },
+    { name: "It uses the skill", text: "meh keeps a copy, and puts one with the thread's files" },
+    { name: "Another thread does", text: "It gets one from meh's copy, if the skill is still the same" },
+  ]}
+  caption="A stand-in is a small file with the skill's name and what it's for. Agents only list skills they find on disk."
+/>
+
+- **Agents only find the stand-ins by themselves.** To get the skill they need `skill_read`, which checks that it's still on and that
+  nobody changed the files on disk.
+- **Nothing goes in your project or in an agent's own folders,** such as `~/.claude/skills`.
+- **What an agent already has stays with its thread,** also if you switch the skill off later.
 
 ## When an agent wants one that's off
 
@@ -158,7 +199,7 @@ A changed skill can tell agents to do something new. So unless the change could 
   stops={[
     { name: "A skill changes", text: "On the connector's server" },
     { name: "It's switched off", text: "For every agent" },
-    { name: "You switch it on again", is: "you" },
+    { name: "You review it", is: "you", text: "And turn it on again" },
     { name: "Agents get it" },
   ]}
 />
