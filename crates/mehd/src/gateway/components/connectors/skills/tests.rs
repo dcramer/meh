@@ -484,18 +484,22 @@ fn one_whose_skills_cant_be_listed_is_still_asked_again() {
 }
 
 #[test]
-fn one_with_a_name_no_agent_can_use_is_left_out_whoever_would_turn_it_on() {
-    let named = |name: &str| ListedSkill {
-        uri: format!("skill://{name}/SKILL.md"),
+fn one_whose_name_no_agent_can_use_or_another_has_is_left_out() {
+    let at = |folder: &str, name: &str| ListedSkill {
+        uri: format!("skill://{folder}/SKILL.md"),
         name: name.to_owned(),
         ..ListedSkill::default()
     };
-    let all = ["refunds", "../refunds"].map(named).to_vec();
+    let all = [
+        at("a", "refunds"),
+        at("b", "../refunds"),
+        at("c", "refunds"),
+    ];
     let tools = |skills| ConnectorTools {
         skills,
         ..ConnectorTools::default()
     };
-    let some = super::listed(&tools(all.clone()), BTreeSet::new()).unwrap();
+    let some = super::listed(&tools(all.to_vec()), BTreeSet::new()).unwrap();
     let uris: Vec<_> = some.skills.keys().map(String::as_str).collect();
     assert_eq!((uris, some.has_more), (vec![all[0].uri.as_str()], true));
     let only = super::listed(&tools(all[..1].to_vec()), BTreeSet::new()).unwrap();

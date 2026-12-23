@@ -64,9 +64,13 @@ fn version(its: &ListedSkill) -> Option<Version> {
 }
 
 fn listed(tools: &ConnectorTools, gone: BTreeSet<String>) -> Option<Listed> {
-    let fit = tools.skills.iter().filter(|its| is_a_name(&its.name));
-    let left_some_out = fit.clone().count() < tools.skills.len();
-    let all = fit.map(|its| Some((its.uri.clone(), version(its)?)));
+    let mut names = BTreeSet::new();
+    let fit = tools.skills.iter();
+    let fit = fit.filter(|its| is_a_name(&its.name) && names.insert(&its.name));
+    let fit: Vec<_> = fit.collect();
+    let left_some_out = fit.len() < tools.skills.len();
+    let all = fit.into_iter();
+    let all = all.map(|its| Some((its.uri.clone(), version(its)?)));
     Some(Listed {
         skills: all.collect::<Option<_>>()?,
         gone,
