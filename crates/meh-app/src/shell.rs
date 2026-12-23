@@ -246,12 +246,14 @@ pub fn come_back(to: Option<At>, cx: &mut App) {
         }
         return cx.activate(true);
     }
-    if let Some(at) = to {
-        return hub(cx).update(cx, |_, cx| cx.emit(HubEvent::Open(at)));
-    }
     let in_front = cx.window_stack().and_then(|all| all.first().copied());
-    let window = in_front.or_else(|| cx.windows().first().copied());
-    if let Some(window) = window {
+    let Some(window) = in_front.or_else(|| cx.windows().first().copied()) else {
+        return;
+    };
+    if let Some(at) = to {
+        let opens = HubEvent::Open(at, window.window_id());
+        hub(cx).update(cx, |_, cx| cx.emit(opens));
+    } else {
         let _ = window.update(cx, |_, window, _| window.activate_window());
     }
 }
@@ -346,9 +348,11 @@ impl Shell {
                     HubEvent::NotAnswered(answer, problem) => {
                         shell.answer_failed(answer, problem, window, cx);
                     }
-                    HubEvent::Open(at) => {
-                        window.activate_window();
-                        shell.go(*at, window, cx);
+                    HubEvent::Open(at, by) => {
+                        if *by == window.window_handle().window_id() {
+                            window.activate_window();
+                            shell.go(*at, window, cx);
+                        }
                     }
                 },
             ),

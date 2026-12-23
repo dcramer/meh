@@ -64,7 +64,7 @@ pub enum Status {
 
 pub enum HubEvent {
     Problem(Problem),
-    Open(At),
+    Open(At, WindowId),
     Moved(String),
     Unsent(ThreadId, Problem),
     NotAnswered(Box<Answer>, Problem),
