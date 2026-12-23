@@ -86,15 +86,7 @@ final class LayoutTests: PhoneTests {
         phone.rests(phone.named("Back"), "the pushed screen")
         phone.shoot("pushed-usage")
 
-        let edge = phone.app.windows.firstMatch
-            .coordinate(withNormalizedOffset: .zero)
-            .withOffset(CGVector(dx: 4, dy: phone.window.height * 0.45))
-        edge.press(
-            forDuration: 0.05,
-            thenDragTo: edge.withOffset(CGVector(dx: phone.window.width * 0.65, dy: 0)),
-            withVelocity: .fast,
-            thenHoldForDuration: 0
-        )
+        phone.swipeBack()
         phone.leaves(phone.named("Back"), "usage, once swiped back,")
         phone.shown(phone.named("Usage"), "settings after swiping back from usage")
         phone.shown(phone.named("Show the sidebar"), "the sidebar button on settings root")

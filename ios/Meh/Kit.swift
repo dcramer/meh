@@ -108,12 +108,14 @@ private struct Follows<Value: Equatable>: ViewModifier {
 }
 
 private struct NativePushDestination: ViewModifier {
+    @Environment(\.look) private var look
     @Environment(\.hasKeyboard) private var hasKeyboard
 
     func body(content: Content) -> some View {
         content
             .toolbar(.hidden, for: .navigationBar)
             .ignoresSafeArea(hasKeyboard ? [] : .keyboard, edges: .bottom)
+            .background(InteractivePop(ground: look.ink))
     }
 }
 
@@ -132,7 +134,7 @@ private struct NativeStackRoot: ViewModifier {
 
 private struct InteractivePop: UIViewControllerRepresentable {
     let ground: Color
-    let depth: Int
+    var depth = 0
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 

@@ -202,6 +202,42 @@ final class ThreadTests: PhoneTests {
         phone.shoot("picture")
     }
 
+    func testSwipingBackFromAFileLeadsToItsFolderThenTheTabs() throws {
+        try XCTSkipIf(XCUIDevice.shared.hinge != nil, "a closed Duo sends the first page back")
+        let phone = Phone(paired: true)
+        try XCTSkipIf(phone.hasColumns, "beside a thread, the panel isn't at the edge")
+        phone.start("links")
+        let link = phone.shown(phone.app.webViews.links["bare"].firstMatch, "a link to a file")
+        let (save, beside) = (phone.named("Save refresh.rs"), phone.named("short.rs"))
+        let (back, tab) = (phone.named("Back"), phone.named("Changes"))
+        phone.tap("Changes and Files")
+        phone.tap("Files")
+        phone.tap("src")
+        phone.shown(beside, "the folder")
+        phone.tap("refresh.rs")
+        phone.shown(save, "the file")
+        phone.shoot("file-in-folder")
+        phone.swipeBack()
+        phone.shown(beside, "the folder, one swipe back")
+        phone.shoot("back-in-folder")
+        phone.swipeBack()
+        phone.shown(tab, "the tabs, two swipes back")
+        XCTAssertFalse(back.exists, "a page was pushed twice")
+        phone.shoot("back-at-tabs")
+        phone.tap("Close panel")
+
+        phone.shown(link, "the link, once the panel is closed").tap()
+        phone.shown(save, "the linked file")
+        phone.shoot("linked-file")
+        phone.swipeBack()
+        phone.shown(beside, "the linked file's folder")
+        phone.shoot("linked-files-folder")
+        phone.swipeBack()
+        phone.shown(tab, "the tabs, back from a link")
+        XCTAssertFalse(back.exists, "a page was pushed twice")
+        phone.shoot("back-at-tabs-from-link")
+    }
+
     func testAThreadIsRenamedPinnedAndArchived() {
         let phone = Phone(paired: true)
         phone.openThread("Deploy the docs")
