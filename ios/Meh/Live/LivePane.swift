@@ -147,8 +147,10 @@ struct LivePane<Buttons: View>: View {
         }
     }
 
-    private func does(_ input: Input) {
-        gateway.tell(["ask": "use_screen", "thread": thread, "screen": screen.said, "inputs": [input]])
+    private var does: (Input) -> Void {
+        { [gateway, thread, screen] input in
+            gateway.tell(["ask": "use_screen", "thread": thread, "screen": screen.said, "inputs": [input]])
+        }
     }
 
     private func send(_ note: String) async {
