@@ -1,7 +1,7 @@
 use super::fit::{Act, Entry};
 use crate::{
     emblem::{self, emblem},
-    groups::PickFor,
+    groups::line_of_new,
     over::{Line, then},
     rows::{TWO_LINES, grid, panel, section_of},
     shell::{At, Shell},
@@ -9,8 +9,7 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::connectors::{self, Offer};
-use meh_link::{api::connectors::Agree, place, shared::For};
-use std::rc::Rc;
+use meh_link::{api::connectors::Agree, place, shared::UsedIn};
 
 const WIDE_ENOUGH_FOR_TWO: f32 = 560.;
 const BETWEEN_CELLS: f32 = 2.;
@@ -58,27 +57,40 @@ impl Shell {
     }
 
     pub(super) fn where_it_goes(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.could_go_elsewhere(cx) {
+            return None;
+        }
         let now = self.fields.connectors.adds_to.clone();
-        let words = format!("For {}", self.who_gets_it(&now, cx)?);
-        let pick: PickFor = Rc::new(|shell, is_for, cx| {
-            shell.fields.connectors.adds_to = is_for;
+        let pick = |shell: &mut Self, _, used_in, _: &mut Window, cx: &mut Context<Self>| {
+            shell.fields.connectors.adds_to = used_in;
             shell.follow_whats_shown(cx);
             cx.notify();
-        });
-        let select = ui::select("adds-to", None, words, &self.spots, cx).on_click(cx.listener(
-            move |shell, _, window, cx| shell.show_who_uses_it("adds-to", &now, &pick, window, cx),
-        ));
-        Some(select.into_any_element())
+        };
+        let select = self.select_used_in("adds-to", now, pick, cx);
+        let label = ui::quiet("Used in", cx);
+        let both = div().flex().min_w_0().items_center().gap(px(8.));
+        Some(both.child(label).child(select).into_any_element())
     }
 
-    fn who_gets_it(&self, is_for: &For, cx: &App) -> Option<String> {
+    fn could_go_elsewhere(&self, cx: &App) -> bool {
         let index = &self.hub.read(cx).index;
-        match is_for {
-            For::Every => {
-                (!place::groups(&index.state).is_empty()).then(|| "every project".to_owned())
-            }
-            _ => Some(connectors::used_by(index, is_for)),
+        let state = &index.state;
+        state.real_projects().next().is_some() || !place::groups(state).is_empty()
+    }
+
+    pub(super) fn who_uses_the_new_one(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let now = self.setup.as_ref()?.used_in.clone();
+        if matches!(self.at, At::AddConnector(_)) || !self.could_go_elsewhere(cx) {
+            return None;
         }
+        let pick = |shell: &mut Self, _, used_in, _: &mut Window, cx: &mut Context<Self>| {
+            if let Some(setup) = &mut shell.setup {
+                setup.used_in = used_in;
+            }
+            cx.notify();
+        };
+        let select = self.select_used_in("new-used-in", now, pick, cx);
+        Some(line_of_new("Used in", select))
     }
 
     fn room_in_a_cell(&self, columns: usize, window: &Window) -> f32 {
@@ -214,13 +226,14 @@ impl Shell {
         };
         let taken = offer.clone();
         let take = then(move |shell, window, cx| shell.add_at_once(&taken, None, window, cx));
-        let is_for = offer.is.is_for.as_ref();
-        let is_for = is_for.unwrap_or(&self.fields.connectors.adds_to);
-        let who = self.who_gets_it(is_for, cx);
-        let who = who.map(|who| match is_for {
-            For::Project(_) => format!("only for {who}"),
-            _ => format!("for {who}"),
-        });
+        let own = offer.is.is_for.clone().map(UsedIn::from);
+        let used_in = own.unwrap_or_else(|| self.fields.connectors.adds_to.clone());
+        let state = &self.hub.read(cx).index.state;
+        let who = match connectors::limited_to(state, &used_in) {
+            Some(who) => Some(format!("only for {who}")),
+            None if used_in == UsedIn::default() => None,
+            None => Some(format!("for {}", used_in.words(state))),
+        };
         let (says, shows) = what_you_agree_to(offer.place.as_deref(), agree, who.as_deref());
         let title = format!("Add {}?", offer.is.name);
         self.confirm_with(title, says, shows, "Add", take, window, cx);

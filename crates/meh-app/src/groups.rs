@@ -1,16 +1,16 @@
 use crate::{
     over::{Line, below},
-    shell::{At, Shell},
+    shell::Shell,
     ui::{self, sentence},
 };
 use gpui_kit::*;
-use meh_client::{connectors, skills};
+use meh_client::skills;
 use meh_link::{
     api::settings::{self, Change},
     place,
-    shared::{For, State},
+    shared::State,
 };
-use meh_proto::id::{ConnectorId, DeviceId, ProfileId, ProjectId};
+use meh_proto::id::{DeviceId, ProfileId, ProjectId};
 use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,11 +19,9 @@ pub enum Grouped {
     Skills(skills::Id),
     Device(DeviceId),
     Project(ProjectId),
-    Connector(ConnectorId),
 }
 
 pub type PickGroup = Rc<dyn Fn(&mut Shell, Option<String>, &mut Context<Shell>)>;
-pub type PickFor = Rc<dyn Fn(&mut Shell, For, &mut Context<Shell>)>;
 
 impl Grouped {
     pub fn group(self, state: &State) -> Option<String> {
@@ -32,7 +30,6 @@ impl Grouped {
             Self::Skills(id) => state.skills.get(id.find(state)?)?.group.clone(),
             Self::Device(id) => state.devices.get(&id)?.group.clone(),
             Self::Project(id) => state.projects.get(&id)?.group.clone(),
-            Self::Connector(id) => state.connectors.get(&id)?.used_in.group.clone(),
         }
     }
 
@@ -42,7 +39,6 @@ impl Grouped {
             Self::Skills(id) => settings::Grouped::Skills(id.find(state)?.clone()),
             Self::Device(id) => settings::Grouped::Device(id),
             Self::Project(id) => settings::Grouped::Project(id),
-            Self::Connector(id) => settings::Grouped::Connector(id),
         };
         Some(Change::Group { of, group })
     }
@@ -50,7 +46,6 @@ impl Grouped {
     fn what_none_means(self) -> &'static str {
         match self {
             Self::Project(_) => "",
-            Self::Connector(_) => "For every group",
             _ => "For every project",
         }
     }
@@ -99,69 +94,6 @@ impl Shell {
         below(lines, [new_group(pick.clone())])
     }
 
-    pub fn show_who_uses_it(
-        &mut self,
-        key: &'static str,
-        now: &For,
-        pick: &PickFor,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let index = &self.hub.read(cx).index;
-        let line = |is_for: For| {
-            let (words, pick) = (connectors::used_by(index, &is_for), pick.clone());
-            Line {
-                on: *now == is_for,
-                ..Line::new(words, move |shell, _, cx| pick(shell, is_for.clone(), cx))
-            }
-        };
-        let mut groups = place::groups(&index.state);
-        groups.extend(now.group().cloned());
-        let groups = groups.into_iter().map(|group| line(For::Group(group)));
-        let mut projects: Vec<_> = index.state.real_projects().collect();
-        projects.sort_by_key(|(_, its)| its.name.to_lowercase());
-        let projects = projects.into_iter();
-        let projects = projects.map(|(id, _)| line(For::Project(*id)));
-        let mut lines = vec![line(For::Every)];
-        for (heading, all) in [
-            ("Groups", groups.collect::<Vec<_>>()),
-            ("Projects", projects.collect()),
-        ] {
-            if !all.is_empty() {
-                lines.push(Line::heading(heading));
-                lines.extend(all);
-            }
-        }
-        let pick = pick.clone();
-        let new = new_group(Rc::new(move |shell, group, cx| {
-            pick(shell, For::in_group(group), cx);
-        }));
-        let at = self.spots.menu(key);
-        self.show_menu_of("projects", at, below(lines, [new]), window, cx);
-    }
-
-    pub fn who_uses_the_new_one(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let index = &self.hub.read(cx).index;
-        let now = self.setup.as_ref()?.is_for.clone();
-        let is_decided = matches!(self.at, At::AddConnector(_));
-        if is_decided || (now == For::Every && place::groups(&index.state).is_empty()) {
-            return None;
-        }
-        let words = connectors::used_by(index, &now);
-        let pick: PickFor = Rc::new(|shell, is_for, cx| {
-            if let Some(setup) = &mut shell.setup {
-                setup.is_for = is_for;
-            }
-            cx.notify();
-        });
-        let select = ui::select("new-used-by", None, words.clone(), &self.spots, cx)
-            .aria_label(format!("Used by: {words}"))
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                shell.show_who_uses_it("new-used-by", &now, &pick, window, cx);
-            }));
-        Some(line_of_new("Used by", select))
-    }
-
     pub fn group_of_new(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let state = &self.hub.read(cx).index.state;
         let setup = self.setup.as_ref()?;
@@ -198,7 +130,7 @@ impl Shell {
     }
 }
 
-fn line_of_new(name: &'static str, select: Stateful<Div>) -> AnyElement {
+pub fn line_of_new(name: &'static str, select: Stateful<Div>) -> AnyElement {
     div()
         .flex()
         .items_center()

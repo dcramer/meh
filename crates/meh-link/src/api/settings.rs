@@ -5,14 +5,14 @@ use crate::{
     place,
     seen::on_one_line,
     shared::{
-        Diagnostics, For, SkillsFrom, State, Whose, Within,
+        Diagnostics, SkillsFrom, State, UsedIn, Whose,
         advanced::Limit,
         setting::{CantSet, Setting, has_room, named, put_in, there},
-        shares,
+        used_in::group_named,
     },
 };
 use meh_proto::{
-    extension::{self, fits},
+    extension::{self, fits, ours_in},
     id::{ConnectorId, DeviceId, KeyId, ProfileId, ProjectId},
     profile::Harness,
     skills::{Picked, repository_of},
@@ -60,8 +60,9 @@ pub enum Grouped {
     Device(DeviceId),
     Project(ProjectId),
     Profile(ProfileId),
-    Connector(ConnectorId),
     Skills(String),
+    #[serde(rename = "connector")]
+    FromAnOlderApp(ConnectorId),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -75,9 +76,14 @@ pub enum Change {
         of: Grouped,
         group: Option<String>,
     },
-    UsedIn {
+    UseIn {
         whose: Whose,
-        within: Within,
+        from: UsedIn,
+        used_in: UsedIn,
+    },
+    UseInProject {
+        whose: Whose,
+        project: ProjectId,
         on: bool,
     },
     DeviceTag {
@@ -109,21 +115,10 @@ pub enum Change {
         extension: String,
         on: bool,
     },
-    ExtensionRunsOn {
+    RunExtensionOn {
         extension: String,
+        from: RunsOn,
         runs_on: RunsOn,
-    },
-    ExtensionDevice {
-        extension: String,
-        device: DeviceId,
-        on: bool,
-        from: RunsOn,
-        others: BTreeSet<DeviceId>,
-    },
-    ExtensionOnlyThese {
-        extension: String,
-        from: RunsOn,
-        these: BTreeSet<DeviceId>,
     },
     AddSkills {
         repository: String,
@@ -178,7 +173,11 @@ pub enum Change {
         rename = "project_setup",
         alias = "pick_skills",
         alias = "diagnostics",
-        alias = "connector_for"
+        alias = "connector_for",
+        alias = "used_in",
+        alias = "extension_runs_on",
+        alias = "extension_device",
+        alias = "extension_only_these"
     )]
     FromAnOlderApp {},
 }
@@ -211,6 +210,10 @@ pub enum ReportTo {
     Own(String),
 }
 
+fn from_an_older_app() -> CantSet {
+    CantSet::because("an older app asked for that. Update it, then change it again")
+}
+
 fn known_one(habitat: HabitatKind) -> Result<HabitatKind, CantSet> {
     match habitat {
         HabitatKind::Unknown => Err(CantSet::because("this gateway has to update first")),
@@ -235,42 +238,39 @@ fn not_a_folder(state: &State, project: ProjectId) -> Result<(), CantSet> {
 }
 
 fn group_in(state: &State, typed: Option<&String>) -> Result<Option<String>, CantSet> {
-    let Some(typed) = typed else {
-        return Ok(None);
-    };
-    if place::groups(state).contains(typed) {
-        return Ok(Some(typed.clone()));
-    }
-    let group = place::group(state, typed).map_err(CantSet::Refused)?;
-    Ok(Some(group))
+    typed.map(|typed| group_named(state, typed)).transpose()
 }
 
-pub(super) fn found_for(state: &State, asked: &For) -> Result<For, CantSet> {
-    if let For::Project(project) = asked {
-        not_for_chats(state, *project)?;
-        let is_there = state.projects.contains_key(project);
-        return is_there
-            .then(|| asked.clone())
-            .ok_or(CantSet::Gone("project"));
-    }
-    Ok(For::in_group(group_in(state, asked.group())?))
-}
-
-fn turn_in(state: &mut State, whose: Whose, within: Within, on: bool) -> Result<(), CantSet> {
+fn used_in_now(state: &State, whose: Whose) -> Result<&UsedIn, CantSet> {
     let what = match whose {
         Whose::Connector(_) => "connector",
         Whose::Extension(_) => "extension with tools",
     };
-    let mut used_in = state.used_in(whose).ok_or(CantSet::Gone(what))?.clone();
-    if let Within::Project(project) = within {
-        not_for_chats(state, project)?;
-        let its = there(&mut state.projects, &project, "project")?;
-        if on && !shares(&its.group, &used_in.group) {
-            let group = used_in.group.unwrap_or_default();
-            return Err(CantSet::Refused(format!("{} isn't in {group}", its.name)));
-        }
+    state.used_in(whose).ok_or(CantSet::Gone(what))
+}
+
+fn use_in(state: &mut State, whose: Whose, from: &UsedIn, used_in: &UsedIn) -> Result<(), CantSet> {
+    let now = used_in_now(state, whose)?;
+    let found = used_in.clone().found_in(state, Some(now));
+    if found.as_ref().is_ok_and(|its| its == now) {
+        return Ok(());
     }
-    used_in.turn(within, on);
+    if now != from {
+        return Err(CantSet::because("where it's used was just changed"));
+    }
+    state.use_in(whose, found?)
+}
+
+fn use_in_project(
+    state: &mut State,
+    whose: Whose,
+    project: ProjectId,
+    on: bool,
+) -> Result<(), CantSet> {
+    let mut used_in = used_in_now(state, whose)?.clone();
+    not_for_chats(state, project)?;
+    let its = there(&mut state.projects, &project, "project")?;
+    used_in.turn_project(project, its, on);
     state.use_in(whose, used_in)
 }
 
@@ -319,7 +319,14 @@ impl Setting for Change {
                 let group = group_in(state, group.as_ref())?;
                 of.put_in(state, group)?;
             }
-            Self::UsedIn { whose, within, on } => turn_in(state, *whose, *within, *on)?,
+            Self::UseIn {
+                whose,
+                from,
+                used_in,
+            } => use_in(state, *whose, from, used_in)?,
+            Self::UseInProject { whose, project, on } => {
+                use_in_project(state, *whose, *project, *on)?;
+            }
             Self::DeviceTag { device, tag, on } => {
                 let tags = &mut there(&mut state.devices, device, "device")?.tags;
                 if !on {
@@ -382,28 +389,11 @@ impl Setting for Change {
             } => {
                 state.turn_extension_off(extension, now_ms)?;
             }
-            Self::ExtensionRunsOn { extension, runs_on } => {
-                runs_on.clone().choose(state, extension)?;
-            }
-            Self::ExtensionDevice {
-                extension,
-                device,
-                on,
-                from,
-                others,
-            } => {
-                there(&mut state.devices, device, "device")?;
-                let only = state.runs_on(extension).clone().only(from, others)?;
-                only.ticked(*device, *on).choose(state, extension)?;
-            }
-            Self::ExtensionOnlyThese {
+            Self::RunExtensionOn {
                 extension,
                 from,
-                these,
-            } => {
-                let only = state.runs_on(extension).clone().only(from, these)?;
-                only.choose(state, extension)?;
-            }
+                runs_on,
+            } => runs_on.clone().choose(state, extension, from)?,
             Self::AddSkills { repository, group } => {
                 if state.skills.contains_key(repository) {
                     return Ok(());
@@ -443,8 +433,7 @@ impl Setting for Change {
                 state.diagnostics.full = *on;
             }
             Self::FromAnOlderApp {} => {
-                let why = "an older app asked for that. Update it, then change it again";
-                return Err(CantSet::because(why));
+                return Err(from_an_older_app());
             }
             Self::AutomaticUpdates { on } => state.no_updates = !on,
             Self::PushRelay { on } => state.no_push_relay = !on,
@@ -472,18 +461,18 @@ impl Setting for Change {
                 format!("renamed {} to {}", of.named(state), on_one_line(name))
             }
             Self::Group { of, group } => put_in(&of.named(state), group.as_deref()),
-            Self::UsedIn { whose, within, on } => {
-                let whose = match whose {
-                    Whose::Connector(id) => format!("the connector {}", state.connector_name(*id)),
-                    Whose::Extension(id) => format!("the tools of {id}"),
-                };
-                let within = match within {
-                    Within::Chats => "chats".to_owned(),
-                    Within::Projects => "all projects".to_owned(),
-                    Within::Project(id) => format!("the project {}", state.project_name(*id)),
-                };
+            Self::UseIn { whose, used_in, .. } => {
+                let whose = tools_of(state, *whose);
+                format!(
+                    "changed where {whose} can be used: {}",
+                    used_in.words(state)
+                )
+            }
+            Self::UseInProject { whose, project, on } => {
+                let whose = tools_of(state, *whose);
                 let did = if *on { "on" } else { "off" };
-                format!("turned {whose} {did} in {within}")
+                let project = state.project_name(*project);
+                format!("turned {whose} {did} in the project {project}")
             }
             Self::DeviceTag { device, tag, on } => {
                 let device = state.device_name(*device);
@@ -527,35 +516,14 @@ impl Setting for Change {
                 let did = if *on { "added" } else { "removed" };
                 format!("{did} the extension {}", extension::name_of(extension))
             }
-            Self::ExtensionRunsOn { extension, runs_on } => {
-                let extension = extension::name_of(extension);
-                format!(
-                    "let the extension {extension} run on {}",
-                    runs_on.describe(state)
-                )
-            }
-            Self::ExtensionOnlyThese {
-                extension, these, ..
+            Self::RunExtensionOn {
+                extension, runs_on, ..
             } => {
+                let kept = state.extensions.get(extension);
+                let needs = kept.and_then(|kept| ours_in(&kept.manifest).ok()?.needs);
                 let extension = extension::name_of(extension);
-                let devices = these.clone();
-                format!(
-                    "let the extension {extension} run on {}",
-                    RunsOn::Only { devices }.describe(state)
-                )
-            }
-            Self::ExtensionDevice {
-                extension,
-                device,
-                on,
-                ..
-            } => {
-                let extension = extension::name_of(extension);
-                let device = state.device_name(*device);
-                match on {
-                    true => format!("let the extension {extension} run on {device}"),
-                    false => format!("took the extension {extension} off {device}"),
-                }
+                let words = runs_on.words(state, needs);
+                format!("changed where the extension {extension} runs: {words}")
             }
             Self::AddSkills { repository, .. } => format!("added the skills of {repository}"),
             Self::Skills { repository, pick } => match pick {
@@ -627,6 +595,13 @@ impl Setting for Change {
     }
 }
 
+fn tools_of(state: &State, whose: Whose) -> String {
+    match whose {
+        Whose::Connector(id) => format!("the connector {}", state.connector_name(id)),
+        Whose::Extension(id) => format!("the tools of {id}"),
+    }
+}
+
 impl Named {
     fn named(self, state: &State) -> String {
         match self {
@@ -666,8 +641,8 @@ impl Grouped {
             Self::Device(id) => state.device_name(*id),
             Self::Project(id) => format!("the project {}", state.project_name(*id)),
             Self::Profile(id) => format!("the profile {}", state.profile_name(*id)),
-            Self::Connector(id) => format!("the connector {}", state.connector_name(*id)),
             Self::Skills(repository) => format!("the skills of {repository}"),
+            Self::FromAnOlderApp(id) => tools_of(state, (*id).into()),
         }
     }
 
@@ -681,12 +656,7 @@ impl Grouped {
             Self::Profile(id) => {
                 return state.set_on_all_with_its_key(*id, |its| its.group.clone_from(&group));
             }
-            Self::Connector(id) => {
-                let its = there(&mut state.connectors, id, "connector")?;
-                let mut used_in = its.used_in.clone();
-                used_in.group = group;
-                return state.use_in((*id).into(), used_in);
-            }
+            Self::FromAnOlderApp(_) => return Err(from_an_older_app()),
             Self::Skills(repository) => {
                 &mut there(&mut state.skills, repository, "repository of skills")?.group
             }

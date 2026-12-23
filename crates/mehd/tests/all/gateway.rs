@@ -27,7 +27,7 @@ use meh_link::{
     load::{Load, Room},
     pairing::{Bytes, DeviceKind, Introduction},
     release::{VERSION, name_and_commit},
-    shared::{Archiving, For, McpServer, State, Where},
+    shared::{Archiving, For, McpServer, State, UsedIn, Where},
 };
 use meh_proto::{
     brief::{Brief, Tests},
@@ -3586,12 +3586,12 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
         .unwrap();
     assert_eq!(String::from_utf8_lossy(&written.stdout), "");
 
-    let group = Some("Work".to_owned());
     change(
         app,
-        [Asks::Set(Change::Group {
-            of: Grouped::Connector(id),
-            group,
+        [Asks::Set(Change::UseIn {
+            whose: id.into(),
+            from: UsedIn::default(),
+            used_in: For::Group("Work".to_owned()).into(),
         })],
     )
     .await;
@@ -3633,7 +3633,7 @@ async fn a_server_set_up_for_the_agents_is_imported_with_its_secrets() {
     let offers = app
         .ask(connectors::GetOffers {
             look: true,
-            is_for: For::Every,
+            used_in: UsedIn::default(),
         })
         .await
         .unwrap();
@@ -3651,7 +3651,7 @@ async fn a_server_set_up_for_the_agents_is_imported_with_its_secrets() {
     let add = connectors::AddConnector {
         connector: id,
         from,
-        is_for: For::Every,
+        used_in: UsedIn::default(),
         key: None,
         agreed: true,
     };

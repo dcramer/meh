@@ -21,7 +21,7 @@ use meh_link::{
         connectors::{AddConnector, AddFrom, Added, NewConnector, NewKey, Next},
     },
     servers::secrets,
-    shared::{For, McpServer, State as Settings},
+    shared::{For, McpServer, State as Settings, UsedIn},
 };
 use meh_proto::id::ConnectorId;
 use std::collections::BTreeSet;
@@ -158,9 +158,8 @@ fn next(server: &McpServer, mut has: impl FnMut(&str) -> bool) -> Next {
     Next::Nothing
 }
 
-pub(super) fn a_free_name(settings: &Settings, name: &str, is_for: &For) -> String {
-    let used_in = is_for.clone().into();
-    free_name(name, |name| settings.is_called(name, &used_in))
+pub(super) fn a_free_name(settings: &Settings, name: &str, used_in: &UsedIn) -> String {
+    free_name(name, |name| settings.is_called(name, used_in))
 }
 
 fn add(step: &mut Step, asked: &AddConnector, new: New) -> Result<Next> {
@@ -176,12 +175,13 @@ fn add(step: &mut Step, asked: &AddConnector, new: New) -> Result<Next> {
     if step.is_gone(connector) {
         return Err(GatewayError::Worker("that connector was removed".into()));
     }
-    let is_for = new.is_for.clone().unwrap_or_else(|| asked.is_for.clone());
-    if new.is_offered && offers::is_yours(step.settings(), &new.server, &is_for) {
+    let used_in = new.is_for.clone().map(UsedIn::from);
+    let used_in = used_in.unwrap_or_else(|| asked.used_in.clone());
+    if new.is_offered && offers::is_yours(step.settings(), &new.server, &used_in) {
         return Err(GatewayError::Worker("you have that one already".into()));
     }
     let new = New {
-        name: a_free_name(step.settings(), &new.name, &is_for),
+        name: a_free_name(step.settings(), &new.name, &used_in),
         ..new
     };
     let New {
@@ -193,7 +193,7 @@ fn add(step: &mut Step, asked: &AddConnector, new: New) -> Result<Next> {
         connector,
         name,
         server,
-        is_for,
+        used_in,
     })?;
     for key in keys {
         keys::keep(step, connector, key)?;

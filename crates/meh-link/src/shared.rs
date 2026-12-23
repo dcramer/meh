@@ -3,9 +3,10 @@ mod agreed_skill;
 mod asked_skill;
 mod newer_command;
 mod provider_key;
+pub(crate) mod said;
 pub mod setting;
 mod used_by;
-mod used_in;
+pub(crate) mod used_in;
 mod whose;
 
 use crate::{
@@ -40,7 +41,7 @@ use std::{
 use url::{Host, Url};
 pub use used_by::For;
 pub(crate) use used_by::as_older_ones_read_it;
-pub use used_in::{UsedIn, Within};
+pub use used_in::UsedIn;
 pub use whose::Whose;
 
 const LONG_ENOUGH_TO_DIFFER: usize = 16;

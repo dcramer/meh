@@ -1,0 +1,90 @@
+use crate::{
+    over::{Kind, Line, Sits},
+    shell::Shell,
+    ui,
+};
+use gpui_kit::*;
+use meh_client::picker::{self, Choice, Picker};
+use std::rc::Rc;
+
+pub const WIDTH: Pixels = px(300.);
+
+type Chosen = Rc<dyn Fn(&mut Shell, Choice, Choice, &mut Window, &mut Context<Shell>)>;
+
+#[derive(Clone)]
+pub struct Picking {
+    pub at: Point<Pixels>,
+    picker: Picker,
+    is_long: bool,
+    then: Chosen,
+}
+
+impl Picking {
+    pub fn searches(&self) -> Option<String> {
+        self.is_long.then(|| self.picker.searches().to_owned())
+    }
+
+    pub fn closes(self, shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) {
+        if let Some((from, to)) = self.picker.changed(&shell.hub.read(cx).index) {
+            (self.then)(shell, from, to, window, cx);
+        }
+    }
+}
+
+impl Shell {
+    pub fn select_from(
+        &self,
+        key: &'static str,
+        label: &'static str,
+        words: String,
+        now: Choice,
+        then: impl Fn(&mut Self, Choice, Choice, &mut Window, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let then: Chosen = Rc::new(then);
+        ui::select(key, None, words.clone(), &self.spots, cx)
+            .aria_label(format!("{label}: {words}"))
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                let picker = Picker::new(&shell.hub.read(cx).index, now.clone());
+                let picking = Picking {
+                    at: shell.spots.menu(key),
+                    is_long: picker.is_long(&shell.hub.read(cx).index),
+                    picker,
+                    then: then.clone(),
+                };
+                shell.show_list(Kind::Picker(Box::new(picking)), window, cx);
+            }))
+    }
+
+    pub fn picker_lines(&self, its: &Picking, is_searching: bool, cx: &App) -> Vec<Line> {
+        let index = &self.hub.read(cx).index;
+        let lines = its.picker.lines(index, is_searching);
+        let line = |line: picker::Line| {
+            let pick = line.pick;
+            Line {
+                icon: Some(line.icon),
+                right: line.says,
+                off: !line.could_be_on,
+                ticks: Some(line.is_on),
+                ..Line::new(line.name, move |shell, _, cx| shell.flip(&pick, cx))
+            }
+        };
+        let all = lines.all.map(|all| line(all).sits(Sits::First));
+        let mut drawn: Vec<_> = all.into_iter().collect();
+        drawn.push(Line::default());
+        drawn.extend(lines.each.into_iter().map(line));
+        if !lines.together.is_empty() {
+            drawn.push(Line::heading(lines.heading));
+            drawn.extend(lines.together.into_iter().map(line));
+        }
+        drawn
+    }
+
+    fn flip(&mut self, pick: &picker::Pick, cx: &mut Context<Self>) {
+        let index = &self.hub.read(cx).index;
+        if let Some(its) = self.over.as_mut().and_then(|over| over.picking()) {
+            its.picker.flip(index, pick);
+        }
+        cx.notify();
+    }
+}

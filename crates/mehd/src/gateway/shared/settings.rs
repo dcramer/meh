@@ -554,7 +554,7 @@ fn rows(state: &State) -> BTreeMap<(&'static str, String), String> {
         .chain(of(ASKED_SKILLS, &state.asked_skills, json))
         .chain(of(NEWER_COMMAND, &state.newer_commands, json))
         .chain(of(EXTENSION, &extensions(state), json))
-        .chain(of(RUNS_ON, &state.runs_on, json))
+        .chain(of(RUNS_ON, &state.runs_on, |it| json(&it.kept_as())))
         .chain(of(USED_IN, &state.extensions_used_in, json))
         .chain(of(ACCOUNT, &state.accounts, json))
         .chain(of(DESTINATION, &state.destinations, json))

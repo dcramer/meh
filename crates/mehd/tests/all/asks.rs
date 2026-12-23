@@ -13,7 +13,7 @@ use meh_link::{
     client::{Client, ClientError, Paired},
     concern::Concern,
     pairing::Bytes,
-    shared::{For, McpServer},
+    shared::{McpServer, UsedIn},
 };
 use meh_proto::{
     extension::Package,
@@ -132,7 +132,7 @@ async fn connects(
     let asked = AddConnector {
         connector,
         from: AddFrom::Typed { words },
-        is_for: For::Every,
+        used_in: UsedIn::default(),
         key: None,
         agreed: false,
     };

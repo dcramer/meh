@@ -25,7 +25,7 @@ use meh_link::{
         guide::ProjectGuide,
         settings::{Change, SetupPart},
     },
-    shared::{Setup, Whose, Within},
+    shared::{Setup, Whose},
 };
 use meh_proto::id::ProjectId;
 
@@ -331,10 +331,8 @@ impl Shell {
             .child(words);
         let kept_in = ui::quiet(from.kept_in, cx).flex_none().into_any_element();
         let switch = match from.leads_to {
-            LeadsTo::Whose(whose) => turns_off_in.map(|project| {
-                let within = Within::Project(project);
-                self.switch_within(whose, within, from.name.clone(), true, cx)
-            }),
+            LeadsTo::Whose(whose) => turns_off_in
+                .map(|project| self.switch_in_project(whose, project, from.name.clone(), true, cx)),
             LeadsTo::Skills(_) => None,
         };
         let ends = [kept_in].into_iter();

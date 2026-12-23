@@ -229,7 +229,7 @@ impl Shell {
         };
         let adding = Adding::new(worker, first);
         self.setup = Some(Setup::profile(adding, group, window, cx));
-        self.over = None;
+        self.leave_over(window, cx);
         self.let_go_of_page(cx);
         self.focus.focus(window, cx);
         cx.notify();

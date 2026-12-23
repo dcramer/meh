@@ -1,6 +1,6 @@
 use super::*;
 use meh_link::{
-    api::{States, WorkerInfo, extensions::ExtensionThere},
+    api::{States, WorkerInfo, extensions::ExtensionThere, settings::Change},
     keys::DeviceKey,
     pairing::DeviceKind,
     shared::{Device as Paired, setting::Setting as _},
@@ -78,13 +78,16 @@ impl Bench {
     }
 
     fn only(&mut self, names: &[&str]) {
-        let devices = names.iter().map(|name| self.device(name)).collect();
-        self.runs_on(RunsOn::Only { devices });
+        let devices: Vec<_> = names.iter().map(|name| self.device(name)).collect();
+        self.runs_on(RunsOn::only(devices));
     }
 
     fn runs_on(&mut self, runs_on: RunsOn) {
-        let extension = PHONE.to_owned();
-        let change = Change::ExtensionRunsOn { extension, runs_on };
+        let change = Change::RunExtensionOn {
+            extension: PHONE.to_owned(),
+            from: self.index.state.runs_on(PHONE).clone(),
+            runs_on,
+        };
         change.apply(&mut self.index.state, 1).unwrap();
     }
 
@@ -147,7 +150,7 @@ fn the_list_says_only_what_keeps_it_from_working() {
 }
 
 #[test]
-fn one_for_a_mac_has_a_box_only_where_it_could_run() {
+fn one_for_a_mac_can_be_picked_only_where_it_could_run() {
     let ours = json!({"api": 1, "checks": true, "needs": "mac"});
     let devices = [
         ("atlas", "linux", Works::Unknown),
@@ -155,32 +158,12 @@ fn one_for_a_mac_has_a_box_only_where_it_could_run() {
     ];
     let bench = Bench::of(ours.clone(), &devices);
     assert_eq!(bench.rows(), ["[x] mini Ready", "atlas Needs a Mac"]);
+    let why_nowhere = |bench: &Bench| Where::of(&bench.index, Bench::id()).unwrap().why_nowhere;
+    assert_eq!(why_nowhere(&bench), None);
     assert_eq!(once_added(&bench.index, Bench::id()), OnceAdded::IsDone);
-    assert_eq!(Bench::of(ours, &devices[..1]).list(), "Needs a Mac");
-}
-
-#[test]
-fn every_mac_and_those_tagged_mac_are_one_choice() {
-    let ours = json!({"api": 1, "checks": true, "needs": "mac"});
-    let devices = [
-        ("atlas", "linux", Works::Unknown),
-        ("mini", "macos", Works::READY),
-    ];
-    let mut bench = Bench::of(ours, &devices);
-    for (name, tags) in [("atlas", ["linux", "gpu"]), ("mini", ["mac", "arm64"])] {
-        let device = bench.device(name);
-        let info = bench.index.workers.get_mut(&device).unwrap();
-        info.tags = tags.map(str::to_owned).into();
-    }
-    let offered = |bench: &Bench| {
-        let its = Where::of(&bench.index, Bench::id()).unwrap();
-        let tags = its.tags.into_iter().map(|its| its.words);
-        (its.words, its.every.is_on, tags.collect::<Vec<_>>())
-    };
-    let every = ("Every Mac".to_owned(), true, vec!["arm64".to_owned()]);
-    assert_eq!(offered(&bench), every);
-    bench.runs_on(RunsOn::Tag { tag: "mac".into() });
-    assert_eq!(offered(&bench), every, "picked before it was one");
+    let bench = Bench::of(ours, &devices[..1]);
+    assert_eq!(bench.list(), "Needs a Mac");
+    assert_eq!(why_nowhere(&bench).as_deref(), Some("Needs a Mac"));
 }
 
 #[test]
@@ -244,12 +227,15 @@ fn a_device_says_what_it_lacks_and_is_only_loud_if_you_picked_it() {
     assert_eq!(bench.rows(), loud);
     assert_eq!(bench.list(), "! Needs setup");
 
-    let forge = bench.device("forge");
-    let its = Where::of(&bench.index, Bench::id()).unwrap();
-    assert_eq!((&*its.words, its.only.is_on), ("Only these", true));
-    let change = its.ticks(Bench::id(), forge, false);
-    change.apply(&mut bench.index.state, 1).unwrap();
+    let waiting = |bench: &Bench| {
+        let its = Where::of(&bench.index, Bench::id()).unwrap();
+        let names = its.wait_for_you().map(|its| its.name.clone());
+        names.collect::<Vec<_>>()
+    };
+    assert_eq!(waiting(&bench), ["forge"], "nothing to do on the others");
+    bench.only(&["atlas"]);
     assert_eq!(bench.list(), "");
+    assert_eq!(waiting(&bench), [""; 0]);
 }
 
 #[test]
@@ -301,10 +287,10 @@ fn every_tag_of_a_device_can_be_picked_but_not_an_extensions_own() {
     let its = bench.index.state.devices.get_mut(&atlas).unwrap();
     its.tags = ["gpu".to_owned()].into();
     bench.index.workers.get_mut(&atlas).unwrap().tags = ["linux".to_owned()].into();
-    bench.runs_on(RunsOn::Tag { tag: "old".into() });
+    let own = &mut bench.index.workers.get_mut(&atlas).unwrap().tags;
+    own.insert("phone:ready".to_owned());
     let its = Where::of(&bench.index, Bench::id()).unwrap();
-    let tags: Vec<_> = its.tags.iter().map(|it| (&*it.words, it.is_on)).collect();
-    assert_eq!(tags, [("gpu", false), ("linux", false), ("old", true)]);
+    assert_eq!(its.tags, ["gpu", "linux"].map(str::to_owned).into());
 }
 
 #[test]

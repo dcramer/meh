@@ -1,27 +1,37 @@
 #[cfg(test)]
 mod tests;
 
-use super::{Connector, For, Project, State, Whose, setting::CantSet, shares};
-use crate::servers::as_agents_know;
+use super::{
+    Connector, For, Project, State, Whose,
+    said::{all_but, but_not, some_of},
+    setting::CantSet,
+};
+use crate::{place, servers::as_agents_know};
 use meh_proto::id::{ConnectorId, ProjectId};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+const MOST_GROUPS: usize = 50;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "Said", into = "Said")]
 pub struct UsedIn {
-    pub group: Option<String>,
     pub chats: bool,
     pub projects: bool,
+    chats_stay_off: bool,
     own: BTreeMap<ProjectId, bool>,
+    groups: BTreeMap<String, InGroup>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Within {
-    Chats,
-    Projects,
-    Project(ProjectId),
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+struct InGroup {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    chats: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    projects: Option<bool>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    picked: BTreeSet<ProjectId>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -36,40 +46,154 @@ struct Said {
     projects: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     own: BTreeMap<ProjectId, bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mixed: Option<Mixed>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Mixed {
+    chats: bool,
+    projects: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    chats_stay_off: bool,
+    #[serde(default)]
+    own: BTreeMap<ProjectId, bool>,
+    #[serde(default)]
+    groups: BTreeMap<String, InGroup>,
+}
+
+enum Shared<'a> {
+    Project(ProjectId),
+    Group(&'a String),
+    Projects,
+    Chats,
+}
+
+pub(crate) mod as_older_ones_read_it {
+    use super::{For, UsedIn};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(untagged)]
+    enum Added {
+        For(For),
+        Mixed { used_in: UsedIn },
+    }
+
+    pub fn serialize<S: Serializer>(it: &UsedIn, to: S) -> Result<S::Ok, S::Error> {
+        let is_for = it.nearest();
+        let added = match UsedIn::from(is_for.clone()) == *it {
+            true => Added::For(is_for),
+            false => Added::Mixed {
+                used_in: it.clone(),
+            },
+        };
+        added.serialize(to)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<UsedIn, D::Error> {
+        Ok(match Added::deserialize(from)? {
+            Added::For(is_for) => is_for.into(),
+            Added::Mixed { used_in } => used_in,
+        })
+    }
 }
 
 fn yes() -> bool {
     true
 }
 
+fn picked(own: &BTreeMap<ProjectId, bool>) -> impl Iterator<Item = ProjectId> {
+    let its = own.iter().filter(|(_, on)| **on);
+    its.map(|(project, _)| *project)
+}
+
 impl From<Said> for UsedIn {
     fn from(said: Said) -> Self {
-        let group = said.group;
-        match said.project {
-            Some(project) => Self {
-                group,
-                ..Self::only(project)
-            },
+        if let Some(its) = said.mixed {
+            return Self {
+                chats: its.chats,
+                projects: its.projects,
+                chats_stay_off: its.chats_stay_off,
+                own: its.own,
+                groups: its.groups,
+            };
+        }
+        let (chats, projects, own) = match said.project {
+            Some(project) => (false, false, [(project, true)].into()),
+            None => (said.chats, said.projects, said.own),
+        };
+        match said.group {
             None => Self {
-                group,
-                chats: said.chats,
-                projects: said.projects,
-                own: said.own,
+                chats,
+                projects,
+                own,
+                ..Self::NOWHERE
             },
+            Some(group) => {
+                let its = InGroup {
+                    chats: Some(chats),
+                    projects: Some(projects),
+                    picked: picked(&own).collect(),
+                };
+                Self {
+                    own: own.into_iter().filter(|(_, on)| !on).collect(),
+                    groups: [(group, its)].into(),
+                    ..Self::NOWHERE
+                }
+            }
         }
     }
 }
 
 impl From<UsedIn> for Said {
     fn from(it: UsedIn) -> Self {
-        let project = it.only_for().filter(|_| it.own.len() == 1);
+        let is_limited = !it.chats && !it.projects && picked(&it.own).next().is_none();
+        let mut groups = it.groups.iter();
+        let (group, chats, projects, own) = match (groups.next(), groups.next()) {
+            (None, _) if !it.chats_stay_off => (None, it.chats, it.projects, it.own),
+            (
+                Some((
+                    group,
+                    InGroup {
+                        chats: Some(chats),
+                        projects: Some(projects),
+                        picked,
+                    },
+                )),
+                None,
+            ) if is_limited && !it.chats_stay_off => {
+                let picked = picked.iter().map(|project| (*project, true));
+                let own = picked.chain(it.own).collect();
+                (Some(group.clone()), *chats, *projects, own)
+            }
+            _ => {
+                return Self {
+                    group: None,
+                    project: None,
+                    chats: false,
+                    projects: false,
+                    own: BTreeMap::new(),
+                    mixed: Some(Mixed {
+                        chats: it.chats,
+                        projects: it.projects,
+                        chats_stay_off: it.chats_stay_off,
+                        own: it.own,
+                        groups: it.groups,
+                    }),
+                };
+            }
+        };
+        let project = picked(&own).next();
+        let project = project.filter(|_| !chats && !projects && own.len() == 1);
         let is_said = project.is_some();
         Self {
-            group: it.group,
+            group,
             project,
-            chats: it.chats || is_said,
-            projects: it.projects || is_said,
-            own: if is_said { BTreeMap::new() } else { it.own },
+            chats: chats || is_said,
+            projects: projects || is_said,
+            own: if is_said { BTreeMap::new() } else { own },
+            mixed: None,
         }
     }
 }
@@ -84,107 +208,342 @@ impl From<For> for UsedIn {
     fn from(it: For) -> Self {
         match it {
             For::Every => Self::EVERYWHERE,
-            For::Group(group) => Self {
-                group: Some(group),
-                ..Self::EVERYWHERE
+            For::Group(group) => {
+                let mut its = Self::NOWHERE;
+                its.turn_group(&group, true);
+                its
+            }
+            For::Project(project) => Self {
+                own: [(project, true)].into(),
+                ..Self::NOWHERE
             },
-            For::Project(project) => Self::only(project),
         }
     }
 }
 
 impl UsedIn {
     const EVERYWHERE: Self = Self {
-        group: None,
         chats: true,
         projects: true,
+        chats_stay_off: false,
         own: BTreeMap::new(),
+        groups: BTreeMap::new(),
     };
 
-    fn only(project: ProjectId) -> Self {
-        Self {
-            group: None,
-            chats: false,
-            projects: false,
-            own: [(project, true)].into(),
-        }
+    const NOWHERE: Self = Self {
+        chats: false,
+        projects: false,
+        chats_stay_off: false,
+        own: BTreeMap::new(),
+        groups: BTreeMap::new(),
+    };
+
+    fn all_named(&self) -> impl Iterator<Item = ProjectId> {
+        let in_groups = self.groups.values().flat_map(|its| &its.picked);
+        self.own.keys().chain(in_groups).copied()
     }
 
-    pub fn differ(&self) -> impl Iterator<Item = ProjectId> {
-        let its = self.own.iter().filter(|(_, on)| **on != self.projects);
-        its.map(|(project, _)| *project)
+    pub fn groups(&self) -> impl Iterator<Item = &String> {
+        let its = self.groups.iter().filter(|(_, its)| its.is_on());
+        its.map(|(group, _)| group)
     }
 
-    pub fn differs_in(&self, project: ProjectId) -> bool {
-        self.own
-            .get(&project)
-            .is_some_and(|on| *on != self.projects)
+    pub fn groups_that_differ(&self) -> impl Iterator<Item = &String> {
+        self.groups.keys()
     }
 
-    pub fn only_for(&self) -> Option<ProjectId> {
-        let mut its = self.differ();
-        let first = its.next().filter(|_| !self.chats && !self.projects)?;
-        its.next().is_none().then_some(first)
+    pub fn has_chats_in(&self, group: Option<&String>) -> bool {
+        let its = group.and_then(|group| self.groups.get(group));
+        its.and_then(|its| its.chats).unwrap_or(self.chats)
     }
 
-    pub fn is_on(&self, within: Within) -> bool {
-        match within {
-            Within::Chats => self.chats,
-            Within::Projects => self.projects,
-            Within::Project(project) => self.own.get(&project).copied().unwrap_or(self.projects),
-        }
+    pub fn has_projects_in(&self, group: Option<&String>) -> bool {
+        let its = group.and_then(|group| self.groups.get(group));
+        its.and_then(|its| its.projects).unwrap_or(self.projects)
     }
 
-    pub(crate) fn turn(&mut self, within: Within, on: bool) {
-        match within {
-            Within::Chats => self.chats = on,
-            Within::Projects => self.projects = on,
-            Within::Project(project) if on == self.projects => drop(self.own.remove(&project)),
-            Within::Project(project) => drop(self.own.insert(project, on)),
-        }
+    fn own_of(&self, id: ProjectId, group: Option<&String>) -> Option<bool> {
+        let its = group.and_then(|group| self.groups.get(group));
+        let is_picked = its.is_some_and(|its| its.picked.contains(&id));
+        let own = self.own.get(&id).copied();
+        own.or(is_picked.then_some(true))
     }
 
     pub fn includes(&self, id: ProjectId, project: &Project) -> bool {
-        let within = match project.is_for_chats {
-            true => Within::Chats,
-            false => Within::Project(id),
-        };
-        shares(&project.group, &self.group) && self.is_on(within)
-    }
-
-    pub fn was_added_for(&self, whom: &For) -> bool {
-        match whom {
-            For::Project(project) => self.picks().contains(project),
-            _ => self.only_for().is_none() && self.group.as_ref() == whom.group(),
+        let group = project.group.as_ref();
+        match project.is_for_chats {
+            true => self.has_chats_in(group),
+            false => {
+                let own = self.own_of(id, group);
+                own.unwrap_or_else(|| self.has_projects_in(group))
+            }
         }
     }
 
-    fn how_narrow(&self, project: ProjectId) -> (bool, bool) {
-        let is_picked = !self.projects && self.differs_in(project);
-        (is_picked, self.group.is_some())
+    pub fn differs_in(&self, id: ProjectId, project: &Project) -> bool {
+        let group = project.group.as_ref();
+        let own = self.own_of(id, group).filter(|_| !project.is_for_chats);
+        own.is_some_and(|on| on != self.has_projects_in(group))
+    }
+
+    pub fn is_nowhere(&self) -> bool {
+        let is_on = self.chats || self.projects || picked(&self.own).next().is_some();
+        !is_on && !self.groups.values().any(InGroup::is_on)
+    }
+
+    pub fn only_for(&self) -> Option<ProjectId> {
+        if self.chats || self.projects || self.groups.values().any(InGroup::has_a_kind_on) {
+            return None;
+        }
+        let its: BTreeSet<_> = self.all_picked().collect();
+        its.first().copied().filter(|_| its.len() == 1)
+    }
+
+    fn all_picked(&self) -> impl Iterator<Item = ProjectId> {
+        let in_groups = self.groups.values().flat_map(|its| &its.picked);
+        picked(&self.own).chain(in_groups.copied())
+    }
+
+    pub fn nearest(&self) -> For {
+        if let Some(project) = self.only_for() {
+            return For::Project(project);
+        }
+        let mut groups = self.groups();
+        let has_more = self.chats || self.projects || self.own.values().any(|on| *on);
+        match (groups.next(), groups.next()) {
+            (Some(group), None) if !has_more => For::Group(group.clone()),
+            _ => For::Every,
+        }
+    }
+
+    pub fn turn_every(&mut self, on: bool) {
+        let stay_off = match self.projects {
+            true => !self.chats,
+            false => self.chats_stay_off,
+        };
+        self.chats = on && !stay_off;
+        self.chats_stay_off = !on && stay_off;
+        self.projects = on;
+        self.forget_whats_said_twice();
+    }
+
+    pub fn turn_chats(&mut self, on: bool) {
+        self.chats = on;
+        self.chats_stay_off = self.chats_stay_off && !on;
+        self.forget_whats_said_twice();
+    }
+
+    pub fn turn_chats_in(&mut self, group: &str, on: bool) {
+        let its = self.groups.entry(group.to_owned()).or_default();
+        let is_said = its.projects.is_some() || self.chats != on;
+        its.chats = is_said.then_some(on);
+        self.forget_whats_said_twice();
+    }
+
+    pub fn turn_group(&mut self, group: &str, on: bool) {
+        let its = self.groups.entry(group.to_owned()).or_default();
+        (its.chats, its.projects) = match (on, self.projects) {
+            (true, true) => (None, None),
+            (true, false) => (Some(!self.chats_stay_off), Some(true)),
+            (false, true) => (Some(false), Some(false)),
+            (false, false) => (its.chats.filter(|on| !on), None),
+        };
+        self.forget_whats_said_twice();
+    }
+
+    pub fn turn_project(&mut self, id: ProjectId, project: &Project, on: bool) {
+        self.own.remove(&id);
+        for its in self.groups.values_mut() {
+            its.picked.remove(&id);
+        }
+        if self.has_projects_in(project.group.as_ref()) != on {
+            self.own.insert(id, on);
+        }
+        self.forget_whats_said_twice();
+    }
+
+    fn forget_whats_said_twice(&mut self) {
+        let (chats, projects) = (self.chats, self.projects);
+        self.groups.retain(|_, its| {
+            let is_as_usual = its.chats.is_none_or(|on| on && chats)
+                && its.projects.is_none_or(|on| on && projects);
+            !is_as_usual
+        });
+        let mut groups = self.groups.values();
+        if projects && !groups.any(|its| its.projects == Some(false)) {
+            self.own.retain(|_, on| !*on);
+        }
+    }
+
+    pub fn was_added_for(&self, whom: &Self) -> bool {
+        let is_off = self.is_nowhere() && self.groups.is_empty();
+        self.both_have(whom).is_some() || is_off && *whom == Self::EVERYWHERE
+    }
+
+    pub fn could_be_on_in(&self, id: ProjectId, project: &Project) -> bool {
+        let group = project.group.as_ref();
+        let is_anywhere = self.chats || self.projects;
+        self.own_of(id, group).is_some()
+            || match group.and_then(|group| self.groups.get(group)) {
+                Some(its) => its.has_a_kind_on() || !is_anywhere && self.groups.len() == 1,
+                None => self.projects || self.groups.is_empty(),
+            }
+    }
+
+    pub fn reaches(&self, group: Option<&String>) -> bool {
+        match group {
+            None => self.chats || self.projects || self.groups.values().any(InGroup::has_a_kind_on),
+            Some(group) => {
+                let its = self.groups.get(group);
+                its.is_some_and(InGroup::has_a_kind_on)
+            }
+        }
+    }
+
+    fn how_narrow(&self, id: ProjectId, project: &Project) -> (bool, bool) {
+        let its = project.group.as_ref();
+        let its = its.and_then(|group| self.groups.get(group));
+        let is_picked = self.differs_in(id, project);
+        let by_its_group = its.is_some_and(|its| match (is_picked, project.is_for_chats) {
+            (true, _) => its.picked.contains(&id),
+            (false, true) => its.chats.is_some(),
+            (false, false) => its.projects.is_some(),
+        });
+        (is_picked, by_its_group)
     }
 
     fn picks(&self) -> BTreeSet<ProjectId> {
-        match self.projects {
-            true => BTreeSet::new(),
-            false => self.differ().collect(),
+        let in_groups = self.groups.values();
+        let in_groups = in_groups.filter(|its| !its.projects.unwrap_or(self.projects));
+        picked(&self.own)
+            .chain(in_groups.flat_map(|its| its.picked.iter().copied()))
+            .collect()
+    }
+
+    fn both_have<'a>(&'a self, other: &'a Self) -> Option<Shared<'a>> {
+        if let Some(project) = self.picks().intersection(&other.picks()).next() {
+            return Some(Shared::Project(*project));
+        }
+        let both = |a: Option<bool>, b: Option<bool>| a == Some(true) && b == Some(true);
+        let mut groups = self.groups.iter();
+        let group = groups.find(|(group, its)| {
+            let theirs = other.groups.get(*group);
+            theirs.is_some_and(|theirs| {
+                both(its.projects, theirs.projects) || both(its.chats, theirs.chats)
+            })
+        });
+        match group {
+            Some((group, _)) => Some(Shared::Group(group)),
+            None if self.projects && other.projects => Some(Shared::Projects),
+            None if self.chats && other.chats => Some(Shared::Chats),
+            None => None,
         }
     }
 
     fn meets(&self, other: &Self, state: &State) -> Option<String> {
-        if self.group != other.group {
-            return None;
+        Some(match self.both_have(other)? {
+            Shared::Project(project) => state.project_name(project),
+            Shared::Group(group) => group.clone(),
+            Shared::Projects => "every project".to_owned(),
+            Shared::Chats => "every chat".to_owned(),
+        })
+    }
+
+    pub(crate) fn found_in(mut self, state: &State, now: Option<&Self>) -> Result<Self, CantSet> {
+        if self.groups.len() > MOST_GROUPS {
+            let why = format!("You can choose {MOST_GROUPS} groups at most.");
+            return Err(CantSet::Refused(why));
         }
-        if let Some(project) = self.picks().intersection(&other.picks()).next() {
-            return Some(state.project_name(*project));
+        let was_there =
+            |id: &ProjectId| now.is_some_and(|now| now.all_named().any(|its| its == *id));
+        for id in self.all_named() {
+            match state.projects.get(&id) {
+                Some(its) if its.is_for_chats => return Err(CantSet::is_for_chats()),
+                None if !was_there(&id) => return Err(CantSet::Gone("project")),
+                _ => {}
+            }
         }
-        let of_group = |every: &str| self.group.clone().unwrap_or_else(|| every.to_owned());
-        match (self.projects && other.projects, self.chats && other.chats) {
-            (true, _) => Some(of_group("every project")),
-            (false, true) => Some(of_group("every chat")),
-            (false, false) => None,
+        let is_there = |id: &ProjectId| state.projects.contains_key(id);
+        self.own.retain(|id, _| is_there(id));
+        let mut groups = BTreeMap::new();
+        for (group, mut its) in self.groups {
+            its.picked.retain(is_there);
+            groups.insert(group_named(state, &group)?, its);
+        }
+        self.groups = groups;
+        self.forget_whats_said_twice();
+        Ok(self)
+    }
+}
+
+impl UsedIn {
+    pub fn words(&self, state: &State) -> String {
+        let on = self.said(state, true);
+        let off = self.said(state, false);
+        match (self.projects, self.chats) {
+            (true, true) => all_but("Chats and all projects", off, on),
+            (true, false) => all_but("All projects", off, on),
+            (false, _) if on.is_empty() => but_not("Nowhere".to_owned(), off),
+            (false, _) => but_not(some_of(on), off),
         }
     }
+
+    fn is_mixed(&self) -> bool {
+        Said::from(self.clone()).mixed.is_some()
+    }
+
+    fn spelled_out(&self, state: &State) -> Self {
+        let mut chats = state.projects.iter().filter(|(_, its)| its.is_for_chats);
+        let on = state.real_projects();
+        let on = on.filter(|(id, its)| self.includes(**id, its));
+        Self {
+            chats: chats.all(|(id, its)| self.includes(*id, its)),
+            own: on.map(|(id, _)| (*id, true)).collect(),
+            ..Self::NOWHERE
+        }
+    }
+
+    fn said(&self, state: &State, on: bool) -> Vec<String> {
+        let chats = on && self.chats && !self.projects;
+        let chats = chats.then(|| "Chats".to_owned());
+        let groups = self.groups.iter().filter_map(|(group, its)| {
+            let differs = |kind: Option<bool>, all: bool| kind == Some(on) && all != on;
+            let has_chats = self.has_chats_in(Some(group));
+            match (
+                differs(its.projects, self.projects),
+                differs(its.chats, self.chats),
+            ) {
+                (true, true) => Some(group.clone()),
+                (true, false) if has_chats == on => Some(group.clone()),
+                (true, false) => Some(format!("projects in {group}")),
+                (false, true) => Some(format!("chats in {group}")),
+                (false, false) => None,
+            }
+        });
+        let own = state.real_projects();
+        let own =
+            own.filter(|(id, its)| self.differs_in(**id, its) && self.includes(**id, its) == on);
+        let mut own: Vec<_> = own.map(|(_, its)| its.name.clone()).collect();
+        own.sort_by_key(|name| name.to_lowercase());
+        chats.into_iter().chain(groups).chain(own).collect()
+    }
+}
+
+impl InGroup {
+    fn has_a_kind_on(&self) -> bool {
+        self.chats == Some(true) || self.projects == Some(true)
+    }
+
+    fn is_on(&self) -> bool {
+        self.has_a_kind_on() || !self.picked.is_empty()
+    }
+}
+
+pub(crate) fn group_named(state: &State, typed: &str) -> Result<String, CantSet> {
+    if place::groups(state).contains(typed) {
+        return Ok(typed.to_owned());
+    }
+    place::group(state, typed).map_err(CantSet::Refused)
 }
 
 fn those_of(
@@ -197,7 +556,7 @@ fn those_of(
         .iter()
         .filter(|(_, it)| it.used_in.includes(id, project));
     for (connector, it) in its {
-        let (name, how_narrow) = (as_agents_know(&it.name), it.used_in.how_narrow(id));
+        let (name, how_narrow) = (as_agents_know(&it.name), it.used_in.how_narrow(id, project));
         let known = narrowest.get(&name);
         if known.is_none_or(|(known, _)| how_narrow > *known) {
             narrowest.insert(name, (how_narrow, *connector));
@@ -211,6 +570,19 @@ impl State {
         for (id, project) in &mut self.projects {
             project.connectors = those_of(&self.connectors, *id, project);
         }
+    }
+
+    pub fn spell_out_where_its_used(&mut self) {
+        let connectors = self.connectors.values_mut().map(|its| &mut its.used_in);
+        for used_in in connectors.filter(|its| its.is_mixed()) {
+            let is_for = used_in.only_for().map_or(For::Every, For::Project);
+            *used_in = is_for.into();
+        }
+        let mixed = self.extensions_used_in.iter();
+        let mixed = mixed.filter(|(_, its)| its.is_mixed());
+        let mixed = mixed.map(|(id, its)| (id.clone(), its.spelled_out(self)));
+        let mixed: Vec<_> = mixed.collect();
+        self.extensions_used_in.extend(mixed);
     }
 
     pub fn used_in(&self, whose: Whose) -> Option<&UsedIn> {
@@ -243,6 +615,9 @@ impl State {
         let connectors = self.connectors.values_mut().map(|it| &mut it.used_in);
         for used_in in connectors.chain(self.extensions_used_in.values_mut()) {
             used_in.own.remove(&project);
+            for its in used_in.groups.values_mut() {
+                its.picked.remove(&project);
+            }
         }
         self.extensions_used_in
             .retain(|_, used_in| *used_in != UsedIn::EVERYWHERE);

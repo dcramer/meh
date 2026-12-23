@@ -15,7 +15,7 @@ use meh_client::{
     extensions::icon_of,
 };
 use meh_link::api::connectors::RemoveConnector;
-use meh_link::shared::{Whose, Within};
+use meh_link::shared::Whose;
 use meh_proto::id::ProjectId;
 use std::{cell::Cell, rc::Rc};
 
@@ -169,8 +169,7 @@ impl Shell {
             .and_then(|row| self.standing(&row, cx));
         let (mark, words) = standing.unzip();
         let described = described(it.leads_to.as_str(), words.clone(), None);
-        let within = Within::Project(project);
-        let switch = self.switch_within(whose, within, it.name.clone(), it.is_on, cx);
+        let switch = self.switch_in_project(whose, project, it.name.clone(), it.is_on, cx);
         let entry = Entry {
             mark,
             words,
@@ -198,7 +197,7 @@ impl Shell {
         let does = format!("Add {}", it.name);
         let add = ui::icon_button(key, "plus", does, &self.holes, cx).on_click(cx.listener(
             move |shell, _, window, cx| {
-                shell.use_within(whose, Within::Project(project), true, cx);
+                shell.use_in_project(whose, project, true, cx);
                 shell.go(At::Project(project), window, cx);
             },
         ));

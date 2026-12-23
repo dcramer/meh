@@ -63,7 +63,7 @@ impl Shell {
             let rows = self.way_in_rows(its, cx).into_iter();
             content.push(group(rows.chain(used_at(&account, cx))));
         }
-        content.extend(self.render_runs_on(id, cx));
+        content.extend(self.where_and_by_whom(id, cx));
         content.extend(self.profiles_of(id, cx));
         content.extend(self.render_its_view(id, window, cx));
         content.extend(self.where_threads_go(id, cx));
@@ -73,7 +73,6 @@ impl Shell {
             let last = self.what_agents_get(id, its, cx);
             content.extend((!last.is_empty()).then(|| group(last)));
         }
-        content.extend(self.render_used_in(id.into(), cx));
         if let Some(it) = self.extension(id.as_str(), cx) {
             let does = Permissions::of(&*it).side_by_side(cx);
             content.push(section_of("What it does", div(), does));
@@ -108,10 +107,19 @@ impl Shell {
             .child(remove)
     }
 
-    fn render_runs_on(&self, id: ExtensionId, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let its = self.where_it_runs(id, cx)?;
-        let select = self.select_where(id, &its, "runs-on", cx);
-        let rows = self.device_rows(id, &its, ON_A_PAGE, cx);
+    fn where_and_by_whom(&self, id: ExtensionId, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let mut rows = vec![];
+        if let Some(its) = self.where_it_runs(id, cx) {
+            let select = self.select_where(id, &its, "runs-on", cx);
+            let why_nowhere = its.why_nowhere.clone().unwrap_or_default();
+            let row = Row::new("Runs on").state(why_nowhere, cx);
+            rows.push(row.control(select).render(cx));
+            rows.extend(self.rows_that_wait(id, &its, ON_A_PAGE, cx));
+        }
+        rows.extend(self.used_in_row(id.into(), cx));
+        if rows.is_empty() {
+            return None;
+        }
         let trouble = self.fields.extensions.trouble.clone();
         let trouble = trouble.map(|why| ui::quiet(format!("{why}."), cx));
         let rows = div()
@@ -121,7 +129,7 @@ impl Shell {
             .gap(px(12.))
             .child(group(rows))
             .children(trouble);
-        Some(section_of("Runs on", select, rows))
+        Some(rows.into_any_element())
     }
 
     fn what_agents_get(

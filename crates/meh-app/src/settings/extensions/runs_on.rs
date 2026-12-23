@@ -1,17 +1,16 @@
 use crate::{
     look::look,
-    names::Named as _,
-    over::Line,
     rows::{needs_you, panel},
     shell::{At, Shell},
-    ui::{self, Ring as _, Weight},
+    ui::{self, Weight},
 };
-use gpui_kit::{prelude::FluentBuilder as _, *};
+use gpui_kit::*;
 use meh_client::{
-    extensions::devices::{Choice, Device, Does, Mark, Says, Where},
+    extensions::devices::{Device, Does, Mark, Says, Where},
+    picker::Choice,
     system::{System, device_icon},
 };
-use meh_link::api::settings::Change;
+use meh_link::api::{extensions::RunsOn, settings::Change};
 use meh_proto::extension::ExtensionId;
 
 const LONGEST: Pixels = px(230.);
@@ -56,74 +55,58 @@ impl Shell {
         key: &'static str,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let label = format!("Runs on: {}", its.words);
-        ui::select(key, None, its.words.clone(), &self.spots, cx)
-            .aria_label(label)
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                let at = shell.spots.menu(key);
-                shell.show_where_menu(id, at, window, cx);
-            }))
-    }
-
-    fn show_where_menu(
-        &mut self,
-        id: ExtensionId,
-        at: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(its) = self.where_it_runs(id, cx) else {
-            return;
-        };
-        let line = |choice: Choice| {
-            let change = choice.change;
-            let choose = move |shell: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                shell.change_where(id, change.clone(), window, cx);
+        let now = Choice::RunsOn(id, its.runs_on.clone());
+        let words = now.words(&self.hub.read(cx).index);
+        let then =
+            move |shell: &mut Self, from, to, window: &mut Window, cx: &mut Context<Self>| {
+                if let (Choice::RunsOn(_, from), Choice::RunsOn(_, runs_on)) = (from, to) {
+                    shell.change_where(id, from, runs_on, window, cx);
+                }
             };
-            Line {
-                on: choice.is_on,
-                ..Line::new(choice.words, choose)
-            }
-        };
-        let mut lines = vec![line(its.every)];
-        if !its.tags.is_empty() {
-            lines.push(Line::heading("Tagged"));
-            lines.extend(its.tags.into_iter().map(line));
-        }
-        lines.push(Line::default());
-        lines.push(line(its.only));
-        self.show_menu(at, lines, window, cx);
+        self.select_from(key, "Runs on", words, now, then, cx)
     }
 
     fn change_where(
         &mut self,
         id: ExtensionId,
-        change: Change,
+        from: RunsOn,
+        runs_on: RunsOn,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let mut listed = self.listed_extensions(cx).into_iter();
         let name = listed.find(|it| it.id == id.as_str()).map(|it| it.name);
         let asks = format!("Turn off {} there?", name.unwrap_or_default());
+        let change = Change::RunExtensionOn {
+            extension: id.to_string(),
+            from,
+            runs_on,
+        };
         self.change_agents(change, asks, window, cx);
     }
 
-    pub(super) fn device_rows(
+    pub(super) fn rows_that_wait(
         &self,
         id: ExtensionId,
         its: &Where,
         height: Pixels,
         cx: &mut Context<Self>,
     ) -> Vec<Stateful<Div>> {
-        let rows = its.devices.iter();
-        rows.map(|device| self.where_row(id, its, device, height, cx))
+        let is_a_page = height == ON_A_PAGE;
+        its.wait_for_you()
+            .map(|device| {
+                let mut device = device.clone();
+                if device.does == Does::SetUp && !is_a_page {
+                    device.does = Does::Nothing;
+                }
+                self.where_row(id, &device, height, cx)
+            })
             .collect()
     }
 
     fn where_row(
         &self,
         id: ExtensionId,
-        its: &Where,
         device: &Device,
         height: Pixels,
         cx: &mut Context<Self>,
@@ -132,45 +115,14 @@ impl Shell {
         let index = &self.hub.read(cx).index;
         let icon = device_icon(index, device.id, System::of(index, device.id));
         let key = |what: &str| SharedString::from(format!("{what}-{}", device.id));
-        let is_ticked = device.ticked == Some(true);
-        let name = div()
-            .min_w_0()
-            .truncate()
-            .when(is_ticked, |name| name.font_weight(FontWeight::MEDIUM))
-            .when(!is_ticked, |name| name.text_color(look.quiet))
-            .child(device.name.clone());
         let whose = div()
-            .id(key("device"))
-            .relative()
             .flex_1()
             .min_w(SHORTEST_NAME)
-            .h_full()
             .flex()
             .items_center()
-            .gap(px(14.))
-            .child(match device.ticked {
-                Some(on) => ui::tick_box(key("tick"), on, cx).into_any_element(),
-                None => div().flex_none().size(px(16.)).into_any_element(),
-            })
+            .gap(px(10.))
             .child(ui::icon(icon).size(ICON).text_color(look.quiet))
-            .child(name);
-        let whose = match device.ticked {
-            None => whose,
-            Some(on) => {
-                let change = its.ticks(id, device.id, !on);
-                whose
-                    .role(Role::CheckBox)
-                    .aria_selected(on)
-                    .named(device.name.clone())
-                    .tab_index(0)
-                    .cursor_pointer()
-                    .rounded(px(6.))
-                    .ring(look.focus)
-                    .on_click(cx.listener(move |shell, _, window, cx| {
-                        shell.change_where(id, change.clone(), window, cx);
-                    }))
-            }
-        };
+            .child(div().min_w_0().truncate().child(device.name.clone()));
         let says = (!device.says.words.is_empty())
             .then(|| said(&device.says, key("says"), &self.holes, cx));
         panel(cx)
@@ -181,14 +133,10 @@ impl Shell {
             .gap(px(14.))
             .child(whose)
             .children(says)
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .justify_end()
-                    .w(ACTION)
-                    .children(self.what_it_does(id, device, cx)),
-            )
+            .children(self.what_it_does(id, device, cx).map(|action| {
+                let place = div().flex().flex_none().justify_end().w(ACTION);
+                place.child(action)
+            }))
     }
 
     fn what_it_does(

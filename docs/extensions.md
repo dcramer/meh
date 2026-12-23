@@ -26,10 +26,10 @@ A **view** runs behind a wall, in the desktop app and, when an agent reads the p
   against an extension that lies: it could point at what somebody else wrote there, or read a project's keys itself. Whoever
   adds it trusts it with that.
 - **Scopes are all or nothing, in meh's words.** One that this meh doesn't know stops it from loading.
-- **Adding one is the only decision it needs.** It's then on every device where it works. Someone can choose devices or a tag
-  for its program instead, and the gateway alone knows the choice: any other device gets only the view, for agents to
-  read, and hears that the rest is off. What only works on a Mac says `needs`, and a tag such as `ios-simulator:ready`
-  leads agents there.
+- **Adding one is the only decision it needs.** It's then on every device where it works. Someone can choose devices or tags
+  for its program instead, or leave some out, and the gateway alone knows the choice: any other device gets only the view, for
+  agents to read, and hears that the rest is off. What only works on a Mac says `needs`, and a tag such as
+  `ios-simulator:ready` leads agents there.
 - **No store and no review.** So the wall and what you agreed to are all there is.
 - **Agents can write one and never install one.**
 

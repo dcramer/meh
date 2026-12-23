@@ -13,7 +13,7 @@ use crate::{
     keys::DeviceKey,
     pairing::DeviceKind,
     shared::{
-        Destination, Device, For, McpServer, Profile, Project, Setup, SignedIn, Within,
+        Destination, Device, For, McpServer, Profile, Project, Setup, SignedIn, UsedIn,
         advanced::{Limit, TemporaryLimit},
     },
 };
@@ -84,7 +84,7 @@ impl All {
             connector: self.connector,
             name: name.into(),
             server: server("https://example.com"),
-            is_for: For::Every,
+            used_in: UsedIn::default(),
         }
     }
 
@@ -121,11 +121,9 @@ fn each_change_says_how_it_should_be_and_what_it_did() {
         choice,
     };
     let connector = all.connector;
-    let used_in = |within, on| Change::UsedIn {
-        whose: connector.into(),
-        within,
-        on,
-    };
+    let mut only_chats = UsedIn::default();
+    only_chats.turn_every(false);
+    only_chats.turn_chats(true);
     let own = ReportTo::Own("https://a@example.com/1".into());
     let part = |part| Change::SetUpWorktrees { project, part };
     let skills = |pick| Change::Skills {
@@ -162,16 +160,20 @@ fn each_change_says_how_it_should_be_and_what_it_did() {
             "renamed the connector Linear to Board",
         ),
         (
-            used_in(Within::Projects, false),
-            "turned the connector Board off in all projects",
+            Change::UseIn {
+                whose: connector.into(),
+                from: UsedIn::default(),
+                used_in: only_chats,
+            },
+            "changed where the connector Board can be used: Chats",
         ),
         (
-            used_in(Within::Project(project), true),
+            Change::UseInProject {
+                whose: connector.into(),
+                project,
+                on: true,
+            },
             "turned the connector Board on in the project site",
-        ),
-        (
-            used_in(Within::Chats, true),
-            "turned the connector Board on in chats",
         ),
         (
             Change::Group {
@@ -625,7 +627,11 @@ fn connectors_and_skills_are_in_every_project_until_theyre_in_a_group() {
         group: Some("Work".into()),
     };
     all.does(&work(Grouped::Skills("acme/skills".into())));
-    all.does(&work(Grouped::Connector(connector)));
+    all.does(&Change::UseIn {
+        whose: connector.into(),
+        from: UsedIn::default(),
+        used_in: For::Group("Work".into()).into(),
+    });
     assert_eq!(has(&all.state), (0, false));
     all.does(&every);
     all.does(&work(Grouped::Project(project)));

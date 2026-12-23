@@ -14,6 +14,7 @@ const FIRST_API: u32 = 1;
 pub struct Links {
     pub asks_for_tools: bool,
     pub knows_extensions: u32,
+    pub knows_mixed_choices: bool,
 }
 
 impl Default for Links {
@@ -21,6 +22,7 @@ impl Default for Links {
         Self {
             asks_for_tools: false,
             knows_extensions: FIRST_API,
+            knows_mixed_choices: false,
         }
     }
 }
@@ -29,6 +31,7 @@ impl Links {
     pub const OURS: Self = Self {
         asks_for_tools: true,
         knows_extensions: API,
+        knows_mixed_choices: true,
     };
 
     pub fn stops_agents_itself(self) -> bool {

@@ -40,7 +40,7 @@ use meh_link::{
         sign_ins::SignInTo,
         tools::ConnectorTools,
     },
-    shared::{Connector as Known, For, McpServer, Whose},
+    shared::{Connector as Known, For, McpServer, UsedIn, Whose},
 };
 use meh_proto::id::{ConnectorId, ProjectId};
 use std::sync::Arc;
@@ -48,12 +48,12 @@ use still::Still;
 
 #[derive(Default)]
 pub struct State {
-    unsure: Option<(AddFrom, For, ConnectorId)>,
+    unsure: Option<(AddFrom, UsedIn, ConnectorId)>,
     just_added: Vec<JustAdded>,
     pointed: Option<Pointed>,
     still: Still,
-    pub adds_to: For,
-    added_to_before: Option<For>,
+    pub adds_to: UsedIn,
+    added_to_before: Option<UsedIn>,
     tools: tools::Seen,
     shows_scopes: bool,
 }
@@ -75,7 +75,7 @@ impl State {
     }
 
     pub fn adds_only_for(&mut self, project: ProjectId) {
-        let before = std::mem::replace(&mut self.adds_to, For::Project(project));
+        let before = std::mem::replace(&mut self.adds_to, For::Project(project).into());
         self.added_to_before.get_or_insert(before);
     }
 
@@ -85,9 +85,9 @@ impl State {
         }
     }
 
-    fn id_for(&mut self, from: &AddFrom, is_for: &For) -> ConnectorId {
+    fn id_for(&mut self, from: &AddFrom, used_in: &UsedIn) -> ConnectorId {
         let asked = self.unsure.take();
-        let asked = asked.filter(|(asked, whose, _)| (asked, whose) == (from, is_for));
+        let asked = asked.filter(|(asked, whose, _)| (asked, whose) == (from, used_in));
         asked.map_or_else(|| ConnectorId::made_at(meh_client::now_ms()), |(.., id)| id)
     }
 }
@@ -240,7 +240,7 @@ impl Shell {
         let how_it_goes = self.how_it_goes(&it, cx);
         let brings = self.what_it_brings(&it, cx);
         let skills = self.row_to_skills(id.into(), cx);
-        let used_in = self.render_used_in(id.into(), cx);
+        let used_in = self.used_in_row(id.into(), cx).map(|row| group([row]));
         let head = Head::new(it.name)
             .lead(icon)
             .below(self.at, &cx.weak_entity(), cx)
@@ -270,7 +270,7 @@ impl Shell {
 
     fn add_connector(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut setup = Setup::connector(window, cx);
-        setup.is_for = self.fields.connectors.adds_to.clone();
+        setup.used_in = self.fields.connectors.adds_to.clone();
         setup.field.update(cx, |field, cx| field.focus(window, cx));
         (self.setup, self.over) = (Some(setup), None);
         cx.notify();
@@ -295,20 +295,20 @@ impl Shell {
             return;
         }
         (setup.waiting, setup.trouble) = (true, None);
-        let (of, is_for) = (setup.id, setup.is_for.clone());
+        let (of, used_in) = (setup.id, setup.used_in.clone());
         let from = AddFrom::Typed {
             words: typed.to_owned(),
         };
-        let id = self.fields.connectors.id_for(&from, &is_for);
+        let id = self.fields.connectors.id_for(&from, &used_in);
         let adds = AddConnector {
             connector: id,
             from: from.clone(),
-            is_for: is_for.clone(),
+            used_in: used_in.clone(),
             key: None,
             agreed: false,
         };
         self.does_then(adds, window, cx, move |shell, added, window, cx| {
-            shell.typed_is_added(of, id, (from, is_for), added, window, cx)
+            shell.typed_is_added(of, id, (from, used_in), added, window, cx)
         });
     }
 
@@ -316,7 +316,7 @@ impl Shell {
         &mut self,
         setup: u64,
         id: ConnectorId,
-        (from, is_for): (AddFrom, For),
+        (from, used_in): (AddFrom, UsedIn),
         added: Option<Ended<Added>>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -332,14 +332,14 @@ impl Shell {
                 self.fields.connectors.just_added.push(JustAdded {
                     id,
                     offer: None,
-                    is_for,
+                    used_in,
                 });
                 self.goes_on(id, &added.next, window, cx);
                 self.stand_at(id.into(), window, cx);
             }
             Some(Err(why)) => {
                 if why.may_have_arrived {
-                    self.fields.connectors.unsure = Some((from, is_for, id));
+                    self.fields.connectors.unsure = Some((from, used_in, id));
                 }
                 let Some(setup) = self.setup.as_mut().filter(|_| is_open) else {
                     return Err(why);
@@ -354,7 +354,7 @@ impl Shell {
         &mut self,
         offer: &Offer,
         place: Option<String>,
-        is_for: For,
+        used_in: UsedIn,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -362,18 +362,19 @@ impl Shell {
             offer: offer.is.id.clone(),
             place,
         };
-        let id = self.fields.connectors.id_for(&from, &is_for);
-        let goes_to = offer.is.is_for.clone().unwrap_or_else(|| is_for.clone());
+        let id = self.fields.connectors.id_for(&from, &used_in);
+        let goes_to = offer.is.is_for.clone().map(UsedIn::from);
+        let goes_to = goes_to.unwrap_or_else(|| used_in.clone());
         let its = &mut self.fields.connectors;
         its.just_added.push(JustAdded {
             id,
             offer: Some(offer.is.clone()),
-            is_for: goes_to,
+            used_in: goes_to,
         });
         let adds = AddConnector {
             connector: id,
             from: from.clone(),
-            is_for: is_for.clone(),
+            used_in: used_in.clone(),
             key: None,
             agreed: offer.is.ask_first.is_some(),
         };
@@ -387,7 +388,7 @@ impl Shell {
             };
             let added = added.inspect_err(|why| {
                 if why.may_have_arrived {
-                    its.unsure = Some((from, is_for, id));
+                    its.unsure = Some((from, used_in, id));
                 }
             })?;
             shell.goes_on(id, &added.next, window, cx);
@@ -586,7 +587,7 @@ mod tests {
         };
         let mut state = State::default();
         let (linear, sentry) = (offer("known-linear"), offer("known-sentry"));
-        let [calc, web] = [1, 2].map(|at| For::Project(ProjectId::made_at(at)));
+        let [calc, web] = [1, 2].map(|at| UsedIn::from(For::Project(ProjectId::made_at(at))));
         let id = state.id_for(&linear, &calc);
         let asked = || Some((linear.clone(), calc.clone(), id));
         state.unsure = asked();

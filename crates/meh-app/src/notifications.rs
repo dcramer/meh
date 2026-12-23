@@ -171,6 +171,7 @@ impl Shell {
         if matches!(self.over, Some(Over::Notifications(_))) {
             return self.dismiss(window, cx);
         }
+        self.leave_over(window, cx);
         self.let_go_of_page(cx);
         self.list_focus.focus(window, cx);
         self.over = Some(Over::Notifications(Popover {

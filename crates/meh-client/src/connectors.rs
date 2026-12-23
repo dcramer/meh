@@ -17,7 +17,7 @@ use meh_link::{
         Index,
         connectors::{self as api, ConnectorState, Needs, OfferFrom, Trouble},
     },
-    shared::{Connector, For, McpServer, State, UsedIn, Whose, shares},
+    shared::{Connector, McpServer, State, UsedIn, Whose},
 };
 use meh_proto::{
     extension::{Account, ExtensionId, Kept},
@@ -110,7 +110,7 @@ fn all_for(index: &Index, project: ProjectId) -> Vec<InAProject> {
         return vec![];
     };
     let connectors = state.connectors.iter();
-    let connectors = connectors.filter(|(_, it)| shares(&its.group, &it.used_in.group));
+    let connectors = connectors.filter(|(_, it)| it.used_in.could_be_on_in(project, its));
     let connectors = connectors.map(|(id, it)| {
         let row = row(index, *id, it);
         let is_on = its.connectors.contains(id);
@@ -132,7 +132,7 @@ fn all_for(index: &Index, project: ProjectId) -> Vec<InAProject> {
     let all = all.map(|(whose, name, leads_to, site, is_on)| InAProject {
         differs: state
             .used_in(whose)
-            .is_some_and(|its| its.differs_in(project)),
+            .is_some_and(|used_in| used_in.differs_in(project, its)),
         whose,
         name,
         leads_to,
@@ -145,26 +145,7 @@ fn all_for(index: &Index, project: ProjectId) -> Vec<InAProject> {
 }
 
 pub fn limited_to(state: &State, used_in: &UsedIn) -> Option<String> {
-    let group = || used_in.group.clone();
-    if let Some(project) = used_in.only_for() {
-        return Some(state.project_name(project));
-    }
-    if used_in.projects {
-        return group();
-    }
-    let has_projects = used_in.differ().next().is_some();
-    Some(match (used_in.chats, has_projects) {
-        (true, false) => {
-            group().map_or_else(|| "Chats".to_owned(), |group| format!("Chats in {group}"))
-        }
-        (_, true) => "Some projects".to_owned(),
-        (false, false) => "Nowhere".to_owned(),
-    })
-}
-
-pub fn used_by(index: &Index, is_for: &For) -> String {
-    let name = is_for.name(&index.state);
-    name.unwrap_or_else(|| "Every project".to_owned())
+    (!used_in.projects).then(|| used_in.words(state))
 }
 
 pub fn state(index: &Index, whose: Whose) -> Option<&ConnectorState> {
@@ -374,7 +355,7 @@ fn place(index: &Index, file: &str, on: DeviceId, project: Option<ProjectId>) ->
 pub struct JustAdded {
     pub id: ConnectorId,
     pub offer: Option<api::Offer>,
-    pub is_for: For,
+    pub used_in: UsedIn,
 }
 
 impl JustAdded {
@@ -389,7 +370,7 @@ impl JustAdded {
             known_as: offer.known_as.clone(),
             host: None,
             site: offer.site.clone(),
-            only_for: self.is_for.name(&index.state),
+            only_for: limited_to(&index.state, &self.used_in),
             way_in: WayIn::default(),
             in_the_menu: vec![],
             wants_sign_in: None,
@@ -424,14 +405,15 @@ impl Shown {
 pub fn shown(
     index: &Index,
     offers: &[api::Offer],
-    adds_to: &For,
+    adds_to: &UsedIn,
     just_added: &[JustAdded],
 ) -> Shown {
     let is_taken = |offer: &api::Offer| {
-        let is_for = offer.is_for.as_ref().unwrap_or(adds_to);
+        let own = offer.is_for.clone().map(UsedIn::from);
+        let used_in = own.as_ref().unwrap_or(adds_to);
         let is_it = |its: &api::Offer| its.id == offer.id;
         let mut added = just_added.iter();
-        added.any(|it| it.is_for == *is_for && it.offer.as_ref().is_some_and(is_it))
+        added.any(|it| it.used_in == *used_in && it.offer.as_ref().is_some_and(is_it))
     };
     let offers = offers.iter().filter(|offer| !is_taken(offer));
     let offers = offers.map(|offer| Offer::of(index, offer));
@@ -460,7 +442,7 @@ mod tests {
         api::{WorkerInfo, settings::Change},
         keys::DeviceKey,
         pairing::{DeviceKind, Introduction},
-        shared::{Device, McpServer, Project, Within},
+        shared::{Device, For, McpServer, Project},
     };
     use meh_proto::extension::Package;
     use serde_json::json;
@@ -635,7 +617,7 @@ mod tests {
         JustAdded {
             id,
             offer: Some(offer),
-            is_for: For::Group("Work".into()),
+            used_in: For::Group("Work".into()).into(),
         }
     }
 
@@ -705,12 +687,12 @@ mod tests {
             JustAdded {
                 id: ConnectorId::made_at(7),
                 offer: None,
-                is_for: For::Every,
+                used_in: UsedIn::default(),
             },
         ];
         let offers = [known("Notion"), known("Sentry"), found("board", from)];
-        let work = For::Group("Work".into());
-        let for_others = shown(&index, &offers, &For::Every, &just_added);
+        let work = For::Group("Work".into()).into();
+        let for_others = shown(&index, &offers, &UsedIn::default(), &just_added);
         assert!(for_others.still_offers("known-sentry"), "Work alone has it");
         let check = |index: &Index| {
             let there = shown(index, &offers, &work, &just_added);
@@ -734,7 +716,7 @@ mod tests {
             index.state.connectors.insert(id, connector);
             check(&index);
         }
-        let there = shown(&index, &offers, &For::Every, &[]);
+        let there = shown(&index, &offers, &UsedIn::default(), &[]);
         assert_eq!(
             there.all_offers().count(),
             3,
@@ -766,7 +748,7 @@ mod tests {
             with_a_key(in_repository(Some(project)), "theirs"),
             found("new", OfferFrom::Unknown),
         ];
-        let there = shown(&index, &offers, &For::Every, &[]);
+        let there = shown(&index, &offers, &UsedIn::default(), &[]);
         assert_eq!(names(&there.offers), ["Linear", "Notion"]);
         let keys = |offers: &[Offer]| {
             let keys = offers.iter().map(Offer::brings_its_key_from);
@@ -836,13 +818,24 @@ mod tests {
     fn a_project_lists_whats_turned_off_there_and_offers_what_it_lacks() {
         let (mut index, linear) = with(remote(false));
         let [web, api] = [1, 2].map(ProjectId::made_at);
-        for project in [web, api] {
-            index.state.projects.insert(project, Project::default());
+        for (project, name) in [(web, "web"), (api, "api")] {
+            let its = Project {
+                name: name.to_owned(),
+                ..Project::default()
+            };
+            index.state.projects.insert(project, its);
         }
-        let turn = |index: &mut Index, within, on| {
-            let whose = linear.into();
-            let turned = Change::UsedIn { whose, within, on };
+        let turn = |index: &mut Index, project, on| {
+            let turned = Change::UseInProject {
+                whose: linear.into(),
+                project,
+                on,
+            };
             index.state.show(&turned, 1).unwrap();
+        };
+        let uses = |index: &mut Index, turn: fn(&mut UsedIn)| {
+            turn(&mut index.state.connectors.get_mut(&linear).unwrap().used_in);
+            index.state.share_connectors();
         };
         let limited_to = |index: &Index| {
             let its = &index.state.connectors[&linear].used_in;
@@ -853,19 +846,22 @@ mod tests {
             let has = is_on(differing_in(index, project));
             (has, not_in_a_project(index, project).len())
         };
-        turn(&mut index, Within::Project(web), false);
+        turn(&mut index, web, false);
         assert_eq!(seen(&index, web), (vec![false], 1));
         assert_eq!(seen(&index, api), (vec![], 0), "it has it as usual");
         assert_eq!(limited_to(&index), "");
 
-        turn(&mut index, Within::Projects, false);
+        uses(&mut index, |its| {
+            its.turn_every(false);
+            its.turn_chats(true);
+        });
         assert_eq!(seen(&index, web), (vec![], 1), "it's off as everywhere");
         assert_eq!(limited_to(&index), "Chats");
-        turn(&mut index, Within::Project(api), true);
+        turn(&mut index, api, true);
         assert_eq!(seen(&index, api), (vec![true], 0));
-        assert_eq!(limited_to(&index), "Some projects");
-        turn(&mut index, Within::Chats, false);
-        turn(&mut index, Within::Project(api), false);
+        assert_eq!(limited_to(&index), "Chats, api");
+        uses(&mut index, |its| its.turn_chats(false));
+        turn(&mut index, api, false);
         assert_eq!(limited_to(&index), "Nowhere");
     }
 

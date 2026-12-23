@@ -26,11 +26,11 @@ impl Home {
     }
 
     pub(super) fn runs_on(&self, devices: &[DeviceId]) {
-        let change = Change::ExtensionRunsOn {
-            extension: Harness::Codex.slug().to_owned(),
-            runs_on: RunsOn::Only {
-                devices: devices.iter().copied().collect(),
-            },
+        let codex = Harness::Codex.slug();
+        let change = Change::RunExtensionOn {
+            extension: codex.to_owned(),
+            from: self.gateway.index().state.runs_on(codex).clone(),
+            runs_on: RunsOn::only(devices.iter().copied()),
         };
         self.gateway.set(change).unwrap();
     }

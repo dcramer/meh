@@ -194,7 +194,7 @@ impl Needs {
 
     pub fn every(self) -> &'static str {
         match self {
-            Self::Mac => "Every Mac",
+            Self::Mac => "All Macs",
         }
     }
 

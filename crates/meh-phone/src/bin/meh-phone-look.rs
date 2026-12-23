@@ -17,7 +17,7 @@ use meh_link::{
     client,
     keys::DeviceKey,
     pairing::{Code, DeviceKind, Introduction},
-    shared::{For, Where},
+    shared::{UsedIn, Where},
 };
 use meh_proto::{
     content::Block,
@@ -96,7 +96,7 @@ async fn main() -> Result<()> {
         from: AddFrom::Typed {
             words: "tickets".into(),
         },
-        is_for: For::Every,
+        used_in: UsedIn::default(),
         key: None,
         agreed: false,
     };

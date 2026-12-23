@@ -5,6 +5,7 @@ use crate::{
     names::{self, Named as _},
     notifications,
     panel::Permissions,
+    picker::{self, Picking},
     rows::needs_you,
     settings::{habitat::HabitatOf, themes},
     setup::Setup,
@@ -160,6 +161,7 @@ pub struct Line {
     pub off: bool,
     pub danger: bool,
     pub on: bool,
+    pub ticks: Option<bool>,
     pub is_experimental: bool,
     pub note: bool,
     pub about: String,
@@ -264,6 +266,7 @@ pub enum Kind {
         of: Option<&'static str>,
         lines: Vec<Line>,
     },
+    Picker(Box<Picking>),
     Jump,
     Keys,
     Projects,
@@ -364,8 +367,21 @@ pub enum Over {
     Notifications(notifications::Popover),
 }
 
+impl Over {
+    pub fn picking(&mut self) -> Option<&mut Picking> {
+        match self {
+            Self::List(list) => match &mut list.kind {
+                Kind::Picker(its) => Some(its),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+}
+
 impl Shell {
     pub fn show_list(&mut self, kind: Kind, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_over(window, cx);
         self.let_go_of_page(cx);
         let search = kind.search(&self.all_lines(&kind, "", cx));
         let field = search.map(|placeholder| self.new_field(placeholder, "", window, cx));
@@ -379,6 +395,16 @@ impl Shell {
         let start = first_on(&lines);
         self.choose(start.or_else(|| next(&lines, None, 1)).unwrap_or(0));
         cx.notify();
+    }
+
+    pub fn leave_over(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(mut over) = self.over.take() else {
+            return false;
+        };
+        if let Some(its) = over.picking().cloned() {
+            cx.defer_in(window, |shell, window, cx| its.closes(shell, window, cx));
+        }
+        true
     }
 
     pub fn put_over(&mut self, kind: Kind, field: Option<Entity<InputState>>) {
@@ -672,6 +698,14 @@ impl Shell {
     }
 
     fn take(&mut self, run: &Then, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Over::List(list)) = &self.over
+            && matches!(list.kind, Kind::Picker(_))
+        {
+            if let Some(field) = list.field.clone() {
+                field.update(cx, |field, cx| field.focus(window, cx));
+            }
+            return run(self, window, cx);
+        }
         self.over = None;
         self.focus_main(window, cx);
         run(self, window, cx);
@@ -706,6 +740,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.leave_over(window, cx);
         self.let_go_of_page(cx);
         self.list_focus.focus(window, cx);
         self.over = Some(Over::Dialog(Dialog {
@@ -810,6 +845,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.leave_over(window, cx);
         self.let_go_of_page(cx);
         let field = self.new_field("", value, window, cx);
         field.update(cx, |field, cx| {
@@ -838,8 +874,9 @@ impl Shell {
 
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.leave_skills(cx);
-        if self.over.take().is_some() {
+        if self.over.is_some() {
             self.focus_main(window, cx);
+            self.leave_over(window, cx);
             cx.notify();
         } else if self.is_side_wide() {
             self.side.wide = false;
@@ -863,6 +900,7 @@ impl Shell {
             return lines;
         }
         let mut lines = match typed.trim() {
+            "" if matches!(list.kind, Kind::Picker(_)) => lines,
             "" => only_likely(lines),
             typed => found(lines, typed),
         };
@@ -873,6 +911,7 @@ impl Shell {
     fn all_lines(&self, kind: &Kind, typed: &str, cx: &App) -> Vec<Line> {
         match kind {
             Kind::Menu { lines, .. } => lines.clone(),
+            Kind::Picker(its) => self.picker_lines(its, !typed.trim().is_empty(), cx),
             Kind::Jump => self.jump_lines(typed, cx),
             Kind::Keys => key_lines(),
             Kind::Projects => self.project_lines(cx),
@@ -1109,6 +1148,7 @@ impl Shell {
         let has_preview = matches!(list.kind, Kind::Jump) && jump::has_room_beside(size.width);
         let (width, most) = match list.kind {
             Kind::Menu { .. } => (ui::MENU + room_for_marks(lines), px(420.)),
+            Kind::Picker(_) => (picker::WIDTH, px(420.)),
             Kind::Jump if has_preview => (px(760.), jump::ALL_BEFORE_YOU_TYPE),
             Kind::Jump => (px(560.), jump::ALL_BEFORE_YOU_TYPE),
             Kind::Keys => (px(400.), px(560.)),
@@ -1233,6 +1273,11 @@ impl Shell {
         match &list.kind {
             Kind::Menu { at, .. } => anchored()
                 .position(*at - point(room_for_marks(lines), px(0.)))
+                .snap_to_window_with_margin(px(8.))
+                .child(box_)
+                .into_any_element(),
+            Kind::Picker(its) => anchored()
+                .position(its.at - point(picker::WIDTH - ui::MENU, px(0.)))
                 .snap_to_window_with_margin(px(8.))
                 .child(box_)
                 .into_any_element(),
@@ -1439,10 +1484,10 @@ impl Shell {
         let tail = if opens {
             let icon = ui::icon("chevron-right").size(px(13.));
             Some(icon.text_color(look.quiet).into_any_element())
-        } else if line.on {
+        } else if line.on || line.ticks == Some(true) {
             let icon = ui::icon("check").size(px(14.));
             Some(icon.text_color(look.quiet).into_any_element())
-        } else if line.theme.is_some() {
+        } else if line.theme.is_some() || line.ticks.is_some() {
             Some(Empty.into_any_element())
         } else if let Some(tail) = line.tail {
             Some(tail.draw(cx))
@@ -1462,6 +1507,10 @@ impl Shell {
         };
         ui::item(id, chosen, cx)
             .named(line.title.clone())
+            .when_some(line.ticks, |row, on| {
+                let row = row.role(Role::MenuItemCheckBox);
+                row.aria_toggled(on.into())
+            })
             .when_some(line.tail.and_then(Tail::says), |row, says| {
                 row.aria_description(says)
             })
@@ -1742,6 +1791,7 @@ impl Kind {
             Self::Profiles => "profiles",
             Self::Themes => "themes",
             Self::Menu { of, .. } => (*of)?,
+            Self::Picker(its) => return its.searches(),
             Self::Device
             | Self::Models
             | Self::Keys

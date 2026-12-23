@@ -2,14 +2,14 @@ use super::{
     Hidden,
     connector_skills::ConnectorSkill,
     endpoint::{Means, endpoint},
-    settings::found_for,
 };
 use crate::{
     seen::on_one_line,
     servers::LeadsTo,
     shared::{
-        Connector, For, McpServer, State, Whose, as_older_ones_read_it,
+        Connector, For, McpServer, State, UsedIn, Whose, as_older_ones_read_it,
         setting::{CantSet, Setting, has_room, named, there},
+        used_in::as_older_ones_read_it as goes_to,
     },
 };
 use meh_proto::id::{ConnectorId, DeviceId, ProjectId};
@@ -196,7 +196,7 @@ pub struct GetOffers {
     #[serde(default)]
     pub look: bool,
     #[serde(flatten, with = "as_older_ones_read_it")]
-    pub is_for: For,
+    pub used_in: UsedIn,
 }
 
 impl Offer {
@@ -287,8 +287,8 @@ pub struct Agree {
 pub struct AddConnector {
     pub connector: ConnectorId,
     pub from: AddFrom,
-    #[serde(default, rename = "group")]
-    pub is_for: For,
+    #[serde(default, rename = "group", with = "goes_to")]
+    pub used_in: UsedIn,
     #[serde(default)]
     pub key: Option<NewKey>,
     #[serde(default)]
@@ -413,7 +413,7 @@ pub struct NewConnector {
     pub connector: ConnectorId,
     pub name: String,
     pub server: McpServer,
-    pub is_for: For,
+    pub used_in: UsedIn,
 }
 
 impl Setting for NewConnector {
@@ -425,7 +425,7 @@ impl Setting for NewConnector {
         let connector = Connector {
             name: named(&self.name)?,
             server: self.server.clone(),
-            used_in: found_for(state, &self.is_for)?.into(),
+            used_in: self.used_in.clone().found_in(state, None)?,
         };
         state.may_be_called(self.connector, &connector.name, &connector.used_in)?;
         state.connectors.insert(self.connector, connector);

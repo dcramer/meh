@@ -144,16 +144,16 @@ impl ExtensionState {
         }
         let runs_on = index.state.runs_on(id).clone();
         let is_there = |id: &DeviceId| index.workers.get(id).is_some_and(|its| its.online);
-        let lacks = || {
-            let mut there = on.iter().filter(|(id, _)| is_there(id));
+        let lacks = |is_it: &dyn Fn(DeviceId) -> bool| {
+            let mut there = on.iter().filter(|(id, _)| is_there(id) && is_it(**id));
             there.find_map(|(_, its)| its.is.lacks())
         };
         let may_work = |its: &OnDevice| its.is.is_ready() || its.is == ExtensionOn::Checking;
-        let works_nowhere = lacks().filter(|_| !on.values().any(may_work));
-        let is_picked = matches!(runs_on, RunsOn::Only { .. });
+        let works_nowhere = lacks(&|_| true).filter(|_| !on.values().any(may_work));
+        let lacks_where_picked = lacks(&|device| place::is_picked(index, id, device)).is_some();
         Self {
             works_nowhere: works_nowhere.map(str::to_owned),
-            needs_setup: works_nowhere.is_some() || (is_picked && lacks().is_some()),
+            needs_setup: works_nowhere.is_some() || lacks_where_picked,
             runs_on: Some(runs_on),
             on,
         }

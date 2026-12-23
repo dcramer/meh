@@ -46,6 +46,7 @@ pub mod on_page;
 pub mod opening;
 pub mod outbox;
 pub mod paying;
+pub mod picker;
 pub mod pleasantries;
 pub mod printed;
 pub mod project_page;

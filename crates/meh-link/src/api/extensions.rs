@@ -2,7 +2,7 @@ mod choice;
 mod setting_up;
 mod state;
 
-pub use choice::RunsOn;
+pub use choice::{Known, RunsOn};
 pub(super) use setting_up::could_change;
 pub use setting_up::{SetsUp, has_stopped, set_up_by};
 pub use state::{ExtensionOn, ExtensionState, OnDevice, SettingUp, SetupIs};

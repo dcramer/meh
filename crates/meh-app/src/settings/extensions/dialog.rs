@@ -10,7 +10,7 @@ use crate::{
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
     connectors,
-    extensions::devices::{Does, OnceAdded, once_added, works_somewhere},
+    extensions::devices::{OnceAdded, once_added, works_somewhere},
 };
 use meh_link::{
     api::{
@@ -470,27 +470,27 @@ impl Shell {
     }
 
     fn render_set_up(&self, id: ExtensionId, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let line = |name: &'static str, select: Stateful<Div>| {
+            let line = div().flex().flex_none().min_h(px(36.)).gap(px(14.));
+            let line = line.items_center().justify_between();
+            let name = div()
+                .flex_none()
+                .font_weight(FontWeight::MEDIUM)
+                .child(name);
+            line.child(name).child(select).into_any_element()
+        };
         let mut all: Vec<_> = self.sign_in_line(id, cx).into_iter().collect();
-        let Some(mut its) = self.where_it_runs(id, cx) else {
-            return all;
-        };
-        let could_be_set_up = its.devices.iter_mut().filter(|its| its.does == Does::SetUp);
-        could_be_set_up.for_each(|its| its.does = Does::Nothing);
-        let title = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_between()
-            .min_h(px(36.))
-            .child(div().font_weight(FontWeight::MEDIUM).child("Runs on"))
-            .child(self.select_where(id, &its, "set-up-runs-on", cx));
-        all.push(title.into_any_element());
-        let rows = self.device_rows(id, &its, IN_A_DIALOG, cx).into_iter();
-        let plain = |row: Stateful<Div>| {
-            let row = row.flex_none().bg(transparent_black()).px(px(0.));
-            row.into_any_element()
-        };
-        all.extend(rows.map(plain));
+        if let Some(its) = self.where_it_runs(id, cx) {
+            let select = self.select_where(id, &its, "set-up-runs-on", cx);
+            all.push(line("Runs on", select));
+            let rows = self.rows_that_wait(id, &its, IN_A_DIALOG, cx).into_iter();
+            all.extend(rows.map(|row| {
+                let row = row.flex_none().bg(transparent_black()).px(px(0.));
+                row.into_any_element()
+            }));
+        }
+        let used_in = self.select_where_its_used("set-up-used-in", id.into(), cx);
+        all.extend(used_in.map(|select| line("Used in", select)));
         all
     }
 

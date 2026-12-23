@@ -147,8 +147,8 @@ impl Shell {
     }
 
     pub(super) fn offers(&self) -> Shows<Offers> {
-        let is_for = self.fields.connectors.adds_to.clone();
-        self.fields.shown.offers.now(&OffersFor(is_for))
+        let used_in = self.fields.connectors.adds_to.clone();
+        self.fields.shown.offers.now(&OffersFor(used_in))
     }
 
     pub(super) fn page_of_connector(&self, connector: Whose) -> Option<Arc<ConnectorPage>> {

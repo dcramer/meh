@@ -3,9 +3,8 @@ use meh_link::{
     api::{
         Index,
         extensions::{Check, ExtensionOn, ExtensionState, OnDevice, RunsOn, SetupIs},
-        settings::Change,
     },
-    place::could_be_picked_by_tag,
+    place::{self, could_be_picked_by_tag},
 };
 use meh_proto::{
     extension::{ExtensionId, Needs, ours_in},
@@ -75,30 +74,14 @@ fn why_it_runs_nowhere(index: &Index, id: ExtensionId, state: &ExtensionState) -
     Some(needs.map_or("Runs on no device", Needs::words).to_owned())
 }
 
-fn needs(index: &Index, id: ExtensionId) -> Option<Needs> {
+pub(crate) fn needs(index: &Index, id: ExtensionId) -> Option<Needs> {
     let kept = index.state.extensions.get(id.as_str())?;
     ours_in(&kept.manifest).ok()?.needs
-}
-
-fn is_every(runs_on: &RunsOn, needs: Option<Needs>) -> bool {
-    match runs_on {
-        RunsOn::Every => true,
-        RunsOn::Tag { tag } => needs.is_some_and(|needs| needs.tag() == tag),
-        RunsOn::Only { .. } => false,
-    }
 }
 
 fn tags_to_pick(index: &Index, state: &ExtensionState) -> BTreeSet<String> {
     let could_run: BTreeSet<_> = could_run(state).collect();
     index.tags_where(|its| !its.on.is_disjoint(&could_run))
-}
-
-fn words_for(runs_on: &RunsOn, needs: Option<Needs>) -> String {
-    match runs_on {
-        RunsOn::Only { .. } => "Only these".to_owned(),
-        RunsOn::Tag { tag } if !is_every(runs_on, needs) => format!("Tagged {tag}"),
-        RunsOn::Tag { .. } | RunsOn::Every => needs.map_or("Every device", Needs::every).to_owned(),
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -120,60 +103,25 @@ pub struct Device {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Choice {
-    pub words: String,
-    pub is_on: bool,
-    pub change: Change,
-}
-
-#[derive(Clone, Debug, PartialEq)]
 pub struct Where {
-    pub words: String,
-    runs_on: RunsOn,
-    pub every: Choice,
-    pub tags: Vec<Choice>,
-    pub only: Choice,
+    pub runs_on: RunsOn,
+    pub tags: BTreeSet<String>,
     pub devices: Vec<Device>,
+    pub why_nowhere: Option<String>,
 }
 
 impl Where {
     pub fn of(index: &Index, id: ExtensionId) -> Option<Self> {
         let state = index.extension(id.as_str());
-        let now = state.runs_on.clone()?;
-        let needs = needs(index, id);
-        let extension = || id.to_string();
-        let choice = |runs_on: RunsOn| Choice {
-            words: words_for(&runs_on, needs),
-            is_on: now == runs_on,
-            change: Change::ExtensionRunsOn {
-                extension: extension(),
-                runs_on,
-            },
-        };
+        let runs_on = state.runs_on.clone()?;
         let mut tags = tags_to_pick(index, &state);
-        if let RunsOn::Tag { tag } = &now {
-            tags.insert(tag.clone());
-        }
-        let tags = tags.into_iter().filter(|tag| could_be_picked_by_tag(tag));
-        let tags = tags.map(|tag| (tag.clone(), RunsOn::Tag { tag }));
-        let tags = tags.filter(|(_, runs_on)| !is_every(runs_on, needs));
-        let tags = tags.map(|(words, runs_on)| Choice {
-            words,
-            ..choice(runs_on)
-        });
-        let only = Choice {
-            words: "Only these".to_owned(),
-            is_on: matches!(now, RunsOn::Only { .. }),
-            change: Change::ExtensionOnlyThese {
-                extension: extension(),
-                from: now.clone(),
-                these: state.chosen().map(|(id, _)| id).collect(),
-            },
-        };
+        tags.retain(|tag| could_be_picked_by_tag(tag));
         let is_on = index.state.has_on(id.as_str());
         let all = state.on.iter().map(|(device, its)| {
             let is_away = !index.device(*device).is_there();
-            let is_stuck = state.needs_setup && !is_away;
+            let is_asked_for =
+                state.works_nowhere.is_some() || place::is_picked(index, id.as_str(), *device);
+            let is_stuck = is_asked_for && !is_away;
             let (says, does) = on_a_device(its, is_stuck, is_away && is_on);
             Device {
                 id: *device,
@@ -186,33 +134,22 @@ impl Where {
         });
         let mut devices: Vec<_> = all.collect();
         devices.sort_by_key(|its| (its.ticked.is_none(), its.name.to_lowercase()));
+        let why_nowhere = why_it_runs_nowhere(index, id, &state);
         Some(Self {
-            words: words_for(&now, needs),
-            runs_on: now.clone(),
-            every: Choice {
-                is_on: is_every(&now, needs),
-                ..choice(RunsOn::Every)
-            },
-            tags: tags.collect(),
-            only,
+            why_nowhere: why_nowhere.filter(|_| !runs_on.is_nowhere()),
+            runs_on,
+            tags,
             devices,
         })
     }
 
-    pub fn could_set_up(&self) -> bool {
-        let mut ticked = self.devices.iter().filter(|its| its.ticked == Some(true));
-        ticked.any(|its| its.does == Does::SetUp)
+    pub fn wait_for_you(&self) -> impl Iterator<Item = &Device> {
+        let ticked = self.devices.iter().filter(|its| its.ticked == Some(true));
+        ticked.filter(|its| its.does != Does::Nothing)
     }
 
-    pub fn ticks(&self, id: ExtensionId, device: DeviceId, on: bool) -> Change {
-        let ticked = self.devices.iter().filter(|its| its.ticked == Some(true));
-        Change::ExtensionDevice {
-            extension: id.to_string(),
-            device,
-            on,
-            from: self.runs_on.clone(),
-            others: ticked.map(|its| its.id).collect::<BTreeSet<_>>(),
-        }
+    pub fn could_set_up(&self) -> bool {
+        self.wait_for_you().any(|its| its.does == Does::SetUp)
     }
 }
 

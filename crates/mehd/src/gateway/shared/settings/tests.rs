@@ -4,7 +4,7 @@ use crate::{
     secrets::key_name,
 };
 use meh_link::{
-    api::extensions::RunsOn,
+    api::extensions::{Known, RunsOn},
     keys::DeviceKey,
     pairing::DeviceKind,
     shared::{Connector, Destination, Device, Export, McpServer, Profile, Skills, UsedIn},
@@ -126,9 +126,10 @@ fn some_of_each(state: &mut State) {
     let package = extension::Kept::without_files(&extension::Package::new("{}", "code"));
     state.extensions.insert("own:off".into(), package);
     state.extensions_gone.insert("own:gone".into(), stamp);
-    let devices = [DeviceId::made_at(1)].into();
-    let only = RunsOn::Only { devices };
-    state.runs_on.insert("own:off".into(), only);
+    let own = DeviceId::made_at(1);
+    let mut but_one = RunsOn::EVERY;
+    but_one.turn_device(own, false, |_| Known::No);
+    state.runs_on.insert("own:off".into(), but_one);
     let destination = Destination {
         installation: None,
         label: "shop".into(),
@@ -165,6 +166,8 @@ fn each_is_a_row_and_what_goes_back_to_the_usual_has_none() {
     ];
     assert_eq!(kept.count("settings"), rows.len() as i64);
     assert_eq!(kept.row("updates"), json!({"off": true}));
+    let nowhere = kept.row("extension_runs_on");
+    assert_eq!(nowhere["devices"], json!([]), "for an older gateway");
     assert_eq!(kept.row("destination")["label"], json!("shop"));
     let project = kept.row("project");
     assert_eq!(project.get(WORKED_OUT), None);

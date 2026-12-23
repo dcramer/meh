@@ -7,6 +7,7 @@ use crate::{
     },
     shared::{McpServer, setting::Setting},
 };
+use Which::{Chats, Group, In, Projects};
 use meh_proto::extension::{ExtensionId, Kept, Package};
 use serde_json::{Value, json};
 
@@ -16,6 +17,14 @@ const CALC: &str = "calc";
 const CHATS: &str = "Chats";
 const WORK_CHATS: &str = "Chats in Work";
 const ALL: [&str; 5] = [WEB, API, CALC, CHATS, WORK_CHATS];
+
+#[derive(Clone, Copy)]
+enum Which {
+    Chats,
+    Projects,
+    Group(&'static str),
+    In(&'static str),
+}
 
 struct All {
     state: State,
@@ -34,8 +43,20 @@ fn only(name: &str) -> For {
     For::Project(project(name))
 }
 
-fn within(name: &str) -> Within {
-    Within::Project(project(name))
+fn turns(which: Which, on: bool) -> impl FnOnce(&mut UsedIn, &State) {
+    move |its, state| match which {
+        Chats => its.turn_chats(on),
+        Projects => {
+            let chats = its.chats;
+            its.turn_every(on);
+            its.turn_chats(chats);
+        }
+        Group(group) => its.turn_group(group, on),
+        In(name) => {
+            let id = project(name);
+            its.turn_project(id, &state.projects[&id], on);
+        }
+    }
 }
 
 fn command() -> McpServer {
@@ -77,7 +98,7 @@ impl All {
             connector,
             name: name.to_owned(),
             server: command(),
-            is_for,
+            used_in: is_for.into(),
         };
         self.does(&new).map(|()| connector)
     }
@@ -86,9 +107,16 @@ impl All {
         self.state.show(setting, 1)
     }
 
-    fn turns(&mut self, whose: impl Into<Whose>, within: Within, on: bool) -> Result<(), CantSet> {
+    fn turns(&mut self, whose: impl Into<Whose>, which: Which, on: bool) -> Result<(), CantSet> {
         let whose = whose.into();
-        self.does(&Change::UsedIn { whose, within, on })
+        let from = self.state.used_in(whose).cloned().unwrap_or_default();
+        let mut used_in = from.clone();
+        turns(which, on)(&mut used_in, &self.state);
+        self.does(&Change::UseIn {
+            whose,
+            from,
+            used_in,
+        })
     }
 
     fn put_in(&mut self, of: Grouped, group: Option<&str>) -> Result<(), CantSet> {
@@ -113,7 +141,10 @@ impl All {
     }
 
     fn differs_in(&self, connector: ConnectorId) -> Vec<ProjectId> {
-        self.state.connectors[&connector].used_in.differ().collect()
+        let used_in = &self.state.connectors[&connector].used_in;
+        let all = self.state.projects.iter();
+        let differ = all.filter(|(id, its)| used_in.differs_in(**id, its));
+        differ.map(|(id, _)| *id).collect()
     }
 }
 
@@ -122,21 +153,21 @@ fn one_is_everywhere_until_chats_or_all_projects_are_turned_off() {
     let mut all = All::new();
     let mail = all.adds(1, "Mail", For::Every).unwrap();
     assert_eq!(all.who_has(mail), ALL);
-    all.turns(mail, Within::Projects, false).unwrap();
+    all.turns(mail, Projects, false).unwrap();
     assert_eq!(all.who_has(mail), [CHATS, WORK_CHATS]);
-    all.put_in(Grouped::Connector(mail), Some("Work")).unwrap();
-    assert_eq!(all.who_has(mail), [WORK_CHATS]);
-    all.turns(mail, Within::Chats, false).unwrap();
+    all.turns(mail, Group("Work"), true).unwrap();
+    assert_eq!(all.who_has(mail), [WEB, API, CHATS, WORK_CHATS]);
+    all.turns(mail, Chats, false).unwrap();
+    assert_eq!(all.who_has(mail), [WEB, API, WORK_CHATS]);
+    all.turns(mail, Group("Work"), false).unwrap();
     assert_eq!(all.who_has(mail), [""; 0]);
-    all.turns(mail, Within::Projects, true).unwrap();
-    assert_eq!(all.who_has(mail), [WEB, API]);
 }
 
 #[test]
 fn a_project_that_differs_is_listed_and_new_ones_follow_the_rest() {
     let mut all = All::new();
     let linear = all.adds(1, "Linear", For::Every).unwrap();
-    all.turns(linear, within(WEB), false).unwrap();
+    all.turns(linear, In(WEB), false).unwrap();
     assert_eq!(all.who_has(linear), [API, CALC, CHATS, WORK_CHATS]);
     assert_eq!(all.differs_in(linear), [project(WEB)]);
 
@@ -146,18 +177,18 @@ fn a_project_that_differs_is_listed_and_new_ones_follow_the_rest() {
     all.state.share_connectors();
     assert!(all.of(CALC).contains(&linear), "a new one has it");
 
-    all.turns(linear, Within::Projects, false).unwrap();
+    all.turns(linear, Projects, false).unwrap();
     assert_eq!(all.who_has(linear), [CHATS, WORK_CHATS]);
     assert_eq!(all.differs_in(linear), []);
-    all.turns(linear, within(API), true).unwrap();
+    all.turns(linear, In(API), true).unwrap();
     assert_eq!(all.differs_in(linear), [project(API)]);
-    all.turns(linear, Within::Projects, true).unwrap();
+    all.turns(linear, Projects, true).unwrap();
     assert_eq!(
         all.differs_in(linear),
         [project(WEB)],
         "it's off there still"
     );
-    all.turns(linear, within(WEB), true).unwrap();
+    all.turns(linear, In(WEB), true).unwrap();
     assert_eq!(all.who_has(linear), ALL);
     assert_eq!(all.differs_in(linear), []);
 }
@@ -177,7 +208,7 @@ fn the_narrowest_of_one_name_is_what_a_project_has() {
 
     all.renames(own, "Sentry of web").unwrap();
     assert_eq!(all.of(WEB), [works, own, linear]);
-    all.turns(works, within(WEB), false).unwrap();
+    all.turns(works, In(WEB), false).unwrap();
     assert_eq!(all.of(WEB), [everyones, own, linear]);
     all.put_in(Grouped::Project(project(API)), None).unwrap();
     assert_eq!(all.of(API), [everyones, linear]);
@@ -203,13 +234,13 @@ fn two_in_the_same_place_never_have_the_same_name() {
         all.renames(other, "tracker").unwrap();
     }
     let elsewhere = all.adds(10, "Sentry", only(API)).unwrap();
-    let moved = all.turns(elsewhere, within(WEB), true);
+    let moved = all.turns(elsewhere, In(WEB), true);
     let why = "web already has a connector called Sentry";
     assert_eq!(refused(moved), why);
-    let moved = all.turns(elsewhere, Within::Projects, true);
+    let moved = all.turns(elsewhere, Projects, true);
     let why = "every project already has a connector called Sentry";
     assert_eq!(refused(moved), why);
-    let moved = all.turns(elsewhere, Within::Chats, true);
+    let moved = all.turns(elsewhere, Chats, true);
     let why = "every chat already has a connector called Sentry";
     assert_eq!(refused(moved), why);
     assert_eq!(all.who_has(elsewhere), [API]);
@@ -219,26 +250,272 @@ fn two_in_the_same_place_never_have_the_same_name() {
 fn two_accounts_can_have_one_name_where_they_never_meet() {
     let mut all = All::new();
     let mine = all.adds(1, "Mail", For::Every).unwrap();
-    all.turns(mine, Within::Projects, false).unwrap();
+    all.turns(mine, Projects, false).unwrap();
     let shared = all.adds(2, "Mail", only(WEB)).unwrap();
-    all.turns(shared, within(API), true).unwrap();
+    all.turns(shared, In(API), true).unwrap();
     assert_eq!(all.who_has(mine), [CHATS, WORK_CHATS]);
     assert_eq!(all.who_has(shared), [WEB, API]);
 }
 
 #[test]
-fn a_project_has_to_be_there_and_in_its_group() {
+fn a_project_has_to_be_there_and_a_choice_undoes_nobodys() {
     let mut all = All::new();
     let linear = all.adds(1, "Linear", work()).unwrap();
-    let refuses = |all: &mut All, name: &str| all.turns(linear, within(name), true).unwrap_err();
-    let why = CantSet::because("calc isn't in Work");
-    assert_eq!(refuses(&mut all, CALC), why);
-    assert_eq!(refuses(&mut all, CHATS), CantSet::is_for_chats());
+    let whose = linear.into();
+    let here = |name: &str, on| Change::UseInProject {
+        whose,
+        project: project(name),
+        on,
+    };
+    all.does(&here(CALC, true)).unwrap();
+    assert_eq!(all.who_has(linear), [WEB, API, CALC, WORK_CHATS]);
+    assert_eq!(all.does(&here(CHATS, true)), Err(CantSet::is_for_chats()));
+
+    let from = all.state.used_in(whose).unwrap().clone();
+    let mut used_in = from.clone();
+    used_in.turn_chats(true);
+    let with_chats = Change::UseIn {
+        whose,
+        from,
+        used_in,
+    };
+    all.does(&with_chats).unwrap();
+    all.does(&with_chats).unwrap();
+    all.does(&here(WEB, false)).unwrap();
+    let why = "where it's used was just changed";
+    assert_eq!(refused(all.does(&with_chats)), why);
+
     let web = project(WEB);
     all.does(&RemoveProject { project: web }).unwrap();
-    assert_eq!(refuses(&mut all, WEB), CantSet::Gone("project"));
-    let gone = all.turns(ConnectorId::made_at(9), Within::Chats, false);
+    assert_eq!(all.does(&here(WEB, true)), Err(CantSet::Gone("project")));
+    let gone = all.adds(2, "Board", only(WEB));
+    assert_eq!(gone, Err(CantSet::Gone("project")));
+    let gone = all.turns(ConnectorId::made_at(9), Chats, false);
     assert_eq!(gone, Err(CantSet::Gone("connector")));
+}
+
+#[test]
+fn a_project_that_moves_keeps_only_what_was_said_of_it_everywhere() {
+    let mut all = All::new();
+    let work_only = json!({"group": "Work", "chats": false, "projects": false, "own": {project(WEB).to_string(): true}});
+    let its = all.adds(1, "Board", work()).unwrap();
+    let used_in = serde_json::from_value(work_only).unwrap();
+    all.state.connectors.get_mut(&its).unwrap().used_in = used_in;
+    all.state.share_connectors();
+    assert_eq!(all.who_has(its), [WEB]);
+    let web = Grouped::Project(project(WEB));
+    all.put_in(web.clone(), None).unwrap();
+    assert_eq!(all.who_has(its), [""; 0], "it was picked in Work");
+    all.put_in(web, Some("Work")).unwrap();
+    assert_eq!(all.who_has(its), [WEB]);
+
+    let everywhere = all.adds(2, "Mail", For::Every).unwrap();
+    all.turns(everywhere, In(WEB), false).unwrap();
+    for group in [None, Some("Home"), Some("Work")] {
+        all.put_in(Grouped::Project(project(WEB)), group).unwrap();
+        assert!(!all.who_has(everywhere).contains(&WEB), "{group:?}");
+    }
+}
+
+#[test]
+fn whats_off_stays_off_whatever_is_turned_off_and_on_around_it() {
+    let mut all = All::new();
+    let mail = all.adds(1, "Mail", For::Every).unwrap();
+    all.turns(mail, In(CALC), false).unwrap();
+    all.turns(mail, Group("Work"), false).unwrap();
+    assert_eq!(all.who_has(mail), [CHATS]);
+    all.turns(mail, Projects, false).unwrap();
+    all.turns(mail, Projects, true).unwrap();
+    assert_eq!(all.who_has(mail), [CHATS]);
+    all.turns(mail, Group("Work"), true).unwrap();
+    all.turns(mail, In(WEB), false).unwrap();
+    all.turns(mail, Projects, false).unwrap();
+    all.turns(mail, Group("Work"), true).unwrap();
+    assert_eq!(all.who_has(mail), [API, CHATS, WORK_CHATS]);
+    all.turns(mail, Projects, true).unwrap();
+    assert_eq!(all.who_has(mail), [API, CHATS, WORK_CHATS]);
+}
+
+#[test]
+fn a_project_thats_off_stays_off_wherever_it_moves() {
+    let mut all = All::new();
+    let mail = all.adds(1, "Mail", work()).unwrap();
+    all.put_in(Grouped::Project(project(CALC)), Some("Home"))
+        .unwrap();
+    all.turns(mail, Group("Home"), true).unwrap();
+    all.turns(mail, In(WEB), false).unwrap();
+    let from_before = json!({"group": "Work", "own": {project(WEB).to_string(): false}});
+    let mut both: UsedIn = serde_json::from_value(from_before).unwrap();
+    for group in [Some("Home"), None, Some("Work")] {
+        all.put_in(Grouped::Project(project(WEB)), group).unwrap();
+        assert!(!all.who_has(mail).contains(&WEB), "{group:?}");
+    }
+    let web = &all.state.projects[&project(WEB)];
+    both.turn_group("Home", true);
+    let home = Project {
+        group: Some("Home".to_owned()),
+        ..web.clone()
+    };
+    assert!(!both.includes(project(WEB), &home), "said before it moved");
+}
+
+#[test]
+fn chats_that_are_off_stay_off() {
+    let state = All::new().state;
+    let mut its = UsedIn::default();
+    let mut turn = |which, on| {
+        turns(which, on)(&mut its, &state);
+        its.clone()
+    };
+    let read = |its: UsedIn| -> UsedIn {
+        serde_json::from_value(serde_json::to_value(its).unwrap()).unwrap()
+    };
+    let before = turn(Chats, false);
+    let mut off = before.clone();
+    off.turn_every(false);
+    let mut again = read(off);
+    again.turn_every(true);
+    assert_eq!(again, before);
+    turn(Group("Work"), false);
+    let its = turn(Chats, true);
+    assert!(its.chats && !its.has_chats_in(Some(&"Work".to_owned())));
+
+    let work = "Work".to_owned();
+    let mut but_chats = before;
+    but_chats.turn_every(false);
+    but_chats.turn_group(&work, true);
+    assert_eq!(but_chats.words(&state), "Projects in Work");
+    let mut without = UsedIn::from(only(WEB));
+    without.turn_group(&work, true);
+    without.turn_chats_in(&work, false);
+    for mut its in [but_chats, without] {
+        its.turn_every(true);
+        assert!(its.has_projects_in(Some(&work)) && !its.has_chats_in(Some(&work)));
+    }
+
+    let mut picked = UsedIn::from(only(WEB));
+    picked.turn_every(true);
+    assert_eq!(picked, UsedIn::default(), "nobody turned chats off");
+}
+
+#[test]
+fn whats_said_of_it_leaves_nothing_out() {
+    let state = All::new().state;
+    let says = |turned: &[(Which, bool)]| {
+        let mut its = UsedIn::default();
+        for (which, on) in turned {
+            turns(*which, *on)(&mut its, &state);
+        }
+        its.words(&state)
+    };
+    let but_work = (Group("Work"), false);
+    let all = "Chats and all projects";
+    assert_eq!(says(&[but_work]), format!("{all}, not Work"));
+    let with_web = says(&[but_work, (In(WEB), true)]);
+    assert_eq!(with_web, format!("{all}, not Work, but {WEB}"));
+}
+
+#[test]
+fn another_of_the_same_is_offered_where_there_is_none() {
+    let state = All::new().state;
+    let of = |turned: &[(Which, bool)]| {
+        let mut its = UsedIn::from(only(WEB));
+        its.turn_every(false);
+        turns(In(WEB), false)(&mut its, &state);
+        for (which, on) in turned {
+            turns(*which, *on)(&mut its, &state);
+        }
+        its
+    };
+    let every = UsedIn::default();
+    let but_work = {
+        let mut its = every.clone();
+        turns(Group("Work"), false)(&mut its, &state);
+        its
+    };
+    let (chats, projects) = (
+        of(&[(Chats, true)]),
+        of(&[(Projects, true), (Chats, false)]),
+    );
+    let two = of(&[(In(WEB), true), (In(API), true)]);
+    let (one, other) = (of(&[(In(API), true)]), of(&[(In(CALC), true)]));
+    for (yours, whom) in [
+        (&every, &chats),
+        (&every, &every),
+        (&chats, &every),
+        (&two, &one),
+        (&of(&[]), &every),
+    ] {
+        assert!(yours.was_added_for(whom), "{yours:?} {whom:?}");
+    }
+    let but_web = {
+        let mut its = but_work.clone();
+        turns(In(WEB), true)(&mut its, &state);
+        its
+    };
+    assert!(but_web.was_added_for(&only(WEB).into()));
+    for (yours, whom) in [
+        (&projects, &chats),
+        (&two, &other),
+        (&every, &one),
+        (&every, &work().into()),
+        (&but_work, &work().into()),
+    ] {
+        assert!(!yours.was_added_for(whom), "{yours:?} {whom:?}");
+    }
+}
+
+#[test]
+fn a_project_lists_what_it_has_and_what_was_turned_off_in_it() {
+    let state = All::new().state;
+    let could = |turned: &[(Which, bool)], name| {
+        let mut its = UsedIn::default();
+        for (which, on) in turned {
+            turns(*which, *on)(&mut its, &state);
+        }
+        let id = project(name);
+        its.could_be_on_in(id, &state.projects[&id])
+    };
+    let work_and_calc = [
+        (Projects, false),
+        (Chats, false),
+        (Group("Work"), true),
+        (In(CALC), true),
+    ];
+    assert!(could(&work_and_calc, CALC) && could(&work_and_calc, WEB));
+    assert!(!could(&work_and_calc[..3], CALC));
+    assert!(!could(&[(Group("Work"), false)], WEB));
+    assert!(could(&[(In(WEB), false)], WEB));
+    let not_work = [
+        (Group("Work"), false),
+        (Projects, false),
+        (Chats, false),
+        (In(CALC), true),
+    ];
+    assert!(!could(
+        &[not_work.as_slice(), &[(Group("Home"), true)]].concat(),
+        WEB
+    ));
+}
+
+#[test]
+fn an_older_device_hears_what_it_can_read_and_never_more() {
+    let mut all = All::new();
+    let server = json!({"acme": {"type": "http", "url": "https://mcp.acme.dev/mcp"}});
+    let id = extension(&mut all, "own:acme", server);
+    all.turns(id, Group("Work"), false).unwrap();
+    let its = |state: &State| state.extensions_used_in["own:acme"].clone();
+    let written = serde_json::to_value(its(&all.state)).unwrap();
+    let mut unread = written.clone();
+    unread.as_object_mut().unwrap().remove("mixed").unwrap();
+    let unread: UsedIn = serde_json::from_value(unread).unwrap();
+    assert!(unread.is_nowhere(), "{written}");
+    let mut state = all.state.clone();
+    state.spell_out_where_its_used();
+    let read = serde_json::to_value(its(&state)).unwrap();
+    assert!(read.get("mixed").is_none(), "{read}");
+    let has = |name| state.has_tools_of(project(name), "own:acme");
+    assert_eq!(ALL.map(has), [false, false, true, false, false]);
 }
 
 #[test]
@@ -246,11 +523,11 @@ fn a_removed_project_takes_along_only_what_was_for_it_alone() {
     let mut all = All::new();
     let own = all.adds(1, "Sentry", only(WEB)).unwrap();
     let both = all.adds(2, "Board", only(WEB)).unwrap();
-    all.turns(both, within(API), true).unwrap();
+    all.turns(both, In(API), true).unwrap();
     let shared = all.adds(3, "Linear", For::Every).unwrap();
-    all.turns(shared, within(WEB), false).unwrap();
+    all.turns(shared, In(WEB), false).unwrap();
     let nowhere = all.adds(4, "Notes", only(API)).unwrap();
-    all.turns(nowhere, within(API), false).unwrap();
+    all.turns(nowhere, In(API), false).unwrap();
     all.does(&RemoveProject {
         project: project(WEB),
     })
@@ -284,23 +561,23 @@ fn an_extensions_tools_follow_the_same_rule_and_the_extension_stays_on() {
         names.collect::<Vec<_>>()
     };
     assert_eq!(has(&all), ALL);
-    all.turns(id, within(WEB), false).unwrap();
-    all.turns(id, Within::Chats, false).unwrap();
+    all.turns(id, In(WEB), false).unwrap();
+    all.turns(id, Chats, false).unwrap();
     assert_eq!(has(&all), [API, CALC]);
     assert!(all.state.has_on("own:acme"));
-    all.turns(id, within(WEB), true).unwrap();
-    all.turns(id, Within::Chats, true).unwrap();
+    all.turns(id, In(WEB), true).unwrap();
+    all.turns(id, Chats, true).unwrap();
     assert!(all.state.extensions_used_in.is_empty(), "that's the usual");
 
-    all.turns(id, within(WEB), false).unwrap();
+    all.turns(id, In(WEB), false).unwrap();
     all.state.remove_project(project(WEB));
     assert!(all.state.extensions_used_in.is_empty());
-    all.turns(id, Within::Projects, false).unwrap();
+    all.turns(id, Projects, false).unwrap();
     all.state.remove_extension("own:acme", 1).unwrap();
     assert!(all.state.extensions_used_in.is_empty());
 
     let panel = extension(&mut all, "own:panel", json!({}));
-    let without_tools = all.turns(panel, Within::Chats, false);
+    let without_tools = all.turns(panel, Chats, false);
     assert_eq!(without_tools, Err(CantSet::Gone("extension with tools")));
 }
 
@@ -325,16 +602,22 @@ fn whats_saved_reads_as_it_did_and_an_older_one_reads_what_it_knows() {
     let for_web = json!({"group": null, "project": web});
     assert_eq!(its(only(WEB).into()), for_web);
 
+    let state = All::new().state;
     let mut mail = UsedIn::default();
-    mail.turn(Within::Projects, false);
+    turns(Projects, false)(&mut mail, &state);
     assert_eq!(its(mail.clone()), json!({"group": null, "projects": false}));
-    mail.turn(within(WEB), true);
+    turns(In(WEB), true)(&mut mail, &state);
     let own = json!({"group": null, "projects": false, "own": {web.to_string(): true}});
     assert_eq!(its(mail.clone()), own);
-    mail.turn(Within::Chats, false);
+    turns(Chats, false)(&mut mail, &state);
     assert_eq!(its(mail.clone()), for_web);
-    mail.turn(within(API), true);
+    turns(In(API), true)(&mut mail, &state);
     let own = json!({web.to_string(): true, api.to_string(): true});
     let both = json!({"group": null, "chats": false, "projects": false, "own": own});
-    assert_eq!(its(mail), both);
+    assert_eq!(its(mail.clone()), both);
+    turns(Group("Work"), true)(&mut mail, &state);
+    assert!(its(mail)["mixed"]["groups"]["Work"].is_object());
+    let limited = json!({"group": "Work", "chats": false, "own": {web.to_string(): false}});
+    let read: UsedIn = serde_json::from_value(limited.clone()).unwrap();
+    assert_eq!(its(read), limited);
 }

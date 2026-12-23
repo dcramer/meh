@@ -877,7 +877,7 @@ impl Shell {
             false => tips.hide(),
         });
         self.shows_trouble = false;
-        self.over = None;
+        self.leave_over(window, cx);
         self.see_if_its_front(window, cx);
         self.hub.update(cx, |hub, cx| {
             hub.remember(cx, |prefs| match at {
@@ -1125,8 +1125,7 @@ impl Shell {
                 self.hub.update(cx, |hub, cx| hub.set_less_motion(less, cx));
             }
             Wants::Pressed => {
-                if self.over.is_some() {
-                    self.over = None;
+                if self.leave_over(window, cx) {
                     cx.notify();
                 }
             }

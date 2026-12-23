@@ -55,7 +55,7 @@ use meh_link::{
     keys::DeviceKey,
     pairing::Code,
     problem::Reason,
-    shared::{For, GITHUB},
+    shared::{GITHUB, UsedIn},
 };
 use meh_proto::{
     id::{DeviceId, ProfileId, ProjectId},
@@ -187,7 +187,7 @@ pub struct Setup {
     pub waiting: bool,
     pub trouble: Option<String>,
     pub group: Option<String>,
-    pub is_for: For,
+    pub used_in: UsedIn,
     pub leaving: Option<String>,
     pub reaching: Option<Reaching>,
     pub switch_to: Option<SwitchTo>,
@@ -290,7 +290,7 @@ impl Setup {
             waiting: false,
             trouble: None,
             group: None,
-            is_for: For::Every,
+            used_in: UsedIn::default(),
             leaving: None,
             reaching: None,
             switch_to: None,
@@ -675,7 +675,7 @@ impl Shell {
     }
 
     pub fn setup_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.over = None;
+        self.leave_over(window, cx);
         self.let_go_of_page(cx);
         if let Some(setup) = &mut self.setup {
             let moved = setup.hub_changed(&self.hub.clone(), cx);

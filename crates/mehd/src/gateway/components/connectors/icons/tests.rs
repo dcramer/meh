@@ -161,7 +161,7 @@ fn only_so_many_are_wanted_and_the_popular_ones_always_are() {
             connector: ConnectorId::made_at(at),
             name: format!("One {at}"),
             server: from_value(server).unwrap(),
-            is_for: shared::For::Every,
+            used_in: shared::UsedIn::default(),
         };
         state.show(&one, 1).unwrap();
     }

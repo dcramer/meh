@@ -1,159 +1,81 @@
-use crate::{
-    groups::Grouped,
-    over::Line,
-    rows::{Row, section_with},
-    shell::Shell,
-    ui::{self, Weight},
-};
+use crate::{rows::Row, shell::Shell, ui};
 use gpui_kit::*;
+use meh_client::picker::Choice;
 use meh_link::{
     api::settings::Change,
-    place,
-    shared::{Whose, Within, shares},
+    shared::{UsedIn, Whose},
 };
 use meh_proto::id::ProjectId;
 
-const PICK: &str = "used-in";
-
 impl Shell {
-    pub(super) fn render_used_in(
+    pub(super) fn used_in_row(
         &self,
         whose: Whose,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let state = &self.hub.read(cx).index.state;
-        let used_in = state.used_in(whose)?;
-        let (all, chats) = (used_in.projects, used_in.chats);
-        let differ = state
-            .real_projects()
-            .filter(|(id, its)| shares(&its.group, &used_in.group) && used_in.differs_in(**id));
-        let differ = by_name(differ.map(|(id, its)| (*id, its.name.clone())).collect());
-        let has_groups = !place::groups(state).is_empty();
-        let group = whose.connector().filter(|_| has_groups);
-        let has_more = !self.projects_as_usual(whose, cx).is_empty();
-
-        let group = group.map(|id| self.group_row(Grouped::Connector(id), cx));
-        let chats = self.within_row(whose, Within::Chats, "Chats", chats, cx);
-        let projects = self.within_row(whose, Within::Projects, "All projects", all, cx);
-        let differ = differ.into_iter();
-        let differ = differ.map(|(id, name)| self.differing_row(whose, id, name, all, cx));
-        let differ: Vec<_> = differ.collect();
-        let rows = group.into_iter().chain([chats, projects]).chain(differ);
-        let words = if all {
-            "Exclude project"
-        } else {
-            "Add project"
-        };
-        let pick = has_more.then(|| {
-            ui::button(PICK, words, Weight::Plain, cx)
-                .relative()
-                .child(self.spots.record(PICK.into()))
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.show_projects_as_usual(whose, window, cx);
-                }))
-        });
-        Some(section_with("Used in", div().children(pick), rows))
+    ) -> Option<Stateful<Div>> {
+        let select = self.select_where_its_used("used-in", whose, cx)?;
+        Some(Row::new("Used in").control(select).render(cx))
     }
 
-    pub(super) fn use_within(
+    pub(super) fn select_where_its_used(
+        &self,
+        key: &'static str,
+        whose: Whose,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let used_in = self.hub.read(cx).index.state.used_in(whose)?.clone();
+        let then =
+            move |shell: &mut Self, from, used_in, _: &mut Window, cx: &mut Context<Self>| {
+                let change = Change::UseIn {
+                    whose,
+                    from,
+                    used_in,
+                };
+                shell.change(change, cx);
+            };
+        Some(self.select_used_in(key, used_in, then, cx))
+    }
+
+    pub fn select_used_in(
+        &self,
+        key: &'static str,
+        now: UsedIn,
+        then: impl Fn(&mut Self, UsedIn, UsedIn, &mut Window, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let now = Choice::UsedIn(now);
+        let words = now.words(&self.hub.read(cx).index);
+        let then =
+            move |shell: &mut Self, from, to, window: &mut Window, cx: &mut Context<Self>| {
+                if let (Choice::UsedIn(from), Choice::UsedIn(to)) = (from, to) {
+                    then(shell, from, to, window, cx);
+                }
+            };
+        self.select_from(key, "Used in", words, now, then, cx)
+    }
+
+    pub(super) fn use_in_project(
         &mut self,
         whose: Whose,
-        within: Within,
+        project: ProjectId,
         on: bool,
         cx: &mut Context<Self>,
     ) {
-        self.change(Change::UsedIn { whose, within, on }, cx);
+        self.change(Change::UseInProject { whose, project, on }, cx);
     }
 
-    pub(super) fn switch_within(
-        &self,
-        whose: Whose,
-        within: Within,
-        name: String,
-        on: bool,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let key = match within {
-            Within::Chats => format!("{whose}-in-chats"),
-            Within::Projects => format!("{whose}-in-projects"),
-            Within::Project(project) => format!("{whose}-in-{project}"),
-        };
-        ui::switch(SharedString::from(key), name, on, cx).on_click(cx.listener(
-            move |shell, _, _, cx| {
-                cx.stop_propagation();
-                shell.use_within(whose, within, !on, cx);
-            },
-        ))
-    }
-
-    fn within_row(
-        &self,
-        whose: Whose,
-        within: Within,
-        name: &'static str,
-        on: bool,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let switch = self.switch_within(whose, within, name.to_owned(), on, cx);
-        Row::new(name).control(switch).render(cx)
-    }
-
-    fn differing_row(
+    pub(super) fn switch_in_project(
         &self,
         whose: Whose,
         project: ProjectId,
         name: String,
-        all: bool,
+        on: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let does = match all {
-            true => format!("Turn on again in {name}"),
-            false => format!("Remove {name}"),
-        };
-        let key = SharedString::from(format!("as-usual-{project}"));
-        let undo = ui::icon_button(key, "x", does, &self.holes, cx).on_click(cx.listener(
-            move |shell, _, _, cx| shell.use_within(whose, Within::Project(project), all, cx),
-        ));
-        Row::new(name)
-            .icon("folder", cx)
-            .state(if all { "Off" } else { "On" }, cx)
-            .control(undo)
-            .render(cx)
+        let key = SharedString::from(format!("{whose}-in-{project}"));
+        ui::switch(key, name, on, cx).on_click(cx.listener(move |shell, _, _, cx| {
+            cx.stop_propagation();
+            shell.use_in_project(whose, project, !on, cx);
+        }))
     }
-
-    fn projects_as_usual(&self, whose: Whose, cx: &App) -> Vec<(ProjectId, String)> {
-        let state = &self.hub.read(cx).index.state;
-        let Some(used_in) = state.used_in(whose) else {
-            return vec![];
-        };
-        let all = state.real_projects();
-        let all =
-            all.filter(|(id, its)| shares(&its.group, &used_in.group) && !used_in.differs_in(**id));
-        by_name(all.map(|(id, its)| (*id, its.name.clone())).collect())
-    }
-
-    fn show_projects_as_usual(
-        &mut self,
-        whose: Whose,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let state = &self.hub.read(cx).index.state;
-        let Some(on) = state.used_in(whose).map(|its| !its.projects) else {
-            return;
-        };
-        let lines = self.projects_as_usual(whose, cx).into_iter();
-        let lines = lines.map(|(project, name)| {
-            Line::new(name, move |shell, _, cx| {
-                shell.use_within(whose, Within::Project(project), on, cx);
-            })
-        });
-        let (at, lines) = (self.spots.menu(PICK), lines.collect());
-        self.show_menu_of("projects", at, lines, window, cx);
-    }
-}
-
-fn by_name(mut all: Vec<(ProjectId, String)>) -> Vec<(ProjectId, String)> {
-    all.sort_by_key(|(_, name)| name.to_lowercase());
-    all
 }

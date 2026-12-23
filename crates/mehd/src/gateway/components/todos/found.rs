@@ -4,7 +4,7 @@ use meh_link::{
         agents::{AgentUpdate, Presence},
         connector_skills::Standing,
         connectors::{Act, ConnectorState, WayIn},
-        extensions::{OnDevice, RunsOn},
+        extensions::OnDevice,
         sign_ins::SignInTo,
         todos::{Repositories, What},
         updates::{Of, Stage},
@@ -265,13 +265,14 @@ pub(super) fn found(index: &Index) -> Found {
 
 fn may_lack_something(index: &Index, id: ExtensionId) -> Vec<DeviceId> {
     let state = index.extension(id.as_str());
-    let is_picked = matches!(state.runs_on, Some(RunsOn::Only { .. }));
-    let is_ready = |its: &OnDevice| its.is.is_ready();
-    let works = !is_picked && state.chosen().any(|(_, its)| is_ready(its));
-    if works || !index.state.has_on(id.as_str()) {
+    if !index.state.has_on(id.as_str()) {
         return vec![];
     }
-    let others = state.chosen().filter(|(_, its)| !is_ready(its));
+    let is_ready = |its: &OnDevice| its.is.is_ready();
+    let works = state.chosen().any(|(_, its)| is_ready(its));
+    let others = state.chosen().filter(|(device, its)| {
+        !is_ready(its) && (!works || place::is_picked(index, id.as_str(), *device))
+    });
     others.map(|(device, _)| device).collect()
 }
 

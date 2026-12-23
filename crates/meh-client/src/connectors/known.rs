@@ -10,7 +10,7 @@ use meh_link::{
         tools::GetConnectorTools,
     },
     client::ClientError,
-    shared::{For, Whose},
+    shared::{UsedIn, Whose},
 };
 
 pub fn page_of(index: &Index, connector: Whose) -> Option<GetConnector> {
@@ -32,7 +32,7 @@ pub fn tools_of(
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct OffersFor(pub For);
+pub struct OffersFor(pub UsedIn);
 
 impl Knowable for OffersFor {
     type Answer = Offers;
@@ -48,11 +48,11 @@ impl Knowable for OffersFor {
     }
 
     fn ask(&self, _: &Index, gets: Gets<Offers>) -> BoxFuture<Result<Offers, ClientError>> {
-        let is_for = self.0.clone();
+        let used_in = self.0.clone();
         Box::pin(async move {
             let asks = |look| {
-                let is_for = is_for.clone();
-                gets.ask(GetOffers { look, is_for })
+                let used_in = used_in.clone();
+                gets.ask(GetOffers { look, used_in })
             };
             gets.so_far(asks(false).await?);
             asks(true).await

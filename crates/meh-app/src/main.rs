@@ -36,6 +36,7 @@ mod packages;
 mod page;
 mod panel;
 mod peek;
+mod picker;
 mod pickers;
 mod places;
 mod preview;

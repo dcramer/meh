@@ -349,8 +349,12 @@ fn others(gateway: &Gateway) -> Vec<(What, bool)> {
 
 impl Home {
     fn shows(&self, news: News) -> Vec<(What, bool)> {
+        self.shows_at_once([news])
+    }
+
+    fn shows_at_once(&self, all: impl IntoIterator<Item = News>) -> Vec<(What, bool)> {
         let mut core = self.bench.gateway.core();
-        core.view().show(news);
+        all.into_iter().for_each(|news| core.view().show(news));
         follow(&mut core.view(), now_ms());
         drop(core);
         others(&self.bench.gateway)
@@ -666,6 +670,14 @@ fn an_extension_thats_ready_elsewhere_is_listed_only_for_a_device_picked_by_name
     let what = What::Extension { extension };
     let (atlas, laptop) = (home.atlas.id, home.laptop.id);
     let is = |on: ExtensionOn, runs_on: RunsOn, needs_setup: bool| {
+        let index = home.bench.gateway.index();
+        let mut state = Box::new(index.state);
+        state.runs_on.insert(GITHUB.to_owned(), runs_on.clone());
+        let picked = News::State {
+            state,
+            questions: vec![],
+            may_answer: index.may_answer,
+        };
         let state = Some(ExtensionState {
             on: [(atlas, on.into()), (laptop, ExtensionOn::READY.into())].into(),
             works_nowhere: None,
@@ -673,21 +685,17 @@ fn an_extension_thats_ready_elsewhere_is_listed_only_for_a_device_picked_by_name
             runs_on: Some(runs_on),
         });
         let extension = extension.to_string();
-        home.shows(News::ExtensionIs { extension, state })
+        home.shows_at_once([picked, News::ExtensionIs { extension, state }])
     };
     let lacks = || ExtensionOn::Lacks {
         what: "KVM".into(),
         fix: Fix::default(),
     };
-    let both = || RunsOn::Only {
-        devices: [atlas, laptop].into(),
-    };
-    assert_eq!(is(lacks(), RunsOn::Every, false), []);
+    let both = || RunsOn::only([atlas, laptop]);
+    assert_eq!(is(lacks(), RunsOn::EVERY, false), []);
     assert_eq!(is(lacks(), both(), true), [(what, false)]);
     assert_eq!(is(ExtensionOn::Checking, both(), false), [(what, false)]);
-    let only_the_laptop = RunsOn::Only {
-        devices: [laptop].into(),
-    };
+    let only_the_laptop = RunsOn::only([laptop]);
     assert_eq!(is(ExtensionOn::NotChosen, only_the_laptop, false), []);
 }
 

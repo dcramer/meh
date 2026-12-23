@@ -124,9 +124,10 @@ impl State {
 
     pub fn remove_device(&mut self, id: DeviceId) {
         self.devices.remove(&id);
-        for runs_on in self.runs_on.values_mut() {
+        self.runs_on.retain(|_, runs_on| {
             runs_on.forget(id);
-        }
+            *runs_on != RunsOn::EVERY
+        });
     }
 
     pub fn remove_project(&mut self, id: ProjectId) {
@@ -247,7 +248,8 @@ impl State {
     }
 
     pub fn runs_on(&self, id: &str) -> &RunsOn {
-        self.runs_on.get(id).unwrap_or(&RunsOn::Every)
+        const EVERY: &RunsOn = &RunsOn::EVERY;
+        self.runs_on.get(id).unwrap_or(EVERY)
     }
 
     pub fn remove_extension(&mut self, id: &str, now_ms: u64) -> Result<(), CantSet> {

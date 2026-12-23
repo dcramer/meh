@@ -128,7 +128,7 @@ fn typed(words: &str) -> AddConnector {
         from: AddFrom::Typed {
             words: words.into(),
         },
-        is_for: For::Every,
+        used_in: For::Every.into(),
         key: None,
         agreed: false,
     }
@@ -287,7 +287,7 @@ async fn what_was_found_in_a_project_is_only_for_it_whatever_was_asked() {
     assert_eq!(offer.is_for, Some(For::Project(project)));
     let asked = AddConnector {
         agreed: true,
-        is_for: For::Group("Home".into()),
+        used_in: For::Group("Home".into()).into(),
         ..offered(&offer.id)
     };
     let adding = office.asks_to_add(asked.clone());
@@ -310,7 +310,7 @@ async fn it_is_only_tried_on_a_device_that_could_use_it() {
     };
     let adds = |number: u64| AddConnector {
         connector: ConnectorId::made_at(number),
-        is_for: For::Group("Work".into()),
+        used_in: For::Group("Work".into()).into(),
         ..typed(&format!("board --port {number}"))
     };
     office.bench.gateway.set(is_for("Home")).unwrap();
@@ -475,7 +475,7 @@ fn a_name_in_use_gets_a_number_whatever_its_case() {
         used_in: UsedIn::default(),
     };
     settings.connectors.insert(connector(), linear);
-    let free = |name, is_for| a_free_name(&settings, name, &is_for);
+    let free = |name, is_for: For| a_free_name(&settings, name, &is_for.into());
     assert_eq!(free("Linear", For::Every), "Linear-2");
     assert_eq!(free("Sentry", For::Every), "Sentry");
     let web = For::Project(ProjectId::made_at(1));

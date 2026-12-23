@@ -35,6 +35,10 @@ pub fn tell_settings(view: &mut View, workers: Vec<DeviceId>) {
         if !its.asks_for_tools {
             connectors::without_services(&mut state);
         }
+        state.runs_on.clear();
+        if !its.knows_mixed_choices {
+            state.spell_out_where_its_used();
+        }
         view.send(worker, order::State { state });
     }
 }

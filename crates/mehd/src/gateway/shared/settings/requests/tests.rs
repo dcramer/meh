@@ -11,7 +11,7 @@ use meh_link::{
         projects::RemoveProject,
         settings::{Change, Named},
     },
-    shared::{Connector, For, McpServer, State, Within, setting::CantSet},
+    shared::{Connector, For, McpServer, State, UsedIn, setting::CantSet},
 };
 use meh_proto::id::{ConnectorId, ProjectId};
 
@@ -141,12 +141,16 @@ async fn where_a_connector_is_used_changes_unless_one_there_has_its_name() {
     let connectors = || its.state().projects[&its.project].connectors.clone();
     assert_eq!(connectors(), [own].into());
     let before = its.bench.audited().len();
-    let turns = |within, on| Change::UsedIn {
+    let everywhere = || Change::UseIn {
         whose: own.into(),
-        within,
+        from: For::Project(its.project).into(),
+        used_in: UsedIn::default(),
+    };
+    let turns = |project, on| Change::UseInProject {
+        whose: own.into(),
+        project,
         on,
     };
-    let everywhere = || turns(Within::Projects, true);
     let refused = its.changes([everywhere()]).await.unwrap_err();
     let taken = "every project already has a connector called Tracker";
     assert_eq!(refused.to_string(), taken);
@@ -156,16 +160,15 @@ async fn where_a_connector_is_used_changes_unless_one_there_has_its_name() {
     };
     its.changes([rename, everywhere()]).await.unwrap();
     assert_eq!(connectors(), [own, everyones].into());
-    let here = Within::Project(its.project);
-    its.changes([turns(here, false)]).await.unwrap();
+    its.changes([turns(its.project, false)]).await.unwrap();
     assert_eq!(connectors(), [everyones].into());
     let told = [
         "renamed the connector Tracker to Shared",
-        "turned the connector Tracker on in all projects",
+        "changed where the connector Tracker can be used: Chats and all projects",
         "turned the connector Tracker off in the project api",
     ];
     assert_eq!(its.told_since(before), told);
-    let missing = Within::Project(ProjectId::made_at(9));
+    let missing = ProjectId::made_at(9);
     let refused = its.changes([turns(missing, true)]).await.unwrap_err();
     assert!(matches!(
         refused,
@@ -216,9 +219,9 @@ async fn a_removed_project_takes_its_connectors_with_their_keys_and_ends_their_s
     let its_sign_in = [SecretId::SignIn { whose: own.into() }.to_string()];
     assert_eq!(to_end(&its.bench.gateway), its_sign_in);
     assert_eq!(to_end(&its.bench.opened_again()), its_sign_in);
-    let again = its.changes([Change::UsedIn {
+    let again = its.changes([Change::UseInProject {
         whose: own.into(),
-        within: Within::Projects,
+        project,
         on: true,
     }]);
     let gone = again.await.unwrap_err();

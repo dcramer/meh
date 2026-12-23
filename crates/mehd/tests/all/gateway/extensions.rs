@@ -414,9 +414,10 @@ export default extension({ panel: () => ui.text("3 toys") });"#;
     change(&remote.app, [Asks::Extension(its)]).await;
     let thread = remote.start("One").await;
     remote.serves(thread, true).await;
-    let nowhere = Change::ExtensionRunsOn {
+    let nowhere = Change::RunExtensionOn {
         extension: TOY.to_owned(),
-        runs_on: RunsOn::Only { devices: [].into() },
+        from: RunsOn::EVERY,
+        runs_on: RunsOn::only([]),
     };
     change(&remote.app, [Asks::Set(nowhere)]).await;
     remote.serves(thread, false).await;
@@ -873,12 +874,15 @@ async fn a_device_that_isnt_chosen_loses_its_tools_and_its_tag_until_it_is_again
     let thread = remote.start("One").await;
     remote.serves(thread, true).await;
     let ticks = |on: bool| {
-        Asks::Set(Change::ExtensionDevice {
+        let (every, nowhere) = (RunsOn::EVERY, RunsOn::only([]));
+        let (from, runs_on) = match on {
+            true => (nowhere, every),
+            false => (every, nowhere),
+        };
+        Asks::Set(Change::RunExtensionOn {
             extension: TOY.to_owned(),
-            device: remote.worker,
-            on,
-            from: RunsOn::Every,
-            others: [remote.worker].into(),
+            from,
+            runs_on,
         })
     };
     change(&remote.app, [ticks(false)]).await;

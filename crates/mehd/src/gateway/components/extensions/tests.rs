@@ -648,6 +648,7 @@ async fn a_device_that_doesnt_know_what_one_is_made_for_hears_that_its_off_but_t
     };
     let as_one_that = Links {
         knows_extensions: 1,
+        knows_mixed_choices: false,
         ..Links::OURS
     };
     worker.comes_back_as(gateway, as_one_that);
@@ -657,7 +658,7 @@ async fn a_device_that_doesnt_know_what_one_is_made_for_hears_that_its_off_but_t
     assert!(gateway.index().state.has_on(TOY), "it's on for the others");
     let from_before: Links = serde_json::from_value(json!({"asks_for_tools": true})).unwrap();
     assert_eq!(from_before, as_one_that);
-    let path = "/link/orders?asks_for_tools=true&knows_extensions=9";
+    let path = "/link/orders?asks_for_tools=true&knows_extensions=9&knows_mixed_choices=true";
     assert_eq!(Links::OURS.path(), path);
 }
 
@@ -685,26 +686,30 @@ async fn a_device_that_isnt_chosen_gets_the_view_and_never_the_program() {
         }
     };
     worker.is_asked(hears(true, true)).await;
-    let runs_on = |runs_on| {
-        let extension = TOY.to_owned();
-        gateway.set(Change::ExtensionRunsOn { extension, runs_on })
-    };
-    runs_on(RunsOn::Tag { tag: "gpu".into() }).unwrap();
-    worker.is_asked(hears(false, false)).await;
-    assert!(gateway.index().state.has_on(TOY), "it's on for the others");
-
-    let has_gpu = WorkerInfo {
-        tags: ["gpu".to_owned()].into(),
-        ..WorkerInfo::default()
-    };
-    let hello = Report::Hello {
-        info: has_gpu,
+    let says_hello = |tags: &[&str]| Report::Hello {
+        info: WorkerInfo {
+            tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
+            ..WorkerInfo::default()
+        },
         threads: [].into(),
         projects: [].into(),
         profiles: [].into(),
         there: [].into(),
         parts: 0,
     };
+    worker.reports(gateway, says_hello(&[]));
+    let runs_on = |runs_on| {
+        gateway.set(Change::RunExtensionOn {
+            extension: TOY.to_owned(),
+            from: gateway.index().state.runs_on(TOY).clone(),
+            runs_on,
+        })
+    };
+    runs_on(RunsOn::tagged("gpu".into())).unwrap();
+    worker.is_asked(hears(false, false)).await;
+    assert!(gateway.index().state.has_on(TOY), "it's on for the others");
+
+    let hello = says_hello(&["gpu"]);
     worker.reports(gateway, hello.clone());
     worker.is_asked(hears(true, true)).await;
 
@@ -716,24 +721,21 @@ async fn a_device_that_isnt_chosen_gets_the_view_and_never_the_program() {
     worker.reports(gateway, hello.clone());
     worker.is_asked(hears(true, true)).await;
     worker.comes_back(gateway);
-    let Report::Hello { mut info, .. } = hello else {
-        unreachable!()
-    };
-    info.tags.clear();
-    let hello = Report::Hello {
-        info,
-        threads: [].into(),
-        projects: [].into(),
-        profiles: [].into(),
-        there: [].into(),
-        parts: 0,
-    };
-    worker.reports(gateway, hello);
+    worker.reports(gateway, says_hello(&[]));
     assert!(worker.wasnt_asked(hears(true, true)), "its GPU is gone");
     let again = its.bench.opened_again().index().state;
-    assert_eq!(again.runs_on(TOY), &RunsOn::Tag { tag: "gpu".into() });
-    runs_on(RunsOn::Every).unwrap();
+    assert_eq!(again.runs_on(TOY), &RunsOn::tagged("gpu".into()));
+    runs_on(RunsOn::EVERY).unwrap();
     assert!(gateway.index().state.runs_on.is_empty());
+
+    let mut but_gpus = RunsOn::EVERY;
+    but_gpus.turn_tag("gpu", false);
+    runs_on(but_gpus).unwrap();
+    worker.comes_back(gateway);
+    Worker::joins(gateway, 4);
+    assert!(worker.wasnt_asked(is_state), "it may be one with a GPU");
+    worker.reports(gateway, says_hello(&["gpu"]));
+    worker.is_asked(hears(false, false)).await;
 }
 
 #[tokio::test]

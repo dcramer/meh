@@ -17,6 +17,7 @@ use meh_link::api::{
     connectors::{Act, ConnectorState, GetConnector, RemoveConnector},
     settings::{Change, Grouped},
 };
+use meh_link::shared::{For, UsedIn};
 use meh_proto::id::{ConnectorId, ProfileId};
 use std::{
     pin::Pin,
@@ -201,11 +202,11 @@ impl Office {
         let (id, name) = (connector(), "Tracker".to_owned());
         gateway.set(Adds::Connector { id, name, server }).unwrap();
         let work = || Some("Work".to_owned());
-        let (id, group) = (connector(), work());
         gateway
-            .set(Change::Group {
-                of: Grouped::Connector(id),
-                group,
+            .set(Change::UseIn {
+                whose: connector().into(),
+                from: UsedIn::default(),
+                used_in: For::Group("Work".to_owned()).into(),
             })
             .unwrap();
         let (id, group) = (api, work());

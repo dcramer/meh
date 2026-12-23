@@ -8,14 +8,11 @@ use crate::gateway::{
     shared::access::Caller,
 };
 use axum::extract::Request;
-use meh_link::{
-    api::{
-        Hidden as Kept, Scope,
-        connectors::{FinishSignIn, SignOut, StartSignIn, TryConnector, WayIn},
-        extensions::KeepExtension,
-        tools::GetConnectorTools,
-    },
-    shared::Within,
+use meh_link::api::{
+    Hidden as Kept, Scope,
+    connectors::{FinishSignIn, SignOut, StartSignIn, TryConnector, WayIn},
+    extensions::KeepExtension,
+    tools::GetConnectorTools,
 };
 use meh_proto::extension::{ExtensionId, Package};
 
@@ -315,8 +312,8 @@ async fn a_project_where_its_off_cant_call_it_and_the_others_still_can() {
     let shop = Shop::new().await;
     shop.signs_in().await;
     let turns = |on| {
-        let (whose, within) = (shop.whose, Within::Project(shop.projects[0]));
-        let turned = Change::UsedIn { whose, within, on };
+        let (whose, project) = (shop.whose, shop.projects[0]);
+        let turned = Change::UseInProject { whose, project, on };
         shop.bench.gateway.set(turned).unwrap();
     };
     shop.calls("find").await.unwrap();

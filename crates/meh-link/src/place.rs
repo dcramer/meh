@@ -4,7 +4,7 @@ use crate::{
         ConnectorUse, Index, StartThread, WorkerInfo,
         agents::{self, EVERY_DEVICE_TAKES, Has, Presence, has},
         devices::DeviceIs,
-        extensions::{ExtensionThere, RunsOn},
+        extensions::{ExtensionThere, Known, RunsOn},
     },
     habitat::{self, HabitatKind, Sandboxes, Wanted},
     hardware::{self, Hardware},
@@ -99,15 +99,40 @@ pub fn is_chosen(index: &Index, extension: &str, id: DeviceId) -> bool {
 }
 
 fn is_chosen_as(state: &State, own: Option<&WorkerInfo>, extension: &str, id: DeviceId) -> bool {
-    match state.runs_on(extension) {
-        RunsOn::Every => true,
-        RunsOn::Only { devices } => devices.contains(&id),
-        RunsOn::Tag { tag } => {
-            let its = state.devices.get(&id);
-            its.is_some_and(|its| its.tags.contains(tag))
-                || own.is_some_and(|own| !is_from_an_extension(tag) && own.tags.contains(tag))
-        }
+    chosen_as(state, own, state.runs_on(extension), id) == Known::Yes
+}
+
+fn chosen_as(state: &State, own: Option<&WorkerInfo>, runs_on: &RunsOn, id: DeviceId) -> Known {
+    runs_on.chosen(id, |tag| has_tag(state, own, tag, id))
+}
+
+fn has_tag(state: &State, own: Option<&WorkerInfo>, tag: &str, id: DeviceId) -> Known {
+    let given = state.devices.get(&id);
+    if given.is_some_and(|its| its.tags.contains(tag)) {
+        return Known::Yes;
     }
+    match own {
+        _ if is_from_an_extension(tag) => Known::No,
+        None => Known::NotYet,
+        Some(own) if own.tags.contains(tag) => Known::Yes,
+        Some(own) if may_get_tag(own, tag) => Known::NotYet,
+        Some(_) => Known::No,
+    }
+}
+
+pub fn would_be_chosen(index: &Index, runs_on: &RunsOn, id: DeviceId) -> bool {
+    chosen_as(&index.state, index.workers.get(&id), runs_on, id) == Known::Yes
+}
+
+pub fn is_picked(index: &Index, extension: &str, id: DeviceId) -> bool {
+    let own = index.workers.get(&id);
+    let runs_on = index.state.runs_on(extension);
+    runs_on.is_picked(id, |tag| has_tag(&index.state, own, tag, id))
+}
+
+pub fn turn_device(index: &Index, runs_on: &mut RunsOn, id: DeviceId, on: bool) {
+    let own = index.workers.get(&id);
+    runs_on.turn_device(id, on, |tag| has_tag(&index.state, own, tag, id));
 }
 
 pub fn why_off(index: &Index, on: Option<DeviceId>, profile: ProfileId) -> Option<String> {
@@ -134,8 +159,9 @@ fn is_off_on(agent: Harness, place: &str) -> String {
 }
 
 pub fn is_chosen_by_what_it_says(index: &Index, id: DeviceId) -> bool {
-    let mut all = index.state.extensions.keys();
-    all.any(|its| is_chosen(index, its, id) && !is_chosen_as(&index.state, None, its, id))
+    let state = &index.state;
+    let mut all = state.extensions.keys().map(|its| state.runs_on(its));
+    all.any(|runs_on| chosen_as(state, None, runs_on, id) == Known::NotYet)
 }
 
 pub fn forget_where_its_not_chosen(state: &State, id: DeviceId, info: &mut WorkerInfo) {
@@ -285,13 +311,9 @@ pub fn gets_connector(index: &Index, id: DeviceId, connector: ConnectorId) -> bo
 }
 
 pub fn could_get_connector(device: &Device, connector: &Connector) -> bool {
-    let used_in = &connector.used_in;
-    let reaches_it = match &used_in.group {
-        _ if !used_in.chats && !used_in.projects => false,
-        None => device.group.is_none(),
-        Some(group) => device.group.as_ref().is_none_or(|its| its == group),
-    };
-    reaches_it && device.may_have_keys() && !device.is_outdated()
+    connector.used_in.reaches(device.group.as_ref())
+        && device.may_have_keys()
+        && !device.is_outdated()
 }
 
 pub fn may_try_connector(index: &Index, id: DeviceId, connector: ConnectorId) -> bool {
@@ -352,20 +374,21 @@ fn fits(index: &Index, on: &Where, id: DeviceId) -> bool {
     }
 }
 
-fn may_get_tag(index: &Index, tag: &str, id: DeviceId) -> bool {
-    let info = index.workers.get(&id);
-    let hardware = info.and_then(|info| info.hardware.as_ref());
+fn may_get_tag(info: &WorkerInfo, tag: &str) -> bool {
+    let hardware = info.hardware.as_ref();
     tag == hardware::TAG && hardware.is_some_and(|hardware| hardware.still_looking)
 }
 
 fn may_fit_soon(index: &Index, on: &Where, id: DeviceId) -> bool {
-    matches!(on, Where::Tag { tag } if may_get_tag(index, tag, id))
+    let info = index.workers.get(&id);
+    matches!(on, Where::Tag { tag } if info.is_some_and(|info| may_get_tag(info, tag)))
 }
 
 fn may_run_agent_soon(index: &Index, id: DeviceId, agent: Harness) -> bool {
-    let its = index.state.runs_on(agent.slug());
-    let may_get_it = matches!(its, RunsOn::Tag { tag } if may_get_tag(index, tag, id));
-    may_get_it && !index.state.agent_is_off(agent)
+    let state = &index.state;
+    let own = index.workers.get(&id);
+    let chosen = chosen_as(state, own, state.runs_on(agent.slug()), id);
+    chosen == Known::NotYet && !state.agent_is_off(agent)
 }
 
 pub fn waits_for_its_gpu(index: &Index, start: &StartThread, id: DeviceId) -> bool {
@@ -919,7 +942,7 @@ pub fn groups(state: &State) -> BTreeSet<String> {
     let devices = state.devices.values().map(|it| &it.group);
     let all = projects.chain(profiles).chain(devices).flatten();
     let connectors = state.connectors.values();
-    let connectors = connectors.filter_map(|it| it.used_in.group.as_ref());
+    let connectors = connectors.flat_map(|it| it.used_in.groups());
     all.chain(connectors).cloned().collect()
 }
 
@@ -1310,7 +1333,7 @@ mod tests {
         let agent = Harness::Codex.slug().to_owned();
         let tag = hardware::TAG.to_owned();
         let runs_on = &mut bench.index.state.runs_on;
-        runs_on.insert(agent.clone(), RunsOn::Tag { tag });
+        runs_on.insert(agent.clone(), RunsOn::tagged(tag));
         assert!(picks(&bench, "gpu").unwrap_err().may_be_later());
         let anywhere = pick(&bench.index, bench.project, codex, None, &Where::Anywhere);
         assert!(anywhere.unwrap_err().may_be_later(), "Codex waits for it");
@@ -1476,8 +1499,7 @@ mod tests {
         let codex = bench.profile("Codex", None, &[a, b]);
         let agent = Harness::Codex.slug().to_owned();
         let runs_on = |bench: &mut Bench, devices: &[DeviceId]| {
-            let devices = devices.iter().copied().collect();
-            let only = RunsOn::Only { devices };
+            let only = RunsOn::only(devices.iter().copied());
             bench.index.state.runs_on.insert(agent.clone(), only);
         };
         runs_on(&mut bench, &[b]);

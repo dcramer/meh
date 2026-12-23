@@ -223,17 +223,21 @@ async fn a_run_ends_with_what_it_was_opened_for() {
     runs.acme.says(THINGS, 200, None, "all");
     let runs_on = |runs_on| {
         let extension = runs.acme.id.to_string();
-        let change = Change::ExtensionRunsOn { extension, runs_on };
+        let from = runs.bench.gateway.index().state.runs_on(&extension).clone();
+        let change = Change::RunExtensionOn {
+            extension,
+            from,
+            runs_on,
+        };
         runs.bench.gateway.set(change).unwrap();
     };
-    let devices = [].into();
-    runs_on(RunsOn::Only { devices });
+    runs_on(RunsOn::only([]));
     assert_eq!(
         runs.gets(THINGS).await,
         refused("acme isn't for this device in meh")
     );
     assert!(runs.acme.asked().is_empty());
-    runs_on(RunsOn::Every);
+    runs_on(RunsOn::EVERY);
     assert_eq!(runs.gets(THINGS).await, (200, "all".to_owned()));
 
     let runs = Runs::begins().await;

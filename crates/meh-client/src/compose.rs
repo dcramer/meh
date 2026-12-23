@@ -1003,9 +1003,10 @@ mod tests {
             extension: extension(of),
             on: false,
         };
-        let only_on = |devices| Change::ExtensionRunsOn {
+        let only_on = |devices: &[DeviceId]| Change::RunExtensionOn {
             extension: extension(Harness::ClaudeCode),
-            runs_on: RunsOn::Only { devices },
+            from: RunsOn::EVERY,
+            runs_on: RunsOn::only(devices.iter().copied()),
         };
         let [there, far] =
             ["there", "far"].map(|name| add_computer(&mut bench, name, WorkerInfo::default()));
@@ -1013,14 +1014,9 @@ mod tests {
         let stops = |change: Change| would_stop(&bench.index, &change, NOW);
         assert_eq!(stops(turned_off(Harness::ClaudeCode)), 1);
         assert_eq!(stops(turned_off(Harness::Codex)), 0);
-        assert_eq!(
-            [stops(only_on([].into())), stops(only_on([there].into()))],
-            [1, 0]
-        );
+        assert_eq!([stops(only_on(&[])), stops(only_on(&[there]))], [1, 0]);
 
-        let only = RunsOn::Only {
-            devices: [there].into(),
-        };
+        let only = RunsOn::only([there]);
         let runs_on = &mut bench.index.state.runs_on;
         runs_on.insert(extension(Harness::ClaudeCode), only);
         let offers = |id| {

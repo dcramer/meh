@@ -3,6 +3,7 @@ use crate::api::{
     connectors::{AddConnector, AddFrom, GetOffers},
     endpoint::{Endpoint, read, write},
 };
+use crate::shared::UsedIn;
 use meh_proto::id::ConnectorId;
 
 fn work() -> For {
@@ -20,13 +21,13 @@ fn an_older_gateway_cant_take_one_for_a_project_as_one_for_every_project() {
         #[serde(default)]
         group: Option<String>,
     }
-    let asked = |is_for: For| {
+    let asked = |used_in: UsedIn| {
         let asked = AddConnector {
             connector: ConnectorId::made_at(1),
             from: AddFrom::Typed {
                 words: "notes".to_owned(),
             },
-            is_for,
+            used_in,
             key: None,
             agreed: false,
         };
@@ -34,15 +35,24 @@ fn an_older_gateway_cant_take_one_for_a_project_as_one_for_every_project() {
         assert_eq!(read::<AddConnector>(&[], "", &body).unwrap(), asked);
         serde_json::from_slice::<Older>(&body).map(|it| it.group)
     };
-    assert_eq!(asked(For::Every).unwrap(), None);
-    assert_eq!(asked(work()).unwrap().as_deref(), Some("Work"));
-    assert!(asked(only_web()).is_err());
+    assert_eq!(asked(For::Every.into()).unwrap(), None);
+    assert_eq!(asked(work().into()).unwrap().as_deref(), Some("Work"));
+    assert!(asked(only_web().into()).is_err());
+    let mut two = UsedIn::from(only_web());
+    two.turn_group("Work", true);
+    assert!(asked(two).is_err());
 }
 
 #[test]
 fn what_could_be_added_is_asked_for_whoever_would_get_it() {
-    for is_for in [For::Every, work(), only_web()] {
-        let asked = GetOffers { look: true, is_for };
+    let mut several = UsedIn::from(only_web());
+    several.turn_group("Work & more", true);
+    let one = [For::Every, work(), only_web()].map(UsedIn::from);
+    for used_in in one.into_iter().chain([several]) {
+        let asked = GetOffers {
+            look: true,
+            used_in,
+        };
         let path = write(&asked).unwrap().path;
         let query = path.strip_prefix(GetOffers::PATH).unwrap();
         let query = query.trim_start_matches('?');

@@ -22,7 +22,7 @@ use meh_link::{
     },
     seen,
     servers::{quoted, readable, runs, secrets},
-    shared::{For, McpServer, State as Settings, shares},
+    shared::{For, McpServer, State as Settings, UsedIn},
 };
 use meh_proto::id::{DeviceId, ProjectId};
 use std::{collections::BTreeMap, time::Duration};
@@ -255,25 +255,26 @@ fn each_once(all: Vec<Found>, is_same: impl Fn(&Found, &Found) -> bool) -> Vec<F
     once
 }
 
-pub(super) fn is_yours(settings: &Settings, server: &McpServer, is_for: &For) -> bool {
+pub(super) fn is_yours(settings: &Settings, server: &McpServer, whom: &UsedIn) -> bool {
     let mut yours = settings.connectors.values();
-    yours.any(|its| its.used_in.was_added_for(is_for) && is_same(&its.server, server))
+    yours.any(|its| its.used_in.was_added_for(whom) && is_same(&its.server, server))
 }
 
-fn is_off_in(settings: &Settings, is_for: &For, is_it: impl Fn(&McpServer) -> bool) -> bool {
-    let its = is_for
-        .project()
+fn is_off_in(settings: &Settings, whom: &UsedIn, is_it: impl Fn(&McpServer) -> bool) -> bool {
+    let its = whom
+        .only_for()
         .and_then(|id| Some((id, settings.projects.get(&id)?)));
     its.is_some_and(|(id, project)| {
         let mut yours = settings.connectors.values();
         yours.any(|its| {
-            let could_be_on = shares(&project.group, &its.used_in.group);
-            could_be_on && !its.used_in.includes(id, project) && is_it(&its.server)
+            its.used_in.could_be_on_in(id, project)
+                && !its.used_in.includes(id, project)
+                && is_it(&its.server)
         })
     })
 }
 
-fn offers(index: &Index, there: &FoundThere, picked: &For) -> Vec<Offer> {
+fn offers(index: &Index, there: &FoundThere, picked: &UsedIn) -> Vec<Offer> {
     let is_online = |id: &DeviceId| index.workers.get(id).is_some_and(|info| info.online);
     let mut devices: Vec<_> = there.iter().collect();
     devices.sort_by_key(|(id, _)| !is_online(id));
@@ -286,12 +287,15 @@ fn offers(index: &Index, there: &FoundThere, picked: &For) -> Vec<Offer> {
             is_same(its, server) || already_serves(its, server)
         })
     };
-    let goes_to = |it: &Found| it.offer.is_for.clone().unwrap_or_else(|| picked.clone());
+    let goes_to = |it: &Found| {
+        let own = it.offer.is_for.clone().map(UsedIn::from);
+        own.unwrap_or_else(|| picked.clone())
+    };
     let is_new = |it: &Found| {
         let to = goes_to(it);
-        let project = to.project();
+        let project = to.only_for();
         project.is_none_or(|its| index.state.projects.contains_key(&its))
-            && (picked.project().is_none() || to == *picked)
+            && (picked.only_for().is_none() || to == *picked)
             && !is_yours(&index.state, &it.server, &to)
             && !(it.is_own && is_off(&it.server))
     };
@@ -299,7 +303,7 @@ fn offers(index: &Index, there: &FoundThere, picked: &For) -> Vec<Offer> {
     let own = each_once(own, |one, other| {
         is_same(&one.server, &other.server) && one.offer.is_for == other.offer.is_for
     });
-    let is_in_own = |server: &McpServer, to: &For| {
+    let is_in_own = |server: &McpServer, to: &UsedIn| {
         let mut own = own
             .iter()
             .filter(|it| goes_to(it) == *to || it.offer.is_for.is_none());
@@ -328,9 +332,9 @@ fn offers(index: &Index, there: &FoundThere, picked: &For) -> Vec<Offer> {
     known.into_iter().chain(found).collect()
 }
 
-fn is_served(settings: &Settings, found: &Found, is_for: &For) -> bool {
+fn is_served(settings: &Settings, found: &Found, whom: &UsedIn) -> bool {
     let mut yours = settings.connectors.values();
-    yours.any(|its| its.used_in.was_added_for(is_for) && already_serves(&its.server, &found.server))
+    yours.any(|its| its.used_in.was_added_for(whom) && already_serves(&its.server, &found.server))
         || services(settings).any(|its| is_inside(&its.server, &found.server))
 }
 
@@ -358,7 +362,7 @@ pub async fn get_offers(gateway: Gateway, caller: Caller, asked: GetOffers) -> R
         let there = &view.mine::<State>().found;
         let workers = view.index().workers.keys();
         Offers {
-            offers: offers(view.index(), there, &asked.is_for),
+            offers: offers(view.index(), there, &asked.used_in),
             silent: workers
                 .filter(|id| !there.contains_key(id))
                 .copied()

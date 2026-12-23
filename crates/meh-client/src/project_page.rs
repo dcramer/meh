@@ -118,7 +118,7 @@ pub fn shared_connectors(index: &Index, project: ProjectId) -> Shared {
     let ids = its.into_iter().flat_map(|its| &its.connectors);
     let connectors = ids.filter_map(|id| {
         let connector = index.state.connectors.get(id)?;
-        if connector.used_in.differs_in(project) {
+        if connector.used_in.differs_in(project, its?) {
             return None;
         }
         let row = connectors::row_of(index, (*id).into())?;
@@ -128,7 +128,7 @@ pub fn shared_connectors(index: &Index, project: ProjectId) -> Shared {
             name: row.name,
             about: row.host.unwrap_or_default(),
             kept_in: IN_CONNECTORS,
-            is_for_every: connector.used_in.group.is_none(),
+            is_for_every: connector.used_in.projects,
         })
     });
     let extensions = extensions(index, project);
@@ -154,11 +154,11 @@ pub fn shared_skills(index: &Index, project: ProjectId) -> Shared {
             is_for_every: it.group.is_none(),
         }
     });
-    let connectors = index.state.projects.get(&project);
-    let connectors = connectors.into_iter().flat_map(|its| &its.connectors);
+    let its = index.state.projects.get(&project);
+    let connectors = its.into_iter().flat_map(|its| &its.connectors);
     let connectors = connectors.filter_map(|id| {
         let used_in = &index.state.connectors.get(id)?.used_in;
-        if used_in.differs_in(project) {
+        if used_in.differs_in(project, its?) {
             return None;
         }
         let row = connectors::row_of(index, (*id).into())?;
@@ -169,7 +169,7 @@ pub fn shared_skills(index: &Index, project: ProjectId) -> Shared {
             name: row.name,
             about,
             kept_in: IN_SKILLS,
-            is_for_every: used_in.group.is_none(),
+            is_for_every: used_in.projects,
         })
     });
     let extensions = extensions(index, project).filter_map(|id| {
@@ -196,6 +196,7 @@ fn its_skills(row: &Row) -> Option<String> {
 
 fn extensions(index: &Index, project: ProjectId) -> impl Iterator<Item = ExtensionId> {
     let kept = index.state.extensions.iter();
+    let its = index.state.projects.get(&project);
     let on =
         kept.filter(move |(id, _)| index.state.has_on(id) && index.state.has_tools_of(project, id));
     on.filter_map(move |(id, kept)| {
@@ -203,8 +204,10 @@ fn extensions(index: &Index, project: ProjectId) -> impl Iterator<Item = Extensi
         let has_its_account = !kept.needs_its_account() || index.state.is_signed_in(id);
         let brings_tools = kept.has_program || kept.service.is_some() && has_its_account;
         let used_in = index.state.used_in(id.into());
-        let is_as_usual = used_in.is_none_or(|its| !its.differs_in(project));
-        (brings_tools && is_as_usual).then_some(id)
+        let differs = used_in
+            .zip(its)
+            .is_some_and(|(used_in, its)| used_in.differs_in(project, its));
+        (brings_tools && !differs).then_some(id)
     })
 }
 
@@ -215,7 +218,10 @@ fn from_extension(index: &Index, id: ExtensionId, about: String) -> From {
         name: index.state.extension_name(id.as_str()),
         about,
         kept_in: IN_EXTENSIONS,
-        is_for_every: true,
+        is_for_every: index
+            .state
+            .used_in(id.into())
+            .is_none_or(|its| its.projects),
     }
 }
 
@@ -242,7 +248,7 @@ mod tests {
     use super::*;
     use meh_link::{
         api::{KnownSkill, KnownSkills, projects::FailedSetup, settings::Change},
-        shared::{Connector, For, McpServer, Project, Skills, Within},
+        shared::{Connector, For, McpServer, Project, Skills},
     };
     use meh_proto::{
         id::{ConnectorId, DeviceId},
@@ -298,11 +304,12 @@ mod tests {
         let connectors = index.state.connectors.iter();
         let ids: BTreeMap<_, _> = connectors.map(|(id, it)| (it.name.clone(), *id)).collect();
         let mut turn = |name: &str, on| {
-            let (whose, within) = (ids[name].into(), Within::Project(here));
-            index
-                .state
-                .show(&Change::UsedIn { whose, within, on }, 1)
-                .unwrap();
+            let turned = Change::UseInProject {
+                whose: ids[name].into(),
+                project: here,
+                on,
+            };
+            index.state.show(&turned, 1).unwrap();
             let own = own_connectors(&index, here).into_iter();
             let own: Vec<_> = own.map(|it| (it.name, it.is_on)).collect();
             let problems = sign_in_problems(&index, here).len();

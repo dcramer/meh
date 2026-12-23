@@ -26,7 +26,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.over = None;
+        self.leave_over(window, cx);
         self.coming = Some(Coming {
             thread,
             by,

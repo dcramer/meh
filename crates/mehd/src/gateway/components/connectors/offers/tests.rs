@@ -1,7 +1,7 @@
 use super::{super::servers::read, *};
 use meh_link::{
     api::{WorkerInfo, settings::Change},
-    shared::{Connector, For, Project, UsedIn, Within},
+    shared::{Connector, For, Project, UsedIn},
 };
 use meh_proto::{
     extension::{Kept, Package},
@@ -93,7 +93,7 @@ fn see_for(index: &Index, devices: &[(DeviceId, &[FoundServer])], picked: &For) 
         let asked_ms = 1;
         (*device, Listed { asked_ms, servers })
     });
-    offers(index, &there.collect(), picked)
+    offers(index, &there.collect(), &picked.clone().into())
 }
 
 fn see(index: &Index, found: &[FoundServer]) -> Vec<Offer> {
@@ -517,11 +517,9 @@ fn one_thats_off_in_a_project_isnt_offered_there_as_a_new_one() {
     let whose = (*index.state.connectors.keys().next().unwrap()).into();
     let theirs = [own("mine", with_a_key(typed(LINEAR)))];
     let mut offered_when = |on| {
-        let within = Within::Project(calc);
-        index
-            .state
-            .show(&Change::UsedIn { whose, within, on }, 1)
-            .unwrap();
+        let project = calc;
+        let turned = Change::UseInProject { whose, project, on };
+        index.state.show(&turned, 1).unwrap();
         let there = [(DeviceId::made_at(1), &theirs[..])];
         [&[], &there[..]].map(|there| {
             let all = see_for(&index, there, &For::Project(calc));

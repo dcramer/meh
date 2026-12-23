@@ -11,7 +11,7 @@ use meh_link::{
         threads::{LookInFolder, ThingPage},
         tools::GetConnectorTools,
     },
-    shared::{For, Whose},
+    shared::{UsedIn, Whose},
 };
 use meh_proto::{
     folder::{Found, Look},
@@ -293,7 +293,7 @@ fn offers(ids: &[&str]) -> Value {
 async fn a_part_shows_until_the_rest_is_there() {
     let mut bench = Bench::on(&Cache::memory());
     bench.store.is_back();
-    let shown = bench.store.shows(OffersFor(For::Every));
+    let shown = bench.store.shows(OffersFor(UsedIn::default()));
     let many = |all: Offers| all.offers.len();
     bench.will_say(offers(&["linear"]));
     assert_eq!(bench.goes_on().await, ["GetOffers", "GetOffers"]);

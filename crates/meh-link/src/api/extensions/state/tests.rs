@@ -12,7 +12,6 @@ use meh_proto::{
     thread::Summary,
 };
 use serde_json::json;
-use std::collections::BTreeSet;
 
 const PHONE: &str = "own:phone";
 
@@ -68,21 +67,23 @@ impl Bench {
         change.apply(&mut self.index.state, 1).unwrap();
     }
 
+    fn change(&self, runs_on: RunsOn) -> Change {
+        Change::RunExtensionOn {
+            extension: PHONE.to_owned(),
+            from: self.index.state.runs_on(PHONE).clone(),
+            runs_on,
+        }
+    }
+
     fn runs_on(&mut self, runs_on: RunsOn) {
-        let extension = PHONE.to_owned();
-        self.set(&Change::ExtensionRunsOn { extension, runs_on });
+        let change = self.change(runs_on);
+        self.set(&change);
     }
 
     fn tick(&mut self, device: DeviceId, on: bool) {
-        let others = self.chosen().into_iter().collect();
-        let extension = PHONE.to_owned();
-        self.set(&Change::ExtensionDevice {
-            extension,
-            device,
-            on,
-            from: self.index.state.runs_on(PHONE).clone(),
-            others,
-        });
+        let mut runs_on = self.index.state.runs_on(PHONE).clone();
+        place::turn_device(&self.index, &mut runs_on, device, on);
+        self.runs_on(runs_on);
     }
 
     fn state(&self) -> ExtensionState {
@@ -137,16 +138,15 @@ fn one_that_isnt_chosen_has_no_tag_and_never_warns() {
     assert_eq!(bench.state().is_on(first), &ExtensionOn::NotChosen);
     assert_eq!(bench.state().works_nowhere.as_deref(), Some("KVM"));
     bench.tick(first, true);
-    let state = bench.state();
-    assert!(state.works_nowhere.is_none() && state.needs_setup, "ticked");
-    bench.runs_on(RunsOn::Every);
     assert!(!bench.state().needs_setup, "one of all of them works");
+    bench.runs_on(RunsOn::only([first, second]));
+    let state = bench.state();
+    assert!(state.works_nowhere.is_none() && state.needs_setup, "picked");
     bench.tick(first, false);
     bench.tick(second, false);
     let state = bench.state();
     assert!(bench.chosen().is_empty() && !state.needs_setup);
-    let devices = BTreeSet::new();
-    assert_eq!(state.runs_on, Some(RunsOn::Only { devices }));
+    assert_eq!(state.runs_on, Some(RunsOn::only([])));
 }
 
 #[test]
@@ -171,38 +171,42 @@ fn an_older_workers_own_tag_goes_too() {
 fn a_menu_left_open_undoes_nobodys_choice() {
     let mut bench = Bench::checked();
     let [first, second] = ["atlas", "forge"].map(|it| bench.device(it, Works::READY, Check::Over));
-    let (from, all) = (RunsOn::Every, BTreeSet::from([first, second]));
-    let extension = || PHONE.to_owned();
-    let only_these = Change::ExtensionOnlyThese {
-        extension: extension(),
-        from: from.clone(),
-        these: all.clone(),
-    };
-    let ticks = Change::ExtensionDevice {
-        extension: extension(),
-        device: first,
-        on: true,
-        from,
-        others: all,
-    };
+    let left_open = bench.change(RunsOn::only([first]));
     bench.tick(second, false);
-    bench.set(&only_these);
-    bench.set(&ticks);
+    let refused = left_open.apply(&mut bench.index.state, 1).unwrap_err();
+    assert_eq!(refused.to_string(), "where it runs was just changed");
     assert_eq!(bench.chosen(), [first]);
-    bench.runs_on(RunsOn::Tag { tag: "gpu".into() });
-    for change in [&only_these, &ticks] {
-        assert!(change.apply(&mut bench.index.state, 1).is_err());
-    }
-    bench.runs_on(RunsOn::Every);
-    bench.set(&only_these);
-    assert_eq!(bench.chosen(), [first, second]);
+    bench.runs_on(RunsOn::EVERY);
+    bench.set(&left_open);
+    bench.set(&left_open);
+    assert_eq!(bench.chosen(), [first], "asked again after no answer");
+}
+
+#[test]
+fn a_device_that_an_older_gateway_removed_stops_no_choice() {
+    let mut bench = Bench::checked();
+    let [first, second] = ["atlas", "forge"].map(|it| bench.device(it, Works::READY, Check::Over));
+    let gone = DeviceId::made_at(9);
+    let runs_on = &mut bench.index.state.runs_on;
+    runs_on.insert(PHONE.to_owned(), RunsOn::only([first, gone]));
+    bench.tick(second, true);
+    assert_eq!(
+        bench.index.state.runs_on(PHONE),
+        &RunsOn::only([first, second])
+    );
+    let never_there = bench.change(RunsOn::only([gone]));
+    let refused = never_there.apply(&mut bench.index.state, 1);
+    assert_eq!(
+        refused,
+        Err(crate::shared::setting::CantSet::Gone("device"))
+    );
 }
 
 #[test]
 fn a_device_thats_away_never_warns() {
     let mut bench = Bench::checked();
     let id = bench.device("atlas", missing("KVM"), Check::Over);
-    bench.tick(id, true);
+    bench.runs_on(RunsOn::only([id]));
     assert!(bench.state().needs_setup);
     bench.index.workers.get_mut(&id).unwrap().online = false;
     let state = bench.state();
@@ -232,7 +236,7 @@ fn a_tag_covers_who_gets_it_later() {
     let first = bench.device("atlas", Works::READY, Check::Over);
     let second = bench.device("forge", Works::READY, Check::Over);
     let tag = "gpu".to_owned();
-    bench.runs_on(RunsOn::Tag { tag: tag.clone() });
+    bench.runs_on(RunsOn::tagged(tag.clone()));
     assert!(bench.chosen().is_empty());
     let own = &mut bench.index.workers.get_mut(&first).unwrap().tags;
     own.insert(tag.clone());
@@ -243,12 +247,11 @@ fn a_tag_covers_who_gets_it_later() {
     bench.tick(first, false);
     assert_eq!(bench.chosen(), [second]);
     let refused = |runs_on: RunsOn| {
-        let extension = PHONE.to_owned();
-        let change = Change::ExtensionRunsOn { extension, runs_on };
+        let change = bench.change(runs_on);
         change.apply(&mut bench.index.state.clone(), 1).is_err()
     };
     let tag = "toy:ready".to_owned();
-    assert!(refused(RunsOn::Tag { tag }));
+    assert!(refused(RunsOn::tagged(tag)));
 }
 
 #[test]
@@ -267,17 +270,16 @@ fn only_a_mac_gets_what_needs_one() {
 fn a_choice_goes_with_its_device_and_its_extension() {
     let mut bench = Bench::checked();
     let [old, new] = ["old", "new"].map(|name| bench.device(name, Works::READY, Check::Over));
-    bench.tick(new, false);
+    bench.runs_on(RunsOn::only([old]));
     assert_eq!(bench.chosen(), [old]);
     bench.set(&ReplaceDevice { device: new, old });
     assert_eq!(bench.chosen(), [new]);
+    bench.runs_on(RunsOn::EVERY);
+    bench.tick(new, false);
     bench.index.state.remove_device(new);
-    assert_eq!(
-        bench.index.state.runs_on(PHONE),
-        &RunsOn::Only {
-            devices: BTreeSet::new()
-        }
-    );
+    let runs_on = &bench.index.state.runs_on;
+    assert!(runs_on.is_empty(), "nothing is left to say: {runs_on:?}");
+    bench.runs_on(RunsOn::tagged("gpu".to_owned()));
     let extension = PHONE.to_owned();
     bench.set(&Change::RemoveExtension { extension });
     assert!(bench.index.state.runs_on.is_empty());
