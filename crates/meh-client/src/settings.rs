@@ -8,6 +8,7 @@ use meh_link::{
         members::{RemoveDevice, ReplaceDevice, ResumeDevice, SettleQuestion, SuspendDevice},
         profiles::{GroupProfile, RemoveProfile, RenameProfile},
         projects::RemoveProject,
+        provider_keys::{TurnKeysAgent, TurnKeysModels},
         settings::{Change, ChangeSettings},
         updates::UseChannel,
     },
@@ -66,6 +67,8 @@ wanted!(
     ChangeConnector,
     RemoveConnector,
     RemoveExport,
+    TurnKeysAgent,
+    TurnKeysModels,
 );
 
 impl Wanted {
@@ -80,12 +83,58 @@ impl Wanted {
 
 impl From<Change> for Wanted {
     fn from(change: Change) -> Self {
-        Self::Changes(vec![change])
+        match change {
+            Change::KeyAgent {
+                key,
+                agent,
+                profile,
+                on,
+            } => Self::TurnKeysAgent(TurnKeysAgent {
+                key,
+                agent,
+                profile,
+                on,
+            }),
+            Change::KeyModels { key, models, on } => {
+                Self::TurnKeysModels(TurnKeysModels { key, models, on })
+            }
+            change => Self::Changes(vec![change]),
+        }
     }
 }
 
 impl From<Vec<Change>> for Wanted {
     fn from(changes: Vec<Change>) -> Self {
         Self::Changes(changes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meh_link::api::{Endpoint as _, Scope};
+    use meh_proto::{
+        id::{KeyId, ProfileId},
+        profile::Harness,
+    };
+
+    #[test]
+    fn a_change_to_a_key_goes_by_the_request_that_a_phone_may_make() {
+        let key = KeyId::made_at(1);
+        let turns = Wanted::from(Change::KeyAgent {
+            key,
+            agent: Harness::Codex,
+            profile: ProfileId::made_at(1),
+            on: false,
+        });
+        assert!(matches!(turns, Wanted::TurnKeysAgent(its) if its.key == key && !its.on));
+        let models = Wanted::from(Change::KeyModels {
+            key,
+            models: ["glm".to_owned()].into(),
+            on: true,
+        });
+        assert!(matches!(models, Wanted::TurnKeysModels(its) if its.key == key && its.on));
+        let scopes = [TurnKeysAgent::SCOPE, TurnKeysModels::SCOPE];
+        assert_eq!(scopes, [Scope::Profiles; 2]);
     }
 }

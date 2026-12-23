@@ -44,7 +44,7 @@ use meh_link::{
         },
         profiles::{AddProfile, ProfileSource},
         projects::{AddProject, AddProjectFrom, AddedProject, RemoveProject},
-        provider_keys::{GetKeysCredit, GetKeysModels},
+        provider_keys::{GetKeysCredit, GetKeysModels, TurnKeysAgent, TurnKeysModels},
         settings::ChangeSettings,
         sign_ins::SignInTo,
         skill_sources::{ReadSkill, SetSkills},
@@ -636,6 +636,20 @@ impl Mock {
                 for change in &asked.changes {
                     let _ = world.index.state.show(change, at_ms);
                 }
+                world.says_settings();
+                reply(&())
+            }
+            TurnKeysAgent::NAME => {
+                let asked: TurnKeysAgent = parse(body)?;
+                let at_ms = self.advance_clock(&mut world);
+                let _ = world.index.state.show(&asked, at_ms);
+                world.says_settings();
+                reply(&())
+            }
+            TurnKeysModels::NAME => {
+                let asked: TurnKeysModels = parse(body)?;
+                let at_ms = self.advance_clock(&mut world);
+                let _ = world.index.state.show(&asked, at_ms);
                 world.says_settings();
                 reply(&())
             }
