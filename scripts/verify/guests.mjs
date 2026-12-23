@@ -6,6 +6,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 const IMAGE = 'meh-verify';
 const MOST_SECONDS = 3600;
+const LOOKS_UNTIL_STILL = 5;
 export const running = new Set();
 export const KEPT = join(process.env.XDG_CACHE_HOME ?? join(homedir(), '.cache'), 'meh-dev/verify');
 const here = import.meta.dirname;
@@ -139,9 +140,15 @@ export class Guests {
     this.inside('node', '/verify/qmp.mjs', `/tmp/run/${guest}.qmp`, JSON.stringify(commands));
   }
 
-  shot(guest, to) {
+  screen(guest) {
     this.qmp(guest, { execute: 'screendump', arguments: { filename: `/tmp/run/${guest}.png`, format: 'png' } });
-    writeFileSync(to, docker(['exec', this.name, 'cat', `/tmp/run/${guest}.png`], { encoding: 'buffer' }));
+    return docker(['exec', this.name, 'cat', `/tmp/run/${guest}.png`], { encoding: 'buffer' });
+  }
+
+  shot(guest, to) {
+    let [before, now] = [null, this.screen(guest)];
+    for (let more = LOOKS_UNTIL_STILL; more > 0 && !before?.equals(now); more -= 1) [before, now] = [now, this.screen(guest)];
+    writeFileSync(to, now);
   }
 
   colours(guest, [left, top, width, height]) {
