@@ -63,8 +63,7 @@ impl State {
         let it = (id, &kept.installation, kept.on_since_ms, &kept.mark);
         match inside {
             Inside::Thread | Inside::Project => mark_of(&it),
-            Inside::Account => mark_of(&(it, sign_in)),
-            Inside::Settings => mark_of(&(it, sign_in, to)),
+            Inside::Account | Inside::Settings => mark_of(&(it, sign_in, to)),
         }
     }
 
@@ -425,6 +424,30 @@ mod tests {
             had.push(now);
         }
         assert_eq!(from(&state), had[3]);
+    }
+
+    #[test]
+    fn where_threads_go_is_part_of_who_answers_in_an_account_and_nowhere_else() {
+        let mut state = state(&[(
+            "sentry",
+            json!({
+                "api": 9, "settings": true, "panel": {"name": "Toy", "icon": "box"},
+                "page": {"name": "Over time", "icon": "chart-line", "of": "account"},
+            }),
+        )]);
+        let from = |state: &State, inside| state.who_answers("sentry", inside).unwrap();
+        let before = state.clone();
+        let to = json!({"label": "shop", "dsn": "https://a@sentry.io/1", "since_ms": 1});
+        let to = serde_json::from_value(to).unwrap();
+        state.destinations.insert("sentry".parse().unwrap(), to);
+        for (inside, changes) in [
+            (Inside::Thread, false),
+            (Inside::Account, true),
+            (Inside::Settings, true),
+        ] {
+            let has_changed = from(&state, inside) != from(&before, inside);
+            assert_eq!(has_changed, changes, "{inside:?}");
+        }
     }
 
     #[test]
