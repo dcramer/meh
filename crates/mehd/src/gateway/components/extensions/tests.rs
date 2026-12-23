@@ -27,7 +27,7 @@ use meh_link::{
     shared::{Destination, GITHUB, setting::CantSet},
 };
 use meh_proto::{
-    extension::{API, Brings, ExtensionId, Kept, SINCE_PI_MESSAGES, ours_in},
+    extension::{API, Brings, ExtensionId, Kept, Runs, SINCE_PI_MESSAGES, ours_in},
     id::ProjectId,
     profile::Harness,
 };
@@ -1098,6 +1098,40 @@ async fn a_server_that_an_older_meh_left_out_comes_back() {
         })
     });
     its.is_kept_as(|kept| kept.service == had).await;
+}
+
+#[tokio::test]
+async fn the_program_of_one_kept_before_it_was_told_is_filled_in() {
+    let its = Office::offering(toy(&json!({}), "1"));
+    its.keeps(running(toy(&json!({}), "1"), "node"))
+        .await
+        .unwrap();
+    let kept = || its.bench.gateway.index().state.extensions.get(TOY).cloned();
+    let had = kept().unwrap();
+    let is = Runs {
+        name: "toy".to_owned(),
+        command: "node".to_owned(),
+    };
+    assert_eq!(had.program, Some(is));
+    let mut before = json!(had);
+    assert_eq!(before["has_program"], json!(true), "0.2.0 reads it");
+    before.as_object_mut().unwrap().remove("program");
+    let before: Kept = serde_json::from_value(before).unwrap();
+    its.bench
+        .gateway
+        .core()
+        .save(While::ItsTheGateway, Keep::ForSure, |step| {
+            step.edit(|state| {
+                state.extensions.insert(TOY.to_owned(), before);
+                Ok(())
+            })
+        })
+        .unwrap();
+    assert!(!kept().unwrap().runs_a_program());
+    drop(tokio::spawn(its.bench.gateway.clone().works()));
+    follow(&mut its.bench.gateway.core().view());
+    let is_back = |now: &Option<Kept>| now.as_ref() == Some(&had);
+    meh_testing::until(async || kept(), is_back).await;
 }
 
 #[tokio::test]

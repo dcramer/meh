@@ -32,7 +32,7 @@ pub use display::{display, is_experimental};
 pub use id::{ExtensionId, NotAnExtension};
 pub use needed::{FoundPrograms, Needed, PROGRAMS, lacking};
 pub use offered::{OfferedModel, version_in};
-pub use program::{Program, Server, Service, in_root};
+pub use program::{Program, Runs, Server, Service, in_root};
 pub use provider::{Api, Credit, Limits, Place, Provider};
 
 pub const MANIFEST: &str = "plugin.json";
@@ -850,8 +850,10 @@ pub struct Kept {
     pub on_since_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service: Option<Service>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<Runs>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub has_program: bool,
+    has_program: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     code: Option<Arc<str>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -885,6 +887,7 @@ fn is_zero(it: &u64) -> bool {
 impl Kept {
     pub fn without_files(package: &Package) -> Self {
         names_its_agent(&package.manifest);
+        let program = package.program().ok().flatten().map(Runs::from);
         Self {
             manifest: package.manifest.clone(),
             mark: package.mark(),
@@ -892,10 +895,25 @@ impl Kept {
             installation: None,
             on_since_ms: 0,
             service: package.service().ok().flatten(),
-            has_program: package.program().is_ok_and(|it| it.is_some()),
+            has_program: program.is_some(),
+            program,
             code: None,
             files: BTreeMap::new(),
         }
+    }
+
+    pub fn runs_a_program(&self) -> bool {
+        self.program.is_some()
+    }
+
+    pub fn has_the_server_of(&self, other: &Self) -> bool {
+        let of = |it: &Self| (it.service.clone(), it.program.clone(), it.has_program);
+        of(self) == of(other)
+    }
+
+    pub fn takes_the_server_of(&mut self, other: Self) {
+        self.service = other.service;
+        (self.program, self.has_program) = (other.program, other.has_program);
     }
 
     pub fn account(&self) -> Option<Account> {
@@ -987,11 +1005,11 @@ impl Kept {
     }
 
     pub fn brings_tools(&self) -> bool {
-        self.has_program || self.service.is_some()
+        self.runs_a_program() || self.service.is_some()
     }
 
     pub fn runs_on_devices(&self) -> bool {
-        self.has_program || self.is_an_agent()
+        self.runs_a_program() || self.is_an_agent()
     }
 
     pub fn is_known_to(&self, api: u32) -> bool {
@@ -1457,7 +1475,7 @@ mod tests {
         assert!(why.contains("no such agent"), "{why}");
         let kept = Kept::without_files(&codex).with_files_of(&codex);
         assert_eq!(kept.agent("codex"), Some(Harness::Codex));
-        assert!(kept.runs_on_devices() && !kept.has_program);
+        assert!(kept.runs_on_devices() && !kept.runs_a_program());
         assert_eq!(kept.as_known_to(4), None);
         assert_eq!(
             kept.as_known_to(5).unwrap().agent("codex"),
@@ -1605,6 +1623,26 @@ mod tests {
         assert!(kept.has_settings() && ours_in(&kept.manifest).unwrap().page.is_none());
         let kept = older(json!({"settings": true, "page": {"name": "Issues"}}));
         assert!(ours_in(&kept.unwrap().manifest).unwrap().page.is_some());
+    }
+
+    #[test]
+    fn what_it_runs_is_told_but_never_what_it_runs_with() {
+        let kept = |server: Value| {
+            let mut package = Package::new(r#"{"extensions": {}}"#, "");
+            let servers = json!({"mcpServers": {"toy": server}}).to_string();
+            package.files.insert(SERVERS.to_owned(), servers.into());
+            package.files.insert("a.mjs".to_owned(), "".into());
+            Kept::without_files(&package)
+        };
+        let its = kept(json!({"command": "node", "args": ["${PLUGIN_ROOT}/a.mjs", "a b"]}));
+        let is = Runs {
+            name: "toy".to_owned(),
+            command: "node a.mjs \"a b\"".to_owned(),
+        };
+        assert!(its.runs_a_program() && its.program == Some(is));
+        let its = kept(json!({"command": "node", "env": {"TOKEN": "hush"}}));
+        assert!(!json!(its).to_string().contains("hush"));
+        assert!(!its.runs_a_program(), "one with values isn't taken at all");
     }
 
     #[test]

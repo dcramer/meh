@@ -202,7 +202,7 @@ fn extensions(index: &Index, project: ProjectId) -> impl Iterator<Item = Extensi
     on.filter_map(move |(id, kept)| {
         let id: ExtensionId = id.parse().ok()?;
         let has_its_account = !kept.needs_its_account() || index.state.is_signed_in(id);
-        let brings_tools = kept.has_program || kept.service.is_some() && has_its_account;
+        let brings_tools = kept.runs_a_program() || kept.service.is_some() && has_its_account;
         let used_in = index.state.used_in(id.into());
         let differs = used_in
             .zip(its)

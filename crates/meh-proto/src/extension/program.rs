@@ -15,6 +15,21 @@ pub struct Program {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Runs {
+    pub name: String,
+    pub command: String,
+}
+
+impl From<Program> for Runs {
+    fn from(it: Program) -> Self {
+        Self {
+            command: it.words(),
+            name: it.name,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Service {
     pub name: String,
     pub url: String,

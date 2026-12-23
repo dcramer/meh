@@ -258,7 +258,7 @@ pub fn once_added(index: &Index, id: ExtensionId) -> OnceAdded {
         return OnceAdded::SetsUp;
     }
     match could_run[..] {
-        _ if !kept.has_program => OnceAdded::IsDone,
+        _ if !kept.runs_a_program() => OnceAdded::IsDone,
         _ if state.runs_on.is_none() => OnceAdded::Waits,
         [] => OnceAdded::IsDone,
         [device] if !index.device(device).is_online() => OnceAdded::IsDone,

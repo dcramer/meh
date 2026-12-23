@@ -206,7 +206,7 @@ mod tests {
     };
     use meh_proto::{
         event::Archived,
-        extension::{Fix, Kept, Package, Works},
+        extension::{Fix, Kept, Package, Runs, Works},
     };
 
     const PHONE: &str = "own:phone";
@@ -220,7 +220,10 @@ mod tests {
         let mut index = Index::default();
         let manifest = r#"{"extensions": {"tools.meh": {"api": 1, "checks": true}}}"#;
         let mut kept = Kept::without_files(&Package::new(manifest, ""));
-        kept.has_program = true;
+        kept.program = Some(Runs {
+            name: "phone".to_owned(),
+            command: "node server.mjs".to_owned(),
+        });
         index.state.extensions.insert(PHONE.to_owned(), kept);
         for (at, (name, works, check)) in all.iter().enumerate() {
             let id = DeviceId::made_at(at as u64 + 1);

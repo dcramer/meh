@@ -19,7 +19,7 @@ use meh_link::{
     release::Version,
     shared::{self, Whose},
 };
-use meh_proto::extension::{Kept, Service};
+use meh_proto::extension::Kept;
 use std::time::Duration;
 
 const AGAIN: Duration = Duration::from_secs(60 * 60);
@@ -71,22 +71,10 @@ fn to_put_in(state: &State, settings: &shared::State, own: Version) -> Vec<Offer
     state.shipped.iter().filter(is_due).cloned().collect()
 }
 
-struct Server {
-    of: String,
-    service: Option<Service>,
-    has_program: bool,
-}
-
-fn without_their_server(state: &State, settings: &shared::State) -> Vec<Server> {
+fn without_their_server(state: &State, settings: &shared::State) -> Vec<(String, Kept)> {
     let servers = settings.extensions.iter().filter_map(|(id, kept)| {
-        let its = Kept::without_files(state.packages.get(&kept.mark)?);
-        let (service, has_program) = (its.service, its.has_program);
-        let is_known = (&kept.service, kept.has_program) == (&service, has_program);
-        (!is_known).then(|| Server {
-            of: id.clone(),
-            service,
-            has_program,
-        })
+        let now = Kept::without_files(state.packages.get(&kept.mark)?);
+        (!kept.has_the_server_of(&now)).then(|| (id.clone(), now))
     });
     servers.collect()
 }
@@ -129,9 +117,9 @@ async fn update(gateway: Gateway, _: String) -> Did {
             due.iter().try_for_each(|offer| keep_offered(step, offer))?;
             let servers = without_their_server(step.mine(), step.settings());
             step.edit(|state| {
-                for server in servers {
-                    if let Some(kept) = state.extensions.get_mut(&server.of) {
-                        (kept.service, kept.has_program) = (server.service, server.has_program);
+                for (id, now) in servers {
+                    if let Some(kept) = state.extensions.get_mut(&id) {
+                        kept.takes_the_server_of(now);
                     }
                 }
                 Ok(())
