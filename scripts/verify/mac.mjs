@@ -24,13 +24,14 @@ const SERVICE = 'gui/$(id -u)/tools.meh.mehd';
 const ASKS_FOR_THE_SYSTEM = ['UserNotificationCenter', 'CoreServicesUIAgent', 'SecurityAgent'];
 const BAD = `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>bad</string><key>CFBundleIdentifier</key><string>tools.meh.bad</string><key>CFBundleName</key><string>Bad</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`;
 const COPY_WITH_FINDER = `osascript -e 'with timeout of 60 seconds' -e 'tell application "Finder" to duplicate (POSIX file "/Volumes/meh/meh.app" as alias) to (POSIX file "/Applications" as alias)' -e 'end timeout'`;
+const BETWEEN_MENU_BAR_AND_DOCK = [0, 60, 2048, 1336];
 
 const mehdOf = (release, chip) => ({ ...release, mehd: sumOf(join(release.folder, `mehd-darwin-${chip}`)) });
 
 class Mac extends Home {
   constructor({ name, release, releases, client, pictures, check, drew, took, chip = 'arm64' }) {
     super({ name, release, pictures, check, drew, project: `${HOME}/calc`, itself: 'Mac', guests: new Macs(name) });
-    Object.assign(this, { releases, client, took, chip, disk: `meh-mac-${chip}.dmg` });
+    Object.assign(this, { releases, client, took, chip, disk: `meh-mac-${chip}.dmg`, stillPart: BETWEEN_MENU_BAR_AND_DOCK });
   }
 
   async add(guest, offered) {

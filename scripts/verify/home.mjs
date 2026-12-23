@@ -106,12 +106,14 @@ export class Home {
       const isOver = Date.now() > end;
       seen = [this.guests.screen(guest), ...seen].slice(0, LOOKS_OF_A_BLINK + 1);
       const [last, ...before] = seen;
-      if (isOver || before.some((one) => one.is(last))) {
+      if (isOver || before.some((one) => one.is(last, this.stillPart))) {
         let wrong;
         try {
           const { window, places } = looks();
           const frame = this.guests.screen(guest);
-          wrong = isOver || seen.some((one) => one.is(frame)) ? whatsNotDrawn(frame, window, places, shows) : 'it still changes';
+          const isStill = isOver || seen.some((one) => one.is(frame, this.stillPart));
+          seen = [frame, ...seen];
+          wrong = isStill ? whatsNotDrawn(frame, window, places, shows) : 'it still changes';
           if (!wrong) {
             this.keeps(frame, name);
             this.drew(`${this.name}-${name}.png`, { scenario: this.name, step: name, version: this.version, window });

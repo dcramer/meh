@@ -73,6 +73,24 @@ test('a picture needs what it names, and no hole in the window', async (t) => {
   rmSync(join(folder, 'try-one.png'));
 });
 
+test('a picture waits neither for a cursor that blinks nor for what moves around the app', async () => {
+  const looksAt = async (frames, stillPart) => {
+    let looks = 0;
+    const guests = { screen: () => ppm(dots(frames[Math.min(looks++, frames.length - 1)])) };
+    const home = new Home({ name: 'try', guests, pictures: folder, drew() {}, release: { version: '0.2.0' }, check() {} });
+    Object.assign(home, { stillPart });
+    await home.pictureOfTheSystem('desk', 'still', () => {});
+    return looks;
+  };
+  const cursor = { at: [120, 40, 1, 10], colour: 0 };
+  const around = [1, 2, 3, 4, 5].map((colour) => ({ at: [0, 0, 5, 5], colour }));
+  const within = [1, 2, 3, 3].map((colour) => ({ at: [120, 40, 5, 5], colour }));
+  assert.equal(await looksAt([undefined, undefined, cursor, undefined, cursor]), 5);
+  assert.equal(await looksAt(around, WINDOW), 3);
+  assert.equal(await looksAt(within, WINDOW), 5);
+  rmSync(join(folder, 'try-still.png'));
+});
+
 test('it is night in every VM, whenever it starts', () => {
   for (let hour = 0; hour < 24; hour += 1) {
     const now = new Date(Date.UTC(2026, 6, 1, hour, 59));

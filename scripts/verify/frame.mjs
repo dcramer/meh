@@ -27,8 +27,13 @@ export class Frame {
     return new Frame(rows, width, height, (x, y) => y * row + 1 + x * 3);
   }
 
-  is(other) {
-    return this.bytes.equals(other.bytes);
+  is(other, place) {
+    if (!place) return this.bytes.equals(other.bytes);
+    const [left, top, width, height] = this.within(place);
+    for (let y = top; y < top + height; y += 1) {
+      for (let x = left; x < left + width; x += 1) if (this.colour(x, y) !== other.colour(x, y)) return false;
+    }
+    return true;
   }
 
   within([left, top, width, height]) {
