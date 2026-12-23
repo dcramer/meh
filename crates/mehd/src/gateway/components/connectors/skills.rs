@@ -32,8 +32,10 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+use tokio::time::timeout;
 
 const ANSWERS_WITHIN: Duration = Duration::from_secs(2 * 60);
+const TOOK_TOO_LONG: &str = "its connector took too long to send its files";
 const NOT_LISTED: &str = "its connector doesn't have that skill any more";
 const CHANGED_SINCE: &str = "it changed just now. Look at it again";
 const HAS_NO_SUM: &str = "its files can change at any time, so nobody can say yes to them";
@@ -192,6 +194,41 @@ fn listed(view: &View, whose: Whose, uri: &str) -> Result<ListedSkill> {
         .ok_or_else(|| GatewayError::Worker(NOT_LISTED.into()))
 }
 
+async fn catches_up(gateway: &Gateway, caller: &Caller, whose: Whose, uri: &str) -> Result<()> {
+    let is_behind = || gateway.with(|core| is_behind(&core.view(), whose, uri));
+    if !is_behind() {
+        return Ok(());
+    }
+    let looks = async {
+        if gateway.with(|core| serving::of(&core.view().index().state, whose).is_some()) {
+            serving::look_again(gateway, whose).await?;
+        }
+        if !is_behind() {
+            return Ok(());
+        }
+        let its = gateway.with(|core| listed(&core.view(), whose, uri))?;
+        let sum = its.sum.unwrap_or_default();
+        for path in its.files.keys() {
+            file(gateway, caller, whose, (uri, &sum, path)).await?;
+        }
+        Ok(())
+    };
+    let took_too_long = |_| Err(GatewayError::Worker(TOOK_TOO_LONG.into()));
+    timeout(ANSWERS_WITHIN, looks)
+        .await
+        .unwrap_or_else(took_too_long)
+}
+
+fn is_behind(view: &View, whose: Whose, uri: &str) -> bool {
+    let settings = &view.index().state;
+    let mut agreed = settings.agreed_skills_of(whose);
+    let agreed = agreed.find(|(its, agreed)| *its == uri && !agreed.is_on());
+    let is_still_the_old_one = |(_, agreed): (_, &AgreedSkill)| {
+        listed(view, whose, uri).is_ok_and(|its| agreed.covers(its.sum.as_deref()))
+    };
+    agreed.is_some_and(is_still_the_old_one)
+}
+
 pub(super) async fn get_connector_skill(
     gateway: Gateway,
     caller: Caller,
@@ -201,6 +238,7 @@ pub(super) async fn get_connector_skill(
         connector: whose,
         uri,
     } = asked;
+    catches_up(&gateway, &caller, whose, &uri).await?;
     let its = gateway.with(|core| listed(&core.view(), whose, &uri))?;
     let sum = its
         .sum
@@ -313,6 +351,9 @@ pub(super) async fn turn_connector_skill(
         uri,
         agreed_to,
     } = asked;
+    if agreed_to.is_some() {
+        catches_up(&gateway, &caller, whose, &uri).await?;
+    }
     gateway.with(|core| {
         core.act(&caller, Keep::ForSure, |step| match agreed_to {
             Some(sum) => turns_on(step, whose, uri, sum),

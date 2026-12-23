@@ -273,9 +273,15 @@ async fn a_device_that_finds_another_one_turns_off_only_what_it_had() {
     assert!(tells(shop.laptop.id, &leads, &its.sum).await.is_err());
     assert!(tells(worker, "another", &its.sum).await.is_err());
     assert!(shop.agreed());
+    shop.files.put("skill://refunds/more/a%20b.md", "Else.");
     tells(worker, &leads, &its.sum).await.unwrap();
     assert!(matches!(shop.stands(), Standing::Changed { .. }));
     assert!(!shop.agreed());
+    let refused = shop.turns(Some(&its.sum)).await.unwrap_err();
+    assert_eq!(refused.to_string(), CHANGED_SINCE, "one that was open");
+    let now = shop.reads().await.unwrap();
+    assert_ne!(now.sum, its.sum, "what's reviewed is never the old one");
+    assert_eq!(now.files[1].since_last_time, Difference::Changed);
 }
 
 #[tokio::test]
