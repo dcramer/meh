@@ -1,0 +1,578 @@
+{
+  "tools": [
+    {
+      "name": "plan_update",
+      "about": "Keep the plan the person sees. Send it with your first tool call whenever you'll edit files or run more than one command, and as you go. Always alongside another call, never by itself.",
+      "arguments": [
+        {
+          "name": "items",
+          "kind": "step[]",
+          "required": false,
+          "about": "The whole plan, in order: 1 to 12 steps of at most 7 words, with one in_progress. It replaces the last one, so send it again when the plan changes"
+        },
+        {
+          "name": "scope",
+          "kind": "enum",
+          "required": false,
+          "about": "Always with items: what this request is to the thread. first_task: nothing is finished here yet. new_task: unrelated work, which builds on nothing done, found or decided here. Call thread_offer before you plan it. continuation: everything else, such as the next iteration, acting on what you found, or what a few tool calls settle. Also when you're unsure",
+          "values": [
+            "first_task",
+            "continuation",
+            "new_task"
+          ]
+        },
+        {
+          "name": "advance",
+          "kind": "boolean",
+          "required": false,
+          "about": "Finish the step in progress and begin the next. Leave the last step in progress: it's finished when your turn ends"
+        },
+        {
+          "name": "done",
+          "kind": "integer[]",
+          "required": false,
+          "about": "Steps to finish, counting from 1"
+        },
+        {
+          "name": "start",
+          "kind": "integer",
+          "required": false,
+          "about": "The step to begin, counting from 1"
+        }
+      ]
+    },
+    {
+      "name": "thread_offer",
+      "about": "Ask if a new, unrelated task gets its own thread. Call it before anything else when a request is a new_task, or they ask you to split one off. Returns at once: then end your turn.",
+      "arguments": [
+        {
+          "name": "title",
+          "kind": "string",
+          "required": true,
+          "about": "The task in a few words, starting with a verb"
+        },
+        {
+          "name": "prompt",
+          "kind": "string",
+          "required": true,
+          "about": "The task as they'd send it to a new thread: what they asked, the files or area if you know them, and what done looks like. It can't see this conversation"
+        }
+      ]
+    },
+    {
+      "name": "thread_suggest",
+      "about": "Suggest work you noticed outside this task, such as a bug in passing or a follow-up. They can start it from a card, and you carry on. Not for small or doubtful things, or what they asked for.",
+      "arguments": [
+        {
+          "name": "title",
+          "kind": "string",
+          "required": true,
+          "about": "The work in a few words, starting with a verb"
+        },
+        {
+          "name": "why",
+          "kind": "string",
+          "required": true,
+          "about": "One or two plain sentences: what you noticed, and what the thread would do"
+        },
+        {
+          "name": "prompt",
+          "kind": "string",
+          "required": true,
+          "about": "Everything a new thread needs to know, with the files and what done looks like. It can't see this conversation"
+        }
+      ]
+    },
+    {
+      "name": "thread_unsuggest",
+      "about": "Take back a suggestion that was done here after all or isn't needed anymore.",
+      "arguments": [
+        {
+          "name": "title",
+          "kind": "string",
+          "required": true,
+          "about": "The title you gave it"
+        }
+      ]
+    },
+    {
+      "name": "thread_start",
+      "about": "Start another agent on a separate piece of work, in its own worktree branched from your last commit. Commit first if it needs your changes.",
+      "arguments": [
+        {
+          "name": "prompt",
+          "kind": "string",
+          "required": true,
+          "about": "Everything it needs to know. It can't see this conversation"
+        },
+        {
+          "name": "title",
+          "kind": "string",
+          "required": false,
+          "about": "A few words"
+        },
+        {
+          "name": "profile",
+          "kind": "string",
+          "required": false,
+          "about": "An agent and account, by name. Defaults to yours. Check profile_list first"
+        },
+        {
+          "name": "model",
+          "kind": "string",
+          "required": false,
+          "about": "An ID from profile_list. Defaults to yours, or to the profile's own default if you name another profile"
+        },
+        {
+          "name": "effort",
+          "kind": "string",
+          "required": false,
+          "about": "One that profile_list has for the model. Defaults to yours, or to the model's own default if you name a model or another profile"
+        },
+        {
+          "name": "on",
+          "kind": "string",
+          "required": false,
+          "about": "A device, a tag such as gpu, or anywhere, which ignores CPU, memory and disk. Defaults to this device. Check device_list first. If the profile isn't signed in there, meh asks the person, and the thread starts once they have"
+        },
+        {
+          "name": "files",
+          "kind": "string[]",
+          "required": false,
+          "about": "Paths of files it needs that aren't in git, such as build output. It gets the path of each, also on another device"
+        }
+      ]
+    },
+    {
+      "name": "device_list",
+      "about": "List devices that could run a subthread, as JSON: load, hardware, and tags, such as gpu if threads can run CUDA or ROCm. null is unknown, and [] is none. Check before starting one, and avoid any that's low.",
+      "arguments": [
+        {
+          "name": "tag",
+          "kind": "string",
+          "required": false,
+          "about": "Only ones with this tag"
+        }
+      ]
+    },
+    {
+      "name": "profile_list",
+      "about": "List profiles a subthread could use: each one's agent, devices, what's left of its limits, models and efforts. Check before starting a subthread with a profile, model or effort other than yours. Avoid one that's out.",
+      "arguments": []
+    },
+    {
+      "name": "thread_send",
+      "about": "Send a message to a thread in this project.",
+      "arguments": [
+        {
+          "name": "thread",
+          "kind": "string",
+          "required": true,
+          "about": "Its name, the start of its ID, or its pull request, such as #482"
+        },
+        {
+          "name": "message",
+          "kind": "string",
+          "required": true,
+          "about": "What to say"
+        },
+        {
+          "name": "files",
+          "kind": "string[]",
+          "required": false,
+          "about": "Paths of files it needs that aren't in git, such as build output. It gets the path of each, also on another device"
+        }
+      ]
+    },
+    {
+      "name": "wait",
+      "about": "Wait for threads, checks, a review, a GitHub run or some time. Returns at once: end your turn, and what happens comes as your next message. Never poll, sleep or watch.",
+      "arguments": [
+        {
+          "name": "on",
+          "kind": "string[]",
+          "required": false,
+          "about": "Names of threads, checks, review, or a link to a GitHub run, commit or pull request. checks are your pull request's, or else your last push's. You hear of each when it's over, and of threads once all are. Leave it out to wait for some time"
+        },
+        {
+          "name": "why",
+          "kind": "string",
+          "required": false,
+          "about": "What you expect by then, in a few words, such as Apple to notarize the app"
+        },
+        {
+          "name": "deadline",
+          "kind": "string",
+          "required": false,
+          "about": "How long at most, such as 30m or 2h. Default 1h, at most a day. A new wait for some time replaces the one before"
+        }
+      ]
+    },
+    {
+      "name": "thread_read",
+      "about": "Read a thread's state, latest messages and changed files. If it runs on another device, its commits come here as a branch.",
+      "arguments": [
+        {
+          "name": "thread",
+          "kind": "string",
+          "required": true,
+          "about": "Its name, the start of its ID, or its pull request, such as #482"
+        },
+        {
+          "name": "limit",
+          "kind": "integer",
+          "required": false,
+          "about": "How many messages. Default 3"
+        },
+        {
+          "name": "at",
+          "kind": "integer",
+          "required": false,
+          "about": "Read around this number from thread_search, not the latest"
+        }
+      ]
+    },
+    {
+      "name": "thread_search",
+      "about": "Find what was said and done before in this project's threads, archived ones too: messages, answers, commands, files and pull requests. Newest first.",
+      "arguments": [
+        {
+          "name": "words",
+          "kind": "string",
+          "required": false,
+          "about": "A few words. Each has to be there, or the start of a longer one"
+        },
+        {
+          "name": "file",
+          "kind": "string",
+          "required": false,
+          "about": "Only threads that changed a file with this in its path. Without words, all of those"
+        }
+      ]
+    },
+    {
+      "name": "thread_list",
+      "about": "List the threads you started, or every open thread in this project.",
+      "arguments": [
+        {
+          "name": "scope",
+          "kind": "enum",
+          "required": false,
+          "about": "Defaults to children, the ones you started",
+          "values": [
+            "children",
+            "project"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "thread_stop",
+      "about": "Stop a thread you started, and all it left running.",
+      "arguments": [
+        {
+          "name": "thread",
+          "kind": "string",
+          "required": true,
+          "about": "Its name, the start of its ID, or its pull request, such as #482"
+        }
+      ]
+    },
+    {
+      "name": "thread_answer",
+      "about": "Answer a question of a thread you started, in place of the person. Only if you know the answer from your task or conversation. Otherwise leave it for them: they were asked too.",
+      "arguments": [
+        {
+          "name": "thread",
+          "kind": "string",
+          "required": true,
+          "about": "Its name, the start of its ID, or its pull request, such as #482"
+        },
+        {
+          "name": "question",
+          "kind": "string",
+          "required": true,
+          "about": "The question's ID, from its news or thread_read"
+        },
+        {
+          "name": "answer",
+          "kind": "string",
+          "required": true,
+          "about": "One of its choices, or your own words"
+        }
+      ]
+    },
+    {
+      "name": "thread_update",
+      "about": "Rename your thread or one below it, or archive one below it that's done and whose work you've taken in. Archive from the bottom up, one at a time.",
+      "arguments": [
+        {
+          "name": "thread",
+          "kind": "string",
+          "required": false,
+          "about": "Its name, or the start of its ID. Yours if you leave it out"
+        },
+        {
+          "name": "title",
+          "kind": "string",
+          "required": false,
+          "about": "A new title, of a few words. Not together with archive"
+        },
+        {
+          "name": "archive",
+          "kind": "boolean",
+          "required": false,
+          "about": "Archive it. Its worktree goes an hour later. Its commits and conversation stay"
+        }
+      ]
+    },
+    {
+      "name": "user_ask",
+      "about": "Ask the person to decide something only they can. They see it once your turn ends, and the answer comes as a message. For a password or key, use user_secret.",
+      "arguments": [
+        {
+          "name": "question",
+          "kind": "string",
+          "required": true,
+          "about": "One short question, in a paragraph of its own. Then what they need to know to answer it, in Markdown. They may read only this, so don't refer to your other text"
+        },
+        {
+          "name": "choices",
+          "kind": "string[]",
+          "required": false,
+          "about": "What they can choose from. Up to 9"
+        },
+        {
+          "name": "pick",
+          "kind": "integer",
+          "required": false,
+          "about": "The choice you'd make, counting from 1"
+        }
+      ]
+    },
+    {
+      "name": "user_secret",
+      "about": "Ask the person for one password or key. They see it once your turn ends, and a message says which file it's in. Never print it: what a command prints is kept.",
+      "arguments": [
+        {
+          "name": "name",
+          "kind": "string",
+          "required": true,
+          "about": "What it's called, such as STRIPE_API_KEY: letters, digits and _"
+        },
+        {
+          "name": "why",
+          "kind": "string",
+          "required": true,
+          "about": "What you need it for, and where they find it. One or two sentences"
+        },
+        {
+          "name": "minutes",
+          "kind": "integer",
+          "required": false,
+          "about": "How long you need it. Defaults to 60, and 1440 at most. Then meh deletes it"
+        }
+      ]
+    },
+    {
+      "name": "user_reply",
+      "about": "Tell the person something mid-turn. Without a reply, your last message is your answer. With one, it's hidden with your other text, so reply with the answer too.",
+      "arguments": [
+        {
+          "name": "message",
+          "kind": "string",
+          "required": true,
+          "about": "What they need to know, in Markdown"
+        }
+      ]
+    },
+    {
+      "name": "user_notify",
+      "about": "Leave a one-line note in the conversation, without waiting for anything.",
+      "arguments": [
+        {
+          "name": "message",
+          "kind": "string",
+          "required": true,
+          "about": "One sentence"
+        }
+      ]
+    },
+    {
+      "name": "html_check",
+      "about": "See a page you wrote before html_show shows it: a picture at its real width and in the app's look, its height, and what went wrong. Only you see it. Never use a server or a browser for that.",
+      "arguments": [
+        {
+          "name": "html",
+          "kind": "string",
+          "required": false,
+          "about": "The page, written the way html_show says"
+        },
+        {
+          "name": "file",
+          "kind": "string",
+          "required": false,
+          "about": "Its path, instead of html, so you write it only once"
+        },
+        {
+          "name": "width",
+          "kind": "integer",
+          "required": false,
+          "about": "Defaults to 700. A phone has 360"
+        },
+        {
+          "name": "theme",
+          "kind": "enum",
+          "required": false,
+          "about": "Defaults to dark. They may use either",
+          "values": [
+            "dark",
+            "light"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "html_show",
+      "about": "Show a page you wrote in the conversation: a diagram, a chart, a mockup, something to try. Use html_check first. Markdown and tables go in your answer.",
+      "arguments": [
+        {
+          "name": "html",
+          "kind": "string",
+          "required": false,
+          "about": "One file with its CSS and scripts inline, since nothing loads from the web. A frame needs srcdoc. It's about 700px wide and as tall as its content, so don't use vh. It already has the app's background, font and margin. For colours that follow the theme, use var(--text), --quiet, --line, --raise-2 (a box), --news, --needs-you, --failed, --open (good), and --series-1 to --series-8"
+        },
+        {
+          "name": "file",
+          "kind": "string",
+          "required": false,
+          "about": "Its path, instead of html, so you write it only once"
+        },
+        {
+          "name": "title",
+          "kind": "string",
+          "required": false,
+          "about": "A few words"
+        }
+      ]
+    },
+    {
+      "name": "image_show",
+      "about": "Show images, and 3D models they can turn, in the conversation: what they asked to see, or a screenshot that proves your work. Images your other tools return are folded away, so show the ones that matter.",
+      "arguments": [
+        {
+          "name": "files",
+          "kind": "string[]",
+          "required": true,
+          "about": "Paths of PNG, JPEG, WebP, GIF or .glb files. A screenshot's path is in the answer of the tool that took it"
+        }
+      ]
+    },
+    {
+      "name": "page_open",
+      "about": "Open a website for the person, in a tab beside the conversation. Run your dev server on $PORT first.",
+      "arguments": [
+        {
+          "name": "url",
+          "kind": "string",
+          "required": true,
+          "about": "A URL, or a port on this device"
+        },
+        {
+          "name": "title",
+          "kind": "string",
+          "required": false,
+          "about": "What the page is, in a few words. The tab's name"
+        }
+      ]
+    },
+    {
+      "name": "panel_list",
+      "about": "List the panels beside the conversation, such as the terminal, live screens and what extensions show",
+      "arguments": []
+    },
+    {
+      "name": "panel_read",
+      "about": "See a panel beside the conversation as the person does. Use it when they say this or here and you can't tell what they mean.",
+      "arguments": [
+        {
+          "name": "panel",
+          "kind": "string",
+          "required": true,
+          "about": "Its name, from panel_list"
+        }
+      ]
+    },
+    {
+      "name": "extension_try",
+      "about": "Put a panel you write beside this thread, for when they want one or an extension for meh. The first call makes a working one to change, and says how. Later ones say what it drew, or what's wrong.",
+      "arguments": [
+        {
+          "name": "folder",
+          "kind": "string",
+          "required": true,
+          "about": "Where it is or will be in this worktree, such as coverage. Its name comes from this: lowercase letters, digits and hyphens"
+        }
+      ]
+    },
+    {
+      "name": "skill_load",
+      "about": "Get a skill before you follow it. Call it when a skill says so, or when a skill, a connector or the person names one you don't have. You get its instructions, and a folder with all its files.",
+      "arguments": [
+        {
+          "name": "skill",
+          "kind": "string",
+          "required": true,
+          "about": "Its whole name, such as sentry:debug-issue, or its connector and address, such as sentry:skill://debug-issue/SKILL.md"
+        }
+      ]
+    },
+    {
+      "name": "skill_list",
+      "about": "Find skills from connectors and repositories, also those turned on since you started. Get one with skill_load.",
+      "arguments": [
+        {
+          "name": "search",
+          "kind": "string",
+          "required": false,
+          "about": "Words in its name or what it's for"
+        },
+        {
+          "name": "cursor",
+          "kind": "string",
+          "required": false,
+          "about": "From the answer before"
+        }
+      ]
+    },
+    {
+      "name": "pr_open",
+      "about": "Push your branch and open a pull request for it. That's how work lands, unless the person or the project says otherwise. It pushes with the person's sign-in, and meh watches it from then on.",
+      "arguments": [
+        {
+          "name": "title",
+          "kind": "string",
+          "required": true,
+          "about": "Title"
+        },
+        {
+          "name": "body",
+          "kind": "string",
+          "required": true,
+          "about": "Description, in Markdown"
+        },
+        {
+          "name": "ready",
+          "kind": "boolean",
+          "required": false,
+          "about": "Ready for review. Without this it's a draft"
+        }
+      ]
+    },
+    {
+      "name": "pr_status",
+      "about": "Read your own pull request's checks, reviews and comments, as meh has them for everybody. For all else on GitHub, use gh if you have it.",
+      "arguments": []
+    }
+  ]
+}

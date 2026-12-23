@@ -61,9 +61,18 @@ test("the pages only have commands that exist", () => {
 });
 
 test("agents' tools are the ones on their page", () => {
-  const listed = [...page("agent-tools").matchAll(/^\| `(\w+)` \|/gm)].map(([, name]) => name);
+  const metadata = JSON.parse(read("docs/tools.json"));
+  const generated = metadata.tools.map((t) => t.name);
   assert.ok(defined.length > 10, `only found ${defined}`);
+  assert.deepEqual(generated.toSorted(), defined.toSorted());
+  const listed = [...page("agent-tools").matchAll(/^### `(\w+)`$/gm)].map(([, name]) => name);
   assert.deepEqual(listed.toSorted(), defined.toSorted());
+  const built = new URL("../dist/docs/agent-tools.md", import.meta.url);
+  if (existsSync(built)) {
+    const md = readFileSync(built, "utf8");
+    const missing = generated.filter((name) => !md.includes(`### \`${name}\``));
+    assert.deepEqual(missing, []);
+  }
 });
 
 test("the code that pages link to is there", () => {

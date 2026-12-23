@@ -640,10 +640,55 @@ mod tests {
     fn the_site_lists_every_tool_and_no_other() {
         let page =
             include_str!("../../../../web/site/src/content/docs/docs/agent-tools.mdx").lines();
-        let named = page.filter_map(|line| line.strip_prefix("| `")?.split_once('`'));
-        let listed: BTreeSet<_> = named.map(|(name, _)| name).collect();
+        let named = page.filter_map(|line| line.strip_prefix("### `")?.strip_suffix('`'));
+        let listed: BTreeSet<_> = named.collect();
         let ours: BTreeSet<_> = TOOLS.iter().map(|tool| tool.name).collect();
         assert_eq!(listed, ours);
+    }
+
+    #[test]
+    fn tool_docs_metadata_matches_definitions() {
+        let argument = |arg: &Argument| {
+            let (kind, values) = match arg.kind {
+                Kind::Text => ("string", None),
+                Kind::OneOf(all) => ("enum", Some(all)),
+                Kind::List => ("string[]", None),
+                Kind::Numbers => ("integer[]", None),
+                Kind::Steps => ("step[]", None),
+                Kind::Number => ("integer", None),
+                Kind::Flag => ("boolean", None),
+            };
+            let mut item = json!({
+                "name": arg.name,
+                "kind": kind,
+                "required": arg.required,
+                "about": arg.about,
+            });
+            if let Some(values) = values {
+                item["values"] = json!(values);
+            }
+            item
+        };
+        let tools: Vec<_> = TOOLS
+            .iter()
+            .map(|tool| {
+                let arguments: Vec<_> = tool.arguments.iter().map(argument).collect();
+                json!({
+                    "name": tool.name,
+                    "about": tool.about,
+                    "arguments": arguments,
+                })
+            })
+            .collect();
+        let mut rendered = serde_json::to_string_pretty(&json!({"tools": tools})).unwrap();
+        rendered.push('\n');
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../web/site/src/docs/tools.json");
+        if std::env::var_os("MEH_WRITE_TYPES").is_some() {
+            std::fs::write(&path, &rendered).unwrap();
+        }
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(saved, rendered, "run mise types after changing agent tools");
     }
 
     #[test]

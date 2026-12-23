@@ -42,8 +42,7 @@ const hasParams = cmd.args.length > 0 || cmd.flags.length > 0;
       {cmd.args.map((arg) => (
         <div>
           <dt>
-            <code>&lt;{arg.name}&gt;</code>
-            {!arg.required && <span>optional</span>}
+            <code>&lt;{arg.name}&gt;</code>{!arg.required && <>{" "}<span>(optional)</span></>}
           </dt>
           <dd>{arg.help || `The ${arg.name} name.`}</dd>
         </div>
@@ -51,8 +50,7 @@ const hasParams = cmd.args.length > 0 || cmd.flags.length > 0;
       {cmd.flags.map((flag) => (
         <div>
           <dt>
-            <code>{flagLabel(flag)}</code>
-            {flag.default && <span>default: {flag.default}</span>}
+            <code>{flagLabel(flag)}</code>{flag.default && <>{" "}<span>(default: {flag.default})</span></>}
           </dt>
           <dd>{flag.help}</dd>
         </div>
