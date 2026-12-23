@@ -77,7 +77,7 @@ pub trait Catalog: Send + Sync {
         true
     }
     fn set_profile(&self, id: ProfileId, harness: Harness, sign_in: SignInSpec);
-    fn expect_sign_in(&self, _: ProfileId, _: Harness, _: Option<PathBuf>) {}
+    fn expect_sign_in(&self, _: ProfileId, _: Harness, _: SignInSpec) {}
     fn forget_keys(&self, _: &BTreeSet<ProfileId>) {}
     fn inspect<'a>(&'a self, harness: Harness, sign_in: &'a SignInSpec) -> Reply<'a, Inspected>;
     fn skills<'a>(&'a self, _: &'a Looks) -> Reply<'a, Vec<Skill>> {

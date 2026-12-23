@@ -28,7 +28,7 @@ use mehd::{
             wall::of_this_system,
         },
     },
-    harness::gets_to_its_models,
+    harness::Described,
     home::Home,
     runner::{client::Runners, everywhere::Everywhere},
     store::Store,
@@ -75,7 +75,9 @@ impl Landlord for Owner {
             thread,
             profile: ProfileId::made_at(1),
             repository: "acme/api".to_owned(),
-            models: gets_to_its_models(self.harness, &self.account, Some(&acme())).unwrap(),
+            models: Described::default()
+                .gets_to_its_models(self.harness, &self.account, Some(&acme()))
+                .unwrap(),
         })
     }
 }

@@ -35,7 +35,8 @@ pub fn read(
             if !is_all_plain(&its) {
                 return odd("said something odd about who's signed in");
             }
-            if its.email.is_none() && its.organization.is_none() && !by.one_a_device {
+            let is_nameless = its.email.is_none() && its.organization.is_none();
+            if is_nameless && !by.one_a_device && !by.in_a_sandbox {
                 return odd("didn't say who's signed in");
             }
             Ok(Some(Account::Subscription {
@@ -54,6 +55,21 @@ pub fn is_who_pays(sign_in: &SignInSpec, found: Option<&Account>) -> bool {
     };
     let lacks_one = expected.organization().is_some();
     found.is_some_and(|found| expected.is(found) && !(lacks_one && found.organization().is_none()))
+}
+
+pub fn may_be_who_pays(sign_in: &SignInSpec, found: Option<&Account>) -> bool {
+    let (Some(expected), Some(found)) = (&sign_in.who, found) else {
+        return found.is_some();
+    };
+    let cant_tell = matches!(
+        found,
+        Account::Subscription {
+            email: None,
+            organization: None,
+            ..
+        }
+    );
+    cant_tell || expected.is_exactly(found)
 }
 
 #[cfg(test)]
@@ -146,5 +162,63 @@ mod tests {
         let (one, other) = (Account::on_device("a"), Account::on_device("b"));
         assert!(!pays(one, Some(other)));
         assert!(is_who_pays(&SignInSpec::default(), None));
+    }
+
+    #[test]
+    fn a_sign_in_for_sandboxes_is_of_the_same_company_or_none() {
+        let of = |company: Option<&str>| Account::Subscription {
+            email: Some("dana@acme.dev".to_owned()),
+            plan: None,
+            organization: company.map(|id| Organization {
+                id: id.to_owned(),
+                name: String::new(),
+            }),
+        };
+        assert!(of(None).is_exactly(&of(None)));
+        assert!(of(Some("o1")).is_exactly(&of(Some("o1"))));
+        for (expected, found) in [
+            (None, Some("o1")),
+            (Some("o1"), None),
+            (Some("o1"), Some("o2")),
+        ] {
+            assert!(
+                !of(expected).is_exactly(&of(found)),
+                "{expected:?} {found:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn in_a_sandbox_what_it_says_may_not_be_somebody_else() {
+        let its = |who: Value| {
+            let by = AdapterSpec {
+                in_a_sandbox: true,
+                ..adapter(false)
+            };
+            read(said(who), &by, false).unwrap()
+        };
+        let expected = its(json!({"signed_in": {"email": "dana@acme.dev",
+            "organization": {"id": "o1"}}}));
+        let sign_in = SignInSpec {
+            who: expected.clone(),
+            ..SignInSpec::default()
+        };
+        let may_pay = |who: Value| may_be_who_pays(&sign_in, its(who).as_ref());
+        for fine in [
+            json!({"signed_in": {}}),
+            json!({"signed_in": {"plan": "Pro"}}),
+            json!({"signed_in": {"email": "Dana@acme.dev", "organization": {"id": "o1"}}}),
+        ] {
+            assert!(may_pay(fine.clone()), "{fine}");
+        }
+        for odd in [
+            Value::Null,
+            json!({"signed_in": {"email": "sam@acme.dev"}}),
+            json!({"signed_in": {"email": "dana@acme.dev"}}),
+            json!({"signed_in": {"organization": {"id": "o1"}}}),
+            json!({"signed_in": {"email": "dana@acme.dev", "organization": {"id": "o2"}}}),
+        ] {
+            assert!(!may_pay(odd.clone()), "{odd}");
+        }
     }
 }

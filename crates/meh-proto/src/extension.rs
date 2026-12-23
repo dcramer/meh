@@ -39,7 +39,7 @@ pub const MANIFEST: &str = "plugin.json";
 pub const CODE: &str = "tools.meh/main.ts";
 pub const TYPES: &str = "tools.meh/meh.d.ts";
 pub const SERVERS: &str = "mcp.json";
-pub const API: u32 = 9;
+pub const API: u32 = 10;
 
 const SINCE_ACCOUNTS: u32 = 2;
 const SINCE_WHO: u32 = 3;
@@ -54,6 +54,7 @@ const SINCE_PLANS_OF_PROVIDERS: u32 = 8;
 pub const SINCE_PI_MESSAGES: u32 = 9;
 const SINCE_NAMED_PROVIDERS: u32 = 9;
 const SINCE_ACCOUNTS_OF_AGENTS: u32 = 9;
+const SINCE_PLANS_IN_SANDBOXES: u32 = 10;
 const OWN: &str = "own:";
 const LONGEST_NAME: usize = 40;
 const LARGEST_NOTE: usize = 1024;
@@ -477,6 +478,10 @@ impl Ours {
         if self.api < SINCE_ACCOUNTS_OF_AGENTS && agent.any(Agent::needs_a_newer_api) {
             let what = "an agent that signs in, or speaks protocol 2,";
             return Err(needs_api(what, SINCE_ACCOUNTS_OF_AGENTS));
+        }
+        let mut agent = self.agent.iter();
+        if self.api < SINCE_PLANS_IN_SANDBOXES && agent.any(Agent::signs_in_for_sandboxes) {
+            return Err(needs_api("for_sandboxes", SINCE_PLANS_IN_SANDBOXES));
         }
         if self.api < SINCE_ADDED_AGENTS && has_an_adapter {
             return Err(needs_api("an agent with an adapter", SINCE_ADDED_AGENTS));
@@ -1016,6 +1021,10 @@ impl Kept {
         }
         let mut agent = ours.agent.iter();
         if api < SINCE_ACCOUNTS_OF_AGENTS && agent.any(Agent::needs_a_newer_api) {
+            return None;
+        }
+        let mut agent = ours.agent.iter();
+        if api < SINCE_PLANS_IN_SANDBOXES && agent.any(Agent::signs_in_for_sandboxes) {
             return None;
         }
         let is_newer = |kind: &Api| !kind.is_known_to(api);

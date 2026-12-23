@@ -3,9 +3,7 @@ mod models;
 mod outside;
 
 use super::*;
-use crate::{
-    harness::gets_to_its_models, open_files::lets_a_mac_open_enough, processes::Environment,
-};
+use crate::{harness::on_device, open_files::lets_a_mac_open_enough, processes::Environment};
 use axum::Router;
 use meh_link::{listen::encrypt, tls::GatewayCertificate};
 use meh_proto::profile::{Account, Harness};
@@ -89,7 +87,7 @@ fn room(of: Harness, account: &Account) -> Lodger {
         thread: ThreadId::made_at(1),
         profile: ProfileId::made_at(2),
         repository: "acme/api".to_owned(),
-        models: gets_to_its_models(of, account, None).unwrap(),
+        models: on_device(of).gets_to_its_models(account, None).unwrap(),
     }
 }
 

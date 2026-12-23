@@ -55,7 +55,7 @@ const connect = async ({ name, command, args, environment }) => {
 
 const whoIs = () => {
   if (at.pays?.with !== 'sign_in') return null;
-  const kept = join(at.keeps_in, 'auth.json');
+  const kept = join(at.pays.kept_in ?? at.keeps_in, 'auth.json');
   return existsSync(kept) ? { signed_in: JSON.parse(readFileSync(kept, 'utf8')) } : null;
 };
 const PLANS = { id: 'acme-1', name: 'Acme 1', efforts: [] };

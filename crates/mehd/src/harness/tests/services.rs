@@ -1,4 +1,4 @@
-use crate::harness::{gets_to_its_models, model_service::*};
+use crate::harness::{Described, model_service::*};
 use axum::http::Method;
 use meh_proto::{
     extension::{Api, Provider},
@@ -8,7 +8,7 @@ use meh_proto::{
 use serde_json::json;
 
 fn takes(of: Harness, method: Method, asked: &str) -> bool {
-    let its = gets_to_its_models(of, &Account::key("sk-1234"), None);
+    let its = Described::default().gets_to_its_models(of, &Account::key("sk-1234"), None);
     let Some(GetsToItsModels::ThroughMeh { service, .. }) = its else {
         panic!("meh handles a key for {of:?}");
     };
@@ -33,7 +33,7 @@ fn a_provider_is_only_asked_for_answers_and_where_it_says() {
         (Harness::ClaudeCode, "/api", "/v1/messages"),
         (Harness::Codex, "/api/v1", "/responses"),
     ] {
-        let its = gets_to_its_models(of, &account, Some(&provider));
+        let its = Described::default().gets_to_its_models(of, &account, Some(&provider));
         let Some(GetsToItsModels::ThroughMeh { service, .. }) = its else {
             panic!("meh handles a provider's key for {of:?}");
         };
@@ -42,7 +42,11 @@ fn a_provider_is_only_asked_for_answers_and_where_it_says() {
         assert!(takes(&format!("{at}{path}")));
         assert!(!takes("/api/v1/keys") && !takes("/api/v1/models"));
     }
-    assert!(gets_to_its_models(Harness::Codex, &account, None).is_none());
+    assert!(
+        Described::default()
+            .gets_to_its_models(Harness::Codex, &account, None)
+            .is_none()
+    );
 }
 
 #[test]
@@ -61,7 +65,7 @@ fn an_added_agent_reaches_each_api_its_provider_has_on_one_host() {
     let provider: Provider = serde_json::from_value(its).unwrap();
     let account = Account::at_provider("acme", KeyId::made_at(1), "sk-1234");
     let added = Harness::added("acme-agent").unwrap();
-    let its = gets_to_its_models(added, &account, Some(&provider));
+    let its = Described::default().gets_to_its_models(added, &account, Some(&provider));
     let Some(GetsToItsModels::ThroughMeh { service, .. }) = its else {
         panic!("meh handles it");
     };
@@ -147,11 +151,19 @@ fn meh_never_handles_a_claude_subscription() {
         plan: None,
         organization: None,
     };
-    let its = gets_to_its_models(Harness::ClaudeCode, &person, None);
+    let its = Described::default().gets_to_its_models(Harness::ClaudeCode, &person, None);
     assert!(matches!(its, Some(GetsToItsModels::Itself { .. })));
-    assert!(gets_to_its_models(Harness::Codex, &person, None).is_none());
+    assert!(
+        Described::default()
+            .gets_to_its_models(Harness::Codex, &person, None)
+            .is_none()
+    );
     let there = Account::on_device("bedrock");
-    assert!(gets_to_its_models(Harness::ClaudeCode, &there, None).is_none());
+    assert!(
+        Described::default()
+            .gets_to_its_models(Harness::ClaudeCode, &there, None)
+            .is_none()
+    );
 }
 
 #[test]
@@ -174,7 +186,7 @@ fn the_apps_and_the_device_agree_on_which_accounts_can_be_in_a_sandbox() {
     let added = Harness::added("acme-agent").unwrap();
     for of in Harness::IN_MEH.into_iter().chain([added]) {
         for account in &accounts {
-            let says = match gets_to_its_models(of, account, Some(&provider)) {
+            let says = match Described::default().gets_to_its_models(of, account, Some(&provider)) {
                 Some(GetsToItsModels::Itself { .. }) => InASandbox::SignsInApart,
                 Some(GetsToItsModels::ThroughMeh { .. }) => InASandbox::ThroughMeh,
                 None => InASandbox::CantRun,

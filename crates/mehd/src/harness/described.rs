@@ -1,6 +1,9 @@
-use super::{Accounts, NATIVE, adapted};
+use super::{Accounts, NATIVE, adapted, has_an_adapter, model_service::GetsToItsModels, on_device};
 use meh_link::release::Version;
-use meh_proto::{extension::Agent, profile::Harness};
+use meh_proto::{
+    extension::{Agent, Provider},
+    profile::{Account, Harness},
+};
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -15,6 +18,23 @@ impl Described {
         match NATIVE.iter().find(|its| its.of == of) {
             Some(its) => (its.accounts)(),
             None => Box::new(adapted::Accounts(of, self.0.get(&of).cloned())),
+        }
+    }
+
+    pub fn gets_to_its_models(
+        &self,
+        of: Harness,
+        account: &Account,
+        provider: Option<&Provider>,
+    ) -> Option<GetsToItsModels> {
+        let its = self.0.get(&of).filter(|_| has_an_adapter(of));
+        let file = its.and_then(Agent::file_for_sandboxes);
+        match (account, file) {
+            (Account::Subscription { .. }, Some(file)) => Some(GetsToItsModels::Itself {
+                file: file.to_owned(),
+                told_in: None,
+            }),
+            _ => on_device(of).gets_to_its_models(account, provider),
         }
     }
 

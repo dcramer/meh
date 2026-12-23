@@ -831,6 +831,7 @@ mod tests {
                 }),
                 as_it_is: true,
                 on_plan: true,
+                kept_in: None,
             },
             folder: PathBuf::from("/work/tree"),
             title: Some("Fix bug".to_owned()),
@@ -1126,6 +1127,7 @@ mod tests {
                         home: Some(PathBuf::from("/acc")),
                         settings_from: None,
                         who: None,
+                        kept_in: None,
                         api_key: Some("k".to_owned()),
                         plan: Some(PlanSpec {
                             name: "p".to_owned(),

@@ -6,6 +6,7 @@ use meh_link::{
         order::{self, Order},
         profiles::Began,
     },
+    habitat::HabitatKind,
     pairing::Bytes,
     shared::{Profile, State},
 };
@@ -14,7 +15,7 @@ use meh_proto::{
     event::{EventKind, ModelChoice, TurnEnd},
     extension::{Kept, Package},
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
-    profile::{Account, Harness},
+    profile::{Account, Harness, Organization},
     thread::Summary,
 };
 use mehd::{
@@ -33,7 +34,7 @@ use serde_json::json;
 use std::{
     collections::BTreeMap,
     fs::Permissions,
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::{MetadataExt, PermissionsExt},
     path::PathBuf,
     sync::{
         Arc,
@@ -63,7 +64,7 @@ fn its_extension() -> Package {
 }
 
 fn extension_with(one_a_device: bool) -> Package {
-    let agent = json!({
+    let mut agent = json!({
         "protocol": 2, "command": "node", "args": ["${PLUGIN_ROOT}/adapter.mjs"],
         "version": "1.2.0",
         "get": {"linux-x64": {"url": "https://acme.dev/it.tar.gz", "sha256": "0".repeat(64),
@@ -75,7 +76,10 @@ fn extension_with(one_a_device: bool) -> Package {
             "leaves": ["auth.json"], "one_a_device": one_a_device,
         },
     });
-    let its = json!({"api": 9, "name": "Acme", "agent": agent});
+    if !one_a_device {
+        agent["signs_in"]["for_sandboxes"] = json!("auth.json");
+    }
+    let its = json!({"api": 10, "name": "Acme", "agent": agent});
     let manifest = json!({"name": ACME, "extensions": {"tools.meh": its}});
     let mut package = Package::new(manifest.to_string(), "");
     let adapter = include_str!("agent.mjs").into();
@@ -85,6 +89,7 @@ fn extension_with(one_a_device: bool) -> Package {
 
 struct Device {
     folder: meh_testing::Folder,
+    agents: Arc<Agents>,
     desk: Desk,
     runners: Arc<Runners>,
     session: Session,
@@ -123,19 +128,29 @@ impl Device {
         let store = Store::open(&folder.join("threads.db")).unwrap();
         let worker = Worker::start(store, agents.clone(), runtime.clone()).unwrap();
         let (own, user) = (DeviceId::made_at(1), folder.join("user"));
-        let desk = Desk::new(own, home, user, worker, agents, runtime).unwrap();
+        let desk = Desk::new(own, home, user, worker, agents.clone(), runtime).unwrap();
         tools.connect(desk.clone());
         runners.attach_all(false).await.unwrap();
         runners.begin_all(BTreeMap::new(), BTreeMap::new()).await;
         let (session, reports) = desk.open(None).await;
         Self {
             folder,
+            agents,
             desk,
             runners,
             session,
             reports: Mutex::new(reports),
             profile: ProfileId::made_at(1),
         }
+    }
+
+    async fn restarts(&mut self) {
+        let (home, worker) = (self.desk.home().clone(), self.desk.worker().clone());
+        let (own, user) = (self.desk.own(), self.folder.join("user"));
+        let (agents, runtime) = (self.agents.clone(), self.runners.runtime());
+        self.desk = Desk::new(own, home, user, worker, agents, runtime).unwrap();
+        let (session, reports) = self.desk.open(None).await;
+        (self.session, self.reports) = (session, Mutex::new(reports));
     }
 
     async fn asks<T: DeserializeOwned>(&self, id: u64, what: order::What) -> Result<T, String> {
@@ -186,11 +201,20 @@ impl Device {
     }
 
     async fn begins_for(&self, id: u64, profile: ProfileId) -> Result<Began, String> {
+        self.begins_in(id, profile, None).await
+    }
+
+    async fn begins_in(
+        &self,
+        id: u64,
+        profile: ProfileId,
+        habitat: Option<HabitatKind>,
+    ) -> Result<Began, String> {
         let begin = BeginAgentSignIn {
             id,
             harness: acme(),
             profile,
-            habitat: None,
+            habitat,
             mark: None,
         };
         let command = begin.into();
@@ -360,4 +384,88 @@ async fn only_one_signs_in_at_a_time_if_a_device_has_one_account() {
     let began = meh_testing::until(begins, Result::is_ok).await;
     assert_eq!(began, Ok(Began::Opened), "nobody has to ask who it was");
     assert!(device.who(4).await.is_err(), "that one is let go of");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_for_sandboxes_is_kept_only_if_its_the_profiles() {
+    let device = Device::new().await;
+    let dana = Account::Subscription {
+        email: Some("dana@acme.dev".to_owned()),
+        plan: Some("Pro".to_owned()),
+        organization: None,
+    };
+    device.knows(Some(dana.clone())).await;
+    let all = Home(device.folder.join("meh")).sign_ins_of_sandboxes();
+    let kept = all.join(device.profile.to_string());
+    let signs_in = async |id: u64, says: &str| {
+        let sandbox = Some(HabitatKind::Sandbox);
+        let began = device.begins_in(id, device.profile, sandbox).await;
+        assert_eq!(began, Ok(Began::Opened));
+        device.types(id, says).await
+    };
+    let is_ready = || {
+        let habitats = device.desk.info().habitats;
+        habitats.signed_in_for_sandboxes.contains(&device.profile)
+    };
+    let refused = signs_in(2, "sam").await.unwrap_err();
+    assert_eq!(refused, "that isn't the account it had");
+    assert!(!kept.exists() && !is_ready());
+
+    std::fs::create_dir_all(&kept).unwrap();
+    std::fs::write(kept.join("before-an-update.json"), "old").unwrap();
+    let found = signs_in(3, "dana").await.unwrap().unwrap();
+    assert_eq!(found.account, dana);
+    let left = std::fs::read_dir(&kept).unwrap();
+    let left: Vec<_> = left.map(|its| its.unwrap().file_name()).collect();
+    assert_eq!(left, ["auth.json"]);
+    assert!(is_ready());
+    let all = std::fs::read_dir(&all).unwrap().count();
+    assert_eq!(all, 1, "where they signed in is gone");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_for_sandboxes_survives_a_restart_but_not_another_company() {
+    let mut device = Device::new().await;
+    let danas = |company: Option<&str>| Account::Subscription {
+        email: Some("dana@acme.dev".to_owned()),
+        plan: Some("Pro".to_owned()),
+        organization: company.map(|id| Organization {
+            id: id.to_owned(),
+            name: "Acme".to_owned(),
+        }),
+    };
+    device.knows(Some(danas(None))).await;
+    let all = Home(device.folder.join("meh")).sign_ins_of_sandboxes();
+    let kept = all.join(device.profile.to_string()).join("auth.json");
+    for (id, was_checking) in [(2, false), (3, true)] {
+        let sandbox = Some(HabitatKind::Sandbox);
+        let began = device.begins_in(id, device.profile, sandbox).await;
+        assert_eq!(began, Ok(Began::Opened));
+        device.enters(id, "dana").await;
+        let runtime = device.runners.runtime();
+        let terminal = terminal_of_sign_in(id);
+        let succeeded = async || runtime.has_terminal_succeeded(&terminal);
+        meh_testing::until(succeeded, |it| *it).await;
+        if was_checking {
+            let worker = device.desk.worker();
+            let mut saved: serde_json::Value = worker.setting("signing_in").unwrap();
+            let last = saved.as_array_mut().unwrap().last_mut().unwrap();
+            last["is"] = json!("checking");
+            worker.set_setting("signing_in", &saved).unwrap();
+        }
+        device.restarts().await;
+        device.desk.look_for_accounts().await;
+        assert!(!kept.exists());
+        device.knows(Some(danas(None))).await;
+        let found = device.who(id).await.unwrap().unwrap();
+        assert_eq!(found.account, danas(None));
+        assert!(kept.exists());
+
+        let folder = || std::fs::metadata(kept.parent().unwrap()).unwrap().ino();
+        let shown_to_sandboxes = folder();
+        device.knows(Some(danas(Some("o1")))).await;
+        assert!(!kept.exists(), "it may be another plan's");
+        assert_eq!(folder(), shown_to_sandboxes, "an open one sees the next");
+        device.knows(Some(danas(None))).await;
+    }
 }

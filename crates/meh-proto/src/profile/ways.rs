@@ -102,6 +102,7 @@ fn paste(asked_for_with: &str) -> Ends {
 impl Ways {
     pub(crate) fn said(
         site: Option<Site>,
+        signs_in_apart: bool,
         there: impl IntoIterator<Item = (String, String, bool)>,
     ) -> Self {
         let there = there.into_iter();
@@ -110,6 +111,7 @@ impl Ways {
             signs_in_with: site.iter().map(|_| PaidBy::Subscription).collect(),
             has_accounts_on_devices: site.is_some(),
             set_up_there: there.collect(),
+            signs_in_apart,
             site,
             ..Self::default()
         }

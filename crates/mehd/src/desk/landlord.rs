@@ -8,7 +8,7 @@ use crate::{
             door::{Keeper, Lodger, Refused},
         },
     },
-    harness::{gets_to_its_models, model_service::GetsToItsModels},
+    harness::model_service::GetsToItsModels,
     internet,
     way::Way,
     words::say,
@@ -29,7 +29,10 @@ impl Desk {
         let held = self.0.held.lock().unwrap();
         let profile = held.state.profile(id)?;
         let provider = provider_of(&held.state, &profile.account);
-        gets_to_its_models(profile.harness, &profile.account, provider.as_ref()).ok_or_else(|| {
+        let described = &held.described;
+        let its =
+            described.gets_to_its_models(profile.harness, &profile.account, provider.as_ref());
+        its.ok_or_else(|| {
             let agent = profile.harness.name();
             format!("{agent} can't work in a sandbox yet with this account")
         })

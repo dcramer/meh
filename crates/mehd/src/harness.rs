@@ -8,11 +8,7 @@ pub use meh_harness::{
     SignOfASignIn, Source, model_service, servers,
 };
 use meh_harness::{DoorSpec, Native, Program, Shop, SidecarSpec};
-use meh_proto::{
-    extension::Provider,
-    profile::{Account, Harness},
-};
-use model_service::GetsToItsModels;
+use meh_proto::profile::Harness;
 use std::{collections::BTreeMap, sync::Arc};
 
 const NATIVE: [Native; 3] = [meh_claude::AGENT, meh_codex::AGENT, meh_antigravity::AGENT];
@@ -32,14 +28,6 @@ pub fn on_device(of: Harness) -> Box<dyn OnDevice> {
 
 pub fn has_an_adapter(of: Harness) -> bool {
     NATIVE.iter().all(|its| its.of != of)
-}
-
-pub fn gets_to_its_models(
-    of: Harness,
-    account: &Account,
-    provider: Option<&Provider>,
-) -> Option<GetsToItsModels> {
-    on_device(of).gets_to_its_models(account, provider)
 }
 
 pub struct ProbesSet {

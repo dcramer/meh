@@ -2,8 +2,8 @@ use super::{Desk, Held};
 use crate::{
     adapter::sessions::{self, Search},
     harness::{
-        AlsoTakes, SignOfASignIn, gets_to_its_models, has_an_adapter,
-        model_service::GetsToItsModels, on_device, one_that_takes,
+        AlsoTakes, SignOfASignIn, has_an_adapter, model_service::GetsToItsModels, on_device,
+        one_that_takes,
     },
     log_error, repository,
     runner::{Cloud, ProviderSpec, SignInSpec, says_its_session},
@@ -132,7 +132,7 @@ fn at_its_provider(state: &State, profile: &Profile) -> Option<ProviderSpec> {
             ..ProviderSpec::default()
         });
     }
-    let its = gets_to_its_models(profile.harness, account, Some(&provider))?;
+    let its = on_device(profile.harness).gets_to_its_models(account, Some(&provider))?;
     let GetsToItsModels::ThroughMeh { service, .. } = its else {
         return None;
     };
@@ -598,9 +598,13 @@ impl Desk {
                     false => profiles.insert(*id),
                 };
             } else if profile.account.is_signed_in_on_each_device() {
-                let home = Place::usual(profile.harness, &self.0.home.accounts()).folder;
+                let sign_in = SignInSpec {
+                    home: Place::usual(profile.harness, &self.0.home.accounts()).folder,
+                    who: Some(profile.account.clone()),
+                    ..SignInSpec::default()
+                };
                 let catalog = &self.0.catalog;
-                catalog.expect_sign_in(*id, profile.harness, home);
+                catalog.expect_sign_in(*id, profile.harness, sign_in);
             }
         }
         let organizations = organizations_missing(held);

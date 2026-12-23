@@ -107,6 +107,10 @@ enum Wake {
     ReadAgain,
 }
 
+async fn is_given_up(mut wakes: broadcast::Receiver<Wake>) {
+    while !matches!(wakes.recv().await, Err(RecvError::Closed)) {}
+}
+
 type Going<T> = std::result::Result<T, Stop>;
 
 enum Stop {
@@ -579,7 +583,11 @@ impl Ours {
 
     async fn who_signed_in(&mut self, id: u64) -> Going<Option<FoundAccount>> {
         loop {
-            match self.asks(WhoSignedIn { id }, WITHOUT_A_NEW_STAGE).await {
+            let found = tokio::select! {
+                found = self.asks(WhoSignedIn { id }, WITHOUT_A_NEW_STAGE) => found,
+                () = is_given_up(self.wakes.resubscribe()) => return Err(Stop::IsntOurs),
+            };
+            match found {
                 Err(error) if error.is_off() => self.is_back().await?,
                 found => return Ok(found?),
             }

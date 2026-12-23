@@ -3,7 +3,7 @@ use super::{
     door::Door,
     limits,
     protocol::{self as wire, Can, Ended, Said},
-    who::{self, is_who_pays},
+    who::{self, is_who_pays, may_be_who_pays},
 };
 use crate::{
     adapter::{Output, Reply, Work},
@@ -348,7 +348,11 @@ impl Paid {
         };
         let found = who::read(said, &self.adapter, sign_in.as_it_is);
         let found = found.map_err(NoStart::Because)?;
-        match is_who_pays(sign_in, found.as_ref()) {
+        let pays = match self.adapter.in_a_sandbox {
+            true => may_be_who_pays,
+            false => is_who_pays,
+        };
+        match pays(sign_in, found.as_ref()) {
             true => Ok(()),
             false => Err(NoStart::NotSignedIn),
         }

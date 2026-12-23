@@ -100,9 +100,8 @@ impl Agents {
         }
     }
 
-    fn waits_for_a_sign_in(&self, id: ProfileId) -> Option<Harness> {
-        let signed_out = self.signed_out.lock().unwrap();
-        signed_out.get(&id).map(|(harness, _)| *harness)
+    fn waits_for_a_sign_in(&self, id: ProfileId) -> Option<(Harness, SignInSpec)> {
+        self.signed_out.lock().unwrap().get(&id).cloned()
     }
 
     fn profile(&self, id: ProfileId) -> Result<(Harness, SignInSpec), String> {
@@ -118,11 +117,15 @@ impl Agents {
         if !self.runtime.has_room(thread)? {
             return Ok(None);
         }
-        let on_its_plan = SignInSpec {
-            on_plan: true,
-            ..SignInSpec::default()
+        let on_its_plan = |(of, its): (Harness, SignInSpec)| {
+            let its = SignInSpec {
+                on_plan: true,
+                who: its.who,
+                ..SignInSpec::default()
+            };
+            (of, its)
         };
-        let waits = self.waits_for_a_sign_in(id).map(|of| (of, on_its_plan));
+        let waits = self.waits_for_a_sign_in(id).map(on_its_plan);
         let its = waits.map_or_else(|| self.profile(id), Ok)?;
         Ok((!its.1.is_lent()).then_some(its))
     }
@@ -387,11 +390,7 @@ impl Catalog for Agents {
         self.profiles.lock().unwrap().insert(id, (harness, sign_in));
     }
 
-    fn expect_sign_in(&self, id: ProfileId, harness: Harness, home: Option<PathBuf>) {
-        let sign_in = SignInSpec {
-            home,
-            ..SignInSpec::default()
-        };
+    fn expect_sign_in(&self, id: ProfileId, harness: Harness, sign_in: SignInSpec) {
         let mut signed_out = self.signed_out.lock().unwrap();
         signed_out.insert(id, (harness, sign_in));
     }
@@ -438,7 +437,7 @@ impl Catalog for Agents {
             let agent = harness.short_name();
             return format!("Sign in to {agent} on {device} for sandboxes");
         }
-        if let Some(harness) = self.waits_for_a_sign_in(profile) {
+        if let Some((harness, _)) = self.waits_for_a_sign_in(profile) {
             return format!("Sign in to {} on {device}", harness.short_name());
         }
         let Ok((harness, sign_in)) = self.profile(profile) else {

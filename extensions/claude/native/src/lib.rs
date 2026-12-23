@@ -146,8 +146,8 @@ impl meh_harness::OnDevice for OnDevice {
     ) -> Option<GetsToItsModels> {
         match account {
             Account::Subscription { .. } => Some(GetsToItsModels::Itself {
-                kept_where: KEEPS_ITS_SIGN_IN_IN,
-                file: ITS_SIGN_IN,
+                file: ITS_SIGN_IN.to_owned(),
+                told_in: Some(KEEPS_ITS_SIGN_IN_IN),
             }),
             Account::ApiKey { .. } => Some(GetsToItsModels::ThroughMeh {
                 service: ModelService::of_its_maker(

@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     extension::{Kept, Package},
-    profile::{Account, Harness},
+    profile::{Account, Harness, InASandbox},
 };
 use serde_json::{Value, json};
 
@@ -35,7 +35,7 @@ fn with(at: &str, its: Value) -> Result<(), String> {
         Value::Null => drop(within.remove(name)),
         its => drop(within.insert(name.to_owned(), its)),
     }
-    package(9, &agent).is_all_known()
+    package(10, &agent).is_all_known()
 }
 
 #[test]
@@ -237,4 +237,38 @@ fn no_site_of_ours_can_be_given_as_someone_elses() {
         let is_everyones = host == "accounts.google.com";
         assert_ne!(is_one_of_ours(&host), is_everyones, "{host}");
     }
+}
+
+#[test]
+fn a_plan_works_in_a_sandbox_if_its_sign_in_is_one_file() {
+    let person = Account::Subscription {
+        email: Some("dana@acme.dev".into()),
+        plan: None,
+        organization: None,
+    };
+    let in_a_sandbox = |package: &Package| {
+        let kept = Kept::without_files(package).with_files_of(package);
+        let ways = kept.agent_with_an_adapter().unwrap().ways();
+        ways.in_a_sandbox(&person)
+    };
+    let without = package(9, &agent());
+    assert_eq!(in_a_sandbox(&without), InASandbox::CantRun);
+    let mut its = agent();
+    its["signs_in"]["for_sandboxes"] = json!("auth.json");
+    let acme = package(10, &its);
+    assert_eq!(acme.is_all_known(), Ok(()));
+    assert_eq!(in_a_sandbox(&acme), InASandbox::SignsInApart);
+    let refused = package(9, &its).is_all_known().unwrap_err();
+    assert!(refused.contains(r#""api": 10"#), "{refused}");
+    let kept = Kept::without_files(&acme).with_files_of(&acme);
+    assert_eq!(kept.as_known_to(9), None);
+
+    for odd in ["", ".", "..", "a/auth.json", "/auth.json", "../auth.json"] {
+        assert!(
+            with("/signs_in/for_sandboxes", json!(odd)).is_err(),
+            "{odd}"
+        );
+    }
+    its["signs_in"]["one_a_device"] = json!(true);
+    assert!(package(10, &its).is_all_known().is_err());
 }

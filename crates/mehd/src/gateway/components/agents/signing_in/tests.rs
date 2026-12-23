@@ -424,6 +424,23 @@ async fn ends(gateway: &Gateway, caller: Caller, profile: ProfileId, run: u64) {
 }
 
 #[tokio::test]
+async fn one_thats_cancelled_while_its_checked_is_given_up_on_the_device() {
+    let mut office = Office::new();
+    let gateway = office.bench.gateway.clone();
+    let id = ProfileId::made_at(1);
+    let one = office.is_opened(id).await;
+    office.types_the_code(&one, id).await;
+    office.says(&one, 0, "");
+    let late = office.atlas.is_asked(asks_who).await;
+    let run = gateway.index().agent_sign_ins[&id].run;
+    ends(&gateway, office.caller(), id, run).await;
+    office.atlas.is_asked(closes(&one)).await;
+    office.answers(late, &Some(found("dana@acme.dev")));
+    office.fails(id, ENDED).await;
+    assert!(office.profiles().is_empty());
+}
+
+#[tokio::test]
 async fn another_app_joins_a_sign_in_and_starting_over_replaces_it() {
     let mut office = Office::new();
     let mut other = Worker::joins(&office.bench.gateway, 3);

@@ -36,8 +36,8 @@ use mehd::{
         },
     },
     harness::{
+        Described,
         adapted::{Probing, protocol::Choice},
-        gets_to_its_models,
     },
     home::Home,
     internet::Internet,
@@ -242,7 +242,8 @@ impl Landlord for Owner {
         });
         let provider: Provider = serde_json::from_value(its).unwrap();
         let account = Account::at_provider("acme", KeyId::made_at(1), REAL);
-        let models = gets_to_its_models(small_agent(), &account, Some(&provider));
+        let models =
+            Described::default().gets_to_its_models(small_agent(), &account, Some(&provider));
         Ok(Lodger {
             port: None,
             thread,

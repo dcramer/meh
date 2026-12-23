@@ -11,6 +11,7 @@ mod who;
 
 use super::{LiveEnv, LiveStart};
 use crate::{
+    habitat::sandbox::away_from_the_keychain,
     internet::Internet,
     ports::Block,
     process::{Process, pipes},
@@ -83,7 +84,9 @@ fn pays(sign_in: &SignInSpec, adapter: &AdapterSpec) -> Option<Pays> {
             way: None,
             on_a_plan: sign_in.on_plan,
         },
-        (false, _) => Pays::SignIn,
+        (false, _) => Pays::SignIn {
+            kept_in: sign_in.kept_in.clone(),
+        },
     })
 }
 
@@ -227,6 +230,18 @@ pub async fn speaks(
     }
 }
 
+fn away(adapter: &AdapterSpec) -> Result<AdapterSpec, String> {
+    let command = adapter.command.display().to_string();
+    let all = [command].into_iter().chain(adapter.args.iter().cloned());
+    let mut all = away_from_the_keychain(all.collect()).into_iter();
+    let command = all.next().ok_or("its adapter has no command")?;
+    Ok(AdapterSpec {
+        command: command.into(),
+        args: all.collect(),
+        ..adapter.clone()
+    })
+}
+
 pub struct Probing {
     pub probe: Probe,
     process: Process,
@@ -243,6 +258,9 @@ impl Probing {
         environment: &Environment,
     ) -> Result<Self, String> {
         let folder = std::env::temp_dir();
+        let looks_at_one = sign_in.is_some_and(|its| its.kept_in.is_some());
+        let apart = looks_at_one.then(|| away(adapter)).transpose()?;
+        let adapter = apart.as_ref().unwrap_or(adapter);
         let provider = sign_in.and_then(|its| its.provider.as_ref());
         let its = runs(adapter, provider, internet, "probe", &folder, environment).await?;
         let open = Open {

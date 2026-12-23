@@ -92,7 +92,10 @@ impl fmt::Debug for Provider {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "with", rename_all = "snake_case")]
 pub enum Pays {
-    SignIn,
+    SignIn {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kept_in: Option<PathBuf>,
+    },
     AsItIs {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         way: Option<String>,

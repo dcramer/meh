@@ -310,6 +310,11 @@ impl Account {
             _ => self == other,
         }
     }
+
+    pub fn is_exactly(&self, other: &Self) -> bool {
+        let id = |its: &Self| its.organization().map(|its| its.id.clone());
+        self.is(other) && id(self) == id(other)
+    }
 }
 
 fn end_of(key: &str) -> String {

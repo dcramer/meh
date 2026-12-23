@@ -66,6 +66,12 @@ fn said(error: io::Error) -> String {
     error.to_string()
 }
 
+struct OwnSignIn {
+    folder: PathBuf,
+    file: String,
+    told_in: Option<&'static str>,
+}
+
 impl InRoom {
     pub fn new(grounds: Arc<Grounds>, thread: ThreadId, its: Lodging, work: PathBuf) -> Self {
         Self {
@@ -113,13 +119,21 @@ impl InRoom {
         self.opened.lock().unwrap().take();
     }
 
-    fn own_sign_in(&self, opened: &Opened) -> Option<(&'static str, PathBuf)> {
-        let lodger = opened.door.lodger();
-        let GetsToItsModels::Itself { kept_where, .. } = &lodger.models else {
-            return None;
+    fn own_sign_in(&self, opened: &Opened) -> Result<Option<OwnSignIn>, String> {
+        let at_first = &opened.door.lodger().models;
+        if !matches!(at_first, GetsToItsModels::Itself { .. }) {
+            return Ok(None);
+        }
+        let now = self.grounds.landlord.lodger(self.thread)?;
+        let GetsToItsModels::Itself { file, told_in } = now.models else {
+            return Ok(None);
         };
         let all = self.grounds.home.sign_ins_of_sandboxes();
-        Some((kept_where, all.join(lodger.profile.to_string())))
+        Ok(Some(OwnSignIn {
+            folder: all.join(now.profile.to_string()),
+            file,
+            told_in,
+        }))
     }
 
     fn environment(&self, opened: &Opened) -> Environment {
@@ -161,7 +175,7 @@ impl InRoom {
     fn behind(&self, opened: &Opened) -> io::Result<Behind> {
         fs::create_dir_all(self.grounds.home.files().of(self.thread))?;
         let mut writes = vec![];
-        if let Some((_, folder)) = self.own_sign_in(opened) {
+        if let Ok(Some(OwnSignIn { folder, .. })) = self.own_sign_in(opened) {
             fs::create_dir_all(&folder)?;
             fs::set_permissions(&folder, fs::Permissions::from_mode(ONLY_YOU))?;
             writes.push(folder);
@@ -244,10 +258,12 @@ impl InRoom {
         let headers = spec.sign_in.provider.as_ref();
         let headers = headers.map(|its| its.headers.clone()).unwrap_or_default();
         spec.told = opened.door.tells(models.as_deref(), &headers);
-        if let Some((name, folder)) = self.own_sign_in(&opened) {
-            let folder = folder.display().to_string();
+        let own = self.own_sign_in(&opened)?;
+        if let Some((name, own)) = own.as_ref().and_then(|own| Some((own.told_in?, own))) {
+            let folder = own.folder.display().to_string();
             spec.told.environment.insert(name.to_owned(), folder);
         }
+        let kept_in = own.and_then(|own| own.told_in.is_none().then_some(own.folder));
         if let Some(name) = on_device(spec.harness).temporary_variable() {
             let folder = self.grounds.wall.temporary(&self.room);
             let folder = folder.display().to_string();
@@ -273,7 +289,8 @@ impl InRoom {
             as_it_is: false,
             on_plan: spec.sign_in.on_plan,
             settings_from: None,
-            who: None,
+            who: spec.sign_in.who.filter(|_| kept_in.is_some()),
+            kept_in,
         };
         Ok(spec)
     }
@@ -331,14 +348,11 @@ impl ItsRoom for InRoom {
         let Ok(opened) = self.door() else {
             return true;
         };
-        let GetsToItsModels::Itself { file, .. } = &opened.door.lodger().models else {
+        let Ok(Some(own)) = self.own_sign_in(&opened) else {
             return true;
         };
-        let its = self.own_sign_in(&opened);
-        its.is_some_and(|(_, folder)| {
-            let kept = folder.join(file).symlink_metadata();
-            kept.is_ok_and(|kept| kept.is_file())
-        })
+        let kept = own.folder.join(own.file).symlink_metadata();
+        kept.is_ok_and(|kept| kept.is_file())
     }
 
     fn fits(self: Arc<Self>, spec: StartSession) -> Reply<'static, StartSession> {

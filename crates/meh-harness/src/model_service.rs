@@ -163,8 +163,8 @@ impl Told {
 #[derive(Clone)]
 pub enum GetsToItsModels {
     Itself {
-        kept_where: &'static str,
-        file: &'static str,
+        file: String,
+        told_in: Option<&'static str>,
     },
     ThroughMeh {
         service: ModelService,

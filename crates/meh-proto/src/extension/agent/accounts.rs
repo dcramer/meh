@@ -78,6 +78,8 @@ pub struct SignsIn {
     pub leaves: Vec<String>,
     #[serde(default)]
     pub one_a_device: bool,
+    #[serde(default, deserialize_with = "super::given")]
+    pub for_sandboxes: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -239,9 +241,18 @@ impl SignsIn {
         if !self.leaves.iter().all(|path| is_a_path(path)) || self.leaves.len() > MOST {
             return Err("leaves has files in its folder, such as auth.json".to_owned());
         }
-        match self.leaves.is_empty() || self.has_a_folder() {
+        if !self.leaves.is_empty() && !self.has_a_folder() {
+            return Err("leaves is only for a folder that meh gives it".to_owned());
+        }
+        let Some(file) = &self.for_sandboxes else {
+            return Ok(());
+        };
+        if !is_a_path(file) || file.contains('/') {
+            return Err("for_sandboxes is one file in its folder, such as auth.json".to_owned());
+        }
+        match self.has_a_folder() && !self.one_a_device {
             true => Ok(()),
-            false => Err("leaves is only for a folder that meh gives it".to_owned()),
+            false => Err("for_sandboxes needs a folder for each account".to_owned()),
         }
     }
 }
@@ -267,6 +278,14 @@ impl Keeps {
 impl Agent {
     pub(super) fn has_accounts(&self) -> bool {
         self.signs_in.is_some() || self.keeps.is_some() || self.as_it_is.is_some()
+    }
+
+    pub fn file_for_sandboxes(&self) -> Option<&str> {
+        self.signs_in.as_ref()?.for_sandboxes.as_deref()
+    }
+
+    pub fn signs_in_for_sandboxes(&self) -> bool {
+        self.file_for_sandboxes().is_some()
     }
 
     pub(super) fn are_accounts_known(&self) -> Result<(), String> {
@@ -296,7 +315,8 @@ impl Agent {
     pub(super) fn ways_it_says(&self) -> Ways {
         let there = self.as_it_is.iter().flatten();
         let there = there.map(|(way, its)| (way.clone(), its.name.clone(), its.on_a_plan));
-        Ways::said(self.signs_in.as_ref().map(|its| its.at.site()), there)
+        let site = self.signs_in.as_ref().map(|its| its.at.site());
+        Ways::said(site, self.signs_in_for_sandboxes(), there)
     }
 }
 

@@ -24,7 +24,7 @@ use mehd::{
         room::Room,
         wall::of_this_system,
     },
-    harness::gets_to_its_models,
+    harness::{model_service::GetsToItsModels, on_device},
     home::Home,
     internet::Internet,
     runner::{
@@ -40,7 +40,10 @@ use std::{
     net::{Ipv4Addr, SocketAddr, TcpListener},
     os::unix::fs::{PermissionsExt as _, symlink},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
 };
 
 struct Nobody;
@@ -92,7 +95,45 @@ impl Landlord for Owner {
             thread,
             profile: ProfileId::made_at(1),
             repository: "acme/api".to_owned(),
-            models: gets_to_its_models(Harness::Codex, &account, None).unwrap(),
+            models: on_device(Harness::Codex)
+                .gets_to_its_models(&account, None)
+                .unwrap(),
+        })
+    }
+}
+
+struct OnAPlan {
+    profile: ProfileId,
+    was_updated: Arc<AtomicBool>,
+}
+
+impl Keeper for OnAPlan {
+    fn branch(&self, room: ThreadId) -> Option<String> {
+        Owner.branch(room)
+    }
+
+    fn model_key(&self, _: ThreadId, _: ProfileId) -> Reply<'_, String> {
+        Box::pin(async { Err("it signs in itself".to_owned()) })
+    }
+
+    fn refused(&self, _: ThreadId, _: Refused) {}
+
+    fn pushed(&self, _: ThreadId) {}
+}
+
+impl Landlord for OnAPlan {
+    fn lodger(&self, thread: ThreadId) -> Result<Lodger, String> {
+        if self.was_updated.load(Relaxed) {
+            return Err("it has no plan for sandboxes any more".to_owned());
+        }
+        let models = GetsToItsModels::Itself {
+            file: "auth.json".to_owned(),
+            told_in: None,
+        };
+        Ok(Lodger {
+            models,
+            profile: self.profile,
+            ..Owner.lodger(thread)?
         })
     }
 }
@@ -655,6 +696,72 @@ async fn an_agent_asks_its_models_with_a_placeholder_also_after_mehd_restarts() 
     let again = its.again(leads_to(at));
     again.opens().unwrap();
     assert_eq!(its.says(&ask).await, "answered");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_added_agent_gets_only_its_profiles_sign_in_and_may_renew_it() {
+    if !may_make_one().await {
+        return;
+    }
+    let mut its = Sandboxed::new();
+    let home = Home(its.folder.join("meh"));
+    let mut grounds = grounds(home.clone(), Internet::nowhere());
+    let profile = ProfileId::made_at(1);
+    let was_updated = Arc::new(AtomicBool::new(false));
+    grounds.landlord = Arc::new(OnAPlan {
+        profile,
+        was_updated: was_updated.clone(),
+    });
+    let lodging = Lodging {
+        room: its.room.clone(),
+        store: its.folder.join("stores/acme/api.git"),
+        repository: "acme/api".to_owned(),
+    };
+    its.its = Arc::new(InRoom::new(
+        Arc::new(grounds),
+        its.thread,
+        lodging,
+        its.work.clone(),
+    ));
+    its.runners = runners(&its.its);
+    assert!(!its.its.is_signed_in(), "nobody signed in for sandboxes");
+    let own = |of: ProfileId| {
+        let all = home.sign_ins_of_sandboxes();
+        let folder = all.join(of.to_string());
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("auth.json"), format!("of {of}")).unwrap();
+        folder
+    };
+    let (kept, anothers) = (own(profile), own(ProfileId::made_at(2)));
+    assert!(its.its.is_signed_in());
+
+    let dana = Account::Subscription {
+        email: Some("dana@acme.dev".to_owned()),
+        plan: None,
+        organization: None,
+    };
+    let mut asked = a_session(&its);
+    asked.sign_in = SignInSpec {
+        home: Some(its.folder.join("usual")),
+        who: Some(dana.clone()),
+        on_plan: true,
+        ..SignInSpec::default()
+    };
+    let fits = its.its.clone().fits(asked).await.unwrap();
+    assert_eq!(fits.sign_in.kept_in.as_ref(), Some(&kept));
+    assert_eq!(fits.sign_in.who, Some(dana));
+    assert_ne!(fits.sign_in.home, Some(its.folder.join("usual")));
+
+    let file = kept.join("auth.json");
+    let renews = format!("cat {0}; echo renewed > {0}", file.display());
+    assert_eq!(its.says(&renews).await, format!("of {profile}"));
+    assert_eq!(fs::read_to_string(&file).unwrap(), "renewed\n");
+    let reads = format!("cat {}/auth.json", anothers.display());
+    assert!(its.runs(&reads).await.is_err());
+
+    was_updated.store(true, Relaxed);
+    let refused = its.its.clone().fits(a_session(&its)).await.unwrap_err();
+    assert!(refused.contains("no plan for sandboxes"), "{refused}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

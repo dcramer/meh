@@ -2,7 +2,7 @@ use super::{Desk, Held};
 use crate::{
     files::ONLY_YOU,
     habitat::{delete, sandbox::away_from_the_keychain},
-    harness::{Described, model_service::GetsToItsModels, on_device},
+    harness::{Described, has_an_adapter, model_service::GetsToItsModels},
     log_error,
     words::say,
 };
@@ -16,12 +16,15 @@ use meh_proto::{
 };
 use std::{
     collections::BTreeSet,
+    ffi::OsStr,
     fs::{DirBuilder, Permissions},
+    io::ErrorKind,
     os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::{Path, PathBuf},
     time::Duration,
 };
 
+pub(super) const ANOTHER_ACCOUNT: &str = "that isn't the account it had";
 const LOOKS_AGAIN: Duration = Duration::from_secs(60);
 
 pub(super) fn signs_in_apart(state: &State, profile: &Profile) -> bool {
@@ -35,6 +38,20 @@ fn is_whose(profile: &Profile, folder: &Path) -> bool {
     found.is_some_and(|found| profile.account.is(&found))
 }
 
+fn leaves_only(folder: &Path, file: Option<&OsStr>) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(folder)? {
+        let entry = entry?;
+        if Some(entry.file_name().as_os_str()) == file {
+            continue;
+        }
+        match entry.file_type()?.is_dir() {
+            true => delete(&entry.path())?,
+            false => std::fs::remove_file(entry.path())?,
+        }
+    }
+    Ok(())
+}
+
 fn only_yours(folder: &Path) -> std::io::Result<()> {
     let mut makes = DirBuilder::new();
     makes.recursive(true).mode(ONLY_YOU).create(folder)?;
@@ -42,8 +59,13 @@ fn only_yours(folder: &Path) -> std::io::Result<()> {
 }
 
 impl Desk {
-    fn kept_for_sandboxes(&self, id: ProfileId, profile: &Profile) -> Option<PathBuf> {
-        let models = on_device(profile.harness).gets_to_its_models(&profile.account, None);
+    fn kept_for_sandboxes(
+        &self,
+        described: &Described,
+        id: ProfileId,
+        profile: &Profile,
+    ) -> Option<PathBuf> {
+        let models = described.gets_to_its_models(profile.harness, &profile.account, None);
         let Some(GetsToItsModels::Itself { file, .. }) = models else {
             return None;
         };
@@ -54,7 +76,7 @@ impl Desk {
     pub(super) fn signed_in_for_sandboxes(&self, held: &Held) -> BTreeSet<ProfileId> {
         let all = held.state.profiles.iter();
         let is_kept = |id: ProfileId, profile: &Profile| {
-            let file = self.kept_for_sandboxes(id, profile);
+            let file = self.kept_for_sandboxes(&held.described, id, profile);
             file.is_some_and(|file| file.symlink_metadata().is_ok_and(|its| its.is_file()))
         };
         all.filter(|(id, _)| !held.refused_in_sandboxes.contains(id))
@@ -73,17 +95,34 @@ impl Desk {
         profile: &Profile,
         from: &Path,
     ) -> Result<(), String> {
-        if !is_whose(profile, from) {
-            return Err("that isn't the account it had".to_owned());
+        match is_whose(profile, from) {
+            true => self.keeps_one(&Described::default(), id, profile, from),
+            false => Err(ANOTHER_ACCOUNT.to_owned()),
         }
-        let to = self.kept_for_sandboxes(id, profile);
+    }
+
+    pub(super) fn keeps_one(
+        &self,
+        described: &Described,
+        id: ProfileId,
+        profile: &Profile,
+        from: &Path,
+    ) -> Result<(), String> {
+        let to = self.kept_for_sandboxes(described, id, profile);
         let to = to.ok_or("that account has no sign-in for sandboxes")?;
         let (folder, file) = to.parent().zip(to.file_name()).ok_or("it has no folder")?;
-        only_yours(folder).map_err(say)?;
-        if to.is_dir() && !to.is_symlink() {
-            std::fs::remove_dir_all(&to).map_err(say)?;
+        let new = from.join(file);
+        if !new.symlink_metadata().is_ok_and(|its| its.is_file()) {
+            return Err("it left no sign-in for sandboxes".to_owned());
         }
-        std::fs::rename(from.join(file), &to).map_err(say)
+        only_yours(folder).map_err(say)?;
+        if has_an_adapter(profile.harness) {
+            leaves_only(folder, Some(file)).map_err(say)?;
+        }
+        if to.is_dir() && !to.is_symlink() {
+            delete(&to).map_err(say)?;
+        }
+        std::fs::rename(new, &to).map_err(say)
     }
 
     pub(super) fn forgets_sign_ins_for_sandboxes(&self, held: &Held) {
@@ -100,6 +139,21 @@ impl Desk {
             if id.map_or_else(is_left, |id| !is_known(id)) {
                 let deleted = delete(&entry.path());
                 log_error("couldn't delete a sign-in for sandboxes", deleted);
+            }
+        }
+    }
+
+    pub(super) fn forgets_sign_ins_of_another_company(&self, held: &Held, state: &State) {
+        for (id, now) in &state.profiles {
+            let is_the_same = |before: &Profile| before.account.is_exactly(&now.account);
+            let was = held.known_profiles.get(id);
+            if has_an_adapter(now.harness) && !was.is_none_or(is_the_same) {
+                let folder = self.0.home.sign_ins_of_sandboxes().join(id.to_string());
+                let emptied = match leaves_only(&folder, None) {
+                    Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+                    emptied => emptied,
+                };
+                log_error("couldn't delete a sign-in for sandboxes", emptied);
             }
         }
     }
@@ -215,7 +269,9 @@ mod tests {
         let desk = no_agents::desk(&folder);
         let id = ProfileId::made_at(1);
         let profile = with_claude(&desk, id);
-        let kept = desk.kept_for_sandboxes(id, &profile).unwrap();
+        let kept = desk
+            .kept_for_sandboxes(&Described::default(), id, &profile)
+            .unwrap();
         let yours = folder.join("yours");
         std::fs::write(&yours, "yours").unwrap();
         std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
@@ -242,7 +298,9 @@ mod tests {
         let own = someone_signs_in(&desk, "ada@example.com");
         desk.takes_one(id, &profile, &own).unwrap();
         with_claude(&desk, id);
-        let kept = desk.kept_for_sandboxes(id, &profile).unwrap();
+        let kept = desk
+            .kept_for_sandboxes(&Described::default(), id, &profile)
+            .unwrap();
         assert!(kept.exists());
         let left = someone_signs_in(&desk, "ada@example.com");
         with_claude(&desk, id);
@@ -262,7 +320,11 @@ mod tests {
         let mut state = serde_json::to_value(desk.state()).unwrap();
         state["profiles"][id.to_string()]["harness"] = "from_later".into();
         desk.set_state(serde_json::from_value(state).unwrap());
-        assert!(desk.kept_for_sandboxes(id, &profile).unwrap().exists());
+        assert!(
+            desk.kept_for_sandboxes(&Described::default(), id, &profile)
+                .unwrap()
+                .exists()
+        );
     }
 
     #[tokio::test]

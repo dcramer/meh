@@ -1,6 +1,15 @@
-use super::{Desk, Held, Inner, accounts::Place, sandboxes::signs_in_apart};
+use super::{
+    Desk, Held, Inner,
+    accounts::Place,
+    sandboxes::{ANOTHER_ACCOUNT, signs_in_apart},
+};
 use crate::{
-    habitat::delete, install::kept_as, log_error, now_ms, runner::TerminalSpec, search_path,
+    habitat::delete,
+    harness::has_an_adapter,
+    install::kept_as,
+    log_error, now_ms,
+    runner::{SignInSpec, TerminalSpec},
+    search_path,
     words::say,
 };
 use meh_link::{
@@ -53,6 +62,7 @@ pub(super) struct SigningIn {
 enum Is {
     Opening,
     Open,
+    Checking,
     SignedIn,
     Nobody,
     NotKept(String),
@@ -67,7 +77,8 @@ impl SigningIn {
     }
 
     pub(super) fn is_under_way_in(&self, folder: &Path) -> bool {
-        matches!(self.is, Is::Opening | Is::Open) && self.folder.as_deref() == Some(folder)
+        matches!(self.is, Is::Opening | Is::Open | Is::Checking)
+            && self.folder.as_deref() == Some(folder)
     }
 }
 
@@ -103,7 +114,7 @@ impl Desk {
     fn is_going_on(&self, its: &SigningIn) -> bool {
         let terminal = terminal_of_sign_in(its.id);
         match its.is {
-            Is::Opening => true,
+            Is::Opening | Is::Checking => true,
             Is::Open => {
                 self.0.runtime.is_terminal_open(&terminal)
                     || self.0.runtime.has_terminal_succeeded(&terminal)
@@ -158,6 +169,105 @@ impl Desk {
     }
 
     pub(super) fn takes_sign_ins_for_sandboxes(&self, held: &mut Held) {
+        if !held.has_heard_the_state {
+            return;
+        }
+        self.takes_what_can_be_read(held);
+        let to_check = held.signing_in.iter().filter(|its| its.is == Is::Checking);
+        let to_check: Vec<_> = to_check.map(|its| its.id).collect();
+        for id in to_check {
+            if held.checking.insert(id) {
+                tokio::spawn(self.clone().checks(id));
+            }
+        }
+    }
+
+    async fn checks(self, id: u64) {
+        let whose = self.asks_whose(id).await;
+        let mut held = self.0.held.lock().unwrap();
+        held.checking.remove(&id);
+        let mut all = held.signing_in.iter();
+        let its = all.find(|its| its.id == id && its.is == Is::Checking);
+        if let Some(its) = its.cloned() {
+            let is_now = self.keeps_if_its_whose(&mut held, &its, whose);
+            if let Some(folder) = &its.folder {
+                log_error("couldn't delete where someone signed in", delete(folder));
+            }
+            let mut all = held.signing_in.iter_mut();
+            if let Some(its) = all.find(|its| its.id == id) {
+                its.is = is_now;
+            }
+            self.keeps_sign_ins(&held);
+            self.match_up(&mut held);
+        }
+        drop(held);
+        self.0.has_checked.notify_waiters();
+    }
+
+    fn keeps_if_its_whose(
+        &self,
+        held: &mut Held,
+        its: &SigningIn,
+        whose: Result<Option<Account>, String>,
+    ) -> Is {
+        let kept = || {
+            let folder = its.folder.as_ref().ok_or(ISNT_OPEN)?;
+            held.state.still_brings(its.harness, its.mark.as_deref())?;
+            let profile = held.state.profile(its.profile)?;
+            match whose? {
+                Some(found) if found.is_exactly(&profile.account) => {
+                    self.keeps_one(&held.described, its.profile, profile, folder)
+                }
+                _ => Err(ANOTHER_ACCOUNT.to_owned()),
+            }
+        };
+        match kept() {
+            Ok(()) => {
+                held.refused_in_sandboxes.remove(&its.profile);
+                Is::SignedIn
+            }
+            Err(why) => {
+                meh_telemetry::report!(why, "couldn't keep a sign-in for sandboxes");
+                Is::NotKept(why)
+            }
+        }
+    }
+
+    async fn asks_whose(&self, id: u64) -> Result<Option<Account>, String> {
+        let (harness, sign_in) = {
+            let held = self.0.held.lock().unwrap();
+            let its = held.signing_in.iter().find(|its| its.id == id);
+            let its = its.ok_or(ISNT_OPEN)?;
+            held.state.still_brings(its.harness, its.mark.as_deref())?;
+            let sign_in = SignInSpec {
+                home: its.folder.clone(),
+                kept_in: its.folder.clone(),
+                who: Some(held.state.profile(its.profile)?.account.clone()),
+                on_plan: true,
+                ..SignInSpec::default()
+            };
+            (its.harness, sign_in)
+        };
+        let (found, _) = self.0.catalog.inspect(harness, &sign_in).await?;
+        Ok(found)
+    }
+
+    async fn is_done_checking(&self, id: u64) {
+        loop {
+            let checked = self.0.has_checked.notified();
+            let is_checking = {
+                let held = self.0.held.lock().unwrap();
+                let mut all = held.signing_in.iter();
+                all.any(|its| its.id == id && its.is == Is::Checking)
+            };
+            match is_checking {
+                true => checked.await,
+                false => return,
+            }
+        }
+    }
+
+    fn takes_what_can_be_read(&self, held: &mut Held) {
         let mut has_changed = false;
         for its in held.signing_in.iter_mut().filter(|its| its.is == Is::Open) {
             let Some(folder) = its.folder.as_ref().filter(|_| its.for_sandboxes) else {
@@ -166,6 +276,10 @@ impl Desk {
             let Some(mut ended) = self.has_ended(its) else {
                 continue;
             };
+            if ended == Is::SignedIn && has_an_adapter(its.harness) {
+                (its.is, has_changed) = (Is::Checking, true);
+                continue;
+            }
             if ended == Is::SignedIn {
                 let profile = held.state.profiles.get(&its.profile);
                 let kept = profile.map(|profile| self.takes_one(its.profile, profile, folder));
@@ -384,7 +498,16 @@ impl Desk {
         }
         if !gone.is_empty() {
             self.keeps_sign_ins(held);
+            self.0.has_checked.notify_waiters();
         }
+    }
+
+    pub(super) fn gives_up_a_sign_in(&self, terminal: &str) {
+        let mut held = self.0.held.lock().unwrap();
+        self.lets_go_of_sign_ins(&mut held, |its| {
+            let is_kept_later = its.for_sandboxes && matches!(its.is, Is::Open | Is::Checking);
+            is_kept_later && terminal_of_sign_in(its.id) == terminal
+        });
     }
 
     pub(super) fn forgets_sign_in(&self, id: u64) {
@@ -429,6 +552,7 @@ impl Desk {
             let place = held.places.iter().find(|place| its.is_at(place));
             (place.cloned(), its.is == Is::SignedIn || succeeded)
         };
+        self.is_done_checking(id).await;
         let found = match place {
             Some(mut place) if has_succeeded => {
                 let harness = place.harness;
@@ -466,7 +590,7 @@ impl Desk {
                 })))
             }
             Is::NotKept(why) => Err(why.clone()),
-            Is::Opening | Is::Open | Is::Nobody => Ok(None),
+            Is::Opening | Is::Open | Is::Checking | Is::Nobody => Ok(None),
         };
         self.keeps_sign_ins(&held);
         answer
@@ -484,7 +608,7 @@ async fn closes_in_the_end(desk: Weak<Inner>, id: u64, after: Duration) {
 mod tests {
     use super::*;
     use crate::no_agents;
-    use meh_link::shared::State;
+    use meh_link::{api::TerminalAction, shared::State};
     use meh_proto::profile::Account;
 
     const CLAUDE: Harness = Harness::IN_MEH[0];
@@ -618,6 +742,47 @@ mod tests {
             [0; 0],
             "never opened"
         );
+    }
+
+    #[tokio::test]
+    async fn one_for_sandboxes_waits_until_a_restarted_device_knows_its_profiles() {
+        let folder = meh_testing::Folder::new();
+        let desk = no_agents::desk(&folder);
+        let id = ProfileId::made_at(1);
+        let own = folder.join("signs-in");
+        std::fs::create_dir_all(&own).unwrap();
+        let is = |desk: &Desk| desk.0.held.lock().unwrap().signing_in[0].is.clone();
+        for was in [Is::Open, Is::Checking] {
+            std::fs::create_dir_all(&own).unwrap();
+            signs_in_for_sandboxes(&desk, Some(own.clone()), id, was.clone());
+            desk.keeps_sign_ins(&desk.0.held.lock().unwrap());
+            let again = no_agents::after_a_restart(&desk);
+            again.look_at(vec![]).await;
+            assert_eq!(is(&again), was);
+            assert!(own.exists(), "{was:?}");
+            has(&again, id);
+            again.is_done_checking(1).await;
+            assert_ne!(is(&again), was);
+            assert!(!own.exists(), "{was:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn one_thats_given_up_while_its_checked_isnt_kept() {
+        let folder = meh_testing::Folder::new();
+        let desk = no_agents::desk(&folder);
+        let id = ProfileId::made_at(1);
+        has(&desk, id);
+        let own = folder.join("signs-in");
+        std::fs::create_dir_all(&own).unwrap();
+        signs_in_for_sandboxes(&desk, Some(own.clone()), id, Is::Checking);
+        let close = |of: u64| desk.terminal(terminal_of_sign_in(of), TerminalAction::Close);
+        close(2).await.unwrap();
+        assert!(own.exists() && desk.is_signing_in(CLAUDE));
+        close(1).await.unwrap();
+        assert!(!own.exists() && !desk.is_signing_in(CLAUDE));
+        desk.is_done_checking(1).await;
+        assert_eq!(desk.who_signed_in(1).await, Err(ISNT_OPEN.to_owned()));
     }
 
     #[test]

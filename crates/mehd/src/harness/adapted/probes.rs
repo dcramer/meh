@@ -46,6 +46,11 @@ async fn inspects(probe: &Probe, sign_in: &SignInSpec) -> Result<Inspected, Stri
         return Ok((None, probe.models().await?));
     }
     Ok(match probe.who().await? {
+        Some(account) if sign_in.kept_in.is_some() => {
+            let expected = sign_in.who.as_ref();
+            let is_its = expected.is_some_and(|its| its.is_exactly(&account));
+            (is_its.then_some(account), vec![])
+        }
         Some(account) => (Some(account), probe.models().await?),
         None => (None, vec![]),
     })

@@ -159,6 +159,7 @@ struct Inner {
     heard_prs: tokio::sync::Mutex<HashMap<ThreadId, prs::Heard>>,
     agents: Notify,
     began_to_use_sandboxes: Notify,
+    has_checked: Notify,
     limits_due: limits::Due,
     linked: Notify,
     cloning: tokio::sync::Mutex<()>,
@@ -223,6 +224,7 @@ struct Held {
     refused_keys: BTreeSet<String>,
     signing_in: WithLater<Vec<signing_in::SigningIn>>,
     begun: signing_in::Begun,
+    checking: BTreeSet<u64>,
     refused_in_sandboxes: BTreeSet<ProfileId>,
     described: Described,
 }
@@ -340,6 +342,7 @@ impl Desk {
             refused_keys: BTreeSet::new(),
             signing_in: worker.setting(signing_in::KEPT)?,
             begun: signing_in::Begun::default(),
+            checking: BTreeSet::new(),
             refused_in_sandboxes: BTreeSet::new(),
             described: Described::default(),
         });
@@ -387,6 +390,7 @@ impl Desk {
             heard_prs: tokio::sync::Mutex::default(),
             agents: Notify::new(),
             began_to_use_sandboxes: Notify::new(),
+            has_checked: Notify::new(),
             limits_due: limits::Due::default(),
             linked: Notify::new(),
             cloning: tokio::sync::Mutex::default(),
@@ -1098,6 +1102,7 @@ impl Desk {
         }
         let (off, gone) = self.profiles_off(&state, &held);
         self.catalog().forget_keys(&gone);
+        self.forgets_sign_ins_of_another_company(&held, &state);
         let mut known = held.known_profiles.clone();
         known.retain(|id, _| !held.listed_profiles.contains(id));
         held.listed_profiles = state.profiles.keys().copied().collect();
@@ -1124,6 +1129,7 @@ impl Desk {
             "couldn't follow where projects went",
             self.follow_projects(&mut held),
         );
+        self.takes_sign_ins_for_sandboxes(&mut held);
         self.forgets_sign_ins_for_sandboxes(&held);
         self.match_up(&mut held);
         self.0.agents.notify_one();
@@ -1899,7 +1905,10 @@ impl Desk {
             TerminalAction::Resize { rows, columns } => {
                 self.0.runtime.resize_terminal(&id, rows, columns);
             }
-            TerminalAction::Close => self.0.runtime.close_terminal(&id),
+            TerminalAction::Close => {
+                self.0.runtime.close_terminal(&id);
+                self.gives_up_a_sign_in(&id);
+            }
         }
         Ok(None)
     }
