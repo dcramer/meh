@@ -1,34 +1,50 @@
 ---
 title: Support
-description: Where to ask when meh doesn't do what it should.
+description: How to fix common problems with meh, and where to report a bug.
 ---
 
-Write to [support@meh.tools](mailto:support@meh.tools). A person reads it.
+meh is free and open source, so we don't offer support. Here's how to fix common problems yourself, and where to report a
+bug.
 
-- **A bug or an idea** can also go in [GitHub Issues](https://github.com/dcramer/meh/issues), where everyone can see it.
-- **A security problem** should only go by email, so it's fixed before others hear of it.
+## Common problems
 
-## What to send
+If your problem isn't listed below, check the [troubleshooting page](/docs/trouble/).
 
-What you did, what happened, and which version you have. From the desktop app, add a
-[debug report](/docs/trouble/#asking-for-help). It has the names of your devices and folders, so read it first. Never
-send a key or a password.
+### Your iPhone can't connect
 
-## Before you write
+- Check that your gateway is on and running meh.
+- Check that your iPhone is on the same network as your gateway, or that both are on
+  [Tailscale](/docs/gateway/#away-from-home).
+- On your iPhone, open **Settings > Privacy & Security > Local Network** and make sure meh is turned on.
 
-[When something's wrong](/docs/trouble/) has the usual problems, and what to do about them.
+### Lost iPhone
 
-**If the iPhone app can't connect,** check that:
+In meh on your computer, go to **Settings > Devices** and [remove the iPhone](/docs/pairing/#removing-a-device). It loses
+access immediately.
 
-- your gateway is on, and meh is running there
-- the iPhone is on the same network, or both are on [Tailscale](/docs/gateway/#away-from-home)
-- meh is on in the iPhone's **Settings > Privacy & Security > Local Network**
+### Billing, limits and sign-ins
 
-**If you lost the iPhone,** [remove it](/docs/pairing/#removing-a-device) in another app's **Settings > Devices**. That
-cuts it off at once.
+If the problem is with your Claude, ChatGPT, Google or GitHub account, you'll need to contact them. We don't have
+access to your account.
 
-**A bill, a limit or a sign-in with Claude, ChatGPT, Google or GitHub** is up to them. We can't see your account there.
+## Report a bug
 
-## Your data
+Check the [issues on GitHub](https://github.com/dcramer/meh/issues) first. If your problem isn't already listed, open a
+new issue. Say what you were doing, what happened, and which version of meh you're using. Ideas are welcome on GitHub
+too.
 
-[Privacy](/privacy/) says what reaches us, and how to have it deleted. The [terms](/terms/) are short.
+GitHub issues are public, so never post a key or a password. If you use the desktop app, a
+[debug report](/docs/trouble/#asking-for-help) helps. It includes the names of your devices and folders, so read through
+it before posting.
+
+## Report a security problem
+
+Please don't open a public issue for a security problem.
+[Report it privately on GitHub](https://github.com/dcramer/meh/security/advisories/new) so we can fix it before everyone
+knows.
+
+## Privacy and your data
+
+Our [privacy policy](/privacy/) explains what data reaches us and how to have it deleted. For questions about your data,
+email [support@meh.tools](mailto:support@meh.tools). That address is for data questions only. You can also read our
+[terms](/terms/).
