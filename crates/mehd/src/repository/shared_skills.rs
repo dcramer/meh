@@ -37,15 +37,18 @@ fn is_not_there(error: &io::Error) -> bool {
 }
 
 fn link_shared(home: &Home, folder: &Path, place: &str) -> io::Result<Option<PathBuf>> {
-    let _turn = home.lays_out_skills()?;
-    let mut lacks = lacked(folder, place)?;
-    if lacks.is_empty() {
+    if lacked(folder, place)?.is_empty() {
         return Ok(None);
     }
     let sum = sum_of(folder.as_os_str().as_bytes());
     let pack = home
         .skills_laid_out()
         .join(format!("{SHARED}-{}", &sum[..16]));
+    let _held = last_used::hold(&pack)?;
+    let mut lacks = lacked(folder, place)?;
+    if lacks.is_empty() {
+        return Ok(None);
+    }
     let links = pack.join(place);
     fs::create_dir_all(&links)?;
     last_used::is_now(&pack)?;

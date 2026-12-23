@@ -143,10 +143,11 @@ impl Skills {
         let _one = self.laying.lock().await;
         let home = self.home.clone();
         let forget = move || {
-            let _turn = home.lays_out_skills()?;
-            for folder in std::fs::read_dir(home.skills_laid_out())? {
+            let ready = home.skills_laid_out();
+            std::fs::create_dir_all(&ready)?;
+            for folder in std::fs::read_dir(ready)? {
                 let folder = folder?.path();
-                if !last_used::is_within(&folder, KEEP_UNUSED) {
+                if let Some(_held) = last_used::hold_if_unused(&folder, KEEP_UNUSED)? {
                     std::fs::remove_dir_all(folder)?;
                 }
             }
