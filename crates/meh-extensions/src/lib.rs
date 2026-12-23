@@ -13,7 +13,7 @@ use meh_proto::{
     ui::View,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     future::Future,
     sync::Mutex,
@@ -422,6 +422,17 @@ impl Extension {
             is_tried: true,
             ..Self::own(package)?
         })
+    }
+
+    pub fn has_each_part(&self) -> Result<(), String> {
+        let parts = self.is.drawn_parts();
+        if parts.is_empty() {
+            return Ok(());
+        }
+        match Wall::around(&self.code)?.call(&json!({"call": "check", "parts": parts}))? {
+            Now::Failed(why) => Err(why),
+            Now::Said(_) | Now::Asks(_) => Ok(()),
+        }
     }
 
     pub fn has_tab(&self) -> bool {

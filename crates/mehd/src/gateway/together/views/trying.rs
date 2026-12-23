@@ -202,6 +202,9 @@ async fn runs_all(
         Ok(it) => it,
         Err(why) => return Ok(Err(why)),
     };
+    if let Err(why) = it.has_each_part() {
+        return Ok(Err(why));
+    }
     let project = gateway.with(|core| {
         let view = core.view();
         where_it_runs(&view, its.thread)?;

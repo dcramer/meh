@@ -91,7 +91,8 @@
     return null;
   };
 
-  const run = async ({ call, project, account, thread: known, at, does, about }) => {
+  const run = async ({ call, project, account, thread: known, at, does, about, parts }) => {
+    if (call === "check") return void parts.forEach(draws);
     if (call === "page") return draws("page")(projectOf(project), at ?? undefined);
     if (call === "page_of_account") return draws("page")(readsOf(account), at ?? undefined);
     if (call === "settings") return isInSettings(await draws("settings")(readsOf(account), at));

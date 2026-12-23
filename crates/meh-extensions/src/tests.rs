@@ -112,6 +112,33 @@ fn a_name_that_cannot_be_a_folder_is_refused() {
     }
 }
 
+#[test]
+fn a_part_that_only_the_manifest_has_is_found_without_drawing() {
+    let with = |code: &str| {
+        let its = json!({
+            "api": 3,
+            "panel": {"name": "Toy", "icon": "box"},
+            "page": {"name": "All", "icon": "box"},
+            "settings": true,
+        });
+        let manifest = json!({"name": "toy", "description": "", "extensions": {"tools.meh": its}});
+        let code = format!(
+            "import {{ extension }} from \"meh\";
+            const fails = () => {{ throw new Error(\"it was drawn\"); }};
+            export default extension({{ {code} }});"
+        );
+        let it = Extension::read(&Package::new(manifest.to_string(), code)).unwrap();
+        it.has_each_part()
+    };
+    let missing = |what: &str| Err(format!("plugin.json has {what}, and main.ts has none"));
+    let why =
+        |code: &str| with(code).map_err(|why| why.split(" (main.ts").next().unwrap().to_owned());
+    assert_eq!(why("panel: fails, page: fails, settings: fails"), Ok(()));
+    assert_eq!(why("page: fails, settings: fails"), missing("a panel"));
+    assert_eq!(why("panel: fails, settings: fails"), missing("a page"));
+    assert_eq!(why("panel: fails, page: fails"), missing("settings"));
+}
+
 #[tokio::test]
 async fn it_reaches_nothing_by_itself() {
     let it =
@@ -883,7 +910,12 @@ async fn the_example_in_the_spec_works() {
 #[test]
 fn the_spec_has_all_that_an_extension_can_use() {
     let types = include_str!("../meh.d.ts");
-    let thread = members(types, "export interface Thread {\n");
+    let of = [
+        "export interface Thread {\n",
+        "export interface PanelThread extends Thread {\n",
+        "export interface ClickedThread extends PanelThread {\n",
+    ];
+    let thread = of.map(|of| members(types, of)).concat();
     let ui = members(types, "export const ui: {\n");
     assert!(thread.len() > 10 && ui.len() > 12, "{thread:?} {ui:?}");
     let project = members(types, "export interface Project {\n");
@@ -893,7 +925,7 @@ fn the_spec_has_all_that_an_extension_can_use() {
     let of = [
         "interface AccountKnows {\n",
         "export interface Account extends AccountKnows {\n",
-        "export interface SettingsClick extends AccountKnows {\n",
+        "export interface ClickedAccount extends AccountKnows {\n",
     ];
     let settings = of.map(|of| members(types, of)).concat();
     assert_eq!(

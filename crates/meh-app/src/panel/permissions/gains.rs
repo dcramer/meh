@@ -1,9 +1,9 @@
-use super::Says;
+use super::{Says, Works};
 use meh_client::harness::shown_with;
 use meh_link::shared::State;
 use meh_proto::{
     extension::{Brings, Needs, Tools},
-    profile::{Harness, Site, Ways},
+    profile::{Harness, Site},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,10 +36,10 @@ impl Runs {
 }
 
 impl Gain {
-    pub fn plan_of(agent: &(Harness, Ways)) -> Option<Self> {
-        let (of, ways) = agent;
+    pub fn plan_of(its: &Works) -> Option<Self> {
+        let Works { agent, ways, .. } = its;
         ways.has_its_own_sign_in()
-            .then_some(Self::Plan(*of, ways.site.clone()))
+            .then_some(Self::Plan(*agent, ways.site.clone()))
     }
 
     pub fn all(brings: Brings, needs: Option<Needs>) -> Vec<Self> {

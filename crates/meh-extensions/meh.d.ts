@@ -15,12 +15,18 @@ declare module "meh" {
     readonly github?: { readonly repository: string };
     readonly kept?: Json;
     readonly chosen?: Json;
-    subthreads(): Promise<Listed[]>;
     branch(): Promise<string | null>;
     changes(): Promise<Change[]>;
     diff(path: string): Promise<string>;
     list(path?: string): Promise<Entry[] | null>;
     read(path: string): Promise<File>;
+  }
+
+  export interface PanelThread extends Thread {
+    subthreads(): Promise<Listed[]>;
+  }
+
+  export interface ClickedThread extends PanelThread {
     send(text: string): Promise<void>;
     start(it: { title: string; text: string; keep?: Json }): Promise<void>;
     keep(what: Json | undefined): Promise<void>;
@@ -67,8 +73,8 @@ declare module "meh" {
 
   export interface Panel<At = Json> {
     glance?(thread: Thread): Promise<Glance | undefined> | Glance | undefined;
-    panel(thread: Thread, at?: At): Promise<View> | View;
-    actions?: Record<string, Action<Thread>>;
+    panel(thread: PanelThread, at?: At): Promise<View> | View;
+    actions?: Record<string, Action<ClickedThread>>;
   }
 
   export interface Page<At = Json, Of extends Project | Account = Project> {
@@ -84,14 +90,14 @@ declare module "meh" {
   }
 
   export type Destination = { url: string; pointer: string; label: string; value: Json };
-  export interface SettingsClick extends AccountKnows {
+  export interface ClickedAccount extends AccountKnows {
     post<T = Json>(url: string, body: Json): Promise<T>;
     send_threads_to(it: Destination | undefined): Promise<void>;
   }
 
   export interface SettingsView<At = Json> {
     settings(its: Account, at?: At): Promise<View> | View;
-    settings_actions?: Record<string, Action<SettingsClick>>;
+    settings_actions?: Record<string, Action<ClickedAccount>>;
   }
 
   type Views<At, SettingsAt, Of extends Project | Account> = Panel<At> & Page<At, Of> & SettingsView<SettingsAt>;

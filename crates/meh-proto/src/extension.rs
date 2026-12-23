@@ -430,9 +430,18 @@ impl Ours {
         spoken.chain(sold)
     }
 
+    pub fn drawn_parts(&self) -> Vec<&'static str> {
+        let all = [
+            ("panel", self.panel.is_some()),
+            ("page", self.page.is_some()),
+            ("settings", self.settings),
+        ];
+        let there = all.into_iter().filter(|(_, is_there)| *is_there);
+        there.map(|(name, _)| name).collect()
+    }
+
     fn needs_code(&self) -> bool {
-        let has_a_view = self.panel.is_some() || self.page.is_some() || self.settings;
-        has_a_view || (self.screens.is_none() && !self.is_named)
+        !self.drawn_parts().is_empty() || (self.screens.is_none() && !self.is_named)
     }
 
     pub fn may_show(&self, files: &[&str]) -> Result<(), String> {

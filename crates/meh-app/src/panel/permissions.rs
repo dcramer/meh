@@ -43,9 +43,26 @@ impl Sells {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+struct Works {
+    agent: Harness,
+    ways: Ways,
+    uses_keys: bool,
+}
+
+impl Works {
+    fn of(agent: &Agent, extension: &str) -> Option<Self> {
+        Some(Self {
+            agent: agent.harness(extension)?,
+            ways: agent.ways(),
+            uses_keys: agent.uses_keys(),
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Wants {
     brings: Vec<Gain>,
-    agent: Option<(Harness, Ways)>,
+    agent: Option<Works>,
     sells: Option<Sells>,
     scopes: Scopes,
     runs: Option<Runs>,
@@ -59,7 +76,7 @@ impl Wants {
     pub fn of_kept(id: &str, kept: &Kept) -> Option<Self> {
         let ours = ours_in(&kept.manifest).ok()?;
         let agent = ours.agent.as_ref();
-        let agent = agent.and_then(|agent| Some((agent.harness(id)?, agent.ways())));
+        let agent = agent.and_then(|agent| Works::of(agent, id));
         let brings = Gain::all(kept.brings(), ours.needs).into_iter();
         let name = ours.shown_as().name.clone();
         Some(Self {
@@ -90,7 +107,7 @@ impl Wants {
             Value::Null => None,
             agent => {
                 let agent = Agent::deserialize(agent).ok()?;
-                Some((agent.harness(&offer.extension)?, agent.ways()))
+                Some(Works::of(&agent, &offer.extension)?)
             }
         };
         let sells = match &offer.provider {
@@ -184,11 +201,16 @@ impl Permission {
             let account = account.as_ref().filter(|_| is);
             account.map(|its| its.signs_in_at().to_owned())
         };
-        if let Some((agent, ways)) = agent {
+        if let Some(Works {
+            agent,
+            ways,
+            uses_keys,
+        }) = agent
+        {
             let has_a_plan = ways.has_its_own_sign_in();
             all.push(Self::RunsOnDevices);
             all.extend(has_a_plan.then_some(Self::SignsIn(*agent, ways.site.clone())));
-            all.push(Self::UsesKeys);
+            all.extend(uses_keys.then_some(Self::UsesKeys));
         }
         let to = |Sells { name, hosts }: &Sells| {
             let to = |host: &String| Self::SendsKeys {
@@ -605,8 +627,12 @@ mod tests {
 
     #[test]
     fn an_agent_without_a_plan_of_its_own_lists_none() {
-        let rows = |of: Harness| {
-            let agent = (of, State::default().ways(of));
+        let rows = |of: Harness, uses_keys| {
+            let agent = Works {
+                agent: of,
+                ways: State::default().ways(of),
+                uses_keys,
+            };
             let its = Permissions::of(
                 &State::default(),
                 Wants {
@@ -627,8 +653,10 @@ mod tests {
         let program = "Run a program on your devices";
         let keys = "Use the keys you choose for it";
         let plan = ["Your ChatGPT plan", program, "Sign in to chatgpt.com", keys];
-        assert_eq!(rows(Harness::Codex), plan);
-        assert_eq!(rows(Harness::added("acme-agent").unwrap()), [program, keys]);
+        assert_eq!(rows(Harness::Codex, true), plan);
+        assert_eq!(rows(Harness::Codex, false), plan[..3]);
+        let added = Harness::added("acme-agent").unwrap();
+        assert_eq!(rows(added, true), [program, keys]);
     }
 
     #[test]

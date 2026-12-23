@@ -233,6 +233,14 @@ async fn an_agent_hears_what_it_drew_or_what_is_wrong_with_no_app_open() {
     assert_eq!(desk.says().await, "Kept", "nobody said that it's tried");
     desk.writes(&broken());
     assert!(tries().await.problem.unwrap().contains("No luck"));
+    let only_draws = "import { extension, ui } from \"meh\";
+        export default extension({ panel: () => ui.text(\"One\") });";
+    let with_settings = acting(only_draws, |its| {
+        its["panel"] = json!({"name": "Toy", "icon": "box"});
+    });
+    desk.writes(&with_settings);
+    let missing = tries().await.problem.unwrap();
+    assert!(missing.contains("main.ts has none"), "{missing}");
 
     let its = json!({"api": 3, "page": {"name": "All", "icon": "box"}});
     let manifest = json!({"name": "toy", "description": "", "extensions": {"tools.meh": its}});

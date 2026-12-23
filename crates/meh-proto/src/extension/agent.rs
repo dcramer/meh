@@ -74,6 +74,10 @@ impl Agent {
         self.in_meh.is_none()
     }
 
+    pub fn uses_keys(&self) -> bool {
+        !self.speaks.is_empty()
+    }
+
     pub fn speaks(&self, api: Api) -> bool {
         self.speaks.contains(&api)
     }
