@@ -6,8 +6,8 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { createInterface } from "node:readline";
 import { after, before, test } from "node:test";
+import { until as comes } from "../../../scripts/until.mjs";
 
-const PATIENCE_MS = 20_000;
 const FOLDER = process.env.PRETEND_FOLDER;
 const notes = (what) => appendFileSync(join(FOLDER, "log"), `${what}\n`);
 const PLACE = { at: [1, 2, 3], turn: [90, 0, 45], sees: 40 };
@@ -149,15 +149,7 @@ const tests = () => {
     return { said: content.map(({ text, data }) => text ?? data), isError: isError ?? false };
   };
   const use = (what) => screen.write(`${JSON.stringify({ screen: "blender", ...what })}\n`);
-  const until = async (what) => {
-    const by = Date.now() + PATIENCE_MS;
-    for (;;) {
-      const now = what();
-      if (now) return now;
-      assert.ok(Date.now() < by, JSON.stringify(said.at(-1)));
-      await new Promise((done) => setTimeout(done, 20));
-    }
-  };
+  const until = (what) => comes(what, { last: () => said.at(-1) });
   const onScreen = () => said.findLast((it) => it.open)?.open[0];
 
   test("nothing starts before it's needed", async () => {

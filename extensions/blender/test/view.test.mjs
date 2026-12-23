@@ -6,10 +6,10 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { createInterface } from "node:readline";
 import { after, before, test } from "node:test";
+import { until as comes } from "../../../scripts/until.mjs";
 
 const skip = !process.env.PATH.split(delimiter).some((folder) => existsSync(join(folder, "blender"))) && "needs Blender";
 
-const PATIENCE_MS = 30_000;
 const SERVER = `
 import socket
 from pathlib import Path
@@ -47,15 +47,7 @@ let blender;
 let port;
 let last = 0;
 
-const until = async (what) => {
-  const by = Date.now() + PATIENCE_MS;
-  for (;;) {
-    const now = what();
-    if (now) return now;
-    assert.ok(Date.now() < by && blender.exitCode === null, `${JSON.stringify(said.at(-1))?.slice(0, 300)}`);
-    await new Promise((done) => setTimeout(done, 10));
-  }
-};
+const until = (what) => comes(what, { goesOn: () => blender.exitCode === null, last: () => said.at(-1) });
 const tell = (what) => blender.stdio[3].write(`${JSON.stringify(what)}\n`);
 const ask = async (what, more) => {
   last += 1;

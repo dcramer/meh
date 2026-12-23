@@ -7,8 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { after, before, test } from "node:test";
+import { until as comes } from "../../../scripts/until.mjs";
 
-const PATIENCE_MS = 20_000;
 const FOLDER = process.env.PRETEND_FOLDER;
 const TYPES = ["iPhone 16 Pro", "iPhone 17", "iPhone 17 Pro", "iPad Pro"].map((name) => ({ name, identifier: name.replaceAll(" ", "-") }));
 
@@ -397,15 +397,7 @@ const tests = () => {
   };
   const tell = (what) => screen.write(`${JSON.stringify({ screen: "ID-0", ...what })}\n`);
   const log = () => (existsSync(join(folder, "log")) ? readFileSync(join(folder, "log"), "utf8").trim().split("\n").map((line) => JSON.parse(line)) : []);
-  const until = async (is) => {
-    const by = Date.now() + PATIENCE_MS;
-    for (;;) {
-      const its = is();
-      if (its) return its;
-      assert.ok(Date.now() < by, `${is}\n${JSON.stringify(log().slice(-10))}`);
-      await new Promise((done) => setTimeout(done, 5));
-    }
-  };
+  const until = (is) => comes(is, { last: () => log().slice(-10) });
   const tap = (at) => [`down ${at}`, "wait 0.05", `up ${at}`];
   const events = () => log().flatMap(({ hid }) => hid ?? []);
   const sees = async (does) => {

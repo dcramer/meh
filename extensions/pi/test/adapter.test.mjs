@@ -5,10 +5,10 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
+import { IS_STUCK_MS, until } from '../../../scripts/until.mjs';
 import { eachLine, writeLine } from '../lines.mjs';
 
 const program = [join(import.meta.dirname, '../../../agents/commands/pi')].find((path) => existsSync(path));
-const LIMIT = 20_000;
 let folder;
 let service;
 let address;
@@ -89,7 +89,7 @@ class Adapter {
 
   says(method) {
     return new Promise((done, fail) => {
-      const waited = setTimeout(() => fail(new Error(`never said ${method}, but ${JSON.stringify(this.said.slice(-5))}`)), LIMIT);
+      const waited = setTimeout(() => fail(new Error(`never said ${method}, but ${JSON.stringify(this.said.slice(-5))}`)), IS_STUCK_MS);
       this.#waiting.push({ is: (message) => message.method === method, done: (message) => void (clearTimeout(waited), done(message.params)) });
     });
   }
@@ -281,7 +281,7 @@ const meddles = async (first) => {
     if (at % 3 === 0) await adapter.asks('stop').catch(() => {});
     if (at % 3 === 1 && steered && (await adapter.asks('give_back', { message: two })).given_back) back.add(two);
     const is_settled = () => [...of('heard'), ...of('dropped'), ...back].includes(two);
-    for (const until = Date.now() + LIMIT; adapter.inTurn() || !is_settled(); await after_ms(2)) assert.ok(Date.now() < until, `${two}: ${JSON.stringify(adapter.said.slice(-5))}`);
+    await until(() => !adapter.inTurn() && is_settled(), { last: () => [two, ...adapter.said.slice(-5)] });
   }
   await turn(adapter, `m${first}-last`, 'go on');
   const read = JSON.stringify(asked.findLast(({ said }) => JSON.stringify(said).includes(`echo m${first}-`)).said);
@@ -308,12 +308,12 @@ test('a wait that is over does not end the next one', { skip: !program }, async 
   adapter.goesOn = (go) => held.push(go);
   const stopped = adapter.says('turn_ended');
   await adapter.asks('say', say('m1', 'run echo one'));
-  while (held.length < 1) await after_ms(5);
+  await until(() => held.length >= 1);
   await adapter.asks('stop');
   assert.deepEqual(await stopped, { how: 'stopped' });
   const ended = adapter.says('turn_ended');
   await adapter.asks('say', say('m2', 'run echo two'));
-  while (held.length < 2) await after_ms(5);
+  await until(() => held.length >= 2);
   const before = asked.length;
   held[0]();
   await after_ms(100);

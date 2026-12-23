@@ -7,8 +7,8 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { createInterface } from "node:readline";
 import { after, before, test } from "node:test";
+import { until as comes } from "../../../scripts/until.mjs";
 
-const PATIENCE_MS = 20_000;
 const at = (top) => `position: fixed; left: 0; top: ${top}px; width: 200px; height: 30px; margin: 0; box-sizing: border-box`;
 const PAGE = `<!doctype html><title>ready</title>
 <select style="${at(0)}" id="list"><option>one<option selected>two<option disabled>off<option>three</select>
@@ -149,15 +149,7 @@ const tests = () => {
     const { content } = await answered;
     return content[0].text;
   };
-  const until = async (what, is) => {
-    const by = Date.now() + PATIENCE_MS;
-    for (;;) {
-      const now = await what();
-      if (is(now)) return now;
-      assert.ok(Date.now() < by, `still ${JSON.stringify(now)}`);
-      await new Promise((done) => setTimeout(done, 50));
-    }
-  };
+  const until = (what, is) => comes(what, { is });
   const onScreen = () => said.findLast((it) => it.open)?.open ?? [];
   const lists = (is) => until(onScreen, is);
   const titled = (id, title) => lists((all) => all.find((page) => page.id === id)?.title === title);

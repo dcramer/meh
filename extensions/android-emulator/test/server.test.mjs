@@ -8,8 +8,8 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { after, before, test } from "node:test";
 import { crc32, deflateSync } from "node:zlib";
+import { until as comes } from "../../../scripts/until.mjs";
 
-const PATIENCE_MS = 20_000;
 const FOLDER = process.env.PRETEND_FOLDER;
 const notes = (what) => appendFileSync(join(FOLDER, "log"), `${JSON.stringify(what)}\n`);
 
@@ -371,15 +371,7 @@ const tests = () => {
     return text;
   };
   const log = () => (existsSync(join(folder, "log")) ? readFileSync(join(folder, "log"), "utf8").trim().split("\n").map((line) => JSON.parse(line)) : []);
-  const until = async (is) => {
-    const by = Date.now() + PATIENCE_MS;
-    for (;;) {
-      const its = is();
-      if (its) return its;
-      assert.ok(Date.now() < by, `${is}\n${JSON.stringify(log().slice(-10))}`);
-      await new Promise((done) => setTimeout(done, 10));
-    }
-  };
+  const until = (is) => comes(is, { last: () => log().slice(-10) });
   const alone = (more = {}) => spawnSync(process.execPath, [server], { env: { ...env, ...more }, cwd: folder, encoding: "utf8" });
 
   test("a check says when the device is ready and what it lacks", () => {

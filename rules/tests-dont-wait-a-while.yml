@@ -153,6 +153,20 @@ rule:
   kind: call_expression
   has: { field: function, regex: '(^|::)yield_now$' }
 ---
+id: extension-tests-wait-in-one-way
+language: javascript
+severity: error
+message: >-
+  How long until something counts as never is decided in scripts/until.mjs. Use its until, which also says what it
+  last saw.
+files: ['extensions/*/test/*.mjs', 'agents/*.test.mjs', 'scripts/**/*.test.mjs']
+rule:
+  any:
+    - { kind: while_statement, has: { field: body, kind: expression_statement, regex: '^await ' } }
+    - { kind: for_statement, regex: '^for \(;;', has: { pattern: setTimeout($$$), stopBy: end } }
+    - { kind: while_statement, has: { any: [{ pattern: setTimeout($$$) }, { pattern: after_ms($$$) }], stopBy: end } }
+    - { kind: for_statement, has: { field: increment, regex: '^await ' } }
+---
 id: page-tests-clock-stands-still
 language: typescript
 severity: error

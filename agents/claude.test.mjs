@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { after, test } from 'node:test';
+import { until } from '../scripts/until.mjs';
 
 const folder = mkdtempSync(join(tmpdir(), 'meh-claude-'));
 after(() => rmSync(folder, { recursive: true }));
@@ -682,7 +683,7 @@ async function titles(threads, looksByTheEndOfEachTurn) {
   await Promise.all(threads.map((params) => ask('start', { claude_code, folder: '/repo', model, ...params })));
   for (const byThen of looksByTheEndOfEachTurn) {
     await Promise.all(threads.map(({ run }) => ask('send', { run, handover: 'h', content: 'Go', model })));
-    while (looks < byThen) await once(sidecar.stderr, 'data');
+    await until(() => looks, { is: (seen) => seen >= byThen });
   }
   await new Promise((resolve) => setTimeout(resolve, FOR_ONE_TOO_MANY_MS));
   sidecar.stdin.end();
