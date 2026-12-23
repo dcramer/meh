@@ -1,3 +1,5 @@
+pub mod in_view;
+
 use crate::link::Link;
 use meh_link::{
     api::{

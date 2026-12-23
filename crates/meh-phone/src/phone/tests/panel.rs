@@ -522,3 +522,93 @@ fn what_a_button_asks_for_goes_with_it() {
         json!({"does": "rename", "about": about})
     );
 }
+
+#[test]
+fn a_click_goes_with_what_was_seen_also_once_the_panel_is_renewed() {
+    let mut its = shown();
+    let thread = its.thread;
+    let shows = |from: &str, does: &str| {
+        let buttons = vec![Button::new("Do it", json!(does))];
+        Looked {
+            from: from.to_owned(),
+            ..looked(View::Buttons { buttons })
+        }
+    };
+    let does = |action: &str| {
+        let action = json!(action).to_string();
+        move |said: &Value| said["view"]["buttons"][0]["action"] == action
+    };
+    its.looks(json!({}));
+    its.answers(&shows("a", "archive"));
+    let seen = its.until(does("archive"));
+    let click = json!({
+        "ask": "click", "thread": thread, "panel": TOY, "at": seen["at"], "from": seen["from"],
+        "action": seen["view"]["buttons"][0]["action"],
+    });
+
+    let newer = Place {
+        from: "b".to_owned(),
+        ..place(TOY, &[])
+    };
+    its.answers(&shows("b", "delete"));
+    its.has(Some(vec![newer]));
+    its.until(does("delete"));
+    its.ask(click);
+    let sent = &its.asked(CLICK)[0];
+    assert_eq!(
+        (&sent["from"], &sent["action"]),
+        (&json!("a"), &json!("archive"))
+    );
+}
+
+#[test]
+fn a_picture_that_failed_is_loaded_again_when_asked_and_once_the_gateway_is_back() {
+    let mut its = shown();
+    let thread = its.thread;
+    let places = Some(vec![place(TOY, &[CHANGE])]);
+    let children = ["a.png", "b.png"].map(|path| View::File {
+        path: path.to_owned(),
+    });
+    let both = looked(View::Column {
+        children: children.into(),
+    });
+    let marks = |said: &Value| [0, 1].map(|at| said["view"]["children"][at]["mark"].clone());
+    let is_shown = |said: &Value| said["view"]["view"] == "column";
+    its.looks(json!({}));
+    its.answers(&both);
+    let first = marks(&its.until(is_shown));
+    its.has(places.clone());
+    its.hears_no_more("look");
+
+    its.bench
+        .actor
+        .finished(Done::PictureFailed(thread, "a.png".to_owned()));
+    its.answers(&both);
+    its.looks(json!({"again": true}));
+    let second = marks(&its.until(|said| is_shown(said) && marks(said) != first));
+    assert_ne!(second[0], first[0]);
+    assert_eq!(second[1], first[1], "the one that came stays");
+
+    its.bench
+        .actor
+        .finished(Done::PictureFailed(thread, "a.png".to_owned()));
+    its.has(places);
+    let third = marks(&its.until(|said| is_shown(said) && marks(said) != second));
+    assert_ne!(third[0], second[0]);
+    assert_eq!(third[1], first[1]);
+}
+
+#[test]
+fn a_gateway_that_removed_this_phone_leaves_no_panel_behind() {
+    let mut its = shown();
+    its.looks(json!({}));
+    its.answers(&text("Theirs"));
+    its.sees("Theirs");
+    its.bench
+        .actor
+        .told(Told::Refused("it was removed".to_owned()));
+    its.draws();
+    its.heard.clear();
+    its.has(Some(vec![place(TOY, &[])]));
+    its.hears_no_more("look");
+}

@@ -17,6 +17,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
@@ -37,21 +40,39 @@ class OnPanel(
     val panel: String,
     val at: String,
     val from: String,
+    val asks: (Question) -> Unit = {},
     val again: () -> Unit = {},
     val push: (String) -> Unit = {}
 ) {
     val isBusy get() = gateway.clicking == panel
 
-    fun click(action: String, typed: String?) = gateway.ask(
-        "click", "thread" to thread, "panel" to panel, "at" to at, "from" to from, "action" to action, "typed" to typed
-    )
+    fun click(action: String) =
+        json("ask" to "click", "thread" to thread, "panel" to panel, "at" to at, "from" to from, "action" to action)
+
+    fun with(at: String, from: String) = OnPanel(gateway, thread, panel, at, from, asks, again, push)
+}
+
+class Question(val words: String, val button: String, val field: JSONObject?, val click: JSONObject)
+
+@Composable
+fun QuestionDialog(gateway: Gateway, question: Question, close: () -> Unit) {
+    val field = question.field
+    var typed by remember(question) { mutableStateOf(field?.str("initial").orEmpty()) }
+    ConfirmAction(question.words, question.button, close, {
+        close()
+        gateway.ask(if (field == null) question.click else question.click.put("typed", typed))
+    }) {
+        if (field != null) ProfileField(field.str("label"), field.str("label"), typed, focused = true) { typed = it }
+    }
 }
 
 @Composable
-fun PanelContent(on: OnPanel, node: JSONObject, asked: String = "", unfolds: (List<String>) -> Unit = {}) {
+fun PanelContent(on: OnPanel, node: JSONObject, looking: Looking? = null, unfolds: (List<String>) -> Unit = {}) {
     val look = LocalLook.current
     val children = remember(node) { node.rows("children") }
-    if (children.any { it.str("view") == "unfolds" }) return UnfoldingFiles(on, children, asked, unfolds)
+    if (looking != null && children.any { it.str("view") == "unfolds" }) {
+        return UnfoldingFiles(on, children, looking, unfolds)
+    }
     val waits = node.str("view") == "picture" || children.any { it.str("view") == "picture" }
     if (!waits) SideEffect { on.gateway.panelReady = true }
     when (node.str("view")) {
@@ -139,7 +160,15 @@ private fun PanelRow(row: JSONObject, push: (String) -> Unit) {
                         "failed" -> look.failed
                         else -> look.quiet
                     }
-                    Box(Modifier.width(18.dp), contentAlignment = Alignment.Center) {
+                    val says = when (icon) {
+                        "passed" -> "Passed"
+                        "failed" -> "Failed"
+                        "running" -> "Running"
+                        "skipped" -> "Skipped"
+                        else -> null
+                    }
+                    val said = if (says == null) Modifier else Modifier.semantics { contentDescription = says }
+                    Box(said.width(18.dp), contentAlignment = Alignment.Center) {
                         Icon(asset, 15.dp, color)
                     }
                 }
@@ -171,7 +200,7 @@ fun PanelNode(on: OnPanel, node: JSONObject) {
         "column" -> Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             node.rows("children").forEach { PanelNode(on, it) }
         }
-        "heading" -> Text(text, style = Type.heading, color = look.text)
+        "heading" -> Text(text, Modifier.semantics { heading() }, style = Type.heading, color = look.text)
         "text" -> Text(text, style = Type.reading, color = look.text)
         "quiet" -> Text(text, style = Type.control, color = look.quiet)
         "markdown" -> Text(markdown(on.gateway, text, look), style = Type.reading, color = look.text)
@@ -257,7 +286,7 @@ fun PanelNode(on: OnPanel, node: JSONObject) {
         "nothing" -> Column(
             Modifier.padding(vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text(node.str("title"), style = Type.heading, color = look.text)
+            Text(node.str("title"), Modifier.semantics { heading() }, style = Type.heading, color = look.text)
             Text(text, style = Type.control, color = look.quiet)
             node.obj("button")?.let { Box(Modifier.padding(top = 8.dp)) { PanelButton(on, it) } }
         }
@@ -274,7 +303,6 @@ private fun PanelButton(on: OnPanel, button: JSONObject) {
     val label = button.str("label")
     val primary = button.bool("primary")
     val isOn = link.isNotEmpty() || !on.isBusy
-    var asks by remember(action) { mutableStateOf(false) }
     val confirm = button.str("confirm")
     val field = button.obj("ask")
     Box(
@@ -283,23 +311,14 @@ private fun PanelButton(on: OnPanel, button: JSONObject) {
             .press(isOn) {
                 when {
                     link.isNotEmpty() -> on.gateway.ask("open_link", "url" to link)
-                    field != null || confirm.isNotEmpty() -> asks = true
-                    else -> on.click(action, null)
+                    field != null || confirm.isNotEmpty() ->
+                        on.asks(Question(confirm.ifEmpty { label }, label, field, on.click(action)))
+                    else -> on.gateway.ask(on.click(action))
                 }
             }.padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(label, color = if (primary) look.ink else look.text, style = Type.control)
-    }
-    if (!asks) return
-    val title = confirm.ifEmpty { label }
-    if (field == null) {
-        ConfirmAction(title, label, { asks = false }, {
-            asks = false
-            on.click(action, null)
-        }) {}
-    } else {
-        NameDialog(title, label, field.str("label"), field.str("initial"), { asks = false }) { on.click(action, it) }
     }
 }
 

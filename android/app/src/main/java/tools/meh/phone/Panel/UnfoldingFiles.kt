@@ -33,37 +33,56 @@ import org.json.JSONObject
 
 private data class ChangedFile(val at: String, val path: String, val counts: Counts?)
 
-@Composable
-fun UnfoldingFiles(on: OnPanel, parts: List<JSONObject>, asked: String, unfolds: (List<String>) -> Unit) {
-    val look = LocalLook.current
-    val at = parts.indexOfFirst { it.str("view") == "unfolds" }
-    val node = parts[at]
-    val files = remember(node) {
-        node.rows("rows").map { ChangedFile(it.str("open"), it.str("title"), it.counts()) }.distinctBy { it.at }
-    }
+private class Part(val node: JSONObject) {
+    val unfolds = node.str("view") == "unfolds"
     val find = node.str("find")
-    var typed by rememberSaveable { mutableStateOf("") }
-    val shown = remember(typed, files) { files.filter { it.path.contains(typed.trim(), ignoreCase = true) } }
-    var opened by rememberSaveable(asked) {
-        mutableStateOf(listOf(asked.ifEmpty { files.first().at }))
+    val files =
+        if (unfolds) node.rows("rows").map { ChangedFile(it.str("open"), it.str("title"), it.counts()) } else emptyList()
+
+    fun shown(typed: String) = files.filter { it.path.contains(typed.trim(), ignoreCase = true) }
+}
+
+private class ReadDiff(val from: String, val lines: List<DiffLine>)
+
+@Composable
+fun UnfoldingFiles(on: OnPanel, children: List<JSONObject>, looking: Looking, unfolds: (List<String>) -> Unit) {
+    val look = LocalLook.current
+    val parts = remember(children) { children.map(::Part) }
+    val files = remember(parts) { parts.flatMap { it.files } }
+    val most = parts.first { it.unfolds }.node.optInt("most")
+    val asked = looking.unfoldsAt
+    val opened = looking.opened ?: listOf(asked.ifEmpty { files.first().at })
+    val stillThere = remember(files, opened) {
+        val all = files.map { it.at }.toSet()
+        opened.filter { it in all }
     }
-    val seen = shown.map { it.at }.filter { it in opened }
-    LaunchedEffect(seen) { unfolds(seen) }
-    val lines = remember { mutableStateMapOf<String, List<DiffLine>>() }
-    for (one in seen) key(one) {
-        val view = on.gateway.look(on.panel, one)?.obj("view")
+    LaunchedEffect(stillThere, looking.opened) { if (stillThere != looking.opened) unfolds(stillThere) }
+    var typed by rememberSaveable { mutableStateOf(mapOf<Int, String>()) }
+    val read = remember { mutableStateMapOf<String, ReadDiff>() }
+    fun lines(at: String) = on.gateway.look(on.panel, at)?.let { its -> read[at]?.takeIf { it.from == its.str("from") } }?.lines
+    for (one in opened) key(one) {
+        val its = on.gateway.look(on.panel, one)
+        val view = its?.obj("view")
         LaunchedEffect(view) {
-            if (view?.str("view") == "diff") lines[one] = withContext(Dispatchers.Default) { parseDiff(view.str("text")) }
+            if (view?.str("view") == "diff") {
+                val lines = withContext(Dispatchers.Default) { parseDiff(view.str("text")) }
+                read[one] = ReadDiff(its.str("from"), lines)
+            } else {
+                read.remove(one)
+            }
         }
+        DisposableEffect(Unit) { onDispose { read.remove(one) } }
     }
-    val isReady = seen.all {
+    val isReady = opened.all {
         val its = on.gateway.look(on.panel, it)
         val view = its?.obj("view")
-        if (view?.str("view") == "diff") it in lines else view != null || its?.isNull("trouble") == false
+        if (view?.str("view") == "diff") lines(it) != null else view != null || its?.isNull("trouble") == false
     }
     if (isReady) SideEffect { on.gateway.panelReady = true }
-    val isFound = asked.isNotEmpty() && files.any { it.at == asked }
-    val jump = if (!isFound) 0 else at + files.indexOfFirst { it.at == asked } + if (find.isEmpty()) 0 else 1
+    val jump = if (asked.isEmpty()) 0 else maxOf(0, parts.flatMap { part ->
+        val find = if (part.find.isEmpty()) emptyList() else listOf("")
+        if (part.unfolds) find + part.files.map { it.at } else listOf("")
+    }.indexOf(asked))
     val list = rememberLazyListState(initialFirstVisibleItemIndex = jump)
 
     LazyColumn(
@@ -71,21 +90,26 @@ fun UnfoldingFiles(on: OnPanel, parts: List<JSONObject>, asked: String, unfolds:
         state = list,
         contentPadding = PaddingValues(start = 8.dp, top = 6.dp, end = 8.dp, bottom = 12.dp)
     ) {
-        parts.take(at).forEach { part -> item { AroundFiles(on, part) } }
-        if (find.isNotEmpty()) item {
-            FilterField(find, typed) { typed = it }
-            Spacer(Modifier.height(6.dp))
-        }
-        for (file in shown) {
-            val unfolded = file.at in opened
-            item(key = file.at) {
-                FileHeading(file, unfolded) {
-                    opened = if (unfolded) opened - file.at else opened + file.at
-                }
+        parts.forEachIndexed { index, part ->
+            if (!part.unfolds) {
+                item { AroundFiles(on, part.node) }
+                return@forEachIndexed
             }
-            if (unfolded) unfolded(on, file.at, lines[file.at], look.panel)
+            val words = typed[index].orEmpty()
+            if (part.find.isNotEmpty()) item {
+                FilterField(part.find, words) { typed = typed + (index to it) }
+                Spacer(Modifier.height(6.dp))
+            }
+            for (file in part.shown(words)) {
+                val unfolded = file.at in opened
+                item(key = file.at) {
+                    FileHeading(file, unfolded) {
+                        unfolds(if (unfolded) opened - file.at else (opened + file.at).takeLast(most))
+                    }
+                }
+                if (unfolded) unfolded(on, file.at, lines(file.at), look.panel)
+            }
         }
-        parts.drop(at + 1).forEach { part -> item { AroundFiles(on, part) } }
     }
 }
 
@@ -106,7 +130,7 @@ private fun LazyListScope.unfolded(on: OnPanel, at: String, lines: List<DiffLine
                 when {
                     view?.str("view") == "diff" -> {}
                     view != null -> Box(Modifier.padding(horizontal = 12.dp)) {
-                        PanelNode(OnPanel(on.gateway, on.thread, on.panel, at, its.str("from"), on.again, on.push), view)
+                        PanelNode(on.with(at, its.str("from")), view)
                     }
                     trouble.isNotEmpty() -> PanelFailure(trouble, on.again)
                     its?.bool("is_loading") == true -> PanelLoading(Modifier.fillMaxWidth().height(Size.row))

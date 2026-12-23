@@ -284,14 +284,17 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
 
     fun look(panel: String, at: String) = looks[panel to at]
 
-    fun looksAt(thread: String, panel: String, at: String, unfolded: List<String>, asked: String, again: Boolean) {
+    fun looksAt(thread: String, now: Looking, again: Boolean) {
+        val panel = now.panel
         if (looking != thread to panel) {
             looksAway()
             looking = thread to panel
         }
+        val kept = now.kept
+        looks.keys.retainAll { (_, at) -> at in kept }
         ask(
-            "look", "thread" to thread, "panel" to panel, "at" to at, "unfolded" to JSONArray(unfolded),
-            "asked" to asked.ifEmpty { null }, "again" to again
+            "look", "thread" to thread, "panel" to panel, "at" to now.at, "unfolded" to now.onScreen,
+            "asked" to now.unfoldsAt.ifEmpty { null }, "again" to again
         )
     }
 
@@ -375,6 +378,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             "standing" -> {
                 val previous = standing
                 standing = event.str("standing")
+                val isAnother = you.isNotEmpty() && you != event.str("you")
                 you = event.str("you")
                 name = event.str("gateway")
                 why = event.str("why")
@@ -383,11 +387,13 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                 if (!event.isNull("last_heard_ms")) lastHeardMs = event.getLong("last_heard_ms")
                 if (standing == "unpaired" || standing == "removed") {
                     gatewayAddress = null
-                    lastHeardMs = null
                     outboxWaiting = 0
                     if (previous != "starting") {
                         isDemo = false
                     }
+                }
+                if (standing == "unpaired" || standing == "removed" || isAnother) {
+                    lastHeardMs = null
                     notifications.clear()
                     speech.cancel()
                     usage = null
@@ -470,7 +476,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                 val id = event.str("panel")
                 if (looking == thread to id) looks[id to event.str("at")] = event
             }
-            "looks_are_old" -> {
+            "looks_are_old" -> if (event.str("panel") == looking?.second) {
                 looks.clear()
                 if (event.bool("is_gone")) gonePanel = event.str("panel")
             }

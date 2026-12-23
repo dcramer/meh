@@ -550,6 +550,7 @@ enum Done {
     CodeSent(ProfileId, Option<u64>, Option<Ended<()>>),
     Opened(ThreadId, Result<Opened, String>),
     Clicked(ThreadId, Option<Ended<Clicked>>),
+    PictureFailed(ThreadId, String),
     KeptBlock(Result<PathBuf, String>),
     Went(u64, Went),
     Attached(Option<u64>, Of, Result<Arrived, String>),
@@ -1565,6 +1566,7 @@ impl Actor {
                     self.say_what_rings();
                     self.send_push_registration();
                     self.copies.is_back();
+                    self.panel.tries_pictures_again();
                     self.send_answered_early();
                     if let Some(to) = self.signs_in_to.take() {
                         self.sign_in(to);
@@ -1587,6 +1589,7 @@ impl Actor {
             Told::Refused(why) => {
                 self.forgets_older_drafts();
                 self.board.was_refused();
+                self.panel = Panel::default();
                 self.tell_drafts();
                 self.set_standing(Standing::Removed(why));
             }
@@ -1721,6 +1724,7 @@ impl Actor {
             Done::Opened(thread, Ok(opened)) => self.opened(thread, opened),
             Done::Opened(_, Err(why)) => self.reply(None, Err(why)),
             Done::Clicked(thread, ended) => self.clicked(thread, ended),
+            Done::PictureFailed(thread, path) => self.panel.picture_failed(thread, path),
             Done::KeptBlock(Ok(path)) => {
                 self.savings.is_ready(&path);
                 self.hand_over_saved();
@@ -2500,8 +2504,15 @@ impl Actor {
             Ask::Click(click) => self.clicks(id, click),
             Ask::Picture { thread, path } => {
                 let mime = files::picture(&path);
+                let (turns, done) = (self.panel.takes_turns(), self.done.clone());
                 self.asking(id, async move {
-                    let (_, bytes) = files::whole(&link, Linked { thread, path }).await?;
+                    let _turn = turns.acquire_owned().await;
+                    let linked = Linked { thread, path };
+                    let whole = files::whole(&link, linked.clone()).await;
+                    if whole.is_err() {
+                        let _ = done.send(Done::PictureFailed(thread, linked.path));
+                    }
+                    let (_, bytes) = whole?;
                     Ok(json!({"image": STANDARD.encode(bytes), "mime": mime}))
                 });
             }
@@ -4390,7 +4401,7 @@ mod tests {
         };
 
         assert_eq!(looks("notes.md")["view"], "code");
-        assert_eq!(looks("mehd-linux-x64")["text"], "meh can't show this file.");
+        assert_eq!(looks("mehd-linux-x64")["text"], "Can't show this one here.");
         assert_eq!(looks("banner.jpg")["view"], "picture");
         let shown = &asks(5, "picture", "banner.jpg")["ok"];
         assert_eq!(shown["mime"], "image/jpeg");

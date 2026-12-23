@@ -15,6 +15,16 @@ enum PanelIcon: String, Decodable, Sendable {
         self = Self(rawValue: raw) ?? .unknown
     }
 
+    var says: String? {
+        switch self {
+        case .passed: "Passed"
+        case .failed: "Failed"
+        case .running: "Running"
+        case .skipped: "Skipped"
+        case .folder, .file, .person, .unknown: nil
+        }
+    }
+
     var asset: String {
         switch self {
         case .folder: "folder"
@@ -43,7 +53,7 @@ struct PanelButton: Decodable, Equatable, Sendable {
     let ask: Ask?
 }
 
-struct PanelRow: Decodable, Identifiable, Equatable, Sendable {
+struct PanelRow: Decodable, Equatable, Sendable {
     let icon: PanelIcon?
     let title: String
     let mono: Bool
@@ -52,7 +62,6 @@ struct PanelRow: Decodable, Identifiable, Equatable, Sendable {
     let body: String?
     let indent: Int
     let open: String?
-    var id: String { "\(indent)-\(title)-\(detail)-\(open ?? "")" }
 
     private enum CodingKeys: String, CodingKey {
         case icon, title, mono, detail, counts, body, indent, open
@@ -79,13 +88,13 @@ indirect enum PanelNode: Decodable, Equatable, Sendable {
     case markdown(String)
     case facts(rows: [[String]], code: [String])
     case rows(rows: [PanelRow], find: String?)
-    case diff(path: String, text: String)
-    case code(path: String, text: String, line: Int?)
+    case diff(Diff)
+    case code(lines: [String], line: Int?)
     case buttons([PanelButton])
     case bars(label: String, values: [Double], first: String, last: String)
     case meter(label: String, percent: Double)
     case nothing(title: String, text: String, button: PanelButton?)
-    case unfolds(rows: [PanelRow], find: String?)
+    case unfolds(rows: [PanelRow], find: String?, most: Int)
     case picture(path: String, name: String, mark: String)
     case unsupported
 
@@ -94,7 +103,7 @@ indirect enum PanelNode: Decodable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case view, children, text, rows, code, find, path, line, buttons, label, values, first, last, percent, title, button, name, mark
+        case view, children, text, rows, code, find, path, line, buttons, label, values, first, last, percent, title, button, name, mark, most
     }
 
     init(from decoder: Decoder) throws {
@@ -121,14 +130,11 @@ indirect enum PanelNode: Decodable, Equatable, Sendable {
                 find: try c.decodeIfPresent(String.self, forKey: .find)
             )
         case "diff":
-            self = .diff(
-                path: try c.decodeIfPresent(String.self, forKey: .path) ?? "",
-                text: try c.decodeIfPresent(String.self, forKey: .text) ?? ""
-            )
+            self = .diff(Diff(try c.decodeIfPresent(String.self, forKey: .text) ?? ""))
         case "code":
+            let text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
             self = .code(
-                path: try c.decodeIfPresent(String.self, forKey: .path) ?? "",
-                text: try c.decodeIfPresent(String.self, forKey: .text) ?? "",
+                lines: text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init),
                 line: try c.decodeIfPresent(Int.self, forKey: .line)
             )
         case "buttons":
@@ -154,7 +160,8 @@ indirect enum PanelNode: Decodable, Equatable, Sendable {
         case "unfolds":
             self = .unfolds(
                 rows: try c.decodeIfPresent([PanelRow].self, forKey: .rows) ?? [],
-                find: try c.decodeIfPresent(String.self, forKey: .find)
+                find: try c.decodeIfPresent(String.self, forKey: .find),
+                most: try c.decode(Int.self, forKey: .most)
             )
         case "picture":
             self = .picture(

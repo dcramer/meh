@@ -53,15 +53,16 @@ private fun decode(panel: JSONObject): ImageBitmap {
 @Composable
 fun PanelPicture(on: OnPanel, node: JSONObject) {
     val path = node.str("path")
-    var picture by remember(path) { mutableStateOf<JSONObject?>(null) }
-    var trouble by remember(path) { mutableStateOf("") }
-    LaunchedEffect(path, node.str("mark")) {
+    var picture by remember(on.thread, path) { mutableStateOf<JSONObject?>(null) }
+    var trouble by remember(on.thread, path) { mutableStateOf("") }
+    LaunchedEffect(node.str("mark"), path) {
+        trouble = ""
         try {
             picture = on.gateway.request(json("ask" to "picture", "thread" to on.thread, "path" to path)) as JSONObject
-            trouble = ""
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
+            picture = null
             trouble = error.message ?: "Couldn't open that."
             on.gateway.panelReady = true
         }
@@ -69,7 +70,7 @@ fun PanelPicture(on: OnPanel, node: JSONObject) {
     val shown = picture
     when {
         shown != null -> PanelImage(on.gateway, shown, node.str("name"))
-        trouble.isNotEmpty() -> Box(Modifier.padding(16.dp)) { FailedLine(trouble) }
+        trouble.isNotEmpty() -> PanelFailure(trouble, on.again)
         else -> PanelLoading()
     }
 }
@@ -85,6 +86,7 @@ fun PanelImage(gateway: Gateway, panel: JSONObject, title: String) {
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
+            image = null
             failed = true
         }
         gateway.panelReady = true

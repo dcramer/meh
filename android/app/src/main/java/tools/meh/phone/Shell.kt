@@ -226,7 +226,7 @@ private fun SidePanel(gateway: Gateway, trail: Trail, wide: Boolean) {
     val thread = trail.thread ?: return
     val expand: (() -> Unit)? = if (wide) ({ trail.expanded = !trail.expanded }) else null
     val showMessage = { if (wide) trail.expanded = false else trail.panel = null }
-    PanelPane(gateway, thread, panel, trail.expanded, expand, coversThread = !wide || trail.expanded, showMessage) { trail.panel = null }
+    PanelPane(gateway, thread, trail, panel, expand, coversThread = !wide || trail.expanded, showMessage) { trail.panel = null }
 }
 
 @Composable

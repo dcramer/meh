@@ -802,7 +802,9 @@ final class Gateway {
         if let ms = (said["last_heard_ms"] as? NSNumber)?.doubleValue {
             lastHeardAt = Date(timeIntervalSince1970: ms / 1000)
         }
-        you = said["you"] as? String
+        let now = said["you"] as? String
+        if you != nil, you != now { leavesItsGateway() }
+        you = now
         let why = said["why"] as? String ?? ""
         switch said["standing"] as? String {
         case "unpaired":
@@ -810,23 +812,7 @@ final class Gateway {
             gatewayKey = nil
             gatewayAddress = nil
             pushRelay = true
-            lastHeardAt = nil
             outboxWaiting = 0
-            hasView = false
-            isSynced = false
-            sections = []
-            threads = [:]
-            start = nil
-            models = [:]
-            news = nil
-            (updates, updating) = ([], nil)
-            unread = []
-            history = nil
-            deviceLoad = nil
-            keyPage = nil
-            (todos, signIns) = ([], [])
-            signInSheet = nil
-            looks.unpaired()
         case "connecting": standing = .connecting
         case "online": standing = .online
         case "offline": standing = .offline(why)
@@ -835,6 +821,26 @@ final class Gateway {
         case "too_old": standing = .tooOld(why)
         default: break
         }
+    }
+
+    private func leavesItsGateway() {
+        lastHeardAt = nil
+        hasView = false
+        isSynced = false
+        sections = []
+        threads = [:]
+        start = nil
+        models = [:]
+        news = nil
+        (updates, updating) = ([], nil)
+        unread = []
+        history = nil
+        deviceLoad = nil
+        keyPage = nil
+        (todos, signIns) = ([], [])
+        signInSheet = nil
+        panelOpen = nil
+        looks.leavesItsGateway()
     }
 
     private static let decoder: JSONDecoder = {

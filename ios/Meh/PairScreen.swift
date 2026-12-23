@@ -216,6 +216,7 @@ struct MainButton: View {
 struct PlainButton: View {
     let words: String
     var name: String?
+    var isMain = false
     let action: () -> Void
     @Environment(\.look) private var look
 
@@ -223,10 +224,10 @@ struct PlainButton: View {
         Button(action: action) {
             Text(words)
                 .font(.control)
-                .foregroundStyle(look.text)
+                .foregroundStyle(isMain ? look.ink : look.text)
                 .padding(.horizontal, 14)
                 .frame(minHeight: Size.row)
-                .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
+                .background(isMain ? look.text : look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
         }
         .buttonStyle(Press(whenOff: 0.5))
         .named(name ?? words)

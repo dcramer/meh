@@ -51,6 +51,7 @@ struct PanelTitle: View {
                 .font(.heading)
                 .foregroundStyle(look.text)
                 .lineLimit(1)
+                .accessibilityAddTraits(.isHeader)
             if let subtitle, !subtitle.isEmpty {
                 Text(subtitle)
                     .font(.note)
@@ -151,12 +152,24 @@ private struct AttachmentPage: View {
             }
             Group {
                 if let image {
-                    PanelImage(data: image, isAlone: true)
+                    PanelImage(data: image, name: name, isAlone: true)
                 } else if let view {
                     PanelContent(on: OnPanel(thread: thread, panel: "", at: "", from: nil), node: view)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
+struct PanelFailure: View {
+    let words: String
+    let again: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            FailedLine(words: words)
+            PlainButton(words: "Try again", action: again)
         }
     }
 }
@@ -173,6 +186,10 @@ struct Looking: Equatable {
     var isLinked: Bool
     var asked: String?
     var unfolded: [Int: [String]] = [:]
+
+    var kept: Set<String> {
+        Set([start] + [asked].compactMap { $0 } + stack.map(\.at) + unfolded.values.flatMap { $0 })
+    }
 
     init(panel: String = "", at: String? = nil, asked: String? = nil) {
         (self.panel, self.asked) = (panel, asked)
@@ -194,7 +211,8 @@ private struct LookPages: View {
         let asked = looking.stack.isEmpty ? looking.asked : nil
         return Looks.OnScreen(
             thread: thread, panel: looking.panel, at: looking.stack.last?.at ?? looking.start,
-            unfolded: looking.unfolded[looking.stack.count] ?? [asked].compactMap { $0 }, asked: asked)
+            unfolded: looking.unfolded[looking.stack.count] ?? [asked].compactMap { $0 }, asked: asked,
+            kept: looking.kept)
     }
 
     private var shown: PanelLook? { gateway.looks.look(looking.panel, onScreen.at) }
@@ -215,18 +233,19 @@ private struct LookPages: View {
         .onChange(of: onScreen, initial: true) { _, now in gateway.looks.looks(at: now, in: pages) }
         .onChange(of: looking.stack.isEmpty && !isUnder, initial: true) { _, isAtStart in isDeep = !isAtStart }
         .onChange(of: looking.stack.count) { _, count in
+            looking.isLinked = false
             looking.unfolded = looking.unfolded.filter { $0.key <= count }
         }
         .onChange(of: gateway.looks.gone) { _, gone in
             if gone == looking.panel { close() }
         }
-        .onChange(of: shown?.up, initial: true) { _, up in
-            guard looking.isLinked, let up else { return }
-            (looking.isLinked, looking.start) = (false, up)
+        .onChange(of: looking.isLinked && shown?.view != nil, initial: true) { _, hasArrived in
+            guard hasArrived else { return }
+            (looking.isLinked, looking.start) = (false, shown?.up ?? looking.start)
         }
         .onChange(of: shown?.goesOnTo, initial: true) { _, next in
-            guard looking.stack.isEmpty, let next else { return }
-            looking.asked = nil
+            guard looking.stack.isEmpty, let next, next == looking.asked else { return }
+            (looking.asked, looking.unfolded) = (nil, [:])
             var still = Transaction()
             still.disablesAnimations = true
             withTransaction(still) { looking.stack = [Looking.Pushed(depth: 1, at: next)] }
@@ -237,7 +256,7 @@ private struct LookPages: View {
     private func page(at: String, depth: Int) -> some View {
         LookPage(
             thread: thread, panel: looking.panel, at: at, asked: depth == 0 ? looking.asked : nil,
-            isPushed: depth > 0, buttons: buttons, turn: turn, unfolds: { looking.unfolded[depth] = $0 },
+            opened: looking.unfolded[depth], isPushed: depth > 0, buttons: buttons, turn: turn, unfolds: { looking.unfolded[depth] = $0 },
             again: { gateway.looks.looks(at: onScreen, in: pages, again: true) },
             push: { push($0, from: depth) }, back: back)
     }
@@ -269,6 +288,7 @@ private struct LookPage: View {
     let panel: String
     let at: String
     let asked: String?
+    let opened: [String]?
     let isPushed: Bool
     let buttons: PanelButtons
     let turn: (String) -> Void
@@ -276,6 +296,7 @@ private struct LookPage: View {
     let again: () -> Void
     let push: (String) -> Void
     let back: () -> Void
+    @State private var question: PanelQuestion?
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
     @Environment(\.hasSideButtons) private var hasSideButtons
@@ -289,6 +310,7 @@ private struct LookPage: View {
             content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .background(look.ink)
+        .modifier(AsksPanelQuestion(question: $question))
     }
 
     private var header: some View {
@@ -339,14 +361,12 @@ private struct LookPage: View {
     private var content: some View {
         if let shown, let view = shown.view {
             PanelContent(
-                on: OnPanel(thread: thread, panel: panel, at: at, from: shown.from, again: again, push: push),
-                node: view, asked: asked, unfolds: unfolds)
+                on: OnPanel(
+                    thread: thread, panel: panel, at: at, from: shown.from, asks: { question = $0 }, again: again,
+                    push: push),
+                node: view, asked: asked, opened: opened, unfolds: unfolds)
         } else if let trouble = shown?.trouble {
-            VStack(alignment: .leading, spacing: 14) {
-                FailedLine(words: trouble)
-                PlainButton(words: "Try again", action: again)
-            }
-            .padding(Layout.margin)
+            PanelFailure(words: trouble, again: again).padding(Layout.margin)
         } else if shown?.isLoading == true {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         }

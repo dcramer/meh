@@ -45,6 +45,7 @@ final class Looks {
         let at: String
         let unfolded: [String]
         let asked: String?
+        let kept: Set<String>
     }
 
     private struct Page: Hashable {
@@ -77,6 +78,8 @@ final class Looks {
 
     func looks(at now: OnScreen, in pages: UUID, again: Bool = false) {
         if (onScreen?.thread, onScreen?.panel) != (now.thread, now.panel) { forget() }
+        let kept = now.kept.union(onScreen?.kept ?? [])
+        all = all.filter { kept.contains($0.key.at) }
         showing.insert(pages)
         onScreen = now
         gateway?.tell([
@@ -104,16 +107,18 @@ final class Looks {
     }
 
     func hear(old said: [String: Any]) {
+        guard let panel = said["panel"] as? String, panel == onScreen?.panel else { return }
         all = [:]
-        if said["is_gone"] as? Bool == true { gone = said["panel"] as? String }
+        if said["is_gone"] as? Bool == true { gone = panel }
     }
 
     func hear(clicking said: [String: Any]) {
         clicking = said["on"] as? Bool == true ? said["panel"] as? String : nil
     }
 
-    func unpaired() {
-        panels = .unknown
+    func leavesItsGateway() {
+        forget()
+        (panels, onScreen) = (.unknown, nil)
     }
 
     private func forget() {

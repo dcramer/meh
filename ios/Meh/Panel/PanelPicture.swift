@@ -2,13 +2,9 @@ import SwiftUI
 import UIKit
 
 struct PanelPicture: View {
-    private struct Asked: Equatable {
-        let path: String
-        let mark: String
-    }
-
-    let thread: String
+    let on: OnPanel
     let path: String
+    let name: String
     let mark: String
     let isAlone: Bool
     @State private var data: Data?
@@ -18,22 +14,23 @@ struct PanelPicture: View {
     var body: some View {
         Group {
             if let data {
-                PanelImage(data: data, isAlone: isAlone)
+                PanelImage(data: data, name: name, isAlone: isAlone)
             } else if let trouble {
-                FailedLine(words: trouble).padding(isAlone ? Layout.margin : 0)
+                PanelFailure(words: trouble, again: on.again).padding(isAlone ? Layout.margin : 0)
             } else {
                 ProgressView().frame(maxWidth: .infinity, minHeight: Size.row, maxHeight: isAlone ? .infinity : nil)
             }
         }
-        .task(id: Asked(path: path, mark: mark)) { await load() }
+        .task(id: mark) { await load() }
     }
 
     private func load() async {
+        trouble = nil
         do {
-            let answer = try await gateway.askObject(["ask": "picture", "thread": thread, "path": path])
+            let answer = try await gateway.askObject(["ask": "picture", "thread": on.thread, "path": path])
             data = (answer["image"] as? String).flatMap { Data(base64Encoded: $0) } ?? Data()
         } catch {
-            if !Task.isCancelled { trouble = error.localizedDescription }
+            if !Task.isCancelled { (data, trouble) = (nil, error.localizedDescription) }
         }
     }
 }
@@ -42,14 +39,16 @@ struct PanelImage: View {
     private static let highest: CGFloat = 480
 
     let data: Data
+    let name: String
     let isAlone: Bool
 
     var body: some View {
         if let image = UIImage(data: data) {
             if isAlone {
-                ZoomableImage(image: image)
+                ZoomableImage(image: image, name: name)
             } else {
                 Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: Self.highest)
+                    .accessibilityLabel(name)
             }
         } else {
             FailedLine(words: "Couldn't read that picture.").padding(isAlone ? Layout.margin : 0)
@@ -59,6 +58,7 @@ struct PanelImage: View {
 
 private struct ZoomableImage: UIViewRepresentable {
     let image: UIImage
+    let name: String
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -71,6 +71,9 @@ private struct ZoomableImage: UIViewRepresentable {
         scroll.delegate = context.coordinator
         let view = UIImageView(image: image)
         view.contentMode = .scaleAspectFit
+        view.isAccessibilityElement = true
+        view.accessibilityTraits = .image
+        view.accessibilityLabel = name
         view.translatesAutoresizingMaskIntoConstraints = false
         scroll.addSubview(view)
         NSLayoutConstraint.activate([
@@ -87,6 +90,7 @@ private struct ZoomableImage: UIViewRepresentable {
 
     func updateUIView(_ uiView: UIScrollView, context: Context) {
         context.coordinator.imageView?.image = image
+        context.coordinator.imageView?.accessibilityLabel = name
     }
 
     final class Coordinator: NSObject, UIScrollViewDelegate {

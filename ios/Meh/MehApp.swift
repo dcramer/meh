@@ -127,8 +127,8 @@ struct Root: View {
         .onChange(of: gateway.hasView) { placeFirst() }
         .onChange(of: gateway.profiles.isEmpty) { placeFirst() }
         .onChange(of: gateway.threads.isEmpty) { placeFirst() }
-        .onChange(of: gateway.standing) {
-            if gateway.standing == .unpaired { placed = false }
+        .onChange(of: gateway.you) { had, _ in
+            if had != nil { (placed, trail) = (false, Trail()) }
         }
         .onChange(of: gateway.goTo) {
             if let thread = gateway.goTo {

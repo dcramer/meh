@@ -1,8 +1,9 @@
 mod drawn;
 
-use drawn::{read, text_of};
+use drawn::{MOST_UNFOLDED, Pictures, read, text_of};
 use meh_client::{
     board::Board,
+    files::in_view::the_one_that_saves,
     query::{LiveQueries, Shows},
     views::{Clicks, needs_a_newer_gateway, place, places},
     words::sentence,
@@ -17,9 +18,13 @@ use meh_proto::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+use tokio::sync::Semaphore;
 
-const MOST_UNFOLDED: usize = 64;
+const PICTURES_AT_ONCE: usize = 8;
 
 #[derive(Debug, Deserialize)]
 pub struct OnScreen {
@@ -50,18 +55,31 @@ pub struct Click {
 #[derive(Default)]
 pub struct Panel {
     on: Option<OnScreen>,
-    held: LiveQueries<LookAtPanel>,
+    page: LiveQueries<LookAtPanel>,
+    unfolded: LiveQueries<LookAtPanel>,
     is_held: bool,
     told: BTreeMap<String, Told>,
     from: String,
     told_clicking: Option<bool>,
     told_which: Value,
+    turns: Turns,
+    failed: BTreeSet<String>,
+    tried: BTreeMap<String, u32>,
+}
+
+struct Turns(Arc<Semaphore>);
+
+impl Default for Turns {
+    fn default() -> Self {
+        Self(Arc::new(Semaphore::new(PICTURES_AT_ONCE)))
+    }
 }
 
 struct Told {
     looked: Option<Arc<Looked>>,
     trouble: Option<String>,
     is_loading: bool,
+    tried: Vec<u32>,
 }
 
 impl PartialEq for Told {
@@ -70,12 +88,15 @@ impl PartialEq for Told {
             (Some(one), Some(other)) => Arc::ptr_eq(one, other) || one == other,
             (one, other) => one.is_none() && other.is_none(),
         };
-        is_same && self.trouble == other.trouble && self.is_loading == other.is_loading
+        is_same
+            && self.trouble == other.trouble
+            && self.is_loading == other.is_loading
+            && self.tried == other.tried
     }
 }
 
 impl Told {
-    fn of(now: Shows<Looked>) -> Self {
+    fn of(now: Shows<Looked>, tried: &BTreeMap<String, u32>) -> Self {
         let (looked, trouble, is_loading) = match now {
             Shows::Here { answer, .. } => match &answer.is {
                 Saw::View(_) => (Some(answer), None, false),
@@ -84,11 +105,16 @@ impl Told {
             Shows::Not { why } => (None, Some(sentence(&why)), false),
             Shows::Before { is_slow, .. } | Shows::NotYet { is_slow } => (None, None, is_slow),
         };
-        Self {
+        let mut told = Self {
             looked,
             trouble,
             is_loading,
-        }
+            tried: vec![],
+        };
+        let files = told.view().map(View::files).unwrap_or_default();
+        let times = |path: &str| tried.get(path).copied().unwrap_or_default();
+        told.tried = files.into_iter().map(times).collect();
+        told
     }
 
     fn cant(why: &str) -> Self {
@@ -96,6 +122,7 @@ impl Told {
             looked: None,
             trouble: Some(sentence(why)),
             is_loading: false,
+            tried: vec![],
         }
     }
 
@@ -116,12 +143,22 @@ impl OnScreen {
         }
     }
 
-    fn all(&self) -> impl Iterator<Item = &String> {
+    fn unfolds(&self) -> impl Iterator<Item = &String> {
         let unfolded = self.unfolded.iter().filter(|at| **at != self.at);
-        std::iter::once(&self.at).chain(unfolded.take(MOST_UNFOLDED))
+        unfolded.take(MOST_UNFOLDED)
     }
 
-    fn says(&self, at: &str, told: &Told, place: Option<&Place>) -> Value {
+    fn all(&self) -> impl Iterator<Item = &String> {
+        std::iter::once(&self.at).chain(self.unfolds())
+    }
+
+    fn says(
+        &self,
+        at: &str,
+        told: &Told,
+        place: Option<&Place>,
+        tried: &BTreeMap<String, u32>,
+    ) -> Value {
         let (its, view) = (read(at), told.view());
         let looked = told.looked.as_ref();
         let (title, subtitle) = match place {
@@ -140,18 +177,23 @@ impl OnScreen {
             "title": title,
             "subtitle": subtitle,
             "up": up.map(text_of),
-            "saves": view.and_then(drawn::saves),
+            "saves": view.and_then(the_one_that_saves),
             "trouble": told.trouble,
             "is_loading": told.is_loading,
         });
         let (Some(looked), Some(view)) = (looked, view) else {
             return said;
         };
+        let pictures = Pictures {
+            thread: self.thread,
+            as_of: &looked.as_of,
+            tried,
+        };
         if at != self.at {
-            said["view"] = drawn::whole(view, &looked.as_of);
+            said["view"] = drawn::whole(view, &pictures);
             return said;
         }
-        let drawn = drawn::page(view, &looked.as_of, asked.as_ref());
+        let drawn = drawn::page(view, &pictures, asked.as_ref());
         let goes_on = drawn.sum.is_none() && !matches!(view, View::Nothing { .. });
         said["view"] = drawn.view;
         said["sum"] = json!(drawn.sum);
@@ -171,7 +213,9 @@ impl Panel {
             self.told.remove(&now.at);
         }
         if now.again {
-            self.held.asks_again();
+            self.page.asks_again();
+            self.unfolded.asks_again();
+            self.tries_pictures_again();
         }
         (self.on, self.is_held) = (Some(now), false);
     }
@@ -191,11 +235,28 @@ impl Panel {
             return;
         }
         self.is_held = on.is_some();
-        let all = on.into_iter().flat_map(|on| {
-            let all = on.all();
+        self.page.are(board, on.map(|on| on.asks_for(&on.at)));
+        let unfolded = on.into_iter().flat_map(|on| {
+            let all = on.unfolds();
             all.map(|at| on.asks_for(at))
         });
-        self.held.are(board, all);
+        self.unfolded.are(board, unfolded);
+    }
+
+    pub fn takes_turns(&self) -> Arc<Semaphore> {
+        self.turns.0.clone()
+    }
+
+    pub fn picture_failed(&mut self, thread: ThreadId, path: String) {
+        if self.on.as_ref().is_some_and(|on| on.thread == thread) {
+            self.failed.insert(path);
+        }
+    }
+
+    pub fn tries_pictures_again(&mut self) {
+        for path in std::mem::take(&mut self.failed) {
+            *self.tried.entry(path).or_default() += 1;
+        }
     }
 
     pub fn news(&mut self, board: &Board, why_none: Option<&str>) -> Vec<Value> {
@@ -235,11 +296,17 @@ impl Panel {
         for at in on.all() {
             let now = match why_none {
                 Some(why) => Told::cant(why),
-                None => Told::of(self.held.now(&on.asks_for(at))),
+                None => {
+                    let held = match *at == on.at {
+                        true => &self.page,
+                        false => &self.unfolded,
+                    };
+                    Told::of(held.now(&on.asks_for(at)), &self.tried)
+                }
             };
             let had = told.remove(at);
             if had.as_ref() != Some(&now) {
-                news.push(on.says(at, &now, its));
+                news.push(on.says(at, &now, its, &self.tried));
             }
             self.told.insert(at.clone(), now);
         }

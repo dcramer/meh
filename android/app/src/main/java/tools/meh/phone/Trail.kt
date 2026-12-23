@@ -56,7 +56,14 @@ class Trail(initial: Place, drawer: Boolean) {
         set(next) {
             if (next == null) expanded = false
             opened = next
+            looking = next?.let(Looking::of)
         }
+    var looking by mutableStateOf<Looking?>(null)
+        private set
+
+    fun looks(next: (Looking) -> Looking) {
+        looking = looking?.let(next)
+    }
 
     fun go(next: Place) {
         if (place != next) panel = null
@@ -82,7 +89,8 @@ class Trail(initial: Place, drawer: Boolean) {
                     Place.Empty -> ""
                 }
                 val panel = it.panel?.takeUnless { p -> p.has("image") || p.has("view") }
-                listOf(name, it.atThreads, it.listHidden, panel?.toString().orEmpty(), it.expanded)
+                val looking = it.looking?.takeIf { panel != null }?.saved()
+                listOf(name, it.atThreads, it.listHidden, panel?.toString().orEmpty(), it.expanded, looking.orEmpty())
             },
             restore = {
                 val place = when (val name = it[0] as String) {
@@ -95,6 +103,7 @@ class Trail(initial: Place, drawer: Boolean) {
                     listHidden = it[2] as Boolean
                     panel = (it[3] as String).takeIf(String::isNotEmpty)?.let(::JSONObject)
                     expanded = panel != null && it[4] as Boolean
+                    looks { its -> (it[5] as String).takeIf(String::isNotEmpty)?.let(Looking::restored) ?: its }
                 }
             }
         )
