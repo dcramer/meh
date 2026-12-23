@@ -1,7 +1,7 @@
 pub use super::shared::api::Listed;
 use super::{
     Gateway, GatewayError,
-    components::{connectors, github, skills, threads::described, updates},
+    components::{connectors, github, threads::described, updates},
     moving,
     shared::{
         access,
@@ -11,7 +11,7 @@ use super::{
         },
         streams::hand_on,
     },
-    together::{self, for_agents},
+    together::{self, for_agents, skill_files::skill_files},
 };
 use crate::{passage::Errand, ports, way::ThroughDoor};
 use axum::{
@@ -199,7 +199,7 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/link/reports", post(reports))
         .route("/link/streams/{to}", post(streamed))
         .route(ENCLOSED, get(enclosed))
-        .route("/link/skills/{sum}", get(pack))
+        .route("/link/skills/{sum}", get(files_of_skills))
         .route(agents::PATH, get(agent))
         .route(DATABASE, get(database))
         .route(mcp::PATH, post(connector))
@@ -349,13 +349,13 @@ async fn enclosed(
     Ok((headers, body).into_response())
 }
 
-async fn pack(
+async fn files_of_skills(
     State(gateway): State<Gateway>,
     Admits(caller): Admits,
     Path(sum): Path<String>,
 ) -> Result<Response> {
-    let pack = skills::pack_for(gateway, caller, sum).await?;
-    Ok(Body::from(pack).into_response())
+    let files = skill_files(gateway, caller, sum).await?;
+    Ok(Body::from(files).into_response())
 }
 
 async fn agent(

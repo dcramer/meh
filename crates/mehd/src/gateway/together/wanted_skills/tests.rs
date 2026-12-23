@@ -65,6 +65,7 @@ impl Home {
             name: last_part(uri).to_owned(),
             about: String::new(),
             standing: *standing,
+            newer_ms: None,
             sum: None,
         };
         let state = ConnectorState {

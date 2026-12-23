@@ -16,13 +16,15 @@ instructions, and sometimes scripts.
 
 ## The three kinds
 
+They differ in where they're from. Once one is on, every agent uses it in the same way.
+
 <Sky
   zones={[{ name: "The thread's device", has: ["agent", "worker", "project"] }]}
   bodies={{
     agent: { is: "moon", at: [0, 0], name: "Agent" },
     project: { is: "craft", at: [0, 1], name: "Your project", text: "Skills in its own repository" },
-    worker: { is: "planet", at: [1, 0], name: "Worker", text: "Checks each one first" },
-    gateway: { is: "sun", at: [2, 0], name: "Gateway", text: "Knows which are on" },
+    worker: { is: "planet", at: [1, 0], name: "Worker" },
+    gateway: { is: "sun", at: [2, 0], name: "Gateway", text: "Keeps a copy of those that are on" },
     github: { is: "far", at: [3, 0], name: "A repository", text: "On GitHub" },
     service: { is: "far", at: [3, 1], name: "A connector", text: "MCP, such as Sentry" },
   }}
@@ -33,7 +35,7 @@ instructions, and sometimes scripts.
     { from: "gateway", to: "worker" },
     { from: "worker", to: "agent" },
   ]}
-  caption="An agent reads your project's skills by itself. It gets all others through meh, in the same way with every agent."
+  caption="An agent finds your project's skills by itself. It gets all others through meh."
 />
 
 | | How to add one |
@@ -51,42 +53,33 @@ What's in your own folders, such as `~/.claude/skills`, isn't used, since your o
   rows={[
     ["To use it at all", { no: "No" }, { yes: "Switch it on" }, { yes: "Switch it on" }],
     ["To use it again, or run its scripts", { no: "No" }, { no: "No" }, { no: "No" }],
-    ["Once it has changed", { no: "No" }, { partly: "If you can't push there" }, { yes: "Review it again" }],
+    ["To use a new version", { no: "No" }, { partly: "If you can't push there" }, { yes: "Update" }],
   ]}
   caption="Your yes counts for every agent and device, in the <a href='/docs/profiles/#keeping-work-and-personal-apart'>group</a> that the repository or connector is in."
 />
-
-Once a skill is off, no agent can get it anymore. Neither can they once you [sign out](/docs/mcp/#its-page) of its connector, unless
-the service gives it to anybody. But a thread can still use the files it already has.
 
 :::caution[Agents run scripts without asking]
 A skill's scripts can do anything you could do on that device, also those in your project, unless the thread runs in a
 [sandbox](/docs/sandbox/). So read a skill before you switch it on.
 :::
 
-### A repository's skills change
+## When there's a new version
 
 <Route
   stops={[
-    { name: "They change", text: "On the default branch", say: "You can push there", isLong: true },
-    { name: "Agents get them" },
+    { name: "It changes", text: "On GitHub or the connector's server" },
+    { name: "The old one stays on", text: "The new one waits on your gateway" },
+    { name: "You click Update", is: "you", text: "Once you've looked at it" },
+    { name: "Agents get the new one" },
   ]}
-  turns={[{ from: 0, to: 1, is: "you", name: "You can't", text: "Agents keep the old ones until you click Update, which takes all of them" }]}
-  caption="meh knows what you can push to once you <a href='/docs/pull-requests/#signing-in'>sign in to GitHub</a>. Until then, or with automatic updates off, every change waits for you."
+  caption="If you can push to a repository, its changes don't wait for you. meh knows that once you <a href='/docs/pull-requests/#signing-in'>sign in to GitHub</a>, and only with automatic updates on."
 />
 
-### A connector's skill changes
+Agents can't get a skill anymore once it's off, or the service that it's from removes it. The same goes once you
+[sign out](/docs/mcp/#its-page) of its connector, unless the service gives it to anybody. A thread can still use the files it already
+has.
 
-<Route
-  stops={[
-    { name: "It changes", text: "On the connector's server" },
-    { name: "It's off", text: "For every agent" },
-    { name: "You review it", is: "you", text: "And turn it on again" },
-    { name: "Agents get it" },
-  ]}
-/>
-
-### An agent wants one that's off
+## An agent wants one that's off
 
 <Route
   stops={[
@@ -100,62 +93,48 @@ A skill's scripts can do anything you could do on that device, also those in you
 
 ## Asking for one by name
 
-Agents don't always notice that a skill fits. To make sure, type `/` or `$` in a message and pick one.
+Agents don't always notice that a skill fits. To make sure, type `$` in a message and pick one.
 
 | From | Its full name |
 | --- | --- |
-| Your project | `/ship` |
-| The repository `acme/skills` | `/acme-skills:ship` |
-| The connector Sentry | `/sentry:debug` |
+| Your project | `$ship` |
+| The repository `acme/skills` | `$acme-skills:ship` |
+| The connector Sentry | `$sentry:debug` |
 
 The last part is enough if only one skill is called that.
 
 ## How an agent uses one
 
-At first it only sees each skill's name and what it's for. When one fits, it gets the rest with `skill_read`, a tool from meh:
+It finds your project's skills in the worktree. Of all others, it only sees the name and what each is for. When one fits, it gets the
+rest with one call of `skill_load`, a tool from meh:
 
 <Seq
-  actors={["Agent", "meh", "Sentry"]}
+  actors={["Agent", "Worker", "Gateway", "Sentry"]}
   steps={[
-    { from: "Agent", to: "meh", say: "<code>skill_read</code>: <code>sentry:debug</code>" },
-    { from: "meh", to: "Sentry", say: "What's in <code>debug</code> now?" },
-    { from: "Sentry", to: "meh", say: "Its files, with a fingerprint of each" },
-    { at: "meh", do: "Checks that it's still what you switched on, and gets <code>SKILL.md</code>" },
-    { from: "meh", to: "Agent", say: "The instructions, and which other files there are" },
-    { later: "When it needs a script" },
-    { from: "Agent", to: "meh", say: "<code>skill_read</code>: <code>sentry:debug</code>, <code>scripts/</code>" },
-    { from: "meh", to: "Sentry", say: "Each file in <code>scripts/</code>, please" },
-    { from: "Sentry", to: "meh", say: "The files" },
-    { at: "meh", do: "Checks them, and saves them on the device" },
-    { from: "meh", to: "Agent", say: "They're in the skill's folder" },
-    { at: "Agent", do: "Runs one" },
+    { later: "When you switch it on" },
+    { from: "Gateway", to: "Sentry", say: "All files of <code>debug</code>, please" },
+    { from: "Sentry", to: "Gateway", say: "Here they are" },
+    { at: "Gateway", do: "Checks them, and keeps a copy" },
+    { later: "When an agent needs it" },
+    { from: "Agent", to: "Worker", say: "<code>skill_load</code>: <code>sentry:debug</code>" },
+    { from: "Worker", to: "Gateway", say: "The one that's on, please" },
+    { from: "Gateway", to: "Worker", say: "All its files" },
+    { at: "Worker", do: "Puts them with the thread's files" },
+    { from: "Worker", to: "Agent", say: "The instructions, and where the files are" },
+    { at: "Agent", do: "Follows them, and runs a script" },
   ]}
-  caption="A connector's skill comes file by file. One from a repository comes whole with the first call, from your gateway."
+  caption="A repository's skills come in the same way, from GitHub."
 />
 
-| It calls | It gets |
-| --- | --- |
-| `skill_read` `{ "skill": "sentry:debug" }` | The instructions |
-| `skill_read` `{ …, "files": ["reference.md"] }` | The text of that file |
-| `skill_read` `{ …, "files": ["scripts/"] }` | That folder on disk, to run what's in it |
-| `skill_list` `{ "search": "error" }` | Skills from repositories and connectors that are on, also since it started |
-
-### The skill itself
-
-This is what the first call gives it:
+This is what the agent gets back:
 
 ```text wrap
-From the connector Sentry. Its folder is ~/.meh/files/…/debug.
-It's read-only, so copy a file before you change it.
+From the connector Sentry. All its files are in ~/.meh/files/…/debug.
+They're read-only, so copy one before you change it.
 
-On disk:
-- SKILL.md
-
-Not on disk yet. With skill_read and "files", name a file to read it,
-such as ["reference.md"], or a folder to run what's in it,
-such as ["scripts/"]:
-- reference.md
-- scripts/ (2): collect.sh, report.py
+Beside SKILL.md:
+- reference.md (4 KB)
+- scripts/: collect.sh (1 KB), report.py (3 KB)
 
 ---
 name: debug
@@ -167,19 +146,8 @@ description: For finding what causes an error
 …
 ```
 
-## What's on disk
-
-A script has to be on disk to run. But a thread gets a skill's files only once its agent uses it:
-
-<Route
-  stops={[
-    { name: "You switch it on", is: "you" },
-    { name: "A thread starts", text: "The agent gets a stand-in, which says to call skill_read" },
-    { name: "It uses the skill", text: "meh keeps a copy, and puts one with the thread's files" },
-    { name: "Another thread does", text: "It gets one from meh's copy, if the skill is still the same" },
-  ]}
-  caption="A stand-in is a small file with the skill's name and what it's for. Your project and the agent's own folders stay as they are."
-/>
+With `skill_list` it finds others that are on, also those you switched on since it started. Your project and the agent's own folders
+stay as they are.
 
 ## What a skill may still need
 

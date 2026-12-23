@@ -1,11 +1,12 @@
 use super::{
     KEEP_UNUSED,
-    kept::{Held, Kept, forget_unused},
+    kept::{File, Kept, forget_unused, lay_out},
     offered::{OfRepository, Offered, folder_of},
 };
 use crate::{
     connectors::{Serving, services},
     desk::Desk,
+    mcp::skills::Whole,
     packs::Pack,
     words::say,
 };
@@ -25,9 +26,34 @@ impl Desk {
         Kept::in_folder(self.kept_from_elsewhere().join(folder_of(serving)))
     }
 
-    pub fn skill_held_by(&self, thread: ThreadId, its: &Offered) -> Held {
+    pub fn lays_out(
+        &self,
+        thread: ThreadId,
+        its: &Offered,
+        sum: &str,
+        files: &[File],
+    ) -> io::Result<PathBuf> {
         let own = self.home().files().of(thread).join(IN_ITS_FILES);
-        Held::in_folder(own.join(its.folder()), its.name())
+        lay_out(&own.join(its.folder()), its.name(), sum, files)
+    }
+
+    async fn sent_as(&self, sum: &str) -> Result<Vec<u8>, String> {
+        let way = self
+            .way()
+            .ok_or("this device isn't connected to the gateway")?;
+        way.skills(sum).await
+    }
+
+    pub async fn whole_skill(&self, serving: &Serving, sum: &str) -> Result<Whole, String> {
+        let (kept, its) = (self.keeps_skills_of(serving).map_err(say)?, sum.to_owned());
+        let look = meh_telemetry::blocking(move || (kept.whole(&its), kept, its));
+        let (whole, kept, its) = look.await.map_err(say)?;
+        if let Some(whole) = whole {
+            return Ok(whole);
+        }
+        let sent = self.sent_as(sum).await?;
+        let keep = meh_telemetry::blocking(move || kept.keep_whole(&its, &sent));
+        keep.await.map_err(say)?.map_err(say)
     }
 
     pub async fn pack_with(&self, its: &OfRepository) -> Result<Pack, String> {
@@ -38,10 +64,7 @@ impl Desk {
         if let Some(pack) = pack {
             return Ok(pack);
         }
-        let way = self
-            .way()
-            .ok_or("this device isn't connected to the gateway")?;
-        let sent = way.skills(&sum).await?;
+        let sent = self.sent_as(&sum).await?;
         let keep = meh_telemetry::blocking(move || kept.keep_pack(&sum, &sent));
         keep.await.map_err(say)?.map_err(say)
     }

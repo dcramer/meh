@@ -118,6 +118,7 @@ impl Home {
             about: String::new(),
             standing: connector_skills::Standing::Changed { since_ms: 1 },
             sum: None,
+            newer_ms: None,
         };
         let state = ConnectorState {
             skills: vec![skill("triage"), skill("plan")],

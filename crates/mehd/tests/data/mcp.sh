@@ -19,8 +19,13 @@ if [ "$speaks" = blabs ]; then
   tools=$tools',{"name":"chart","description":"Draws as '$NOTES_KEY'","inputSchema":{"type":"object"},"_meta":{"ui":{"resourceUri":"ui://chart"}}}'
 fi
 
+notes='Tidy them.'
 if [ "$speaks" = skilled ]; then
   can='{"tools":{},"resources":{},"extensions":{"io.modelcontextprotocol/skills":{}}}'
+  if [ -f "$heard.newer" ]; then
+    notes='Tidy them all.'
+    tidy='{"uri":"skill://tidy/SKILL.md","frontmatter":{"name":"tidy","description":"Tidies notes"},"resources":[{"uri":"skill://tidy/SKILL.md","digest":"sha256:9a869276a0803480b0a9663ba2a976c481b066498f24f051a3cae54b544181be","size":60}]}'
+  fi
 fi
 
 echo "$$" >> "$heard.starts"
@@ -92,7 +97,7 @@ while IFS= read -r line; do
     skilled-*'"skills/get"'*'skill://nope/'*) refuse '{"code":-32602,"message":"no such skill"}' ;;
     skilled-*'"skills/get"'*) answer '"skill":'"$tidy" ;;
     skilled-*'"resources/read"'*'skill://extra/'*) answer '"contents":[{"uri":"skill://extra/SKILL.md","text":"---\nname: extra\ndescription: Tidies more\n---\nTidy more.\n"}]' ;;
-    skilled-*'"resources/read"'*) answer '"contents":[{"uri":"skill://tidy/SKILL.md","text":"---\nname: tidy\ndescription: Tidies notes\n---\nTidy them.\n"}]' ;;
+    skilled-*'"resources/read"'*) answer '"contents":[{"uri":"skill://tidy/SKILL.md","text":"---\nname: tidy\ndescription: Tidies notes\n---\n'"$notes"'\n"}]' ;;
     *'"server/discover"'*) answer '"supportedVersions":["2026-07-28","2025-06-18"],"instructions":"Look first.","capabilities":'"$can"',"ttlMs":0,"cacheScope":"private"' ;;
     *'"initialize"'*) answer '"protocolVersion":"2025-06-18","instructions":"Look first.","capabilities":'"$can"',"serverInfo":{"name":"pretend","version":"1"}' ;;
     *'"subscriptions/listen"'*)

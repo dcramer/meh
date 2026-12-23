@@ -251,9 +251,12 @@ impl Shell {
                 let review = self.review_button(&name, origin, first, false, cx);
                 row.detail(why.words()).loud(true).control(review)
             }
-            (None, Some(origin)) if from.is_some() && it.newer.is_some() => {
+            (None, Some(origin))
+                if it.has_its_own_review() || (from.is_some() && it.newer.is_some()) =>
+            {
                 let words = it.newer.map(Newer::words).unwrap_or_default();
-                let review = self.review_button(&name, origin, None, false, cx);
+                let first = it.has_its_own_review().then(|| it.which.clone());
+                let review = self.review_button(&name, origin, first, false, cx);
                 row.detail(words).loud(true).control(review)
             }
             _ => {

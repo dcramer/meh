@@ -1798,6 +1798,11 @@ impl Desk {
         self.0.proxy.file_of_a_skill(self, &setup, &asked).await
     }
 
+    async fn whole_skill_of(&self, asked: order::WholeSkill) -> Result<String, String> {
+        let setup = self.set_up_by_itself(asked.connector, &asked.lent)?;
+        self.0.proxy.whole_skill(self, &setup, &asked).await
+    }
+
     async fn look_at_connector(&self, id: ConnectorId, lent: Lent) -> Result<ConnectorUse, String> {
         let setup = self.set_up_by_itself(id, &lent)?;
         let used = self.0.proxy.look(self, &setup).await;
@@ -2087,6 +2092,7 @@ impl Session {
                 answer(look, |its| desk.look_at_connector(its.connector, its.lent)).await
             }
             What::FileOfSkill(file) => answer(file, |its| desk.file_of_skill(its)).await,
+            What::WholeSkill(skill) => answer(skill, |its| desk.whole_skill_of(its)).await,
             What::DescribeConnector(describe) => {
                 answer_now(describe, |its| desk.describe_connector(its.connector))
             }

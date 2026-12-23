@@ -12,6 +12,17 @@ pub struct AgreedSkill {
     pub files: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub changed_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub newer: Option<NewerSkill>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NewerSkill {
+    pub sum: String,
+    pub about: String,
+    pub files: BTreeMap<String, String>,
+    pub since_ms: u64,
 }
 
 pub type AgreedSkills = BTreeMap<Whose, BTreeMap<String, AgreedSkill>>;
@@ -24,6 +35,11 @@ impl AgreedSkill {
     pub fn covers(&self, sum: Option<&str>) -> bool {
         sum.is_some_and(|sum| self.sums.contains(sum))
     }
+
+    pub fn waits_for(&self, sum: Option<&str>) -> bool {
+        let newer = self.newer.as_ref().map(|newer| &*newer.sum);
+        newer.is_some() && newer == sum
+    }
 }
 
 impl State {
@@ -32,10 +48,8 @@ impl State {
         its.map(|(uri, skill)| (uri.as_str(), skill))
     }
 
-    pub fn leave_out_skills_that_need_a_sign_in(&mut self, is_signed_in: impl Fn(Whose) -> bool) {
-        let mut all = std::mem::take(&mut self.agreed_skills);
-        all.retain(|whose, _| !self.signs_in(*whose) || is_signed_in(*whose));
-        self.agreed_skills = all;
+    pub fn leave_out_skills_unless(&mut self, is_let_in: impl Fn(Whose) -> bool) {
+        self.agreed_skills.retain(|whose, _| is_let_in(*whose));
         self.skills_set_aside.clear();
     }
 
@@ -46,7 +60,8 @@ impl State {
         if let McpServer::Http { sign_in, .. } = &mut its.server {
             *sign_in = false;
         }
-        let agreed = self.agreed_skills.remove(&id.into()).unwrap_or_default();
+        let mut agreed = self.agreed_skills.remove(&id.into()).unwrap_or_default();
+        agreed.values_mut().for_each(|its| its.newer = None);
         let (given, aside): (BTreeMap<_, _>, _) =
             agreed.into_iter().partition(|(uri, _)| gives.contains(uri));
         for (all, its) in [
@@ -118,6 +133,14 @@ mod tests {
         state.connectors.insert(id, connector);
         let its = ["billing", "refunds", "tax"].map(|it| (it.to_owned(), agreed(it, "yours")));
         state.agreed_skills.insert(whose, its.into());
+        let its = state.agreed_skills.get_mut(&whose).unwrap();
+        for skill in its.values_mut() {
+            skill.newer = Some(NewerSkill {
+                sum: "only yours".into(),
+                since_ms: 1,
+                ..NewerSkill::default()
+            });
+        }
         state.goes_on_without_a_sign_in(id, &["refunds".to_owned()].into());
         state.settle(1);
         let on = |state: &State| {
@@ -125,6 +148,8 @@ mod tests {
             its.map(|(uri, _)| uri.to_owned()).collect::<Vec<_>>()
         };
         assert_eq!(on(&state), ["refunds"]);
+        let refunds = &state.agreed_skills[&whose]["refunds"];
+        assert_eq!(refunds.newer, None, "it was seen with the account");
 
         let its = state.agreed_skills.get_mut(&whose).unwrap();
         its.insert("billing".into(), agreed("billing", "anybodys"));

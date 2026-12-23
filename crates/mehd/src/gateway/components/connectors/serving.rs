@@ -16,7 +16,10 @@ use crate::{
         base::{Tx, db::json},
         shared::{api::once, sign_ins},
     },
-    mcp::{self, Address, Answer, Cause, Client, Hidden, Listed, Place, Refusal, Room, skills},
+    mcp::{
+        self, Address, Answer, Cause, Client, Hidden, Listed, Place, Refusal, Room,
+        skills::{self, NotWhole, Whole},
+    },
     now_ms,
     packs::as_text,
     rpc,
@@ -52,6 +55,7 @@ const ANOTHER_SIGN_IN: &str = "somebody signed in to it again. Try again";
 const IS_OFF: &str = "it was removed";
 const NO_WAY_THERE: &str = "meh can't reach the internet from here";
 pub(super) const NOBODY_LOOKED: &str = "nobody has looked at its tools yet";
+const ANOTHER_VERSION: &str = "its connector has another version now";
 const NOT_THERE: &str = "it was removed or changed since this agent started";
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -184,9 +188,7 @@ pub(super) fn described(view: &View, whose: Whose) -> Result<ConnectorTools> {
     let its = of(&view.index().state, whose).ok_or_else(was_removed)?;
     let learned = view.mine::<State>().services.learned(&its);
     let learned = learned.ok_or_else(|| GatewayError::Worker(NOBODY_LOOKED.into()))?;
-    let (secrets, token) = secrets_of(view, &its).unwrap_or_default();
-    let hidden = Hidden::new(secrets.values(), token.as_ref());
-    let is = Described::of(&learned, &hidden).is;
+    let is = Described::of(&learned, &hidden(view, whose)).is;
     Ok(match whose {
         Whose::Connector(_) => is,
         Whose::Extension(_) => ConnectorTools {
@@ -220,6 +222,68 @@ pub(super) fn can_be_asked(view: &View, whose: Whose) -> bool {
     let index = view.index();
     let held = |name: &str| sign_ins::to_lend(index, view.secrets(), name);
     of(&index.state, whose).is_none_or(|its| its.secrets(held).is_ok())
+}
+
+fn needs_a_sign_in(settings: &Settings, whose: Whose) -> bool {
+    settings.signs_in(whose) || of(settings, whose).is_some_and(|its| its.signs_in())
+}
+
+pub fn is_let_in(view: &View, whose: Whose) -> bool {
+    !needs_a_sign_in(&view.index().state, whose) || sign_ins::lasts(view, whose)
+}
+
+pub(super) fn gives_skills(view: &View, whose: Whose) -> bool {
+    let settings = &view.index().state;
+    let can_be_reached = match needs_a_sign_in(settings, whose) {
+        true => sign_ins::lasts(view, whose),
+        false => can_be_asked(view, whose),
+    };
+    super::skills::is_there(settings, whose).is_ok() && is_on(settings, whose) && can_be_reached
+}
+
+pub(super) fn with_that_skill(view: &View, worker: DeviceId, sum: &str) -> BTreeMap<Whose, String> {
+    if view.still_works().is_err() {
+        return BTreeMap::new();
+    }
+    let index = view.index();
+    let settings = &index.state;
+    let mut has_it = BTreeMap::new();
+    for (whose, agreed) in &settings.agreed_skills {
+        let mut its = agreed.iter();
+        let its = its.find(|(_, its)| its.is_on() && its.covers(Some(sum)));
+        has_it.extend(its.map(|(uri, _)| (*whose, uri)));
+    }
+    has_it.retain(|whose, _| gives_skills(view, *whose));
+    if has_it.is_empty() {
+        return BTreeMap::new();
+    }
+    let projects = settings.projects.keys();
+    let projects = projects.filter(|project| {
+        let may_run = place::runs(index, worker, **project);
+        may_run.is_ok() && place::can_have(index, worker, **project).is_ok()
+    });
+    let there = projects.flat_map(|project| serving(settings, *project, vec![], None));
+    let there = there.filter_map(|its| {
+        let whose = its.whose()?;
+        Some((whose, (*has_it.get(&whose)?).clone()))
+    });
+    there.collect()
+}
+
+pub(super) fn kept_out(view: &View) -> BTreeSet<Whose> {
+    let all = view.index().state.agreed_skills.keys().copied();
+    all.filter(|whose| !is_let_in(view, *whose)).collect()
+}
+
+pub(super) fn hidden(view: &View, whose: Whose) -> Hidden {
+    let its = of(&view.index().state, whose);
+    let lent = || super::trying::lent(view, whose.connector()?).ok();
+    let secrets = match its {
+        Some(its) => secrets_of(view, &its).ok(),
+        None => lent().map(|lent| (lent.0, None)),
+    };
+    let (secrets, token) = secrets.unwrap_or_default();
+    Hidden::new(secrets.values(), token.as_ref())
 }
 
 pub(super) fn unknown(view: &View) -> Vec<Whose> {
@@ -330,6 +394,11 @@ fn serving_in(settings: &Settings, project: ProjectId) -> Vec<Serving> {
     let mut all = serving(settings, project, vec![], None);
     all.retain(Serving::is_a_service);
     all
+}
+
+fn all_in(settings: &Settings, project: ProjectId) -> impl Iterator<Item = Serving> {
+    let all = serving_in(settings, project).into_iter();
+    all.chain(services_in(settings, project))
 }
 
 type Finds<'a> = &'a (dyn Fn(&View) -> std::result::Result<Serving, String> + Send + Sync);
@@ -566,8 +635,11 @@ impl<'a> Reached<'a> {
     }
 
     fn learns(&self, hello: &Value, listed: Listed, before: Option<&Learned>) -> Arc<Learned> {
+        let gone = listed.skills.as_ref().map(|found| found.gone.clone());
+        let gone = gone.unwrap_or_default();
         let learned = Arc::new(Learned::new(&self.serving, hello, listed, before));
         let described = Described::of(&learned, &self.hidden()).is;
+        let whose = self.serving.whose();
         let mark = self.serving.server.mark();
         self.gateway.with(|core| {
             let saved = core.save(While::ItsTheGateway, Keep::Soon, |step| {
@@ -577,6 +649,9 @@ impl<'a> Reached<'a> {
                         super::skills::learn(step, id.into(), &described)?;
                     }
                     Source::Extension { .. } => {}
+                }
+                if let Some(whose) = whose {
+                    super::skills::are_gone(step, whose, &gone)?;
                 }
                 let known = &step.mine::<State>().services.known;
                 let mut now = known.get(&self.serving.key()).cloned().unwrap_or_default();
@@ -668,6 +743,44 @@ pub(super) async fn file_of_a_skill(
     read.map_err(|why| GatewayError::Worker(why.message.into()))
 }
 
+pub(super) async fn whole_skill(
+    gateway: &Gateway,
+    whose: Whose,
+    uri: &str,
+    sum: &str,
+) -> std::result::Result<Whole, NotWhole> {
+    let finds = |view: &View| finds_for_itself(view, whose);
+    let that_one = |known: &Learned| {
+        let its = known.skills.iter().find(|its| its.uri == uri);
+        its.filter(|its| its.sum().as_deref() == Some(sum)).cloned()
+    };
+    let fetches = async {
+        let reached = Reached::with(gateway, &finds).await?;
+        let its = match that_one(&*reached.learned().await?) {
+            Some(its) => Some(its),
+            None => that_one(&*reached.look(|_| true, None).await?),
+        };
+        let Some(its) = its else {
+            return Ok(Err(NotWhole::IsAnother(ANOTHER_VERSION.to_owned())));
+        };
+        let reads = |file| reached.request("resources/read", file);
+        match Whole::fetch(&its, reads).await {
+            Ok(whole) => Ok(Ok(whole)),
+            Err(NotWhole::IsAnother(why) | NotWhole::IsBroken(why)) => {
+                let now = reached.look(|_| true, None).await?;
+                match that_one(&now) {
+                    Some(_) => Ok(Err(NotWhole::IsBroken(why))),
+                    None => Ok(Err(NotWhole::IsAnother(why))),
+                }
+            }
+            Err(NotWhole::Because(why)) => Err(why),
+        }
+    };
+    let fetched = timeout(LONGEST_LOOK, unless_its_over(gateway, &finds, fetches)).await;
+    let fetched = fetched.unwrap_or_else(|_| Err(Refusal::took_too_long(String::new())));
+    fetched?
+}
+
 pub async fn looks_up_a_skill(
     gateway: &Gateway,
     whose: Whose,
@@ -736,9 +849,7 @@ fn finds(
     asked: &AskConnector,
 ) -> std::result::Result<Serving, String> {
     let project = runs_there(view, worker, asked.thread)?;
-    let index = view.index();
-    let all = serving_in(&index.state, project).into_iter();
-    let mut all = all.chain(services_in(&index.state, project));
+    let mut all = all_in(&view.index().state, project);
     let found = all.find(|serving| serving.leads() == asked.connector);
     found.ok_or_else(|| NOT_THERE.to_owned())
 }
@@ -763,7 +874,7 @@ pub async fn ask(
     mcp::check(&params)?;
     until_its_listed(gateway, asked.thread).await;
     if method == skills::DIFFERS {
-        return super::skills::differs(gateway, worker, &asked, params);
+        return super::skills::differs(gateway, worker, &asked);
     }
     let finds = |view: &View| finds(view, worker, &asked);
     unless_its_over(gateway, &finds, answers(gateway, &finds, method, params)).await

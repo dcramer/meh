@@ -4,11 +4,17 @@ use crate::{
     rpc,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
+use meh_link::{
+    build::{pack, unpack_at_most},
+    pairing::Bytes,
+};
+use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    io,
+    sync::Mutex,
     time::Duration,
 };
 use tokio::time::{Instant, timeout_at};
@@ -16,12 +22,14 @@ use tokio::time::{Instant, timeout_at};
 pub const SKILLS: &str = "io.modelcontextprotocol/skills";
 pub const LIST: &str = "skills/list";
 pub const GET: &str = "skills/get";
+const PART_OF_A_SUM: usize = 12;
 pub const DIFFERS: &str = "meh/skill_differs";
 pub const SHEET: &str = "SKILL.md";
 
 const MOST_PAGES: usize = 100;
 const MOST_FILES: usize = 512;
 const MOST_BYTES: u64 = 16 * 1024 * 1024;
+const LARGEST_WRITTEN: usize = 2 * MOST_BYTES as usize;
 const LONGEST_NAME: usize = 64;
 const SUM: usize = 6;
 const MOST_LISTED: usize = 100;
@@ -63,7 +71,7 @@ pub struct File<'a> {
 }
 
 impl Resource {
-    pub fn read_from(&self, answer: &Value) -> Result<Vec<u8>, String> {
+    fn read_from(&self, answer: &Value) -> Result<Vec<u8>, String> {
         let all = answer["contents"].as_array().map_or(&[][..], Vec::as_slice);
         let its = all.iter().find(|content| content["uri"] == *self.uri);
         let its = its.ok_or("the server sent no such file")?;
@@ -72,11 +80,10 @@ impl Resource {
             (None, Some(blob)) => STANDARD.decode(blob).map_err(|_| "it can't be read")?,
             (None, None) => return Err("the server sent an empty answer".to_owned()),
         };
-        self.check(&content)?;
         Ok(content)
     }
 
-    pub fn check(&self, content: &[u8]) -> Result<(), String> {
+    fn check(&self, content: &[u8]) -> Result<(), String> {
         let is_it = content.len() as u64 == self.size
             && self.digest.strip_prefix("sha256:") == Some(&*sum_of(content));
         is_it
@@ -109,28 +116,6 @@ impl Served {
         match its.uri == uri {
             true => Ok(its),
             false => Err(format!("it sent {} instead", its.uri).into()),
-        }
-    }
-
-    pub fn of_files<'a>(name: &str, files: impl Iterator<Item = (&'a str, &'a [u8])>) -> Self {
-        let at = |path: &str| {
-            let parts = path.split('/');
-            let parts = parts.map(|part| utf8_percent_encode(part, NON_ALPHANUMERIC).to_string());
-            format!("skill://{name}/{}", parts.collect::<Vec<_>>().join("/"))
-        };
-        let resources = files.map(|(path, content)| Resource {
-            uri: match path {
-                SHEET => format!("skill://{name}/{SHEET}"),
-                _ => at(path),
-            },
-            digest: format!("sha256:{}", sum_of(content)),
-            size: content.len() as u64,
-        });
-        let said = json!({"name": name, "description": name});
-        Self {
-            uri: format!("skill://{name}/{SHEET}"),
-            frontmatter: said.as_object().cloned().unwrap_or_default(),
-            resources: Resources::Fixed(resources.collect()),
         }
     }
 
@@ -204,6 +189,17 @@ impl Served {
         files.collect()
     }
 
+    pub fn marks_of_files(&self) -> BTreeMap<String, String> {
+        let files = self.files().unwrap_or_default().into_iter();
+        let mark = |digest: &str| {
+            let sum = digest.rsplit(':').next().unwrap_or_default();
+            sum[..sum.len().min(PART_OF_A_SUM)].to_owned()
+        };
+        files
+            .map(|file| (file.path, mark(&file.is.digest)))
+            .collect()
+    }
+
     pub fn sum(&self) -> Option<String> {
         let Resources::Fixed(all) = &self.resources else {
             return None;
@@ -223,13 +219,19 @@ impl Served {
     pub fn file_from(&self, path: &str, answer: &Value) -> Result<Vec<u8>, String> {
         let file = self.file(path)?;
         let content = file.read_from(answer)?;
-        if file.uri == self.uri {
-            self.check_sheet(std::str::from_utf8(&content).map_err(|_| NOT_TEXT)?)?;
-        }
+        self.check(file, &content)?;
         Ok(content)
     }
 
-    pub fn check_sheet(&self, sheet: &str) -> Result<(), String> {
+    fn check(&self, file: &Resource, content: &[u8]) -> Result<(), String> {
+        file.check(content)?;
+        match file.uri == self.uri {
+            true => self.check_sheet(std::str::from_utf8(content).map_err(|_| NOT_TEXT)?),
+            false => Ok(()),
+        }
+    }
+
+    fn check_sheet(&self, sheet: &str) -> Result<(), String> {
         let differs = || format!("its {SHEET} says something else than the server's list");
         let sheet = sheet.trim_start_matches('\u{feff}');
         let mut lines = sheet.split_inclusive('\n');
@@ -249,6 +251,110 @@ impl Served {
         let path = root.split_once(':').map_or(root, |(_, path)| path);
         let parts = path.split('/').filter(|part| !part.is_empty());
         parts.collect::<Vec<_>>().join("-")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Whole {
+    entry: Served,
+    files: BTreeMap<String, Bytes>,
+}
+
+#[derive(Debug)]
+pub enum NotWhole {
+    IsAnother(String),
+    IsBroken(String),
+    Because(Refusal),
+}
+
+impl From<Refusal> for NotWhole {
+    fn from(why: Refusal) -> Self {
+        Self::Because(why)
+    }
+}
+
+impl From<NotWhole> for String {
+    fn from(why: NotWhole) -> Self {
+        match why {
+            NotWhole::IsAnother(why) | NotWhole::IsBroken(why) => why,
+            NotWhole::Because(why) => why.message,
+        }
+    }
+}
+
+impl Whole {
+    pub async fn fetch<F: Future<Output = Answer>>(
+        entry: &Served,
+        read: impl Fn(Value) -> F,
+    ) -> Result<Self, NotWhole> {
+        let files = entry.files().map_err(NotWhole::IsAnother)?;
+        let (left, got) = (Mutex::new(files.iter()), Mutex::new(BTreeMap::new()));
+        let one_by_one = async || {
+            loop {
+                let next = left.lock().unwrap().next();
+                let Some(file) = next else { return Ok(()) };
+                let isnt_it = |why| NotWhole::IsAnother(format!("{}: {why}", file.path));
+                let answer = match read(json!({"uri": file.is.uri})).await {
+                    Err(why) if isnt_there(&why) => return Err(isnt_it("it isn't there".into())),
+                    answer => answer?,
+                };
+                let content = entry.file_from(&file.path, &answer).map_err(isnt_it)?;
+                let mut got = got.lock().unwrap();
+                got.insert(file.path.clone(), Bytes(content));
+            }
+        };
+        tokio::try_join!(one_by_one(), one_by_one(), one_by_one(), one_by_one())?;
+        Ok(Self {
+            entry: entry.clone(),
+            files: got.into_inner().unwrap(),
+        })
+    }
+
+    pub fn written(&self) -> io::Result<Vec<u8>> {
+        pack(&serde_json::to_vec(self)?)
+    }
+
+    pub fn read(written: &[u8], sum: &str) -> io::Result<Self> {
+        let its: Self = serde_json::from_slice(&unpack_at_most(written, LARGEST_WRITTEN)?)?;
+        its.check(sum).map_err(io::Error::other)?;
+        Ok(its)
+    }
+
+    fn check(&self, sum: &str) -> Result<(), String> {
+        let entry = Served::read(serde_json::to_value(&self.entry).map_err(|e| e.to_string())?)?;
+        if entry.sum().as_deref() != Some(sum) {
+            return Err("it's another version".to_owned());
+        }
+        let files = entry.files()?;
+        if files.len() != self.files.len() {
+            return Err("it has other files than its server listed".to_owned());
+        }
+        files.iter().try_for_each(|file| {
+            let content = self.files.get(&file.path);
+            let content = content.ok_or_else(|| format!("it lacks {}", file.path))?;
+            entry.check(file.is, &content.0)
+        })
+    }
+
+    pub fn entry(&self) -> &Served {
+        &self.entry
+    }
+
+    pub fn is_at(&self, uri: &str) -> bool {
+        self.entry.uri == uri
+    }
+
+    pub fn files(&self) -> impl Iterator<Item = (&str, &[u8])> {
+        let files = self.files.iter();
+        files.map(|(path, content)| (path.as_str(), content.0.as_slice()))
+    }
+
+    pub fn file(&self, path: &str) -> Result<&[u8], String> {
+        let its = self
+            .files
+            .get(path)
+            .ok_or_else(|| format!("it has no {path}"))?;
+        Ok(&its.0)
     }
 }
 
@@ -294,10 +400,6 @@ pub fn each_with_a_name(all: &[Served]) -> BTreeMap<String, &Served> {
     named
 }
 
-pub fn is_a_program(content: &[u8]) -> bool {
-    content.starts_with(b"#!")
-}
-
 pub fn are_served(hello: &Value) -> bool {
     hello["capabilities"]["extensions"][SKILLS].is_object()
 }
@@ -305,6 +407,7 @@ pub fn are_served(hello: &Value) -> bool {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Found {
     pub all: Vec<Served>,
+    pub gone: BTreeSet<String>,
     cut: BTreeSet<String>,
     lacks_others: bool,
 }
@@ -313,8 +416,8 @@ impl Found {
     pub fn before(all: Vec<Served>, has_more: bool) -> Self {
         Self {
             all,
-            cut: BTreeSet::new(),
             lacks_others: has_more,
+            ..Self::default()
         }
     }
 
@@ -415,6 +518,7 @@ impl Listing {
     pub fn found(self) -> Option<Found> {
         (!self.has_failed).then(|| Found {
             all: self.all.into_values().collect(),
+            gone: BTreeSet::new(),
             cut: self.cut,
             lacks_others: self.lacks_others,
         })
@@ -456,7 +560,7 @@ impl<'a> LookUps<'a> {
         let answer = answer.unwrap_or_else(|_| Err(Refusal::took_too_long(String::new())));
         match answer.and_then(|answer| Served::at(uri, answer)) {
             Ok(its) => self.found.all.push(its),
-            Err(why) if isnt_there(&why) => {}
+            Err(why) if isnt_there(&why) => drop(self.found.gone.insert(uri.to_owned())),
             Err(_) => {
                 let its = self.before.iter().find(|its| its.uri == uri);
                 self.found.all.extend(its.cloned());
@@ -480,7 +584,10 @@ pub mod tests {
                                metadata:\n  version: 1.0\n---\nRead `more/a b.md`.";
 
     #[derive(Clone, Default)]
-    pub struct Files(Arc<Mutex<BTreeMap<String, String>>>);
+    pub struct Files {
+        all: Arc<Mutex<BTreeMap<String, String>>>,
+        listed: Arc<Mutex<BTreeMap<String, String>>>,
+    }
 
     impl Files {
         pub fn with_refunds() -> Self {
@@ -491,12 +598,22 @@ pub mod tests {
         }
 
         pub fn put(&self, uri: &str, content: &str) {
-            let mut all = self.0.lock().unwrap();
+            let mut all = self.all.lock().unwrap();
             all.insert(uri.to_owned(), content.to_owned());
         }
 
+        pub fn lists(&self, uri: &str, content: &str) {
+            let mut listed = self.listed.lock().unwrap();
+            listed.insert(uri.to_owned(), content.to_owned());
+        }
+
+        pub fn has_none(&self) {
+            self.all.lock().unwrap().clear();
+        }
+
         fn entry(&self) -> Value {
-            let all = self.0.lock().unwrap();
+            let mut all = self.all.lock().unwrap().clone();
+            all.extend(self.listed.lock().unwrap().clone());
             let mut its = refunds("skill://refunds");
             its["resources"] = all.iter().map(|(uri, it)| resource(uri, it)).collect();
             its
@@ -509,10 +626,12 @@ pub mod tests {
                     "tools": {}, "resources": {}, "extensions": {SKILLS: {}}},
                     "serverInfo": {"name": "tracker", "version": "1"}}),
                 "tools/list" => json!({"tools": []}),
+                LIST if self.all.lock().unwrap().is_empty() => json!({"skills": []}),
                 LIST => json!({"skills": [self.entry()]}),
+                GET if self.all.lock().unwrap().is_empty() => return None,
                 GET => json!({"skill": self.entry()}),
                 "resources/read" => json!({"contents": [
-                    {"uri": uri, "text": self.0.lock().unwrap().get(uri)?}]}),
+                    {"uri": uri, "text": self.all.lock().unwrap().get(uri)?}]}),
                 _ => return None,
             })
         }
@@ -533,6 +652,15 @@ pub mod tests {
                 resource(&format!("{root}/more/a%20b.md"), "More."),
             ],
         })
+    }
+
+    pub fn whole() -> (String, Whole) {
+        let entry = read("skill://refunds");
+        let files = [("SKILL.md", REFUNDS), ("more/a b.md", "More.")];
+        let files = files.map(|(path, text)| (path.to_owned(), Bytes(text.into())));
+        let sum = entry.sum().unwrap();
+        let files = files.into();
+        (sum, Whole { entry, files })
     }
 
     fn read(root: &str) -> Served {
@@ -556,6 +684,44 @@ pub mod tests {
         dynamic["resources"] = json!("dynamic");
         let dynamic = Served::read(dynamic).unwrap();
         assert!(dynamic.sum().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_whole_skill_has_exactly_the_files_its_server_lists() {
+        let (sum, its) = whole();
+        let written = its.written().unwrap();
+        let again = Whole::read(&written, &sum).unwrap();
+        assert!(again.files().eq(its.files()));
+        assert_eq!(again.file("more/a b.md").unwrap(), b"More.");
+        assert!(again.file("more").is_err());
+        assert!(Whole::read(&written, "another").is_err());
+        assert!(Whole::read(&written[..written.len() / 2], &sum).is_err());
+
+        type Edit = fn(&mut BTreeMap<String, Bytes>);
+        let edits: [Edit; 3] = [
+            |files| drop(files.remove("more/a b.md")),
+            |files| drop(files.insert("../key".into(), Bytes(vec![]))),
+            |files| drop(files.insert("more/a b.md".into(), Bytes(b"Less.".into()))),
+        ];
+        for edit in edits {
+            let (_, mut its) = whole();
+            edit(&mut its.files);
+            assert!(Whole::read(&its.written().unwrap(), &sum).is_err());
+        }
+
+        let served = Files::with_refunds();
+        let fetches = async || {
+            let read = async |params| {
+                let asked = json!({"method": "resources/read", "params": params});
+                served.answer(&asked).ok_or_else(|| Refusal::from("busy"))
+            };
+            Whole::fetch(&its.entry, read).await
+        };
+        assert!(fetches().await.unwrap().files().eq(its.files()));
+        served.put("skill://refunds/more/a%20b.md", "Less.");
+        assert!(matches!(fetches().await, Err(NotWhole::IsAnother(_))));
+        served.has_none();
+        assert!(matches!(fetches().await, Err(NotWhole::Because(_))));
     }
 
     fn hello() -> Value {

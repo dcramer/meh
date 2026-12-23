@@ -115,6 +115,15 @@ pub(super) fn now(view: &mut View, caller: &Caller, whose: Whose) -> Asking {
         Some(_) => view.own(),
         None => caller.device(),
     };
+    now_by(view, by, whose)
+}
+
+pub(super) fn now_for_itself(view: &mut View, whose: Whose) -> Asking {
+    let own = view.own();
+    now_by(view, own, whose)
+}
+
+fn now_by(view: &mut View, by: DeviceId, whose: Whose) -> Asking {
     let key = wanted(view, by, whose);
     view.work(|work| work.now(&key, now_ms()))
 }
@@ -129,7 +138,7 @@ pub fn looks_for_skills_now(view: &mut View, caller: &Caller) {
     }
 }
 
-fn who_can(view: &View, connector: ConnectorId, needs_a_secret: bool) -> Vec<DeviceId> {
+pub(super) fn who_can(view: &View, connector: ConnectorId, needs_a_secret: bool) -> Vec<DeviceId> {
     let online = view.linked();
     let may_try = |id: &DeviceId| place::may_try_connector(view.index(), *id, connector);
     let all: Vec<_> = online.iter().copied().filter(may_try).collect();

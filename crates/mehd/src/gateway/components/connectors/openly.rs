@@ -13,7 +13,7 @@ use crate::{
     },
     mcp::{
         Address, Answer, Cause, Client, Hidden, Place, Refusal, Room,
-        skills::{self, SHEET, Served},
+        skills::{self, NotWhole, Served, Whole},
     },
     now_ms,
 };
@@ -155,14 +155,12 @@ async fn gives(
     let Some(its) = its.filter(|its| agreed.covers(its.sum().as_deref())) else {
         return Ok(None);
     };
-    let Ok(sheet) = its.file(SHEET) else {
-        return Ok(None);
-    };
-    let sheet = json!({"uri": sheet.uri});
-    let read = client.request("resources/read", sheet).await;
-    let read = unless_its_not_for_anybody(read)?;
-    let is_right = read.is_some_and(|read| its.file_from(SHEET, &read).is_ok());
-    Ok(is_right.then_some(its))
+    let reads = |file| client.request("resources/read", file);
+    match Whole::fetch(&its, reads).await {
+        Ok(_) => Ok(Some(its)),
+        Err(NotWhole::Because(why)) if why.cause != Cause::NotLetIn => Err(why),
+        Err(_) => Ok(None),
+    }
 }
 
 fn unless_its_not_for_anybody(answer: Answer) -> std::result::Result<Option<Value>, Refusal> {

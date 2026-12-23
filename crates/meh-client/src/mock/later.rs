@@ -191,7 +191,7 @@ fn index_with_everything() -> Index {
                 "extensions": {"coverage": {"manifest": "{}", "service": {"name": "X", "url": "X"}}},
                 "destinations": {"coverage": {"label": "X", "dsn": "X", "since_ms": 1}},
                 "runs_on": {"coverage": {"type": "tag", "tag": "X"}}, "extensions_off": ["coverage"], "extensions_gone": {"coverage": {"ms": 1, "count": 1, "device": worker}},
-                "accounts": {"coverage": {"since_ms": 1}}, "agreed_skills": {"coverage": {"X": {"name": "X"}}},
+                "accounts": {"coverage": {"since_ms": 1}}, "agreed_skills": {"coverage": {"X": {"name": "X", "newer": {"sum": "X", "since_ms": 1}}}},
                 "newer_commands": {"gh": {"version": "1.2.3", "get": {"linux-x64": {"url": "X", "sha256": "X", "file": "X"}}}},
                 "habitat": "sandbox", "install": "67e55044-10b1-426f-9247-bb680e5fe0c8", "no_updates": true, "channel": "nightly",
                 "export": {"to": {"type": "sentry", "dsn": "X"}, "since_ms": 1},

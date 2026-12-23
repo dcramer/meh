@@ -3,6 +3,7 @@ use crate::{
     gateway::{
         bench::{Adds, Bench, Laptop, Worker, connector, project},
         components::connectors::{
+            copies,
             requests::sign_out,
             skills::{get_connector_skill, turn_connector_skill},
             trying,
@@ -158,11 +159,27 @@ impl Shop {
     }
 
     async fn signs_in(&self) {
+        self.has_a_session(u64::MAX);
+        serving::look_again(&self.bench.gateway, whose())
+            .await
+            .unwrap();
+    }
+
+    fn has_a_session(&self, ends_ms: u64) {
+        self.has_a_session_with(ends_ms, Some("refresh"), 1);
+    }
+
+    fn has_a_session_with(
+        &self,
+        ends_ms: u64,
+        refresh: Option<&str>,
+        since_ms: impl Into<Option<u64>>,
+    ) {
         let session = json!({
-            "server": self.url, "who": null,
+            "server": self.url, "who": null, "since_ms": since_ms.into(),
             "client": {"id": "meh", "secret": null, "sends_secret_in_body": true,
                 "token_endpoint": "http://127.0.0.1:1/token", "revocation_endpoint": null},
-            "tokens": {"access": "access", "refresh": null, "ends_ms": u64::MAX},
+            "tokens": {"access": "access", "refresh": refresh, "ends_ms": ends_ms},
         });
         let id = SecretId::SignIn { whose: whose() };
         let gateway = &self.bench.gateway;
@@ -180,7 +197,6 @@ impl Shop {
                 })
             })
             .unwrap();
-        serving::look_again(gateway, whose()).await.unwrap();
     }
 
     fn agrees_to_all(&self) {
@@ -235,11 +251,9 @@ impl Shop {
 
     fn told(&self) -> Settings {
         let mut state = self.bench.gateway.index().state;
-        let core = self.bench.gateway.core();
-        state.leave_out_skills_that_need_a_sign_in(|whose| {
-            core.index
-                .sign_ins
-                .contains_key(&whose.connector().unwrap())
+        self.bench.gateway.with(|core| {
+            let view = core.view();
+            state.leave_out_skills_unless(|whose| serving::is_let_in(&view, whose));
         });
         state
     }
@@ -367,6 +381,82 @@ async fn one_that_lists_a_skill_but_doesnt_give_it_to_anybody_doesnt_offer_it() 
         shop.signs_in().await;
         assert_eq!(shop.offered(), ["billing", "refunds"], "{method}");
     }
+}
+
+#[tokio::test]
+async fn a_copy_from_the_account_is_of_no_use_once_its_signed_out() {
+    let shop = Shop::signed_in().await;
+    let gateway = &shop.bench.gateway;
+    let sum = gateway.index().state.agreed_skills[&whose()][REFUNDS]
+        .sums
+        .first()
+        .cloned();
+    let sum = sum.unwrap();
+    let has_a_copy = async || {
+        let kept_as = copies::agreed_as(whose(), &sum);
+        copies::written(gateway, &kept_as, &sum).await.is_some()
+    };
+    meh_testing::until(has_a_copy, |has| *has).await;
+    shop.says.lock().unwrap().refuses = Some("resources/read");
+    shop.signs_out().await;
+    assert!(has_a_copy().await, "it comes back with the sign-in");
+    let caller = || gateway.lets_in(shop.laptop.id, &[Scope::Admin]).unwrap();
+    let (connector, uri) = (whose(), REFUNDS.to_owned());
+    let asked = GetConnectorSkill { connector, uri };
+    assert!(
+        get_connector_skill(gateway.clone(), caller(), asked)
+            .await
+            .is_err()
+    );
+    let asked = TurnConnectorSkill {
+        connector,
+        uri: REFUNDS.into(),
+        agreed_to: Some(sum.clone()),
+    };
+    assert!(
+        turn_connector_skill(gateway.clone(), caller(), asked)
+            .await
+            .is_err()
+    );
+    assert_eq!(shop.offered(), NOTHING);
+}
+
+#[tokio::test]
+async fn skills_stay_while_a_sign_in_waits_to_be_renewed() {
+    let shop = Shop::signed_in().await;
+    let mut worker = Worker::joins(&shop.bench.gateway, 2);
+    shop.tells(&mut worker, &["billing", "refunds"]).await;
+    shop.has_a_session(1);
+    let gateway = &shop.bench.gateway;
+    let gives = || gateway.with(|core| serving::gives_skills(&core.view(), whose()));
+    assert!(gives());
+    assert_eq!(shop.offered(), ["billing", "refunds"]);
+    shop.has_a_session_with(1, None, 1);
+    shop.tells(&mut worker, &[]).await;
+    assert!(!gives(), "nothing brings that sign-in back");
+    assert_eq!(shop.offered(), NOTHING);
+}
+
+#[tokio::test]
+async fn a_version_that_waits_only_counts_for_the_sign_in_that_fetched_it() {
+    let shop = Shop::signed_in().await;
+    let kept_as = || {
+        let gateway = &shop.bench.gateway;
+        gateway.with(|core| copies::pending_as(&core.view(), whose(), "sum"))
+    };
+    let yours = kept_as();
+    shop.has_a_session(2);
+    assert_eq!(kept_as(), yours, "it was only renewed");
+    shop.has_a_session_with(u64::MAX, Some("refresh"), 2);
+    let anothers = kept_as();
+    assert_ne!(anothers, yours);
+    shop.has_a_session_with(u64::MAX, Some("refresh"), None);
+    let undated = kept_as();
+    shop.signs_out().await;
+    assert!(
+        ![yours, anothers, undated].contains(&kept_as()),
+        "it's nobody's"
+    );
 }
 
 #[tokio::test]

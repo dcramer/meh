@@ -210,7 +210,7 @@ fn take_in(
 fn is_followed(view: &mut View, worker: DeviceId) {
     view.devices_mut().have_changed();
     agents::has_said_what_it_has(view, worker);
-    connectors::show_each(view);
+    connectors::a_device_is_heard(view);
     updates::follow(view);
     updates::changed(view);
     lending::lend(view);

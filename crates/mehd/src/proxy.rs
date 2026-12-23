@@ -520,6 +520,15 @@ impl Proxy {
         read
     }
 
+    pub async fn whole_skill(
+        &self,
+        desk: &Desk,
+        setup: &Setup,
+        asked: &order::WholeSkill,
+    ) -> Result<String, String> {
+        checks::whole_skill(desk, setup, asked).await
+    }
+
     fn works<T: Send + 'static>(
         &self,
         thread: ThreadId,

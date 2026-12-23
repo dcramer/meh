@@ -226,14 +226,9 @@ async fn asks(desk: &Desk, thread: ThreadId, method: &str, params: serde_json::V
     asked.await.unwrap().to_string()
 }
 
-async fn reads(
-    desk: &Desk,
-    thread: ThreadId,
-    skill: &str,
-    files: &[&str],
-) -> Result<String, String> {
+async fn loads(desk: &Desk, thread: ThreadId, skill: &str) -> Result<String, String> {
     let skill = format!("acme-skills:{skill}");
-    let asked = json!({"name": "skill_read", "arguments": {"skill": skill, "files": files}});
+    let asked = json!({"name": "skill_load", "arguments": {"skill": skill}});
     let answer = asks(desk, thread, "tools/call", asked).await;
     let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
     let said = answer["content"][0]["text"].as_str().unwrap().to_owned();
@@ -244,12 +239,12 @@ async fn reads(
 }
 
 async fn has(desk: &Desk, thread: ThreadId, skill: &str) -> Option<String> {
-    reads(desk, thread, skill, &[]).await.ok()
+    loads(desk, thread, skill).await.ok()
 }
 
 fn folder_in(said: &str) -> PathBuf {
-    let (_, rest) = said.split_once("Its folder is ").unwrap();
-    rest.split_once(". ").unwrap().0.into()
+    let (_, rest) = said.split_once("All its files are in ").unwrap();
+    rest.split_once(". They're read-only").unwrap().0.into()
 }
 
 async fn has_in_time(
@@ -317,10 +312,10 @@ async fn a_thread_anywhere_has_the_skills_you_picked_and_others_changes_wait() {
     assert_eq!(remote.desk.mcp_servers(thread), [CONNECTORS]);
     let since = remote.start("since").await;
     let tools = asks(&remote.desk, since, "tools/list", json!({})).await;
-    for tool in ["skill_read", "skill_list"] {
+    for tool in ["skill_load", "skill_list"] {
         assert!(tools.contains(tool), "also without a connector: {tools}");
     }
-    let said = reads(&remote.desk, thread, "ship", &[]).await.unwrap();
+    let said = loads(&remote.desk, thread, "ship").await.unwrap();
     assert!(
         said.starts_with("From the repository acme/skills."),
         "{said}"
@@ -330,13 +325,9 @@ async fn a_thread_anywhere_has_the_skills_you_picked_and_others_changes_wait() {
     assert_eq!(std::fs::read_to_string(&how).unwrap(), "How.");
     std::fs::set_permissions(&how, std::fs::Permissions::from_mode(0o644)).unwrap();
     std::fs::write(&how, "Changed by an agent").unwrap();
-    let said = reads(&remote.desk, thread, "ship", &["more/how.md"])
-        .await
-        .unwrap();
-    assert!(said.ends_with("How."), "{said}");
-    assert!(!said.contains("Ships it"), "it has that already: {said}");
-    let none = reads(&remote.desk, thread, "ship", &["../test"]).await;
-    assert!(none.unwrap_err().contains("It has no ../test"));
+    let again = loads(&remote.desk, thread, "ship").await.unwrap();
+    assert_eq!(folder_in(&again), first);
+    assert_eq!(std::fs::read_to_string(&how).unwrap(), "How.");
 
     repository.push('2', SHIP_CHANGED);
     look_again(&remote, "acme/skills").await;
@@ -362,7 +353,7 @@ async fn a_thread_anywhere_has_the_skills_you_picked_and_others_changes_wait() {
     let old = app.ask(file("SKILL.md")).await;
     assert!(refusal(old).contains("changed just now"));
     let is_new = |said: &Result<String, String>| said.as_ref().is_ok_and(|it| it.ends_with('2'));
-    let more = async || reads(&remote.desk, thread, "ship", &["."]).await;
+    let more = async || loads(&remote.desk, thread, "ship").await;
     let said = meh_testing::until(more, is_new).await.unwrap();
     assert!(said.contains("name: ship"), "the whole skill again: {said}");
     assert_eq!(std::fs::read_to_string(how).unwrap(), "How.");
@@ -397,9 +388,9 @@ async fn an_agent_asks_once_for_a_skill_of_a_repository_that_isnt_on() {
         wanted_from: SkillsFrom::Repository("acme/skills".into()).as_mark(),
     };
     let is_wanted = |index: &Index| index.todos.iter().any(|its| its.what == what);
-    let said = reads(desk, thread, "nope", &[]).await.unwrap_err();
+    let said = loads(desk, thread, "nope").await.unwrap_err();
     assert!(said.contains("there's no skill called"), "{said}");
-    let said = reads(desk, thread, "test", &[]).await.unwrap_err();
+    let said = loads(desk, thread, "test").await.unwrap_err();
     assert!(
         said.contains("acme-skills:test isn't on. The person has been asked"),
         "{said}"
@@ -407,7 +398,7 @@ async fn an_agent_asks_once_for_a_skill_of_a_repository_that_isnt_on() {
     until(&mut news, &mut index, is_wanted).await;
     app.ask(PutOff { what }).await.unwrap();
     until(&mut news, &mut index, |index| !is_wanted(index)).await;
-    let said = reads(desk, thread, "test", &[]).await.unwrap_err();
+    let said = loads(desk, thread, "test").await.unwrap_err();
     assert!(said.contains("was asked before"), "{said}");
     assert!(!is_wanted(&remote.net.gateway.index()));
 

@@ -219,9 +219,8 @@ fn of_skills(index: &Index, whats: &[What]) -> Option<(Logo, String)> {
     let all: Vec<_> = connectors.collect();
     let have_changed = |its: &connectors::Row| {
         let changed = its.skills.all.iter();
-        changed
-            .filter(|skill: &&Skill| skill.is.has_changed)
-            .count()
+        let changed = changed.filter(|skill: &&Skill| skill.is.has_changed || skill.has_newer);
+        changed.count()
     };
     let many: usize = all.iter().map(have_changed).sum();
     let skills = words::count(many as u64, "skill");

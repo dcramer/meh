@@ -18,7 +18,7 @@ use crate::{
     pairing::{Bytes, DeviceKind, Fingerprint, Introduction},
     release::Channel,
 };
-pub use agreed_skill::{AgreedSkill, AgreedSkills};
+pub use agreed_skill::{AgreedSkill, AgreedSkills, NewerSkill};
 pub use asked_skill::{AskedFor, AskedSkill, AskedSkills, SkillsFrom, SourceMark};
 use meh_proto::{
     extension::{ExtensionId, Kept, Notes},

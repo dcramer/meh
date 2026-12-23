@@ -438,7 +438,7 @@ async function turn(run, words, handover) {
       return end();
     }
     if (what === 'wants') {
-      for (const skill of words.split(/\bwants\b/i)[1].match(/[\w:./-]+/g) ?? []) await say(`${await server(run, 'connectors', 'skill_read', { skill })}\n\n`);
+      for (const skill of words.split(/\bwants\b/i)[1].match(/[\w:./-]+/g) ?? []) await say(`${await server(run, 'connectors', 'skill_load', { skill })}\n\n`);
       return end();
     }
     if (what === 'escape') {

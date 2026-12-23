@@ -110,6 +110,10 @@ impl Newer {
 }
 
 impl Skill {
+    pub fn has_its_own_review(&self) -> bool {
+        self.newer.is_some() && matches!(self.which, Which::Connector(_))
+    }
+
     pub fn turned_on(&self) -> Option<Turn> {
         match &self.which {
             Which::Connector(it) => Some(Turn::Connector(it.turns_on(self.sum.clone()?))),
@@ -171,7 +175,7 @@ impl Source {
 
     pub fn urgent_first(&self) -> Vec<&Skill> {
         let mut skills: Vec<_> = self.skills.iter().collect();
-        skills.sort_by_key(|skill| skill.why.is_none());
+        skills.sort_by_key(|skill| (skill.why.is_none(), skill.newer.is_none()));
         skills
     }
 
@@ -200,7 +204,12 @@ impl Source {
             ([], [_, ..]) => format!("Agents want {}", many(wanted.len())),
             ([], []) => Newer::about_all(newer)?,
         };
-        let first = changed.first().or(wanted.first());
+        let mut its_own = self
+            .skills
+            .iter()
+            .filter(|skill| skill.has_its_own_review());
+        let first = changed.first().or(wanted.first()).copied();
+        let first = first.or_else(|| its_own.next());
         let first = first.map(|skill| skill.which.clone());
         Some(Review { why, first })
     }
@@ -278,7 +287,7 @@ fn from_connector(index: &Index, wanted: &Wanted, it: Row) -> Option<Source> {
             true => Some(Why::Changed),
             false => why(wanted, &from, &skill.is.uri),
         },
-        newer: None,
+        newer: skill.has_newer.then_some(Newer::Changed),
         sum: skill.sum,
         about: skill.about,
         is_on: skill.is_on,
@@ -300,8 +309,13 @@ fn from_connector(index: &Index, wanted: &Wanted, it: Row) -> Option<Source> {
         trouble: None,
         review: None,
     };
+    let newer = source.skills.iter();
+    let newer: Vec<_> = newer
+        .filter_map(|skill| Some((skill.which.name().to_owned(), skill.newer?)))
+        .collect();
+    let newer: Vec<_> = newer.iter().map(|(name, its)| (name, *its)).collect();
     Some(Source {
-        review: source.to_review(&[]),
+        review: source.to_review(&newer),
         ..source
     })
 }
@@ -393,6 +407,7 @@ mod tests {
             about: String::new(),
             standing: *standing,
             sum: Some(format!("what's in {name}")),
+            newer_ms: None,
         };
         let state = ConnectorState {
             skills: standings.iter().map(skill).collect(),
@@ -465,6 +480,28 @@ mod tests {
         index.state.skills.insert(REPOSITORY.into(), nothing_on);
         let its = source(&index, its.origin).unwrap();
         assert_eq!(its.review, None, "nobody uses it");
+    }
+
+    #[test]
+    fn a_connectors_new_version_waits_while_the_old_one_stays_on() {
+        let skills = [("plan", Standing::On), ("triage", Standing::On)];
+        let mut index = index(Picked::All, &skills);
+        let linear = Origin::Connector(linear(&index));
+        let state = index.connectors.values_mut().next().unwrap();
+        state.skills[1].newer_ms = Some(1);
+        let its = source(&index, linear).unwrap();
+        assert_eq!(its.how_many(), "2 of 2");
+        let triage = its.urgent_first()[0];
+        assert!(triage.is_on && triage.has_its_own_review());
+        assert_eq!((triage.newer, triage.why), (Some(Newer::Changed), None));
+        let review = its.review.clone().unwrap();
+        let why = "triage has a new version. The old one is still on";
+        assert_eq!(review.why, why);
+        assert_eq!(review.first.as_ref(), Some(&triage.which));
+        let Some(Turn::Connector(update)) = triage.turned_on() else {
+            panic!("it can be updated");
+        };
+        assert_eq!(update.agreed_to.as_deref(), Some("what's in triage"));
     }
 
     #[test]

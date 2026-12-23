@@ -160,7 +160,8 @@ acts! {
     TurnConnectorSkill: |it, index| match it.agreed_to {
         Some(_) => "turn that skill on",
         None => "turn that skill off",
-    };
+    },
+        replaces (it.connector, &it.uri);
     TypeCode: |it, index| "let that device in";
     UpdateSkills: |it, index| "update those skills",
         same by it.repository;

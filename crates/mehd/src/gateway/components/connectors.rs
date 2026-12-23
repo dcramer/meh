@@ -1,4 +1,5 @@
 mod adding;
+mod copies;
 mod door;
 pub mod icons;
 mod keys;
@@ -26,12 +27,16 @@ use meh_link::{
     shared::Whose,
 };
 use meh_proto::id::{ConnectorId, DeviceId};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
+pub use copies::skill_for;
 pub use door::carry;
 pub use older::without_services;
 pub use requests::routes;
-pub use serving::{ask, looks_up_a_skill, runs_there, serve, until_its_listed};
+pub use serving::{ask, is_let_in, looks_up_a_skill, runs_there, serve, until_its_listed};
 pub use state::{cleaned, show_each};
 pub use store::{
     FROM_SETTINGS, LEARNED, SERVICES, TOOLS, WITHOUT_CALLS,
@@ -52,6 +57,8 @@ pub struct State {
     icons: icons::Icons,
     services: serving::Services,
     skills: skills::Listed,
+    kept_out: BTreeSet<Whose>,
+    copies: copies::Copies,
     asking: tools::Asking,
     heard: BTreeMap<DeviceId, BTreeMap<ConnectorId, Heard>>,
 }
@@ -70,13 +77,14 @@ fn was_removed() -> GatewayError {
     GatewayError::Worker("that connector was removed".into())
 }
 
-pub fn load(tx: &Tx, internet: Internet) -> Result<State> {
+pub fn load(tx: &Tx, home: &Path, internet: Internet) -> Result<State> {
     let tools = store::described(tx)?;
     Ok(State {
         tools,
         keys: keys::load(tx)?,
         icons: icons::Icons::load(tx, icons::Web::on(internet.clone()))?,
         services: serving::Services::load(tx)?,
+        copies: copies::Copies::load(home)?,
         ..State::default()
     })
 }
@@ -103,8 +111,15 @@ pub fn follow(view: &mut View) {
     }
     serving::ends_whats_over(view);
     trying::whats_new(view);
+    copies::follow(view);
     state::show_each(view);
     icons::follow(view);
+}
+
+pub fn lets_others_in(view: &mut View) -> bool {
+    let now = serving::kept_out(view);
+    let before = std::mem::replace(&mut view.mine_mut::<State>().kept_out, now.clone());
+    now != before
 }
 
 pub fn tools_described(
@@ -166,6 +181,11 @@ pub fn hears(view: &mut View, worker: DeviceId, there: &mut ConnectorsThere) {
             sign_ins::is_heard(view, id.into(), &said);
         }
     }
+}
+
+pub fn a_device_is_heard(view: &mut View) {
+    copies::follow(view);
+    show_each(view);
 }
 
 pub fn forget_device(step: &mut Step, gone: DeviceId) {

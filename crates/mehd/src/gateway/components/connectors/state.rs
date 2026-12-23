@@ -62,6 +62,7 @@ fn clean(its: &mut ConnectorUse) {
 }
 
 pub(super) struct Known<'a> {
+    view: &'a View<'a>,
     index: &'a Index,
     state: &'a State,
     sign_ins: BTreeMap<Whose, ConnectorSignIn>,
@@ -74,7 +75,7 @@ pub(super) struct Known<'a> {
 }
 
 impl<'a> Known<'a> {
-    pub(super) fn of(view: &'a View) -> Self {
+    pub(super) fn of(view: &'a View<'a>) -> Self {
         let (index, state) = (view.index(), view.mine::<State>());
         let workers = index.workers.keys();
         let get = workers.map(|id| (*id, place::connectors_of(index, *id)));
@@ -95,6 +96,7 @@ impl<'a> Known<'a> {
             turned_away: sign_ins::turned_away(view),
             signed_out: view.mine::<sign_ins::State>().signed_out().collect(),
             live: sign_ins::may_still_be_live(view),
+            view,
             index,
             state,
             get: get.collect(),
@@ -206,7 +208,7 @@ impl<'a> Known<'a> {
                 Whose::Connector(_) => vec![],
                 Whose::Extension(id) => self.connectors_beside(id, server),
             },
-            skills: skills::shown(&self.index.state, &self.state.skills, whose),
+            skills: skills::shown(self.view, whose),
             has_more_skills: {
                 let its = self.state.skills.get(&whose);
                 its.is_some_and(|its| its.has_more)

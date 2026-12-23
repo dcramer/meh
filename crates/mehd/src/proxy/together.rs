@@ -98,7 +98,7 @@ impl Together {
         let instructions = instructions::together(&said.collect::<Vec<_>>(), &locked_out);
         let mut capabilities = Map::from_iter([("tools".to_owned(), json!({}))]);
         let (mut parts, mut tools) = (vec![], vec![]);
-        let mut taken = BTreeSet::from([skills::TOOL.to_owned()]);
+        let mut taken = BTreeSet::from(skills::NAMES.map(str::to_owned));
         let mut schemes = BTreeSet::new();
         for (part, (prefix, at, its)) in all.into_iter().enumerate() {
             let can = its.hello["capabilities"].clone();
@@ -334,8 +334,8 @@ impl Proxy {
         match method {
             "initialize" => Ok(agents_side::greeting(&params, &its.hello, CONNECTORS)),
             "tools/list" => Ok(its.tools()),
-            "tools/call" if params["name"] == skills::TOOL => {
-                Box::pin(self.read_skill(desk, thread, &params)).await
+            "tools/call" if skills::NAMES.iter().any(|name| params["name"] == *name) => {
+                Box::pin(self.load_skill(desk, thread, &params)).await
             }
             "tools/call" => {
                 let Called { part, name, tool } = its.called(&params["name"])?;
@@ -578,7 +578,7 @@ mod tests {
         let (new, kept) = named(Names::new());
         assert_eq!(
             new,
-            ["skill-2_list", "skill-2_read", "skill_read", "skill_list"]
+            ["skill-2_list", "skill-2_read", "skill_load", "skill_list"]
         );
         assert!(names::are_ours_kept(&kept));
         let before = Names::from([("skill".to_owned(), serving.leads())]);

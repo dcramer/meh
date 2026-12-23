@@ -21,6 +21,8 @@ pub struct ConnectorSkill {
     pub about: String,
     pub standing: Standing,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub newer_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub sum: Option<String>,
 }
 

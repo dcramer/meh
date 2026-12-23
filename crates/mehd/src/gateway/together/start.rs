@@ -36,7 +36,7 @@ pub fn load(tx: &Tx, usage: usage::Book, home: &Path, from: From) -> Result<Comp
     Ok(Components {
         account: account::State::default(),
         agents: agents::load(tx, openai)?,
-        connectors: connectors::load(tx, internet.clone())?,
+        connectors: connectors::load(tx, home, internet.clone())?,
         exports: exports::load()?,
         extensions: extensions::load(tx, &apps)?,
         github: github::load(tx)?,

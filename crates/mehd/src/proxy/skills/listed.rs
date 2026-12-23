@@ -10,7 +10,7 @@ pub fn tool() -> Value {
     json!({
         "name": LIST,
         "description": "Find skills from connectors and repositories, also those turned on since \
-                        you started. Get one with skill_read.",
+                        you started. Get one with skill_load.",
         "inputSchema": {
             "type": "object",
             "properties": {

@@ -703,12 +703,13 @@ fn an_extension_thats_ready_elsewhere_is_listed_only_for_a_device_picked_by_name
 fn a_connectors_skills_are_listed_once_they_changed() {
     let home = Home::new();
     let connector = ConnectorId::made_at(1);
-    let is = |standing: Standing| {
+    let is_so = |standing: Standing, newer_ms: Option<u64>| {
         let skill = ConnectorSkill {
             uri: "skill://triage".into(),
             name: "triage".into(),
             about: String::new(),
             standing,
+            newer_ms,
             sum: None,
         };
         let state = ConnectorState {
@@ -721,14 +722,18 @@ fn a_connectors_skills_are_listed_once_they_changed() {
     let what = What::Skills {
         skills_of: connector.into(),
     };
+    let is = |standing| is_so(standing, None);
     assert_eq!(is(Standing::On), []);
+    assert_eq!(is_so(Standing::On, Some(1)), [(what, false)]);
     assert_eq!(is(Standing::Changed { since_ms: 1 }), [(what, false)]);
     home.puts_off_what(home.laptop.id, what).unwrap();
     assert_eq!(is(Standing::Changed { since_ms: 1 }), [(what, true)]);
     let later = now_ms() + MINUTE_MS;
     let another = Standing::Changed { since_ms: later };
     assert_eq!(is(another), [(what, false)], "you haven't seen that one");
+    let is = |standing| is_so(standing, None);
     assert_eq!(is(Standing::On), []);
+    assert_eq!(is_so(Standing::On, Some(1)), [(what, false)]);
 }
 
 #[test]

@@ -76,6 +76,12 @@ requests! {
             path: String,
             lent: Lent,
         } => String;
+        WholeSkill {
+            connector: ConnectorId,
+            uri: String,
+            sum: String,
+            lent: Lent,
+        } => String;
         LookAtFolder { path: String } => super::SeenFolder;
         MakeProject {
             project: ProjectId,

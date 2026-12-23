@@ -7,9 +7,8 @@ use crate::{
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::acts::InWords as _;
-use meh_client::skills::{
-    Why,
-    details::{File, SHEET, Turn, Which, as_markdown, folders, is_a_page, leads_to},
+use meh_client::skills::details::{
+    File, SHEET, Turn, Which, as_markdown, folders, is_a_page, leads_to,
 };
 use meh_link::api::connector_skills::{SkillToReview, TurnConnectorSkill};
 use std::collections::BTreeMap;
@@ -33,12 +32,23 @@ pub struct SkillDialog {
     files: ScrollHandle,
     text: ScrollHandle,
     waits: bool,
-    why: Option<Why>,
+    asks: Option<Asks>,
 }
 
-impl SkillDialog {
-    fn asks(&self) -> bool {
-        self.why.is_some() || self.once_its_on.is_some()
+#[derive(Clone, Copy, PartialEq)]
+enum Asks {
+    TurnOn,
+    TurnOnOrLeaveOff,
+    Update,
+}
+
+impl Asks {
+    fn words(self) -> [&'static str; 2] {
+        match self {
+            Self::TurnOn => ["Cancel", "Turn on"],
+            Self::TurnOnOrLeaveOff => ["Leave it off", "Turn on"],
+            Self::Update => ["Not now", "Update"],
+        }
     }
 }
 
@@ -82,7 +92,11 @@ impl Shell {
         let opened = self.next_opened();
         let asked = of.reads(&link);
         let listed = of.listed(&self.hub.read(cx).index);
-        let why = listed.and_then(|its| its.why);
+        let asks = match listed {
+            Some(its) if its.why.is_some() => Some(Asks::TurnOnOrLeaveOff),
+            Some(its) if its.has_its_own_review() => Some(Asks::Update),
+            _ => once_its_on.is_some().then_some(Asks::TurnOn),
+        };
         self.over = Some(Over::Skill(SkillDialog {
             opened,
             of,
@@ -93,7 +107,7 @@ impl Shell {
             files: ScrollHandle::new(),
             text: ScrollHandle::new(),
             waits: false,
-            why,
+            asks,
         }));
         cx.notify();
         self.ask_either(asked, window, cx, move |shell, read, window, cx| {
@@ -163,9 +177,12 @@ impl Shell {
             return;
         }
         let turns = it.turns_on(whole.sum.clone());
-        let turns = turns.said_as(format!("turn {} on", it.name));
+        let turns = turns.said_as(match dialog.asks {
+            Some(Asks::Update) => format!("update {}", it.name),
+            _ => format!("turn {} on", it.name),
+        });
         dialog.waits = true;
-        let (opened, asks) = (dialog.opened, dialog.asks());
+        let (opened, asks) = (dialog.opened, dialog.asks.is_some());
         let once_its_on = dialog.once_its_on.clone();
         self.does_then(turns, window, cx, move |shell, answer, window, cx| {
             let is_open = shell
@@ -186,7 +203,7 @@ impl Shell {
     }
 
     pub fn open_skill_asks(&self) -> bool {
-        matches!(&self.over, Some(Over::Skill(dialog)) if dialog.asks())
+        matches!(&self.over, Some(Over::Skill(dialog)) if dialog.asks.is_some())
     }
 
     pub fn turn_skill(&mut self, name: &str, turn: Turn, cx: &mut Context<Self>) {
@@ -212,8 +229,8 @@ impl Shell {
     ) -> AnyElement {
         let look = look(cx);
         let seen = window.viewport_size();
-        let asks = dialog.asks();
-        let switch = (!asks)
+        let has_a_switch = matches!(dialog.asks, None | Some(Asks::Update));
+        let switch = has_a_switch
             .then(|| self.switch_of_open_skill(dialog, cx))
             .flatten();
         let close = ui::icon_button("close-skill", "x", "Close", &self.holes, cx)
@@ -260,7 +277,11 @@ impl Shell {
             .text_color(look.text)
             .child(head)
             .child(inside)
-            .when(asks, |popup| popup.child(self.buttons_of_skill(dialog, cx)))
+            .children(
+                dialog
+                    .asks
+                    .map(|asks| self.buttons_of_skill(dialog, asks, cx)),
+            )
             .on_mouse_down_out(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx)));
         let box_ = ui::float(box_, ("skill", dialog.opened), &self.holes, cx);
         ui::shade(cx).child(centred(ABOVE, box_)).into_any_element()
@@ -312,7 +333,12 @@ impl Shell {
         Some(
             switch.on_click(cx.listener(move |shell, _, window, cx| match &turn {
                 Turn::Connector(_) if !is_on => shell.turn_open_skill_on(window, cx),
-                turn => shell.turn_skill(&name, turn.clone(), cx),
+                turn => {
+                    shell.turn_skill(&name, turn.clone(), cx);
+                    if shell.open_skill_asks() {
+                        shell.dismiss(window, cx);
+                    }
+                }
             })),
         )
     }
@@ -435,14 +461,10 @@ impl Shell {
         }
     }
 
-    fn buttons_of_skill(&self, dialog: &SkillDialog, cx: &mut Context<Self>) -> Div {
-        let of = dialog.why.map(|_| dialog.of.clone());
-        let words = if of.is_some() {
-            "Leave it off"
-        } else {
-            "Cancel"
-        };
-        let leave = ui::button("leave-skill", words, Weight::Plain, cx);
+    fn buttons_of_skill(&self, dialog: &SkillDialog, asks: Asks, cx: &mut Context<Self>) -> Div {
+        let of = (asks == Asks::TurnOnOrLeaveOff).then(|| dialog.of.clone());
+        let [leave, does] = asks.words();
+        let leave = ui::button("leave-skill", leave, Weight::Plain, cx);
         let leave = leave.on_click(cx.listener(move |shell, _, window, cx| {
             shell.dismiss(window, cx);
             let index = &shell.hub.read(cx).index;
@@ -453,7 +475,7 @@ impl Shell {
             }
         }));
         let is_ready = dialog.whole.is_some() && !dialog.waits;
-        let turn = ui::button("turn-skill-on", "Turn on", Weight::Main, cx)
+        let turn = ui::button("turn-skill-on", does, Weight::Main, cx)
             .when(!is_ready, |button| button.opacity(0.5))
             .children(names::off(!is_ready))
             .children(ui::working(dialog.waits, Weight::Main, cx))

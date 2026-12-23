@@ -31,7 +31,6 @@ const MOST_WORK: usize = 8 * 1024 * 1024;
 const A_LOOK: usize = 100;
 const MOST_TEXT_OF_SKILLS: usize = 512 * 1024;
 const LONGEST_ABOUT_A_SKILL: usize = 1024;
-const PART_OF_A_SUM: usize = 12;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Described {
@@ -118,14 +117,12 @@ impl<'a> Reader<'a> {
         let mut names: BTreeMap<_, _> = names.map(|(name, its)| (&*its.uri, name)).collect();
         let kept = some.iter().filter_map(|its| {
             let name = names.remove(&*its.uri)?;
-            let files = its.files().unwrap_or_default().into_iter();
-            let files = files.map(|file| (file.path, part_of(&file.is.digest).to_owned()));
             let skill = ListedSkill {
                 uri: its.uri.clone(),
                 name,
                 about: self.kept_of(its.about(), LONGEST_ABOUT_A_SKILL),
                 sum: its.sum(),
-                files: files.collect(),
+                files: its.marks_of_files(),
             };
             let size = serde_json::to_vec(&skill).map_or(usize::MAX, |its| its.len());
             left = left.checked_sub(size)?;
@@ -283,11 +280,6 @@ impl<'a> Reader<'a> {
         self.leaves_out |= start.is_cut;
         start.text
     }
-}
-
-fn part_of(digest: &str) -> &str {
-    let sum = digest.rsplit(':').next().unwrap_or_default();
-    &sum[..sum.len().min(PART_OF_A_SUM)]
 }
 
 fn claims(annotations: &Value) -> Claim {

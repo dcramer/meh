@@ -17,6 +17,7 @@ pub struct Skill {
     pub about: String,
     pub is_on: bool,
     pub can_be_used: bool,
+    pub has_newer: bool,
     pub sum: Option<String>,
 }
 
@@ -118,6 +119,7 @@ impl Skills {
             about: its.about,
             is_on: its.standing == Standing::On,
             can_be_used: its.standing != Standing::CantBeUsed,
+            has_newer: its.newer_ms.is_some(),
             sum: its.sum,
         };
         Self {

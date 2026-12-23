@@ -1,12 +1,13 @@
 use super::{
     LONGEST_LOOK, Newest, Refused, State, Version, archive, changed_versions, comes,
-    packs::{self, Coming, Packed},
+    packs::{self, Packed},
     settle,
 };
 use crate::gateway::{
     Gateway, Keep, While,
     base::work::{Did, Failed, Next},
     shared::{
+        coming::Coming,
         github::GitHub,
         trouble::{Result, Trouble},
     },

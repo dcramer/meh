@@ -48,11 +48,18 @@ about 250 characters of it, and gives the rest with each tool it looks up. Claud
 
 Each agent gets a stand-in for each, the way its maker documents: Claude Code as a plugin with nothing but skills, Codex with
 `skills/extraRoots/set`, Antigravity in ACP's `additionalDirectories`. It has the skill's name and what it's for, and says to get the
-rest with `skill_read`, from the MCP server `connectors`.
+rest with `skill_load`, from the MCP server `connectors`. That puts the whole skill with the thread's files, since scripts need a
+folder.
 
 **Never put the skill itself where an agent looks for skills,** also not once somebody said yes to it. MCP's skills extension forbids
-that for a connector's. The agent would run what's in it as it loads, and nothing would check it anymore. `skill_read` saves what an
-agent asks for with the thread's files, since scripts need a folder.
+that for a connector's. The agent would run what's in it as it loads, and nothing would check it anymore.
+
+The gateway keeps a copy of each version that's on or waits for a yes. **We differ from MCP's skills extension in two ways, on
+purpose:**
+
+- It says to get a skill's files only when they're read. We get all of them once somebody switches it on, so that a broken one shows
+  then, and agents have it while its server is down. We never get those of a skill that's off, but for what a person opens.
+- It says that a change takes the yes back. With us the version somebody said yes to stays on, and the new one waits.
 
 Codex only lists their names unless `features.omit_skill_descriptions` is off, so meh turns it off.
 

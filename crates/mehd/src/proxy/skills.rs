@@ -1,51 +1,41 @@
 mod answer;
-mod asked;
 pub mod listed;
-mod repository;
 mod wanted;
 
-use self::{
-    answer::{Read, Told},
-    asked::Asked,
-};
 use super::{At, Proxy};
 use crate::{
     connectors::given::Given,
     desk::{
         Desk,
-        skills::{
-            kept::{Held, Kept},
-            offered::Offered,
-        },
+        skills::{kept::File, offered::Offered},
     },
-    log_error,
     mcp::{
-        Answer, Cause, Refusal, is_about_the_gateway,
-        skills::{DIFFERS, GET, Resource, SHEET, SKILLS, Served, is_a_program, isnt_there},
+        Answer,
+        skills::{SHEET, SKILLS, Whole},
     },
+    packs::sum_of,
+    words::say,
 };
-use meh_link::api::mcp::AskConnector;
 use meh_proto::id::ThreadId;
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, io, sync::Arc, time::Duration};
-use tokio::{
-    sync::Semaphore,
-    task::JoinSet,
-    time::{Instant, timeout, timeout_at},
-};
-use tracing::Instrument;
+use std::{io, time::Duration};
+use tokio::time::timeout;
 
-pub const TOOL: &str = "skill_read";
+pub const TOOL: &str = "skill_load";
+pub const NAMES: [&str; 2] = [TOOL, "skill_read"];
 const ANSWERS_WITHIN: Duration = Duration::from_secs(60);
 const LOOKS_WITHIN: Duration = Duration::from_secs(10);
-const AT_ONCE: usize = 4;
+const TOOK_TOO_LONG: &str = "it took too long to get it. Try again";
+const NOT_IN_ITS_REPOSITORY: &str = "its repository doesn't have that skill any more";
+
+type Files = Vec<(String, Vec<u8>, bool)>;
 
 pub fn tool() -> Value {
     json!({
         "name": TOOL,
         "description": "Get a skill before you follow it. Call it when a skill says so, or when \
-                        a skill, a connector or the person names one you don't have. Its files \
-                        are saved in a folder, so you can run what's in it.",
+                        a skill, a connector or the person names one you don't have. You get its \
+                        instructions, and a folder with all its files.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -54,15 +44,6 @@ pub fn tool() -> Value {
                     "description": "Its whole name, such as sentry:debug-issue, or its \
                                     connector and address, such as \
                                     sentry:skill://debug-issue/SKILL.md",
-                },
-                "files": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "Its other files. Name a file to read it, such as \
-                                    [\"reference.md\"], or a folder to have it on disk, such as \
-                                    [\"scripts/\"]. [\".\"] is all of them. Always get a script's \
-                                    whole folder before you run it, since it may need the files \
-                                    beside it. Leave this out for the skill itself",
                 },
             },
             "required": ["skill"],
@@ -75,227 +56,69 @@ pub fn are_in(can: &Value) -> bool {
     can["extensions"][SKILLS].is_object()
 }
 
-enum Refused {
-    HasChanged(&'static str),
-    Because(String),
-}
+const NOT_THERE: &str = "nobody has said yes to it";
 
-impl From<String> for Refused {
-    fn from(why: String) -> Self {
-        Self::Because(why)
-    }
-}
-
-impl From<io::Error> for Refused {
-    fn from(why: io::Error) -> Self {
-        Self::Because(why.to_string())
-    }
-}
-
-const OTHER_FILES: &str = "its files changed";
-const GONE: &str = "its connector doesn't have it any more";
-const NOT_AS_LISTED: &str = "a file isn't what its connector lists";
-
-fn there_is_a_newer_one(given: &Given) -> String {
-    format!(
-        "{} changed since you read it, and the person said yes to the new version. Get it again \
-         without \"files\", and follow that one",
-        given.called()
-    )
-}
-
-struct Reading<'a> {
-    desk: &'a Desk,
-    thread: ThreadId,
-    from: String,
-    given: Given,
-    held: Held,
-    kept: Arc<Kept>,
-}
-
-type Fetched = (String, Result<Vec<u8>, Refused>);
-
-impl Reading<'_> {
-    async fn request(&self, method: &str, params: Value) -> Answer {
-        let at = At::of(&self.given.serving);
-        let proxy = self.desk.proxy();
-        let asks = proxy.request(self.desk, self.thread, &at, method, params);
-        Box::pin(asks).await
-    }
-
-    async fn asks(&self) -> Result<Served, Refusal> {
-        let asked = self.request(GET, json!({"uri": self.given.uri}));
-        let answer = timeout(LOOKS_WITHIN, asked).await;
-        let answer = answer.map_err(|_| Refusal::took_too_long(String::new()))??;
-        Served::at(&self.given.uri, answer)
-    }
-
-    fn is_out_of_reach(&self, why: &Refusal) -> bool {
-        let has_no_way = || self.given.serving.is_a_service() && self.desk.way().is_none();
-        why.cause == Cause::Down || is_about_the_gateway(why) || has_no_way()
-    }
-
-    async fn loads(&self) -> Result<Served, Refused> {
-        let its = match self.asks().await {
-            Ok(its) if self.given.is.covers(its.sum().as_deref()) => {
-                self.kept.keep_entry(&its)?;
-                its
+async fn loads(desk: &Desk, thread: ThreadId, given: &Given) -> Result<(String, Whole), String> {
+    let Given {
+        serving, uri, is, ..
+    } = given;
+    let is_a_service = serving.is_a_service();
+    let known = desk.connectors().learned(serving);
+    let here = known.filter(|_| !is_a_service).and_then(|known| {
+        let mut all = known.skills.iter();
+        all.find(|its| its.uri == *uri)?.sum()
+    });
+    let mut sums: Vec<_> = is.sums.iter().collect();
+    sums.sort_by_key(|sum| here.as_ref() != Some(*sum));
+    let mut whole = Err(NOT_THERE.to_owned());
+    for sum in sums {
+        whole = desk.whole_skill(serving, sum).await;
+        if let Ok(whole) = whole {
+            if !is_a_service {
+                let (its, at) = (desk.clone(), At::of(serving));
+                desk.proxy().works(thread, async move {
+                    its.proxy().learned(&its, thread, &at).await.map(drop)
+                });
             }
-            Ok(_) => return Err(Refused::HasChanged(OTHER_FILES)),
-            Err(why) if isnt_there(&why) => return Err(Refused::HasChanged(GONE)),
-            Err(why) if self.is_out_of_reach(&why) => {
-                let sums = self.given.is.sums.iter();
-                let mut before = sums.filter_map(|sum| self.kept.entry(sum));
-                before.next().ok_or(why.message)?
-            }
-            Err(why) => return Err(why.message.into()),
-        };
-        self.held.holds(&its)?;
-        Ok(its)
-    }
-
-    fn fetches(&self, its: &Served, lacking: &BTreeSet<String>) -> JoinSet<Fetched> {
-        let room = Arc::new(Semaphore::new(AT_ONCE));
-        let mut fetching = JoinSet::new();
-        let files = its.files().unwrap_or_default().into_iter();
-        for file in files.filter(|file| lacking.contains(&file.path)) {
-            let (desk, thread, kept) = (self.desk.clone(), self.thread, self.kept.clone());
-            let (at, is, room) = (At::of(&self.given.serving), file.is.clone(), room.clone());
-            let sheet_of = (file.path == SHEET).then(|| its.clone());
-            let fetch = async move {
-                let _one_of_a_few = room.acquire_owned().await;
-                let content = fetch(&desk, thread, &at, &kept, &is).await;
-                let content = content.and_then(|content| is_its_sheet(content, sheet_of));
-                (file.path, content)
-            };
-            fetching.spawn(fetch.in_current_span());
-        }
-        fetching
-    }
-
-    async fn reads(&self, asked: &Asked) -> Result<Told, Refused> {
-        let until = Instant::now() + ANSWERS_WITHIN;
-        let was_loaded =
-            |its: &Served| its.uri == self.given.uri && self.held.place(its).join(SHEET).is_file();
-        let before = self.held.entry().filter(was_loaded);
-        let before = before.filter(|_| !asked.is_for_the_skill_itself());
-        let loads = before.is_none();
-        let its = match before {
-            Some(its) if !self.given.is.covers(its.sum().as_deref()) => {
-                return Err(there_is_a_newer_one(&self.given).into());
-            }
-            Some(its) => its,
-            None => self.loads().await?,
-        };
-        let files = its.files()?;
-        let mut wanted = asked.finds(&files);
-        if loads {
-            wanted.begins_with_the_sheet();
-        }
-        let mut there = self.held.checked(&its)?;
-        let needed = wanted.paths.union(&there.damaged);
-        let lacking: BTreeSet<_> = needed
-            .filter(|path| !there.there.contains(*path))
-            .cloned()
-            .collect();
-        let mut fetching = self.fetches(&its, &lacking);
-        let mut why_not = None;
-        while let Ok(Some(fetched)) = timeout_at(until, fetching.join_next()).await {
-            let (path, content) = fetched.map_err(|error| error.to_string())?;
-            let content = match content {
-                Ok(content) => content,
-                Err(Refused::Because(why)) => {
-                    why_not.get_or_insert(why);
-                    continue;
-                }
-                Err(changed) => return Err(changed),
-            };
-            if let Some(file) = files.iter().find(|file| file.path == path) {
-                self.held
-                    .put(&its, file, &content, is_a_program(&content))?;
-                there.there.insert(path);
-            }
-        }
-        let place = self.held.place(&its);
-        let read = Read {
-            from: self.from.clone(),
-            all: files.iter().map(|file| file.path.clone()).collect(),
-            there: there.there,
-            wanted,
-            why_not,
-            place,
-        };
-        Ok(read.told()?)
-    }
-
-    async fn is_newer_and_agreed_to(&self) -> bool {
-        let held = self.held.entry().and_then(|its| its.sum());
-        let now = self.asks().await.ok().and_then(|its| its.sum());
-        now != held && self.given.is.covers(now.as_deref())
-    }
-
-    async fn turns_it_off(&self, why: &str) {
-        let Given {
-            serving, uri, is, ..
-        } = &self.given;
-        let asked = AskConnector {
-            thread: self.thread,
-            connector: serving.leads(),
-        };
-        let what = json!({"uri": uri, "sums": is.sums, "why": why});
-        let told = match self.desk.way() {
-            Some(way) => way.connector(asked, DIFFERS, what).await.map(drop),
-            None => Err("this device isn't connected to the gateway".into()),
-        };
-        log_error(
-            "couldn't tell the gateway that a skill changed",
-            told.map_err(String::from),
-        );
-        if !serving.is_a_service() {
-            let (desk, at) = (self.desk.clone(), At::of(serving));
-            let looks = Proxy::look_up(desk, self.thread, at);
-            self.desk.proxy().works(self.thread, looks);
+            return Ok((sum.clone(), whole));
         }
     }
+    whole.map(|whole| (String::new(), whole))
 }
 
-async fn fetch(
+async fn files_of(
     desk: &Desk,
     thread: ThreadId,
-    at: &At,
-    kept: &Kept,
-    is: &Resource,
-) -> Result<Vec<u8>, Refused> {
-    if let Some(content) = kept.file(is) {
-        return Ok(content);
+    offered: &Offered,
+) -> Result<(String, Files), String> {
+    match offered {
+        Offered::Repository(its) => {
+            let mut pack = desk.pack_with(its).await?;
+            let files = pack.skills.remove(&its.name).ok_or(NOT_IN_ITS_REPOSITORY)?;
+            let sum = sum_of(&serde_json::to_vec(&files).map_err(say)?);
+            let files = files.into_iter();
+            let files = files.map(|(path, file)| (path, file.content.0, file.is_program));
+            Ok((sum, files.collect()))
+        }
+        Offered::Connector(given) => {
+            let (sum, whole) = loads(desk, thread, given).await?;
+            let files = whole.files();
+            let files = files.map(|(path, content)| (path.to_owned(), content.to_vec(), false));
+            Ok((sum, files.collect()))
+        }
     }
-    let asked = desk
-        .proxy()
-        .request(desk, thread, at, "resources/read", json!({"uri": is.uri}));
-    let answer = match asked.await {
-        Err(why) if isnt_there(&why) => return Err(Refused::HasChanged(NOT_AS_LISTED)),
-        answer => answer.map_err(|why| why.message)?,
-    };
-    let content = is.read_from(&answer);
-    let content = content.map_err(|_| Refused::HasChanged(NOT_AS_LISTED))?;
-    log_error("couldn't keep a skill's file", kept.keep(is, &content));
-    Ok(content)
 }
 
-fn is_its_sheet(content: Vec<u8>, of: Option<Served>) -> Result<Vec<u8>, Refused> {
-    let Some(its) = of else { return Ok(content) };
-    let sheet = std::str::from_utf8(&content).map_err(|_| Refused::HasChanged(NOT_AS_LISTED))?;
-    match its.check_sheet(sheet) {
-        Ok(()) => Ok(content),
-        Err(_) => Err(Refused::HasChanged(NOT_AS_LISTED)),
-    }
+fn asked_for(arguments: &Value) -> &str {
+    let skill = arguments["skill"].as_str().unwrap_or_default().trim();
+    skill.trim_start_matches(['$', '/'])
 }
 
 impl Proxy {
-    pub(super) async fn read_skill(&self, desk: &Desk, thread: ThreadId, params: &Value) -> Answer {
-        let asked = Asked::read(&params["arguments"]);
-        let (text, is_error) = match self.reads_skill(desk, thread, &asked).await {
-            Ok(told) => (told.words, told.lacks_something),
+    pub(super) async fn load_skill(&self, desk: &Desk, thread: ThreadId, params: &Value) -> Answer {
+        let asked = asked_for(&params["arguments"]);
+        let (text, is_error) = match self.loads_skill(desk, thread, asked).await {
+            Ok(words) => (words, false),
             Err(why) => (why, true),
         };
         Ok(json!({"content": [{"type": "text", "text": text}], "isError": is_error}))
@@ -308,48 +131,57 @@ impl Proxy {
         Ok(json!({"content": [{"type": "text", "text": text}]}))
     }
 
-    async fn reads_skill(
+    async fn loads_skill(
         &self,
         desk: &Desk,
         thread: ThreadId,
-        asked: &Asked,
-    ) -> Result<Told, String> {
+        asked: &str,
+    ) -> Result<String, String> {
         let project = desk.worker().project(thread);
         let project = project.map_err(|error| error.to_string())?;
-        let offered = desk.skill_offered_as(project, &asked.skill);
-        let Some(offered) = offered else {
-            return Err(Box::pin(self.asks_for(desk, thread, &asked.skill)).await);
-        };
-        let (held, from) = (desk.skill_held_by(thread, &offered), offered.from());
-        let given = match offered {
-            Offered::Connector(given) => *given,
-            Offered::Repository(its) => {
-                return Box::pin(repository::reads(desk, thread, its, asked.clone())).await;
+        let offers = || desk.skill_offered_as(project, asked);
+        let loads = async {
+            let mut offered = offers();
+            while let Some(its) = offered {
+                let loaded = files_of(desk, thread, &its).await;
+                offered = offers();
+                if offered.as_ref() == Some(&its) {
+                    return loaded.map(|loaded| Some((its, loaded)));
+                }
             }
+            Ok(None)
         };
-        let kept = desk.keeps_skills_of(&given.serving);
-        let reading = Reading {
-            desk,
-            thread,
-            from,
-            held,
-            kept: Arc::new(kept.map_err(|error| error.to_string())?),
-            given,
+        let loaded = timeout(ANSWERS_WITHIN, Box::pin(loads)).await;
+        let loaded: Result<_, String> = loaded.map_err(|_| TOOK_TOO_LONG)?;
+        let Some((offered, (sum, files))) = loaded? else {
+            return Err(Box::pin(self.asks_for(desk, thread, asked)).await);
         };
-        match Box::pin(reading.reads(asked)).await {
-            Ok(told) => Ok(told),
-            Err(Refused::Because(why)) => Err(why),
-            Err(Refused::HasChanged(_)) if reading.is_newer_and_agreed_to().await => {
-                Err(there_is_a_newer_one(&reading.given))
-            }
-            Err(Refused::HasChanged(why)) => {
-                reading.turns_it_off(why).await;
-                Err(format!(
-                    "{} is off until the person has looked at it, since {why}. Tell them, \
-                     and carry on without it if you can",
-                    reading.given.called()
-                ))
-            }
+        let desk = desk.clone();
+        let tells = meh_telemetry::blocking(move || {
+            let files: Vec<_> = files
+                .iter()
+                .map(|(path, content, is_program)| File {
+                    path,
+                    content,
+                    runs: *is_program || content.starts_with(b"#!"),
+                })
+                .collect();
+            let place = desk.lays_out(thread, &offered, &sum, &files)?;
+            io::Result::Ok(answer::told(&offered.from(), &place, &files))
+        });
+        tells.await.map_err(say)?.map_err(say)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_skill_is_found_as_its_written_in_a_message_too() {
+        for asked in ["a:b", " $a:b", "/a:b "] {
+            assert_eq!(asked_for(&json!({"skill": asked})), "a:b");
         }
+        assert_eq!(asked_for(&json!({})), "");
     }
 }

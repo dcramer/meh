@@ -281,6 +281,12 @@ pub fn can_come_back(view: &View, whose: Whose) -> bool {
     held.is_some_and(|(_, session)| !session.is_over() || session.can_be_renewed())
 }
 
+pub fn lasts(view: &View, whose: Whose) -> bool {
+    let held = held(view.secrets(), whose);
+    let is_its = held.is_some_and(|(_, session)| is_its(&view.index().state, whose, &session));
+    is_its && can_come_back(view, whose)
+}
+
 pub fn to_lend(index: &Index, secrets: &Secrets, name: &str) -> Option<String> {
     match whose_sign_in(name) {
         Some(whose) => token(&index.state, secrets, whose),

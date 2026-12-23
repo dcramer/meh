@@ -18,7 +18,7 @@ use tokio::time::timeout;
 fn has_changed(name: &str) -> String {
     format!(
         "{name} changed, so it's off until the person has looked at it. They can turn it on in \
-         Settings, under Connectors"
+         Settings, under Skills"
     )
 }
 

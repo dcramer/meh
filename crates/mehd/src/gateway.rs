@@ -329,7 +329,7 @@ impl Gateway {
 
     pub async fn own_skills(&self, sum: &str) -> Result<Vec<u8>> {
         let itself = self.lets_in(self.0.own, &[Scope::Work])?;
-        components::skills::pack_for(self.clone(), itself, sum.to_owned()).await
+        together::skill_files::skill_files(self.clone(), itself, sum.to_owned()).await
     }
 
     pub fn id(&self) -> DeviceId {

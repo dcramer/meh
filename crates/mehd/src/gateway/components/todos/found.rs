@@ -124,7 +124,7 @@ fn of_connectors(index: &Index, found: &mut Found) {
         }
         let changed = its.skills.iter().filter_map(|skill| match skill.standing {
             Standing::Changed { since_ms } => Some(since_ms),
-            _ => None,
+            _ => skill.newer_ms,
         });
         if let Some(newest_ms) = changed.max() {
             let skills_of = connector;

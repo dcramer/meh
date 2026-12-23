@@ -9,7 +9,11 @@ use crate::{
     gateway::{
         Gateway, GatewayError, Keep, Result, View, While,
         base::work::{Did, Failed, Next},
-        shared::{access::Caller, trouble::Trouble},
+        shared::{
+            access::Caller,
+            coming::{Coming, NOBODY_FINISHES, is_coming},
+            trouble::Trouble,
+        },
     },
     now_ms,
     packs::{Pack, sum_of},
@@ -19,39 +23,12 @@ use std::{
     collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
-    time::Duration,
 };
 
-const COMING: &str = "coming-";
-const NOBODY_FINISHES: Duration = Duration::from_secs(60 * 60);
 const GONE: &str = "this device doesn't use those skills any more";
 
 pub(super) fn unsaved(error: io::Error) -> Trouble {
     Trouble::Refused(format!("the gateway couldn't save its skills: {error}"))
-}
-
-pub(super) struct Coming(PathBuf);
-
-impl Coming {
-    pub(super) fn to(folder: &Path) -> io::Result<Self> {
-        fs::create_dir_all(folder)?;
-        let name = format!("{COMING}{:x}", rand::random::<u64>());
-        Ok(Self(folder.join(name)))
-    }
-
-    pub(super) fn path(&self) -> &Path {
-        &self.0
-    }
-
-    pub(super) fn stays_as(self, sum: &str) -> io::Result<()> {
-        fs::rename(&self.0, self.0.with_file_name(sum))
-    }
-}
-
-impl Drop for Coming {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
-    }
 }
 
 pub(super) fn may_be_left(view: &mut View) {
@@ -203,7 +180,7 @@ fn list(folder: &Path) -> Listed {
         let Ok(name) = file.file_name().into_string() else {
             continue;
         };
-        if !name.starts_with(COMING) {
+        if !is_coming(&name) {
             listed.files.push(name);
             continue;
         }
