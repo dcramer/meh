@@ -174,9 +174,7 @@ final class Looks {
         switch now {
         case .list(let thread, let words, let atLeast):
             if case .list(_, .some, _)? = before {} else if things?.words != words { things = nil }
-            gateway?.tell([
-                "ask": "list", "thread": thread, "words": words ?? NSNull(), "at_least": atLeast, "again": again,
-            ])
+            gateway?.tell(["ask": "list", "thread": thread, "words": words ?? NSNull(), "at_least": atLeast])
         case .look(let now):
             if case .look(let before)? = before, (before.thread, before.panel) == (now.thread, now.panel) {
                 let kept = now.kept.union(before.kept)

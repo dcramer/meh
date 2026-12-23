@@ -34,15 +34,20 @@ pub struct Listing {
     words: Option<String>,
     #[serde(default)]
     at_least: usize,
-    #[serde(default)]
-    again: bool,
+}
+
+#[derive(Clone, PartialEq)]
+struct Held {
+    has_panels: bool,
+    newest: ThingsIn,
+    all: Option<ThingsIn>,
 }
 
 #[derive(Default)]
 pub struct Overview {
     on: Option<Listing>,
     since: Option<Instant>,
-    is_held: bool,
+    held: Option<Held>,
     is_away: bool,
     panels: LiveQueries<GetPanels>,
     newest: LiveQueries<ThingsIn>,
@@ -55,6 +60,7 @@ pub struct Around<'a> {
     pub board: &'a Board,
     pub why_none: Option<&'a str>,
     pub screens: Option<&'a [OnScreen]>,
+    pub why_no_screens: Option<&'a str>,
     pub arrived: &'a Arrived,
 }
 
@@ -64,7 +70,7 @@ impl Listing {
         Some(ThingsIn {
             thread: self.thread,
             words,
-            at_least: self.at_least.max(1),
+            at_least: self.at_least,
         })
     }
 
@@ -85,6 +91,36 @@ fn for_a_phone(page: &ThingPage) -> ThingPage {
     }
 }
 
+fn lacks_rows(page: &ThingPage) -> bool {
+    let shown = page.items.iter().filter(|it| !is_only_for_a_computer(it));
+    page.next.is_some() && shown.count() < ASKS_BEFORE_THE_END
+}
+
+fn with_enough(
+    asked: ThingsIn,
+    had: Option<&ThingsIn>,
+    things: &LiveQueries<ThingsIn>,
+) -> ThingsIn {
+    let had = had.filter(|had| (had.thread, &had.words) == (asked.thread, &asked.words));
+    let at_least = had.map_or(0, |had| had.at_least).max(asked.at_least);
+    let asked = ThingsIn { at_least, ..asked };
+    match things.without_drawing(&asked) {
+        Shows::Here { answer, is } if is == Fresh::Now && lacks_rows(&answer) => ThingsIn {
+            at_least: answer.items.len() + 1,
+            ..asked
+        },
+        _ => asked,
+    }
+}
+
+fn known(things: &Shows<ThingPage>) -> Option<ThingPage> {
+    let is_coming = things.is() == Fresh::Coming;
+    let page = things
+        .answer()
+        .filter(|page| !is_coming || !lacks_rows(page));
+    page.map(|page| for_a_phone(page))
+}
+
 fn has(row: &Row, words: &str) -> bool {
     let its = format!("{}\n{}", row.tab.name, row.about).to_lowercase();
     let words = words.to_lowercase();
@@ -98,16 +134,10 @@ impl Overview {
             self.leaves();
             self.since = Some(Instant::now());
         }
-        let is_the_same = self.on.as_ref() == Some(&now);
-        if now.again {
-            self.panels.asks_again();
-            self.newest.asks_again();
-            self.all.asks_again();
-        }
-        if !is_the_same {
+        if self.on.as_ref() != Some(&now) {
             self.told = Value::Null;
         }
-        (self.on, self.is_held) = (Some(now), false);
+        self.on = Some(now);
     }
 
     pub fn leaves(&mut self) {
@@ -129,25 +159,38 @@ impl Overview {
         self.is_away = !is_looked_at;
         let on = self.on.as_ref().filter(|_| is_looked_at);
         let on = on.filter(has_started);
-        if on.is_some() == self.is_held {
+        let had = self.held.as_ref();
+        let held = on.map(|on| {
+            let (newest, all) = (ThingsIn::newest(on.thread), on.all());
+            let had_all = had.and_then(|had| had.all.as_ref());
+            Held {
+                has_panels: on.words.is_none() && !needs_a_newer_gateway(&board.index),
+                newest: with_enough(newest, had.map(|had| &had.newest), &self.newest),
+                all: all.map(|all| with_enough(all, had_all, &self.all)),
+            }
+        });
+        if held == self.held {
             return;
         }
-        self.is_held = on.is_some();
-        let has_panels = !needs_a_newer_gateway(&board.index);
-        let lists_panels = on.filter(|on| has_panels && on.words.is_none());
-        self.panels.are(board, lists_panels.map(Listing::panels));
-        self.newest
-            .are(board, on.map(|on| ThingsIn::newest(on.thread)));
-        self.all.are(board, on.and_then(Listing::all));
+        let its = held.as_ref();
+        let panels = on.filter(|_| its.is_some_and(|its| its.has_panels));
+        self.panels.are(board, panels.map(Listing::panels));
+        self.newest.are(board, its.map(|its| its.newest.clone()));
+        self.all.are(board, its.and_then(|its| its.all.clone()));
+        self.held = held;
     }
 
     pub fn newest(&self) -> Option<std::sync::Arc<ThingPage>> {
-        let newest = ThingsIn::newest(self.of()?);
-        self.newest.without_drawing(&newest).here().cloned()
+        let newest = &self.held.as_ref()?.newest;
+        self.newest.without_drawing(newest).here().cloned()
     }
 
     pub fn news(&mut self, around: &Around) -> Option<Value> {
         let on = self.on.as_ref().filter(|_| !self.is_away)?;
+        let threads = &around.board.index.threads;
+        if !threads.contains_key(&on.thread) {
+            return None;
+        }
         if let Some(screens) = around.screens {
             self.had = Some((on.thread, screens.to_vec()));
         }
@@ -157,9 +200,10 @@ impl Overview {
             let mut new = around.arrived.new_in(on.thread).iter();
             new.any(|tab| tab.key == *key)
         };
-        let is_slow = self.since.is_some_and(|since| since.elapsed() >= SLOW);
-        let screens = had.or(is_slow.then_some(&[]));
-        let now = match on.all() {
+        let has_none = around.why_no_screens.is_some() || around.board.as_of().is_some();
+        let screens = had.or(has_none.then_some(&[]));
+        let all = self.held.as_ref().and_then(|held| held.all.clone());
+        let now = match all.or_else(|| on.all()) {
             None => self.overview(on, around, screens, is_new),
             Some(asked) => self.everything(on, &asked, around, screens, is_new),
         };
@@ -169,8 +213,18 @@ impl Overview {
         })
     }
 
-    fn things(&self, on: &Listing) -> Shows<ThingPage> {
-        self.newest.now(&ThingsIn::newest(on.thread))
+    fn things(&self) -> Shows<ThingPage> {
+        match &self.held {
+            Some(held) => self.newest.now(&held.newest),
+            None => Shows::NotYet { is_slow: false },
+        }
+    }
+
+    fn is_loading(&self, things: &Shows<ThingPage>) -> bool {
+        match things {
+            Shows::NotYet { is_slow } if self.held.is_some() => *is_slow,
+            _ => self.since.is_some_and(|since| since.elapsed() >= SLOW),
+        }
     }
 
     fn overview(
@@ -181,8 +235,9 @@ impl Overview {
         is_new: impl Fn(&Key) -> bool,
     ) -> Value {
         let index = &around.board.index;
-        let things = self.things(on);
-        let page = things.answer().map(|page| for_a_phone(page));
+        let things = self.things();
+        let why_no_things = things.why_not().map(|why| sentence(&why));
+        let page = known(&things).or_else(|| why_no_things.as_ref().map(|_| ThingPage::default()));
         let icon = |by: &str| icon_of_screens(index.state.extensions.get(by));
         let shown = page
             .as_ref()
@@ -190,11 +245,13 @@ impl Overview {
             .map(|(page, screens)| made(page, screens, |_| false, icon));
         let is_here = shown.is_some();
         let made = shown.unwrap_or_default();
-        let (panels, has_said) = self.panels(on, index);
-        let is_nothing = is_here && made.live.is_empty() && made.things.is_empty();
+        let (panels, is_all_quiet) = self.panels(on, index);
+        let is_nothing =
+            is_here && made.live.is_empty() && made.things.is_empty() && made.all.is_none();
         let why = around.why_none.map(sentence);
-        let why = why.or_else(|| things.why_not().map(|why| sentence(&why)));
-        let nothing = (is_nothing && !has_said).then(|| NOTHING_YET.to_owned());
+        let why_not = why_no_things.or_else(|| around.why_no_screens.map(str::to_owned));
+        let why = why.or(why_not.filter(|_| is_here));
+        let nothing = (is_nothing && is_all_quiet).then(|| NOTHING_YET.to_owned());
         let shown_keys: Vec<_> = made.things.iter().map(|row| row.tab.key.clone()).collect();
         let news = around.arrived.new_in(on.thread).iter();
         let mut older = news.filter(|tab| !matches!(tab.key, Key::Screen { .. }));
@@ -204,18 +261,19 @@ impl Overview {
             "thread": on.thread,
             "panels": panels,
             "from": from(index, on.thread),
-            "live": rows(&made.live, icon, &is_new),
-            "things": rows(&made.things, icon, &is_new),
+            "live": rows(&made.live, &is_new),
+            "things": rows(&made.things, &is_new),
             "all": made.all,
             "all_has_news": made.all.is_some() && has_older_news,
             "says": why.or(nothing),
-            "is_loading": matches!(things, Shows::NotYet { is_slow: true }),
+            "is_loading": !is_here && self.is_loading(&things),
         })
     }
 
     fn panels(&self, on: &Listing, index: &Index) -> (Vec<Value>, bool) {
         let said = self.panels.now(&on.panels());
         let tabs = said.answer().map_or(&[][..], |panels| &panels.tabs);
+        let is_heard = !matches!(said, Shows::NotYet { .. } | Shows::Before { .. });
         let mut has_said = false;
         let there = places(index, Inside::Thread).filter(|its| drawn::can_show(its));
         let rows = there.map(|its| {
@@ -238,7 +296,8 @@ impl Overview {
                 "failed": failed,
             })
         });
-        (rows.collect(), has_said)
+        let rows = rows.collect();
+        (rows, !has_said && is_heard)
     }
 
     fn everything(
@@ -250,15 +309,16 @@ impl Overview {
         is_new: impl Fn(&Key) -> bool,
     ) -> Value {
         let index = &around.board.index;
-        let newest = self.things(on);
+        let newest = self.things();
         let found = match self.all.now(asked) {
-            Shows::NotYet { .. } if asked.words.is_empty() => self.things(on),
+            Shows::NotYet { .. } if asked.words.is_empty() => self.things(),
             found => found,
         };
+        let why_no_things = found.why_not().map(|why| sentence(&why));
         let icon = |by: &str| icon_of_screens(index.state.extensions.get(by));
-        let page = found.answer().map(|page| for_a_phone(page));
+        let page = known(&found).or_else(|| why_no_things.as_ref().map(|_| ThingPage::default()));
         let all = page.as_ref().zip(screens).map(|(page, screens)| {
-            let live = screens.iter().map(Row::live);
+            let live = screens.iter().map(|its| Row::live(its, icon));
             let live = live.filter(|row| has(row, &asked.words));
             let things = not_on(&page.items, screens);
             let things = things.map(|its| Row::thing(its, icon));
@@ -270,7 +330,9 @@ impl Overview {
             "" => NOTHING_YET,
             _ => say(Moment::NothingFound, now_ms()),
         });
-        let why = found.why_not().map(|why| sentence(&why));
+        let why = why_no_things.or_else(|| around.why_no_screens.map(str::to_owned));
+        let why = why.filter(|_| all.is_some());
+        let is_loading = all.is_none() && self.is_loading(&found);
         let more = match &found {
             Shows::Here {
                 answer,
@@ -293,11 +355,11 @@ impl Overview {
             "words": asked.words,
             "from": from(index, on.thread),
             "search": search,
-            "rows": rows(&all, icon, &is_new),
+            "rows": rows(&all, &is_new),
             "asks_from": all.len().saturating_sub(ASKS_BEFORE_THE_END),
             "at_least": more,
             "says": why.or_else(|| nothing.map(str::to_owned)),
-            "is_loading": matches!(found, Shows::NotYet { is_slow: true }),
+            "is_loading": is_loading,
         })
     }
 }
@@ -307,21 +369,11 @@ fn from(index: &Index, thread: ThreadId) -> String {
     shown_by(profile.and_then(|profile| index.state.profiles.get(&profile)))
 }
 
-fn rows(
-    all: &[Row],
-    icon_of_screens: impl Fn(&str) -> String,
-    is_new: impl Fn(&Key) -> bool,
-) -> Vec<Value> {
+fn rows(all: &[Row], is_new: impl Fn(&Key) -> bool) -> Vec<Value> {
     let rows = all.iter().map(|row| {
         let Row { tab, about, .. } = row;
-        let mut icon = tab.icon.clone();
         let opens = match &tab.key {
-            Key::Screen { by, id } => {
-                if icon.is_empty() {
-                    icon = icon_of_screens(by);
-                }
-                json!({"screen": {"by": by, "id": id}})
-            }
+            Key::Screen { by, id } => json!({"screen": {"by": by, "id": id}}),
             Key::Page(url) => json!({"url": url}),
             Key::Block { seq, index } => json!({"thing": At { seq: *seq, index: *index }}),
             Key::Tool(_) | Key::Picture(_) | Key::Things => Value::Null,
@@ -329,7 +381,7 @@ fn rows(
         json!({
             "id": serde_json::to_string(&tab.key).unwrap_or_default(),
             "name": tab.name,
-            "icon": icon,
+            "icon": tab.icon,
             "about": about,
             "when": row.when(age),
             "is_new": is_new(&tab.key),

@@ -201,12 +201,156 @@ fn back_at_the_list_everything_is_there_at_once() {
 }
 
 #[test]
-fn without_word_of_whats_live_the_list_comes_after_a_moment() {
+fn nothing_is_listed_until_both_are_known_or_one_failed() {
     let mut its = listing();
     its.lists(json!({}));
     its.has_things(&[drawn_at(2)]);
-    let said = its.list_with(|said| !said["things"].as_array().expect("rows").is_empty());
-    assert_eq!(names(&said["things"]), ["2"]);
+    let said = its.list_with(|said| said["is_loading"] == true);
+    assert_eq!((&said["things"], &said["says"]), (&json!([]), &Value::Null));
+    its.hears_no_more("overview");
+    its.on_screen(&[]);
+    let said = its.list_with(|said| said["things"] != json!([]));
+    assert_eq!(
+        (names(&said["things"]), &said["is_loading"]),
+        (vec!["2"], &json!(false))
+    );
+}
+
+#[test]
+fn whats_live_shows_although_the_rest_failed_and_the_other_way_round() {
+    let mut its = listing();
+    its.lists(json!({}));
+    its.on_screen(&[screen("Sign in")]);
+    its.says
+        .will_say_to(THINGS, Err(ClientError::GaveUp("the disk is full".into())));
+    let said = its.list_with(|said| !said["says"].is_null());
+    assert_eq!(names(&said["live"]), ["Sign in"]);
+    assert_eq!(
+        (&said["says"], &said["is_loading"]),
+        (&json!("The disk is full."), &json!(false))
+    );
+
+    let mut its = listing();
+    its.lists(json!({}));
+    its.has_things(&[drawn_at(2)]);
+    let error = ClientError::GaveUp("the disk is full".into());
+    its.bench.actor.screens.failed(&error);
+    its.bench.actor.dirty = true;
+    let said = its.list_with(|said| said["things"] != json!([]));
+    assert_eq!(
+        (names(&said["things"]), &said["says"]),
+        (vec!["2"], &json!("The disk is full."))
+    );
+}
+
+#[test]
+fn the_panels_are_asked_once_the_gateway_says_there_are_some() {
+    let mut its = listing();
+    its.has(None);
+    its.lists(json!({}));
+    assert_eq!(its.asked(PANELS), [] as [Value; 0]);
+    its.has(Some(vec![place(TOY, &[CHANGE])]));
+    assert_eq!(its.asks(PANELS, 1).len(), 1);
+}
+
+#[test]
+fn a_thread_that_went_empties_no_list() {
+    let mut its = listing();
+    its.lists(json!({}));
+    its.has_things(&[drawn_at(2)]);
+    its.on_screen(&[]);
+    its.list_with(|said| said["things"] != json!([]));
+    its.heard.clear();
+    let thread = its.thread;
+    let gone = News::ThreadGone { thread };
+    its.bench.actor.told(Told::News(gone));
+    its.hears_no_more("overview");
+    assert_eq!(
+        its.bench.actor.arrived.looked(thread),
+        None,
+        "nor is it kept"
+    );
+}
+
+#[test]
+fn a_thread_thats_starting_isnt_said_to_have_nothing() {
+    let mut its = listing();
+    let mut index = Box::new((*its.bench.actor.board.index).clone());
+    let listed = index.threads.get_mut(&its.thread);
+    listed.expect("it's listed").summary.seq = 0;
+    its.bench.actor.told(Told::News(News::All { index }));
+    its.lists(json!({}));
+    let said = its.list_with(|said| said["is_loading"] == true);
+    assert_eq!((&said["things"], &said["says"]), (&json!([]), &Value::Null));
+    assert_eq!(its.asked(THINGS), [] as [Value; 0]);
+}
+
+#[test]
+fn how_old_things_are_moves_on_while_the_list_is_open() {
+    let mut its = listing();
+    let tells_the_time = |its: &mut Shown| {
+        its.bench.actor.dirty = false;
+        its.bench.actor.a_minute_passes();
+        its.bench.actor.dirty
+    };
+    assert!(!tells_the_time(&mut its));
+    its.lists(json!({}));
+    assert!(tells_the_time(&mut its));
+}
+
+#[test]
+fn whats_live_is_asked_for_only_while_its_seen() {
+    let mut its = listing();
+    let follows = |its: &Shown| its.bench.actor.screens.of() == Some(its.thread);
+    its.lists(json!({}));
+    assert!(follows(&its));
+    its.ask(json!({"ask": "list_away"}));
+    assert!(!follows(&its), "the list closed");
+
+    let watch = json!({
+        "ask": "watch", "watching": 7, "thread": its.thread,
+        "screen": {"by": "browser", "id": "Sign in"}, "takes_video": false,
+    });
+    its.ask(watch.clone());
+    assert!(follows(&its));
+    its.on_screen(&[screen("Sign in")]);
+    its.news(false);
+    its.ask(json!({"ask": "in_back"}));
+    assert!(!follows(&its));
+    its.ask(json!({"ask": "in_front"}));
+    its.ask(watch);
+    assert!(follows(&its), "it's still on the screen");
+    its.ask(json!({"ask": "unwatch", "watching": 7}));
+    assert!(!follows(&its));
+}
+
+#[test]
+fn a_drawing_behind_many_local_pages_is_still_found() {
+    for list in [json!({}), json!({"words": ""})] {
+        let mut its = listing();
+        let mut events = vec![drawn_at(2)];
+        let local = |seq| link_at(seq, &format!("http://localhost:{}/", 5000 + seq));
+        events.extend((3..=40).map(local));
+        let page = page_of(&events);
+        its.lists(list.clone());
+        its.on_screen(&[]);
+        for (from, to) in [(0, 20), (0, 20), (20, 39)] {
+            let some = ThingPage {
+                items: page.items[from..to].to_vec(),
+                next: (to < 39).then(|| page.items[to - 1].at),
+                ..page.clone()
+            };
+            its.says.will_say_to(THINGS, Ok(json!(some)));
+        }
+        let rows =
+            |said: &Value| [&said["things"], &said["rows"]].map(|its| its[0]["name"].clone());
+        let said = its.until(|said| {
+            let kind = said["heard"].as_str().unwrap_or_default();
+            assert_ne!(said["says"], "Nothing to look at yet.", "{said}");
+            ["overview", "things"].contains(&kind) && rows(said).contains(&json!("2"))
+        });
+        assert_eq!(said["all"], Value::Null);
+    }
 }
 
 #[test]
@@ -222,7 +366,6 @@ fn everything_it_showed_can_be_searched_and_comes_a_page_at_a_time() {
     };
     its.lists(json!({"words": ""}));
     its.says.will_say_to(THINGS, Ok(json!(first)));
-    its.says.will_say_to(THINGS, Ok(json!(first)));
     its.on_screen(&[screen("Sign in"), screen("Docs")]);
     let has_more = |said: &Value| said["heard"] == "things" && !said["at_least"].is_null();
     let said = its.until(has_more);
@@ -233,8 +376,9 @@ fn everything_it_showed_can_be_searched_and_comes_a_page_at_a_time() {
         (&json!(31), &json!(12))
     );
 
-    its.asked(THINGS);
+    assert_eq!(its.asked(THINGS).len(), 1);
     its.lists(json!({"words": "", "at_least": said["at_least"]}));
+    its.says.will_say_to(THINGS, Ok(json!(first)));
     let rest = ThingPage {
         items: page.items[30..].to_vec(),
         ..page
@@ -267,7 +411,6 @@ fn everything_it_showed_can_be_searched_and_comes_a_page_at_a_time() {
 fn the_list_is_as_it_was_once_the_app_is_back() {
     let mut its = listing();
     its.lists(json!({"words": ""}));
-    its.has_things(&[drawn_at(2), drawn_at(3)]);
     its.has_things(&[drawn_at(2), drawn_at(3)]);
     its.on_screen(&[]);
     let is_whole = |said: &Value| said["rows"].as_array().is_some_and(|rows| rows.len() == 2);
@@ -310,6 +453,53 @@ fn whats_new_has_a_dot_until_you_open_it_also_from_another_thread() {
 }
 
 #[test]
+fn what_you_open_from_the_conversation_is_a_page_of_the_panel_and_no_news() {
+    let mut its = listing();
+    its.is_shown_in_the_conversation(drawn_at(2));
+    its.news(true);
+    let thread = its.thread;
+    let open = json!({"call": "openPanel", "name": "attachment", "detail": "2/0"});
+    says(&mut its.bench, thread, open);
+    its.draws();
+    let opened = json!({
+        "heard": "open_panel", "thread": thread, "thing": "2.0", "title": "2", "about": "Drawing",
+    });
+    assert_eq!(its.hears("open_panel"), opened);
+    its.opens_thing("2.0");
+    its.news(false);
+
+    let mut its = listing();
+    its.is_shown_in_the_conversation(link_at(2, "https://acme.dev"));
+    its.news(true);
+    let thread = its.thread;
+    let link = json!({"call": "openLink", "url": "https://acme.dev/"});
+    says(&mut its.bench, thread, link);
+    its.draws();
+    assert_eq!(its.hears("open_link")["url"], "https://acme.dev/");
+    its.news(false);
+}
+
+#[test]
+fn whats_opened_before_anything_was_drawn_is_no_news_either() {
+    let mut its = listing();
+    let thread = its.thread;
+    its.bench.actor.arrived = crate::arrived::Arrived::default();
+    its.bench.actor.has_open(thread, vec![screen("Sign in")]);
+    let actor = &mut its.bench.actor;
+    let key = Key::Screen {
+        by: "browser".into(),
+        id: "Sign in".into(),
+    };
+    actor.screens.follow(Some(thread).zip(actor.board.live()));
+    actor.has_open(thread, vec![screen("Sign in"), screen("Docs")]);
+    actor.is_opened(thread, &key);
+    its.draws();
+    let names = its.bench.actor.arrived.new_in(thread).iter();
+    let names: Vec<_> = names.map(|tab| tab.name.as_str()).collect();
+    assert_eq!(names, ["Docs"]);
+}
+
+#[test]
 fn a_new_thing_that_only_the_whole_list_has_puts_the_dot_there() {
     let mut its = listing();
     its.is_shown_in_the_conversation(drawn_at(2));
@@ -327,8 +517,6 @@ fn a_drawing_thats_not_in_the_loaded_conversation_opens_as_a_page_of_its_own() {
     let whole = json!({"items": [drawn_at(7)], "next": null});
     its.says.will_say_to(EVENTS, Ok(whole));
     its.opens_thing("7.0");
-    let ready = json!({"ask": "page_said", "of": "7.0", "said": {"call": "ready"}});
-    its.ask(ready);
     let is_drawn = |said: &Value| {
         let js = said["js"].as_str().unwrap_or_default();
         said["of"] == "7.0" && js.contains("\"tell\":\"only\"")
@@ -360,6 +548,24 @@ fn a_drawing_thats_not_in_the_loaded_conversation_opens_as_a_page_of_its_own() {
 }
 
 #[test]
+fn a_page_thats_ready_at_once_knows_where_it_is_before_it_draws() {
+    let mut its = listing();
+    its.is_shown_in_the_conversation(drawn_at(8));
+    its.heard.clear();
+    let opens = json!({"ask": "open_thing", "thread": its.thread, "thing": "8.0"});
+    its.bench.ask(opens);
+    let ready = json!({"ask": "page_said", "of": "8.0", "said": {"call": "ready"}});
+    its.bench.ask(ready);
+    let heard = its.bench.heard();
+    let tells = |tell: &str| {
+        let tell = format!("\"tell\":\"{tell}\"");
+        let is_it = |said: &Value| said["js"].as_str().is_some_and(|js| js.contains(&tell));
+        heard.iter().position(is_it).expect("it's told")
+    };
+    assert!(tells("start") < tells("only"), "it knows where it is first");
+}
+
+#[test]
 fn a_thing_that_went_or_cant_be_brought_says_so() {
     for (answer, says) in [
         (
@@ -384,7 +590,12 @@ fn an_empty_thread_and_an_older_gateway_say_so() {
     its.lists(json!({}));
     its.has_things(&[]);
     its.on_screen(&[]);
-    let said = its.list_with(|said| !said["says"].is_null());
+    let is_early = |said: &Value| !said["says"].is_null();
+    let said = its.list_with(|said| said["is_loading"] == false);
+    assert!(!is_early(&said), "the panels may say something yet");
+    its.says
+        .will_say_to(PANELS, Ok(json!({"tabs": [], "as_of": "1"})));
+    let said = its.list_with(is_early);
     assert_eq!(said["says"], "Nothing to look at yet.");
 
     its.has(None);
@@ -431,4 +642,19 @@ fn a_gateway_that_removed_this_phone_leaves_no_list_and_nothing_open() {
     its.has(Some(vec![place(TOY, &[])]));
     its.hears_no_more("overview");
     assert!(its.bench.actor.large.is_none());
+}
+
+#[test]
+fn a_gateway_that_shut_this_phone_out_leaves_nothing_of_whats_new() {
+    for shuts_out in [
+        Told::Refused("it was removed".to_owned()),
+        Told::Suspended("it was suspended".to_owned()),
+    ] {
+        let mut its = listing();
+        its.is_shown_in_the_conversation(drawn_at(2));
+        its.news(true);
+        its.bench.actor.told(shuts_out);
+        assert!(its.bench.actor.arrived.new_in(its.thread).is_empty());
+        assert_eq!(its.bench.actor.told_new, None);
+    }
 }

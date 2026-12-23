@@ -140,7 +140,12 @@ mod tests {
             .find(|id| !open(mock.lock().log(*id).unwrap()).all.is_empty())
             .unwrap();
         let mut screens = link.follow_screens(thread);
-        let screen = soon(screens.news.recv()).await.unwrap().pop().unwrap();
+        let screen = soon(screens.news.recv())
+            .await
+            .unwrap()
+            .unwrap()
+            .pop()
+            .unwrap();
         let mut frames = link.follow_screen(FollowScreen {
             thread,
             by: screen.by,

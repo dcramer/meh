@@ -1,5 +1,6 @@
 package tools.meh.phone
 
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.listSaver
 import org.json.JSONObject
@@ -45,13 +46,15 @@ sealed interface Place {
     }
 }
 
-data class PanelAt(val one: JSONObject? = null, val isAll: Boolean = false, val typed: String = "") {
-    fun saved() = json("one" to one, "is_all" to isAll, "typed" to typed).toString()
+data class PanelAt(
+    val one: JSONObject? = null, val isAll: Boolean = false, val typed: String = "", val atLeast: Int = 0
+) {
+    fun saved() = json("one" to one, "is_all" to isAll, "typed" to typed, "at_least" to atLeast).toString()
 
     companion object {
         fun restored(from: String): PanelAt {
             val saved = JSONObject(from)
-            return PanelAt(saved.obj("one"), saved.bool("is_all"), saved.str("typed"))
+            return PanelAt(saved.obj("one"), saved.bool("is_all"), saved.str("typed"), saved.optInt("at_least"))
         }
     }
 }
@@ -67,6 +70,10 @@ class Trail(initial: Place, drawer: Boolean) {
         private set
     var looking by mutableStateOf<Looking?>(null)
         private set
+    var listAt by mutableStateOf(LazyListState())
+        private set
+    var allAt by mutableStateOf(LazyListState())
+        private set
     val panelPage: String
         get() {
             val one = panel?.one ?: return if (panel?.isAll == true) "all" else "list"
@@ -79,10 +86,20 @@ class Trail(initial: Place, drawer: Boolean) {
 
     fun lists() = shows(PanelAt())
 
-    fun listsAll() = shows(PanelAt(isAll = true))
+    fun listsAll() {
+        allAt = LazyListState()
+        shows(PanelAt(isAll = true))
+    }
 
     fun finds(typed: String) {
-        panel = panel?.copy(typed = typed)
+        val now = panel ?: return
+        val isSame = now.typed.trim() == typed.trim()
+        if (!isSame) allAt = LazyListState()
+        panel = now.copy(typed = typed, atLeast = if (isSame) now.atLeast else 0)
+    }
+
+    fun wantsOlder(atLeast: Int) {
+        panel = panel?.copy(atLeast = atLeast)
     }
 
     fun opens(one: JSONObject) = shows((panel ?: PanelAt()).copy(one = one))
@@ -117,6 +134,7 @@ class Trail(initial: Place, drawer: Boolean) {
         panel = null
         looking = null
         expanded = false
+        listAt = LazyListState()
     }
 
     fun go(next: Place) {
@@ -143,7 +161,8 @@ class Trail(initial: Place, drawer: Boolean) {
                     Place.Empty -> ""
                 }
                 val panel = it.panel?.saved().orEmpty()
-                listOf(name, it.atThreads, it.listHidden, panel, it.expanded, it.looking?.saved().orEmpty())
+                listOf(name, it.atThreads, it.listHidden, panel, it.expanded, it.looking?.saved().orEmpty()) +
+                    listOf(it.listAt, it.allAt).flatMap { at -> listOf(at.firstVisibleItemIndex, at.firstVisibleItemScrollOffset) }
             },
             restore = {
                 val place = when (val name = it[0] as String) {
@@ -157,6 +176,8 @@ class Trail(initial: Place, drawer: Boolean) {
                     panel = (it[3] as String).takeIf(String::isNotEmpty)?.let(PanelAt::restored)
                     looking = (it[5] as String).takeIf(String::isNotEmpty)?.let(Looking::restored)
                     expanded = it[4] as Boolean
+                    listAt = LazyListState(it[6] as Int, it[7] as Int)
+                    allAt = LazyListState(it[8] as Int, it[9] as Int)
                 }
             }
         )

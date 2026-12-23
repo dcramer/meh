@@ -120,7 +120,7 @@ impl Fake for Gateway {
     }
 
     fn frame(&self, _: &FollowScreen) -> Option<Frame> {
-        unreachable!()
+        None
     }
 
     fn search(&self, _: &SearchThreads) -> UnboundedReceiver<Result<Results>> {

@@ -32,9 +32,13 @@ pub struct Made {
 }
 
 impl Row {
-    pub fn live(its: &OnScreen) -> Self {
+    pub fn live(its: &OnScreen, icon_of: impl Fn(&str) -> String) -> Self {
+        let mut tab = Tab::screen(its);
+        if tab.icon.is_empty() {
+            tab.icon = icon_of(&its.by);
+        }
         Self {
-            tab: Tab::screen(its),
+            tab,
             about: its.about.clone(),
             at_ms: None,
         }
@@ -83,7 +87,7 @@ pub fn made(
     let things = not_on(&all.items, screens).filter(|its| !is_above(its));
     let things = things.take(most);
     Made {
-        live: screens.iter().map(Row::live).collect(),
+        live: screens.iter().map(|its| Row::live(its, &icon_of)).collect(),
         things: things.map(|its| Row::thing(its, &icon_of)).collect(),
         all: is_many.then(|| format!("All {}", all.total)),
     }
@@ -171,6 +175,7 @@ mod tests {
         };
         let now = shown(&few, std::slice::from_ref(&screen));
         assert_eq!(names(&now.live), ["Sign in"]);
+        assert_eq!(now.live[0].tab.icon, "smartphone", "it brought none");
         assert_eq!(
             (
                 now.live[0].about.as_str(),

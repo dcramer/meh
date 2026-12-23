@@ -81,7 +81,6 @@ struct ThingPage: View {
     let buttons: PanelButtons
     let back: () -> Void
     let again: () -> Void
-    @State private var host: PageHost?
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
@@ -100,17 +99,30 @@ struct ThingPage: View {
             ZStack(alignment: .topLeading) {
                 if let trouble = shown?.trouble {
                     PanelFailure(words: trouble, again: again).padding(Layout.margin)
-                } else if let host {
-                    PageView(host: host)
+                } else {
+                    DrawnThing(at: thing.at)
                 }
                 if shown?.isLoading == true { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .background(look.ink)
+    }
+}
+
+private struct DrawnThing: View {
+    let at: String
+    @State private var host: PageHost?
+    @Environment(Gateway.self) private var gateway
+    @Environment(\.look) private var look
+
+    var body: some View {
+        ZStack {
+            if let host { PageView(host: host) }
+        }
         .onAppear {
             guard host == nil else { return }
-            host = PageHost(gateway: gateway, of: thing.at)
+            host = PageHost(gateway: gateway, of: at)
             host?.setGround(look)
         }
         .onChange(of: look) { host?.setGround(look) }
@@ -180,7 +192,7 @@ private struct ListRow: View {
 
     private var says: String {
         let changed = counts.flatMap { $0.count == 2 ? "\($0[0]) added, \($0[1]) removed" : nil }
-        let all = [name, about, hasFailed ? "Failed" : "", isNew ? "New" : "", changed ?? "", note]
+        let all = [name, about, hasFailed ? "Failed" : "", isNew ? "New" : "", note, changed ?? ""]
         return all.filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
@@ -188,14 +200,16 @@ private struct ListRow: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 Icon(name: icon, size: Size.iconAlone).foregroundStyle(look.quiet)
-                Text(name).font(.reading).foregroundStyle(look.text).lineLimit(1).layoutPriority(1)
-                Text(about).font(.besideTitle).foregroundStyle(look.quiet).lineLimit(1)
-                Spacer(minLength: 0)
+                HStack(spacing: 12) {
+                    Text(name).font(.reading).foregroundStyle(look.text).lineLimit(1)
+                    if !about.isEmpty { Text(about).font(.besideTitle).foregroundStyle(look.quiet).lineLimit(1) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 HStack(spacing: 12) {
                     if hasFailed { Circle().fill(look.failed).frame(width: 8, height: 8) }
                     if isNew { Circle().fill(look.news).frame(width: 8, height: 8) }
-                    if let counts { Counts(of: [counts]).font(.mono(Size.note)) }
                     if !note.isEmpty { Text(note).font(.note).foregroundStyle(look.faint).lineLimit(1) }
+                    if let counts { Counts(of: [counts]).font(.mono(Size.note)) }
                 }
                 .fixedSize()
             }

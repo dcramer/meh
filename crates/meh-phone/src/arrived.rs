@@ -10,6 +10,7 @@ use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
 };
+use url::{Host, Url};
 
 const MOST_THREADS: usize = 200;
 const MOST_NEW: usize = 50;
@@ -36,7 +37,22 @@ pub fn is_only_for_a_computer(thing: &Thing) -> bool {
 }
 
 fn is_local(url: &str) -> bool {
-    meh_client::tabs::local_port(url).is_some()
+    let url = Url::parse(url).ok();
+    match url.as_ref().and_then(Url::host) {
+        Some(Host::Domain(name)) => name.trim_end_matches('.') == "localhost",
+        Some(Host::Ipv4(ip)) => ip.is_loopback() || ip.is_unspecified(),
+        Some(Host::Ipv6(ip)) => ip.is_loopback() || ip.is_unspecified(),
+        None => false,
+    }
+}
+
+fn is_the_same(one: &Key, other: &Key) -> bool {
+    match (one, other) {
+        (Key::Page(one), Key::Page(other)) => {
+            one == other || Url::parse(one).is_ok_and(|one| Url::parse(other) == Ok(one))
+        }
+        _ => one == other,
+    }
 }
 
 impl Arrived {
@@ -54,6 +70,14 @@ impl Arrived {
             let _ = std::fs::remove_file(file);
         }
         self.threads.clear();
+    }
+
+    pub fn keeps_only(&mut self, is_there: impl Fn(ThreadId) -> bool) {
+        let had = self.threads.len();
+        self.threads.retain(|thread, _| is_there(*thread));
+        if self.threads.len() < had {
+            self.save();
+        }
     }
 
     fn change(&mut self, thread: ThreadId, change: impl FnOnce(&mut Met)) {
@@ -120,7 +144,7 @@ impl Arrived {
 
     pub fn is_opened(&mut self, thread: ThreadId, key: &Key) {
         self.change(thread, |met| {
-            met.tabs.shut(key);
+            met.tabs.open.retain(|tab| !is_the_same(&tab.key, key));
         });
     }
 
@@ -224,12 +248,42 @@ mod tests {
         arrived.opens(thread(), &summary(None, None), 1);
         let pages = [
             page(5, "http://localhost:5173/"),
-            page(4, "https://acme.dev/"),
+            page(4, "https://acme.dev"),
         ];
         arrived.shows(thread(), &pages);
         assert_eq!(names(&arrived), ["acme.dev"]);
         assert_eq!(arrived.looked(thread()), Some(5));
-        assert!(is_only_for_a_computer(&pages[0]) && !is_only_for_a_computer(&pages[1]));
+        arrived.is_opened(thread(), &Key::Page("https://ACME.dev/".to_owned()));
+        assert_eq!(names(&arrived), [""; 0], "it's the same page");
+
+        for (url, is_local) in [
+            ("https://localhost:5173/", true),
+            ("http://LOCALHOST:5173/", true),
+            ("HTTP://localhost", true),
+            ("https://127.0.0.1/", true),
+            ("http://0.0.0.0:80/", true),
+            ("https://[::1]:8443/a", true),
+            ("https://localhost.evil.dev/", false),
+            ("https://acme.dev/?to=localhost", false),
+            ("localhost", false),
+        ] {
+            assert_eq!(is_only_for_a_computer(&page(1, url)), is_local, "{url}");
+        }
+    }
+
+    #[test]
+    fn a_deleted_thread_leaves_nothing_of_its_own() {
+        let home = meh_testing::Folder::new();
+        let mut arrived = Arrived::load(file(&home));
+        let other = ThreadId::made_at(7);
+        for thread in [thread(), other] {
+            arrived.opens(thread, &summary(None, None), 1);
+            arrived.shows(thread, &[drawing(2)]);
+        }
+        arrived.keeps_only(|its| its == other);
+        let arrived = Arrived::load(file(&home));
+        assert_eq!(arrived.looked(thread()), None);
+        assert_eq!(arrived.new_in(other).len(), 1);
     }
 
     #[test]

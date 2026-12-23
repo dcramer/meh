@@ -1,7 +1,10 @@
 pub mod glass;
 
-use meh_client::{link::Following, live::Live, tabs::read_url};
-use meh_link::api::{Frame, InTurn, Input, OnScreen, Picture, screen::FollowScreen};
+use meh_client::{link::Following, live::Live, tabs::read_url, words::sentence};
+use meh_link::{
+    api::{Frame, InTurn, Input, OnScreen, Picture, screen::FollowScreen},
+    client::ClientError,
+};
 use meh_proto::id::ThreadId;
 use meh_screens::{view::Side, viewer::Viewer};
 use meh_telemetry::blocking;
@@ -25,18 +28,24 @@ fn as_meant(input: Input) -> Option<Input> {
     }
 }
 
-struct Watched([AbortHandle; 2]);
+type Heard = Result<Vec<OnScreen>, ClientError>;
+
+struct Watched {
+    which: Which,
+    runs: [AbortHandle; 2],
+}
 
 impl Drop for Watched {
     fn drop(&mut self) {
-        self.0.iter().for_each(AbortHandle::abort);
+        self.runs.iter().for_each(AbortHandle::abort);
     }
 }
 
 #[derive(Default)]
 pub struct Screens {
-    open: Option<(ThreadId, Following<Vec<OnScreen>>)>,
+    open: Option<(ThreadId, Following<Heard>)>,
     heard: Option<(ThreadId, Vec<OnScreen>)>,
+    failed: Option<String>,
     watched: BTreeMap<u64, Watched>,
     viewers: HashMap<Which, Viewer>,
     glass: Arc<Mutex<Glass>>,
@@ -64,7 +73,7 @@ impl Screens {
 
     pub fn follow(&mut self, of: Option<(ThreadId, Live)>) {
         self.open = of.map(|(thread, live)| (thread, live.screens(thread)));
-        self.heard = None;
+        (self.heard, self.failed) = (None, None);
         self.viewers.clear();
     }
 
@@ -73,7 +82,21 @@ impl Screens {
         heard.map(|(_, all)| all.as_slice())
     }
 
-    pub async fn news(&mut self) -> (ThreadId, Vec<OnScreen>) {
+    pub fn why_not(&self, thread: ThreadId) -> Option<&str> {
+        let why = self.failed.as_deref();
+        why.filter(|_| self.of() == Some(thread) && self.on(thread).is_none())
+    }
+
+    pub fn failed(&mut self, error: &ClientError) {
+        self.failed = Some(sentence(&error.to_string()));
+    }
+
+    pub fn watched(&self, thread: ThreadId) -> impl Iterator<Item = &Which> {
+        let all = self.watched.values().map(|its| &its.which);
+        all.filter(move |(of, ..)| *of == thread)
+    }
+
+    pub async fn news(&mut self) -> (ThreadId, Heard) {
         if let Some((thread, following)) = &mut self.open
             && let Some(all) = following.news.recv().await
         {
@@ -104,6 +127,7 @@ impl Screens {
         let which = (asked.thread, asked.by.clone(), asked.id.clone());
         let mut frames = live.screen(asked);
         let (mut agent, glass) = (frames.agent(), self.glass.clone());
+        let pointed = which.clone();
         let sees = runtime.spawn(async move {
             while let Some(frame) = frames.next().await {
                 let is_late = frame.picture == Picture::Still && frames.has_more();
@@ -119,12 +143,12 @@ impl Screens {
         let follows = runtime.spawn(async move {
             while agent.changed().await.is_ok() {
                 let at = *agent.borrow_and_update();
-                locked(&glass).agent_is(&which, at, Instant::now());
+                locked(&glass).agent_is(&pointed, at, Instant::now());
                 redraws();
             }
         });
-        let both = [sees.abort_handle(), follows.abort_handle()];
-        self.watched.insert(watching, Watched(both));
+        let runs = [sees.abort_handle(), follows.abort_handle()];
+        self.watched.insert(watching, Watched { which, runs });
     }
 
     pub fn unwatch(&mut self, watching: u64) {

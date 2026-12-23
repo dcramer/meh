@@ -1233,7 +1233,13 @@ impl Actor {
                 Some(finished) = done.recv() => self.finished(finished),
                 Some(it) = happened.recv() => self.happened(it),
                 Some(told) = next(self.news.as_mut()) => self.told(told),
-                (thread, open) = self.screens.news() => self.has_open(thread, open),
+                (thread, heard) = self.screens.news() => match heard {
+                    Ok(open) => self.has_open(thread, open),
+                    Err(error) => {
+                        self.screens.failed(&error);
+                        self.dirty = true;
+                    }
+                },
                 Some(it) = came.recv() => self.page.came(it, &self.board),
                 it = comes(self.large.as_mut()) => self.came_for_the_panel(it),
                 _ = tick.tick(), if self.dirty => self.flush(),
@@ -1252,7 +1258,6 @@ impl Actor {
         self.page.has_open(thread, refs.collect());
         self.screens.glass().has_open(thread, &open);
         self.tell(json!({"heard": "glass"}));
-        self.arrived.has_open(thread, &open);
         self.dirty = true;
         self.tell(json!({"heard": "screens", "thread": thread, "open": open}));
         self.screens.are(thread, open);
@@ -1260,7 +1265,8 @@ impl Actor {
 
     fn follow_screens(&mut self) {
         let has_some = |thread: &ThreadId| {
-            [self.screens.of(), self.panel.lists()].contains(&Some(*thread))
+            self.panel.lists() == Some(*thread)
+                || self.screens.watched(*thread).next().is_some()
                 || self.page.shows_a_screen()
         };
         let sees = self
@@ -1401,6 +1407,13 @@ impl Actor {
         if let Some(looked) = self.arrived.looked(thread) {
             self.arrived.shows(thread, &self.page.shown_after(looked));
         }
+        if let Some(open) = self.screens.on(thread) {
+            self.arrived.has_open(thread, open);
+        }
+        for (_, by, id) in self.screens.watched(thread) {
+            let (by, id) = (by.clone(), id.clone());
+            self.arrived.is_opened(thread, &Key::Screen { by, id });
+        }
     }
 
     fn tell_whats_new(&mut self) {
@@ -1439,6 +1452,9 @@ impl Actor {
         };
         let page = page(to, self.copies.clone());
         self.large = Large::new(&self.board, opens, known, page);
+        if let Some(large) = &mut self.large {
+            large.page.set_up(&self.board, around(self.look));
+        }
         let At { seq, index } = thing;
         self.is_opened(thread, &Key::Block { seq, index });
         self.draws_once_its_slow();
@@ -1446,8 +1462,14 @@ impl Actor {
     }
 
     fn is_opened(&mut self, thread: ThreadId, key: &Key) {
+        self.follows_whats_new();
         self.arrived.is_opened(thread, key);
         self.dirty = true;
+    }
+
+    fn forgets_whats_new(&mut self) {
+        self.arrived.forget();
+        self.told_new = None;
     }
 
     fn why_no_panels(&self) -> Option<String> {
@@ -1463,11 +1485,15 @@ impl Actor {
 
     fn tell_panel(&mut self) {
         let why_none = self.why_no_panels();
-        let screens = self.panel.lists().and_then(|of| self.screens.on(of));
+        let (screens, why_no_screens) = match self.panel.lists() {
+            Some(of) => (self.screens.on(of), self.screens.why_not(of)),
+            None => (None, None),
+        };
         let around = AroundList {
             board: &self.board,
             why_none: why_none.as_deref(),
             screens,
+            why_no_screens,
             arrived: &self.arrived,
         };
         for said in self.panel.news(&around) {
@@ -1489,7 +1515,7 @@ impl Actor {
 
     fn a_minute_passes(&mut self) {
         self.say_its_used();
-        self.dirty |= self.board.as_of().is_some();
+        self.dirty |= self.board.as_of().is_some() || self.panel.lists().is_some();
     }
 
     fn say_its_used(&self) {
@@ -1569,6 +1595,7 @@ impl Actor {
         self.offers = Offers::default();
         self.history = None;
         (self.panel, self.large) = (Panel::default(), None);
+        self.told_new = None;
         self.savings.forgets();
         self.tell(self.savings.said());
         let locked = std::mem::take(&mut self.asked_while_locked).into_iter();
@@ -1715,8 +1742,16 @@ impl Actor {
                     _ => {}
                 }
                 let learns = matches!(news, News::All { .. } | News::State { .. });
+                let may_have_less = matches!(
+                    news,
+                    News::All { .. } | News::ThreadGone { .. } | News::NotOnTheList { .. }
+                );
                 let is_back = matches!(news, News::All { .. });
                 self.board.hears(news);
+                if may_have_less {
+                    let threads = &self.board.index.threads;
+                    self.arrived.keeps_only(|its| threads.contains_key(&its));
+                }
                 self.follow_agent_sign_in();
                 self.keep_up_with_skills();
                 if learns {
@@ -1752,6 +1787,7 @@ impl Actor {
                 self.copies.forget();
                 self.handed.forgets();
                 (self.panel, self.large) = (Panel::default(), None);
+                self.forgets_whats_new();
                 self.tell_drafts();
                 self.set_standing(Standing::Removed(why));
             }
@@ -1760,6 +1796,7 @@ impl Actor {
                 self.board.forgets_what_it_knew();
                 self.copies.forget();
                 self.handed.forgets();
+                self.forgets_whats_new();
                 self.set_standing(Standing::Suspended);
             }
             Told::TooOld => self.set_standing(Standing::TooOld),

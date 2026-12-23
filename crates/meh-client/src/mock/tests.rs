@@ -274,8 +274,8 @@ async fn a_thread_with_nothing_open_says_so() {
     let mock = Mock::new(Scenario::Typical, Pacing::Instant);
     let link = mock.link(Handle::current());
     let mut following = link.follow_screens(mock.threads()[0]);
-    let open = soon(following.news.recv()).await;
-    assert_eq!(open, Some(vec![]));
+    let open = soon(following.news.recv()).await.unwrap().unwrap();
+    assert_eq!(open, []);
 }
 
 #[tokio::test]

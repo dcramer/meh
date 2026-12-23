@@ -19,7 +19,8 @@ impl Shell {
         }
         self.side.following = Some(cx.spawn_in(window, async move |shell, cx| {
             let mut screens = live.screens(thread);
-            while let Some(all) = screens.news.recv().await {
+            while let Some(heard) = screens.news.recv().await {
+                let Ok(all) = heard else { continue };
                 let seen = shell.update_in(cx, |shell, window, cx| {
                     shell.see_screens(&all, window, cx);
                 });

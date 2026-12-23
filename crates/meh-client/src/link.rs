@@ -632,7 +632,7 @@ impl Link {
         self.ask(GetIndex::OURS)
     }
 
-    pub fn follow_screens(&self, thread: ThreadId) -> Following<Vec<OnScreen>> {
+    pub fn follow_screens(&self, thread: ThreadId) -> Following<Result<Vec<OnScreen>>> {
         let (link, (out, news)) = (self.clone(), unbounded_channel());
         let follow = async move {
             let mut after = NOTHING_HEARD_YET;
@@ -641,11 +641,16 @@ impl Link {
                     Ok(open) if open.at == after => {}
                     Ok(open) => {
                         after = open.at;
-                        if out.send(open.all).is_err() {
+                        if out.send(Ok(open.all)).is_err() {
                             return;
                         }
                     }
-                    Err(_) => tokio::time::sleep(LISTS_AGAIN_AFTER).await,
+                    Err(error) => {
+                        if out.send(Err(error)).is_err() {
+                            return;
+                        }
+                        tokio::time::sleep(LISTS_AGAIN_AFTER).await;
+                    }
                 }
             }
         };

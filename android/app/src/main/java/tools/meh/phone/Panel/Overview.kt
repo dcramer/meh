@@ -3,16 +3,17 @@ package tools.meh.phone
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 
@@ -54,7 +55,7 @@ fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundP
     if (things.isNotEmpty() || says.isNotEmpty()) SideEffect { gateway.panelReady = true }
     Column(Modifier.fillMaxSize()) {
         PanelHeader(header, "Overview")
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = around) {
+        LazyColumn(Modifier.fillMaxSize(), trail.listAt, contentPadding = around) {
             items(listed?.rows("panels").orEmpty(), { it.str("panel") }) { panel ->
                 ListRow(
                     panel.str("icon"), panel.str("name"), panel.str("about"), panel.str("says"),
@@ -80,9 +81,10 @@ fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundP
 
 @Composable
 fun AllThingsPage(gateway: Gateway, thread: String, trail: Trail, header: AroundPanel) {
+    val focus = LocalFocusManager.current
     val typed = trail.panel?.typed.orEmpty()
     val words = typed.trim()
-    var atLeast by rememberSaveable(words) { mutableIntStateOf(0) }
+    val atLeast = trail.panel?.atLeast ?: 0
     LaunchedEffect(thread, words, atLeast) {
         gateway.ask("list", "thread" to thread, "words" to words, "at_least" to atLeast)
     }
@@ -99,15 +101,16 @@ fun AllThingsPage(gateway: Gateway, thread: String, trail: Trail, header: Around
     val rows = listed?.rows("rows").orEmpty()
     val says = listed?.str("says").orEmpty()
     if (rows.isNotEmpty() || says.isNotEmpty()) SideEffect { gateway.panelReady = true }
-    val list = rememberLazyListState()
-    val isNearTheEnd by remember {
+    val list = trail.allAt
+    LaunchedEffect(list.isScrollInProgress) { if (list.isScrollInProgress) focus.clearFocus() }
+    val isNearTheEnd by remember(list) {
         derivedStateOf {
             val last = list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
             listed?.let { last >= it.optInt("asks_from") } == true
         }
     }
     val more = listed?.optInt("at_least") ?: 0
-    LaunchedEffect(isNearTheEnd, more) { if (isNearTheEnd && more > 0) atLeast = more }
+    LaunchedEffect(isNearTheEnd, more) { if (isNearTheEnd && more > 0) trail.wantsOlder(more) }
     Column(Modifier.fillMaxSize()) {
         PanelHeader(header, listed?.str("from") ?: gateway.overview(thread)?.str("from").orEmpty())
         SearchField(
@@ -115,7 +118,12 @@ fun AllThingsPage(gateway: Gateway, thread: String, trail: Trail, header: Around
             Modifier.padding(start = 10.dp, top = 10.dp, end = 10.dp, bottom = 4.dp), hasIcon = true, change = trail::finds
         )
         LazyColumn(Modifier.fillMaxSize(), list, contentPadding = around) {
-            items(rows, { it.str("id") }) { ThingRow(it) { open(gateway, thread, trail, it) } }
+            items(rows, { it.str("id") }) {
+                ThingRow(it) {
+                    focus.clearFocus()
+                    open(gateway, thread, trail, it)
+                }
+            }
             if (says.isNotEmpty()) item("says") { Says(says) }
             if (listed?.bool("is_loading") == true) item("loading") { PanelLoading(Modifier.fillMaxWidth().height(48.dp)) }
         }
@@ -174,19 +182,35 @@ private fun ListRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Icon(icon, Size.iconAlone)
-        Row(
-            Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
+        SharesItsRoom(Modifier.weight(1f)) {
             Text(name, style = Type.reading, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(
-                about, Modifier.weight(1f), style = Type.besideTitle, color = look.quiet,
-                maxLines = 1, overflow = TextOverflow.Ellipsis
-            )
+            if (about.isNotEmpty()) {
+                Text(about, style = Type.besideTitle, color = look.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
         if (hasFailed) Dot(look.failed, Modifier.semantics { contentDescription = "Failed" })
         if (isNew) Dot(look.news, Modifier.semantics { contentDescription = "New" })
-        counts?.let { LineCounts(it) }
         if (note.isNotEmpty()) Text(note, style = Type.note, color = look.faint, maxLines = 1)
+        counts?.let { LineCounts(it) }
+    }
+}
+
+@Composable
+private fun SharesItsRoom(modifier: Modifier, nameAndAbout: @Composable () -> Unit) {
+    Layout(nameAndAbout, modifier) { parts, limits ->
+        val gap = 12.dp.roundToPx()
+        val name = parts.first()
+        val about = parts.getOrNull(1)?.let {
+            val room = (limits.maxWidth - gap).coerceAtLeast(0)
+            val left = room - name.maxIntrinsicWidth(limits.maxHeight)
+            it.measure(Constraints(maxWidth = left.coerceAtLeast(room / 2)))
+        }
+        val room = limits.maxWidth - (about?.let { it.width + gap } ?: 0)
+        val named = name.measure(Constraints(maxWidth = room.coerceAtLeast(0)))
+        val height = maxOf(named.height, about?.height ?: 0)
+        layout(limits.maxWidth, height) {
+            named.placeRelative(0, (height - named.height) / 2)
+            about?.placeRelative(named.width + gap, (height - about.height) / 2)
+        }
     }
 }

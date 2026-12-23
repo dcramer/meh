@@ -129,7 +129,7 @@ impl Live {
         Terminal { news, keys }
     }
 
-    pub fn screens(&self, thread: ThreadId) -> Following<Vec<OnScreen>> {
+    pub fn screens(&self, thread: ThreadId) -> Following<Result<Vec<OnScreen>, ClientError>> {
         self.link.follow_screens(thread)
     }
 

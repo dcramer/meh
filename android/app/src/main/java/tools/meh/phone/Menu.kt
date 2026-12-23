@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -85,9 +86,10 @@ internal fun SearchField(
     val look = LocalLook.current
     BasicTextField(
         typed, change,
-        modifier.fillMaxWidth().background(look.raise2, RoundedCornerShape(Rounded.control))
-            .padding(12.dp).semantics { contentDescription = prompt },
+        modifier.fillMaxWidth().height(Size.row).background(look.raise2, RoundedCornerShape(Rounded.control))
+            .padding(horizontal = 12.dp).semantics { contentDescription = prompt },
         singleLine = true,
+        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
         textStyle = Type.control.copy(color = look.text),
         cursorBrush = SolidColor(look.text),
         decorationBox = { field ->
