@@ -125,6 +125,8 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "folded-open", scene: "folded", height: 1000, do: `document.querySelectorAll(".details > button").forEach((b) => b.click())` },
   { name: "failure", scene: "failure", height: 560 },
   { name: "queue", scene: "queue", height: 900, inset: 96, joined: true },
+  { name: "queue-phone", scene: "queue", height: 660, inset: 96, platform: "mobile" },
+  { name: "queue-phone-open", scene: "queue", height: 660, inset: 96, platform: "mobile", do: `document.querySelector(".tray-bar").click(); document.querySelector(".tray-words").click()` },
   { name: "editing", scene: "queue", height: 900, inset: 96, joined: true, do: `[...document.querySelectorAll(".tray button")].find((b) => b.title === "Edit").click()` },
   { name: "editing-picture", scene: "queue", height: 900, inset: 96, joined: true, do: `[...document.querySelectorAll(".tray button")].findLast((b) => b.title === "Edit").click()` },
   { name: "queue-apart", scene: "queue", height: 900, inset: 130 },
