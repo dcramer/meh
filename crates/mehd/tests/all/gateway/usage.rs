@@ -1,6 +1,6 @@
 use super::*;
 use meh_link::api::{
-    activity::GetActivity,
+    activity::{Activity, GetActivity},
     usage::{GetThreadUsage, GetUsage, Periods, ThreadUsed, UsageKept},
 };
 use meh_proto::event::Usage;
@@ -122,7 +122,7 @@ async fn a_threads_usage_counts_what_ran_below_it_and_was_deleted_since() {
 #[tokio::test(flavor = "multi_thread")]
 async fn activity_says_what_was_done_by_whom_and_still_counts_whats_gone() {
     let remote = remote().await;
-    let (mut news, mut index) = remote.ready().await;
+    drop(remote.ready().await);
     let thread = remote.start("one").await;
     until_used(&remote.app, 1).await;
     let asks = |project| GetActivity {
@@ -147,9 +147,7 @@ async fn activity_says_what_was_done_by_whom_and_still_counts_whats_gone() {
     assert_eq!(remote.app.ask(other).await.unwrap().all.tokens, 0);
 
     remote.desk.worker().delete(thread).await.unwrap();
-    let is_gone = |index: &Index| !index.threads.contains_key(&thread);
-    until(&mut news, &mut index, is_gone).await;
-    let after = look().await;
+    let is_unnamed = |after: &Activity| after.threads[0].name.is_none();
+    let after = meh_testing::until(look, is_unnamed).await;
     assert_eq!(after.all, found.all);
-    assert_eq!(after.threads[0].name, None);
 }
