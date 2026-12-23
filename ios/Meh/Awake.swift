@@ -10,6 +10,7 @@ final class Awake {
         let app = UIApplication.shared
         let held = app.beginBackgroundTask(withName: "staying awake")
         staying?.cancel()
+        let until = ContinuousClock.now + .seconds(Self.atMost)
         staying = Task {
             if gateway.outboxWaiting > 0 {
                 let left = min(Self.deliverAtMost, max(0, app.backgroundTimeRemaining - 4))
@@ -17,10 +18,9 @@ final class Awake {
                 if !drained, !Task.isCancelled {
                     BackgroundDelivery.schedule()
                 }
-            } else {
-                let left = min(Self.atMost, max(0, app.backgroundTimeRemaining - 5))
-                try? await Task.sleep(for: .seconds(left))
             }
+            let allowed = ContinuousClock.now + .seconds(min(Self.atMost, max(0, app.backgroundTimeRemaining - 5)))
+            try? await Task.sleep(until: min(until, allowed))
             if !Task.isCancelled {
                 _ = try? await gateway.ask(["ask": "falls_asleep"])
                 try? await Task.sleep(for: .milliseconds(500))

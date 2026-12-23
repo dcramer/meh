@@ -36,6 +36,7 @@ internal class BackgroundDelivery(private val gateway: Gateway, private val test
     fun back() {
         present = false
         staying = gateway.scope.launch {
+            val stays = launch { delay(20_000) }
             val pending = withTimeoutOrNull(20_000) { waiting.first { it == true } }
             if (pending == true) {
                 val persist = !testing && !gateway.isDemo
@@ -43,6 +44,7 @@ internal class BackgroundDelivery(private val gateway: Gateway, private val test
                 val drained = drain()
                 if (persist && drained) work.cancelUniqueWork(name)
             }
+            stays.join()
             gateway.ask("falls_asleep")
         }
     }
