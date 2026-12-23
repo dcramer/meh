@@ -165,6 +165,10 @@ impl ProbesTrait for Probes {
         })
     }
 
+    fn stop(&self) -> meh_harness::Work<()> {
+        meh_harness::leaves_nothing_running()
+    }
+
     fn key_check(&self, _: &Client, _: &str) -> Option<KeyCheck> {
         None
     }

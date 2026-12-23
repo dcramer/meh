@@ -210,24 +210,22 @@ pub async fn does_its_work(bench: Bench) {
     worker.delete(thread).await.unwrap();
 }
 
-fn works_for_a_pretend_model(harness: Harness) {
-    without_the_internet(async {
-        let bench = Bench::pretend(harness, false).await;
-        works_as_a_real_one_did(bench.mind(), harness, bench.site.path("trees"));
-        does_its_work(bench).await;
-    });
+pub async fn fixes_a_bug(harness: Harness) {
+    let bench = Bench::pretend(harness, false).await;
+    works_as_a_real_one_did(bench.mind(), harness, bench.site.path("trees"));
+    does_its_work(bench).await;
 }
 
 #[test]
 #[ignore = "needs scripts/agents-for-tests.sh"]
 fn claude_fixes_a_bug_and_remembers_it_after_a_restart() {
-    works_for_a_pretend_model(Harness::ClaudeCode);
+    without_the_internet(fixes_a_bug(Harness::ClaudeCode));
 }
 
 #[test]
 #[ignore = "needs scripts/agents-for-tests.sh"]
 fn codex_fixes_a_bug_and_remembers_it_after_a_restart() {
-    works_for_a_pretend_model(Harness::Codex);
+    without_the_internet(fixes_a_bug(Harness::Codex));
 }
 
 const STARTUP_FILES: [&str; 6] = [

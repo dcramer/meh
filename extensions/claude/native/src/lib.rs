@@ -12,7 +12,7 @@ use meh_harness::{
     model_service::{GetsToItsModels, KeyIn, ModelService, Told},
     processes::Environment,
     servers::{self, Known, OwnSettings},
-    sessions::{Search, name, starts_with},
+    sessions::{Files, Search, name, starts_with},
     shell,
 };
 use meh_link::release::Version;
@@ -473,6 +473,15 @@ impl ProbesTrait for Probes {
 
     fn limits<'a>(&'a self, _: &'a dyn Shop, _: &'a SignInSpec) -> Reply<'a, Option<Vec<Reading>>> {
         meh_harness::says_its_limits_as_it_works()
+    }
+
+    fn files_of<'a>(
+        &'a self,
+        _: &'a dyn Shop,
+        _: &'a SignInSpec,
+        _: &'a str,
+    ) -> Reply<'a, Option<Files>> {
+        meh_harness::its_files_are_known()
     }
 
     fn key_check(&self, http: &Client, key: &str) -> Option<KeyCheck> {

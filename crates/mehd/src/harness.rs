@@ -98,7 +98,7 @@ impl Shop for OneShotShop {
     }
 }
 
-pub(crate) struct LiveHarnesses(BTreeMap<Harness, Box<dyn LiveHarness>>);
+pub struct LiveHarnesses(BTreeMap<Harness, Box<dyn LiveHarness>>);
 
 impl Default for LiveHarnesses {
     fn default() -> Self {
@@ -107,6 +107,12 @@ impl Default for LiveHarnesses {
 }
 
 impl LiveHarnesses {
+    #[must_use]
+    pub fn each(self, through: impl Fn(Box<dyn LiveHarness>) -> Box<dyn LiveHarness>) -> Self {
+        let all = self.0.into_iter();
+        Self(all.map(|(of, its)| (of, through(its))).collect())
+    }
+
     pub fn of(&self, harness: Harness) -> Option<&dyn LiveHarness> {
         self.0.get(&harness).map(|its| &**its)
     }

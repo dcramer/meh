@@ -1,6 +1,7 @@
 use super::{engine::Engine, relay, transport::Connection};
 use crate::{
     door::{self, Door},
+    harness::LiveHarnesses,
     home::Home,
     log::Log,
     processes,
@@ -97,7 +98,10 @@ pub fn cleanup_files(run_dir: &Path, id: &str) {
     }
 }
 
-pub async fn run(args: RunnerArgs) -> Result<Leaves, Box<dyn std::error::Error + Send + Sync>> {
+pub async fn run(
+    args: RunnerArgs,
+    harnesses: LiveHarnesses,
+) -> Result<Leaves, Box<dyn std::error::Error + Send + Sync>> {
     let home = Home(args.home);
     let log = Log::follow(&home);
     let _telemetry = meh_telemetry::start_logging_to("mehd-runner", log);
@@ -122,9 +126,12 @@ pub async fn run(args: RunnerArgs) -> Result<Leaves, Box<dyn std::error::Error +
     let leaves = serve_on(
         hears,
         &home,
-        args.id,
-        args.program,
-        Version::own(),
+        Runner {
+            id: args.id,
+            program: args.program,
+            version: Version::own(),
+            harnesses,
+        },
         DETACHED_TIMEOUT,
         stop,
     )
@@ -168,13 +175,23 @@ where
     serve_on(
         Hears::OnTheHost(listener),
         home,
-        id,
-        program,
-        version,
+        Runner {
+            id,
+            program,
+            version,
+            harnesses: LiveHarnesses::default(),
+        },
         detached_timeout,
         stop,
     )
     .await
+}
+
+struct Runner {
+    id: String,
+    program: PathBuf,
+    version: Version,
+    harnesses: LiveHarnesses,
 }
 
 enum Hears {
@@ -185,18 +202,22 @@ enum Hears {
 async fn serve_on<F>(
     hears: Hears,
     home: &Home,
-    id: String,
-    program: PathBuf,
-    version: Version,
+    runner: Runner,
     detached_timeout: Duration,
     stop: F,
 ) -> io::Result<Leaves>
 where
     F: std::future::Future<Output = ()>,
 {
+    let Runner {
+        id,
+        program,
+        version,
+        harnesses,
+    } = runner;
     let run_dir = make_run_dir(home)?;
     let door = Door::at(agent_socket(&run_dir, &id), program);
-    let engine = Engine::new(id.clone(), version, home.clone(), door.clone());
+    let engine = Engine::new(id.clone(), version, home.clone(), door.clone(), harnesses);
     let listener = match hears {
         Hears::OnTheHost(listener) => listener,
         Hears::InARoom(listener) => {

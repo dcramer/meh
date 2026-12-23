@@ -314,7 +314,7 @@ fn is_answered_in_order(worker: &Worker, thread: ThreadId, case: &str) {
     assert!(read.is_some() && read < answered, "{case}: {log:#?}");
 }
 
-async fn a_message_sent_mid_turn_comes_before_its_answer(harness: Harness) {
+pub async fn a_message_sent_mid_turn_comes_before_its_answer(harness: Harness) {
     let case = format!("{harness:?}, in order");
     let bench = Bench::pretend(harness, false).await;
     let (agents, worker) = bench.start();

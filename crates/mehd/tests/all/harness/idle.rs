@@ -10,7 +10,7 @@ use mehd::worker::Limits;
 use serde_json::json;
 use std::{process::Command, time::Duration};
 
-async fn goes_on_after_its_idle_agent_exits(harness: Harness) {
+pub async fn goes_on_after_its_idle_agent_exits(harness: Harness) {
     let bench = Bench::pretend(harness, false).await;
     let (_agents, worker) = bench.start();
     let mut updates = worker.updates();
@@ -88,7 +88,7 @@ async fn moves_to_a_new_version_between_turns() {
 
 const SOON: Duration = Duration::from_secs(1);
 
-async fn keeps_what_was_said_since_it_was_cleared() {
+pub async fn keeps_what_was_said_since_it_was_cleared() {
     let bench = Bench::pretend(Harness::ClaudeCode, false).await;
     let limits = Limits {
         rests_after: SOON,
@@ -118,7 +118,7 @@ async fn keeps_what_was_said_since_it_was_cleared() {
     worker.delete(thread).await.unwrap();
 }
 
-async fn says_what_it_goes_on_with() {
+pub async fn says_what_it_goes_on_with() {
     let bench = Bench::pretend(Harness::ClaudeCode, false).await;
     let (_agents, worker) = bench.start();
     let mut updates = worker.updates();

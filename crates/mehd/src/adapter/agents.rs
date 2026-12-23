@@ -156,7 +156,7 @@ impl Agents {
         let probe = self.probes.of(harness);
         let sign_in = self.with_the_persons_settings(harness, sign_in.clone());
         let (account, mut models) = probe.inspect(&self.shop, &sign_in).await?;
-        probe.mark_older(&mut models);
+        meh_harness::models::mark_older_by_name(&mut models);
         Ok((account, models))
     }
 

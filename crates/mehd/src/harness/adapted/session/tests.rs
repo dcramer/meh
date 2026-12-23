@@ -81,7 +81,10 @@ async fn begins_with(paid: Paid, answer: Result<Value, i64>) -> (Result<Began, N
 }
 
 async fn a_session() -> (Session, mpsc::UnboundedReceiver<Output>, Adapter) {
-    let can = json!({"steer": true, "names_threads": true});
+    a_session_that(json!({"steer": true, "names_threads": true})).await
+}
+
+async fn a_session_that(can: Value) -> (Session, mpsc::UnboundedReceiver<Output>, Adapter) {
     let (started, adapter) = begins(Ok(json!({"session": "s1", "can": can}))).await;
     let (session, outputs) = started.map_err(|why| format!("{why:?}")).unwrap();
     (session, outputs, adapter)
@@ -116,7 +119,11 @@ fn only_an_agent_that_signs_in_itself_says_what_limits_it_has() {
     let said = json!({"method": "limits", "params": {"limits": [
         {"window": "week", "used_percent": 12}]}});
     let said: Said = from_value(said).unwrap();
-    let hears = |has_limits| State::of(Can::default(), has_limits).hears(said.clone());
+    let hears = |has_limits| {
+        State::of("s1".to_owned(), Can::default(), has_limits)
+            .hears(said.clone())
+            .unwrap()
+    };
     assert!(matches!(&hears(true)[..], [Output::Quota(all)] if all[0].used_percent == 12.0));
     assert_eq!(hears(false), []);
 }
@@ -162,7 +169,7 @@ async fn a_message_is_heard_or_dropped_once_and_only_if_it_was_given() {
 
 #[tokio::test]
 async fn a_refusal_is_certain_and_silence_isnt() {
-    for code in [wire::NEVER, -1] {
+    for code in [wire::NEVER, wire::STOPPED, wire::UNSURE, -1] {
         let (session, _outputs, mut adapter) = a_session().await;
         let (sent, ()) = tokio::join!(session.hand_over(wire::SAY, "h1", json!({})), async {
             let said = adapter.is_asked().await;
@@ -170,6 +177,8 @@ async fn a_refusal_is_certain_and_silence_isnt() {
         });
         let expected = match code {
             wire::NEVER => NotSent::Never("no".to_owned()),
+            wire::STOPPED => NotSent::Stopped,
+            wire::UNSURE => NotSent::Unsure,
             _ => NotSent::Refused("no".to_owned()),
         };
         assert_eq!(sent, Err(expected));
@@ -197,7 +206,8 @@ async fn an_adapter_that_dies_in_a_turn_cuts_it_off() {
 fn usual() -> Vec<Value> {
     let step = |status: &str| json!({"id": "t1", "kind": "run", "subject": "ls", "status": status});
     let usage = json!({"input": 9, "output": 2, "cache_read": 1, "cache_write": 0});
-    let used = json!({"model": "acme/one", "usage": usage, "began_ms": 1, "ended_ms": 2});
+    let used =
+        json!({"model": "acme/one", "usage": usage, "began_ms": 1, "ended_ms": 2, "helper": "h"});
     let ended = |how: &str| json!({"method": "turn_ended", "params": {"how": how}});
     let one = |method: &str, params: Value| json!({"method": method, "params": params});
     vec![
@@ -228,6 +238,35 @@ fn usual() -> Vec<Value> {
         one("named", json!({"title": "A name"})),
         one("can", json!({"steer": false})),
         one("rests", json!({"can": true, "may_begin": false})),
+        one("cut_off", json!({"error": "It lost its place"})),
+        one(
+            "turn_ended",
+            json!({"how": "finished", "used": {"input": 9, "output": 2, "cache_read": 0,
+            "cache_write": 0, "by_model": {"acme/one": usage}}}),
+        ),
+        one(
+            "wrote",
+            json!({"reply": "r1", "content": [{"type": "text", "text": "ab"}]}),
+        ),
+        one(
+            "paused",
+            json!({"window": "5-hour", "until_ms": 9, "auto_resume": true}),
+        ),
+        one(
+            "background",
+            json!({"tasks": [{"id": "b1", "subject": "npm test"}]}),
+        ),
+        one(
+            "background_said",
+            json!({"task": "b1", "command": "npm test", "output": "ok"}),
+        ),
+        one("wake_ups", json!({"wake_ups": [{"id": "w1", "at_ms": 9}]})),
+        one("plans_nothing", json!({"is_so": true})),
+        one("session", json!({"session": "s2"})),
+        one(
+            "limits",
+            json!({"limits": [{"window": "week", "used_percent": 12}]}),
+        ),
     ]
 }
 
@@ -237,15 +276,16 @@ fn whatever_an_adapter_says_a_turn_stays_whole() {
         let mut dice = odd::dice(seed);
         let can = Can {
             names_threads: true,
+            runs_in_the_background: true,
             ..Can::default()
         };
-        let mut state = State::of(can, false);
+        let mut state = State::of("s1".to_owned(), can, seed % 2 == 0);
         state.unheard = ["h1", "h2"].map(str::to_owned).to_vec();
         let mut heard = Heard::default();
         let said = odd::conversation(&usual(), &mut dice);
         for said in said {
             if let Ok(said) = from_value::<Said>(said) {
-                for output in state.hears(said) {
+                for output in state.hears(said).unwrap_or_default() {
                     heard.hears(output);
                 }
             }
@@ -255,7 +295,7 @@ fn whatever_an_adapter_says_a_turn_stays_whole() {
         for one in ["h1", "h2"] {
             assert!(once(&heard.heard, one) + once(&heard.dropped, one) <= 1);
         }
-        for output in state.is_gone("Pi") {
+        for output in state.is_gone("Pi stopped".to_owned()) {
             heard.hears(output);
         }
         assert!(!heard.in_turn);
@@ -290,4 +330,152 @@ async fn each_turn_is_paid_by_the_profile_or_isnt_given() {
         let (is_paid, ()) = tokio::join!(session.is_still_paid_by_its_profile(), its);
         assert_eq!(is_paid, then);
     }
+}
+
+fn agent(session: Session) -> Adapted {
+    Adapted {
+        session,
+        ends: Box::new(|| Box::pin(async {})),
+        _door: None,
+    }
+}
+
+async fn asks_something(
+    adapter: &mut Adapter,
+    outputs: &mut mpsc::UnboundedReceiver<Output>,
+) -> QuestionId {
+    let asked = json!({"question": "q1", "text": "Which?", "choices": ["a", "b"], "pick": 1});
+    for said in [
+        json!({"method": "turn_began"}),
+        json!({"method": "asks", "params": asked}),
+    ] {
+        adapter.says(said).await;
+    }
+    assert_eq!(
+        outputs.recv().await,
+        Some(Output::Event(EventKind::TurnStarted))
+    );
+    match outputs.recv().await {
+        Some(Output::Event(EventKind::Asked {
+            id, pick: Some(1), ..
+        })) => id,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn an_answer_is_handed_over_once_and_again_only_if_it_was_refused() {
+    let (session, mut outputs, mut adapter) = a_session().await;
+    let question = asks_something(&mut adapter, &mut outputs).await;
+    let agent = agent(session);
+    let refused = async {
+        let asked = adapter.is_asked().await;
+        adapter.refuses(&asked, -1, "not now").await;
+    };
+    let (answered, ()) = tokio::join!(agent.answer(question, "b"), refused);
+    assert_eq!(answered, Err("not now".to_owned()));
+    let taken = async {
+        let asked = adapter.is_asked().await;
+        let expected = json!({"message": question.to_string(), "question": "q1", "answer": "b"});
+        assert_eq!(
+            (&asked["method"], &asked["params"]),
+            (&json!("answer"), &expected)
+        );
+        adapter.answers(&asked, json!({})).await;
+    };
+    let (answered, ()) = tokio::join!(agent.answer(question, "b"), taken);
+    assert_eq!(answered, Ok(()));
+    assert!(agent.answer(question, "a").await.is_err());
+    let heard = json!({"message": question.to_string(), "saved": true});
+    let heard = json!({"method": "heard", "params": heard});
+    adapter.says(heard.clone()).await;
+    adapter.says(heard).await;
+    let read = Output::Heard {
+        handover: question.to_string(),
+        is_saved: true,
+    };
+    assert_eq!(outputs.recv().await, Some(read));
+    odd::all_is_quiet().await;
+    assert!(outputs.try_recv().is_err(), "it was heard twice");
+}
+
+#[tokio::test]
+async fn it_is_only_asked_for_what_it_said_it_can() {
+    let (session, _outputs, _adapter) = a_session().await;
+    let plain = agent(session);
+    assert_eq!(plain.move_to_background().await, Ok(false));
+    assert!(plain.skills().is_none());
+    let can = json!({"moves_to_background": true, "has_skills": true});
+    let (session, _outputs, mut adapter) = a_session_that(can).await;
+    let able = agent(session);
+    let skill = json!({"name": "ship"});
+    let its = async {
+        let asked = adapter.is_asked().await;
+        assert_eq!(asked["method"], "move_to_background");
+        adapter.answers(&asked, json!({"has_moved": true})).await;
+        let asked = adapter.is_asked().await;
+        assert_eq!(asked["method"], "skills");
+        adapter.answers(&asked, json!({"skills": [skill]})).await;
+    };
+    let asks = async {
+        let moved = able.move_to_background().await;
+        (moved, able.skills().unwrap().await)
+    };
+    let ((moved, skills), ()) = tokio::join!(asks, its);
+    assert_eq!(moved, Ok(true));
+    assert_eq!(skills.unwrap().len(), 1);
+}
+
+#[test]
+fn its_own_count_of_a_turn_goes_before_what_was_added_up() {
+    let usage =
+        |input: u64| json!({"input": input, "output": 0, "cache_read": 0, "cache_write": 0});
+    let used = json!({"model": "acme/one", "usage": usage(3), "began_ms": 1, "ended_ms": 2});
+    let ends = |more: Value| {
+        let mut state = State::of("s1".to_owned(), Can::default(), false);
+        let mut said = json!({"how": "finished"});
+        said.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        let all = [
+            json!({"method": "turn_began"}),
+            json!({"method": "used", "params": used}),
+            json!({"method": "turn_ended", "params": said}),
+        ];
+        let outputs = all.map(|said| state.hears(from_value(said).unwrap()).unwrap());
+        match &outputs[2][..] {
+            [Output::Event(EventKind::TurnFinished { usage, .. })] => usage.all.input,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(ends(json!({})), 3);
+    assert_eq!(ends(json!({"used": usage(7)})), 7);
+}
+
+#[test]
+fn a_new_session_is_the_one_it_goes_on_with() {
+    let mut state = State::of("s1".to_owned(), Can::default(), false);
+    let session = |to: &str| Said::Session {
+        session: to.to_owned(),
+    };
+    assert_eq!(
+        state.hears(session("s2")),
+        Ok(vec![Output::Session("s2".to_owned())])
+    );
+    assert!(state.hears(session("")).is_err());
+    assert_eq!(state.session, "s2");
+}
+
+#[test]
+fn only_a_plan_can_be_used_up() {
+    let paused = || {
+        let its = json!({"window": "week", "until_ms": 9, "auto_resume": true});
+        from_value(json!({"method": "paused", "params": its})).unwrap()
+    };
+    let hears = |has_limits| {
+        let mut state = State::of("s1".to_owned(), Can::default(), has_limits);
+        state.hears(Said::TurnBegan).unwrap();
+        state.hears(paused()).unwrap().len()
+    };
+    assert_eq!((hears(true), hears(false)), (1, 0));
 }

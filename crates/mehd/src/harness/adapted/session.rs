@@ -1,6 +1,8 @@
 use super::{
+    checks,
     door::Door,
     limits,
+    probe::MOST,
     protocol::{self as wire, Can, Ended, Said},
     who::{self, is_who_pays},
 };
@@ -8,10 +10,10 @@ use crate::{
     adapter::{Output, Reply, Work},
     harness::LiveAgent,
     now_ms,
-    process::Process,
     rpc::{self, Incoming, Peer, RpcError},
     runner::{AdapterSpec, Capabilities, GivenBack, NotSent, SignInSpec},
 };
+use meh_harness::{ItsSkills, moves_nothing_to_the_background};
 use meh_proto::{
     content::Block,
     event::{EventKind, Live, ModelChoice, Response, Step, StepStatus, TurnEnd},
@@ -56,6 +58,8 @@ fn not_sent(error: RpcError) -> NotSent {
     match error {
         RpcError::Refused(wire::NEVER, why, _) => NotSent::Never(why),
         RpcError::Refused(wire::NOT_SIGNED_IN, ..) => NotSent::NotSignedIn,
+        RpcError::Refused(wire::STOPPED, ..) => NotSent::Stopped,
+        RpcError::Refused(wire::UNSURE, ..) => NotSent::Unsure,
         error => error.into(),
     }
 }
@@ -74,6 +78,7 @@ fn params(what: &impl Serialize) -> Value {
 }
 
 struct State {
+    session: String,
     can: Can,
     has_limits: bool,
     in_turn: bool,
@@ -83,12 +88,15 @@ struct State {
     replies: HashMap<String, MessageId>,
     steps: BTreeMap<String, Step>,
     questions: HashMap<QuestionId, String>,
+    answered: Vec<String>,
     used: Tally,
+    is_over: bool,
 }
 
 impl State {
-    fn of(can: Can, has_limits: bool) -> Self {
+    fn of(session: String, can: Can, has_limits: bool) -> Self {
         Self {
+            session,
             can,
             has_limits,
             in_turn: false,
@@ -98,7 +106,9 @@ impl State {
             replies: HashMap::new(),
             steps: BTreeMap::new(),
             questions: HashMap::new(),
+            answered: vec![],
             used: Tally::default(),
+            is_over: false,
         }
     }
 
@@ -112,85 +122,128 @@ impl State {
         at.map(|at| self.unheard.remove(at)).is_some()
     }
 
-    fn ends(&mut self, end: TurnEnd) -> Vec<Output> {
+    fn read_the_answer(&mut self, message: &str) -> bool {
+        let at = self.answered.iter().position(|it| it == message);
+        at.map(|at| self.answered.remove(at)).is_some()
+    }
+
+    fn leaves_the_turn(&mut self) -> Vec<Output> {
         let left = std::mem::take(&mut self.steps).into_values();
-        let mut outputs: Vec<_> = left
-            .map(|step| {
-                let status = StepStatus::Failed;
-                Output::Event(EventKind::Step(Step { status, ..step }))
-            })
-            .collect();
+        let failed = left.map(|step| {
+            let status = StepStatus::Failed;
+            Output::Event(EventKind::Step(Step { status, ..step }))
+        });
         self.in_turn = false;
         self.questions.clear();
+        self.answered.clear();
         self.replies.clear();
-        outputs.push(Output::Event(EventKind::TurnFinished {
-            end,
-            usage: std::mem::take(&mut self.used),
-            nothing_for_you: false,
-            goes_on: false,
-        }));
+        failed.collect()
+    }
+
+    fn ends(&mut self, end: TurnEnd, its_own_count: Option<Tally>) -> Vec<Output> {
+        let mut outputs = self.leaves_the_turn();
+        let counted = std::mem::take(&mut self.used);
+        let used = its_own_count.unwrap_or(counted);
+        outputs.push(Output::Event(EventKind::turn_finished(end, used)));
         outputs
     }
 
-    fn hears(&mut self, said: Said) -> Vec<Output> {
+    fn hears(&mut self, said: Said) -> Result<Vec<Output>, String> {
+        if self.is_over {
+            return Ok(vec![]);
+        }
         let event = |event| vec![Output::Event(event)];
-        match said {
+        Ok(match said {
             Said::TurnBegan if !self.in_turn => {
                 (self.in_turn, self.rests) = (true, false);
                 event(EventKind::TurnStarted)
             }
-            Said::TurnEnded(end) if self.in_turn => self.ends(match end {
-                Ended::Finished => TurnEnd::Finished,
-                Ended::Stopped => TurnEnd::Interrupted,
-                Ended::Failed { error } => TurnEnd::Failed { error },
-            }),
-            Said::Heard { message, saved } if self.settles(&message) => vec![Output::Heard {
-                handover: message,
-                is_saved: saved,
-            }],
+            Said::TurnEnded(wire::TurnEnded { how, used }) if self.in_turn => {
+                let end = match how {
+                    Ended::Finished => TurnEnd::Finished,
+                    Ended::Stopped => TurnEnd::Interrupted,
+                    Ended::Failed { error } => TurnEnd::Failed { error },
+                };
+                self.ends(end, used)
+            }
+            Said::CutOff { error } => self.is_gone(error),
+            Said::Heard { message, saved }
+                if self.settles(&message) || self.read_the_answer(&message) =>
+            {
+                vec![Output::Heard {
+                    handover: message,
+                    is_saved: saved,
+                }]
+            }
             Said::Dropped { message } if self.settles(&message) => vec![Output::Dropped(message)],
             Said::Writes { reply, append } if self.in_turn => {
                 let message = self.reply(reply);
                 vec![Output::Live(Live::Text { message, append })]
             }
-            Said::Wrote { reply, text } if self.in_turn => {
-                let id = self.reply(reply);
-                let content = vec![Block::Text { text }];
-                event(EventKind::AgentMessage { id, content })
+            Said::Wrote(its) if self.in_turn => {
+                let id = self.reply(its.reply);
+                let text = its.text.into_iter().map(|text| Block::Text { text });
+                let content: Vec<_> = text.chain(its.content).collect();
+                match content.is_empty() {
+                    true => return Err("wrote a message without anything in it".to_owned()),
+                    false => event(EventKind::AgentMessage { id, content }),
+                }
             }
             Said::Thinks if self.in_turn => vec![Output::Live(Live::Thinking)],
             Said::Step(step) if self.in_turn => self.step(step),
             Said::Plan { items } => event(EventKind::Plan { items }),
             Said::Compacted => event(EventKind::Compacted),
             Said::Retries { why } => vec![Output::Live(Live::Trouble { text: why })],
-            Said::Used(used) => self.uses(used),
-            Said::Limits(its) if self.has_limits => match limits::read(its.limits, now_ms()) {
-                Ok(readings) => vec![Output::Quota(readings)],
-                Err(why) => {
-                    tracing::warn!("an adapter {why}");
-                    vec![]
-                }
-            },
+            Said::Used(used) => self.uses(checks::used(used)?),
+            Said::Limits(its) if self.has_limits => {
+                vec![Output::Quota(limits::read(its.limits, now_ms())?)]
+            }
+            Said::Paused(its) if self.has_limits && self.in_turn => {
+                let its = checks::paused(its, now_ms())?;
+                event(EventKind::Paused {
+                    window: its.window,
+                    until_ms: its.until_ms,
+                    auto_resume: its.auto_resume,
+                    tries_again: its.tries_again,
+                    cut_off: None,
+                })
+            }
             Said::Blocked(blocked) if self.in_turn => event(EventKind::blocked(blocked)),
             Said::Background { tasks } if self.can.runs_in_the_background => {
+                let tasks = checks::tasks(tasks)?;
                 event(EventKind::Background { tasks })
             }
+            Said::BackgroundSaid(its) if self.can.runs_in_the_background => {
+                let its = checks::tail(its)?;
+                vec![Output::Live(Live::Background {
+                    task: its.task,
+                    command: its.command,
+                    output: its.output,
+                    last_output_ms: its.last_output_ms,
+                })]
+            }
+            Said::WakeUps { wake_ups } => {
+                let wake_ups = checks::wake_ups(wake_ups)?;
+                event(EventKind::WakeUps { wake_ups })
+            }
+            Said::PlansNothing { is_so } => vec![Output::HasNoPlans(is_so)],
             Said::Asks(asked) if self.in_turn => {
+                let asked = checks::question(asked)?;
                 let id = QuestionId::made_at(now_ms());
                 self.questions.insert(id, asked.question);
                 event(EventKind::Asked {
                     id,
                     question: asked.text,
                     choices: asked.choices,
-                    pick: None,
-                    blocks: true,
+                    pick: asked.pick,
+                    blocks: asked.blocks,
                     offer: None,
                 })
             }
             Said::Withdraws { question } => {
                 let its = self.questions.iter().find(|(_, its)| **its == question);
                 let Some(id) = its.map(|(id, _)| *id) else {
-                    return vec![];
+                    return Ok(vec![]);
                 };
                 self.questions.remove(&id);
                 event(EventKind::QuestionWithdrawn {
@@ -200,6 +253,10 @@ impl State {
                 })
             }
             Said::Named { title } if self.can.names_threads => vec![Output::Title(title)],
+            Said::Session { session } => {
+                self.session = checks::session(session)?;
+                vec![Output::Session(self.session.clone())]
+            }
             Said::Can(can) if can != self.can => {
                 self.can = can;
                 vec![Output::Capabilities(capabilities(can))]
@@ -209,8 +266,23 @@ impl State {
                 vec![]
             }
             Said::SignedOut => vec![Output::SignedOut],
-            _ => vec![],
-        }
+            Said::TurnBegan
+            | Said::TurnEnded(_)
+            | Said::Heard { .. }
+            | Said::Dropped { .. }
+            | Said::Writes { .. }
+            | Said::Wrote(_)
+            | Said::Thinks
+            | Said::Step(_)
+            | Said::Limits(_)
+            | Said::Paused(_)
+            | Said::Blocked(_)
+            | Said::Background { .. }
+            | Said::BackgroundSaid(_)
+            | Said::Asks(_)
+            | Said::Named { .. }
+            | Said::Can(_) => vec![],
+        })
     }
 
     fn step(&mut self, said: wire::Step) -> Vec<Output> {
@@ -222,10 +294,10 @@ impl State {
             status: said.status,
             files: said.files,
             result: said.result,
-            helper: None,
+            helper: said.helper,
             tool: said.tool,
             brief: None,
-            about: None,
+            about: said.about,
         };
         let begins = |status| {
             Output::Event(EventKind::Step(Step {
@@ -256,26 +328,23 @@ impl State {
         let response = Response {
             began_ms: used.began_ms,
             ended_ms: used.ended_ms,
-            model: Some(used.model),
-            usage: Some(used.usage),
-            ..Response::default()
+            model: used.model,
+            usage: used.usage,
+            first_chunk_ms: used.first_chunk_ms,
+            helper: used.helper,
+            cut_off: used.cut_off,
         };
         self.used.add(&response.clone().into());
-        vec![Output::Event(EventKind::Responded(response))]
+        vec![Output::Event(EventKind::responded(response))]
     }
 
-    fn is_gone(&mut self, name: &str) -> Vec<Output> {
+    fn is_gone(&mut self, error: String) -> Vec<Output> {
         if !self.in_turn {
             return vec![];
         }
-        let left = std::mem::take(&mut self.steps).into_values();
-        let failed = left.map(|step| {
-            let status = StepStatus::Failed;
-            Output::Event(EventKind::Step(Step { status, ..step }))
-        });
-        let mut outputs: Vec<_> = failed.collect();
-        self.in_turn = false;
-        outputs.push(Output::CutOff(format!("{name} stopped unexpectedly")));
+        self.is_over = true;
+        let mut outputs = self.leaves_the_turn();
+        outputs.push(Output::CutOff(error));
         outputs
     }
 }
@@ -303,7 +372,6 @@ pub type MayGoOn = Box<dyn Fn() -> Work<()> + Send + Sync>;
 
 pub struct Session {
     peer: Peer,
-    id: String,
     state: Arc<Mutex<State>>,
     paid: Paid,
 }
@@ -324,7 +392,9 @@ impl Session {
         })?;
         paid.is_by_its_profile(started.who)?;
         let has_limits = paid.by.is_some();
-        let state = Arc::new(Mutex::new(State::of(started.can, has_limits)));
+        let id = checks::session(started.session);
+        let id = id.map_err(|why| NoStart::Because(format!("{name}'s adapter {why}")))?;
+        let state = Arc::new(Mutex::new(State::of(id, started.can, has_limits)));
         let (outputs, receiver) = mpsc::unbounded_channel();
         let listens = listen(
             name,
@@ -335,14 +405,7 @@ impl Session {
             may_go_on,
         );
         tokio::spawn(listens);
-        let id = started.session;
-        let its = Self {
-            peer,
-            id,
-            state,
-            paid,
-        };
-        Ok((its, receiver))
+        Ok((Self { peer, state, paid }, receiver))
     }
 
     async fn is_still_paid_by_its_profile(&self) -> Result<(), NotSent> {
@@ -391,7 +454,10 @@ async fn listen(
             Incoming::Notification { method, params } => {
                 let said = rpc::call(json!({ "method": method }), params);
                 match serde_json::from_value::<Said>(said) {
-                    Ok(said) => tell(state.lock().unwrap().hears(said)),
+                    Ok(said) => match state.lock().unwrap().hears(said) {
+                        Ok(outputs) => tell(outputs),
+                        Err(why) => tracing::warn!("{name}'s adapter {why}"),
+                    },
                     Err(error) => tracing::warn!("{name}'s adapter said something odd: {error}"),
                 }
             }
@@ -406,18 +472,21 @@ async fn listen(
             Incoming::Reply { .. } => {}
         }
     }
-    tell(state.lock().unwrap().is_gone(&name));
+    let error = format!("{name} stopped unexpectedly");
+    tell(state.lock().unwrap().is_gone(error));
 }
+
+pub type Ends = Box<dyn Fn() -> Work<()> + Send + Sync>;
 
 pub struct Adapted {
     pub session: Session,
-    pub process: Process,
+    pub ends: Ends,
     pub _door: Option<Door>,
 }
 
 impl LiveAgent for Adapted {
     fn session(&self) -> String {
-        self.session.id.clone()
+        self.session.state.lock().unwrap().session.clone()
     }
 
     fn capabilities(&self) -> Capabilities {
@@ -457,10 +526,42 @@ impl LiveAgent for Adapted {
             let answer = answer.map_err(|error| error.to_string())?;
             let its: wire::GivenBack =
                 serde_json::from_value(answer).map_err(|error| error.to_string())?;
-            let is_back = its.given_back && self.session.state.lock().unwrap().settles(handover);
-            Ok(match is_back {
-                true => GivenBack::Back,
-                false => GivenBack::Read,
+            Ok(match its.given_back {
+                None => GivenBack::CantSay,
+                Some(true) if self.session.state.lock().unwrap().settles(handover) => {
+                    GivenBack::Back
+                }
+                Some(_) => GivenBack::Read,
+            })
+        })
+    }
+
+    fn move_to_background(&self) -> Reply<'_, bool> {
+        if !self.session.state.lock().unwrap().can.moves_to_background {
+            return moves_nothing_to_the_background();
+        }
+        Box::pin(async {
+            let asked = self
+                .session
+                .peer
+                .request(wire::MOVE_TO_BACKGROUND, json!({}));
+            let answer = asked.await.map_err(|error| error.to_string())?;
+            let its: wire::Moved =
+                serde_json::from_value(answer).map_err(|error| error.to_string())?;
+            Ok(its.has_moved)
+        })
+    }
+
+    fn skills(&self) -> Option<ItsSkills> {
+        let has_skills = self.session.state.lock().unwrap().can.has_skills;
+        let peer = self.session.peer.clone();
+        has_skills.then(|| -> ItsSkills {
+            Box::pin(async move {
+                let answer = peer.request(wire::SKILLS, json!({})).await;
+                let answer = answer.map_err(|error| error.to_string())?;
+                let its: wire::Skills =
+                    serde_json::from_value(answer).map_err(|error| error.to_string())?;
+                Ok(its.skills.into_iter().take(MOST).collect())
             })
         })
     }
@@ -471,7 +572,7 @@ impl LiveAgent for Adapted {
 
     fn close(&self) -> Reply<'_, ()> {
         Box::pin(async {
-            self.process.end().await;
+            (self.ends)().await;
             Ok(())
         })
     }
@@ -481,21 +582,31 @@ impl LiveAgent for Adapted {
         self.asks(wire::STOP_TASK, params(&wire::StopTask { task }))
     }
 
-    fn answer(&self, question: QuestionId, answer: &str) -> Result<(), String> {
-        let its = self
-            .session
-            .state
-            .lock()
-            .unwrap()
-            .questions
-            .remove(&question);
-        let its = its.ok_or("that question was already answered or withdrawn")?;
-        let answer = params(&wire::Answer {
-            question: its,
-            answer: answer.to_owned(),
-        });
-        let asked = self.session.peer.notify(wire::ANSWER, answer);
-        asked.map_err(|error| error.to_string())
+    fn answer<'a>(&'a self, question: QuestionId, answer: &'a str) -> Reply<'a, ()> {
+        Box::pin(async move {
+            let state = &self.session.state;
+            let message = question.to_string();
+            let its = {
+                let mut state = state.lock().unwrap();
+                let its = state.questions.remove(&question);
+                let its = its.ok_or("that question was already answered or withdrawn")?;
+                state.answered.push(message.clone());
+                its
+            };
+            let asked = params(&wire::Answer {
+                message: message.clone(),
+                question: its.clone(),
+                answer: answer.to_owned(),
+            });
+            let taken = self.session.peer.request(wire::ANSWER, asked).await;
+            if let Err(RpcError::Refused(..)) = &taken {
+                let mut state = state.lock().unwrap();
+                if state.read_the_answer(&message) && state.in_turn {
+                    state.questions.insert(question, its);
+                }
+            }
+            taken.map(drop).map_err(|error| error.to_string())
+        })
     }
 
     fn may_begin_what_it_hasnt_read(&self) -> bool {

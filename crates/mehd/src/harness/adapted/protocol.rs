@@ -1,10 +1,11 @@
 pub use meh_harness::sessions::Files;
 use meh_proto::{
     content::Block,
-    event::{BackgroundTask, Blocked, FileChange, PlanItem, StepKind, StepStatus, Usage},
+    event::{BackgroundTask, Blocked, FileChange, PlanItem, StepKind, StepStatus, Usage, WakeUp},
     extension::{Api, OfferedModel},
     profile::{Model, Organization},
     skills::Skill,
+    tally::Tally,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use std::{collections::BTreeMap, fmt, path::PathBuf};
@@ -18,6 +19,7 @@ pub const GIVE_BACK: &str = "give_back";
 pub const STOP: &str = "stop";
 pub const STOP_TASK: &str = "stop_task";
 pub const ANSWER: &str = "answer";
+pub const MOVE_TO_BACKGROUND: &str = "move_to_background";
 pub const BETWEEN_STEPS: &str = "between_steps";
 
 pub const OPEN: &str = "open";
@@ -32,6 +34,8 @@ pub const LIMITS: &str = "limits";
 pub const NOT_SIGNED_IN: i64 = 1;
 pub const SESSION_GONE: i64 = 2;
 pub const NEVER: i64 = 3;
+pub const STOPPED: i64 = 4;
+pub const UNSURE: i64 = 5;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Start {
@@ -50,6 +54,16 @@ pub struct Start {
     pub servers: Vec<Server>,
     #[serde(default)]
     pub skills: Vec<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<Before>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Before {
+    pub used: Tally,
+    pub plans_nothing: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -109,7 +123,7 @@ pub struct IsIn {
     pub who: Option<Who>,
 }
 
-fn said<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Who>, D::Error> {
+fn said<'de, D: Deserializer<'de>, T: Deserialize<'de>>(from: D) -> Result<Option<T>, D::Error> {
     Option::deserialize(from)
 }
 
@@ -164,6 +178,8 @@ pub struct Can {
     pub names_threads: bool,
     pub says_when_blocked: bool,
     pub runs_in_the_background: bool,
+    pub moves_to_background: bool,
+    pub has_skills: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -186,7 +202,13 @@ pub struct GiveBack {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GivenBack {
-    pub given_back: bool,
+    #[serde(deserialize_with = "said")]
+    pub given_back: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Moved {
+    pub has_moved: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -196,6 +218,7 @@ pub struct StopTask {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Answer {
+    pub message: String,
     pub question: String,
     pub answer: String,
 }
@@ -204,11 +227,12 @@ pub struct Answer {
 #[serde(tag = "method", content = "params", rename_all = "snake_case")]
 pub enum Said {
     TurnBegan,
-    TurnEnded(Ended),
+    TurnEnded(TurnEnded),
+    CutOff { error: String },
     Heard { message: String, saved: bool },
     Dropped { message: String },
     Writes { reply: String, append: String },
-    Wrote { reply: String, text: String },
+    Wrote(Wrote),
     Thinks,
     Step(Step),
     Plan { items: Vec<PlanItem> },
@@ -216,14 +240,55 @@ pub enum Said {
     Retries { why: String },
     Used(Used),
     Limits(Limits),
+    Paused(Paused),
     Blocked(Blocked),
     Background { tasks: Vec<BackgroundTask> },
+    BackgroundSaid(BackgroundSaid),
+    WakeUps { wake_ups: Vec<WakeUp> },
+    PlansNothing { is_so: bool },
     Asks(Question),
     Withdraws { question: String },
     Named { title: String },
+    Session { session: String },
     Can(Can),
     Rests { can: bool, may_begin: bool },
     SignedOut,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TurnEnded {
+    #[serde(flatten)]
+    pub how: Ended,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used: Option<Tally>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Wrote {
+    pub reply: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub content: Vec<Block>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Paused {
+    #[serde(default)]
+    pub window: String,
+    pub until_ms: u64,
+    pub auto_resume: bool,
+    #[serde(default)]
+    pub tries_again: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackgroundSaid {
+    pub task: String,
+    pub command: String,
+    pub output: String,
+    #[serde(default)]
+    pub last_output_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -246,14 +311,26 @@ pub struct Step {
     pub result: Vec<Block>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub helper: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Used {
-    pub model: String,
-    pub usage: Usage,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub usage: Option<Usage>,
     pub began_ms: u64,
     pub ended_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_chunk_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub helper: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut_off: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -262,6 +339,14 @@ pub struct Question {
     pub text: String,
     #[serde(default)]
     pub choices: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pick: Option<usize>,
+    #[serde(default = "yes")]
+    pub blocks: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -306,6 +391,8 @@ pub struct Replied {
 pub struct WhatItHeard {
     pub session: String,
     pub messages: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_known: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,4 +1,5 @@
 mod accounts;
+mod checks;
 mod door;
 mod limits;
 mod on_device;
@@ -18,16 +19,20 @@ use crate::{
     runner::{AdapterSpec, ProviderSpec, SignInSpec, StartSession},
 };
 pub use accounts::Accounts;
-use door::Door;
+pub use door::Door;
 use meh_harness::Program;
 use meh_proto::profile::Account;
 pub use on_device::OnDevice;
 use probe::Probe;
 pub use probes::Probes;
-use protocol::{KEYS_ONLY, Open, Pays, Provider, Server, Start};
+use protocol::{Before, KEYS_ONLY, Open, Pays, Provider, Server, Start};
+pub use session::Ends;
 use session::{Adapted, NoStart, Paid, Session};
-use std::{path::Path, process::Stdio};
-use tokio::process::{ChildStdin, ChildStdout, Command};
+use std::{path::Path, process::Stdio, sync::Arc};
+use tokio::{
+    io::{AsyncRead, AsyncWrite},
+    process::{ChildStdin, ChildStdout, Command},
+};
 
 const FOR: &str = "MEH_FOR";
 
@@ -152,39 +157,74 @@ pub(crate) async fn start(
         &environment,
     )
     .await?;
+    let process = Arc::new(its.process);
+    let line = Line {
+        reader: its.stdout,
+        writer: its.stdin,
+        ends: Box::new(move || {
+            let process = process.clone();
+            Box::pin(async move { process.end().await })
+        }),
+    };
+    let leads = its.door.zip(its.provider);
+    Ok(speaks(env, adapter, spec, line, leads, &environment).await)
+}
+
+pub struct Line<R, W> {
+    pub reader: R,
+    pub writer: W,
+    pub ends: Ends,
+}
+
+pub async fn speaks(
+    env: &LiveEnv,
+    adapter: AdapterSpec,
+    spec: StartSession,
+    line: Line<impl AsyncRead + Unpin + Send + 'static, impl AsyncWrite + Unpin + Send + 'static>,
+    leads: Option<(Door, Provider)>,
+    environment: &Environment,
+) -> LiveStart {
+    let (door, provider) = leads.unzip();
     let pays = pays(&spec.sign_in, &adapter);
     let paid = Paid {
         by: pays.is_some().then(|| spec.sign_in.clone()),
         adapter: adapter.clone(),
     };
+    let knows_more = adapter.protocol > KEYS_ONLY;
+    let before = knows_more.then_some(Before {
+        used: spec.counted,
+        plans_nothing: spec.has_no_plans,
+    });
     let start = Start {
         protocol: adapter.protocol.max(KEYS_ONLY),
         program: spec.program.path,
         folder: spec.folder,
         keeps_in: adapter.keeps_in,
-        session: spec.resume,
+        session: spec.resume.clone(),
         choice: (&spec.choice).into(),
-        provider: its.provider,
+        provider,
         pays,
-        servers: servers(&env.program, &spec.servers, &environment),
+        servers: servers(&env.program, &spec.servers, environment),
         skills: spec.skills,
+        title: spec.title.filter(|_| knows_more),
+        before: before.filter(|_| spec.resume.is_some()),
     };
     let (host, thread) = (env.host.clone(), spec.thread);
     let may_go_on = Box::new(move || host.finished_a_step(thread));
-    let started = Session::start(paid, its.stdout, its.stdin, &start, may_go_on).await;
-    Ok(match started {
+    let started = Session::start(paid, line.reader, line.writer, &start, may_go_on).await;
+    match started {
         Ok((session, outputs)) => LiveStart::Started {
             agent: Box::new(Adapted {
                 session,
-                process: its.process,
-                _door: its.door,
+                ends: line.ends,
+                _door: door,
             }),
             outputs,
         },
         Err(NoStart::NotSignedIn) => LiveStart::NotSignedIn,
         Err(NoStart::SessionGone) => LiveStart::SessionGone,
         Err(NoStart::Because(why)) => LiveStart::Failed(why),
-    })
+    }
 }
 
 pub struct Probing {

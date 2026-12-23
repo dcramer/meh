@@ -2221,7 +2221,13 @@ async fn replayed_connector_and_unsafe_tool_calls_never_run_twice() {
     let thread = ThreadId::made_at(crate::place::now_ms());
 
     let door = Door::at(run_dir.join("a-disp.sock"), PathBuf::from("mehd"));
-    let engine = Engine::new("disp".to_owned(), Version::own(), home.clone(), door);
+    let engine = Engine::new(
+        "disp".to_owned(),
+        Version::own(),
+        home.clone(),
+        door,
+        mehd::harness::LiveHarnesses::default(),
+    );
     let sock_path = runner_socket(&run_dir, "disp");
     let listener = UnixListener::bind(&sock_path).unwrap();
     let engine_accept = engine.clone();

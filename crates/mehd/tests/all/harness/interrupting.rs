@@ -124,7 +124,7 @@ async fn goes_on_with_the_message(harness: Harness, press: Press) {
     worker.delete(thread).await.unwrap();
 }
 
-async fn goes_on_whatever_was_pressed(harness: Harness) {
+pub async fn goes_on_whatever_was_pressed(harness: Harness) {
     tokio::join!(
         goes_on_with_the_message(harness, Press::SendNow),
         goes_on_with_the_message(harness, Press::SendNowLater),

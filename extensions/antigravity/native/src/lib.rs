@@ -10,7 +10,7 @@ use meh_harness::{
     process::{Process, pipes},
     processes::Environment,
     rpc::{self, Peer, RpcError},
-    sessions::{self, Search, starts_with},
+    sessions::{self, Files, Search, starts_with},
     skills::in_packs,
 };
 use meh_link::release::Version;
@@ -232,6 +232,19 @@ impl ProbesTrait for Probes {
                 .await
                 .map(Some)
         })
+    }
+
+    fn files_of<'a>(
+        &'a self,
+        _: &'a dyn Shop,
+        _: &'a SignInSpec,
+        _: &'a str,
+    ) -> Reply<'a, Option<Files>> {
+        meh_harness::its_files_are_known()
+    }
+
+    fn stop(&self) -> meh_harness::Work<()> {
+        meh_harness::leaves_nothing_running()
     }
 
     fn key_check(&self, http: &Client, key: &str) -> Option<KeyCheck> {

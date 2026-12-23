@@ -216,7 +216,7 @@ impl Bench {
         };
         let runners = Runners::new(
             Home(self.site.path("")),
-            env!("CARGO_BIN_EXE_mehd").into(),
+            super::served::program(&self.site),
             self.meh.clone(),
         );
         if self.on_a_chatgpt_plan {

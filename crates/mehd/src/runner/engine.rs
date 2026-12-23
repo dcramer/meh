@@ -226,7 +226,13 @@ pub struct Engine {
 }
 
 impl Engine {
-    pub fn new(runner_id: String, version: Version, home: Home, door: Arc<Door>) -> Arc<Self> {
+    pub fn new(
+        runner_id: String,
+        version: Version,
+        home: Home,
+        door: Arc<Door>,
+        harnesses: LiveHarnesses,
+    ) -> Arc<Self> {
         let run_dir = home.0.join("run");
         let (shutdown_tx, _) = watch::channel(None);
         let screen_prefix = format!("s-{runner_id}-");
@@ -297,7 +303,7 @@ impl Engine {
                 version,
                 started_at_ms: now_ms(),
                 door,
-                harnesses: LiveHarnesses::default(),
+                harnesses,
                 services,
                 tokens: Mutex::default(),
                 attached: Mutex::default(),
@@ -505,7 +511,7 @@ impl Engine {
                 run_id,
                 question,
                 answer,
-            } => self.answer(conn_id, &run_id, question, answer),
+            } => self.answer(conn_id, &run_id, question, &answer).await,
             RunnerRequest::Interrupt { run_id, has_unread } => {
                 self.interrupt(&run_id, has_unread).await
             }
@@ -1523,19 +1529,21 @@ impl Engine {
         RunnerReply::SendResult { result }
     }
 
-    fn answer(
+    async fn answer(
         &self,
         conn_id: u64,
         run_id: &str,
         question: QuestionId,
-        answer: String,
+        answer: &str,
     ) -> RunnerReply {
         let Some(entry) = self.sessions.lock().unwrap().get(run_id).cloned() else {
             return RunnerReply::Error {
                 message: "that session isn't running".to_owned(),
             };
         };
-        let result = entry.agent.answer(question, &answer);
+        let result = timeout(ANSWERS_WITHIN, entry.agent.answer(question, answer))
+            .await
+            .unwrap_or_else(|_| Err("the agent didn't say if it got this".to_owned()));
         let emit_failure = {
             let attached = self.attached.lock().unwrap();
             let mut state = entry.state.lock().unwrap();
@@ -1903,8 +1911,17 @@ mod tests {
                 _ => Box::pin(pending()),
             }
         }
-        fn answer(&self, _: QuestionId, _: &str) -> Result<(), String> {
-            Ok(())
+        fn answer<'a>(&'a self, _: QuestionId, _: &'a str) -> Reply<'a, ()> {
+            Box::pin(async { Ok(()) })
+        }
+        fn move_to_background(&self) -> Reply<'_, bool> {
+            meh_harness::moves_nothing_to_the_background()
+        }
+        fn skills(&self) -> Option<meh_harness::ItsSkills> {
+            None
+        }
+        fn may_begin_what_it_hasnt_read(&self) -> bool {
+            false
         }
         fn can_rest(&self) -> bool {
             false
@@ -1921,7 +1938,13 @@ mod tests {
         fn new() -> Self {
             let folder = meh_testing::Folder::new();
             let door = Door::new(&folder, "mehd".into());
-            let engine = Engine::new("r".into(), Version::own(), Home(folder.to_path_buf()), door);
+            let engine = Engine::new(
+                "r".into(),
+                Version::own(),
+                Home(folder.to_path_buf()),
+                door,
+                LiveHarnesses::default(),
+            );
             Self {
                 _folder: folder,
                 engine,

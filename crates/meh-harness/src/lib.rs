@@ -163,6 +163,22 @@ pub fn runs_nothing_in_the_background<'a>() -> Reply<'a, ()> {
     Box::pin(async { Err("this agent runs nothing in the background".to_owned()) })
 }
 
+pub fn moves_nothing_to_the_background<'a>() -> Reply<'a, bool> {
+    Box::pin(async { Ok(false) })
+}
+
+pub fn cant_give_back<'a>() -> Reply<'a, GivenBack> {
+    Box::pin(async { Ok(GivenBack::CantSay) })
+}
+
+pub fn its_files_are_known<'a>() -> Reply<'a, Option<Files>> {
+    Box::pin(async { Ok(None) })
+}
+
+pub fn leaves_nothing_running() -> Work<()> {
+    Box::pin(async {})
+}
+
 pub fn says_its_limits_as_it_works<'a>() -> Reply<'a, Option<Vec<Reading>>> {
     Box::pin(async { Ok(None) })
 }
@@ -328,9 +344,6 @@ pub struct SignOfASignIn {
 
 pub trait Probes: Send + Sync {
     fn inspect<'a>(&'a self, shop: &'a dyn Shop, sign_in: &'a SignInSpec) -> Reply<'a, Inspected>;
-    fn mark_older(&self, models: &mut [Model]) {
-        models::mark_older_by_name(models);
-    }
     fn skills<'a>(
         &'a self,
         shop: &'a dyn Shop,
@@ -357,16 +370,12 @@ pub trait Probes: Send + Sync {
     ) -> Reply<'a, Option<Vec<Reading>>>;
     fn files_of<'a>(
         &'a self,
-        _: &'a dyn Shop,
-        _: &'a SignInSpec,
-        _session: &'a str,
-    ) -> Reply<'a, Option<Files>> {
-        Box::pin(async { Ok(None) })
-    }
+        shop: &'a dyn Shop,
+        sign_in: &'a SignInSpec,
+        session: &'a str,
+    ) -> Reply<'a, Option<Files>>;
     fn key_check(&self, http: &Client, key: &str) -> Option<KeyCheck>;
-    fn stop(&self) -> Work<()> {
-        Box::pin(async {})
-    }
+    fn stop(&self) -> Work<()>;
 }
 
 pub trait LiveAgent: Send + Sync {
@@ -379,22 +388,14 @@ pub trait LiveAgent: Send + Sync {
         choice: &'a ModelChoice,
     ) -> Reply<'a, (), NotSent>;
     fn steer<'a>(&'a self, handover: &'a str, content: &'a [Block]) -> Reply<'a, (), NotSent>;
-    fn move_to_background(&self) -> Reply<'_, bool> {
-        Box::pin(async { Ok(false) })
-    }
-    fn give_back<'a>(&'a self, _handover: &'a str) -> Reply<'a, GivenBack> {
-        Box::pin(async { Ok(GivenBack::CantSay) })
-    }
+    fn move_to_background(&self) -> Reply<'_, bool>;
+    fn give_back<'a>(&'a self, handover: &'a str) -> Reply<'a, GivenBack>;
     fn interrupt(&self) -> Reply<'_, ()>;
     fn close(&self) -> Reply<'_, ()>;
     fn stop_task<'a>(&'a self, task: &'a str) -> Reply<'a, ()>;
-    fn answer(&self, question: QuestionId, answer: &str) -> Result<(), String>;
-    fn skills(&self) -> Option<ItsSkills> {
-        None
-    }
-    fn may_begin_what_it_hasnt_read(&self) -> bool {
-        false
-    }
+    fn answer<'a>(&'a self, question: QuestionId, answer: &'a str) -> Reply<'a, ()>;
+    fn skills(&self) -> Option<ItsSkills>;
+    fn may_begin_what_it_hasnt_read(&self) -> bool;
     fn can_rest(&self) -> bool;
 }
 

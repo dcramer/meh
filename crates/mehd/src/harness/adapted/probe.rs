@@ -18,7 +18,7 @@ use std::{
 use tokio::io::{AsyncRead, AsyncWrite};
 
 const LARGEST: u64 = 16 * 1024 * 1024;
-const MOST: usize = 5_000;
+pub const MOST: usize = 5_000;
 const SHORTEST_SESSION: usize = 16;
 const WITHIN: Duration = Duration::from_secs(60);
 
@@ -116,6 +116,7 @@ impl Probe {
         let asked = wire::WhatItHeard {
             session: asks.session.clone(),
             messages: asks.handovers.clone(),
+            last_known: asks.last_known.clone(),
         };
         let heard: wire::ItHeard = match self.reply(wire::WHAT_IT_HEARD, &asked).await? {
             Err(RpcError::Refused(wire::SESSION_GONE, ..)) => return Ok(Known::NoSession),

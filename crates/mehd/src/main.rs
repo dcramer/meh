@@ -3,6 +3,7 @@ use mehd::{
     cli::{self, Begin, Run},
     config::{self, Config},
     daemon::Daemon,
+    harness::LiveHarnesses,
     home::is_because_another_runs,
     log::Log,
     moving::{self, moving_out},
@@ -69,7 +70,7 @@ fn run_a_runner(args: RunnerArgs) -> Result<ExitCode, Box<dyn std::error::Error 
         Part::Runs | Part::RunsOnStdin => {
             let mut runtime = tokio::runtime::Builder::new_multi_thread();
             let runtime = runtime.enable_all().build()?;
-            let leaves = runtime.block_on(server::run(args))?;
+            let leaves = runtime.block_on(server::run(args, LiveHarnesses::default()))?;
             return Ok(leaves.exit_code().into());
         }
     }

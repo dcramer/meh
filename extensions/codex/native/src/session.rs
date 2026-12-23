@@ -929,10 +929,23 @@ impl LiveAgent for Codex {
         Box::pin(async { self.session.stop_task(id).await.map_err(|e| e.to_string()) })
     }
 
-    fn answer(&self, question: QuestionId, answer: &str) -> std::result::Result<(), String> {
-        self.session
-            .answer(question, answer)
-            .map_err(|e| e.to_string())
+    fn answer<'a>(&'a self, question: QuestionId, answer: &'a str) -> Reply<'a, ()> {
+        Box::pin(async move {
+            let answered = self.session.answer(question, answer);
+            answered.map_err(|e| e.to_string())
+        })
+    }
+
+    fn move_to_background(&self) -> Reply<'_, bool> {
+        meh_harness::moves_nothing_to_the_background()
+    }
+
+    fn give_back<'a>(&'a self, _: &'a str) -> Reply<'a, meh_harness::GivenBack> {
+        meh_harness::cant_give_back()
+    }
+
+    fn may_begin_what_it_hasnt_read(&self) -> bool {
+        false
     }
 
     fn can_rest(&self) -> bool {

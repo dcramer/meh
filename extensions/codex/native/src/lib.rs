@@ -13,7 +13,7 @@ use meh_harness::{
     processes::Environment,
     rpc::{self, Incoming, Peer},
     servers::{self, Known, OwnSettings, address, command, text, texts},
-    sessions::{Search, name},
+    sessions::{Files, Search, name},
 };
 use meh_link::{release::Version, shared::McpServer};
 use meh_proto::{
@@ -403,6 +403,19 @@ impl ProbesTrait for Probes {
 
     fn limits<'a>(&'a self, _: &'a dyn Shop, _: &'a SignInSpec) -> Reply<'a, Option<Vec<Reading>>> {
         meh_harness::says_its_limits_as_it_works()
+    }
+
+    fn files_of<'a>(
+        &'a self,
+        _: &'a dyn Shop,
+        _: &'a SignInSpec,
+        _: &'a str,
+    ) -> Reply<'a, Option<Files>> {
+        meh_harness::its_files_are_known()
+    }
+
+    fn stop(&self) -> meh_harness::Work<()> {
+        meh_harness::leaves_nothing_running()
     }
 
     fn key_check(&self, http: &Client, key: &str) -> Option<KeyCheck> {
