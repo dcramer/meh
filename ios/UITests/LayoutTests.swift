@@ -216,7 +216,7 @@ final class LayoutTests: PhoneTests {
         XCTAssertEqual(message.value as? String, "Half a thought", "what you typed, after its changes")
 
         phone.tap("New thread")
-        phone.shown(phone.named("Project"), "a new thread")
+        phone.see(phone.named("Project"), "a new thread")
         message.tap()
         message.typeText("Something new")
         for angle in [CGFloat.pi, CGFloat.pi / 2, 0] {
