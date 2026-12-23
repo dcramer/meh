@@ -1,0 +1,151 @@
+use super::*;
+use crate::{
+    board::{Happened, Stores},
+    link::says::Says,
+};
+use meh_link::api::News;
+use serde_json::{Value, json};
+use tokio::sync::mpsc::UnboundedReceiver;
+
+const ASKED: &str = "GetThreadSkills";
+
+fn thread(at: u64) -> Whose {
+    let thread = ThreadId::made_at(at);
+    Whose::Thread { thread }
+}
+
+fn there(name: &str, is_looking: bool) -> Value {
+    json!({"skills": [{"name": name}], "is_all": !is_looking, "is_looking": is_looking})
+}
+
+struct Bench {
+    board: Board,
+    happened: UnboundedReceiver<Happened>,
+    says: Arc<Says>,
+    offers: Offers,
+}
+
+impl Bench {
+    fn on(stores: Stores) -> Self {
+        let (board, happened) = Board::new(stores);
+        let says = Arc::<Says>::default();
+        says.holds(ASKED);
+        Self {
+            board,
+            happened,
+            says,
+            offers: Offers::default(),
+        }
+    }
+
+    fn connected(stores: Stores) -> Self {
+        let mut bench = Self::on(stores);
+        bench.board.connects(bench.says.link());
+        bench.hears();
+        bench
+    }
+
+    fn hears(&mut self) {
+        let index = Box::new(self.board.index.clone());
+        self.board.hears(News::All { index });
+    }
+
+    fn names(&mut self, of: &Whose) {
+        self.offers.follow(&self.board, Some((of.clone(), 0)));
+    }
+
+    async fn settles(&mut self) {
+        loop {
+            meh_testing::comes_to_rest().await;
+            if let Some(there) = self.offers.keeps_up(&self.board) {
+                self.offers.knows(there);
+            }
+            let Ok(happened) = self.happened.try_recv() else {
+                return;
+            };
+            self.board.happened(happened);
+        }
+    }
+
+    async fn says(&mut self, name: &str, is_looking: bool) {
+        self.says.will_say_to(ASKED, Ok(there(name, is_looking)));
+        self.settles().await;
+    }
+
+    fn waited(&self) -> Vec<bool> {
+        let asked = self.says.asked_for().into_iter();
+        let asked = asked.filter(|(name, _)| *name == ASKED);
+        asked.map(|(_, body)| body["wait"] == true).collect()
+    }
+
+    fn offered(&self, of: &Whose) -> Option<String> {
+        let menu = self.offers.menu(of, "/", 1)?;
+        menu.choices.first().map(|choice| choice.written.clone())
+    }
+}
+
+#[tokio::test]
+async fn each_name_you_begin_asks_once_and_waits_for_what_the_agent_says() {
+    let (mut bench, one) = (Bench::connected(Stores::memory()), thread(1));
+    bench.names(&one);
+    bench.settles().await;
+    bench.names(&one);
+    bench.settles().await;
+    assert_eq!(bench.waited(), [false], "you're still typing it");
+    bench.says("ship", true).await;
+    assert_eq!(bench.offered(&one).unwrap(), "/ship ");
+    assert_eq!(bench.waited(), [true]);
+    bench.says("test", true).await;
+    assert_eq!(bench.offered(&one).unwrap(), "/test ");
+    assert_eq!(bench.waited(), [] as [bool; 0], "not over and over");
+
+    bench.offers.follow(&bench.board, None);
+    bench.names(&one);
+    bench.settles().await;
+    assert_eq!(bench.waited(), [false]);
+    assert_eq!(bench.offered(&one).unwrap(), "/test ", "until it answers");
+}
+
+#[tokio::test]
+async fn another_threads_skills_are_never_offered() {
+    let mut bench = Bench::connected(Stores::memory());
+    let (one, two) = (thread(1), thread(2));
+    bench.names(&one);
+    bench.says("ship", false).await;
+    bench.names(&two);
+    bench.settles().await;
+    assert_eq!((bench.offered(&one), bench.offered(&two)), (None, None));
+}
+
+#[tokio::test]
+async fn whats_been_offered_before_is_there_without_a_gateway() {
+    let (stores, one) = (Stores::memory(), thread(1));
+    let local = stores.local.clone();
+    let mut bench = Bench::connected(stores);
+    bench.names(&one);
+    bench.says("given", true).await;
+    bench.says("ship", false).await;
+    let mut after = Bench::on(Stores {
+        local,
+        ..Stores::memory()
+    });
+    after.board.is_cut_off();
+    after.names(&one);
+    assert_eq!(after.offered(&one).unwrap(), "/ship ");
+    let two = thread(2);
+    after.names(&two);
+    assert_eq!(after.offered(&two), None);
+}
+
+#[tokio::test]
+async fn a_question_that_was_cut_off_is_asked_again_once_the_gateway_is_back() {
+    let (mut bench, one) = (Bench::connected(Stores::memory()), thread(1));
+    bench.names(&one);
+    bench.settles().await;
+    assert_eq!(bench.waited(), [false]);
+    bench.hears();
+    bench.settles().await;
+    assert_eq!(bench.waited(), [false]);
+    bench.says("ship", false).await;
+    assert_eq!(bench.offered(&one).unwrap(), "/ship ");
+}

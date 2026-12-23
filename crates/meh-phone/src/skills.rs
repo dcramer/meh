@@ -1,30 +1,30 @@
 use meh_client::{
+    board::Board,
     connectors::ToReview,
     skills::{Menu, Offers},
 };
-use meh_link::api::{Index, WantSkills, Whose, connector_skills::SkillToReview};
+use meh_link::api::{Index, Whose, connector_skills::SkillToReview};
 use meh_proto::skills::being_named;
 use serde_json::{Value, json};
 use std::ops::Range;
 
 pub fn read(
     offers: &mut Offers,
-    index: &Index,
+    board: &Board,
     of: Option<Whose>,
     text: &str,
     cursor: usize,
-    as_of: u64,
-) -> (Value, Option<WantSkills>) {
+) -> Value {
     let named = being_named(text, cursor).zip(of);
     let naming = named
         .as_ref()
         .map(|((place, _), of)| (of.clone(), place.start));
-    let want = offers.follow(naming, as_of);
+    offers.follow(board, naming);
     let menu = named.map(|((place, _), of)| {
         let menu = offers.menu(&of, text, cursor);
-        shown(index, place, menu.as_ref())
+        shown(&board.index, place, menu.as_ref())
     });
-    (menu.unwrap_or_default(), want)
+    menu.unwrap_or_default()
 }
 
 pub fn review(of: &ToReview, is: &SkillToReview) -> Value {
@@ -64,6 +64,7 @@ fn shown(index: &Index, place: Range<usize>, menu: Option<&Menu>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_client::board::Stores;
     use meh_link::api::SkillsThere;
     use meh_proto::{
         id::{ConnectorId, ThreadId},
@@ -75,9 +76,13 @@ mod tests {
         Whose::Thread { thread }
     }
 
+    fn board() -> Board {
+        Board::new(Stores::memory()).0
+    }
+
     fn offers(of: &Whose) -> Offers {
         let mut offers = Offers::default();
-        let asked = offers.follow(Some((of.clone(), 0)), 0).expect("a question");
+        offers.follow(&board(), Some((of.clone(), 0)));
         let skill = |name: &str| Skill {
             name: format!("acme-skills:{name}"),
             about: format!("What {name} is for."),
@@ -88,21 +93,13 @@ mod tests {
             skills: ["ship", "ship-it"].map(skill).into(),
             ..SkillsThere::default()
         };
-        offers.hear(asked, there);
+        offers.knows(there.into());
         offers
     }
 
     fn read_at(text: &str, cursor: usize) -> Value {
         let of = whose();
-        read(
-            &mut offers(&of),
-            &Index::default(),
-            Some(of),
-            text,
-            cursor,
-            0,
-        )
-        .0
+        read(&mut offers(&of), &board(), Some(of), text, cursor)
     }
 
     fn names(menu: &Value) -> Vec<&str> {
@@ -132,14 +129,15 @@ mod tests {
     #[test]
     fn one_thats_off_comes_with_what_to_review_first() {
         let (of, mut offers) = (whose(), Offers::default());
-        let asked = offers.follow(Some((of.clone(), 0)), 0).expect("a question");
+        offers.follow(&board(), Some((of.clone(), 0)));
         let connector = ConnectorId::made_at(1);
         let there = json!({"skills": [], "is_all": true, "off": [{
             "connector": connector, "uri": "skill://triage/SKILL.md",
             "name": "tickets:triage", "has_changed": true,
         }]});
-        offers.hear(asked, serde_json::from_value(there).expect("skills"));
-        let (menu, _) = read(&mut offers, &Index::default(), Some(of), "$", 1, 0);
+        let there: SkillsThere = serde_json::from_value(there).expect("skills");
+        offers.knows(there.into());
+        let menu = read(&mut offers, &board(), Some(of), "$", 1);
         let off = &menu["choices"][0];
         assert_eq!(off["written"], "$tickets:triage ");
         assert_eq!(off["review"]["has_changed"], true);
@@ -186,15 +184,7 @@ mod tests {
         assert_eq!(menu, nothing);
         assert_eq!(read_at("/ship it", 8), Value::Null);
         let (one, another) = (whose(), whose());
-        let (elsewhere, want) = read(
-            &mut offers(&one),
-            &Index::default(),
-            Some(another.clone()),
-            "/",
-            1,
-            0,
-        );
+        let elsewhere = read(&mut offers(&one), &board(), Some(another), "/", 1);
         assert_eq!(names(&elsewhere), [""; 0]);
-        assert_eq!(want.expect("a question").of, another);
     }
 }

@@ -57,7 +57,7 @@ use meh_client::{
 };
 use meh_link::{
     api::{
-        Hidden, InTurn, Input, News, OnScreen, Said, SkillsThere, StartThread, WantSkills, Whose,
+        Hidden, InTurn, Input, News, OnScreen, Said, StartThread, Whose,
         agents::InstallAgent,
         devices::GetLoad,
         notifications::{PushRegistration, RegisterPush, SayHere, SayWhatRings},
@@ -542,7 +542,6 @@ const ISNT_OPEN: &str = "That sign-in isn't open any more";
 enum Done {
     Paired(Result<Box<(Paired, DeviceKey)>, String>, Option<u64>),
     Forgot(Option<u64>),
-    Skills(WantSkills, Result<SkillsThere, String>),
     UsedScreen(Which, InTurn, bool, Result<Option<Said>, ClientError>),
     Titles(String, Result<ThreadsFound, ClientError>),
     DoorOpened(Option<u64>, Option<ProfileId>, Result<Door, String>),
@@ -1121,6 +1120,7 @@ impl Actor {
                 }
             }
         }
+        self.keep_up_with_skills();
         self.page.shows(&self.board);
     }
 
@@ -1555,10 +1555,7 @@ impl Actor {
                 let is_back = matches!(news, News::All { .. });
                 self.board.hears(news);
                 self.follow_agent_sign_in();
-                let want = self.offers.keep_up(self.board.skills_as_of());
-                if let (Some(want), Some(link)) = (want, &self.board.link) {
-                    self.look_for_skills(link, want);
-                }
+                self.keep_up_with_skills();
                 if learns {
                     self.follow_diagnostics();
                 }
@@ -1664,19 +1661,6 @@ impl Actor {
             }
             Done::Titles(_, Err(error)) => {
                 tracing::warn!("exception.message" = %error, "the gateway didn't search titles");
-            }
-            Done::Skills(asked, Ok(there)) => {
-                let rest = self.offers.hear(asked, there);
-                if let (Some(rest), Some(link)) = (rest, &self.board.link) {
-                    self.look_for_skills(link, rest);
-                }
-                self.tell(json!({"heard": "skills"}));
-            }
-            Done::Skills(asked, Err(error)) => {
-                self.offers.fail(&asked);
-                tracing::warn!(
-                    "exception.message" = %error, "the gateway didn't say which skills there are"
-                );
             }
             Done::AgentSignInBegan(profile, None) => {
                 if let Some(its) = self.agent_sign_in_of(profile) {
@@ -1877,12 +1861,11 @@ impl Actor {
         self.dirty = true;
     }
 
-    fn look_for_skills(&self, link: &Link, want: WantSkills) {
-        let (asked, done) = (link.skills_there(want.clone()), self.done.clone());
-        self.runtime.spawn(async move {
-            let there = asked.await.map_err(|error| words(&error));
-            let _ = done.send(Done::Skills(want, there));
-        });
+    fn keep_up_with_skills(&mut self) {
+        if let Some(there) = self.offers.keeps_up(&self.board) {
+            self.offers.knows(there);
+            self.tell(json!({"heard": "skills"}));
+        }
     }
 
     fn asking<T: serde::Serialize + Send + 'static>(
@@ -2209,13 +2192,8 @@ impl Actor {
                 };
                 let thread = thread.map(|thread| Whose::Thread { thread });
                 let of = thread.or_else(|| project.and_then(new));
-                let as_of = self.board.skills_as_of();
-                let index = &self.board.index;
-                let (menu, want) = skills::read(&mut self.offers, index, of, &text, cursor, as_of);
+                let menu = skills::read(&mut self.offers, &self.board, of, &text, cursor);
                 self.reply(id, Ok(menu));
-                if let Some(want) = want {
-                    self.look_for_skills(&link, want);
-                }
             }
             Ask::ReviewSkill { skill } => {
                 let asked = link.ask(skill.reads());
@@ -3881,25 +3859,32 @@ mod tests {
         let thread = bench.thread(None);
         let starting = &bench.actor.starting;
         let new = starting.in_project(&bench.actor.board.index, project);
-        let new = new.whose_skills(project).expect("a place and an account");
-        for (of, whose) in [
-            (json!({"project": project}), new),
-            (json!({"thread": thread}), Whose::Thread { thread }),
+        assert!(
+            new.whose_skills(project).is_some(),
+            "a place and an account"
+        );
+        let says = Arc::<meh_client::link::says::Says>::default();
+        let within = bench._runtime.enter();
+        bench.actor.board.connects(says.link());
+        drop(within);
+        let index = Box::new(bench.actor.board.index.clone());
+        bench.actor.board.hears(News::All { index });
+        for (of, asked) in [
+            (json!({"project": project}), "GetProjectSkills"),
+            (json!({"thread": thread}), "GetThreadSkills"),
         ] {
+            says.holds(asked);
             let mut ask = of.clone();
             ask["ask"] = json!("skills");
             (ask["text"], ask["cursor"]) = (json!("$sh"), json!(3));
             bench.ask(ask.clone());
             let menu = &bench.heard()[0]["ok"];
             assert_eq!(menu["choices"], json!([]), "nobody has said yet");
-            let asked = WantSkills {
-                of: whose,
-                wait: false,
-            };
             let there = json!({"skills": [{"name": "acme-skills:ship"}], "is_all": true});
-            let there = serde_json::from_value(there).expect("skills");
-            bench.actor.finished(Done::Skills(asked, Ok(there)));
-            assert!(bench.heard().contains(&json!({"heard": "skills"})), "{of}");
+            says.will_say_to(asked, Ok(there));
+            while !bench.heard().contains(&json!({"heard": "skills"})) {
+                bench.happens();
+            }
             bench.ask(ask.clone());
             assert_eq!(
                 bench.heard()[0]["ok"]["choices"][0]["written"],

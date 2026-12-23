@@ -1,8 +1,7 @@
 use crate::{copies::TURNS_AT_FIRST, query::Reads};
 use meh_link::{
     api::{
-        AgentIsAt, Endpoint, ErrorCode, Frame, Index, News, OnScreen, Shows, SkillsThere,
-        ThreadNews, WantSkills, Whose,
+        AgentIsAt, Endpoint, ErrorCode, Frame, Index, News, OnScreen, Shows, ThreadNews,
         devices::{FollowNews, GetIndex},
         endpoint::File,
         extensions::GetDrawing,
@@ -10,7 +9,6 @@ use meh_link::{
         icons::GetIcon,
         members::Leave,
         screen::FollowScreen,
-        skills::{GetProjectSkills, GetThreadSkills, On},
         terminals::{FollowTerminal, TerminalNews},
         threads::{FollowThread, ListScreens, SearchThreads},
     },
@@ -707,23 +705,6 @@ impl Link {
             let answer = peer.ask_again(&asked).await;
             answer.map_err(|error| name_an_older_gateway(error, peer.paired()))
         })
-    }
-
-    pub fn skills_there(&self, want: WantSkills) -> Asked<SkillsThere> {
-        let WantSkills { of, wait } = want;
-        match of {
-            Whose::Thread { thread } => self.ask(GetThreadSkills { thread, wait }),
-            Whose::New {
-                project,
-                profile,
-                on,
-            } => self.ask(GetProjectSkills {
-                project,
-                profile,
-                on: On(on),
-                wait,
-            }),
-        }
     }
 
     pub fn icon(&self, sum: String) -> Asked<Vec<u8>> {

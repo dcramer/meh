@@ -7,9 +7,9 @@ use meh_client::{
     connectors::ToReview,
     skills::{Choice, Menu, Offers, details::Which},
 };
-use meh_link::api::{SkillsThere, WantSkills, Whose};
+use meh_link::api::{SkillsThere, Whose};
 use meh_proto::skills::being_named;
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 
 #[derive(Default)]
 pub struct Skills {
@@ -132,18 +132,16 @@ impl Shell {
 
     pub fn offer_skills(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let naming = self.being_typed(cx);
-        let as_of = self.hub.read(cx).skills_as_of();
-        if let Some(want) = self.composer.skills.offers.follow(naming, as_of) {
-            self.ask_for_skills(want, window, cx);
-        }
+        let board = &self.hub.read(cx).board;
+        self.composer.skills.offers.follow(board, naming);
         self.show_skills(window, cx);
         self.choose_a_likely_skill(cx);
     }
 
     pub fn keep_up_with_skills(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let as_of = self.hub.read(cx).skills_as_of();
-        if let Some(want) = self.composer.skills.offers.keep_up(as_of) {
-            self.ask_for_skills(want, window, cx);
+        let board = &self.hub.read(cx).board;
+        if let Some(there) = self.composer.skills.offers.keeps_up(board) {
+            self.know_skills(there, window, cx);
         }
     }
 
@@ -171,34 +169,7 @@ impl Shell {
         }
     }
 
-    fn ask_for_skills(&mut self, want: WantSkills, window: &Window, cx: &mut Context<Self>) {
-        let Some(link) = self.link(cx) else {
-            return;
-        };
-        let asked = link.skills_there(want.clone());
-        self.ask_either(
-            asked,
-            window,
-            cx,
-            move |shell, there, window, cx| match there {
-                Ok(there) => shell.know_skills(want, there, window, cx),
-            Err(error) => {
-                shell.composer.skills.offers.fail(&want);
-                tracing::warn!(
-                    "exception.message" = %error, "the gateway didn't say which skills there are"
-                );
-            }
-            },
-        );
-    }
-
-    fn know_skills(
-        &mut self,
-        asked: WantSkills,
-        there: SkillsThere,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn know_skills(&mut self, there: Arc<SkillsThere>, window: &Window, cx: &mut Context<Self>) {
         let likely = self.likely_skill(cx);
         let picked = match &self.over {
             Some(Over::List(list)) if self.is_offering_skills() && list.chosen != likely => {
@@ -206,9 +177,7 @@ impl Shell {
             }
             _ => None,
         };
-        if let Some(rest) = self.composer.skills.offers.hear(asked, there) {
-            self.ask_for_skills(rest, window, cx);
-        }
+        self.composer.skills.offers.knows(there);
         self.show_skills(window, cx);
         self.choose_a_likely_skill(cx);
         if let Some(picked) = picked.filter(|_| self.is_offering_skills()) {
