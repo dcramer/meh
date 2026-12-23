@@ -198,7 +198,7 @@ impl Board {
         }
         act.makes_old(&self.queries);
         if let Ok(answer) = &answer {
-            act.shows(answer, &self.queries);
+            act.shows(answer, &self.index, &self.queries);
         }
         let mut notices = vec![];
         match answer {

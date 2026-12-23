@@ -21,8 +21,7 @@ use meh_proto::{
     extension::{ExtensionId, Package, ours_in, scopes_in},
     folder::Watched,
     id::{ProjectId, ThreadId},
-    pr::PULL_REQUEST_PANEL,
-    ui::TERMINAL_PANEL,
+    ui::MEHS_PANELS,
 };
 use serde_json::json;
 use std::{collections::BTreeMap, sync::Arc};
@@ -231,10 +230,8 @@ impl Given {
     }
 }
 
-pub const MEHS_OWN: [&str; 4] = [PULL_REQUEST_PANEL, TERMINAL_PANEL, "preview", "info"];
-
 pub fn is_mehs(view: &View, panel: &str) -> bool {
-    !view.index().state.extensions.contains_key(panel) && MEHS_OWN.contains(&panel)
+    !view.index().state.extensions.contains_key(panel) && MEHS_PANELS.contains(&panel)
 }
 
 pub struct Tabs {
@@ -249,7 +246,7 @@ pub fn tabs(view: &View, caller: &Caller, asked: &GetPanels) -> Result<Tabs> {
     let is_away = !view.is_linked(where_it_runs(view, thread)?);
     let is_wanted = |id: &str| asked.only.as_deref().is_none_or(|only| only == id);
     let state = &view.index().state;
-    let has_mehs = view.may(caller, Scope::Admin) && MEHS_OWN.into_iter().any(is_wanted);
+    let has_mehs = view.may(caller, Scope::Admin) && MEHS_PANELS.into_iter().any(is_wanted);
     let all = state.views(&BTreeMap::new()).into_iter();
     let trial = trial_for(view, caller, thread);
     let is_tried = |id: &str| trial.as_ref().is_some_and(|its| its.extension == id);

@@ -288,6 +288,7 @@ struct Entry {
     tries: usize,
     tries_again_ms: u64,
     came_ms: Option<u64>,
+    told_ms: Option<u64>,
     looked_ms: u64,
     looks: usize,
     is_ahead: bool,
@@ -522,6 +523,7 @@ impl Entry {
             tries: 0,
             tries_again_ms: 0,
             came_ms: None,
+            told_ms: None,
             looked_ms: 0,
             looks: 0,
             is_ahead: false,
@@ -535,10 +537,21 @@ impl Entry {
     }
 
     fn is_from_another(&mut self, index: &Index) -> Option<bool> {
-        let answered = self.answered.as_mut()?;
-        let (was_shown, now) = (answered.who.is_checked(), self.asks.who_answers(index));
+        let now = self.asks.who_answers(index);
+        let asked = self.asking.as_ref().map(|it| &it.who);
+        let asks_another = asked.is_some_and(|asked| asked.is_no_longer(&now));
+        if asks_another {
+            (self.asking, self.is_drawn) = (None, true);
+            self.turns_old();
+        }
+        let is_different = asks_another.then_some(false);
+        let Some(answered) = self.answered.as_mut() else {
+            return is_different;
+        };
+        let was_shown = answered.who.is_checked();
         if answered.who.still_stands(&now) {
-            return (!was_shown).then_some(false);
+            let shows_now = !was_shown && answered.who.is_checked();
+            return shows_now.then_some(false).or(is_different);
         }
         (self.answered, self.wanted, self.failed) = (None, None, None);
         (self.is_stale, self.is_drawn, self.came_ms) = (false, true, None);
@@ -709,25 +722,33 @@ impl Queries {
         all.wakes();
     }
 
-    pub(crate) fn shows_now<K: Query>(&self, its: &K, answer: K::Answer, was: Who) {
+    pub(crate) fn shows_now<K: Query>(&self, its: &K, answer: K::Answer, was: Who, index: &Index) {
+        let mut who = stands::Whose::heard(its.answered_by(&answer), was);
+        if !who.still_stands(&its.who_answers(index)) {
+            return;
+        }
+        let version = Version::newest();
+        let got = Got::whole(answer, version.clone(), true);
         let mut all = self.all();
-        let connection = all.connection;
-        let (entry, _) = all.entry(its);
-        let at_ms = now_ms();
+        let (connection, local) = (all.connection, all.local.clone());
+        let (entry, name) = all.entry(its);
         entry.answered = Some(Answered {
-            who: stands::Whose::heard(its.answered_by(&answer), was),
-            its: Arc::new(answer),
-            at_ms,
-            version: Version::newest(),
+            who,
+            its: got.its,
+            at_ms: got.at_ms,
+            version,
             connection: Some(connection),
             is_from_this_app: true,
             is_whole: true,
-            bytes: 0,
+            bytes: got.bytes,
         });
         (entry.asking, entry.failed, entry.wanted) = (None, None, None);
         (entry.is_stale, entry.is_drawn, entry.tries) = (false, true, 0);
-        entry.came_ms = Some(at_ms);
+        (entry.came_ms, entry.told_ms) = (Some(got.at_ms), Some(got.at_ms));
         all.wakes();
+        if let Some(packed) = got.packed {
+            keep(&local, &name, its.goes_with(), packed);
+        }
     }
 
     pub(crate) fn follows(&self, index: &Index) -> bool {
@@ -771,9 +792,12 @@ impl Queries {
         entry.asks = Arc::new(its.clone());
         entry.looks += 1;
         if entry.looks == 1 {
-            let answered = entry.answered.as_ref();
-            entry.is_stale |= answered.is_some_and(|its| !its.version.is_exact);
-            entry.looked_ms = now_ms();
+            let (now, answered) = (now_ms(), entry.answered.as_ref());
+            let told_ms = entry.told_ms.take();
+            let was_just_told = told_ms.is_some_and(|at| now < at + AT_MOST_EVERY_MS);
+            let may_be_old = answered.is_some_and(|its| !its.version.is_exact);
+            entry.is_stale |= may_be_old && !was_just_told;
+            entry.looked_ms = now;
             entry.look = Look::default();
             (entry.failed, entry.tries, entry.came_ms) = (None, 0, None);
         }
@@ -1007,8 +1031,8 @@ impl Drop for Held {
             {
                 waited.tell(self.name.split(' ').next().unwrap_or_default());
             }
-            let is_left = entry.looks == 0 && !entry.is_ahead;
-            if is_left && entry.asking.take().is_some() {
+            if entry.looks == 0 && !entry.is_ahead {
+                entry.asking = None;
                 all.wakes();
             }
         }

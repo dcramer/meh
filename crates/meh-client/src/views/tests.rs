@@ -11,8 +11,8 @@ use meh_link::{
     api::{
         News,
         views::{
-            ClickInPanel, ClickInSettings, Clicked, Did, GetPanels, LookAtPage, LookAtPanel,
-            LookAtSettings, Looked, PageOf, Panels, Saw, SettingsIn, WaitForViews,
+            BeingTried, ClickInPanel, ClickInSettings, Clicked, Did, GetPanels, LookAtPage,
+            LookAtPanel, LookAtSettings, Looked, PageOf, Panels, Saw, SettingsIn, WaitForViews,
         },
     },
     client::ClientError,
@@ -232,6 +232,31 @@ async fn whats_on_the_disk_shows_at_once_unless_somebody_else_answers_now() {
 }
 
 #[tokio::test]
+async fn whats_on_the_disk_waits_until_the_index_names_who_answers() {
+    let local = LocalStore::memory();
+    let stores = || Stores {
+        local: local.clone(),
+        ..Stores::memory()
+    };
+    let mut before = Bench::on(stores());
+    drop(before.looks("Whole").await);
+    before.board.finish_keeping();
+    let Bench {
+        mut index,
+        thread,
+        project,
+        ..
+    } = before;
+    let views = index.views.take();
+    let mut after = Bench::with(stores(), index, thread, project);
+    let shown = after.board.shows(after.at(None));
+    assert!(matches!(shown.now(), Shows::NotYet { .. }));
+    after.index.views = views;
+    after.answers_as("a");
+    assert_eq!(title(shown.now()).unwrap().0, "Whole");
+}
+
+#[tokio::test]
 async fn what_somebody_looked_at_before_goes_with_the_account_too() {
     let mut bench = Bench::new();
     let mut shown = bench.looks("Whole").await;
@@ -306,6 +331,59 @@ async fn while_the_device_is_away_the_tabs_stay() {
 }
 
 #[tokio::test]
+async fn while_the_device_is_away_only_the_tabs_of_whats_removed_go() {
+    let mut bench = Bench::new();
+    let thread = bench.thread;
+    let summary = &mut bench.index.threads.get_mut(&thread).unwrap().summary;
+    summary.trying = Some(Trying {
+        folder: "/tried".into(),
+        since: 1,
+        agreed: None,
+    });
+    bench.hears();
+    let shown = bench.board.shows(GetPanels { thread, only: None });
+    let all = [
+        "own:toy",
+        "own:removed",
+        "own:tried",
+        "changes",
+        "terminal",
+        "pull_request",
+    ];
+    let tabs = all.map(|id| Tab {
+        id: id.into(),
+        ..Tab::default()
+    });
+    let there = Panels {
+        tabs: tabs.to_vec(),
+        tried: Some(BeingTried {
+            extension: "own:tried".into(),
+            is: None,
+            program: None,
+            problem: None,
+        }),
+        as_of: "1".into(),
+        ..Panels::default()
+    };
+    bench.says("GetPanels", &there);
+    bench.settles().await;
+    for at in ["2", "3"] {
+        shown.asks_again();
+        let away = Panels {
+            is_away: true,
+            as_of: at.into(),
+            ..Panels::default()
+        };
+        bench.says("GetPanels", &away);
+        bench.settles().await;
+        let here = shown.now().here().unwrap().clone();
+        let ids: Vec<_> = here.tabs.iter().map(|tab| tab.id.as_str()).collect();
+        let expected = ["own:toy", "own:tried", "terminal", "pull_request"];
+        assert_eq!(ids, expected, "{at}");
+    }
+}
+
+#[tokio::test]
 async fn one_wait_has_whats_on_the_screen_and_marks_whats_different_old() {
     let mut bench = Bench::new();
     let toy = bench.looks("Toy").await;
@@ -356,10 +434,41 @@ async fn it_goes_on_waiting_when_nothing_was_different_and_stops_when_nobody_loo
     bench.settles().await;
     assert_eq!(bench.asked(WAIT).len(), 1);
     drop(toy);
-    bench.hears();
+    bench.settles().await;
     bench.says(WAIT, [0]);
     bench.settles().await;
     assert_eq!(bench.asked(WAIT).len(), 0);
+    assert_eq!(bench.asked(LOOK).len(), 0);
+}
+
+#[tokio::test]
+async fn whats_in_an_account_is_read_when_its_opened_and_not_waited_for() {
+    let mut bench = Bench::new();
+    let page = LookAtPage {
+        extension: "own:toy".into(),
+        of: PageOf::Account,
+        at: None,
+    };
+    let page = bench.board.shows(page);
+    bench.says("LookAtPage", looked("Page", "a"));
+    bench.settles().await;
+    assert_eq!(title(page.now()), now("Page"));
+    assert_eq!(bench.asked(WAIT).len(), 0);
+}
+
+#[tokio::test]
+async fn a_look_for_the_account_before_makes_room_for_the_next_one() {
+    let mut bench = Bench::new();
+    let shown = bench.board.shows(bench.at(None));
+    bench.settles().await;
+    assert_eq!(bench.asked(LOOK).len(), 1);
+    bench.answers_as("b");
+    bench.settles().await;
+    assert_eq!(bench.asked(LOOK).len(), 1, "it doesn't wait for the other");
+    bench.says(LOOK, looked("Bo's", "b"));
+    bench.says(LOOK, looked("Bo's", "b"));
+    bench.settles().await;
+    assert_eq!(title(shown.now()), now("Bo's"));
 }
 
 #[tokio::test]
@@ -406,6 +515,86 @@ async fn what_a_click_answered_shows_at_once_and_isnt_asked_for_again() {
     assert_eq!(bench.asked(LOOK).len(), 0);
     let ended = doing.ended().await.unwrap().unwrap();
     assert_eq!(ended.did, Did::DONE);
+}
+
+#[tokio::test]
+async fn what_a_click_answered_is_there_for_who_looks_next_and_after_a_restart() {
+    let local = LocalStore::memory();
+    let stores = || Stores {
+        local: local.clone(),
+        ..Stores::memory()
+    };
+    let mut bench = Bench::on(stores());
+    let elsewhere = bench.board.shows(bench.at(Some(json!("new"))));
+    bench.says(LOOK, looked("New", "a"));
+    bench.settles().await;
+    let _doing = bench.board.does(bench.click());
+    bench.says("ClickInPanel", clicked(Did::DONE));
+    bench.settles().await;
+    bench.asked("");
+    let shown = bench.board.shows(bench.at(None));
+    bench.settles().await;
+    assert_eq!(title(shown.now()), now("After"));
+    assert_eq!(bench.asked(LOOK).len(), 0, "it has just come");
+    drop((shown, elsewhere));
+    bench.board.finish_keeping();
+    let Bench {
+        index,
+        thread,
+        project,
+        ..
+    } = bench;
+    let mut later = Bench::with(stores(), index, thread, project);
+    later.board.is_cut_off();
+    let shown = later.board.shows(later.at(None));
+    assert_eq!(title(shown.now()).unwrap().0, "After");
+}
+
+#[tokio::test]
+async fn a_click_that_answers_late_doesnt_replace_what_the_next_one_said() {
+    let local = LocalStore::memory();
+    let stores = || Stores {
+        local: local.clone(),
+        ..Stores::memory()
+    };
+    let mut bench = Bench::on(stores());
+    let shown = bench.looks("Ada's").await;
+    let _doing = bench.board.does(bench.click());
+    bench.answers_as("b");
+    bench.says(LOOK, looked("Bo's", "b"));
+    bench.settles().await;
+    assert_eq!(title(shown.now()), now("Bo's"));
+    bench.says("ClickInPanel", clicked(Did::DONE));
+    bench.settles().await;
+    assert_eq!(title(shown.now()).unwrap().0, "Bo's");
+    bench.board.finish_keeping();
+    let Bench {
+        index,
+        thread,
+        project,
+        ..
+    } = bench;
+    let mut later = Bench::with(stores(), index, thread, project);
+    later.answers_as("b");
+    later.board.is_cut_off();
+    let shown = later.board.shows(later.at(None));
+    assert_eq!(title(shown.now()).unwrap().0, "Bo's");
+}
+
+#[tokio::test]
+async fn an_older_gateway_is_known_once_it_has_said_what_it_has_also_when_its_away() {
+    let mut bench = Bench::new();
+    assert!(!bench.board.cant_ask_for_views());
+    bench.board.connects(bench.says.link());
+    bench.index.views = None;
+    assert!(
+        !bench.board.cant_ask_for_views(),
+        "it hasn't said a thing yet"
+    );
+    bench.hears();
+    assert!(bench.board.cant_ask_for_views());
+    bench.board.is_cut_off();
+    assert!(bench.board.cant_ask_for_views());
 }
 
 #[tokio::test]

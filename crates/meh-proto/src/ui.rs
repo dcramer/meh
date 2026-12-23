@@ -3,7 +3,7 @@ mod pull_request;
 
 pub use self::pull_request::{CheckRow, Gate, PullRequestView, Said, Standing};
 
-use crate::id::ThreadId;
+use crate::{id::ThreadId, pr::PULL_REQUEST_PANEL};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
@@ -411,6 +411,7 @@ impl Button {
 }
 
 pub const TERMINAL_PANEL: &str = "terminal";
+pub const MEHS_PANELS: [&str; 4] = [PULL_REQUEST_PANEL, TERMINAL_PANEL, "preview", "info"];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tab {

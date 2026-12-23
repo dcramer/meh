@@ -7,7 +7,7 @@ use meh_link::api::{
     Index,
     views::{Inside, Place},
 };
-use meh_proto::id::ThreadId;
+use meh_proto::{id::ThreadId, ui::MEHS_PANELS};
 
 pub use clicks::{ClickIn, Clicks};
 
@@ -36,4 +36,10 @@ pub fn what_opens<'a>(index: &'a Index, what: &str) -> Option<&'a str> {
 pub(crate) fn is_being_tried(index: &Index, thread: ThreadId, panel: &str) -> bool {
     let its = index.threads.get(&thread);
     its.is_some_and(|its| its.summary.trying.is_some()) && meh_proto::extension::is_own(panel)
+}
+
+pub(crate) fn is_still_there(index: &Index, tried: Option<&str>, panel: &str) -> bool {
+    MEHS_PANELS.contains(&panel)
+        || place(index, panel, Inside::Thread).is_some()
+        || tried == Some(panel)
 }

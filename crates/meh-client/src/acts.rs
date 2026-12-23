@@ -70,7 +70,7 @@ pub trait Act: Send + Sync + 'static {
 
     fn makes_old(&self, _: &Queries) {}
 
-    fn shows(&self, _: &Self::Answer, _: &Queries) {}
+    fn shows(&self, _: &Self::Answer, _: &Index, _: &Queries) {}
 
     fn didnt(&self, _: &Self::Answer) -> Option<Didnt> {
         None

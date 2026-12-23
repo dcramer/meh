@@ -3,6 +3,13 @@ pub enum Who {
     Is(String),
     Nobody,
     CantSay,
+    NotYet,
+}
+
+impl Who {
+    pub(super) fn is_no_longer(&self, now: &Self) -> bool {
+        matches!((self, now), (Self::Is(was), Self::Is(now)) if was != now)
+    }
 }
 
 pub(super) struct Whose {
@@ -36,6 +43,9 @@ impl Whose {
         let Some(by) = &self.by else {
             return true;
         };
+        if *now == Who::NotYet {
+            return true;
+        }
         let is_theirs = matches!(now, Who::Is(now) if now == by);
         if is_theirs {
             self.was = None;
@@ -72,6 +82,30 @@ mod tests {
             assert_eq!(whose.is_checked(), stands);
         }
         assert!(Whose::kept(None).is_checked());
+    }
+
+    #[test]
+    fn until_there_is_an_index_whats_kept_waits_unseen_and_whats_heard_shows() {
+        let mut kept = Whose::kept(by("a"));
+        assert!(kept.still_stands(&Who::NotYet) && !kept.is_checked());
+        assert!(kept.still_stands(&is("a")) && kept.is_checked());
+        let mut heard = Whose::heard(by("a"), Who::NotYet);
+        assert!(heard.still_stands(&Who::NotYet) && heard.is_checked());
+        assert!(!heard.still_stands(&is("b")));
+    }
+
+    #[test]
+    fn asking_is_for_nothing_only_once_the_index_names_another() {
+        for (asked, now, is_no_longer) in [
+            (is("a"), is("a"), false),
+            (is("a"), is("b"), true),
+            (is("a"), Who::Nobody, false),
+            (is("a"), Who::CantSay, false),
+            (Who::NotYet, is("a"), false),
+            (Who::CantSay, is("a"), false),
+        ] {
+            assert_eq!(asked.is_no_longer(&now), is_no_longer, "{asked:?} {now:?}");
+        }
     }
 
     #[test]

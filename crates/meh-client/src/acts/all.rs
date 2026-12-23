@@ -218,8 +218,8 @@ impl<A: Act> Act for Said<A> {
         self.act.makes_old(queries);
     }
 
-    fn shows(&self, answer: &A::Answer, queries: &Queries) {
-        self.act.shows(answer, queries);
+    fn shows(&self, answer: &A::Answer, index: &Index, queries: &Queries) {
+        self.act.shows(answer, index, queries);
     }
 
     fn didnt(&self, answer: &A::Answer) -> Option<Didnt> {

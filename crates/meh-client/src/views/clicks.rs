@@ -152,10 +152,10 @@ impl<C: ClickIn> Act for Clicks<C> {
         self.asked.makes_old(queries);
     }
 
-    fn shows(&self, answer: &Clicked, queries: &Queries) {
+    fn shows(&self, answer: &Clicked, index: &Index, queries: &Queries) {
         if let Some(now) = &answer.now {
             let was = Who::Is(self.asked.from().to_owned());
-            queries.shows_now(&self.asked.looks_at(), now.clone(), was);
+            queries.shows_now(&self.asked.looks_at(), now.clone(), was, index);
         }
     }
 

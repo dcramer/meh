@@ -1,4 +1,4 @@
-use super::{is_being_tried, needs_a_newer_gateway};
+use super::{is_being_tried, is_still_there, needs_a_newer_gateway};
 use crate::{
     link::BoxFuture,
     query::{Gets, Query, Reads, Version, Who},
@@ -25,7 +25,7 @@ impl Reads for LookAtSettings {}
 
 fn who(index: &Index, extension: &str, inside: Inside) -> Who {
     let Some(all) = &index.views else {
-        return Who::CantSay;
+        return Who::NotYet;
     };
     let its = all
         .iter()
@@ -69,8 +69,9 @@ macro_rules! looks {
                 })?
 
                 $(fn on_screen(&self, answer: &Looked) -> Option<OnScreen> {
-                    Some(OnScreen {
-                        what: $what(self.clone()),
+                    let $it = self;
+                    $what.map(|what| OnScreen {
+                        what,
                         as_of: answer.as_of.clone(),
                     })
                 })?
@@ -89,11 +90,14 @@ looks! {
         true => Who::CantSay,
         false => who(index, &it.panel, Inside::Thread),
     },
-        with it.thread, waits as What::Panel;
+        with it.thread, waits as Some(What::Panel(it.clone()));
     LookAtPage: |it, index| who(index, &it.extension, match it.of {
         PageOf::Project { .. } => Inside::Project,
         PageOf::Account => Inside::Account,
-    }), waits as What::Page;
+    }), waits as match it.of {
+        PageOf::Project { .. } => Some(What::Page(it.clone())),
+        PageOf::Account => None,
+    };
     LookAtSettings: |it, index| who(index, it.extension.as_str(), Inside::Settings);
 }
 
@@ -121,16 +125,22 @@ impl Query for GetPanels {
         })
     }
 
-    fn ask(&self, _: &Index, gets: Gets<Panels>) -> BoxFuture<Result<Panels>> {
+    fn ask(&self, index: &Index, gets: Gets<Panels>) -> BoxFuture<Result<Panels>> {
         let asked = self.clone();
+        let had = gets.had().map(|had| Panels::clone(&had.answer));
+        let Panels {
+            mut tabs, tried, ..
+        } = had.unwrap_or_default();
+        let its = index.threads.get(&self.thread);
+        let is_trying = its.is_some_and(|its| its.summary.trying.is_some());
+        let tried = tried.filter(|_| is_trying);
+        let its = tried.as_ref().map(|its| its.extension.as_str());
+        tabs.retain(|tab| is_still_there(index, its, &tab.id));
         Box::pin(async move {
             let now = gets.ask(asked).await?;
-            Ok(match gets.had().filter(|_| now.is_away) {
-                Some(had) => Panels {
-                    tabs: had.answer.tabs.clone(),
-                    ..now
-                },
-                None => now,
+            Ok(match now.is_away {
+                true => Panels { tabs, tried, ..now },
+                false => now,
             })
         })
     }

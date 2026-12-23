@@ -129,6 +129,7 @@ pub struct Board {
     local: LocalStore,
     is_online: bool,
     has_the_list: bool,
+    has_heard_from_it: bool,
     is_away: bool,
     heard_ms: u64,
     is_looking: bool,
@@ -276,6 +277,7 @@ impl Board {
             local,
             is_online: false,
             has_the_list: false,
+            has_heard_from_it: false,
             is_away: false,
             heard_ms: 0,
             is_looking: false,
@@ -738,6 +740,10 @@ impl Board {
         self.follow_drawings();
     }
 
+    pub fn cant_ask_for_views(&self) -> bool {
+        self.has_heard_from_it && crate::views::needs_a_newer_gateway(&self.index)
+    }
+
     pub fn knows_a_list(&self) -> bool {
         self.heard_ms > 0
     }
@@ -746,6 +752,7 @@ impl Board {
         self.is_not_there();
         self.leaves_what_its_doing();
         (self.link, self.is_away) = (Some(link), false);
+        self.has_heard_from_it = false;
         self.send_what_waits();
     }
 
@@ -782,6 +789,7 @@ impl Board {
             self.is_there();
         }
         self.has_the_list |= is_whole;
+        self.has_heard_from_it |= is_whole;
         self.heard_ms = now_ms();
         if is_whole {
             for number in std::mem::take(&mut self.unread_again) {

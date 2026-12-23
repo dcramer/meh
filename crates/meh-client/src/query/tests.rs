@@ -522,7 +522,9 @@ async fn what_a_button_answered_shows_at_once_and_is_right() {
     drop(shown.now());
     let before = bench.next();
     let merged = "merged".to_owned();
-    bench.store.shows_now(&file("a.rs"), merged, Who::CantSay);
+    bench
+        .store
+        .shows_now(&file("a.rs"), merged, Who::CantSay, &bench.index);
     for asked in before.asks {
         meh_testing::soon(asked).await;
     }
