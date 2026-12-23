@@ -77,8 +77,9 @@ Follow the steps in `docs/releasing.md`, with this in addition.
   out the tag. If the verifier itself needed a fix since, both use the same newer commit of `main`, and the report says so.
 - Run both at the same time. It takes about 10 minutes on the Mac and 20 on Linux, and the first time much longer, to make the VM images.
 - Keep the folder that was signed until the release is offered: GitHub deletes its copy after 14 days.
-- **Look at every picture** in `<folder>.verified`. The scripts know that a button is there and painted, not that it looks right.
-  Compare with [`DESIGN.md`](../../../DESIGN.md) if something seems off.
+- **Look through `<folder>.verified/pictures.html`.** It has each screen beside the last release's, what changed most first. The
+  scripts know that a button is there and painted, not that it looks right. Compare with [`DESIGN.md`](../../../DESIGN.md) if
+  something seems off.
 - Report what passed, failed and was blocked, with the pictures that matter, and what [can't be tried](#what-this-cant-try). If something
   failed or was blocked, say not to publish it. If the notes promise too much, or the VMs showed that something's missing, correct
   both the file on `main` and the draft's text: `verify` compares them.

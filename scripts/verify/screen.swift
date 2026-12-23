@@ -95,7 +95,15 @@ func letters(_ text: String) -> String {
     return String(text.lowercased().map { alike[$0] ?? $0 }.filter { $0.isLetter || $0.isNumber })
 }
 
+func tell(_ node: AXUIElement, _ name: String) {
+    guard let place = placed(node) else { fail("'\(name)' has no place") }
+    let dots = NSScreen.main?.backingScaleFactor ?? 1
+    print([place.minX, place.minY, place.width, place.height].map { String(Int($0 * dots)) }.joined(separator: " "))
+}
+
 guard AXIsProcessTrusted() else { fail("this may not look at other apps. The image has to allow it") }
+
+var around: AXUIElement?
 
 for step in CommandLine.arguments.dropFirst() {
     let parts = step.split(separator: ":", maxSplits: 1).map(String.init)
@@ -118,9 +126,12 @@ for step in CommandLine.arguments.dropFirst() {
         let said = AXUIElementPerformAction(its.node, kAXPressAction as CFString)
         guard said == .success else { fail("'\(name)' can't be clicked: \(said.rawValue)") }
     case "where":
-        guard let place = placed(named().node) else { fail("'\(name)' has no place") }
-        let dots = NSScreen.main?.backingScaleFactor ?? 1
-        print([place.minX, place.minY, place.width, place.height].map { String(Int($0 * dots)) }.joined(separator: " "))
+        let its = named()
+        around = its.window
+        tell(its.node, name)
+    case "window":
+        guard let its = around ?? windows().first else { fail("\(program) has no window") }
+        tell(its, "the window")
     case "read":
         var last = ""
         let end = Date().addingTimeInterval(limit)

@@ -6,6 +6,7 @@ import { KEPT } from './guests.mjs';
 import { macs } from './mac.mjs';
 import { HERE, isAsListed, read, sumOf, sumsIn, whatsWrong, write } from './record.mjs';
 import * as scenarios from './scenarios.mjs';
+import { triesPage } from './pictures.mjs';
 import { site } from './site.mjs';
 import { windows, windowsUpdate } from './windows.mjs';
 
@@ -30,11 +31,14 @@ if (!sums) throw new Error('only what was verified can be compared with the site
 if (!values.unsigned && !onlySite) isAsListed(release, sums);
 const previous = values.last || (values.previous ? basename(resolve(values.previous)) : (onlySite && before.previous) || null);
 const isSame = before?.commit === commit && before.previous === previous && JSON.stringify(before.sums) === JSON.stringify(sums);
-const record = { version, commit, previous, sums, checks: isSame ? before.checks : {}, seconds: (isSame && before.seconds) || {}, notTried: HERE.notTried };
+const record = { version, commit, previous, sums, checks: isSame ? before.checks : {}, seconds: (isSame && before.seconds) || {}, pictures: (isSame && before.pictures) || {}, notTried: HERE.notTried };
 const longestFirst = Object.keys(known).sort((one, other) => other.length - one.length);
 for (const old of readdirSync(report)) {
   const its = /\.(png|log)$/.test(old) && longestFirst.find((name) => old.startsWith(`${name}-`));
-  if (its && (!isSame || chosen.includes(its))) rmSync(join(report, old));
+  if (its && (!isSame || chosen.includes(its))) {
+    rmSync(join(report, old));
+    delete record.pictures[old];
+  }
 }
 for (const name of chosen) {
   record.checks[name] = [{ name: `All of ${name}`, outcome: 'unfinished' }];
@@ -83,6 +87,10 @@ const run = async (scenario) => {
       client: join(KEPT, 'client'),
       pictures: report,
       check,
+      drew: (file, its) => {
+        record.pictures[file] = its;
+        write(report, record);
+      },
       took: (what, seconds) => {
         record.seconds[scenario] = { ...record.seconds[scenario], [what]: seconds };
         write(report, record);
@@ -105,5 +113,5 @@ for (const scenario of chosen) await run(scenario);
 const toSign = values.unsigned ? record.checks.inspect.filter(({ outcome }) => outcome === 'not applicable') : [];
 const wrong = whatsWrong(record, chosen).filter((its) => !toSign.some(({ name }) => its === `inspect: ${name} (not applicable)`));
 const left = values.unsigned || values.channel === 'nightly' ? [] : whatsWrong(record, HERE.needed.filter((name) => !chosen.includes(name)));
-console.log(`\n${wrong.length ? `Not fine:\n${wrong.join('\n')}` : 'Everything that ran is fine.'}\n${left.length ? `\nStill open from before:\n${left.join('\n')}\n` : ''}\n\nNever tried here:\n${HERE.notTried.join('\n')}\n\n${report} has the pictures. Look at each`);
+console.log(`\n${wrong.length ? `Not fine:\n${wrong.join('\n')}` : 'Everything that ran is fine.'}\n${left.length ? `\nStill open from before:\n${left.join('\n')}\n` : ''}\n\nNever tried here:\n${HERE.notTried.join('\n')}\n\n${triesPage(report)}`);
 process.exitCode = wrong.length ? 1 : 0;

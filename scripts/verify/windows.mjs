@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { INSTALL, PATHS, isSo, refusesAWrongSignature, runs, showsAThread, showsApp, theAppUpdates, theGatewayUpdates } from './home.mjs';
+import { INSTALL, PATHS, darkZone, isSo, refusesAWrongSignature, runs, showsAThread, showsApp, theAppUpdates, theGatewayUpdates } from './home.mjs';
 import { Linux, isolated } from './linux.mjs';
 import { sumOf } from './record.mjs';
 
@@ -14,6 +14,7 @@ const SHORTCUT = '$env:APPDATA\\Microsoft\\Windows\\Start Menu\\Programs\\meh.ln
 const OPENS = `explorer.exe "${SHORTCUT}"; exit 0`;
 const SCREEN = readFileSync(join(import.meta.dirname, 'screen.ps1'));
 const LONGEST_SHOWN = 300;
+const ASKS_ABOUT_THE_NETWORK = 'Windows Security';
 const quoted = (text) => `'${text.replaceAll("'", "''")}'`;
 
 export class Windows extends Linux {
@@ -25,6 +26,8 @@ export class Windows extends Linux {
     const { guests } = this;
     guests.boot(guest, { image: 'windows', memory: '6G' });
     await this.isUp(guest);
+    this.pcRuns(guest, `tzutil /s '${darkZone().windows}'; exit $LASTEXITCODE`, { asSystem: true });
+    this.isDark(guest, Number(this.pcRuns(guest, '[TimeZoneInfo]::ClearCachedData(); (Get-Date).Hour')));
     await this.pcUntil(guest, "[IO.File]::WriteAllText('C:\\Windows\\System32\\drivers\\etc\\hosts', '10.1.1.2 meh.tools')", 'naming the release server', 20, { asSystem: true });
     this.pcRuns(guest, `
       [IO.File]::WriteAllBytes('C:\\verify\\screen.ps1', [Convert]::FromBase64String('${SCREEN.toString('base64')}'))
@@ -66,12 +69,12 @@ export class Windows extends Linux {
   async refusesTheFirewallQuestion(guest) {
     const inFront = () => this.screen(guest, 'front:');
     const comes = Date.now() + 15_000;
-    const isAsked = () => !['meh', ''].includes(inFront());
+    const isAsked = () => inFront() === ASKS_ABOUT_THE_NETWORK;
     while (!isAsked()) {
       if (Date.now() > comes) return;
       await sleep(500);
     }
-    this.picture(guest, '2-firewall');
+    await this.pictureOfTheSystem(guest, '2-firewall', () => isSo(isAsked(), `${ASKS_ABOUT_THE_NETWORK} isn't in front`));
     const goes = Date.now() + 20_000;
     while (isAsked()) {
       isSo(Date.now() < goes, `${inFront()} stays in front of the app`);
@@ -121,6 +124,7 @@ export class Windows extends Linux {
 
 async function household(home, release) {
   const { check } = home;
+  home.version = release.version;
   await home.add('desk');
   await home.addPc('pc');
   await isolated(home, 'desk');
@@ -135,8 +139,7 @@ async function household(home, release) {
     const to = '$env:USERPROFILE\\Downloads\\' + INSTALLER;
     home.pcRuns('pc', `curl.exe --ssl-no-revoke -fsS -o "${to}" https://meh.tools/releases/${release.version}/${INSTALLER}; if ($LASTEXITCODE) { exit $LASTEXITCODE }; explorer.exe "${to}"; exit 0`, { seconds: 120 });
     home.screen('pc', 'within:120', 'wait:Continue');
-    await home.isDrawn('pc', 'Continue');
-    home.picture('pc', '1-welcome');
+    await home.picture('pc', '1-welcome', 'Continue');
     home.isInstalled('pc', release);
   });
   await check('The app connects to a gateway on another computer', async () => {
@@ -147,7 +150,7 @@ async function household(home, release) {
     home.screen('pc', 'click:Continue', 'wait:Connect');
     await home.refusesTheFirewallQuestion('pc');
     home.screen('pc', 'click:Connect', "click:Can't get to it?", 'wait:Link or SSH name');
-    home.picture('pc', '3-connect');
+    await home.picture('pc', '3-connect', 'Link or SSH name');
     home.screen('pc', 'click:Link or SSH name', `paste:${link}`, 'press:{ENTER}');
     await home.leavesTheRest('pc', release);
     await home.becomes('desk', "the app doesn't say it's this release", (index) => showsApp(index, release));
@@ -163,7 +166,7 @@ const comesBack = (home, release, threads) => home.check('After a reboot the app
   for (const thread of threads) await home.answers('desk', thread, MORE);
   home.screen('pc', `wait:${MORE}`);
   await home.showsConversation('pc');
-  home.picture('pc', '8-rebooted');
+  await home.picture('pc', '8-rebooted', 'Settings', 'Message');
 });
 
 export async function windows(given) {

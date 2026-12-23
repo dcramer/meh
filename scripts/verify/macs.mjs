@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { closeSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { png } from '../look/png.mjs';
+import { Frame } from './frame.mjs';
 import { CERTIFY, KEPT, quoted, running } from './guests.mjs';
 
 export const IMAGE = 'meh-verify-mac';
@@ -54,13 +54,6 @@ export const removeLeftovers = () => {
     }
   }
   if (left.length) throw new Error(left.join('\n'));
-};
-
-const dotsIn = (bmp) => {
-  const [start, across, tall, bits] = [bmp.readUInt32LE(10), bmp.readInt32LE(18), bmp.readInt32LE(22), bmp.readUInt16LE(28)];
-  if (bits !== 32) throw new Error(`the picture has ${bits} bits for each dot, and this reads 32`);
-  const down = Math.abs(tall);
-  return { across, down, at: (x, y) => start + ((tall > 0 ? down - 1 - y : y) * across + x) * 4 };
 };
 
 export class Macs {
@@ -178,30 +171,7 @@ export class Macs {
   }
 
   screen(guest) {
-    return this.bytes(guest, 'screencapture -x -t bmp /tmp/shot.bmp && cat /tmp/shot.bmp');
-  }
-
-  png(screen) {
-    const { across, down, at } = dotsIn(screen);
-    const rows = Buffer.alloc(down * (1 + across * 3));
-    for (let y = 0, to = 0; y < down; y += 1) {
-      to += 1;
-      for (let x = 0; x < across; x += 1, to += 3) rows.writeUIntBE(screen.readUIntLE(at(x, y), 3), to, 3);
-    }
-    return png(across, down, rows);
-  }
-
-  colours(guest, [left, top, width, height]) {
-    const picture = this.screen(guest);
-    const { across, down, at } = dotsIn(picture);
-    const found = new Map();
-    for (let y = top; y < Math.min(top + height, down); y += 1) {
-      for (let x = left; x < Math.min(left + width, across); x += 1) {
-        const colour = picture.readUIntLE(at(x, y), 3).toString(16).padStart(6, '0');
-        found.set(colour, (found.get(colour) ?? 0) + 1);
-      }
-    }
-    return found;
+    return Frame.bmp(this.bytes(guest, 'screencapture -x -t bmp /tmp/shot.bmp && cat /tmp/shot.bmp'));
   }
 
   async stop() {

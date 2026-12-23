@@ -4,7 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { pretendAgent } from './agent.mjs';
 import { quoted } from './guests.mjs';
 import {
-  Home, INSTALL, REFUSED, installsByCommand, isSo, rebooted, refusesAWrongSignature, runs, setsUpByItself, showsAThread, theAppUpdates, theGatewayUpdates,
+  Home, INSTALL, REFUSED, darkZone, installsByCommand, isSo, rebooted, refusesAWrongSignature, runs, setsUpByItself, showsAThread, theAppUpdates, theGatewayUpdates,
 } from './home.mjs';
 import { Macs } from './macs.mjs';
 import { sumOf } from './record.mjs';
@@ -28,14 +28,15 @@ const COPY_WITH_FINDER = `osascript -e 'with timeout of 60 seconds' -e 'tell app
 const mehdOf = (release, chip) => ({ ...release, mehd: sumOf(join(release.folder, `mehd-darwin-${chip}`)) });
 
 class Mac extends Home {
-  constructor({ name, release, releases, client, pictures, check, took, chip = 'arm64' }) {
-    super({ name, release, pictures, check, project: `${HOME}/calc`, itself: 'Mac', guests: new Macs(name) });
+  constructor({ name, release, releases, client, pictures, check, drew, took, chip = 'arm64' }) {
+    super({ name, release, pictures, check, drew, project: `${HOME}/calc`, itself: 'Mac', guests: new Macs(name) });
     Object.assign(this, { releases, client, took, chip, disk: `meh-mac-${chip}.dmg` });
   }
 
   async add(guest, offered) {
     const { guests } = this;
     await guests.boot(guest);
+    this.isDark(guest, Number(guests.run(guest, `sudo ln -sf /usr/share/zoneinfo/${darkZone().unix} /etc/localtime && date +%H`)));
     guests.run(guest, `mkdir -p ~/releases/${offered} && echo nothing yet > ~/releases/${offered}/install`);
     await guests.serve(guest, offered);
     const { sets, brings } = pretendAgent();
@@ -197,18 +198,19 @@ async function installs(home, release) {
   await home.check('Gatekeeper lets the app open, and it draws', async () => {
     home.isNotarized('desk', '/Applications/meh.app', 'execute');
     home.open('desk');
-    home.dialog('desk', 'wait:“meh” is an app downloaded from the Internet');
-    home.picture('desk', '0-gatekeeper');
+    const asks = 'wait:“meh” is an app downloaded from the Internet';
+    home.dialog('desk', asks);
+    await home.pictureOfTheSystem('desk', '0-gatekeeper', () => home.dialog('desk', 'within:2', asks));
     home.dialog('desk', 'click:Open');
     home.screen('desk', 'wait:Continue');
-    await home.isDrawn('desk', 'Continue');
-    home.picture('desk', '1-welcome');
+    await home.picture('desk', '1-welcome', 'Continue');
     const chips = guests.run('desk', 'lipo -archs "$(ps -o comm= -p "$(pgrep -x meh-app)")"');
     isSo(chips === { arm64: 'arm64', x64: 'x86_64' }[home.chip], `it runs as ${chips}`);
   });
 }
 
 const household = async (home, release) => {
+  home.version = release.version;
   await home.add('desk', release.version);
   await isolated(home);
   await blocksABadApp(home);

@@ -29,6 +29,7 @@ export async function command(given) {
 
 async function household(home, release) {
   const { check } = home;
+  home.version = release.version;
   let threads;
   await Promise.all([home.add('desk'), home.add('atlas')]);
   await isolated(home, 'desk');
@@ -38,8 +39,7 @@ async function household(home, release) {
     isSo(said.includes('Open meh from your applications'), `it said: ${said}`);
     home.open('desk');
     home.screen('desk', 'wait:Continue');
-    await home.isDrawn('desk', 'Continue');
-    home.picture('desk', '1-welcome');
+    await home.picture('desk', '1-welcome', 'Continue');
   });
   await setsUpByItself(home, release);
   threads = [await showsAThread(home)];
@@ -50,7 +50,7 @@ async function household(home, release) {
     await home.becomes('desk', "atlas didn't join with the mehd that the app carries", (index) => runs(index, 'atlas', release));
     home.guests.internet('down', '');
     home.screen('desk', 'wait:atlas');
-    home.picture('desk', '5-devices');
+    await home.picture('desk', '5-devices', 'atlas joined');
     const thread = await home.start('desk', 'atlas');
     await home.finishes('desk', thread);
     threads.push(thread);

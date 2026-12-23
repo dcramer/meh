@@ -100,6 +100,8 @@ for step in sys.argv[1:]:
         x, y, width, height = place(node)
         left, top, _, _ = window()
         print(left + x, top + y, width, height)
+    elif does == "window":
+        print(*window())
     elif does == "copied":
         clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
         print(until(clipboard.wait_for_text, "nothing was copied"))

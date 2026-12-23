@@ -3,7 +3,7 @@ Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.For
 Add-Type -Namespace Win -Name Mouse -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr window, System.Text.StringBuilder text, int most);
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern void mouse_event(uint does, uint x, uint y, uint data, UIntPtr extra);
 '@
@@ -11,10 +11,15 @@ Add-Type -Namespace Win -Name Mouse -MemberDefinition @'
 $auto = [Windows.Automation.AutomationElement]
 $limit = 30
 
-function Get-Shown {
+function Get-Window {
   $handle = Get-Process meh -ErrorAction SilentlyContinue | ForEach-Object { $_.MainWindowHandle } | Where-Object { $_ -ne [IntPtr]::Zero } | Select-Object -First 1
   if (-not $handle) { return }
-  $window = $auto::FromHandle($handle)
+  $auto::FromHandle($handle)
+}
+
+function Get-Shown {
+  $window = Get-Window
+  if (-not $window) { return }
   $seen = New-Object Windows.Automation.PropertyCondition $auto::IsOffscreenProperty, $false
   foreach ($one in $window.FindAll('Descendants', $seen)) {
     if ($one.Current.Name) { $one }
@@ -49,9 +54,13 @@ foreach ($step in $args) {
   switch ($does) {
     'see' { Get-Shown | ForEach-Object { "$($_.Current.ControlType.ProgrammaticName -replace 'ControlType\.') '$($_.Current.Name)'" } }
     'front' {
-      $id = 0
-      [void][Win.Mouse]::GetWindowThreadProcessId([Win.Mouse]::GetForegroundWindow(), [ref]$id)
-      if ($id) { (Get-Process -Id $id).Name }
+      $title = New-Object Text.StringBuilder 300
+      [void][Win.Mouse]::GetWindowText([Win.Mouse]::GetForegroundWindow(), $title, $title.Capacity)
+      "$title"
+    }
+    'window' {
+      $place = (Get-Window).Current.BoundingRectangle
+      "$([int]$place.X) $([int]$place.Y) $([int]$place.Width) $([int]$place.Height)"
     }
     'within' { $limit = [int]$name }
     'wait' { [void](Wait-Until { Find-Named $name } "'$name' never came") }

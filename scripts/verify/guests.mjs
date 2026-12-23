@@ -3,6 +3,7 @@ import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { Frame } from './frame.mjs';
 
 const IMAGE = 'meh-verify';
 const MOST_SECONDS = 3600;
@@ -155,27 +156,8 @@ export class Guests {
   }
 
   screen(guest) {
-    this.qmp(guest, { execute: 'screendump', arguments: { filename: `/tmp/run/${guest}.png`, format: 'png' } });
-    return docker(['exec', this.name, 'cat', `/tmp/run/${guest}.png`], { encoding: 'buffer' });
-  }
-
-  png(screen) {
-    return screen;
-  }
-
-  colours(guest, [left, top, width, height]) {
     this.qmp(guest, { execute: 'screendump', arguments: { filename: `/tmp/run/${guest}.ppm`, format: 'ppm' } });
-    const picture = docker(['exec', this.name, 'cat', `/tmp/run/${guest}.ppm`], { encoding: 'buffer' });
-    const [header, across] = picture.toString('latin1', 0, 40).match(/^P6\s+(\d+)\s+\d+\s+255\s/);
-    const found = new Map();
-    for (let y = top; y < top + height; y += 1) {
-      for (let x = left; x < left + width; x += 1) {
-        const at = header.length + (y * Number(across) + x) * 3;
-        const colour = picture.toString('hex', at, at + 3);
-        found.set(colour, (found.get(colour) ?? 0) + 1);
-      }
-    }
-    return found;
+    return Frame.ppm(docker(['exec', this.name, 'cat', `/tmp/run/${guest}.ppm`], { encoding: 'buffer' }));
   }
 
   end() {

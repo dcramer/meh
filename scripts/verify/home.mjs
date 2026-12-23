@@ -4,7 +4,12 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 export const WALLPAPER = 'ff00ff';
 const COLOURS_IN_TEXT = 8;
-const LOOKS_UNTIL_STILL = 5;
+const SECONDS_FOR_A_PICTURE = 15;
+const LOOKS_OF_A_BLINK = 2;
+const EDGE = 24;
+const [EVENING, MORNING] = [20, 6];
+const STARTS_AT = EVENING + 1;
+const ZONES = [{ unix: 'Etc/UTC', windows: 'UTC' }, { unix: 'Etc/GMT+8', windows: 'UTC-08' }, { unix: 'Etc/GMT-8', windows: 'Singapore Standard Time' }];
 const MOST_OF_A_LOG = 1_000_000;
 export const PATHS = 'export PATH=$HOME/.local/bin:$PATH';
 
@@ -12,10 +17,21 @@ export const isSo = (claim, otherwise) => {
   if (!claim) throw new Error(otherwise);
 };
 
-const onceStill = (looks) => {
-  let [before, now] = [null, looks()];
-  for (let more = LOOKS_UNTIL_STILL; more > 0 && !before?.equals(now); more -= 1) [before, now] = [now, looks()];
-  return now;
+export const darkZone = (now = new Date()) => ZONES[Math.floor(((now.getUTCHours() - STARTS_AT + 24) % 24) / 8)];
+
+const wallpaper = Number.parseInt(WALLPAPER, 16);
+const whyNotDrawn = (frame, place) => {
+  const colours = frame.colours(place);
+  if (!colours.has(wallpaper) && colours.size >= COLOURS_IN_TEXT) return '';
+  return `isn't drawn: ${colours.size} colours${colours.has(wallpaper) ? ', and one is the wallpaper' : ''}`;
+};
+const within = ([left, top, width, height]) => [left + EDGE, top + EDGE, width - 2 * EDGE, height - 2 * EDGE];
+const whatsNotDrawn = (frame, window, places, shows) => {
+  const inside = window && frame.colours(within(window));
+  if (inside?.size === 0) return `its window is only ${window.slice(2).join(' by ')}`;
+  if (inside?.has(wallpaper)) return 'the wallpaper shows through the window';
+  const missing = shows.map((name, index) => [name, whyNotDrawn(frame, places[index])]).filter(([, why]) => why);
+  return missing.map(([name, why]) => `${name} ${why}`).join(', ');
 };
 
 export const devicesIn = (index) => Object.entries(index.workers).map(([id, worker]) => ({
@@ -39,14 +55,14 @@ export const INSTALL = 'curl -fsSL https://meh.tools/install | sh';
 export const REFUSED = [6, 7, 28];
 
 export class Home {
-  constructor({ name, project, itself, guests, pictures, check, release, at = 'desk' }) {
-    Object.assign(this, { name, project, itself, guests, pictures, at, tested: release.version });
+  constructor({ name, project, itself, guests, pictures, check, drew, release, at = 'desk' }) {
+    Object.assign(this, { name, project, itself, guests, pictures, drew, at, tested: release.version });
     this.check = (what, does) => check(what, async () => {
       try {
         await does();
       } catch (error) {
         try {
-          for (const guest of guests.names()) this.picture(guest, `failed-${guest}`, { atOnce: true });
+          for (const guest of guests.names()) this.keeps(guests.screen(guest), `failed-${guest}`);
           for (const guest of this.devices()) this.keepsLog(guest);
         } catch (unseen) {
           error.message += `\nIt couldn't all be kept: ${unseen.message}`;
@@ -64,9 +80,50 @@ export class Home {
     return this.run(guest, `if [ -e ${path} ]; then echo yes; else echo no; fi`) === 'yes';
   }
 
-  picture(guest, name, { atOnce = false } = {}) {
-    const looks = () => this.guests.screen(guest);
-    writeFileSync(join(this.pictures, `${this.name}-${name}.png`), this.guests.png(atOnce ? looks() : onceStill(looks)));
+  keeps(frame, name) {
+    writeFileSync(join(this.pictures, `${this.name}-${name}.png`), frame.png());
+  }
+
+  picture(guest, name, ...shows) {
+    return this.takes(guest, name, () => {
+      const said = this.screen(guest, 'within:2', ...shows.map((one) => `where:${one}`), 'window');
+      const places = said.split('\n').map((line) => line.trim().split(' ').map(Number));
+      return { window: places.pop(), places };
+    }, shows);
+  }
+
+  pictureOfTheSystem(guest, name, isThere) {
+    return this.takes(guest, name, () => {
+      isThere();
+      return { places: [] };
+    });
+  }
+
+  async takes(guest, name, looks, shows = []) {
+    const end = Date.now() + SECONDS_FOR_A_PICTURE * 1000;
+    let seen = [];
+    for (;;) {
+      const isOver = Date.now() > end;
+      seen = [this.guests.screen(guest), ...seen].slice(0, LOOKS_OF_A_BLINK + 1);
+      const [last, ...before] = seen;
+      if (isOver || before.some((one) => one.is(last))) {
+        let wrong;
+        try {
+          const { window, places } = looks();
+          const frame = this.guests.screen(guest);
+          wrong = isOver || seen.some((one) => one.is(frame)) ? whatsNotDrawn(frame, window, places, shows) : 'it still changes';
+          if (!wrong) {
+            this.keeps(frame, name);
+            this.drew(`${this.name}-${name}.png`, { scenario: this.name, step: name, version: this.version, window });
+            return;
+          }
+        } catch (error) {
+          wrong = error.message;
+        }
+        isSo(!isOver, `the picture ${name} isn't right: ${wrong}`);
+      }
+      await sleep(300);
+    }
   }
 
   keepsLog(guest) {
@@ -81,9 +138,9 @@ export class Home {
   async isDrawn(guest, name, place = this.where(guest, name)) {
     const end = Date.now() + 10_000;
     for (;;) {
-      const colours = this.guests.colours(guest, place);
-      if (!colours.has(WALLPAPER) && colours.size >= COLOURS_IN_TEXT) return;
-      isSo(Date.now() < end, `${name} isn't drawn: ${colours.size} colours${colours.has(WALLPAPER) ? ', and one is the wallpaper' : ''}`);
+      const why = whyNotDrawn(this.guests.screen(guest), place);
+      if (!why) return;
+      isSo(Date.now() < end, `${name} ${why}`);
       await sleep(500);
     }
   }
@@ -143,7 +200,7 @@ export class Home {
     const offersExtensions = release.version === this.tested || this.shows(guest, 'Continue', 10);
     if (offersExtensions) {
       this.screen(guest, 'wait:Continue');
-      this.picture(guest, '3b-extensions');
+      await this.picture(guest, '3b-extensions', 'Continue');
       this.screen(guest, 'click:Continue');
     }
     this.screen(guest, 'wait:Settings');
@@ -165,10 +222,14 @@ export class Home {
     await this.isDrawn(guest, 'the conversation', [left, top, width, bottom - 40 - top]);
   }
 
-  async showsThread(guest, said) {
+  async showsThread(guest, said, name) {
     this.showsWhatWasSaid(guest, said);
     await this.showsConversation(guest);
-    await this.isDrawn(guest, 'Settings');
+    await this.picture(guest, name, 'Settings', 'Message');
+  }
+
+  isDark(guest, hour) {
+    isSo(hour >= EVENING || hour < MORNING, `it's ${hour} o'clock on ${guest}, so the app shows a sun`);
   }
 
   setsUp(guest) {
@@ -265,9 +326,9 @@ export async function setsUpByItself(home, release) {
     isSo(!home.isThere('desk', '~/.local/bin/mehd'), 'there was a mehd before');
     home.screen('desk', 'click:Continue', `click:No, set up this ${home.itself}`, `wait:Set up this ${home.itself}`);
     home.answersTheSystem('desk');
-    home.picture('desk', '2-where');
+    await home.picture('desk', '2-where', `Set up this ${home.itself}`);
     await home.setsUp('desk');
-    home.picture('desk', '3-project');
+    await home.picture('desk', '3-project', "I'll do this later");
     await home.leavesTheRest('desk', release);
     home.pair('desk');
     await home.becomes('desk', "it doesn't run the release's mehd", (index) => runs(index, 'desk', release));
@@ -282,8 +343,7 @@ export async function showsAThread(home) {
     thread = await home.start('desk', 'desk');
     const said = await home.finishes('desk', thread);
     home.screen(at, 'click:Quick');
-    await home.showsThread(at, said);
-    home.picture(at, '4-thread');
+    await home.showsThread(at, said, '4-thread');
   });
   return thread;
 }
@@ -306,7 +366,7 @@ export async function refusesAWrongSignature(home, release, previous) {
     home.screen(at, 'click:Settings', 'click:Devices');
     const before = home.runsAs(at);
     await home.withoutQuestions(at, () => isSo(/['"]Try again['"]/.test(home.screen(at, 'see')), "it doesn't say that it couldn't update"), 60);
-    home.picture(at, '5b-refused');
+    await home.picture(at, '5b-refused', 'Try again');
     const taken = guests.asked().filter(({ path }) => path.startsWith(`/releases/${release.version}/meh-`));
     isSo(!taken.length, `it fetched ${taken.map(({ path }) => path).join(', ')} anyway`);
     isSo(before && home.runsAs(at) === before, 'the app started again');
@@ -339,7 +399,7 @@ export async function theAppUpdates(home, release, thread) {
     home.open(at);
     home.screen(at, 'click:Settings', 'click:Devices');
     await home.withoutQuestions(at, () => home.screen(at, 'within:3', 'wait:Restart to update'), 90);
-    home.picture(at, '6-update');
+    await home.picture(at, '6-update', 'Restart to update');
     const before = home.runsAs(at);
     isSo(before, "the app doesn't run");
     home.screen(at, 'click:Restart to update');
@@ -348,8 +408,8 @@ export async function theAppUpdates(home, release, thread) {
       isSo(now && now !== before, "the app didn't open again");
     }, 120);
     await home.withoutQuestions(at, () => home.screen(at, 'within:3', 'wait:Settings'), 30);
-    await home.showsThread(at, said);
-    home.picture(at, '7-updated');
+    home.version = release.version;
+    await home.showsThread(at, said, '7-updated');
     await home.becomes('desk', "the app isn't the new one", (index) => showsApp(index, release));
   });
 }

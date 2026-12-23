@@ -79,7 +79,8 @@ fi
 
 if [ "$step" = ready ]; then
   is_verified "$version" || fail "so don't publish $version yet"
-  echo "$version is verified. Look at every picture in $to.verified before you publish it"
+  echo "$version is verified"
+  node scripts/verify/pictures.mjs "$to.verified"
   exit 0
 fi
 

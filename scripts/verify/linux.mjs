@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pretendAgent, tar } from './agent.mjs';
 import { Guests } from './guests.mjs';
-import { Home, REFUSED, WALLPAPER, isSo } from './home.mjs';
+import { Home, REFUSED, WALLPAPER, darkZone, isSo } from './home.mjs';
 
 const here = import.meta.dirname;
 const ON_SCREEN = 'export $(systemctl --user show-environment | grep -E "^(DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS)=") GDK_BACKEND=x11';
@@ -17,6 +17,7 @@ export class Linux extends Home {
     this.guests.boot(guest);
     await this.guests.finds(guest, 90);
     await this.guests.until(guest, 'pgrep -x gnome-shell', 'its desktop', 90);
+    this.isDark(guest, Number(this.guests.run(guest, `sudo timedatectl set-timezone ${darkZone().unix} && date +%H`)));
     const certificate = this.guests.inside('cat', '/tmp/state/ca.pem');
     this.guests.run(guest, `sudo hostnamectl set-hostname ${guest} && sudo tee /usr/local/share/ca-certificates/verify.crt > /dev/null &&
       sudo update-ca-certificates > /dev/null 2>&1 && echo "10.1.1.2 meh.tools

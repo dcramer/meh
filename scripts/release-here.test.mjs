@@ -59,7 +59,8 @@ before(async () => {
   built = join(folder, 'built');
   for (const each of ['bin', 'repo/scripts', 'built']) await mkdir(join(folder, each), { recursive: true });
   for (const name of SCRIPTS) await cp(resolve(import.meta.dirname, `${name}.sh`), join(repo, `scripts/${name}.sh`));
-  for (const name of ['record.mjs', 'may-offer.mjs', 'site.mjs', 'previous.sh']) await cp(resolve(import.meta.dirname, 'verify', name), join(repo, 'scripts/verify', name));
+  for (const name of ['record.mjs', 'may-offer.mjs', 'site.mjs', 'previous.sh', 'pictures.mjs', 'frame.mjs']) await cp(resolve(import.meta.dirname, 'verify', name), join(repo, 'scripts/verify', name));
+  await cp(resolve(import.meta.dirname, 'look/png.mjs'), join(repo, 'scripts/look/png.mjs'));
   await cp(resolve(import.meta.dirname, '../web/site/package.json'), join(repo, 'web/site/package.json'));
   await cp(resolve(import.meta.dirname, 'release-image'), join(repo, 'scripts/release-image'), { recursive: true });
   for (const name of ['.node-version', 'agents/node.sums', 'rust-toolchain.toml']) await cp(resolve(import.meta.dirname, '..', name), join(repo, name));
