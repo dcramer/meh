@@ -192,6 +192,20 @@ impl Web {
         self.lost.load(Ordering::Relaxed)
     }
 
+    pub fn has_a_session(&self) -> bool {
+        self.session.lock().unwrap().is_some()
+    }
+
+    pub async fn end(&self, headers: HeaderMap) {
+        if !self.has_a_session() || self.is_lost() {
+            return;
+        }
+        let ends = self.http.delete(&self.url).headers(headers);
+        if let Ok((ends, _)) = self.let_in(ends) {
+            let _ = ends.timeout(STOPPING).send().await;
+        }
+    }
+
     pub fn use_token(&self, token: Option<Token>) {
         *self.token.lock().unwrap() = token;
     }
@@ -229,13 +243,20 @@ impl Web {
         headers: HeaderMap,
         message: &Value,
     ) -> Result<(RequestBuilder, Option<Token>), Refusal> {
-        let mut request = self
+        let request = self
             .http
             .post(&self.url)
             .headers(headers)
             .header(CONTENT_TYPE, "application/json")
             .header(ACCEPT, "application/json, text/event-stream")
             .body(message.to_string());
+        self.let_in(request)
+    }
+
+    fn let_in(
+        &self,
+        mut request: RequestBuilder,
+    ) -> Result<(RequestBuilder, Option<Token>), Refusal> {
         let token = self.token.lock().unwrap().clone();
         if let Some(token) = &token {
             let said = HeaderValue::try_from(token.header());

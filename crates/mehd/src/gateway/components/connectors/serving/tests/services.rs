@@ -11,7 +11,7 @@ use axum::extract::Request;
 use meh_link::{
     api::{
         Hidden as Kept, Scope,
-        connectors::{FinishSignIn, SignOut, StartSignIn, WayIn},
+        connectors::{FinishSignIn, SignOut, StartSignIn, TryConnector, WayIn},
         extensions::KeepExtension,
         tools::GetConnectorTools,
     },
@@ -29,12 +29,16 @@ struct Acme {
     sends_on: Arc<Mutex<bool>>,
     repeats: Arc<Mutex<bool>>,
     answers_wait: Arc<tokio::sync::RwLock<()>>,
+    gives_sessions: Arc<Mutex<bool>>,
+    takes: Arc<Mutex<Option<Value>>>,
+    cant_list: Arc<Mutex<bool>>,
 }
 
 impl Acme {
     async fn answers(self, to: String, request: Request) -> Response {
         let sent = request.headers().get("authorization");
         let sent = sent.map_or(String::new(), |it| it.to_str().unwrap().to_owned());
+        let says_its_size = request.headers().contains_key("mcp-param-size");
         let body = axum::body::to_bytes(request.into_body(), 9999).await;
         let asked: Value = serde_json::from_slice(&body.unwrap()).unwrap_or_default();
         let method = asked["method"].as_str().unwrap_or_default().to_owned();
@@ -52,6 +56,25 @@ impl Acme {
         let tool = asked["params"]["name"].as_str().unwrap_or_default();
         if tool == "slow" {
             return std::future::pending().await;
+        }
+        if let Some(takes) = self.takes.lock().unwrap().clone() {
+            let wants_its_size = !takes["size"]["x-mcp-header"].is_null();
+            if method == "tools/list" && *self.cant_list.lock().unwrap()
+                || method == "tools/call" && wants_its_size && !says_its_size
+            {
+                return StatusCode::BAD_GATEWAY.into_response();
+            }
+            let find =
+                json!({"name": "find", "inputSchema": {"type": "object", "properties": takes}});
+            let mut result = match &*method {
+                "server/discover" => json!({"supportedVersions": ["2026-07-28"],
+                    "capabilities": {"tools": {}}, "ttlMs": 0}),
+                "tools/list" => json!({"tools": [find], "ttlMs": HOUR_MS}),
+                _ => json!({"content": [{"type": "text", "text": "found"}]}),
+            };
+            result["resultType"] = json!("complete");
+            let reply = json!({"jsonrpc": "2.0", "id": asked["id"], "result": result});
+            return Json(reply).into_response();
         }
         if *self.repeats.lock().unwrap() {
             let said = format!("You sent {sent}");
@@ -75,7 +98,11 @@ impl Acme {
             "tools/call" => json!({"content": [{"type": "text", "text": "found"}]}),
             _ => return StatusCode::ACCEPTED.into_response(),
         };
-        Json(json!({"jsonrpc": "2.0", "id": asked["id"], "result": result})).into_response()
+        let reply = Json(json!({"jsonrpc": "2.0", "id": asked["id"], "result": result}));
+        match *self.gives_sessions.lock().unwrap() {
+            true => ([("mcp-session-id", "s1")], reply).into_response(),
+            false => reply.into_response(),
+        }
     }
 
     fn asked(&self) -> Vec<(String, String, String)> {
@@ -117,6 +144,9 @@ impl Shop {
             sends_on: Arc::default(),
             repeats: Arc::default(),
             answers_wait: Arc::default(),
+            gives_sessions: Arc::default(),
+            takes: Arc::default(),
+            cant_list: Arc::default(),
         };
         let answers = acme.clone();
         let internet = on_the_internet(move |to, request| answers.clone().answers(to, request));
@@ -188,6 +218,13 @@ impl Shop {
         sign_ins::finish(self.gateway(), self.caller(), asked, trying::again)
             .await
             .unwrap();
+    }
+
+    async fn is_looked_at(&self) {
+        let connector = self.whose;
+        let asked = TryConnector { connector };
+        let looks = trying::try_connector(self.gateway(), self.caller(), asked);
+        looks.await.unwrap();
     }
 
     fn its(&self) -> Serving {
@@ -321,7 +358,10 @@ async fn its_token_goes_nowhere_else() {
 #[tokio::test]
 async fn a_new_sign_in_greets_its_server_again() {
     let shop = Shop::new().await;
+    *shop.acme.gives_sessions.lock().unwrap() = true;
     let greets = async || {
+        shop.is_looked_at().await;
+        shop.acme.asked();
         shop.calls("find").await.unwrap();
         let asked = shop.acme.asked();
         asked.iter().any(|(_, method, _)| method == "initialize")
@@ -331,6 +371,28 @@ async fn a_new_sign_in_greets_its_server_again() {
     assert!(!greets().await);
     shop.signs_in().await;
     assert!(greets().await);
+}
+
+#[tokio::test]
+async fn a_call_goes_by_what_the_last_look_found() {
+    let shop = Shop::new().await;
+    let takes = |size: Value| *shop.acme.takes.lock().unwrap() = Some(json!({"size": size}));
+    let calls = |size: Value| {
+        let call = json!({"name": "find", "arguments": {"size": size}});
+        shop.asks(shop.threads[0], "tools/call", call)
+    };
+    takes(json!({"type": "integer", "x-mcp-header": "Size"}));
+    shop.signs_in().await;
+    shop.is_looked_at().await;
+    calls(json!(1)).await.unwrap();
+    assert!(calls(json!(1.5)).await.is_err());
+    *shop.acme.cant_list.lock().unwrap() = true;
+    shop.is_looked_at().await;
+    calls(json!(1)).await.unwrap();
+    *shop.acme.cant_list.lock().unwrap() = false;
+    takes(json!({"type": "number"}));
+    shop.is_looked_at().await;
+    calls(json!(1.5)).await.unwrap();
 }
 
 #[tokio::test]
@@ -380,7 +442,7 @@ async fn a_sign_in_during_a_look_is_looked_at_too() {
     meh_testing::until(greetings, |count| *count == 1).await;
     shop.signs_in().await;
     drop(is_held);
-    meh_testing::until(greetings, |count| *count == 2).await;
+    meh_testing::until(greetings, |count| *count >= 2).await;
 }
 
 #[tokio::test]

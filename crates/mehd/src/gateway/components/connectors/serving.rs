@@ -88,6 +88,18 @@ struct Connected {
     client: Arc<Client>,
 }
 
+struct EndsIfLeft(Option<Connected>);
+
+impl Drop for EndsIfLeft {
+    fn drop(&mut self) {
+        if let Some(left) = self.0.take()
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            runtime.spawn(async move { left.client.end().await });
+        }
+    }
+}
+
 struct Service {
     over: watch::Sender<bool>,
     calls: Semaphore,
@@ -270,12 +282,11 @@ async fn finds_its_sign_in(gateway: &Gateway, id: ConnectorId) {
 }
 
 fn knows(gateway: &Gateway, serving: &Serving, change: impl FnOnce(&mut Known)) {
-    let key = serving.key();
     gateway.with(|core| {
         let before = {
             let view = core.view();
             let known = &view.mine::<State>().services.known;
-            known.get(&key).cloned()
+            known.get(&serving.key()).cloned()
         };
         let mut now = before.clone().unwrap_or_default();
         change(&mut now);
@@ -283,20 +294,26 @@ fn knows(gateway: &Gateway, serving: &Serving, change: impl FnOnce(&mut Known)) 
             return;
         }
         let saved = core.save(While::ItsTheGateway, Keep::Soon, |step| {
-            let its = serving.whose().and_then(|id| of(step.settings(), id));
-            if its.is_none_or(|its| its.key() != key) {
-                return Ok(());
-            }
-            let has_learned = before.and_then(|it| it.learned) != now.learned;
-            store::put_service(step.tx(), &key, &now, has_learned)?;
-            step.change(move |state: &mut State| drop(state.services.known.insert(key, now)));
-            Ok(())
+            now_known(step, serving, now)
         });
         if let Err(error) = saved {
             meh_telemetry::report!(error, "couldn't save how a connector did");
         }
         show_each(&mut core.view());
     });
+}
+
+fn now_known(step: &mut Step, serving: &Serving, now: Known) -> Result<()> {
+    let key = serving.key();
+    let its = serving.whose().and_then(|id| of(step.settings(), id));
+    if its.is_none_or(|its| its.key() != key) {
+        return Ok(());
+    }
+    let before = step.mine::<State>().services.known.get(&key);
+    let has_learned = before.and_then(|it| it.learned.as_ref()) != now.learned.as_ref();
+    store::put_service(step.tx(), &key, &now, has_learned)?;
+    step.change(move |state: &mut State| drop(state.services.known.insert(key, now)));
+    Ok(())
 }
 
 fn serving_in(settings: &Settings, project: ProjectId) -> Vec<Serving> {
@@ -358,22 +375,48 @@ impl<'a> Reached<'a> {
 
     async fn client(&self) -> std::result::Result<Arc<Client>, Refusal> {
         let mut held = self.service.client.lock().await;
-        let whose = self.serving.whose().filter(|_| self.serving.signs_in());
-        let ((secrets, token), sign_in, hears) = self.gateway.with(|core| {
-            let view = core.view();
-            let sign_in = whose.and_then(|whose| sign_ins::signed_in_ms(view.secrets(), whose));
-            let hears = whose.and_then(|whose| sign_ins::hears(&view, whose));
-            Ok::<_, Refusal>((secrets_of(&view, &self.serving)?, sign_in, hears))
-        })?;
+        let (secrets, sign_in) = self.lets_in()?;
         if let Some(was) = held.as_ref()
-            && was.secrets == secrets
+            && was.secrets == secrets.0
             && was.sign_in == sign_in
             && !was.client.is_closed()
         {
-            was.client.use_token(token);
+            was.client.use_token(secrets.1);
             return Ok(was.client.clone());
         }
         *held = None;
+        let connected = self.greets(secrets, sign_in).await?;
+        Ok(held.insert(connected).client.clone())
+    }
+
+    fn keeps_unless_one_has_a_session(&self, looked_with: &mut EndsIfLeft) {
+        if let Ok(mut held) = self.service.client.try_lock() {
+            let has_a_session = |held: &Connected| held.client.has_a_session();
+            if !held.as_ref().is_some_and(has_a_session) {
+                *held = looked_with.0.take();
+            }
+        }
+    }
+
+    fn lets_in(&self) -> std::result::Result<(Secrets, Option<u64>), Refusal> {
+        let whose = self.serving.whose().filter(|_| self.serving.signs_in());
+        self.gateway.with(|core| {
+            let view = core.view();
+            let sign_in = whose.and_then(|whose| sign_ins::signed_in_ms(view.secrets(), whose));
+            Ok((secrets_of(&view, &self.serving)?, sign_in))
+        })
+    }
+
+    async fn greets(
+        &self,
+        (secrets, token): Secrets,
+        sign_in: Option<u64>,
+    ) -> std::result::Result<Connected, Refusal> {
+        let whose = self.serving.whose().filter(|_| self.serving.signs_in());
+        let hears = whose.and_then(|whose| {
+            self.gateway
+                .with(|core| sign_ins::hears(&core.view(), whose))
+        });
         let McpServer::Http { url, .. } = &self.serving.server else {
             return Err(NOT_THERE.into());
         };
@@ -401,16 +444,11 @@ impl<'a> Reached<'a> {
             let spoke = Spoke::now(client.era());
             knows(&self.gateway, &self.serving, |its| its.spoke = Some(spoke));
         }
-        *held = Some(Connected {
+        Ok(Connected {
             secrets,
             sign_in,
-            client: client.clone(),
-        });
-        Ok(client)
-    }
-
-    async fn greets_anew(&self) {
-        *self.service.client.lock().await = None;
+            client,
+        })
     }
 
     fn is_let_in(&self) {
@@ -482,19 +520,12 @@ impl<'a> Reached<'a> {
         }
         let before = known.as_deref();
         let lists = async {
-            let client = self.client().await?;
-            let listed = client.list_tools().await;
-            let mut listed = self.heard(listed)?;
-            let addresses = self.addresses(also);
-            if skills::are_served(client.hello()) && !addresses.is_empty() {
-                let had = before.map(Learned::found_skills).unwrap_or_default();
-                let mut its = skills::LookUps::of(&addresses, listed.skills, had);
-                while let Some(uri) = its.asks() {
-                    let answer = client.request(skills::GET, json!({"uri": uri}));
-                    its.hears(&uri, answer).await;
-                }
-                listed.skills = Some(its.found());
-            }
+            let (secrets, sign_in) = self.lets_in()?;
+            let connected = self.greets(secrets, sign_in).await?;
+            let client = connected.client.clone();
+            let mut looks_with = EndsIfLeft(Some(connected));
+            let listed = self.lists(&client, before, also).await?;
+            self.keeps_unless_one_has_a_session(&mut looks_with);
             Ok((client, listed))
         };
         let took_too_long = |_| self.heard(Err(Refusal::took_too_long(String::new())));
@@ -504,25 +535,49 @@ impl<'a> Reached<'a> {
         Ok(self.learns(client.hello(), listed, before))
     }
 
+    async fn lists(
+        &self,
+        client: &Client,
+        before: Option<&Learned>,
+        also: Option<&str>,
+    ) -> std::result::Result<Listed, Refusal> {
+        let mut listed = self.heard(client.list_tools().await)?;
+        let addresses = self.addresses(also);
+        if skills::are_served(client.hello()) && !addresses.is_empty() {
+            let had = before.map(Learned::found_skills).unwrap_or_default();
+            let mut its = skills::LookUps::of(&addresses, listed.skills, had);
+            while let Some(uri) = its.asks() {
+                let answer = client.request(skills::GET, json!({"uri": uri}));
+                its.hears(&uri, answer).await;
+            }
+            listed.skills = Some(its.found());
+        }
+        Ok(listed)
+    }
+
     fn learns(&self, hello: &Value, listed: Listed, before: Option<&Learned>) -> Arc<Learned> {
         let learned = Arc::new(Learned::new(&self.serving, hello, listed, before));
         let described = Described::of(&learned, &self.hidden()).is;
         let mark = self.serving.server.mark();
-        let saved = self.gateway.with(|core| {
-            core.save(While::ItsTheGateway, Keep::Soon, |step| {
+        self.gateway.with(|core| {
+            let saved = core.save(While::ItsTheGateway, Keep::Soon, |step| {
                 match self.serving.source {
-                    Source::Connector(id) => tools_described(step, id, mark, &described),
-                    Source::Service { id, .. } => super::skills::learn(step, id.into(), &described),
-                    Source::Extension { .. } => Ok(()),
+                    Source::Connector(id) => tools_described(step, id, mark, &described)?,
+                    Source::Service { id, .. } => {
+                        super::skills::learn(step, id.into(), &described)?;
+                    }
+                    Source::Extension { .. } => {}
                 }
-            })
-        });
-        if let Err(error) = saved {
-            tracing::warn!("exception.message" = %error, "couldn't keep what a connector's tools do");
-        }
-        knows(&self.gateway, &self.serving, |its| {
-            its.learned = Some(learned.clone());
-            its.tried = Tried::listed(now_ms());
+                let known = &step.mine::<State>().services.known;
+                let mut now = known.get(&self.serving.key()).cloned().unwrap_or_default();
+                now.learned = Some(learned.clone());
+                now.tried = Tried::listed(now_ms());
+                now_known(step, &self.serving, now)
+            });
+            if let Err(error) = saved {
+                tracing::warn!("exception.message" = %error, "couldn't keep what a connector has");
+            }
+            show_each(&mut core.view());
         });
         learned
     }
@@ -632,7 +687,6 @@ pub(super) async fn look_again(gateway: &Gateway, whose: Whose) -> Result<()> {
     let looks = async {
         for _ in 0..MOST_LOOKS {
             let reached = Reached::with(gateway, &finds).await?;
-            reached.greets_anew().await;
             match reached.look(|_| true, None).await {
                 Err(why) if reached.serving.is_about_its_sign_in(&why) => {}
                 Ok(_) => {

@@ -44,6 +44,8 @@ struct Seen {
     slow: Vec<Value>,
     forgets_once: bool,
     greets: usize,
+    sessions: Vec<String>,
+    ended: Vec<String>,
     renewals: usize,
     turns_away: bool,
     refuses: Option<&'static str>,
@@ -67,13 +69,14 @@ impl Service {
             lets_go: Arc::new(Semaphore::new(0)),
             greets: Arc::new(Semaphore::new(1000)),
         };
-        let (answers, renews) = (service.clone(), service.clone());
+        let (answers, renews, ends) = (service.clone(), service.clone(), service.clone());
         let router = Router::new()
             .route(
                 "/mcp",
                 post(async move |headers: HeaderMap, Json(asked): Json<Value>| {
                     answers.answers(&headers, &asked).await
-                }),
+                })
+                .delete(async move |headers: HeaderMap| ends.ends(&headers)),
             )
             .route("/token", post(async move || renews.renews()));
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
@@ -82,6 +85,11 @@ impl Service {
 
     fn at(&self) -> String {
         format!("http://0.0.0.0:{}/mcp", self.port)
+    }
+
+    fn ends(&self, headers: &HeaderMap) {
+        let session = headers["mcp-session-id"].to_str().unwrap().to_owned();
+        self.seen.lock().unwrap().ended.push(session);
     }
 
     async fn answers(&self, headers: &HeaderMap, asked: &Value) -> Response {
@@ -102,7 +110,11 @@ impl Service {
                 return StatusCode::FORBIDDEN.into_response();
             }
             match method {
-                "tools/call" => seen.calls.push((tool.to_owned(), key.clone())),
+                "tools/call" => {
+                    seen.calls.push((tool.to_owned(), key.clone()));
+                    let session = headers["mcp-session-id"].to_str().unwrap();
+                    seen.sessions.push(session.to_owned());
+                }
                 "notifications/cancelled" => {
                     seen.given_up.push(asked["params"]["requestId"].clone());
                 }
@@ -116,6 +128,7 @@ impl Service {
                 return StatusCode::NOT_FOUND.into_response();
             }
         }
+        let session = format!("s{}", self.seen.lock().unwrap().greets);
         if method == "initialize" {
             self.greets.acquire().await.unwrap().forget();
         }
@@ -142,7 +155,7 @@ impl Service {
             ("resources/read", _) => json!({"contents": [{"uri": "a://b", "text": "read"}]}),
             _ => return StatusCode::ACCEPTED.into_response(),
         };
-        let session = [("mcp-session-id", "s1")];
+        let session = [("mcp-session-id", session)];
         let answer = json!({"jsonrpc": "2.0", "id": asked["id"], "result": result});
         (session, Json(answer)).into_response()
     }
@@ -489,6 +502,22 @@ async fn a_refused_token_is_renewed_for_the_next_call_which_greets_again() {
     assert_eq!((seen.greets, seen.renewals), (2, 1));
     drop(seen);
     assert!(!office.shown().can.contains(&Act::SignIn));
+}
+
+#[tokio::test]
+async fn a_look_has_a_session_of_its_own_and_ends_it() {
+    let office = Office::with(false).await;
+    office.calls("find").await.unwrap();
+    for _ in 0..2 {
+        let looks = look_again(&office.bench.gateway, connector().into());
+        looks.await.unwrap();
+    }
+    office.calls("find").await.unwrap();
+    let ended = async || office.service.seen.lock().unwrap().ended.len();
+    meh_testing::until(ended, |ended| *ended == 2).await;
+    let seen = office.service.seen.lock().unwrap();
+    assert_eq!(seen.sessions[0], seen.sessions[1]);
+    assert!(!seen.ended.contains(&seen.sessions[0]), "{:?}", seen.ended);
 }
 
 #[tokio::test]

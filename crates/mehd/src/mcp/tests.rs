@@ -96,6 +96,7 @@ struct Web {
     refuses_calls_with: Option<Value>,
     began: usize,
     hung_up_on: usize,
+    ended: Vec<HeaderMap>,
 }
 
 #[derive(Clone)]
@@ -119,10 +120,11 @@ impl Site {
                 refuses_calls_with: None,
                 began: 0,
                 hung_up_on: 0,
+                ended: vec![],
             })),
         };
         let router = Router::new()
-            .route("/", post(answer))
+            .route("/", post(answer).delete(ends))
             .with_state(site.clone());
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         site
@@ -160,6 +162,10 @@ impl Drop for Answering {
             self.0.set(|web| web.hung_up_on += 1);
         }
     }
+}
+
+async fn ends(State(site): State<Site>, headers: HeaderMap) {
+    site.set(|web| web.ended.push(headers));
 }
 
 async fn answer(
@@ -677,6 +683,23 @@ async fn a_program_is_told_when_nobody_waits_any_more() {
             1,
             "{speaks}: what was answered isn't cancelled"
         );
+    }
+}
+
+#[tokio::test]
+async fn an_address_that_gave_a_session_is_told_when_its_over() {
+    for (speaks, times) in [(Speaking::Old, 1), (Speaking::New, 0)] {
+        let site = Site::that_speaks(speaks).await;
+        let client = site.connect(None).await.unwrap();
+        assert_eq!(client.has_a_session(), times == 1);
+        client.end().await;
+        let web = site.web.lock().unwrap();
+        assert_eq!(web.ended.len(), times);
+        for headers in &web.ended {
+            assert_eq!(headers["mcp-session-id"], "s1");
+            assert_eq!(headers["mcp-protocol-version"], "2025-06-18");
+            assert_eq!(headers["x-key"], "hush");
+        }
     }
 }
 

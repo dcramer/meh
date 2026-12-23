@@ -422,7 +422,11 @@ impl Client {
     }
 
     pub async fn end(&self) {
-        self.link.end().await;
+        self.speaks.end(&self.link).await;
+    }
+
+    pub fn has_a_session(&self) -> bool {
+        matches!(&self.link, Link::Web(web) if web.has_a_session())
     }
 
     pub fn is_closed(&self) -> bool {

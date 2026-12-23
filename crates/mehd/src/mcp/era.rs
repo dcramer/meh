@@ -260,6 +260,13 @@ impl Speaks {
         self.read(result)
     }
 
+    pub async fn end(&self, link: &Link) {
+        if let (Link::Web(web), Ok(headers)) = (link, self.with_version()) {
+            web.end(headers).await;
+        }
+        link.end().await;
+    }
+
     fn with_our_protocol(&self, mut params: Value) -> Value {
         if self.era == Era::Stateless {
             let ours = [
@@ -274,18 +281,23 @@ impl Speaks {
         params
     }
 
-    fn headers(
-        &self,
-        method: &str,
-        params: &Value,
-        tool: Option<&Value>,
-    ) -> Result<HeaderMap, Trouble> {
+    fn with_version(&self) -> Result<HeaderMap, Trouble> {
         let mut headers = HeaderMap::new();
         if let Some(version) = &self.version {
             let version = HeaderValue::try_from(version);
             let version = version.map_err(|_| "its version of MCP isn't one")?;
             headers.insert("MCP-Protocol-Version", version);
         }
+        Ok(headers)
+    }
+
+    fn headers(
+        &self,
+        method: &str,
+        params: &Value,
+        tool: Option<&Value>,
+    ) -> Result<HeaderMap, Trouble> {
+        let mut headers = self.with_version()?;
         if self.era == Era::Handshake {
             return Ok(headers);
         }
