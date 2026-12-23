@@ -8,6 +8,7 @@ const DRAGS_FROM: f32 = 8.;
 struct Sent {
     number: u64,
     asks: bool,
+    is_over: bool,
     let_go: Vec<Input>,
 }
 
@@ -17,11 +18,14 @@ pub struct Viewer {
     waiting: Vec<Input>,
     pressed: Vec<Input>,
     held_back: Option<Input>,
+    over: Option<Input>,
     on_the_way: Vec<Sent>,
     takes_turns: bool,
+    hovers: bool,
     looks: bool,
     is_pointing: bool,
     has_arrived: bool,
+    draws_around_things: bool,
 }
 
 impl Default for Viewer {
@@ -32,11 +36,14 @@ impl Default for Viewer {
             waiting: vec![],
             pressed: vec![],
             held_back: None,
+            over: None,
             on_the_way: vec![],
             takes_turns: false,
+            hovers: false,
             looks: false,
             is_pointing: false,
             has_arrived: false,
+            draws_around_things: false,
         }
     }
 }
@@ -65,8 +72,26 @@ fn went(from: &Input, to: &Input) -> f32 {
 }
 
 impl Viewer {
+    pub fn that_draws_around_things() -> Self {
+        Self {
+            draws_around_things: true,
+            ..Self::default()
+        }
+    }
+
+    fn point(&self, x: f32, y: f32, clicks: usize, over: bool) -> Input {
+        Input::Point {
+            x,
+            y,
+            clicks,
+            over,
+            boxed: self.draws_around_things,
+        }
+    }
+
     pub fn now_shows(&mut self, its: &OnScreen) {
         self.takes_turns = its.takes_turns;
+        self.hovers = its.hovers;
         self.looks = its.looks;
         if !its.points {
             self.points(false);
@@ -82,6 +107,20 @@ impl Viewer {
             self.is_pointing = is_pointing;
             self.held_back = None;
         }
+    }
+
+    pub fn is_over(&mut self, x: f32, y: f32) {
+        self.over = self.hovers.then(|| self.point(x, y, 0, true));
+    }
+
+    pub fn is_over_nothing(&mut self) {
+        self.over = None;
+    }
+
+    pub fn asks_about(&mut self, x: f32, y: f32, clicks: usize) {
+        self.over = None;
+        let asks = self.point(x, y, clicks, false);
+        self.queue(asks);
     }
 
     pub fn does(&mut self, input: Input) {
@@ -127,7 +166,7 @@ impl Viewer {
                         ..
                     }) => {
                         self.points(false);
-                        vec![Input::Point { x, y, clicks }]
+                        vec![self.point(x, y, clicks, false)]
                     }
                     Some(_) => vec![],
                     None => vec![input],
@@ -160,18 +199,26 @@ impl Viewer {
             true => MOST_ON_THE_WAY,
             false => 1,
         };
+        let is_on_the_way = |over: bool| {
+            let sent = self.on_the_way.iter().filter(|sent| sent.is_over == over);
+            sent.count()
+        };
         let asks = self.waiting.iter().any(is_answered);
         let is_asking = self.on_the_way.iter().any(|sent| sent.asks);
-        if self.waiting.is_empty() || self.on_the_way.len() >= most || asks && is_asking {
-            return None;
-        }
+        let must_wait = is_on_the_way(false) >= most || asks && is_asking;
+        let is_over = self.waiting.is_empty() || must_wait;
+        let inputs = match is_over {
+            true if is_on_the_way(true) > 0 => return None,
+            true => vec![self.over.take()?],
+            false => std::mem::take(&mut self.waiting),
+        };
         self.number += 1;
         let (viewer, number) = (self.its, self.number);
-        let inputs = std::mem::take(&mut self.waiting);
         let lets_go = inputs.iter().filter(|it| is_mouse(it, MouseIs::Up));
         self.on_the_way.push(Sent {
             number,
-            asks,
+            asks: asks && !is_over,
+            is_over,
             let_go: lets_go.cloned().collect(),
         });
         Some((InTurn { viewer, number }, inputs))
@@ -182,7 +229,8 @@ impl Viewer {
             .on_the_way
             .iter()
             .position(|sent| sent.number == number);
-        let Some(Sent { let_go, .. }) = at.map(|at| self.on_the_way.remove(at)) else {
+        let sent = at.map(|at| self.on_the_way.remove(at));
+        let Some(Sent { let_go, .. }) = sent.filter(|sent| !sent.is_over) else {
             return;
         };
         self.has_arrived = is_there;
@@ -200,8 +248,12 @@ impl Viewer {
 }
 
 pub fn asks_what_is_there(inputs: &[Input]) -> bool {
-    let is_one = |input: &Input| matches!(input, Input::Point { .. });
+    let is_one = |input: &Input| matches!(input, Input::Point { over: false, .. });
     inputs.iter().any(is_one)
+}
+
+pub fn asks_what_its_over(inputs: &[Input]) -> bool {
+    matches!(inputs, [Input::Point { over: true, .. }])
 }
 
 fn joins(last: Option<&mut Input>, input: &Input) -> bool {
@@ -270,12 +322,39 @@ mod tests {
         }
     }
 
+    fn point(x: f32, y: f32, clicks: usize, over: bool) -> Input {
+        Viewer::default().point(x, y, clicks, over)
+    }
+
     fn at(x: f32) -> Input {
-        Input::Point {
-            x,
-            y: 0.,
-            clicks: 0,
-        }
+        point(x, 0., 0, false)
+    }
+
+    #[test]
+    fn hovering_asks_once_at_a_time_and_holds_up_no_click() {
+        let mut viewer = Viewer::default();
+        viewer.is_over(1., 1.);
+        assert_eq!(sent(&mut viewer), None);
+        viewer.now_shows(&OnScreen {
+            hovers: true,
+            ..takes_turns()
+        });
+        viewer.is_over(1., 1.);
+        let (first, asked) = sent(&mut viewer).unwrap();
+        assert!(asks_what_its_over(&asked) && !asks_what_is_there(&asked));
+        viewer.is_over(2., 2.);
+        viewer.is_over(3., 3.);
+        assert_eq!(sent(&mut viewer), None);
+        viewer.asks_about(3., 3., 1);
+        let (click, clicked) = sent(&mut viewer).unwrap();
+        assert_eq!(clicked, [point(3., 3., 1, false)]);
+        viewer.is_over(4., 4.);
+        viewer.arrived(first, false);
+        assert_eq!(sent(&mut viewer).unwrap().1, [point(4., 4., 0, true)]);
+        viewer.arrived(click, true);
+        viewer.is_over(5., 5.);
+        viewer.is_over_nothing();
+        assert_eq!(sent(&mut viewer), None);
     }
 
     fn becomes(viewer: &mut Viewer, inputs: impl IntoIterator<Item = Input>) -> Vec<Input> {

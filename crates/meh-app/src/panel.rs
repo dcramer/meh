@@ -44,7 +44,7 @@ use crate::{
     page::Page,
     preview::Preview,
     rows::{self, group, panel},
-    screen::{Pointed, Screen},
+    screen::{Did, Screen},
     shell::{At, Shell},
     terminal::Terminal,
     titlebar,
@@ -985,18 +985,39 @@ impl Shell {
             Key::Screen { .. } if self.side.screen.is_some() => return,
             Key::Screen { by, id } => {
                 let (by, id) = (by.clone(), id.clone());
-                let name = self.side.tabs.current().map(|tab| tab.name.clone());
-                let name = name.unwrap_or_default();
-                let screen = cx.new(|cx| Screen::new(live, thread, by, id, name, cx));
-                let points = |shell: &mut Self,
-                              _: &Entity<Screen>,
-                              Pointed(it): &Pointed,
-                              window: &mut Window,
-                              cx: &mut Context<Self>| {
-                    shell.side.wide = false;
-                    shell.attach_pointed(it, window, cx);
+                let title = self.side.tabs.current().map(|tab| tab.name.clone());
+                let its = OnScreen {
+                    by,
+                    id,
+                    title: title.unwrap_or_default(),
+                    ..OnScreen::default()
                 };
-                cx.subscribe_in(&screen, window, points).detach();
+                let unsaid = &self.hub.read(cx).prefs.notes;
+                let unsaid = unsaid.get(&thread).cloned().unwrap_or_default();
+                let holes = self.holes.clone();
+                let screen = cx.new(|cx| Screen::new(live, thread, its, unsaid, holes, cx));
+                let hears = move |shell: &mut Self,
+                                  screen: &Entity<Screen>,
+                                  did: &Did,
+                                  window: &mut Window,
+                                  cx: &mut Context<Self>| match did {
+                    Did::Noted(content) => {
+                        if shell.says_from_a_screen(thread, content.clone(), window, cx) {
+                            screen.update(cx, |screen, cx| screen.was_sent(window, cx));
+                            if shell.is_side_alone(window) {
+                                shell.done_unseen("Sent", cx);
+                            }
+                        }
+                    }
+                    Did::Wrote(text) => shell.hub.update(cx, |hub, cx| {
+                        hub.remember(cx, |prefs| prefs.keeps_note(thread, text));
+                    }),
+                    Did::Pictured(picture) => {
+                        shell.side.wide = false;
+                        shell.attach_picture(picture, window, cx);
+                    }
+                };
+                cx.subscribe_in(&screen, window, hears).detach();
                 self.side.screen = Some(screen);
                 self.sync_screen(window, cx);
             }

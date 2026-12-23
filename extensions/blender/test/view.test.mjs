@@ -174,6 +174,27 @@ test("what you click is outlined until you click beside it", { skip }, async () 
   assert.deepEqual(await looksAfter(5, 5), ["", plain]);
 });
 
+test("hovering tells a part's shape, and you go on seeing it from the same place", { skip }, async () => {
+  await followsFrom("front");
+  await points(5, 5);
+  const looks = async (more) => {
+    const before = said.length;
+    tell({ do: "point", x: 640, y: 250, asked: 9, ...more });
+    return until(() => said.slice(before).find((it) => it.ask === 9));
+  };
+  const { place } = await ask("look", { side: "person" });
+  for (const more of [{ over: true }, { boxed: true, clicks: 1 }]) {
+    const { pointed, box, shape } = await looks(more);
+    assert.match(pointed, /^Nose\n/);
+    assert.equal(shape.length, 1);
+    assert.ok(shape[0].length >= 8 && shape[0].length <= 16, `a cube has few corners: ${shape[0]}`);
+    assert.ok(box.x < 640 && box.x + box.width > 640 && box.y < 250 && box.y + box.height > 250);
+    assert.ok(box.width < 400 && box.height < 400, JSON.stringify(box));
+  }
+  assert.deepEqual((await looks({ x: 5, y: 5, over: true })).pointed, "");
+  assert.deepEqual((await ask("look", { side: "person" })).place, place);
+});
+
 test("a double-click comes closer to a part, and beside it shows all again", { skip }, async () => {
   const far = async () => {
     const { place } = await ask("look", { side: "person" });

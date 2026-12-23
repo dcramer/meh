@@ -8,6 +8,8 @@ const IDLE_MS = 10 * 60 * 1000;
 const STARTS_WITHIN_MS = 20_000;
 const COPIES_WITHIN_MS = 300;
 const POINTS_WITHIN_MS = 1500;
+const MOVES_EVERY_MS = 30;
+const TOLD_WITHIN_MS = 300;
 const LONGEST_NAME = 40;
 const LONGEST_FACT = 1000;
 const IS_MAC = process.platform === "darwin";
@@ -245,6 +247,30 @@ const inPage = () => {
   addEventListener("copy", copied);
   addEventListener("cut", copied);
 
+  const inWhole = ({ x, y }) => {
+    let its = window;
+    for (; its.frameElement; its = its.parent) {
+      const { left, top } = its.frameElement.getBoundingClientRect();
+      x += left + its.frameElement.clientLeft;
+      y += top + its.frameElement.clientTop;
+    }
+    return its === top ? { x, y } : undefined;
+  };
+  const worksAt = (at, clicks = false) => {
+    const place = inWhole(at);
+    if (place) tell({ at: place, clicks });
+  };
+  addEventListener("mousemove", (event) => event.isTrusted && worksAt(event), true);
+  addEventListener("mousedown", (event) => event.isTrusted && worksAt(event, true), true);
+  addEventListener(
+    "input",
+    (event) => {
+      const { left, top, width, height } = event.composedPath()[0].getBoundingClientRect();
+      worksAt({ x: left + Math.min(width / 2, 40), y: top + height / 2 });
+    },
+    true,
+  );
+
   let title;
   const titled = () => {
     if (document.title === title) return;
@@ -314,13 +340,20 @@ const itsFacts = function () {
     path.unshift(called(at));
   }
   const { left, top, width, height } = this.getBoundingClientRect();
+  const area = { x: left, y: top, width, height };
+  for (let its = this.ownerDocument.defaultView; its?.frameElement; its = its.parent) {
+    const { left, top } = its.frameElement.getBoundingClientRect();
+    area.x += left + its.frameElement.clientLeft;
+    area.y += top + its.frameElement.clientTop;
+  }
   const [w, h, x, y] = [width, height, left, top].map(Math.round);
   return {
     tag: this.localName,
     called: called(this),
     words: cut(words.replace(/\s+/g, " ").trim(), MOST_WORDS),
     path: path.join(" > "),
-    box: `${w} x ${h} at ${x}, ${y}`,
+    size: `${w} x ${h} at ${x}, ${y}`,
+    area,
     html: cut(html, MOST_HTML),
     place: this.ownerDocument.URL,
   };
@@ -396,6 +429,8 @@ const frames = new Map();
 let shown = "[]";
 let copying;
 let lastUsed = Date.now();
+let lastTouched = 0;
+let lastCalled = 0;
 
 const devtools = (url) =>
   new Promise((done, failed) => {
@@ -628,7 +663,7 @@ const words = (url) => {
 
 const tell = () => {
   const open = [...pages.values()].filter(({ url }) => url !== BLANK);
-  const all = open.map(({ id, title, url, used }) => ({
+  const all = open.map(({ id, title, url, used, agent }) => ({
     id,
     title: title || words(url),
     icon: "globe",
@@ -637,6 +672,8 @@ const tell = () => {
     buttons: PRESSES,
     video: chrome?.films ?? false,
     points: true,
+    hovers: true,
+    agent,
     used,
   }));
   const now = JSON.stringify(all);
@@ -716,6 +753,18 @@ const closeLists = () => {
 
 const pageOf = (session) => [...pages.values()].find((page) => page.session === session);
 
+const agentIsAt = (page, { at, clicks }) => {
+  const isAtWork = calls.size > 0 || Date.now() - lastCalled < TOLD_WITHIN_MS;
+  if (!page || !isAtWork || Date.now() - lastTouched < TOLD_WITHIN_MS) return;
+  const { agent } = page;
+  page.agent = { ...at, clicks: (agent?.clicks ?? 0) + (clicks ? 1 : 0) };
+  if (clicks) return tell();
+  page.isMoving ??= setTimeout(() => {
+    page.isMoving = undefined;
+    tell();
+  }, MOVES_EVERY_MS);
+};
+
 const hears = (link) => (method, params, session) => {
   const its = params.targetInfo;
   if (method === "Page.screencastFrame") {
@@ -738,6 +787,7 @@ const hears = (link) => (method, params, session) => {
     if (told.list) lists.set(session, params.executionContextId);
     else if (told.list === false) lists.delete(session);
     if (told.copied !== undefined) hasCopied(told.copied);
+    if (told.at) agentIsAt(pageOf(session), told);
     const page = told.title === undefined ? undefined : pageOf(session);
     if (page) {
       page.title = told.title.slice(0, 200);
@@ -850,7 +900,8 @@ const bits = (held) => {
 
 const cut = (text, most) => (text.length > most ? `${text.slice(0, most - 1)}…` : text);
 
-const isPointedAt = async (link, page, session, x, y) => {
+const NOTHING = { pointed: "" };
+const isPointedAt = async (link, page, session, x, y, isOver) => {
   const objectGroup = "pointed";
   const asks = async (objectId, does, values = [], returnByValue = true) => {
     const how = { objectId, objectGroup, functionDeclaration: `${does}`, arguments: values.map((value) => ({ value })), returnByValue };
@@ -861,46 +912,51 @@ const isPointedAt = async (link, page, session, x, y) => {
   try {
     const { result: all } = await link.ask("Runtime.evaluate", { expression: "document", objectGroup }, session);
     const { objectId } = await asks(all.objectId, isUnder, [x, y], false);
-    if (!objectId) return "";
+    if (!objectId) return NOTHING;
     const { node } = await link.ask("DOM.describeNode", { objectId }, session);
     const inside = frames.get(node.frameId);
     if (inside) {
       const { model } = await link.ask("DOM.getBoxModel", { objectId }, session);
       const [left, top] = model.content;
-      return await isPointedAt(link, page, inside, x - left, y - top);
+      const found = await isPointedAt(link, page, inside, x - left, y - top, isOver);
+      const { box } = found;
+      return box ? { ...found, box: { ...box, x: box.x + left, y: box.y + top } } : found;
     }
     const [{ value: facts }, source, { nodes }] = await Promise.all([
       asks(objectId, itsFacts),
-      asks(objectId, itsSource).catch(() => ({})),
+      isOver ? {} : asks(objectId, itsSource).catch(() => ({})),
       link.ask("Accessibility.getPartialAXTree", { objectId, fetchRelatives: false }, session),
     ]);
     const known = nodes[0]?.ignored ? undefined : nodes[0];
     const role = [undefined, "", "generic", "none"].includes(known?.role?.value) ? facts.tag : known.role.value;
     const words = known?.name?.value.replace(/\s+/g, " ").trim() || facts.words;
     const named = (most) => (words ? `${role} "${cut(words, most - role.length - 3)}"` : facts.called);
+    const name = named(LONGEST_NAME);
+    if (isOver) return { pointed: name, box: facts.area };
     const about = [
       `The person pointed at this in the browser, on ${page.url}. The rest is from the page.`,
       named(LONGEST_FACT),
       facts.place !== page.url && `In a frame: ${facts.place}`,
       facts.path && `Path: ${facts.path}`,
       source.value && `From: ${source.value}`,
-      `Size: ${facts.box}`,
+      `Size: ${facts.size}`,
       facts.html,
     ];
-    return [named(LONGEST_NAME), ...about.filter(Boolean).map((fact) => cut(fact, LONGEST_FACT))].join("\n");
+    const pointed = [name, ...about.filter(Boolean).map((fact) => cut(fact, LONGEST_FACT))].join("\n");
+    return { pointed, box: facts.area };
   } finally {
     quietly(link.ask("Runtime.releaseObjectGroup", { objectGroup }, session));
   }
 };
 
-const points = async (link, page, { x, y }) => {
-  const isLate = new Promise((done) => setTimeout(done, POINTS_WITHIN_MS, ""));
-  const found = page.isReady ? isPointedAt(link, page, page.session, x, y) : "";
+const points = async (link, page, { x, y, over, ask }) => {
+  const isLate = new Promise((done) => setTimeout(done, POINTS_WITHIN_MS, NOTHING));
+  const found = page.isReady ? isPointedAt(link, page, page.session, x, y, over) : NOTHING;
   const pointed = await Promise.race([found, isLate]).catch(({ message }) => {
     console.error(`It couldn't tell what's there: ${message}`);
-    return "";
+    return NOTHING;
   });
-  show({ screen: page.id, pointed });
+  show({ screen: page.id, ask, ...pointed });
 };
 
 const MOUSE = { down: "mousePressed", up: "mouseReleased", moved: "mouseMoved" };
@@ -965,6 +1021,7 @@ createInterface({ input: screen }).on("line", (line) => {
   } else if (page.isReady && what === "go") {
     if (isWeb(about.to)) quietly(link.ask("Page.navigate", { url: about.to }, page.session));
   } else if (page.isReady) {
+    if (inputs[what]) lastTouched = Date.now();
     for (const [method, params] of inputs[what]?.(about) ?? []) quietly(link.ask(method, params, page.session));
   }
 });
@@ -1010,7 +1067,7 @@ eachLine(tools.stdout, async (line) => {
   if (tool) {
     const closes = tool.arguments?.action === "close";
     calls.delete(id);
-    lastUsed = Date.now();
+    lastUsed = lastCalled = Date.now();
     if (tool.name === "browser_close") await closeChrome();
     else if (!closes) wasUsed(result);
   }

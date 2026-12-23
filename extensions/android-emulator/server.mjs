@@ -27,6 +27,7 @@ const MEMORY_FOR_EACH = 4 * 1024 ** 3;
 const DISK_TO_LEAVE = 10 * 1000 ** 3;
 const MOST_LINES = 150;
 const MOST_LETTERS = 200;
+const LONGEST_NAME = 30;
 const EDGE = 24;
 const TAPS_WITHIN = 12;
 const PRESSURE = 1024;
@@ -386,12 +387,17 @@ const PRESSES = [
 ];
 const tell = () => {
   const open = phone
-    ? [{ id: phone.id, title: phone.name, about: phone.system, buttons: phone.isReady ? PRESSES : [], video: true, used: phone.used }]
+    ? [{ id: phone.id, title: phone.name, about: phone.system, buttons: phone.isReady ? PRESSES : [], video: true, points: true, hovers: true, touch: true, agent: phone.agent, used: phone.used }]
     : [];
   const now = JSON.stringify(open);
   if (now === shown) return;
   shown = now;
   show({ open });
+};
+
+const agentIsAt = ({ x, y }, clicks = 0) => {
+  phone.agent = { x, y, clicks: (phone.agent?.clicks ?? 0) + clicks };
+  tell();
 };
 
 let line = Promise.resolve();
@@ -829,6 +835,7 @@ createInterface({ input: screen }).on("line", (told) => {
   lastUsed = Date.now();
   if (!phone || phone.id !== which) {
     if (what === "copy") show({ screen: which, copied: "" });
+    if (what === "point") show({ screen: which, ask: about.ask, pointed: "" });
     return;
   }
   if (what === "watch" || what === "unwatch") {
@@ -845,6 +852,8 @@ createInterface({ input: screen }).on("line", (told) => {
     }
   } else if (what === "whole") {
     if (phone.watched.has("video")) watchesVideo(phone);
+  } else if (what === "point") {
+    quietly(points(phone, about));
   } else if (what === "press") {
     presses(about);
   } else if (what === "next") {
@@ -941,12 +950,22 @@ const parseHierarchy = (xml) => {
       isTyping: isField && attrs.focused === "true",
       x: Math.round((left + right) / 2),
       y: Math.round((top + low) / 2),
+      left,
+      top,
+      right,
+      low,
     });
   }
   return { rotation, all: elements };
 };
 
-const reads = async () => {
+let reading = Promise.resolve();
+const reads = () => {
+  const its = reading.then(readsNow);
+  reading = quietly(its);
+  return its;
+};
+const readsNow = async () => {
   for (const by = Date.now() + DRAWS_WITHIN_MS; ; await pause(STILL_FOR_MS)) {
     try {
       const xml = await shell(`uiautomator dump --compressed ${UI_DUMP_PATH} >/dev/null && cat ${UI_DUMP_PATH}`);
@@ -984,6 +1003,40 @@ const seesOnceStill = async () => {
 const short = (its) => JSON.stringify(its.length > MOST_LETTERS ? `${its.slice(0, MOST_LETTERS)}…` : its);
 const inWords = ({ label, value, placeholder, kind, isOff, isChosen, isTyping, x, y }) =>
   `${kind} ${short(label)}${value && value !== label ? ` = ${short(value)}` : ""}${placeholder ? ` with hint ${short(placeholder)}` : ""} at ${x},${y}${isOff ? ", off" : ""}${isChosen ? ", chosen" : ""}${isTyping ? ", has the keyboard" : ""}`;
+
+const spoken = (kind) => kind.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
+const named = ({ kind, label, value, placeholder }) => {
+  const its = (label || value || placeholder).replace(/\s+/g, " ").trim();
+  return `${spoken(kind)}${its && ` "${its.length > LONGEST_NAME ? `${its.slice(0, LONGEST_NAME - 1)}…` : its}"`}`;
+};
+let lastRead;
+const isStill = async () => (await glimpses()).equals(lastRead?.picture ?? Buffer.alloc(0));
+const thingsNow = async () => {
+  if (await isStill()) return lastRead.all;
+  const picture = await glimpses();
+  const all = await reads();
+  lastRead = { picture, all };
+  return all;
+};
+let knowing;
+const isAt = async ({ x, y }) => {
+  knowing ??= thingsNow().finally(() => (knowing = undefined));
+  const all = await knowing;
+  const size = ({ left, top, right, low }) => (right - left) * (low - top);
+  const there = all.filter(({ left, top, right, low }) => x >= left && x < right && y >= top && y < low);
+  return there.sort((one, other) => size(one) - size(other))[0];
+};
+const points = async (its, { x, y, ask }) => {
+  let found;
+  try {
+    found = its.isReady && !its.isLocked ? await isAt({ x, y }) : undefined;
+  } finally {
+    const { left, top, right, low } = found ?? {};
+    const box = found && { x: left, y: top, width: right - left, height: low - top };
+    const pointed = found ? `${named(found)}\nThe person pointed at this on the screen of the ${its.name}. The rest is from the app.\n${inWords(found)}` : "";
+    show({ screen: its.id, ask, pointed, box });
+  }
+};
 
 const LOCKED = "The phone is locked. Press home or lock to wake and unlock it.";
 const UNCHANGED = "The screen didn't change.";
@@ -1402,6 +1455,7 @@ const tools = {
       const at = name === undefined ? place({ x, y }) : place(await finds(name));
       if (typeof at.x !== "number" || typeof at.y !== "number") throw new Error("Give a name, or x and y.");
       const [often, held] = [within(times, 1, 3, "times"), within(seconds, 0, 10, "seconds")];
+      agentIsAt(at, 1);
       return acts(() =>
         inTurn(async () => {
           for (let i = 0; i < often; i += 1) {
@@ -1435,6 +1489,7 @@ const tools = {
       const from = place({ x: from_x, y: from_y });
       const to = place({ x: to_x, y: to_y });
       const lasts = within(seconds, 0.05, 5, "seconds");
+      agentIsAt(to);
       return acts(() => inTurn(() => swipes(from, to, lasts)));
     },
   },

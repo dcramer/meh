@@ -8,7 +8,7 @@ use crate::{
 };
 use axum::body::Bytes as Raw;
 use meh_link::{
-    api::{InTurn, Input, Open},
+    api::{InTurn, Input, Open, Said, Takes},
     pairing::Bytes,
 };
 use meh_proto::id::ThreadId;
@@ -258,9 +258,9 @@ impl LocalServices {
         thread: ThreadId,
         by: &str,
         id: &str,
-        takes_video: bool,
+        takes: Takes,
     ) -> Result<(mpsc::Receiver<Raw>, Sending), String> {
-        self.screens.follow(thread, by, id, takes_video)
+        self.screens.follow(thread, by, id, takes)
     }
 
     pub async fn look_at_screen(
@@ -279,7 +279,7 @@ impl LocalServices {
         id: &str,
         inputs: Vec<Input>,
         in_turn: Option<InTurn>,
-    ) -> Result<Option<String>, String> {
+    ) -> Result<Option<Said>, String> {
         self.screens.uses(thread, by, id, inputs, in_turn).await
     }
 

@@ -4,7 +4,7 @@ use crate::{
     motion,
     names::{self, Named as _},
     shell::Shell,
-    ui::{self, Ring as _, done, heading},
+    ui::{self, Holes, Ring as _, done, heading},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -613,6 +613,37 @@ pub fn segment(
         .hover(|style| style.text_color(look.text))
         .ring(look.focus)
         .child(ui::steady(words, on))
+}
+
+pub fn icon_segment(
+    id: impl Into<ElementId>,
+    icon: &'static str,
+    label: &'static str,
+    on: bool,
+    holes: &Holes,
+    cx: &App,
+) -> Stateful<Div> {
+    let look = look(cx);
+    let tone = if on { look.text } else { look.quiet };
+    div()
+        .id(id.into())
+        .role(Role::RadioButton)
+        .aria_selected(on)
+        .named(label)
+        .tab_index(0)
+        .relative()
+        .flex()
+        .items_center()
+        .justify_center()
+        .w(px(34.))
+        .h(px(26.))
+        .rounded(px(6.))
+        .cursor_pointer()
+        .when(on, |it| it.bg(chosen_segment(cx)))
+        .when(!on, |it| it.hover(|style| style.bg(look.hover)))
+        .ring(look.focus)
+        .tooltip(ui::tip(label, holes))
+        .child(ui::icon(icon).text_color(tone))
 }
 
 pub fn scrolls_by_page(list: &ListState, event: &KeyDownEvent) -> bool {

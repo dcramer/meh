@@ -12,7 +12,7 @@ use crate::{
     ports::takes_connections,
 };
 use meh_link::{
-    api::{InTurn, Input, OnScreen, Open},
+    api::{InTurn, Input, OnScreen, Open, Said, Takes},
     habitat::WhyNot,
     pairing::Bytes,
     release::Version,
@@ -636,11 +636,11 @@ impl Runtime for Arc<Everywhere> {
         thread: ThreadId,
         by: &'a str,
         id: &'a str,
-        takes_video: bool,
+        takes: Takes,
     ) -> Reply<'a, Followed> {
         Box::pin(async move {
             let its = self.with_screen(thread, by)?;
-            its.follow_screen(thread, by, id, takes_video).await
+            its.follow_screen(thread, by, id, takes).await
         })
     }
 
@@ -663,7 +663,7 @@ impl Runtime for Arc<Everywhere> {
         id: &'a str,
         inputs: Vec<Input>,
         in_turn: Option<InTurn>,
-    ) -> Reply<'a, Option<String>> {
+    ) -> Reply<'a, Option<Said>> {
         Box::pin(async move {
             let its = self.with_screen(thread, by)?;
             its.use_screen(thread, by, id, inputs, in_turn).await

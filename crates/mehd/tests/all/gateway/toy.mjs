@@ -27,7 +27,8 @@ createInterface({ input: screen }).on("line", (line) => {
   const said = JSON.parse(line);
   heard.push(said);
   if (said.do === "copy") send({ screen: said.screen, copied: said.cut ? "" : "words" });
-  if (said.do === "point") send({ screen: said.screen, pointed: said.x ? "Nose\nA cone" : "" });
+  if (said.do === "point" && said.over) send({ screen: said.screen, ask: said.ask, pointed: "Nose", box: { x: 1, y: 2, width: 30, height: 40 } });
+  else if (said.do === "point") send({ screen: said.screen, pointed: said.x ? "Nose\nA cone" : "" });
   waiting();
 });
 

@@ -172,6 +172,7 @@ const shadings = (about) => {
   return Object.entries(SHADINGS).map(([id, name]) => ({ id, name, icon: SHADING_ICONS[id], on: about.shading === id }));
 };
 const follows = (about) => ({ id: "follow", name: "Follow the agent", icon: "eye", on: about.side === "agent" });
+const ALL = { id: "all", name: "See it all", icon: "scan" };
 const requests = (about) => ({
   id: "ask",
   name: "Ask for",
@@ -201,8 +202,11 @@ const tell = () => {
           title: basename(about.file),
           icon: "box",
           about: words.filter(Boolean).join(" · "),
-          buttons: [follows(about), ...shadings(about), requests(about)],
+          buttons: [follows(about), ALL, ...shadings(about), requests(about)],
           looks: true,
+          hovers: true,
+          follow: "follow",
+          whole: ALL.id,
           used,
         },
       ]
@@ -463,10 +467,10 @@ const end = () => {
 for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) process.once(signal, end);
 
 createInterface({ input: screen }).on("line", (line) => {
-  const { screen: _, ...what } = JSON.parse(line);
+  const { screen: _, ask: asked, ...what } = JSON.parse(line);
   lastUsed = Date.now();
   if (what.do === "watch" || what.do === "unwatch") isWatched = what.do === "watch";
-  blender?.send(what);
+  blender?.send({ ...what, asked });
 });
 
 createInterface({ input: process.stdin })

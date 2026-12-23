@@ -4,7 +4,7 @@ use crate::{
 };
 use meh_link::{
     api::{
-        Fetched, OnScreen,
+        Fetched, OnScreen, Said,
         screen::FollowScreen,
         terminals::{ResizeTerminal, TerminalNews, TypeInTerminal},
         threads::{FetchFromPort, UseScreen},
@@ -125,7 +125,7 @@ impl Live {
         self.link.follow_screen(asked)
     }
 
-    pub fn uses(&self, asked: UseScreen) -> Asked<Option<String>> {
+    pub fn uses(&self, asked: UseScreen) -> Asked<Option<Said>> {
         self.link.tell(asked)
     }
 

@@ -40,7 +40,7 @@ const pretendBlender = (...args) => {
   };
   const watches = {
     watch: () => say({ picture: "what it looks like", width: 1280, height: 800 }),
-    point: () => say({ pointed: "Nose\nThey pointed at Nose" }),
+    point: ({ asked }) => say({ pointed: "Nose\nThey pointed at Nose", ask: asked }),
     press: ({ button }) => tells(button === "materials" ? { shading: button } : { side: null, slow: true, only_solid: true }),
   };
   createInterface({ input: new Socket({ fd: 3 }) }).on("line", (line) => {
@@ -187,17 +187,21 @@ const tests = () => {
     use({ do: "watch" });
     const { screen, picture } = await until(() => said.find((it) => it.picture));
     assert.deepEqual({ screen, picture }, { screen: "blender", picture: "what it looks like" });
-    use({ do: "point", x: 1, y: 2 });
-    assert.match((await until(() => said.find((it) => it.pointed))).pointed, /^Nose\n/);
+    use({ do: "point", x: 1, y: 2, ask: 7 });
+    const { pointed, ask } = await until(() => said.find((it) => it.pointed));
+    assert.match(pointed, /^Nose\n/);
+    assert.equal(ask, 7);
+    const { buttons, follow, whole } = onScreen();
+    assert.ok([follow, whole].every((id) => buttons.some((it) => it.id === id)));
     const [asks] = onScreen().buttons.find(({ id }) => id === "ask").choices;
     assert.equal(asks.say, "Render rocket.blend from where I'm looking, and show me the picture.");
     const lit = () => onScreen().buttons.map(({ id, on }) => (on ? `${id} is on` : id)).join(", ");
-    assert.equal(lit(), "follow is on, solid is on, materials, ask");
+    assert.equal(lit(), "follow is on, all, solid is on, materials, ask");
     use({ do: "press", button: "materials" });
-    await until(() => lit() === "follow is on, solid, materials is on, ask");
+    await until(() => lit() === "follow is on, all, solid, materials is on, ask");
     use({ do: "press", button: "follow" });
     await until(() => onScreen().about === "Your view · Drawing");
-    assert.equal(lit(), "follow, ask");
+    assert.equal(lit(), "follow, all, ask");
     const [drawn, where] = (await call("blender_look", { side: "person" })).said;
     assert.equal(drawn, "a picture from person");
     assert.match(where, /at \(1\.000, 2\.000, 3\.000\), rotated \(90\.0, 0\.0, 45\.0\)°/);

@@ -1,6 +1,6 @@
 use super::{
-    Endpoint, Fetch, Fetched, ForThread, Hidden, InTurn, Input, Listed, Open, PutAway, StartThread,
-    SuggestionAct, ThreadCommand, ThreadNews, Threads, TurnPage,
+    Endpoint, Fetch, Fetched, ForThread, Hidden, InTurn, Input, Listed, Open, PutAway, Said,
+    StartThread, SuggestionAct, ThreadCommand, ThreadNews, Threads, TurnPage,
     endpoint::{File, Live, Means, endpoint},
     for_thread,
 };
@@ -933,7 +933,7 @@ pub struct UseScreen {
 }
 
 asks_a_thread!(
-    UseScreen: POST "/v2/threads/{thread}/screens/{by}/{id}/input" (thread, by, id), Operate => Option<String>,
+    UseScreen: POST "/v2/threads/{thread}/screens/{by}/{id}/input" (thread, by, id), Operate => Option<Said>,
     for_thread::UseScreen: |it| {
         let (by, id, inputs, in_turn) = (it.by, it.id, it.inputs, it.in_turn);
         for_thread::UseScreen { by, id, inputs, in_turn }

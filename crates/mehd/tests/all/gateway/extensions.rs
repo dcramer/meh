@@ -1,7 +1,7 @@
 use super::*;
 use meh_link::{
     api::{
-        Button, Frame, Input, Open, Picture,
+        Button, Frame, Input, Open, Picture, Said, Shows,
         devices::{FollowNews, GetIndex},
         extensions::{Check, ExtensionOn, ExtensionThere, RunsOn},
         screen::FollowScreen,
@@ -40,6 +40,13 @@ fn is_removed() -> Asks {
     Asks::Set(Change::RemoveExtension { extension })
 }
 
+async fn pictured(stream: &mut Stream<Shows>) -> Frame {
+    match stream.next().await.unwrap() {
+        Shows::Frame(frame) => frame,
+        Shows::Agent { agent } => panic!("a picture, not {agent:?}"),
+    }
+}
+
 fn turned(on: bool) -> Asks {
     let id = TOY.to_owned();
     Asks::Set(Change::TurnExtension { extension: id, on })
@@ -61,21 +68,22 @@ impl Remote {
         Ok(answer["content"][0]["text"].as_str().unwrap().to_owned())
     }
 
-    async fn follows(&self, thread: ThreadId, takes_video: bool) -> Option<Stream<Frame>> {
+    async fn follows(&self, thread: ThreadId, takes_video: bool) -> Option<Stream<Shows>> {
         let asked = FollowScreen {
             thread,
             by: TOY.to_owned(),
             id: "a".to_owned(),
             takes_video,
+            takes_agent: false,
         };
         self.app.follow(asked).await.ok()
     }
 
-    async fn sees_a_page(&self, thread: ThreadId) -> (Stream<Frame>, Frame) {
+    async fn sees_a_page(&self, thread: ThreadId) -> (Stream<Shows>, Frame) {
         let open = async || self.opens(thread, 0).await;
         meh_testing::until(open, |open| open.all.iter().any(|it| it.id == "a")).await;
         let mut stream = self.follows(thread, false).await.unwrap();
-        let first = stream.next().await.unwrap();
+        let first = pictured(&mut stream).await;
         (stream, first)
     }
 
@@ -83,7 +91,7 @@ impl Remote {
         self.app.ask(ListScreens { thread, after }).await.unwrap()
     }
 
-    async fn uses(&self, thread: ThreadId, inputs: Vec<Input>) -> Option<String> {
+    async fn uses(&self, thread: ThreadId, inputs: Vec<Input>) -> Option<Said> {
         let used = UseScreen {
             thread,
             by: TOY.into(),
@@ -127,7 +135,7 @@ async fn an_extension_brings_tools_and_a_screen_for_as_long_as_it_is_on() {
     );
     for next in ["two", "three", "four"] {
         remote.calls(thread, "show", show(next)).await.unwrap();
-        let shown = screen.next().await.unwrap().bytes.0;
+        let shown = pictured(&mut screen).await.bytes.0;
         assert_eq!(shown, [&b"\x89PNG"[..], next.as_bytes()].concat());
     }
 
@@ -140,7 +148,7 @@ async fn an_extension_brings_tools_and_a_screen_for_as_long_as_it_is_on() {
 
     for (cut, words) in [(false, Some("words")), (true, None)] {
         let copied = remote.uses(thread, vec![Input::Copy { cut }]).await;
-        assert_eq!(copied.as_deref(), words);
+        assert_eq!(copied, words.map(|it| Said::Words(it.into())));
     }
 
     for (x, words) in [(1., Some("Nose\nA cone")), (0., None)] {
@@ -151,11 +159,45 @@ async fn an_extension_brings_tools_and_a_screen_for_as_long_as_it_is_on() {
                     x,
                     y: 2.,
                     clicks: 1,
+                    over: false,
+                    boxed: false,
                 }],
             )
             .await;
-        assert_eq!(pointed.as_deref(), words);
+        assert_eq!(pointed, words.map(|it| Said::Words(it.into())));
     }
+
+    let over = Input::Point {
+        x: 1.,
+        y: 2.,
+        clicks: 0,
+        over: true,
+        boxed: true,
+    };
+    let there = remote.uses(thread, vec![over]).await.unwrap().pointed();
+    let area = there.area.unwrap();
+    assert_eq!((&*there.said, area.width), ("Nose", 30.));
+
+    let asked = FollowScreen {
+        thread,
+        by: TOY.to_owned(),
+        id: "a".to_owned(),
+        takes_video: false,
+        takes_agent: true,
+    };
+    let mut follows = remote.app.follow(asked).await.unwrap();
+    pictured(&mut follows).await;
+    let moved =
+        json!({"picture": "five", "title": "To-dos", "agent": {"x": 4, "y": 5, "clicks": 1}});
+    remote.calls(thread, "show", moved).await.unwrap();
+    let agent = loop {
+        if let Shows::Agent { agent } = follows.next().await.unwrap() {
+            break agent;
+        }
+    };
+    assert_eq!((agent.x, agent.y, agent.clicks), (4., 5., 1));
+    assert_eq!(pictured(&mut screen).await.bytes.0, b"\x89PNGfive");
+    assert!(remote.opens(thread, 0).await.all[0].follow.is_none());
 
     change(&remote.app, [turned(false)]).await;
     remote.serves(thread, false).await;
@@ -187,8 +229,8 @@ async fn who_takes_video_gets_it_from_a_whole_picture_on() {
         let sent = remote.calls(thread, "film", json!({"frames": frames}));
         sent.await.unwrap();
     };
-    let says = async |stream: &mut Stream<Frame>| {
-        let next = stream.next().await.unwrap();
+    let says = async |stream: &mut Stream<Shows>| {
+        let next = pictured(stream).await;
         assert_eq!(next.picture, Picture::H264);
         String::from_utf8(next.bytes.0).unwrap()
     };
@@ -258,7 +300,7 @@ async fn who_looks_away_from_a_screen_finds_little_that_is_old() {
     }
     let mut late = 0;
     let looks = async {
-        while looks_away.next().await.unwrap().bytes.0 != b"now" {
+        while pictured(&mut looks_away).await.bytes.0 != b"now" {
             late += 1;
         }
     };

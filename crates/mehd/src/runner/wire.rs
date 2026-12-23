@@ -9,7 +9,7 @@ pub use meh_harness::{
     SidecarSpec, SignInSpec, StartSession, says_its_session,
 };
 use meh_link::{
-    api::{InTurn, Input, Open},
+    api::{InTurn, Input, Open, Said},
     pairing::Bytes,
     release::Version,
 };
@@ -520,6 +520,8 @@ pub enum RunnerRequest {
         id: String,
         #[serde(default)]
         takes_video: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        takes_agent: bool,
     },
     UnfollowScreen {
         watch_id: String,
@@ -608,7 +610,7 @@ pub enum RunnerReply {
         closed: bool,
     },
     Copied {
-        text: Option<String>,
+        text: Option<Said>,
     },
     Shows {
         picture: Option<Bytes>,
@@ -1349,6 +1351,7 @@ mod tests {
                 by: "own:gh".to_owned(),
                 id: "main".to_owned(),
                 takes_video: true,
+                takes_agent: false,
             },
         );
         assert_wire_json(
@@ -1621,7 +1624,7 @@ mod tests {
         assert_wire_json(
             r#"{"reply":"copied","text":"abc"}"#,
             &RunnerReply::Copied {
-                text: Some("abc".to_owned()),
+                text: Some(Said::Words("abc".to_owned())),
             },
         );
         assert_wire_json(

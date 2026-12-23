@@ -1,8 +1,8 @@
 use super::ThreadLog;
 use meh_link::{
     api::{
-        Button, Choice, Frame, Input, OnScreen, Open, Picture, screen::FollowScreen,
-        threads::UseScreen,
+        Area, Button, Choice, Frame, Input, OnScreen, Open, Picture, Pointed, Said,
+        screen::FollowScreen, threads::UseScreen,
     },
     pairing::Bytes,
 };
@@ -11,6 +11,12 @@ use meh_proto::event::EventKind;
 const BY: &str = "browser";
 const ID: &str = "preview";
 pub(super) const AT: u64 = 1;
+const BUTTON: Area = Area {
+    x: 20.,
+    y: 754.,
+    width: 292.,
+    height: 64.,
+};
 
 pub(super) fn preview() -> EventKind {
     EventKind::ScreenUsed {
@@ -39,6 +45,7 @@ pub(super) fn open(log: &ThreadLog) -> Open {
             icon: "globe".into(),
             buttons: buttons(),
             points: true,
+            hovers: true,
             takes_turns: true,
             ..OnScreen::default()
         }),
@@ -89,12 +96,21 @@ pub(super) fn frame(log: &ThreadLog, asked: &FollowScreen) -> Option<Frame> {
     })
 }
 
-pub(super) fn answer(used: &UseScreen) -> Option<String> {
+pub(super) fn answer(used: &UseScreen) -> Option<Said> {
+    let there = Pointed {
+        said: "link \"Download for Linux\"\nIn the page: main > a.primary".into(),
+        area: Some(BUTTON),
+        ..Pointed::default()
+    };
+    let is_on_it = |input: &Input| {
+        let Input::Point { x, y, .. } = input else {
+            return false;
+        };
+        let (across, down) = (x - BUTTON.x, y - BUTTON.y);
+        (0. ..BUTTON.width).contains(&across) && (0. ..BUTTON.height).contains(&down)
+    };
     let mut inputs = used.inputs.iter();
-    let there = "button \"Buy a ticket\"\nIn the page: main > button.primary";
-    inputs
-        .any(|input| matches!(input, Input::Point { .. }))
-        .then(|| there.into())
+    inputs.any(is_on_it).then_some(Said::Pointed(there))
 }
 
 #[cfg(test)]
@@ -121,6 +137,7 @@ mod tests {
             by: screen.by,
             id: screen.id,
             takes_video: true,
+            takes_agent: false,
         });
         let frame = soon(frames.next()).await.unwrap();
         assert_eq!(frame.picture, Picture::Still);
@@ -137,13 +154,18 @@ mod tests {
             inputs: vec![input],
             in_turn: None,
         };
-        let there = answer(&uses(Input::Point {
-            x: 1.,
-            y: 2.,
-            clicks: 1,
-        }))
-        .unwrap();
-        assert!(there.starts_with("button \"Buy a ticket\"\n"), "{there}");
+        let point = |x, y| {
+            uses(Input::Point {
+                x,
+                y,
+                clicks: 1,
+                over: false,
+                boxed: true,
+            })
+        };
+        let there = answer(&point(30., 760.)).unwrap().pointed();
+        assert!(there.said.starts_with("link \"Download for Linux\"\n"));
+        assert_eq!(answer(&point(1., 2.)), None);
         assert_eq!(answer(&uses(Input::Text { text: "a".into() })), None);
     }
 }

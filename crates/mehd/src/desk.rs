@@ -1657,7 +1657,7 @@ impl Desk {
         let way = self.way().ok_or(NO_GATEWAY)?;
         tokio::spawn(async move {
             let Ok(Followed { body, _sending }) = runtime
-                .follow_screen(asked.thread, &asked.by, &asked.id, asked.takes_video)
+                .follow_screen(asked.thread, &asked.by, &asked.id, asked.takes())
                 .await
             else {
                 return;

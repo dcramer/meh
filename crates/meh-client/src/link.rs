@@ -1,8 +1,8 @@
 use crate::{copies::TURNS_AT_FIRST, query::Reads};
 use meh_link::{
     api::{
-        Endpoint, ErrorCode, Frame, Index, News, OnScreen, SkillsThere, ThreadNews, WantSkills,
-        Whose,
+        AgentIsAt, Endpoint, ErrorCode, Frame, Index, News, OnScreen, Shows, SkillsThere,
+        ThreadNews, WantSkills, Whose,
         devices::{FollowNews, GetIndex},
         endpoint::File,
         extensions::{GetDrawing, GetExtensionPackage},
@@ -28,7 +28,10 @@ use serde::Deserialize;
 use std::{sync::Arc, time::Duration};
 use tokio::{
     runtime::{Handle, Runtime},
-    sync::mpsc::{self, UnboundedReceiver, UnboundedSender, unbounded_channel},
+    sync::{
+        mpsc::{self, UnboundedReceiver, UnboundedSender, unbounded_channel},
+        watch,
+    },
     task::{AbortHandle, JoinHandle},
 };
 use tracing::{Instrument, Span, field::Empty};
@@ -234,6 +237,7 @@ impl<T: Send + 'static> Asked<T> {
 
 pub struct Frames {
     frames: mpsc::Receiver<Frame>,
+    agent: watch::Receiver<Option<AgentIsAt>>,
     task: AbortHandle,
 }
 
@@ -244,6 +248,10 @@ impl Frames {
 
     pub fn has_more(&self) -> bool {
         !self.frames.is_empty()
+    }
+
+    pub fn agent(&self) -> watch::Receiver<Option<AgentIsAt>> {
+        self.agent.clone()
     }
 }
 
@@ -650,15 +658,23 @@ impl Link {
 
     pub fn follow_screen(&self, asked: FollowScreen) -> Frames {
         let (out, frames) = mpsc::channel(FRAMES_WAITING);
+        let (moves, agent) = watch::channel(None);
         let task = match &self.peer {
             Peer::Remote(client) => {
                 let client = client.clone();
                 let follow = async move {
                     loop {
                         if let Ok(mut stream) = client.follow(asked.clone()).await {
-                            while let Ok(frame) = stream.next().await {
-                                if out.send(frame).await.is_err() {
-                                    return;
+                            while let Ok(shows) = stream.next().await {
+                                match shows {
+                                    Shows::Agent { agent } => {
+                                        moves.send_replace(Some(agent));
+                                    }
+                                    Shows::Frame(frame) => {
+                                        if out.send(frame).await.is_err() {
+                                            return;
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -681,7 +697,11 @@ impl Link {
                 self.runtime.spawn(follow).abort_handle()
             }
         };
-        Frames { frames, task }
+        Frames {
+            frames,
+            agent,
+            task,
+        }
     }
 
     pub fn ask_again<E: Endpoint + Clone>(&self, asked: E) -> Asked<E::Answer> {

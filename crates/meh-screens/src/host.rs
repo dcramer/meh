@@ -8,12 +8,12 @@ pub use screen::Sending;
 use crate::mime_of;
 use bytes::Bytes as Raw;
 use meh_link::{
-    api::{Frame, InTurn, Input, OnScreen, Open, Picture},
+    api::{Frame, InTurn, Input, OnScreen, Open, Picture, Pointed, Said, Takes},
     pairing::Bytes,
 };
 use meh_proto::{extension::Works, id::ThreadId, json_lines};
-use program::{About, FromProgram, LONGEST_WORDS, ToProgram, as_said};
-use screen::Screen;
+use program::{About, FromProgram, LONGEST_WORDS, ToProgram, as_drawn, as_said};
+use screen::{Answer, Asks, Screen};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
@@ -293,9 +293,9 @@ impl Screens {
         thread: ThreadId,
         by: &str,
         id: &str,
-        takes_video: bool,
+        takes: Takes,
     ) -> Result<(mpsc::Receiver<Raw>, Sending), String> {
-        Ok(self.of(thread, by, id)?.follow_lines(takes_video))
+        Ok(self.of(thread, by, id)?.follow_lines(takes))
     }
 
     pub async fn looks(
@@ -315,7 +315,7 @@ impl Screens {
         id: &str,
         inputs: Vec<Input>,
         in_turn: Option<InTurn>,
-    ) -> Result<Option<String>, String> {
+    ) -> Result<Option<Said>, String> {
         let screen = self.of(thread, by, id)?;
         screen.uses(inputs, in_turn).await
     }
@@ -429,14 +429,40 @@ async fn read(
                     });
                 }
             }
-            Ok(FromProgram::Copied { screen, copied }) => {
+            Ok(FromProgram::Copied {
+                screen,
+                copied,
+                ask,
+            }) => {
                 if let Some((_, screen)) = all.of(key, &screen) {
-                    screen.says(copied);
+                    screen.says(Answer {
+                        ask,
+                        to: Asks::Copy,
+                        said: Pointed {
+                            said: copied,
+                            ..Pointed::default()
+                        },
+                    });
                 }
             }
-            Ok(FromProgram::Pointed { screen, pointed }) => {
+            Ok(FromProgram::Pointed {
+                screen,
+                pointed,
+                area,
+                shape,
+                ask,
+            }) => {
                 if let Some((_, screen)) = all.of(key, &screen) {
-                    screen.says(as_said(&pointed));
+                    let said = as_said(&pointed);
+                    screen.says(Answer {
+                        ask,
+                        to: Asks::Point,
+                        said: Pointed {
+                            said,
+                            area,
+                            shape: as_drawn(shape),
+                        },
+                    });
                 }
             }
             Ok(FromProgram::Open { open }) => all.opens(key, to, open),

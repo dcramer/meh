@@ -29,7 +29,7 @@ use crate::{
     worker::WorkerError,
 };
 use meh_link::{
-    api::{InTurn, Input, Open},
+    api::{InTurn, Input, Open, Said, Takes},
     habitat::WhyNot,
     pairing::Bytes,
     release::Version,
@@ -364,7 +364,7 @@ pub trait Runtime: Send + Sync {
         _thread: ThreadId,
         _by: &'a str,
         _id: &'a str,
-        _takes_video: bool,
+        _takes: Takes,
     ) -> Reply<'a, Followed> {
         Box::pin(async { Err("that closed".to_owned()) })
     }
@@ -383,7 +383,7 @@ pub trait Runtime: Send + Sync {
         _id: &'a str,
         _inputs: Vec<Input>,
         _in_turn: Option<InTurn>,
-    ) -> Reply<'a, Option<String>> {
+    ) -> Reply<'a, Option<Said>> {
         Box::pin(async { Err("that closed".to_owned()) })
     }
 

@@ -23,7 +23,7 @@ use crate::{
 };
 use axum::body::Bytes as Raw;
 use meh_link::{
-    api::{InTurn, Input, OnScreen, Open},
+    api::{InTurn, Input, OnScreen, Open, Said, Takes},
     pairing::Bytes,
     release::Version,
 };
@@ -2119,7 +2119,7 @@ impl Runtime for Arc<Runners> {
         thread: ThreadId,
         by: &'a str,
         id: &'a str,
-        takes_video: bool,
+        takes: Takes,
     ) -> Reply<'a, Followed> {
         Box::pin(async move {
             let (runner_id, conn) = self.runner_of_screen(thread, by, id)?;
@@ -2135,7 +2135,8 @@ impl Runtime for Arc<Runners> {
                 thread,
                 by: by.to_owned(),
                 id: id.to_owned(),
-                takes_video,
+                takes_video: takes.video,
+                takes_agent: takes.agent,
             };
             match conn.request::<RunnerRequest, RunnerReply>(&req).await {
                 Ok(RunnerReply::Ok) => {}
@@ -2231,7 +2232,7 @@ impl Runtime for Arc<Runners> {
         id: &'a str,
         inputs: Vec<Input>,
         in_turn: Option<InTurn>,
-    ) -> Reply<'a, Option<String>> {
+    ) -> Reply<'a, Option<Said>> {
         Box::pin(async move {
             let (_, conn) = self.runner_of_screen(thread, by, id)?;
             let req = RunnerRequest::UseScreen {

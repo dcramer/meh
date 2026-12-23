@@ -1,5 +1,6 @@
 #[cfg(unix)]
 pub mod host;
+pub mod view;
 pub mod viewer;
 
 pub fn mime_of(picture: &[u8]) -> Option<&'static str> {
@@ -12,5 +13,5 @@ pub fn mime_of(picture: &[u8]) -> Option<&'static str> {
 
 fn is_answered(input: &meh_link::api::Input) -> bool {
     use meh_link::api::Input;
-    matches!(input, Input::Copy { .. } | Input::Point { .. })
+    matches!(input, Input::Copy { .. } | Input::Point { over: false, .. })
 }

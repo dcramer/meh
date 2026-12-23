@@ -21,7 +21,7 @@ use crate::{
     worker::WorkerError,
 };
 use meh_harness::Host;
-use meh_link::{pretend, release::Version};
+use meh_link::{api::Takes, pretend, release::Version};
 use meh_proto::{
     event::EventKind,
     id::{MessageId, QuestionId, ThreadId},
@@ -637,8 +637,12 @@ impl Engine {
                 thread,
                 by,
                 id,
-                takes_video,
-            } => match self.services.follow_screen(thread, &by, &id, takes_video) {
+                takes_video: video,
+                takes_agent: agent,
+            } => match self
+                .services
+                .follow_screen(thread, &by, &id, Takes { video, agent })
+            {
                 Ok((mut rx, sending)) => {
                     let engine = self.clone();
                     let conn = conn.clone();

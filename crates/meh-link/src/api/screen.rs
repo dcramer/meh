@@ -21,7 +21,63 @@ pub struct OnScreen {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub points: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hovers: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub touch: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub whole: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub takes_turns: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AgentIsAt {
+    pub x: f32,
+    pub y: f32,
+    #[serde(default)]
+    pub clicks: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Area {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Pointed {
+    pub said: String,
+    #[serde(default, rename = "box", skip_serializing_if = "Option::is_none")]
+    pub area: Option<Area>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shape: Vec<Vec<f32>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Said {
+    Words(String),
+    Pointed(Pointed),
+}
+
+impl Said {
+    pub fn pointed(self) -> Pointed {
+        match self {
+            Self::Words(said) => Pointed {
+                said,
+                ..Pointed::default()
+            },
+            Self::Pointed(pointed) => pointed,
+        }
+    }
+
+    pub fn words(self) -> String {
+        self.pointed().said
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,9 +115,26 @@ pub struct FollowScreen {
     pub id: String,
     #[serde(default)]
     pub takes_video: bool,
+    #[serde(default)]
+    pub takes_agent: bool,
 }
 
-endpoint!(FollowScreen: GET "/v2/threads/{thread}/screens/{by}/{id}" (thread, by, id), Read => Live<Frame>);
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Takes {
+    pub video: bool,
+    pub agent: bool,
+}
+
+impl FollowScreen {
+    pub fn takes(&self) -> Takes {
+        Takes {
+            video: self.takes_video,
+            agent: self.takes_agent,
+        }
+    }
+}
+
+endpoint!(FollowScreen: GET "/v2/threads/{thread}/screens/{by}/{id}" (thread, by, id), Read => Live<Shows>);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -87,6 +160,54 @@ pub struct Frame {
     pub bytes: Bytes,
     pub width: u32,
     pub height: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged, try_from = "Line")]
+pub enum Shows {
+    Frame(Frame),
+    Agent { agent: AgentIsAt },
+}
+
+#[derive(Deserialize)]
+struct Line {
+    #[serde(default)]
+    picture: Picture,
+    #[serde(default)]
+    is_whole: bool,
+    bytes: Option<Bytes>,
+    #[serde(default)]
+    width: u32,
+    #[serde(default)]
+    height: u32,
+    agent: Option<AgentIsAt>,
+}
+
+impl TryFrom<Line> for Shows {
+    type Error = &'static str;
+
+    fn try_from(line: Line) -> Result<Self, Self::Error> {
+        match line {
+            Line {
+                agent: Some(agent), ..
+            } => Ok(Self::Agent { agent }),
+            Line {
+                bytes: Some(bytes),
+                picture,
+                is_whole,
+                width,
+                height,
+                ..
+            } => Ok(Self::Frame(Frame {
+                picture,
+                is_whole,
+                bytes,
+                width,
+                height,
+            })),
+            _ => Err("neither a picture nor where the agent is"),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,6 +276,10 @@ pub enum Input {
         y: f32,
         #[serde(default)]
         clicks: usize,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        over: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        boxed: bool,
     },
     Key {
         key: String,
@@ -183,6 +308,45 @@ pub enum Input {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_is_a_picture_or_where_the_agent_is() {
+        let read = |line| serde_json::from_value::<Shows>(line);
+        let agent = AgentIsAt {
+            x: 1.,
+            y: 2.,
+            clicks: 3,
+        };
+        let at = Shows::Agent { agent };
+        assert_eq!(read(serde_json::to_value(&at).unwrap()).unwrap(), at);
+        let picture = Shows::Frame(Frame {
+            picture: Picture::H264,
+            is_whole: false,
+            bytes: Bytes(b"hi".to_vec()),
+            width: 1280,
+            height: 800,
+        });
+        let said = serde_json::to_value(&picture).unwrap();
+        assert_eq!(read(said).unwrap(), picture);
+        assert!(read(serde_json::json!({})).is_err());
+    }
+
+    #[test]
+    fn an_answer_in_words_is_what_older_devices_give() {
+        let read = |said| serde_json::from_value::<Said>(said).unwrap().pointed();
+        let words = read(serde_json::json!("Nose"));
+        assert_eq!((&*words.said, words.area), ("Nose", None));
+        let area = Area {
+            width: 3.,
+            ..Area::default()
+        };
+        let there = Pointed {
+            said: "Nose".into(),
+            area: Some(area),
+            shape: vec![vec![1., 2., 3., 4., 5., 6.]],
+        };
+        assert_eq!(read(serde_json::to_value(&there).unwrap()), there);
+    }
 
     #[test]
     fn a_still_is_what_older_apps_and_devices_take_for_one() {

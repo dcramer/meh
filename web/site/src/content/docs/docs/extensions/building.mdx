@@ -529,7 +529,7 @@ disk your extension uses. They go when the thread is done and its
 ## Live screens<a id="a-live-screen" />
 
 For a program that uses something you'd want to see, such as a browser. Each thing it has open gets a panel of its own, where you can
-watch, click and type too. An extension with `screens` needs no `panel` and no `main.ts`, but it can have both.
+watch, move around, and take over. An extension with `screens` needs no `panel` and no `main.ts`, but it can have both.
 
 ```json
 "screens": { "name": "Browser", "icon": "app-window" }
@@ -546,7 +546,7 @@ The program connects to the Unix socket at `MEH_SCREEN`. Both sides send JSON, o
     { from: "meh", to: "Your program", say: "<code>watch</code>" },
     { from: "Your program", to: "meh", say: "<code>picture</code>" },
     { from: "meh", to: "Your program", say: "<code>next</code>, so send one once it looks different" },
-    { from: "You", to: "meh", say: "You click" },
+    { from: "You", to: "meh", say: "You switch to Interact, and click" },
     { from: "meh", to: "Your program", say: "<code>mouse</code>" },
     { from: "You", to: "meh", say: "You look away" },
     { from: "meh", to: "Your program", say: "<code>unwatch</code>, so send no more" },
@@ -561,7 +561,7 @@ What your program sends:
 {"screen": "a", "picture": "…", "width": 1280, "height": 800}
 {"screen": "a", "video": "…", "whole": true, "width": 1280, "height": 800}
 {"screen": "a", "copied": "…"}
-{"screen": "a", "pointed": "Nose\nThe object “Nose” in rocket.blend"}
+{"screen": "a", "ask": 7, "pointed": "button \"Save\"\nIn the page: main > button", "box": {"x": 40, "y": 60, "width": 90, "height": 32}}
 ```
 
 | | |
@@ -570,7 +570,7 @@ What your program sends:
 | `picture` | A PNG or JPEG as base64, of the one with that `id`. The size is the one that clicks are counted in, so the picture itself can be sharper. 8 MB at most |
 | `video` | For one with `video`: a frame of H.264 as base64, with start codes and no B-frames. It's `whole` if it can be drawn without those before it, and then it has the stream's parameter sets too |
 | `copied` | The answer to `copy`, and `""` if nothing was selected. Without one within 2 seconds, nothing is copied |
-| `pointed` | The answer to `point`, within 2 seconds. The first line is a short name, which is attached to the person's next message. The rest is what the agent gets. `""` if nothing is there |
+| `pointed` | The answer to `point`, within 2 seconds. The first line is a short name, such as `button "Save"`. The rest is what the agent gets. `""` if nothing is there. Send its `ask` back. With a `box`, people see an outline around it. For something that isn't a rectangle, add its `shape`: a list of outlines, each a list of `x, y, x, y, …`, with 4000 corners at most |
 
 Each in `open` can also have:
 
@@ -581,7 +581,11 @@ Each in `open` can also have:
 | `video` | `true` if it can send video, which is smoother and needs less data. Send pictures too: an app that can't show video asks for those |
 | `buttons` | 8 at most, each with an `id`, a `name` and an `icon`. With `on`, it's lit, for something that's turned on. With `choices`, a list of `id` and `name`, it opens a menu. A button or a choice with `say` puts those words in the message box, where somebody can change them before they send them. You don't hear of it |
 | `looks` | `true` for something people only look at, such as a 3D view. A click arrives as `point`, only a drag as `mouse`, and no keys arrive |
-| `points` | `true` if your program can say what's at a spot. People get a button to point at something, and their next click arrives as `point` instead |
+| `points` | `true` if your program can say what's at a spot. Then people can click it to write a note about it, which arrives as `point` and touches nothing |
+| `hovers` | `true` if it can also say that quickly, so people see what's under the mouse before they click |
+| `agent` | Where the agent is: `x`, `y` and `clicks`, how often it clicked so far. The view follows it there, and shows its pointer |
+| `touch` | `true` for a touchscreen, so the agent gets a finger and not a pointer |
+| `follow`, `whole` | For one that `looks`: the `id` of the button that follows the agent, and of the one that shows it all. They then go below the picture, where every screen has them |
 
 What your program gets, where `screen` is the `id` of the one it's about, and `do` is what happened:
 
@@ -597,7 +601,7 @@ What your program gets, where `screen` is the `id` of the one it's about, and `d
 | `whole` | Somebody began to watch the video, or missed some of it. Send a `whole` frame now, even if nothing changed |
 | `next` | The last picture arrived, so send the next once something is different. That keeps a slow connection from falling behind |
 | `mouse` | `is`, which is `down`, `up` or `moved`, with `x`, `y`, `button`, `clicks` and `held` |
-| `point` | Somebody wants to know what's at `x` and `y`. It comes only to a screen that `looks` or `points`. `clicks` is 2 for a double-click, which comes after a `point` for its first click. Say what's there with `pointed` |
+| `point` | Somebody wants to know what's at `x` and `y`. It comes only to a screen that `looks` or `points`. `clicks` is 2 for a double-click, which comes after a `point` for its first click. Say what's there with `pointed`, and its `ask`. With `over`, the mouse only rests there. With `boxed`, the app draws around it by itself, so leave your picture as it is |
 | `wheel` | `x`, `y`, `dx`, `dy` and `held` |
 | `key` | `key`, named as in [a browser](https://developer.mozilla.org/en-US/docs/Web/API/UI_Events/Keyboard_event_key_values), the `text` it types if any, and `held` |
 | `text` | `text` that was pasted |

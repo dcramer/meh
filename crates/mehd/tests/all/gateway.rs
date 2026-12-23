@@ -6,8 +6,8 @@ use meh_link::{
     answer::FailureKind,
     api::{
         AgentVersion, ErrorCode, FoundAccount, Hidden, InTurn, Index, Input, Moved, News, Open,
-        StartThread, SuggestionAct, ThreadCommand, ThreadNews, Why, WorkerCommand, WorkerInfo,
-        connectors,
+        Said, StartThread, SuggestionAct, Takes, ThreadCommand, ThreadNews, Why, WorkerCommand,
+        WorkerInfo, connectors,
         connectors::{TryConnector, WayIn},
         devices::{FollowNews, GetIndex, UseCloneFolder},
         members::{MakeCode, NewCode, ReplaceDevice, TypeCode},
@@ -492,11 +492,11 @@ impl Runtime for Echoes {
         thread: ThreadId,
         by: &'a str,
         id: &'a str,
-        takes_video: bool,
+        takes: Takes,
     ) -> Reply<'a, mehd::runner::Followed> {
         let services = self.services().services.clone();
         Box::pin(async move {
-            let (lines, sending) = services.follow_screen(thread, by, id, takes_video)?;
+            let (lines, sending) = services.follow_screen(thread, by, id, takes)?;
             Ok(mehd::runner::Followed::from_lines(lines, sending))
         })
     }
@@ -516,7 +516,7 @@ impl Runtime for Echoes {
         id: &'a str,
         inputs: Vec<Input>,
         in_turn: Option<InTurn>,
-    ) -> Reply<'a, Option<String>> {
+    ) -> Reply<'a, Option<Said>> {
         let services = self.services().services.clone();
         Box::pin(async move { services.use_screen(thread, by, id, inputs, in_turn).await })
     }

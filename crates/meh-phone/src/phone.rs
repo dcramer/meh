@@ -56,7 +56,7 @@ use meh_client::{
 };
 use meh_link::{
     api::{
-        Hidden, InTurn, Input, News, OnScreen, SkillsThere, StartThread, WantSkills, Whose,
+        Hidden, InTurn, Input, News, OnScreen, Said, SkillsThere, StartThread, WantSkills, Whose,
         agents::InstallAgent,
         devices::GetLoad,
         notifications::{PushRegistration, RegisterPush, SayHere, SayWhatRings},
@@ -541,7 +541,7 @@ enum Done {
     Paired(Result<Box<(Paired, DeviceKey)>, String>, Option<u64>),
     Forgot(Option<u64>),
     Skills(WantSkills, Result<SkillsThere, String>),
-    UsedScreen(Which, InTurn, bool, Result<Option<String>, ClientError>),
+    UsedScreen(Which, InTurn, bool, Result<Option<Said>, ClientError>),
     Titles(String, Result<ThreadsFound, ClientError>),
     DoorOpened(Option<u64>, Option<ProfileId>, Result<Door, String>),
     AgentSignInBegan(ProfileId, Option<Ended<u64>>),
@@ -1588,12 +1588,13 @@ impl Actor {
                 self.use_screen(which, more);
                 match answer {
                     Ok(Some(said)) if points => {
+                        let said = said.words();
                         let file = attached::pointed(&said).and_then(|it| attached::bytes(&it));
                         if let Some((name, bytes)) = file {
                             self.attach(None, Of::Thread(thread), name, Brings::Bytes(bytes));
                         }
                     }
-                    Ok(Some(text)) => self.tell(json!({"heard": "copy", "text": text})),
+                    Ok(Some(text)) => self.tell(json!({"heard": "copy", "text": text.words()})),
                     _ => {}
                 }
             }
@@ -2490,6 +2491,7 @@ impl Actor {
                     by,
                     id: its,
                     takes_video,
+                    takes_agent: false,
                 };
                 let Some(live) = self.board.live() else {
                     return;
@@ -4803,7 +4805,7 @@ mod tests {
         let which = (thread, "blender".to_owned(), "a".to_owned());
         let (done, mut finished) = unbounded_channel();
         bench.actor.done = done;
-        for said in [None, Some("Nose\nA cone".to_owned())] {
+        for said in [None, Some(Said::Words("Nose\nA cone".to_owned()))] {
             let in_turn = InTurn {
                 viewer: 1,
                 number: 1,

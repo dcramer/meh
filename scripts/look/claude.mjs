@@ -400,6 +400,15 @@ async function turn(run, words, handover) {
         await server(run, 'browser', 'browser_tabs', { action: 'new' });
         await server(run, 'browser', 'browser_navigate', { url: await site() });
       }
+      if (/\bused\b/.test(words)) {
+        const uses = `async (page) => {
+          for (const part of ['input', 'select', 'button', 'h1', 'input', 'button']) {
+            await page.waitForTimeout(1500);
+            await page.locator(part).first().click();
+          }
+        }`;
+        await server(run, 'browser', 'browser_run_code_unsafe', { code: uses });
+      }
       if (/\bbrief\b/.test(words)) {
         await think(15_000);
         await server(run, 'browser', 'browser_tabs', { action: 'close', index: 0 });

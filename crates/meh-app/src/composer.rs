@@ -420,11 +420,6 @@ impl Shell {
             return;
         };
         let is_answer = listed.summary.question.is_some() && self.attached(cx).is_empty();
-        let waits_on_the_gateway = hub.index.starting.contains_key(&thread);
-        if is_starting(listed) && !waits_on_the_gateway {
-            let words = "This thread hasn't started yet. Give it a second.";
-            return self.cant(words, cx);
-        }
         let project = listed.project;
         if is_answer {
             let replied = self.page.update(cx, |page, cx| {
@@ -435,13 +430,56 @@ impl Shell {
             }
             return self.remember_project(project, cx);
         }
+        if !self.can_write_to(thread, window, cx) {
+            return;
+        }
+        let written = match self.written(&Of::Thread(thread), &text, cx) {
+            Ok(written) => written,
+            Err(why) => return self.cant(sentence(&why), cx),
+        };
+        self.say_to(thread, written, cx);
+        self.remember_project(project, cx);
+        self.composer.focus(window, cx);
+        self.follow_draft(window, cx);
+    }
+
+    pub fn says_from_a_screen(
+        &mut self,
+        thread: ThreadId,
+        content: Vec<Block>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let can = self.can_write_to(thread, window, cx);
+        if can {
+            self.say_to(thread, content, cx);
+        }
+        can
+    }
+
+    fn can_write_to(
+        &mut self,
+        thread: ThreadId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let hub = self.hub.read(cx);
+        let Some(listed) = hub.index.threads.get(&thread) else {
+            return false;
+        };
+        let waits_on_the_gateway = hub.index.starting.contains_key(&thread);
+        if is_starting(listed) && !waits_on_the_gateway {
+            self.cant("This thread hasn't started yet. Give it a second.", cx);
+            return false;
+        }
         let (worker, summary) = (listed.worker, listed.summary.clone());
         let profile = summary.profile;
         if let Some(why) = place::why_off(&hub.index, Some(worker), profile) {
             let Some(undo) = turning_on(&hub.index, profile) else {
-                return self.cant(why, cx);
+                self.cant(why, cx);
+                return false;
             };
-            return self.confirm(
+            self.confirm(
                 why,
                 "Your message is still here.",
                 undo.words,
@@ -449,15 +487,20 @@ impl Shell {
                 window,
                 cx,
             );
+            return false;
         }
         let kind = hub.index.lives_in(thread).unwrap_or_default();
         if !waits_on_the_gateway && !habitat::is_signed_in_on(&hub.index, kind, worker, profile) {
             if let Err(why) = habitat::suits_device(&hub.index, kind, worker) {
-                return self.cant(sentence(&why), cx);
+                self.cant(sentence(&why), cx);
+                return false;
             }
             let shared = match hub.index.state.profile(profile) {
                 Ok(shared) => shared,
-                Err(why) => return self.cant(sentence(why), cx),
+                Err(why) => {
+                    self.cant(sentence(why), cx);
+                    return false;
+                }
             };
             if !shared.account.is_signed_in_on_each_device() {
                 let place = if shared.account.is_shared() {
@@ -473,7 +516,7 @@ impl Shell {
                     let why = format!("{place} got signed out. Your message is still here.");
                     (format!("Sign in to {}?", shared.name), why)
                 };
-                return self.confirm(
+                self.confirm(
                     title,
                     why,
                     sign_ins::button(&shared.account),
@@ -481,19 +524,10 @@ impl Shell {
                     window,
                     cx,
                 );
+                return false;
             }
         }
-        if self.link(cx).is_none() {
-            return;
-        }
-        let written = match self.written(&Of::Thread(thread), &text, cx) {
-            Ok(written) => written,
-            Err(why) => return self.cant(sentence(&why), cx),
-        };
-        self.say_to(thread, written, cx);
-        self.remember_project(project, cx);
-        self.composer.focus(window, cx);
-        self.follow_draft(window, cx);
+        self.link(cx).is_some()
     }
 
     fn written(&self, of: &Of, text: &str, cx: &App) -> Result<Written, String> {
@@ -736,14 +770,6 @@ impl Shell {
         }
         cx.notify();
         taken
-    }
-
-    pub fn attach_pointed(&mut self, it: &Block, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(read) = attached::bytes(it) {
-            self.attach(vec![|| Ok(read)], cx);
-        }
-        self.composer.focus(window, cx);
-        cx.notify();
     }
 
     pub fn say_below(&mut self, words: &str, window: &mut Window, cx: &mut Context<Self>) {

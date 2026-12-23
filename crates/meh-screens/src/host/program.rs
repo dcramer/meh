@@ -1,5 +1,5 @@
 use meh_link::{
-    api::{Button, Choice, Input, OnScreen},
+    api::{AgentIsAt, Area, Button, Choice, Input, OnScreen},
     pairing::Bytes,
 };
 use meh_proto::extension::Answer;
@@ -11,6 +11,7 @@ const MOST_BUTTONS: usize = 8;
 const MOST_CHOICES: usize = 100;
 const LONGEST_ADDRESS: usize = 4000;
 const LONGEST_SAID: usize = 4000;
+const MOST_CORNERS: usize = 4000;
 
 #[derive(Deserialize)]
 #[serde(untagged)]
@@ -35,10 +36,18 @@ pub enum FromProgram {
     Copied {
         screen: String,
         copied: String,
+        #[serde(default)]
+        ask: Option<u64>,
     },
     Pointed {
         screen: String,
         pointed: String,
+        #[serde(default, rename = "box")]
+        area: Option<Area>,
+        #[serde(default)]
+        shape: Vec<Vec<f32>>,
+        #[serde(default)]
+        ask: Option<u64>,
     },
     Works(Answer),
 }
@@ -62,6 +71,16 @@ pub struct About {
     #[serde(default)]
     pub points: bool,
     #[serde(default)]
+    pub hovers: bool,
+    #[serde(default)]
+    pub touch: bool,
+    #[serde(default)]
+    pub follow: Option<String>,
+    #[serde(default)]
+    pub whole: Option<String>,
+    #[serde(default)]
+    pub agent: Option<AgentIsAt>,
+    #[serde(default)]
     pub used: u64,
 }
 
@@ -71,6 +90,14 @@ fn up_to(most: usize, words: &str) -> String {
 
 pub fn as_said(words: &str) -> String {
     up_to(LONGEST_SAID, words)
+}
+
+pub fn as_drawn(shape: Vec<Vec<f32>>) -> Vec<Vec<f32>> {
+    let corners: usize = shape.iter().map(Vec::len).sum();
+    match corners <= MOST_CORNERS * 2 {
+        true => shape,
+        false => vec![],
+    }
 }
 
 impl About {
@@ -85,6 +112,8 @@ impl About {
             });
             all.collect()
         };
+        let has = |id: &String| self.buttons.iter().any(|button| button.id == *id);
+        let (follow, whole) = (self.follow.filter(has), self.whole.filter(has));
         let buttons = self.buttons.into_iter().take(MOST_BUTTONS);
         let buttons = buttons.map(|button| Button {
             name: short(button.name),
@@ -103,6 +132,10 @@ impl About {
             buttons: buttons.collect(),
             looks: self.looks,
             points: self.points,
+            hovers: self.hovers,
+            touch: self.touch,
+            follow,
+            whole,
             takes_turns: true,
         }
     }
@@ -111,6 +144,8 @@ impl About {
 #[derive(Debug, Serialize)]
 pub struct ToProgram {
     pub screen: Arc<str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ask: Option<u64>,
     #[serde(flatten)]
     pub does: Does,
 }

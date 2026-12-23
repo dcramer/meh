@@ -493,6 +493,28 @@ const tests = () => {
     assert.ok(pasteLogs.some((it) => it.adb?.join(" ").includes("input keyevent 279")));
   });
 
+  test("you can point at things, and see where the agent taps", async () => {
+    const { id } = said.findLast((it) => it.open).open[0];
+    const points = async (x, y, ask) => {
+      screen.write(`${JSON.stringify({ screen: id, do: "point", x, y, over: true, ask })}\n`);
+      return until(() => said.find((it) => it.ask === ask));
+    };
+    writeFileSync(join(folder, "still"), "");
+    const { pointed, box } = await points(150, 220, 71);
+    assert.match(pointed, /^button "Log in"\nThe person pointed at this on the screen of the Pixel 9 Pro\..*\nButton "Log in" at 150,220$/s);
+    assert.ok(box.x < 150 && box.y < 220 && box.width > 0 && box.height > 0);
+    assert.equal((await points(-5, -5, 72)).pointed, "");
+    const dumps = () => log().filter((it) => JSON.stringify(it).includes("uiautomator dump")).length;
+    const before = dumps();
+    assert.match((await points(50, 520, 73)).pointed, /^button "Remove"/);
+    assert.equal(dumps(), before, "nothing changed, so it isn't read again");
+    rmSync(join(folder, "still"));
+    const agent = () => said.findLast((it) => it.open).open[0].agent;
+    const { clicks } = agent();
+    await works("tap", { x: 200, y: 600 });
+    assert.deepEqual(agent(), { x: 200, y: 600, clicks: clicks + 1 });
+  });
+
   test("press handles lock, unlock, navigation buttons, and rotation", async () => {
     assert.match(await works("press", { button: "lock" }), /^The phone is locked/);
     assert.match((await call("tap", { x: 100, y: 100 })).text, /^The phone is locked/);

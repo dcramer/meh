@@ -464,7 +464,7 @@ const tests = () => {
     assert.match(text, /^iPhone 17 Pro with iOS 27.3 is on. Its screen is 402 by 874 points.*-destination 'generic\/platform=iOS Simulator' ARCHS=\w+, then give run the \.app/s);
     assert.deepEqual(states(), ["iPhone 17 Pro (meh, fix-login): Booted"]);
     const seen = said.map(({ open: [{ buttons, ...its }] }) => ({ ...its, buttons: buttons.map(({ id }) => id).join() }));
-    const its = { id: "ID-0", title: "iPhone 17 Pro", about: "iOS 27.3", video: true };
+    const its = { id: "ID-0", title: "iPhone 17 Pro", about: "iOS 27.3", video: true, points: true, hovers: true, touch: true };
     const isOn = { ...its, buttons: "home,lock,rotate,more" };
     assert.deepEqual(seen, [{ ...its, buttons: "" }, isOn, { ...isOn, used: 1 }, { ...isOn, used: 2 }]);
     const leaves = readFileSync(join(folder, "data/clean-up"), "utf8");
@@ -502,6 +502,21 @@ const tests = () => {
     assert.match((await call("tap")).text, /Give a name/);
     const swiped = await sees(() => works("swipe", { from_x: 200, from_y: 600, to_x: 200, to_y: 200 }));
     await swiped("swipe 200,600 200,200");
+  });
+
+  test("you can point at things, and see where the agent taps", async () => {
+    const points = async (x, y, ask) => {
+      tell({ do: "point", x, y, over: true, ask });
+      return until(() => said.find((it) => it.ask === ask));
+    };
+    const { pointed, box } = await points(150, 220, 71);
+    assert.match(pointed, /^button "Log in"\nThe person pointed at this on the screen of the iPhone 17 Pro\..*\nButton "Log in" at 150,220$/s);
+    assert.ok(box.x < 150 && box.y < 220 && box.width > 0 && box.height > 0);
+    assert.equal((await points(-5, -5, 72)).pointed, "");
+    const agent = () => said.findLast((it) => it.open).open[0].agent;
+    const { clicks } = agent();
+    await works("tap", { x: 200, y: 600 });
+    assert.deepEqual(agent(), { x: 200, y: 600, clicks: clicks + 1 });
   });
 
   test("what's in a bar can be tapped by name, and is listed once", async () => {

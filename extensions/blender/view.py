@@ -40,6 +40,9 @@ KNOB, KNOB_AWAY = 20, 66
 FACES = 0.99
 ORANGE = (245, 160, 64)
 OUTLINE = 4
+SKIPS = 2
+STRAIGHT = 1
+SPECK = 8
 HAS_A_SHAPE = {"MESH", "CURVE", "SURFACE", "META", "FONT", "CURVES", "POINTCLOUD", "VOLUME", "GREASEPENCIL"}
 SHADINGS = {"solid": "SOLID", "materials": "MATERIAL"}
 SIDES = {
@@ -202,6 +205,61 @@ def paint_outline(pixels, mask):
     pixels[grown & ~mask, :3] = ORANGE
 
 
+def edges_of(mask):
+    padded = np.pad(mask, 1)
+    inside, above, left = padded[1:, 1:], padded[:-1, 1:], padded[1:, :-1]
+    goes = {}
+    for begins, (from_y, from_x), (to_y, to_x) in [
+        (inside & ~above, (0, 0), (0, 1)),
+        (above & ~inside, (0, 1), (0, 0)),
+        (inside & ~left, (1, 0), (0, 0)),
+        (left & ~inside, (0, 0), (1, 0)),
+    ]:
+        for y, x in np.argwhere(begins).tolist():
+            goes.setdefault((x + from_x, y + from_y), []).append((x + to_x, y + to_y))
+    return goes
+
+
+def straightened(corners):
+    points = np.array(corners, dtype=float)
+    keeps = {0, len(points) - 1}
+    parts = [(0, len(points) - 1)]
+    while parts:
+        first, last = parts.pop()
+        if last - first < 2:
+            continue
+        way = points[last] - points[first]
+        away = points[first + 1 : last] - points[first]
+        long = np.hypot(*way)
+        off = np.abs(way[0] * away[:, 1] - way[1] * away[:, 0]) / long if long else np.hypot(away[:, 0], away[:, 1])
+        most = int(off.argmax())
+        if off[most] > STRAIGHT:
+            middle = first + 1 + most
+            keeps.add(middle)
+            parts += [(first, middle), (middle, last)]
+    return points[sorted(keeps)][:-1]
+
+
+def outline_of(mask):
+    goes = edges_of(mask[::-SKIPS, ::SKIPS])
+    outline = []
+    while goes:
+        first = at = next(iter(goes))
+        corners = [first]
+        while True:
+            ways = goes[at]
+            to = ways.pop()
+            if not ways:
+                del goes[at]
+            corners.append(to)
+            at = to
+            if at == first:
+                break
+        if len(corners) > SPECK:
+            outline.append((straightened(corners) * SKIPS).ravel().round(1).tolist())
+    return outline
+
+
 def shapes(around=None):
     if around:
         one = bpy.data.objects.get(around)
@@ -287,6 +345,9 @@ class Picked:
         self.place = None if place == it.matrix_world else place.copy()
         self.batch = None
 
+    def is_of(self, it, place):
+        return self.name == it.name and self.place == (None if place == it.matrix_world else place)
+
     def traced(self):
         it = bpy.data.objects.get(self.name)
         if it is None:
@@ -345,7 +406,7 @@ class View:
         self.may_sharpen = False
         self.may_draw_at = 0
         self.dragged = None
-        self.picked = None
+        self.picked = self.over = None
         self.glides = None
         self.heard = b""
         self.later = []
@@ -507,11 +568,33 @@ class View:
             self.own = self.own_shading = None
         elif button == "follow":
             self.takes_over()
+        elif button == "all":
+            self.comes_closer(None)
         self.is_news = True
 
-    def on_point(self, x, y, clicks=1, **_):
+    def names(self, x, y, asked):
+        found = self.found_at(x, y) if knob_at(self.sees()[0], x, y) is None else None
+        if not found:
+            return say(pointed="", ask=asked)
+        at, it, place = found
+        if not self.over or not self.over.is_of(it, place):
+            self.over = Picked(it, place)
+        traced = self.over.traced()
+        shape = outline_of(self.studio.covers(*traced, self.sees()[0])) if traced else []
+        across = [side for part in shape for side in part[::2]]
+        down = [side for part in shape for side in part[1::2]]
+        box = None
+        if shape:
+            box = {"x": min(across), "y": min(down), "width": max(across) - min(across), "height": max(down) - min(down)}
+        say(pointed=self.words_for(at, it), ask=asked, box=box, shape=shape)
+
+    def on_point(self, x, y, clicks=1, over=False, boxed=False, asked=None, **_):
+        if over:
+            return self.names(x, y, asked)
         self.settle()
         side = knob_at(self.sees()[0], x, y)
+        if boxed and not side and clicks < 2:
+            return self.names(x, y, asked)
         pointed = ""
         if side:
             self.takes_over().side = side
@@ -523,7 +606,7 @@ class View:
             self.picked = Picked(found[1], found[2]) if found else None
             pointed = self.words_for(*found[:2]) if found else ""
         self.is_news = True
-        say(pointed=pointed)
+        say(pointed=pointed, ask=asked)
 
     def comes_closer(self, found):
         look = self.takes_over()
@@ -578,7 +661,7 @@ class View:
     def was_loaded(self):
         self.is_saved()
         bpy.context.view_layer.update()
-        self.own = self.picked = self.glides = None
+        self.own = self.picked = self.over = self.glides = None
         self.seen = Look()
         self.is_news = True
 
@@ -649,8 +732,8 @@ def changed(*_):
     if view.is_drawing:
         return
     view.is_news = True
-    if view.picked:
-        view.picked.batch = None
+    for known in filter(None, (view.picked, view.over)):
+        known.batch = None
     view.is_unsaved = view.is_unsaved or view.may_change
     view.hear()
     view.shows(is_whole=False)

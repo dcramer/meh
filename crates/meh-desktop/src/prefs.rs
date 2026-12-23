@@ -21,6 +21,8 @@ use std::{
     path::PathBuf,
 };
 
+const MOST_NOTES: usize = 50;
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Window {
@@ -54,6 +56,8 @@ pub struct Prefs {
     pub thread: Option<ThreadId>,
     pub places: BTreeMap<ThreadId, Place>,
     pub tabs: BTreeMap<ThreadId, Tabs>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub notes: BTreeMap<ThreadId, String>,
     #[serde(rename = "drafts", skip_serializing_if = "BTreeMap::is_empty")]
     before_drafts: BTreeMap<String, String>,
     pub last_place: BTreeMap<ProjectId, Where>,
@@ -71,6 +75,17 @@ pub struct Prefs {
 }
 
 impl Prefs {
+    pub fn keeps_note(&mut self, thread: ThreadId, text: &str) {
+        self.notes.remove(&thread);
+        if text.trim().is_empty() {
+            return;
+        }
+        while self.notes.len() >= MOST_NOTES {
+            self.notes.pop_first();
+        }
+        self.notes.insert(thread, text.to_owned());
+    }
+
     fn choose_the_theme_of_before(&mut self) {
         let before = match self.look.take().as_deref() {
             Some("dark") => Theme::MehDark,
@@ -165,6 +180,21 @@ mod tests {
             folder.key().unwrap().public(),
             folder.key().unwrap().public()
         );
+    }
+
+    #[test]
+    fn a_note_you_didnt_send_is_kept_and_only_so_many_are() {
+        let (mut prefs, thread) = (Prefs::default(), ThreadId::made_at(1));
+        prefs.keeps_note(thread, "Make it blue");
+        assert_eq!(prefs.notes[&thread], "Make it blue");
+        prefs.keeps_note(thread, " ");
+        assert!(prefs.notes.is_empty());
+        prefs.keeps_note(thread, "The oldest");
+        for at in 0..MOST_NOTES as u64 {
+            prefs.keeps_note(ThreadId::made_at(2 + at), "a");
+        }
+        assert_eq!(prefs.notes.len(), MOST_NOTES);
+        assert!(!prefs.notes.contains_key(&thread));
     }
 
     #[test]

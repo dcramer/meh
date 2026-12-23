@@ -1,4 +1,4 @@
-use super::{Fetched, Hidden, InTurn, Input, Open, PutAway, SuggestionAct};
+use super::{Fetched, Hidden, InTurn, Input, Open, PutAway, Said, SuggestionAct};
 use crate::answer::{Request, requests};
 use meh_proto::{
     content::Block,
@@ -246,7 +246,7 @@ requests! {
         LookInFolder { look: Look } => Seen;
         WatchFolder { watched: Vec<Watched> } => bool;
         SeeScreens { after: u64 } => Open;
-        UseScreen { by: String, #[serde(default)] id: String, inputs: Vec<Input>, #[serde(default, skip_serializing_if = "Option::is_none")] in_turn: Option<InTurn> } => Option<String>;
+        UseScreen { by: String, #[serde(default)] id: String, inputs: Vec<Input>, #[serde(default, skip_serializing_if = "Option::is_none")] in_turn: Option<InTurn> } => Option<Said>;
         SayTried { tried: Tried } => ();
         #[serde(untagged)]
         ThreadCommand;

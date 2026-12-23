@@ -29,7 +29,7 @@ What you type decides what the pretend agents do. Rows with * need Claude.
 | `wants acme-skills:ship-it` * | An agent that asks for that skill, or for several, and shows what it was told. `tickets:skill://runbook/SKILL.md` is one that `tickets` doesn't list. |
 | `wide` * | A page wider than a phone, with a button that makes it taller. |
 | `escape` * | A page that tries every way out of its frame and says which worked. `escape 8000 9000` sends to those TCP and UDP ports. |
-| `browser` * | A page open in the browser extension, with a form. `browser two` opens another, `browser shut` closes the first, and `browser brief` closes its own after 15 seconds. Needs `--browser`. In `./dev look`, add the extension first. |
+| `browser` * | A page open in the browser extension, with a form. `browser two` opens another, `browser shut` closes the first, `browser used` clicks around in it for 10 seconds, and `browser brief` closes its own after 15. Needs `--browser`. In `./dev look`, add the extension first. |
 | `phone` * | A simulated phone on, from the iOS Simulator extension. Needs `--simulator`. |
 | `offer` * | A question if the task gets its own thread. |
 | `secret` * | Claude asks for a key, and says how long the one you gave is. `secret 1` keeps it for a minute. |

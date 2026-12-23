@@ -3,7 +3,11 @@ use crate::{
     place::{Place, Said},
 };
 use futures_core::Stream;
-use meh_link::{api::Frame, release::Version, shared::Setup};
+use meh_link::{
+    api::{Frame, Takes},
+    release::Version,
+    shared::Setup,
+};
 use meh_proto::{
     content::Block,
     event::{CutOff, Event, EventKind, ModelChoice, TurnEnd},
@@ -3036,8 +3040,12 @@ async fn who_watches_a_screen_slowly_skips_ahead_and_holds_nobody_up() {
         b"\x89PNGb",
         "not what it showed before"
     );
+    let takes = Takes {
+        video: true,
+        agent: false,
+    };
     let follows = async || {
-        let followed = runtime.follow_screen(thread, "toy", "a", true).await;
+        let followed = runtime.follow_screen(thread, "toy", "a", takes).await;
         let followed = followed.ok().unwrap();
         (followed.body.into_data_stream(), followed._sending)
     };

@@ -20,30 +20,16 @@ impl Shell {
         let mut all = self.side.on_screen.iter();
         let its = all.find(|it| it.by == by && it.id == id);
         let buttons = its.map(|it| it.buttons.clone()).unwrap_or_default();
-        let icons = buttons.into_iter().map(|it| self.render_press(it, cx));
+        let is_below = |button: &Button| {
+            let below = its.map(|it| [it.follow.as_ref(), it.whole.as_ref()]);
+            below.is_some_and(|below| below.contains(&Some(&button.id)))
+        };
+        let above = buttons.into_iter().filter(|it| !is_below(it));
+        let icons = above.map(|it| self.render_press(it, cx));
         let icons: Vec<_> = icons.collect();
         let about = its.map(|it| it.about.clone()).unwrap_or_default();
-        let has_picture = |screen: &Entity<_>| {
-            let screen: &crate::screen::Screen = screen.read(cx);
-            screen.has_picture()
-        };
-        let has_picture = self.side.screen.as_ref().is_some_and(has_picture);
-        let takes = "Add a picture to your message";
-        let takes = has_picture.then(|| {
-            ui::icon_button("screen-picture", "camera", takes, &self.holes, cx).on_click(
-                cx.listener(|shell, _, window, cx| {
-                    let screen = shell.side.screen.as_ref();
-                    if let Some(picture) = screen.and_then(|it| it.read(cx).picture()) {
-                        shell.side.wide = false;
-                        shell.attach_picture(&picture, window, cx);
-                    }
-                }),
-            )
-        });
-        let points = its.is_some_and(|it| it.points);
-        let points = points.then(|| self.render_points(cx));
         let address = self.side.screen.as_ref();
-        let address = address.and_then(|it| it.read(cx).field.clone());
+        let address = address.and_then(|it| it.read(cx).address_field.clone());
         let address = address.map(|field| {
             names::field("Address", ui::input(&field).aria_label("Address"))
                 .flex_1()
@@ -60,36 +46,16 @@ impl Shell {
                 None => bar
                     .child(ui::quiet(about, cx).flex_1().min_w_0().truncate())
                     .children(icons),
-            })
-            .children(points)
-            .children(takes);
+            });
         div()
             .size_full()
             .flex()
             .flex_col()
             .gap(px(8.))
             .px(px(12.))
-            .pb(px(12.))
             .child(bar)
             .child(div().flex_1().min_h_0().children(self.side.screen.clone()))
             .into_any_element()
-    }
-
-    fn render_points(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let screen = self.side.screen.clone();
-        let is_pointing = screen.as_ref().is_some_and(|it| it.read(cx).is_pointing());
-        let label = match is_pointing {
-            true => "Stop pointing",
-            false => "Point at something",
-        };
-        let icon = "square-dashed-mouse-pointer";
-        ui::icon_toggle("screen-points", icon, label, is_pointing, &self.holes, cx).on_click(
-            move |_, window, cx| {
-                if let Some(screen) = &screen {
-                    screen.update(cx, |it, cx| it.points(!is_pointing, window, cx));
-                }
-            },
-        )
     }
 
     fn does_on_screen(
@@ -106,7 +72,7 @@ impl Shell {
         }
         if let Some(screen) = &self.side.screen {
             let (button, choice) = (button.to_owned(), choice.cloned());
-            screen.update(cx, |screen, cx| screen.press(button, choice, cx));
+            screen.update(cx, |screen, cx| screen.press(button, choice, window, cx));
         }
     }
 

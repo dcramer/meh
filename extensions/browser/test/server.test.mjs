@@ -47,7 +47,25 @@ const OTHER = `<!doctype html><body style="margin: 0"><button>Elsewhere</button>
 
 const pretendTools = (endpoint) => {
   const ask = async (path, method) => (await fetch(`${endpoint}/json/${path}`, { method })).text();
+  const sends = async (id, method, params) => {
+    const socket = new WebSocket(`${endpoint.replace("http", "ws")}/devtools/page/${id}`);
+    await new Promise((done) => (socket.onopen = done));
+    const answered = new Promise((done) => (socket.onmessage = done));
+    socket.send(JSON.stringify({ id: 1, method, params }));
+    await answered;
+    socket.close();
+  };
   const does = {
+    touch: async ({ id, y }) => {
+      const at = { x: 30, y, button: "left", clickCount: 1 };
+      for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await sends(id, "Input.dispatchMouseEvent", { type, ...at });
+      return "touched";
+    },
+    fill: async ({ id }) => {
+      const expression = `document.querySelector("textarea").dispatchEvent(new Event("input", { bubbles: true }))`;
+      await sends(id, "Runtime.evaluate", { expression });
+      return "filled";
+    },
     open: ({ url }) => ask(`new?${url}`, "PUT"),
     shut: ({ id }) => ask(`close/${id}`),
     list: () => ask("list"),
@@ -246,6 +264,40 @@ const tests = () => {
     assert.match(await pointsAt(250), /^button "In the shadows"\n[^]*Path: body > main > div#host > button\n/);
     use({ do: "wheel", x: 20, y: 700, dx: 0, dy: 2000, held: {} });
     await until(() => pointsAt(310), (it) => it.startsWith('link "Far down"'));
+  });
+
+  test("hovering names a thing and says where it is, also in a frame", async () => {
+    const page = await open("points");
+    assert.equal(onScreen().find(({ id }) => id === page).hovers, true);
+    const over = async (y, ask) => {
+      use({ do: "point", x: 20, y, over: true, ask });
+      const { pointed, box } = await until(() => said.find((it) => it.ask === ask), Boolean);
+      return [pointed, box && [box.x, box.y]];
+    };
+    assert.deepEqual(await over(55, 71), ['button "Buy a ticket"', [0, 40]]);
+    const [inside, at] = await over(170, 72);
+    assert.equal(inside, 'button "Inside"');
+    assert.ok(at[1] >= 160 && at[1] < 170, `${at}`);
+    await until(() => pointsAt(210), (it) => it.startsWith('button "Elsewhere"'));
+    const [elsewhere, there] = await over(210, 73);
+    assert.equal(elsewhere, 'button "Elsewhere"');
+    assert.ok(there[1] >= 200 && there[1] < 210, `${there}`);
+    assert.deepEqual(await over(-5, 74), ["", undefined]);
+  });
+
+  test("it says where the agent clicks and types, and not where you do", async () => {
+    const page = await open("points");
+    const agent = () => onScreen().find(({ id }) => id === page).agent;
+    click(10);
+    await pointsAt(10);
+    assert.equal(agent(), undefined);
+    await new Promise((done) => setTimeout(done, 400));
+    await call("touch", { id: page, y: 55 });
+    assert.deepEqual(await until(agent, (it) => it?.clicks === 1), { x: 30, y: 55, clicks: 1 });
+    await call("touch", { id: page, y: 170 });
+    assert.deepEqual(await until(agent, (it) => it?.clicks === 2), { x: 30, y: 170, clicks: 2 });
+    await call("fill", { id: page });
+    assert.deepEqual(await until(agent, (it) => it.y === 135), { x: 40, y: 135, clicks: 2 });
   });
 
   test("pointing never tells what's typed, and says so when nothing is there", async () => {
