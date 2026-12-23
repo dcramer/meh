@@ -65,3 +65,11 @@ test('without groups a test just runs', () => {
   delete env.MEH_TESTS_GROUP;
   assert.equal(spawnSync(script('one-test.sh'), ['20', '2', 'sh', '-c', 'exit 7'], { env }).status, 7);
 });
+
+test('a test an agent runs sees nothing of where that agent keeps its settings', () => {
+  const env = { ...process.env, CLAUDE_CONFIG_DIR: '/agent/claude', CODEX_HOME: '/agent/codex', ZDOTDIR: '/agent/zsh', BASH_ENV: '/agent/bash' };
+  delete env.MEH_TESTS_GROUP;
+  const says = 'echo "${CLAUDE_CONFIG_DIR-}${CODEX_HOME-}${ZDOTDIR-}${BASH_ENV-}"';
+  const { stdout } = spawnSync(script('one-test.sh'), ['20', '2', 'sh', '-c', says], { env, encoding: 'utf8' });
+  assert.equal(stdout, '\n');
+});

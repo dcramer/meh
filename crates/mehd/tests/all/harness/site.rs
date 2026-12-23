@@ -8,12 +8,7 @@ const LOOK: &str = "---\nname: look\ndescription: Looks\n---\nLook.";
 
 pub fn with_a_home(test: impl FnOnce(&Path)) {
     let home = meh_testing::Folder::new();
-    unsafe {
-        std::env::set_var("HOME", &*home);
-        for set_elsewhere in ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "ZDOTDIR", "BASH_ENV"] {
-            std::env::remove_var(set_elsewhere);
-        }
-    }
+    unsafe { std::env::set_var("HOME", &*home) };
     test(&home);
 }
 
