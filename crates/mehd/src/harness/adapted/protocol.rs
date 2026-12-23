@@ -1,7 +1,7 @@
 pub use meh_harness::sessions::Files;
 use meh_proto::{
     content::Block,
-    event::{BackgroundTask, FileChange, PlanItem, StepKind, StepStatus, Usage},
+    event::{BackgroundTask, Blocked, FileChange, PlanItem, StepKind, StepStatus, Usage},
     extension::{Api, OfferedModel},
     profile::Model,
     skills::Skill,
@@ -144,6 +144,7 @@ pub enum Said {
     Compacted,
     Retries { why: String },
     Used(Used),
+    Blocked(Blocked),
     Background { tasks: Vec<BackgroundTask> },
     Asks(Question),
     Withdraws { question: String },

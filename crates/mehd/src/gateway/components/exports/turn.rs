@@ -14,8 +14,8 @@ use meh_link::api::usage::TurnUsed;
 use meh_proto::{
     content::Block,
     event::{
-        CheckedOut, CutOff, Event, EventKind, Response, Sender, Step, StepKind, StepStatus,
-        TurnEnd, Usage,
+        Blocked, CheckedOut, CutOff, Event, EventKind, Response, Sender, Step, StepKind,
+        StepStatus, TurnEnd, Usage,
     },
     id::{MessageId, QuestionId, ThreadId},
     tally::Tally,
@@ -69,6 +69,7 @@ pub(super) struct Turn {
     helpers: BTreeMap<String, Helper>,
     links: Vec<Link>,
     why: Option<String>,
+    blocked: Vec<Blocked>,
     first_ms: u64,
     last_ms: u64,
     began_at: Option<u64>,
@@ -154,6 +155,7 @@ impl Turn {
             helpers: BTreeMap::new(),
             links: vec![],
             why: None,
+            blocked: vec![],
             first_ms: about.used.began_ms,
             last_ms: about.used.began_ms,
             began_at: None,
@@ -209,6 +211,7 @@ impl Turn {
             EventKind::AgentMessage { content, .. } => self.says(content, at_ms),
             EventKind::Step(step) => self.step(step, at_ms),
             EventKind::Responded(response) => self.responded(response),
+            EventKind::Blocked(blocked) => self.was_blocked(blocked),
             EventKind::Paused { cut_off, .. } => self.stops(
                 match cut_off {
                     Some(CutOff::Agent) => "agent_stopped",
@@ -288,6 +291,29 @@ impl Turn {
         tells(&mut chat.span);
         self.ends_chat(ended_ms.max(began_ms));
         self.may_respond_since_ms = ended_ms;
+    }
+
+    fn was_blocked(&mut self, blocked: &Blocked) {
+        self.blocked.push(blocked.clone());
+    }
+
+    fn says_what_blocked_it(&mut self, span: &mut Span) {
+        let has_failed = self.about.used.end == meh_link::api::usage::Ended::Failed;
+        let mut all = std::mem::take(&mut self.blocked);
+        all.sort_by_key(|it| it.went_on_with.is_none() == has_failed);
+        let Some(blocked) = all.pop() else {
+            return;
+        };
+        let outcome = match &blocked.went_on_with {
+            Some(_) => "switched",
+            None if has_failed => "stopped",
+            None => "went_on",
+        };
+        let chosen = has_failed.then(|| self.about.used.choice.model.clone());
+        span.says("meh.blocked.outcome", outcome);
+        span.says_if("meh.blocked.category", blocked.category);
+        span.says_if("meh.blocked.model", blocked.model.or(chosen));
+        span.says_if("meh.blocked.went_on_with", blocked.went_on_with);
     }
 
     fn gives_back_calls_before(&mut self, began_ms: u64) {
@@ -645,6 +671,7 @@ impl Turn {
         span.says("gen_ai.agent.invocation.root", Said::Is(true));
         span.says("meh.thread.title", title);
         self.says_what_was_checked_out(&mut span);
+        self.says_what_blocked_it(&mut span);
         let parent = used.parent.as_ref().map(ThreadId::to_string);
         span.says_if("meh.thread.parent", parent);
         counted(&mut span, &used.usage.all);

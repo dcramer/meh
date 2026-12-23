@@ -41,8 +41,7 @@ pub fn outline(events: Vec<Event>) -> Vec<Event> {
             ..Skipped::default()
         };
         match &event.kind {
-            EventKind::Responded(_) | EventKind::CheckedOut(_)
-                if ends_with_what_was_skipped(&outline) => {}
+            kind if kind.is_a_measurement() && ends_with_what_was_skipped(&outline) => {}
             EventKind::Step(step) if shows_something(step) => {
                 outline.push(event);
                 continue;

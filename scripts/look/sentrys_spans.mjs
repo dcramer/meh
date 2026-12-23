@@ -177,6 +177,14 @@ const FILES = [
   { tool: 'mcp__linear__get_issue', takes: 900, times: 0.5 },
 ];
 
+const isNth = (ago, turn, every) => (ago * 31 + turn * 17) % every === 0;
+const BLOCKS = {
+  'claude-opus-5-5': (ago, turn) => isNth(ago, turn, 41) && { category: 'cyber', outcome: 'switched', went_on_with: 'claude-haiku-5-5' },
+  'gpt-6.3-astra': (ago, turn) => isNth(ago, turn, 37) && { category: 'cyber', outcome: 'stopped' },
+  'claude-haiku-5-5': (ago, turn) => isNth(ago, turn, 29) && { category: 'bio', outcome: 'went_on' },
+};
+const blockedOn = (model, ago, turn) => Object.fromEntries(Object.entries({ ...BLOCKS[model]?.(ago, turn), model }).map(([key, value]) => [`meh.blocked.${key}`, value]));
+
 const steady = (all) => all.map((it) => Object.fromEntries(Object.entries(it).map(([key, value]) => [key, typeof value === 'function' ? () => value(GOES_BACK) : value])));
 const now = (value, ago) => (typeof value === 'function' ? value(ago) : (value ?? 0));
 
@@ -198,7 +206,8 @@ function history({ days = GOES_BACK, isSteady = false, user = ME, models = MODEL
         const shared = { trace: `${user}-${ago}-${turn}`, 'gen_ai.conversation.id': threadId(thread), 'meh.project': thread % 3 ? 'calc' : 'website', 'gen_ai.agent.name': model.startsWith('gpt') ? 'codex' : 'claude' };
         const chat = { ...shared, 'gen_ai.operation.name': 'chat', 'gen_ai.response.model': model, 'gen_ai.request.model': model, 'gen_ai.request.reasoning.level': effort };
         const paid = cost && about(cost);
-        all.push(span({ ...shared, 'gen_ai.operation.name': 'invoke_agent', 'meh.thread.title': THREADS[thread], 'meh.cost_usd': paid, 'span.duration': about(300_000) }));
+        const blocked = blockedOn(model, ago, turn);
+        all.push(span({ ...shared, ...(blocked['meh.blocked.outcome'] && blocked), 'gen_ai.operation.name': 'invoke_agent', 'meh.thread.title': THREADS[thread], 'meh.cost_usd': paid, 'span.duration': about(300_000) }));
         all.push(span({ ...chat, 'meh.usage.of': 'rest', 'meh.cost_usd': paid, 'span.duration': about(300_000) }));
         for (let response = 0; response < 5; response += 1) {
           all.push(span({ ...chat, 'meh.usage.of': 'response', 'meh.cost_usd': cost && 0, 'span.duration': about(now(takes, ago)), 'gen_ai.response.time_to_first_chunk': about(now(starts, ago)), 'gen_ai.usage.input_tokens': about(42_000), 'gen_ai.usage.output_tokens': about(480) }));

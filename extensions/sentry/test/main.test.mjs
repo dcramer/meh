@@ -132,7 +132,7 @@ test("the page says what got slower, where time goes and which models worked, in
     assert.equal(trend.length, DAYS);
     assert.ok(open);
   }
-  assert.deepEqual(texts(page).filter((text) => !text.includes(".")), ["What changed", "Projects", "Where the time goes", "Commands that fail most", "Threads that cost most", "Models on your work"]);
+  assert.deepEqual(texts(page).filter((text) => !text.includes(".")), ["What changed", "Projects", "Where the time goes", "Commands that fail most", "Threads that cost most", "Models on your work", "Blocked by safeguards", "Threads blocked most"]);
   const { shares } = page.all.find(({ view }) => view === "shares");
   assert.ok(shares.length <= 8 && shares.at(-1).label === "Everything else");
   const { rows } = page.all.find(({ view }) => view === "table");
@@ -141,7 +141,7 @@ test("the page says what got slower, where time goes and which models worked, in
   assert.equal(cost("gpt-6.3-astra"), "–", "nobody said what it cost");
   const opus = Number(cost("claude-opus-5-5").replace(/[$,]/g, ""));
   assert.ok(opus > 100 && opus < 200, `$${opus}: what a turn cost is on the turn too, and counts once`);
-  assert.ok(page.asked.length <= 14, `${page.asked.length} requests, of 20 at most`);
+  assert.ok(page.asked.length <= 15, `${page.asked.length} requests, of 20 at most`);
   assert.ok(page.asked.every((params) => params.get("query").startsWith('(user.id:"1" OR tags[user.id,string]:"1")')));
 });
 
@@ -202,6 +202,20 @@ test("it says which commands fail most, and a stopped one didn't fail", async ()
   const [bad, runs] = failing[1].says.match(/[\d,]+/g).map((it) => Number(it.replace(",", "")));
   assert.ok(bad / runs > 0.08 && bad / runs < 0.2, failing[1].says);
   assert.equal(under(await draws("calculator", { at: { range: "month", project: "calc" } }), "Commands that fail most")[0].detail, undefined);
+});
+
+test("it says how often a safeguard blocked a turn, why, and what came of it", async () => {
+  const page = await draws("calculator");
+  const [, blocked, all, share] = texts(page).join(" ").match(/([\d,]+) of ([\d,]+) turns, ([\d.]+)%/).map((it) => Number(it.replace(",", "")));
+  assert.ok(Math.abs((100 * blocked) / all - share) < 0.1, `${blocked} of ${all}`);
+  const kinds = page.all.find((_, at) => page.all[at - 2]?.text === "Blocked by safeguards").rows;
+  assert.deepEqual(kinds.map(({ title }) => title), ["Cybersecurity", "Biology"]);
+  assert.match(kinds[0].detail, /^claude-opus-5-5, gpt-6.3-astra: \d+ stopped, \d+ went on with another model$/);
+  assert.match(kinds[1].detail, /^claude-haiku-5-5: \d+ went on without a helper$/);
+  assert.equal(kinds.map(({ says }) => parseInt(says)).reduce((one, other) => one + other), blocked);
+  const threads = under(page, "Threads blocked most");
+  assert.ok(threads.length > 1 && threads.every(({ thread, title }) => thread && title !== "A thread"));
+  assert.equal(under(await draws("emails"), "Blocked by safeguards"), undefined, "nothing was, so it says nothing");
 });
 
 test("the threads that cost most come first, and each opens", async () => {

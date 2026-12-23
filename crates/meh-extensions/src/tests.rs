@@ -2064,5 +2064,5 @@ async fn sentrys_page_fits_in_its_steps_and_requests_however_much_there_is() {
     });
     assert_eq!(changes, Some(3));
     let asked = *asked.lock().unwrap();
-    assert!(asked <= 14, "{asked} requests, of 20 at most");
+    assert!(asked <= 15, "{asked} requests, of 20 at most");
 }

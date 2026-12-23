@@ -235,6 +235,11 @@ pub fn every_kind() -> Vec<EventKind> {
             branch: Some(text()),
             repository: Some(text()),
         }),
+        EventKind::Blocked(Blocked {
+            category: Some(text()),
+            model: Some(text()),
+            went_on_with: Some(text()),
+        }),
         EventKind::WakeUps {
             wake_ups: vec![WakeUp {
                 id: "4703b863".into(),
@@ -481,8 +486,9 @@ pub fn every_kind() -> Vec<EventKind> {
             EventKind::SecretGiven { .. } => 49,
             EventKind::SecretDeclined { .. } => 50,
             EventKind::SecretWithdrawn { .. } => 51,
+            EventKind::Blocked(_) => 52,
         });
     }
-    assert_eq!(seen.len(), 52, "a kind is missing from the list");
+    assert_eq!(seen.len(), 53, "a kind is missing from the list");
     kinds
 }

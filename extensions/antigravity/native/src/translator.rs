@@ -4,8 +4,8 @@ use meh_harness::{Capabilities, Output, rpc::RpcError, shown, within};
 use meh_proto::{
     content::Block,
     event::{
-        EventKind, FileChange, Live, PlanItem, PlanStatus, Step, StepKind, StepStatus, TurnEnd,
-        Usage,
+        Blocked, EventKind, FileChange, Live, PlanItem, PlanStatus, Step, StepKind, StepStatus,
+        TurnEnd, Usage,
     },
     id::MessageId,
 };
@@ -34,6 +34,7 @@ pub struct Translator {
     used: Usage,
     pace: Pace,
     end: Result<TurnEnd, RpcError>,
+    was_blocked: bool,
 }
 
 impl Translator {
@@ -45,6 +46,7 @@ impl Translator {
             used: Usage::default(),
             pace: Pace::default(),
             end: Ok(TurnEnd::Finished),
+            was_blocked: false,
         }
     }
 
@@ -145,6 +147,7 @@ impl Translator {
     pub fn reply(&mut self, reply: Result<Value, RpcError>) {
         let end = reply.map(|reply| {
             self.count(&reply);
+            self.was_blocked |= reply["stopReason"] == "refusal";
             ended(reply["stopReason"].as_str())
         });
         if matches!(self.end, Ok(TurnEnd::Finished | TurnEnd::Interrupted)) {
@@ -179,6 +182,9 @@ impl Translator {
         let end = std::mem::replace(&mut self.end, Ok(TurnEnd::Finished));
         let was_cut_off = was_stopped || end.is_err();
         outputs.extend(told(self.pace.ends(was_cut_off, now_ms)));
+        if std::mem::take(&mut self.was_blocked) {
+            outputs.push(Output::Event(EventKind::blocked(Blocked::default())));
+        }
         let usage = std::mem::take(&mut self.used);
         let end = match end {
             _ if was_stopped => TurnEnd::Interrupted,
@@ -683,10 +689,13 @@ mod tests {
             agent.reply(Ok(
                 json!({"stopReason": "end_turn", "usage": {"inputTokens": 7}}),
             ));
+            let mut told = events(agent.finish(false, NOW));
             assert!(matches!(
-                &events(agent.finish(false, NOW))[..],
-                [EventKind::TurnFinished { end, usage, .. }] if *end == expected && usage.all.input == 7
+                told.pop(),
+                Some(EventKind::TurnFinished { end, usage, .. }) if end == expected && usage.all.input == 7
             ));
+            let blocked = (reason == "refusal").then(|| EventKind::Blocked(Blocked::default()));
+            assert_eq!(told, Vec::from_iter(blocked));
         }
     }
 

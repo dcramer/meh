@@ -3,7 +3,7 @@ use meh_harness::{Capabilities, Output, percent, retrying, shown, within};
 use meh_proto::{
     content::{Block, Data},
     event::{
-        BackgroundTask, EventKind, FileChange, Live, PlanItem, PlanStatus, Response, Step,
+        BackgroundTask, Blocked, EventKind, FileChange, Live, PlanItem, PlanStatus, Response, Step,
         StepKind, StepStatus, TurnEnd, Usage, WakeUp,
     },
     gist,
@@ -108,6 +108,7 @@ pub struct Translator {
     readings: BTreeMap<String, Reading>,
     full: Option<(String, u64)>,
     signed_out: bool,
+    refused: Option<Blocked>,
     background: Vec<BackgroundTask>,
     helpers: HashMap<String, String>,
     jobs: Vec<Job>,
@@ -142,6 +143,7 @@ impl Translator {
             readings: BTreeMap::new(),
             full: None,
             signed_out: false,
+            refused: None,
             background: vec![],
             helpers: HashMap::new(),
             jobs: vec![],
@@ -318,6 +320,12 @@ impl Translator {
             Some("system") if message["subtype"] == "compact_boundary" => {
                 vec![Output::Event(EventKind::Compacted)]
             }
+            Some("system")
+                if message["subtype"] == "model_refusal_fallback"
+                    || message["subtype"] == "model_refusal_no_fallback" =>
+            {
+                self.was_blocked(message)
+            }
             Some("system") if message["subtype"] == "background_tasks_changed" => {
                 self.background(&message["tasks"])
             }
@@ -345,11 +353,32 @@ impl Translator {
     fn responds(&mut self, event: &Value, now_ms: u64) -> Option<Output> {
         if event["type"] == "message_delta" {
             let responding = self.responding.take()?;
+            let delta = &event["delta"];
+            if delta["stop_reason"] == "refusal" {
+                let category = delta["stop_details"]["category"].as_str();
+                self.refused = Some(Blocked {
+                    category: category.map(str::to_owned),
+                    model: responding.model.clone(),
+                    went_on_with: None,
+                });
+            }
             let usage = responding.used(&event["usage"]);
             return Some(responding.ends(usage, false, now_ms));
         }
         self.responding.as_mut()?.hears(event, now_ms);
         None
+    }
+
+    fn was_blocked(&mut self, notice: &Value) -> Vec<Output> {
+        let text = |key: &str| notice[key].as_str().map(str::to_owned);
+        if notice["scope"] != "local" {
+            self.refused = None;
+        }
+        vec![Output::Event(EventKind::blocked(Blocked {
+            category: text("api_refusal_category"),
+            model: text("original_model"),
+            went_on_with: text("fallback_model"),
+        }))]
     }
 
     fn goes_on_in(&mut self, session: &Value) -> Vec<Output> {
@@ -784,6 +813,8 @@ impl Translator {
         let mut out = self.tell_what_it_plans();
         let left = self.responding.take().filter(|_| failed);
         out.extend(left.map(|left| left.ends(None, true, now_ms)));
+        let refused = self.refused.take().map(EventKind::blocked);
+        out.extend(refused.map(Output::Event));
         let end = match full {
             _ if !failed => TurnEnd::Finished,
             _ if stopped => TurnEnd::Interrupted,
@@ -1129,6 +1160,64 @@ mod tests {
                 one([1000, 250, 2000], [3, 90, 7, 20])
             ]
         );
+    }
+
+    #[test]
+    fn a_refusal_is_told_once_with_the_model_that_went_on() {
+        let refuses = streams(
+            json!({"type": "message_delta", "usage": {"output_tokens": 1},
+            "delta": {"stop_reason": "refusal", "stop_details": {"category": "cyber"}}}),
+        );
+        let notice = |kind: &str, more: Value| {
+            let mut notice = json!({"type": "system", "subtype": kind,
+                "original_model": "big", "api_refusal_category": "cyber"});
+            let more = more.as_object().unwrap().clone();
+            notice.as_object_mut().unwrap().extend(more);
+            notice
+        };
+        let retried = |scope: &str| {
+            notice(
+                "model_refusal_fallback",
+                json!({"scope": scope, "fallback_model": "small"}),
+            )
+        };
+        let over = json!({"type": "result", "subtype": "success"});
+        let blocked = |model: &str, went_on_with: Option<&str>| Blocked {
+            category: Some("cyber".into()),
+            model: Some(model.into()),
+            went_on_with: went_on_with.map(str::to_owned),
+        };
+        let told = |messages: Vec<Value>| -> Vec<Blocked> {
+            let mut claude = Translator::new("/work");
+            let said = messages.iter().flat_map(|it| claude.message(it, NOW));
+            let said = events(said.collect()).into_iter();
+            said.filter_map(|kind| match kind {
+                EventKind::Blocked(blocked) => Some(blocked),
+                _ => None,
+            })
+            .collect()
+        };
+        let begins = || vec![asks(), starts(), refuses.clone()];
+        let with = |more: Vec<Value>| [begins(), more, vec![over.clone()]].concat();
+        let switched = || blocked("big", Some("small"));
+        assert_eq!(told(with(vec![retried("session")])), [switched()]);
+        let gave_up = notice("model_refusal_no_fallback", json!({}));
+        assert_eq!(told(with(vec![gave_up])), [blocked("big", None)]);
+        assert_eq!(told(with(vec![])), [blocked("big-20260101", None)]);
+
+        let mut claude = Translator::new("/work");
+        let gave_up = notice("model_refusal_no_fallback", json!({}));
+        for (told, expected) in [
+            (retried("local"), switched()),
+            (gave_up, blocked("big", None)),
+        ] {
+            let told = events(claude.message(&told, NOW));
+            assert_eq!(told, [EventKind::Blocked(expected)]);
+            assert!(
+                !claude.in_turn(),
+                "it begins no turn that nothing would end"
+            );
+        }
     }
 
     #[test]
