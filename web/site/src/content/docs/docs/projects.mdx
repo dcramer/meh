@@ -1,84 +1,60 @@
 ---
 title: Projects
-description: A git repository and its settings. Set it up once, and every worker can use it.
+description: A Git repository—or a folder of repositories—registered once in your gateway.
 plate: book
 ---
 
-import Route from "../../../drawings/Route.astro";
-import Sky from "../../../drawings/Sky.astro";
-import Status from "../../../drawings/Status.astro";
-
-A project's settings are on the [gateway](/docs/gateway/). Its code isn't: each worker clones it, and any checkout with the same
-remote belongs to the project. A repository without a remote only works on the device it's on.
+A project is a Git repository (or a folder of repositories) registered once in your gateway's shared settings so every worker that
+can access it can run threads in it.
 
 ## Adding one
 
-**Add a project** lists the repositories your agents have worked in, and yours on GitHub once you've
-[signed in](/docs/pull-requests/#signing-in). You can also paste a repo URL or a folder's path.
+Open **Settings > Projects** and choose **Add a project**. The list shows repositories your agents have worked in, repositories in
+your clone folder, and your repositories on GitHub (if you've [signed in](/docs/pull-requests/#signing-in)). meh doesn't scan
+your whole disk; pick **Choose a folder…** to add any other path on a device.
+
+If a repository has an `origin` remote, any worker that can clone it can run threads for that project. If it has no `origin`
+remote, the project runs only on the device where that folder lives.
 
 ## Starting a new one
 
-Choose **New project** in the project menu of a new thread and give it a name. meh makes a folder with a git repository, and its
-first thread can start right away.
+Choose **New project** from the new-thread composer or at the bottom of **Add a project**:
 
-To choose the folder yourself, paste its path in **Add a project**. If there's no repository yet, meh says what's there and asks
-before it makes one. It never commits your files by itself: it says how many there are and names those that look like secrets.
+- **Empty project:** give it a name and pick where to create it. meh initializes a fresh Git repository ready for threads.
+- **Existing folder without Git:** meh inspects the folder, lists up to 20 files worth checking first (so you don't commit
+  secrets by accident), and offers to initialize Git and commit them—or skip committing if you prefer or if there are too many
+  files.
 
-A new project only works on that device. To use it on others, give its repository a remote named `origin`.
+## Folder projects
+
+If you add a plain folder containing multiple Git repositories instead of a single repository, meh creates a **folder project**.
+Threads and subthreads run only on that device, directly in the live folder rather than in isolated worktrees—which means
+concurrent threads share the same files on disk, with no [sandbox](/docs/sandbox/), no setup or cleanup scripts, no pull requests
+through meh, and no automatic worktree cleanup by the [janitor](/docs/janitor/).
 
 ## Where it's cloned
 
-<Route
-  stops={[
-    { name: "A thread starts" },
-    { name: "A checkout", text: "One an agent worked in, or whose path you gave" },
-    { name: "Its worktree" },
-  ]}
-  turns={[{ from: 0, to: 1, name: "None on that device", text: "It's cloned, once" }]}
-  caption="meh never searches your disk. Clones go into <code>~/.meh/repositories</code>, or the folder you choose per device under <b>Cloned repos</b>."
-/>
+When a worker starts a thread for a Git project it doesn't have locally yet, meh clones it into `~/.meh/repositories` (or the
+**Cloned repos** folder configured on that device's page). If that checkout already exists there, meh reuses it; if another
+repository already uses the same folder name, meh appends `-2`.
 
 ## What you can set
 
-| | |
-| --- | --- |
-| **Group** | Which [profiles, connectors and devices](/docs/profiles/#keeping-work-and-personal-apart) it can use |
-| **Environment** | [The habitat its threads run in](/docs/habitats/), and [a setup and a cleanup script](/docs/worktrees/#making-it-ready) |
+Open a project under **Settings > Projects** to configure:
 
-There's no default profile, model or device. A new thread [starts with what you used last](/docs/new-thread/).
+- **Setup and cleanup scripts:** shell commands run when a [worktree is created](/docs/worktrees/#making-it-ready) or removed.
+- **Habitat and group:** override the default [habitat](/docs/habitats/#which-one-a-thread-gets) or assign the project to a
+  [group](/docs/profiles/#keeping-work-and-personal-apart).
+- **Instructions, Skills, and Connectors:** project-specific instructions, [skills](/docs/skills/), and connectors configured in
+  meh.
+- **Rename and folder paths:** rename the project or see where it lives on each device.
 
-:::caution[Scripts are code]
-They run on every worker that has a thread in the project, and any app you've paired can change them. `meh audit` shows which one
-did.
+:::caution[Scripts run as your user on every worker]
+Desktop apps, scripts, and `meh` on the gateway can edit a project's setup and cleanup scripts (phones can't). Every change is
+recorded in [`meh audit`](/docs/command/#meh-audit).
 :::
 
-## Several repositories
+## Removing a project
 
-<Status is="planned" />
-
-Some work needs more than one repository: a frontend and its backend, or an app and the library it builds on. A project will
-have them all, and each thread a worktree of every one, side by side.
-
-<Sky
-  zones={[{ name: "One thread", has: ["agent", "web", "api"] }]}
-  bodies={{
-    agent: { is: "moon", at: [0, 0], name: "Agent" },
-    web: { is: "craft", at: [1, 0], name: "web", text: "The default" },
-    api: { is: "craft", at: [1, 1], name: "../api", text: "Beside it" },
-    github: { is: "far", at: [2, 0], name: "GitHub", text: "A pull request for each that changed" },
-  }}
-  beams={[
-    { from: "agent", to: "web", say: "Starts here" },
-    { from: "web", to: "api", say: "Calls it" },
-    { from: "web", to: "github" },
-    { from: "api", to: "github" },
-  ]}
-  caption="Each has a port of its own, so the agent can run both and test one against the other."
-/>
-
-- **One is the default.** The agent and your scripts start there, just as in a project with one repository.
-- **The project's setup script gets all of them ready.** It can go into `../api` too.
-- **They're put away together,** and only if no work would be lost in any of them.
-
-Agents don't all look beyond the folder they start in. Name the others in the default's `AGENTS.md`, such as "the backend is in
-`../api`", so that each agent hears of them.
+Removing a project deletes it—and any connectors added only to that project—from meh across all your devices. Your folders,
+checkouts and Git branches on disk are left untouched.

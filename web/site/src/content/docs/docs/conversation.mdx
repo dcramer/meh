@@ -4,72 +4,67 @@ description: You read what the agent tells you, asks you and made for you. The w
 plate: scroll
 ---
 
-import Route from "../../../drawings/Route.astro";
-import Status from "../../../drawings/Status.astro";
-import Thread from "../../../drawings/Thread.astro";
+import Shot from "../../../drawings/Shot.astro";
 
-<Thread name="finished" alt="A finished thread. Your message on the right, a line that says how long the agent worked, its answer, a subthread with what it said, an app with a small chart, a button for the file it changed, and a card for its draft pull request." />
-
-The line above the answer opens everything the agent did, in order. The buttons under it are from meh, not from the agent, so
-they're facts: what changed, and the pull request.
+A conversation shows what the agent tells you, asks you, or builds for you. Edits, commands and file searches stay tucked into
+compact rows you can expand when you want the details.
 
 ## While it works
 
-<Thread name="working" alt="A thread at work. A line says how long the agent has worked, then comes the latest it said and the command it's running now, and last a subthread that's running." />
+<Shot name="working" alt="A running thread showing compact step rows, a Stop button, and a message box ready for your next message." />
 
-You see the latest the agent said and what it's doing now. The rest folds into the line above, which opens everything so far.
+You don't have to wait for a turn to finish before writing:
 
-You can keep writing. A message waits above the composer until the agent's next step, and until then you can change it, take it
-back or reorder it. **Send now** interrupts the agent instead of waiting. Type `$` to [pick a skill](/docs/skills/#asking-for-a-skill-by-name).
+- **Queue a follow-up:** press Enter to line up a message for after the agent's current step. You can edit, reorder or remove
+  queued messages before they're delivered.
+- **Send now:** interrupts the agent and delivers your message immediately.
+- **Stop (or press Esc twice):** stops the current turn. If you have queued messages waiting, **Stop** hands those to the agent
+  instead of leaving the thread idle.
+- **Background processes:** if the agent left something running (like a dev server), the panel lists it so you can stop it
+  individually.
 
-**Stop**, or **Esc** twice, ends the turn and everything the agent left running. **Resume** has the agent carry on where it left off.
+Type `@` to attach a file from the worktree, or `$` to [ask for a skill by name](/docs/skills/#asking-for-a-skill-by-name). Before
+sending a message or answering a question, meh checks for patterns that look like passwords or API keys and warns you before they
+enter the log.
 
-If the gateway or the thread's device can't be reached, your message isn't lost:
+## If a device is offline
 
-<Route
-  stops={[
-    { name: "You send it" },
-    { name: "It waits", text: "On the gateway, or in the app until that's back" },
-    { name: "It goes", text: "By itself, once they're back" },
-  ]}
-  turns={[{ from: 1, is: "you", name: "The thread moved on", text: "It asked you something, or was archived. So you decide" }]}
-/>
+You can write and send messages even while your gateway or the thread's worker is offline. The app saves them on disk and sends
+them automatically once the connection returns—unless:
 
-An agent can leave something running, such as tests or a dev server. The panel lists it under **Running**, where you can
-stop only that. What the agent keeps track of is also under the conversation, with its latest output.
+1. The thread was archived or deleted while you were away.
+2. Someone else wrote to the same thread from another device in the meantime.
+3. More than a week passed before the device reconnected.
+
+In any of those cases, your message stays in the app for you to review or send again instead of firing out of context.
 
 ## When it starts subthreads
 
-A [subthread](/docs/agent-tools/#handing-work-on) is under the conversation while it runs, first if it needs you. What it said is in the
-conversation once it's done. Click one to open it.
+If an agent [delegates work to subthreads](/docs/agent-tools/#handing-work-on), a card appears in the conversation showing their
+progress (putting any subthread that needs you first). Click one to inspect it, or stay in the parent thread until it reports
+back.
 
 ## When it asks you something
 
-<Thread name="question" alt="A thread that needs you: a question with three numbered choices, the first marked as Claude's pick." />
+<Shot name="question" alt="An agent's question below its message, with choices to click and an Other option for typing your own answer." />
 
-Click a choice, type its number, or write your own answer. If what you type looks like a password or a key, the app asks
-first: the agent would see it, and it would stay in the log.
+Questions appear at the bottom of the agent's turn with clickable options and an **Other** field for your own answer.
 
-If what you asked for has nothing to do with the thread, the agent asks if it gets
-[its own](/docs/agent-tools/#a-new-task). Work it [noticed on the way](/docs/agent-tools/#work-it-noticed) is in a card under
-its answer, for you to start or dismiss.
+<Shot name="finished" alt="A finished thread showing the agent's summary and a pull request card underneath." />
 
 ## None of it is trusted
 
-Agents can show text, charts, images and pages they wrote, and [connectors](/docs/mcp/) can show apps. Agents repeat what they
-read on the web, and apps are somebody else's code. So text is never run, and pages and apps are locked in a frame:
+Anything an agent or connector renders inside a conversation runs inside a sandboxed frame, isolated from your local files and
+from meh itself. The exact rules depend on where the frame came from:
 
-| It can | It can't |
-| --- | --- |
-| Draw, and react to clicks | Reach your files, or anything in meh |
-| Load from sites its MCP server named | Reach any other site |
-| An app: use its own server's tools | Use another server's |
-| An app: send a message as you, once you've read it and said yes | Send one without asking |
+### A page the agent wrote
 
-## Coordinator
+An HTML diagram, chart or mockup written by an agent can't make network requests, load external scripts or images, or contact any
+site.
 
-<Status is="planned">Today you see the work as it happens, and can open it later.</Status>
+### An app from a connector
 
-A chat will be like messaging someone who's doing the work. You see what you wrote and what the agent chose to send you: a
-message, a question, something it made. You can switch to the full conversation at any time, and the
-[log](/docs/threads/) still keeps everything.
+An interactive app provided by an [MCP connector](/docs/mcp/) can only load resources from the specific hosts that connector
+declared. It can call its own connector's tools without asking and attach context to your next message, so you don't have to copy
+your selection back into the chat. It must ask for your confirmation before sending a message as you or opening an external link,
+and connector apps don't run inside archived threads.

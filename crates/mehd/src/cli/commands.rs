@@ -221,6 +221,186 @@ pub enum Setup {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clap::CommandFactory;
+    use meh_link::problem::Exit;
+    use serde::Serialize;
+    use std::{fs, path::Path};
+
+    const WRITE: &str = "MEH_WRITE_TYPES";
+    const DOCS_JSON: &str = "../../web/site/src/docs/commands.json";
+
+    #[derive(Serialize)]
+    struct CliDocs {
+        global_flags: Vec<FlagDoc>,
+        commands: Vec<CommandDoc>,
+        exits: Vec<ExitDoc>,
+    }
+
+    #[derive(Serialize)]
+    struct CommandDoc {
+        name: String,
+        id: String,
+        about: String,
+        args: Vec<ArgDoc>,
+        flags: Vec<FlagDoc>,
+    }
+
+    #[derive(Serialize)]
+    struct ArgDoc {
+        name: String,
+        required: bool,
+        multiple: bool,
+        help: String,
+    }
+
+    #[derive(Serialize)]
+    struct FlagDoc {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        short: Option<String>,
+        long: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        value_name: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        default: Option<String>,
+        multiple: bool,
+        help: String,
+    }
+
+    #[derive(Serialize)]
+    struct ExitDoc {
+        code: u8,
+        name: String,
+    }
+
+    fn flag_doc(arg: &clap::Arg) -> Option<FlagDoc> {
+        let long = arg.get_long()?;
+        if matches!(long, "help" | "version") || arg.is_hide_set() {
+            return None;
+        }
+        let takes_value = arg.get_action().takes_values();
+        let value_name = takes_value.then(|| {
+            arg.get_value_names()
+                .and_then(|names| names.first())
+                .map(|name| name.as_str().to_lowercase())
+                .unwrap_or_else(|| arg.get_id().as_str().to_lowercase())
+        });
+        let default = takes_value
+            .then(|| {
+                arg.get_default_values()
+                    .first()
+                    .and_then(|val| val.to_str())
+                    .map(str::to_owned)
+            })
+            .flatten();
+        Some(FlagDoc {
+            short: arg.get_short().map(|c| format!("-{c}")),
+            long: format!("--{long}"),
+            value_name,
+            default,
+            multiple: matches!(arg.get_action(), clap::ArgAction::Append),
+            help: arg.get_help().map(ToString::to_string).unwrap_or_default(),
+        })
+    }
+
+    fn collect(prefix: &str, cmd: &clap::Command, out: &mut Vec<CommandDoc>) {
+        let visible_subs: Vec<_> = cmd
+            .get_subcommands()
+            .filter(|sub| !sub.is_hide_set() && sub.get_name() != "help")
+            .collect();
+        if !visible_subs.is_empty() {
+            for sub in visible_subs {
+                let name = if prefix.is_empty() {
+                    sub.get_name().to_owned()
+                } else {
+                    format!("{prefix} {}", sub.get_name())
+                };
+                collect(&name, sub, out);
+            }
+            return;
+        }
+        let args = cmd
+            .get_arguments()
+            .filter(|arg| arg.is_positional() && !arg.is_hide_set())
+            .map(|arg| ArgDoc {
+                name: arg
+                    .get_value_names()
+                    .and_then(|names| names.first())
+                    .map(|name| name.as_str().to_lowercase())
+                    .unwrap_or_else(|| arg.get_id().as_str().to_lowercase()),
+                required: arg.is_required_set(),
+                multiple: matches!(arg.get_action(), clap::ArgAction::Append),
+                help: arg.get_help().map(ToString::to_string).unwrap_or_default(),
+            })
+            .collect();
+        let flags = cmd
+            .get_arguments()
+            .filter(|arg| !arg.is_positional() && !arg.is_global_set())
+            .filter_map(flag_doc)
+            .collect();
+        out.push(CommandDoc {
+            id: format!("meh-{}", prefix.replace(' ', "-")),
+            name: prefix.to_owned(),
+            about: cmd.get_about().map(ToString::to_string).unwrap_or_default(),
+            args,
+            flags,
+        });
+    }
+
+    fn exit_name(exit: Exit) -> &'static str {
+        match exit {
+            Exit::Failed => "failed",
+            Exit::Usage => "usage",
+            Exit::Refused => "refused",
+            Exit::Unreachable => "unreachable",
+            Exit::TimedOut => "timed_out",
+            Exit::NotStarted => "not_started",
+            Exit::NotSetUp => "not_set_up",
+        }
+    }
+
+    #[test]
+    fn cli_docs_metadata_matches_commands() {
+        let root = Cli::command();
+        let global_flags = root
+            .get_arguments()
+            .filter(|arg| arg.is_global_set())
+            .filter_map(flag_doc)
+            .collect();
+        let mut commands = Vec::new();
+        for sub in root.get_subcommands().filter(|sub| !sub.is_hide_set()) {
+            collect(sub.get_name(), sub, &mut commands);
+        }
+        let exits = [
+            Exit::Failed,
+            Exit::Usage,
+            Exit::Refused,
+            Exit::Unreachable,
+            Exit::TimedOut,
+            Exit::NotStarted,
+            Exit::NotSetUp,
+        ]
+        .into_iter()
+        .map(|exit| ExitDoc {
+            code: exit as u8,
+            name: exit_name(exit).to_owned(),
+        })
+        .collect();
+        let docs = CliDocs {
+            global_flags,
+            commands,
+            exits,
+        };
+        let rendered = format!("{}\n", serde_json::to_string_pretty(&docs).unwrap());
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join(DOCS_JSON);
+        if std::env::var_os(WRITE).is_some() {
+            fs::write(&file, &rendered).unwrap();
+        }
+        let kept = fs::read_to_string(&file).unwrap_or_default();
+        assert_eq!(
+            kept, rendered,
+            "run ./dev types after changing CLI commands or flags"
+        );
+    }
 
     #[test]
     fn where_to_listen_is_kept_named_or_found_again() {

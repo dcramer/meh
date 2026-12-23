@@ -1,0 +1,26 @@
+---
+import cli from "./commands.json";
+
+const describe = {
+  failed: "Command failed",
+  usage: "Wrong arguments, or a missing --yes without a terminal",
+  refused: "Refused by meh or the gateway",
+  unreachable: "A device or the gateway can't be reached",
+  timed_out: "Timed out waiting for an answer",
+  not_started: "mehd couldn't be started",
+  not_set_up: "This device isn't set up yet",
+};
+
+const missing = cli.exits.filter(({ name }) => !(name in describe));
+if (missing.length) throw new Error(`Exit codes missing description: ${missing.map((e) => e.name).join(", ")}`);
+---
+
+<table>
+  <thead><tr><th>Code</th><th>JSON <code>exit</code></th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td><code>0</code></td><td></td><td>Done</td></tr>
+    {cli.exits.map(({ code, name }) => (
+      <tr><td><code>{code}</code></td><td><code>{name}</code></td><td>{describe[name]}</td></tr>
+    ))}
+  </tbody>
+</table>

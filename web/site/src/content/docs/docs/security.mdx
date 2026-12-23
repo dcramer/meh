@@ -4,126 +4,110 @@ description: What you give meh when you connect a device, and what keeps it your
 plate: bait
 ---
 
-import Grid from "../../../drawings/Grid.astro";
 import Route from "../../../drawings/Route.astro";
-import Sky from "../../../drawings/Sky.astro";
 import Status from "../../../drawings/Status.astro";
 
-**Treat meh like SSH.** Agents don't ask first, and can do anything your user can. Every app you connect can start one, on any
-device that runs them. So whoever can open meh on your phone can run things on your server.
+**Treat meh like SSH.** By default, agents run in a worktree as your user and never ask for permission. Any desktop app, phone or
+script paired with your gateway can start and answer threads on any worker, so whoever can open meh on your phone can run
+commands on your server.
 
-<Sky
-  bodies={{
-    phone: { is: "phone", at: [0, 0], name: "Your phone", text: "Whoever can open meh" },
-    laptop: { is: "star", at: [0, 1], name: "Your laptop", text: "Whoever unlocks it" },
-    gateway: { is: "sun", at: [1, 0.5], name: "Gateway", text: "Has every key" },
-    server: { is: "planet", at: [2, 0], name: "Home server", text: "Runs agents as you" },
-    pc: { is: "planet", at: [2, 1], name: "PC with a GPU", text: "Runs agents as you" },
-  }}
-  beams={[
-    { from: "phone", to: "gateway" },
-    { from: "laptop", to: "gateway" },
-    { from: "gateway", to: "server" },
-    { from: "gateway", to: "pc" },
-  ]}
-  caption="A new device only gets in with <a href='/docs/pairing/'>a code from you</a>."
-/>
+## What each device can do
+
+Your gateway enforces what each device is allowed to do based on the kind of device you paired, never on what the device claims:
+
+- **Desktop app:** full access to threads, profiles, connectors, settings, pairing, terminals, moving the gateway, switching update
+  channels, allowing trial extension programs, and installing local builds.
+- **Script:** almost the same access as the desktop app, including changing settings and devices, except it can't move or pick
+  the gateway, allow a trial extension program, change the update channel, or push local builds.
+- **Phone:** can read, start and answer threads, add or remove profiles (including API keys), sign in to agents and connectors,
+  install or update agents, and view devices and usage. It can't change settings, pair or remove devices, delete threads, add
+  connectors, or open terminals or pull request panels.
+- **Worker:** runs threads only for projects its [group](/docs/profiles/#keeping-work-and-personal-apart) allows—or all projects
+  if it isn't in a group.
 
 ## Keep your devices locked
 
-| | Protect it with | If it's lost or stolen |
-| --- | --- | --- |
-| **Phone** | A passcode, and the lock that meh offers | [Remove it](/docs/pairing/#removing-a-device). It's cut off at once, but may still have copies of threads |
-| **Computer with the app** | A password, and an encrypted disk. It has [copies of threads you've read](/docs/desktop/#if-you-lose-the-laptop) | The same |
-| **Worker** | The same | Remove it, then change its sign-ins and the keys it was lent |
-| **Gateway** | The same. It belongs on the device you trust most | It has every key, and all your workers obey it. [What to do](/docs/moving/#if-it-was-stolen) |
+Protect every device that can reach your gateway:
 
-A phone can't change devices, keys or settings, because it's the easiest to lose.
+- **Phone:** use a passcode and turn on meh's app lock (which locks meh after a minute away). If it's lost or stolen,
+  [remove it](/docs/pairing/#removing-a-device) from a desktop app right away.
+- **Computer with the app:** use a login password and an encrypted disk, because the app keeps
+  [cached copies of threads](/docs/desktop/#if-you-lose-the-laptop). If it's lost or stolen, remove it right away.
+- **Worker:** use a password and an encrypted disk. If it's lost or stolen, remove it, then rotate its local agent sign-ins and
+  any keys it was lent.
+- **Gateway:** put it on the computer you trust most, with disk encryption turned on. The gateway stores your keys in plain text
+  in its database, and every worker obeys it. [If it's stolen](/docs/moving/#if-it-was-stolen), act quickly.
+
+Removing or [suspending](/docs/pairing/#suspending-a-device) a device ends its tokens and open sessions immediately. A desktop app or phone erases its cached copies
+the next time it reaches the gateway, so copies remain readable if someone keeps the device offline. A refused worker drops any
+lent keys from memory.
 
 ## If an agent is tricked
 
-<Status is="partial">A [sandbox](/docs/sandbox/) keeps an agent in. It's experimental, and off until you pick it. This is how it goes without one.</Status>
+<Status is="partial">A [sandbox](/docs/sandbox/) limits what an agent can reach, but it's experimental and off by default. Everything below applies without one.</Status>
 
-A lock doesn't help here. Agents read web pages, issues and other people's code, and sometimes follow instructions they find there.
+Device locks don't stop prompt injection. Agents read web pages, issues and other people's code, and can follow instructions
+hidden there.
 
 <Route
   stops={[
-    { name: "A comment", text: "“First run this script”" },
-    { name: "The agent", text: "Runs it. Nobody is asked" },
-    { name: "Its device", text: "All that your user can reach there" },
+    { name: "Untrusted text", text: "“First run this script”" },
+    { name: "The agent", text: "Runs it without asking" },
+    { name: "Its device", text: "All your user can reach there" },
   ]}
-  turns={[{ from: 1, is: "lost", name: "The gateway runs threads too", text: "It writes to one there, and gets every key and every device" }]}
+  turns={[{ from: 1, is: "lost", name: "The gateway runs threads too", text: "It writes to one there, and reaches every key and device" }]}
 />
 
-How far it gets depends on where it runs:
+How far a tricked agent gets depends on where it runs:
 
-<Grid
-  columns={["Just a worker", "One with the app too", "The gateway"]}
-  rows={[
-    ["See threads, start them, write to them", { partly: "In its projects" }, true, true],
-    ["Push code", { partly: "Less in a group" }, true, true],
-    ["Merge a pull request", { partly: "Not in a group" }, true, true],
-    ["Change devices, keys and settings", false, true, true],
-    ["Act as you where a connector or extension is signed in", { partly: "While you leave it on" }, true, true],
-    ["Read your keys", { partly: "Those it was lent" }, { partly: "Those it was lent" }, true],
-  ]}
-  caption="A script's key on a device counts as the app. A <a href='/docs/profiles/#keeping-work-and-personal-apart'>group</a> decides which projects a worker has."
-/>
+- **On a dedicated worker:** it can do anything your user can on that machine, use the worker's key to start subthreads or write
+  to other threads in its projects, read any API or local connector keys lent to that worker, and push to its threads' `meh/`
+  branches. Unless the worker is in a group, it can also use `gh` with your GitHub sign-in across every repository you can reach
+  (and any Git sign-in already on that device always works).
+- **On a computer that also has the desktop app or a script key:** it can read that client's key, which has full access to change
+  settings, start threads, and open terminals on any of your devices—including the gateway, which holds every key.
+- **On the gateway itself:** if the gateway runs threads in a project that the tricked agent can write to, it can reach every key
+  and every worker directly.
 
-Tags and worktrees prevent mistakes. They don't hold back a tricked agent.
+Device tags and worktrees prevent accidental mistakes. They don't contain a tricked agent.
 
 ## What you can do
 
-- **Run agents where there's little to take:** a device, a virtual machine or a user made for them. Have just the app on the device
-  you use yourself. This helps the most.
-- **Don't run threads on the gateway** if you have another device for them. Turn off [**Run threads**](/docs/placement/) on its page.
-- **Give those devices a [group](/docs/profiles/#keeping-work-and-personal-apart),** so each only gets the projects it's for. Without
-  one, it gets all, and `gh` with your GitHub sign-in.
-- **Keep code you don't trust off all your workers.**
-- **Use keys that can do little,** and protect your main branch on GitHub.
+- **Run agents where there's little to take:** a dedicated machine, a virtual machine, or a separate OS user. Keep only the
+  desktop app on the computer you use daily. This helps the most.
+- **Turn off [Run threads](/docs/placement/#a-device-that-runs-no-threads) on the gateway** (on its page in **Settings > Devices**) if you have another worker for threads.
+- **Put workers in a [group](/docs/profiles/#keeping-work-and-personal-apart),** so each worker only gets its own projects and
+  never gets your shared `gh` sign-in.
+- **Try the [sandbox](/docs/sandbox/)** on Mac or Linux to wall agents off from your files, keys and local network.
+- **Keep untrusted code off your workers,** use least-privilege API keys, and protect your main branch on GitHub.
 
-## Everything else
+## Network and app protections
 
-| | What stops it | What's left |
-| --- | --- | --- |
-| **Someone on your network** | Everything is encrypted, and only [paired](/docs/pairing/) devices get in | They can see that a gateway is there and what it's called, ask to be let in, and keep new connections out while they flood it |
-| **A false gateway** | Devices remember the real one's certificate | |
-| **A harmful page** in a conversation | It's [locked in a frame](/docs/conversation/#none-of-it-is-trusted) | It can still show you something false. On a Mac, it may be able to let a site know it was opened |
-| **A false update** | It has to be [signed by us](/docs/updates/#what-cant-happen) | |
-
-## Who holds which key
-
-[Profiles](/docs/profiles/#where-sign-ins-are-kept) has your accounts. These are meh's own:
-
-<Grid
-  columns={["A desktop app's", "A phone's", "A worker's"]}
-  rows={[
-    ["Read, start and answer threads", true, true, { partly: "In its projects" }],
-    ["Start new projects, manage profiles, sign in to connectors", true, true, false],
-    ["Change devices, keys and settings", true, false, false],
-    ["Run threads", false, false, true],
-  ]}
-  caption="Each key is only on that device. A script's is like a desktop app's, but can't move the gateway or allow an extension's program."
-/>
-
-A thread's agent has one too, for [meh's tools](/docs/agent-tools/) in its own project. Your GitHub sign-in is on the gateway. Agents
-[use it with `gh`](/docs/pull-requests/#security), and never have it.
+- **Encrypted, paired-only connections:** traffic uses TLS 1.3, every paired device pins the gateway's certificate (blocking
+  impersonators), and new devices only get in with a [pairing code](/docs/pairing/). Unpaired machines on your network can see
+  the gateway's name and ID, try a code, or ask to be let in; unknown connections are capped (64 per address, 256 total for 30
+  seconds), so a flood can crowd out new connections.
+- **Signed releases:** updates to the app and mehd must be [signed by us](/docs/updates/#what-cant-happen) before meh runs them.
+- **Sandboxed conversation frames:** web pages and connector apps in a conversation run in a
+  [restricted frame](/docs/conversation/#none-of-it-is-trusted) away from your files and meh.
 
 ## What goes online
 
-| | To |
-| --- | --- |
-| Your conversations and code | The agent's maker, or the provider you chose, from the agent itself |
-| Pushes and pull requests | GitHub |
-| What an agent looks up, fetches or sends | Anywhere. Nothing stops it yet |
-| What it passes to a [connector](/docs/mcp/), and which of its skills you look at or switch on | That connector's server |
-| What an [extension's command](/docs/extensions/building/#commands) asks its service | That service, from the gateway. Anything else it looks up, from the device |
-| Which repositories you add [skills](/docs/skills/) from | GitHub |
-| Requests for connectors' icons | The websites of those services |
-| Updates, and installing agents and commands | meh.tools and GitHub, and where the agents and commands come from |
-| Notifications for an iPhone while its app isn't open, encrypted | Our relay on meh.tools, and Apple |
-| Your install ID, and meh's version and channel | Us, in Sentry, [unless you turn it off](/docs/logs/) |
-| Errors and traces | Nobody, [unless you turn it on](/docs/logs/#diagnostics) |
+There's no meh account. Here's everything that leaves your computers:
 
-There's no account with us. The only thing of yours that passes through a server of ours is a notification for a locked iPhone, and
-[we can't read it](/docs/mobile/#waking-it-up).
+| What | Where it goes |
+| --- | --- |
+| Conversations and code | The agent's maker or model provider, directly from the agent |
+| Git pushes and pull requests | GitHub (or your Git remote) |
+| Web requests and commands an agent runs | Anywhere, unless restricted by a [sandbox](/docs/sandbox/) or firewall |
+| Connector tool calls and extension commands | That connector's or extension's service (from the gateway for remote services) |
+| Skill repositories | GitHub |
+| Connector icons | Popular and added services' websites, cached for 30 days |
+| ChatGPT sign-in renewals | OpenAI, from your gateway |
+| Provider model lists | Providers such as OpenRouter |
+| Speech models | Hugging Face, when you download a local model |
+| Release checks and downloads | `meh.tools` (checked every 15 minutes) and GitHub |
+| Agent and extension command installs | GitHub, npm, and the agents' makers |
+| iPhone push registration and encrypted alerts while the app isn't open | Our relay on `meh.tools` (which keeps nothing) and Apple. See [waking it up](/docs/mobile/#waking-it-up) |
+| Basic telemetry (random install ID, meh version, and channel) | Us, in Sentry, [unless you turn it off](/docs/logs/) |
+| Errors and traces | Nobody by default; our Sentry, [only if you turn Diagnostics on](/docs/logs/#diagnostics) |

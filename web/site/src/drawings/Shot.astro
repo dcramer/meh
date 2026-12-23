@@ -1,0 +1,19 @@
+---
+import Picture from "./Picture.astro";
+const { name, alt, caption, widths, sizes } = Astro.props;
+if (!alt?.trim()) throw new Error(`Shot “${name}” needs alt text`);
+---
+
+<figure class="not-content shot">
+  <div class="frame"><Picture {name} {alt} {widths} {sizes} /></div>
+  {caption && <figcaption set:html={caption} />}
+</figure>
+
+<style>
+  .shot { margin: 1.75rem 0; }
+  .frame { padding: 10px; border-radius: 12px; background: var(--part); }
+  .frame :global(.picture) { border-radius: 8px; }
+  figcaption { margin-top: 10px; font-size: 0.9375rem; line-height: 1.55; color: var(--sl-color-gray-3); }
+  figcaption :global(a) { color: var(--sl-color-white); text-decoration: underline 1px var(--sl-color-gray-4); text-underline-offset: 3px; }
+  figcaption :global(a:hover) { text-decoration-color: currentColor; }
+</style>

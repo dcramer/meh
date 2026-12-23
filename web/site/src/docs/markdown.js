@@ -204,6 +204,21 @@ function blocks(node, origin) {
   if (tag === "hr") return "---";
   if (tag === "ul") return listBlock(node, origin, false);
   if (tag === "ol") return listBlock(node, origin, true);
+  if (tag === "dl") {
+    const groups = children(node).filter((c) => isEl(c, "div"));
+    if (groups.length) {
+      return groups
+        .map((div) => {
+          const dt = find(div, (n) => isEl(n, "dt"));
+          const dd = find(div, (n) => isEl(n, "dd"));
+          const term = dt ? inlineText(dt, origin) : "";
+          const desc = dd ? inlineText(dd, origin) : "";
+          return term && desc ? `- **${term}:** ${desc}` : term || desc;
+        })
+        .filter(Boolean)
+        .join("\n");
+    }
+  }
   if (tag === "table") return tableBlock(node, origin);
   if (tag === "blockquote") {
     const inner = children(node).map((c) => blocks(c, origin)).filter(Boolean).join("\n\n");

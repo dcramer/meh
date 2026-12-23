@@ -84,7 +84,11 @@ run = "cargo clippy --locked --workspace --all-targets"
 
 [tasks.types]
 description = "Write what the page and the apps around it share, from Rust"
-run = ["scripts/pages.sh --shown", "MEH_WRITE_TYPES=1 cargo test --quiet --locked -p meh-client --lib page_types"]
+run = [
+  "scripts/pages.sh --shown",
+  "MEH_WRITE_TYPES=1 cargo nextest run --locked --workspace -E 'package(meh-client) & test(page_types)'",
+  "MEH_WRITE_TYPES=1 cargo nextest run --locked --workspace -E 'package(mehd) & test(cli_docs_metadata)'",
+]
 
 [tasks.audit-packages]
 description = "Look for known security problems in meh's Rust and npm packages. mise audit only checks the tools"

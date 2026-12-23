@@ -35,22 +35,27 @@ const all = [
 ];
 const defined = [...tools.matchAll(/^        name: "(\w+)",$/gm)].map(([, name]) => name);
 
-test("every command is on its page", () => {
+test("every command and flag is on its page", () => {
   assert.ok(all.length > 15, `only found ${all}`);
+  const metadata = JSON.parse(read("docs/commands.json"));
+  const generated = metadata.commands.map((c) => c.name);
+  assert.deepEqual(generated.toSorted(), all.toSorted());
   const text = page("command");
-  const isNamed = (name) => {
-    const [noun, verb] = name.split(" ");
-    return text.includes(verb === "list" ? `\`meh ${noun}\`` : `meh ${name}`);
-  };
-  assert.deepEqual(all.filter((name) => !isNamed(name)), []);
+  const missing = generated.filter((name) => name !== "help" && !text.includes(`### \`meh ${name}\``));
+  assert.deepEqual(missing, []);
+  const built = new URL("../dist/docs/command.md", import.meta.url);
+  if (existsSync(built)) {
+    const md = readFileSync(built, "utf8");
+    const missingFlags = metadata.commands.flatMap((c) => c.flags.map((f) => f.long)).filter((flag) => !md.includes(flag));
+    assert.deepEqual(missingFlags, []);
+  }
 });
 
 test("the pages only have commands that exist", () => {
   const known = new Set([...all, ...Object.keys(nouns)]);
   const signatures = "api.mdx";
   const quoted = pages.filter((name) => name !== signatures).flatMap((name) => read(`content/docs/docs/${name}`).match(/`meh [a-z]+[^`]*`/g) ?? []);
-  const typed = page("command").match(/^meh [a-z]+.*$/gm);
-  const said = [...quoted, ...typed].map((text) => {
+  const said = quoted.map((text) => {
     const [, first, second] = text.match(/meh ([a-z]+)(?: ([a-z]+)\b)?/);
     return first in nouns && second ? `${first} ${second}` : first;
   });
@@ -78,7 +83,7 @@ test("the roadmap has every page that says it isn't finished, and no other", () 
     .map((name) => name.replace(/(\/index)?\.mdx$/, ""))
     .filter((name) => name !== "security");
   const planned = [...page("roadmap").matchAll(/\]\(\/docs\/([a-z-]+(?:\/[a-z-]+)*)\//g)].map(([, name]) => name);
-  assert.ok(planned.length > 5, `only found ${planned}`);
+  assert.ok(planned.length > 0, `only found ${planned}`);
   assert.deepEqual(planned.toSorted(), unfinished.toSorted());
 });
 

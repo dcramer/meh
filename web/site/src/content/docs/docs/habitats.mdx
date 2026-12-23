@@ -4,16 +4,16 @@ description: Where a thread lives. Each has a place of its own, so none gets in 
 plate: dovecote
 ---
 
+import Cards from "../../../drawings/Cards.astro";
 import Grid from "../../../drawings/Grid.astro";
-import Kinds from "../../../drawings/Kinds.astro";
-import Route from "../../../drawings/Route.astro";
 
-A habitat has a thread's files and all that its agent runs. It also decides what the agent can reach. There are two kinds:
+For Git projects, each thread runs inside its own habitat: an isolated copy of your files, its own branch, and everything its
+agent starts. A habitat also controls what the agent can reach. There are two kinds:
 
-<Kinds
-  kinds={[
-    { plate: "tree", name: "Worktree", to: "/docs/worktrees/", text: "A folder and a branch of its own. The agent can do anything you can." },
-    { plate: "jar", name: "Sandbox", to: "/docs/sandbox/", text: "The same, with a wall around it and one door out.", phase: "partial" },
+<Cards
+  items={[
+    { name: "Worktree", href: "/docs/worktrees/", text: "A Git worktree and branch of its own. The agent can reach anything your user can." },
+    { name: "Sandbox", href: "/docs/sandbox/", text: "A walled-off clone with one controlled door out to the internet and your gateway.", phase: "partial" },
   ]}
 />
 
@@ -22,34 +22,32 @@ A habitat has a thread's files and all that its agent runs. It also decides what
   rows={[
     ["Its own path, branch and port", true, true],
     ["Your setup script", true, true],
-    ["What the agent can reach", { yes: "All that you can" }, { partly: "Its files, and the internet" }],
-    ["Docker and a browser", true, false],
-    ["A simulated phone", true, { partly: "Outside its wall" }],
+    ["What the agent can reach", { yes: "All that you can" }, { partly: "Its files and public internet" }],
+    ["Other threads and subthreads", true, { partly: "Sandboxed threads, same device" }],
+    ["Docker", true, false],
+    ["Simulated phones (iOS / Android)", true, { partly: "Outside the wall" }],
     ["Where it runs", { yes: "Every worker" }, { partly: "Mac and Linux" }],
   ]}
 />
 
-## The same life in each
-
-<Route
-  wanes
-  stops={[
-    { name: "Made", text: "From the newest main branch" },
-    { name: "Ready", text: "Your files and your script" },
-    { name: "Lived in", text: "The agent, terminals, a dev server" },
-    { name: "Put away", text: "Once it's archived and nothing would be lost" },
-  ]}
-  turns={[{ from: 3, to: 1, name: "You restore it", text: "With what wasn't committed" }]}
-  caption="The conversation isn't in it. <a href='/docs/worker/'>The worker</a> keeps that, so it stays when the files go."
-/>
-
-Everything else in meh works the same in both: changes, terminals, pull requests and [connectors](/docs/mcp/).
+Conversations are kept by [the worker](/docs/worker/), outside the habitat, so your history stays even after the
+[janitor](/docs/janitor/) removes a worktree or clone.
 
 ## Which one a thread gets
 
-A worktree, until you pick another under **Habitat** in Settings › General. A project and a device can each have their own, and
-if either says Worktree, it's a worktree.
+Threads use a **Worktree** by default until you change **Habitat** under **Settings > General**. You can also set a habitat per
+project or per device. If either the project or the device specifies **Worktree**, the thread gets a worktree.
 
-- **Only new threads change.** One that's started stays where it is. Chats always get a worktree.
-- **A subthread lives as its parent does,** whatever you picked since.
-- **It's never swapped for less.** If a sandbox can't start, the thread doesn't either, and says why.
+- **Only new threads change.** A thread that has already started keeps its habitat. Chats always run in their own
+  [chat folder](/docs/worktrees/#a-chats-folder), never a sandbox.
+- **Subthreads inherit protection.** A subthread on the same device uses the same habitat as its parent and never drops to less
+  protection.
+- **No silent downgrade.** If a sandbox can't start (for example, because the project uses submodules or Linux lacks
+  `bubblewrap`), the thread refuses to start and explains why.
+
+## A folder with several repositories
+
+If you add a plain folder containing multiple repositories instead of a single Git repository, meh creates a **folder project**.
+Its threads work directly in your folder with no worktree, no dedicated branch, no setup or cleanup script, no sandbox, no
+pull requests through meh, and no automatic cleanup by the janitor. Subthreads for a folder project only run on that same
+device.

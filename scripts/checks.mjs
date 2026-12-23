@@ -32,6 +32,7 @@ const ALSO_READ_BY = [
   { files: /^web\/site\/src\/content\/docs\/docs\/api\.mdx$/, crates: ['mehd'] },
   { files: /^web\/site\/src\/content\/docs\/docs\/extensions\/building\.mdx$/, crates: ['meh-extensions'] },
   { files: /^web\/site\/src\/content\/docs\/docs\/agent-tools\.mdx$/, crates: ['mehd'] },
+  { files: /^web\/site\/src\/docs\/commands\.json$/, crates: ['mehd'] },
   { files: /^ios\/Meh\/(Column|Rounded|Theme)\.swift$/, crates: ['meh-client'] },
   { files: /^ios\/Meh\/Assets\.xcassets\/Icons\//, crates: ['meh-phone'] },
 ];

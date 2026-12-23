@@ -96,17 +96,6 @@ export const scenes = {
     },
   },
 
-  suns: {
-    size: [720, 266],
-    paint({ body, star, arc }) {
-      arc(360, 122, 230, 74, Math.PI, TURN);
-      body("sun", 215, 116, 60, { lids: 0.3, gaze: [0.05, 0.015] });
-      body("sun", 505, 116, 60, { lids: ASLEEP });
-      arc(360, 122, 230, 74, 0.32 * Math.PI, 0.68 * Math.PI);
-      for (const [x, y, size] of [[360, 100, 9], [60, 60, 5], [90, 190, 6], [650, 50, 6], [668, 180, 5]]) star(x, y, size);
-    },
-  },
-
   jar: {
     size: [720, 330],
     paint({ c, body, star, line, arc, shape }) {

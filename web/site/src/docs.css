@@ -235,6 +235,7 @@ mobile-starlight-toc a[aria-current="true"] { color: var(--sl-color-white); }
 .sl-markdown-content a:not(:where(.not-content *)) { color: var(--sl-color-white); text-decoration: underline 1px var(--sl-color-gray-4); text-underline-offset: 4px; }
 .sl-markdown-content a:hover:not(:where(.not-content *)) { text-decoration-color: currentColor; }
 .sl-markdown-content code:not(:where(.not-content *)) { border-radius: 5px; }
+.sl-markdown-content h3 code:not(:where(.not-content *)) { padding: 0; background: none; font-size: inherit; }
 .sl-markdown-content .sl-heading-wrapper .sl-anchor-link { color: var(--sl-color-gray-4); text-decoration: none; }
 @media (hover: hover) {
   .sl-heading-wrapper:not(:hover) .sl-anchor-link:not(:focus-visible) { opacity: 0; }

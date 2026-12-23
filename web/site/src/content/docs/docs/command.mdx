@@ -3,72 +3,180 @@ title: The meh command
 description: Set a device up, and find out what's wrong when your apps can't say.
 ---
 
-You use meh in [the app](/docs/desktop/). `meh` is for what comes before that, setting a device up, and for when something is wrong and
-your apps don't work. It comes with [mehd](/docs/mehd/), so it's on every device that runs it. Agents have
-[tools](/docs/agent-tools/) instead, and scripts have [the API](/docs/api/).
+import Command from "../../../docs/Command.astro";
+import CommandIndex from "../../../docs/CommandIndex.astro";
+import ExitCodes from "../../../docs/ExitCodes.astro";
 
-Alone, it says how this device is doing, and what's wrong with any of them:
+You use meh in [the app](/docs/desktop/). `meh` is for setting a device up, and for when something is wrong and your apps can't
+help. It comes with [mehd](/docs/mehd/), so it's on every device that runs meh. Agents have [tools](/docs/agent-tools/) instead,
+and scripts have [the API](/docs/api/).
 
-```
-$ meh
+<CommandIndex />
+
+In the usage lines below, fill in what's in `<...>`, leave out what's in `[...]`, and `|` means one or the other. Every command
+accepts `--json` and `--help` (or `meh help <command>`).
+
+## Find what's wrong
+
+### `meh status`
+
+<Command
+  name="status"
+  summary="Shows how this device is doing, and what's wrong with any of your others. Running <code>meh</code> alone does the same."
+  after="<code>meh status</code> fails if mehd isn't running, can't reach its gateway, or isn't set up. Only your gateway and devices with the app know about the others."
+  sample={`$ meh
 mehd 0.4.2 is running on linux-01, your gateway.
 Listening on 192.168.1.24:7433, 100.101.2.3:7433.
 2 threads running here.
 
-win-01 has been offline since 11:40.  meh doctor win-01
-```
+win-01 has been offline since 11:40.  meh doctor win-01`}
+/>
 
-## When something is wrong
+### `meh doctor`
 
-| | |
-| --- | --- |
-| `meh status` | The same as `meh` alone. On a device that isn't set up, it fails |
-| `meh doctor [device]` | Check that everything works. `--report` makes a report to share, without secrets |
-| `meh logs` | mehd's log. `-f` keeps following it, `-n 200` shows more |
-| `meh start` | Start mehd |
-| `meh stop` | Stop mehd until you start it |
-| `meh restart` | Stop it and start it again |
-| `meh update [device]` | Install a newer version, when automatic updates are off or an update failed. `--all` is every device, `--check` just looks. `--from mehd` gives it [one you built](/docs/updates/#by-hand) |
-| `meh device` | List your devices, and [how busy](/docs/worker/#how-busy-it-is) each is. `--tag gpu` only has some |
-| `meh device suspend gpu-01` | [Cut one off](/docs/pairing/#suspending-a-device) until `meh device resume gpu-01` |
-| `meh device remove gpu-01` | [Cut one off for good](/docs/pairing/#removing-a-device) |
-| `meh audit` | What each device did, newest last |
+<Command
+  name="doctor"
+  scope="For another device, only on your gateway or where you have the app"
+  summary="Checks that meh, git and the agents work on a device, and says what to do about anything that doesn't."
+  sample={`$ meh doctor
+✓ gpu-01 belongs to linux-01
+✓ mehd 0.4.2 is running
+✓ connected to its gateway
+✗ it stops when you log out. To keep it running, run: sudo loginctl enable-linger $USER
+✓ agents get the PATH of a new zsh
+✓ git version 2.43.0
+✓ Claude Code: 2.1.44 (Claude Code), signed in
+error: 1 thing needs attention`}
+/>
 
-Commands about your other devices work on the gateway, and wherever you have the app. `meh help` says more about any command, such as
-`meh help setup join`.
+### `meh logs`
+
+<Command
+  name="logs"
+  summary="Shows mehd's log on this device. With <code>--json</code>, prints one JSON object per line."
+/>
+
+### `meh audit`
+
+<Command
+  name="audit"
+  scope="Only on your gateway, or where you have the app"
+  summary="Shows what each of your devices did, newest last."
+/>
+
+## Start and update
+
+### `meh start`
+
+<Command name="start" summary="Starts mehd in the background, or restarts it if it's already running." />
+
+### `meh stop`
+
+<Command name="stop" summary="Stops mehd until you start it again." />
+
+### `meh restart`
+
+<Command name="restart" summary="Stops mehd and starts it again." />
+
+### `meh update`
+
+<Command
+  name="update"
+  scope="For another device or --all, only on your gateway or where you have the app"
+  summary="Installs a newer version of meh, when automatic updates are off or an update failed. See <a href='/docs/updates/#by-hand'>updating by hand</a>."
+  usage={["meh update [<device> | --all] [--check]", "meh update --from <folder>"]}
+/>
+
+## Your devices
+
+### `meh device list`
+
+<Command
+  name="device list"
+  scope="Only on your gateway, or where you have the app"
+  summary="Lists your devices, whether they're online, and <a href='/docs/worker/#how-busy-it-is'>how busy</a> each is. Running <code>meh device</code> alone does the same, without <code>--tag</code>."
+  usage={["meh device [list [--tag <tag>]]"]}
+/>
+
+### `meh device suspend`
+
+<Command
+  name="device suspend"
+  scope="Only on your gateway, or where you have the app"
+  summary="<a href='/docs/pairing/#suspending-a-device'>Cuts a device, app, phone or script off</a> until you run <code>meh device resume</code>. Your gateway can't be suspended."
+/>
+
+### `meh device resume`
+
+<Command
+  name="device resume"
+  scope="Only on your gateway, or where you have the app"
+  summary="Lets a suspended device, app, phone or script back in."
+/>
+
+### `meh device remove`
+
+<Command
+  name="device remove"
+  scope="Only on your gateway, or where you have the app"
+  summary="<a href='/docs/pairing/#removing-a-device'>Cuts a device, app, phone or script off for good</a>."
+/>
 
 ## Setting up
 
-| | |
-| --- | --- |
-| `meh setup gateway` | Make this device the [gateway](/docs/gateway/). `--listen 203.0.113.9` is for another address than the ones it finds, and `--listen auto` finds them again |
-| `meh setup join <link>` | Join a gateway, as a [worker](/docs/worker/). Its address works too, and then this shows a code to enter in the app |
-| `meh setup join <link> --script <name>` | Let [a script](#a-script-as-a-device-of-its-own) in as a client of its own |
-| `meh setup code` | A link for one more client or device. Only on the gateway |
-| `meh setup reset` | Leave the gateway. On the gateway itself, stop being one: its settings stay until this device joins another |
-| `meh setup uninstall` | Remove meh from this device. Your threads stay unless you say otherwise |
+### `meh setup gateway`
 
-`meh setup gateway` and `meh setup join` take `--code K7Q4M2`, the code the app shows, and `--leave` if this device should leave the
-gateway it belongs to.
+<Command
+  name="setup gateway"
+  summary="Makes this device your <a href='/docs/gateway/'>gateway</a>, the one your apps and workers connect to."
+  after="With <code>--leave</code>, meh refuses if the old gateway still answers — run <code>meh setup reset</code> first to leave a working gateway."
+/>
+
+### `meh setup join`
+
+<Command
+  name="setup join"
+  summary="Joins a gateway as a <a href='/docs/worker/'>worker</a> so threads can run here, or lets <a href='#a-script-as-a-device-of-its-own'>a script</a> in as a client of its own."
+  usage={[
+    "meh setup join [<address>] [--code <code>] [--leave]",
+    "meh setup join <address> --script <name> [--code <code>]",
+  ]}
+  after="Pass either the link from <code>meh setup code</code> or the gateway's address. With only an address, meh prints a code to approve in the desktop app."
+/>
+
+### `meh setup code`
+
+<Command
+  name="setup code"
+  scope="Only on your gateway"
+  summary="Prints a one-time link and code for connecting another app, phone, worker or script."
+/>
+
+### `meh setup reset`
+
+<Command
+  name="setup reset"
+  summary="Leaves the gateway this device joined. On a gateway itself, stops acting as one; its settings stay until this device joins another."
+/>
+
+### `meh setup uninstall`
+
+<Command
+  name="setup uninstall"
+  summary="Removes mehd from this device. Your threads stay unless you say otherwise. Also <a href='/docs/pairing/#removing-a-device'>remove the device</a> in the app."
+/>
 
 ## In a script
 
-- `--json` gives you JSON, and errors as JSON on stderr. `meh logs` prints one object per line.
-- Without `--json`, columns are split by tabs when they don't go to a terminal.
-- Nothing asks a question without a terminal. What can't be undone needs `--yes` there.
+- `--json` prints JSON to stdout, and errors as JSON on stderr. `meh logs --json` prints one JSON object per line.
+- Without `--json`, table columns are separated by tabs when stdout isn't a terminal.
+- Commands never prompt without a terminal. Destructive commands require `--yes` there.
 
-| Exit code | |
-| --- | --- |
-| 0 | Done |
-| 1 | Failed |
-| 2 | Typed wrong, or a `--yes` is missing |
-| 3 | Refused |
-| 4 | A device or the gateway can't be reached |
-| 5 | It took too long to answer |
-| 7 | `mehd` couldn't be started |
-| 8 | This device isn't set up |
+### Exit codes
 
-An error's `text` is for people and can change. Use `exit`, and `reason.code` where there is one:
+<ExitCodes />
+
+An error's `text` is for people and can change. Match on `exit`, and on `reason.code` when present:
 
 ```json
 {
@@ -81,7 +189,7 @@ An error's `text` is for people and can change. Use `exit`, and `reason.code` wh
 }
 ```
 
-To hear when something is wrong with this device:
+To print only failing checks on this device:
 
 ```sh
 meh doctor --json | jq -r '.[] | select(.ok | not) | .text'
@@ -89,7 +197,7 @@ meh doctor --json | jq -r '.[] | select(.ok | not) | .text'
 
 ### A script as a device of its own
 
-To start and follow threads, a script uses [the API](/docs/api/#from-a-script), with a key of its own. Run `meh setup code` on the
+To start and follow threads, a script uses [the API](/docs/api/#from-a-script) with its own key. Run `meh setup code` on your
 gateway, then where the script runs:
 
 ```sh
@@ -97,6 +205,6 @@ export MEH_APP_HOME=~/.config/deploy-bot
 meh setup join 'https://atlas:7433/#K7Q4M2' --script deploy-bot
 ```
 
-Its key stays in that folder. It can do nearly all that the app can, and so can
-[agents on that device](/docs/security/#if-an-agent-is-tricked), because the key is in their reach. You
-[remove it](/docs/pairing/#removing-a-device) like any other.
+The script's key stays in that folder. It has almost all the access of the desktop app, and so do any
+[agents on that device](/docs/security/#if-an-agent-is-tricked) if they can read it. You can
+[remove it](/docs/pairing/#removing-a-device) like any other device.

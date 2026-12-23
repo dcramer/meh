@@ -1,50 +1,66 @@
 ---
 title: Desktop app
 description: A full client. It shows your threads, and manages everything.
-sidebar:
-  label: Desktop
 plate: window
 ---
 
-import Window from "../../../drawings/Window.astro";
+import Shot from "../../../drawings/Shot.astro";
 
-The desktop app is a [client](/docs/): it shows what the gateway says, and sends what you want. Have it on as many
-computers as you like. They all show the same. It manages everything, your devices, keys, connectors and settings, which the
-[mobile app](/docs/mobile/) doesn't.
+The desktop app is a [client](/docs/): it shows what the gateway reports and sends what you ask for. You can install it on as
+many computers as you like and they all stay in sync. Unlike the [mobile app](/docs/mobile/), which only manages profiles and
+connector sign-ins alongside threads, the desktop app manages everything—devices, keys, connectors, settings, terminals and pull
+request panels.
 
-<Window />
+<Shot
+  name="story/app"
+  alt="The meh desktop app showing projects and threads in the sidebar, a conversation in the middle, and work details in the panel."
+/>
 
-It runs no threads itself. [mehd](/docs/mehd/) does, also on the same computer, so closing or quitting the app stops no
-work. A closed app stays in the tray or the Dock by default, so notifications keep coming.
+The app never runs threads itself—[mehd](/docs/mehd/) does, even when both live on the same machine—so closing or quitting the
+app stops no agent work. Quitting the app completely stops desktop notifications until you reopen it; by default, closing the
+window leaves meh in the system tray or Dock so notifications keep arriving (on Linux without a tray, closing the last window
+quits the app).
 
 ## The panel
 
-Beside a thread, the panel shows the work itself: what changed, the [pull request](/docs/pull-requests/), a terminal, the
-worktree's files, and web pages such as the thread's dev server. Pages that rely on WebSockets, such as live reload, don't fully
-work yet ([roadmap](/docs/roadmap/)). Everything in the panel comes from the thread's worker, so it's available while that device
-is online. A terminal is shared: every client that opens it sees the same screen.
+Beside each thread, the panel opens on **Overview** and holds the thread's work:
 
-Changes and Files are [extensions](/docs/extensions/).
+- **Changes** and **Files** ([extensions](/docs/extensions/), enabled by default) show what the thread modified and let you browse
+  its worktree.
+- **Pull request** and **Terminal** are built in. A terminal is shared across clients at one shared size.
+- **Web pages** let you view sites or a thread's dev server. External websites load directly, pull requests and extension panels
+  come through the gateway, and worker web pages travel as single HTTP requests and replies—so pages that rely on WebSockets
+  (such as live reload) don't fully work yet (see **Localhost links** on the [roadmap](/docs/roadmap/)).
 
 ## The bell
 
-The gateway keeps what came of your threads: what needs you, what failed, what finished and what was merged or closed. It's
-one list for every client. Opening a thread anywhere takes it off, unless it still needs you.
+The gateway tracks everything that happened in your threads: questions, failures, finished turns, and merged or closed pull
+requests. The bell shows one shared list across all your clients. Opening a thread marks its bell entry read (unless it still
+needs your answer); read entries remain available under **Show all** for up to 30 days or 5,000 entries.
 
 ## Notifications
 
-You hear when a thread needs you or fails, and about one that finished only if you've been away. One app rings: the one you
-used last, or your phone once you've been away for 5 minutes.
+- **Questions and failures** notify you immediately. Questions can't be muted.
+- **Finished threads** notify you only after 5 minutes without any meh app in use, and several finishing within 30 seconds group
+  into one alert. You can mute finished-thread alerts per app.
+- **Merged or closed pull requests** never ring. **Subthreads** only ring when they ask you a question.
+
+Only one app rings: whichever app you used last, or a reachable phone once you've been away from desktop for 5 minutes.
 
 ## Without your gateway
 
-The app keeps a copy of the threads you've read and the active ones, so it opens at once and you can read them while the
-gateway is off. [What you send waits](/docs/conversation/#while-it-works), also if you quit. [Changes to
-settings](/docs/gateway/#shared-settings) only wait until you quit the app.
+The desktop app caches threads you've read plus up to 200 active or recent ones (their 5 newest turns), up to 200 MB by default
+(**Settings > Advanced > App cache limit**). You can open the app immediately and read cached threads while the gateway is
+offline.
+
+Drafts, [unsent messages](/docs/conversation/#while-it-works), and [settings changes](/docs/gateway/#shared-settings) are all
+saved on disk, survive quitting the app, and sync automatically once the gateway reconnects.
 
 ### If you lose the laptop
 
-Your threads are safe on your other [workers](/docs/worker/). Drafts and messages that weren't sent yet are gone, and so are the
-threads that ran on the laptop itself.
-[Remove it](/docs/pairing/#removing-a-device) right away: its key can do all you can. The app then erases its copies the next
-time it reaches the gateway. Someone who keeps it offline can still read them, so turn on your disk's encryption.
+Threads running on your other [workers](/docs/worker/) are safe. Any unsent drafts or messages—and any threads that ran on the
+laptop itself—are lost.
+
+[Remove the laptop](/docs/pairing/#removing-a-device) right away: its key has full access to your gateway. The app erases its
+cached copies the next time it reaches the gateway, but someone who keeps the laptop offline could still read them, so keep full
+disk encryption turned on.

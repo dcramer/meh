@@ -1,0 +1,51 @@
+---
+import Phase from "./Phase.astro";
+import { names } from "./phases.js";
+const { items } = Astro.props;
+const columns = items.length === 2 || items.length === 4 ? 2 : 3;
+---
+
+<figure class="not-content cards">
+  <ul style={`--cols:${columns}`}>
+    {items.map(({ name, href, text, note, phase }) => (
+      <li>
+        <a href={href}>
+          <span class="top">
+            <b>{name}</b>
+            {phase && <span class="when"><Phase is={phase} /> {names[phase]}</span>}
+          </span>
+          <span class="body" set:html={text} />
+          {note && <code class="note">{note}</code>}
+        </a>
+      </li>
+    ))}
+  </ul>
+</figure>
+
+<style>
+  .cards { margin: 1.75rem 0; }
+  ul { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
+  li { display: flex; }
+  a {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 100%;
+    padding: 16px 18px;
+    border-radius: 12px;
+    background: var(--part);
+    color: var(--sl-color-gray-2);
+    font-size: 0.9375rem;
+    line-height: 1.55;
+    text-decoration: none;
+  }
+  a:hover { background: var(--pick); }
+  a:focus-visible { outline: 2px solid var(--sl-color-white); outline-offset: 2px; }
+  .top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+  b { font-size: 1rem; font-weight: 600; color: var(--sl-color-white); text-decoration: underline 1px var(--sl-color-gray-4); text-underline-offset: 4px; }
+  a:hover b { text-decoration-color: currentColor; }
+  .when { display: inline-flex; align-items: center; gap: 5px; font-size: var(--sl-text-xs); font-weight: 400; color: var(--sl-color-gray-3); }
+  .body { text-wrap: pretty; }
+  .note { align-self: flex-start; margin-top: auto; padding: 0; background: none; font: 400 0.875rem/1.4 var(--sl-font-mono); color: var(--sl-color-gray-3); }
+  @media (max-width: 40rem) { ul { grid-template-columns: minmax(0, 1fr); } }
+</style>

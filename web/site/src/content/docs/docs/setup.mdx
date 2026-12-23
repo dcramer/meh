@@ -4,64 +4,76 @@ description: Install the app, choose where agents run, pick a project.
 plate: sunrise
 ---
 
-import Ways from "../../../drawings/Ways.astro";
+Install the desktop app. When it opens, it checks your network for an existing meh gateway. If it finds one, it offers to connect
+(`Connect to atlas?` or `Already use one of these?`).
 
-Install the app. If it finds your meh on the network, it offers to connect. Else it asks where your agents should run.
+Otherwise it asks **Already use meh?** with three options:
 
-<Ways />
+- **Yes, connect to it** — pair with a gateway you already have.
+- **No, set up this Mac or PC** — make this computer your [gateway](/docs/gateway/) and run agents here (on Windows, inside WSL).
+  Threads stop when this computer sleeps.
+- **No, set up a server** — put `mehd` on another computer that stays on, so threads keep running when your laptop sleeps.
 
-That device becomes your [gateway](/docs/gateway/). You can [move it](/docs/moving/#moving-it) later.
+You can [move your gateway](/docs/moving/#moving-it) to another device later. Next,
+[pick a project](/docs/projects/#adding-one) and sign in to an agent, which creates a [profile](/docs/profiles/).
 
-Then [pick a project](/docs/projects/#adding-one), and sign in to an agent. That [becomes a profile](/docs/profiles/).
+The macOS app requires macOS 12 or newer. On first run, meh also shows the SSH warning below and an opt-in **Share diagnostics**
+switch.
 
 :::note[Treat it like SSH]
-Agents don't ask first, and can do anything your user can. Every app you connect can start one, on any of your devices. So
-[lock them](/docs/security/#keep-your-devices-locked), and if one has things an agent shouldn't touch, have only the app there.
+Agents don't ask first and can do anything your user can. Every app you connect can start one on any of your devices.
+[Lock your devices](/docs/security/#keep-your-devices-locked), and if a computer holds things an agent shouldn't touch, install
+only the desktop app there.
 :::
 
 ## On another device
 
-Choose **No, set up a server** and type what you'd type after `ssh`, such as `atlas` or `you@192.168.1.24`. The app puts mehd there and
-connects to it. Without SSH, choose **Use a command**, run it there, and paste the link it prints back into the app.
+Choose **No, set up a server** and enter the SSH target you'd pass to `ssh`, such as `atlas` or `you@192.168.1.24`. The app
+installs `mehd` into `~/.local/bin` on that machine (it requires `git`, and Windows SSH hosts aren't supported). Without SSH,
+choose **Use a command**, run it on the server, and paste the link it prints back into the app.
 
-SSH is only for setting the server up. After that, the app and your other devices have to reach the gateway on the same
-network or [through a VPN](/docs/gateway/#away-from-home). It never has to reach them. For security, it doesn't listen on
-public addresses, so a rented server needs a VPN.
+SSH is only for setting the server up. After that, the app and your other devices have to reach the gateway on the same network
+or [through a VPN](/docs/gateway/#away-from-home). The gateway never has to reach them. For security, meh doesn't listen on
+public internet addresses, so a rented server needs a VPN.
 
 ## If you already have meh
 
-The app looks before it asks:
+Before asking, the app checks what's already on this computer:
 
-| This device is already | |
-| --- | --- |
-| **A gateway** | The app connects to it. Its settings and threads stay as they are |
-| **Another gateway's device** | It asks that gateway to let the app in |
-| **A device of a gateway that's gone for good** | Choose **Start fresh**. It becomes a gateway itself and keeps its threads |
-| **Nothing yet** | It looks for a gateway on your network and among your own Tailscale devices, and asks if it's yours |
+- **Already a gateway:** the app connects to it and keeps its settings and threads.
+- **Already a worker for another gateway:** the app asks that gateway to let it in.
+- **Belongs to a gateway that's gone for good:** choose **Start fresh** to make this computer a new gateway and keep its threads.
+- **Nothing set up yet:** the app looks for your gateway on the local network and on your own Tailscale network. On other VPNs
+  such as WireGuard or NetBird, connect with a pairing link or SSH name instead.
 
-The new app shows a code. The app you already use asks to let it in: choose **Approve** and type the code. Then the new one asks if
-agents should run there too.
+The new app shows a six-character code. In a **desktop** app you already use (phones can't approve devices), choose **Approve**
+and type the code. If nothing is set up on the new computer yet, the app then asks whether to run agents on this computer too.
 
-If the two can't find each other, choose **Add device > Computer** where you already use meh, copy the link and paste it in the
-new app.
+If the two apps can't find each other, open an existing desktop app, go to **Add device > Computer > Copy a link instead**, and
+paste that link into the new app.
 
 ## On Windows
 
-The app runs on Windows by itself, and needs nothing else if your agents run on another device. To run them on the PC too, install
-WSL with `wsl --install`. The app does the rest, and keeps WSL running while it's open.
+The desktop app runs natively on Windows (requires WebView2) and needs nothing else if your agents run on another machine.
 
-Other devices can't usually connect to WSL. So when you add one, the app offers to make it your gateway instead, and WSL goes on
-running threads for it. If you have several WSL systems, **Add device** lists the others.
+To run agents on your Windows PC, install WSL (`wsl --install`). The app handles the rest and keeps the WSL systems you added
+running while the app is open or in the tray, which uses memory. If you have multiple WSL distributions, **Add device** lists
+the others.
+
+Other computers and phones usually can't reach a gateway inside WSL directly. When you add another device, the app offers to make
+that device your gateway instead while WSL keeps running threads for it. Installing a VPN inside WSL (or using mirrored
+networking) also lets other devices reach a WSL gateway.
 
 ## On a Linux desktop
 
-This puts the app in `~/.local/lib/meh`:
+This installs the desktop app into `~/.local/lib/meh`:
 
 ```sh
 curl -fsSL https://meh.tools/install | sh -s -- --app
 ```
 
-It needs WebKitGTK 4.1 and Vulkan. On Ubuntu or Debian:
+It requires x64 or arm64 Linux with glibc 2.35 (Ubuntu 22.04) or newer, `curl`, `openssl`, `git`, `tar`, WebKitGTK 4.1, and
+Vulkan. Don't run the installer as root. On Ubuntu or Debian:
 
 ```sh
 sudo apt install libwebkit2gtk-4.1-0 libxkbcommon-x11-0 mesa-vulkan-drivers
@@ -69,40 +81,50 @@ sudo apt install libwebkit2gtk-4.1-0 libxkbcommon-x11-0 mesa-vulkan-drivers
 
 ## Add a device
 
-In **Settings > Devices**, choose **Add device > Server** and type what you'd type after `ssh`, or choose **Use a command
-instead**. The device joins your gateway and can run threads.
+In **Settings > Devices**, choose **Add device > Server** and enter an SSH target, or choose **Use a command instead**. The new
+device joins your gateway and can run threads.
 
-It needs macOS or Linux, and git 2.20 or newer. On a Windows PC, run the command in WSL. meh installs
-[the agents](/docs/updates/#agents) itself.
+Workers require macOS or Linux (x64 or arm64), `git` 2.20 or newer, and a non-root user. On Windows, run the command inside WSL.
+meh installs [the agents](/docs/updates/#agents) automatically.
 
-| If the device | |
-| --- | --- |
-| **Belongs to another gateway** | It can leave that one. Its threads stay on it, but the other gateway can't reach them any more |
-| **Is a gateway itself** | It can join yours, or [become your gateway](/docs/moving/#using-another-one) |
-| **Was set up again** | It can [take the old one's place](/docs/pairing/#replacing-a-device), with its threads and name |
+- **Belongs to another gateway:** it can leave that gateway (any running turns there stop; its threads stay on disk, though the
+  old gateway can no longer reach them).
+- **Already a gateway itself:** it can join yours or [become your gateway](/docs/moving/#using-another-one).
+- **Set up again after a wipe:** it can [take the old device's place](/docs/pairing/#replacing-a-device), keeping its name and
+  threads.
 
 ### Where the command gets mehd
 
-From your app, not the internet. So leave the app open until the device has joined, and let it through that computer's firewall.
-It listens on port 7432, on your local network and your VPNs only, and only while the command is on screen.
+The install command downloads `mehd` from your desktop app (which may first fetch that build through your gateway), not directly
+from the internet. Each command works once, for 10 minutes, while the **Add device** dialog stays open. Leave the app open until
+the device joins, and allow the app through your firewall—it listens on port `7432` (or another free port if `7432` is busy) on
+your local network and VPNs only.
 
 ## Bring a device back
 
-If a device stays offline while it's on, choose it in **Settings > Devices**. **Start** is for the computer the app is on, and
-**Set up again…** for any other. Both start mehd, and put it back if it's gone.
+If a device stays offline even though it's powered on, select it in **Settings > Devices**. Choose **Start** for the computer
+running the app (and its WSL systems), or **Set up again…** for any other machine. Both restart `mehd` and reinstall it if it's
+missing.
 
-It's the same device as before, with its threads. If its `~/.meh` folder is gone too, it joins as a new one, and the app asks if
-it should take the old one's place.
+It returns as the same device with its threads intact. If its `~/.meh` folder was deleted, it joins as a new device and the app
+offers to replace the old entry.
 
 ## Remove meh
 
-`meh setup uninstall` removes mehd from a device, and asks before it deletes your threads and worktrees.
-[Take the device off your list](/docs/pairing/#removing-a-device) too.
+Run `meh setup uninstall` to remove `mehd` from a device. If this device is your gateway, [move the gateway](/docs/moving/) first.
+Uninstalling doesn't remove the device from your gateway's list, so [remove it in the app](/docs/pairing/#removing-a-device) too.
 
-| The app on | |
-| --- | --- |
-| **Windows** | **Installed apps** in Windows Settings. mehd stays in WSL |
-| **Mac** | Put it in the Trash |
-| **Linux** | Delete `~/.local/lib/meh` and `~/.local/share/applications/meh.desktop` |
+:::caution[Uninstalling can delete unpushed work]
+`meh setup uninstall` asks twice: first to remove `mehd`, and then whether to delete `~/.meh` (default: no). Answering yes—or
+passing `--delete-threads`—permanently deletes every thread, worktree and agent sign-in on that device, including work that
+wasn't pushed. Passing `--yes` alone keeps your threads.
+:::
 
-Then delete `.meh/app` in your home folder. It has the app's settings, and copies of threads you've read.
+To remove the desktop app itself:
+
+- **macOS:** move **meh** to the Trash.
+- **Windows:** remove it under **Installed apps** in Windows Settings (`mehd` stays inside WSL until you uninstall it there).
+- **Linux:** delete `~/.local/lib/meh` and `~/.local/share/applications/meh.desktop`.
+
+Finally, delete `~/.meh/app` if you want to clear the app's settings, key, drafts, unsent messages, queued
+changes, speech models and cached threads.

@@ -6,11 +6,10 @@ plate: spool
 
 import Log from "../../../drawings/Log.astro";
 import Mark from "../../../drawings/Mark.astro";
-import Route from "../../../drawings/Route.astro";
-import Setting from "../../../drawings/Setting.astro";
-import Thread from "../../../drawings/Thread.astro";
+import Shot from "../../../drawings/Shot.astro";
 
-A thread has [a habitat of its own](/docs/habitats/), on one [worker](/docs/worker/).
+A thread is one conversation with one agent on one [worker](/docs/worker/). In a Git project, each thread gets its own
+[habitat](/docs/habitats/) (folder projects work directly in your folder).
 
 <Log
   events={[
@@ -29,82 +28,68 @@ A thread has [a habitat of its own](/docs/habitats/), on one [worker](/docs/work
   ]}
 />
 
-This log is only ever added to. A thread's title, state and question all follow from it, and a client that was away asks for
-what it missed. That's why every client shows the same.
+This event log is append-only. A thread's title, state and open question all derive from it, and a client that was offline asks
+for the events it missed—which is why every device shows the same state.
 
 ## The marks
 
-A filled dot is for you, and an outline is the agent's. Either flashes while the agent works.
+A filled dot means something is waiting on you; an outline belongs to the agent. Either flashes while the agent is actively
+working.
 
-| | | |
+| Mark | State | What it means |
 | --- | --- | --- |
-| <Mark is="needs-you" /> | **Needs you** | The agent asked something, or its [sign-in stopped working](/docs/profiles/#when-a-sign-in-stops-working) |
-| <Mark is="failed" /> | **Failed** | The turn failed, and you haven't looked yet |
-| <Mark is="unread" /> | **Unread** | It finished, and you haven't read what it said |
-| <Mark is="running" /> | **Working** | Nothing for you to do |
-| <Mark is="later" /> | **Goes on later** | It [waits for something](/docs/agent-tools/#waiting), such as checks, a limit or a free place on its device |
-| | **Nothing** | You've read it |
+| <Mark is="needs-you" /> | **Needs you** | The agent asked a question, hit its consecutive autonomous-turn limit (8 by default), or its [sign-in stopped working](/docs/profiles/#when-a-sign-in-stops-working) |
+| <Mark is="failed" /> | **Failed** | The turn failed and you haven't viewed it yet |
+| <Mark is="unread" /> | **Unread** | The turn finished (or its pull request needs a fix) and you haven't read it yet |
+| <Mark is="running" /> | **Working** | Running on its own; nothing for you to do |
+| <Mark is="later" /> | **Goes on later** | [Waiting for something](/docs/agent-tools/#waiting), such as CI checks, a rate limit, or a free worker slot |
+| | **No mark** | Nothing waiting and you've read it |
 
-Amber means that something needs you, everywhere in the app. Opening a thread reads it on all your devices.
+Amber means something needs you everywhere in meh. Opening a thread marks it read across all your devices.
 
 ## In the sidebar
 
-Threads are under their project, newest first, and stay where they are whatever they're doing. **Mod+Shift+N** goes to the next
-one that needs you or is unread. Pinned ones are at the top, and [chats](/docs/new-thread/#without-a-project) at the bottom.
-[Subthreads](/docs/agent-tools/#handing-work-on) are under the thread that started them, until they finish.
+The sidebar lists pinned threads at the top, then projects (hiding any project with no open threads), then
+[chats](/docs/new-thread/#without-a-project) at the bottom. Threads stay newest-first under their project and don't jump around as
+they change state.
+
+Press **Mod+Shift+N** to jump to the next thread that needs you or is unread. [Subthreads](/docs/agent-tools/#handing-work-on)
+appear under the thread that started them until you've read their result (and stay visible if they failed or need you).
 
 ## When a limit runs out
 
-<Thread name="paused" alt="A paused thread. It says that it hit its 5-hour limit and when it'll pick up on its own, with a link that says Don't resume." />
+<Shot name="paused" alt="A paused thread showing it hit its 5-hour limit and when it will resume automatically, with a link to cancel auto-resume." />
 
-The thread waits, and goes on by itself when the limit resets. OpenAI doesn't say when a ChatGPT plan does, so there it tries
-again every half hour.
+When an agent hits a subscription rate limit, the thread pauses and resumes automatically once the limit resets. If the agent
+doesn't report an exact reset time, meh retries every 30 minutes.
 
 ## When a turn is cut off
 
-Closing the app stops nothing, and neither does an update. A crash or a power cut does, and then the thread carries on by itself:
+Closing the app or updating meh doesn't interrupt running turns. A crash or power loss does—and when the worker comes back, the
+thread resumes on its own in the same session: immediately the first time, after 10 seconds the second time, and after 60 seconds
+the third time. On a fourth crash within an hour, it pauses and waits for a message from you so a crash loop doesn't burn tokens.
 
-<Route
-  stops={[
-    { name: "Cut off", text: "mehd or the agent stopped" },
-    { name: "It's back", text: "With the same session" },
-    { name: "Carries on", text: "By itself" },
-  ]}
-  turns={[{ from: 1, is: "you", name: "A fourth time in an hour", text: "It waits for a message from you" }]}
-/>
+- **Nothing you sent is lost.** meh checks what the agent's own session already received and sends only the rest. With
+  Antigravity, which can't report what it heard, meh resends your message with a note that it may have seen it already.
+- **Interrupted commands stop.** The agent is told what stopped, though it may repeat its last step.
+- **Manually stopped threads stay stopped** until you send a message or click **Resume**.
 
-- **Nothing you sent is lost.** meh asks the agent's own session what it heard, and sends only the rest. If it can't say, as with
-  Antigravity, the agent gets the message again, with a warning.
-- **What it was running has stopped.** The agent is told what that was. It can still repeat its last step.
-- **What you stopped stays stopped,** until you write to it or choose **Resume**.
+## Archive, restore or delete
 
-## How it ends
+Finished threads are archived automatically after a while—see [Janitor](/docs/janitor/#when-a-thread-is-archived) for every
+schedule and exception. When a thread's pull request is merged or closed, [the bell](/docs/desktop/#the-bell) records it.
 
-<Setting
-  moons={[
-    ["1 hour", "Merged"],
-    ["1 day", "Nothing changed", "Once you've read it"],
-    ["3 days", "Closed"],
-    ["Never", "No pull request", "After a week, meh asks"],
-  ]}
-/>
-
-That's how long a thread stays after something last happened in it. Then it's archived: gone from the sidebar, but search still finds
-it. [Its worktree goes an hour later](/docs/worktrees/#deleting-it-without-losing-work).
-
-It's never archived while it works, waits for something or needs you, or if
-it's pinned or open. A subthread is archived with the thread at
-the top, or before that by one above it. When its pull request was merged or closed, the [bell](/docs/desktop/#the-bell) says so.
-
-Archive one yourself and it stops, with its subthreads. The app asks first if something is running. To bring one back, find it with **Mod+K** and send
-it a message, or choose **Restore**.
+- **Archive by hand:** stops the thread and its subthreads (asking first only if something is running or about to start) and hides
+  it from the sidebar. Its conversation stays searchable with **Mod+K**.
+- **Restore:** find an archived thread with **Mod+K** and choose **Restore** or send it a message. Any subthreads archived with
+  it come back too, and a restored thread is never archived automatically again.
+- **Delete:** permanently removes the thread and its subthreads—logs, the agent's own session, worktrees, saved changes, and a
+  chat's files. Any offline device deletes its copy once it reconnects. Git branches stay untouched.
 
 ## What stays in the log
 
-What was said, and each command. What commands printed, and pictures, go 30 days after the thread was archived, unless you
-chose another time or a size limit under **Settings > Advanced**.
-A password that a command printed is in there until then, on the worker's disk and not encrypted.
+The log keeps every message and command. Command output, pictures, saved uncommitted changes and chat files are pruned after a
+retention window (30 days after archiving by default; see [Janitor](/docs/janitor/#when-saved-work-is-deleted)).
 
-**Delete** removes the thread and its subthreads, with their logs, worktrees and saved changes. A device that's off does it once it's back.
-Branches stay, and a copy of the log from before an update can stay for a week
-or more. If a password was printed, change it.
+Logs are stored unencrypted on the worker's disk, and a backup copy from before a meh update can remain for a week or more. If a
+command ever prints a password or secret, rotate it.

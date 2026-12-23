@@ -4,104 +4,82 @@ description: How a new app or device is let in with six characters, and cut off 
 plate: key
 ---
 
-import Asks from "../../../drawings/Asks.astro";
 import Grid from "../../../drawings/Grid.astro";
-import Pairing from "../../../drawings/Pairing.astro";
 
-Nothing connects to your [gateway](/docs/gateway/) until you pair it with a code.
+Every connection to your gateway uses TLS 1.3 (preferring post-quantum key exchange) and requires a device key issued when you
+pair. Each device pins the gateway's certificate so nothing on your network can impersonate it.
 
-<Pairing />
+## Letting a device in
 
-For a phone it goes the other way: **Add device** shows a square code, and you scan it. If you have no app left, `meh setup code` on
-the gateway prints a link to paste into a new one.
+### From an existing desktop app
 
-## Why six characters are enough
+Open **Settings > Devices** and choose **Add device**:
 
-| Somebody who | |
-| --- | --- |
-| Guesses | Gets 5 tries at most, within 10 minutes. Then you need a new code |
-| Finds the code later | Is too late. It works once |
-| Records the pairing | Learns nothing. The code is never sent, and guesses can't be checked against the recording |
-| Gets in between the two | Is noticed. Each side proves which certificate it sees, and they'd differ |
+- **Phone:** scan the QR code shown in the desktop app.
+- **Computer:** add a Mac, Linux, or Windows computer running the desktop app (which can also run threads as a worker). Open meh
+  on the new computer; if it finds your gateway, it shows a six-character code to type into **Approve** on the existing desktop
+  app. If they can't find each other on the network, choose **Copy a link instead** and paste it into the new app.
+- **Server:** add a headless Linux worker by entering an SSH target, or choose **Use a command instead** and run the printed
+  command on that server.
 
-A paired device proves again and again that it has its key. It remembers its gateway's certificate, and talks to no other. Every
-connection uses TLS 1.3, with a key exchange that also holds against quantum computers.
+### Without a desktop app
 
-## When a device joins
+Run `meh setup code` on your gateway to print a one-time link and six-character code (valid for 10 minutes, single use). Paste
+the link into a new desktop app to connect your first client, or pass it on a worker or script machine—this is also your recovery
+path if you lose access to every paired app.
 
-If this app didn't add it, it asks you:
+## Why six characters are safe
 
-<Asks
-  title="studio joined"
-  text="If it isn't yours, remove it in Settings."
-  choices={[
-    ["It's mine", "It stays, and none of your apps asks again", "main"],
-    ["Remove…", "It's cut off for good"],
-  ]}
-  caption="One answer counts in all your apps. A new device can't vouch for itself, and a phone can't vouch at all."
-/>
+A pairing code lasts **10 minutes**, works **once**, and locks after **5 wrong tries**. It's never sent over the network—both
+sides use it to prove they see the same certificate, so someone watching or intercepting the connection can't steal the code or
+slip between them.
 
-If you removed one, look for another one of yours that let it in: `meh audit` lists what each one did.
+At most three unpaired devices can wait for approval at once. Turning an unknown request away mutes further requests from it for
+10 minutes.
 
-## When a key was copied
+## If an unknown device joins
 
-No two devices should have the same key. If the gateway notices two that do, it can't tell which one is yours, so the app asks.
+When a trusted desktop app approves a device directly, it joins immediately with no extra prompt. If a device joins without a
+trusted desktop app approving it—such as through a `meh setup code` link or a script—and you have a trusted desktop app paired,
+meh alerts you so you can confirm you meant to add it.
 
-<Asks
-  title="studio's key was copied"
-  text="Two devices use it."
-  choices={[
-    ["Suspend", "Cuts off both, at once. Then remove it and pair it again, because a copied key stays copied", "main"],
-    ["Ignore", "Only if you know why, such as a virtual machine you cloned"],
-  ]}
-  caption="If it's the key of your only app, the app offers that itself, and you connect again with a link from <code>meh setup code</code>."
-/>
+If a device's key ever appears in two places at once (for example, if someone copied its config folder), meh flags it. You can
+suspend or remove a suspect device; if an app's *own* key was copied, meh offers only **Remove…** so you can re-pair cleanly.
 
-Then look in `meh audit` for devices that the other copy let in.
-
-An agent that uses the key on the device itself isn't noticed.
-
-## Suspending a device
-
-Suspend a device when you aren't sure yet, and remove it when you are. Both are in its menu in **Settings > Devices**. On the gateway
-there's [`meh device suspend`](/docs/command/#when-something-is-wrong) too.
+## Suspending or removing a device
 
 <Grid
   columns={["Suspend", "Remove"]}
   rows={[
-    ["It's cut off at once", true, true],
-    ["The way back", { partly: "Resume" }, { partly: "Pair it again" }],
-    ["An app erases its copies of your threads", true, true],
-    ["An app keeps messages it hasn't sent", true, false],
+    ["Cuts off gateway access immediately", true, true],
+    ["Can be let back in without re-pairing", true, false],
+    ["Desktop app / phone erases cached copies on next contact", true, true],
+    ["Desktop app / phone erases drafts and unsent messages on next contact", false, true],
+    ["Worker drops temporary keys lent by the gateway", true, true],
+    ["Worker keeps its threads and local sign-ins on disk", true, true],
   ]}
 />
 
-- **A worker** gets no new threads and forgets the keys it was lent. What's already running there carries on, but you can't see or
-  stop it from elsewhere.
-- **Your only app** comes back with `meh device resume` on the gateway.
+### Suspending a device
 
-## Removing a device
+In **Settings > Devices**, choose **Suspend** (or run [`meh device suspend`](/docs/command/#meh-device-suspend)). Active sessions
+and tokens end immediately. A desktop app or phone erases its cached thread copies while keeping unsent messages, and a worker
+drops any API keys or sign-in tokens lent by the gateway and keeps retrying until you click **Resume** (or run
+`meh device resume`). Your gateway itself can't be suspended.
 
-It's cut off for good. What's on its disk is still there:
+### Removing a device
 
-| | |
-| --- | --- |
-| **A worker** | Still has its threads, code and own sign-ins on disk. If it's yours, sign out there and run [`meh setup uninstall`](/docs/setup/#remove-meh) |
-| **An app** | Only erases its copies once it hears of it. Until then they can be read |
-| **One that was stolen** | Change its own sign-ins and every key it was lent. A thief may have been quicker than you |
-| **Your gateway** | Can't be removed. [Move it](/docs/moving/#moving-it) first |
+Choose **Remove** in **Settings > Devices** (or run [`meh device remove`](/docs/command/#meh-device-remove)). Gateway access ends
+permanently, and a desktop app or phone erases its cached copies, drafts, and unsent messages the next time it contacts the
+gateway (if a stolen device stays offline and never reconnects, its existing local cache won't be wiped remotely, though it can't
+fetch anything new). A removed worker keeps its threads and local agent sign-ins on disk; to clean the machine itself, run
+[`meh setup uninstall`](/docs/setup/#remove-meh).
 
-A worker or a phone can only remove itself, so somebody who takes over one can't lock you out.
+Your gateway can't be removed—[move it first](/docs/moving/#moving-it) if you're retiring that machine. A worker or phone key can
+only remove itself; any paired desktop app, script key, or `meh` run directly on the gateway can remove any other device.
 
 ## Replacing a device
 
-Set up a device again from scratch, and it's a new one. If the old one is the same computer and offline, the app asks:
-
-<Asks
-  title="Is this studio?"
-  text="It's the same computer as studio, which is offline."
-  choices={[
-    ["Replace it", "It gets the old one's name, group, tags and threads. Threads that are no longer on its disk leave your list", "main"],
-    ["Keep both", "It's a copy, such as a cloned disk"],
-  ]}
-/>
+If you wipe or reinstall a worker and pair the same computer again while the old entry is offline, meh offers to **replace** the
+old device. Replacing transfers its name, group, tags, threads, concurrent-turn limit, [habitat](/docs/habitats/), **Run threads**
+setting, and extension choices to the new pairing.

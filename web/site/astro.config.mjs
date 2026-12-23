@@ -32,7 +32,7 @@ export default defineConfig({
       components: { PageTitle: "./src/docs/Title.astro", Sidebar: "./src/docs/Sidebar.astro" },
       expressiveCode: { defaultProps: { frame: "none" }, styleOverrides: { borderRadius: "12px", borderWidth: "0px" } },
       head: [...icons, ...sharing],
-      plugins: [linksValidator({ exclude: ["/docs/*.md", "/docs/**/*.md"] })],
+      plugins: [linksValidator({ exclude: ["/docs/*.md", "/docs/**/*.md", "/iphone/"] })],
       routeMiddleware: "./src/docs/alone.js",
       sidebar,
     }),

@@ -4,47 +4,47 @@ description: Ask for one device, for a tag, or for anywhere. The gateway picks o
 plate: compass
 ---
 
-import Picking from "../../../drawings/Picking.astro";
-import Status from "../../../drawings/Status.astro";
-import Tagged from "../../../drawings/Tagged.astro";
+When you start a thread in the [new-thread composer](/docs/new-thread/), you can pick a specific device, a tag, or **Anywhere**.
+The gateway chooses a worker once, and the thread stays on that device and account for its entire lifetime.
 
-<Picking />
+To pick a worker, the gateway filters your devices in this order:
 
-1. **Fits:** it runs threads, has the tag you asked for, and isn't in
-   [another group](/docs/profiles/#keeping-work-and-personal-apart).
-2. **Can have the project:** it has a checkout, or can clone it.
-3. **Online.**
-4. **Signed in** to the profile's account.
-5. **Has the model** you picked. An agent that isn't updated yet can lack a new one.
+1. **Allowed:** has **Run threads** enabled, matches the requested tag, fits the project's
+   [group](/docs/profiles/#keeping-work-and-personal-apart), and isn't suspended or more than 14 days outdated.
+2. **Has the project:** already has a checkout of the repository, or can clone it.
+3. **Agent enabled:** the requested agent isn't turned off on that device.
+4. **Habitat supported:** can run a [sandbox](/docs/sandbox/), if the thread requires one.
+5. **Online.**
+6. **Signed in** to the profile's account.
+7. **Has the model** you picked (an agent that hasn't updated yet can lack newly released models).
 
-If several are left, it's one with a checkout, so a project stays where it was cloned. Then one that has the agent, and then the one
-with the fewest threads. If none is left, you're told why. If one is only off, the thread waits on the gateway and starts once
-it's back.
+Busy workers remain eligible—if multiple workers qualify, meh prefers workers whose last agent install succeeded, then one with an
+existing checkout (so a project stays where it's already cloned), then one with the agent already installed, then the worker with
+the fewest busy threads, and finally by device name. If you pick a busy device directly, the thread still starts there.
 
-A device goes last, even with a checkout, if it couldn't get the agent, or has one that's too old for meh and couldn't
-update it. If your thread would go to one, the line above the message box says why. You can still send it: meh keeps
-trying, and tries again when the thread starts.
+If no online, signed-in worker qualifies right now, meh checks whether a matching worker is simply offline or needs a sign-in:
 
-If no device is signed in to that account, a thread that an agent starts waits until
-[you've signed in](/docs/profiles/#a-worker-where-nobody-is-signed-in).
+- **Offline device:** if you start a thread from an app targeting a specific offline device, the thread waits on the gateway and
+  starts automatically when that device returns. (Subthreads started by an agent don't wait for offline devices.)
+- **Needs a sign-in:** if a matching worker just needs an account sign-in for that profile, meh asks you to
+  [sign in](/docs/profiles/#a-worker-where-nobody-is-signed-in) and starts the thread once you do.
+- **Otherwise:** meh explains above the message box why no device qualifies before you send.
 
 ## Tags
 
-A tag is one word for what a device is, so you can ask for a kind instead of a name.
+A tag is a single word (up to 24 characters) describing what a device has, so you can ask for a capability instead of a hostname.
 
-<Tagged />
+meh adds automatic tags for every worker:
 
-`windows` is for WSL, and `gpu` for a graphics card that threads can run CUDA or ROCm on. An
-[extension's tag](/docs/extensions/building/#checking-a-device) starts with its name, and goes when the extension does.
+- **System and chip:** `mac` or `linux`, `x86-64` or `arm64`, and `windows` for WSL.
+- **Hardware:** `gpu` when the machine has a CUDA- or ROCm-capable graphics card.
+- **Extensions:** an [extension's tag](/docs/extensions/building/#checking-a-device) starts with its name (such as `browser` or
+  `ios-simulator`) and disappears if the extension is removed.
+
+You can add your own custom tags on each device's page in **Settings > Devices**.
 
 ## A device that runs no threads
 
-Turn off **Run threads** on its page. No thread starts there, and the ones it has take no messages. They can still
-carry on by themselves, such as when a check fails, until you archive them. It can still be your gateway.
-
-## Moving a thread
-
-<Status is="planned" />
-
-A thread stays where it started, on the account it started with. Handing it to another device or account means
-taking its folder along and starting an agent that hasn't seen the conversation.
+Turn off **Run threads** on a device's page in **Settings > Devices** to keep agents off that machine (for example, on your
+gateway or daily laptop). No new threads will start there and its existing threads won't accept new messages, though turns
+already running get to finish. The machine can still serve as your gateway.

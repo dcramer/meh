@@ -7,69 +7,72 @@ plate: pocket
 ---
 
 import Grid from "../../../drawings/Grid.astro";
-import Sky from "../../../drawings/Sky.astro";
 import Status from "../../../drawings/Status.astro";
 
-<Status is="partial">It isn't in a store, and a locked Android phone stays silent.</Status>
+<Status is="partial">Not in app stores yet, and a locked Android phone doesn't receive push alerts.</Status>
 
-A question often takes you ten seconds, and keeps an agent waiting for an hour. The mobile app is for those ten seconds. It
-runs on iPhone, iPad and Android.
+A question often takes ten seconds to answer, yet keeps an agent blocked for an hour. The mobile app is built for those ten
+seconds on iPhone, iPad and Android.
 
-## A thin client
+You can try the iPhone and iPad app through the [TestFlight beta](/iphone/). Android doesn't have a packaged download yet—you can
+build it from source.
 
-It's a [client](/docs/) like the [desktop app](/docs/desktop/): it shows what the gateway says, and sends what
-you want. It runs no threads and never talks to a worker. Away from home it reaches the gateway
-[through Tailscale](/docs/gateway/#away-from-home).
+## What it can do
+
+Like the [desktop app](/docs/desktop/), mobile is a [client](/docs/): it shows what the gateway reports and sends what you ask
+for. It runs no threads and never talks directly to a worker. Away from home, it reaches your gateway
+[through a VPN](/docs/gateway/#away-from-home).
 
 <Grid
   columns={["Desktop", "Mobile"]}
   rows={[
-    ["Read, answer and start threads", true, true],
-    ["Start a project, manage profiles, sign in to connectors", true, true],
-    ["See what a thread changed, its files, its <a href='/docs/extensions/#live-screens'>live screens</a> and the panels of extensions", true, true],
-    ["The rest of <a href='/docs/desktop/#the-panel'>the panel</a>", true, false],
-    ["Devices, connectors, keys and other settings", true, false],
-    ["Let a device in", true, false],
-    ["Delete a thread", true, false],
+    ["Read, start, answer, stop, pin, rename, archive and restore threads", true, true],
+    ["Manage profiles and sign in to connectors", true, true],
+    ["View devices, load and usage", true, true],
+    ["View Changes, Files, attachments, extension panels and <a href='/docs/extensions/#live-screens'>live screens</a>", true, true],
+    ["Start a new project", true, false],
+    ["Use terminals, pull request panels or web pages in <a href='/docs/desktop/#the-panel'>the panel</a>", true, false],
+    ["Change devices, connectors, keys or most settings", true, false],
+    ["Approve new devices or delete threads", true, false],
   ]}
 />
 
-The gateway enforces that, by the kind of device it let in, whatever the app says, because a phone gets lost more easily. It can still
-tell an agent what to do, so [remove it](/docs/pairing/#removing-a-device) as soon as you miss it.
+Your gateway enforces these limits based on the paired device kind, not on what the app requests, because phones are easier to
+lose.
 
-It keeps its key, where your gateway is and what you haven't sent yet. It keeps no conversations: those stay on the
+Under SwiftUI on iOS and Jetpack Compose on Android, mobile shares the same
+[Rust client](https://github.com/dcramer/meh/tree/main/crates/meh-client) and
+[conversation view](https://github.com/dcramer/meh/tree/main/web/conversation) as desktop, so behavior stays consistent across
+platforms.
+
+### iPhone and Android differences
+
+| | iPhone and iPad | Android |
+| --- | --- | --- |
+| **How to get it** | [TestFlight beta](/iphone/) | Build from source |
+| **Alerts while locked** | Yes, via encrypted push | No (rings while open and for ~20 seconds after leaving) |
+| **Reply from a notification** | Tap choices or type directly | Tap choices directly; typing opens the app |
+| **On-device speech** | Apple's engine or Nemotron | Nemotron only (~485 MB download) |
+
+## What's on your phone
+
+The app stores its device key, your gateway address, drafts, unsent messages, and cached copies of up to 50 recent unarchived
+threads (up to 30 turns each, capped at 100 MB total) so threads open quickly. Full conversations still live on your
 [workers](/docs/worker/).
 
-## Shared with the desktop
-
-The screens use SwiftUI on iOS and Jetpack Compose on Android. Beneath them is the
-[same Rust](https://github.com/dcramer/meh/tree/main/crates/meh-client)
-as the desktop app's, and a thread is drawn by the [same page](https://github.com/dcramer/meh/tree/main/web/conversation) in
-both. So the two differ only on purpose, and [each difference is written down](https://github.com/dcramer/meh/blob/main/docs/ios.md).
-
-[Speech to text](/docs/speech/#on-mobile) runs on the phone itself.
+If you lose your phone, [remove it from a desktop app](/docs/pairing/#removing-a-device) immediately. Its access ends at once,
+and the app erases its cached copies the next time it reaches the gateway. Turn on meh's app lock and your phone's passcode so
+offline copies stay protected.
 
 ## Waking it up
 
-The gateway notifies the app while it's open, and you can answer a question from the notification. An iPhone also rings while it's
-locked or the app is closed. An Android phone stays silent until you open the app.
+While the app is open, your gateway delivers alerts directly (and on Android, for about 20 seconds after you leave the app).
 
-Only Apple can wake an iPhone, and Apple only listens to the app's maker. So your gateway sends those
-notifications through a relay of ours:
+On iPhone and iPad, alerts also arrive while the phone is locked or the app is closed. Because only Apple can wake a locked
+iPhone and Apple only accepts pushes from the app's maker, your gateway encrypts each alert for your phone and sends it through
+our relay on `meh.tools` to Apple.
 
-<Sky
-  bodies={{
-    gateway: { is: "sun", at: [0, 0], name: "Gateway", text: "Encrypts it for your phone" },
-    relay: { is: "craft", at: [1, 0], name: "Our relay", text: "Can't read it" },
-    apple: { is: "far", at: [2, 0], name: "Apple", text: "Can't read it" },
-    phone: { is: "phone", at: [3, 0], name: "Your iPhone", text: "“Commit the query data?”" },
-  }}
-  beams={[
-    { from: "gateway", to: "relay" },
-    { from: "relay", to: "apple" },
-    { from: "apple", to: "phone" },
-  ]}
-/>
-
-It's the only server of ours that anything of yours passes through. It sees which iPhone, when, and your gateway's address, and keeps
-nothing. If you don't allow notifications on the iPhone, your gateway sends it none.
+Neither we nor Apple can read the notification text. Our relay only sees the phone's push token, a random thread ID, your
+gateway's public key, and request timing/IP addresses. It stores nothing beyond in-memory rate counters for up to an hour. Apple
+may hold an undelivered notification for up to 24 hours. If you disable notifications for meh on iOS, your gateway sends nothing
+to the relay.

@@ -4,40 +4,87 @@ description: Agents leave a lot behind. The janitor cleans up after them, so you
 plate: broom
 ---
 
-import Route from "../../../drawings/Route.astro";
+Threads accumulate build artifacts, dependencies, test data, and extension state such as simulators. On every
+[worker](/docs/worker/), a janitor archives finished threads, removes idle worktrees, and prunes old saved data so disks don't
+fill up.
 
-Each thread has its own worktree, and an agent fills it with build output, packages and test data. Extensions leave more, such as
-simulators. On every [worker](/docs/worker/), a janitor puts away what's no longer used.
+## When a thread is archived
 
-<Route
-  wanes
-  stops={[
-    { name: "At work", text: "Everything stays" },
-    { name: "Finished", text: "Left unused for a while" },
-    { name: "Put away", text: "Its worktree and simulators go", say: "Merged, long unused, or by you", isLong: true },
-    { name: "Archived", text: "Later, its output and pictures go too" },
-    { name: "Kept", text: "The conversation and unmerged branches" },
-  ]}
-  turns={[
-    { from: 2, to: 1, name: "You send a message", text: "The worktree comes back" },
-  ]}
-/>
+Archiving removes a thread from the sidebar while keeping its conversation searchable. Timings count from the thread's last
+activity:
+
+| Thread state | Archived after |
+| --- | --- |
+| Pull request merged | 1 hour (even if unread) |
+| Pull request closed | 3 days (even if unread) |
+| Pull request open or draft | Never |
+| No pull request, unread | Never |
+| No pull request, read, nothing to keep | 1 day |
+| No pull request, read, has changes | 30 days unused |
+
+For read threads with changes and no pull request, meh shows a note after 7 days offering **Keep it** (which restarts the 30-day
+clock) or **Archive it**.
+
+## When a worktree goes
+
+Worktree removal runs separately from archiving:
+
+- **Archived threads:** removed 1 hour after archiving, whether archived automatically or by hand.
+- **Finished, still-open threads:** removed after 1 day without use, **only if** the thread isn't pinned or open on a screen and
+  every uncommitted change can be saved cleanly. Sending a new message recreates the worktree, restores saved changes, and
+  re-copies `.worktreeinclude` files (other Git-ignored files aren't saved).
+
+See [Worktrees](/docs/worktrees/#deleting-it-without-losing-work) for exactly what is and isn't saved when a worktree is removed.
+
+## When saved work is deleted
+
+:::caution[Saved uncommitted changes and chat files expire]
+By default, **30 days** after a thread is archived (or after its last activity, if later), the janitor permanently deletes its
+command output, pictures, **saved uncommitted changes, and a chat's files**. The conversation text and any unmerged Git branches
+stay.
+:::
 
 ## What it leaves alone
 
-- **A thread that isn't done:** one that runs, waits for something or needs you.
-- **A thread you're using:** one that's pinned, or open on your screen. Once you archive it, it's like any other.
-- **An open thread's uncommitted changes.** They're saved before its worktree goes. If some can't be, the worktree stays until the
-  thread is archived. [Then it always goes](/docs/worktrees/#deleting-it-without-losing-work).
-
-What git ignores isn't saved, such as `.env` or a local database. Pin a thread that needs those.
+- **Never cleaned automatically:** pinned threads keep both their sidebar spot and their worktree (so Git-ignored files such as
+  `.env` or a local database stay around).
+- **Never archived automatically:** threads that are pinned, restored, working, waiting, need your input, open on a screen, or
+  connected to a busy, pinned, or half-written thread.
+- **Active worktrees:** an open thread's worktree also stays while a background process is still running in it, or if uncommitted
+  changes can't be saved.
+- **Folder projects:** never cleaned by the janitor.
 
 ## When a disk fills up
 
-Then it doesn't wait. Archived threads' worktrees go first, then finished ones', least recently used first, until there's room.
-**Settings > Advanced** has the times, and a size limit if you want one.
+When free space drops below **10% and 20 GB**—or when disk usage passes a limit you configured—the janitor stops waiting for the
+usual schedules. It removes archived worktrees first, then finished open ones, least recently used first, until enough space is
+free.
+
+Even on a low disk, nothing is removed within 1 hour of activity, and pinned, active, or unsavable open worktrees are still left
+alone. If you set **Temporary work limit** to **No limit**, early low-disk cleanup is disabled.
+
+## If cleaning up fails
+
+- **Cleanup script fails or times out (5-minute limit):** for an archived thread, meh retries once a day later and then removes
+  the worktree anyway (updating the script triggers an immediate retry). For an open thread, meh retries daily and keeps the
+  worktree.
+- **Git can't save changes on an archived thread:** meh retries hourly for about a day (20 hours), then removes the worktree
+  anyway.
+
+## Change the times
+
+Adjust retention defaults under **Settings > Advanced**:
+
+| Setting | Default | Choices |
+| --- | --- | --- |
+| **Archive unused threads** | 30 days | 7, 30 or 90 days, Never |
+| **Keep temporary work** | 1 day | 1, 3 or 7 days, Until archived |
+| **Temporary work limit** | Automatic | Automatic, a size limit, No limit |
+| **Keep archived work** | 30 days | 7, 30 or 90 days, 1 year, Forever |
+| **Archived work limit** | No limit | No limit, a size limit |
 
 ## What it did
 
-A device's page in **Settings > Devices** shows what takes up its disk, when each of the biggest threads goes, and what was
-cleaned up and why. If threads often come back, give them more time.
+Each device's page in **Settings > Devices** shows how much disk space its threads use, when the largest worktrees are due to be
+removed, and the five most recent cleanups from the last 14 days with their reasons. If threads are restored often, give them
+more time in **Settings > Advanced**.

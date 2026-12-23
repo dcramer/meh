@@ -6,76 +6,83 @@ plate: hourglass
 
 import Route from "../../../drawings/Route.astro";
 
-Everything stays current by itself. Turn off **Update automatically** to decide each time.
+By default, meh checks for updates every 15 minutes and keeps everything current automatically. Turn off **Update automatically**
+under **Settings > Devices** to decide each time. The switch covers:
 
-| | Changes over |
-| --- | --- |
-| **The app** | When you restart or quit it |
-| **mehd on the gateway** | Right away. Running turns carry on |
-| **mehd on workers** | After the gateway. Running turns carry on |
-| **Agents** | Once no turn is running on that agent |
-| **[Extensions](/docs/extensions/) from meh** | Right away, unless it wants to do more than you agreed to |
+- **Desktop app:** applies the next time you restart the app.
+- **`mehd` on the gateway and workers:** updates right away (gateway first, then workers) without interrupting running turns.
+- **Agents:** downloads in the background and switches new turns over once no turn is running on that agent—or after 24 hours at
+  most, without interrupting turns already in flight.
+- **[Extensions](/docs/extensions/) from meh:** updates automatically when automatic updates are on—even if a new version asks for
+  additional permissions. Turn automatic updates off if you want **Update** to show permission changes before installing.
+- **[Skills](/docs/skills/):** synced skills from GitHub repositories and connectors stay current when automatic updates are on.
+
+The [mobile apps](/docs/mobile/) update separately through TestFlight (iOS) or GitHub Releases (Android), not through `mehd`.
 
 ## mehd
 
-Running turns don't notice. Agents, local connectors, screens and terminals are in a process of their own, which stays.
+Running turns don't notice a `mehd` update because agents, local connectors, live screens and terminals run in a separate process
+that stays alive across restarts.
 
 <Route
   stops={[
-    { name: "Checked", text: "Signed by us, and it starts" },
-    { name: "Swapped", text: "The old one is kept" },
-    { name: "Proven", text: "It reaches its gateway, and keeps running" },
-    { name: "Passed on", text: "Now workers take it" },
+    { name: "Verified", text: "Signature checked before start" },
+    { name: "Swapped", text: "Previous binary is kept" },
+    { name: "Proven", text: "Reaches gateway, stays up 10 s" },
+    { name: "Rolled out", text: "Workers update next" },
   ]}
-  turns={[{ from: 2, name: "It doesn't work", text: "The old one takes over again, and Settings > Devices says why" }]}
+  turns={[{ from: 2, name: "Fails to prove", text: "Rolls back automatically and reports why" }]}
 />
 
-The gateway updates itself first, then the others. A device that's off gets it when it's back.
+A new `mehd` must reach its gateway within 5 minutes and stay up for 10 seconds (more than 3 failed starts also triggers a
+rollback). A version that rolled back isn't retried on that device for 24 hours; after a day it tries again unless a newer release
+has arrived. Offline devices update when they reconnect.
 
-After a rollback, turns that started before the update carry on, and one that started since [picks up by itself](/docs/threads/#when-a-turn-is-cut-off).
+After a rollback, turns that started before the update keep running, and any turn started during the failed version
+[resumes automatically](/docs/threads/#when-a-turn-is-cut-off).
 
-:::caution[A rollback can lose a few minutes]
-If the new version had changed how meh stores things, the messages, settings and keys since then are lost, and every thread picks up by
-itself. Files stay.
+:::caution[A rollback after a storage migration can lose recent minutes]
+If a rolled-back release had changed meh's database format, messages, settings and keys saved after the upgrade are lost while
+files on disk stay intact. Threads resume from before the upgrade.
 :::
 
-**A device can't stay behind for good.** A worker that's two weeks behind the gateway takes no new threads or messages until it's
-updated. What's running there finishes.
+A worker can't stay out of date forever: once a worker is **14 days** behind the gateway, it stops taking new threads or messages
+until updated (with automatic updates on, it gets an hour to catch up first; anything already running finishes).
 
 ## Agents
 
-meh installs its own copy of each agent you use, on every device that needs it. New models show up by themselves. You don't pick
-versions, and there's nothing to set per device.
+meh installs and updates its own copy of each agent on every worker that needs it, so new models appear automatically with no
+per-device setup. When a new version arrives, each device downloads it and switches new turns over once no turn is running on that
+agent (waiting up to 24 hours without interrupting turns in flight).
 
-<Route
-  stops={[
-    { name: "Found", text: "The gateway looks" },
-    { name: "Fetched", text: "By each device" },
-    { name: "Not in use" },
-    { name: "The new one", text: "From the next turn on" },
-  ]}
-  turns={[{ from: 2, to: 2, name: "A turn is running", text: "It waits, for a day at most" }]}
-  caption="The profile's page in <b>Settings > Profiles</b> says which devices are behind and why."
-/>
+- **Update now** updates every online device without stopping running turns.
+- **Minimum version:** if an agent is too old for meh to talk to, meh updates it before starting the next thread even with
+  automatic updates off.
+- **Separate from your terminal copy:** meh installs its agents under `~/.meh/accounts` with their own sign-ins, so an agent you
+  installed yourself for your terminal is never modified and doesn't share meh's sign-in (only accounts configured outside meh,
+  such as Amazon Bedrock or a company provider, use your existing device setup).
 
-- **Update now** updates every device that's online. Nothing that's running stops.
-- **An agent that's too old for meh** is updated before the next thread, also with automatic updates off.
-- **An agent you installed yourself** stays as it is, for your terminal. meh doesn't run it or update it. They share its sign-in.
+## Release channels
+
+Under **Settings > Devices**, you can choose **Stable** or **Nightly** (once nightlies are available) for your devices. If you
+push your own build with `mise install-meh`, your devices switch to **Dev** until you pick another channel.
 
 ## What can't happen
 
-- **A release that isn't ours runs.** Each is signed, and the keys that check are built into the app and mehd.
-- **Somebody gives you an older release.** Only one that doesn't work is rolled back.
-- **We learn what you do.** Looking is one request for a [small signed file](https://meh.tools/releases/notice). There's no ID in it, but
-  like any request it shows your IP address. It says which version is on offer, can hold back a bad one, and says where
-  [reports](/docs/logs/) go if you share them. It can't run anything.
+- **Unverified code can't run:** every release and signed release notice published at `meh.tools` is verified against keys built
+  into the app and `mehd`.
+- **Silent downgrades:** older releases are refused; only a failed trial rolls back to the previous binary.
+- **No tracking account:** checking for updates fetches the small [signed notice](https://meh.tools/releases/notice) (and, on
+  occasion, the nightly notice). The gateway and each desktop app check independently. Like any web request, it exposes your IP
+  address; the notice only advertises versions, can hold back a broken release, and provides the address for opt-in
+  [diagnostics](/docs/logs/).
 
 ## By hand
 
-In **Settings > Devices**, a device with an update has an arrow. Click it, or use
-[`meh update`](/docs/command/#when-something-is-wrong).
+Open **Settings > Devices** to trigger an update on a device, or run [`meh update`](/docs/command/#meh-update) from the CLI.
 
-- **A closed network** can have a mirror. Only the gateway and your apps need to reach it. Put its address in `MEH_RELEASES`, for the app and for
-  [mehd's service](/docs/mehd/#variables-for-its-service) on the gateway. Agents still come from their makers.
-- **A build of your own** goes to all your devices when you run `mise install-meh` in your clone. They stay on your builds until
-  you switch back in **Settings > Devices**.
+- **Closed network / mirror:** point `MEH_RELEASES` to your mirror in the app and in
+  [mehd's service](/docs/mehd/#variables-for-its-service) on the gateway. Only the gateway and desktop apps need to reach the
+  mirror; workers still download agent binaries from their makers (unless you pin local agent folders with `MEH_AGENTS`).
+- **Your own build:** run `mise install-meh` in your checkout to push a local build to all your devices. Switch back to Stable or
+  Nightly in **Settings > Devices** when done.

@@ -6,48 +6,53 @@ plate: giant
 
 import Route from "../../../drawings/Route.astro";
 
-Every device with [mehd](/docs/mehd/) is a worker, the gateway included. Each thread on a worker has a log, a habitat and an
-agent of its own, and stays on the worker where it started because that's where its files live.
+Every device running [mehd](/docs/mehd/) is a worker, including your gateway. Each thread on a worker has its own log,
+[habitat](/docs/habitats/) and agent process, and stays on the worker where it started because its files live there.
 
 ## From a message to a turn
 
+When you send a message, the worker writes it to disk before any client sees it. A thread runs one turn at a time so two clients
+can't start competing turns; anything you write mid-turn [reaches the agent at its next step](/docs/agents/#how-they-differ).
+
 <Route
   stops={[
-    { name: "Message", text: "On disk before anyone sees it" },
-    { name: "A free place" },
+    { name: "Message", text: "Saved to disk first" },
+    { name: "A free slot" },
     { name: "At work", text: "Each step goes in the log" },
-    { name: "Turn ends", text: "What you wrote meanwhile starts the next" },
-    { name: "Asleep", text: "After 10 minutes" },
+    { name: "Asleep", text: "After 10 idle minutes" },
   ]}
   turns={[
-    { from: 1, to: 1, name: "None", text: "It waits in line" },
-    { from: 4, to: 2, name: "Your next message", text: "Wakes it, in the same session" },
+    { from: 1, to: 1, name: "All slots busy", text: "Waits in line" },
+    { from: 3, to: 2, name: "Next message", text: "Wakes the same session" },
   ]}
-  caption="An agent that sleeps frees its memory. What it left running, such as a dev server, carries on."
 />
 
-A thread has one turn at a time, so two clients can't start two. What you write during one
-[reaches the agent at its next step](/docs/agents/#how-they-differ).
+After 10 idle minutes, an agent sleeps to free memory and wakes in the same session on your next message. An agent stays awake if
+it left a background process running (such as a dev server), has an open question, or has a scheduled wake-up.
 
-A worker has a place for each of its cores, from 4 to 16. **Agent limit** on the device's page in **Settings > Devices** sets
-another number.
+## How many run at once
+
+By default, a worker runs one turn per CPU core—at least 4 and at most 16. Extra turns wait in line. You can override this
+between 1 and 100 under **Agent limit** on the device's page in **Settings > Devices**.
 
 ## How busy it is
 
-Each device's page shows its CPU and memory over the last 24 hours, how full its disk is, and which threads use the most. A device
-that's short of something gets a warning sign in the list.
+Each device's page shows 24 hours of CPU and memory history (in 15-minute steps), free disk space, and the threads using the most
+resources. A device gets a warning in the list when any of these trigger:
 
-Agents see the same when they pick a device for a [subthread](/docs/agent-tools/#handing-work-on). A busy device still gets
-threads: [where one runs](/docs/placement/) doesn't depend on this.
+- **Low disk:** under 20 GB **and** under 10% free.
+- **Low memory:** under 10% free.
+- **High load:** CPU at 90% or above **and** load average above 1.5 per core.
+
+Agents see the same stats when picking a device for a [subthread](/docs/agent-tools/#handing-work-on). Automatic
+[thread placement](/docs/placement/) doesn't look at CPU, memory or disk warnings, though it does break ties toward the worker
+with the fewest running threads.
 
 ## When something stops
 
 | What stops | What happens |
 | --- | --- |
-| The connection | Threads carry on |
-| An agent, during a turn | It starts again and [carries on where it left off](/docs/threads/#when-a-turn-is-cut-off) |
-| mehd, or the device | Running turns carry on once it's back, and messages that were waiting are sent |
-| The disk, because it's full | Running turns fail. Make some room, and your next message goes on |
-
-Each time a worker connects, both sides tell each other where they stand. So a break of a second and a break of a week are
-handled the same way.
+| The connection to the gateway | Running turns keep going |
+| An agent process during a turn | It restarts and [picks up where it left off](/docs/threads/#when-a-turn-is-cut-off) |
+| `mehd` or the device itself | Interrupted turns resume once it's back, and queued messages are delivered |
+| The disk fills up | Running turns stop; threads wait until you free space **and send a message** |

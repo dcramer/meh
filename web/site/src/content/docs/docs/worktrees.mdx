@@ -1,64 +1,68 @@
 ---
 title: Worktrees
-description: The habitat every thread has today. A folder and a branch of its own.
+description: The default habitat for Git projects. A folder and a branch of its own.
 plate: tree
 ---
 
 import Branches from "../../../drawings/Branches.astro";
-import Route from "../../../drawings/Route.astro";
-import Steps from "../../../drawings/Steps.astro";
 
-<Branches caption="The folders are in <code>~/.meh/worktrees/</code>. A subthread starts from its thread's last commit. Each thread has a port of its own in <code>PORT</code>, so two dev servers don't collide." />
+By default, every thread in a Git project runs in its own Git worktree under `~/.meh/worktrees/<project>/<name>`, on a dedicated
+`meh/<name>` branch, with its own `PORT` environment variable. That keeps multiple agents from stepping on each other—or on the
+checkout you're editing yourself. (Sandboxes, chats and folder projects work differently; see [Habitats](/docs/habitats/).)
+
+<Branches />
 
 ## Making it ready
 
-<Steps
-  steps={[
-    ["Fetch", "The newest main branch, if the remote answers"],
-    ["Branch", "And a folder for it"],
-    ["Copy", "Files git ignores, such as <code>.env</code>, if <code>.worktreeinclude</code> lists them"],
-    ["Script", "Such as <code>npm ci</code>"],
-    ["Agent", "Starts working"],
-  ]}
-/>
+When a thread starts, meh fetches from your remote and creates the worktree from the remote's main branch (if the fetch fails, it
+uses the last fetched main branch; if there's no remote, it uses your current commit). A subthread starts from its parent's latest
+commit instead.
 
-`.worktreeinclude` is a file in your repository, written like `.gitignore`. You choose the script in the
-[project](/docs/projects/#what-you-can-set). If the script fails, or isn't done after
-30 minutes, the agent is told and can fix it.
+Before the first turn runs:
+
+1. **Copy ignored files:** a fresh Git worktree only has tracked files, so ignored files like `.env` aren't there by default. If
+   the commit has a `.worktreeinclude` file (using `.gitignore`-style patterns), meh copies matching Git-ignored files from your
+   main checkout—up to 100,000 files or 10 GB.
+2. **Run your setup script:** runs the project's [setup script](/docs/projects/#what-you-can-set) (30-minute timeout) to install
+   dependencies or prepare build tools. (Projects can also define a cleanup script that runs when the
+   [janitor removes a worktree](/docs/janitor/#if-cleaning-up-fails).)
+
+If copying or the setup script fails, the agent is told what went wrong and still starts so it can help fix it.
 
 ## Deleting it without losing work
 
-An hour after its thread is archived, its worktree goes. Always, however it was archived. Until then nothing has changed, so
-**Restore** gives it all back.
+The [janitor](/docs/janitor/#when-a-worktree-goes) removes worktrees after a thread finishes or is archived. Before removing a
+worktree, meh saves what it can so restoring the thread brings your work back.
 
-<Route
-  wanes
-  stops={[
-    { name: "Archived", text: "An hour to change your mind", isLong: true },
-    { name: "Clean-up", text: "Your script" },
-    { name: "Worktree gone", text: "Uncommitted changes are saved", say: "For 30 days", isLong: true },
-    { name: "Forgotten", text: "What was saved. Commits stay" },
-  ]}
-  turns={[
-    { from: 2, to: 0, name: "Restore", text: "The worktree comes back" },
-  ]}
-/>
+### What's saved
 
-- **Uncommitted changes are saved first,** and **Restore** brings them back. Commits on no branch get one, named after the thread's.
-  What can't be saved is an unfinished rebase or merge, and work in a submodule or another repository inside the worktree. If new
-  files are over 100 MB together, none of them are saved: that's mostly build output.
-- **What git ignores goes with it,** such as `node_modules`, `.env` or a local database. Commit what you want to keep. Its
-  local branch goes too, once all of it is in the main branch.
-- **If the script fails,** or git can't save something, meh tries again for a day. Then the worktree goes anyway.
-- **A restored worktree** is made ready again as above, and submodules come back empty. You can choose how long saved changes stay, or
-  a size limit, under **Settings > Advanced**.
-- **A finished thread's worktree goes too,** once nobody has used it for a while, but only if all its uncommitted changes can be saved. The
-  [janitor](/docs/janitor/) sees to that. A pinned thread keeps its worktree until you archive it.
+- Staged changes, unstaged changes to tracked files, and untracked new files.
+- Commits made on a detached `HEAD` (saved to branches named `<branch>-detached-1` and so on, up to 20).
 
-A worktree keeps changes apart. It [doesn't keep an agent in](/docs/security/). That takes the other kind of
-[habitat](/docs/habitats/), a [sandbox](/docs/sandbox/).
+### What isn't saved
+
+- **Files ignored by Git** (such as `.env`, `node_modules`, or local databases).
+- **An unfinished rebase or merge.**
+- **Changes inside Git submodules** or nested repositories inside the worktree.
+- **All untracked new files** if their combined size exceeds **100 MB** (changes to tracked files are still saved).
+
+If a thread is still open (not archived) and anything uncommitted can't be saved, the janitor leaves the worktree alone. Once a
+thread is archived, its worktree is always removed after the [janitor's schedule and retries](/docs/janitor/#if-cleaning-up-fails).
+
+### Branches
+
+meh never touches remote branches and keeps unmerged local branches. A local `meh/` branch is deleted only if it has no unique
+commits—or if its pull request was merged with that exact commit (including squash and rebase merges).
+
+### Restoring a thread
+
+When you restore an archived thread or message a thread whose worktree was removed, meh recreates the worktree, restores any saved
+changes (until the [janitor's retention window expires](/docs/janitor/#when-saved-work-is-deleted)), copies `.worktreeinclude`
+files again, and re-runs the setup script. Submodules start empty.
 
 ## A chat's folder
 
-A thread [without a project](/docs/new-thread/#without-a-project) has a folder in `~/.meh/chats/`, which starts empty. It goes
-when a worktree would, and comes back the same way with its files, however big they are.
+A [chat](/docs/new-thread/#without-a-project) has no repository, so it gets an empty folder of its own. When the janitor removes
+an archived chat's folder, its files are saved temporarily and then **permanently deleted** once the
+[archived-work retention period](/docs/janitor/#when-saved-work-is-deleted) (30 days by default) passes—reopening the chat after
+that starts with an empty folder.
