@@ -88,7 +88,7 @@ class Trail(initial: Place, drawer: Boolean) {
                     Place.Notifications -> "notifications"
                     Place.Empty -> ""
                 }
-                val panel = it.panel?.takeUnless { p -> p.has("image") || p.has("view") }
+                val panel = it.panel?.takeUnless { p -> p.has("picture") || p.has("view") }
                 val looking = it.looking?.takeIf { panel != null }?.saved()
                 listOf(name, it.atThreads, it.listHidden, panel?.toString().orEmpty(), it.expanded, looking.orEmpty())
             },

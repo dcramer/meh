@@ -184,6 +184,13 @@ impl Output {
         )))
     }
 
+    pub fn has_file(&self, id: BlobId, thread: ThreadId) -> Result<bool> {
+        let is_here = "SELECT EXISTS (SELECT 1 FROM files WHERE id = ?1 AND thread = ?2)";
+        let mut query = self.db()?.prepare_cached(is_here)?;
+        let its = [id.to_string(), thread.to_string()];
+        Ok(query.query_row(its, |row| row.get(0))?)
+    }
+
     pub fn threads(&self) -> Result<Vec<ThreadId>> {
         let all = "SELECT thread FROM printed UNION SELECT thread FROM files";
         let mut all = self.db()?.prepare(all)?;

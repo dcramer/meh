@@ -1,5 +1,6 @@
 use super::*;
 use crate::store::StoreError;
+use meh_proto::content::Looks;
 
 const ID: u64 = 11;
 
@@ -142,7 +143,7 @@ async fn new_words_with_a_big_picture_are_known_again() {
         mime: "image/png".into(),
         data: Data::Base64("A".repeat(400_000)),
         name: None,
-        size: None,
+        looks: Looks::default(),
     };
     let words = |text: &str| vec![picture.clone(), Block::text(text)];
     let said = Said {

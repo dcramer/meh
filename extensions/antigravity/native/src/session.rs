@@ -750,6 +750,7 @@ fn input(content: &[Block]) -> Vec<Value> {
                 uri,
                 mime,
                 data: Data::Text(text),
+                ..
             } => {
                 let resource = json!({"uri": uri, "mimeType": mime, "text": text});
                 json!({"type": "resource", "resource": resource})

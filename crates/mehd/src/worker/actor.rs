@@ -431,7 +431,7 @@ impl Actor {
                     Next::Started(start) => self.has_started(start),
                     Next::Said(output) => {
                         self.rests_at = None;
-                        self.output(output);
+                        self.output(output).await;
                     }
                 },
                 () = is_left, if may_leave_then => {}
@@ -1211,11 +1211,11 @@ impl Actor {
         while self.unsaved.is_none()
             && let Some(output) = self.process.already_said()
         {
-            self.output(Some(output));
+            self.output(Some(output)).await;
         }
     }
 
-    fn output(&mut self, output: Option<SessionOutput>) {
+    async fn output(&mut self, output: Option<SessionOutput>) {
         match output {
             Some(SessionOutput::Durable(NumberedOutput { seq, output })) => {
                 let run_id = self.process.run_id().map(str::to_owned);
@@ -1234,7 +1234,10 @@ impl Actor {
                     self.pending_ack = Some((run_id.clone(), seq));
                 }
                 match output {
-                    DurableOutput::Event(kind) => self.agent_did(kind),
+                    DurableOutput::Event(mut kind) => {
+                        self.shared.pictures.describe(kind.content_mut()).await;
+                        self.agent_did(kind);
+                    }
                     DurableOutput::Session(session) => {
                         let mut local = self.next_local();
                         local.leave_session();

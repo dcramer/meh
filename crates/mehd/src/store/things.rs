@@ -181,7 +181,7 @@ mod tests {
         store::{STEPS, Store, tests::with_thread},
     };
     use meh_proto::{
-        content::{Block, Data},
+        content::{Block, Data, Looks},
         event::EventKind,
     };
 
@@ -190,7 +190,7 @@ mod tests {
             mime: "image/png".into(),
             data: Data::Text(String::new()),
             name: Some((*name).into()),
-            size: None,
+            looks: Looks::default(),
         };
         EventKind::Shown {
             content: names.iter().map(picture).collect(),

@@ -26,7 +26,7 @@ use meh_link::{
     shared::{Connector, Device, Gateway, McpServer, Profile, Project, Skills, SkillsFrom, UsedIn},
 };
 use meh_proto::{
-    content::{Block, Data, Size as ImageSize},
+    content::{Block, Data, Looks, Size as ImageSize},
     event::{
         Checks, Event, EventKind, FileChange, ModelChoice, PlanItem, PlanStatus, PrState, PrStatus,
         PullRequest, Sender, Step, StepKind, StepStatus, SubthreadEnd, TurnEnd, Usage,
@@ -657,10 +657,13 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
                         text: false,
                     },
                     name: Some("latency.svg".into()),
-                    size: Some(ImageSize {
-                        width: 640,
-                        height: 240,
-                    }),
+                    looks: Looks {
+                        size: Some(ImageSize {
+                            width: 640,
+                            height: 240,
+                        }),
+                        ..Looks::default()
+                    },
                 },
             ],
         },

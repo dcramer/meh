@@ -66,11 +66,12 @@ pub use waiting_starts::{
 use crate::{
     gateway::{Result, Step, View, base::Tx},
     one_at_a_time::OneAtATime,
+    pictures::Pictures,
 };
 use copies::Copies;
 use following::Followed;
 use meh_proto::id::{DeviceId, MessageId};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::Arc};
 use terminals::Terminals;
 use waited_for::Told;
 
@@ -84,6 +85,7 @@ pub struct State {
     followed: Followed,
     terminals: Terminals,
     told_of_others: Told,
+    pub pictures: Arc<Pictures>,
 }
 
 pub fn load(tx: &Tx) -> Result<State> {

@@ -917,7 +917,7 @@ test("an edit that begins too late says so at once", async () => {
 
 test("what you're writing stays when the thread is loaded again", async () => {
   const { tab, scene } = await host.open("queue");
-  const load = (thread: string) => tab.run(`meh.hear({ tell: "load", thread: "${thread}", summary: ${JSON.stringify(scene.summary)}, events: ${JSON.stringify(scene.events)}, place: null, sending: [] }); ${frame}`);
+  const load = (thread: string) => tab.run(`meh.hear({ tell: "load", thread: "${thread}", summary: ${JSON.stringify(scene.summary)}, events: ${JSON.stringify(scene.events)}, place: null, sending: [], picturesHere: [] }); ${frame}`);
   await tab.run(`${button("Edit")}.click(); ${field}.value = "Half a thought"`);
   await load(scene.thread);
   assert.equal(await tab.run(`return ${field}.value`), "Half a thought");
@@ -1286,7 +1286,7 @@ test("pictures take their place before they arrive, and a click looks at them", 
   const { tab } = await host.open("gallery", { height: 1700 });
   const heights = () => tab.run<number[]>("return [...document.querySelectorAll('.tile')].map((tile) => Math.round(tile.getBoundingClientRect().height))");
   const before = await heights();
-  await tab.until("return [...document.querySelectorAll('.tile img')].every((image) => image.complete && image.naturalWidth)");
+  await tab.until("return [...document.querySelectorAll('.tile')].every((tile) => tile.querySelector('img')?.naturalWidth)");
   await tab.run(atRest);
   assert.deepEqual(await heights(), before);
   assert.ok(before.every((height) => height > 40 && height <= 120), `${before}`);
@@ -1304,7 +1304,8 @@ test("pictures take their place before they arrive, and a click looks at them", 
   assert.deepEqual(await tab.run("return [document.querySelector('.viewer').open, document.activeElement === tile]"), [false, true]);
 });
 
-const picture = ".viewer-cell:not([inert]) img";
+const picture = ".viewer-cell:not([inert]) .pic";
+const isDrawn = `return document.querySelector(${JSON.stringify(`${picture} img:not(.blur)`)})?.naturalWidth`;
 const seen = (tab: Tab) =>
   tab.run<{ name: string; size: string; isZoomed: boolean; open: boolean }>(
     "return { name: document.querySelector('.viewer-name').innerText, size: document.querySelector('.viewer-size').innerText, isZoomed: document.querySelector('.viewer-stage').classList.contains('zoomed'), open: document.querySelector('.viewer').open }",
@@ -1314,7 +1315,7 @@ const place = (tab: Tab) => tab.run<{ x: number; y: number; width: number; heigh
 async function looksAt(nth: number, options: { platform?: "mobile"; width?: number; height?: number } = {}) {
   const { tab } = await host.open("gallery", options);
   await tab.run(`document.querySelector(".several .tile:nth-child(${nth})").click()`);
-  await tab.until(`return document.querySelector(${JSON.stringify(picture)})?.naturalWidth`);
+  await tab.until(isDrawn);
   await tab.run(atRest);
   return tab;
 }
@@ -1361,7 +1362,7 @@ test("a phone has no side panel to move a picture to", async () => {
 test("a picture in the side panel zooms, moves, and can be copied and saved", async () => {
   const { tab, scene } = await host.open("gallery", { isOneBlock: true, width: 440 });
   await tab.run(`meh.hear({ tell: "only", thread: ${JSON.stringify(scene.thread)}, at: { seq: 7, index: 1 }, block: ${JSON.stringify(shot(1))} })`);
-  await tab.until(`return document.querySelector(${JSON.stringify(picture)})?.naturalWidth`);
+  await tab.until(isDrawn);
   await tab.run(atRest);
   const whole = await place(tab);
   assert.ok(whole.x >= 0 && whole.x + whole.width <= 440);
@@ -1416,7 +1417,7 @@ test("the wheel and a click zoom where you point, and dragging moves the picture
   await tab.run(atRest);
   await tab.mouse(".viewer-name");
   assert.equal((await seen(tab)).open, true);
-  await tab.run("Object.assign(document.querySelector('.viewer-cell:not([inert]) img').style, { width: '40px', translate: '200px' })");
+  await tab.run("Object.assign(document.querySelector('.viewer-cell:not([inert]) .pic').style, { width: '40px', translate: '200px' })");
   await tab.mouse(".viewer-stage");
   assert.equal((await seen(tab)).open, false, "a click beside it closes");
 });
@@ -1523,6 +1524,7 @@ test("pictures side by side are as tall as each other, and whole", async () => {
         asked.content = [...asked.content, ...pictures.slice(1, 4)];
       },
     });
+    await tab.until("return [...document.querySelectorAll('.tiles.several .tile')].every((tile) => tile.querySelector('img'))");
     const rows = await tab.run<{ height: number; fits: boolean; off: number }[][]>(`return [...document.querySelectorAll(".tiles.several")].map((row) => [...row.children].map((tile) => {
       const { width, height } = tile.getBoundingClientRect();
       const image = tile.querySelector("img");

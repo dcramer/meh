@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     brief::Tests,
-    content::{Data, Size},
+    content::{Data, Looks, Size},
     id::BlobId,
 };
 use serde_json::json;
@@ -24,10 +24,14 @@ pub fn every_block() -> Vec<Block> {
             mime: text(),
             data: Data::Base64(text()),
             name: Some(text()),
-            size: Some(Size {
-                width: 1,
-                height: 2,
-            }),
+            looks: Looks {
+                size: Some(Size {
+                    width: 1,
+                    height: 2,
+                }),
+                thumbhash: Some(text()),
+                mark: Some(text()),
+            },
         },
         Block::Audio {
             mime: text(),
@@ -43,6 +47,7 @@ pub fn every_block() -> Vec<Block> {
             uri: text(),
             mime: text(),
             data: Data::Text(text()),
+            looks: Looks::default(),
         },
         Block::Structured {
             value: json!({ "a": 1 }),

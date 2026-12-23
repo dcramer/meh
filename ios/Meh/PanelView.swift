@@ -17,7 +17,7 @@ struct OpenPanel: Identifiable, Equatable, Sendable {
 }
 
 extension OpenPanel: Decodable {
-    private enum CodingKeys: String, CodingKey { case thread, panel, at, asked, title, image, view }
+    private enum CodingKeys: String, CodingKey { case thread, panel, at, asked, title, picture, view }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -29,7 +29,7 @@ extension OpenPanel: Decodable {
         case "attachment":
             shows = .attachment(
                 name: try c.decode(String.self, forKey: .title),
-                image: try c.decodeIfPresent(Data.self, forKey: .image),
+                image: Data.handed(try c.decodeIfPresent(String.self, forKey: .picture)),
                 view: try c.decodeIfPresent(PanelNode.self, forKey: .view))
         default:
             shows = .look(

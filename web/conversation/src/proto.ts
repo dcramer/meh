@@ -18,10 +18,10 @@ export type BackgroundTask = { id: string, subject: string, since_ms?: number, i
 
 export type Block =
   | { "type": "text", text: string }
-  | { "type": "image", mime: string, data: Data, name?: string, size?: Size }
+  | { "type": "image", mime: string, data: Data, name?: string, size?: Size, thumbhash?: string, mark?: string }
   | { "type": "audio", mime: string, data: Data }
   | { "type": "resource_link", uri: string, name: string, mime?: string, bytes?: number }
-  | { "type": "resource", uri: string, mime: string, data: Data }
+  | { "type": "resource", uri: string, mime: string, data: Data, size?: Size, thumbhash?: string, mark?: string }
   | { "type": "structured", value: unknown }
   | { "type": "app", server: string, leads?: string, uri: string, html: Data, domains: Array<string>, input: unknown, result: unknown, given?: Data };
 
@@ -59,6 +59,9 @@ export type Call =
   | { "call": "copy", text: string }
   | { "call": "copyBlock", block: BlockRef }
   | { "call": "saveBlock", block: BlockRef }
+  | { "call": "bringPicture", blob: Id, mark?: string, bytes: number, again: boolean }
+  | { "call": "leavePicture" }
+  | { "call": "pictureDrawn", what: PictureIs, ms: number, wasHere: boolean }
   | { "call": "needEvents", after: number }
   | { "call": "needStep", seq: number }
   | { "call": "needTurn", seq: number }
@@ -76,6 +79,13 @@ export type Call =
 export type CheckedOut = { at: number, commit: string, branch?: string, repository?: string };
 
 export type Checks = "none" | "pending" | "passing" | "failing";
+
+export type Comes =
+  | { "is": "coming", part: number, words: string }
+  | { "is": "stalled", part: number, words: string }
+  | { "is": "here" }
+  | { "is": "cleared" }
+  | { "is": "failed" };
 
 export type CutOff = "meh" | "agent" | "unknown";
 
@@ -171,6 +181,8 @@ export type Names = {
 export type Offer = { title: string, prompt: string };
 
 export type Opens = "changes" | "thread" | "file" | "page" | "attachment";
+
+export type PictureIs = "preview" | "original";
 
 export type Place = { key: string, offset: number };
 
@@ -313,7 +325,7 @@ export type Summary = {
 
 export type Tell =
   | { "tell": "start", token: string, host: Host, look: Look, pace: number, names: Names }
-  | { "tell": "load", thread: Id, summary: Summary, events: Array<Event>, place: Place | null, sending: Array<Sending> }
+  | { "tell": "load", thread: Id, summary: Summary, events: Array<Event>, place: Place | null, sending: Array<Sending>, picturesHere: Array<string> }
   | { "tell": "only", thread: Id, at: BlockRef, block: Block }
   | { "tell": "append", event: Event, summary: Summary }
   | { "tell": "older", events: Array<Event> }
@@ -336,6 +348,7 @@ export type Tell =
   | { "tell": "reply", text: string }
   | { "tell": "find", seq: number, words: Array<string> }
   | { "tell": "settled", about: About, message: Id | null, ended: Ended }
+  | { "tell": "picture", blob: Id, comes: Comes }
   | { "tell": "sendNow" }
   | { "tell": "latest" }
   | { "tell": "copyMessage" }

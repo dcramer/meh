@@ -12,12 +12,12 @@ use crate::{
 use meh_proto::{
     content::Block,
     event::{Event, Live, Step},
-    id::{MessageId, QuestionId, SecretRequestId, ThreadId},
+    id::{BlobId, MessageId, QuestionId, SecretRequestId, ThreadId},
     pr::PrCard,
 };
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -54,6 +54,17 @@ pub struct Answering {
     pub waits: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum Comes {
+    Coming { part: f32, words: String },
+    Stalled { part: f32, words: String },
+    Here,
+    Cleared,
+    Failed,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(rename = "Tell"))]
 #[serde(
@@ -75,6 +86,7 @@ pub enum Tells<'a> {
         events: &'a [Event],
         place: Option<&'a Place>,
         sending: &'a [Item<'a>],
+        pictures_here: &'a BTreeSet<String>,
     },
     Only {
         thread: ThreadId,
@@ -156,6 +168,10 @@ pub enum Tells<'a> {
         about: About,
         message: Option<MessageId>,
         ended: Ended,
+    },
+    Picture {
+        blob: BlobId,
+        comes: &'a Comes,
     },
     SendNow,
     Latest,

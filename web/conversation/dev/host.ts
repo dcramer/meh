@@ -26,7 +26,7 @@ function show(name: string) {
   page.meh.hear({ tell: "screens", thread: scene.thread, open: scene.open ?? [] });
   page.meh.hear({ tell: "subthreads", thread: scene.thread, now: scene.subthreads ?? {} });
   page.meh.hear({ tell: "held", thread: scene.thread, held: scene.held ?? null });
-  page.meh.hear({ tell: "load", thread: scene.thread, summary: scene.summary, events: scene.events.map(inBrief), place: null, sending: [] });
+  page.meh.hear({ tell: "load", thread: scene.thread, summary: scene.summary, events: scene.events.map(inBrief), place: null, sending: [], picturesHere: [] });
   const { live, then } = scene;
   if (name === "script") return play();
   if (then) {
@@ -125,10 +125,31 @@ function received(message: Posted) {
     case "cancelWait":
       push({ kind: "wait_over", id: message.wait, end: "cancelled", note: "You stopped it waiting." });
       break;
+    case "bringPicture":
+      bring(message);
+      break;
+    case "leavePicture":
+      clearInterval(bringing);
+      break;
     case "app":
       page.meh.hear({ tell: "appReply", id: message.id, reply: { result: { content: [{ type: "text", text: "The dev host did nothing." }] } } });
   }
   settles(message);
+}
+
+let bringing: ReturnType<typeof setInterval> | undefined;
+
+function bring({ blob, bytes }: Extract<Posted, { call: "bringPicture" }>) {
+  clearInterval(bringing);
+  if (!slow) return page.meh.hear({ tell: "picture", blob, comes: { is: "here" } });
+  const all = Math.round(bytes / 1e6);
+  let part = 0;
+  bringing = setInterval(() => {
+    part = Math.min(1, part + 0.02);
+    const isHere = part === 1;
+    if (isHere) clearInterval(bringing);
+    page.meh.hear({ tell: "picture", blob, comes: isHere ? { is: "here" } : { is: "coming", part, words: `${Math.floor(part * all)} of ${all} MB` } });
+  }, 100);
 }
 
 function settles(message: Posted) {

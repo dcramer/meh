@@ -2,6 +2,7 @@ use super::*;
 use crate::store::Local;
 use meh_link::{api::threads::SearchThreads, shared::advanced::Advanced};
 use meh_proto::{
+    content::Looks,
     event::Archived,
     id::{DeviceId, ProjectId},
 };
@@ -217,7 +218,7 @@ fn a_picture_no_agent_has_heard_stays_wherever_it_is() {
             text: false,
         },
         name: None,
-        size: None,
+        looks: Looks::default(),
     };
     let said = a_message(vec![again, picture(&[4; 40_000])]);
     let (said, _) = store.append(old.thread, 9, said).unwrap();
@@ -240,6 +241,7 @@ fn what_someone_pasted_or_attached_stays_and_the_picture_they_sent_goes() {
         uri: "file:///pasted.txt".into(),
         mime: "text/plain".into(),
         data,
+        looks: Looks::default(),
     };
     let content = vec![pasted(Data::Text(words.clone())), picture(&[4; 40_000])];
     let (said, _) = store.append(old.thread, 9, a_message(content)).unwrap();

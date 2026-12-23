@@ -10,7 +10,7 @@ const waiting = new Map<HTMLElement, () => void>();
 let thread: Id | null = null;
 let resize = (change: () => void) => change();
 
-export const blobUrl = ({ blob }: Extract<Data, { blob: unknown }>) => `/blob/${thread}/${encodeURIComponent(blob.id)}`;
+export const blobUrl = ({ blob }: Extract<Data, { blob: unknown }>, mark?: string) => `/blob/${thread}/${encodeURIComponent(blob.id)}${mark ? `/${mark}` : ""}`;
 
 export function setThread(next: Id) {
   thread = next;
@@ -26,11 +26,23 @@ export const redraw = (change: () => void) => resize(change);
 const isBlob = (from: string) => from.startsWith("/blob/");
 
 export const isCleared = (from: string) => cleared.has(from);
+export const wasCleared = (from: string) => void cleared.add(from);
 
-export async function bring(from: string): Promise<Response | null> {
-  const response = await fetch(from).catch(() => null);
-  if (response?.status === CLEARED) cleared.add(from);
-  return response?.ok ? response : null;
+export function ask(from: string): Promise<{ status: number; body: Blob | null }> {
+  return new Promise((done) => {
+    const asked = new XMLHttpRequest();
+    asked.open("GET", from);
+    asked.responseType = "blob";
+    asked.onload = () => done({ status: asked.status, body: asked.status === 200 ? asked.response : null });
+    asked.onerror = () => done({ status: 0, body: null });
+    asked.send();
+  });
+}
+
+export async function bring(from: string): Promise<Blob | null> {
+  const { status, body } = await ask(from);
+  if (status === CLEARED) cleared.add(from);
+  return body;
 }
 
 export async function look(from: string, draw: (found: Found) => void) {
@@ -41,8 +53,8 @@ export async function look(from: string, draw: (found: Found) => void) {
 async function find(from: string): Promise<Found> {
   if (!isBlob(from)) return "not now";
   if (isCleared(from)) return "cleared";
-  const response = await bring(from);
-  return response ? "here" : isCleared(from) ? "cleared" : "not now";
+  const body = await bring(from);
+  return body ? "here" : isCleared(from) ? "cleared" : "not now";
 }
 
 export function drawCleared(what: string, kind: Extract<IconName, "noPicture" | "noFile">): HTMLElement {

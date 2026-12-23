@@ -18,6 +18,10 @@ pub enum Wanted {
         thread: ThreadId,
         blob: BlobId,
     },
+    Preview {
+        thread: ThreadId,
+        blob: BlobId,
+    },
     Enclosed {
         thread: ThreadId,
         parcel: ParcelId,
@@ -38,6 +42,8 @@ pub struct About {
     pub size: u64,
     pub mark: String,
     pub from: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_original: bool,
 }
 
 impl About {
@@ -96,6 +102,7 @@ mod tests {
             size: 7,
             mark: "a".into(),
             from: 3,
+            is_original: false,
         };
         let header = about.in_a_header();
         assert!(header.is_ascii() && !header.contains(['\r', '\n']));

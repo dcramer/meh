@@ -62,9 +62,11 @@ export async function serve({ port = 0 } = {}) {
       if (!html || !("text" in html)) return reply(404, "text/plain", "No such frame");
       return framed(block?.type === "resource" ? beforeShown + html.text : html.text, (block?.type === "app" && block.domains) || []);
     }
-    if (url.pathname.startsWith("/blob/")) {
-      const id = decodeURIComponent(url.pathname.split("/").at(-1)!);
+    if (/^\/(?:blob|preview)\//.test(url.pathname)) {
+      const isPreview = url.pathname.startsWith("/preview/");
+      const id = decodeURIComponent(url.pathname.split("/")[3]!);
       if (id.startsWith("cleared-")) return reply(410, "text/plain", "Cleared");
+      if (isPreview && id.startsWith("plain-")) return reply(422, "text/plain", "No preview");
       const blob = blobs[id];
       return blob
         ? reply(200, blob.mime, blob.body, { "x-content-type-options": "nosniff", "content-security-policy": "sandbox; default-src 'none'" })

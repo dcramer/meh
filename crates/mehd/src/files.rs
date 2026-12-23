@@ -315,6 +315,7 @@ pub fn as_paths(content: Vec<Block>) -> Vec<Block> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_proto::content::Looks;
 
     #[test]
     fn a_sandbox_gets_a_copy_of_what_it_couldnt_see() {
@@ -353,6 +354,7 @@ mod tests {
             uri: format!("file:///{name}"),
             mime: "application/octet-stream".into(),
             data,
+            looks: Looks::default(),
         };
         let bytes = b"%PDF\xff";
         let pdf = attached("100% done.pdf", Data::Base64(BASE64_STANDARD.encode(bytes)));

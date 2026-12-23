@@ -2,11 +2,12 @@ use crate::{
     asking::Asking,
     blocks::{self, decode},
     board::{Board, Changed, Ended},
-    copies::{Copies, Copy, OLDER_TURNS, Saves},
+    copies::{Copies, Copy, Mark, Now, OLDER_TURNS, Saves, Which},
     drafts::{Of, Origin, Written, Wrote},
     frames::{self, Holds},
     holds::{self, Held},
     link::{Asked, Following, Link, Since},
+    local::collections::Picture,
     look::Look,
     names::Names,
     now_ms,
@@ -15,10 +16,11 @@ use crate::{
     outbox::is_starting,
     printed::Printed,
     read_link,
-    said::{self, About, BlockRef, Heard, Opens, Place, Said, ScreenRef},
+    said::{self, About, BlockRef, Heard, Opens, PictureIs, Place, Said, ScreenRef},
+    saving,
     sending::Sending,
     subthreads,
-    tells::{Answering, AppReply, Host, Tells},
+    tells::{Answering, AppReply, Comes, Host, Tells},
 };
 use base64::{Engine as _, prelude::BASE64_STANDARD as STANDARD};
 use meh_link::{
@@ -74,6 +76,10 @@ const OLDER_AGAIN_AFTER: [Duration; 4] = [
     Duration::from_secs(15),
     Duration::from_secs(60),
 ];
+
+const STALLS_AFTER: Duration = Duration::from_secs(5);
+const MOST_SECONDS: f64 = 3600.;
+const TELLS_EVERY: Duration = Duration::from_millis(100);
 
 pub trait View {
     fn run(&self, script: &str);
@@ -155,6 +161,7 @@ enum What {
     Older(Box<TurnPage>),
     Step(u64, Option<Step>),
     Turn(u64, Option<Turn>),
+    Picture(BlobId, Comes),
     Only(BlockRef, Result<EventList, ClientError>),
     AppAnswered(u64, Result<Value, ClientError>),
     SecretTold(SecretRequestId, Result<(), ClientError>),
@@ -226,7 +233,18 @@ const NOT_HERE: &str = "There's no such page here";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NotShown {
     Cleared,
+    NoPreview,
     NotNow(String),
+}
+
+impl NotShown {
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Cleared => 410,
+            Self::NoPreview => 422,
+            Self::NotNow(_) => 404,
+        }
+    }
 }
 
 impl From<ClientError> for NotShown {
@@ -236,6 +254,11 @@ impl From<ClientError> for NotShown {
                 code: ErrorCode::Gone,
                 ..
             } => Self::Cleared,
+            ClientError::Refused {
+                code: ErrorCode::NoPreview | ErrorCode::DeviceTooOld | ErrorCode::UnknownRequest,
+                ..
+            }
+            | ClientError::OlderGateway { .. } => Self::NoPreview,
             error => Self::NotNow(error.to_string()),
         }
     }
@@ -246,30 +269,35 @@ impl Serves {
         self.open.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub fn blob(
+    pub fn picture(
         &self,
         path: &str,
         then: impl FnOnce(Result<(String, Vec<u8>), NotShown>) + Send + 'static,
     ) {
         let not_here = || NotShown::NotNow(NOT_HERE.into());
-        let asked = path.split_once('/').and_then(|(thread, blob)| {
-            Some((
-                thread.parse::<ThreadId>().ok()?,
-                blob.parse::<BlobId>().ok()?,
-            ))
-        });
-        let Some((of, blob)) = asked else {
+        let asked = match path.trim_start_matches('/').split_once('/') {
+            Some(("preview", which)) => Which::read(which).map(|which| (which, true)),
+            Some(("blob", which)) => Which::read(which).map(|which| (which, false)),
+            _ => None,
+        };
+        let Some((which, is_preview)) = asked else {
             return then(Err(not_here()));
         };
         let asked = {
             let open = self.lock();
-            if let Some(unsent) = open.sending.blob(blob).cloned() {
+            if let Some(unsent) = open.sending.blob(which.blob).cloned() {
                 drop(open);
                 return then(Ok(unsent));
             }
-            let its = open.thread.filter(|thread| *thread == of);
-            let from = open.link.as_ref().zip(its);
-            from.map(|(link, thread)| (link.clone(), open.copies.blob(link, thread, blob)))
+            let is_its = open.thread == Some(which.thread);
+            let link = open.link.clone().filter(|_| is_its);
+            link.map(|link| {
+                let asked = match is_preview {
+                    true => open.copies.preview(&link, which),
+                    false => open.copies.original(&link, which),
+                };
+                (link, asked)
+            })
         };
         let Some((link, asked)) = asked else {
             return then(Err(not_here()));
@@ -300,7 +328,14 @@ impl Serves {
                 let data = match frame.data {
                     Data::Text(text) => Ok(text.clone().into_bytes()),
                     Data::Base64(text) => Ok(decode(text)?),
-                    Data::Blob { id, .. } => Err(open.copies.blob(&link, thread, *id)),
+                    Data::Blob { id, .. } => {
+                        let which = Which {
+                            thread,
+                            blob: *id,
+                            mark: None,
+                        };
+                        Err(open.copies.original(&link, which))
+                    }
                 };
                 Some((link, policy(frame.domains), wraps, data))
             })
@@ -350,6 +385,7 @@ pub struct Conversation<V> {
     following: Option<Following<()>>,
     asked_before: Option<u64>,
     brings_older: Option<Following<()>>,
+    brings_picture: Option<Following<()>>,
     setup: Option<Setup>,
     workers_here: BTreeSet<DeviceId>,
     inset: (f32, bool),
@@ -371,6 +407,20 @@ pub struct Conversation<V> {
     asking: Option<Asking>,
     printed: BTreeMap<String, Printed>,
     edits: BTreeMap<MessageId, EditId>,
+}
+
+fn comes(now: &Now, (bytes, of): (u64, u64), is_stalled: bool) -> Option<Comes> {
+    let (part, words) = (saving::part(bytes, of), saving::so_far(bytes, of));
+    Some(match now {
+        Now::Asked | Now::Comes { .. } if is_stalled => Comes::Stalled { part, words },
+        Now::Asked => return None,
+        Now::Comes { .. } => Comes::Coming { part, words },
+        Now::Here(_) => Comes::Here,
+        Now::Failed(error) => match NotShown::from((**error).clone()) {
+            NotShown::Cleared => Comes::Cleared,
+            _ => Comes::Failed,
+        },
+    })
 }
 
 async fn asks_until_it_answers(link: Link, older: ListTurns) -> Option<TurnPage> {
@@ -422,6 +472,7 @@ impl<V: View> Conversation<V> {
             following: None,
             asked_before: None,
             brings_older: None,
+            brings_picture: None,
             setup: None,
             workers_here: BTreeSet::new(),
             inset: (0., false),
@@ -716,6 +767,14 @@ impl<V: View> Conversation<V> {
             .lock()
             .sending
             .update(thread, rows, board.outbox(), &board.index);
+        if is_new {
+            for (mark, (mime, bytes)) in self.lock().sending.pictures() {
+                if let Some(mark) = Mark::read(mark) {
+                    let (mime, bytes) = (mime.clone(), bytes.clone());
+                    self.copies.has_sent(thread, mark, Picture { mime, bytes });
+                }
+            }
+        }
         if is_new && self.shown {
             self.tell_sending(thread);
         }
@@ -925,6 +984,7 @@ impl<V: View> Conversation<V> {
         (self.following, self.asking, self.answering) = (None, None, None);
         drop(self.stops_opening());
         (self.finds, self.asked_before, self.brings_older) = (None, None, None);
+        self.brings_picture = None;
         (self.listed, self.away_since_ms, self.told) = (None, None, None);
         self.shown = false;
         self.waiting = Waiting::No;
@@ -957,6 +1017,10 @@ impl<V: View> Conversation<V> {
             return;
         };
         let handing_over = step("hand over");
+        let here = self
+            .thread()
+            .map(|thread| self.copies.pictures_here(thread))
+            .unwrap_or_default();
         let handed_over = {
             let open = self.lock();
             let (Some(thread), Some(copy)) = (open.thread, &open.copy) else {
@@ -968,6 +1032,7 @@ impl<V: View> Conversation<V> {
                 events: &copy.events,
                 place: self.place.as_ref(),
                 sending: &open.sending.items(thread),
+                pictures_here: &here,
             };
             let script = self.ready.then(|| load.script()).flatten();
             (script, copy.events.len())
@@ -1022,6 +1087,10 @@ impl<V: View> Conversation<V> {
                 },
                 Err(error) => self.cant_show = Some(board.why(&error)),
             },
+            What::Picture(blob, comes) => {
+                let comes = &comes;
+                self.tell(&Tells::Picture { blob, comes });
+            }
             What::Settled(about, ended) => self.settled(about, ended),
             What::SecretTold(request, told) => {
                 let error = told.err().map(|error| board.why(&error));
@@ -1241,7 +1310,7 @@ impl<V: View> Conversation<V> {
 
     fn is_ready(&mut self) {
         self.ready = true;
-        self.starting_view = None;
+        (self.starting_view, self.brings_picture) = (None, None);
         (self.closable, self.queues) = (false, false);
         self.sends_when_stopped = false;
         self.begin();
@@ -1360,6 +1429,31 @@ impl<V: View> Conversation<V> {
                 self.bring(asked, move |told| What::SecretTold(request, told));
                 return None;
             }
+            Said::BringPicture {
+                blob,
+                mark,
+                bytes,
+                again,
+            } => {
+                let mark = mark.as_deref().and_then(Mark::read);
+                self.brings_picture(&link, Which { thread, blob, mark }, bytes, again);
+                return None;
+            }
+            Said::LeavePicture => {
+                self.brings_picture = None;
+                return None;
+            }
+            Said::PictureDrawn { what, ms, was_here } => {
+                let was_here = if was_here { "yes" } else { "no" };
+                let what = match what {
+                    PictureIs::Preview => "preview",
+                    PictureIs::Original => "original",
+                };
+                let took = Duration::from_secs_f64((ms / 1000.).clamp(0., MOST_SECONDS));
+                let about = [("meh.picture", what), ("meh.was_here", was_here)];
+                meh_telemetry::timed("meh.ui.picture.duration", took, &about);
+                return None;
+            }
             Said::Drawn { script } => {
                 self.drawn(script);
                 return None;
@@ -1414,6 +1508,44 @@ impl<V: View> Conversation<V> {
             Said::Pressed => Wants::Pressed,
             Said::Entered => Wants::Entered,
         })
+    }
+
+    fn brings_picture(&mut self, link: &Link, which: Which, size: u64, again: bool) {
+        if self.lock().sending.blob(which.blob).is_some() {
+            let (blob, comes) = (which.blob, &Comes::Here);
+            return self.tell(&Tells::Picture { blob, comes });
+        }
+        let mut held = match again {
+            true => self.copies.holds_again(link, which),
+            false => self.copies.hold(link, which),
+        };
+        let mail = self.mail();
+        self.brings_picture = Some(link.following(|_| async move {
+            let is_over = |now: &Now| matches!(now, Now::Here(_) | Now::Failed(_));
+            let (mut so_far, mut is_stalled) = ((0, size), false);
+            loop {
+                let now = held.now.borrow_and_update().clone();
+                if let Now::Comes { bytes, of } = now {
+                    so_far = (bytes, if of == 0 { size } else { of });
+                }
+                let comes = comes(&now, so_far, is_stalled);
+                let was_told = comes.is_some();
+                if let Some(comes) = comes {
+                    mail.send(What::Picture(which.blob, comes));
+                }
+                if is_over(&now) {
+                    return std::future::pending().await;
+                }
+                let changed = match is_stalled {
+                    true => Ok(held.now.changed().await),
+                    false => tokio::time::timeout(STALLS_AFTER, held.now.changed()).await,
+                };
+                is_stalled = changed.is_err();
+                if was_told && !is_stalled {
+                    let _ = tokio::time::timeout(TELLS_EVERY, held.now.wait_for(is_over)).await;
+                }
+            }
+        }));
     }
 
     fn edit_of(&mut self, said: &Said) -> Option<EditId> {
@@ -1541,8 +1673,7 @@ impl<V: View> Conversation<V> {
     }
 
     pub fn block(&self, at: BlockRef) -> Option<Block> {
-        self.read(|copy| frames::block(&copy.events, at.seq, at.index).cloned())
-            .flatten()
+        frames::block(self.lock().events(), at.seq, at.index).cloned()
     }
 
     pub fn bytes(&self, at: BlockRef) -> Option<(Block, Asked<Vec<u8>>)> {

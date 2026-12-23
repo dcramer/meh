@@ -5,6 +5,7 @@ import { whenIdle } from "./idle.ts";
 import { type ShownModel, type ShownPage, isModel, isPage } from "./items.ts";
 import { target } from "./markdown.ts";
 import { blobUrl, bring, drawCleared, drawNotNow, isCleared, look, redraw } from "./missing.ts";
+import { isPictureCleared } from "./picture.ts";
 import { MarkdownView, type Send, copyButton, diff } from "./markdown-view.ts";
 import type { Block, BlockRef, Data } from "./proto.ts";
 
@@ -61,7 +62,7 @@ export function drawCard(block: Block, ref: BlockRef, by: Node[], context: CardC
 const filesOf = (block: Block): Data[] => (block.type === "app" ? [block.html, ...(block.given ? [block.given] : [])] : "data" in block ? [block.data] : []);
 
 function isGone(block: Block): boolean {
-  return filesOf(block).some((data) => "blob" in data && isCleared(blobUrl(data)));
+  return isPictureCleared(block) || filesOf(block).some((data) => "blob" in data && isCleared(blobUrl(data)));
 }
 
 const isImage = (block: Block) => block.type === "image" || (block.type === "resource" && /^image\//.test(block.mime));
@@ -136,20 +137,6 @@ function openingOf(block: Block, ref: BlockRef, context: CardContext): Opens {
 
 function drawPreview(block: Block, ref: BlockRef, context: Draws, shows: Shows): Node | null {
   switch (block.type) {
-    case "image": {
-      const image = el("img");
-      const box = el("div", { class: "preview picture" }, image);
-      image.alt = block.name ?? "";
-      image.decoding = "async";
-      const from = address(block.mime, block.data);
-      const load = () => {
-        box.replaceChildren(image);
-        image.src = from;
-      };
-      image.onerror = () => void look(from, (found) => (found === "cleared" ? shows.cleared() : box.replaceChildren(el("p", { class: "still" }, ...drawNotNow(load)))));
-      load();
-      return box;
-    }
     case "audio": {
       const audio = el("audio");
       audio.controls = true;
@@ -159,10 +146,10 @@ function drawPreview(block: Block, ref: BlockRef, context: Draws, shows: Shows):
       audio.src = from;
       return el("div", { class: "preview" }, audio);
     }
+    case "image":
     case "resource_link":
       return null;
     case "resource":
-      if (/^image\//.test(block.mime)) return drawPreview({ ...block, type: "image" }, ref, context, shows);
       if (isInFrame(block)) return context.frames.create(block, ref, shows);
       if (!isText(block)) return null;
       return later(block.data, (text) => drawText(text, block.mime, block.uri, context.send), shows.cleared);

@@ -1,7 +1,7 @@
 use super::background::Job;
 use meh_harness::{Capabilities, Output, percent, retrying, shown, shows_itself, within};
 use meh_proto::{
-    content::{Block, Data},
+    content::{Block, Data, Looks},
     event::{
         BackgroundTask, Blocked, EventKind, FileChange, Live, PlanItem, PlanStatus, Response, Step,
         StepKind, StepStatus, TurnEnd, Usage, WakeUp,
@@ -937,7 +937,7 @@ fn read_block(item: &Value) -> Option<Block> {
             mime: source["media_type"].as_str()?.to_owned(),
             data: Data::Base64(source["data"].as_str()?.to_owned()),
             name: None,
-            size: None,
+            looks: Looks::default(),
         });
     }
     Block::from_mcp(item)

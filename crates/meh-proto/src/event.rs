@@ -273,6 +273,32 @@ impl EventKind {
         })
     }
 
+    pub fn content(&self) -> &[Block] {
+        match self {
+            Self::UserMessage { content, .. }
+            | Self::MessageEdited { content, .. }
+            | Self::AgentMessage { content, .. }
+            | Self::Replied { content, .. }
+            | Self::Shown { content, .. }
+            | Self::ScreenUsed { content, .. } => content,
+            Self::Step(step) => &step.result,
+            _ => &[],
+        }
+    }
+
+    pub fn content_mut(&mut self) -> &mut [Block] {
+        match self {
+            Self::UserMessage { content, .. }
+            | Self::MessageEdited { content, .. }
+            | Self::AgentMessage { content, .. }
+            | Self::Replied { content, .. }
+            | Self::Shown { content, .. }
+            | Self::ScreenUsed { content, .. } => content,
+            Self::Step(step) => &mut step.result,
+            _ => &mut [],
+        }
+    }
+
     pub fn is_a_measurement(&self) -> bool {
         matches!(
             self,

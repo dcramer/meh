@@ -1,6 +1,7 @@
 import { el } from "../dom.ts";
-import { nameOf, src } from "../gallery.ts";
+import { nameOf } from "../gallery.ts";
 import type { Picture } from "../items.ts";
+import { PictureView } from "../picture.ts";
 
 export class Strip {
   readonly el = el("div", { class: "viewer-strip" });
@@ -22,14 +23,8 @@ export class Strip {
   }
 
   #small(picture: Picture, i: number): HTMLElement {
-    const image = el("img");
-    image.alt = "";
-    image.decoding = "async";
-    image.loading = "lazy";
-    image.draggable = false;
-    image.src = src(picture);
     const name = nameOf(picture) || `Image ${i + 1}`;
-    const button = el("button", { title: name, label: name, onclick: () => this.#go(i) }, image);
+    const button = el("button", { title: name, label: name, onclick: () => this.#go(i) }, new PictureView(picture.block, { waits: true }).el);
     button.tabIndex = -1;
     return button;
   }

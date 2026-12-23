@@ -9,7 +9,7 @@ use meh_link::api::{
 use meh_proto::{
     content::{Block, reworded},
     event::{Event, EventKind},
-    id::{EditId, MessageId, QuestionId, SecretRequestId, SuggestionId, ThreadId, WaitId},
+    id::{BlobId, EditId, MessageId, QuestionId, SecretRequestId, SuggestionId, ThreadId, WaitId},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -46,6 +46,14 @@ pub enum Opens {
     File,
     Page,
     Attachment,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum PictureIs {
+    Preview,
+    Original,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -139,6 +147,20 @@ pub enum Said {
     },
     SaveBlock {
         block: BlockRef,
+    },
+    BringPicture {
+        blob: BlobId,
+        #[serde(default)]
+        #[cfg_attr(test, ts(optional = nullable))]
+        mark: Option<String>,
+        bytes: u64,
+        again: bool,
+    },
+    LeavePicture,
+    PictureDrawn {
+        what: PictureIs,
+        ms: f64,
+        was_here: bool,
     },
     NeedEvents {
         after: u64,
@@ -260,6 +282,9 @@ impl Said {
             | Self::Copy { .. }
             | Self::CopyBlock { .. }
             | Self::SaveBlock { .. }
+            | Self::BringPicture { .. }
+            | Self::LeavePicture
+            | Self::PictureDrawn { .. }
             | Self::NeedEvents { .. }
             | Self::NeedStep { .. }
             | Self::NeedTurn { .. }
@@ -441,7 +466,7 @@ pub fn opens_outside(url: &str) -> bool {
 mod tests {
     use super::*;
     use meh_proto::{
-        content::Data,
+        content::{Data, Looks},
         event::{Checks, PrState, PrStatus, PullRequest},
     };
     use serde_json::json;
@@ -459,7 +484,7 @@ mod tests {
             mime: "image/png".into(),
             data: Data::Base64("aGk=".into()),
             name: None,
-            size: None,
+            looks: Looks::default(),
         }
     }
 

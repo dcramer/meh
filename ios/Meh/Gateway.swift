@@ -284,13 +284,18 @@ struct Alert: Sendable {
     let choices: [String]
 }
 
+extension Data {
+    static func handed(_ path: Any?) -> Data? {
+        (path as? String).flatMap { try? Data(contentsOf: URL(fileURLWithPath: $0), options: .mappedIfSafe) }
+    }
+}
+
 enum PageAsk: Sendable {
     case open(URL)
     case copy(String)
     case copyPicture(Data, mime: String)
 
     init?(_ said: [String: Any]) {
-        let bytes = (said["bytes"] as? String).flatMap { Data(base64Encoded: $0) }
         switch said["heard"] as? String {
         case "open_link":
             guard let url = (said["url"] as? String).flatMap(URL.init(string:)) else { return nil }
@@ -298,7 +303,7 @@ enum PageAsk: Sendable {
         case "copy":
             if let text = said["text"] as? String {
                 self = .copy(text)
-            } else if let bytes, let mime = said["mime"] as? String {
+            } else if let bytes = Data.handed(said["picture"]), let mime = said["mime"] as? String {
                 self = .copyPicture(bytes, mime: mime)
             } else {
                 return nil

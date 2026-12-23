@@ -34,6 +34,7 @@ mod panels;
 mod panics;
 mod passage;
 mod pc;
+mod pictures;
 pub mod ports;
 mod post;
 mod way;

@@ -13,10 +13,10 @@ use crate::{
     pull_request::{Drawn, Together, Tone, icon, tests::every as every_pull_request, tone},
     said::{About, BlockRef, Place, Said, ScreenRef},
     sidebar, subthreads,
-    tells::{Answering, AppReply, Host, Platform, Tells},
+    tells::{Answering, AppReply, Comes, Host, Platform, Tells},
 };
 use meh_proto::{
-    content::{Block, Data},
+    content::{Block, Data, Looks},
     event::{
         Awaited, BackgroundTask, Checks, Event, EventKind, FileChange, Live, ModelChoice, PrState,
         PrStatus, PullRequest, Sender, Step, StepKind, StepStatus, TurnEnd, Usage, Wait, WakeUp,
@@ -30,7 +30,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
     any::TypeId,
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
 };
 use ts_rs::{Config, TS, TypeVisitor};
 
@@ -391,7 +391,7 @@ fn told() -> Vec<Vec<Event>> {
         mime: "image/png".into(),
         data: Data::Base64("aGk=".into()),
         name: None,
-        size: None,
+        looks: Looks::default(),
     };
     let over = || EventKind::turn_finished(TurnEnd::Finished, Usage::default());
     let question = id(1);
@@ -572,6 +572,11 @@ fn tells() -> String {
             events,
             place: Some(&place),
             sending: messages,
+            pictures_here: &BTreeSet::from(["text".to_owned()]),
+        },
+        Tells::Picture {
+            blob: id(1),
+            comes: &Comes::Here,
         },
         Tells::Only {
             thread,

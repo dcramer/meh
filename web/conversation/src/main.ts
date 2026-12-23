@@ -24,6 +24,8 @@ import { SendingView, goesInTray, inTray } from "./sending.ts";
 import { type Does, Tray } from "./tray.ts";
 import { type Queued, type Spot, Turns } from "./turns.ts";
 import { Conversation } from "./view.ts";
+import { leaveOriginal, originalComes } from "./original.ts";
+import { areHere, comesFromHere, tellsWhenDrawn } from "./picture.ts";
 import { Viewer, drawWholePicture } from "./viewer.ts";
 import { WholePage } from "./whole-page.ts";
 import { Waits } from "./waits.ts";
@@ -179,6 +181,7 @@ const scroll = new Scroll(box, column, conversation.el, {
   },
   followed: () => showWays(),
 });
+tellsWhenDrawn((was) => send({ call: "pictureDrawn", ...was }));
 redrawsWith((change) => scroll.resize(change));
 let inset = 0;
 function cover(change: () => void) {
@@ -537,7 +540,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     root.toggleAttribute("data-rounded", host.isRounded);
     root.dataset.platform = host.platform;
   },
-  load({ thread: id, summary: next, events, place, sending: unsent }) {
+  load({ thread: id, summary: next, events, place, sending: unsent, picturesHere }) {
     const began = performance.now();
     for (const resolve of waiting.values()) resolve({ error: "The thread was closed." });
     waiting.clear();
@@ -555,6 +558,8 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     tellClosable();
     thread = id;
     setThread(id);
+    areHere(picturesHere);
+    for (const { content } of unsent) content.forEach(comesFromHere);
     log = new Log(events);
     turns = new Turns();
     drawnAside = "";
@@ -582,7 +587,9 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     const began = performance.now();
     thread = id;
     setThread(id);
+    areHere([]);
     frames.clear();
+    leaveOriginal(send);
     document.body.replaceChildren(isPicture(block) ? drawWholePicture({ block, ref: at }, send) : drawWhole(block, at, { send, frames }));
     tellDrawn(began);
   },
@@ -613,6 +620,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
   },
   sending({ messages }) {
     if (!thread) return;
+    for (const { content } of messages) content.forEach(comesFromHere);
     sending = messages.filter((message) => turns.isStillSending(message));
     draw();
   },
@@ -689,6 +697,9 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
       draw();
     }
     tray.settled(told);
+  },
+  picture({ blob, comes }) {
+    originalComes(blob, comes);
   },
   sendNow() {
     tray.sendAllNow(false);

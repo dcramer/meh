@@ -97,7 +97,7 @@ impl Paired {
     }
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, thiserror::Error)]
 pub enum ClientError {
     #[error("can't reach the gateway at {address}. {CHECK_ITS_THERE}")]
     Unreachable { address: String },
@@ -120,7 +120,7 @@ pub enum ClientError {
     #[error("the gateway sent something this version can't read: {0}")]
     Unreadable(String),
     #[error("couldn't read the mehd this app has: {0}")]
-    NoBuild(std::io::Error),
+    NoBuild(Arc<std::io::Error>),
     #[error("couldn't set up a secure connection: {0}")]
     Tls(String),
 }
@@ -799,9 +799,11 @@ impl Client {
         let response = self.download(path).await?;
         let about = response.headers().get(ABOUT);
         let about = about.and_then(|its| About::of_a_header(its.to_str().ok()?));
-        let about = about.ok_or_else(|| {
-            ClientError::Unreadable("it doesn't say which file this is".to_owned())
-        })?;
+        let about = about
+            .or_else(|| whole_from_an_older_one(&response))
+            .ok_or_else(|| {
+                ClientError::Unreadable("it doesn't say which file this is".to_owned())
+            })?;
         Ok(Coming { about, response })
     }
 
@@ -965,6 +967,18 @@ impl Client {
         }
         Ok(token)
     }
+}
+
+fn whole_from_an_older_one(response: &Response) -> Option<About> {
+    let mime = response.headers().get(CONTENT_TYPE)?.to_str().ok()?;
+    Some(About {
+        name: String::new(),
+        mime: mime.to_owned(),
+        size: response.content_length()?,
+        mark: String::new(),
+        from: 0,
+        is_original: false,
+    })
 }
 
 #[derive(Debug)]

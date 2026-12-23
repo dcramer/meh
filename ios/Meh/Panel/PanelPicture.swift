@@ -28,7 +28,7 @@ struct PanelPicture: View {
         trouble = nil
         do {
             let answer = try await gateway.askObject(["ask": "picture", "thread": on.thread, "path": path])
-            data = (answer["image"] as? String).flatMap { Data(base64Encoded: $0) } ?? Data()
+            data = Data.handed(answer["picture"]) ?? Data()
         } catch {
             if !Task.isCancelled { (data, trouble) = (nil, error.localizedDescription) }
         }

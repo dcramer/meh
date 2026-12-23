@@ -2,9 +2,9 @@ use crate::{
     blocks::decode,
     outbox::{Item, Outbox, Row},
 };
-use meh_link::api::Index;
+use meh_link::{api::Index, icons::sum_of};
 use meh_proto::{
-    content::{Block, Data},
+    content::{Block, Data, Size},
     id::{BlobId, MessageId, ThreadId},
 };
 use std::collections::BTreeMap;
@@ -74,6 +74,22 @@ impl Sending {
         .collect()
     }
 
+    pub fn pictures(&self) -> impl Iterator<Item = (&str, &(String, Vec<u8>))> {
+        let messages = self.messages.values();
+        let blocks = messages.flat_map(|message| {
+            message
+                .content
+                .iter()
+                .map(move |block| (block, &message.lifted))
+        });
+        blocks.filter_map(|(block, lifted)| {
+            let (_, Data::Blob { id, .. }, looks) = block.picture()? else {
+                return None;
+            };
+            Some((looks.mark.as_deref()?, lifted.get(id)?))
+        })
+    }
+
     pub fn blob(&self, blob: BlobId) -> Option<&(String, Vec<u8>)> {
         let mut messages = self.messages.values();
         messages.find_map(|message| message.lifted.get(&blob))
@@ -95,12 +111,17 @@ fn lift(content: &[Block], now_ms: u64) -> (Vec<Block>, Lifted) {
             continue;
         };
         let id = BlobId::made_at(now_ms);
+        let (size, mark) = (Size::of_image(&bytes), sum_of(&bytes));
         *data = Data::Blob {
             id,
             bytes: bytes.len() as u64,
             text: false,
         };
         lifted.insert(id, (mime.clone(), bytes));
+        if let Some((_, _, looks)) = block.picture_mut() {
+            looks.size = looks.size.or(size);
+            looks.mark = Some(mark);
+        }
     }
     (content, lifted)
 }
@@ -108,6 +129,7 @@ fn lift(content: &[Block], now_ms: u64) -> (Vec<Block>, Lifted) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_proto::content::Looks;
 
     #[test]
     fn a_picture_on_its_way_is_served_from_here() {
@@ -115,7 +137,7 @@ mod tests {
             mime: "image/png".into(),
             data: Data::Base64("aGk=".into()),
             name: None,
-            size: None,
+            looks: Looks::default(),
         };
         let (content, lifted) = lift(&[Block::text("Look"), picture], 1);
         assert_eq!(content[0], Block::text("Look"));

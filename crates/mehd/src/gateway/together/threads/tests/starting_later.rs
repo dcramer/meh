@@ -1,6 +1,6 @@
 use super::{
     super::{archive_thread, changing::pin_thread, start_thread},
-    delivering::{Queue, big, id},
+    delivering::{Queue, big, big_as_kept, id},
     habitats::{says, uses_sandboxes},
     *,
 };
@@ -649,13 +649,13 @@ async fn what_needs_the_thread_itself_says_that_it_hasnt_started() {
 #[tokio::test]
 async fn its_picture_waits_apart_and_starts_with_it() {
     let mut queue = Queue::while_all_are_off();
-    let picture = big();
-    queue.home.start.content.insert(0, picture.clone());
+    queue.home.start.content.insert(0, big());
     queue.starts_it().await.unwrap();
     assert_eq!(queue.files(), 1);
     queue.near_is_back();
     let came = start_comes(&mut queue.home.near).await;
-    assert_eq!(came.start.content, [picture, Block::text("Fix the race")]);
+    let words = Block::text("Fix the race");
+    assert_eq!(came.start.content, [big_as_kept(), words]);
     queue.it_started(came.order);
     queue.home.lists();
     queue.its_all_there().await;

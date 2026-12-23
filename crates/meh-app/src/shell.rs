@@ -394,17 +394,19 @@ impl Shell {
         }));
         let page = page::Page::new(hub.clone(), hub.read(cx).copies.clone(), window, cx);
         watching.push(cx.observe(&page, |_, _, cx| cx.notify()));
-        watching.push(
-            cx.subscribe_in(&page, window, |shell, _, event, window, cx| match event {
+        watching.push(cx.subscribe_in(
+            &page,
+            window,
+            |shell, page, event, window, cx| match event {
                 PageEvent::Wants(thread, wants) => {
-                    shell.page_wants(*thread, wants, window, cx);
+                    shell.page_wants(page, *thread, wants, window, cx);
                 }
                 PageEvent::Failed(why) => {
                     shell.page_failed = Some(why.clone());
                     cx.notify();
                 }
-            }),
-        );
+            },
+        ));
         let paired = hub.read(cx).link.is_some();
         let last = hub.read(cx).prefs.thread.map(At::Thread);
         let wanted = at.map(|at| (at, By::Someone));
@@ -1015,6 +1017,7 @@ impl Shell {
 
     pub fn page_wants(
         &mut self,
+        page: &Entity<page::Page>,
         thread: ThreadId,
         wants: &Wants,
         window: &mut Window,
@@ -1063,8 +1066,12 @@ impl Shell {
                 #[expect(clippy::disallowed_methods, reason = "the page shows it was copied")]
                 cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
             }
-            Wants::CopyBlock(block) => self.with_block(*block, window, cx, Self::copy_block),
-            Wants::SaveBlock(block) => self.with_block(*block, window, cx, Self::save_block),
+            Wants::CopyBlock(block) => {
+                self.with_block(page, *block, window, cx, Self::copy_block);
+            }
+            Wants::SaveBlock(block) => {
+                self.with_block(page, *block, window, cx, Self::save_block);
+            }
             Wants::Place(place) => {
                 let place = place.clone();
                 self.hub.update(cx, |hub, cx| {
@@ -1177,12 +1184,13 @@ impl Shell {
 
     fn with_block(
         &mut self,
+        page: &Entity<page::Page>,
         at: BlockRef,
         window: &mut Window,
         cx: &mut Context<Self>,
         then: fn(&mut Self, Block, Vec<u8>, &mut Window, &mut Context<Self>),
     ) {
-        let Some((block, asked)) = self.page.read(cx).bytes(at) else {
+        let Some((block, asked)) = page.read(cx).bytes(at) else {
             return;
         };
         self.ask_either(

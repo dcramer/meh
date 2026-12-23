@@ -123,6 +123,7 @@ fn went_wrong(step: &Step) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::content::Looks;
     use crate::{
         content::Data,
         event::{Response, StepKind, TurnEnd, Usage},
@@ -258,7 +259,7 @@ mod tests {
             mime: "image/png".into(),
             data: Data::Base64("aGk=".into()),
             name: None,
-            size: None,
+            looks: Looks::default(),
         };
         let ends = EventKind::Step(Step {
             result: vec![Block::text("printed"), picture.clone()],

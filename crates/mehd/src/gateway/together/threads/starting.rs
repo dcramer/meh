@@ -1,7 +1,8 @@
 use super::{
     delivering,
     sending::{
-        Passed, hears_once, long_enough_for, may_get, passes_if_its_there, passes_once_its_back,
+        Passed, describes, hears_once, long_enough_for, may_get, passes_if_its_there,
+        passes_once_its_back,
     },
 };
 use crate::{
@@ -237,6 +238,7 @@ async fn starts_or_waits(
         Err(error) if comes_later(&error) => {
             let mut start = start;
             let mut content = std::mem::take(&mut start.content);
+            describes(gateway, &mut content).await;
             let files = lift(&mut content, now_ms());
             let written = Written {
                 by: Some(by),

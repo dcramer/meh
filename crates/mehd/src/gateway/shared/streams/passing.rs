@@ -26,6 +26,7 @@ use tokio::{
 
 const FILES_AT_ONCE: usize = 8;
 const ATTACHED_AT_ONCE: usize = 32;
+const PREVIEWS_AT_ONCE: usize = 32;
 const WAITS_ITS_TURN: Duration = Duration::from_secs(20);
 const STALLS_FOR: Duration = Duration::from_secs(60);
 
@@ -33,6 +34,7 @@ const STALLS_FOR: Duration = Duration::from_secs(60);
 pub struct Room {
     files: Arc<Semaphore>,
     attached: Arc<Semaphore>,
+    previews: Arc<Semaphore>,
 }
 
 impl Default for Room {
@@ -40,6 +42,7 @@ impl Default for Room {
         Self {
             files: Arc::new(Semaphore::new(FILES_AT_ONCE)),
             attached: Arc::new(Semaphore::new(ATTACHED_AT_ONCE)),
+            previews: Arc::new(Semaphore::new(PREVIEWS_AT_ONCE)),
         }
     }
 }
@@ -48,6 +51,7 @@ impl Room {
     async fn takes(self, wanted: &Wanted) -> Result<OwnedSemaphorePermit> {
         let its = match wanted {
             Wanted::Attached { .. } => self.attached,
+            Wanted::Preview { .. } => self.previews,
             Wanted::Linked { .. } | Wanted::Enclosed { .. } => self.files,
         };
         let turn = timeout(WAITS_ITS_TURN, its.acquire_owned()).await;

@@ -15,6 +15,14 @@ pub fn is_big(data: &Data) -> bool {
     matches!(data, Data::Text(text) | Data::Base64(text) if text.len() > INLINE_LIMIT)
 }
 
+pub fn decoded(data: &Data) -> Option<Vec<u8>> {
+    match data {
+        Data::Text(text) => Some(text.clone().into_bytes()),
+        Data::Base64(base64) => STANDARD.decode(base64).ok(),
+        Data::Blob { .. } => None,
+    }
+}
+
 pub fn lift(content: &mut [Block], at_ms: u64) -> Vec<File> {
     let mut files = vec![];
     content.iter_mut().for_each(Block::gives_apart);
@@ -22,14 +30,10 @@ pub fn lift(content: &mut [Block], at_ms: u64) -> Vec<File> {
         if !is_big(data) {
             continue;
         }
-        let (bytes, text) = match &*data {
-            Data::Text(text) => (text.clone().into_bytes(), true),
-            Data::Base64(base64) => match STANDARD.decode(base64) {
-                Ok(bytes) => (bytes, false),
-                Err(_) => continue,
-            },
-            Data::Blob { .. } => continue,
+        let Some(bytes) = decoded(data) else {
+            continue;
         };
+        let text = matches!(data, Data::Text(_));
         let (id, mime) = (BlobId::made_at(at_ms), mime.to_owned());
         *data = Data::Blob {
             id,

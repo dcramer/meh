@@ -317,6 +317,7 @@ impl Desk {
             threads: ThreadsThere {
                 hears_once: true,
                 streams_files: true,
+                makes_previews: true,
                 knows_edits: true,
                 hears_of_others: true,
                 tells_of_each: true,

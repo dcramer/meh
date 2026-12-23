@@ -78,7 +78,7 @@ const GIVEN = {
 };
 
 export const blobs: Record<string, { mime: string; body: string }> = {
-  ...Object.fromEntries(SCREENS.map(([width, height], i) => [`blob-screen-${i}`, { mime: "image/svg+xml", body: screen(i, width, height) }])),
+  ...Object.fromEntries(SCREENS.flatMap(([width, height], i) => ["blob-screen", "plain"].map((kind) => [`${kind}-${i}`, { mime: "image/svg+xml", body: screen(i, width, height) }]))),
   "blob-chart": { mime: "image/svg+xml", body: CHART },
   "blob-log": { mime: "text/plain", body: Array.from({ length: 900 }, (_, i) => `[${i}] refresh account=${i % 32} waited=${i % 7}ms`).join("\n") },
   "blob-given": { mime: "application/json", body: JSON.stringify(GIVEN) },
@@ -117,11 +117,12 @@ const app = (html: string, domains: string[] = []): Block => ({
 const chart = (title: string, value: unknown): Block => ({
   type: "resource", uri: `meh://shown/${title}`, mime: "application/vnd.meh.chart+json", data: { text: JSON.stringify(value) },
 });
-export const shot = (i: number): Block => {
+export const shot = (i: number): Extract<Block, { type: "image" }> => {
   const [width, height] = SCREENS[i]!;
   return { type: "image", mime: "image/svg+xml", data: { blob: { id: `blob-screen-${i}`, bytes: 90_000 } }, name: `settings-${i + 1}.png`, size: { width, height } };
 };
-const gone = (i: number, where: "cleared" | "away" = "cleared"): Block => ({ ...shot(i), data: { blob: { id: `${where}-${i}`, bytes: 90_000 } } }) as Block;
+const BLUR = "3OcRJYB4d3h/iIeHeEh3eIhw+j2w";
+const gone = (i: number, where: "cleared" | "away" | "plain" = "cleared"): Block => ({ ...shot(i), data: { blob: { id: `${where}-${i}`, bytes: 18_400_000 } }, thumbhash: BLUR });
 const cleared = (id: string, subject: string, more: Partial<Extract<EventKind, { kind: "step" }>> = {}): EventKind => ({ kind: "step", id, action: "run", subject, status: "done", result: text(""), brief: { is_gone: true }, ...more });
 const file = (name: string, bytes: number): Block => ({ type: "resource_link", uri: `file:///home/mia/.meh/files/01JTHREADRELEASE/01JPARCEL/${encodeURIComponent(name)}`, name, bytes });
 const text = (words: string): Block[] => [{ type: "text", text: words }];
@@ -907,6 +908,13 @@ export function scenes(now: number): Record<string, Scene> {
       [36, { kind: "turn_finished", outcome: "finished", usage }],
     ], now),
 
+    noPreview: scene("Pictures too big for a preview", [
+      [40, { kind: "user_message", id: "m1", device: DESK, content: text("Render the product photos for the spring page.") }],
+      [39, { kind: "turn_started" }],
+      [39, { kind: "shown", by: "preview", content: [gone(0, "plain"), gone(1, "plain")] }],
+      [38, { kind: "shown", by: "show", content: [gone(2, "plain")] }],
+      [38, { kind: "turn_finished", outcome: "finished", usage }],
+    ], now),
     severalOffline: scene("Pictures on a device that's off", [
       [40, { kind: "user_message", id: "m1", device: DESK, content: text("Show me every page.") }],
       [40, { kind: "turn_started" }],

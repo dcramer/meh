@@ -3,9 +3,9 @@ use meh_link::{
     api::{
         AgentIsAt, Endpoint, ErrorCode, Frame, Index, News, OnScreen, Shows, ThreadNews,
         devices::{FollowNews, GetIndex},
-        endpoint::File,
+        endpoint::{File, Passed},
         extensions::GetDrawing,
-        files::{About, GetFile},
+        files::About,
         icons::GetIcon,
         members::Leave,
         screen::FollowScreen,
@@ -146,10 +146,14 @@ impl Peer {
         }
     }
 
-    async fn passed(&self, asked: &GetFile) -> Result<Passing> {
+    async fn passed<E: Endpoint<Answer = Passed>>(&self, asked: &E) -> Result<Passing> {
         Ok(match self {
             Self::Remote(client) => Passing::Comes(client.passed(asked).await?),
-            Self::Fake(fake) => Passing::Pretends(fake.passed(asked)?),
+            Self::Fake(fake) => {
+                let body = serde_json::to_value(asked)
+                    .map_err(|e| ClientError::Unreadable(e.to_string()))?;
+                Passing::Pretends(fake.passed(E::NAME, body)?)
+            }
         })
     }
 
@@ -574,7 +578,7 @@ impl Link {
         })
     }
 
-    pub async fn passed(&self, asked: &GetFile) -> Result<Passing> {
+    pub async fn passed<E: Endpoint<Answer = Passed>>(&self, asked: &E) -> Result<Passing> {
         self.peer.passed(asked).await
     }
 

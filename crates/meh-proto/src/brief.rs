@@ -172,6 +172,7 @@ fn number_before(line: &str, word: &str) -> Option<u32> {
 mod tests {
     use super::*;
     use crate::content::Data;
+    use crate::content::Looks;
     use serde_json::json;
 
     fn run(command: &str, status: StepStatus, result: Vec<Block>) -> Event {
@@ -211,7 +212,7 @@ mod tests {
             mime: "image/png".into(),
             data: Data::Base64("aGk=".into()),
             name: None,
-            size: None,
+            looks: Looks::default(),
         };
         let value = Block::Structured {
             value: json!({"rows": [1, 2, 3]}),

@@ -45,7 +45,7 @@ function timed(act: () => void): Cost {
 }
 
 const split = ({ script, layout }: Cost): Cost => ({ script: script - layout, layout });
-const open = ({ thread, summary, events }: Scene) => split(timed(() => page.meh.hear({ tell: "load", thread, summary, events: events.map(inBrief), place: null, sending: [] })));
+const open = ({ thread, summary, events }: Scene) => split(timed(() => page.meh.hear({ tell: "load", thread, summary, events: events.map(inBrief), place: null, sending: [], picturesHere: [] })));
 
 async function cost(act: () => void): Promise<Cost> {
   const spent = timed(act);

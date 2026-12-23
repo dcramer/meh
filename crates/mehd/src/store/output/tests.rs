@@ -7,7 +7,7 @@ use crate::{habitat::Worktree, home::Home, update::trial};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use meh_link::release::Version;
 use meh_proto::{
-    content::{Block, Data},
+    content::{Block, Data, Looks},
     event::{
         Event, EventKind, FileChange, Step as EventStep, StepKind, StepStatus, TurnEnd, Usage,
     },
@@ -50,7 +50,7 @@ fn picture(bytes: &[u8]) -> Block {
         mime: "image/png".into(),
         data: Data::Base64(STANDARD.encode(bytes)),
         name: None,
-        size: None,
+        looks: Looks::default(),
     }
 }
 
@@ -106,6 +106,7 @@ fn every_kind_of_output() -> Vec<EventKind> {
                 uri: "file:///log".into(),
                 mime: "text/plain".into(),
                 data: Data::Text("a line\n".repeat(4000)),
+                looks: Looks::default(),
             }],
             by: "show".into(),
         },
@@ -195,7 +196,7 @@ fn reads(store: &mut Store, thread: ThreadId) -> Reads {
 
 fn blobs(event: &Event) -> Vec<BlobId> {
     let mut kind = event.kind.clone();
-    let files = super::super::content(&mut kind).iter_mut();
+    let files = kind.content_mut().iter_mut();
     let files = files.flat_map(Block::data_mut);
     let ids = files.filter_map(|(_, data)| match data {
         Data::Blob { id, .. } => Some(*id),

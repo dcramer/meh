@@ -24,7 +24,7 @@ use crate::spare::Spare;
 use crate::store::Change;
 use meh_link::api::Line;
 use meh_proto::{
-    content::Data,
+    content::{Data, Looks},
     event::{
         Awaited, BackgroundTask, Blocked, Checks, PlanItem, PlanStatus, PrState, PrStatus,
         PullRequest, Sender, Step, StepKind, StepStatus, SubthreadEnd, TurnEnd, WakeUp,
@@ -1315,7 +1315,7 @@ async fn a_big_picture_reaches_the_agent() {
         mime: "image/png".into(),
         data: Data::Base64("AAAA".repeat(20_000)),
         name: None,
-        size: None,
+        looks: Looks::default(),
     };
     let sent = bench.worker.send(thread, vec![picture], None).await;
     sent.unwrap();
@@ -2760,6 +2760,7 @@ async fn only_what_is_too_long_for_an_agent_is_left_out_and_you_hear_which() {
         uri: "file:///build.log".into(),
         mime: "text/plain".into(),
         data: Data::Text("y".repeat(300)),
+        looks: Looks::default(),
     };
     let content = vec![Block::text("Why?"), log];
     let person = Some(DeviceId::made_at(1));

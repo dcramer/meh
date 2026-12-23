@@ -56,6 +56,17 @@ function watch(longestSoon: number, isStuck: number) {
     }
   };
 
+  const sends = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.send = function (...given) {
+    const id = `request${++asking}`;
+    waiting.set(id, { what: "request", ms: 0 });
+    this.addEventListener("loadend", () => {
+      steps++;
+      waiting.delete(id);
+    });
+    return sends.apply(this, given);
+  };
+
   window.ResizeObserver = class extends ResizeObserver {
     constructor(run: ResizeObserverCallback) {
       super((...given) => (steps++, run(...given)));

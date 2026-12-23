@@ -1,12 +1,8 @@
 use super::{Result, Since, Told};
 use meh_link::{
     api::{
-        AgentIsAt, ErrorCode, Frame, ThreadNews,
-        endpoint::File,
-        files::{About, GetFile},
-        screen::FollowScreen,
-        terminals::TerminalNews,
-        threads::SearchThreads,
+        AgentIsAt, ErrorCode, Frame, ThreadNews, endpoint::File, files::About,
+        screen::FollowScreen, terminals::TerminalNews, threads::SearchThreads,
     },
     client::{ClientError, Paired},
     search::Results,
@@ -45,7 +41,7 @@ pub trait Fake: Send + Sync {
 
     fn file(&self, name: &'static str, body: Value) -> BoxFuture<Result<File>>;
 
-    fn passed(&self, _: &GetFile) -> Result<Pretends> {
+    fn passed(&self, _: &'static str, _: Value) -> Result<Pretends> {
         Err(unavailable())
     }
 

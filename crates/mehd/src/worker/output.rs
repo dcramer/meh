@@ -95,6 +95,15 @@ impl Worker {
         if let Some(small) = self.with_store(|store| store.could_be_smaller()).await? {
             self.make_smaller(small).await?;
         }
+        let shared = self.shared.clone();
+        in_the_background(move || {
+            let has = |thread, blob| shared.store.with(|store| store.has_blob(blob, thread));
+            shared
+                .pictures
+                .tidy(|thread, blob| has(thread, blob).unwrap_or(true));
+            Ok(())
+        })
+        .await?;
         Ok(Did::Nothing)
     }
 

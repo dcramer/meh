@@ -19,7 +19,7 @@ impl Collection for Pictures {
     const NAME: &'static str = "pictures";
     const MOST: Most = Most::TheRest;
 
-    type Key = (ThreadId, BlobId);
+    type Key = (ThreadId, String);
     type Item = Vec<u8>;
 }
 
@@ -72,8 +72,8 @@ fn thread(id: u64) -> ThreadId {
     format!("{id:026}").parse().unwrap()
 }
 
-fn blob(id: u64) -> BlobId {
-    format!("{id:026}").parse().unwrap()
+fn blob(id: u64) -> String {
+    format!("{id:026}")
 }
 
 struct Place(meh_testing::Folder);

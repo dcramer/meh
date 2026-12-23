@@ -51,11 +51,11 @@ use meh_link::{
         threads::{
             ActOnSuggestion, AnswerQuestion, ArchiveThread, AsksAThread as _, BeginEdit,
             CancelWait, ChooseModel, DeleteThread, DismissQuestion, DontResume, EditMessage,
-            EventList, GetBlob, GetThread, GiveSecret, InterruptThread, KeepNote, KeepThread,
-            LeaveEdit, LetTrialRun, ListEvents, ListScreens, ListThings, ListTurns, LookInFolder,
-            MarkUnread, MoveMessage, PinThread, ReadThread, ReadTurn, RemoveMessage, RenameThread,
-            RestoreThread, SearchThreads, SearchTitles, SendMessage, SendPaused, StartedThread,
-            StopTask, StopThread, StopTrial, ThingPage, ThreadsFound, UseScreen,
+            EventList, GetBlob, GetPreview, GetThread, GiveSecret, InterruptThread, KeepNote,
+            KeepThread, LeaveEdit, LetTrialRun, ListEvents, ListScreens, ListThings, ListTurns,
+            LookInFolder, MarkUnread, MoveMessage, PinThread, ReadThread, ReadTurn, RemoveMessage,
+            RenameThread, RestoreThread, SearchThreads, SearchTitles, SendMessage, SendPaused,
+            StartedThread, StopTask, StopThread, StopTrial, ThingPage, ThreadsFound, UseScreen,
         },
         todos::{PutOff, What},
         usage::{GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
@@ -73,7 +73,7 @@ use meh_proto::{
     content::Block,
     event::{Archived, Event, EventKind, TurnEnd, Usage},
     gist,
-    id::{DeviceId, MessageId, ThreadId},
+    id::{BlobId, DeviceId, MessageId, ThreadId},
     outline::{Turn, outline},
     pr::{PrCard, PrId},
     skills::Skill,
@@ -909,20 +909,15 @@ impl Mock {
         }
     }
 
-    fn handle_file(&self, name: &'static str, body: Value) -> Result<File, ClientError> {
+    fn handle_picture(&self, thread: ThreadId, blob: BlobId) -> Result<Pretends, ClientError> {
         let world = self.lock();
         Self::check_online(&world)?;
-        if name != GetBlob::NAME {
-            return Err(unavailable());
-        }
-        let GetBlob { thread, blob } = parse(body)?;
         let blob = world.log(thread)?.blobs.get(&blob).cloned();
         let (mime, bytes) = blob.ok_or_else(|| ClientError::Refused {
             code: ErrorCode::Gone,
             message: "blob not found".into(),
         })?;
-        let bytes = Bytes(bytes);
-        Ok(File { mime, bytes })
+        Ok(folder::whole(mime, bytes))
     }
 
     fn isnt_unread(&self, thread: ThreadId) {
@@ -1036,13 +1031,23 @@ impl Fake for Mock {
         Box::pin(async move { answer })
     }
 
-    fn file(&self, name: &'static str, body: Value) -> BoxFuture<Result<File, ClientError>> {
-        let answer = self.handle_file(name, body);
-        Box::pin(async move { answer })
+    fn file(&self, _: &'static str, _: Value) -> BoxFuture<Result<File, ClientError>> {
+        Box::pin(async { Err(unavailable()) })
     }
 
-    fn passed(&self, asked: &GetFile) -> Result<Pretends, ClientError> {
-        folder::passes(&asked.link).ok_or_else(unavailable)
+    fn passed(&self, name: &'static str, body: Value) -> Result<Pretends, ClientError> {
+        match name {
+            GetBlob::NAME => {
+                let GetBlob { thread, blob, .. } = parse(body)?;
+                self.handle_picture(thread, blob)
+            }
+            GetPreview::NAME => {
+                let GetPreview { thread, blob } = parse(body)?;
+                self.handle_picture(thread, blob)
+            }
+            GetFile::NAME => folder::passes(&parse::<GetFile>(body)?.link).ok_or_else(unavailable),
+            _ => Err(unavailable()),
+        }
     }
 
     fn follow(&self) -> UnboundedReceiver<Told> {

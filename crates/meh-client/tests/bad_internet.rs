@@ -7,8 +7,10 @@ use axum::{
 };
 use meh_client::{
     board::{Board, Notice, Stores},
+    copies::{Copies, Mark, Now, Which},
     files::Linked,
     link::{Following, Link, Told},
+    local::LocalStore,
     saving::{To, Went},
 };
 use meh_link::{
@@ -21,13 +23,14 @@ use meh_link::{
         updates::{OfferBuilds, Offered, UpdateDevices},
     },
     client::{Client, ClientError, Paired},
+    icons::sum_of,
     keys::DeviceKey,
     listen::encrypt,
     pairing::{Bytes, DeviceKind},
     shared::Device,
     tls::GatewayCertificate,
 };
-use meh_proto::id::{DeviceId, ThreadId};
+use meh_proto::id::{BlobId, DeviceId, ThreadId};
 use meh_testing::{pretend_it_takes, quickly};
 use serde_json::Value;
 use std::{
@@ -66,6 +69,7 @@ struct Sent {
     asked: Vec<(u64, String)>,
     then: Option<(Vec<u8>, String)>,
     is_off: bool,
+    is_off_after: Option<usize>,
 }
 
 struct Gateway {
@@ -130,7 +134,10 @@ async fn file(State(seen): State<Arc<Seen>>, Query(asked): Query<Value>) -> Resp
     let from: u64 = asked["from"].as_str().unwrap().parse().unwrap();
     let mark = asked["mark"].as_str().unwrap_or_default().to_owned();
     file.asked.push((from, mark.clone()));
-    if file.is_off {
+    let is_off = file
+        .is_off_after
+        .is_some_and(|most| file.asked.len() > most);
+    if file.is_off || is_off {
         let problem = Problem {
             error: "gpu-01 is offline".into(),
             code: Some(ErrorCode::Offline),
@@ -146,6 +153,7 @@ async fn file(State(seen): State<Arc<Seen>>, Query(asked): Query<Value>) -> Resp
         size,
         mark: file.mark.clone(),
         from,
+        is_original: false,
     };
     let rest = &file.bytes[from as usize..];
     let some = rest[..rest.len().min(file.at_a_time)].to_vec();
@@ -221,6 +229,7 @@ impl Gateway {
             .route("/work", post(work).get(work))
             .route("/v2/threads/{thread}/pinned", put(pinned))
             .route("/v2/threads/{thread}/file", get(file))
+            .route("/v2/threads/{thread}/blobs/{blob}", get(file))
             .route("/v2/builds", post(wants_nothing))
             .route("/v2/updates", post(updates))
             .fallback(unknown)
@@ -722,6 +731,103 @@ async fn a_file_that_cant_come_or_isnt_wanted_leaves_nothing() {
         let why = ends(link.save(linked, to())).await.unwrap_err();
         assert_eq!(why.to_string(), "gpu-01 is offline");
         assert!(all_in(&folder).is_empty());
+    })
+    .await;
+}
+
+async fn sends_a_picture() -> (Gateway, Which) {
+    let (gateway, linked) = sends(400_000).await;
+    let mark = {
+        let mut file = gateway.seen.file.lock().unwrap();
+        file.mark = sum_of(&file.bytes);
+        file.mark.clone()
+    };
+    let which = Which {
+        thread: linked.thread,
+        blob: BlobId::made_at(1),
+        mark: Mark::read(&mark),
+    };
+    (gateway, which)
+}
+
+#[tokio::test]
+async fn a_picture_two_places_want_comes_once_and_goes_on_where_it_stopped() {
+    quickly(async {
+        let (gateway, which) = sends_a_picture().await;
+        let link = gateway.link(&[&gateway.address]);
+        let copies = Copies::on(&LocalStore::memory());
+        let both = tokio::join!(
+            copies.hold(&link, which).whole(),
+            copies.hold(&link, which).whole()
+        );
+        let (bytes, mark) = {
+            let file = gateway.seen.file.lock().unwrap();
+            (file.bytes.clone(), file.mark.clone())
+        };
+        assert!(both.0.unwrap().bytes == bytes);
+        assert!(both.1.unwrap().bytes == bytes);
+        let went_on = [(0, String::new()), (400_000, mark.clone()), (800_000, mark)];
+        assert_eq!(gateway.seen.file.lock().unwrap().asked, went_on);
+        let again = copies.hold(&link, which).whole().await.unwrap();
+        assert!(again.bytes == bytes);
+        let asked = gateway.seen.file.lock().unwrap().asked.len();
+        assert_eq!(asked, 3, "it's kept");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_picture_you_left_goes_on_when_youre_back() {
+    quickly(async {
+        let (gateway, which) = sends_a_picture().await;
+        gateway.seen.file.lock().unwrap().is_off_after = Some(1);
+        let link = gateway.link(&[&gateway.address]);
+        let copies = Copies::on(&LocalStore::memory());
+        let mut held = copies.hold(&link, which);
+        let has_some = |now: &Now| matches!(now, Now::Comes { bytes: 400_000, .. });
+        drop(held.now.wait_for(has_some).await.unwrap());
+        meh_testing::until(
+            async || gateway.seen.file.lock().unwrap().asked.len(),
+            |asked| *asked > 1,
+        )
+        .await;
+        drop(held);
+
+        let mark = {
+            let mut file = gateway.seen.file.lock().unwrap();
+            file.is_off_after = None;
+            file.asked.clear();
+            file.mark.clone()
+        };
+        let whole = copies.hold(&link, which).whole().await.unwrap();
+        let file = gateway.seen.file.lock().unwrap();
+        assert!(whole.bytes == file.bytes);
+        assert_eq!(file.asked, [(400_000, mark.clone()), (800_000, mark)]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_picture_thats_not_the_one_in_the_message_is_never_shown() {
+    quickly(async {
+        let (gateway, which) = sends_a_picture().await;
+        let right = {
+            let mut file = gateway.seen.file.lock().unwrap();
+            let wrong = vec![7; 1_000_000];
+            let mark = sum_of(&wrong);
+            let right = std::mem::replace(&mut file.bytes, wrong);
+            (right, std::mem::replace(&mut file.mark, mark))
+        };
+        let link = gateway.link(&[&gateway.address]);
+        let copies = Copies::on(&LocalStore::memory());
+        let why = copies.hold(&link, which).whole().await.unwrap_err();
+        assert!(matches!(why, ClientError::Unreadable(_)), "{why:?}");
+        {
+            let mut file = gateway.seen.file.lock().unwrap();
+            (file.bytes, file.mark) = right.clone();
+        }
+        let whole = copies.holds_again(&link, which).whole().await.unwrap();
+        assert!(whole.bytes == right.0);
     })
     .await;
 }

@@ -2,7 +2,7 @@ use crate::{fence, hub::Hub, names::InPage, web::Web};
 use gpui_kit::*;
 use meh_client::{
     board::Board,
-    conversation::{Around, Conversation, NotShown, Own, Serves, View, Wants},
+    conversation::{Around, Conversation, Own, Serves, View, Wants},
     copies::Copies,
     said::Place,
     tells::{Host, Platform},
@@ -234,12 +234,8 @@ fn answer(
     response.body(body).unwrap_or_default()
 }
 
-fn missing() -> Response<Cow<'static, [u8]>> {
-    answer(404, "text/plain", None, Cow::Borrowed(b"Not here."))
-}
-
-fn cleared() -> Response<Cow<'static, [u8]>> {
-    answer(410, "text/plain", None, Cow::Borrowed(b"Cleared."))
+fn missing(status: u16) -> Response<Cow<'static, [u8]>> {
+    answer(status, "text/plain", None, Cow::Borrowed(b"Not here."))
 }
 
 fn blob_answer(mime: &str, bytes: Vec<u8>) -> Response<Cow<'static, [u8]>> {
@@ -258,14 +254,10 @@ fn serve_page(serves: Serves) -> Serve {
                 Cow::Borrowed(meh_pages::CONVERSATION.as_bytes()),
             ));
         }
-        let Some(blob) = path.strip_prefix("/blob/") else {
-            return responder.respond(missing());
-        };
-        serves.blob(blob, |found| {
+        serves.picture(path, |found| {
             responder.respond(match found {
                 Ok((mime, bytes)) => blob_answer(&mime, bytes),
-                Err(NotShown::Cleared) => cleared(),
-                Err(NotShown::NotNow(_)) => missing(),
+                Err(not_shown) => missing(not_shown.status()),
             });
         });
     })
@@ -279,7 +271,7 @@ fn serve_frame(serves: Serves) -> Serve {
                     let (policy, html) = (Some(page.policy), page.html.into());
                     answer(200, "text/html; charset=utf-8", policy, html)
                 }
-                Err(_) => missing(),
+                Err(_) => missing(404),
             });
         });
     })

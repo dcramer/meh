@@ -1,34 +1,44 @@
 use crate::{
     link::{Asked, Link},
     local::{
-        LocalStore, LogOf, Logged, Packed,
-        collections::{Conversations, Icons, Picture, Pictures},
+        Items, LocalStore, LogOf, Logged, Packed,
+        collections::{Conversations, Icons, Picture, Pictures, Previews},
     },
 };
 use meh_link::{
     api::{
         Index, Listed, TurnPage,
-        threads::{GetBlob, ListTurns},
+        threads::{GetPreview, ListTurns},
     },
     client::ClientError,
     icons::sum_of,
 };
 use meh_proto::{
+    content::Data,
     event::Event,
-    id::{BlobId, ThreadId},
+    id::ThreadId,
     outline::Turn,
     thread::{ApplyError, Summary},
 };
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{BTreeSet, HashMap, VecDeque},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
+use tokio::sync::Semaphore;
+
+mod originals;
+
+use originals::Originals;
+pub use originals::{Holds, Mark, Now, Which};
 
 const AT_ONCE: usize = 2;
 const NEWEST_TURNS: usize = 5;
 pub const TURNS_AT_FIRST: usize = 30;
 pub const OLDER_TURNS: usize = 100;
 const EARLY: usize = 200;
+const PREVIEWS_AT_ONCE: usize = 6;
+const THREADS_WITH_PREVIEWS: usize = 20;
+const PREVIEWS_OF_EACH: usize = 8;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Copy {
@@ -55,11 +65,37 @@ fn newest(thread: ThreadId, limit: usize) -> ListTurns {
     }
 }
 
-async fn picture(link: Link, thread: ThreadId, blob: BlobId) -> Result<Picture, ClientError> {
-    let file = link.file(GetBlob { thread, blob }).await?;
-    Ok(Picture {
-        mime: file.mime,
-        bytes: file.bytes.0,
+struct Came {
+    picture: Picture,
+    is_original: bool,
+}
+
+async fn preview(link: &Link, which: Which) -> Result<Came, ClientError> {
+    let Which { thread, blob, .. } = which;
+    let mut coming = link.passed(&GetPreview { thread, blob }).await?;
+    let about = coming.about().clone();
+    let mut bytes = vec![];
+    while (bytes.len() as u64) < about.size {
+        bytes.extend(coming.more().await?.ok_or(ClientError::Lost)?);
+    }
+    let mime = about.mime;
+    Ok(Came {
+        picture: Picture { mime, bytes },
+        is_original: about.is_original,
+    })
+}
+
+fn pictures_in(events: &[Event], thread: ThreadId) -> impl Iterator<Item = Which> {
+    let blocks = events.iter().rev().flat_map(|event| event.kind.content());
+    blocks.filter_map(move |block| {
+        let (_, Data::Blob { id, .. }, looks) = block.picture()? else {
+            return None;
+        };
+        Some(Which {
+            thread,
+            blob: *id,
+            mark: looks.mark.as_deref().and_then(Mark::read),
+        })
     })
 }
 
@@ -231,26 +267,78 @@ impl Drop for Saves {
     }
 }
 
+pub struct Stores {
+    previews: Items<Previews>,
+    pictures: Items<Pictures>,
+}
+
+impl Stores {
+    fn of(local: &LocalStore) -> Self {
+        Self {
+            previews: local.items(),
+            pictures: local.items(),
+        }
+    }
+
+    fn preview(&self, key: &(ThreadId, String)) -> Option<Picture> {
+        self.previews.get(key)
+    }
+
+    fn original(&self, which: Which) -> Option<Picture> {
+        let key = which.key();
+        let is_whole = |mark: Mark| {
+            let preview = self.previews.get(&key)?;
+            mark.is_of(&preview.bytes).then_some(preview)
+        };
+        self.pictures
+            .get(&key)
+            .or_else(|| which.mark.and_then(is_whole))
+    }
+
+    fn keeps(&self, which: Which, came: &Came) {
+        let key = which.key();
+        self.previews.put(&key, came.picture.clone());
+        let is_it = |mark: Mark| mark.is_of(&came.picture.bytes);
+        if came.is_original && which.mark.is_none_or(is_it) {
+            self.pictures.put(&key, came.picture.clone());
+        }
+    }
+}
+
 struct Kept {
     local: LocalStore,
+    originals: Originals,
     early: usize,
     round: u64,
     open: Vec<ThreadId>,
     asked: HashMap<ThreadId, u64>,
     next: VecDeque<ThreadId>,
     asking: usize,
+    brings_previews: bool,
+    likeliest: Vec<ThreadId>,
+    pictures: VecDeque<Which>,
 }
 
 #[derive(Clone)]
-pub struct Copies(Arc<Mutex<Kept>>);
+pub struct Copies {
+    kept: Arc<Mutex<Kept>>,
+    asks_previews: Arc<Semaphore>,
+    asks_ahead: Arc<Semaphore>,
+}
 
 impl Copies {
     pub fn on(local: &LocalStore) -> Self {
-        Self::ahead(local, EARLY)
+        let copies = Self::ahead(local, EARLY);
+        copies.lock().brings_previews = true;
+        copies
     }
 
     pub fn ahead(local: &LocalStore, early: usize) -> Self {
-        Self(Arc::new(Mutex::new(Kept::on(local, early))))
+        Self {
+            kept: Arc::new(Mutex::new(Kept::on(local, early))),
+            asks_previews: Arc::new(Semaphore::new(PREVIEWS_AT_ONCE)),
+            asks_ahead: Arc::new(Semaphore::new(1)),
+        }
     }
 
     pub fn moves_to(&self, local: &LocalStore) {
@@ -260,7 +348,7 @@ impl Copies {
     }
 
     fn lock(&self) -> MutexGuard<'_, Kept> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     #[cfg(test)]
@@ -289,16 +377,70 @@ impl Copies {
         saves.closes(Some(copy));
     }
 
-    pub fn blob(&self, link: &Link, thread: ThreadId, blob: BlobId) -> Asked<Picture> {
-        let (pictures, asks) = (self.local().items::<Pictures>(), link.clone());
+    pub fn hold(&self, link: &Link, which: Which) -> Holds {
+        let kept = self.lock();
+        let folder = kept.local.folder_for_parts();
+        kept.originals
+            .hold(link, which, Stores::of(&kept.local), folder)
+    }
+
+    pub fn holds_again(&self, link: &Link, which: Which) -> Holds {
+        self.lock().originals.again(&which.key());
+        self.hold(link, which)
+    }
+
+    pub fn original(&self, link: &Link, which: Which) -> Asked<Picture> {
+        link.run(self.hold(link, which).whole())
+    }
+
+    fn is_here(&self, which: Which) -> Option<Picture> {
+        let (stores, originals) = {
+            let kept = self.lock();
+            (Stores::of(&kept.local), kept.originals.clone())
+        };
+        let key = which.key();
+        let here = || originals.here(&key).map(|its| (*its).clone());
+        stores
+            .preview(&key)
+            .or_else(here)
+            .or_else(|| stores.pictures.get(&key))
+    }
+
+    pub fn preview(&self, link: &Link, which: Which) -> Asked<Picture> {
+        let (copies, asks) = (self.clone(), link.clone());
+        let stores = Stores::of(&self.local());
         link.run(async move {
-            if let Some(kept) = pictures.get(&(thread, blob)) {
-                return Ok(kept);
+            if let Some(here) = copies.is_here(which) {
+                return Ok(here);
             }
-            let came = picture(asks, thread, blob).await?;
-            pictures.put(&(thread, blob), came.clone());
-            Ok(came)
+            copies.brings_preview(&asks, which, &stores).await
         })
+    }
+
+    async fn brings_preview(
+        &self,
+        link: &Link,
+        which: Which,
+        stores: &Stores,
+    ) -> Result<Picture, ClientError> {
+        let _turn = self.asks_previews.acquire().await;
+        let came = preview(link, which).await?;
+        stores.keeps(which, &came);
+        Ok(came.picture)
+    }
+
+    pub fn has_sent(&self, thread: ThreadId, mark: Mark, picture: Picture) {
+        let key = (thread, mark.to_string());
+        self.local().items::<Pictures>().put(&key, picture);
+    }
+
+    pub fn pictures_here(&self, thread: ThreadId) -> BTreeSet<String> {
+        let local = self.local();
+        let previews = local.items::<Previews>().names(thread);
+        previews
+            .into_iter()
+            .chain(local.items::<Pictures>().names(thread))
+            .collect()
     }
 
     pub fn icon(&self, link: &Link, sum: String) -> Asked<Vec<u8>> {
@@ -336,6 +478,12 @@ impl Copies {
                 while let Some((thread, log)) = copies.next(round) {
                     copies.bring(&asks, thread, log).await;
                 }
+                let _turn = copies.asks_ahead.acquire().await;
+                while let Some((which, stores)) = copies.next_picture(round) {
+                    if copies.is_here(which).is_none() {
+                        let _ = copies.brings_preview(&asks, which, &stores).await;
+                    }
+                }
             });
         }
     }
@@ -367,8 +515,16 @@ impl Copies {
         next.map(|thread| (thread, kept.local.log()))
     }
 
+    fn next_picture(&self, round: u64) -> Option<(Which, Stores)> {
+        let mut kept = self.lock();
+        let is_last = kept.round == round && kept.asking == 0;
+        let next = is_last.then(|| kept.pictures.pop_front()).flatten()?;
+        Some((next, Stores::of(&kept.local)))
+    }
+
     fn came(&self, thread: ThreadId, log: &LogOf<Conversations>, copy: Copy) {
         if !copy.events.is_empty() {
+            self.lock().wants_previews(thread, &copy.events);
             log.replace(thread, copy.seq(), copy.into());
         }
     }
@@ -384,20 +540,35 @@ impl Kept {
     fn on(local: &LocalStore, early: usize) -> Self {
         Self {
             local: local.clone(),
+            originals: Originals::default(),
             early,
             round: 0,
             open: vec![],
             asked: HashMap::new(),
             next: VecDeque::new(),
             asking: 0,
+            brings_previews: false,
+            likeliest: vec![],
+            pictures: VecDeque::new(),
         }
     }
 
     fn leaves(&mut self) {
+        self.originals = Originals::default();
         self.round += 1;
         self.asking = 0;
         self.asked.clear();
         self.next.clear();
+        self.likeliest.clear();
+        self.pictures.clear();
+    }
+
+    fn wants_previews(&mut self, thread: ThreadId, events: &[Event]) {
+        if self.brings_previews && self.likeliest.contains(&thread) {
+            self.pictures.retain(|which| which.thread != thread);
+            let newest = pictures_in(events, thread).take(PREVIEWS_OF_EACH);
+            self.pictures.extend(newest);
+        }
     }
 
     fn drop_deleted(&mut self, index: &Index) {
@@ -418,6 +589,8 @@ impl Kept {
             .collect();
         threads.sort_by_key(|(_, listed)| std::cmp::Reverse(likely(listed)));
         threads.truncate(self.early);
+        let likeliest = threads.iter().take(THREADS_WITH_PREVIEWS);
+        self.likeliest = likeliest.map(|(thread, _)| **thread).collect();
         let cursors = self.local.log::<Conversations>().cursors();
         threads.retain(|(thread, listed)| {
             self.is_behind(**thread, cursors.get(thread).copied(), listed)
@@ -452,7 +625,6 @@ mod tests {
         outline::Skipped,
     };
     use meh_testing::Pretend as _;
-    use std::collections::BTreeSet;
 
     fn note(seq: u64) -> Event {
         let text = seq.to_string();
@@ -666,6 +838,49 @@ mod tests {
             assert_eq!(copies.lock().asking, 1, "it doesn't count anymore");
             assert!(copies.next(now).is_some());
         }
+    }
+
+    fn small(mark: Option<Mark>) -> (Which, Came) {
+        let which = Which {
+            thread: thread(1),
+            blob: meh_proto::id::BlobId::made_at(1),
+            mark,
+        };
+        let came = Came {
+            picture: Picture {
+                mime: "image/png".into(),
+                bytes: b"small".into(),
+            },
+            is_original: true,
+        };
+        (which, came)
+    }
+
+    #[test]
+    fn a_small_picture_that_came_as_its_preview_isnt_fetched_again_when_its_opened() {
+        for (mark, is_here) in [
+            (None, true),
+            (Mark::read(&sum_of(b"small")), true),
+            (Mark::read(&sum_of(b"a large one")), false),
+        ] {
+            let stores = Stores::of(&LocalStore::memory());
+            let (which, came) = small(mark);
+            stores.keeps(which, &came);
+            assert_eq!(stores.original(which), is_here.then_some(came.picture));
+        }
+    }
+
+    #[test]
+    fn a_picture_that_comes_after_its_gateway_was_left_isnt_kept() {
+        let copies = Copies::default();
+        let stores = Stores::of(&copies.local());
+        let before = copies.lock().originals.clone();
+        copies.local().clear();
+        copies.forget();
+        let (which, came) = small(None);
+        stores.keeps(which, &came);
+        assert_eq!(copies.is_here(which), None);
+        assert!(!copies.lock().originals.is_same(&before));
     }
 
     #[test]

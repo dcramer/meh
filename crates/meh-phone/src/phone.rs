@@ -1,5 +1,6 @@
 use crate::{
     folded::{self, Folded},
+    handed::{AllHanded, Handed},
     keys::{self, Keys},
     load,
     lock::{self, Choice, Lock, Moment},
@@ -32,7 +33,7 @@ use meh_client::{
     board::{Board, Changed, Happened, Notice, Problem, Stores},
     compose,
     connectors::ToReview,
-    conversation::{Around, Came, Conversation, NotShown, Own, View, Waiting, Wants},
+    conversation::{Around, Came, Conversation, Own, View, Waiting, Wants},
     copies::Copies,
     door::Door,
     drafts::{self, Arrived, Brings, Of, Written, Wrote},
@@ -238,8 +239,8 @@ enum Ask {
         question: Option<QuestionId>,
         text: String,
     },
-    Blob {
-        blob: String,
+    Served {
+        path: String,
     },
     Frame {
         path: String,
@@ -473,7 +474,7 @@ impl Ask {
             | Self::Unwatch { .. } => WhileLocked::Works,
             Self::PageSaid { said } if said::decides(said) => WhileLocked::IsRefused,
             Self::PageSaid { .. }
-            | Self::Blob { .. }
+            | Self::Served { .. }
             | Self::Frame { .. }
             | Self::Open { .. }
             | Self::OpenLink { .. }
@@ -597,6 +598,7 @@ impl Phone {
         let stores = stores_in(&home)?;
         let copies = Copies::ahead(&stores.local, EARLY);
         let savings = Savings::new(&home);
+        let handed = AllHanded::new(&home);
         let fence = Arc::new(Mutex::new(Fence::raise()));
         let glass = Arc::<Mutex<Glass>>::default();
         let (board, happened) = Board::new(stores);
@@ -648,6 +650,7 @@ impl Phone {
             in_browser: None,
             agent_sign_in: None,
             savings,
+            handed,
         };
         network
             .handle()
@@ -818,6 +821,7 @@ struct Actor {
     in_browser: Option<shared::Whose>,
     agent_sign_in: Option<AgentSignIn>,
     savings: Savings,
+    handed: AllHanded,
 }
 
 async fn locks(after: Option<Duration>) {
@@ -887,24 +891,29 @@ fn answer_to(id: Option<u64>, answer: Result<Value, String>) -> Value {
     }
 }
 
-fn copied(block: &Block, bytes: Vec<u8>) -> Value {
-    match blocks::clip(block, bytes) {
+fn copied(_: ThreadId, block: &Block, bytes: Vec<u8>, handed: &Handed) -> io::Result<Value> {
+    Ok(match blocks::clip(block, bytes) {
         Clip::Picture { mime, bytes } => {
-            json!({"heard": "copy", "mime": mime, "bytes": STANDARD.encode(bytes)})
+            json!({"heard": "copy", "mime": mime, "picture": handed.over(&bytes)?})
         }
         Clip::Text(text) => json!({"heard": "copy", "text": text}),
-    }
+    })
 }
 
-fn attachment_panel(thread: ThreadId, block: &Block, bytes: Vec<u8>) -> Value {
+fn attachment_panel(
+    thread: ThreadId,
+    block: &Block,
+    bytes: Vec<u8>,
+    handed: &Handed,
+) -> io::Result<Value> {
     let name = frames::file_name(block);
-    match blocks::clip(block, bytes) {
+    Ok(match blocks::clip(block, bytes) {
         Clip::Picture { mime, bytes } => json!({
             "heard": "open_panel",
             "thread": thread,
             "panel": "attachment",
             "title": name,
-            "image": STANDARD.encode(bytes),
+            "picture": handed.over(&bytes)?,
             "mime": mime,
         }),
         Clip::Text(text) => json!({
@@ -919,7 +928,7 @@ fn attachment_panel(thread: ThreadId, block: &Block, bytes: Vec<u8>) -> Value {
                 saves: false,
             },
         }),
-    }
+    })
 }
 
 impl Actor {
@@ -1445,6 +1454,7 @@ impl Actor {
         self.models = Models::default();
         self.looking = Looking::default();
         self.copies.forget();
+        self.handed.forgets();
         self.outside.clear();
         (self.signs_in_to, self.in_browser) = (None, None);
         self.agent_sign_in = None;
@@ -1629,6 +1639,8 @@ impl Actor {
             Told::Refused(why) => {
                 self.forgets_older_drafts();
                 self.board.was_refused();
+                self.copies.forget();
+                self.handed.forgets();
                 self.panel = Panel::default();
                 self.tell_drafts();
                 self.set_standing(Standing::Removed(why));
@@ -1637,6 +1649,7 @@ impl Actor {
             Told::Suspended(_) => {
                 self.board.forgets_what_it_knew();
                 self.copies.forget();
+                self.handed.forgets();
                 self.set_standing(Standing::Suspended);
             }
             Told::TooOld => self.set_standing(Standing::TooOld),
@@ -2217,7 +2230,7 @@ impl Actor {
                 question,
                 text,
             }),
-            Ask::Blob { blob } => self.blob(id, &blob),
+            Ask::Served { path } => self.serves(id, &path),
             Ask::Frame { path } => self.frame(id, &path),
             Ask::Jump { typed } => {
                 self.jump(&link, typed);
@@ -2526,6 +2539,7 @@ impl Actor {
             Ask::Picture { thread, path } => {
                 let mime = files::picture(&path);
                 let (turns, done) = (self.panel.takes_turns(), self.done.clone());
+                let handed = self.handed.to_a_panel.clone();
                 self.asking(id, async move {
                     let _turn = turns.acquire_owned().await;
                     let linked = Linked { thread, path };
@@ -2534,7 +2548,10 @@ impl Actor {
                         let _ = done.send(Done::PictureFailed(thread, linked.path));
                     }
                     let (_, bytes) = whole?;
-                    Ok(json!({"image": STANDARD.encode(bytes), "mime": mime}))
+                    let picture = meh_telemetry::blocking(move || handed.over(&bytes)).await;
+                    let picture = picture.map_err(io::Error::other).flatten();
+                    let picture = picture.map_err(|it| ClientError::GaveUp(it.to_string()))?;
+                    Ok(json!({"picture": picture, "mime": mime}))
                 });
             }
             Ask::SaveFile { thread, path } => {
@@ -2617,15 +2634,24 @@ impl Actor {
         });
     }
 
-    fn blob(&self, id: Option<u64>, blob: &str) {
-        let ear = self.ear.clone();
-        self.page.serves().blob(blob, move |found| {
-            let blob = match found {
-                Ok((mime, bytes)) => Ok(json!({"mime": mime, "bytes": STANDARD.encode(bytes)})),
-                Err(NotShown::Cleared) => Ok(json!({"is_cleared": true})),
-                Err(NotShown::NotNow(why)) => Err(why),
-            };
-            ear(answer_to(id, blob).to_string());
+    fn serves(&self, id: Option<u64>, path: &str) {
+        let (ear, handed, runtime) = (
+            self.ear.clone(),
+            self.handed.to_read_once.clone(),
+            self.runtime.clone(),
+        );
+        self.page.serves().picture(path, move |found| {
+            let _here = runtime.enter();
+            meh_telemetry::blocking(move || {
+                let served = match found {
+                    Ok((mime, bytes)) => match handed.over(&bytes) {
+                        Ok(picture) => Ok(json!({"mime": mime, "picture": picture})),
+                        Err(error) => Err(error.to_string()),
+                    },
+                    Err(not_shown) => Ok(json!({"status": not_shown.status()})),
+                };
+                ear(answer_to(id, served).to_string());
+            });
         });
     }
 
@@ -2681,7 +2707,8 @@ impl Actor {
                     .split_once('/')
                     .and_then(|(seq, index)| seq.parse().ok().zip(index.parse().ok()));
                 if let Some((seq, index)) = at {
-                    self.open_attachment(thread, BlockRef { seq, index });
+                    let block = BlockRef { seq, index };
+                    self.with_block(block, &self.handed.to_a_panel, attachment_panel);
                 }
             }
             Wants::Screen(ScreenRef { by, id }) => {
@@ -2707,7 +2734,9 @@ impl Actor {
                 self.says_trouble("Change it on your computer, under Settings, then Devices");
             }
             Wants::Copy(text) => self.tell(json!({"heard": "copy", "text": text})),
-            Wants::CopyBlock(block) => self.with_block(block, copied),
+            Wants::CopyBlock(block) => {
+                self.with_block(block, &self.handed.to_read_once, copied);
+            }
             Wants::SaveBlock(block) => self.save_block(block),
             Wants::Queues { goes } => self.tell(json!({"heard": "queues", "on": goes})),
             Wants::Place(_)
@@ -2728,17 +2757,25 @@ impl Actor {
         self.tell(json!({"heard": "trouble", "text": words}));
     }
 
-    fn with_block(&self, at: BlockRef, then: fn(&Block, Vec<u8>) -> Value) {
-        let Some((block, asked)) = self.page.bytes(at) else {
+    fn with_block(
+        &self,
+        at: BlockRef,
+        handed: &Handed,
+        then: fn(ThreadId, &Block, Vec<u8>, &Handed) -> io::Result<Value>,
+    ) {
+        let Some(((block, asked), thread)) = self.page.bytes(at).zip(self.page.thread()) else {
             return;
         };
-        let ear = self.ear.clone();
+        let (ear, handed) = (self.ear.clone(), handed.clone());
         self.runtime.spawn(async move {
-            let said = match asked.await {
-                Ok(bytes) => then(&block, bytes),
-                Err(error) => json!({"heard": "trouble", "text": words(&error)}),
-            };
-            ear(said.to_string());
+            let bytes = asked.await;
+            meh_telemetry::blocking(move || {
+                let said = bytes.map_err(|error| words(&error)).and_then(|bytes| {
+                    then(thread, &block, bytes, &handed).map_err(|error| error.to_string())
+                });
+                let trouble = |text| json!({"heard": "trouble", "text": text});
+                ear(said.unwrap_or_else(trouble).to_string());
+            });
         });
     }
 
@@ -2846,20 +2883,6 @@ impl Actor {
         for save in self.savings.hands_over() {
             self.tell(save);
         }
-    }
-
-    fn open_attachment(&self, thread: ThreadId, at: BlockRef) {
-        let Some((block, asked)) = self.page.bytes(at) else {
-            return;
-        };
-        let ear = self.ear.clone();
-        self.runtime.spawn(async move {
-            let said = match asked.await {
-                Ok(bytes) => attachment_panel(thread, &block, bytes),
-                Err(error) => json!({"heard": "trouble", "text": words(&error)}),
-            };
-            ear(said.to_string());
-        });
     }
 
     fn unsent_changed(&mut self, changed: Changed) {
@@ -3276,6 +3299,7 @@ mod tests {
             told_lock: None,
             asked_while_locked: Vec::new(),
             answered_early: Vec::new(),
+            handed: AllHanded::new(&home),
             home: home.clone(),
             mock: None,
             ear: ear.clone(),
@@ -3536,7 +3560,7 @@ mod tests {
     fn what_waits_for_you_is_answered_if_the_phone_leaves_its_gateway_first() {
         let (mut bench, thread, _) = locked();
         bench.ask(json!({"ask": "open", "thread": thread}));
-        bench.ask(json!({"ask": "blob", "blob": "nothing"}));
+        bench.ask(json!({"ask": "served", "path": "/nothing"}));
         assert!(bench.heard().is_empty());
         bench.actor.finished(Done::Forgot(None));
         let heard = bench.heard().into_iter();
@@ -3626,7 +3650,7 @@ mod tests {
             json!({"ask": "finish_chat_gpt_sign_in", "device": on, "back": "?code=1"}),
             json!({"ask": "picture", "thread": thread, "path": "a.png"}),
             json!({"ask": "frame", "path": "/nothing"}),
-            json!({"ask": "blob", "blob": "nothing"}),
+            json!({"ask": "served", "path": "/nothing"}),
         ];
         for ask in &asks {
             bench.ask(ask.clone());
@@ -4432,8 +4456,11 @@ mod tests {
         };
         let text = json!({"heard": "copy", "text": "cargo test"});
         assert_eq!(does("copyBlock", 0), text);
-        let picture = json!({"heard": "copy", "mime": "image/png", "bytes": "aGk="});
-        assert_eq!(does("copyBlock", 1), picture);
+        let mut picture = does("copyBlock", 1);
+        let path = picture["picture"].take();
+        let is_it = json!({"heard": "copy", "mime": "image/png", "picture": null});
+        assert_eq!(picture, is_it);
+        assert_eq!(std::fs::read(path.as_str().unwrap()).unwrap(), b"hi");
     }
 
     #[test]
@@ -4473,7 +4500,7 @@ mod tests {
         assert_eq!(looks("banner.jpg")["view"], "picture");
         let shown = &asks(5, "picture", "banner.jpg")["ok"];
         assert_eq!(shown["mime"], "image/jpeg");
-        assert!(shown["image"].is_string());
+        assert!(Path::new(shown["picture"].as_str().unwrap()).exists());
 
         assert_eq!(asks(6, "save_file", "banner.jpg")["ok"], Value::Null);
         let save = trial.hear("save");

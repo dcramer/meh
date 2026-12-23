@@ -12,6 +12,7 @@ await mkdir(folder, { recursive: true });
 
 const unfold = `document.querySelectorAll(".fold .act:enabled").forEach((b) => b.click());`;
 const openAll = `${unfold} ${atRest} document.querySelectorAll(".log .step-line:enabled").forEach((b) => b.click());`;
+const OPENS_ONE = `window.brings = () => {}; document.querySelector(".tile").click(); ${atRest} const { blob } = posted.findLast((said) => said.call === "bringPicture");`;
 const OFF = `meh.hear({ tell: "computer", name: "atlas", isOffline: true });`;
 const ON_ATLAS = `meh.hear({ tell: "computer", name: "atlas", isOffline: false });`;
 const TYPED = `${ON_ATLAS} const typed = document.querySelector(".secret input"); typed.value = "not-a-real-key-0000"; typed.dispatchEvent(new Event("input"));`;
@@ -168,6 +169,9 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "offline", scene: "offline", height: 900, do: OFF },
   { name: "offline-open", scene: "offline", height: 1000, do: `${OFF} window.steps = {}; ${openAll}` },
   { name: "offline-several", scene: "severalOffline", height: 560, do: OFF },
+  { name: "no-preview", scene: "noPreview", height: 560 },
+  { name: "viewer-coming", scene: "noPreview", height: 760, do: `${OPENS_ONE} meh.hear({ tell: "picture", blob, comes: { is: "coming", part: 1 / 3, words: "6 of 18 MB" } })` },
+  { name: "viewer-stalled", scene: "noPreview", height: 760, do: `${OPENS_ONE} meh.hear({ tell: "picture", blob, comes: { is: "stalled", part: 1 / 3, words: "6 of 18 MB" } })` },
   { name: "viewer", scene: "gallery", height: 760, do: `document.querySelectorAll(".several .tile")[1].click()` },
   { name: "viewer-alone", scene: "gallery", height: 760, do: `document.querySelector(".one .tile").click()` },
   { name: "viewer-many", scene: "gallery", height: 760, do: `[...document.querySelectorAll(".tile")].at(-1).click()` },

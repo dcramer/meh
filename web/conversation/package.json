@@ -21,6 +21,7 @@
     "@types/three": "^0.187.0",
     "esbuild": "^0.28.2",
     "three": "^0.187.0",
+    "thumbhash": "^0.1.1",
     "typescript": "^7.1.2"
   }
 }

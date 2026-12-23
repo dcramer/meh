@@ -312,7 +312,7 @@ test("what arrives as the window changes size is shown", async () => {
 test("five hundred messages stay smooth", async (t) => {
   const open = async () => {
     const { tab, scene } = await host.open("long");
-    const load = await tab.run<number>(`const a = performance.now(); meh.hear({ tell: "load", thread: ${JSON.stringify(scene.thread)}, summary: ${JSON.stringify(scene.summary)}, events: ${JSON.stringify(scene.events)}, place: null, sending: [] }); document.body.offsetHeight; return performance.now() - a`);
+    const load = await tab.run<number>(`const a = performance.now(); meh.hear({ tell: "load", thread: ${JSON.stringify(scene.thread)}, summary: ${JSON.stringify(scene.summary)}, events: ${JSON.stringify(scene.events)}, place: null, sending: [], picturesHere: [] }); document.body.offsetHeight; return performance.now() - a`);
     return { tab, load };
   };
   const { tab, load } = await open();
@@ -573,7 +573,7 @@ test("a picture that can't be had says so", async () => {
   const seq = scene.summary.seq + 1;
   const image = { type: "image", mime: "image/png", data: { blob: { id: "gone", bytes: 9 } } };
   await append(tab, { seq, at_ms: NOW, kind: "shown", by: "show", content: [image] }, { ...scene.summary, seq });
-  await tab.until("return [...document.querySelectorAll('.tile .not-now')].some((n) => n.textContent.startsWith(\"Couldn't load this\"))");
+  await tab.until("return [...document.querySelectorAll('.gallery figcaption')].some((n) => n.textContent.startsWith(\"Couldn't load this\"))");
 });
 
 test("a file that isn't text can be saved but not copied", async () => {
@@ -676,7 +676,7 @@ test("a thread opens where you left it, or at the end if that's gone", async () 
   const place = await tab.run<{ key: string; offset: number }>("return posted.findLast((m) => m.call === 'place').place");
   assert.ok(place.offset < 900, `it remembers something ${place.offset} down a window of 900`);
   const box = "document.querySelector('.scroll')";
-  const load = (at: object | null) => tab.run(`meh.hear({ tell: "load", thread: ${JSON.stringify(scene.thread)}, summary: ${JSON.stringify(scene.summary)}, events: ${JSON.stringify(scene.events)}, place: ${JSON.stringify(at)}, sending: [] })`);
+  const load = (at: object | null) => tab.run(`meh.hear({ tell: "load", thread: ${JSON.stringify(scene.thread)}, summary: ${JSON.stringify(scene.summary)}, events: ${JSON.stringify(scene.events)}, place: ${JSON.stringify(at)}, sending: [], picturesHere: [] })`);
   const top = `return document.querySelector('.entry[data-key="${place.key}"], .turn[data-key="${place.key}"]').getBoundingClientRect().top - document.querySelector('.scroll').getBoundingClientRect().top`;
   await load(null);
   await load(place);
@@ -695,7 +695,7 @@ test("a thread you left between two turns opens there, also when its window had 
   const { tab, scene } = await host.open("long");
   const box = "document.querySelector('.scroll')";
   await tab.run(`${box}.style.width = '1px'; ${box}.style.height = '1px'; await new Promise(requestAnimationFrame)`);
-  await tab.run(`meh.hear({ tell: "load", thread: ${JSON.stringify(scene.thread)}, summary: ${JSON.stringify(scene.summary)}, events: ${JSON.stringify(scene.events)}, place: { key: "u239", offset: 60 }, sending: [] })`);
+  await tab.run(`meh.hear({ tell: "load", thread: ${JSON.stringify(scene.thread)}, summary: ${JSON.stringify(scene.summary)}, events: ${JSON.stringify(scene.events)}, place: { key: "u239", offset: 60 }, sending: [], picturesHere: [] })`);
   await tab.run(`await new Promise(requestAnimationFrame); ${box}.style.width = ${box}.style.height = ''; await new Promise(requestAnimationFrame)`);
   await tab.run(atRest);
   assert.equal(await tab.run(`return Math.round(document.querySelector('.entry[data-key="u239"]').getBoundingClientRect().top - ${box}.getBoundingClientRect().top)`), 60);
@@ -773,7 +773,7 @@ test("switching threads leaves nothing of the last one", async () => {
   const { tab } = await host.open("finished");
   await tab.until("return document.querySelectorAll('iframe').length === 1");
   const other = (await host.open("paused")).scene;
-  await tab.run(`meh.hear({ tell: "load", thread: ${JSON.stringify(other.thread)}, summary: ${JSON.stringify(other.summary)}, events: ${JSON.stringify(other.events)}, place: null, sending: [] })`);
+  await tab.run(`meh.hear({ tell: "load", thread: ${JSON.stringify(other.thread)}, summary: ${JSON.stringify(other.summary)}, events: ${JSON.stringify(other.events)}, place: null, sending: [], picturesHere: [] })`);
   assert.equal(await tab.run("return document.querySelectorAll('iframe').length"), 0);
   assert.equal(await tab.run("return document.title"), "Settings page redesign");
   assert.doesNotMatch(await tab.run(text(".log")), /single-flight/);

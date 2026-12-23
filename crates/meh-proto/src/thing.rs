@@ -211,6 +211,7 @@ fn in_short(words: &str) -> String {
 mod tests {
     use super::*;
     use crate::content::Data;
+    use crate::content::Looks;
 
     fn at(seq: u64) -> At {
         At { seq, index: 0 }
@@ -221,7 +222,7 @@ mod tests {
             mime: "image/png".into(),
             data: Data::Text(String::new()),
             name: Some(name.into()),
-            size: None,
+            looks: Looks::default(),
         };
         Thing::shown(at(seq), 0, &block)
     }
@@ -231,6 +232,7 @@ mod tests {
             uri: format!("meh://shown/{title}"),
             mime: "text/html".into(),
             data: Data::Text(String::new()),
+            looks: Looks::default(),
         };
         Thing::shown(at(seq), 0, &block)
     }

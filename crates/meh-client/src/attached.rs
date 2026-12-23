@@ -1,6 +1,6 @@
 use crate::{blocks::decode, words};
 use base64::prelude::*;
-use meh_proto::content::{Block, Data};
+use meh_proto::content::{Block, Data, Looks};
 
 const MOST_BYTES: u64 = 20 * 1024 * 1024;
 const LONGEST_NAME: usize = 40;
@@ -63,7 +63,7 @@ pub fn block(name: &str, bytes: Vec<u8>) -> Block {
             mime: mime.into(),
             data: Data::Base64(BASE64_STANDARD.encode(bytes)),
             name: Some(name.to_owned()),
-            size: None,
+            looks: Looks::default(),
         };
     }
     let (mime, data) = match String::from_utf8(bytes) {
@@ -92,6 +92,7 @@ pub fn block(name: &str, bytes: Vec<u8>) -> Block {
         uri: format!("file:///{name}"),
         mime: mime.into(),
         data,
+        looks: Looks::default(),
     }
 }
 

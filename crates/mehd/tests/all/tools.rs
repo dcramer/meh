@@ -7,7 +7,7 @@ use meh_link::{
     pairing::Bytes,
 };
 use meh_proto::{
-    content::{Block, Data},
+    content::{Block, Data, Looks},
     event::{EventKind, SubthreadEnd},
     extension::Package,
     thread::Mark,
@@ -217,6 +217,7 @@ async fn an_agent_checks_its_page_alone_and_then_shows_it() {
         uri: "meh://shown/Dot".to_owned(),
         mime: "text/html".to_owned(),
         data: Data::Text(page.to_owned()),
+        looks: Looks::default(),
     };
     assert_eq!(pages().await, [dot.clone(), dot]);
 }

@@ -291,6 +291,7 @@ pub fn local_port(url: &str) -> Option<u16> {
 mod tests {
     use super::*;
     use crate::things::in_events;
+    use meh_proto::content::Looks;
     use meh_proto::{
         content::Data,
         event::{Event, EventKind},
@@ -333,7 +334,15 @@ mod tests {
     fn shown(seq: u64, title: &str, mime: &str) -> Event {
         let uri = format!("meh://shown/{title}");
         let (mime, data) = (mime.to_owned(), Data::Text(String::new()));
-        event(seq, Block::Resource { uri, mime, data })
+        event(
+            seq,
+            Block::Resource {
+                uri,
+                mime,
+                data,
+                looks: Looks::default(),
+            },
+        )
     }
 
     fn page(seq: u64, url: &str, name: &str) -> Event {
@@ -444,7 +453,7 @@ mod tests {
                     mime: "image/jpeg".into(),
                     data: Data::Base64(String::new()),
                     name: Some(title.into()),
-                    size: None,
+                    looks: Looks::default(),
                 }],
             },
         }

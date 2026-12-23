@@ -109,7 +109,7 @@ class Pictures {
 
   constructor(context: ViewContext) {
     this.#tiles = new Tiles(context, undefined, TALLEST_IN_WORK_PX);
-    this.el = el("li", { class: "gallery" }, this.#tiles.el, this.#tiles.cleared);
+    this.el = el("li", { class: "gallery" }, this.#tiles.el, this.#tiles.line);
   }
 
   show(pictures: Picture[]) {

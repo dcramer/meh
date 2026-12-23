@@ -18,6 +18,7 @@ pub enum FailureKind {
     NoMessage,
     Taken,
     NotYet,
+    NoPreview,
     #[default]
     #[serde(other)]
     Other,

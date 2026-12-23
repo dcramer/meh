@@ -3,14 +3,14 @@ use database::{Database, told};
 use flate2::{Compression, read::DeflateDecoder, write::DeflateEncoder};
 use janitor::Janitor;
 use meh_link::release::VERSION;
-use meh_proto::id::{BlobId, ThreadId};
+use meh_proto::id::ThreadId;
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
     collections::BTreeSet,
     io::{self, Write as _},
     marker::PhantomData,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU64, AtomicUsize, Ordering},
@@ -92,13 +92,13 @@ impl Key for (Option<ThreadId>, String) {
     }
 }
 
-impl Key for (ThreadId, BlobId) {
+impl Key for (ThreadId, String) {
     fn thread(&self) -> Option<ThreadId> {
         Some(self.0)
     }
 
     fn name(&self) -> String {
-        self.1.to_string()
+        self.1.clone()
     }
 }
 
@@ -295,6 +295,10 @@ impl LocalStore {
         LogOf::on(self.clone(), self.generation())
     }
 
+    pub fn folder_for_parts(&self) -> PathBuf {
+        self.db.folder_for_parts()
+    }
+
     pub fn set_most(&self, bytes: u64) {
         self.sends(Job::Most(bytes));
     }
@@ -414,6 +418,16 @@ impl<C: Collection> Items<C> {
         })?;
         at.says_its_used(&self.store, self.generation, used_ms);
         C::Item::read(body)
+    }
+
+    pub fn names(&self, thread: ThreadId) -> Vec<String> {
+        let names = self.store.reads(self.generation, |db| {
+            let mut names =
+                db.prepare_cached("SELECT name FROM item WHERE thread = ?1 AND collection = ?2")?;
+            let names = names.query_map([&thread.to_string(), C::NAME], |row| row.get(0))?;
+            names.collect::<Result<_>>().map(Some)
+        });
+        names.unwrap_or_default()
     }
 
     pub fn put(&self, key: &C::Key, item: C::Item) {

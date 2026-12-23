@@ -43,7 +43,7 @@ asks which app it's in.
 
 Leave none out:
 
-- **The page and `/blob/<thread>/<id>` have an origin of their own,** and frames another.
+- **The page, `/blob/…` and `/preview/…` have an origin of their own,** and frames another.
 - **A frame gets the policy that `Serves::frame` returns,** as a header.
 - **Every navigation of the page is refused.** It never makes one.
 - **Only the page's own frame is listened to,** and what comes without the page's token is dropped, because on WebKit a frame

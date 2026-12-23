@@ -30,6 +30,6 @@ test("the page comes to rest only once what it asked for is there", async () => 
   await tab.run(atRest);
   await tab.send("Network.enable");
   await tab.send("Network.emulateNetworkConditions", { offline: false, latency: 700, downloadThroughput: -1, uploadThroughput: -1 });
-  assert.equal(await tab.run(`let status = 0; fetch("/blob/one/cleared-one").then((answer) => status = answer.status); ${atRest} return status`), 410);
+  assert.equal(await tab.run(`let status = 0; const asked = new XMLHttpRequest(); asked.open("GET", "/blob/one/cleared-one"); asked.onload = () => status = asked.status; asked.send(); ${atRest} return status`), 410);
   assert.equal(await tab.run(`const image = new Image(); image.src = "/blob/one/cleared-two"; document.body.append(image); let isOver = false; image.onerror = () => isOver = true; ${atRest} return isOver`), true);
 });

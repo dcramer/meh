@@ -389,6 +389,7 @@ pub async fn sends_or_holds(
         }
     }
     let mut sent = sent;
+    describes(gateway, &mut sent.content).await;
     let files = lift(&mut sent.content, now_ms());
     gateway.with(|core| {
         let view = core.view();
@@ -421,6 +422,11 @@ pub async fn sends_or_holds(
         delivering::delivers(&mut core.view(), thread);
         Ok(is_held())
     })
+}
+
+pub async fn describes(gateway: &Gateway, content: &mut [Block]) {
+    let pictures = gateway.with(|core| core.view().mine::<threads::State>().pictures.clone());
+    pictures.describe(content).await;
 }
 
 pub async fn passes(

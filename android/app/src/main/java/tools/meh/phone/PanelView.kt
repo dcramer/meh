@@ -60,7 +60,7 @@ private fun PanelPages(
         return
     }
 
-    if (!panel.isNull("image") || !panel.isNull("view")) {
+    if (!panel.isNull("picture") || !panel.isNull("view")) {
         key(panel) { AttachmentPage(gateway, thread, panel, expanded, expand, close) }
         return
     }

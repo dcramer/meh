@@ -1,5 +1,10 @@
 use super::{Desk, NO_GATEWAY, links::why_not};
-use crate::{habitat::Taken, streamed::of_file, words::say};
+use crate::{
+    habitat::Taken,
+    pictures::{Preview, no_preview},
+    streamed::of_file,
+    words::say,
+};
 use axum::body::{Body, Bytes};
 use meh_link::{
     answer::{Failure, FailureKind},
@@ -8,10 +13,9 @@ use meh_link::{
         order::SendFile,
     },
     build::sum_of,
+    icons,
 };
-use sha2::{Digest as _, Sha256};
 use std::{
-    fmt::Write as _,
     fs::{File, Metadata},
     io,
     os::unix::fs::MetadataExt as _,
@@ -30,20 +34,13 @@ struct Outgoing {
     mime: String,
     size: u64,
     mark: String,
+    is_original: bool,
     is: Is,
-}
-
-fn sum(bytes: &[u8]) -> String {
-    let all = Sha256::digest(bytes);
-    all.iter().fold(String::new(), |mut sum, byte| {
-        let _ = write!(sum, "{byte:02x}");
-        sum
-    })
 }
 
 fn mark_of(is: &Metadata) -> String {
     let now = (is.dev(), is.ino(), is.size(), is.mtime(), is.mtime_nsec());
-    sum(format!("{now:?}").as_bytes())
+    icons::sum_of(format!("{now:?}").as_bytes())
 }
 
 fn name_of(path: &str) -> String {
@@ -64,6 +61,7 @@ impl Outgoing {
                 true => sum_of(path)?,
                 false => mark_of(&is),
             },
+            is_original: false,
             is: Is::AFile(Arc::new(file)),
         })
     }
@@ -73,7 +71,8 @@ impl Outgoing {
             name,
             mime,
             size: bytes.len() as u64,
-            mark: sum(&bytes),
+            mark: icons::sum_of(&bytes),
+            is_original: false,
             is: Is::InMemory(bytes.into()),
         }
     }
@@ -96,6 +95,7 @@ impl Desk {
             mime: its.mime.clone(),
             size: its.size,
             mark: its.mark.clone(),
+            is_original: its.is_original,
             from: if is_the_same { had.bytes } else { 0 },
         };
         let way = self.way().ok_or(NO_GATEWAY)?;
@@ -120,6 +120,20 @@ impl Desk {
                 let (mime, bytes) = self.worker().blob(thread, blob)?.ok_or_else(gone)?;
                 Ok(Outgoing::in_memory(blob.to_string(), mime, bytes))
             }
+            Wanted::Preview { thread, blob } => {
+                let gone = || Failure::new(FailureKind::Gone, "that picture is gone");
+                let kept = self.worker().preview(thread, blob).await?;
+                let kept = kept.ok_or_else(gone)?;
+                let is_it = kept.preview == Some(Preview::Itself);
+                let (mime, bytes) = match kept.preview.ok_or_else(no_preview)? {
+                    Preview::Itself => self.worker().blob(thread, blob)?.ok_or_else(gone)?,
+                    Preview::Smaller { mime, bytes } => (mime, bytes),
+                };
+                Ok(Outgoing {
+                    is_original: is_it,
+                    ..Outgoing::in_memory(blob.to_string(), mime, bytes)
+                })
+            }
             Wanted::Enclosed {
                 thread,
                 parcel,
@@ -132,6 +146,7 @@ impl Desk {
                     mime: UNKNOWN_KIND.to_owned(),
                     size: its.size,
                     mark: its.sum,
+                    is_original: false,
                     is: Is::AFile(file),
                 })
             }

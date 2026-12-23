@@ -7,7 +7,7 @@ use crate::{
 };
 use chrome::{Drawn, Page};
 use meh_proto::{
-    content::{Block, Data},
+    content::{Block, Data, Looks},
     id::ThreadId,
 };
 use serde::Deserialize;
@@ -73,6 +73,7 @@ pub async fn shown(desk: &Desk, thread: ThreadId, show: Show) -> problem::Result
         uri: format!("meh://shown/{}", title.as_deref().unwrap_or("untitled")),
         mime: "text/html".to_owned(),
         data: Data::Text(show.page.read(desk, thread).await?),
+        looks: Looks::default(),
     })
 }
 

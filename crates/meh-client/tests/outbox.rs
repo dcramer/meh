@@ -32,7 +32,7 @@ use meh_link::{
     shared::Where,
 };
 use meh_proto::{
-    content::{Block, Data},
+    content::{Block, Data, Looks},
     event::{EventKind, ModelChoice},
     extension::Notes,
     id::{FileId, MessageId, QuestionId, ThreadId},
@@ -404,7 +404,7 @@ fn a_picture_arrives_whole_once_after_a_quit_and_a_lost_reply() {
         mime: "image/png".into(),
         data: Data::Base64(STANDARD.encode(&bytes)),
         name: Some("race.png".into()),
-        size: None,
+        looks: Looks::default(),
     };
     atlas.lose_replies();
     app.say_all(thread, vec![picture, Block::text("Look")]);
@@ -422,10 +422,21 @@ fn a_picture_arrives_whole_once_after_a_quit_and_a_lost_reply() {
     else {
         panic!("{said:?}");
     };
-    let blob = atlas
-        .handle()
-        .block_on(app.link.file(GetBlob { thread, blob: *id }));
-    assert_eq!(blob.unwrap().bytes.0, bytes);
+    let asked = GetBlob {
+        thread,
+        blob: *id,
+        from: 0,
+        mark: String::new(),
+    };
+    let came = atlas.handle().block_on(async {
+        let mut coming = app.link.passed(&asked).await.unwrap();
+        let mut came = vec![];
+        while let Some(more) = coming.more().await.unwrap() {
+            came.extend(more);
+        }
+        came
+    });
+    assert_eq!(came, bytes);
 }
 
 #[test]

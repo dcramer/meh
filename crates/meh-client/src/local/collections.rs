@@ -1,10 +1,6 @@
 use super::{Body, Collection, Limit, Log, Most, Packed};
 use meh_link::api::Index;
-use meh_proto::{
-    event::Event,
-    id::{BlobId, ThreadId},
-    thread::Summary,
-};
+use meh_proto::{event::Event, id::ThreadId, thread::Summary};
 
 const MB: u64 = 1_000_000;
 
@@ -15,6 +11,7 @@ pub const ALL: &[Limit] = &[
     Limit::of::<OtherAnswers>(),
     Limit::of::<Icons>(),
     Limit::of::<Drawings>(),
+    Limit::of::<Previews>(),
     Limit::of::<Pictures>(),
 ];
 
@@ -82,6 +79,16 @@ impl Collection for Drawings {
     type Item = Vec<u8>;
 }
 
+pub struct Previews;
+
+impl Collection for Previews {
+    const NAME: &'static str = "previews";
+    const MOST: Most = Most::OneIn(12);
+
+    type Key = (ThreadId, String);
+    type Item = Picture;
+}
+
 pub struct Pictures;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -110,7 +117,7 @@ impl Collection for Pictures {
     const NAME: &'static str = "pictures";
     const MOST: Most = Most::TheRest;
 
-    type Key = (ThreadId, BlobId);
+    type Key = (ThreadId, String);
     type Item = Picture;
 }
 

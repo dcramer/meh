@@ -8,7 +8,6 @@ import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.util.Base64
 import android.webkit.MimeTypeMap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
@@ -44,7 +43,7 @@ private suspend fun Context.copyPicture(asked: JSONObject): ClipData = withConte
     copies.mkdirs()
     val previous = copies.listFiles().orEmpty()
     val file = File.createTempFile("picture-", ".$extension", copies)
-    file.writeBytes(Base64.decode(asked.getString("bytes"), Base64.DEFAULT))
+    File(asked.getString("picture")).copyTo(file, overwrite = true)
     previous.forEach { it.delete() }
     val uri = FileProvider.getUriForFile(this@copyPicture, "$packageName.copies", file)
     ClipData.newUri(contentResolver, "meh", uri)

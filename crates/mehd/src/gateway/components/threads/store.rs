@@ -165,6 +165,13 @@ pub fn held_files_go_to(tx: &Tx, now: MessageId, before: MessageId) -> Stored<()
     Ok(())
 }
 
+pub fn is_held_file(db: &Connection, thread: ThreadId, id: BlobId) -> Stored<bool> {
+    let its = "SELECT EXISTS (SELECT 1 FROM held_files
+               JOIN held_messages ON held_messages.id = held_files.message
+               WHERE held_files.id = ?1 AND thread = ?2)";
+    Ok(db.query_row(its, [id.to_string(), thread.to_string()], |row| row.get(0))?)
+}
+
 pub fn held_file(
     db: &Connection,
     thread: ThreadId,

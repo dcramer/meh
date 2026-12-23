@@ -21,6 +21,11 @@ const STANDS_STILL = `{
   };
 }`;
 
+const REFUSES_AS_ANDROID_DOES = `if (window === top) {
+  const real = window.fetch;
+  window.fetch = (from, ...given) => new URL(from, location.href).origin === location.origin ? Promise.reject(new TypeError("Android's web view can't fetch what's in the app")) : real(from, ...given);
+}`;
+
 export async function start() {
   const server = await serve();
   const chrome = await launch().catch((error) => {
@@ -28,7 +33,7 @@ export async function start() {
     throw error;
   });
 
-  async function open(name: string, options: { before?: string; theme?: keyof typeof looks; width?: number; height?: number; platform?: Platform; isOneBlock?: boolean; ticks?: boolean; edit?: (scene: Scene) => void } = {}) {
+  async function open(name: string, options: { before?: string; theme?: keyof typeof looks; width?: number; height?: number; platform?: Platform; isOneBlock?: boolean; ticks?: boolean; picturesHere?: string[]; edit?: (scene: Scene) => void } = {}) {
     const tab = await chrome.tab();
     if (options.platform === "mobile") await tab.isTouched();
     await tab.size(options.width ?? 1000, options.height ?? 900);
@@ -36,11 +41,13 @@ export async function start() {
     if (!options.ticks) await tab.inject(STANDS_STILL);
     await tab.inject(
       `window.posted = []; window.steps = {};
-        window.heard = (said) => { posted.push(said); if (said.call === "needStep") setTimeout(() => meh.hear({ tell: "step", seq: said.seq, step: steps[said.seq] ?? null })); };
+        window.heard = (said) => { posted.push(said); if (said.call === "needStep") setTimeout(() => meh.hear({ tell: "step", seq: said.seq, step: steps[said.seq] ?? null })); if (said.call === "bringPicture") setTimeout(() => window.brings?.(said)); };
+        window.brings = ({ blob }) => meh.hear({ tell: "picture", blob, comes: { is: "here" } });
         window.pwned = () => { window.wasPwned = true };
         window.ipc = { postMessage: (m) => (window === top ? window.heard(JSON.parse(m)) : top.postMessage({ stolen: m }, "*")) };
         if (window === top) addEventListener("message", (e) => { if (e.data?.stolen) window.posted.push(JSON.parse(e.data.stolen)) });`,
     );
+    await tab.inject(REFUSES_AS_ANDROID_DOES);
     if (options.before) await tab.inject(options.before);
     await tab.send("Page.navigate", { url: `${server.url}conversation.html` });
     await tab.until("return window.posted?.some((m) => m.call === 'ready')");
@@ -56,7 +63,7 @@ export async function start() {
       meh.hear({ tell: "screens", thread: ${JSON.stringify(scene.thread)}, open: ${JSON.stringify(scene.open ?? [])} });
       meh.hear({ tell: "subthreads", thread: ${JSON.stringify(scene.thread)}, now: ${JSON.stringify(scene.subthreads ?? {})} });
       meh.hear({ tell: "held", thread: ${JSON.stringify(scene.thread)}, held: ${JSON.stringify(scene.held ?? null)} });
-      meh.hear({ tell: "load", thread: ${JSON.stringify(scene.thread)}, summary: ${JSON.stringify(scene.summary)}, events: ${JSON.stringify(scene.events)}, place: null, sending: [] });
+      meh.hear({ tell: "load", thread: ${JSON.stringify(scene.thread)}, summary: ${JSON.stringify(scene.summary)}, events: ${JSON.stringify(scene.events)}, place: null, sending: [], picturesHere: ${JSON.stringify(options.picturesHere ?? [])} });
       await document.fonts.ready;`);
     return { tab, scene, server };
   }
@@ -87,7 +94,7 @@ export async function calls(tab: Tab): Promise<Extract<Posted, { token: string }
   const all: Extract<Posted, { token: string }>[] = await tab.run(
     `return posted.filter((m) => m.token === ${JSON.stringify(TOKEN)})`,
   );
-  return all.filter((said) => !["system", "entered", "place", "drawn"].includes(said.call));
+  return all.filter((said) => !["system", "entered", "place", "drawn", "pictureDrawn", "bringPicture", "leavePicture"].includes(said.call));
 }
 
 export const frame = "await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame);";

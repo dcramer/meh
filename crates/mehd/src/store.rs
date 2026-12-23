@@ -23,16 +23,16 @@ use crate::{
     lifted::{File, is_big, lift, put_back},
     log_error,
     migrate::{Failure, MigrateError, Step, code, migrate, rewrite},
+    pictures::Previews,
     spare::Spare,
 };
-use base64::{Engine as _, engine::general_purpose::STANDARD};
 use inbox::{ItemChange, Told};
 use meh_link::{
     api::Asks,
     shared::{Setup, advanced::Advanced},
 };
 use meh_proto::{
-    content::{Block, Data, INLINE_LIMIT, Size},
+    content::{Block, Data, INLINE_LIMIT},
     event::{self, Event, EventKind, SecretRequest, StepStatus, Suggestion, TurnEnd, Usage},
     id::{BlobId, DeviceId, ProjectId, ThreadId},
     tally::Tally,
@@ -788,6 +788,25 @@ impl Store {
         })
     }
 
+    pub fn previews(&self) -> Previews {
+        let path = self.db.path().filter(|path| !path.is_empty());
+        path.map_or_else(Previews::in_memory, |path| {
+            Previews::beside(Path::new(path))
+        })
+    }
+
+    pub fn has_blob(&self, id: BlobId, thread: ThreadId) -> Result<bool> {
+        let is_here = "SELECT EXISTS (SELECT 1 FROM blobs WHERE id = ?1 AND thread = ?2)";
+        let its = [id.to_string(), thread.to_string()];
+        if self.db.query_row(is_here, its, |row| row.get(0))? {
+            return Ok(true);
+        }
+        if !exists(&self.db, thread)? {
+            return Ok(false);
+        }
+        self.output.has_file(id, thread).map_err(StoreError::Output)
+    }
+
     pub fn blob(&self, id: BlobId, thread: ThreadId) -> Result<Option<(String, Vec<u8>)>> {
         let not_moved = self
             .db
@@ -969,7 +988,6 @@ fn add(
     let under_way = summary.pace.turn.clone();
     let is_counted = !summary.as_stored().goes_on;
     summary.apply(&event)?;
-    measure(&mut event);
     let files = lift_from(&mut event);
     put(db, output, thread, &event, &files)?;
     search::note(db, thread, &event)?;
@@ -980,34 +998,6 @@ fn add(
     }
     inbox::follow(db, thread, &event)?;
     Ok(event)
-}
-
-fn content(kind: &mut EventKind) -> &mut [Block] {
-    match kind {
-        EventKind::UserMessage { content, .. }
-        | EventKind::MessageEdited { content, .. }
-        | EventKind::AgentMessage { content, .. }
-        | EventKind::Replied { content, .. }
-        | EventKind::Shown { content, .. }
-        | EventKind::ScreenUsed { content, .. } => content,
-        EventKind::Step(step) => &mut step.result,
-        _ => &mut [],
-    }
-}
-
-fn measure(event: &mut Event) {
-    for block in content(&mut event.kind) {
-        if let Block::Image {
-            data: Data::Base64(base64),
-            size: size @ None,
-            ..
-        } = block
-        {
-            let start = base64.len().min(400 * 1024) / 4 * 4;
-            let bytes = STANDARD.decode(base64.get(..start).unwrap_or_default());
-            *size = bytes.ok().and_then(|bytes| Size::of_image(&bytes));
-        }
-    }
 }
 
 fn keep_whats_big_apart(tx: &Transaction) -> std::result::Result<(), Failure> {
@@ -1063,14 +1053,14 @@ fn has_files_apart(kind: &EventKind) -> bool {
         return false;
     }
     let mut kind = kind.clone();
-    let content = content(&mut kind);
+    let content = kind.content_mut();
     content.iter_mut().for_each(Block::gives_apart);
     let mut files = content.iter_mut().flat_map(Block::data_mut);
     files.any(|(_, data)| is_big(data))
 }
 
 fn lift_from(event: &mut Event) -> Vec<File> {
-    lift(content(&mut event.kind), event.at_ms)
+    lift(event.kind.content_mut(), event.at_ms)
 }
 
 fn keep_here(db: &Connection, thread: ThreadId, files: &[File]) -> Result<()> {
@@ -1214,7 +1204,9 @@ fn said(query: &mut rusqlite::CachedStatement, thread: ThreadId) -> Result<Optio
 pub mod tests {
     use super::*;
     use crate::habitat::{Lodging, sandbox::room::Room};
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
     use meh_proto::{
+        content::Looks,
         event::ModelChoice,
         id::{MessageId, ProfileId, QuestionId},
         thread::Mark,
@@ -1494,7 +1486,7 @@ pub mod tests {
                     mime: "image/png".into(),
                     data: Data::Base64(STANDARD.encode(picture)),
                     name: None,
-                    size: None,
+                    looks: Looks::default(),
                 },
                 Block::text("x".repeat(20_000)),
             ],
@@ -1544,19 +1536,6 @@ pub mod tests {
         let small = seen(b"small");
         let (event, _) = store.append(thread, 3, small.clone()).unwrap();
         assert_eq!(event.kind, small, "small ones travel along");
-    }
-
-    #[test]
-    fn a_picture_says_how_big_it_is_once_its_bytes_are_elsewhere() {
-        let mut store = Store::in_memory().unwrap();
-        let (thread, _) = with_thread(&mut store);
-        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x05\0\0\0\x03\x20".to_vec();
-        png.resize(500_000, 7);
-        let (event, _) = store.append(thread, 2, seen(&png)).unwrap();
-        lifted(&event);
-        let (width, height) = (1280, 800);
-        let expected = Some(Size { width, height });
-        assert!(matches!(&content(&event)[0], Block::Image { size, .. } if *size == expected));
     }
 
     #[test]
@@ -1610,6 +1589,7 @@ pub mod tests {
             uri: "file:///log".into(),
             mime: "application/x-log".into(),
             data,
+            looks: Looks::default(),
         };
         let sent = vec![log(Data::Text("a line\n".repeat(4000)))];
         let shown = EventKind::Shown {

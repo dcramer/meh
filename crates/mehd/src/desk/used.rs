@@ -2,7 +2,7 @@ use super::Desk;
 use crate::{log_error, runner::Used, worker::Update};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use meh_proto::{
-    content::{Block, Data},
+    content::{Block, Data, Looks},
     event::EventKind,
     id::ThreadId,
 };
@@ -47,7 +47,7 @@ fn event(
             mime: mime.to_owned(),
             data: Data::Base64(STANDARD.encode(&picture.0)),
             name: Some(screen.title.clone()),
-            size: None,
+            looks: Looks::default(),
         }],
     })
 }

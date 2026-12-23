@@ -172,9 +172,8 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
             let page = Bundle.main.url(forResource: "conversation", withExtension: "html")
             let body = page.flatMap { try? Data(contentsOf: $0) } ?? Data("No page.".utf8)
             respond(task, status: 200, mime: "text/html; charset=utf-8", body: body, policy: nil)
-        } else if path.hasPrefix("/blob/") {
-            let blob = String(path.dropFirst("/blob/".count))
-            answer(task, asking: ["ask": "blob", "blob": blob]) { found in
+        } else if path.hasPrefix("/blob/") || path.hasPrefix("/preview/") {
+            answer(task, asking: ["ask": "served", "path": path]) { found in
                 (found["mime"] as? String).map { ($0, "default-src 'none'; sandbox") }
             }
         } else {
@@ -190,18 +189,16 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
         Task {
             let found = try? await gateway.askObject(asking)
             guard stopped.remove(id) == nil else { return }
-            if let found, let kind = kind(found), let bytes = (found["bytes"] as? String).flatMap({ Data(base64Encoded: $0) }) {
+            if let found, let kind = kind(found), let bytes = Data.handed(found["picture"]) ?? (found["bytes"] as? String).flatMap({ Data(base64Encoded: $0) }) {
                 respond(task, status: 200, mime: kind.mime, body: bytes, policy: kind.policy)
-            } else if found?["is_cleared"] as? Bool == true {
-                respond(task, status: 410, mime: "text/plain", body: Data("Cleared.".utf8), policy: nil)
             } else {
-                missing(task)
+                missing(task, status: found?["status"] as? Int ?? 404)
             }
         }
     }
 
-    private func missing(_ task: any WKURLSchemeTask) {
-        respond(task, status: 404, mime: "text/plain", body: Data("Not here.".utf8), policy: nil)
+    private func missing(_ task: any WKURLSchemeTask, status: Int = 404) {
+        respond(task, status: status, mime: "text/plain", body: Data("Not here.".utf8), policy: nil)
     }
 
     func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {

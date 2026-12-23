@@ -107,6 +107,7 @@ impl GatewayError {
                 FailureKind::TooOld => ErrorCode::DeviceTooOld,
                 FailureKind::NotARepository => ErrorCode::NotARepository,
                 FailureKind::NoModel => ErrorCode::NoModel,
+                FailureKind::NoPreview => ErrorCode::NoPreview,
                 FailureKind::Archived => ErrorCode::Archived,
                 FailureKind::Asked => ErrorCode::Asked,
                 FailureKind::MovedOn => ErrorCode::MovedOn,

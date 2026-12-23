@@ -19,11 +19,12 @@ use meh_link::{
         members::{RemoveDevice, ReplaceDevice, ResumeDevice, SuspendDevice},
         threads::{ArchiveThread, GetBlob, SendPaused},
     },
+    icons::sum_of,
     keys::DeviceKey,
     pairing::{DeviceKind, Introduction},
 };
 use meh_proto::{
-    content::Data,
+    content::{Data, Looks},
     event::{Archived, Sender},
     id::BlobId,
 };
@@ -1053,12 +1054,19 @@ fn picture(base64: impl Into<String>) -> Block {
         mime: "image/png".into(),
         data: Data::Base64(base64.into()),
         name: None,
-        size: None,
+        looks: Looks::default(),
     }
 }
 
 pub(super) fn big() -> Block {
     picture("aGlo".repeat(5000))
+}
+
+pub(super) fn big_as_kept() -> Block {
+    let mut picture = big();
+    let (_, _, looks) = picture.picture_mut().unwrap();
+    looks.mark = Some(sum_of("hih".repeat(5000).as_bytes()));
+    picture
 }
 
 fn with(what: Block, command: ThreadCommand) -> ThreadCommand {
@@ -1097,7 +1105,12 @@ impl Queue {
 
     async fn reads(&self, thread: ThreadId, blob: BlobId) -> Result<Vec<u8>> {
         let who = self.who(self.laptop());
-        let asked = GetBlob { thread, blob };
+        let asked = GetBlob {
+            thread,
+            blob,
+            from: 0,
+            mark: String::new(),
+        };
         let sent = soon(get_blob(self.home.gateway.clone(), who, asked)).await?;
         Ok(to_bytes(sent.body, usize::MAX).await.unwrap().to_vec())
     }
@@ -1126,11 +1139,11 @@ async fn a_held_picture_is_apart_and_arrives_whole_with_the_words_it_has_by_then
     assert_eq!((queue.blob(), queue.files()), (blob, 1));
     queue.comes_back_at(5);
     let came = queue.comes().await;
-    let sent = with(big(), send(10, "Look here", Some(5)));
+    let sent = with(big_as_kept(), send(10, "Look here", Some(5)));
     assert_eq!(came.command, sent);
     queue.edits(laptop, 10, "Look there").await.unwrap();
     queue.answers(came.order).await;
-    let edit = with(big(), rewords(10, "Look there"));
+    let edit = with(big_as_kept(), rewords(10, "Look there"));
     queue.takes(laptop, edit).await;
     assert_eq!((queue.rows(), queue.files()), (0, 0));
 }
@@ -1162,7 +1175,7 @@ async fn a_picture_goes_with_its_message_also_under_a_new_id() {
     let ThreadCommand::Send { id, content, .. } = queue.comes().await.command else {
         panic!("it's sent anew");
     };
-    assert_eq!((id, &content[0]), (Some(now), &big()));
+    assert_eq!((id, &content[0]), (Some(now), &big_as_kept()));
 }
 
 #[tokio::test]

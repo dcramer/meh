@@ -19,7 +19,7 @@ pub const MAX_TRIES: u8 = 5;
 #[derive(Clone, PartialEq, Eq)]
 pub struct Code(String);
 
-#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[derive(Clone, Debug, thiserror::Error, PartialEq, Eq)]
 pub enum PairError {
     #[error("that isn't a pairing code")]
     BadCode,

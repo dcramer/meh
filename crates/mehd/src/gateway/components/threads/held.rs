@@ -284,6 +284,10 @@ pub fn attached(view: &View, its: &HeldMessage) -> Option<BTreeMap<BlobId, Vec<u
     blobs(&its.content).into_iter().map(bytes).collect()
 }
 
+pub fn has_file(view: &View, thread: ThreadId, id: BlobId) -> Result<bool> {
+    view.read(|db| store::is_held_file(db, thread, id))
+}
+
 pub fn file(view: &View, thread: ThreadId, id: BlobId) -> Result<Option<(String, Vec<u8>)>> {
     view.read(|db| store::held_file(db, thread, id))
 }

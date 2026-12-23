@@ -10,7 +10,7 @@ use meh_link::{
     shared::{Device, Profile},
 };
 use meh_proto::{
-    content::Data,
+    content::{Data, Looks},
     event::ModelChoice,
     extension::Notes,
     id::ProfileId,
@@ -37,7 +37,7 @@ fn said(text: &str) -> Vec<Block> {
         mime: "image/png".into(),
         data: Data::Base64("aGk=".into()),
         name: Some("race.png".into()),
-        size: None,
+        looks: Looks::default(),
     };
     vec![picture, Block::text(text)]
 }

@@ -127,6 +127,7 @@ pub fn file_name(block: &Block) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_proto::content::Looks;
     use meh_proto::id::MessageId;
 
     #[test]
@@ -162,11 +163,13 @@ mod tests {
                 uri: "meh://shown/a".into(),
                 mime: "text/html".into(),
                 data: html(),
+                looks: Looks::default(),
             },
             Block::Resource {
                 uri: "meh://shown/pawn.glb".into(),
                 mime: MODEL.into(),
                 data: Data::Base64(String::new()),
+                looks: Looks::default(),
             },
             Block::App {
                 server: "board".into(),
@@ -214,7 +217,7 @@ mod tests {
             mime: "image/png".into(),
             data: Data::Text(String::new()),
             name: name.map(str::to_owned),
-            size: None,
+            looks: Looks::default(),
         };
         assert_eq!(file_name(&image(None)), "image.png");
         assert_eq!(file_name(&image(Some("shot"))), "shot.png");
@@ -223,6 +226,7 @@ mod tests {
             uri: uri.into(),
             mime: "text/html".into(),
             data: Data::Text(String::new()),
+            looks: Looks::default(),
         };
         assert_eq!(
             file_name(&page("meh://shown/A wide table")),

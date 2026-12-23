@@ -1,4 +1,5 @@
 use super::*;
+use meh_proto::content::Looks;
 
 fn id() -> MessageId {
     "00000000000000000000000011".parse().unwrap()
@@ -323,7 +324,7 @@ fn picture(data: Data) -> Block {
         mime: "image/png".into(),
         data,
         name: None,
-        size: None,
+        looks: Looks::default(),
     }
 }
 

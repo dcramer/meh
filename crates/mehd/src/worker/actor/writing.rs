@@ -249,6 +249,7 @@ impl Actor {
     }
 
     fn has_logged(&mut self, event: Event) {
+        self.shared.pictures.were_saved(self.thread, &event.kind);
         match &event.kind {
             EventKind::TurnStarted => {
                 self.begin_trace(&[]);

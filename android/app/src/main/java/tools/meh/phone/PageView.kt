@@ -21,6 +21,7 @@ import androidx.webkit.ProxyController
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import java.io.File
 import java.io.InputStream
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -185,22 +186,23 @@ private class PageClient(val gateway: Gateway) : WebViewClient() {
         val frame = url.scheme == "meh-app" && url.authority == "frame"
         val ask = when {
             frame -> json("ask" to "frame", "path" to path)
-            url.scheme == "meh" && url.authority == "page" && path.startsWith("/blob/") ->
-                json("ask" to "blob", "blob" to path.removePrefix("/blob/"))
+            url.scheme == "meh" && url.authority == "page" && (path.startsWith("/blob/") || path.startsWith("/preview/")) ->
+                json("ask" to "served", "path" to path)
             else -> return missing()
         }
         return runCatching {
             val found = runBlocking { withTimeout(30_000) { gateway.request(ask) as JSONObject } }
-            if (found.bool("is_cleared")) return missing(410)
-            val policy = if (frame) found.getString("policy") else "default-src 'none'; sandbox"
-            val mime = if (frame) "text/html" else found.getString("mime")
-            val bytes = Base64.decode(found.getString("bytes"), Base64.DEFAULT)
-            response(mime, bytes.inputStream(), policy)
+            if (found.has("status")) return missing(found.getInt("status"))
+            if (frame) {
+                val bytes = Base64.decode(found.getString("bytes"), Base64.DEFAULT)
+                return response("text/html", bytes.inputStream(), found.getString("policy"))
+            }
+            response(found.getString("mime"), File(found.getString("picture")).inputStream(), "default-src 'none'; sandbox")
         }.getOrElse { missing() }
     }
 
     private fun missing(status: Int = 404): WebResourceResponse {
-        val reason = if (status == 410) "Cleared" else "Not here"
+        val reason = "Not here"
         return WebResourceResponse("text/plain", "utf-8", status, reason, emptyMap(), reason.byteInputStream())
     }
 

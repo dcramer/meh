@@ -35,7 +35,7 @@ test("a message shows before the log has it, and only once when it does", async 
 test("a new thread shows its first message before it has a log", async () => {
   const { tab, scene } = await host.open("finished");
   const first = message("a", "Hello there", { starts: true });
-  await tab.run(`meh.hear({ tell: "load", thread: "01JTHREAD0000000000000NEW1", summary: ${JSON.stringify({ ...scene.summary, seq: 0, pr: null })}, events: [], place: null, sending: ${JSON.stringify([first])} })`);
+  await tab.run(`meh.hear({ tell: "load", thread: "01JTHREAD0000000000000NEW1", summary: ${JSON.stringify({ ...scene.summary, seq: 0, pr: null })}, events: [], place: null, sending: ${JSON.stringify([first])}, picturesHere: [] })`);
   assert.match(await seen(tab, "main"), /Hello there\s+Setting up its worktree\.$/);
 });
 
@@ -106,7 +106,7 @@ test("a message that wasn't sent says why, and offers to send it", async () => {
 test("a thread that didn't start is changed where threads are started", async () => {
   const { tab, scene } = await host.open("finished");
   const first = message("a", "Fix the race", { busy: false, starts: true, goes_back: true, not_sent: "Linux-01 is offline." });
-  await tab.run(`meh.hear({ tell: "load", thread: "01JTHREAD0000000000000NEW1", summary: ${JSON.stringify({ ...scene.summary, seq: 0, pr: null })}, events: [], place: null, sending: ${JSON.stringify([first])} })`);
+  await tab.run(`meh.hear({ tell: "load", thread: "01JTHREAD0000000000000NEW1", summary: ${JSON.stringify({ ...scene.summary, seq: 0, pr: null })}, events: [], place: null, sending: ${JSON.stringify([first])}, picturesHere: [] })`);
   await press(tab, "Edit");
   assert.equal(await tab.run("return document.querySelectorAll('.tray textarea').length"), 0);
   const back = await last(tab);
@@ -116,7 +116,7 @@ test("a thread that didn't start is changed where threads are started", async ()
 test("a thread that didn't start and was made elsewhere is changed where it is", async () => {
   const { tab, scene } = await host.open("finished");
   const first = message("a", "Fix the race", { busy: false, starts: true, not_sent: "Linux-01 is offline." });
-  await tab.run(`meh.hear({ tell: "load", thread: "01JTHREAD0000000000000NEW1", summary: ${JSON.stringify({ ...scene.summary, seq: 0, pr: null })}, events: [], place: null, sending: ${JSON.stringify([first])} })`);
+  await tab.run(`meh.hear({ tell: "load", thread: "01JTHREAD0000000000000NEW1", summary: ${JSON.stringify({ ...scene.summary, seq: 0, pr: null })}, events: [], place: null, sending: ${JSON.stringify([first])}, picturesHere: [] })`);
   await press(tab, "Edit");
   assert.equal(await tab.run("return document.querySelectorAll('.tray textarea').length"), 1);
 });

@@ -20,6 +20,7 @@ use crate::{
     },
     log_error, now_ms,
     one_at_a_time::OneAtATime,
+    pictures::{Kept, Pictures},
     repository,
     runner::{Attached, RunId, Runtime, ScriptKind},
     store::{
@@ -403,6 +404,7 @@ struct Shared {
     files: OnceLock<Files>,
     repos_stay: RwLock<()>,
     trails: trails::Trails,
+    pictures: Arc<Pictures>,
 }
 
 impl Repos for Shared {
@@ -628,6 +630,7 @@ impl Worker {
         let running = Arc::<Threads>::default();
         let shared = Arc::new(Shared {
             reader: store.reader()?.map(Aside::new),
+            pictures: Pictures::new(store.previews()),
             store: Aside::new(store),
             slots: Slots::new(limits.turns),
             rests_after: limits.rests_after,
@@ -1072,6 +1075,16 @@ impl Worker {
             .look_up(|reads| reads.used_after(number, limit))?)
     }
 
+    pub async fn preview(&self, thread: ThreadId, blob: BlobId) -> Result<Option<Kept>> {
+        let store = &self.shared.store;
+        if !store.with(|store| store.has_blob(blob, thread))? {
+            return Ok(None);
+        }
+        let shared = self.shared.clone();
+        let read = move || shared.store.with(|store| store.blob(blob, thread));
+        Ok(self.shared.pictures.preview(thread, blob, read).await?)
+    }
+
     pub fn blob(&self, thread: ThreadId, blob: BlobId) -> Result<Option<(String, Vec<u8>)>> {
         Ok(self.shared.store.with(|store| store.blob(blob, thread))?)
     }
@@ -1132,9 +1145,11 @@ impl Worker {
                 for note in noted(new.notes) {
                     self.record(thread, note).await?;
                 }
+                let mut content = new.content;
+                self.shared.pictures.describe(&mut content).await;
                 let first = Command::Send {
                     id: new.message,
-                    content: new.content,
+                    content,
                     device: new.device,
                     from: new.sender,
                     seen: None,
@@ -1191,9 +1206,11 @@ impl Worker {
             agents_may_rename: !titled || new.sender.is_some(),
             ..Local::default()
         };
+        let mut content = new.content;
+        self.shared.pictures.describe(&mut content).await;
         let said = EventKind::UserMessage {
             id: new.message.unwrap_or_else(|| MessageId::made_at(now_ms())),
-            content: new.content,
+            content,
             device: new.device,
             queued: false,
             from: new.sender.filter(|_| new.device.is_none()),
@@ -1203,6 +1220,7 @@ impl Worker {
         let store = &self.shared.store;
         let written = store.with(|store| store.create(thread, project, now_ms(), first, &local))?;
         for event in written.events {
+            self.shared.pictures.were_saved(thread, &event.kind);
             let summary = Box::new(written.summary.clone());
             let _ = self.shared.updates.send(Update::Event {
                 thread,
@@ -1250,11 +1268,12 @@ impl Worker {
     pub async fn hear(&self, thread: ThreadId, said: Said) -> Result<()> {
         let Said {
             id,
-            content,
+            mut content,
             device,
             from,
             seen,
         } = said;
+        self.shared.pictures.describe(&mut content).await;
         let command = Command::Send {
             id,
             content,
@@ -1653,9 +1672,10 @@ impl Worker {
     pub async fn record_tool(
         &self,
         thread: ThreadId,
-        kind: EventKind,
+        mut kind: EventKind,
         tool_call: Option<SavedToolCall>,
     ) -> Result<()> {
+        self.shared.pictures.describe(kind.content_mut()).await;
         self.ask(thread, Command::Record { kind, tool_call }).await
     }
 

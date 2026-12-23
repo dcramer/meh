@@ -128,6 +128,7 @@ impl From<Failure> for Problem {
             | FailureKind::TooOld
             | FailureKind::NotARepository
             | FailureKind::NoModel
+            | FailureKind::NoPreview
             | FailureKind::Archived
             | FailureKind::Asked
             | FailureKind::MovedOn

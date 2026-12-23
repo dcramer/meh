@@ -1,7 +1,7 @@
 use super::{
     Endpoint, Fetch, Fetched, ForThread, Hidden, InTurn, Input, Listed, Open, PutAway, Said,
     StartThread, SuggestionAct, ThreadCommand, ThreadNews, Threads, TurnPage,
-    endpoint::{File, Live, Means, endpoint},
+    endpoint::{Live, Means, Passed, endpoint},
     for_thread,
 };
 use crate::{answer::Request, search::Results, words::sentence};
@@ -73,6 +73,8 @@ pub struct ThreadsThere {
     pub hears_once: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub streams_files: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub makes_previews: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub knows_edits: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -324,9 +326,21 @@ endpoint!(ListEvents: GET "/v2/threads/{thread}/log" (thread), Read => EventList
 pub struct GetBlob {
     pub thread: ThreadId,
     pub blob: BlobId,
+    #[serde(default)]
+    pub from: u64,
+    #[serde(default)]
+    pub mark: String,
 }
 
-endpoint!(GetBlob: GET "/v2/threads/{thread}/blobs/{blob}" (thread, blob), Read => File);
+endpoint!(GetBlob: GET "/v2/threads/{thread}/blobs/{blob}" (thread, blob), Read => Passed);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GetPreview {
+    pub thread: ThreadId,
+    pub blob: BlobId,
+}
+
+endpoint!(GetPreview: GET "/v2/threads/{thread}/blobs/{blob}/preview" (thread, blob), Read => Passed);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchThreads {

@@ -3,20 +3,26 @@ use super::{
     once::{Office, Restarts, has_heard, said},
     *,
 };
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use image::{ImageFormat, RgbImage};
 use meh_link::api::{
     ask,
     files::{About, GetFile, Had, UNKNOWN_KIND},
     parcels::{Enclosed, Parcel},
-    threads::LookInFolder,
+    threads::{GetBlob, GetPreview, LookInFolder},
 };
-use meh_link::shared::advanced::Advanced;
+use meh_link::{
+    api::endpoint::{Endpoint, Passed},
+    icons::sum_of,
+    shared::advanced::Advanced,
+};
 use meh_proto::{
-    content::Data,
+    content::{Data, Looks, Size},
     folder::{Found, Look},
-    id::ParcelId,
+    id::{BlobId, ParcelId},
 };
 use mehd::worker::{Cleanup, OnUnsaved};
-use std::{fs, path::Path, time::SystemTime};
+use std::{fs, io::Cursor, path::Path, time::SystemTime};
 
 const TASK: &str = "Look at the build";
 const SOME_CHUNKS: usize = 600 * 1024;
@@ -350,6 +356,7 @@ async fn an_agent_gets_the_path_of_an_attached_pdf() {
         uri: "file:///My report.pdf".into(),
         mime: "application/pdf".into(),
         data: Data::Base64("JVBERv8=".into()),
+        looks: Looks::default(),
     };
     let start = StartThread {
         content: vec![pdf.clone(), Block::text("Read this")],
@@ -375,12 +382,84 @@ async fn downloads(office: &Office, thread: ThreadId, link: &Path, had: Had) -> 
         from: had.bytes,
         mark: had.mark,
     };
-    let mut coming = soon(office.remote.app.passed(&asked)).await.unwrap();
+    all_of(&office.remote, &asked).await
+}
+
+async fn all_of(remote: &Remote, asked: &impl Endpoint<Answer = Passed>) -> (About, Vec<u8>) {
+    let mut coming = soon(remote.app.passed(asked)).await.unwrap();
     let mut all = vec![];
     while let Some(more) = coming.more().await.unwrap() {
         all.extend(more);
     }
     (coming.about, all)
+}
+
+fn a_photo(width: u32, height: u32) -> Vec<u8> {
+    let mut at = 7_u32;
+    let photo = RgbImage::from_fn(width, height, |_, _| {
+        at = at.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        image::Rgb([at >> 24, at >> 16, at >> 8].map(|part| part as u8))
+    });
+    let mut bytes = Cursor::new(vec![]);
+    photo.write_to(&mut bytes, ImageFormat::Png).unwrap();
+    bytes.into_inner()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_picture_in_the_first_message_has_a_blur_and_a_preview() {
+    let remote = remote().await;
+    remote.ready().await;
+    let photo = a_photo(1200, 900);
+    let sent = Block::Image {
+        mime: "image/png".into(),
+        data: Data::Base64(STANDARD.encode(&photo)),
+        name: None,
+        looks: Looks::default(),
+    };
+    let start = StartThread {
+        content: vec![sent, Block::text("Make it like this")],
+        ..remote.new_thread("Photo")
+    };
+    let thread = remote.app.ask(start).await.unwrap().thread;
+    let worker = remote.desk.worker();
+    settled(worker).await;
+    let events = worker.after(thread, 0, 1000).unwrap();
+    let picture = events.iter().find_map(|event| {
+        let mut pictures = event.kind.content().iter().filter_map(Block::picture);
+        pictures.next()
+    });
+    let Some((_, Data::Blob { id: blob, .. }, looks)) = picture else {
+        panic!("{picture:?}");
+    };
+    let (blob, mark) = (*blob, sum_of(&photo));
+    let size = Size {
+        width: 1200,
+        height: 900,
+    };
+    assert_eq!((looks.size, looks.mark.as_ref()), (Some(size), Some(&mark)));
+    assert!(looks.thumbhash.is_some());
+
+    let (about, preview) = all_of(&remote, &GetPreview { thread, blob }).await;
+    assert!(!about.is_original && preview.len() * 5 < photo.len());
+    assert_eq!(image::load_from_memory(&preview).unwrap().width(), 640);
+
+    let half = GetBlob {
+        thread,
+        blob,
+        from: 1000,
+        mark: mark.clone(),
+    };
+    let (about, rest) = all_of(&remote, &half).await;
+    assert_eq!((about.from, &about.mark), (1000, &mark));
+    assert!(rest == photo[1000..]);
+
+    let blob = BlobId::made_at(1);
+    let refused = soon(remote.app.passed(&GetPreview { thread, blob })).await;
+    let Err(why) = refused else {
+        panic!("there's no such picture")
+    };
+    let why = why.to_string();
+    assert!(why.contains("gone"), "{why}");
 }
 
 async fn place(office: &Office, thread: ThreadId, link: &Path) -> Found {

@@ -5,7 +5,7 @@ use super::{
     site::{Site, write},
 };
 use meh_proto::{
-    content::{Block, Data},
+    content::{self, Block, Data},
     event::TurnEnd,
     id::DeviceId,
     profile::Harness,
@@ -192,7 +192,7 @@ async fn run(way: Way, given: Given, network: Network) -> (Vec<Asked>, Vec<Asked
         mime: "image/png".into(),
         data: Data::Base64(PIXEL.into()),
         name: None,
-        size: None,
+        looks: content::Looks::default(),
     };
     worker
         .set_context(

@@ -6,7 +6,7 @@ use crate::{
     web::Web,
 };
 use gpui_kit::*;
-use meh_client::{copies::Copies, link::Link, said::BlockRef};
+use meh_client::{link::Link, said::BlockRef};
 use meh_link::words::sentence;
 use meh_proto::id::ThreadId;
 use std::{rc::Rc, time::Duration};
@@ -28,7 +28,8 @@ impl Large {
         window: &mut Window,
         cx: &mut Context<Shell>,
     ) -> Self {
-        let page = Page::new(shell.hub.clone(), Copies::default(), window, cx);
+        let copies = shell.hub.read(cx).copies.clone();
+        let page = Page::new(shell.hub.clone(), copies, window, cx);
         let known = shell.page.read(cx);
         let known = known
             .event_at(at.seq)
@@ -50,7 +51,7 @@ impl Large {
             window,
             |shell, page, event, window, cx| match event {
                 PageEvent::Wants(thread, wants) => {
-                    shell.page_wants(*thread, wants, window, cx);
+                    shell.page_wants(page, *thread, wants, window, cx);
                 }
                 PageEvent::Failed(why) => {
                     let web = Rc::downgrade(page.read(cx).web());

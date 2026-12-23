@@ -10,6 +10,7 @@ use std::{
 const LAYOUT: &str = "2";
 const FILES: [&str; 3] = ["local.db", "local.db-wal", "local.db-shm"];
 const TO_CLEAR: &str = "to-clear";
+const PARTS: &str = "parts";
 const WAITS: Duration = Duration::from_secs(1);
 const LARGEST_LOG: i64 = 4 << 20;
 
@@ -125,6 +126,9 @@ fn begin_empty(folder: &Path) -> io::Result<Connected> {
 
 fn open(folder: &Path) -> io::Result<Connected> {
     make_private(folder)?;
+    if let Err(error) = remove(&folder.join(PARTS)) {
+        tracing::warn!("exception.message" = %error, "couldn't drop what never came whole");
+    }
     if folder.join(TO_CLEAR).exists() {
         return begin_empty(folder);
     }
@@ -182,6 +186,11 @@ impl Database {
 
     fn folder(&self) -> Option<PathBuf> {
         self.all.as_ref().map(|all| all.join(LAYOUT))
+    }
+
+    pub fn folder_for_parts(&self) -> PathBuf {
+        let folder = self.folder().unwrap_or_else(std::env::temp_dir);
+        folder.join(PARTS)
     }
 
     pub fn is_to_be_cleared(&self) {

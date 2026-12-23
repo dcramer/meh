@@ -161,8 +161,8 @@ class AppFrame {
   }
 
   async #bringGiven(from: string, url: string) {
-    const response = isCleared(from) ? null : await bring(from);
-    const both = (await response?.json().catch(() => null)) as { input: unknown; result: unknown } | null | undefined;
+    const body = isCleared(from) ? null : await bring(from);
+    const both = (await body?.text().then(JSON.parse).catch(() => null)) as { input: unknown; result: unknown } | null | undefined;
     if (!both) return redraw(() => this.#show(url, isCleared(from) ? "cleared" : "not now"));
     if (this.#app) this.#app = { ...this.#app, input: both.input, result: both.result };
     this.#given = null;

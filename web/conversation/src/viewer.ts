@@ -7,7 +7,7 @@ import { Stage, copyAndSave } from "./viewer/stage.ts";
 
 export class Viewer {
   readonly el = el("dialog", { class: "viewer", label: "Image" });
-  #stage = new Stage(this.el, { shows: (picture) => this.#shows(picture), closes: () => this.close() });
+  #stage: Stage;
   #name = el("p", { class: "viewer-name" });
   #toPanel: HTMLButtonElement;
   #panel: Panel;
@@ -16,6 +16,7 @@ export class Viewer {
 
   constructor(send: Send, panel: Panel, changed: () => void) {
     this.#panel = panel;
+    this.#stage = new Stage(this.el, send, { shows: (picture) => this.#shows(picture), closes: () => this.close() });
     this.#changed = changed;
     this.el.tabIndex = -1;
     this.#toPanel = iconButton("panel", "Move to the side panel", () => {
@@ -31,7 +32,7 @@ export class Viewer {
       el("div", { class: "viewer-acts" }, this.#toPanel, ...copyAndSave(send, this.#stage)),
       iconButton("close", "Close", () => this.close()),
     );
-    this.el.append(bar, this.#stage.el, this.#stage.strip.el);
+    this.el.append(bar, this.#stage.el, this.#stage.line, this.#stage.strip.el);
     this.el.addEventListener("close", () => {
       this.#stage.clear();
       if (this.#from?.isConnected) this.#from.focus({ preventScroll: true });
@@ -72,10 +73,10 @@ export class Viewer {
 export function drawWholePicture(placed: Placed, send: Send): HTMLElement {
   const all = el("div", { class: "whole-picture" });
   const picture = { ...placed, key: "", by: "" };
-  const stage = new Stage(all, {});
+  const stage = new Stage(all, send, {});
   all.setAttribute("role", "group");
   all.setAttribute("aria-label", nameOf(picture) || "Image");
-  all.append(el("div", { class: "viewer-bar" }, stage.zoom, el("div", { class: "viewer-acts" }, ...copyAndSave(send, stage))), stage.el);
+  all.append(el("div", { class: "viewer-bar" }, stage.zoom, el("div", { class: "viewer-acts" }, ...copyAndSave(send, stage))), stage.el, stage.line);
   stage.show([picture], 0);
   return all;
 }

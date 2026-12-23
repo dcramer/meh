@@ -12,7 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const DATABASES: [&str; 2] = ["threads.db", "output.db"];
+const DATABASES: [&str; 3] = ["threads.db", "output.db", "previews.db"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Part {

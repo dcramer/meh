@@ -89,7 +89,7 @@ export class MessageView implements ItemView {
     if (pictures.length) {
       this.#rest = new Tiles(this.#context);
       this.#rest.update(pictures);
-      what.append(this.#rest.el, this.#rest.cleared);
+      what.append(this.#rest.el, this.#rest.line);
     }
     for (const { block, ref } of content) if (!isPicture(block) && !isFile(block)) what.append(drawCard(block, ref, [], this.#context));
     const files = content.map(({ block }) => block).filter(isFile);

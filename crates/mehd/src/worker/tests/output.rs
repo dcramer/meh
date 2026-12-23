@@ -1,5 +1,6 @@
 use super::*;
 use crate::worker::output::Did;
+use meh_proto::content::Looks;
 use meh_thread::Due;
 use rusqlite::{Connection, params};
 use std::time::Instant;
@@ -88,7 +89,7 @@ async fn a_picture_that_waits_for_an_agent_stays_with_the_conversation_until_its
         mime: "image/png".into(),
         data: Data::Base64("aGlo".repeat(10_000)),
         name: None,
-        size: None,
+        looks: Looks::default(),
     };
     let content = vec![Block::text("Why?"), picture];
     let person = Some(DeviceId::made_at(1));

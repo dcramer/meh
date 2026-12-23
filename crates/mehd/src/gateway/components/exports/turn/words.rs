@@ -37,7 +37,9 @@ fn part(block: &Block) -> Value {
             mime, data, name, ..
         } => file("image", mime, data, name.as_deref()),
         Block::Audio { mime, data } => file("audio", mime, data, None),
-        Block::Resource { uri, mime, data } => file("document", mime, data, Some(uri)),
+        Block::Resource {
+            uri, mime, data, ..
+        } => file("document", mime, data, Some(uri)),
         Block::ResourceLink { uri, mime, .. } => {
             json!({"type": "uri", "modality": "document", "mime_type": mime, "uri": uri})
         }

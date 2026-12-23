@@ -176,7 +176,7 @@ test("on a phone, older turns wait until the scrolling has come to rest", async 
 test("a place in a turn that isn't here yet is found once it is", async () => {
   const { tab, scene } = await open(SHORT);
   const place = { key: older.find((event) => event.kind === "user_message")!.id, offset: 40 };
-  await tab.run(`meh.hear({ tell: "load", thread: ${JSON.stringify(scene.thread)}, summary: ${JSON.stringify(scene.summary)}, events: ${JSON.stringify(SHORT)}, place: ${JSON.stringify(place)}, sending: [] });
+  await tab.run(`meh.hear({ tell: "load", thread: ${JSON.stringify(scene.thread)}, summary: ${JSON.stringify(scene.summary)}, events: ${JSON.stringify(SHORT)}, place: ${JSON.stringify(place)}, sending: [], picturesHere: [] });
     meh.hear({ tell: "older", events: ${JSON.stringify(older)} }); ${frame}`);
   const at = await topOf(tab, `document.querySelector('[data-key="${place.key}"]')`);
   assert.ok(at >= 0 && at < 200, String(at));

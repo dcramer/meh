@@ -7,7 +7,7 @@ use crate::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use image::ImageFormat;
 use meh_proto::{
-    content::{Block, Data, MODEL},
+    content::{Block, Data, Looks, MODEL},
     id::ThreadId,
 };
 use serde::Deserialize;
@@ -49,6 +49,7 @@ fn model_in(Contents { name, bytes }: Contents) -> problem::Result<Block> {
         uri: format!("meh://shown/{name}"),
         mime: MODEL.to_owned(),
         data: Data::Base64(STANDARD.encode(bytes)),
+        looks: Looks::default(),
     })
 }
 
@@ -60,7 +61,7 @@ fn image_in(Contents { name, bytes }: Contents) -> problem::Result<Block> {
         mime: format.ok_or_else(not_one)?.to_mime_type().to_owned(),
         data: Data::Base64(STANDARD.encode(bytes)),
         name: Some(name.clone()),
-        size: None,
+        looks: Looks::default(),
     })
 }
 

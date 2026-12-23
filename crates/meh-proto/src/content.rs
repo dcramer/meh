@@ -53,14 +53,17 @@ impl Size {
                     let bits = u32::from_le_bytes(bytes.get(21..25)?.try_into().ok()?);
                     size((bits & 0x3FFF) + 1, (bits >> 14 & 0x3FFF) + 1)
                 }
-                b"VP8X" => size(three(24)? + 1, three(27)? + 1),
+                b"VP8X" => {
+                    let size = size(three(24)? + 1, three(27)? + 1)?;
+                    Some(size.as_seen(exif_of_webp(bytes)))
+                }
                 _ => None,
             };
         }
         if !bytes.starts_with(&[0xFF, 0xD8]) {
             return None;
         }
-        let mut at = 2;
+        let (mut at, mut exif) = (2, None);
         loop {
             while *bytes.get(at)? == 0xFF && *bytes.get(at + 1)? == 0xFF {
                 at += 1;
@@ -70,11 +73,78 @@ impl Size {
                 return None;
             }
             if matches!(marker, 0xC0..=0xCF) && !matches!(marker, 0xC4 | 0xC8 | 0xCC) {
-                return size(big(at + 7)?.into(), big(at + 5)?.into());
+                let size = size(big(at + 7)?.into(), big(at + 5)?.into())?;
+                return Some(size.as_seen(exif));
             }
-            at += 2 + usize::from(big(at + 2)?);
+            let end = at + 2 + usize::from(big(at + 2)?);
+            if marker == 0xE1 {
+                let its = bytes.get(at + 4..end);
+                exif = exif.or(its.and_then(|its| its.strip_prefix(b"Exif\0\0")));
+            }
+            at = end;
         }
     }
+
+    fn as_seen(self, exif: Option<&[u8]>) -> Self {
+        match exif.is_some_and(|exif| lies_on_its_side(exif).unwrap_or(false)) {
+            true => Self {
+                width: self.height,
+                height: self.width,
+            },
+            false => self,
+        }
+    }
+}
+
+fn exif_of_webp(bytes: &[u8]) -> Option<&[u8]> {
+    let mut at = 12;
+    loop {
+        let length = u32::from_le_bytes(bytes.get(at + 4..at + 8)?.try_into().ok()?) as usize;
+        let its = at + 8..(at + 8).checked_add(length)?;
+        if bytes.get(at..at + 4)? == b"EXIF" {
+            return bytes.get(its);
+        }
+        at = its.end.checked_add(length % 2)?;
+    }
+}
+
+fn lies_on_its_side(exif: &[u8]) -> Option<bool> {
+    const ORIENTATION: u16 = 0x0112;
+    let is_little = match exif.get(..4)? {
+        b"II*\0" => true,
+        b"MM\0*" => false,
+        _ => return None,
+    };
+    let short = |at: usize| {
+        let bytes = exif.get(at..at + 2)?.try_into().ok()?;
+        Some(match is_little {
+            true => u16::from_le_bytes(bytes),
+            false => u16::from_be_bytes(bytes),
+        })
+    };
+    let first: [u8; 4] = exif.get(4..8)?.try_into().ok()?;
+    let first = match is_little {
+        true => u32::from_le_bytes(first),
+        false => u32::from_be_bytes(first),
+    } as usize;
+    let first = first.min(exif.len());
+    let entries = (0..usize::from(short(first)?)).map(|i| first + 2 + 12 * i);
+    let mut found = entries.filter(|at| short(*at) == Some(ORIENTATION));
+    Some((5..=8).contains(&short(found.next()? + 8)?))
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+pub struct Looks {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub size: Option<Size>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub thumbhash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub mark: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -89,8 +159,8 @@ pub enum Block {
         data: Data,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        size: Option<Size>,
+        #[serde(flatten)]
+        looks: Looks,
     },
     Audio {
         mime: String,
@@ -109,6 +179,8 @@ pub enum Block {
         uri: String,
         mime: String,
         data: Data,
+        #[serde(flatten)]
+        looks: Looks,
     },
     Structured {
         #[cfg_attr(feature = "typescript", ts(type = "unknown"))]
@@ -197,6 +269,30 @@ impl Block {
         both.into_iter().flatten()
     }
 
+    pub fn picture_mut(&mut self) -> Option<(&str, &mut Data, &mut Looks)> {
+        match self {
+            Self::Image {
+                mime, data, looks, ..
+            } => Some((mime, data, looks)),
+            Self::Resource {
+                mime, data, looks, ..
+            } if mime.starts_with("image/") => Some((mime, data, looks)),
+            _ => None,
+        }
+    }
+
+    pub fn picture(&self) -> Option<(&str, &Data, &Looks)> {
+        match self {
+            Self::Image {
+                mime, data, looks, ..
+            } => Some((mime, data, looks)),
+            Self::Resource {
+                mime, data, looks, ..
+            } if mime.starts_with("image/") => Some((mime, data, looks)),
+            _ => None,
+        }
+    }
+
     pub fn gives_apart(&mut self) {
         if let Self::App {
             input,
@@ -243,7 +339,7 @@ impl Block {
                 mime: mime(item)?,
                 data: Data::Base64(str(item, "data")?),
                 name: None,
-                size: None,
+                looks: Looks::default(),
             },
             "audio" => Self::Audio {
                 mime: mime(item)?,
@@ -265,6 +361,7 @@ impl Block {
                     uri: str(resource, "uri")?,
                     mime,
                     data,
+                    looks: Looks::default(),
                 }
             }
             _ => return None,
@@ -309,7 +406,7 @@ mod tests {
             mime: "image/png".into(),
             data: Data::Base64("aGk=".into()),
             name: None,
-            size: None,
+            looks: Looks::default(),
         };
         let before = [Block::text("Look"), picture(), Block::text(" here ")];
         assert_eq!(words(&before), "Look\n\nhere");
@@ -364,6 +461,7 @@ mod tests {
             uri: uri.into(),
             mime: "text/plain".into(),
             data: Data::Text(String::new()),
+            looks: Looks::default(),
         };
         assert_eq!(resource("file:///work/sales.csv").name(), "sales.csv");
         assert_eq!(

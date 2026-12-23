@@ -1,6 +1,9 @@
 use super::ThreadLog;
 use crate::link::Pretends;
-use meh_link::api::files::{About, UNKNOWN_KIND};
+use meh_link::{
+    api::files::{About, UNKNOWN_KIND},
+    icons::sum_of,
+};
 use meh_proto::{
     content::Block,
     event::EventKind,
@@ -111,6 +114,22 @@ fn elsewhere(name: &str, look: &Look) -> Option<Value> {
     })
 }
 
+pub fn whole(mime: String, bytes: Vec<u8>) -> Pretends {
+    let about = About {
+        name: String::new(),
+        mime,
+        size: bytes.len() as u64,
+        mark: sum_of(&bytes),
+        from: 0,
+        is_original: false,
+    };
+    Pretends {
+        about,
+        parts: vec![bytes].into_iter(),
+        each_takes: Duration::ZERO,
+    }
+}
+
 pub fn passes(path: &str) -> Option<Pretends> {
     const PART: usize = 1_000_000;
     let name = path.rsplit('/').next()?;
@@ -133,6 +152,7 @@ pub fn passes(path: &str) -> Option<Pretends> {
         size,
         mark: "mock".to_owned(),
         from: 0,
+        is_original: false,
     };
     Some(Pretends {
         about,

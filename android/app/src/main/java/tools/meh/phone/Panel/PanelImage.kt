@@ -3,7 +3,6 @@ package tools.meh.phone
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.ImageDecoder
-import android.util.Base64
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
@@ -19,7 +18,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import com.caverock.androidsvg.SVG
-import java.nio.ByteBuffer
+import java.io.File
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -27,10 +26,10 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 private fun decode(panel: JSONObject): ImageBitmap {
-    val bytes = Base64.decode(panel.getString("image"), Base64.DEFAULT)
+    val picture = File(panel.getString("picture"))
     if (panel.str("mime").substringBefore(';') == "image/svg+xml") {
         SVG.setInternalEntitiesEnabled(false)
-        val svg = SVG.getFromInputStream(bytes.inputStream())
+        val svg = picture.inputStream().use { SVG.getFromInputStream(it) }
         val ratio = svg.documentAspectRatio.takeIf { it.isFinite() && it > 0f } ?: 1f
         val width = minOf(2048f, 2048f * ratio).roundToInt().coerceAtLeast(1)
         val height = minOf(2048f, 2048f / ratio).roundToInt().coerceAtLeast(1)
@@ -43,7 +42,7 @@ private fun decode(panel: JSONObject): ImageBitmap {
         svg.renderToCanvas(Canvas(bitmap))
         return bitmap.asImageBitmap()
     }
-    val source = ImageDecoder.createSource(ByteBuffer.wrap(bytes))
+    val source = ImageDecoder.createSource(picture)
     return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
         val longest = maxOf(info.size.width, info.size.height)
         if (longest > 4096) decoder.setTargetSampleSize(1 + (longest - 1) / 4096)

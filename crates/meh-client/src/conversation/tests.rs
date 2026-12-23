@@ -737,8 +737,8 @@ async fn a_picture_of_another_thread_is_never_asked_of_the_open_one() {
     let answer = |of: ThreadId| {
         let served = Arc::new(Mutex::new(None));
         let hears = served.clone();
-        let path = format!("{of}/{}", BlobId::made_at(1));
-        bench.page.serves().blob(&path, move |found| {
+        let path = format!("/blob/{of}/{}", BlobId::made_at(1));
+        bench.page.serves().picture(&path, move |found| {
             *hears.lock().expect("an answer") = Some(found);
         });
         served.lock().expect("an answer").take()
