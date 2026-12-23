@@ -73,7 +73,9 @@ private let besideThePicture: CGFloat = 6
 struct LivePane<Buttons: View>: View {
     let thread: String
     let screen: ScreenRef
+    let name: String
     let showMessage: () -> Void
+    let back: () -> Void
     @ViewBuilder let buttons: Buttons
 
     @State private var live = Live()
@@ -91,16 +93,11 @@ struct LivePane<Buttons: View>: View {
 
     private var its: OnScreen? { gateway.screens(of: thread)?.first { $0.ref == screen } }
     private var isClosed: Bool { gateway.screens(of: thread) != nil && its == nil }
-    private var title: String { (its ?? last)?.title ?? "" }
+    private var title: String { (its ?? last)?.title ?? name }
 
     var body: some View {
         VStack(spacing: 0) {
-            PanelHeader {
-                PanelTitle(title: title, subtitle: isClosed ? "Closed" : its?.about).padding(.leading, 8)
-                Spacer(minLength: 8)
-            } buttons: {
-                buttons
-            }
+            PanelHeader(title: title, subtitle: isClosed ? "Closed" : its?.about, back: back) { buttons }
             LiveBar(its: its, above: live.picture.glass.above, does: does, presses: press)
             Picture(view: live.picture, name: title, isOpen: !isClosed, tones: Tones(look))
                 .background(look.raise, in: RoundedRectangle(cornerRadius: Rounded.control))

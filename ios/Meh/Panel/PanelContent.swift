@@ -201,14 +201,15 @@ private struct Wrapping: SwiftUI.Layout {
     }
 }
 
-private struct PanelButtonView: View {
+struct PanelButtonView: View {
     let on: OnPanel
     let button: PanelButton
+    var isWide = false
     @Environment(Gateway.self) private var gateway
     @Environment(\.openURL) private var openURL
 
     var body: some View {
-        PlainButton(words: button.label, isMain: button.primary, action: press)
+        PlainButton(words: button.label, isMain: button.primary, isWide: isWide, action: press)
             .disabled(button.link == nil && gateway.looks.clicking == on.panel)
     }
 

@@ -89,9 +89,9 @@ struct SideButtons: View {
 
     @ViewBuilder
     private func middle(_ thread: String) -> some View {
-        if gateway.looks.panels.hasSomethingToSay || trail.showsLook {
-            button("file", gateway.looks.panels.says, isOn: trail.showsLook) { act(.panel) }
-        }
+        button(
+            "file", "Overview", isOn: trail.panel != nil, dot: gateway.looks.hasSomethingNew(in: thread) ? .unread : nil
+        ) { act(.panel) }
         if let pr, hasPullRequest {
             PullRequestButton(pr: pr) {
                 Slot(icon: pr.icon, colour: look.colour(of: pr.tone))
@@ -138,9 +138,17 @@ struct SideButtons: View {
                 }
         }
         .buttonStyle(Press())
-        .accessibilityLabel(dot == .needsYou && icon == "panel-left" ? "\(name), another needs you" : name)
+        .accessibilityLabel(says(name, icon: icon, dot: dot))
         .accessibilityAddTraits(isOn ? .isSelected : [])
         .named(name)
+    }
+
+    private func says(_ name: String, icon: String, dot: RowState?) -> String {
+        switch (icon, dot) {
+        case ("panel-left", .needsYou): "\(name), another needs you"
+        case ("file", .unread): "\(name), something new"
+        default: name
+        }
     }
 
     private struct Slot: View {

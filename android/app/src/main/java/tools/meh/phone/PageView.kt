@@ -41,14 +41,14 @@ private const val lockdown = """
 """
 
 @Composable
-fun PageView(gateway: Gateway) {
+fun PageView(gateway: Gateway, of: String = "", name: String = "Conversation") {
     val look = LocalLook.current
     val focus = LocalFocusManager.current
     var page by remember { mutableStateOf<Conversation?>(null) }
     LifecycleEventEffect(Lifecycle.Event.ON_START) { page?.fence() }
     AndroidView(
         modifier = Modifier.fillMaxSize(),
-        factory = { context -> Conversation(context, gateway) { focus.clearFocus() }.also { page = it } },
+        factory = { context -> Conversation(context, gateway, of, name) { focus.clearFocus() }.also { page = it } },
         update = { it.setBackgroundColor(look.ink.toArgb()) },
         onRelease = {
             page = null
@@ -58,13 +58,19 @@ fun PageView(gateway: Gateway) {
 }
 
 @SuppressLint("SetJavaScriptEnabled")
-private class Conversation(context: Context, val gateway: Gateway, val touched: () -> Unit) : WebView(context) {
+private class Conversation(
+    context: Context,
+    val gateway: Gateway,
+    val of: String,
+    name: String,
+    val touched: () -> Unit
+) : WebView(context) {
     private val run: (String) -> Unit = { evaluateJavascript(it, null) }
     private var started = false
     private var released = false
 
     init {
-        contentDescription = "Conversation"
+        contentDescription = name
         importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         layoutParams = android.view.ViewGroup.LayoutParams(
             android.view.ViewGroup.LayoutParams.MATCH_PARENT,
@@ -80,7 +86,7 @@ private class Conversation(context: Context, val gateway: Gateway, val touched: 
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         }
         CookieManager.getInstance().setAcceptCookie(false)
-        webViewClient = PageClient(gateway)
+        webViewClient = PageClient(gateway, of)
         webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest) = request.deny()
         }
@@ -93,13 +99,13 @@ private class Conversation(context: Context, val gateway: Gateway, val touched: 
                 if (main && view.url == address && message.type == WebMessageCompat.TYPE_STRING) {
                     val said = message.data?.let { runCatching { JSONObject(it) }.getOrNull() }
                     if (said != null) {
-                        if (said.str("call") == "ready") gateway.loaded = true
-                        gateway.ask("page_said", "said" to said)
+                        if (said.str("call") == "ready") isReady(true)
+                        gateway.ask("page_said", "said" to said, "of" to of.ifEmpty { null })
                     }
                 }
             }
             WebViewCompat.addDocumentStartJavaScript(this, lockdown, origins)
-            gateway.runPage = run
+            gateway.runPages[of] = run
             fence()
         } else {
             gateway.trouble = "Update Android System WebView to open this conversation."
@@ -107,7 +113,7 @@ private class Conversation(context: Context, val gateway: Gateway, val touched: 
     }
 
     fun fence() {
-        if (released || gateway.runPage !== run || !WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) return
+        if (released || gateway.runPages[of] !== run || !WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) return
         val port = gateway.raiseFence().takeIf { it > 0 } ?: 9
         val config = ProxyConfig.Builder().addProxyRule("http://127.0.0.1:$port").removeImplicitRules().build()
         ProxyController.getInstance().setProxyOverride(config, context.mainExecutor) {
@@ -118,12 +124,17 @@ private class Conversation(context: Context, val gateway: Gateway, val touched: 
         }
     }
 
+    private fun isReady(on: Boolean) {
+        if (of.isEmpty()) gateway.loaded = on else gateway.panelReady = on
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) touched()
         return super.onTouchEvent(event)
     }
 
     override fun startActionMode(callback: ActionMode.Callback, type: Int): ActionMode? {
+        if (of.isNotEmpty()) return super.startActionMode(callback, type)
         val selection = object : ActionMode.Callback2() {
             private var copy: MenuItem? = null
 
@@ -154,15 +165,15 @@ private class Conversation(context: Context, val gateway: Gateway, val touched: 
 
     fun release() {
         released = true
-        if (gateway.runPage === run) {
-            gateway.runPage = null
-            gateway.loaded = false
+        if (gateway.runPages[of] === run) {
+            gateway.runPages.remove(of)
+            isReady(false)
         }
         destroy()
     }
 }
 
-private class PageClient(val gateway: Gateway) : WebViewClient() {
+private class PageClient(val gateway: Gateway, val of: String) : WebViewClient() {
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         val url = request.url
         val isWritten = url.toString() == "about:srcdoc"
@@ -185,9 +196,9 @@ private class PageClient(val gateway: Gateway) : WebViewClient() {
         if (request.method != "GET") return missing()
         val frame = url.scheme == "meh-app" && url.authority == "frame"
         val ask = when {
-            frame -> json("ask" to "frame", "path" to path)
+            frame -> json("ask" to "frame", "path" to path, "of" to of.ifEmpty { null })
             url.scheme == "meh" && url.authority == "page" && (path.startsWith("/blob/") || path.startsWith("/preview/")) ->
-                json("ask" to "served", "path" to path)
+                json("ask" to "served", "path" to path, "of" to of.ifEmpty { null })
             else -> return missing()
         }
         return runCatching {

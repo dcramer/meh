@@ -295,7 +295,7 @@ fun PanelNode(on: OnPanel, node: JSONObject) {
 }
 
 @Composable
-private fun PanelButton(on: OnPanel, button: JSONObject) {
+fun PanelButton(on: OnPanel, button: JSONObject, isWide: Boolean = false) {
     val look = LocalLook.current
     val link = button.str("link")
     val action = button.str("action")
@@ -306,7 +306,7 @@ private fun PanelButton(on: OnPanel, button: JSONObject) {
     val confirm = button.str("confirm")
     val field = button.obj("ask")
     Box(
-        Modifier.alpha(if (isOn) 1f else 0.5f).height(Size.row)
+        Modifier.alpha(if (isOn) 1f else 0.5f).then(if (isWide) Modifier.fillMaxWidth() else Modifier).height(Size.row)
             .background(if (primary) look.text else look.raise2, RoundedCornerShape(Rounded.control))
             .press(isOn) {
                 when {
@@ -318,7 +318,8 @@ private fun PanelButton(on: OnPanel, button: JSONObject) {
             }.padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(label, color = if (primary) look.ink else look.text, style = Type.control)
+        val weight = if (isWide && primary) FontWeight.SemiBold else FontWeight.Normal
+        Text(label, color = if (primary) look.ink else look.text, style = Type.sans(Size.control, weight))
     }
 }
 

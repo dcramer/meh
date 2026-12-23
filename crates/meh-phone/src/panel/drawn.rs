@@ -97,11 +97,9 @@ pub fn page(view: &View, pictures: &Pictures, asked: Option<&Value>) -> Drawn {
     }
     let mut asked = asked.filter(|at| all().all(|row| row.open.as_ref() != Some(at)));
     let drawing = Drawing::of(view, pictures);
-    let shown = parts(view).iter();
-    let shown = shown.filter(|part| !matches!(part, View::Buttons { .. }));
     let mut had = BTreeSet::new();
     let mut sum = Sum::default();
-    let children = shown.map(|part| {
+    let children = parts(view).iter().map(|part| {
         let Some(rows) = unfolds(part) else {
             return drawn(part, &drawing);
         };
@@ -162,9 +160,7 @@ fn drawn(view: &View, drawing: &Drawing) -> Value {
         its => {
             let said = json!(its);
             let is_drawn = said["view"].as_str().is_some_and(draws);
-            is_drawn
-                .then_some(said)
-                .unwrap_or_else(|| json!(View::Unknown))
+            if is_drawn { said } else { json!(View::Unknown) }
         }
     }
 }
@@ -269,11 +265,12 @@ mod tests {
         };
         assert_eq!(drawn.sum, Some(sum));
         let parts = drawn.view["children"].as_array().expect("parts");
-        assert_eq!(parts[0], quiet, "buttons aren't there yet");
-        assert_eq!(parts[1]["view"], "unfolds");
-        assert_eq!(parts[1]["find"], Value::Null);
-        assert_eq!(parts[1]["rows"][0]["open"], "{\"b\":1}");
-        assert_eq!(parts[1]["rows"][1]["open"], "7");
+        assert_eq!(parts[0]["buttons"][0]["action"], "\"open\"");
+        assert_eq!(parts[1], quiet);
+        assert_eq!(parts[2]["view"], "unfolds");
+        assert_eq!(parts[2]["find"], Value::Null);
+        assert_eq!(parts[2]["rows"][0]["open"], "{\"b\":1}");
+        assert_eq!(parts[2]["rows"][1]["open"], "7");
 
         let mut plain = rows;
         plain[1].counts = None;
@@ -416,15 +413,18 @@ mod tests {
         }
         let table = json!({"view": "table", "head": ["A"], "rows": [["1"]]});
         assert_eq!(whole(&view(table)), json!({"view": "unknown"}));
-        let shown = DRAWS.into_iter().filter_map(|kind| {
+        let missing = DRAWS.into_iter().filter(|kind| {
             let its = json!({
                 "view": kind, "children": [], "text": "", "rows": [], "path": "a.png", "buttons": [],
                 "label": "", "values": [], "first": "", "last": "", "percent": 1.0, "title": "",
             });
-            let shown = whole(&view(its))["view"].clone();
-            (shown == "unknown").then_some(kind)
+            whole(&view(its))["view"] == "unknown"
         });
-        assert_eq!(shown.collect::<Vec<_>>(), [""; 0], "what's listed is drawn");
+        assert_eq!(
+            missing.collect::<Vec<_>>(),
+            [""; 0],
+            "what's listed is drawn"
+        );
     }
 
     #[test]

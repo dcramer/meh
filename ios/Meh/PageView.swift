@@ -8,6 +8,7 @@ import WebKit
 final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNavigationDelegate, WKUIDelegate, UIGestureRecognizerDelegate, UIScrollViewDelegate {
     private(set) var webView: WKWebView!
     private let gateway: Gateway
+    private let of: String
     private var stopped: Set<ObjectIdentifier> = []
     private(set) var loaded = false
 
@@ -36,8 +37,8 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
     private let store = WKWebsiteDataStore.nonPersistent()
     private var blocksNumbers = false
 
-    init(gateway: Gateway) {
-        self.gateway = gateway
+    init(gateway: Gateway, of thing: String = "") {
+        (self.gateway, of) = (gateway, thing)
         super.init()
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = store
@@ -52,7 +53,7 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
         configuration.setURLSchemeHandler(self, forURLScheme: "meh")
         configuration.setURLSchemeHandler(self, forURLScheme: "meh-app")
         let page = HeldPage(frame: .zero, configuration: configuration)
-        page.copiesMessage = { [weak gateway] in gateway?.tell(["ask": "copy_message"]) }
+        if of.isEmpty { page.copiesMessage = { [weak gateway] in gateway?.tell(["ask": "copy_message"]) } }
         webView = page
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -64,14 +65,22 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
         webView.scrollView.bouncesZoom = false
         webView.scrollView.pinchGestureRecognizer?.isEnabled = false
         webView.allowsLinkPreview = false
-        webView.accessibilityIdentifier = "Conversation"
-        Drive.page = webView
+        webView.accessibilityIdentifier = of.isEmpty ? "Conversation" : "Shown"
         #if DEBUG
             webView.isInspectable = true
         #endif
-        gateway.runPage = { [weak self] js in
-            self?.webView.evaluateJavaScript(js, completionHandler: nil)
+        gateway.pages.setObject(self, forKey: of as NSString)
+        if of.isEmpty { isTheConversation() }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(raiseFence), name: UIApplication.willEnterForegroundNotification, object: nil)
+        Task {
+            await blockNumbers()
+            webView?.load(URLRequest(url: Self.address))
         }
+    }
+
+    private func isTheConversation() {
+        Drive.page = webView
         let drag = UIPanGestureRecognizer(target: self, action: #selector(dragged))
         drag.cancelsTouchesInView = false
         drag.delegate = self
@@ -81,12 +90,17 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
         tap.delegate = self
         webView.addGestureRecognizer(tap)
         gateway.pageAsked = { [weak self] ask in self?.does(ask) }
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(raiseFence), name: UIApplication.willEnterForegroundNotification, object: nil)
-        Task {
-            await blockNumbers()
-            webView.load(URLRequest(url: Self.address))
-        }
+    }
+
+    func run(_ js: String) {
+        webView?.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    func close() {
+        webView?.stopLoading()
+        webView?.configuration.userContentController.removeAllScriptMessageHandlers()
+        webView = nil
+        if gateway.looks.drawn == of { gateway.looks.drawn = nil }
     }
 
     private func blockNumbers() async {
@@ -94,7 +108,7 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
             let rules = try await WKContentRuleListStore.default().compileContentRuleList(
                 forIdentifier: "not-by-number", encodedContentRuleList: Self.notByNumber)
             guard let rules else { return }
-            webView.configuration.userContentController.add(rules)
+            webView?.configuration.userContentController.add(rules)
             blocksNumbers = true
         } catch {
             FileHandle.standardError.write(Data("pages in a conversation won't show: \(error)\n".utf8))
@@ -156,8 +170,11 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard Self.isOwn(message.frameInfo), let raw = message.body as? String else { return }
-        if raw.contains("\"ready\"") { loaded = true }
-        gateway.passOn(pageSaid: raw)
+        if raw.contains("\"ready\"") {
+            loaded = true
+            if !of.isEmpty { gateway.looks.drawn = of }
+        }
+        gateway.passOn(pageSaid: raw, of: of)
     }
 
     func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
@@ -165,7 +182,7 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
         let path = url?.path ?? "/"
         if url?.scheme == "meh-app" {
             guard blocksNumbers else { return missing(task) }
-            answer(task, asking: ["ask": "frame", "path": path]) { found in
+            answer(task, asking: ["ask": "frame", "path": path, "of": whose]) { found in
                 (found["policy"] as? String).map { ("text/html; charset=utf-8", $0) }
             }
         } else if path == "/" || path.isEmpty {
@@ -173,13 +190,15 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
             let body = page.flatMap { try? Data(contentsOf: $0) } ?? Data("No page.".utf8)
             respond(task, status: 200, mime: "text/html; charset=utf-8", body: body, policy: nil)
         } else if path.hasPrefix("/blob/") || path.hasPrefix("/preview/") {
-            answer(task, asking: ["ask": "served", "path": path]) { found in
+            answer(task, asking: ["ask": "served", "path": path, "of": whose]) { found in
                 (found["mime"] as? String).map { ($0, "default-src 'none'; sandbox") }
             }
         } else {
             missing(task)
         }
     }
+
+    private var whose: Any { of.isEmpty ? NSNull() : of }
 
     private func answer(
         _ task: any WKURLSchemeTask, asking: [String: Any],
@@ -304,13 +323,13 @@ private final class HeldPage: WKWebView {
 
 struct PageView: UIViewRepresentable {
     let host: PageHost
-    @Environment(Choosing.self) private var choosing
+    @Environment(Choosing.self) private var choosing: Choosing?
 
     func makeUIView(context: Context) -> WKWebView {
         host.webView
     }
 
     func updateUIView(_ view: WKWebView, context: Context) {
-        view.accessibilityElementsHidden = context.environment.isOutOfSight || choosing.isOpen
+        view.accessibilityElementsHidden = context.environment.isOutOfSight || choosing?.isOpen == true
     }
 }

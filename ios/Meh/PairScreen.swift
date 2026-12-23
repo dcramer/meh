@@ -217,16 +217,17 @@ struct PlainButton: View {
     let words: String
     var name: String?
     var isMain = false
+    var isWide = false
     let action: () -> Void
     @Environment(\.look) private var look
 
     var body: some View {
         Button(action: action) {
             Text(words)
-                .font(.control)
+                .font(.sans(Size.control, isWide && isMain ? .semibold : .regular))
                 .foregroundStyle(isMain ? look.ink : look.text)
                 .padding(.horizontal, 14)
-                .frame(minHeight: Size.row)
+                .frame(maxWidth: isWide ? .infinity : nil, minHeight: Size.row)
                 .background(isMain ? look.text : look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
         }
         .buttonStyle(Press(whenOff: 0.5))

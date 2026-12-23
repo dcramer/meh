@@ -1,21 +1,24 @@
 mod drawn;
+pub mod large;
+pub mod overview;
 
 use drawn::{MOST_UNFOLDED, Pictures, read, text_of};
 use meh_client::{
     board::Board,
     files::in_view::the_one_that_saves,
     query::{LiveQueries, Shows},
-    views::{Clicks, needs_a_newer_gateway, place, places},
+    views::{Clicks, needs_a_newer_gateway, place},
     words::sentence,
 };
 use meh_link::api::{
-    Index,
+    threads::ThingPage,
     views::{ClickInPanel, Inside, LookAtPanel, Looked, Place, Saw},
 };
 use meh_proto::{
     id::ThreadId,
     ui::{Asks, View},
 };
+use overview::{Around, Overview};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -61,8 +64,8 @@ pub struct Panel {
     told: BTreeMap<String, Told>,
     from: String,
     told_clicking: Option<bool>,
-    told_which: Value,
     turns: Turns,
+    pub overview: Overview,
     failed: BTreeSet<String>,
     tried: BTreeMap<String, u32>,
 }
@@ -166,8 +169,6 @@ impl OnScreen {
             None => Default::default(),
         };
         let asked = self.asked.as_deref().and_then(read);
-        let up = looked.and_then(|looked| looked.up.as_ref());
-        let up = up.filter(|up| its.as_ref().is_some_and(|its| its != *up));
         let mut said = json!({
             "heard": "look",
             "thread": self.thread,
@@ -176,7 +177,6 @@ impl OnScreen {
             "from": looked.map(|looked| &looked.from),
             "title": title,
             "subtitle": subtitle,
-            "up": up.map(text_of),
             "saves": view.and_then(the_one_that_saves),
             "trouble": told.trouble,
             "is_loading": told.is_loading,
@@ -221,14 +221,22 @@ impl Panel {
     }
 
     pub fn looks_away(&mut self) {
-        let told_which = std::mem::take(&mut self.told_which);
         *self = Self {
-            told_which,
+            overview: std::mem::take(&mut self.overview),
             ..Self::default()
         };
     }
 
+    pub fn lists(&self) -> Option<ThreadId> {
+        self.overview.of()
+    }
+
+    pub fn newest(&self) -> Option<Arc<ThingPage>> {
+        self.overview.newest()
+    }
+
     pub fn follows(&mut self, board: &Board, is_looked_at: bool) {
+        self.overview.follows(board, is_looked_at);
         let is_wanted = is_looked_at && !needs_a_newer_gateway(&board.index);
         let on = self.on.as_ref().filter(|_| is_wanted);
         if on.is_some() == self.is_held {
@@ -259,13 +267,11 @@ impl Panel {
         }
     }
 
-    pub fn news(&mut self, board: &Board, why_none: Option<&str>) -> Vec<Value> {
-        let mut news = vec![];
-        let which = which(&board.index, why_none);
-        if self.told_which != which {
-            self.told_which.clone_from(&which);
-            news.push(which);
-        }
+    pub fn news(&mut self, around: &Around) -> Vec<Value> {
+        let Around {
+            board, why_none, ..
+        } = *around;
+        let mut news: Vec<_> = self.overview.news(around).into_iter().collect();
         let Some(on) = &self.on else {
             return news;
         };
@@ -321,27 +327,6 @@ fn had_another_page(had: Option<&OnScreen>, now: &OnScreen) -> bool {
 pub fn is_clicking(board: &Board, thread: ThreadId, panel: &str) -> bool {
     board.is_doing(|its: &Clicks<ClickInPanel>| {
         its.asked.thread == thread && its.asked.panel == panel
-    })
-}
-
-fn which(index: &Index, why_none: Option<&str>) -> Value {
-    let all: Vec<_> = places(index, Inside::Thread)
-        .filter(|its| drawn::can_show(its))
-        .collect();
-    let names: Vec<_> = all.iter().map(|its| its.name.as_str()).collect();
-    let says = match &names[..] {
-        [] => "Panels".to_owned(),
-        [name] => (*name).to_owned(),
-        [first @ .., last] => format!("{} and {last}", first.join(", ")),
-    };
-    let all = all
-        .iter()
-        .map(|its| json!({"id": its.extension, "name": its.name}));
-    json!({
-        "heard": "panels",
-        "all": all.collect::<Vec<_>>(),
-        "says": says,
-        "why_none": why_none.map(sentence),
     })
 }
 

@@ -15,7 +15,10 @@ use std::{
     collections::{BTreeMap, VecDeque},
     sync::{Arc, Mutex},
 };
-use tokio::sync::{Notify, mpsc::UnboundedReceiver};
+use tokio::sync::{
+    Notify,
+    mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
+};
 
 #[derive(Default)]
 pub struct Says {
@@ -23,6 +26,7 @@ pub struct Says {
     asked: Mutex<Vec<(&'static str, Value)>>,
     to: Mutex<BTreeMap<&'static str, VecDeque<Result<Value>>>>,
     said: Notify,
+    threads: Mutex<Vec<UnboundedSender<ThreadNews>>>,
 }
 
 impl Says {
@@ -110,7 +114,9 @@ impl Fake for Gateway {
     }
 
     fn follow_thread(&self, _: ThreadId, _: Since) -> UnboundedReceiver<ThreadNews> {
-        unreachable!()
+        let (says, news) = unbounded_channel();
+        self.says.threads.lock().unwrap().push(says);
+        news
     }
 
     fn frame(&self, _: &FollowScreen) -> Option<Frame> {

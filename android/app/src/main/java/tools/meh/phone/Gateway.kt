@@ -129,8 +129,10 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     var startOver by mutableStateOf<String?>(null)
     var left by mutableStateOf<String?>(null)
     var panel by mutableStateOf<JSONObject?>(null)
-    var panels by mutableStateOf(JSONObject())
-        private set
+    private var newIn by mutableStateOf<String?>(null)
+    private var overview by mutableStateOf<JSONObject?>(null)
+    private var things by mutableStateOf<JSONObject?>(null)
+    private var thing by mutableStateOf<JSONObject?>(null)
     var gonePanel by mutableStateOf<String?>(null)
         private set
     var clicking by mutableStateOf<String?>(null)
@@ -143,7 +145,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     val attached = mutableStateMapOf<String, List<JSONObject>>()
     private val arriving = mutableStateMapOf<String, Int>()
     var loaded by mutableStateOf(false)
-    var runPage: ((String) -> Unit)? = null
+    val runPages = mutableMapOf<String, (String) -> Unit>()
     var pageAsked: ((JSONObject) -> Unit)? = null
     var glassMoved: (() -> Unit)? = null
     @Volatile var frame: ((Long, ByteArray, Boolean, Boolean, Int, Int) -> Unit)? = null
@@ -284,6 +286,15 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         }
     }
 
+    fun hasSomethingNew(thread: String) = newIn == thread
+
+    fun overview(thread: String) = overview?.takeIf { it.str("thread") == thread }
+
+    fun things(thread: String) = things?.takeIf { it.str("thread") == thread }
+
+    fun thing(thread: String, which: String) =
+        thing?.takeIf { it.str("thread") == thread && it.str("thing") == which }
+
     fun look(panel: String, at: String) = looks[panel to at]
 
     fun looksAt(thread: String, now: Looking, again: Boolean) {
@@ -412,7 +423,10 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                     answered.clear()
                     found = null
                     panel = null
-                    panels = JSONObject()
+                    newIn = null
+                    overview = null
+                    things = null
+                    thing = null
                     hasQueue = false
                 }
                 delivery.standing()
@@ -448,7 +462,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             }
             "skills" -> skillsHeard++
             "drawings" -> Drawings.hear(event)
-            "page" -> runPage?.invoke(event.str("js"))
+            "page" -> runPages[event.str("of")]?.invoke(event.str("js"))
             "waiting" -> {
                 pageWaiting[thread] = event.str("waiting")
                 if (pageWaiting[thread] == "loading") hasQueue = false
@@ -472,7 +486,10 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             "left" -> left = event.str("project")
             "found" -> found = event
             "open_panel" -> panel = event
-            "panels" -> panels = event
+            "something_new" -> newIn = thread.takeIf { event.bool("on") }
+            "overview" -> overview = event
+            "things" -> things = event
+            "thing" -> thing = event
             "look" -> {
                 val id = event.str("panel")
                 if (looking == thread to id) looks[id to event.str("at")] = event

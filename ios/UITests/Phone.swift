@@ -206,6 +206,10 @@ final class Phone {
         tap(XCUIDevice.shared.hinge == nil ? "Show the sidebar" : "Threads")
     }
 
+    func back() {
+        tap(XCUIDevice.shared.hinge == nil ? "Back" : "Up")
+    }
+
     func closePanel() {
         if XCUIDevice.shared.hinge == nil { return tap("Close panel") }
         see(named("Back"), "Back")

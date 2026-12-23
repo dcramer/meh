@@ -1,3 +1,5 @@
+mod overview;
+
 use super::*;
 use meh_client::link::says::Says;
 use meh_link::api::views::{Inside, Looked, Place, Saw};
@@ -114,13 +116,18 @@ impl Shown {
                 return self.heard.drain(..=at).next_back().expect("it's there");
             }
             let (happened, done) = (&mut self.bench.happened, &mut self.done);
+            let large = comes(self.bench.actor.large.as_mut());
             let next = async {
                 tokio::select! {
-                    it = happened.recv() => (it, None),
-                    it = done.recv() => (None, it),
+                    it = happened.recv() => (it, None, None),
+                    it = done.recv() => (None, it, None),
+                    it = large => (None, None, Some(it)),
                 }
             };
-            let (happened, done) = self.bench._runtime.block_on(meh_testing::soon(next));
+            let next = self.bench._runtime.block_on(meh_testing::soon(next));
+            let (happened, done, came) = next;
+            came.into_iter()
+                .for_each(|it| self.bench.actor.came_for_the_panel(it));
             happened
                 .into_iter()
                 .for_each(|it| self.bench.actor.happened(it));
@@ -264,27 +271,6 @@ fn a_change_that_has_no_place_in_the_list_is_a_page_of_its_own() {
 }
 
 #[test]
-fn back_goes_up_unless_its_at_the_start() {
-    let mut its = shown();
-    for (at, up, expected) in [
-        ("", json!({"file": ""}), Value::Null),
-        (
-            "{\"file\":\"src\"}",
-            json!({"file": ""}),
-            json!("{\"file\":\"\"}"),
-        ),
-        ("{\"file\":\"\"}", json!({"file": ""}), Value::Null),
-    ] {
-        its.answers(&Looked {
-            up: Some(up),
-            ..text(at)
-        });
-        its.looks(json!({"at": at}));
-        assert_eq!(its.sees(at)["up"], expected, "{at}");
-    }
-}
-
-#[test]
 fn away_from_the_gateway_a_phone_shows_what_it_kept_and_says_what_it_cant() {
     let mut its = shown();
     its.looks(json!({}));
@@ -349,7 +335,6 @@ fn an_extension_that_changed_or_went_leaves_nothing_on_the_screen() {
     its.sees("New");
 
     its.has(Some(vec![]));
-    assert_eq!(its.hears("panels")["all"], json!([]));
     let gone = json!({"heard": "looks_are_old", "panel": TOY, "is_gone": true});
     assert_eq!(its.hears("looks_are_old"), gone);
     its.hears_no_more("look");
@@ -363,8 +348,6 @@ fn an_older_gateway_is_said_to_need_an_update() {
     its.heard.clear();
     its.has(None);
     let why = sentence(&needs_a_newer_mehd("atlas"));
-    let said = its.hears("panels");
-    assert_eq!((&said["why_none"], &said["all"]), (&json!(why), &json!([])));
     its.looks(json!({}));
     assert_eq!(its.hears("look")["trouble"], json!(why));
     let thread = its.thread;

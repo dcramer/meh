@@ -7,7 +7,6 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.util.Base64
 import android.util.LruCache
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -38,7 +37,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -167,8 +165,8 @@ fun StateMark(state: String, working: Boolean = false) {
 }
 
 @Composable
-internal fun Dot(color: Color) {
-    Spacer(Modifier.size(8.dp).background(color, CircleShape))
+internal fun Dot(color: Color, modifier: Modifier = Modifier) {
+    Spacer(modifier.size(8.dp).background(color, CircleShape))
 }
 
 @Composable
@@ -255,32 +253,6 @@ fun Ring(percent: Int, color: Color, modifier: Modifier, track: Color = Color.Tr
         drawCircle(track, style = ring)
         drawArc(color, -90f, sweep, false, style = ring)
     })
-}
-
-@Composable
-fun <T> Segments(choices: List<Pair<T, String>>, chosen: T, hasGround: Boolean = true, choose: (T) -> Unit) {
-    val look = LocalLook.current
-    val ground = if (!hasGround) Color.Transparent else if (look.isDark) look.deep else look.raise2
-    val picked = if (!hasGround) look.raise2 else if (look.isDark) look.raise3 else look.ink
-    val bold = Type.sans(Size.control, FontWeight.SemiBold)
-    Row(
-        Modifier.background(ground, RoundedCornerShape(Rounded.card)).padding(if (hasGround) 2.dp else 0.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        for ((value, title) in choices) {
-            val isOn = chosen == value
-            Box(
-                Modifier.height(if (hasGround) 40.dp else Size.row).press { choose(value) }
-                    .semantics { selected = isOn }.padding(vertical = if (hasGround) 0.dp else 6.dp)
-                    .background(if (isOn) picked else Color.Transparent, RoundedCornerShape(Rounded.control))
-                    .padding(horizontal = 11.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(title, Modifier.clearAndSetSemantics {}, style = bold, color = Color.Transparent)
-                Text(title, style = if (isOn) bold else Type.control, color = if (isOn) look.text else look.quiet)
-            }
-        }
-    }
 }
 
 @Composable
@@ -383,7 +355,6 @@ internal fun Sheet(
     ) {
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         SideEffect { window?.bars(look) }
-        BackHandler(hasPages, dismiss)
         content()
     }
 }

@@ -82,7 +82,7 @@ final class NotificationTests: PhoneTests {
         letItNotify()
         phone.tap("New thread")
         phone.send("background short: run every test")
-        phone.tap("Changes and Files")
+        phone.tap("Overview")
         if Phone.isPad {
             phone.tap("Expand")
             phone.shown(phone.named("Split"), "the panel, over the conversation")

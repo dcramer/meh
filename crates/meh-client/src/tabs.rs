@@ -126,6 +126,17 @@ pub struct Tabs {
 }
 
 impl Tabs {
+    pub fn since(looked: u64) -> Self {
+        Self {
+            looked,
+            ..Self::default()
+        }
+    }
+
+    pub fn looked(&self) -> u64 {
+        self.looked
+    }
+
     pub fn current(&self) -> Option<&Tab> {
         let at = self.at.as_ref()?;
         self.open.iter().find(|tab| tab.key == *at)

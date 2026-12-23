@@ -85,10 +85,21 @@ struct UnfoldingFiles: View {
         }
     }
 
+    @ViewBuilder
     private func around(_ node: PanelNode) -> some View {
-        PanelNodeView(on: on, node: node)
-            .padding(8)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        if case .buttons(let buttons) = node {
+            VStack(spacing: 8) {
+                ForEach(Array(buttons.enumerated()), id: \.offset) { _, button in
+                    PanelButtonView(on: on, button: button, isWide: true)
+                }
+            }
+            .padding(.top, 6)
+            .padding(.bottom, 12)
+        } else {
+            PanelNodeView(on: on, node: node)
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 
     private func head(of file: File) -> some View {
@@ -165,16 +176,20 @@ struct UnfoldingFiles: View {
 struct FilterField: View {
     let words: String
     @Binding var typed: String
+    var hasIcon = false
     @Environment(\.look) private var look
 
     var body: some View {
-        TextField(words, text: $typed, prompt: Text(words).foregroundStyle(look.quiet))
-            .font(.control)
-            .foregroundStyle(look.text)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-            .padding(.horizontal, 12)
-            .frame(height: Size.row)
-            .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
+        HStack(spacing: 10) {
+            if hasIcon { Icon(name: "search").foregroundStyle(look.quiet) }
+            TextField(words, text: $typed, prompt: Text(words).foregroundStyle(look.quiet))
+                .font(.control)
+                .foregroundStyle(look.text)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .frame(height: Size.row)
+        }
+        .padding(.horizontal, 12)
+        .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
     }
 }

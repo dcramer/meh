@@ -30,15 +30,13 @@ struct Trail: Equatable {
         didSet { if panel?.thread != place.thread { panel = nil } }
     }
     private(set) var isAtThreads: Bool
-    private(set) var panel: OpenPanel?
+    var panel: OpenPanel?
 
     init(isAtThreads: Bool = true) {
         self.isAtThreads = isAtThreads
     }
 
     var last: Step { isAtThreads ? .threads : panel == nil ? .place : .panel }
-
-    var showsLook: Bool { panel.map { !$0.isScreen } ?? false }
 
     func shown(_ most: Int) -> [Step] {
         let all: [Step] = panel == nil ? [.threads, .place] : [.threads, .place, .panel]

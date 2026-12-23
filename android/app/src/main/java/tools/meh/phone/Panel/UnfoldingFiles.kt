@@ -115,6 +115,13 @@ fun UnfoldingFiles(on: OnPanel, children: List<JSONObject>, looking: Looking, un
 
 @Composable
 private fun AroundFiles(on: OnPanel, part: JSONObject) {
+    if (part.str("view") == "buttons") {
+        return Column(
+            Modifier.padding(top = 6.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            part.rows("buttons").forEach { PanelButton(on, it, isWide = true) }
+        }
+    }
     Box(Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) { PanelNode(on, part) }
 }
 

@@ -191,18 +191,13 @@ private fun TopBar(
                 if (pr != null) PullRequestNumber(pr)
             }
         }
-        val first = gateway.panels.rows("all").firstOrNull()?.str("id")
-        val whyNone = gateway.panels.str("why_none")
-        val isBeside = trail.panel?.str("panel")?.let { it != "screen" } == true
-        if (first != null || whyNone.isNotEmpty() || isBeside) {
-            IconButton("file", gateway.panels.str("says"), isBeside) {
+        val isNew = gateway.hasSomethingNew(thread)
+        Box {
+            IconButton("file", if (isNew) "Overview, something new" else "Overview", trail.panel != null) {
                 focus.clearFocus()
-                when {
-                    isBeside -> trail.panel = null
-                    first != null -> trail.panel = json("thread" to thread, "panel" to first)
-                    else -> gateway.trouble = whyNone
-                }
+                if (trail.panelPage == "list" && trail.panel != null) trail.closePanel() else trail.lists()
             }
+            if (isNew) Dot(look.news, Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp))
         }
         Box {
             var expanded by remember(thread) { mutableStateOf(false) }

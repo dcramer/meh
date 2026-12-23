@@ -245,7 +245,9 @@ struct IconButton: View {
 
     let icon: String
     let name: String
+    var says: String?
     var isOn = false
+    var hasNews = false
     let action: () -> Void
     @Environment(\.look) private var look
 
@@ -260,10 +262,13 @@ struct IconButton: View {
                             .frame(width: Self.ground, height: Self.ground)
                     }
                 }
+                .overlay(alignment: .topTrailing) {
+                    if hasNews { StateMark(state: .unread).padding(4) }
+                }
                 .contentShape(Rectangle())
         }
         .buttonStyle(Press())
-        .accessibilityLabel(name)
+        .accessibilityLabel(says ?? name)
         .accessibilityAddTraits(isOn ? .isSelected : [])
         .named(name)
     }
@@ -440,50 +445,6 @@ struct Panel<Content: View>: View {
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
             .background(isChosen ? look.raise2 : look.panel)
-    }
-}
-
-struct Segments<Value: Hashable>: View {
-    let choices: [(value: Value, name: String)]
-    @Binding var chosen: Value
-    var hasGround = true
-    @Environment(\.look) private var look
-
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(choices, id: \.value) { one in
-                let isOn = chosen == one.value
-                Button {
-                    chosen = one.value
-                } label: {
-                    ZStack {
-                        Text(one.name).font(.sans(Size.control, .semibold)).hidden()
-                        Text(one.name).font(.sans(Size.control, isOn ? .semibold : .regular))
-                    }
-                    .foregroundStyle(isOn ? look.text : look.quiet)
-                    .padding(.horizontal, 11)
-                    .frame(height: hasGround ? 40 : Self.bare)
-                    .background(
-                        isOn ? picked : .clear,
-                        in: RoundedRectangle(cornerRadius: Rounded.control))
-                    .padding(.vertical, hasGround ? 0 : (Size.row - Self.bare) / 2)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(isOn ? .isSelected : [])
-                .named(one.name)
-            }
-        }
-        .padding(hasGround ? 2 : 0)
-        .background(
-            !hasGround ? .clear : look.isDark ? look.deep : look.raise2,
-            in: RoundedRectangle(cornerRadius: Rounded.card))
-    }
-
-    private static var bare: CGFloat { 32 }
-
-    private var picked: Color {
-        if !hasGround { look.raise2 } else if look.isDark { look.raise3 } else { look.ink }
     }
 }
 

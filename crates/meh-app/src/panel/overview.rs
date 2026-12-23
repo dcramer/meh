@@ -12,10 +12,10 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
-    now_ms,
     overview::{self, NOTHING_YET, Row, icon_or_puzzle},
     tabs::Tab,
     views::CHANGE,
+    words,
 };
 use meh_proto::{
     pr::PULL_REQUEST_PANEL,
@@ -96,7 +96,7 @@ impl Shell {
         };
         let all = &self.side.things;
         let icon_of = |by: &str| self.icon_of_screens(by, cx);
-        let made = overview::made(all, &self.side.on_screen, now_ms(), is_up, icon_of);
+        let made = overview::made(all, &self.side.on_screen, is_up, icon_of);
         let live = made.live.into_iter().enumerate();
         let live = live.map(|(at, row)| self.render_shown(("on-screen", at), row, cx));
         let mut rows: Vec<_> = live.collect();
@@ -119,7 +119,8 @@ impl Shell {
         row: Row,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let Row { tab, about, when } = row;
+        let when = row.when(words::ago);
+        let Row { tab, about, .. } = row;
         self.render_opens(id, tab, about, when, cx)
             .into_any_element()
     }

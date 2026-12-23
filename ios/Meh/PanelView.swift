@@ -1,57 +1,136 @@
 import SwiftUI
 
-struct OpenPanel: Identifiable, Equatable, Sendable {
-    enum Shows: Equatable, Sendable {
-        case screen(ScreenRef)
-        case attachment(name: String, image: Data?, view: PanelNode?)
-        case look(panel: String, at: String?, asked: String?)
+enum PanelPage: Hashable, Sendable {
+    case all
+    case screen(ScreenRef, title: String)
+    case thing(Thing)
+    case look(Look)
+
+    struct Thing: Hashable, Sendable {
+        let at: String
+        let title: String
+        let about: String
     }
 
-    let id = UUID()
-    let thread: String
-    let shows: Shows
-
-    var isScreen: Bool {
-        if case .screen = shows { true } else { false }
+    struct Look: Hashable, Sendable {
+        var depth = 0
+        let panel: String
+        var name = ""
+        var at = ""
+        var asked: String?
     }
 }
 
-extension OpenPanel: Decodable {
-    private enum CodingKeys: String, CodingKey { case thread, panel, at, asked, title, picture, view }
+struct OpenPanel: Equatable, Sendable {
+    let thread: String
+    var path: [PanelPage] = [] {
+        didSet { unfolded = unfolded.filter { path.contains(.look($0.key)) } }
+    }
+    var typed = "" {
+        didSet { if typed != oldValue { atLeast = 0 } }
+    }
+    var atLeast = 0
+    var unfolded: [PanelPage.Look: [String]] = [:]
+
+    var look: PanelPage.Look? {
+        if case .look(let look) = path.last { look } else { nil }
+    }
+
+    var words: String { typed.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var onScreen: Looks.OnScreen {
+        switch path.last {
+        case nil: .list(thread: thread, words: nil, atLeast: 0)
+        case .all: .list(thread: thread, words: words, atLeast: atLeast)
+        case .screen: .screen
+        case .thing(let thing): .thing(thread: thread, at: thing.at)
+        case .look(let look):
+            .look(
+                Looks.Asked(
+                    thread: thread, panel: look.panel, at: look.at,
+                    unfolded: unfolded[look] ?? [look.asked].compactMap { $0 }, asked: look.asked, kept: kept))
+        }
+    }
+
+    private var kept: Set<String> {
+        let looks = path.compactMap { page in
+            if case .look(let look) = page { look } else { nil }
+        }
+        return Set(looks.flatMap { [$0.at, $0.asked].compactMap { $0 } } + unfolded.values.flatMap { $0 })
+    }
+
+    mutating func back() {
+        if !path.isEmpty { path.removeLast() }
+    }
+
+    mutating func push(_ next: String, from look: PanelPage.Look) {
+        guard path.last == .look(look) else { return }
+        if case .look(let before) = path.dropLast().last, (before.panel, before.at) == (look.panel, next) { return back() }
+        path.append(.look(PanelPage.Look(depth: path.count, panel: look.panel, name: look.name, at: next)))
+    }
+
+    mutating func goesOn(to next: String) {
+        guard var look, look.asked == next else { return }
+        look.asked = nil
+        path = path.dropLast() + [
+            .look(look), .look(PanelPage.Look(depth: path.count, panel: look.panel, name: look.name, at: next)),
+        ]
+    }
+}
+
+struct PanelOpened: Decodable, Equatable, Sendable {
+    let thread: String
+    let page: PanelPage
+
+    private enum CodingKeys: String, CodingKey { case thread, panel, at, asked }
+
+    init(thread: String, page: PanelPage) {
+        (self.thread, self.page) = (thread, page)
+    }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         thread = try c.decode(String.self, forKey: .thread)
         let panel = try c.decode(String.self, forKey: .panel)
-        switch panel {
-        case "screen":
-            shows = .screen(try c.decode(ScreenRef.self, forKey: .at))
-        case "attachment":
-            shows = .attachment(
-                name: try c.decode(String.self, forKey: .title),
-                image: Data.handed(try c.decodeIfPresent(String.self, forKey: .picture)),
-                view: try c.decodeIfPresent(PanelNode.self, forKey: .view))
-        default:
-            shows = .look(
-                panel: panel,
-                at: try c.decodeIfPresent(String.self, forKey: .at),
-                asked: try c.decodeIfPresent(String.self, forKey: .asked))
-        }
+        page = panel == "screen"
+            ? .screen(try c.decode(ScreenRef.self, forKey: .at), title: "")
+            : .look(
+                PanelPage.Look(
+                    panel: panel, at: try c.decodeIfPresent(String.self, forKey: .at) ?? "",
+                    asked: try c.decodeIfPresent(String.self, forKey: .asked)))
     }
 }
 
-struct PanelTitle: View {
+struct PanelHeader<Buttons: View>: View {
     let title: String
-    let subtitle: String?
+    var subtitle: String?
+    var back: (() -> Void)?
+    @ViewBuilder let buttons: Buttons
     @Environment(\.look) private var look
+    @Environment(\.hasSideButtons) private var hasSideButtons
 
     var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 4) {
+                if let back { IconButton(icon: "chevron-left", name: hasSideButtons ? "Up" : "Back", action: back) }
+                titles.padding(.leading, back == nil ? 8 : 0)
+                Spacer(minLength: 8)
+                buttons
+            }
+            .padding(.horizontal, 10)
+            .onTopLine(height: hasSideButtons ? 42 : Size.bar)
+            if !hasSideButtons { Rectangle().fill(look.line).frame(height: 1) }
+        }
+    }
+
+    private var titles: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(title)
                 .font(.heading)
                 .foregroundStyle(look.text)
                 .lineLimit(1)
                 .accessibilityAddTraits(.isHeader)
+                .named("Panel title")
             if let subtitle, !subtitle.isEmpty {
                 Text(subtitle)
                     .font(.note)
@@ -63,26 +142,7 @@ struct PanelTitle: View {
     }
 }
 
-struct PanelHeader<Leading: View, Buttons: View>: View {
-    @ViewBuilder let leading: Leading
-    @ViewBuilder let buttons: Buttons
-    @Environment(\.look) private var look
-    @Environment(\.hasSideButtons) private var hasSideButtons
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 4) {
-                leading
-                buttons
-            }
-            .padding(.horizontal, 10)
-            .onTopLine(height: hasSideButtons ? 42 : Size.bar)
-            if !hasSideButtons { Rectangle().fill(look.line).frame(height: 1) }
-        }
-    }
-}
-
-private struct PanelButtons: View {
+struct PanelButtons: View {
     let canExpand: Bool
     @Binding var isWide: Bool
     let close: () -> Void
@@ -97,68 +157,27 @@ private struct PanelButtons: View {
 }
 
 struct PanelPane: View {
-    let panel: OpenPanel
+    @Binding var open: OpenPanel
     let canExpand: Bool
     let coversThread: Bool
     @Binding var isWide: Bool
-    @Binding var isDeep: Bool
-    @Binding var looking: Looking
     let showMessage: () -> Void
     let close: () -> Void
     @Environment(\.look) private var look
 
-    private var buttons: PanelButtons {
-        PanelButtons(canExpand: canExpand, isWide: $isWide, close: close)
-    }
-
     var body: some View {
         VStack(spacing: 0) {
-            switch panel.shows {
-            case .screen(let screen):
-                LivePane(thread: panel.thread, screen: screen, showMessage: showMessage) { buttons }
-                    .id(screen)
-                    .onAppear { isDeep = false }
-            case .attachment(let name, let image, let view):
-                AttachmentPage(name: name, image: image, view: view, thread: panel.thread, buttons: buttons)
-                    .id(panel.id)
-                    .onAppear { isDeep = false }
-            case .look:
-                LookPages(thread: panel.thread, buttons: buttons, isDeep: $isDeep, looking: $looking, close: close)
-                    .id(panel.id)
-            }
+            PanelPages(
+                open: $open, buttons: PanelButtons(canExpand: canExpand, isWide: $isWide, close: close),
+                showMessage: showMessage
+            )
+            .id(open.thread)
             if coversThread {
                 VStack(spacing: 0) { ThreadNews() }
                     .padding(.bottom, 6)
             }
         }
         .background(look.ink)
-    }
-}
-
-private struct AttachmentPage: View {
-    let name: String
-    let image: Data?
-    let view: PanelNode?
-    let thread: String
-    let buttons: PanelButtons
-
-    var body: some View {
-        VStack(spacing: 0) {
-            PanelHeader {
-                PanelTitle(title: name, subtitle: nil).padding(.leading, 8)
-                Spacer(minLength: 8)
-            } buttons: {
-                buttons
-            }
-            Group {
-                if let image {
-                    PanelImage(data: image, name: name, isAlone: true)
-                } else if let view {
-                    PanelContent(on: OnPanel(thread: thread, panel: "", at: "", from: nil), node: view)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
     }
 }
 
@@ -174,124 +193,79 @@ struct PanelFailure: View {
     }
 }
 
-struct Looking: Equatable {
-    struct Pushed: Hashable {
-        let depth: Int
-        let at: String
-    }
-
-    var panel: String
-    var start = ""
-    var stack: [Pushed]
-    var isLinked: Bool
-    var asked: String?
-    var unfolded: [Int: [String]] = [:]
-
-    var kept: Set<String> {
-        Set([start] + [asked].compactMap { $0 } + stack.map(\.at) + unfolded.values.flatMap { $0 })
-    }
-
-    init(panel: String = "", at: String? = nil, asked: String? = nil) {
-        (self.panel, self.asked) = (panel, asked)
-        stack = at.map { [Pushed(depth: 1, at: $0)] } ?? []
-        isLinked = at != nil
-    }
-}
-
-private struct LookPages: View {
-    let thread: String
+private struct PanelPages: View {
+    @Binding var open: OpenPanel
     let buttons: PanelButtons
-    @Binding var isDeep: Bool
-    @Binding var looking: Looking
-    let close: () -> Void
+    let showMessage: () -> Void
     @State private var pages = UUID()
     @Environment(Gateway.self) private var gateway
 
-    private var onScreen: Looks.OnScreen {
-        let asked = looking.stack.isEmpty ? looking.asked : nil
-        return Looks.OnScreen(
-            thread: thread, panel: looking.panel, at: looking.stack.last?.at ?? looking.start,
-            unfolded: looking.unfolded[looking.stack.count] ?? [asked].compactMap { $0 }, asked: asked,
-            kept: looking.kept)
+    private var goesOnTo: String? {
+        open.look.flatMap { gateway.looks.look($0.panel, $0.at)?.goesOnTo }
     }
-
-    private var shown: PanelLook? { gateway.looks.look(looking.panel, onScreen.at) }
-    private var isUnder: Bool { looking.stack.isEmpty && shown?.up != nil }
 
     var body: some View {
-        NavigationStack(path: $looking.stack) {
-            page(at: looking.start, depth: 0)
-                .id([looking.panel, looking.start, looking.asked ?? ""])
-                .nativeStackRoot(depth: looking.stack.count)
-                .navigationDestination(for: Looking.Pushed.self) { one in
-                    page(at: one.at, depth: one.depth).nativePushDestination()
+        NavigationStack(path: $open.path) {
+            OverviewPage(open: $open, buttons: buttons)
+                .nativeStackRoot(depth: open.path.count)
+                .navigationDestination(for: PanelPage.self) { page in
+                    destination(page).nativePushDestination()
                 }
         }
-        .overlay(alignment: .leading) {
-            if isUnder { EdgeStrip().goesBack(back).padding(.top, Size.bar) }
-        }
-        .onChange(of: onScreen, initial: true) { _, now in gateway.looks.looks(at: now, in: pages) }
-        .onChange(of: looking.stack.isEmpty && !isUnder, initial: true) { _, isAtStart in isDeep = !isAtStart }
-        .onChange(of: looking.stack.count) { _, count in
-            looking.isLinked = false
-            looking.unfolded = looking.unfolded.filter { $0.key <= count }
-        }
+        .onChange(of: open.onScreen, initial: true) { _, now in gateway.looks.shows(now, in: pages) }
         .onChange(of: gateway.looks.gone) { _, gone in
-            if gone == looking.panel { close() }
+            if let gone, gone == open.look?.panel { open.path = [] }
         }
-        .onChange(of: looking.isLinked && shown?.view != nil, initial: true) { _, hasArrived in
-            guard hasArrived else { return }
-            (looking.isLinked, looking.start) = (false, shown?.up ?? looking.start)
+        .onChange(of: goesOnTo, initial: true) { _, next in
+            guard let next else { return }
+            withoutMoving { open.goesOn(to: next) }
         }
-        .onChange(of: shown?.goesOnTo, initial: true) { _, next in
-            guard looking.stack.isEmpty, let next, next == looking.asked else { return }
-            (looking.asked, looking.unfolded) = (nil, [:])
-            var still = Transaction()
-            still.disablesAnimations = true
-            withTransaction(still) { looking.stack = [Looking.Pushed(depth: 1, at: next)] }
-        }
-        .onDisappear { gateway.looks.looksAway(from: pages) }
+        .onDisappear { gateway.looks.leaves(pages) }
     }
 
-    private func page(at: String, depth: Int) -> some View {
-        LookPage(
-            thread: thread, panel: looking.panel, at: at, asked: depth == 0 ? looking.asked : nil,
-            opened: looking.unfolded[depth], isPushed: depth > 0, buttons: buttons, turn: turn, unfolds: { looking.unfolded[depth] = $0 },
-            again: { gateway.looks.looks(at: onScreen, in: pages, again: true) },
-            push: { push($0, from: depth) }, back: back)
+    @ViewBuilder
+    private func destination(_ page: PanelPage) -> some View {
+        switch page {
+        case .all:
+            AllThingsPage(open: $open, buttons: buttons, back: back)
+        case .screen(let screen, let title):
+            LivePane(thread: open.thread, screen: screen, name: title, showMessage: showMessage, back: back) { buttons }
+                .id(screen)
+        case .thing(let thing):
+            ThingPage(thread: open.thread, thing: thing, buttons: buttons, back: back, again: again)
+        case .look(let look):
+            LookPage(
+                thread: open.thread, look: look, opened: open.unfolded[look], buttons: buttons,
+                unfolds: { open.unfolded[look] = $0 }, again: again,
+                push: {
+                    Keyboard.dismiss()
+                    open.push($0, from: look)
+                }, back: back)
+        }
     }
 
-    private func turn(to next: String) {
-        guard next != looking.panel else { return }
-        Keyboard.dismiss()
-        looking = Looking(panel: next)
-    }
-
-    private func push(_ next: String, from depth: Int) {
-        guard depth == looking.stack.count else { return }
-        Keyboard.dismiss()
-        if next == shown?.up { back() } else { looking.stack.append(Looking.Pushed(depth: depth + 1, at: next)) }
+    private func again() {
+        gateway.looks.shows(open.onScreen, in: pages, again: true)
     }
 
     private func back() {
         Keyboard.dismiss()
-        if !looking.stack.isEmpty {
-            looking.stack.removeLast()
-        } else if let up = shown?.up {
-            (looking.start, looking.unfolded) = (up, [:])
-        }
+        open.back()
     }
+}
+
+@MainActor
+func withoutMoving(_ change: () -> Void) {
+    var still = Transaction()
+    still.disablesAnimations = true
+    withTransaction(still, change)
 }
 
 private struct LookPage: View {
     let thread: String
-    let panel: String
-    let at: String
-    let asked: String?
+    let look: PanelPage.Look
     let opened: [String]?
-    let isPushed: Bool
     let buttons: PanelButtons
-    let turn: (String) -> Void
     let unfolds: ([String]) -> Void
     let again: () -> Void
     let push: (String) -> Void
@@ -299,67 +273,34 @@ private struct LookPage: View {
     @State private var question: PanelQuestion?
     @State private var typed = ""
     @Environment(Gateway.self) private var gateway
-    @Environment(\.look) private var look
-    @Environment(\.hasSideButtons) private var hasSideButtons
+    @Environment(\.look) private var colours
 
-    private var shown: PanelLook? { gateway.looks.look(panel, at) }
-    private var isStart: Bool { !isPushed && shown?.up == nil }
+    private var shown: PanelLook? { gateway.looks.look(look.panel, look.at) }
+    private var title: String { shown?.title ?? look.name }
+    private var subtitle: String? {
+        let its = shown?.subtitle ?? ""
+        return its.isEmpty ? shown?.sum?.says : its
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-            content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }
-        .background(look.ink)
-        .modifier(AsksPanelQuestion(question: $question, typed: $typed))
-    }
-
-    private var header: some View {
-        PanelHeader {
-            if isStart, gateway.looks.panels.all.count > 1 {
-                Segments(
-                    choices: gateway.looks.panels.all.map { ($0.id, $0.name) },
-                    chosen: Binding(get: { panel }, set: { turn($0) }), hasGround: !hasSideButtons
-                )
-                .fixedSize()
-                Spacer(minLength: 8)
-                if let sum = shown?.sum {
-                    ViewThatFits(in: .horizontal) {
-                        says(sum, files: true)
-                        says(sum, files: false)
-                        Color.clear.frame(width: 0, height: 0)
+            PanelHeader(title: title, subtitle: subtitle, back: back) {
+                if let sum = shown?.sum { Counts(of: [sum.counts]).font(.mono(Size.note)).padding(.trailing, 4) }
+                if let path = shown?.saves {
+                    IconButton(icon: "download", name: "Save \(title)") {
+                        gateway.tell(["ask": "save_file", "thread": thread, "path": path])
                     }
                 }
-            } else {
-                if !isStart { IconButton(icon: "chevron-left", name: hasSideButtons ? "Up" : "Back", action: back) }
-                PanelTitle(title: shown?.title ?? "", subtitle: shown?.subtitle)
-                    .padding(.leading, isStart ? 8 : 0)
-                Spacer(minLength: 8)
+                buttons
             }
-        } buttons: {
-            if let path = shown?.saves {
-                IconButton(icon: "download", name: "Save \(shown?.title ?? "")") {
-                    gateway.tell(["ask": "save_file", "thread": thread, "path": path])
-                }
-            }
-            buttons
+            content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
+        .background(colours.ink)
+        .modifier(AsksPanelQuestion(question: $question, typed: $typed))
     }
 
     private func ask(_ asked: PanelQuestion) {
         (typed, question) = (asked.button.ask?.initial ?? "", asked)
-    }
-
-    private func says(_ sum: PanelLook.Sum, files: Bool) -> some View {
-        HStack(spacing: 8) {
-            if files { Text(sum.says) }
-            Counts(of: [sum.counts])
-        }
-        .font(.mono(Size.note))
-        .foregroundStyle(look.text)
-        .fixedSize()
-        .padding(.trailing, 6)
-        .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder
@@ -367,8 +308,8 @@ private struct LookPage: View {
         if let shown, let view = shown.view {
             PanelContent(
                 on: OnPanel(
-                    thread: thread, panel: panel, at: at, from: shown.from, asks: ask, again: again, push: push),
-                node: view, asked: asked, opened: opened, unfolds: unfolds)
+                    thread: thread, panel: look.panel, at: look.at, from: shown.from, asks: ask, again: again, push: push),
+                node: view, asked: look.asked, opened: opened, unfolds: unfolds)
         } else if let trouble = shown?.trouble {
             PanelFailure(words: trouble, again: again).padding(Layout.margin)
         } else if shown?.isLoading == true {

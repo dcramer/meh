@@ -1,39 +1,43 @@
 package tools.meh.phone
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import org.json.JSONObject
+
+class AroundPanel(
+    val isExpanded: Boolean,
+    val expand: (() -> Unit)?,
+    val back: (() -> Unit)?,
+    val close: () -> Unit
+)
 
 @Composable
 fun PanelPane(
     gateway: Gateway,
     thread: String,
     trail: Trail,
-    panel: JSONObject,
     expand: (() -> Unit)?,
     coversThread: Boolean,
-    showMessage: () -> Unit,
-    close: () -> Unit
+    showMessage: () -> Unit
 ) {
     Column(Modifier.fillMaxSize().background(LocalLook.current.ink)) {
-        Box(Modifier.weight(1f)) { PanelPages(gateway, thread, trail, panel, expand, showMessage, close) }
+        Box(Modifier.weight(1f)) { PanelPages(gateway, thread, trail, expand, showMessage) }
         if (coversThread) BoxWithConstraints(Modifier.fillMaxWidth()) {
             val column = ReadingColumn.within(maxWidth)
             Column(Modifier.padding(bottom = 6.dp)) { ThreadNews(gateway, column) }
@@ -46,74 +50,62 @@ private fun PanelPages(
     gateway: Gateway,
     thread: String,
     trail: Trail,
-    panel: JSONObject,
     expand: (() -> Unit)?,
-    showMessage: () -> Unit,
-    close: () -> Unit
+    showMessage: () -> Unit
 ) {
-    val expanded = trail.expanded
-    val ref = panel.obj("screen") ?: panel.obj("at")
-    if (panel.str("panel") == "screen" && ref != null) {
-        key(thread, ref.str("by"), ref.str("id")) {
-            LivePane(gateway, thread, ref, expanded, expand, showMessage, close)
-        }
-        return
-    }
-
-    if (!panel.isNull("picture") || !panel.isNull("view")) {
-        key(panel) { AttachmentPage(gateway, thread, panel, expanded, expand, close) }
-        return
-    }
-    trail.looking?.let { LookPages(gateway, thread, it, trail::looks, expanded, expand, close) }
-}
-
-@Composable
-private fun AttachmentPage(
-    gateway: Gateway, thread: String, panel: JSONObject, expanded: Boolean, expand: (() -> Unit)?, close: () -> Unit
-) {
-    DisposableEffect(Unit) {
-        gateway.panelReady = false
-        onDispose { gateway.panelReady = false }
-    }
-    Column(Modifier.fillMaxSize()) {
-        PanelHeader(panel.str("title"), "", expanded, expand, close)
-        val view = panel.obj("view")
-        if (view == null) {
-            PanelImage(gateway, panel, panel.str("title"))
-        } else {
-            PanelContent(OnPanel(gateway, thread, panel.str("panel"), "", ""), view)
-        }
-    }
-}
-
-@Composable
-private fun LookPages(
-    gateway: Gateway, thread: String, looking: Looking, turns: ((Looking) -> Looking) -> Unit,
-    expanded: Boolean, expand: (() -> Unit)?, close: () -> Unit
-) {
+    val panel = trail.panel ?: return
     val focus = LocalFocusManager.current
     val pages = rememberSaveableStateHolder()
-    val (tab, at, stack) = Triple(looking.panel, looking.at, looking.stack)
-    val unfoldsAt = looking.unfoldsAt
-    val page = "$tab/${stack.size}/$at/$unfoldsAt"
-    var question by remember(page) { mutableStateOf<Question?>(null) }
-    val shown = gateway.look(tab, at)
-    val up = shown?.str("up").orEmpty()
+    val page = trail.panelPage
 
     fun back() {
         focus.clearFocus()
         pages.removeState(page)
-        turns { it.back(up) }
+        trail.back()
     }
 
-    BackHandler(stack.isNotEmpty() || up.isNotEmpty()) { back() }
+    BackHandler { back() }
+    val around = AroundPanel(trail.expanded, expand, if (page == "list") null else ::back, trail::closePanel)
+    val (one, looking) = panel.one to trail.looking
+    if (looking != null) return LookPage(gateway, thread, trail, looking, page, pages, around)
+    pages.SaveableStateProvider(page) {
+        Box(Modifier.fillMaxSize().comesIn()) {
+            when {
+                one == null && panel.isAll -> AllThingsPage(gateway, thread, trail, around)
+                one == null -> OverviewPage(gateway, thread, trail, around)
+                one.has("thing") -> key(page) { ThingPage(gateway, thread, one, around) }
+                else -> {
+                    val screen = one.obj("screen") ?: one.obj("at") ?: return@Box
+                    key(page) { LivePane(gateway, thread, screen, around, showMessage) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Modifier.comesIn(): Modifier {
+    val isStill = LocalStill.current
+    val shown = remember { Animatable(if (isStill) 1f else 0.2f) }
+    LaunchedEffect(Unit) { shown.animateTo(1f, tween(Motion.quick, easing = Motion.curve)) }
+    return graphicsLayer { alpha = shown.value }
+}
+
+@Composable
+private fun LookPage(
+    gateway: Gateway, thread: String, trail: Trail, looking: Looking, page: String, pages: SaveableStateHolder,
+    around: AroundPanel
+) {
+    val focus = LocalFocusManager.current
+    val (panel, at) = looking.panel to looking.at
+    val unfoldsAt = looking.unfoldsAt
+    var question by remember(page) { mutableStateOf<Question?>(null) }
+    val shown = gateway.look(panel, at)
     DisposableEffect(thread) { onDispose { gateway.looksAway() } }
-    LaunchedEffect(gateway.gonePanel) { if (gateway.gonePanel == tab) close() }
-    val hasArrived = looking.isLinked && shown?.obj("view") != null
-    LaunchedEffect(hasArrived) { if (hasArrived) turns { it.arrives(up) } }
+    LaunchedEffect(gateway.gonePanel) { if (gateway.gonePanel == panel) trail.lists() }
     val goesOnTo = shown?.str("goes_on_to").orEmpty()
     val goesOn = goesOnTo.isNotEmpty() && goesOnTo == unfoldsAt
-    LaunchedEffect(goesOn) { if (goesOn) turns { it.goesOnTo(goesOnTo) } }
+    LaunchedEffect(goesOn) { if (goesOn) trail.looks { it.goesOnTo(goesOnTo) } }
     question?.let { QuestionDialog(gateway, it) { question = null } }
 
     pages.SaveableStateProvider(page) {
@@ -123,41 +115,24 @@ private fun LookPages(
             gateway.panelReady = false
             onDispose { gateway.panelReady = false }
         }
-        Column(Modifier.fillMaxSize().background(LocalLook.current.ink)) {
-            val title = shown?.str("title").orEmpty()
+        Column(Modifier.fillMaxSize().comesIn()) {
+            val title = shown?.str("title") ?: trail.panel?.one?.str("name").orEmpty()
+            val sum = shown?.obj("sum")
+            val subtitle = shown?.str("subtitle").orEmpty().ifEmpty { sum?.str("says").orEmpty() }
             val path = shown?.str("saves").orEmpty()
             val save = { gateway.ask("save_file", "thread" to thread, "path" to path) }.takeIf { path.isNotEmpty() }
-            val panels = gateway.panels.rows("all").map { it.str("id") to it.str("name") }
-            if (stack.isEmpty() && up.isEmpty() && panels.size > 1) {
-                PanelBar(expanded, expand, close) {
-                    Segments(panels, tab) {
-                        if (it != tab) {
-                            focus.clearFocus()
-                            turns { _ -> Looking(it) }
-                        }
-                    }
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                        shown?.obj("sum")?.let { ChangeSummary(it) }
-                    }
-                    if (save != null) IconButton("download", "Save $title", action = save)
-                }
-            } else {
-                PanelHeader(
-                    title, shown?.str("subtitle").orEmpty(), expanded, expand, close,
-                    if (stack.isEmpty() && up.isEmpty()) null else ::back, save
-                )
-            }
+            PanelHeader(around, title, subtitle, save, sum?.counts())
             val view = shown?.obj("view")
             val trouble = shown?.str("trouble").orEmpty()
             when {
                 view != null -> {
                     val on = OnPanel(
-                        gateway, thread, tab, at, shown.str("from"), { question = it }, { looks(again = true) }
+                        gateway, thread, panel, at, shown.str("from"), { question = it }, { looks(again = true) }
                     ) { next ->
                         focus.clearFocus()
-                        if (next == up) back() else turns { it.pushes(next) }
+                        if (looking.isBehind(next)) around.back?.invoke() else trail.looks { it.pushes(next) }
                     }
-                    PanelContent(on, view, looking) { turns { its -> its.unfolds(it) } }
+                    PanelContent(on, view, looking) { trail.looks { its -> its.unfolds(it) } }
                 }
                 trouble.isNotEmpty() -> {
                     PanelFailure(trouble) { looks(again = true) }
@@ -171,19 +146,17 @@ private fun LookPages(
 
 @Composable
 fun PanelHeader(
-    title: String,
-    subtitle: String,
-    expanded: Boolean,
-    expand: (() -> Unit)?,
-    close: () -> Unit,
-    back: (() -> Unit)? = null,
-    save: (() -> Unit)? = null
+    around: AroundPanel, title: String, subtitle: String = "", save: (() -> Unit)? = null, counts: Counts? = null
 ) {
     val look = LocalLook.current
-    PanelBar(expanded, expand, close) {
-        if (back != null) IconButton("chevron-left", "Back", action = back)
+    Row(
+        Modifier.fillMaxWidth().height(Size.bar).padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        if (around.back != null) IconButton("chevron-left", "Back", action = around.back)
         Column(
-            Modifier.weight(1f).padding(start = if (back == null) 8.dp else 0.dp),
+            Modifier.weight(1f).padding(start = if (around.back == null) 8.dp else 0.dp),
             verticalArrangement = Arrangement.spacedBy(1.dp)
         ) {
             Text(title, Modifier.semantics { heading() }, style = Type.heading, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -191,50 +164,12 @@ fun PanelHeader(
                 Text(subtitle, style = Type.note, color = look.quiet, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
             }
         }
+        if (counts != null) Box(Modifier.padding(end = 4.dp)) { LineCounts(counts) }
         if (save != null) IconButton("download", "Save $title", action = save)
+        around.expand?.let { PlainButton(if (around.isExpanded) "Split" else "Expand", action = it) }
+        IconButton("x", "Close panel", action = around.close)
     }
-}
-
-@Composable
-private fun PanelBar(
-    expanded: Boolean,
-    expand: (() -> Unit)?,
-    close: () -> Unit,
-    leading: @Composable RowScope.() -> Unit
-) {
-    Row(
-        Modifier.fillMaxWidth().height(Size.bar).padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        leading()
-        if (expand != null) PlainButton(if (expanded) "Split" else "Expand") { expand() }
-        IconButton("x", "Close panel", action = close)
-    }
-    Spacer(Modifier.fillMaxWidth().height(1.dp).background(LocalLook.current.line))
-}
-
-@Composable
-private fun ChangeSummary(sum: JSONObject) {
-    val files = sum.str("says")
-    val counts = sum.counts() ?: return
-    val style = Type.mono(Size.note)
-    val measurer = rememberTextMeasurer()
-    val says = "$files, ${counts.added} added, ${counts.removed} removed"
-    BoxWithConstraints(Modifier.padding(end = 6.dp).clearAndSetSemantics { contentDescription = says }) {
-        val textWidth = measurer.measure(files, style).size.width
-        val signs = measurer.measure("+${counts.added}−${counts.removed}", style).size.width
-        val pair = signs + with(LocalDensity.current) { 6.dp.roundToPx() }
-        val available = constraints.maxWidth - pair - with(LocalDensity.current) { 8.dp.roundToPx() }
-        if (constraints.maxWidth >= pair) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (available >= textWidth) {
-                    Text(files, style = style, color = LocalLook.current.text)
-                }
-                LineCounts(counts)
-            }
-        }
-    }
+    Spacer(Modifier.fillMaxWidth().height(1.dp).background(look.line))
 }
 
 @Composable

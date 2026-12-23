@@ -39,10 +39,8 @@ fun LivePane(
     gateway: Gateway,
     thread: String,
     screen: JSONObject,
-    expanded: Boolean,
-    expand: (() -> Unit)?,
-    showMessage: () -> Unit,
-    close: () -> Unit
+    around: AroundPanel,
+    showMessage: () -> Unit
 ) {
     val context = LocalContext.current
     val look = LocalLook.current
@@ -115,7 +113,7 @@ fun LivePane(
     }
 
     Column(Modifier.fillMaxSize().background(look.ink)) {
-        PanelHeader(title, if (closed) "Closed" else current?.str("about").orEmpty(), expanded, expand, close)
+        PanelHeader(around, title, if (closed) "Closed" else current?.str("about").orEmpty())
         LiveBar(current, glass.above, send, press)
         Box(
             Modifier.fillMaxWidth().weight(1f).padding(horizontal = 6.dp)

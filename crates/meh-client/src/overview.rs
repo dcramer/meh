@@ -1,7 +1,7 @@
 use crate::{
     find::is_many,
+    now_ms,
     tabs::{Tab, address, not_on},
-    words,
 };
 use meh_link::{
     api::{OnScreen, threads::ThingPage},
@@ -21,7 +21,7 @@ const NEWEST: usize = 5;
 pub struct Row {
     pub tab: Tab,
     pub about: String,
-    pub when: String,
+    at_ms: Option<u64>,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -36,11 +36,11 @@ impl Row {
         Self {
             tab: Tab::screen(its),
             about: its.about.clone(),
-            when: "Live".to_owned(),
+            at_ms: None,
         }
     }
 
-    pub fn thing(its: &Thing, now_ms: u64, icon_of: impl Fn(&str) -> String) -> Self {
+    pub fn thing(its: &Thing, icon_of: impl Fn(&str) -> String) -> Self {
         let mut tab = Tab::thing(its);
         if let Some(used) = &its.used {
             tab.icon = icon_of(&used.by);
@@ -48,7 +48,14 @@ impl Row {
         Self {
             tab,
             about: about(its),
-            when: words::ago(its.at_ms, now_ms),
+            at_ms: Some(its.at_ms),
+        }
+    }
+
+    pub fn when(&self, says: impl Fn(u64, u64) -> String) -> String {
+        match self.at_ms {
+            Some(at_ms) => says(at_ms, now_ms()),
+            None => "Live".to_owned(),
         }
     }
 }
@@ -68,7 +75,6 @@ fn about(thing: &Thing) -> String {
 pub fn made(
     all: &ThingPage,
     screens: &[OnScreen],
-    now_ms: u64,
     is_above: impl Fn(&Thing) -> bool,
     icon_of: impl Fn(&str) -> String,
 ) -> Made {
@@ -78,9 +84,7 @@ pub fn made(
     let things = things.take(most);
     Made {
         live: screens.iter().map(Row::live).collect(),
-        things: things
-            .map(|its| Row::thing(its, now_ms, &icon_of))
-            .collect(),
+        things: things.map(|its| Row::thing(its, &icon_of)).collect(),
         all: is_many.then(|| format!("All {}", all.total)),
     }
 }
@@ -110,6 +114,7 @@ pub fn icon_of_screens(by: Option<&Kept>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::words;
     use meh_proto::{
         content::{Block, Data, Looks},
         thing::{At, Kind, Used},
@@ -162,12 +167,15 @@ mod tests {
             ..drawing(8)
         };
         let shown = |page: &ThingPage, screens: &[OnScreen]| {
-            made(page, screens, 600_000, |its| its.at.seq == 6, icon)
+            made(page, screens, |its| its.at.seq == 6, icon)
         };
         let now = shown(&few, std::slice::from_ref(&screen));
         assert_eq!(names(&now.live), ["Sign in"]);
         assert_eq!(
-            (now.live[0].about.as_str(), now.live[0].when.as_str()),
+            (
+                now.live[0].about.as_str(),
+                now.live[0].when(words::age).as_str()
+            ),
             ("localhost:5173/login", "Live")
         );
         assert_eq!((now.things.len(), now.all), (6, None));

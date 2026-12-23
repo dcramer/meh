@@ -21,6 +21,7 @@ use crate::{
     sending::Sending,
     subthreads,
     tells::{Answering, AppReply, Comes, Host, Tells},
+    things::in_events,
 };
 use base64::{Engine as _, prelude::BASE64_STANDARD as STANDARD};
 use meh_link::{
@@ -39,6 +40,7 @@ use meh_proto::{
     id::{BlobId, DeviceId, EditId, MessageId, QuestionId, SecretRequestId, ThreadId},
     outline::Turn,
     pr::{PrCard, PrId},
+    thing::Thing,
     thread::Does,
 };
 use rand::RngExt as _;
@@ -920,8 +922,20 @@ impl<V: View> Conversation<V> {
         self.only.is_some()
     }
 
+    pub fn only(&self) -> Option<&Block> {
+        self.only.as_ref().map(|(_, block)| block)
+    }
+
     pub fn cant_show(&self) -> Option<&str> {
         self.cant_show.as_deref()
+    }
+
+    pub fn shown_after(&self, seq: u64) -> Vec<Thing> {
+        self.read(|copy| {
+            let new = copy.events.partition_point(|event| event.seq <= seq);
+            in_events(&copy.events[new..])
+        })
+        .unwrap_or_default()
     }
 
     pub fn event_at(&self, seq: u64) -> Option<Event> {

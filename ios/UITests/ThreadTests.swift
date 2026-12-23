@@ -202,15 +202,15 @@ final class ThreadTests: PhoneTests {
         phone.shoot("picture")
     }
 
-    func testSwipingBackFromAFileLeadsToItsFolderThenTheTabs() throws {
+    func testSwipingBackFromAFileLeadsToWhereYouCameFromThenTheList() throws {
         try XCTSkipIf(XCUIDevice.shared.hinge != nil, "a closed Duo sends the first page back")
         let phone = Phone(paired: true)
         try XCTSkipIf(phone.hasColumns, "beside a thread, the panel isn't at the edge")
         phone.start("links")
         let link = phone.shown(phone.app.webViews.links["bare"].firstMatch, "a link to a file")
         let (save, beside) = (phone.named("Save refresh.rs"), phone.named("short.rs"))
-        let (back, tab) = (phone.named("Back"), phone.named("Changes"))
-        phone.tap("Changes and Files")
+        let (back, list) = (phone.named("Back"), phone.named("Changes"))
+        phone.tap("Overview")
         phone.tap("Files")
         phone.tap("src")
         phone.shown(beside, "the folder")
@@ -221,21 +221,47 @@ final class ThreadTests: PhoneTests {
         phone.shown(beside, "the folder, one swipe back")
         phone.shoot("back-in-folder")
         phone.swipeBack()
-        phone.shown(tab, "the tabs, two swipes back")
+        phone.shown(phone.named("src"), "all files, two swipes back")
+        phone.swipeBack()
+        phone.shown(list, "the list, three swipes back")
         XCTAssertFalse(back.exists, "a page was pushed twice")
-        phone.shoot("back-at-tabs")
+        phone.shoot("back-at-the-list")
         phone.tap("Close panel")
 
         phone.shown(link, "the link, once the panel is closed").tap()
         phone.shown(save, "the linked file")
         phone.shoot("linked-file")
         phone.swipeBack()
-        phone.shown(beside, "the linked file's folder")
-        phone.shoot("linked-files-folder")
-        phone.swipeBack()
-        phone.shown(tab, "the tabs, back from a link")
+        phone.shown(list, "the list, back from a link")
         XCTAssertFalse(back.exists, "a page was pushed twice")
-        phone.shoot("back-at-tabs-from-link")
+        phone.shoot("back-at-the-list-from-a-link")
+    }
+
+    func testWhatItShowedOpensFromTheListAndIsFoundInAll() {
+        let phone = Phone(paired: true, mock: "typical")
+        phone.openThread("Renew sessions before they end")
+        phone.tap("Overview")
+        phone.shoot("overview")
+        phone.tap("How a session is renewed")
+        let drawing = phone.app.webViews.staticTexts["Carry on, signed in"].firstMatch
+        phone.shown(drawing, "the drawing itself, not its HTML")
+        phone.shoot("drawing")
+        phone.back()
+        phone.tap("All 21")
+        let search = phone.shown(phone.app.textFields["Search 21"].firstMatch, "the search")
+        phone.shoot("everything")
+        search.tap()
+        search.typeText("ended")
+        phone.gone(phone.named("login-after.png"), "what doesn't match")
+        phone.tap("Sessions that ended early")
+        phone.shown(phone.app.webViews.staticTexts["Signed out"].firstMatch, "the table")
+        phone.back()
+        phone.shown(phone.named("Sessions that ended early"), "what you had found")
+        phone.back()
+        phone.tap("Changes")
+        phone.tap("Open a pull request")
+        phone.gone(phone.named("Open a pull request"), "the button, once there's a pull request")
+        phone.shoot("changes-with-a-pull-request")
     }
 
     func testAThreadIsRenamedPinnedAndArchived() {

@@ -4,6 +4,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.listSaver
 import org.json.JSONObject
 
+private val ofTheList = listOf("overview", "things", "thing")
+
 sealed interface Place {
     data class Thread(val id: String) : Place
     data object New : Place
@@ -31,7 +33,7 @@ sealed interface Place {
             val rows = gateway.state.rows("sections").flatMap { it.rows("rows") }
             val title = gateway.thread ?: when (gateway.shot) {
                 "live" -> "Deploy preview"
-                "panel" -> "session timeout"
+                "panel" -> if (gateway.shotPanel in ofTheList) "Renew sessions" else "session timeout"
                 else -> null
             }
             val match = title?.let { wanted ->
@@ -43,6 +45,17 @@ sealed interface Place {
     }
 }
 
+data class PanelAt(val one: JSONObject? = null, val isAll: Boolean = false, val typed: String = "") {
+    fun saved() = json("one" to one, "is_all" to isAll, "typed" to typed).toString()
+
+    companion object {
+        fun restored(from: String): PanelAt {
+            val saved = JSONObject(from)
+            return PanelAt(saved.obj("one"), saved.bool("is_all"), saved.str("typed"))
+        }
+    }
+}
+
 class Trail(initial: Place, drawer: Boolean) {
     var place by mutableStateOf(initial)
         private set
@@ -50,23 +63,64 @@ class Trail(initial: Place, drawer: Boolean) {
     var atThreads by mutableStateOf(drawer)
     var listHidden by mutableStateOf(!drawer)
     var expanded by mutableStateOf(false)
-    private var opened by mutableStateOf<JSONObject?>(null)
-    var panel: JSONObject?
-        get() = opened
-        set(next) {
-            if (next == null) expanded = false
-            opened = next
-            looking = next?.let(Looking::of)
-        }
+    var panel by mutableStateOf<PanelAt?>(null)
+        private set
     var looking by mutableStateOf<Looking?>(null)
         private set
+    val panelPage: String
+        get() {
+            val one = panel?.one ?: return if (panel?.isAll == true) "all" else "list"
+            return looking?.page ?: one.toString()
+        }
 
     fun looks(next: (Looking) -> Looking) {
         looking = looking?.let(next)
     }
 
+    fun lists() = shows(PanelAt())
+
+    fun listsAll() = shows(PanelAt(isAll = true))
+
+    fun finds(typed: String) {
+        panel = panel?.copy(typed = typed)
+    }
+
+    fun opens(one: JSONObject) = shows((panel ?: PanelAt()).copy(one = one))
+
+    private fun shows(next: PanelAt) {
+        panel = next
+        looking = next.one?.takeUnless { it.str("panel") == "screen" || it.has("thing") }?.let(Looking::of)
+    }
+
+    fun back() {
+        val now = panel ?: return
+        val before = looking?.back()
+        when {
+            before != null -> looking = before
+            now.one != null -> shows(now.copy(one = null))
+            now.isAll -> lists()
+            else -> closePanel()
+        }
+    }
+
+    fun opensForShot(which: String?, listed: JSONObject) {
+        val panel = listed.rows("panels").find { it.str("panel") == which }
+        val thing = listed.rows("things").mapNotNull { row -> row.asPanel() }.firstOrNull { it.has("thing") }
+        when {
+            which == "things" -> listsAll()
+            which == "thing" -> thing?.let(::opens)
+            panel != null -> opens(panel)
+        }
+    }
+
+    fun closePanel() {
+        panel = null
+        looking = null
+        expanded = false
+    }
+
     fun go(next: Place) {
-        if (place != next) panel = null
+        if (place != next) closePanel()
         place = next
         atThreads = false
     }
@@ -74,7 +128,7 @@ class Trail(initial: Place, drawer: Boolean) {
     fun open(id: String) = go(Place.Thread(id))
 
     fun leave() {
-        panel = null
+        closePanel()
         place = Place.New
     }
 
@@ -88,9 +142,8 @@ class Trail(initial: Place, drawer: Boolean) {
                     Place.Notifications -> "notifications"
                     Place.Empty -> ""
                 }
-                val panel = it.panel?.takeUnless { p -> p.has("picture") || p.has("view") }
-                val looking = it.looking?.takeIf { panel != null }?.saved()
-                listOf(name, it.atThreads, it.listHidden, panel?.toString().orEmpty(), it.expanded, looking.orEmpty())
+                val panel = it.panel?.saved().orEmpty()
+                listOf(name, it.atThreads, it.listHidden, panel, it.expanded, it.looking?.saved().orEmpty())
             },
             restore = {
                 val place = when (val name = it[0] as String) {
@@ -101,9 +154,9 @@ class Trail(initial: Place, drawer: Boolean) {
                 }
                 Trail(place, it[1] as Boolean).apply {
                     listHidden = it[2] as Boolean
-                    panel = (it[3] as String).takeIf(String::isNotEmpty)?.let(::JSONObject)
-                    expanded = panel != null && it[4] as Boolean
-                    looks { its -> (it[5] as String).takeIf(String::isNotEmpty)?.let(Looking::restored) ?: its }
+                    panel = (it[3] as String).takeIf(String::isNotEmpty)?.let(PanelAt::restored)
+                    looking = (it[5] as String).takeIf(String::isNotEmpty)?.let(Looking::restored)
+                    expanded = it[4] as Boolean
                 }
             }
         )

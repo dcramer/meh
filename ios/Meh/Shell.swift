@@ -104,8 +104,6 @@ struct Shell: View {
     @State var listHidden: Bool
     @Binding var trail: Trail
     @State private var navPath = NavigationPath()
-    @State private var panelIsDeep = false
-    @State private var looking = Looking()
     @State private var panelWide = false
     @State private var isLooking = false
     @State private var reserved: EdgeInsets?
@@ -142,7 +140,7 @@ struct Shell: View {
                         BesideButtons(
                             layout: layout, edge: edge, keyboard: space.size.height + all.top, seen: seen(in: layout),
                             trail: $trail, listHidden: $listHidden, isLooking: $isLooking, isPushed: isPushed,
-                            panelIsDeep: panelIsDeep, go: go, turnPanel: turnPanel
+                            panelIsDeep: trail.panel?.path.isEmpty == false, go: go, turnPanel: turnPanel
                         ) { main } panel: { panel(layout) }
                     }
                 }
@@ -169,10 +167,8 @@ struct Shell: View {
             gateway.panelOpen = nil
             Keyboard.dismiss()
             panelWide = false
-            if case .look(let panel, let at, let asked) = incoming.shows {
-                looking = Looking(panel: panel, at: at, asked: asked)
-            }
-            trail.open(incoming)
+            let opened = OpenPanel(thread: incoming.thread, path: [incoming.page])
+            if trail.panel == nil { trail.open(opened) } else { withoutMoving { trail.open(opened) } }
         }
         .onChange(of: Notifications.shared.wanted, initial: true) { _, wanted in
             guard let wanted else { return }
@@ -256,21 +252,22 @@ struct Shell: View {
     @ViewBuilder
     private func panel(_ layout: Layout) -> some View {
         if let panel = trail.panel {
+            let open = Binding(get: { trail.panel ?? panel }, set: { if trail.panel != nil { trail.panel = $0 } })
             PanelPane(
-                panel: panel, canExpand: layout.arrangement == .columns,
-                coversThread: !seen(in: layout).contains(.place), isWide: $panelWide, isDeep: $panelIsDeep,
-                looking: $looking, showMessage: { showMessage(in: layout) }
+                open: open, canExpand: layout.arrangement == .columns,
+                coversThread: !seen(in: layout).contains(.place), isWide: $panelWide,
+                showMessage: { showMessage(in: layout) }
             ) { trail.back() }
         }
     }
 
     private func turnPanel() {
-        if trail.showsLook {
+        Keyboard.dismiss()
+        if trail.panel?.path.isEmpty == true {
             trail.back()
-        } else if let first = gateway.looks.panels.all.first, let thread = trail.place.thread {
-            gateway.panelOpen = OpenPanel(thread: thread, shows: .look(panel: first.id, at: nil, asked: nil))
-        } else {
-            gateway.trouble = gateway.looks.panels.whyNone
+        } else if let thread = trail.place.thread {
+            if trail.panel == nil { panelWide = false }
+            trail.open(OpenPanel(thread: thread))
         }
     }
 
@@ -290,7 +287,7 @@ struct Shell: View {
                         thread: thread, host: host,
                         go: { trail.go(to: .thread($0)) },
                         turnPanel: turnPanel,
-                        showsLook: trail.showsLook
+                        showsPanel: trail.panel != nil
                     )
                 case .newThread:
                     NewThreadScreen { trail.go(to: .thread($0)) }

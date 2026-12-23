@@ -75,7 +75,13 @@ fun MenuChoice(
 }
 
 @Composable
-internal fun SearchField(typed: String, prompt: String, modifier: Modifier = Modifier, change: (String) -> Unit) {
+internal fun SearchField(
+    typed: String,
+    prompt: String,
+    modifier: Modifier = Modifier,
+    hasIcon: Boolean = false,
+    change: (String) -> Unit
+) {
     val look = LocalLook.current
     BasicTextField(
         typed, change,
@@ -85,9 +91,12 @@ internal fun SearchField(typed: String, prompt: String, modifier: Modifier = Mod
         textStyle = Type.control.copy(color = look.text),
         cursorBrush = SolidColor(look.text),
         decorationBox = { field ->
-            Box {
-                if (typed.isEmpty()) Text(prompt, style = Type.control, color = look.quiet)
-                field()
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (hasIcon) Icon("search")
+                Box(Modifier.weight(1f)) {
+                    if (typed.isEmpty()) Text(prompt, style = Type.control, color = look.quiet)
+                    field()
+                }
             }
         }
     )

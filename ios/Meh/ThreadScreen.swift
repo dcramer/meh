@@ -5,7 +5,7 @@ struct ThreadScreen: View {
     let host: PageHost
     let go: (String) -> Void
     let turnPanel: () -> Void
-    let showsLook: Bool
+    let showsPanel: Bool
     @State private var sending = false
     @State private var justSent = false
     @State private var stopping = false
@@ -77,10 +77,10 @@ struct ThreadScreen: View {
     private var menu: some View {
         if info != nil {
             HStack(spacing: 0) {
-                if gateway.looks.panels.hasSomethingToSay || showsLook {
-                    IconButton(
-                        icon: "file", name: gateway.looks.panels.says, isOn: showsLook, action: turnPanel)
-                }
+                let isNew = gateway.looks.hasSomethingNew(in: thread)
+                IconButton(
+                    icon: "file", name: "Overview", says: isNew ? "Overview, something new" : nil, isOn: showsPanel,
+                    hasNews: isNew, action: turnPanel)
                 Menu {
                     ThreadMenu(thread: thread)
                 } label: {
@@ -147,20 +147,20 @@ struct ThreadScreen: View {
     }
 
     private func openForShot() async {
-        var shows: OpenPanel.Shows? {
-            switch Shot.asked?.screen {
-            case .live:
-                return gateway.screens(of: thread)?.first.map { .screen($0.ref) }
-            case .panel:
-                let all = gateway.looks.panels.all
-                let panel = all.first { $0.id == Shot.asked?.panel } ?? all.first
-                return panel.map { .look(panel: $0.id, at: nil, asked: nil) }
-            default: return nil
+        guard let shot = Shot.asked, [.live, .panel].contains(shot.screen) else { return }
+        if shot.screen == .panel { turnPanel() }
+        var shown: Overview? { gateway.looks.overview(of: thread) }
+        var page: PanelPage? {
+            switch shot.panel {
+            case nil: gateway.screens(of: thread)?.first.map { .screen($0.ref, title: $0.title) }
+            case "things": shown?.all.map { _ in .all }
+            case "thing": shown?.things.first { $0.opens?.thing != nil }?.page
+            case let panel: shown?.panels.first { $0.panel == panel }.map { .look(PanelPage.Look(panel: $0.panel, name: $0.name)) }
             }
         }
-        guard [.live, .panel].contains(Shot.asked?.screen) else { return }
-        while shows == nil { try? await Task.sleep(for: .milliseconds(100)) }
-        gateway.panelOpen = shows.map { OpenPanel(thread: thread, shows: $0) }
+        guard shot.panel != "overview" else { return }
+        while page == nil { try? await Task.sleep(for: .milliseconds(100)) }
+        gateway.panelOpen = page.map { PanelOpened(thread: thread, page: $0) }
     }
 
     private func sayForShot() async {

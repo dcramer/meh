@@ -36,6 +36,7 @@ impl Drop for Watched {
 #[derive(Default)]
 pub struct Screens {
     open: Option<(ThreadId, Following<Vec<OnScreen>>)>,
+    heard: Option<(ThreadId, Vec<OnScreen>)>,
     watched: BTreeMap<u64, Watched>,
     viewers: HashMap<Which, Viewer>,
     glass: Arc<Mutex<Glass>>,
@@ -63,22 +64,32 @@ impl Screens {
 
     pub fn follow(&mut self, of: Option<(ThreadId, Live)>) {
         self.open = of.map(|(thread, live)| (thread, live.screens(thread)));
+        self.heard = None;
         self.viewers.clear();
+    }
+
+    pub fn on(&self, thread: ThreadId) -> Option<&[OnScreen]> {
+        let heard = self.heard.as_ref().filter(|(of, _)| *of == thread);
+        heard.map(|(_, all)| all.as_slice())
     }
 
     pub async fn news(&mut self) -> (ThreadId, Vec<OnScreen>) {
         if let Some((thread, following)) = &mut self.open
             && let Some(all) = following.news.recv().await
         {
-            for its in &all {
-                let which = (*thread, its.by.clone(), its.id.clone());
-                self.viewers.entry(which).or_default().now_shows(its);
-            }
-            let is_open = |(_, by, id): &Which| all.iter().any(|it| (&it.by, &it.id) == (by, id));
-            self.viewers.retain(|which, _| is_open(which));
             return (*thread, all);
         }
         std::future::pending().await
+    }
+
+    pub fn are(&mut self, thread: ThreadId, all: Vec<OnScreen>) {
+        for its in &all {
+            let which = (thread, its.by.clone(), its.id.clone());
+            self.viewers.entry(which).or_default().now_shows(its);
+        }
+        let is_open = |(_, by, id): &Which| all.iter().any(|it| (&it.by, &it.id) == (by, id));
+        self.viewers.retain(|which, _| is_open(which));
+        self.heard = Some((thread, all));
     }
 
     pub fn watch(

@@ -75,7 +75,7 @@ fun PanelPicture(on: OnPanel, node: JSONObject) {
 }
 
 @Composable
-fun PanelImage(gateway: Gateway, panel: JSONObject, title: String) {
+private fun PanelImage(gateway: Gateway, panel: JSONObject, title: String) {
     var image by remember { mutableStateOf<ImageBitmap?>(null) }
     var failed by remember { mutableStateOf(false) }
     LaunchedEffect(panel) {

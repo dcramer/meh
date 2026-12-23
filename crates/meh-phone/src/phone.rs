@@ -1,4 +1,5 @@
 use crate::{
+    arrived::{self, Arrived},
     folded::{self, Folded},
     handed::{AllHanded, Handed},
     keys::{self, Keys},
@@ -8,7 +9,11 @@ use crate::{
     models::Models,
     naming::name_to_pair_with,
     older_drafts::{self, OlderDrafts},
-    panel::{self, Click, Panel},
+    panel::{
+        self, Click, Panel,
+        large::{Large, Opens as OpensThing},
+        overview::{Around as AroundList, Listing, SLOW},
+    },
     profiles,
     savings::{self, Savings},
     screens::{
@@ -35,7 +40,7 @@ use meh_client::{
     conversation::{Around, Came, Conversation, Own, View, Waiting, Wants},
     copies::Copies,
     door::Door,
-    drafts::{self, Arrived, Brings, Of, Written, Wrote},
+    drafts::{self, Brings, Of, Written, Wrote},
     fence::Fence,
     files::{self, Linked, Opened},
     frames,
@@ -52,6 +57,7 @@ use meh_client::{
     search::{Looking, Typed},
     sidebar,
     skills::Offers,
+    tabs::Key,
     tells::{Host, Platform},
     to_thread::ToThread,
     usage::EachDayKept,
@@ -91,6 +97,7 @@ use meh_proto::{
     extension::Notes,
     id::{DeviceId, FileId, KeyId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
     profile::{Account, Harness},
+    thing::At,
     thread::Needs,
     words,
 };
@@ -200,6 +207,8 @@ enum Ask {
     },
     PageSaid {
         said: Value,
+        #[serde(default)]
+        of: Option<At>,
     },
     CopyMessage,
     Dismiss,
@@ -240,9 +249,13 @@ enum Ask {
     },
     Served {
         path: String,
+        #[serde(default)]
+        of: Option<At>,
     },
     Frame {
         path: String,
+        #[serde(default)]
+        of: Option<At>,
     },
     Jump {
         typed: String,
@@ -400,6 +413,14 @@ enum Ask {
     },
     Look(panel::OnScreen),
     LookAway,
+    List(Listing),
+    ListAway,
+    OpenThing(OpensThing),
+    CloseThing,
+    OpenPage {
+        thread: ThreadId,
+        url: String,
+    },
     Click(Click),
     Picture {
         thread: ThreadId,
@@ -409,6 +430,7 @@ enum Ask {
         thread: ThreadId,
         path: String,
     },
+    SaveThing(OpensThing),
     StopSaving {
         saving: u64,
     },
@@ -469,18 +491,24 @@ impl Ask {
             | Self::Detach { .. }
             | Self::Look(_)
             | Self::LookAway
+            | Self::List(_)
+            | Self::ListAway
+            | Self::CloseThing
             | Self::StopSaving { .. }
             | Self::Unwatch { .. } => WhileLocked::Works,
-            Self::PageSaid { said } if said::decides(said) => WhileLocked::IsRefused,
+            Self::PageSaid { said, .. } if said::decides(said) => WhileLocked::IsRefused,
             Self::PageSaid { .. }
             | Self::Served { .. }
             | Self::Frame { .. }
             | Self::Open { .. }
             | Self::OpenLink { .. }
+            | Self::OpenPage { .. }
+            | Self::OpenThing(_)
             | Self::Close
             | Self::Fold { .. }
             | Self::Picture { .. }
             | Self::SaveFile { .. }
+            | Self::SaveThing(_)
             | Self::Compose { .. }
             | Self::FindChoices { .. }
             | Self::Jump { .. }
@@ -552,6 +580,7 @@ enum Does {
 
 const LEFT: &str = "This phone left its gateway";
 const ON_YOUR_COMPUTER: &str = "Open that in meh on your computer";
+const ISNT_THERE: &str = "That isn't open any more";
 const ISNT_OPEN: &str = "That sign-in isn't open any more";
 
 enum Done {
@@ -572,7 +601,8 @@ enum Done {
     PictureFailed(ThreadId, String),
     KeptBlock(Result<PathBuf, String>),
     Went(u64, Went),
-    Attached(Option<u64>, Of, Result<Arrived, String>),
+    Attached(Option<u64>, Of, Result<drafts::Arrived, String>),
+    Waited,
 }
 
 #[derive(Clone, PartialEq)]
@@ -602,11 +632,14 @@ impl Phone {
         let glass = Arc::<Mutex<Glass>>::default();
         let (board, happened) = Board::new(stores);
         let speech = Speech::start(&home, ear.clone(), &network.handle());
-        let (page, came) = page(ear.clone(), copies.clone());
+        let (page, came) = conversation(ear.clone(), copies.clone());
         let actor = Actor {
             fence: fence.clone(),
             lock: Lock::load(lock::file(&home)),
             folded: Folded::load(folded::file(&home)),
+            arrived: Arrived::load(arrived::file(&home)),
+            told_new: None,
+            large: None,
             told_lock: None,
             asked_while_locked: Vec::new(),
             answered_early: Vec::new(),
@@ -722,15 +755,24 @@ impl Phone {
 
 const ABOVE_THE_COMPOSER: f32 = 8.;
 
-struct ToApp(Ear);
+struct ToApp {
+    ear: Ear,
+    of: Option<At>,
+}
 
 impl View for ToApp {
     fn run(&self, script: &str) {
-        (self.0)(json!({"heard": "page", "js": script}).to_string());
+        (self.ear)(json!({"heard": "page", "js": script, "of": self.of}).to_string());
     }
 }
 
-fn page(ear: Ear, copies: Copies) -> (Conversation<ToApp>, UnboundedReceiver<Came>) {
+fn conversation(ear: Ear, copies: Copies) -> (Conversation<ToApp>, UnboundedReceiver<Came>) {
+    let (mut page, came) = page(ToApp { ear, of: None }, copies);
+    page.set_inset(ABOVE_THE_COMPOSER, false);
+    (page, came)
+}
+
+fn page(to: ToApp, copies: Copies) -> (Conversation<ToApp>, UnboundedReceiver<Came>) {
     let own = Own {
         host: Host {
             platform: Platform::Mobile,
@@ -744,9 +786,7 @@ fn page(ear: Ear, copies: Copies) -> (Conversation<ToApp>, UnboundedReceiver<Cam
         before_a_model: meh_pages::BEFORE_A_MODEL,
         traces: false,
     };
-    let (mut page, came) = Conversation::new(ToApp(ear), own, copies);
-    page.set_inset(ABOVE_THE_COMPOSER, false);
-    (page, came)
+    Conversation::new(to, own, copies)
 }
 
 fn waits(waiting: Waiting, is_shown: bool) -> &'static str {
@@ -778,6 +818,9 @@ struct Actor {
     fence: Arc<Mutex<Fence>>,
     lock: Lock,
     folded: Folded,
+    arrived: Arrived,
+    told_new: Option<Value>,
+    large: Option<Large<ToApp>>,
     told_lock: Option<Value>,
     asked_while_locked: Vec<Asked>,
     answered_early: Vec<FromOutside>,
@@ -826,6 +869,13 @@ struct Actor {
 async fn locks(after: Option<Duration>) {
     match after {
         Some(after) => tokio::time::sleep(after).await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn comes(large: Option<&mut Large<ToApp>>) -> Came {
+    match large {
+        Some(large) => large.comes().await,
         None => std::future::pending().await,
     }
 }
@@ -890,43 +940,12 @@ fn answer_to(id: Option<u64>, answer: Result<Value, String>) -> Value {
     }
 }
 
-fn copied(_: ThreadId, block: &Block, bytes: Vec<u8>, handed: &Handed) -> io::Result<Value> {
+fn copied(block: &Block, bytes: Vec<u8>, handed: &Handed) -> io::Result<Value> {
     Ok(match blocks::clip(block, bytes) {
         Clip::Picture { mime, bytes } => {
             json!({"heard": "copy", "mime": mime, "picture": handed.over(&bytes)?})
         }
         Clip::Text(text) => json!({"heard": "copy", "text": text}),
-    })
-}
-
-fn attachment_panel(
-    thread: ThreadId,
-    block: &Block,
-    bytes: Vec<u8>,
-    handed: &Handed,
-) -> io::Result<Value> {
-    let name = frames::file_name(block);
-    Ok(match blocks::clip(block, bytes) {
-        Clip::Picture { mime, bytes } => json!({
-            "heard": "open_panel",
-            "thread": thread,
-            "panel": "attachment",
-            "title": name,
-            "picture": handed.over(&bytes)?,
-            "mime": mime,
-        }),
-        Clip::Text(text) => json!({
-            "heard": "open_panel",
-            "thread": thread,
-            "panel": "attachment",
-            "title": name,
-            "view": meh_proto::ui::View::Code {
-                path: name,
-                text,
-                line: None,
-                saves: false,
-            },
-        }),
     })
 }
 
@@ -1208,8 +1227,9 @@ impl Actor {
                 Some(finished) = done.recv() => self.finished(finished),
                 Some(it) = happened.recv() => self.happened(it),
                 Some(told) = next(self.news.as_mut()) => self.told(told),
-                (thread, open) = self.screens.news() => self.has_open(thread, &open),
+                (thread, open) = self.screens.news() => self.has_open(thread, open),
                 Some(it) = came.recv() => self.page.came(it, &self.board),
+                it = comes(self.large.as_mut()) => self.came_for_the_panel(it),
                 _ = tick.tick(), if self.dirty => self.flush(),
                 _ = used.tick(), if self.in_front => self.a_minute_passes(),
                 () = locks => {}
@@ -1218,20 +1238,25 @@ impl Actor {
         }
     }
 
-    fn has_open(&mut self, thread: ThreadId, open: &[OnScreen]) {
+    fn has_open(&mut self, thread: ThreadId, open: Vec<OnScreen>) {
         let refs = open.iter().map(|it| ScreenRef {
             by: it.by.clone(),
             id: it.id.clone(),
         });
         self.page.has_open(thread, refs.collect());
-        self.screens.glass().has_open(thread, open);
+        self.screens.glass().has_open(thread, &open);
         self.tell(json!({"heard": "glass"}));
+        self.arrived.has_open(thread, &open);
+        self.dirty = true;
         self.tell(json!({"heard": "screens", "thread": thread, "open": open}));
+        self.screens.are(thread, open);
     }
 
     fn follow_screens(&mut self) {
-        let has_some =
-            |thread: &ThreadId| self.screens.of() == Some(*thread) || self.page.shows_a_screen();
+        let has_some = |thread: &ThreadId| {
+            [self.screens.of(), self.panel.lists()].contains(&Some(*thread))
+                || self.page.shows_a_screen()
+        };
         let sees = self
             .page
             .thread()
@@ -1305,6 +1330,7 @@ impl Actor {
             self.tell_standing();
         }
         let Some(own) = self.own() else { return };
+        self.follows_whats_new();
         self.read_open();
         self.board.has_changed();
         if let Some(history) = &mut self.history {
@@ -1350,6 +1376,72 @@ impl Actor {
         self.tell_panel();
         self.page.set_up(&self.board, around(self.look));
         self.page.shows(&self.board);
+        if let Some(large) = &mut self.large {
+            large.page.set_up(&self.board, around(self.look));
+        }
+    }
+
+    fn follows_whats_new(&mut self) {
+        let Some(thread) = self.page.thread() else {
+            return;
+        };
+        if let Some(listed) = self.board.index.threads.get(&thread) {
+            self.arrived.opens(thread, &listed.summary, now_ms());
+        }
+        let newest = self.panel.newest();
+        if let Some(newest) = newest.filter(|_| self.panel.lists() == Some(thread)) {
+            self.arrived.shows(thread, &newest.items);
+        }
+        if let Some(looked) = self.arrived.looked(thread) {
+            self.arrived.shows(thread, &self.page.shown_after(looked));
+        }
+    }
+
+    fn tell_whats_new(&mut self) {
+        let thread = self.page.thread();
+        let on = thread.is_some_and(|thread| !self.arrived.new_in(thread).is_empty());
+        let said = json!({"heard": "something_new", "thread": thread, "on": on});
+        if self.told_new.as_ref() != Some(&said) {
+            self.tell(said.clone());
+            self.told_new = Some(said);
+        }
+    }
+
+    fn came_for_the_panel(&mut self, came: Came) {
+        if let Some(large) = &mut self.large {
+            large.page.came(came, &self.board);
+        }
+        self.dirty = true;
+    }
+
+    fn draws_once_its_slow(&self) {
+        let done = self.done.clone();
+        self.runtime.spawn(async move {
+            tokio::time::sleep(SLOW).await;
+            let _ = done.send(Done::Waited);
+        });
+    }
+
+    fn open_thing(&mut self, opens: OpensThing) {
+        let OpensThing { thread, thing } = opens;
+        let known = (self.page.thread() == Some(thread))
+            .then(|| self.page.event_at(thing.seq))
+            .flatten();
+        let to = ToApp {
+            ear: self.ear.clone(),
+            of: Some(thing),
+        };
+        let page = page(to, self.copies.clone());
+        self.large = Large::new(&self.board, opens, known, page);
+        let At { seq, index } = thing;
+        self.is_opened(thread, &Key::Block { seq, index });
+        self.draws_once_its_slow();
+        self.dirty = true;
+    }
+
+    fn is_opened(&mut self, thread: ThreadId, key: &Key) {
+        self.arrived.is_opened(thread, key);
+        self.dirty = true;
     }
 
     fn why_no_panels(&self) -> Option<String> {
@@ -1365,9 +1457,20 @@ impl Actor {
 
     fn tell_panel(&mut self) {
         let why_none = self.why_no_panels();
-        for said in self.panel.news(&self.board, why_none.as_deref()) {
+        let screens = self.panel.lists().and_then(|of| self.screens.on(of));
+        let around = AroundList {
+            board: &self.board,
+            why_none: why_none.as_deref(),
+            screens,
+            arrived: &self.arrived,
+        };
+        for said in self.panel.news(&around) {
             self.tell(said);
         }
+        if let Some(said) = self.large.as_mut().and_then(Large::news) {
+            self.tell(said);
+        }
+        self.tell_whats_new();
     }
 
     fn read_open(&mut self) {
@@ -1459,7 +1562,7 @@ impl Actor {
         self.agent_sign_in = None;
         self.offers = Offers::default();
         self.history = None;
-        self.panel = Panel::default();
+        (self.panel, self.large) = (Panel::default(), None);
         self.savings.forgets();
         self.tell(self.savings.said());
         let locked = std::mem::take(&mut self.asked_while_locked).into_iter();
@@ -1487,6 +1590,7 @@ impl Actor {
         self.leaves_its_gateway();
         self.lock = Lock::memory();
         self.folded = Folded::default();
+        self.arrived = Arrived::default();
         self.board.swap_stores(Stores::memory());
         self.copies.moves_to(self.board.local());
         let link = mock.link(self.runtime.clone());
@@ -1509,6 +1613,7 @@ impl Actor {
         self.copies.moves_to(self.board.local());
         self.lock = Lock::load(lock::file(&self.home));
         self.folded = Folded::load(folded::file(&self.home));
+        self.arrived = Arrived::load(arrived::file(&self.home));
         self.tell_drafts();
         self.set_standing(Standing::Unpaired);
         self.resume();
@@ -1640,7 +1745,7 @@ impl Actor {
                 self.board.was_refused();
                 self.copies.forget();
                 self.handed.forgets();
-                self.panel = Panel::default();
+                (self.panel, self.large) = (Panel::default(), None);
                 self.tell_drafts();
                 self.set_standing(Standing::Removed(why));
             }
@@ -1704,6 +1809,7 @@ impl Actor {
                     self.tell_drafts();
                 }
                 self.leaves_its_gateway();
+                self.arrived.forget();
                 self.connect(paired.clone());
                 self.reply(id, Ok(json!({"gateway": paired.gateway_name})));
             }
@@ -1764,6 +1870,7 @@ impl Actor {
             Done::Opened(_, Err(why)) => self.reply(None, Err(why)),
             Done::Clicked(thread, ended) => self.clicked(thread, ended),
             Done::PictureFailed(thread, path) => self.panel.picture_failed(thread, path),
+            Done::Waited => self.dirty = true,
             Done::KeptBlock(Ok(path)) => {
                 self.savings.is_ready(&path);
                 self.hand_over_saved();
@@ -1782,6 +1889,7 @@ impl Actor {
                 self.board.forgets();
                 self.lock.forget();
                 self.folded.forget();
+                self.arrived.forget();
                 self.tell_drafts();
                 let _ = std::fs::remove_file(paired_file(&self.home));
                 let _ = std::fs::remove_file(key_file(&self.home));
@@ -2017,8 +2125,11 @@ impl Actor {
             self.dirty = true;
             return self.reply(id, Ok(Value::Null));
         }
-        if let Ask::PageSaid { said } = ask {
-            return self.page_said(said);
+        if let Ask::PageSaid { said, of } = ask {
+            return match of {
+                Some(thing) => self.panels_page_said(thing, said),
+                None => self.page_said(said),
+            };
         }
         if let Ask::Draft { key, text, set } = ask {
             let of = Of::keyed(&key).filter(|_| set == self.drafts_set);
@@ -2229,8 +2340,8 @@ impl Actor {
                 question,
                 text,
             }),
-            Ask::Served { path } => self.serves(id, &path),
-            Ask::Frame { path } => self.frame(id, &path),
+            Ask::Served { path, of } => self.serves(id, of, &path),
+            Ask::Frame { path, of } => self.frame(id, of, &path),
             Ask::Jump { typed } => {
                 self.jump(&link, typed);
                 self.reply(id, Ok(Value::Null));
@@ -2534,6 +2645,32 @@ impl Actor {
                 self.panel.looks_away();
                 self.reply(id, Ok(Value::Null));
             }
+            Ask::List(now) => {
+                if self.panel.lists() != Some(now.thread) {
+                    self.draws_once_its_slow();
+                }
+                self.panel.overview.lists(now);
+                self.panel.follows(&self.board, self.is_looked_at());
+                self.dirty = true;
+                self.reply(id, Ok(Value::Null));
+            }
+            Ask::ListAway => {
+                self.panel.overview.leaves();
+                self.reply(id, Ok(Value::Null));
+            }
+            Ask::OpenThing(opens) => {
+                self.open_thing(opens);
+                self.reply(id, Ok(Value::Null));
+            }
+            Ask::CloseThing => {
+                self.large = None;
+                self.reply(id, Ok(Value::Null));
+            }
+            Ask::OpenPage { thread, url } => {
+                self.open_link(&url);
+                self.is_opened(thread, &Key::Page(url));
+                self.reply(id, Ok(Value::Null));
+            }
             Ask::Click(click) => self.clicks(id, click),
             Ask::Picture { thread, path } => {
                 let mime = files::picture(&path);
@@ -2557,6 +2694,10 @@ impl Actor {
                 let started = self.saves(Linked { thread, path });
                 self.reply(id, started.map(|()| Value::Null));
             }
+            Ask::SaveThing(its) => {
+                self.save_block(Some(its.thing), its.at());
+                self.reply(id, Ok(Value::Null));
+            }
             Ask::StopSaving { saving } => {
                 self.savings.stops(saving);
                 self.tell(self.savings.said());
@@ -2568,6 +2709,11 @@ impl Actor {
                 screen: ScreenRef { by, id: its },
                 takes_video,
             } => {
+                let key = Key::Screen {
+                    by: by.clone(),
+                    id: its.clone(),
+                };
+                self.is_opened(thread, &key);
                 let eye = self.eye.clone();
                 let screen = FollowScreen {
                     thread,
@@ -2618,13 +2764,24 @@ impl Actor {
         }
     }
 
-    fn frame(&self, id: Option<u64>, path: &str) {
+    fn page_of(&self, of: Option<At>) -> Option<&Conversation<ToApp>> {
+        let Some(thing) = of else {
+            return Some(&self.page);
+        };
+        let large = self.large.as_ref().filter(|large| large.is(thing));
+        large.map(|large| &large.page)
+    }
+
+    fn frame(&self, id: Option<u64>, of: Option<At>, path: &str) {
+        let Some(page) = self.page_of(of) else {
+            return self.reply(id, Err(ISNT_THERE.into()));
+        };
         let (fence, ear) = (self.fence.clone(), self.ear.clone());
         let open_to = |domains: &[String]| {
             let fence = fence.lock().unwrap_or_else(PoisonError::into_inner);
             fence.open_to(domains);
         };
-        self.page.serves().frame(path, open_to, move |found| {
+        page.serves().frame(path, open_to, move |found| {
             let page = found.map(|page| {
                 let bytes = STANDARD.encode(page.html);
                 json!({"policy": page.policy, "bytes": bytes})
@@ -2633,13 +2790,16 @@ impl Actor {
         });
     }
 
-    fn serves(&self, id: Option<u64>, path: &str) {
+    fn serves(&self, id: Option<u64>, of: Option<At>, path: &str) {
+        let Some(page) = self.page_of(of) else {
+            return self.reply(id, Err(ISNT_THERE.into()));
+        };
         let (ear, handed, runtime) = (
             self.ear.clone(),
             self.handed.to_read_once.clone(),
             self.runtime.clone(),
         );
-        self.page.serves().picture(path, move |found| {
+        page.serves().picture(path, move |found| {
             let _here = runtime.enter();
             meh_telemetry::blocking(move || {
                 let served = match found {
@@ -2683,9 +2843,22 @@ impl Actor {
     fn page_said(&mut self, said: Value) {
         let thread = self.page.thread();
         let wants = self.page.heard(said, &mut self.board);
-        let Some((thread, wants)) = thread.zip(wants) else {
+        if let Some((thread, wants)) = thread.zip(wants) {
+            self.wants(thread, wants, None);
+        }
+    }
+
+    fn panels_page_said(&mut self, thing: At, said: Value) {
+        let Some(large) = self.large.as_mut().filter(|large| large.is(thing)) else {
             return;
         };
+        if let Some(wants) = large.page.heard(said, &mut self.board) {
+            let thread = large.its.thread;
+            self.wants(thread, wants, Some(thing));
+        }
+    }
+
+    fn wants(&mut self, thread: ThreadId, wants: Wants, of: Option<At>) {
         match wants {
             Wants::Unsent(changed) => self.unsent_changed(changed),
             Wants::Answers { typed, .. } => self.tell_taken(&Of::Thread(thread), &typed),
@@ -2699,15 +2872,6 @@ impl Actor {
                 if let Some(link) = &self.board.link {
                     let path = detail;
                     self.opens_file(link, Linked { thread, path });
-                }
-            }
-            Wants::Panel(Opens::Attachment, detail) => {
-                let at = detail
-                    .split_once('/')
-                    .and_then(|(seq, index)| seq.parse().ok().zip(index.parse().ok()));
-                if let Some((seq, index)) = at {
-                    let block = BlockRef { seq, index };
-                    self.with_block(block, &self.handed.to_a_panel, attachment_panel);
                 }
             }
             Wants::Screen(ScreenRef { by, id }) => {
@@ -2733,10 +2897,8 @@ impl Actor {
                 self.says_trouble("Change it on your computer, under Settings, then Devices");
             }
             Wants::Copy(text) => self.tell(json!({"heard": "copy", "text": text})),
-            Wants::CopyBlock(block) => {
-                self.with_block(block, &self.handed.to_read_once, copied);
-            }
-            Wants::SaveBlock(block) => self.save_block(block),
+            Wants::CopyBlock(block) => self.copy_block(of, block),
+            Wants::SaveBlock(block) => self.save_block(of, block),
             Wants::Queues { goes } => self.tell(json!({"heard": "queues", "on": goes})),
             Wants::Place(_)
             | Wants::Key { .. }
@@ -2756,21 +2918,17 @@ impl Actor {
         self.tell(json!({"heard": "trouble", "text": words}));
     }
 
-    fn with_block(
-        &self,
-        at: BlockRef,
-        handed: &Handed,
-        then: fn(ThreadId, &Block, Vec<u8>, &Handed) -> io::Result<Value>,
-    ) {
-        let Some(((block, asked), thread)) = self.page.bytes(at).zip(self.page.thread()) else {
+    fn copy_block(&self, of: Option<At>, at: BlockRef) {
+        let page = self.page_of(of);
+        let Some((block, asked)) = page.and_then(|page| page.bytes(at)) else {
             return;
         };
-        let (ear, handed) = (self.ear.clone(), handed.clone());
+        let (ear, handed) = (self.ear.clone(), self.handed.to_read_once.clone());
         self.runtime.spawn(async move {
             let bytes = asked.await;
             meh_telemetry::blocking(move || {
                 let said = bytes.map_err(|error| words(&error)).and_then(|bytes| {
-                    then(thread, &block, bytes, &handed).map_err(|error| error.to_string())
+                    copied(&block, bytes, &handed).map_err(|error| error.to_string())
                 });
                 let trouble = |text| json!({"heard": "trouble", "text": text});
                 ear(said.unwrap_or_else(trouble).to_string());
@@ -2778,8 +2936,9 @@ impl Actor {
         });
     }
 
-    fn save_block(&mut self, at: BlockRef) {
-        let Some((block, asked)) = self.page.bytes(at) else {
+    fn save_block(&mut self, of: Option<At>, at: BlockRef) {
+        let page = self.page_of(of);
+        let Some((block, asked)) = page.and_then(|page| page.bytes(at)) else {
             return;
         };
         let (folder, done) = (self.savings.a_folder(), self.done.clone());
@@ -3290,11 +3449,14 @@ mod tests {
         board.hears(News::All {
             index: Box::default(),
         });
-        let (page, came) = page(ear.clone(), copies.clone());
+        let (page, came) = conversation(ear.clone(), copies.clone());
         let actor = Actor {
             fence: Arc::new(Mutex::new(Fence::raise())),
             lock: Lock::load(lock::file(&home)),
             folded: Folded::load(folded::file(&home)),
+            arrived: Arrived::load(arrived::file(&home)),
+            told_new: None,
+            large: None,
             told_lock: None,
             asked_while_locked: Vec::new(),
             answered_early: Vec::new(),
@@ -4477,10 +4639,12 @@ mod tests {
             let path = format!("{FILES}{name}");
             trial.answer_to(json!({"id": id, "ask": ask, "thread": thread, "path": path}))
         };
-        let panels = trial.hear("panels");
-        assert_eq!(panels["says"], "Changes and Files");
-        let files = panels["all"][1]["id"].clone();
         trial.phone.ask(&json!({"ask": "in_front"}).to_string());
+        let list = json!({"ask": "list", "thread": thread});
+        trial.phone.ask(&list.to_string());
+        let list = trial.hear("overview");
+        assert_eq!(list["panels"][1]["name"], "Files");
+        let files = list["panels"][1]["panel"].clone();
         let looks = |name: &str| {
             let at = json!({"file": format!("{FILES}{name}")}).to_string();
             let look = json!({"ask": "look", "thread": thread, "panel": files, "at": at});
@@ -4923,7 +5087,7 @@ mod tests {
             ..OnScreen::default()
         };
         bench.heard();
-        bench.actor.has_open(thread, std::slice::from_ref(&open));
+        bench.actor.has_open(thread, vec![open.clone()]);
         let heard = bench.heard();
         let told = json!({"heard": "screens", "thread": thread, "open": [open]});
         assert!(heard.contains(&told), "{heard:?}");
@@ -4964,7 +5128,7 @@ mod tests {
             points: true,
             ..OnScreen::default()
         };
-        bench.actor.has_open(thread, &[open]);
+        bench.actor.has_open(thread, vec![open]);
         let does_on = |bench: &Bench, does: Value| {
             let does = serde_json::from_value(does).unwrap();
             bench.actor.screens.glass().does(does, Instant::now())

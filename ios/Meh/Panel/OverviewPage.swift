@@ -1,0 +1,210 @@
+import SwiftUI
+
+private let aroundARow: CGFloat = 10
+
+struct OverviewPage: View {
+    @Binding var open: OpenPanel
+    let buttons: PanelButtons
+    @Environment(Gateway.self) private var gateway
+    @Environment(\.look) private var look
+
+    private var shown: Overview? { gateway.looks.overview(of: open.thread) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            PanelHeader(title: "Overview") { buttons }
+            RowsOfAList(says: shown?.says, isLoading: shown?.isLoading == true) {
+                ForEach(shown?.panels ?? []) { its in
+                    ListRow(
+                        icon: its.icon, name: its.name, about: its.about, note: its.says, counts: its.counts,
+                        hasFailed: its.failed
+                    ) { open.path = [.look(PanelPage.Look(panel: its.panel, name: its.name))] }
+                }
+                if let shown, !shown.live.isEmpty || !shown.things.isEmpty {
+                    Text(shown.from)
+                        .font(.besideTitle)
+                        .foregroundStyle(look.quiet)
+                        .accessibilityAddTraits(.isHeader)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, aroundARow)
+                        .padding(.top, 18)
+                        .padding(.bottom, 4)
+                    ForEach(shown.live + shown.things) { ThingRow(thing: $0, open: $open) }
+                }
+                if let all = shown?.all {
+                    ListRow(icon: "list", name: all, isNew: shown?.allHasNews == true) {
+                        open.typed = ""
+                        open.path = [.all]
+                    }
+                }
+            }
+        }
+        .background(look.ink)
+    }
+}
+
+struct AllThingsPage: View {
+    @Binding var open: OpenPanel
+    let buttons: PanelButtons
+    let back: () -> Void
+    @Environment(Gateway.self) private var gateway
+    @Environment(\.look) private var look
+
+    private var shown: AllThings? { gateway.looks.things(of: open.thread) }
+
+    var body: some View {
+        let rows = shown?.rows ?? []
+        VStack(spacing: 0) {
+            PanelHeader(title: shown?.from ?? gateway.looks.overview(of: open.thread)?.from ?? "", back: back) { buttons }
+            FilterField(words: shown?.search ?? "Search", typed: $open.typed, hasIcon: true)
+                .padding(.horizontal, 10)
+                .padding(.top, 10)
+                .padding(.bottom, 4)
+            RowsOfAList(says: shown?.says, isLoading: shown?.isLoading == true) {
+                ForEach(Array(rows.enumerated()), id: \.element.id) { at, thing in
+                    ThingRow(thing: thing, open: $open)
+                        .onAppear { if at >= shown?.asksFrom ?? 0 { reachesOlder() } }
+                }
+            }
+        }
+        .background(look.ink)
+    }
+
+    private func reachesOlder() {
+        if let more = shown?.atLeast { open.atLeast = more }
+    }
+}
+
+struct ThingPage: View {
+    let thread: String
+    let thing: PanelPage.Thing
+    let buttons: PanelButtons
+    let back: () -> Void
+    let again: () -> Void
+    @State private var host: PageHost?
+    @Environment(Gateway.self) private var gateway
+    @Environment(\.look) private var look
+
+    private var shown: ShownThing? { gateway.looks.thing(thing.at, in: thread) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            PanelHeader(title: thing.title, subtitle: thing.about, back: back) {
+                if shown?.saves == true {
+                    IconButton(icon: "download", name: "Save \(thing.title)") {
+                        gateway.tell(["ask": "save_thing", "thread": thread, "thing": thing.at])
+                    }
+                }
+                buttons
+            }
+            ZStack(alignment: .topLeading) {
+                if let trouble = shown?.trouble {
+                    PanelFailure(words: trouble, again: again).padding(Layout.margin)
+                } else if let host {
+                    PageView(host: host)
+                }
+                if shown?.isLoading == true { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .background(look.ink)
+        .onAppear {
+            guard host == nil else { return }
+            host = PageHost(gateway: gateway, of: thing.at)
+            host?.setGround(look)
+        }
+        .onChange(of: look) { host?.setGround(look) }
+        .onDisappear {
+            host?.close()
+            host = nil
+        }
+    }
+}
+
+private struct RowsOfAList<Rows: View>: View {
+    let says: String?
+    let isLoading: Bool
+    @ViewBuilder let rows: Rows
+    @Environment(\.look) private var look
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                rows
+                if let says {
+                    Text(says)
+                        .font(.control)
+                        .foregroundStyle(look.quiet)
+                        .padding(.horizontal, aroundARow)
+                        .padding(.vertical, 14)
+                }
+                if isLoading { ProgressView().frame(maxWidth: .infinity, minHeight: ListRow.height) }
+            }
+            .padding(.horizontal, 8)
+            .padding(.top, 8)
+            .padding(.bottom, 20)
+        }
+        .scrollDismissesKeyboard(.interactively)
+    }
+}
+
+private struct ThingRow: View {
+    let thing: ListedThing
+    @Binding var open: OpenPanel
+    @Environment(Gateway.self) private var gateway
+
+    var body: some View {
+        ListRow(icon: thing.icon, name: thing.name, about: thing.about, note: thing.when, isNew: thing.isNew) {
+            Keyboard.dismiss()
+            if let url = thing.opens?.url {
+                gateway.tell(["ask": "open_page", "thread": open.thread, "url": url])
+            } else if let page = thing.page {
+                open.path.append(page)
+            }
+        }
+    }
+}
+
+private struct ListRow: View {
+    static let height: CGFloat = 48
+
+    let icon: String
+    let name: String
+    var about = ""
+    var note = ""
+    var counts: [Int]?
+    var isNew = false
+    var hasFailed = false
+    let action: () -> Void
+    @Environment(\.look) private var look
+
+    private var says: String {
+        let changed = counts.flatMap { $0.count == 2 ? "\($0[0]) added, \($0[1]) removed" : nil }
+        let all = [name, about, hasFailed ? "Failed" : "", isNew ? "New" : "", changed ?? "", note]
+        return all.filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Icon(name: icon, size: Size.iconAlone).foregroundStyle(look.quiet)
+                Text(name).font(.reading).foregroundStyle(look.text).lineLimit(1).layoutPriority(1)
+                Text(about).font(.besideTitle).foregroundStyle(look.quiet).lineLimit(1)
+                Spacer(minLength: 0)
+                HStack(spacing: 12) {
+                    if hasFailed { Circle().fill(look.failed).frame(width: 8, height: 8) }
+                    if isNew { Circle().fill(look.news).frame(width: 8, height: 8) }
+                    if let counts { Counts(of: [counts]).font(.mono(Size.note)) }
+                    if !note.isEmpty { Text(note).font(.note).foregroundStyle(look.faint).lineLimit(1) }
+                }
+                .fixedSize()
+            }
+            .padding(.horizontal, aroundARow)
+            .frame(minHeight: Self.height)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(Press())
+        .accessibilityLabel(says)
+        .named(name)
+    }
+}

@@ -381,7 +381,7 @@ final class Gateway {
     var signInSheet: SignInSheet?
     var chatGptCallback: String?
     var agentSignIn: AgentSignInState?
-    var panelOpen: OpenPanel?
+    var panelOpen: PanelOpened?
     private var openScreens: OpenScreens?
     private(set) var start: StartChoices?
     private(set) var models: [String: ChoiceList] = [:]
@@ -418,8 +418,8 @@ final class Gateway {
     let awake = Awake()
     let looks = Looks()
 
-    @ObservationIgnored var runPage: ((String) -> Void)?
     @ObservationIgnored weak var livePicture: LivePicture?
+    @ObservationIgnored let pages = NSMapTable<NSString, PageHost>.strongToWeakObjects()
     @ObservationIgnored var pageAsked: ((PageAsk) -> Void)?
     @ObservationIgnored var alerted: ((Alert) -> Void)?
     @ObservationIgnored var signInAlerted: ((_ to: String, _ title: String) -> Void)?
@@ -677,9 +677,10 @@ final class Gateway {
         unsaved = [:]
     }
 
-    func passOn(pageSaid raw: String) {
+    func passOn(pageSaid raw: String, of thing: String) {
         guard let phone else { return }
-        let asked = "{\"ask\":\"page_said\",\"said\":\(raw)}"
+        let of = thing.isEmpty ? "null" : "\"\(thing)\""
+        let asked = "{\"ask\":\"page_said\",\"of\":\(of),\"said\":\(raw)}"
         meh_phone_ask(phone, asked)
     }
 
@@ -726,7 +727,7 @@ final class Gateway {
         case "models": models = Self.read(ThreadModels.self, from: data)?.each ?? [:]
         case "start": start = Self.read(StartChoices.self, from: data)
         case "page":
-            if let js = said["js"] as? String { runPage?(js) }
+            if let js = said["js"] as? String { pages.object(forKey: (said["of"] as? String ?? "") as NSString)?.run(js) }
         case "waiting":
             if let thread = said["thread"] as? String, let waiting = said["waiting"] as? String {
                 pageWaiting[thread] = waiting
@@ -765,8 +766,11 @@ final class Gateway {
         case "agent_sign_in": agentSignIn = Self.read(AgentSignInState.self, from: data)
         case "screens": openScreens = Self.read(OpenScreens.self, from: data)
         case "glass": livePicture?.does("goes")
-        case "open_panel": panelOpen = Self.read(OpenPanel.self, from: data)
-        case "panels": looks.hear(panels: data)
+        case "open_panel": panelOpen = Self.read(PanelOpened.self, from: data)
+        case "something_new": looks.hear(new: said)
+        case "overview": looks.hear(overview: data)
+        case "things": looks.hear(things: data)
+        case "thing": looks.hear(thing: data)
         case "look": looks.hear(look: data)
         case "looks_are_old": looks.hear(old: said)
         case "clicking": looks.hear(clicking: said)

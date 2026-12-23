@@ -59,7 +59,8 @@ fun Shell(gateway: Gateway) {
         }
         gateway.panel?.let {
             trail.open(it.str("thread"))
-            trail.panel = it
+            trail.closePanel()
+            trail.opens(it)
             gateway.panel = null
         }
     }
@@ -73,22 +74,17 @@ fun Shell(gateway: Gateway) {
             (gateway.shotTypes ?: typed)?.let { gateway.type(draft, it) }
         }
     }
-    LaunchedEffect(trail.thread, gateway.screens, gateway.panels) {
+    val listed = trail.thread?.let(gateway::overview)
+    LaunchedEffect(trail.thread, gateway.screens, listed) {
         val thread = trail.thread ?: return@LaunchedEffect
-        val panel = when (gateway.shot) {
-            "live" -> {
-                val screens = gateway.screens?.takeIf { it.str("thread") == thread }
-                val screen = screens?.rows("open")?.firstOrNull() ?: return@LaunchedEffect
-                json("thread" to thread, "panel" to "screen", "screen" to screen)
-            }
-            "panel" -> {
-                val panels = gateway.panels.rows("all").map { it.str("id") }
-                val panel = panels.find { it == gateway.shotPanel } ?: panels.firstOrNull() ?: return@LaunchedEffect
-                json("thread" to thread, "panel" to panel)
-            }
-            else -> return@LaunchedEffect
+        if (gateway.shot == "live") {
+            val screens = gateway.screens?.takeIf { it.str("thread") == thread }
+            val screen = screens?.rows("open")?.firstOrNull() ?: return@LaunchedEffect
+            if (trail.panel == null) trail.opens(json("panel" to "screen", "screen" to screen))
+        } else if (gateway.shot == "panel") {
+            if (trail.panel == null) trail.lists()
+            if (listed != null && trail.panelPage == "list") trail.opensForShot(gateway.shotPanel, listed)
         }
-        if (trail.panel == null) trail.panel = panel
     }
     val canOpen = if (trail.place == Place.New) gateway.start != null else gateway.models.obj(trail.thread.orEmpty()) != null
     if (gateway.shotOpens != null && canOpen) LaunchedEffect(Unit) { choosing.openForShot(gateway.shotOpens, trail.thread) }
@@ -110,9 +106,7 @@ fun Shell(gateway: Gateway) {
             focus.clearFocus()
             gateway.ask("covered", "on" to covered)
         }
-        BackHandler(trail.panel != null || phone && !trail.atThreads) {
-            if (trail.panel != null) trail.panel = null else trail.atThreads = true
-        }
+        BackHandler(phone && !trail.atThreads) { trail.atThreads = true }
         CompositionLocalProvider(LocalCovered provides covered, LocalTalkSize provides talkSize) {
             val isBehind = if (choosing.isOpen && !choosing.showsAll) Modifier.clearAndSetSemantics {} else Modifier
             Box(isBehind.fillMaxSize()) {
@@ -178,7 +172,7 @@ private fun Drawer(gateway: Gateway, choosing: Choosing, trail: Trail) {
             Spacer(Modifier.fillMaxHeight().width(16.dp).then(drag))
         }
         if (trail.panel != null) {
-            Sheet({ trail.panel = null }, large = true, handle = false, hasPages = true) {
+            Sheet(trail::closePanel, large = true, handle = false, hasPages = true) {
                 Box(Modifier.fillMaxWidth().fillMaxHeight(0.94f)) { SidePanel(gateway, trail, false) }
             }
         }
@@ -210,7 +204,7 @@ private fun Columns(gateway: Gateway, choosing: Choosing, trail: Trail, three: B
             if (!trail.expanded) Box(pane) {
                 MainPane(gateway, choosing, trail, if (hasList) null else {
                     {
-                        if (!three) trail.panel = null
+                        if (!three) trail.closePanel()
                         trail.listHidden = false
                     }
                 })
@@ -222,11 +216,10 @@ private fun Columns(gateway: Gateway, choosing: Choosing, trail: Trail, three: B
 
 @Composable
 private fun SidePanel(gateway: Gateway, trail: Trail, wide: Boolean) {
-    val panel = trail.panel ?: return
     val thread = trail.thread ?: return
     val expand: (() -> Unit)? = if (wide) ({ trail.expanded = !trail.expanded }) else null
-    val showMessage = { if (wide) trail.expanded = false else trail.panel = null }
-    PanelPane(gateway, thread, trail, panel, expand, coversThread = !wide || trail.expanded, showMessage) { trail.panel = null }
+    val showMessage = { if (wide) trail.expanded = false else trail.closePanel() }
+    PanelPane(gateway, thread, trail, expand, coversThread = !wide || trail.expanded, showMessage)
 }
 
 @Composable
