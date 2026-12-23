@@ -15,7 +15,7 @@ use meh_link::{
     },
     find::score,
     place::needs_a_model,
-    shared::{Profile, State},
+    shared::{MOST_MODELS, Profile, State},
 };
 use meh_proto::{
     extension::Kept,
@@ -63,9 +63,20 @@ pub fn credit_says(state: &State, key: KeyId, left: &Shows<Option<CreditLeft>>) 
     })
 }
 
-pub fn waits_for_models(listed: &Shows<KeysModels>) -> Option<(String, bool)> {
+pub fn waits_for_models(
+    state: &State,
+    key: KeyId,
+    listed: &Shows<KeysModels>,
+) -> Option<(String, bool)> {
     let its = listed.here();
-    if its.is_some_and(|its| !its.families.is_empty()) {
+    let has_some_on = || {
+        state
+            .keys
+            .get(&key)
+            .is_some_and(|its| !its.models.is_empty())
+    };
+    let lists_none = |its: &KeysModels| its.trouble.is_none() && has_some_on();
+    if its.is_some_and(|its| !its.families.is_empty() || lists_none(its)) {
         return None;
     }
     let trouble = its.and_then(|its| its.trouble.clone());
@@ -278,6 +289,7 @@ pub struct ModelRow {
     pub name: String,
     pub says: String,
     pub is_on: bool,
+    pub can_turn: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -298,6 +310,7 @@ pub struct Models {
 }
 
 fn row(its: &KeysModel, on: &BTreeSet<String>, now_ms: u64) -> ModelRow {
+    let is_on = on.contains(&its.is.id);
     let is_new = its.is.came_ms;
     let is_new = is_new.is_some_and(|came_ms| now_ms.saturating_sub(came_ms) < NEW_FOR_MS);
     let new = is_new.then(|| "New".to_owned());
@@ -307,7 +320,8 @@ fn row(its: &KeysModel, on: &BTreeSet<String>, now_ms: u64) -> ModelRow {
         id: its.is.id.clone(),
         name: its.is.name.clone(),
         says: said.collect::<Vec<_>>().join(". "),
-        is_on: on.contains(&its.is.id),
+        is_on,
+        can_turn: is_on || on.len() < MOST_MODELS,
     }
 }
 
@@ -333,9 +347,15 @@ fn family(its: &Family, on: &BTreeSet<String>, now_ms: u64) -> FamilyRow {
         _ => Ticked::Some,
     };
     let ids = |rows: Vec<&ModelRow>| rows.into_iter().map(|its| its.id.clone()).collect();
-    let turns = match ticked {
-        Ticked::All => (ids(all().filter(|its| its.is_on).collect()), false),
-        Ticked::None | Ticked::Some => (ids(together().filter(|its| !its.is_on).collect()), true),
+    let room = MOST_MODELS.saturating_sub(on.len());
+    let turns = match (ticked, room) {
+        (Ticked::All, _) | (Ticked::Some, 0) => {
+            (ids(all().filter(|its| its.is_on).collect()), false)
+        }
+        _ => (
+            ids(together().filter(|its| !its.is_on).take(room).collect()),
+            true,
+        ),
     };
     let says = match count {
         _ if all_train => TRAINS.to_owned(),
@@ -352,14 +372,40 @@ fn family(its: &Family, on: &BTreeSet<String>, now_ms: u64) -> FamilyRow {
     }
 }
 
+fn not_available(on: &BTreeSet<String>, listed: &KeysModels) -> Option<FamilyRow> {
+    let there = listed.families.iter().flat_map(|its| &its.models);
+    let there: BTreeSet<_> = there.map(|its| &its.is.id).collect();
+    let gone: BTreeSet<_> = on
+        .iter()
+        .filter(|id| !there.contains(id))
+        .cloned()
+        .collect();
+    let row = |id: &String| ModelRow {
+        id: id.clone(),
+        name: id.clone(),
+        says: String::new(),
+        is_on: true,
+        can_turn: true,
+    };
+    (!gone.is_empty()).then(|| FamilyRow {
+        name: "Not available".to_owned(),
+        says: format!("{} on", gone.len()),
+        ticked: Ticked::All,
+        front: gone.iter().map(row).collect(),
+        older: vec![],
+        turns: (gone, false),
+    })
+}
+
 pub fn models(state: &State, key: KeyId, listed: &KeysModels, now_ms: u64) -> Models {
     let nothing = BTreeSet::new();
     let on = state.keys.get(&key).map_or(&nothing, |its| &its.models);
-    let families = listed.families.iter();
+    let families = listed.families.iter().map(|its| family(its, on, now_ms));
+    let families: Vec<_> = families.chain(not_available(on, listed)).collect();
     Models {
-        families: families.map(|its| family(its, on, now_ms)).collect(),
         count: listed.families.iter().map(|its| its.models.len()).sum(),
-        open_at_once: listed.families.len() <= OPEN_AT_ONCE,
+        open_at_once: families.len() <= OPEN_AT_ONCE,
+        families,
     }
 }
 
@@ -374,16 +420,11 @@ impl Models {
     }
 }
 
-pub fn how_many_on(state: &State, key: KeyId, listed: Option<&KeysModels>) -> usize {
-    let Some(its) = state.keys.get(&key) else {
-        return 0;
-    };
-    let Some(listed) = listed else {
-        return its.models.len();
-    };
-    let all = listed.families.iter().flat_map(|its| &its.models);
-    all.filter(|model| its.models.contains(&model.is.id))
-        .count()
+pub fn how_many_on(state: &State, key: KeyId) -> String {
+    match state.keys.get(&key).map_or(0, |its| its.models.len()) {
+        on if on >= MOST_MODELS => format!("{on} of {MOST_MODELS} on"),
+        on => format!("{on} on"),
+    }
 }
 
 pub fn could_start_with(index: &Index, id: ProfileId) -> Option<ProfileId> {

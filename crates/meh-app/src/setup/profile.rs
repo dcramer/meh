@@ -18,7 +18,6 @@ use meh_client::{
     paying::{self, KeyFrom},
     provider_keys::{KEPT_BY_THE_GATEWAY, Provider, WHAT_MODELS_ARE_FOR, how_many_on},
     query::LiveQuery,
-    query::Shows,
     sidebar::Page,
     sign_ins, words,
 };
@@ -1064,11 +1063,7 @@ impl Shell {
         };
         let hub = self.hub.read(cx);
         let key = self.key_being_added(cx);
-        let listed = key.map(|key| self.models_of(key));
-        let listed = listed.as_ref().and_then(Shows::here);
-        let on = key.map_or(0, |key| {
-            how_many_on(&hub.index.state, key, listed.map(|its| &**its))
-        });
+        let on = key.map(|key| how_many_on(&hub.index.state, key));
         let name = key.map(|key| hub.index.state.key_name(key));
         let typed = setup.field.read(cx).value().trim().to_owned();
         let models = match key {
@@ -1084,7 +1079,7 @@ impl Shell {
             .child(models);
         let search = ui::input(&setup.field).cleanable();
         let search = names::field("Search models", search.aria_label("Search models"));
-        let on = ui::quiet(format!("{on} on"), cx).into_any_element();
+        let on = on.map(|on| ui::quiet(on, cx).into_any_element());
         let done = self.next_button("Done", true, cx);
         let content = vec![
             ui::quiet(WHAT_MODELS_ARE_FOR, cx)
@@ -1092,7 +1087,7 @@ impl Shell {
                 .into_any_element(),
             search.into_any_element(),
             models.into_any_element(),
-            self.foot(Some(on), vec![done], cx),
+            self.foot(on, vec![done], cx),
         ];
         (format!("Models in {}", name.unwrap_or_default()), content)
     }

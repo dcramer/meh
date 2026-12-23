@@ -41,6 +41,7 @@ struct KeyModel: Codable, Identifiable, Equatable, Sendable {
     let name: String
     let says: String
     let isOn: Bool
+    let canTurn: Bool
 }
 
 struct ModelFamily: Codable, Identifiable, Equatable, Sendable {
@@ -53,6 +54,7 @@ struct ModelFamily: Codable, Identifiable, Equatable, Sendable {
     let ticked: Ticked
     let turns: [String]
     let turnsOn: Bool
+    let canTurn: Bool
     let front: [KeyModel]
     let older: [KeyModel]
     var id: String { name }
@@ -358,11 +360,13 @@ struct KeyModelsList: View {
                     turn(family.turns, on: family.turnsOn)
                 } label: {
                     Tick(ticked: family.ticked)
+                        .opacity(family.canTurn ? 1 : 0.5)
                         .frame(width: Size.row, height: Size.row)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(Press())
                 .padding(.leading, -12)
+                .disabled(!family.canTurn)
                 .accessibilityAddTraits(.isToggle)
                 .accessibilityValue(family.ticked == .all ? "On" : family.ticked == .some ? "Some on" : "Off")
                 .accessibilityLabel("All \(family.name) models")
@@ -431,9 +435,11 @@ struct KeyModelsList: View {
                     }
                 }
                 .padding(.leading, isWithin ? 32 : 0)
+                .opacity(model.canTurn ? 1 : 0.5)
             }
         }
         .buttonStyle(Press())
+        .disabled(!model.canTurn)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isToggle)
         .accessibilityValue(model.isOn ? "On" : "Off")

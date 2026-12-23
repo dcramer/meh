@@ -12,7 +12,7 @@ use meh_proto::{
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, fmt};
 
-const MOST_MODELS: usize = 100;
+pub const MOST_MODELS: usize = 100;
 const LONGEST_MODEL: usize = 200;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

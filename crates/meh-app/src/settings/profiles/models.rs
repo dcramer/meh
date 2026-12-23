@@ -1,9 +1,11 @@
 use crate::{
     look::look,
+    names::off,
     rows::{Head, Row, group},
     shell::{At, Shell},
     ui,
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     now_ms,
@@ -41,6 +43,7 @@ impl Shell {
             return vec![];
         };
         let (id, name) = (*id, profile.name.clone());
+        let on = provider_keys::how_many_on(state, key);
         let listed = self.models_of(key);
         let count = listed
             .here()
@@ -50,7 +53,8 @@ impl Shell {
         let head = Head::new("Models")
             .below(self.at, &shell, cx)
             .within(&name, At::Profile(id), &shell, cx)
-            .about(ui::quiet(WHAT_MODELS_ARE_FOR, cx).text_size(ui::CONTROL));
+            .about(ui::quiet(WHAT_MODELS_ARE_FOR, cx).text_size(ui::CONTROL))
+            .action(ui::quiet(on, cx));
         let mut content = vec![head.render()];
         content.extend(search.field);
         content.push(self.render_models_of(key, &search.typed, cx));
@@ -59,7 +63,7 @@ impl Shell {
 
     pub fn render_models_of(&self, key: KeyId, typed: &str, cx: &mut Context<Self>) -> AnyElement {
         let (hub, listed) = (self.hub.read(cx), self.models_of(key));
-        if let Some((why, is_coming)) = waits_for_models(&listed) {
+        if let Some((why, is_coming)) = waits_for_models(&hub.index.state, key, &listed) {
             return match is_coming {
                 true => ui::busy(why, cx),
                 false => ui::quiet(why, cx).into_any_element(),
@@ -113,10 +117,16 @@ impl Shell {
         let (models, on) = family.turns.clone();
         let id = SharedString::from(format!("all-{}", family.name));
         let label = format!("All {} models", family.name);
+        let can_turn = !models.is_empty();
         let tick = ui::checkbox_of(id, label, tick, cx)
+            .children(off(!can_turn))
+            .when(!can_turn, |tick| tick.opacity(0.4))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |shell, _, _, cx| {
                 cx.stop_propagation();
+                if models.is_empty() {
+                    return;
+                }
                 let models = models.clone();
                 shell.change(Change::KeyModels { key, models, on }, cx);
             }));
@@ -167,9 +177,13 @@ impl Shell {
     ) -> Stateful<Div> {
         let (model, on) = (its.id.clone(), its.is_on);
         let id = SharedString::from(format!("model-{model}"));
-        let tick = ui::checkbox(id.clone(), its.name.clone(), on, cx);
+        let can_turn = its.can_turn;
+        let tick = ui::checkbox(id.clone(), its.name.clone(), on, cx).children(off(!can_turn));
         let turn = cx.listener(move |shell: &mut Self, _: &ClickEvent, _, cx| {
             cx.stop_propagation();
+            if !can_turn {
+                return;
+            }
             let models = [model.clone()].into();
             shell.change(
                 Change::KeyModels {
@@ -187,8 +201,10 @@ impl Shell {
             .on_one_line()
             .id(SharedString::from(format!("row-of-{id}")))
             .render(cx)
-            .cursor_pointer()
-            .hover(move |style| style.bg(raised))
+            .when(!can_turn, |row| row.opacity(0.4))
+            .when(can_turn, |row| {
+                row.cursor_pointer().hover(move |style| style.bg(raised))
+            })
             .on_click(turn);
         match is_inside {
             true => row.pl(INSIDE),

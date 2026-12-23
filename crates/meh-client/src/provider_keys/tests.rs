@@ -189,8 +189,7 @@ fn a_family_is_ticked_as_a_whole_and_older_ones_only_by_themselves() {
 
     let gone = ["gone".to_owned(), "opus-2".to_owned()];
     turn(&mut state, gone.into(), true);
-    assert_eq!(how_many_on(&state, key, None), 2);
-    assert_eq!(how_many_on(&state, key, Some(&listed)), 1);
+    assert_eq!(how_many_on(&state, key), "2 on");
     let found = models(&state, key, &listed, NOW);
     let found = found.found("opus 2");
     assert_eq!(found[0].name, "Opus 2");
@@ -274,4 +273,69 @@ fn an_agent_of_a_key_says_if_it_has_no_model_on() {
     assert!(!no_agent_has_a_model(&index, key));
     index.state = turned(&index.state, key, 0, false);
     assert!(!no_agent_has_a_model(&index, key), "nothing to turn on");
+}
+
+#[test]
+fn a_full_key_only_turns_models_off_also_ones_that_are_gone() {
+    let (mut state, key, _) = state();
+    let family = |name: &str, many: usize| Family {
+        name: name.into(),
+        models: (0..many)
+            .map(|at| listed_model(&format!("{name} {at}"), 1, false))
+            .collect(),
+    };
+    let listed = KeysModels {
+        families: vec![family("Opus", 2), family("Qwen", 3)],
+        ..KeysModels::default()
+    };
+    let turn = |state: &mut State, models: BTreeSet<String>, on| {
+        let change = Change::KeyModels { key, models, on };
+        change.apply(state, 0).unwrap();
+    };
+    let gone: Vec<_> = (0..MOST_MODELS - 3)
+        .map(|at| format!("gone-{at}"))
+        .collect();
+    let on = gone.iter().cloned().chain(["opus-0".to_owned()]);
+    turn(&mut state, on.collect(), true);
+    let seen = |state: &State| models(state, key, &listed, NOW).families;
+    let [_, qwen, last] = &seen(&state)[..] else {
+        panic!("the gone ones are apart")
+    };
+    assert_eq!((&*last.name, &*last.says), ("Not available", "97 on"));
+    assert_eq!(qwen.turns.0.len(), 2, "as many as there is room for");
+    turn(&mut state, qwen.turns.0.clone(), true);
+    assert_eq!(how_many_on(&state, key), "100 of 100 on");
+
+    let [opus, qwen, last] = &seen(&state)[..] else {
+        panic!("they stay")
+    };
+    let can_turn: Vec<_> = opus.front.iter().map(|its| its.can_turn).collect();
+    assert_eq!(can_turn, [true, false]);
+    assert_eq!(opus.turns, (["opus-0".to_owned()].into(), false));
+    assert_eq!((qwen.ticked, qwen.turns.1), (Ticked::Some, false));
+    turn(&mut state, last.turns.0.clone(), last.turns.1);
+    assert_eq!(how_many_on(&state, key), "3 on");
+    assert_eq!(seen(&state).len(), 2);
+}
+
+#[test]
+fn models_that_are_on_can_be_turned_off_when_nothing_is_listed() {
+    let (mut state, key, _) = state();
+    let listed = |trouble: Option<&str>| Shows::Here {
+        answer: KeysModels {
+            trouble: trouble.map(str::to_owned),
+            ..KeysModels::default()
+        }
+        .into(),
+        is: Fresh::Now,
+    };
+    let none = waits_for_models(&state, key, &listed(None));
+    assert_eq!(none, Some(("Its agents can't run any".to_owned(), false)));
+    let models = ["gone".to_owned()].into();
+    let on = true;
+    let change = Change::KeyModels { key, models, on };
+    change.apply(&mut state, 0).unwrap();
+    assert_eq!(waits_for_models(&state, key, &listed(None)), None);
+    let failed = waits_for_models(&state, key, &listed(Some("Acme is down")));
+    assert_eq!(failed, Some(("Acme is down".to_owned(), false)));
 }

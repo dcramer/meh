@@ -204,13 +204,14 @@ private fun LazyListScope.models(all: List<JSONObject>, isWithin: Boolean, turn:
     items(all, key = { it.str("id") }) { model ->
         val look = LocalLook.current
         val on = model.bool("is_on")
-        Box(Modifier.press { turn(JSONArray(listOf(model.str("id"))), !on) }.semantics(mergeDescendants = true) {
+        val canTurn = model.bool("can_turn")
+        Box(Modifier.press(canTurn) { turn(JSONArray(listOf(model.str("id"))), !on) }.semantics(mergeDescendants = true) {
             role = Role.Checkbox
             toggleableState = ToggleableState(on)
         }) {
             Panel {
                 Row(
-                    Modifier.padding(start = if (isWithin) 32.dp else 0.dp),
+                    Modifier.padding(start = if (isWithin) 32.dp else 0.dp).alpha(if (canTurn) 1f else 0.5f),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -231,11 +232,12 @@ private fun FamilyRow(family: JSONObject, open: Boolean, fold: () -> Unit, tick:
     val look = LocalLook.current
     val name = family.str("name")
     val ticked = family.str("ticked")
+    val canTurn = family.bool("can_turn")
     Box(Modifier.press(action = fold).semantics { stateDescription = if (open) "Expanded" else "Collapsed" }) {
         Panel {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
-                    Modifier.width(20.dp).requiredSize(Size.row).press(action = tick).semantics {
+                    Modifier.width(20.dp).requiredSize(Size.row).alpha(if (canTurn) 1f else 0.5f).press(canTurn, tick).semantics {
                         contentDescription = "All $name models"
                         role = Role.Checkbox
                         toggleableState = when (ticked) {

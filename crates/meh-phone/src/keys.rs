@@ -80,8 +80,7 @@ fn said(board: &Board, shown: &Shown, is_looked_at: bool, now_ms: u64) -> Value 
     let (state, key) = (&board.index.state, shown.key);
     let models = shown.models.seen(is_looked_at);
     let listed = models.here().map(|its| &**its);
-    let on = how_many_on(state, key, listed);
-    let waits = waits_for_models(&models);
+    let waits = waits_for_models(state, key, &models);
     let agents = agents(state, key).into_iter().map(|its| {
         let about = about_agent(&board.index, &its);
         json!({
@@ -103,7 +102,7 @@ fn said(board: &Board, shown: &Shown, is_looked_at: bool, now_ms: u64) -> Value 
         "limits": limits_of(&board.index, key, now_ms),
         "add_credit": provider_keys::add_credit(state, key),
         "agents": agents.collect::<Vec<_>>(),
-        "on": format!("{on} on"),
+        "on": how_many_on(state, key),
         "needs_a_model": no_agent_has_a_model(&board.index, key),
         "models_are_for": WHAT_MODELS_ARE_FOR,
         "models": listed
@@ -136,13 +135,14 @@ fn family(its: &FamilyRow) -> Value {
         "ticked": ticked,
         "turns": turns,
         "turns_on": on,
+        "can_turn": !turns.is_empty(),
         "front": its.front.iter().map(model).collect::<Vec<_>>(),
         "older": its.older.iter().map(model).collect::<Vec<_>>(),
     })
 }
 
 fn model(its: &ModelRow) -> Value {
-    json!({"id": its.id, "name": its.name, "says": its.says, "is_on": its.is_on})
+    json!({"id": its.id, "name": its.name, "says": its.says, "is_on": its.is_on, "can_turn": its.can_turn})
 }
 
 fn limits_of(index: &Index, key: KeyId, now_ms: u64) -> Option<Value> {

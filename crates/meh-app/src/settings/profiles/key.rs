@@ -168,10 +168,8 @@ impl Shell {
 
     fn models_row(&self, key: KeyId, cx: &mut Context<Self>) -> Stateful<Div> {
         let hub = self.hub.read(cx);
-        let listed = self.models_of(key);
-        let listed = listed.here().map(|its| &**its);
-        let on = how_many_on(&hub.index.state, key, listed);
-        let row = Row::new("Models").state(format!("{on} on"), cx);
+        let on = how_many_on(&hub.index.state, key);
+        let row = Row::new("Models").state(on, cx);
         let row = match no_agent_has_a_model(&hub.index, key) {
             true => row.show(needs_you(cx)),
             false => row,
