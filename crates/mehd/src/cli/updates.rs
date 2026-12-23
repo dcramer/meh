@@ -49,7 +49,7 @@ pub fn say(is: &Updating, name_of: impl Fn(DeviceId) -> String, now: u64) -> Opt
                 format!("gets {its} after {after}. {}", next_try(*again))
             }
             (None, Some(again)) => format!("{its} was cut off. {}", next_try(*again)),
-            (None, None) => format!("{its} is next"),
+            (None, None) => format!("gets {its} soon"),
         },
         Updating::Failed {
             how: Failing::NotSent,
@@ -343,7 +343,7 @@ mod tests {
             say(&is, |_| "atlas".to_owned(), 0).unwrap()
         };
         assert_eq!(handed(Some(1), None), "gets 0.4.3 after atlas");
-        assert_eq!(handed(None, None), "0.4.3 is next");
+        assert_eq!(handed(None, None), "gets 0.4.3 soon");
         assert!(handed(None, Some(9)).starts_with("0.4.3 was cut off. Next try: "));
         let not_sent = Updating::Failed {
             version: "0.4.3".into(),

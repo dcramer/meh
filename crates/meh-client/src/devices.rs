@@ -49,7 +49,7 @@ pub fn what_it_waits_for(index: &Index, update: &UpdateState, now: u64) -> Strin
             match (again_ms, after) {
                 (Some(again), _) => format!("{version} was cut off. {}", next_try(*again)),
                 (None, Some(after)) => format!("Updates after {}", after.name),
-                (None, None) => format!("{version} is next"),
+                (None, None) => "Updates soon".to_owned(),
             }
         }
         Updating::Failed {
@@ -414,7 +414,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             shown(waits(None, None)),
-            still(Shows::Waiting, "Build 142 is next")
+            still(Shows::Waiting, "Updates soon")
         );
         let (_, shows, act, words) = shown(Updating::Ready {
             version: version(),

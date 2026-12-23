@@ -46,8 +46,12 @@ impl fmt::Display for What {
 
 impl Row {
     fn new(what: What, name: &str, shows: Shows) -> Self {
+        let when = match what {
+            What::Agent(_) => "when idle",
+            _ => "soon",
+        };
         let words = match shows {
-            Shows::Ready | Shows::Waiting => format!("{name} is next"),
+            Shows::Ready | Shows::Waiting => format!("{name} updates {when}"),
             Shows::Sending(_) | Shows::Restarting | Shows::Proving => format!("Updating {name}"),
             Shows::Updated => format!("Updated {name}"),
         };
@@ -103,6 +107,14 @@ fn how_far(index: &Index, device: DeviceId) -> Shows {
         }
         _ => Shows::Restarting,
     }
+}
+
+fn waits_after(index: &Index, device: DeviceId) -> Option<String> {
+    let Updating::Waits { after, .. } = index.update_of(device)?.is else {
+        return None;
+    };
+    let after = index.state.devices.get(&after?)?;
+    Some(after.name.clone())
 }
 
 fn shows(stage: &Stage) -> Option<Shows> {
@@ -166,7 +178,12 @@ fn all_of(index: &Index) -> Vec<Row> {
                     _ => shows,
                 };
                 let name = index.state.device_name(*device);
-                devices.push(Row::new(What::Device(*device), &name, shows));
+                let mut its = Row::new(What::Device(*device), &name, shows);
+                let after = waits_after(index, *device).filter(|_| shows == Shows::Waiting);
+                if let Some(after) = after {
+                    its.words = format!("{name} updates after {after}");
+                }
+                devices.push(its);
             }
             Of::Extension { extension } => {
                 let name = index.state.extension_name(extension);
@@ -252,13 +269,45 @@ mod tests {
                     Some("42%".to_owned()),
                     Some(Mark::Turning)
                 ),
-                ("forge is next", None, Some(Mark::Waiting)),
+                ("forge updates soon", None, Some(Mark::Waiting)),
                 ("Updating attic", None, Some(Mark::Turning)),
                 ("Updated maximus", None, None),
                 ("Updating this app", None, Some(Mark::Turning)),
             ]
         );
         assert_eq!(shown(&all[..1], None, false)[0].shows, Shows::Restarting);
+    }
+
+    #[test]
+    fn a_device_says_which_one_it_waits_for() {
+        let mut index = Index::default();
+        let [atlas, forge] = [(1, "atlas"), (2, "forge")].map(|(at, name)| {
+            let device = DeviceId::made_at(at);
+            let key = DeviceKey::generate().public();
+            let its = Device::new(name.into(), DeviceKind::Computer, key);
+            index.state.devices.insert(device, its);
+            device
+        });
+        index.underway.push(Underway {
+            of: Of::Device { device: forge },
+            is: Stage::Waits,
+        });
+        let mut says = |after| {
+            let is = Updating::Waits {
+                version: "0.4.4".into(),
+                after,
+                again_ms: None,
+            };
+            let update = UpdateState {
+                is,
+                ..UpdateState::default()
+            };
+            index.updates = Some([(forge, update)].into());
+            rows(Some(&index), false)[0].words.clone()
+        };
+        assert_eq!(says(Some(atlas)), "forge updates after atlas");
+        assert_eq!(says(None), "forge updates soon");
+        assert_eq!(says(Some(DeviceId::made_at(3))), "forge updates soon");
     }
 
     #[test]
@@ -309,7 +358,10 @@ mod tests {
         let two = says([Stage::Going, Stage::Going, Stage::Waits]);
         assert_eq!(two, (codex("2 devices"), turning));
         let waits = says([Stage::Done, Stage::Waits, Stage::Done]);
-        assert_eq!(waits, ("Codex is next, forge".into(), Some(Mark::Waiting)));
+        assert_eq!(
+            waits,
+            ("Codex updates when idle, forge".into(), Some(Mark::Waiting))
+        );
         let done = says([Stage::Done, Stage::Done, Stage::Done]);
         assert_eq!(done, ("Updated Codex, 3 devices".into(), None));
     }
