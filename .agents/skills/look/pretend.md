@@ -77,7 +77,7 @@ code `wrong` is refused, and Agent Platform only knows the project `acme-1`.
   `tickets --many` has 86 tools, `tickets --lots` has 1,007, `tickets --none` has none, and `tickets --long` has very long and odd ones,
   and a skill that can't be read.
 - With `--connectors`, the services' websites have made-up icons: Supabase's takes 3 seconds, Atlassian, Neon and DeepWiki
-  have none to show, and Context7's and Playwright's would vanish in light and in dark. `LOOK_ICONS=<folder>` uses your own
+  have none to show, and Context7's and Cloudflare's would vanish in light and in dark. `LOOK_ICONS=<folder>` uses your own
   pictures instead, named by host, such as `linear.app.png`. To see many connectors, add one and start with `--many 20`.
 - The device shows how busy this computer really is. For another load, start it with `MEH_PRETEND_LOAD` set to a
   `Load` from `crates/meh-link/src/load.rs`, as JSON.

@@ -262,9 +262,6 @@ pub enum OfferFrom {
 pub enum Needs {
     Nothing,
     SignIn,
-    Program {
-        name: String,
-    },
     #[default]
     #[serde(other)]
     Unknown,

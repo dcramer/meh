@@ -1,7 +1,7 @@
 use super::{
     State,
     keys::{self, ConnectorKey, ConnectorKeys},
-    servers, serving, skills,
+    known, servers, serving, skills,
 };
 use crate::{
     gateway::{View, shared::sign_ins},
@@ -192,7 +192,7 @@ impl<'a> Known<'a> {
                 Whose::Extension(id) => self.can_with_its_account(id, &way_in, was_refused),
             },
             leads_to: servers::leads_to(server),
-            site: servers::site_of(server),
+            site: known::site_of(server),
             known_as: servers::known(server).map(|it| it.name.to_owned()),
             trouble: match waits || !serving::is_on(&self.index.state, whose) {
                 true => vec![],

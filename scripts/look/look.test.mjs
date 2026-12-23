@@ -36,7 +36,7 @@ test('every popular address has a pretend server', () => {
   const all = hosts();
   assert.ok(all.includes('mcp.linear.app') && all.includes('api.githubcopilot.com'), all.join());
   const icons = sites();
-  assert.ok(icons.includes('linear.app') && icons.includes('playwright.dev'), icons.join());
+  assert.ok(icons.includes('linear.app') && icons.includes('notion.com'), icons.join());
 });
 
 test('it scrolls to what is called just that, and not past what can be seen', () => {

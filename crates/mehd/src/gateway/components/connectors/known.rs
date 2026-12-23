@@ -6,7 +6,6 @@ use url::{Host, Url};
 pub enum Reach {
     Address(&'static str),
     Sites(&'static [Site]),
-    Command(&'static [&'static str]),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -20,7 +19,6 @@ pub struct Site {
 pub enum Needs {
     Nothing,
     SignIn,
-    Node,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -32,7 +30,7 @@ pub struct Popular {
     pub needs: Needs,
 }
 
-pub const ALL: [Popular; 11] = [
+pub const ALL: [Popular; 10] = [
     Popular {
         name: "Linear",
         about: "Issues and projects",
@@ -60,13 +58,6 @@ pub const ALL: [Popular; 11] = [
         site: "atlassian.com",
         reach: Reach::Address("https://mcp.atlassian.com/v2/mcp"),
         needs: Needs::SignIn,
-    },
-    Popular {
-        name: "Playwright",
-        about: "Clicks through a browser",
-        site: "playwright.dev",
-        reach: Reach::Command(&["npx", "-y", "@playwright/mcp@latest"]),
-        needs: Needs::Node,
     },
     Popular {
         name: "Datadog",
@@ -154,7 +145,7 @@ impl Popular {
     pub fn sites(&self) -> &'static [Site] {
         match self.reach {
             Reach::Sites(sites) => sites,
-            _ => &[],
+            Reach::Address(_) => &[],
         }
     }
 
@@ -169,7 +160,6 @@ impl Popular {
         match self.reach {
             Reach::Address(url) => vec![url],
             Reach::Sites(sites) => sites.iter().map(|site| site.url).collect(),
-            Reach::Command(_) => vec![],
         }
     }
 
@@ -187,17 +177,8 @@ impl Popular {
     }
 
     pub fn servers(&self) -> Vec<McpServer> {
-        match self.reach {
-            Reach::Command(words) => vec![McpServer::Command {
-                command: words[0].into(),
-                args: words[1..].iter().map(ToString::to_string).collect(),
-                secrets: vec![],
-            }],
-            _ => {
-                let addresses = self.addresses().into_iter();
-                addresses.map(|url| self.server_at(url)).collect()
-            }
-        }
+        let addresses = self.addresses().into_iter();
+        addresses.map(|url| self.server_at(url)).collect()
     }
 }
 
@@ -229,29 +210,19 @@ pub fn popular_sites() -> impl Iterator<Item = &'static str> {
 }
 
 pub fn site_of(server: &McpServer) -> Option<String> {
-    match server {
-        McpServer::Command { command, args, .. } => {
-            let is_it = |known: &McpServer| {
-                matches!(known, McpServer::Command { command: its, args: with, .. }
-                    if its == command && with == args)
-            };
-            let mut all = ALL.iter();
-            let known = all.find(|it| it.servers().iter().any(is_it))?;
-            Some(known.site.to_owned())
-        }
-        McpServer::Http { url, .. } => {
-            let url = Url::parse(url).ok().filter(|url| url.scheme() == "https")?;
-            let known = host_of(url.as_str()).and_then(at);
-            if let Some(known) = known {
-                return Some(known.site.to_owned());
-            }
-            let Some(Host::Domain(host)) = url.host() else {
-                return None;
-            };
-            let host = host.trim_end_matches('.');
-            host.contains('.').then(|| host.to_owned())
-        }
+    let McpServer::Http { url, .. } = server else {
+        return None;
+    };
+    let url = Url::parse(url).ok().filter(|url| url.scheme() == "https")?;
+    let known = host_of(url.as_str()).and_then(at);
+    if let Some(known) = known {
+        return Some(known.site.to_owned());
     }
+    let Some(Host::Domain(host)) = url.host() else {
+        return None;
+    };
+    let host = host.trim_end_matches('.');
+    host.contains('.').then(|| host.to_owned())
 }
 
 #[cfg(test)]

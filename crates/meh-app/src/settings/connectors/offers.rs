@@ -101,12 +101,9 @@ impl Shell {
         let (says, host) = (offer.says(), offer.is.leads_to.clone());
         let icon = self.hub.read(cx).icon(offer.is.site.as_ref());
         let icon = emblem(icon, emblem::IN_A_ROW, cx);
-        let needs = offer.needs_first();
         let is_for_one = matches!(self.at, At::AddConnector(_));
-        let tip = [Some(&*says), needs.as_deref()];
-        let tip = tip.into_iter().flatten().collect::<Vec<_>>().join(". ");
-        let described = SharedString::from(format!("{tip}. {}", host.as_str()));
-        let tip = ui::tip(tip, &self.holes);
+        let described = SharedString::from(format!("{says}. {}", host.as_str()));
+        let tip = ui::tip(says, &self.holes);
         let entry = Entry {
             icon,
             name: name.clone().into(),
@@ -114,7 +111,7 @@ impl Shell {
             leads_to: host,
             only_for: offer.only_for.clone().filter(|_| !is_for_one),
             mark: None,
-            words: needs.map(SharedString::from),
+            words: None,
             has_failed: false,
             act: None,
             remove: None,

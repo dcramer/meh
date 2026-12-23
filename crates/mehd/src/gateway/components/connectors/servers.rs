@@ -1,6 +1,6 @@
-use super::known::{self, ALL, Popular, host_of};
+use super::known::{ALL, Popular, host_of};
 use meh_link::{
-    servers::{AUTHORIZATION, LeadsTo, after_its_host, host_in_sight, package, runs},
+    servers::{AUTHORIZATION, LeadsTo, after_its_host, host_in_sight, package},
     shared::McpServer,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -289,9 +289,6 @@ pub fn free_name(name: &str, is_taken: impl Fn(&str) -> bool) -> String {
 pub fn leads_to(server: &McpServer) -> LeadsTo {
     match (as_listed(server), server) {
         (Some((it, McpServer::Http { url, .. })), _) => LeadsTo::Host(it.site_at(&url).to_owned()),
-        (Some((it, _)), McpServer::Command { secrets, .. }) if secrets.is_empty() => {
-            LeadsTo::Host(it.site.to_owned())
-        }
         _ => LeadsTo::just_as_it_is(server),
     }
 }
@@ -333,11 +330,6 @@ fn is_called(it: &Popular, name: &str) -> bool {
     its == looks(&words.concat()) || its == looks(&unnumbered.copied().collect::<String>())
 }
 
-pub fn site_of(server: &McpServer) -> Option<String> {
-    let is_changed = matches!(server, McpServer::Command { secrets, .. } if !secrets.is_empty());
-    known::site_of(server).filter(|_| !is_changed)
-}
-
 pub fn the_real_one(name: &str, server: &McpServer) -> Option<String> {
     let it = ALL.iter().find(|it| is_called(it, name))?;
     if it.servers().iter().any(|its| is_same(its, server)) {
@@ -350,10 +342,6 @@ pub fn the_real_one(name: &str, server: &McpServer) -> Option<String> {
     let (name, hosts, sites) = (it.name, it.hosts(), it.sites());
     match (hosts.as_slice(), sites) {
         _ if is_there => None,
-        ([], _) => Some(format!(
-            "{name}'s own command is {}.",
-            runs(&it.servers()[0])
-        )),
         ([host], _) => Some(format!("{name}'s own address is {host}.")),
         (_, sites) => {
             let is_inside = |of: &str| {

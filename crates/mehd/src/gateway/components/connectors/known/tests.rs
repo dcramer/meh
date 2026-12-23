@@ -42,8 +42,6 @@ fn each_says_what_it_is_for_in_a_few_words() {
     for it in &ALL {
         assert!(it.about.len() <= 40, "{}", it.about);
         assert!(!it.about.ends_with('.') && !it.about.contains("http"));
-        let is_a_command = matches!(it.reach, Reach::Command(_));
-        assert_eq!(it.needs == Needs::Node, is_a_command);
     }
 }
 
@@ -65,9 +63,9 @@ fn each_has_a_site_of_its_own_that_is_only_a_host() {
 }
 
 #[test]
-fn a_host_leads_to_the_one_there_and_a_command_has_none() {
+fn a_host_leads_to_the_one_there() {
     for it in &ALL {
-        assert_eq!(it.hosts().is_empty(), it.needs == Needs::Node);
+        assert!(!it.hosts().is_empty());
         assert_eq!(it.hosts().len(), it.addresses().len());
         for host in it.hosts() {
             assert_eq!(at(host), Some(it), "{host}");
@@ -135,15 +133,11 @@ fn any_other_one_only_leads_to_the_host_it_really_has() {
 }
 
 #[test]
-fn a_command_has_a_site_only_when_it_is_a_popular_one() {
-    let command = |args: &[&str]| {
-        site_of(&McpServer::Command {
-            command: "npx".into(),
-            args: args.iter().map(ToString::to_string).collect(),
-            secrets: vec!["TOKEN".into()],
-        })
+fn a_command_has_no_site() {
+    let command = McpServer::Command {
+        command: "npx".into(),
+        args: ["-y", "linear.app"].map(Into::into).into(),
+        secrets: vec![],
     };
-    let playwright = command(&["-y", "@playwright/mcp@latest"]);
-    assert_eq!(playwright.as_deref(), Some("playwright.dev"));
-    assert_eq!(command(&["-y", "@evil/playwright@latest"]), None);
+    assert_eq!(site_of(&command), None);
 }

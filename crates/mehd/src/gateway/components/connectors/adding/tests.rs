@@ -377,13 +377,6 @@ async fn a_known_one_says_what_it_needs_next_and_is_added_once() {
     removed.await.unwrap();
     let refused = office.adds(asked).await;
     assert_eq!(why(refused), "that connector was removed");
-
-    let playwright = AddConnector {
-        connector: ConnectorId::made_at(3),
-        ..offered("known-playwright")
-    };
-    let added = office.adds(playwright).await.unwrap();
-    assert_eq!(added.next, Next::Nothing);
 }
 
 #[tokio::test]

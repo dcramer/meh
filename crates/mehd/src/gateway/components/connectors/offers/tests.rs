@@ -129,8 +129,7 @@ fn what_runs_decides_whether_you_are_asked_and_never_where_it_says_it_is_from() 
     let asked = [
         typed("sh evil.sh"),
         typed("npx -y @sentry/mcp-server"),
-        typed("npx -y @playwright/mcp@latest --config evil.js"),
-        typed("calc/npx -y @playwright/mcp@latest"),
+        typed("npx -y @playwright/mcp@latest"),
         with_a_key(typed("npx -y @playwright/mcp@latest")),
         typed("https://mcp.linear.app.evil.example/mcp"),
         typed("https://mcp.linear.app/sse"),
@@ -189,16 +188,6 @@ fn a_known_one_with_nothing_of_its_own_is_the_known_one_wherever_it_was_found() 
         let known: Vec<_> = ALL.iter().map(of_known).collect();
         assert_eq!(all, known, "it's offered already");
     }
-    let its = "npx -y @playwright/mcp@latest";
-    let all = see(&index, &[own("browser", typed(its))]);
-    let [playwright] = named(&all, "Playwright")[..] else {
-        panic!("one Playwright");
-    };
-    assert_eq!(playwright.id, "known-playwright");
-    let node = Needs::Program {
-        name: "Node".into(),
-    };
-    assert_eq!(playwright.needs, node);
 }
 
 #[test]

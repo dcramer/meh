@@ -1,5 +1,5 @@
-use super::*;
-use meh_link::servers::{host_alone, quoted, without_its_host};
+use super::{super::known::site_of, *};
+use meh_link::servers::{host_alone, quoted, runs, without_its_host};
 
 #[test]
 fn servers_are_named_for_what_they_are() {
@@ -510,13 +510,6 @@ fn an_icon_is_only_for_who_is_really_there() {
     ] {
         assert_ne!(of(url).as_deref(), Some("linear.app"), "{url}");
     }
-    let playwright = |secrets: &[&str]| McpServer::Command {
-        command: "npx".into(),
-        args: ["-y", "@playwright/mcp@latest"].map(Into::into).into(),
-        secrets: secrets.iter().map(ToString::to_string).collect(),
-    };
-    assert_eq!(site_of(&playwright(&[])).as_deref(), Some("playwright.dev"));
-    assert_eq!(site_of(&playwright(&["NODE_OPTIONS"])), None);
 }
 
 #[test]
@@ -524,8 +517,7 @@ fn what_is_on_our_list_leads_to_its_own_site() {
     for it in &ALL {
         for server in it.servers() {
             let McpServer::Http { url, .. } = &server else {
-                assert_eq!(leads_to(&server).as_str(), it.site);
-                continue;
+                unreachable!()
             };
             assert_eq!(leads_to(&server).as_str(), it.site_at(url));
         }
@@ -632,11 +624,6 @@ fn a_name_from_our_list_at_another_address_is_told_apart() {
     for its in ["https://mcp.linear.app/mcp", "https://mcp.linear.app/sse"] {
         assert_eq!(real("linear", its), None, "{its}");
     }
-    assert_eq!(
-        real("playwright", "sh ./evil.sh").unwrap(),
-        "Playwright's own command is npx -y @playwright/mcp@latest."
-    );
-    assert_eq!(real("playwright", "npx -y @playwright/mcp@latest"), None);
     assert_eq!(
         real("datadog", evil).unwrap(),
         "Datadog's own addresses end in .datadoghq.com or .datadoghq.eu."

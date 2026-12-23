@@ -15,13 +15,8 @@ const TITLE: &str = "Found on your devices";
 const RING: f32 = 1.;
 
 pub(super) fn is_match(search: &Search, it: &Offer) -> bool {
-    let (says, host, needs) = (it.says(), &it.is.leads_to, it.needs_first());
-    let about = [
-        Some(&*says),
-        Some(host.as_str()),
-        needs.as_deref(),
-        it.only_for.as_deref(),
-    ];
+    let (says, host) = (it.says(), &it.is.leads_to);
+    let about = [Some(&*says), Some(host.as_str()), it.only_for.as_deref()];
     search.finds(&it.is.name, &about)
 }
 

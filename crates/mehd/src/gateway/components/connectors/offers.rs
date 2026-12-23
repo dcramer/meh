@@ -3,8 +3,8 @@ mod tests;
 
 use super::{
     State,
-    known::{self, ALL, Popular, Site},
-    servers::{already_serves, as_listed, is_inside, is_same, leads_to, site_of, the_real_one},
+    known::{self, ALL, Popular, Site, site_of},
+    servers::{already_serves, as_listed, is_inside, is_same, leads_to, the_real_one},
 };
 use crate::{
     connectors::services,
@@ -103,9 +103,6 @@ fn needs(it: &Popular) -> Needs {
     match it.needs {
         known::Needs::Nothing => Needs::Nothing,
         known::Needs::SignIn => Needs::SignIn,
-        known::Needs::Node => Needs::Program {
-            name: "Node".to_owned(),
-        },
     }
 }
 
@@ -201,7 +198,6 @@ fn found(worker: DeviceId, is: &FoundServer) -> Found {
         (Some(it), None, McpServer::Http { url, .. }) => {
             known_id(it, it.sites().iter().find(|site| site.url == url))
         }
-        (Some(it), None, _) => known_id(it, None),
         _ => format!("{FOUND}{worker}-{shown}"),
     };
     let is_own = is.is_from_own_settings();

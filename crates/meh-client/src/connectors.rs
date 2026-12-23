@@ -345,13 +345,6 @@ impl Offer {
         }
     }
 
-    pub fn needs_first(&self) -> Option<String> {
-        match &self.is.needs {
-            Needs::Program { name } => Some(format!("Needs {name}")),
-            _ => None,
-        }
-    }
-
     pub fn says(&self) -> String {
         let place = self.place.as_ref().map(|place| format!("From {place}"));
         let about = Some(self.is.about.clone()).filter(|about| !about.is_empty());
@@ -681,18 +674,15 @@ mod tests {
     }
 
     #[test]
-    fn what_each_is_for_and_what_it_needs_can_be_read() {
+    fn what_each_is_for_and_where_its_from_can_be_read() {
         let index = Index::default();
         let linear = Offer::of(&index, &known("Linear"));
         assert_eq!(linear.says(), "Issues and projects");
-        assert_eq!((&linear.source, linear.needs_first()), (&None, None));
+        assert_eq!(linear.source, None);
         assert!(linear.signs_in() && !linear.asks_first());
         let from = in_settings("Claude Code", None);
         let found = api::Offer {
             from,
-            needs: Needs::Program {
-                name: "Node".into(),
-            },
             ask_first: Some(api::Agree::default()),
             ..known("Linear")
         };
@@ -701,7 +691,6 @@ mod tests {
             found.says(),
             "Issues and projects. From Claude Code's settings"
         );
-        assert_eq!(found.needs_first().as_deref(), Some("Needs Node"));
         assert!(found.asks_first());
     }
 
