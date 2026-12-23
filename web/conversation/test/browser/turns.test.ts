@@ -662,6 +662,15 @@ test("a long queued message you edit shows its end above the keyboard", async ()
   assert.ok(end! < 2 && top! >= 0 && bottom! <= 330, JSON.stringify([end, top, bottom]));
 });
 
+test("a finger moves a queued message by its grip", async () => {
+  const { tab } = await host.open("queue", { platform: "mobile", width: 390 });
+  await tab.run(opensQueue);
+  await tab.fingers(".tray li .grip", [{ x: 0, y: 0 }], [{ x: 0, y: 70 }]);
+  assert.deepEqual(await sorts(tab), [["q1", "q3"]]);
+  await tab.run("meh.hear({ tell: 'dismiss' })");
+  assert.match(await tab.run(`return ${line}.innerText`), /^3 queued\s+The billing/);
+});
+
 test("a touch screen's desktop queue shows what you can do once you tap a message", async () => {
   const { tab } = await host.open("queue", { width: 390 });
   await tab.isTouched();

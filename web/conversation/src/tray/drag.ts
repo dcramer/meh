@@ -36,7 +36,10 @@ export class Drag {
     list.addEventListener("pointermove", (event) => this.#move(event));
     list.addEventListener("pointerup", () => this.#release());
     list.addEventListener("pointercancel", () => this.cancel());
-    list.addEventListener("lostpointercapture", () => this.cancel());
+    list.addEventListener("lostpointercapture", ({ target }) => {
+      const isTakenFromTheGrip = target !== list;
+      if (!isTakenFromTheGrip) this.cancel();
+    });
   }
 
   get isOn(): boolean {
