@@ -160,6 +160,9 @@ const TITLE = "meh.thread.title";
 const TOOL = "gen_ai.tool.name";
 const NAME = "meh.command";
 const PROJECT = "meh.project";
+const BLOCKED = "meh.blocked.outcome";
+const BLOCKED_FOR = "meh.blocked.category";
+const BLOCKED_ON = "meh.blocked.model";
 const BY_MODEL = [MODEL, EFFORT];
 const BY_COMMAND = [PROJECT, NAME];
 const COUNT = "count()";
@@ -179,6 +182,7 @@ const KINDS: [kind: string, tools: string[]][] = [
   ["Helpers", ["agent", "task"]],
   ["Other commands", ["bash", "run", "shell"]],
 ];
+const SAFEGUARDS: Record<string, string> = { cyber: "Cybersecurity", bio: "Biology" };
 const OTHER = "Everything else";
 const NOT_SAID = "–";
 
@@ -190,6 +194,9 @@ const MOST_THREADS = 8;
 const MOST_FAILING = 3;
 const LEAST_FAILED = 2;
 const MOST_COSTLY = 4;
+const MOST_BLOCKED = 4;
+const MOST_SAFEGUARDS = 6;
+const MOST_NAMED = 3;
 const SAMPLE_DAYS = 90;
 const MINUTE = 60 * SECOND;
 const HOUR = 60 * MINUTE;
@@ -201,6 +208,7 @@ const today = () => Math.floor(Date.now() / DAY) * DAY;
 const dayAt = (day: number) => today() - (DAYS - day) * DAY;
 const dayOf = (at: number) => `${MONTHS[new Date(at).getUTCMonth()]} ${new Date(at).getUTCDate()}`;
 const grouped = (count: number) => String(Math.round(count)).replace(/\B(?=(\d{3})+$)/g, ",");
+const turnsOf = (count: number) => `${grouped(count)} turn${count === 1 ? "" : "s"}`;
 const dollars = (value: number) => (value < 0.01 ? "under $0.01" : value < 10 ? `$${value.toFixed(2)}` : `$${grouped(value)}`);
 
 const time = (ms: number) => {
@@ -381,7 +389,7 @@ const eachProject = async (its: Reads, projects: Row[], range: Range) => {
   return projects.map((row) => {
     const [project, turns, cost] = [String(row[PROJECT]), numberIn(row, TURNS), numberIn(row, COST)];
     const spent = numberIn(times.find((it) => it[PROJECT] === project) ?? {}, TOTAL_TIME);
-    const detail = `${grouped(turns)} turn${turns === 1 ? "" : "s"}, ${time(spent)}`;
+    const detail = `${turnsOf(turns)}, ${time(spent)}`;
     return { title: project, detail, says: cost > 0 ? dollars(cost) : undefined, open: { range, project } };
   });
 };
@@ -413,6 +421,49 @@ const costMost = async (its: Reads) => {
   });
 };
 
+const safeguard = (category: string) => {
+  const words = category.replace(/_/g, " ");
+  return SAFEGUARDS[category] ?? (words ? words[0]!.toUpperCase() + words.slice(1) : "No reason given");
+};
+
+const howBlocked = (rows: Row[]) => {
+  const count = (outcome: string) => sum(rows.filter((row) => row[BLOCKED] === outcome).map((row) => numberIn(row, COUNT)));
+  const [stopped, switched, wentOn] = [count("stopped"), count("switched"), count("went_on")];
+  return [stopped && `${grouped(stopped)} stopped`, switched && `${grouped(switched)} went on with another model`, wentOn && `${grouped(wentOn)} went on without a helper`].filter(Boolean).join(", ");
+};
+
+const namesOf = (all: string[]) => (all.length > MOST_NAMED ? `${all.slice(0, MOST_NAMED).join(", ")} and ${all.length - MOST_NAMED} more` : all.join(", "));
+
+const whatWasBlocked = async (its: Reads): Promise<View[]> => {
+  const [all, hit] = await Promise.all([
+    table(its, `has:${TITLE}`, [BLOCKED_FOR, BLOCKED, BLOCKED_ON, COUNT], `-${COUNT}`),
+    table(its, `has:${BLOCKED} has:${THREAD}`, [THREAD, TITLE, PROJECT, COUNT], `-${COUNT}`),
+  ]);
+  const turns = (some: Row[]) => sum(some.map((row) => numberIn(row, COUNT)));
+  const most = (some: Row[], by: string, count: number) => {
+    const each = new Map<string, Row[]>();
+    for (const row of some) each.set(String(row[by] ?? ""), [...(each.get(String(row[by] ?? "")) ?? []), row]);
+    return [...each].sort(([, a], [, b]) => turns(b) - turns(a)).slice(0, count);
+  };
+  const rows = all.filter((row) => row[BLOCKED]);
+  if (!rows.length) return [];
+  const kinds = most(rows, BLOCKED_FOR, MOST_SAFEGUARDS).map(([category, some]) => {
+    const models = [...new Set(some.flatMap((row) => (row[BLOCKED_ON] ? [String(row[BLOCKED_ON])] : [])))];
+    return { title: safeguard(category), detail: [namesOf(models), howBlocked(some)].filter(Boolean).join(": "), says: turnsOf(turns(some)) };
+  });
+  const threads = most(hit, THREAD, MOST_BLOCKED).map(([thread, some]) => {
+    const { [TITLE]: title, [PROJECT]: project } = some[0]!;
+    return { title: String(title ?? "A thread"), thread, detail: its.project ? undefined : String(project ?? ""), says: turnsOf(turns(some)) };
+  });
+  const share = (100 * turns(rows)) / turns(all);
+  return [
+    ui.heading("Blocked by safeguards"),
+    ui.quiet(`${grouped(turns(rows))} of ${turnsOf(turns(all))}, ${share < 0.1 ? "under 0.1" : share.toFixed(1)}%.`),
+    ui.rows(kinds),
+    ...section("Threads blocked most", threads),
+  ];
+};
+
 const section = (title: string, rows: Parameters<typeof ui.rows>[0]) => (rows.length > 0 ? [ui.heading(title), ui.rows(rows)] : []);
 
 const overTime = async (its: Reads, shown: Shown) => {
@@ -429,7 +480,7 @@ const overTime = async (its: Reads, shown: Shown) => {
   if (!project && !sample && !shares.length && !models.length) return ui.nothing("Nothing yet", "It counts threads sent since you signed in.");
   const names = [...new Set([...projects.map((row) => String(row[PROJECT])), ...(project ? [project] : [])])].sort();
   const hasSeveral = names.length > 1;
-  const [each, failing, costly] = await Promise.all([hasSeveral && !project ? eachProject(from, projects, range) : [], failMost(from), costMost(from)]);
+  const [each, failing, blocked, costly] = await Promise.all([hasSeveral && !project ? eachProject(from, projects, range) : [], failMost(from), whatWasBlocked(from), costMost(from)]);
   const inOne = (project?: string): Shown => (project ? { range, project } : { range });
   const during = (range: Range): Shown => ({ ...shown, range });
   const ranges = [
@@ -449,6 +500,7 @@ const overTime = async (its: Reads, shown: Shown) => {
     ...section("Threads that cost most", costly),
     ui.heading("Models on your work"),
     models.length > 0 ? ui.table(["Model", "Turns", "Typical response", "Cost"], models) : ui.quiet("None."),
+    ...blocked,
   );
 };
 

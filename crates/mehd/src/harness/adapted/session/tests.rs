@@ -172,6 +172,10 @@ fn usual() -> Vec<Value> {
         json!({"method": "compacted"}),
         one("used", used),
         one(
+            "blocked",
+            json!({"category": "cyber", "went_on_with": "acme/two"}),
+        ),
+        one(
             "asks",
             json!({"question": "q1", "text": "Which?", "choices": ["a"]}),
         ),

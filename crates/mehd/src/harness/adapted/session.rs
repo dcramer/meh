@@ -153,6 +153,7 @@ impl State {
             Said::Compacted => event(EventKind::Compacted),
             Said::Retries { why } => vec![Output::Live(Live::Trouble { text: why })],
             Said::Used(used) => self.uses(used),
+            Said::Blocked(blocked) if self.in_turn => event(EventKind::blocked(blocked)),
             Said::Background { tasks } if self.can.runs_in_the_background => {
                 event(EventKind::Background { tasks })
             }

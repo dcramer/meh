@@ -5,8 +5,8 @@ use meh_harness::{Capabilities, Output, retrying, shown, within};
 use meh_proto::{
     content::Block,
     event::{
-        EventKind, FileChange, Live, PlanItem, PlanStatus, Response, Step, StepKind, StepStatus,
-        TurnEnd, Usage,
+        Blocked, EventKind, FileChange, Live, PlanItem, PlanStatus, Response, Step, StepKind,
+        StepStatus, TurnEnd, Usage,
     },
     id::{MessageId, QuestionId},
     profile::Harness,
@@ -103,6 +103,30 @@ fn is_signed_out(info: &Value) -> bool {
     info == "unauthorized" || status.is_some_and(|status| status == 401)
 }
 
+fn blocked(error: &Value) -> Option<EventKind> {
+    let category = match error["codexErrorInfo"].as_str()? {
+        "cyberPolicy" => "cyber",
+        "misalignmentPolicyViolation" => "misalignment",
+        _ => return None,
+    };
+    Some(EventKind::blocked(Blocked {
+        category: Some(category.to_owned()),
+        ..Blocked::default()
+    }))
+}
+
+fn rerouted(params: &Value) -> Blocked {
+    let text = |key: &str| params[key].as_str().map(str::to_owned);
+    Blocked {
+        category: match params["reason"].as_str() {
+            Some("highRiskCyberActivity") => Some("cyber".to_owned()),
+            _ => text("reason"),
+        },
+        model: text("fromModel"),
+        went_on_with: text("toModel"),
+    }
+}
+
 const STARTED: &str = "subAgentActivity";
 const TRY_AGAIN_MS: u64 = 30 * 60 * 1000;
 
@@ -194,6 +218,7 @@ impl Translator {
                 vec![Output::Event(EventKind::Compacted)]
             }
             ("turn/completed", None) => self.turn_completed(&params["turn"], now_ms),
+            ("model/rerouted", _) => vec![Output::Event(EventKind::blocked(rerouted(params)))],
             ("item/agentMessage/delta", None) => {
                 let (Some(item), Some(text)) =
                     (params["itemId"].as_str(), params["delta"].as_str())
@@ -209,7 +234,9 @@ impl Translator {
             ("turn/completed" | "thread/closed", Some(helper)) => {
                 self.paces.remove(helper);
                 let has_failed = params["turn"]["status"] == "failed";
-                self.helper_is_over(helper, has_failed)
+                let blocked = blocked(&params["turn"]["error"]).map(Output::Event);
+                let over = self.helper_is_over(helper, has_failed);
+                blocked.into_iter().chain(over).collect()
             }
             ("item/started" | "item/completed", _) => {
                 let helper = helper.map(|helper| self.what_started(helper));
@@ -339,7 +366,8 @@ impl Translator {
             }
         };
         let over = EventKind::turn_finished(end, usage);
-        let ends = paused.into_iter().chain([over]).map(Output::Event);
+        let ends = blocked(error).into_iter().chain(paused).chain([over]);
+        let ends = ends.map(Output::Event);
         left.into_iter().chain(ends).collect()
     }
 
@@ -1079,6 +1107,39 @@ mod tests {
         };
         assert_eq!(readings[0].limit, "codex_1");
         assert_eq!(readings[0].limit_name(), "GPT-5.9-Codex-Spark");
+    }
+
+    #[test]
+    fn a_safeguard_that_blocks_a_turn_or_changes_its_model_is_told() {
+        let blocked = |category: &str| Blocked {
+            category: Some(category.into()),
+            ..Blocked::default()
+        };
+        for (info, category) in [
+            ("cyberPolicy", Some("cyber")),
+            ("misalignmentPolicyViolation", Some("misalignment")),
+            ("badRequest", None),
+        ] {
+            for thread in ["main", "helper"] {
+                let turn = json!({"status": "failed", "error": {"message": "No.", "codexErrorInfo": info}});
+                let turn = json!({"threadId": thread, "turn": turn});
+                let over = codex().notification("turn/completed", &turn, NOW);
+                let told = over.into_iter().find_map(|output| match output {
+                    Output::Event(EventKind::Blocked(blocked)) => Some(blocked),
+                    _ => None,
+                });
+                assert_eq!(told, category.map(blocked), "{info} in {thread}");
+            }
+        }
+        let rerouted = json!({"threadId": "main", "turnId": "t1", "fromModel": "gpt-a",
+            "toModel": "gpt-b", "reason": "highRiskCyberActivity"});
+        let expected = EventKind::Blocked(Blocked {
+            model: Some("gpt-a".into()),
+            went_on_with: Some("gpt-b".into()),
+            ..blocked("cyber")
+        });
+        let told = codex().notification("model/rerouted", &rerouted, NOW);
+        assert_eq!(told, [Output::Event(expected)]);
     }
 
     #[test]

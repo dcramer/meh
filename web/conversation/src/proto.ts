@@ -27,6 +27,8 @@ export type Block =
 
 export type BlockRef = { seq: number, index: number };
 
+export type Blocked = { category?: string, model?: string, went_on_with?: string };
+
 export type Brief = { exit_code?: number, tests?: Tests, is_gone?: boolean, is_cut?: boolean };
 
 export type Call =
@@ -102,6 +104,7 @@ export type EventKind =
   | { "kind": "step" } & Step
   | { "kind": "responded" } & Response
   | { "kind": "checked_out" } & CheckedOut
+  | { "kind": "blocked" } & Blocked
   | { "kind": "background", tasks: Array<BackgroundTask> }
   | { "kind": "wake_ups", wake_ups: Array<WakeUp> }
   | { "kind": "shown", content: Array<Block>, by: string }

@@ -468,6 +468,43 @@ fn what_a_helper_used_is_on_its_own_chats_if_its_told_and_left_over_if_it_isnt()
 }
 
 #[test]
+fn a_turn_says_what_blocked_it_and_if_another_model_went_on() {
+    let blocked = |category: Option<&str>, went_on_with: Option<&str>| {
+        EventKind::Blocked(Blocked {
+            category: category.map(str::to_owned),
+            model: category.map(|_| "big-20260101".to_owned()),
+            went_on_with: went_on_with.map(str::to_owned),
+        })
+    };
+    let switched = || blocked(Some("cyber"), Some("small"));
+    let said = |end: Ended, kinds: Vec<EventKind>| {
+        let begun = [EventKind::TurnStarted].into_iter().chain(kinds);
+        let all = begun.chain([finished()]).zip(1000..);
+        let all = all.map(|(kind, at_ms)| (at_ms, kind)).collect();
+        let spans = traced(end, &[], all);
+        let root = spans.iter().find(|span| span.parent.is_none()).unwrap();
+        ["outcome", "category", "model", "went_on_with"].map(|key| {
+            match says_of(root, &format!("meh.blocked.{key}")) {
+                Some(Said::Text(text)) => text.clone(),
+                _ => String::new(),
+            }
+        })
+    };
+    let refused = || blocked(None, None);
+    assert_eq!(said(Ended::Finished, vec![]), [""; 4]);
+    let another = ["switched", "cyber", "big-20260101", "small"];
+    let stopped = ["stopped", "", "big", ""];
+    for both in [[refused(), switched()], [switched(), refused()]] {
+        assert_eq!(said(Ended::Finished, both.to_vec()), another);
+        assert_eq!(said(Ended::Failed, both.to_vec()), stopped);
+    }
+    assert_eq!(said(Ended::Finished, vec![switched()]), another);
+    assert_eq!(said(Ended::Failed, vec![refused()]), stopped);
+    let only_a_helper = ["went_on", "", "", ""];
+    assert_eq!(said(Ended::Finished, vec![refused()]), only_a_helper);
+}
+
+#[test]
 fn a_response_that_was_cut_off_failed_and_one_that_was_over_didnt() {
     let cut = |cut_off| {
         let response = Response {

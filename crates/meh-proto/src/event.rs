@@ -182,6 +182,17 @@ impl CheckedOut {
     pub const KNOWN_WITHIN_MS: u64 = 10 * 1000;
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+pub struct Blocked {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub went_on_with: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(tag = "outcome", rename_all = "snake_case")]
@@ -253,8 +264,20 @@ impl EventKind {
         })
     }
 
+    pub fn blocked(blocked: Blocked) -> Self {
+        let short = |name: Option<String>| name.filter(|name| is_short(name));
+        Self::Blocked(Blocked {
+            category: short(blocked.category),
+            model: short(blocked.model),
+            went_on_with: short(blocked.went_on_with),
+        })
+    }
+
     pub fn is_a_measurement(&self) -> bool {
-        matches!(self, Self::Responded(_) | Self::CheckedOut(_))
+        matches!(
+            self,
+            Self::Responded(_) | Self::CheckedOut(_) | Self::Blocked(_)
+        )
     }
 
     pub fn note(text: impl Into<String>) -> Self {
@@ -634,6 +657,7 @@ pub enum EventKind {
     Step(Step),
     Responded(Response),
     CheckedOut(CheckedOut),
+    Blocked(Blocked),
     Background {
         tasks: Vec<BackgroundTask>,
     },

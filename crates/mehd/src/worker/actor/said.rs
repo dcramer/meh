@@ -9,6 +9,7 @@ pub(super) fn is_for_an_agent_to_say(kind: &EventKind) -> bool {
         | EventKind::Compacted
         | EventKind::Step(_)
         | EventKind::Responded(_)
+        | EventKind::Blocked(_)
         | EventKind::Background { .. }
         | EventKind::WakeUps { .. }
         | EventKind::Note { .. }
