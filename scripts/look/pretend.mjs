@@ -25,7 +25,7 @@ export function skills(folder, packs = []) {
     return { name: `${from}${name}`, about: /^description: "?(.+?)"?$/m.exec(text)[1] };
   });
   const own = join(folder, '.agents/skills');
-  const given = packs.flatMap((pack) => {
+  const given = packs.filter((pack) => fs.existsSync(join(pack, 'plugin.json'))).flatMap((pack) => {
     const { name } = JSON.parse(fs.readFileSync(join(pack, 'plugin.json'), 'utf8'));
     return isIn(join(pack, 'skills'), `${name}:`);
   });
