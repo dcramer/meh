@@ -1,12 +1,13 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { rmSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { Refused, SESSION_GONE, later } from './asked.mjs';
 import { eachLine, writeLine } from './lines.mjs';
 import { environmentFor, fileOf, sessionsIn, settingsFor } from './settings.mjs';
 import { stepOf } from './steps.mjs';
 
+const ITS_PROJECTS = '.agents/skills';
 const CAN = { steer: true, steers_at_once: false, names_threads: false, says_when_blocked: false, runs_in_the_background: false };
 
 const inWords = (error) => {
@@ -48,7 +49,8 @@ export class Session {
     const id = session ?? randomUUID();
     this.#settings = settingsFor(id, asked);
     const own = ['mcp', 'tool-search'].flatMap((name) => ['-e', `builtin:${name}`]);
-    const given = skills.flatMap((path) => ['--skill', path]);
+    const its = join(folder, ITS_PROJECTS);
+    const given = [...skills, ...(existsSync(its) ? [its] : [])].flatMap((path) => ['--skill', path]);
     const args = ['--mode', 'rpc', '--agent-dir', this.#settings, '--session-dir', sessionsIn(keepsIn), '--session-id', id];
     const only = ['-ne', ...own, '-e', join(import.meta.dirname, 'inside.mjs'), '-ns', '-np', ...given];
     this.#pi = spawn(program, [...args, '--model', `meh/${choice.model}`, ...only], {

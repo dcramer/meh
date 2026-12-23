@@ -148,6 +148,13 @@ before(async () => {
   mkdirSync(join(folder, 'work/project'), { recursive: true });
   writeFileSync(join(folder, 'work/AGENTS.md'), 'ABOVE THE REPOSITORY');
   writeFileSync(join(folder, 'work/project/AGENTS.md'), 'IN THE REPOSITORY');
+  const skill = (at, name) => {
+    mkdirSync(join(folder, at, name), { recursive: true });
+    writeFileSync(join(folder, at, name, 'SKILL.md'), `---\nname: ${name}\ndescription: Does it\n---\nIt.`);
+  };
+  skill('work/project/.agents/skills', 'of-the-repository');
+  skill('.agents/skills', 'of-the-person');
+  skill('.pi/agent/skills', 'of-the-person-in-pi');
   service = createServer(answers);
   await new Promise((done) => service.listen(0, '127.0.0.1', done));
   address = `http://127.0.0.1:${service.address().port}/v1`;
@@ -172,6 +179,8 @@ test('a turn is said whole, and only what is in the repository is read', { skip:
   assert.equal(said.max_tokens, 64_000);
   assert.match(JSON.stringify(said), /IN THE REPOSITORY/);
   assert.doesNotMatch(JSON.stringify(said), /ABOVE THE REPOSITORY/);
+  assert.match(JSON.stringify(said), /of-the-repository/);
+  assert.doesNotMatch(JSON.stringify(said), /of-the-person/);
   await adapter.close();
 });
 
