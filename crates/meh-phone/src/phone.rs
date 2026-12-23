@@ -2751,16 +2751,11 @@ impl Actor {
             None => return,
         };
         let Did::Done {
-            thread: started,
-            says,
-            ..
+            thread: started, ..
         } = &clicked.did
         else {
             return;
         };
-        if let Some(says) = says {
-            self.tell(json!({"heard": "said", "text": says}));
-        }
         if let Some(started) = started.filter(|_| self.page.thread() == Some(thread)) {
             self.go(started);
         }

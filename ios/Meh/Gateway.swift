@@ -391,7 +391,6 @@ final class Gateway {
     var pageWaiting: [String: String] = [:]
     var hasQueue = false
     var trouble: String?
-    var said: Said?
     var answered: Set<String> = []
     var drafts: [String: String] = [:]
     private(set) var attached: [String: [Attached]] = [:]
@@ -749,7 +748,6 @@ final class Gateway {
         case "look": looks.hear(look: data)
         case "looks_are_old": looks.hear(old: said)
         case "clicking": looks.hear(clicking: said)
-        case "said": self.said = (said["text"] as? String).map { Said(text: $0) }
         case "alert":
             guard let threads = said["threads"] as? [String], !threads.isEmpty else { return }
             alerted?(
@@ -828,7 +826,6 @@ final class Gateway {
             keyPage = nil
             (todos, signIns) = ([], [])
             signInSheet = nil
-            self.said = nil
             looks.unpaired()
         case "connecting": standing = .connecting
         case "online": standing = .online

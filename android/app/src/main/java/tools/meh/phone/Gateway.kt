@@ -136,7 +136,6 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         private set
     var clicking by mutableStateOf<String?>(null)
         private set
-    var said by mutableStateOf<JSONObject?>(null)
     private val looks = mutableStateMapOf<Pair<String, String>, JSONObject>()
     private var looking: Pair<String, String>? = null
     val pageWaiting = mutableStateMapOf<String, String>()
@@ -407,7 +406,6 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                     found = null
                     panel = null
                     panels = JSONObject()
-                    said = null
                     hasQueue = false
                 }
                 delivery.standing()
@@ -477,7 +475,6 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                 if (event.bool("is_gone")) gonePanel = event.str("panel")
             }
             "clicking" -> clicking = event.str("panel").takeIf { event.bool("on") }
-            "said" -> said = event
             "answered" -> answered[thread] = true
             "trouble" -> trouble = event.str("text")
             "drafts" -> {

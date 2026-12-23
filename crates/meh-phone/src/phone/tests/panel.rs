@@ -436,11 +436,6 @@ fn each_outcome_of_a_click_is_told() {
     for (did, kind, says) in [
         (json!({"did": "done", "thread": other}), "go", json!(other)),
         (
-            json!({"did": "done", "says": "Sent"}),
-            "said",
-            json!("Sent"),
-        ),
-        (
             json!({"did": "done", "but": "one stayed"}),
             "trouble",
             json!("Not all of that worked: One stayed."),
@@ -486,7 +481,7 @@ fn a_click_that_did_nothing_changes_nothing_on_the_screen() {
     its.says.will_say_to(CLICK, Ok(nothing));
     its.click();
     its.until(|said| said["heard"] == "clicking" && said["on"] == false);
-    for kind in ["look", "looks_are_old", "go", "said", "trouble"] {
+    for kind in ["look", "looks_are_old", "go", "trouble"] {
         its.hears_no_more(kind);
     }
 }
