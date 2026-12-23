@@ -227,9 +227,13 @@ Holds `ui.button(label, action, { about, primary, confirm, ask })` and `ui.link(
 </Part>
 
 <Part is="code">
-`ui.code(path, text, { line })`
+`ui.code(path, text, { line, saves })`
 
-A file, in colour. It opens at `line` and marks it. An older meh opens it at the start.
+A file, in colour. It opens at `line` and marks it. `saves: true` says that `path` is a file that can be saved.
+
+`ui.file(path)`
+
+A file that isn't text. A picture is shown, and any file can be saved. This and `saves` need `"api": 9`, and work only in a panel, for a path that `thread.read` may read.
 </Part>
 
 <Part is="diff">

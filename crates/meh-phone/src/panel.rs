@@ -161,7 +161,12 @@ async fn file(
         ..PanelAnswer::default()
     };
     if let File::Text(text) = read {
-        let view = Some(View::Code { path, text, line });
+        let view = Some(View::Code {
+            path,
+            text,
+            line,
+            saves: true,
+        });
         return Ok(PanelAnswer { view, ..answer });
     }
     let Some(mime) = files::picture(&path) else {

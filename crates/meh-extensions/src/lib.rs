@@ -595,10 +595,15 @@ impl Extension {
         if drawn.view.is_only_for_meh() {
             return Err("an extension can't open a page or a terminal".to_owned());
         }
-        match drawn.view.mistake() {
-            Some(why) => Err(why.to_owned()),
-            None => Ok(drawn),
+        if let Some(why) = drawn.view.mistake() {
+            return Err(why.to_owned());
         }
+        let files = drawn.view.files();
+        if !files.is_empty() && !matches!(call, Call::Panel { .. } | Call::Act { .. }) {
+            return Err("only a panel can have ui.file, or code that saves".to_owned());
+        }
+        self.is.may_show(&files)?;
+        Ok(drawn)
     }
 
     fn its<'a>(&self, thread: &'a Thread) -> Its<'a> {

@@ -355,6 +355,52 @@ async fn changes_lists_files_and_opens_one() {
         matches!(&said[..], [Ask::Say(Say::Send { text }), Ask::Look(Look::Changes)] if text.starts_with("Commit")),
         "{said:?}"
     );
+    let has_one = Thread {
+        pull_request: serde_json::from_value(json!({
+            "number": 7, "url": "https://github.com/acme/shop/pull/7",
+            "state": "open", "checks": "none", "changes_requested": false,
+        }))
+        .unwrap(),
+        ..thread()
+    };
+    let opens = it.click(&has_one, ("open".into(), Value::Null), nothing);
+    let why = "This thread has a pull request already.";
+    assert_eq!(opens.await.unwrap_err(), why);
+}
+
+fn that_shows(api: u32, read: &Value) -> Extension {
+    let named = json!({"name": "Toy", "icon": "box"});
+    let ours = json!({"api": api, "panel": named, "page": named, "scopes": {"read": read}});
+    let manifest = json!({"name": "toy", "description": "", "extensions": {"tools.meh": ours}});
+    let code = "export default { panel: (_, at) => at, page: (_, at) => at };";
+    Extension::read(&Package::new(manifest.to_string(), code)).unwrap()
+}
+
+#[tokio::test]
+async fn it_shows_only_files_that_it_may_read_and_only_beside_a_thread() {
+    let saves = |path: &str| json!({"view": "code", "path": path, "text": "", "saves": true});
+    let file = |path: &str| json!({"view": "file", "path": path});
+    let within = |view: Value| json!({"view": "column", "children": [view]});
+    let some = json!(["docs"]);
+    for (api, read, at, why) in [
+        (9, &json!(true), file("a.png"), None),
+        (9, &some, saves("docs/a.md"), None),
+        (9, &some, file("src/a.png"), Some("scopes")),
+        (9, &some, within(saves("src/a.rs")), Some("scopes")),
+        (9, &some, file("docs/../.env"), Some("scopes")),
+        (9, &json!(false), file("a.png"), Some("scopes")),
+        (8, &json!(true), within(file("a.png")), Some(r#""api": 9"#)),
+    ] {
+        let it = that_shows(api, read);
+        let call = Call::Panel { at: at.clone() };
+        let drawn = it.panel(&thread(), &call, nothing).await;
+        match why {
+            None => assert!(drawn.is_ok(), "{at}: {drawn:?}"),
+            Some(why) => assert!(drawn.unwrap_err().contains(why), "{at}"),
+        }
+        let on_a_page = it.page(&project(), at.clone(), nothing).await;
+        assert!(on_a_page.unwrap_err().contains("only a panel"), "{at}");
+    }
 }
 
 #[tokio::test]
@@ -369,6 +415,7 @@ async fn files_shows_folders_first_and_what_was_edited() {
                 json!([{"name": "b.rs", "folder": false}, {"name": "deep", "folder": true}])
             }
             Ask::Look(Look::List { .. }) => Value::Null,
+            Ask::Look(Look::Read { path }) if path == "logo.png" => json!({"binary": true}),
             Ask::Look(Look::Read { .. }) => json!({"text": "fn b() {}"}),
             _ => return Err("no".to_owned()),
         })
@@ -412,6 +459,7 @@ async fn files_shows_folders_first_and_what_was_edited() {
             path: "src/b.rs".into(),
             text: "fn b() {}".into(),
             line: None,
+            saves: true,
         }
     );
     let at = json!({"file": "/files/app.log"});
@@ -425,6 +473,10 @@ async fn files_shows_folders_first_and_what_was_edited() {
     let drawn = it.panel(&thread(), &Call::Panel { at }, host).await;
     let view = drawn.unwrap().view;
     assert!(matches!(view, View::Code { line: Some(7), .. }), "{view:?}");
+    let at = json!({"file": "logo.png"});
+    let drawn = it.panel(&thread(), &Call::Panel { at }, host).await;
+    let path = "logo.png".to_owned();
+    assert_eq!(drawn.unwrap().view, View::File { path });
 }
 
 fn listed(id: ThreadId, parent: Option<ThreadId>, state: State) -> ThreadInList {

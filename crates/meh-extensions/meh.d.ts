@@ -120,7 +120,8 @@ declare module "meh" {
     rows<At>(rows: Row<At>[], more?: { find?: string }): View;
     graph<At>(boxes: Box<At>[]): View;
     diff(path: string, text: string): View;
-    code(path: string, text: string, more?: { line?: number }): View;
+    code(path: string, text: string, more?: { line?: number; saves?: boolean }): View;
+    file(path: string): View;
     meter(label: string, percent: number): View;
     shares(shares: Share[]): View;
     table(head: string[], rows: string[][]): View;

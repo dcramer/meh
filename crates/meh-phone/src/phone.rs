@@ -859,6 +859,7 @@ fn attachment_panel(thread: ThreadId, block: &Block, bytes: Vec<u8>) -> Value {
                 path: name,
                 text,
                 line: None,
+                saves: false,
             },
         }),
     }

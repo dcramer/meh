@@ -12,7 +12,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 
-const PARTS: [&str; 22] = [
+const PARTS: [&str; 23] = [
     "column",
     "heading",
     "text",
@@ -23,6 +23,7 @@ const PARTS: [&str; 22] = [
     "graph",
     "diff",
     "code",
+    "file",
     "buttons",
     "input",
     "nothing",
@@ -36,10 +37,10 @@ const PARTS: [&str; 22] = [
     "pull_request",
     "something_new",
 ];
-const FIELDS: [&str; 26] = [
+const FIELDS: [&str; 27] = [
     "view", "text", "title", "children", "rows", "buttons", "button", "label", "does", "action",
     "open", "thread", "url", "path", "line", "head", "boxes", "ask", "confirm", "counts", "find",
-    "options", "value", "code", "up", "detail",
+    "options", "value", "code", "up", "detail", "saves",
 ];
 const METHODS: [&str; 16] = [
     "changes",
@@ -137,7 +138,12 @@ fn a_view() -> impl Strategy<Value = Value> {
         select(vec!["heading", "text", "quiet", "markdown"]),
         words(),
     );
-    let file = (select(vec!["diff", "code"]), words(), words());
+    let file = (
+        select(vec!["diff", "code", "file"]),
+        words(),
+        words(),
+        any::<bool>(),
+    );
     let table = (2..7_usize).prop_flat_map(|wide| {
         (
             vec(words(), wide),
@@ -147,7 +153,9 @@ fn a_view() -> impl Strategy<Value = Value> {
     });
     let one = prop_oneof![
         says.prop_map(|(view, text)| json!({"view": view, "text": text})),
-        file.prop_map(|(view, path, text)| json!({"view": view, "path": path, "text": text})),
+        file.prop_map(
+            |(view, path, text, saves)| json!({"view": view, "path": path, "text": text, "saves": saves})
+        ),
         vec((words(), words()), 0..4).prop_map(|rows| json!({"view": "facts", "rows": rows})),
         vec(row(), 0..4).prop_map(|rows| json!({"view": "rows", "rows": rows})),
         vec(button(), 0..4).prop_map(|all| json!({"view": "buttons", "buttons": all})),
@@ -184,7 +192,7 @@ fn thread() -> Thread {
 
 fn made(scopes: &Value, code: &str) -> Extension {
     let manifest = json!({"name": "toy", "description": "", "extensions": {"tools.meh": {
-        "api": 1, "panel": {"name": "Toy", "icon": "box"}, "scopes": scopes,
+        "api": 9, "panel": {"name": "Toy", "icon": "box"}, "scopes": scopes,
     }}});
     let code = format!(
         "import {{ extension, ui }} from \"meh\";\nexport default extension({{ {code} }});"
@@ -212,12 +220,20 @@ fn is_fit_to_show(drawn: &Result<Drawn, String>) {
 
 #[test]
 fn whatever_it_returns_a_client_can_show_or_is_told_why_not() {
-    let it = made(&json!({}), "panel: (thread, at) => at as never");
+    let it = made(
+        &json!({"read": ["code"]}),
+        "panel: (thread, at) => at as never",
+    );
     let nothing = |_: Ask| async { Err("there's nothing here".to_owned()) };
     let shown = RefCell::new(0);
     proptest!(alike(1024), |(at in prop_oneof![3 => a_view(), 1 => anything()])| {
         let drawn = now(it.panel(&thread(), &Call::Panel { at }, nothing));
         *shown.borrow_mut() += u32::from(drawn.is_ok());
+        let files = drawn.iter().flat_map(|its| its.view.files());
+        for path in files {
+            let look = Look::Read { path: path.to_owned() };
+            prop_assert!(it.is.scopes.looks(&look), "{path}");
+        }
         is_fit_to_show(&drawn);
     });
     assert!(shown.into_inner() > 300, "too few of them could be shown");

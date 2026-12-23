@@ -71,6 +71,7 @@ mod tests {
             path: path.into(),
             text: String::new(),
             line,
+            saves: false,
         }
     }
 

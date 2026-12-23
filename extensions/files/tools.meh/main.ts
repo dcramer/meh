@@ -7,8 +7,7 @@ const inside = (folder: string, name: string) => (folder ? `${folder}/${name}` :
 
 const show = async (thread: Thread, path: string, line?: number) => {
   const file = await thread.read(path);
-  if ("text" in file) return ui.code(path, file.text, { line });
-  return ui.nothing(path, "too_big" in file ? "Too big to show here." : "Not a text file.");
+  return "text" in file ? ui.code(path, file.text, { line, saves: true }) : ui.file(path);
 };
 
 const order = (a: Entry, b: Entry) => Number(b.folder) - Number(a.folder) || (a.name < b.name ? -1 : 1);

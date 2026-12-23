@@ -55,6 +55,7 @@ pub const SINCE_PI_MESSAGES: u32 = 9;
 const SINCE_NAMED_PROVIDERS: u32 = 9;
 const SINCE_ACCOUNTS_OF_AGENTS: u32 = 9;
 const SINCE_PLANS_IN_SANDBOXES: u32 = 10;
+const SINCE_FILES: u32 = 10;
 const OWN: &str = "own:";
 const LONGEST_NAME: usize = 40;
 const LARGEST_NOTE: usize = 1024;
@@ -135,6 +136,7 @@ impl Reads {
     fn has(&self, path: &str) -> bool {
         match self {
             Self::All(all) => *all,
+            Self::Under(_) if path.split(['/', '\\']).any(|part| part == "..") => false,
             Self::Under(places) => places.iter().any(|place| {
                 let place = place.trim_end_matches('/');
                 let rest = path.strip_prefix(place).filter(|_| !place.is_empty());
@@ -422,6 +424,18 @@ impl Ours {
     fn needs_code(&self) -> bool {
         let has_a_view = self.panel.is_some() || self.page.is_some() || self.settings;
         has_a_view || (self.screens.is_none() && !self.is_named)
+    }
+
+    pub fn may_show(&self, files: &[&str]) -> Result<(), String> {
+        if !files.is_empty() && self.api < SINCE_FILES {
+            return Err(needs_api("ui.file and saves", SINCE_FILES));
+        }
+        match files.iter().find(|path| !self.scopes.read.has(path)) {
+            Some(path) => Err(format!(
+                "{MANIFEST}: scopes doesn't have {path} under read, so it can't be shown or saved"
+            )),
+            None => Ok(()),
+        }
     }
 
     fn is_all_known(&self) -> Result<(), String> {

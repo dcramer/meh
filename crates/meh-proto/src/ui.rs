@@ -53,6 +53,11 @@ pub enum View {
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         line: Option<u32>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        saves: bool,
+    },
+    File {
+        path: String,
     },
     Buttons {
         buttons: Vec<Button>,
@@ -232,6 +237,17 @@ impl View {
             Self::Page { .. } | Self::Terminal { .. } | Self::PullRequest(_) => true,
             Self::Column { children } => children.iter().any(Self::is_only_for_meh),
             _ => false,
+        }
+    }
+
+    pub fn files(&self) -> Vec<&str> {
+        match self {
+            Self::Column { children } => children.iter().flat_map(Self::files).collect(),
+            Self::File { path }
+            | Self::Code {
+                path, saves: true, ..
+            } => vec![path],
+            _ => vec![],
         }
     }
 

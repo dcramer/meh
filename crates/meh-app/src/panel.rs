@@ -1784,7 +1784,9 @@ impl Shell {
             }
             View::Graph { boxes } => self.render_graph(boxes, &key, window, cx),
             View::Diff { path, text } => render_diff(path, text, &key, &look),
-            View::Code { path, text, line } => {
+            View::Code {
+                path, text, line, ..
+            } => {
                 let line = line.map(|line| {
                     let shown = Some(&self.side.line).filter(|it| it.is_at(path, line));
                     (line, shown.map(|it| (it, &self.side.scroll)))
@@ -1854,7 +1856,9 @@ impl Shell {
                 .into_any_element(),
             View::Page { .. } => ui::quiet("Nothing is running.", cx).into_any_element(),
             View::Terminal { .. } | View::PullRequest(_) => div().into_any_element(),
-            View::Unknown => ui::quiet("Update meh to see this.", cx).into_any_element(),
+            View::File { .. } | View::Unknown => {
+                ui::quiet("Update meh to see this.", cx).into_any_element()
+            }
         }
     }
 

@@ -14,7 +14,10 @@ impl View {
             Self::Rows { rows, .. } => lines(rows.iter().map(row)),
             Self::Graph { boxes } => lines(boxes.iter().map(|it| in_a_graph(it, boxes))),
             Self::Diff { path, text } => format!("{path}\n{text}"),
-            Self::Code { path, text, line } => match line {
+            Self::File { path } => path.clone(),
+            Self::Code {
+                path, text, line, ..
+            } => match line {
                 Some(line) => format!("{path}, at line {line}\n{text}"),
                 None => format!("{path}\n{text}"),
             },

@@ -28,6 +28,9 @@ export default extension<At>({
   },
 
   actions: {
-    open: (thread) => thread.send("Commit what's left, then open a pull request with meh's pr_open tool."),
+    open(thread) {
+      if (thread.pull_request) throw new Error("This thread has a pull request already.");
+      return thread.send("Commit what's left, then open a pull request with meh's pr_open tool.");
+    },
   },
 });

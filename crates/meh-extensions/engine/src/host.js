@@ -82,24 +82,23 @@
     return action;
   };
 
+  const clicks = async (all, does, its, about) => {
+    try {
+      await actionOf(all, does)(its, about);
+    } catch (error) {
+      throw error?.constructor === Error ? error.message : error;
+    }
+    return null;
+  };
+
   const run = async ({ call, project, account, thread: known, at, does, about }) => {
     if (call === "page") return draws("page")(projectOf(project), at ?? undefined);
     if (call === "page_of_account") return draws("page")(readsOf(account), at ?? undefined);
     if (call === "settings") return isInSettings(await draws("settings")(readsOf(account), at));
-    if (call === "click_in_settings") {
-      try {
-        await actionOf(it.settings_actions, does)(clickedOf(account), about);
-      } catch (error) {
-        throw error?.constructor === Error ? error.message : error;
-      }
-      return null;
-    }
+    if (call === "click_in_settings") return clicks(it.settings_actions, does, clickedOf(account), about);
     const thread = threadOf(known);
     if (call === "glance") return it.glance?.(thread);
-    if (call === "click") {
-      await actionOf(it.actions, does)(thread, about);
-      return null;
-    }
+    if (call === "click") return clicks(it.actions, does, thread, about);
     if (call === "act") await actionOf(it.actions, does)(thread, about);
     return draws("panel")(thread, at ?? undefined);
   };

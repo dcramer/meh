@@ -4,7 +4,7 @@
   "description": "Everything in a thread's worktree",
   "extensions": {
     "tools.meh": {
-      "api": 1,
+      "api": 9,
       "panel": { "name": "Files", "icon": "folder" },
       "opens": "file",
       "scopes": { "read": true, "changes": true }
