@@ -387,6 +387,21 @@ async fn a_new_account_becomes_a_profile_once_however_often_its_finished() {
 }
 
 #[tokio::test]
+async fn an_answer_to_an_earlier_page_leaves_the_one_thats_open_alone() {
+    let mut office = Office::new().await;
+    let _works = office.works();
+    let id = ProfileId::made_at(1);
+    let earlier = office.starts(None, "oaiapp_one").await;
+    let now = office.starts(None, "oaiapp_two").await;
+    let refused = office.finishes(&earlier, id, None).await.unwrap();
+    let why = refused.unwrap_err().to_string();
+    assert!(why.contains("another sign-in"), "{why}");
+    let finishes = office.finishes(&now, id, None);
+    office.it_works().await;
+    assert_eq!(meh_testing::soon(finishes).await.unwrap().unwrap(), id);
+}
+
+#[tokio::test]
 async fn the_same_account_under_a_new_id_is_still_its_profile() {
     let mut office = Office::new().await;
     let _works = office.works();

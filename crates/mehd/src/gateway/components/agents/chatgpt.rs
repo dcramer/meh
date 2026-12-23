@@ -198,6 +198,7 @@ pub async fn finish(
         }
         let begun = mine.begun.get(&by).filter(|its| its.until_ms > now);
         let begun = begun.cloned().ok_or_else(|| refused(NOT_OPEN))?;
+        begun.attempt.is_answered_by(&back.address)?;
         let again = again(&view, &begun, &back)?;
         let mine = &mut view.mine_mut::<State>().chatgpt;
         mine.begun.remove(&by);

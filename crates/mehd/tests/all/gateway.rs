@@ -2774,13 +2774,12 @@ async fn chatgpt_is_signed_in_to_once_for_every_computer() {
     let back = openai.approve(&begin(None).await);
     let other = back.replace("state=", "state=x");
     assert!(no(finish(other).await).contains("another sign-in"));
+    openai.how.lock().unwrap().forged = true;
+    assert!(no(finish(back.clone()).await).contains("make sure"));
     assert!(
         no(finish(back).await).contains("isn't open"),
         "one try each"
     );
-    openai.how.lock().unwrap().forged = true;
-    let back = openai.approve(&begin(None).await);
-    assert!(no(finish(back).await).contains("make sure"));
     {
         let mut how = openai.how.lock().unwrap();
         (how.forged, how.without_plan) = (false, true);

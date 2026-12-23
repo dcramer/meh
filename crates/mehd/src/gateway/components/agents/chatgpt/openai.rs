@@ -7,7 +7,7 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, fmt, sync::Arc, time::Duration};
+use std::{borrow::Cow, collections::BTreeMap, fmt, sync::Arc, time::Duration};
 
 const OPENAI: &str = "https://auth.openai.com";
 const RESOURCE: &str = "https://api.openai.com/v1";
@@ -88,6 +88,25 @@ pub struct Attempt {
     verifier: String,
     redirect: String,
     again: Option<Session>,
+}
+
+fn said_in(back: &str) -> Result<BTreeMap<Cow<'_, str>, Cow<'_, str>>> {
+    let (_, query) = back.split_once('?').ok_or_else(|| {
+        refused("that isn't the address ChatGPT sent you back to. Copy all of it")
+    })?;
+    let query = query.split('#').next().unwrap_or_default();
+    Ok(url::form_urlencoded::parse(query.as_bytes()).collect())
+}
+
+impl Attempt {
+    pub fn is_answered_by(&self, back: &str) -> Result<()> {
+        match said_in(back)?.get("state") {
+            Some(state) if *state == self.state => Ok(()),
+            _ => Err(refused(
+                "that answer belongs to another sign-in. Start again",
+            )),
+        }
+    }
 }
 
 impl fmt::Debug for Attempt {
@@ -230,17 +249,9 @@ impl OpenAi {
     }
 
     pub async fn finish(&self, attempt: Attempt, back: &str) -> Result<Session> {
-        let (_, query) = back.split_once('?').ok_or_else(|| {
-            refused("that isn't the address ChatGPT sent you back to. Copy all of it")
-        })?;
-        let query = query.split('#').next().unwrap_or_default();
-        let said: BTreeMap<_, _> = url::form_urlencoded::parse(query.as_bytes()).collect();
+        attempt.is_answered_by(back)?;
+        let said = said_in(back)?;
         let get = |name: &str| said.get(name).map(AsRef::as_ref);
-        if get("state") != Some(&attempt.state) {
-            return Err(refused(
-                "that answer belongs to another sign-in. Start again",
-            ));
-        }
         match get("error") {
             Some("access_denied") => return Err(refused("you said no to ChatGPT's question")),
             Some(_) => return Err(refused("ChatGPT couldn't sign you in. Start again")),
