@@ -22,7 +22,6 @@ pub async fn version(program: &Path) -> Option<Version> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_testing::pretend;
 
     #[test]
     fn every_agent_says_its_version_in_its_own_way() {
@@ -41,7 +40,7 @@ mod tests {
     #[tokio::test]
     async fn one_thats_still_being_written_is_asked_once_it_is() {
         let folder = meh_testing::Folder::new();
-        pretend(&folder, "codex", "echo codex-cli 0.178.0");
+        meh_testing::pretend(&folder, "codex", "echo codex-cli 0.178.0");
         let program = folder.join("codex");
         let writing = std::fs::OpenOptions::new().append(true).open(&program);
         let refused = std::process::Command::new(&program).output().unwrap_err();
