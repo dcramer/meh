@@ -22,7 +22,7 @@ before(async () => {
   folder = await mkdtemp(join(tmpdir(), 'meh-follow-'));
   repo = join(folder, 'repo');
   for (const at of ['repo/scripts', '.local/bin']) await mkdir(join(folder, at), { recursive: true });
-  for (const name of ['follow', 'version']) await copyFile(resolve(import.meta.dirname, `${name}.sh`), join(repo, `scripts/${name}.sh`));
+  for (const name of ['follow', 'mehd-here', 'version']) await copyFile(resolve(import.meta.dirname, `${name}.sh`), join(repo, `scripts/${name}.sh`));
   await program(join(repo, 'scripts/give.sh'), `[ "$*" = --runs ] && exec '${folder}/runs'`);
   await writeFile(join(repo, 'Cargo.toml'), '[workspace.package]\nversion = "0.1.0"\n');
   git('init', '-q', '-b', 'main');
@@ -34,6 +34,9 @@ after(() => rm(folder, { recursive: true }));
 
 test('only a main that is newer than what a gateway on Dev runs goes to its devices', async () => {
   assert.deepEqual(await follows('echo linux-x64 dev 2'), ['', ''], 'nothing is installed here');
+  await mkdir(join(folder, '.meh'));
+  await writeFile(join(folder, '.meh/meh.json'), '{}');
+  assert.deepEqual(await follows('echo linux-x64 dev 2'), ['', "couldn't find a mehd here to ask what your gateway runs, so your devices keep the mehd they have"]);
   await program(join(folder, '.local/bin/mehd'), '');
   assert.deepEqual(await follows('echo linux-x64 dev 2'), ['3', '']);
   assert.deepEqual(await follows('echo linux-x64 dev 3'), ['', '']);

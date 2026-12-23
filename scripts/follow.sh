@@ -5,7 +5,10 @@ cd "$(dirname "$0")/.."
 
 keep() { echo "$*, so your devices keep the mehd they have" >&2; exit; }
 
-[ -x "$HOME/.local/bin/mehd" ] || exit 0
+if ! why=$(scripts/mehd-here.sh 2>&1); then
+  [ -z "$why" ] || keep "$why"
+  exit 0
+fi
 runs=$(scripts/give.sh --runs 2> /dev/null) || keep "couldn't ask your gateway what it runs"
 channel=$(echo "$runs" | cut -d ' ' -f 2)
 number=$(echo "$runs" | cut -d ' ' -f 3)
