@@ -20,7 +20,7 @@ use self::{
     copies::{Copies, Place},
     model::Source,
 };
-use crate::gateway::{Result, Step, View, base::Tx, shared::sign_ins};
+use crate::gateway::{GatewayError, Result, Step, View, base::Tx, shared::sign_ins};
 use meh_link::{
     api::{News, github::GitHub, order::GivenSkill, skill_sources::SkillSource},
     shared::{self, SkillsFrom, Whose},
@@ -62,6 +62,10 @@ pub fn load(tx: &Tx, home: &Path, provider: Provider) -> Result<State> {
         provider,
         ..State::default()
     })
+}
+
+fn refused(why: impl Into<String>) -> GatewayError {
+    GatewayError::Worker(why.into().into())
 }
 
 fn whose(from: &SkillsFrom) -> Option<Whose> {

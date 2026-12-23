@@ -4,10 +4,11 @@ use super::{
     fetching::{self, Lacks},
     is_as_it_says,
     model::{CAN_CHANGE, CHANGED_SINCE, NOT_LISTED},
+    refused,
 };
 use crate::packs::listed::Version;
 use crate::{
-    gateway::{Gateway, GatewayError, Result, View, shared::access::Caller},
+    gateway::{Gateway, Result, View, shared::access::Caller},
     mcp::skills::SHEET,
     packs::{Saved, about::whole, as_shown, as_text, copy::Copy},
 };
@@ -18,10 +19,6 @@ use meh_link::{
     },
     shared::SkillsFrom,
 };
-
-fn refused(why: impl Into<String>) -> GatewayError {
-    GatewayError::Worker(why.into().into())
-}
 
 struct Shown {
     is: Version,

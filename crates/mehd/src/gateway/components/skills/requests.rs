@@ -3,11 +3,11 @@ use super::{
     model::{NOT_LISTED, Source},
     name,
     reading::{read_skill, read_skill_file},
-    settle,
+    refused, settle,
     there::there,
 };
 use crate::gateway::{
-    Gateway, GatewayError, Keep, Result,
+    Gateway, Keep, Result,
     base::work::Asking,
     shared::{access::Caller, api::Routes},
 };
@@ -92,10 +92,6 @@ pub fn look_now(
 
 pub async fn check(gateway: Gateway, caller: Caller, asked: CheckSkills) -> Result<()> {
     look_now(&gateway, &caller, asked.repository.as_deref()).map(drop)
-}
-
-fn refused(why: &str) -> GatewayError {
-    GatewayError::Worker(why.into())
 }
 
 fn changes(

@@ -1,11 +1,11 @@
 use meh_client::{
     board::Board,
-    skills::{Menu, Offers, source},
+    skills::{Menu, Offers, details::since, source},
 };
 use meh_link::{
     api::{
         Index, OffSkill, Whose,
-        connector_skills::{Difference, FileToReview, SkillToReview},
+        connector_skills::{FileToReview, SkillToReview},
         skill_sources::{ReadSkill, SetSkills},
     },
     shared::SkillsFrom,
@@ -77,12 +77,6 @@ impl ToReview {
 }
 
 fn files(files: &[FileToReview]) -> Vec<Value> {
-    let since = |file: &FileToReview| match file.since_last_time {
-        Difference::Changed => Some("Changed"),
-        Difference::New => Some("New"),
-        Difference::Gone => Some("Gone"),
-        Difference::Nothing => None,
-    };
     match files {
         [only] if since(only).is_none() => vec![],
         files => {

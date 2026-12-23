@@ -574,10 +574,6 @@ const methods = {
     return {};
   },
   skills: ({ run }) => ({ skills: skills(folders.get(run), packs.get(run)) }),
-  async skills_in(params) {
-    await sleep(1000);
-    return { skills: skills(params.folder, params.skills) };
-  },
   inspect: (params) => ({ account: whoSignedIn(params.config_dir), models }),
 };
 

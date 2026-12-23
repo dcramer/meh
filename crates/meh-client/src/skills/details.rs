@@ -143,6 +143,15 @@ pub struct File {
 
 pub type Folder = (String, Vec<File>);
 
+pub fn since(file: &FileToReview) -> Option<&'static str> {
+    match file.since_last_time {
+        Difference::Changed => Some("Changed"),
+        Difference::New => Some("New"),
+        Difference::Gone => Some("Gone"),
+        Difference::Nothing => None,
+    }
+}
+
 fn read(file: &FileToReview) -> (String, File) {
     let (folder, name) = file.path.rsplit_once('/').unwrap_or(("", &file.path));
     let is_words = name.ends_with(".md") || name.ends_with(".txt") || !name.contains('.');
@@ -150,12 +159,7 @@ fn read(file: &FileToReview) -> (String, File) {
         path: file.path.clone(),
         name: name.to_owned(),
         icon: if is_words { "file-text" } else { "file-code" },
-        since: match file.since_last_time {
-            Difference::Changed => Some("Changed"),
-            Difference::New => Some("New"),
-            Difference::Gone => Some("Gone"),
-            Difference::Nothing => None,
-        },
+        since: since(file),
         is_gone: file.since_last_time == Difference::Gone,
     };
     (folder.to_owned(), its)

@@ -1,10 +1,10 @@
 use super::{
     Index, SkillsThere,
     endpoint::{Means, endpoint},
-    skill_sources::{SkillIsNow, SkillSource},
+    skill_sources::SkillSource,
     work::{Doing, Key, Kind},
 };
-use crate::shared::{AskedSkill, SkillsFrom, Where, Whose};
+use crate::shared::{SkillsFrom, Where};
 use meh_proto::id::{ProfileId, ProjectId, ThreadId};
 use serde::{Deserialize, Serialize};
 
@@ -112,25 +112,8 @@ pub enum SkillIs {
 }
 
 impl Index {
-    pub fn wanted_skills_that_are_off(
-        &self,
-    ) -> impl Iterator<Item = (&SkillsFrom, &str, &AskedSkill)> {
-        let wanted = self.state.wanted_skills();
-        wanted.filter(|(from, which, _)| self.has_that_skill_off(from, which))
-    }
-
     pub fn skill_source(&self, from: &SkillsFrom) -> Option<&SkillSource> {
         self.skill_sources.iter().find(|its| its.from == *from)
-    }
-
-    fn has_that_skill_off(&self, from: &SkillsFrom, which: &str) -> bool {
-        let is_there = match from {
-            SkillsFrom::Connector(Whose::Extension(id)) => self.state.has_on(id.as_str()),
-            _ => true,
-        };
-        let source = self.skill_source(from).filter(|_| is_there);
-        let skill = source.and_then(|source| source.skill(which));
-        skill.is_some_and(|skill| skill.is == SkillIsNow::Off)
     }
 
     pub fn look_at_skills_of(&self, repository: &str) -> Doing {

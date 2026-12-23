@@ -437,14 +437,13 @@ async fn a_no_to_one_an_agent_wants_is_the_answer() {
         });
         asked.unwrap()
     };
-    let is_wanted = || gateway.index().wanted_skills_that_are_off().count() == 1;
+    let wanted = (SkillIsNow::Off, Some(Review::Wanted { since_ms: 5 }));
     assert_eq!(asks(), AskedFor::TheFirstTime);
-    assert!(is_wanted());
+    assert_eq!(shop.is(), wanted);
     shop.turns(None).await.unwrap();
-    assert!(!is_wanted());
     assert_eq!(shop.is(), (SkillIsNow::Off, None));
     assert_eq!(asks(), AskedFor::Before);
-    assert!(!is_wanted());
+    assert_eq!(shop.is(), (SkillIsNow::Off, None));
 }
 
 #[tokio::test]
