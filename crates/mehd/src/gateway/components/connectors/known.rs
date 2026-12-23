@@ -30,7 +30,7 @@ pub struct Popular {
     pub needs: Needs,
 }
 
-pub const ALL: [Popular; 10] = [
+pub const ALL: [Popular; 11] = [
     Popular {
         name: "Linear",
         about: "Issues and projects",
@@ -92,6 +92,13 @@ pub const ALL: [Popular; 10] = [
         about: "MySQL and Postgres databases",
         site: "planetscale.com",
         reach: Reach::Address("https://mcp.pscale.dev/mcp/planetscale"),
+        needs: Needs::SignIn,
+    },
+    Popular {
+        name: "Resend",
+        about: "Sending and receiving email",
+        site: "resend.com",
+        reach: Reach::Address("https://mcp.resend.com/mcp"),
         needs: Needs::SignIn,
     },
     Popular {

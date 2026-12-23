@@ -43,6 +43,7 @@ const PAGES = {
   'planetscale.com/favicon.ico': icon(drawn(16, 'disc', [240, 130, 40, 255])),
   'planetscale.com/': page('/named.png'),
   'planetscale.com/named.png': icon(drawn(64, 'disc', [240, 130, 40, 255])),
+  'resend.com/favicon.ico': icon(drawn(64, 'square', INK, WHITE)),
   'deepwiki.com/favicon.ico': { status: 429 },
   'acme.example/favicon.ico': icon(drawn(64, 'ring', [220, 40, 90, 255])),
 };
