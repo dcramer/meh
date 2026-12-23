@@ -133,19 +133,14 @@ test("a message that lands in the queue while it's open stays open", async () =>
   assert.equal(times(await seen(tab, ".tray"), "Waiting for atlas"), 0);
 });
 
-test("what an agent wrote says so while it waits, and can only be sent again or removed", async () => {
+test("what an agent wrote stays out of the tray while it waits, and names it while sending", async () => {
   const { tab } = await host.open("finished");
   const from = { thread: "01JTHREAD0000000000000PAR1", title: "Parent" };
   const words = 'From the thread "Parent", not the person:\n\nUse the small model';
   await send(tab, message("a", words, { from, busy: false, waits: "Waiting for atlas" }));
-  const row = await seen(tab, ".tray li:last-child");
-  assert.match(row, /Use the small model/);
-  assert.match(row, /From Parent · Waiting for atlas/);
-  assert.doesNotMatch(row, /not the person/);
-  const shown = () => tab.run<string[]>("return [...document.querySelectorAll('.tray li:last-child .tray-actions button')].filter((b) => !b.hidden).map((b) => b.title)");
-  assert.deepEqual(await shown(), ["Delete"]);
+  assert.equal(await tab.run("return document.querySelector('.tray').hidden"), true);
   await send(tab, message("a", words, { from, busy: false, not_sent: "It couldn't be sent." }));
-  assert.deepEqual(await shown(), ["Send", "Delete"]);
+  assert.equal(await tab.run("return document.querySelector('.tray').hidden"), true);
   await send(tab, message("a", words, { from }));
   assert.match(await seen(tab, ".sending"), /From\s+Parent/);
   assert.deepEqual(tab.errors, []);

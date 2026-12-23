@@ -690,8 +690,9 @@ export function scenes(now: number): Record<string, Scene> {
       [1.2, { kind: "step", id: "s5", action: "other", subject: "Linear.get_issue", status: "done", result: text("MEH-142 Search in settings") }],
       [0.1, { kind: "step", id: "s6", action: "edit", subject: "/home/you/src/app/settings/Settings.tsx", status: "running" }],
       [0.08, { kind: "user_message", id: "q1", device: DESK, queued: true, content: text("Also make it work on a phone.") }],
-      [0.05, { kind: "user_message", id: "q2", device: null, queued: true, content: text("The **billing** thread renames “Plan” to “Subscription”. Use the new name.") }],
+      [0.05, { kind: "user_message", id: "q2", device: DESK, queued: true, content: text("The billing thread renames “Plan” to “Subscription”. Use the new name.") }],
       [0.03, { kind: "user_message", id: "q3", device: PHONE, queued: true, content: [...text("It should look like this."), shot(2)] }],
+      [0.02, { kind: "user_message", id: "q4", device: null, queued: true, content: text("From another thread: tests pass.") }],
     ], now),
 
     starting: scene("Is this a bug?", [

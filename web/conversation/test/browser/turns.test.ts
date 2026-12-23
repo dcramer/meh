@@ -338,7 +338,7 @@ test("the subthread that needs you is first and says what it asks, until it's an
   assert.equal(await flashing(), 1);
 });
 
-test("a message from a thread names it and opens it, and an edit keeps who it's from", async () => {
+test("a message from a thread names it and opens it, and stays out of the tray while queued", async () => {
   const { tab } = await host.open("messages");
   const words = (selector: string) => tab.run<string[]>(`return [...document.querySelectorAll('${selector}')].map((node) => node.innerText.replace(/\\s+/g, ' '))`);
   assert.deepEqual(await words(".theirs .from > span, .theirs .words"), ["", "From Install on macOS", "The build isn't notarized. Is that expected?"]);
@@ -351,8 +351,7 @@ test("a message from a thread names it and opens it, and an edit keeps who it's 
   await tab.run("document.querySelector('.theirs .file').click()");
   const last = (await calls(tab)).findLast((call) => call.call === "openPanel");
   assert.deepEqual([last?.name, last?.detail], ["file", "/home/mia/.meh/files/01JTHREADRELEASE/01JPARCEL/install.log"]);
-  await tab.run(`${button("Edit")}.click(); document.activeElement.value = "Check it too?"; ${button("Save")}.click()`);
-  assert.deepEqual((await calls(tab)).findLast((call) => call.call === "editMessage"), { token: "the-token", thread: "01JTHREADRELEASE0000000000", call: "editMessage", message: "t2", text: 'From the thread "Install on Linux", not the person:\n\nCheck it too?' });
+  assert.equal(await tab.run("return document.querySelector('.tray').hidden"), true);
 });
 
 test("a message from a thread lines up with the words that say which, and a long one is cut short", async () => {
@@ -450,7 +449,8 @@ test("messages the agent hasn't taken wait in the tray, and can be changed there
   const tell = teller(tab, scene);
   const tray = () => tab.run<string>("const t = document.querySelector('.tray'); return t.hidden ? '' : t.innerText");
   assert.doesNotMatch(await tab.run("return document.querySelector('.log').innerText"), /on a phone/);
-  assert.match(await tray(), /^Also make it work on a phone\.\s+The billing[^]*From another thread\s+It should look like this\.\s+1 image$/);
+  assert.match(await tray(), /^Also make it work on a phone\.\s+The billing[^]*It should look like this\.\s+1 image$/);
+  assert.doesNotMatch(await tray(), /tests pass/);
   assert.deepEqual(await tab.run("return [...document.querySelectorAll('.tray .mark')].map((mark) => mark.title)"), Array(3).fill("Claude gets this after its current step"));
 
   await tab.run(`${button("Edit")}.click()`);
@@ -473,9 +473,9 @@ test("messages the agent hasn't taken wait in the tray, and can be changed there
   await tell({ kind: "message_edited", id: "q1", content: [{ type: "text", text: "Make it work on a phone, too." }] });
   await tell({ kind: "message_removed", id: "q2" });
   assert.doesNotMatch(await tray(), /billing/);
-  await tell({ kind: "delivered", messages: ["q1", "q3"] });
+  await tell({ kind: "delivered", messages: ["q1", "q3", "q4"] });
   assert.equal(await tray(), "");
-  assert.match(await tab.run("return document.querySelector('.log').innerText"), /^(?![^]*while it worked)[^]*Make it work on a phone, too\.[^]*It should look like this\./);
+  assert.match(await tab.run("return document.querySelector('.log').innerText"), /^(?![^]*while it worked)[^]*Make it work on a phone, too\.[^]*It should look like this\.[^]*tests pass\./);
 });
 
 test("Esc cancels an edit and a warning, and leaves the agent alone", async () => {
@@ -561,10 +561,44 @@ test("the square only says it sends when something will go", async () => {
   assert.deepEqual(await told(), [true, true]);
   for (const id of ["q1", "q2", "q3"]) await tell({ kind: "message_held", id, held: true });
   assert.deepEqual(await told(), [true, false]);
-  await tell({ kind: "user_message", id: "q4", content: [{ type: "text", text: "It's done." }], device: null, queued: true });
+  await tell({ kind: "user_message", id: "q5", content: [{ type: "text", text: "It's done." }], device: null, queued: true });
   assert.deepEqual(await told(), [true, false]);
   await tell({ kind: "message_held", id: "q1", held: false });
   assert.deepEqual(await told(), [true, true]);
+});
+
+test("queued messages from other threads stay out of the tray", async () => {
+  const { tab, scene } = await host.open("running");
+  const tell = teller(tab, scene);
+  await tell({ kind: "user_message", id: "a1", content: [{ type: "text", text: "Finished batch 1." }], device: null, queued: true });
+  assert.equal(await tab.run("return document.querySelector('.tray').hidden"), true);
+  assert.equal(await tab.run("return document.querySelectorAll('.tray li').length"), 0);
+  await tell({ kind: "delivered", messages: ["a1"] });
+  assert.match(await tab.run("return document.querySelector('.log').innerText"), /From another thread[^]*Finished batch 1\./);
+});
+
+test("on mobile, more than one queued message folds behind a toggle bar", async () => {
+  const { tab, scene } = await host.open("queue", { platform: "mobile", width: 390 });
+  const tell = teller(tab, scene);
+  assert.equal(await tab.run("return document.querySelector('.tray').classList.contains('folded')"), true);
+  assert.equal(await tab.run("return document.querySelector('.tray ul').hidden"), true);
+  assert.match(await tab.run("return document.querySelector('.tray-bar').innerText"), /3 queued\s+Also make it work on a phone\./);
+  assert.equal(await tab.run("return document.querySelector('.tray-bar').getAttribute('aria-expanded')"), "false");
+
+  await tab.run("document.querySelector('.tray-bar').click()");
+  assert.equal(await tab.run("return document.querySelector('.tray').classList.contains('folded')"), false);
+  assert.equal(await tab.run("return document.querySelector('.tray ul').hidden"), false);
+  assert.equal(await tab.run("return document.querySelector('.tray-bar').getAttribute('aria-expanded')"), "true");
+
+  await tab.run("document.querySelector('.tray-words').click()");
+  assert.equal(await tab.run("return document.querySelector('.tray li').classList.contains('picked')"), true);
+  await tab.run("document.querySelector('.tray-bar').click()");
+  assert.equal(await tab.run("return document.querySelector('.tray ul').hidden"), true);
+  assert.equal(await tab.run("return document.querySelector('.tray li').classList.contains('picked')"), false);
+
+  for (const id of ["q2", "q3"]) await tell({ kind: "message_removed", id });
+  assert.equal(await tab.run("return document.querySelector('.tray-bar')"), null);
+  assert.equal(await tab.run("return document.querySelector('.tray ul').hidden"), false);
 });
 
 test("a turn after one that's done starts where it says so, and its message lands there", async () => {
@@ -767,6 +801,7 @@ test("what you're writing stays when the thread is loaded again", async () => {
 test("Enter saves an edit, but starts a new line on a phone", async () => {
   for (const [platform, saves] of [["desktop", true], ["mobile", false]] as const) {
     const { tab } = await host.open("queue", { platform, width: platform === "mobile" ? 390 : 1000 });
+    if (platform === "mobile") await tab.run("document.querySelector('.tray-bar').click()");
     await tab.run(`${button("Edit")}.click()`);
     await tab.key("Enter");
     assert.equal((await edits(tab)).includes("editMessage"), saves, platform);

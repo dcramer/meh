@@ -1,12 +1,11 @@
 import { el, icon, iconButton, name, patch, setIcon } from "./dom.ts";
-import { drawSender } from "./item-view.ts";
 import { type Send, drawSaid } from "./markdown-view.ts";
 import { slide } from "./motion.ts";
-import type { Id, Sender, Tell } from "./proto.ts";
+import type { Id, Tell } from "./proto.ts";
 import { count } from "./time.ts";
 import { Drag } from "./tray/drag.ts";
 import { type Move, type Queued, type Unsent, moved, textOf } from "./turns.ts";
-import { asks, introduction } from "./words.ts";
+import { asks } from "./words.ts";
 
 export type Does = "running" | "paused" | "starting" | "idle";
 
@@ -20,8 +19,13 @@ export class Tray {
   #rows = new Map<Id, TrayRow>();
   #queue: readonly Queued[] = [];
   #moves: Move[] = [];
+  #bar: HTMLButtonElement;
+  #barMark = el("span", { class: "mark" }, icon("wait"));
+  #barSummary = el("span", { class: "tray-summary" });
+  #barPreview = el("span", { class: "tray-preview" });
   #list = el("ul");
   #isSendingNow = false;
+  #isOpen = false;
   #does: Does = "idle";
   #drag: Drag;
   #changed: () => void;
@@ -36,6 +40,7 @@ export class Tray {
     this.#send = send;
     this.#changed = changed;
     this.#shown = shown;
+    this.#bar = el("button", { class: "tray-bar", onclick: () => this.#toggle() }, this.#barMark, this.#barSummary, this.#barPreview, el("span", { class: "tray-chevron" }, icon("opens")));
     this.#drag = new Drag(this.#list, (node) => this.#sortable.some((row) => row.el === node && !row.isEditing), (node, next) => this.#drop(node, next), changed);
     this.el = el("section", { class: "tray", label: "Waiting to be sent", hidden: true }, this.#list);
   }
@@ -59,6 +64,10 @@ export class Tray {
     return rows.length > 1 ? rows : [];
   }
 
+  get #folds(): boolean {
+    return !this.#enterSends();
+  }
+
   update(queue: readonly Queued[], agent: string, does: Does) {
     const isSame = queue.length === this.#queue.length && queue.every(({ id, seq }, i) => id === this.#queue[i]!.id && seq === this.#queue[i]!.seq);
     if (!isSame) this.#drag.cancel();
@@ -78,7 +87,7 @@ export class Tray {
           this.#rows.delete(id);
           this.#show();
         };
-        row = new TrayRow(message, this.#send, gone, this.#changed, () => this.sendAllNow(true), (by) => this.#step(id, by), this.#enterSends);
+        row = new TrayRow(message, this.#send, gone, () => this.#rowChanged(), () => this.sendAllNow(true), (by) => this.#step(id, by), () => this.#pick(id), this.#enterSends);
         this.#rows.set(id, row);
       }
       row.show(message);
@@ -95,6 +104,7 @@ export class Tray {
     this.#drag.cancel();
     this.#rows.clear();
     this.#queue = this.#moves = [];
+    this.#isOpen = false;
     this.#list.replaceChildren();
     this.#show();
   }
@@ -114,9 +124,47 @@ export class Tray {
     }
   }
 
+  #rowChanged() {
+    this.#show();
+    this.#changed();
+  }
+
+  #toggle() {
+    this.#drag.cancel();
+    this.#isOpen = !this.#isOpen;
+    if (!this.#isOpen) this.#clearPicked();
+    this.#show();
+  }
+
+  #pick(id: Id) {
+    for (const [other, row] of this.#rows) row.setPicked(other === id && !row.isPicked);
+  }
+
+  #clearPicked() {
+    for (const row of this.#rows.values()) row.setPicked(false);
+  }
+
   #show() {
-    const isEmpty = [...this.#rows.values()].every((row) => row.el.hidden);
-    const goes = !isEmpty && this.#going.some(({ from }) => from === "you");
+    const visible = [...this.#list.children]
+      .map((node) => [...this.#rows.values()].find((row) => row.el === node))
+      .filter((row): row is TrayRow => row !== undefined && !row.el.hidden);
+    const isEmpty = visible.length === 0;
+    const hasBar = this.#folds && visible.length > 1;
+    if (!hasBar) this.#isOpen = false;
+    else if (visible.some((row) => row.isEditing || row.isUrgent)) this.#isOpen = true;
+    const isCollapsed = hasBar && !this.#isOpen;
+    if (hasBar) {
+      if (this.#bar.parentElement !== this.el) this.el.prepend(this.#bar);
+      this.#barSummary.textContent = `${visible.length} queued`;
+      this.#barPreview.textContent = visible[0]!.preview;
+      this.#bar.setAttribute("aria-expanded", String(!isCollapsed));
+      setIcon(this.#barMark, visible.some((row) => row.isFailed) ? "failed" : "wait");
+    } else {
+      this.#bar.remove();
+    }
+    this.#list.hidden = isCollapsed;
+    this.el.classList.toggle("folded", isCollapsed);
+    const goes = !isEmpty && this.#going.length > 0;
     const told = `${isEmpty} ${goes}`;
     if (this.#told === told) return;
     this.#told = told;
@@ -201,11 +249,10 @@ class TrayRow {
   #actions: HTMLElement;
   #mark: HTMLElement;
   #buttons: HTMLButtonElement[];
-  #plain: boolean;
   #isAnswer: boolean;
-  #sender: Sender | undefined;
   #unsent: Unsent | undefined;
   #text = "";
+  #more = "";
   #shown = "";
   #isHeld = false;
   #asks = false;
@@ -217,14 +264,12 @@ class TrayRow {
   #field: HTMLTextAreaElement | null = null;
   #enterSends: () => boolean;
 
-  constructor(message: Queued, send: Send, gone: () => void, changed: () => void, sendNow: () => void, step: (by: -1 | 1) => void, enterSends: () => boolean) {
+  constructor(message: Queued, send: Send, gone: () => void, changed: () => void, sendNow: () => void, step: (by: -1 | 1) => void, pick: () => void, enterSends: () => boolean) {
     this.#enterSends = enterSends;
     this.id = message.id;
     this.#send = send;
     this.#gone = gone;
     this.#changed = changed;
-    this.#plain = message.from === "you";
-    this.#sender = message.sender;
     this.#now = iconButton("send", "Send now", sendNow);
     this.#again = iconButton("send", "Send", () => {
       this.#ask({ call: "sendNow", message: this.id });
@@ -239,9 +284,12 @@ class TrayRow {
     });
     const { answers } = message;
     this.#buttons = answers ? [this.#now] : [this.#now, this.#again, this.#edit, this.#delete];
-    const from = answers && !this.#plain ? [...drawSender(message.sender, send), " · "] : [];
-    if (answers) this.#note.append(...from, ...drawSaid(asks(answers.question), send));
+    if (answers) this.#note.append(...drawSaid(asks(answers.question), send));
     const words = el("div", { class: "tray-words" }, this.#said, this.#note, this.#paused);
+    words.addEventListener("click", (event) => {
+      if (this.isEditing || (event.target instanceof Element && event.target.closest("a, button, textarea"))) return;
+      pick();
+    });
     this.#actions = el("div", { class: "tray-actions" }, ...this.#buttons);
     this.#isAnswer = answers !== undefined;
     const grip = el("button", { class: "grip", title: "Drag to move. Or press ↑ or ↓", label: "Move" }, icon("grip"));
@@ -261,6 +309,26 @@ class TrayRow {
 
   get canMove(): boolean {
     return !this.#isAnswer && !this.#unsent && !this.el.classList.contains("late");
+  }
+
+  get isFailed(): boolean {
+    return this.#unsent?.not_sent != null;
+  }
+
+  get isUrgent(): boolean {
+    return this.isFailed || this.el.classList.contains("late");
+  }
+
+  get isPicked(): boolean {
+    return this.el.classList.contains("picked");
+  }
+
+  setPicked(on: boolean) {
+    this.el.classList.toggle("picked", on);
+  }
+
+  get preview(): string {
+    return (this.#sent ?? this.#text).trim() || this.#more;
   }
 
   when(words: string) {
@@ -287,9 +355,9 @@ class TrayRow {
     this.#say(this.#sent ?? this.#text);
     const state = unsent?.not_sent != null ? `Not sent. ${unsent.not_sent}` : held ? null : unsent?.waits;
     const more = [state, pictures && count(pictures, "image"), files && count(files, "file")].filter(Boolean).join(" · ");
-    const from = this.#plain ? [] : drawSender(this.#sender, this.#send);
-    if (!this.#isAnswer) this.#note.replaceChildren(...from, from.length && more ? " · " : "", more);
-    this.#edit.hidden = !this.#plain && unsent !== undefined;
+    this.#more = more;
+    if (!this.#isAnswer) this.#note.textContent = more;
+    this.#edit.hidden = false;
     this.#again.hidden = unsent?.not_sent == null && !held;
     this.#paused.hidden = !held;
     this.el.classList.toggle("held", held);
@@ -300,7 +368,7 @@ class TrayRow {
   }
 
   #say(text: string) {
-    patch(this.#said, this.#plain ? [text] : drawSaid(text, this.#send));
+    patch(this.#said, [text]);
   }
 
   get isEditing(): boolean {
@@ -360,6 +428,7 @@ class TrayRow {
 
   #open(text: string, begins = true) {
     if (begins) this.#send({ call: "beginEdit", message: this.id });
+    this.setPicked(false);
     const field = (this.#field = el("textarea", { label: "Message" }));
     field.value = text;
     field.rows = 1;
@@ -401,6 +470,6 @@ class TrayRow {
     if (text === null) return this.#send({ call: "leaveEdit", message: this.id });
     this.#sent = text;
     this.#say(text);
-    this.#ask({ call: "editMessage", message: this.id, text: text.trim() && (this.#sender ? introduction(this.#sender) : "") + text });
+    this.#ask({ call: "editMessage", message: this.id, text });
   }
 }

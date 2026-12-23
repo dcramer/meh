@@ -327,12 +327,12 @@ function dropWhatLanded() {
 let drawnAside = "";
 function drawAside() {
   const { asideRev } = turns;
-  const queue = turns.queue.filter((message) => !isSentNow(message));
+  const queue = turns.queue.filter((message) => message.from === "you" && !isSentNow(message));
   const { profile, background, waits: waitsFor, wake_ups: wakeUps } = summary!;
   const agent = agentName(names, profile);
   const does = itDoes();
   const isInATurn = turns.isReading || does === "running";
-  const late = sending.filter(goesInTray).map(inTray);
+  const late = sending.filter((message) => goesInTray(message) && !message.from).map(inTray);
   const now = `${asideRev} ${[...sentNow.keys()]} ${does} ${agent} ${late.map(({ id, unsent, held, content }) => JSON.stringify([id, unsent, held, content]))} ${JSON.stringify([background, waitsFor, wakeUps])}`;
   if (now === drawnAside) return;
   drawnAside = now;
