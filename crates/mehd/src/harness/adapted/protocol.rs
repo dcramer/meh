@@ -167,6 +167,8 @@ pub struct Started {
     #[serde(default)]
     pub can: Can,
     #[serde(default)]
+    pub has_skills: bool,
+    #[serde(default)]
     pub who: Option<Who>,
 }
 
@@ -179,7 +181,6 @@ pub struct Can {
     pub says_when_blocked: bool,
     pub runs_in_the_background: bool,
     pub moves_to_background: bool,
-    pub has_skills: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -247,7 +248,6 @@ pub enum Said {
     WakeUps { wake_ups: Vec<WakeUp> },
     PlansNothing { is_so: bool },
     Asks(Question),
-    Withdraws { question: String },
     Named { title: String },
     Session { session: String },
     Can(Can),

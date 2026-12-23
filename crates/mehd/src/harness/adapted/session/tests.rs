@@ -81,11 +81,12 @@ async fn begins_with(paid: Paid, answer: Result<Value, i64>) -> (Result<Began, N
 }
 
 async fn a_session() -> (Session, mpsc::UnboundedReceiver<Output>, Adapter) {
-    a_session_that(json!({"steer": true, "names_threads": true})).await
+    let can = json!({"steer": true, "names_threads": true});
+    a_session_that(json!({"session": "s1", "can": can})).await
 }
 
-async fn a_session_that(can: Value) -> (Session, mpsc::UnboundedReceiver<Output>, Adapter) {
-    let (started, adapter) = begins(Ok(json!({"session": "s1", "can": can}))).await;
+async fn a_session_that(is: Value) -> (Session, mpsc::UnboundedReceiver<Output>, Adapter) {
+    let (started, adapter) = begins(Ok(is)).await;
     let (session, outputs) = started.map_err(|why| format!("{why:?}")).unwrap();
     (session, outputs, adapter)
 }
@@ -181,8 +182,10 @@ async fn a_refusal_is_certain_and_silence_isnt() {
             wire::UNSURE => NotSent::Unsure,
             _ => NotSent::Refused("no".to_owned()),
         };
+        let is_in_doubt = expected == NotSent::Unsure;
         assert_eq!(sent, Err(expected));
-        assert!(session.state.lock().unwrap().unheard.is_empty());
+        let state = session.state.lock().unwrap();
+        assert_eq!(state.unheard.is_empty(), !is_in_doubt);
     }
     let (session, _outputs, mut adapter) = a_session().await;
     let (sent, ()) = tokio::join!(session.hand_over(wire::SAY, "h1", json!({})), async move {
@@ -234,7 +237,6 @@ fn usual() -> Vec<Value> {
             "asks",
             json!({"question": "q1", "text": "Which?", "choices": ["a"]}),
         ),
-        one("withdraws", json!({"question": "q1"})),
         one("named", json!({"title": "A name"})),
         one("can", json!({"steer": false})),
         one("rests", json!({"can": true, "may_begin": false})),
@@ -363,40 +365,66 @@ async fn asks_something(
     }
 }
 
-#[tokio::test]
-async fn an_answer_is_handed_over_once_and_again_only_if_it_was_refused() {
-    let (session, mut outputs, mut adapter) = a_session().await;
-    let question = asks_something(&mut adapter, &mut outputs).await;
-    let agent = agent(session);
-    let refused = async {
-        let asked = adapter.is_asked().await;
-        adapter.refuses(&asked, -1, "not now").await;
-    };
-    let (answered, ()) = tokio::join!(agent.answer(question, "b"), refused);
-    assert_eq!(answered, Err("not now".to_owned()));
-    let taken = async {
-        let asked = adapter.is_asked().await;
-        let expected = json!({"message": question.to_string(), "question": "q1", "answer": "b"});
-        assert_eq!(
-            (&asked["method"], &asked["params"]),
-            (&json!("answer"), &expected)
-        );
-        adapter.answers(&asked, json!({})).await;
-    };
-    let (answered, ()) = tokio::join!(agent.answer(question, "b"), taken);
-    assert_eq!(answered, Ok(()));
-    assert!(agent.answer(question, "a").await.is_err());
-    let heard = json!({"message": question.to_string(), "saved": true});
-    let heard = json!({"method": "heard", "params": heard});
-    adapter.says(heard.clone()).await;
-    adapter.says(heard).await;
+fn heard(message: &str) -> (Value, Output) {
+    let params = json!({"message": message, "saved": true});
     let read = Output::Heard {
-        handover: question.to_string(),
+        handover: message.to_owned(),
         is_saved: true,
     };
+    (json!({"method": "heard", "params": params}), read)
+}
+
+#[tokio::test]
+async fn an_answer_is_handed_over_once_and_heard_unless_it_was_refused() {
+    for (code, expected) in [
+        (None, Ok(())),
+        (Some(wire::UNSURE), Err(NotSent::Unsure)),
+        (Some(-1), Err(NotSent::Refused("not now".into()))),
+    ] {
+        let (session, mut outputs, mut adapter) = a_session().await;
+        let question = asks_something(&mut adapter, &mut outputs).await;
+        let agent = agent(session);
+        let its = async {
+            let asked = adapter.is_asked().await;
+            let expected =
+                json!({"message": question.to_string(), "question": "q1", "answer": "b"});
+            assert_eq!(
+                (&asked["method"], &asked["params"]),
+                (&json!("answer"), &expected)
+            );
+            match code {
+                Some(code) => adapter.refuses(&asked, code, "not now").await,
+                None => adapter.answers(&asked, json!({})).await,
+            }
+        };
+        let (answered, ()) = tokio::join!(agent.answer(question, "b"), its);
+        assert_eq!(answered, expected);
+        let again = agent.answer(question, "a").await;
+        assert!(matches!(again, Err(NotSent::Refused(_))));
+        let (says, read) = heard(&question.to_string());
+        adapter.says(says.clone()).await;
+        adapter.says(says).await;
+        if !matches!(expected, Err(NotSent::Refused(_))) {
+            assert_eq!(outputs.recv().await, Some(read));
+        }
+        odd::all_is_quiet().await;
+        assert!(outputs.try_recv().is_err(), "{code:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_message_it_may_have_got_is_still_heard() {
+    let (session, mut outputs, mut adapter) = a_session().await;
+    let agent = agent(session);
+    let unsure = async {
+        let asked = adapter.is_asked().await;
+        adapter.refuses(&asked, wire::UNSURE, "no idea").await;
+    };
+    let (sent, ()) = tokio::join!(agent.steer("h1", &[]), unsure);
+    assert_eq!(sent, Err(NotSent::Unsure));
+    let (says, read) = heard("h1");
+    adapter.says(says).await;
     assert_eq!(outputs.recv().await, Some(read));
-    odd::all_is_quiet().await;
-    assert!(outputs.try_recv().is_err(), "it was heard twice");
 }
 
 #[tokio::test]
@@ -405,8 +433,9 @@ async fn it_is_only_asked_for_what_it_said_it_can() {
     let plain = agent(session);
     assert_eq!(plain.move_to_background().await, Ok(false));
     assert!(plain.skills().is_none());
-    let can = json!({"moves_to_background": true, "has_skills": true});
-    let (session, _outputs, mut adapter) = a_session_that(can).await;
+    let can = json!({"moves_to_background": true});
+    let is = json!({"session": "s1", "can": can, "has_skills": true});
+    let (session, _outputs, mut adapter) = a_session_that(is).await;
     let able = agent(session);
     let skill = json!({"name": "ship"});
     let its = async {

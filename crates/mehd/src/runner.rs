@@ -127,7 +127,7 @@ pub trait Session: Send + Sync {
         Box::pin(async { Ok(GivenBack::CantSay) })
     }
     fn may_go_on(&self) {}
-    fn answer<'a>(&'a self, question: QuestionId, answer: &'a str) -> Reply<'a, ()>;
+    fn answer<'a>(&'a self, question: QuestionId, answer: &'a str) -> Reply<'a, (), NotSent>;
     fn interrupt(&self, has_unread: bool) -> Reply<'_, InterruptOutcome>;
     fn stop_task<'a>(&'a self, task: &'a str) -> Reply<'a, ()>;
     fn close(&self, when: CloseWhen) -> Reply<'_, CloseOutcome>;

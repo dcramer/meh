@@ -1472,7 +1472,7 @@ impl Session for RemoteSession {
         lets_go_on(self.conn.clone(), self.run_id.clone());
     }
 
-    fn answer<'a>(&'a self, question: QuestionId, answer: &'a str) -> Reply<'a, ()> {
+    fn answer<'a>(&'a self, question: QuestionId, answer: &'a str) -> Reply<'a, (), NotSent> {
         let req = RunnerRequest::Answer {
             run_id: self.run_id.clone(),
             question,
@@ -1481,9 +1481,10 @@ impl Session for RemoteSession {
         Box::pin(async move {
             match self.conn.request::<RunnerRequest, RunnerReply>(&req).await {
                 Ok(RunnerReply::Ok) => Ok(()),
-                Ok(RunnerReply::Error { message }) => Err(message),
-                Ok(_) => Err("unexpected runner reply".to_owned()),
-                Err(error) => Err(error),
+                Ok(RunnerReply::SendResult { result }) => result,
+                Ok(RunnerReply::Error { message }) => Err(NotSent::Refused(message)),
+                Ok(_) => Err(NotSent::Unsure),
+                Err(_) => Err(NotSent::Unsure),
             }
         })
     }

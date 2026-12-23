@@ -929,11 +929,8 @@ impl LiveAgent for Codex {
         Box::pin(async { self.session.stop_task(id).await.map_err(|e| e.to_string()) })
     }
 
-    fn answer<'a>(&'a self, question: QuestionId, answer: &'a str) -> Reply<'a, ()> {
-        Box::pin(async move {
-            let answered = self.session.answer(question, answer);
-            answered.map_err(|e| e.to_string())
-        })
+    fn answer<'a>(&'a self, question: QuestionId, answer: &'a str) -> Reply<'a, (), NotSent> {
+        Box::pin(async move { Ok(self.session.answer(question, answer)?) })
     }
 
     fn move_to_background(&self) -> Reply<'_, bool> {

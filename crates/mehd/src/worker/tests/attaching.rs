@@ -275,86 +275,82 @@ async fn attach_delivers_native_answer_that_was_saved_before_restart() {
     hears_how_it_ended(question, dismissed, told).await;
 }
 
-async fn hears_how_it_ended(question: QuestionId, ended: EventKind, told: &str) {
-    let mut bench = Bench::new();
-    let thread = bench.thread("one").await;
-    bench.started().await;
-
-    bench.fake.say(EventKind::Asked {
+fn holds_its_turn_with(question: QuestionId) -> EventKind {
+    EventKind::Asked {
         id: question,
         question: "Ship it?".into(),
         choices: vec!["Yes".into()],
         pick: None,
         blocks: true,
         offer: None,
-    });
+    }
+}
+
+async fn asks_and_waits(question: QuestionId) -> (Bench, ThreadId) {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.fake.say(holds_its_turn_with(question));
     bench
         .until(|kind| matches!(kind, EventKind::Asked { .. }))
         .await;
     bench.is_settled().await;
+    (bench, thread)
+}
 
-    let (run_id, last_seq, session_id) = {
-        let script = bench.fake.0.lock().unwrap();
-        (
-            script.run_id.clone(),
-            script.next_seq,
-            script.session.clone(),
-        )
-    };
-    bench.worker.detach().await;
-
-    let mut store = Store::open(&bench.dir.join("threads.db")).unwrap();
-    store
-        .commit(
-            thread,
-            now_ms(),
-            &Change {
-                events: vec![ended],
-                ..Change::default()
-            },
-        )
-        .unwrap();
-
+fn attaches_again(bench: &mut Bench, thread: ThreadId, is_as: impl FnOnce(&mut AttachedSession)) {
+    let store = Store::open(&bench.dir.join("threads.db")).unwrap();
     let (say, outputs) = mpsc::unbounded_channel();
-    {
+    let mut session = {
         let mut script = bench.fake.0.lock().unwrap();
         script.say = Some(say);
-        script.next_seq = last_seq;
-    }
-    let mut attached = Attached::default();
-    attached.sessions.insert(
-        thread,
         AttachedSession {
-            run_id: run_id.clone(),
+            run_id: script.run_id.clone(),
             runner_id: "runner-1".into(),
             thread,
             harness: Harness::ClaudeCode,
             session: Box::new(FakeSession {
-                run_id,
+                run_id: script.run_id.clone(),
                 fake: bench.fake.clone(),
-                session: session_id.clone(),
+                session: script.session.clone(),
             }),
-            session_id,
+            session_id: script.session.clone(),
             program_version: None,
             program_match: None,
             paid_with: None,
             capabilities: Capabilities::default(),
             in_turn: true,
             ended: false,
-            pending_question: Some(question),
+            pending_question: None,
             in_flight: vec![],
             sent: vec![],
-            last_seq,
+            last_seq: script.next_seq,
             outputs,
-        },
-    );
-
+        }
+    };
+    is_as(&mut session);
+    let mut attached = Attached::default();
+    attached.sessions.insert(thread, session);
     let both = Arc::new(bench.fake.clone());
     bench.worker =
         Worker::start_with_attached(store, both.clone(), both, Limits::default(), attached)
             .unwrap();
     bench.updates = bench.worker.updates();
+}
 
+async fn hears_how_it_ended(question: QuestionId, ended: EventKind, told: &str) {
+    let (mut bench, thread) = asks_and_waits(question).await;
+    bench.worker.detach().await;
+    let mut store = Store::open(&bench.dir.join("threads.db")).unwrap();
+    let change = Change {
+        events: vec![ended],
+        ..Change::default()
+    };
+    store.commit(thread, now_ms(), &change).unwrap();
+    drop(store);
+    attaches_again(&mut bench, thread, |its| {
+        its.pending_question = Some(question);
+    });
     meh_testing::until(
         || async {
             bench
@@ -366,6 +362,100 @@ async fn hears_how_it_ended(question: QuestionId, ended: EventKind, told: &str) 
         |heard| *heard,
     )
     .await;
+}
+
+#[tokio::test]
+async fn an_answer_reaches_its_agent_once_whenever_mehd_restarts() {
+    let question = QuestionId::made_at(302);
+    let named = || vec![question.to_string()];
+    type Is = fn(&mut AttachedSession, QuestionId, Vec<String>);
+    let was_never_passed_on: Is = |its, question, _| its.pending_question = Some(question);
+    let is_on_its_way: Is = |its, question, named| {
+        its.pending_question = Some(question);
+        its.in_flight = named;
+    };
+    let was_taken: Is = |its, _, named| its.sent = named;
+    for (is_as, times) in [(was_never_passed_on, 2), (is_on_its_way, 1), (was_taken, 1)] {
+        let (mut bench, thread) = asks_and_waits(question).await;
+        let person = DeviceId::made_at(1);
+        let answered = bench
+            .worker
+            .answer(thread, question, "Yes".into(), person, None);
+        answered.await.unwrap();
+        bench.worker.detach().await;
+        attaches_again(&mut bench, thread, |its| is_as(its, question, named()));
+        bench.is_settled().await;
+        bench.finish().await;
+        bench.is_settled().await;
+        let heard = bench.fake.heard();
+        let told = heard.iter().filter(|heard| heard.contains("Yes"));
+        assert_eq!(told.count(), times, "{heard:?}");
+        assert!(!bench.worker.summary(thread).unwrap().as_stored().running);
+    }
+}
+
+#[tokio::test]
+async fn an_answer_that_wasnt_taken_comes_as_a_message_after_a_restart() {
+    let question = QuestionId::made_at(303);
+    let refused = DurableOutput::AnswerFailed {
+        question,
+        error: "it had moved on".into(),
+    };
+    let dropped = DurableOutput::Dropped(question.to_string());
+    let died = DurableOutput::Ended { error: None };
+    for (says, may_have_it) in [(refused, false), (dropped, true), (died, true)] {
+        let (mut bench, thread) = asks_and_waits(question).await;
+        let person = DeviceId::made_at(1);
+        let answered = bench
+            .worker
+            .answer(thread, question, "Yes".into(), person, None);
+        answered.await.unwrap();
+        bench.worker.detach().await;
+        let ended = says == DurableOutput::Ended { error: None };
+        attaches_again(&mut bench, thread, |its| {
+            its.last_seq += 1;
+        });
+        bench.fake.durable(says);
+        match ended {
+            true => bench.fake.0.lock().unwrap().say = None,
+            false => drop(bench.finish().await),
+        }
+        bench.started().await;
+        let heard = bench.fake.heard().pop().unwrap();
+        assert!(
+            heard.starts_with("send") && heard.contains("Yes"),
+            "{heard}"
+        );
+        assert_eq!(heard.contains("may already have"), may_have_it, "{heard}");
+    }
+}
+
+#[tokio::test]
+async fn a_runner_that_doesnt_name_an_answer_took_it() {
+    let (first, second) = (QuestionId::made_at(304), QuestionId::made_at(305));
+    let (mut bench, thread) = asks_and_waits(first).await;
+    let person = DeviceId::made_at(1);
+    let answered = bench
+        .worker
+        .answer(thread, first, "Yes".into(), person, None);
+    answered.await.unwrap();
+    bench.fake.say(holds_its_turn_with(second));
+    bench
+        .until(|kind| matches!(kind, EventKind::Asked { .. }))
+        .await;
+    bench.is_settled().await;
+    bench.worker.detach().await;
+    attaches_again(&mut bench, thread, |its| {
+        its.pending_question = Some(second)
+    });
+    bench.is_settled().await;
+    let answered = bench
+        .worker
+        .answer(thread, second, "No".into(), person, None);
+    answered.await.unwrap();
+    bench.finish().await;
+    bench.is_settled().await;
+    assert_eq!(bench.fake.heard(), ["send one", "answer Yes", "answer No"]);
 }
 
 #[tokio::test]
@@ -507,7 +597,11 @@ async fn attach_ends_sessions_whose_threads_are_gone() {
         ) -> crate::adapter::Reply<'a, (), crate::runner::NotSent> {
             Box::pin(async { Ok(()) })
         }
-        fn answer<'a>(&'a self, _: QuestionId, _: &'a str) -> crate::adapter::Reply<'a, ()> {
+        fn answer<'a>(
+            &'a self,
+            _: QuestionId,
+            _: &'a str,
+        ) -> crate::adapter::Reply<'a, (), crate::runner::NotSent> {
             Box::pin(async { Ok(()) })
         }
         fn interrupt(&self, _: bool) -> crate::adapter::Reply<'_, crate::runner::InterruptOutcome> {

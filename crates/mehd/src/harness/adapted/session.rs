@@ -2,7 +2,6 @@ use super::{
     checks,
     door::Door,
     limits,
-    probe::MOST,
     protocol::{self as wire, Can, Ended, Said},
     who::{self, is_who_pays},
 };
@@ -240,18 +239,6 @@ impl State {
                     offer: None,
                 })
             }
-            Said::Withdraws { question } => {
-                let its = self.questions.iter().find(|(_, its)| **its == question);
-                let Some(id) = its.map(|(id, _)| *id) else {
-                    return Ok(vec![]);
-                };
-                self.questions.remove(&id);
-                event(EventKind::QuestionWithdrawn {
-                    id,
-                    question: String::new(),
-                    dismissed: false,
-                })
-            }
             Said::Named { title } if self.can.names_threads => vec![Output::Title(title)],
             Said::Session { session } => {
                 self.session = checks::session(session)?;
@@ -373,6 +360,7 @@ pub type MayGoOn = Box<dyn Fn() -> Work<()> + Send + Sync>;
 pub struct Session {
     peer: Peer,
     state: Arc<Mutex<State>>,
+    has_skills: bool,
     paid: Paid,
 }
 
@@ -405,7 +393,13 @@ impl Session {
             may_go_on,
         );
         tokio::spawn(listens);
-        Ok((Self { peer, state, paid }, receiver))
+        let its = Self {
+            peer,
+            state,
+            has_skills: started.has_skills,
+            paid,
+        };
+        Ok((its, receiver))
     }
 
     async fn is_still_paid_by_its_profile(&self) -> Result<(), NotSent> {
@@ -433,7 +427,7 @@ impl Session {
         let unheard = |state: &mut State| state.unheard.push(message.to_owned());
         unheard(&mut self.state.lock().unwrap());
         let taken = self.peer.request(method, asked).await.map_err(not_sent);
-        if taken.is_err() {
+        if taken.as_ref().is_err_and(|why| *why != NotSent::Unsure) {
             self.state.lock().unwrap().settles(message);
         }
         taken.map(drop)
@@ -553,15 +547,14 @@ impl LiveAgent for Adapted {
     }
 
     fn skills(&self) -> Option<ItsSkills> {
-        let has_skills = self.session.state.lock().unwrap().can.has_skills;
         let peer = self.session.peer.clone();
-        has_skills.then(|| -> ItsSkills {
+        self.session.has_skills.then(|| -> ItsSkills {
             Box::pin(async move {
                 let answer = peer.request(wire::SKILLS, json!({})).await;
                 let answer = answer.map_err(|error| error.to_string())?;
                 let its: wire::Skills =
                     serde_json::from_value(answer).map_err(|error| error.to_string())?;
-                Ok(its.skills.into_iter().take(MOST).collect())
+                checks::skills(its.skills)
             })
         })
     }
@@ -582,30 +575,30 @@ impl LiveAgent for Adapted {
         self.asks(wire::STOP_TASK, params(&wire::StopTask { task }))
     }
 
-    fn answer<'a>(&'a self, question: QuestionId, answer: &'a str) -> Reply<'a, ()> {
+    fn answer<'a>(&'a self, question: QuestionId, answer: &'a str) -> Reply<'a, (), NotSent> {
         Box::pin(async move {
             let state = &self.session.state;
             let message = question.to_string();
             let its = {
                 let mut state = state.lock().unwrap();
-                let its = state.questions.remove(&question);
-                let its = its.ok_or("that question was already answered or withdrawn")?;
+                let Some(its) = state.questions.remove(&question) else {
+                    let gone = "that question was already answered or withdrawn";
+                    return Err(NotSent::Refused(gone.to_owned()));
+                };
                 state.answered.push(message.clone());
                 its
             };
             let asked = params(&wire::Answer {
                 message: message.clone(),
-                question: its.clone(),
+                question: its,
                 answer: answer.to_owned(),
             });
             let taken = self.session.peer.request(wire::ANSWER, asked).await;
-            if let Err(RpcError::Refused(..)) = &taken {
-                let mut state = state.lock().unwrap();
-                if state.read_the_answer(&message) && state.in_turn {
-                    state.questions.insert(question, its);
-                }
+            let taken = taken.map(drop).map_err(not_sent);
+            if taken.as_ref().is_err_and(|why| *why != NotSent::Unsure) {
+                state.lock().unwrap().read_the_answer(&message);
             }
-            taken.map(drop).map_err(|error| error.to_string())
+            taken
         })
     }
 

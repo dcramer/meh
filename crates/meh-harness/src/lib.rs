@@ -393,7 +393,7 @@ pub trait LiveAgent: Send + Sync {
     fn interrupt(&self) -> Reply<'_, ()>;
     fn close(&self) -> Reply<'_, ()>;
     fn stop_task<'a>(&'a self, task: &'a str) -> Reply<'a, ()>;
-    fn answer<'a>(&'a self, question: QuestionId, answer: &'a str) -> Reply<'a, ()>;
+    fn answer<'a>(&'a self, question: QuestionId, answer: &'a str) -> Reply<'a, (), NotSent>;
     fn skills(&self) -> Option<ItsSkills>;
     fn may_begin_what_it_hasnt_read(&self) -> bool;
     fn can_rest(&self) -> bool;

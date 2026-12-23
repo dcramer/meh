@@ -223,7 +223,7 @@ impl Actor {
         }
         let told = self.told_in(&handover);
         let mut local = self.next_local();
-        let mut change = self.its_answers_are_heard();
+        let mut change = Change::default();
         let withdrawn = self.withdrawn(&mut local, &handover, &told);
         change.events.extend(withdrawn);
         change.events.extend(delivered(&told));
@@ -261,8 +261,8 @@ impl Actor {
         }
         self.happened(Change {
             items: vec![ItemChange::ComeBack {
+                is_doubtful: !may_be_in_a_session(&handover),
                 handover,
-                is_doubtful: false,
             }],
             local: Some(local),
             ..Change::default()
@@ -278,12 +278,13 @@ impl Actor {
         let interrupt = local.interrupt.as_ref();
         let may_be_cut_off = |it: &String| interrupt.is_some_and(|its| its.may_have_cut_off(it));
         let heard = heard.into_iter().filter(|it| !may_be_cut_off(it));
-        let mut change = self.its_answers_are_heard();
-        change.items.extend(heard.map(ItemChange::Sure));
-        change
+        Change {
+            items: heard.map(ItemChange::Sure).collect(),
+            ..Change::default()
+        }
     }
 
-    fn its_answers_are_heard(&self) -> Change {
+    pub(super) fn its_answers_are_heard(&self) -> Change {
         let handed = self.handed.iter();
         let answers = handed.filter(|handover| !may_be_in_a_session(handover));
         Change {

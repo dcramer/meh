@@ -82,7 +82,6 @@ impl Serves {
             says_when_blocked: its.says_when_blocked,
             runs_in_the_background: true,
             moves_to_background: true,
-            has_skills: self.agent.skills().is_some(),
         }
     }
 
@@ -194,7 +193,7 @@ impl Serves {
                 let question: QuestionId = its.question.parse().unwrap();
                 self.hands_over(its.question, its.message);
                 let answered = self.agent.answer(question, &its.answer).await;
-                answered.map(|()| json!({})).map_err(failed)
+                answered.map(|()| json!({})).map_err(not_sent)
             }
             _ => panic!("nothing serves {method}"),
         }
@@ -276,13 +275,6 @@ fn event_said(event: EventKind) -> Said {
             pick,
             blocks,
         }),
-        EventKind::QuestionWithdrawn {
-            id,
-            dismissed: false,
-            ..
-        } => Said::Withdraws {
-            question: id.to_string(),
-        },
         only_meh_says_this => panic!("the protocol has no {only_meh_says_this:?}"),
     }
 }
@@ -385,6 +377,7 @@ pub async fn serve(native: Native, pipe: DuplexStream, mut ends: watch::Receiver
     let started = wire::Started {
         session: serves.agent.session(),
         can: serves.can(serves.agent.capabilities()),
+        has_skills: serves.agent.skills().is_some(),
         who: None,
     };
     answers(&first["id"], Ok(shown(started)));

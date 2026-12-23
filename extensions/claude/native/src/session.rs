@@ -743,8 +743,12 @@ impl LiveAgent for Claude {
         })
     }
 
-    fn answer<'a>(&'a self, _: QuestionId, _: &'a str) -> Reply<'a, ()> {
-        Box::pin(async { Err("Claude isn't waiting for an answer".to_owned()) })
+    fn answer<'a>(&'a self, _: QuestionId, _: &'a str) -> Reply<'a, (), NotSent> {
+        Box::pin(async {
+            Err(NotSent::Refused(
+                "Claude isn't waiting for an answer".to_owned(),
+            ))
+        })
     }
 
     fn can_rest(&self) -> bool {

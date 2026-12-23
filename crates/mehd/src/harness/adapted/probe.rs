@@ -1,4 +1,4 @@
-use super::{limits, protocol as wire, who};
+use super::{checks, limits, protocol as wire, who};
 use crate::{
     adapter::{Asks, Known},
     now_ms,
@@ -18,7 +18,6 @@ use std::{
 use tokio::io::{AsyncRead, AsyncWrite};
 
 const LARGEST: u64 = 16 * 1024 * 1024;
-pub const MOST: usize = 5_000;
 const SHORTEST_SESSION: usize = 16;
 const WITHIN: Duration = Duration::from_secs(60);
 
@@ -87,14 +86,17 @@ impl Probe {
 
     pub async fn limits(&self) -> Result<Option<Vec<Reading>>, String> {
         let its: wire::Left = self.asks(wire::LIMITS, &serde_json::json!({})).await?;
-        let odd = |why| format!("{}'s adapter {why}", self.adapter.name);
         let read = its.limits.map(|its| limits::read(its, now_ms()));
-        read.transpose().map_err(odd)
+        read.transpose().map_err(|why| self.odd(&why))
+    }
+
+    fn odd(&self, why: &str) -> String {
+        format!("{}'s adapter {why}", self.adapter.name)
     }
 
     pub async fn models(&self) -> Result<Vec<Model>, String> {
         let its: wire::Models = self.asks(wire::MODELS, &serde_json::json!({})).await?;
-        Ok(its.models.into_iter().take(MOST).collect())
+        checks::models(its.models).map_err(|why| self.odd(&why))
     }
 
     pub async fn skills(&self, folder: &Path, skills: &[PathBuf]) -> Result<Vec<Skill>, String> {
@@ -103,7 +105,7 @@ impl Probe {
             skills: skills.to_owned(),
         };
         let its: wire::Skills = self.asks(wire::SKILLS, &asked).await?;
-        Ok(its.skills.into_iter().take(MOST).collect())
+        checks::skills(its.skills).map_err(|why| self.odd(&why))
     }
 
     pub async fn answer_once(&self, text: &str, choice: wire::Choice) -> Result<String, String> {

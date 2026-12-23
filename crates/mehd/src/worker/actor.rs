@@ -254,7 +254,7 @@ impl Actor {
             if self.summary.question == Some(question) {
                 self.native = Some(question);
                 self.outlived = false;
-            } else {
+            } else if !session.in_flight.contains(&question.to_string()) {
                 deliver_answer = self.what_it_was_told(question).map(|told| (question, told));
             }
         }
@@ -325,12 +325,13 @@ impl Actor {
         let Some(rec) = self.reconcile.take() else {
             return;
         };
-        let mut missing = vec![];
-        for handover in &self.handed {
-            if !rec.in_flight.contains(handover) && !rec.sent.contains(handover) {
-                missing.push(handover.clone());
-            }
-        }
+        let is_missing = |handover: &&String| {
+            items::may_be_in_a_session(handover)
+                && !rec.in_flight.contains(handover)
+                && !rec.sent.contains(handover)
+        };
+        let handed = self.handed.iter().filter(|_| self.process.is_running());
+        let missing: Vec<_> = handed.filter(is_missing).cloned().collect();
         if !missing.is_empty() {
             let mut local = self.next_local();
             let mut items = vec![];
@@ -350,16 +351,8 @@ impl Actor {
                 ..Change::default()
             });
         }
-        if let Some((question, answer)) = rec.deliver_answer
-            && let Some(session) = self.process.session()
-            && let Err(error) = session.answer(question, &answer).await
-        {
-            tracing::warn!(
-                "gen_ai.conversation.id" = %self.thread,
-                question = %question,
-                "exception.message" = %error,
-                "couldn't pass a saved answer to the agent"
-            );
+        if let Some((question, answer)) = rec.deliver_answer {
+            self.passes_on_the_answer(question, &answer).await;
         }
         self.look_soon(false);
     }
@@ -1281,12 +1274,7 @@ impl Actor {
                         error,
                     } => self.send_failed(handover, is_steer, error),
                     DurableOutput::AnswerFailed { question, error } => {
-                        tracing::warn!(
-                            "gen_ai.conversation.id" = %self.thread,
-                            question = %question,
-                            "exception.message" = %error,
-                            "couldn't pass an answer to the agent"
-                        );
+                        self.refused_an_answer(question, &error);
                     }
                 }
                 if let Some((run_id, seq)) = self.pending_ack.take() {
@@ -1419,6 +1407,7 @@ impl Actor {
             EventKind::TurnFinished { end, usage, .. } => {
                 let goes_on = self.goes_on_after(end, &mut local, &mut change);
                 change.and(self.is_sure(&mut local));
+                change.and(self.its_answers_are_heard());
                 change.and(self.leaves_a_session_that_heard_nothing(&mut local));
                 local.counted.add(usage);
                 let went_well = *end == TurnEnd::Finished;

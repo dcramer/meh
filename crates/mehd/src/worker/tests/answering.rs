@@ -235,6 +235,40 @@ async fn an_agent_that_holds_its_turn_for_a_question_hears_at_once_that_its_dism
 }
 
 #[tokio::test]
+async fn an_answer_comes_as_a_message_only_if_the_agent_surely_didnt_take_it() {
+    for (why, comes_again) in [
+        (NotSent::Refused("it had moved on".into()), true),
+        (NotSent::Unsure, false),
+    ] {
+        let mut bench = Bench::new();
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        let question = QuestionId::made_at(302);
+        bench.fake.say(EventKind::Asked {
+            id: question,
+            question: "Ship it?".into(),
+            choices: vec!["Yes".into()],
+            pick: None,
+            blocks: true,
+            offer: None,
+        });
+        bench
+            .until(|kind| matches!(kind, EventKind::Asked { .. }))
+            .await;
+        bench.fake.0.lock().unwrap().wont_answer = Some(why);
+        bench.person_answers(thread, question, "Yes").await.unwrap();
+        bench.finish().await;
+        if comes_again {
+            bench.started().await;
+        }
+        bench.is_settled().await;
+        let heard = bench.fake.heard();
+        let told = heard.iter().filter(|heard| heard.contains("Yes"));
+        assert_eq!(told.count(), 1 + usize::from(comes_again), "{heard:?}");
+    }
+}
+
+#[tokio::test]
 async fn a_dismissed_offer_is_neither_a_yes_nor_a_no() {
     let mut bench = Bench::new();
     let (thread, question) = offered(&mut bench).await;

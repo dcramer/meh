@@ -3,6 +3,7 @@ use super::{
     handing::Going,
     words::{dismissed, withdrawn},
 };
+use crate::runner::NotSent;
 use crate::store::{
     Change, Local,
     inbox::{Body, Id, Item, ItemChange, NewItem},
@@ -209,30 +210,49 @@ impl Actor {
         mut change: Change,
     ) -> Result<()> {
         change.items.push(ItemChange::Hand {
-            ids: vec![id.clone()],
+            ids: vec![id],
             handover: question.to_string(),
         });
         self.commit(change)?;
+        self.passes_on_the_answer(question, answer).await;
+        Ok(())
+    }
+
+    pub(super) async fn passes_on_the_answer(&mut self, question: QuestionId, answer: &str) {
         let Some(session) = self.process.session() else {
-            return Ok(());
+            return;
         };
         let answered = session.answer(question, answer).await;
         self.native = None;
-        if let Err(error) = answered {
-            tracing::warn!(
+        match answered {
+            Ok(()) => {}
+            Err(NotSent::Unsure) => tracing::warn!(
                 "gen_ai.conversation.id" = %self.thread,
-                "exception.message" = %error,
-                "an agent didn't take an answer"
-            );
-            self.happened(Change {
-                items: vec![ItemChange::TheseComeBack {
-                    ids: vec![id],
-                    is_doubtful: false,
-                }],
-                ..Change::default()
-            });
+                question = %question,
+                "an agent didn't say if it got an answer"
+            ),
+            Err(error) => self.refused_an_answer(question, &error.to_string()),
         }
-        Ok(())
+    }
+
+    pub(super) fn refused_an_answer(&mut self, question: QuestionId, why: &str) {
+        tracing::warn!(
+            "gen_ai.conversation.id" = %self.thread,
+            question = %question,
+            "exception.message" = why,
+            "an agent didn't take an answer"
+        );
+        let handover = question.to_string();
+        if !self.handed.contains(&handover) {
+            return;
+        }
+        self.happened(Change {
+            items: vec![ItemChange::ComeBack {
+                handover,
+                is_doubtful: false,
+            }],
+            ..Change::default()
+        });
     }
 
     pub(super) async fn dismiss(&mut self, question: QuestionId) -> Result<()> {

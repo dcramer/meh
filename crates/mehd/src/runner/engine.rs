@@ -1330,7 +1330,12 @@ impl Engine {
                         EphemeralOutput::Capabilities(caps),
                     );
                 }
-                Output::Event(event) => self.push_durable(&entry, DurableOutput::Event(event)),
+                Output::Event(event) => {
+                    if matches!(event, EventKind::TurnFinished { .. }) {
+                        self.drops_what_nobody_took(&entry);
+                    }
+                    self.push_durable(&entry, DurableOutput::Event(event));
+                }
                 Output::HasNoPlans(has_none) => {
                     self.push_durable(&entry, DurableOutput::HasNoPlans(has_none))
                 }
@@ -1385,6 +1390,18 @@ impl Engine {
         }
     }
 
+    fn drops_what_nobody_took(&self, entry: &SessionEntry) {
+        let answers: BTreeSet<String> = {
+            let state = entry.state.lock().unwrap();
+            let asked = state.pending_question.map(|question| question.to_string());
+            let told = state.in_flight.iter().filter(|its| is_an_answer(its));
+            told.cloned().chain(asked).collect()
+        };
+        for answer in answers {
+            self.push_durable(entry, DurableOutput::Dropped(answer));
+        }
+    }
+
     fn push_durable(&self, entry: &SessionEntry, output: DurableOutput) {
         let attached = self.attached.lock().unwrap();
         let mut state = entry.state.lock().unwrap();
@@ -1398,6 +1415,7 @@ impl Engine {
             DurableOutput::Event(EventKind::TurnFinished { .. }) => {
                 state.in_turn = false;
                 state.pending_question = None;
+                state.sent.retain(|its| !is_an_answer(its));
             }
             DurableOutput::Event(EventKind::Asked {
                 id, blocks: true, ..
@@ -1504,7 +1522,7 @@ impl Engine {
             let mut state = entry.state.lock().unwrap();
             let was_in_flight = remove_first(&mut state.in_flight, &handover);
             match &result {
-                Ok(()) => {
+                Ok(()) | Err(NotSent::Unsure) => {
                     if was_in_flight && !state.ended {
                         state.sent.push(handover.clone());
                     }
@@ -1537,36 +1555,38 @@ impl Engine {
         answer: &str,
     ) -> RunnerReply {
         let Some(entry) = self.sessions.lock().unwrap().get(run_id).cloned() else {
-            return RunnerReply::Error {
-                message: "that session isn't running".to_owned(),
+            return RunnerReply::SendResult {
+                result: Err(NotSent::Stopped),
             };
         };
-        let result = timeout(ANSWERS_WITHIN, entry.agent.answer(question, answer))
-            .await
-            .unwrap_or_else(|_| Err("the agent didn't say if it got this".to_owned()));
+        let handover = question.to_string();
+        entry.state.lock().unwrap().in_flight.push(handover.clone());
+        let taken = timeout(ANSWERS_WITHIN, entry.agent.answer(question, answer)).await;
+        let result = taken.unwrap_or(Err(NotSent::Unsure));
         let emit_failure = {
             let attached = self.attached.lock().unwrap();
             let mut state = entry.state.lock().unwrap();
+            let was_in_flight = remove_first(&mut state.in_flight, &handover);
+            state.pending_question.take_if(|its| *its == question);
             match &result {
                 Ok(()) => {
-                    if state.pending_question == Some(question) {
-                        state.pending_question = None;
-                    }
+                    state.sent.extend(was_in_flight.then_some(handover));
+                    None
+                }
+                Err(NotSent::Unsure) => {
+                    state.in_flight.extend(was_in_flight.then_some(handover));
                     None
                 }
                 Err(error) => {
                     let caller_gone = attached.as_ref().is_none_or(|link| link.id != conn_id);
-                    caller_gone.then(|| error.clone())
+                    (caller_gone && was_in_flight).then(|| error.to_string())
                 }
             }
         };
         if let Some(error) = emit_failure {
             self.push_durable(&entry, DurableOutput::AnswerFailed { question, error });
         }
-        match result {
-            Ok(()) => RunnerReply::Ok,
-            Err(message) => RunnerReply::Error { message },
-        }
+        RunnerReply::SendResult { result }
     }
 
     async fn move_to_background(&self, run_id: &str) -> RunnerReply {
@@ -1838,6 +1858,10 @@ impl Engine {
     }
 }
 
+fn is_an_answer(handover: &str) -> bool {
+    handover.parse::<QuestionId>().is_ok()
+}
+
 fn remove_first(items: &mut Vec<String>, target: &str) -> bool {
     if let Some(at) = items.iter().position(|item| item == target) {
         items.remove(at);
@@ -1851,7 +1875,10 @@ fn remove_first(items: &mut Vec<String>, target: &str) -> bool {
 mod tests {
     use super::*;
     use crate::adapter::{Reply, runs_nothing_in_the_background};
-    use meh_proto::{content::Block, event::ModelChoice};
+    use meh_proto::{
+        content::Block,
+        event::{ModelChoice, TurnEnd},
+    };
     use meh_testing::soon;
     use std::future::pending;
     use tokio::net::UnixStream;
@@ -1911,8 +1938,12 @@ mod tests {
                 _ => Box::pin(pending()),
             }
         }
-        fn answer<'a>(&'a self, _: QuestionId, _: &'a str) -> Reply<'a, ()> {
-            Box::pin(async { Ok(()) })
+        fn answer<'a>(&'a self, _: QuestionId, answer: &'a str) -> Reply<'a, (), NotSent> {
+            match answer {
+                "refused" => Box::pin(async { Err(NotSent::Refused("no".to_owned())) }),
+                "taken" => Box::pin(async { Ok(()) }),
+                _ => Box::pin(pending()),
+            }
         }
         fn move_to_background(&self) -> Reply<'_, bool> {
             meh_harness::moves_nothing_to_the_background()
@@ -2140,6 +2171,76 @@ mod tests {
             .unwrap()
             .says_may_go_on = false;
         assert_eq!(waits_for().await, Duration::ZERO, "an older mehd");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_answer_nobody_took_is_dropped_before_its_turn_is_over() {
+        let question = QuestionId::made_at(1);
+        for (answer, is_sent, is_in_flight, is_dropped) in [
+            (Some("taken"), true, false, false),
+            (Some("nobody says"), false, true, true),
+            (Some("refused"), false, false, false),
+            (None, false, false, true),
+        ] {
+            let bench = Bench::new();
+            let say = bench.runs("run", Agent::NeverAnswers);
+            let entry = bench.engine.sessions.lock().unwrap()["run"].clone();
+            let asked = EventKind::Asked {
+                id: question,
+                question: "Which?".into(),
+                choices: vec![],
+                pick: None,
+                blocks: true,
+                offer: None,
+            };
+            let now = |event| {
+                bench
+                    .engine
+                    .push_durable(&entry, DurableOutput::Event(event))
+            };
+            now(EventKind::TurnStarted);
+            now(asked);
+            if let Some(answer) = answer {
+                let reply = bench.engine.answer(1, "run", question, answer).await;
+                assert!(matches!(reply, RunnerReply::SendResult { .. }));
+                let state = entry.state.lock().unwrap();
+                let its = |is: bool| Vec::from_iter(is.then(|| question.to_string()));
+                assert_eq!(state.pending_question, None);
+                assert_eq!(state.sent, its(is_sent), "{answer}");
+                assert_eq!(state.in_flight, its(is_in_flight), "{answer}");
+            }
+            let tally = meh_proto::tally::Tally::default();
+            let ended = EventKind::turn_finished(TurnEnd::Finished, tally);
+            say.send(Output::Event(ended)).unwrap();
+            drop(say);
+            soon(entry.drained.notified()).await;
+            let state = entry.state.lock().unwrap();
+            let said: Vec<_> = state.unacked.iter().map(|its| &its.output).collect();
+            let dropped = DurableOutput::Dropped(question.to_string());
+            let at = |what: &dyn Fn(&DurableOutput) -> bool| said.iter().position(|its| what(its));
+            let over = |its: &DurableOutput| {
+                matches!(its, DurableOutput::Event(EventKind::TurnFinished { .. }))
+            };
+            let dropped = at(&|its| *its == dropped);
+            assert_eq!(dropped.is_some(), is_dropped, "{answer:?}: {said:?}");
+            assert!(dropped < at(&over), "{said:?}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_an_agent_may_have_got_mid_turn_is_known_after_a_restart() {
+        let bench = Bench::new();
+        let _say = bench.runs("run", Agent::NeverAnswers);
+        let steered = bench.engine.steer(1, "run", "h1".into(), vec![]).await;
+        let result = Err(NotSent::Unsure);
+        assert_eq!(steered, RunnerReply::SendResult { result });
+        let entry = bench.engine.sessions.lock().unwrap()["run"].clone();
+        let state = entry.state.lock().unwrap();
+        assert_eq!(
+            (&state.sent[..], &state.in_flight[..]),
+            (&["h1".to_owned()][..], &[][..])
+        );
+        assert!(state.unacked.is_empty());
     }
 
     #[tokio::test]

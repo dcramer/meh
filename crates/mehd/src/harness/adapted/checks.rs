@@ -1,7 +1,12 @@
 use super::protocol::{BackgroundSaid, Paused, Question, Used};
-use meh_proto::event::{BackgroundTask, WakeUp};
+use meh_proto::{
+    event::{BackgroundTask, WakeUp},
+    profile::Model,
+    skills::Skill,
+};
 
 const MOST_AT_ONCE: usize = 200;
+const MOST_LISTED: usize = 5_000;
 const LONGEST_NAME: usize = 200;
 const LONGEST_TEXT: usize = 10_000;
 const LONGEST_TAIL: usize = 64 * 1024;
@@ -28,10 +33,22 @@ fn fits(what: &str, text: &str) -> Checked<()> {
 }
 
 fn few<T>(what: &str, all: &[T]) -> Checked<()> {
-    match all.len() <= MOST_AT_ONCE {
+    at_most(MOST_AT_ONCE, what, all)
+}
+
+fn at_most<T>(most: usize, what: &str, all: &[T]) -> Checked<()> {
+    match all.len() <= most {
         true => Ok(()),
         false => Err(format!("named too many {what}")),
     }
+}
+
+pub fn skills(all: Vec<Skill>) -> Checked<Vec<Skill>> {
+    at_most(MOST_LISTED, "skills", &all).map(|()| all)
+}
+
+pub fn models(all: Vec<Model>) -> Checked<Vec<Model>> {
+    at_most(MOST_LISTED, "models", &all).map(|()| all)
 }
 
 pub fn session(its: String) -> Checked<String> {
@@ -143,5 +160,7 @@ mod tests {
             assert!(session(odd.to_owned()).is_err(), "{odd:?}");
         }
         assert!(wake_ups(vec![wake_up("w1"); MOST_AT_ONCE + 1]).is_err());
+        assert!(skills(vec![Skill::default(); MOST_LISTED]).is_ok());
+        assert!(skills(vec![Skill::default(); MOST_LISTED + 1]).is_err());
     }
 }

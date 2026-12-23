@@ -105,6 +105,7 @@ struct Script {
     has_no_plans: Vec<bool>,
     longest: Option<usize>,
     wont_steer: Option<NotSent>,
+    wont_answer: Option<NotSent>,
     while_steered: Option<Box<dyn FnOnce() + Send>>,
     sessions_made: usize,
     run_id: String,
@@ -541,7 +542,7 @@ impl RunnerSession for FakeSession {
         self.hear("stop_task", &[Block::text(task)]);
         Box::pin(async { Ok(()) })
     }
-    fn answer<'a>(&'a self, question: QuestionId, answer: &'a str) -> Reply<'a, ()> {
+    fn answer<'a>(&'a self, question: QuestionId, answer: &'a str) -> Reply<'a, (), NotSent> {
         let content = [Block::text(answer)];
         self.hear("answer", &content);
         let read = Read {
@@ -552,7 +553,8 @@ impl RunnerSession for FakeSession {
         let mut script = self.0.lock().unwrap();
         let session = script.sessions.entry(read.session.clone()).or_default();
         session.saved.push(read);
-        Box::pin(async { Ok(()) })
+        let wont_answer = script.wont_answer.clone();
+        Box::pin(async { wont_answer.map_or(Ok(()), Err) })
     }
 }
 

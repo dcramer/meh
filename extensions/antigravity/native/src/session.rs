@@ -704,8 +704,9 @@ impl LiveAgent for Antigravity {
         meh_harness::runs_nothing_in_the_background()
     }
 
-    fn answer<'a>(&'a self, _: QuestionId, _: &'a str) -> Reply<'a, ()> {
-        Box::pin(async { Err("that question was already answered or withdrawn".to_owned()) })
+    fn answer<'a>(&'a self, _: QuestionId, _: &'a str) -> Reply<'a, (), NotSent> {
+        let gone = "that question was already answered or withdrawn".to_owned();
+        Box::pin(async { Err(NotSent::Refused(gone)) })
     }
 
     fn move_to_background(&self) -> Reply<'_, bool> {
