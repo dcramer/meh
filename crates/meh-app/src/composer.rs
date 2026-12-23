@@ -188,7 +188,9 @@ impl Shell {
         let fewest_rows = if matches!(self.at, At::New(_)) { 3 } else { 1 };
         self.composer.field.update(cx, |field, cx| {
             field.set_auto_grow(fewest_rows, MOST_ROWS, cx);
+            let end = draft.len();
             field.set_value(lists::content(draft.clone()), window, cx);
+            field.set_selected_range(end..end, cx);
         });
         self.composer.shown = draft;
         self.follow_draft(window, cx);
