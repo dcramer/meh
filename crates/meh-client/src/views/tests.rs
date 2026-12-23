@@ -640,6 +640,7 @@ async fn each_outcome_of_a_click_says_what_happened() {
         thread: None,
         says: None,
         but: Some("my-app is there, but your threads don't go there".into()),
+        nothing: false,
     };
     let refused = Did::Refused {
         why: "it's merged already".into(),

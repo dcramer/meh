@@ -153,6 +153,7 @@ async fn in_mehs(
             thread: None,
             says: shown.toast,
             but: None,
+            nothing: false,
         },
         Err(error @ (GatewayError::CutOff(_) | GatewayError::TooSlow(_))) => Did::MayHaveWorked {
             why: error.to_string(),
@@ -221,10 +222,12 @@ async fn in_an_extensions(
         ran => ran?,
     };
     let said = std::mem::take(&mut *said.lock().unwrap());
+    let nothing = said.is_empty();
     let done = |thread| Did::Done {
         thread,
         says: None,
         but: None,
+        nothing,
     };
     let did = gateway.with(|core| {
         if !given.may_be_clicked(&core.view(), of) {
@@ -339,9 +342,9 @@ async fn in_its_settings(
 fn told(extension: ExtensionId, does: &str, did: &Did) -> String {
     let does: String = does.chars().take(LONGEST_NAME).collect();
     let how = match did {
+        Did::Done { nothing: true, .. } | Did::Refused { .. } | Did::Changed => "which did nothing",
         Did::Done { but: None, .. } => "which worked",
         Did::Done { .. } => "which worked in part",
-        Did::Refused { .. } | Did::Changed => "which did nothing",
         Did::MayHaveWorked { .. } => "which may have worked",
     };
     format!("clicked {does} in the settings of {extension}, {how}")

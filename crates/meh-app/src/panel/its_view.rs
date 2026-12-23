@@ -17,7 +17,7 @@ use meh_client::{
 };
 use meh_link::api::{
     exports::SetExport,
-    views::{Clicked, Inside, LookAtPage, LookAtSettings, Looked, PageOf, Saw, SettingsIn},
+    views::{Clicked, Did, Inside, LookAtPage, LookAtSettings, Looked, PageOf, Saw, SettingsIn},
 };
 use meh_proto::{
     extension::{ExtensionId, ours_in},
@@ -361,6 +361,7 @@ impl ItsView {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Went {
     Done,
+    DidNothing,
     MayHaveWorked,
     Not,
 }
@@ -368,10 +369,17 @@ enum Went {
 impl Went {
     fn of(ended: &Ended<Clicked>) -> Self {
         match ended {
+            Ok(clicked) if matches!(clicked.did, Did::Done { nothing: true, .. }) => {
+                Self::DidNothing
+            }
             Ok(_) => Self::Done,
             Err(why) if why.may_have_arrived => Self::MayHaveWorked,
             Err(_) => Self::Not,
         }
+    }
+
+    fn may_have_changed_something(self) -> bool {
+        matches!(self, Self::Done | Self::MayHaveWorked)
     }
 }
 
@@ -390,7 +398,7 @@ impl Chose {
     }
 
     fn may_have_moved_threads(&self) -> bool {
-        self.went != Went::Not && (self.in_general || self.is_elsewhere())
+        self.went.may_have_changed_something() && (self.in_general || self.is_elsewhere())
     }
 
     fn ended_them(&self) -> bool {
@@ -607,14 +615,17 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let its = &mut self.fields.its_view;
-        if went != Went::Done {
+        if matches!(went, Went::Not | Went::MayHaveWorked) {
             its.has_ended();
         }
-        if went != Went::Not {
+        if went.may_have_changed_something() {
             its.leaves_the_new_one();
+        }
+        if went != Went::Not {
             self.fields.in_view.clear();
         }
-        self.draw_its_view(!has_come, cx);
+        let is_still_making_one = went == Went::DidNothing && its.before_a_new_one.is_some();
+        self.draw_its_view(!has_come || is_still_making_one, cx);
         self.fields.its_view.is_outdated_until_drawn();
         self.its_view_changed(window, cx);
     }
@@ -1026,6 +1037,7 @@ mod tests {
             (chose(Went::MayHaveWorked, false, None), true, false),
             (chose(Went::MayHaveWorked, true, None), true, false),
             (chose(Went::Not, true, None), false, false),
+            (chose(Went::DidNothing, true, Some("b")), false, false),
         ] {
             let what = (its.went, its.in_general, &its.now);
             assert_eq!(its.may_have_moved_threads(), moved, "{what:?}");

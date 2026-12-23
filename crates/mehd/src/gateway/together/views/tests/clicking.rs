@@ -23,6 +23,7 @@ const DOES: &str = "panel(thread) {
         async starts(thread) { await thread.start({ title: \"New\", text: \"Go\", keep: 7 }); },
         async chooses(thread) { await thread.keep({ n: 2 }); await thread.choose({ all: true }); },
         async reads(thread) { await thread.read(\"a\"); await thread.send(\"Read it\"); },
+        looks() {},
         async breaks(thread) { await thread.keep({ n: 3 }); throw new Error(\"No luck\"); },
         async clears(thread) { await thread.keep({ n: 5 }); await thread.keep(undefined); },
         async if_yes(thread) {
@@ -145,6 +146,8 @@ async fn all_of_a_click_happens_or_nothing() {
     let phone = desk.phone;
     let why = refused(desk.clicks(phone, &desk.click("chooses", 1)).await);
     assert!(why.contains("in the desktop app"), "{why}");
+    let looked = desk.clicks(phone, &desk.click("looks", 5)).await;
+    assert_eq!(looked.unwrap().did, Did::DID_NOTHING);
     let why = refused(desk.clicks(phone, &desk.click("breaks", 2)).await);
     assert!(why.contains("No luck"), "{why}");
     let why = refused(desk.clicks(phone, &desk.click("empty", 3)).await);

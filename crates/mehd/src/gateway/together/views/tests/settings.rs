@@ -24,6 +24,7 @@ const CODE: &str = "import { extension, ui } from \"meh\";
         settings_actions: {
             makes: post,
             async then_breaks(its) { await post(its); throw new Error(\"No luck\"); },
+            looks() {},
             async hides_it(its) { await post(its).catch(() => {}); },
             picks,
             ends: (its) => its.send_threads_to(null),
@@ -107,6 +108,9 @@ async fn a_click_says_what_the_service_did_and_so_does_the_log() {
     acme.says(NEW, 400, None, json!({}));
     let refused = office.does("makes", "").await;
     assert!(matches!(refused, Did::Refused { .. }), "{refused:?}");
+    assert_eq!(office.does("hides_it", "").await, Did::DID_NOTHING);
+    assert!(last().ends_with("hides_it in the settings of own:acme, which did nothing"));
+    assert_eq!(office.does("looks", "").await, Did::DID_NOTHING);
     acme.says(NEW, 502, None, json!({}));
     let lost = office.click("makes", "");
     for asked in [&lost, &lost, &office.click("hides_it", "")] {
@@ -114,7 +118,7 @@ async fn a_click_says_what_the_service_did_and_so_does_the_log() {
         assert!(matches!(did, Did::MayHaveWorked { .. }), "{did:?}");
     }
     assert!(last().ends_with("hides_it in the settings of own:acme, which may have worked"));
-    assert_eq!(acme.wrote().len(), 4, "each asked once");
+    assert_eq!(acme.wrote().len(), 5, "each asked once");
 }
 
 #[tokio::test(flavor = "multi_thread")]

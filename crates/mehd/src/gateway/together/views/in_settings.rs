@@ -176,11 +176,13 @@ impl InSettings {
         match (so_far.may_have.clone(), ran) {
             (Some(why), _) => Did::MayHaveWorked { why },
             (None, _) if !so_far.has_done_one && !is_still() => Did::Changed,
-            (None, Ok(())) => Did::DONE,
+            (None, Ok(())) if so_far.has_done_one => Did::DONE,
+            (None, Ok(())) => Did::DID_NOTHING,
             (None, Err(why)) if so_far.has_done_one => Did::Done {
                 thread: None,
                 says: None,
                 but: Some(why),
+                nothing: false,
             },
             (None, Err(why)) => Did::Refused { why },
         }

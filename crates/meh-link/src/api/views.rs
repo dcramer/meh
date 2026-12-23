@@ -309,6 +309,8 @@ pub enum Did {
         says: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         but: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        nothing: bool,
     },
     Refused {
         why: String,
@@ -324,6 +326,14 @@ impl Did {
         thread: None,
         says: None,
         but: None,
+        nothing: false,
+    };
+
+    pub const DID_NOTHING: Self = Self::Done {
+        thread: None,
+        says: None,
+        but: None,
+        nothing: true,
     };
 }
 
@@ -474,6 +484,7 @@ mod tests {
             });
             for did in [
                 Did::DONE,
+                Did::DID_NOTHING,
                 Did::Changed,
                 Did::MayHaveWorked { why: "Lost".into() },
             ] {
