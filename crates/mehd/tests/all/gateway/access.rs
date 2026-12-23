@@ -120,7 +120,7 @@ async fn a_phone_reads_starts_and_answers_threads() {
     let remote = remote().await;
     drop(remote.ready().await);
     let phone = phone(&remote.net, &remote.app).await;
-    let mut news = phone.follow(FollowNews {}).await.unwrap();
+    let mut news = phone.follow(FollowNews::OURS).await.unwrap();
     news.next().await.unwrap();
     let start = StartThread {
         id: ThreadId::made_at(1),

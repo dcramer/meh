@@ -36,6 +36,7 @@ pub mod todos;
 pub mod tools;
 pub mod updates;
 pub mod usage;
+pub mod views;
 pub mod work;
 
 pub use agents::{AgentFailure, AgentVersion, AgentsThere, NextAgent, OwnSignIn};
@@ -137,6 +138,12 @@ pub struct Index {
     pub icons: BTreeMap<String, Icon>,
     #[serde(default)]
     pub drawings: BTreeMap<String, String>,
+    #[serde(
+        default,
+        deserialize_with = "views::if_there",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub views: Option<Vec<views::Place>>,
     #[serde(default)]
     pub models: agents::Models,
     #[serde(
@@ -431,9 +438,11 @@ impl Index {
                 state,
                 questions,
                 may_answer,
+                views,
             } => {
                 self.questions = questions;
                 self.may_answer = may_answer;
+                self.views = views;
                 self.state = *state;
                 let devices = &self.state.devices;
                 self.workers.retain(|id, _| devices.contains_key(id));
@@ -559,6 +568,12 @@ pub enum News {
         questions: Vec<members::Question>,
         #[serde(default)]
         may_answer: BTreeSet<DeviceId>,
+        #[serde(
+            default,
+            deserialize_with = "views::if_there",
+            skip_serializing_if = "Option::is_none"
+        )]
+        views: Option<Vec<views::Place>>,
     },
     Thread {
         thread: ThreadId,

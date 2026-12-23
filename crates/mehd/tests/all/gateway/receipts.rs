@@ -6,7 +6,7 @@ use tokio::task::JoinSet;
 async fn signs_in(paired: &Paired, folder: &Path) {
     let key = DeviceKey::load_or_create(&folder.join("device.key")).unwrap();
     let client = Client::new(paired.clone(), key).unwrap();
-    client.ask(GetIndex {}).await.unwrap();
+    client.ask(GetIndex::OURS).await.unwrap();
 }
 
 async fn joined(net: &Net, folder: &Path) -> Paired {
@@ -59,7 +59,7 @@ async fn a_device_that_showed_a_receipt_always_has_to() {
     let paired = app.paired().clone();
     let without = || async {
         let client = Client::new(paired.clone(), app.key().clone()).unwrap();
-        client.ask(GetIndex {}).await
+        client.ask(GetIndex::OURS).await
     };
     assert!(app.key().file().is_none());
     for _ in 0..3 {

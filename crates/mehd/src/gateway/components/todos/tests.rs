@@ -372,6 +372,7 @@ impl Home {
             state: Box::new(index.state),
             questions: about.iter().map(ask).collect(),
             may_answer: index.may_answer,
+            views: index.views,
         })
     }
 

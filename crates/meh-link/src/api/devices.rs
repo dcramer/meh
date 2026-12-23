@@ -27,12 +27,30 @@ const MOST_PROBLEMS: usize = 50;
 const LONGEST_PROBLEM: usize = 4 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GetIndex {}
+pub struct GetIndex {
+    #[serde(default)]
+    pub asks_for_views: bool,
+}
+
+impl GetIndex {
+    pub const OURS: Self = Self {
+        asks_for_views: true,
+    };
+}
 
 endpoint!(GetIndex: GET "/v2/index" (), Member => Index);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FollowNews {}
+pub struct FollowNews {
+    #[serde(default)]
+    pub asks_for_views: bool,
+}
+
+impl FollowNews {
+    pub const OURS: Self = Self {
+        asks_for_views: true,
+    };
+}
 
 endpoint!(FollowNews: GET "/v2/news" (), Read => Live<News>);
 

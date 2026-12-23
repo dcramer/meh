@@ -184,7 +184,7 @@ impl Way {
             let mut moves = 0;
             loop {
                 let client = self.client()?;
-                match client.ask(GetIndex {}).await {
+                match client.ask(GetIndex::OURS).await {
                     Ok(index) => return Ok((client, index)),
                     Err(ClientError::Moved(to)) if moves < 3 => {
                         self.paired = self.paired.with(&to);
@@ -274,7 +274,7 @@ impl Reach {
     }
 
     pub async fn news(&self) -> Result<Stream<News>> {
-        self.told(self.client.follow(FollowNews {}).await)
+        self.told(self.client.follow(FollowNews::OURS).await)
     }
 
     pub async fn change<E: Endpoint<Answer = ()> + Clone>(&self, asked: E) -> Result<()> {

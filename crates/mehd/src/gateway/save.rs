@@ -775,6 +775,7 @@ impl Core {
         self.index.show(News::State {
             questions: members::questions(&state),
             may_answer: members::may_answer(&state),
+            views: Some(state.views(&self.index.drawings)),
             state,
         });
     }

@@ -21,7 +21,7 @@ async fn an_app_pairs_and_signs_in() {
         .unwrap();
     assert_eq!(paired.addresses, std::slice::from_ref(&net.address));
     let app = Client::new(paired, key).unwrap();
-    let index = app.ask(GetIndex {}).await.unwrap();
+    let index = app.ask(GetIndex::OURS).await.unwrap();
     assert!(index.state.devices.contains_key(&app.paired().device));
 }
 
@@ -64,7 +64,7 @@ async fn a_new_app_finds_the_gateway_and_an_app_lets_it_in_with_its_code() {
         .wait_for(|heard| *heard == Some(true))
         .await
         .unwrap();
-    let waiting = app.ask(GetIndex {}).await.unwrap().waiting;
+    let waiting = app.ask(GetIndex::OURS).await.unwrap().waiting;
     let waiting: Vec<_> = waiting.iter().map(|it| (it.device, &it.name[..])).collect();
     assert_eq!(waiting, [(device, "desktop")]);
 
@@ -73,7 +73,7 @@ async fn a_new_app_finds_the_gateway_and_an_app_lets_it_in_with_its_code() {
     app.ask(TypeCode { code, device }).await.unwrap();
     let (paired, _) = joins.await.unwrap().unwrap();
     assert_eq!(paired.gateway, seen.gateway);
-    let index = app.ask(GetIndex {}).await.unwrap();
+    let index = app.ask(GetIndex::OURS).await.unwrap();
     assert_eq!(index.waiting, []);
     assert!(index.state.devices.contains_key(&paired.device));
 }

@@ -468,7 +468,6 @@ fn whats_newer_and_wants_more_is_judged_by_release_and_contents() {
             packages: [(mark, had)].into(),
             offered: vec![],
             shipped: vec![],
-            in_the_app: vec![],
             newest_commands: BTreeMap::new(),
         };
         let settings = shared::State {
@@ -649,6 +648,7 @@ async fn a_device_that_doesnt_know_what_one_is_made_for_hears_that_its_off_but_t
     let as_one_that = Links {
         knows_extensions: 1,
         knows_mixed_choices: false,
+        asks_for_views: false,
         ..Links::OURS
     };
     worker.comes_back_as(gateway, as_one_that);
@@ -658,7 +658,7 @@ async fn a_device_that_doesnt_know_what_one_is_made_for_hears_that_its_off_but_t
     assert!(gateway.index().state.has_on(TOY), "it's on for the others");
     let from_before: Links = serde_json::from_value(json!({"asks_for_tools": true})).unwrap();
     assert_eq!(from_before, as_one_that);
-    let path = "/link/orders?asks_for_tools=true&knows_extensions=10&knows_mixed_choices=true";
+    let path = "/link/orders?asks_for_tools=true&knows_extensions=10&knows_mixed_choices=true&asks_for_views=true";
     assert_eq!(Links::OURS.path(), path);
 }
 

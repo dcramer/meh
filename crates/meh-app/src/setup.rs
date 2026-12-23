@@ -1005,7 +1005,11 @@ impl Shell {
             if !is_leaving {
                 return Ok((paired, None));
             }
-            let index = async { Client::new(paired.clone(), its_key)?.ask(GetIndex {}).await };
+            let index = async {
+                Client::new(paired.clone(), its_key)?
+                    .ask(GetIndex::OURS)
+                    .await
+            };
             let index: Index = index
                 .await
                 .map_err(|error: ClientError| error.to_string())?;

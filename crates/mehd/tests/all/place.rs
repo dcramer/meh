@@ -112,7 +112,7 @@ pub struct Place {
 }
 
 pub async fn once_its_up(client: &Client) -> Index {
-    let looks = async || client.ask(GetIndex {}).await;
+    let looks = async || client.ask(GetIndex::OURS).await;
     let is_up = |index: &Index| index.workers.values().next().is_some_and(|its| its.online);
     let found = meh_testing::until(looks, |index| index.as_ref().is_ok_and(is_up));
     found.await.unwrap()
@@ -262,12 +262,12 @@ impl Place {
     }
 
     pub async fn index(&self) -> Index {
-        self.person().ask(GetIndex {}).await.unwrap()
+        self.person().ask(GetIndex::OURS).await.unwrap()
     }
 
     #[track_caller]
     pub fn until_index(&self, is_wanted: impl Fn(&Index) -> bool) -> impl Future<Output = Index> {
-        let looks = async || self.person().ask(GetIndex {}).await;
+        let looks = async || self.person().ask(GetIndex::OURS).await;
         let found = meh_testing::until(looks, move |index| index.as_ref().is_ok_and(&is_wanted));
         async { found.await.unwrap() }
     }

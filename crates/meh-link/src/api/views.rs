@@ -1,0 +1,437 @@
+use super::endpoint::endpoint;
+use crate::{build::hex, shared::State};
+use meh_proto::{
+    extension::{API, ExtensionId, Kept, Ours, Page, ours_in},
+    id::{ClickId, ProjectId, ThreadId},
+    readable::in_an_app,
+    ui::{Tab, View},
+};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
+use std::collections::BTreeMap;
+
+const LONG: usize = 1024 * 1024;
+const FIRST: [&str; 2] = ["changes", "files"];
+const SHORT: usize = 16;
+
+pub fn mark_of(what: &impl Serialize) -> String {
+    let said = json!(what).to_string();
+    let mut mark = hex(Sha256::new().chain_update(said));
+    mark.truncate(SHORT);
+    mark
+}
+
+fn that_is_there<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(from).map(Some)
+}
+
+pub(super) fn if_there<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Vec<Place>>, D::Error> {
+    in_an_app::those_known(from).map(Some)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Inside {
+    Thread,
+    Project,
+    Account,
+    Settings,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Place {
+    pub extension: String,
+    #[serde(rename = "in")]
+    pub inside: Inside,
+    pub name: String,
+    #[serde(default)]
+    pub icon: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
+    pub from: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opens: Vec<String>,
+}
+
+impl State {
+    fn answers_in(&self, id: &str, kept: &Kept, inside: Inside) -> String {
+        let its = id.parse::<ExtensionId>().ok();
+        let sign_in = its.and_then(|id| self.drawn_for(id));
+        let to = its.and_then(|id| self.destinations.get(&id));
+        let to = to.map(|to| (to.since_ms, &to.label, &to.value));
+        let it = (id, &kept.installation, kept.on_since_ms, &kept.mark);
+        match inside {
+            Inside::Thread | Inside::Project => mark_of(&it),
+            Inside::Account => mark_of(&(it, sign_in)),
+            Inside::Settings => mark_of(&(it, sign_in, to)),
+        }
+    }
+
+    pub fn views(&self, drawings: &BTreeMap<String, String>) -> Vec<Place> {
+        let on = self.extensions.iter().filter(|(id, _)| self.has_on(id));
+        let known = on.filter_map(|(id, kept)| {
+            let ours = ours_in(&kept.manifest).ok();
+            Some((id, kept, ours.filter(|ours| ours.api <= API)?))
+        });
+        let mut known: Vec<_> = known.collect();
+        known.sort_by_key(|(id, ..)| FIRST.iter().position(|it| it == id).unwrap_or(FIRST.len()));
+        let places = known.iter().flat_map(|(id, kept, ours)| {
+            let itself = (
+                self.extension_name(id),
+                kept.icon().unwrap_or_default().to_owned(),
+            );
+            let all = places_of(ours, itself).into_iter();
+            all.map(|(inside, name, icon)| Place {
+                extension: (*id).clone(),
+                inside,
+                picture: drawings.get(&icon).cloned(),
+                name,
+                icon,
+                from: self.answers_in(id, kept, inside),
+                opens: match inside {
+                    Inside::Thread => ours.opens.iter().cloned().collect(),
+                    _ => vec![],
+                },
+            })
+        });
+        places.collect()
+    }
+}
+
+type Named = (String, String);
+
+fn places_of(ours: &Ours, itself: Named) -> Vec<(Inside, String, String)> {
+    let page = |page: &Page| (page.name.clone(), page.icon.clone());
+    let panel = ours.panel.as_ref();
+    let all = [
+        (
+            Inside::Thread,
+            panel.map(|its| (its.name.clone(), its.icon.clone())),
+        ),
+        (Inside::Project, ours.page_of_a_project().map(page)),
+        (Inside::Account, ours.page_of_its_account().map(page)),
+        (Inside::Settings, ours.settings.then_some(itself)),
+    ];
+    let there = all.into_iter();
+    let there = there.filter_map(|(inside, named)| named.map(|(name, icon)| (inside, name, icon)));
+    there.collect()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct GetPanels {
+    pub thread: ThreadId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<String>,
+}
+
+endpoint!(GetPanels: GET "/v2/threads/{thread}/tabs" (thread), Read => Panels);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Panels {
+    #[serde(deserialize_with = "in_an_app::those_known")]
+    pub tabs: Vec<Tab>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_away: bool,
+    pub as_of: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct LookAtPanel {
+    pub thread: ThreadId,
+    pub panel: String,
+    #[serde(
+        default,
+        deserialize_with = "that_is_there",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub at: Option<Value>,
+}
+
+endpoint!(
+    LookAtPanel: POST "/v2/threads/{thread}/panels/{panel}/look" (thread, panel), Read => Looked {
+        const MOST: usize = LONG;
+    }
+);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "in", rename_all = "snake_case")]
+pub enum PageOf {
+    Project { project: ProjectId },
+    Account,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct LookAtPage {
+    pub extension: String,
+    pub of: PageOf,
+    #[serde(
+        default,
+        deserialize_with = "that_is_there",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub at: Option<Value>,
+}
+
+endpoint!(
+    LookAtPage: POST "/v2/extensions/{extension}/page/look" (extension), Read => Looked {
+        const MOST: usize = LONG;
+    }
+);
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct LookAtSettings {
+    pub extension: ExtensionId,
+    #[serde(
+        default,
+        deserialize_with = "that_is_there",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub at: Option<Value>,
+}
+
+endpoint!(
+    LookAtSettings: POST "/v2/extensions/{extension}/settings/look" (extension), Admin => Looked {
+        const MOST: usize = LONG;
+    }
+);
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Looked {
+    #[serde(flatten)]
+    pub is: Saw,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub up: Option<Value>,
+    pub from: String,
+    pub as_of: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Saw {
+    View(Box<View>),
+    Failed(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClickInPanel {
+    pub thread: ThreadId,
+    pub panel: String,
+    pub click: ClickId,
+    pub from: String,
+    pub action: Value,
+    #[serde(
+        default,
+        deserialize_with = "that_is_there",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub at: Option<Value>,
+}
+
+endpoint!(
+    ClickInPanel: POST "/v2/threads/{thread}/panels/{panel}/click" (thread, panel), Operate => Clicked {
+        const MOST: usize = LONG;
+    }
+);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SettingsIn {
+    General,
+    #[default]
+    Its,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClickInSettings {
+    pub extension: ExtensionId,
+    #[serde(default, rename = "in")]
+    pub inside: SettingsIn,
+    pub click: ClickId,
+    pub from: String,
+    pub action: Value,
+    #[serde(
+        default,
+        deserialize_with = "that_is_there",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub at: Option<Value>,
+}
+
+endpoint!(
+    ClickInSettings: POST "/v2/extensions/{extension}/settings/click" (extension), Admin => Clicked {
+        const MOST: usize = LONG;
+    }
+);
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Clicked {
+    #[serde(flatten)]
+    pub did: Did,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub now: Option<Looked>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "did", rename_all = "snake_case")]
+pub enum Did {
+    Done {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<ThreadId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        says: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        but: Option<String>,
+    },
+    Refused {
+        why: String,
+    },
+    Changed,
+    MayHaveWorked {
+        why: String,
+    },
+}
+
+impl Did {
+    pub const DONE: Self = Self::Done {
+        thread: None,
+        says: None,
+        but: None,
+    };
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitForViews {
+    pub views: Vec<OnScreen>,
+}
+
+impl WaitForViews {
+    pub const MOST_AT_ONCE: usize = 16;
+}
+
+endpoint!(WaitForViews: POST "/v2/views/wait" (), Read => Vec<usize> {
+    const MOST: usize = LONG;
+});
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OnScreen {
+    #[serde(flatten)]
+    pub what: What,
+    pub as_of: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "what", rename_all = "snake_case")]
+pub enum What {
+    Panel(LookAtPanel),
+    Page(LookAtPage),
+    Panels(GetPanels),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meh_proto::extension::Package;
+
+    fn state(all: &[(&str, Value)]) -> State {
+        let mut state = State::default();
+        for (id, ours) in all {
+            let name = id.trim_start_matches("own:");
+            let manifest = json!({"name": name, "extensions": {"tools.meh": ours}});
+            let kept = Kept::without_files(&Package::new(manifest.to_string(), ""));
+            state.extensions.insert((*id).to_owned(), kept);
+        }
+        state
+    }
+
+    fn shown(state: &State) -> Vec<(String, Inside, String)> {
+        let all = state.views(&BTreeMap::new()).into_iter();
+        all.map(|it| (it.extension, it.inside, it.name)).collect()
+    }
+
+    #[test]
+    fn each_place_has_its_own_name_and_whats_off_or_too_new_has_none() {
+        let sentry = json!({
+            "api": 3, "name": "Sentry", "icon": "sentry", "settings": true,
+            "page": {"name": "Over time", "icon": "chart-line", "of": "account"},
+        });
+        let panel = |name| json!({"api": 1, "panel": {"name": name, "icon": "box"}});
+        let mut state = state(&[
+            ("files", panel("Files")),
+            ("changes", panel("Changes")),
+            (
+                "own:toy",
+                json!({"api": API + 1, "panel": {"name": "Toy", "icon": "box"}}),
+            ),
+            ("own:off", panel("Off")),
+            ("sentry", sentry),
+        ]);
+        state.extensions_off.insert("own:off".to_owned());
+        let place = |id: &str, inside, name: &str| (id.to_owned(), inside, name.to_owned());
+        let expected = [
+            place("changes", Inside::Thread, "Changes"),
+            place("files", Inside::Thread, "Files"),
+            place("sentry", Inside::Account, "Over time"),
+            place("sentry", Inside::Settings, "Sentry"),
+        ];
+        assert_eq!(shown(&state), expected);
+    }
+
+    #[test]
+    fn who_answers_is_another_one_after_an_update_and_a_new_installation() {
+        let mut state = state(&[(
+            "own:toy",
+            json!({"api": 1, "panel": {"name": "Toy", "icon": "box"}}),
+        )]);
+        let from = |state: &State| state.views(&BTreeMap::new())[0].from.clone();
+        let mut had = vec![from(&state)];
+        let changes: [fn(&mut Kept); 3] = [
+            |kept| kept.mark.push('2'),
+            |kept| kept.installation = Some("other".to_owned()),
+            |kept| kept.on_since_ms += 1,
+        ];
+        for change in changes {
+            change(state.extensions.get_mut("own:toy").unwrap());
+            let now = from(&state);
+            assert!(!had.contains(&now));
+            had.push(now);
+        }
+        assert_eq!(from(&state), had[3]);
+    }
+
+    #[test]
+    fn the_start_of_a_view_isnt_the_same_as_nothing() {
+        let extension = "sentry".parse().unwrap();
+        for at in [None, Some(Value::Null), Some(json!({"new": true}))] {
+            let asked = LookAtSettings { extension, at };
+            let read = serde_json::from_value::<LookAtSettings>(json!(asked));
+            assert_eq!(read.unwrap(), asked);
+        }
+    }
+
+    #[test]
+    fn an_answer_reads_as_it_was_said() {
+        for is in [
+            Saw::View(Box::new(View::nothing("Nothing", "Yet"))),
+            Saw::Failed("It broke".to_owned()),
+        ] {
+            let now = Some(Looked {
+                is,
+                up: Some(json!({"file": "src"})),
+                from: "a".into(),
+                as_of: "b".into(),
+            });
+            for did in [
+                Did::DONE,
+                Did::Changed,
+                Did::MayHaveWorked { why: "Lost".into() },
+            ] {
+                let now = now.clone();
+                let said = Clicked { did, now };
+                let read = serde_json::from_value::<Clicked>(json!(said));
+                assert_eq!(read.unwrap(), said);
+            }
+        }
+    }
+}

@@ -32,8 +32,8 @@ async fn who_reads_slowly_gets_everything_again_and_holds_up_nobody() {
     let worker = net.join("gpu-01", DeviceKind::Computer).await;
     let worker = worker.paired().device;
     let (link, _orders) = net.gateway.link(worker);
-    let mut slowly = slow.follow(FollowNews {}).await.unwrap();
-    let mut quickly = quick.follow(FollowNews {}).await.unwrap();
+    let mut slowly = slow.follow(FollowNews::OURS).await.unwrap();
+    let mut quickly = quick.follow(FollowNews::OURS).await.unwrap();
     let mut index = Index::default();
     index.apply(soon(quickly.next()).await.unwrap());
     let words = "a device says a lot ".repeat(100);
@@ -80,7 +80,7 @@ async fn nothing_that_changes_while_it_connects_is_missed() {
     let last = ProjectId::made_at(1000);
     let mut reading = vec![];
     while !changing.is_finished() && reading.len() < 20 {
-        let mut news = app.follow(FollowNews {}).await.unwrap();
+        let mut news = app.follow(FollowNews::OURS).await.unwrap();
         reading.push(tokio::spawn(async move {
             let mut index = Index::default();
             hears_of(&mut news, &mut index, last).await;
@@ -100,7 +100,7 @@ async fn a_device_thats_out_hears_no_more_and_isnt_let_in_again() {
     let net = Net::new().await;
     let app = net.join("laptop", DeviceKind::App).await;
     let id = app.paired().device;
-    let mut news = app.follow(FollowNews {}).await.unwrap();
+    let mut news = app.follow(FollowNews::OURS).await.unwrap();
     soon(news.next()).await.unwrap();
     change(&net.itself(), [Asks::RemoveDevice(id)]).await;
     named(&net, "a secret one").await;
@@ -111,9 +111,9 @@ async fn a_device_thats_out_hears_no_more_and_isnt_let_in_again() {
         }
     };
     soon(ends).await;
-    let refused = app.follow(FollowNews {}).await.map(drop).unwrap_err();
+    let refused = app.follow(FollowNews::OURS).await.map(drop).unwrap_err();
     assert!(matches!(refused, ClientError::Refused { .. }), "{refused}");
     let worker = net.join("gpu-01", DeviceKind::Computer).await;
-    let refused = worker.follow(FollowNews {}).await.map(drop).unwrap_err();
+    let refused = worker.follow(FollowNews::OURS).await.map(drop).unwrap_err();
     assert!(refused.to_string().contains("only a client"), "{refused}");
 }

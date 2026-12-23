@@ -162,10 +162,12 @@ impl World {
         let state = Box::new(self.index.state.clone());
         let questions = self.index.questions.clone();
         let may_answer = self.index.may_answer.clone();
+        let views = self.index.views.clone();
         self.broadcast(Told::News(News::State {
             state,
             questions,
             may_answer,
+            views,
         }));
         let keys = self.index.state.profiles.iter();
         let keys = keys.filter(|(_, its)| its.account.provider_key().is_some());

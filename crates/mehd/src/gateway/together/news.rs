@@ -4,6 +4,7 @@ mod tests;
 use super::devices;
 use crate::gateway::{
     Gateway, Result, View,
+    components::extensions,
     shared::{
         access::Caller,
         api::{Goes, Listener, Routes, Software},
@@ -50,8 +51,12 @@ impl Drop for OpenApp {
     }
 }
 
-pub async fn get_index(gateway: Gateway, caller: Caller, _: GetIndex) -> Result<Index> {
-    Ok(gateway.with(|core| index_for(&mut core.view(), &caller)))
+pub async fn get_index(gateway: Gateway, caller: Caller, asked: GetIndex) -> Result<Index> {
+    let mut index = gateway.with(|core| index_for(&mut core.view(), &caller));
+    if !asked.asks_for_views {
+        extensions::without_those_it_has(&mut index.state);
+    }
+    Ok(index)
 }
 
 fn index_for(view: &mut View, caller: &Caller) -> Index {
@@ -88,7 +93,7 @@ fn only_its_own(index: &Index, worker: DeviceId) -> Index {
 pub async fn follow_news(
     gateway: Gateway,
     caller: Caller,
-    _: FollowNews,
+    asked: FollowNews,
     listener: Listener<News>,
 ) -> Result<Goes> {
     let client = caller.device();
@@ -97,7 +102,7 @@ pub async fn follow_news(
         let _open = open;
         loop {
             let next = Instant::now() + BETWEEN_WHOLE_INDEXES;
-            if !tells(&gateway, client, &listener).await {
+            if !tells(&gateway, client, asked, &listener).await {
                 return;
             }
             tokio::select! {
@@ -108,17 +113,35 @@ pub async fn follow_news(
     }))
 }
 
-async fn tells(gateway: &Gateway, client: DeviceId, listener: &Listener<News>) -> bool {
+fn as_asked(mut news: News, asked: FollowNews) -> News {
+    let state = match &mut news {
+        News::All { index } => &mut index.state,
+        News::State { state, .. } => state,
+        _ => return news,
+    };
+    if !asked.asks_for_views {
+        extensions::without_those_it_has(state);
+    }
+    news
+}
+
+async fn tells(
+    gateway: &Gateway,
+    client: DeviceId,
+    asked: FollowNews,
+    listener: &Listener<News>,
+) -> bool {
     let (index, mut news) = gateway.with(|core| core.view().follow());
     let index = Box::new(index);
-    if !listener.hears(&News::All { index }).await {
+    let all = as_asked(News::All { index }, asked);
+    if !listener.hears(&all).await {
         return false;
     }
     loop {
         let heard = news.recv().await;
         match heard {
             Ok((to, _)) if to.is_some_and(|to| to != client) => {}
-            Ok((_, news)) if listener.hears(&news).await => {}
+            Ok((_, news)) if listener.hears(&as_asked(news.clone(), asked)).await => {}
             Ok(_) | Err(RecvError::Closed) => return false,
             Err(RecvError::Lagged(_)) => return true,
         }

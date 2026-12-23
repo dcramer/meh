@@ -396,7 +396,7 @@ async fn a_build_that_arrives_shows_on_the_gateway() {
     assert_eq!((group.own.is(), mac.update()), (arriving(0), None));
     part(&group.app, &darwin, 0).await.unwrap();
     assert_eq!(group.own.is(), arriving(50));
-    let index = group.app.ask(GetIndex {}).await.unwrap();
+    let index = group.app.ask(GetIndex::OURS).await.unwrap();
     let going = Underway {
         of: Of::Device {
             device: group.own.id,

@@ -302,7 +302,7 @@ impl Net {
 #[track_caller]
 fn linked(app: &Client, computers: &[&Computer]) -> impl Future<Output = Index> {
     let all = async || {
-        let index: Index = app.ask(GetIndex {}).await.map_err(|it| it.to_string())?;
+        let index: Index = app.ask(GetIndex::OURS).await.map_err(|it| it.to_string())?;
         let is_here = |id| index.workers.get(&id).is_some_and(|info| info.online);
         let away = computers.iter().find(|it| !is_here(it.device()));
         match away.map(|computer| computer.config().name) {
@@ -317,7 +317,7 @@ fn linked(app: &Client, computers: &[&Computer]) -> impl Future<Output = Index> 
 #[track_caller]
 fn only_host(app: &Client, gateway: DeviceId) -> impl Future<Output = Vec<DeviceId>> {
     let hosts = async || {
-        let index: Index = app.ask(GetIndex {}).await.unwrap();
+        let index: Index = app.ask(GetIndex::OURS).await.unwrap();
         let hosts = index.state.devices.into_iter();
         let hosts = hosts.filter(|(_, device)| device.gateway.is_some());
         hosts.map(|(id, _)| id).collect()
@@ -370,7 +370,7 @@ async fn another_computer_becomes_the_gateway() {
         BuildNumber::own().to_string(),
     ];
     assert_eq!(net.atlas.says_what_it_runs().await, own);
-    let install = old.ask(GetIndex {}).await.unwrap().state.install;
+    let install = old.ask(GetIndex::OURS).await.unwrap().state.install;
     assert!(install.is_some());
     let ports = [&there.addresses[0], &old.paired().addresses[0]];
     let wanted = ports.map(|address| Wanted::by_another_program(address));
@@ -417,7 +417,7 @@ async fn another_computer_becomes_the_gateway() {
     assert_eq!(net.gpu.code().await.len(), 6);
 
     let away = Client::new(old.paired().clone(), net.key.clone()).unwrap();
-    let told = away.ask(GetIndex {}).await.unwrap_err();
+    let told = away.ask(GetIndex::OURS).await.unwrap_err();
     let ClientError::Moved(to) = told else {
         panic!("{told}")
     };
@@ -429,7 +429,7 @@ async fn another_computer_becomes_the_gateway() {
     let third: Moved = new.ask(MoveGateway { to: laptop }).await.unwrap();
     let new = Client::new(new.paired().with(&third), net.key.clone()).unwrap();
     linked(&new, &[&net.atlas, &net.gpu, &net.laptop]).await;
-    let told = away.ask(GetIndex {}).await.unwrap_err();
+    let told = away.ask(GetIndex::OURS).await.unwrap_err();
     assert!(matches!(told, ClientError::Moved(to) if to.gateway == laptop));
 
     let back: Moved = new.ask(MoveGateway { to: atlas }).await.unwrap();
@@ -444,7 +444,7 @@ async fn another_computer_becomes_the_gateway() {
 
     only_host(&home, atlas).await;
 
-    let index: Index = away.ask(GetIndex {}).await.unwrap();
+    let index: Index = away.ask(GetIndex::OURS).await.unwrap();
     assert_eq!(index.state.projects[&id].name, "notes-cli");
     let audit = home.ask(GetLog::default()).await.unwrap();
     let audit = json!(audit).to_string();
@@ -561,7 +561,7 @@ async fn a_move_the_old_gateway_gives_up_on(puts: Puts) {
 
     net.gpu.run(&[]);
     let app = Client::new(net.app.paired().with(&there), net.key.clone()).unwrap();
-    let asks = async || app.ask(GetIndex {}).await.map(drop);
+    let asks = async || app.ask(GetIndex::OURS).await.map(drop);
     let refused = |answer: &Result<_, _>| matches!(answer, Err(ClientError::Refused { .. }));
     let refused = meh_testing::until(asks, refused).await.unwrap_err();
     let refused = refused.to_string();
@@ -680,7 +680,7 @@ impl Another {
     }
 
     async fn is_as_before(&self) {
-        let own = async || self.app.ask(GetIndex {}).await;
+        let own = async || self.app.ask(GetIndex::OURS).await;
         let index = meh_testing::until(own, Result::is_ok).await.unwrap();
         assert_eq!(index.state.projects[&self.project].name, "left behind");
         assert!(self.computer.keeps(STALE));
@@ -736,14 +736,14 @@ async fn everything_moves_to_another_gateway() {
     let name = "notes-cli".to_owned();
     change(&new, [Asks::Project { id, name }]).await;
     let stranger = Client::new(other.app.paired().clone(), DeviceKey::generate()).unwrap();
-    assert!(stranger.ask(GetIndex {}).await.is_err());
+    assert!(stranger.ask(GetIndex::OURS).await.is_err());
     let away = Client::new(old.paired().clone(), net.key.clone()).unwrap();
-    let told = away.ask(GetIndex {}).await.unwrap_err();
+    let told = away.ask(GetIndex::OURS).await.unwrap_err();
     assert!(
         matches!(&told, ClientError::Moved(to) if to.gateway == moved.gateway),
         "{told}"
     );
-    let forgotten = other.app.ask(GetIndex {}).await.unwrap_err();
+    let forgotten = other.app.ask(GetIndex::OURS).await.unwrap_err();
     assert!(
         matches!(
             forgotten,
@@ -787,7 +787,7 @@ async fn a_gateway_becomes_a_worker_of_another_and_brings_no_settings() {
     assert!(why.contains("already"), "{why}");
     assert_eq!(net.atlas.device(), before);
     assert!(net.atlas.keeps(HUSH));
-    net.app.ask(GetIndex {}).await.unwrap();
+    net.app.ask(GetIndex::OURS).await.unwrap();
 
     let Hidden(code) = other.app.ask(MakeCode::default()).await.unwrap().code;
     let its_own = net.app.paired().addresses.iter().cloned();

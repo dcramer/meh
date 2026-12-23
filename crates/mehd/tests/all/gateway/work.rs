@@ -17,12 +17,12 @@ async fn a_worker_only_runs_threads_and_sees_its_own() {
         &remote.client,
         &remote.net.join("gpu-02", DeviceKind::Computer).await,
     );
-    let own: Index = worker.ask(GetIndex {}).await.unwrap();
+    let own: Index = worker.ask(GetIndex::OURS).await.unwrap();
     assert!(own.threads.contains_key(&thread));
     assert_eq!(own.workers.keys().collect::<Vec<_>>(), [&remote.worker]);
-    let own: Index = other.ask(GetIndex {}).await.unwrap();
+    let own: Index = other.ask(GetIndex::OURS).await.unwrap();
     assert!(own.threads.is_empty() && own.workers.is_empty());
-    let all: Index = remote.app.ask(GetIndex {}).await.unwrap();
+    let all: Index = remote.app.ask(GetIndex::OURS).await.unwrap();
     assert!(all.threads.contains_key(&thread));
 
     let update = async |id| {

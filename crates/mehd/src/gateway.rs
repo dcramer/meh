@@ -226,7 +226,9 @@ impl Gateway {
             tx.commit().map_err(StoreError::from)?;
             (parts, known)
         };
+        let drawings = components::extensions::drawings();
         let mut index = Index {
+            views: Some(settings.state().views(&drawings)),
             state: settings.state().clone(),
             threads: store.threads()?,
             held_messages: store.read(components::threads::held_messages)?,
@@ -238,7 +240,7 @@ impl Gateway {
             updates: Some(BTreeMap::new()),
             questions: members::questions(settings.state()),
             may_answer: members::may_answer(settings.state()),
-            drawings: components::extensions::drawings(),
+            drawings,
             ..Index::default()
         };
         components::threads::join(&mut index);

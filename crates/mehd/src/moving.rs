@@ -208,7 +208,7 @@ async fn is_it_me(before: &Paired, own: DeviceId, key: &DeviceKey) -> bool {
     loop {
         let client = Client::new(before.clone(), key.clone());
         let answer = match &client {
-            Ok(client) => client.ask(GetIndex {}).await.map(drop),
+            Ok(client) => client.ask(GetIndex::OURS).await.map(drop),
             Err(error) => {
                 meh_telemetry::report!(error, "couldn't ask the gateway");
                 return false;
@@ -462,7 +462,7 @@ pub(crate) async fn answers(to: &Paired, key: &DeviceKey) -> bool {
         return false;
     };
     let asks = async {
-        while client.ask(GetIndex {}).await.is_err() {
+        while client.ask(GetIndex::OURS).await.is_err() {
             tokio::time::sleep(Duration::from_millis(300)).await;
         }
     };
@@ -478,7 +478,7 @@ async fn there_for_everybody(to: &Paired, key: &DeviceKey) {
         let this = index.state.devices.get(&to.device);
         this.is_some_and(|this| this.gateway.is_none())
     };
-    while !client.ask(GetIndex {}).await.is_ok_and(settled) {
+    while !client.ask(GetIndex::OURS).await.is_ok_and(settled) {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }

@@ -4052,6 +4052,7 @@ mod tests {
                 state: Box::new(state),
                 questions: vec![],
                 may_answer: Default::default(),
+                views: None,
             })
         };
         for share in [true, false] {

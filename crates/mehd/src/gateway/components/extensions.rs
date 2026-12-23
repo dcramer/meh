@@ -31,7 +31,6 @@ pub struct State {
     packages: BTreeMap<String, Package>,
     offered: Vec<Offer>,
     shipped: Vec<Offer>,
-    in_the_app: Vec<Offer>,
     newest_commands: BTreeMap<String, Version>,
 }
 
@@ -40,7 +39,6 @@ pub fn load(tx: &Tx, apps: &Apps) -> Result<State> {
         packages: store::packages(tx)?,
         offered: offers::all(),
         shipped: shipped::all(apps),
-        in_the_app: shipped::in_the_app(),
         newest_commands: BTreeMap::new(),
     })
 }
@@ -48,6 +46,11 @@ pub fn load(tx: &Tx, apps: &Apps) -> Result<State> {
 pub fn follow(view: &mut View) {
     updating::follow(view);
     newer_commands::follow(view);
+}
+
+pub fn without_those_it_has(state: &mut shared::State) {
+    let has = |id: &str| shipped::IN_OLDER_ONES.contains(&id);
+    state.extensions.retain(|id, _| !has(id));
 }
 
 pub fn without_newer(state: &mut shared::State, knows: u32) {

@@ -426,12 +426,12 @@ async fn an_agent_hears_that_other_devices_cant_be_seen_instead_of_that_nobody_i
 async fn what_the_gateway_says_comes_squeezed() {
     let net = Net::new().await;
     let app = net.join("laptop", DeviceKind::App).await;
-    let mut news = app.follow(FollowNews {}).await.unwrap();
+    let mut news = app.follow(FollowNews::OURS).await.unwrap();
     let list = news.next_message().await.unwrap();
     let (came, is) = (news.received() as usize, list.len());
     assert!(came * 3 < is * 2, "{came} bytes for {is}");
     let News::All { index } = news.read(&list).unwrap() else {
         panic!("the list comes first");
     };
-    assert_eq!(app.ask(GetIndex {}).await.unwrap().state, index.state);
+    assert_eq!(app.ask(GetIndex::OURS).await.unwrap().state, index.state);
 }

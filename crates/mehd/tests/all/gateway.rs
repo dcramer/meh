@@ -846,7 +846,7 @@ async fn remote_of(net: Net, clones: Option<String>) -> Remote {
 
 impl Remote {
     async fn ready(&self) -> (Stream<News>, Index) {
-        let mut news = self.app.follow(FollowNews {}).await.unwrap();
+        let mut news = self.app.follow(FollowNews::OURS).await.unwrap();
         let mut index = Index::default();
         let online = |index: &Index| index.workers.get(&self.worker).is_some_and(|w| w.online);
         until(&mut news, &mut index, online).await;
@@ -944,11 +944,11 @@ async fn an_app_is_known_by_its_version_and_when_it_was_last_open() {
     let laptop = net.join("laptop", DeviceKind::App).await;
     let worker = net.join("gpu-01", DeviceKind::Computer).await;
     let id = laptop.paired().device;
-    let mut news = desktop.follow(FollowNews {}).await.unwrap();
+    let mut news = desktop.follow(FollowNews::OURS).await.unwrap();
     let mut index = Index::default();
     until(&mut news, &mut index, |index| index.apps.len() == 1).await;
 
-    let first = laptop.follow(FollowNews {}).await.unwrap();
+    let first = laptop.follow(FollowNews::OURS).await.unwrap();
     let is_open = |index: &Index| index.apps.get(&id).is_some_and(|app| app.online);
     until(&mut news, &mut index, is_open).await;
     let own = meh_link::release::Version::own().to_string();
@@ -956,18 +956,18 @@ async fn an_app_is_known_by_its_version_and_when_it_was_last_open() {
     assert_eq!(index.apps[&id].system, std::env::consts::OS);
     let opened = index.apps[&id].seen_ms;
 
-    let again = laptop.follow(FollowNews {}).await.unwrap();
+    let again = laptop.follow(FollowNews::OURS).await.unwrap();
     let is_again = |index: &Index| index.apps[&id].seen_ms > opened;
     until(&mut news, &mut index, is_again).await;
     drop((first, again));
     until(&mut news, &mut index, |index| !is_open(index)).await;
     assert!(index.apps[&id].seen_ms > opened);
 
-    worker.ask(GetIndex {}).await.unwrap();
-    let now: Index = desktop.ask(GetIndex {}).await.unwrap();
+    worker.ask(GetIndex::OURS).await.unwrap();
+    let now: Index = desktop.ask(GetIndex::OURS).await.unwrap();
     assert!(!now.apps.contains_key(&worker.paired().device));
     change(&desktop, [Asks::RemoveDevice(id)]).await;
-    let now: Index = desktop.ask(GetIndex {}).await.unwrap();
+    let now: Index = desktop.ask(GetIndex::OURS).await.unwrap();
     assert!(!now.apps.contains_key(&id));
 
     let restarted = net.after_a_restart();
@@ -1056,7 +1056,7 @@ async fn threads_can_go_on_when_their_computer_joins_another_gateway() {
             Default::default(),
             |_| {},
         ));
-        let mut news = app.follow(FollowNews {}).await.unwrap();
+        let mut news = app.follow(FollowNews::OURS).await.unwrap();
         let mut index = Index::default();
         let is_back = |index: &Index| {
             let ready = index.workers.values();
@@ -1088,7 +1088,7 @@ async fn a_project_is_cloned_once_into_the_folder_you_chose() {
     let net = Net::new().await;
     let remote = net.repository().display().to_string();
     let r = remote_of(net, Some(remote)).await;
-    let mut news = r.app.follow(FollowNews {}).await.unwrap();
+    let mut news = r.app.follow(FollowNews::OURS).await.unwrap();
     let mut index = Index::default();
     let online = |index: &Index| index.workers.get(&r.worker).is_some_and(|w| w.online);
     until(&mut news, &mut index, online).await;
@@ -1158,7 +1158,7 @@ async fn clones_with_its_checkout_in(folder: &str, worked_there_since: bool) -> 
     let net = Net::new().await;
     let remote = net.repository().display().to_string();
     let r = remote_of(net, Some(remote.clone())).await;
-    let mut news = r.app.follow(FollowNews {}).await.unwrap();
+    let mut news = r.app.follow(FollowNews::OURS).await.unwrap();
     let mut index = Index::default();
     let online = |index: &Index| index.workers.get(&r.worker).is_some_and(|w| w.online);
     until(&mut news, &mut index, online).await;
@@ -1225,7 +1225,7 @@ async fn a_removed_computer_is_cut_off_at_once() {
     })
     .await;
     soon(async { while own.next().await.is_ok() {} }).await;
-    let refused = remote.client.ask(GetIndex {}).await.unwrap_err();
+    let refused = remote.client.ask(GetIndex::OURS).await.unwrap_err();
     assert!(
         matches!(
             refused,
@@ -1584,7 +1584,7 @@ async fn a_gateway_that_moves_is_found_again() {
         key,
     )
     .unwrap();
-    soon(client.ask(GetIndex {})).await.unwrap();
+    soon(client.ask(GetIndex::OURS)).await.unwrap();
     assert_eq!(client.addresses(), [new, nowhere]);
 }
 
@@ -1850,7 +1850,7 @@ async fn strangers_get_nothing() {
     assert!(again.is_err(), "a code works once");
 
     let thief = Client::new(paired.clone(), DeviceKey::generate()).unwrap();
-    let refused = thief.ask(GetIndex {}).await.unwrap_err();
+    let refused = thief.ask(GetIndex::OURS).await.unwrap_err();
     assert!(
         matches!(
             refused,
@@ -1867,7 +1867,7 @@ async fn strangers_get_nothing() {
     };
     let refused = Client::new(other, key)
         .unwrap()
-        .ask(GetIndex {})
+        .ask(GetIndex::OURS)
         .await
         .unwrap_err();
     assert!(
@@ -3070,7 +3070,7 @@ async fn a_device_thats_set_up_again_goes_on_with_its_threads() {
     .await;
     assert!(threads.iter().all(|id| index.threads[id].worker == new));
     assert_eq!(index.state.devices[&new].name, "gpu-01");
-    let out = remote.client.ask(GetIndex {}).await.unwrap_err();
+    let out = remote.client.ask(GetIndex::OURS).await.unwrap_err();
     let is_out = matches!(
         &out,
         ClientError::Refused {
@@ -3630,7 +3630,7 @@ async fn threads_come_to_a_new_gateway_with_their_project() {
 
     let (_new, app, client) = moved_to_a_new_gateway(&remote, "gpu-01").await;
     let link = link_to(&client, &remote.desk);
-    let mut news = app.follow(FollowNews {}).await.unwrap();
+    let mut news = app.follow(FollowNews::OURS).await.unwrap();
     let mut index = Index::default();
     let here = |index: &Index| {
         index.threads.contains_key(&thread) && index.state.projects.contains_key(&remote.project)
@@ -3649,7 +3649,7 @@ async fn threads_come_to_a_new_gateway_with_their_project() {
     assert!(gone(&index));
     let _link = link_to(&client, &remote.desk);
     until(&mut news, &mut index, online).await;
-    let index: Index = app.ask(GetIndex {}).await.unwrap();
+    let index: Index = app.ask(GetIndex::OURS).await.unwrap();
     assert!(gone(&index), "a removed project stays removed");
 }
 
@@ -3674,7 +3674,7 @@ async fn threads_join_the_project_a_new_gateway_has_for_the_same_repository() {
     }];
     change(&app, ops).await;
     let _link = link_to(&client, &remote.desk);
-    let mut news = app.follow(FollowNews {}).await.unwrap();
+    let mut news = app.follow(FollowNews::OURS).await.unwrap();
     let mut index = Index::default();
     let moved = |index: &Index| {
         let its = index.threads.get(&thread);
@@ -3692,7 +3692,7 @@ async fn an_app_that_only_looks_on_is_notified_too() {
     let remote = remote().await;
     let (mut news, _) = remote.ready().await;
     let looks_on = remote.net.join("desktop", DeviceKind::App).await;
-    let mut its = looks_on.follow(FollowNews {}).await.unwrap();
+    let mut its = looks_on.follow(FollowNews::OURS).await.unwrap();
     drop(news.next().await);
     drop(news);
     let thread = remote.start("one").await;
@@ -4112,7 +4112,7 @@ async fn a_device_where_someone_signs_in_keeps_its_agent() {
         app.ask(asked).await.unwrap()
     };
     let sign_in = async || {
-        let index = app.ask(GetIndex {}).await.unwrap();
+        let index = app.ask(GetIndex::OURS).await.unwrap();
         index.agent_sign_ins.get(&profile).cloned()
     };
     let is_let_go = || {

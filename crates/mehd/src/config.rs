@@ -173,7 +173,7 @@ impl Config {
         let Ok(client) = Client::new(there, key) else {
             return Ok(false);
         };
-        let asked = tokio::time::timeout(ANSWERS, client.ask(GetIndex {})).await;
+        let asked = tokio::time::timeout(ANSWERS, client.ask(GetIndex::OURS)).await;
         Ok(matches!(asked, Ok(Ok(_))))
     }
 
@@ -185,7 +185,7 @@ impl Config {
         let Ok(client) = Client::new((**paired).clone(), key) else {
             return Ok(true);
         };
-        let asked = tokio::time::timeout(ANSWERS, client.ask(GetIndex {})).await;
+        let asked = tokio::time::timeout(ANSWERS, client.ask(GetIndex::OURS)).await;
         Ok(match asked {
             Err(_) => true,
             Ok(Err(error)) => matches!(

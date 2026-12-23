@@ -7,6 +7,7 @@ use meh_link::{
         read_with,
         threads::{AsksAThread as _, PinThread},
         todos::{PutOff, Todo},
+        views::Place,
     },
     shared::State,
 };
@@ -133,6 +134,7 @@ struct Settings {
     state: State,
     questions: Vec<Question>,
     may_answer: BTreeSet<DeviceId>,
+    views: Option<Vec<Place>>,
     states: Option<States>,
 }
 
@@ -206,6 +208,7 @@ impl Real {
             index.state = settings.state;
             index.questions = settings.questions;
             index.may_answer = settings.may_answer;
+            index.views = settings.views;
             index.states = settings.states;
         }
         if let Some(notifications) = self.notifications.take() {
@@ -244,6 +247,7 @@ impl Real {
             state: index.state.clone(),
             questions: index.questions.clone(),
             may_answer: index.may_answer.clone(),
+            views: index.views.clone(),
             states: index.states.clone(),
         });
         let is_in = |device: &DeviceId| {
@@ -255,6 +259,9 @@ impl Real {
             its.is_some_and(|its| its.concerns.contains_key(&question.about))
         });
         index.may_answer.retain(|app| is_in(app).is_some());
+        if index.views.is_some() {
+            index.views = Some(state.views(&index.drawings));
+        }
         index.expect(state, at_ms);
         true
     }

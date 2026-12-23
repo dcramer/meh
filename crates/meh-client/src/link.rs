@@ -630,7 +630,9 @@ impl Link {
     }
 
     pub fn index(&self) -> Asked<Index> {
-        self.ask(GetIndex {})
+        self.ask(GetIndex {
+            asks_for_views: false,
+        })
     }
 
     pub fn follow_screens(&self, thread: ThreadId) -> Following<Vec<OnScreen>> {
@@ -808,7 +810,9 @@ async fn listen(
     patience: &mut Patience,
     absence: &mut Absence,
 ) -> ClientError {
-    let connecting = client.follow(FollowNews {});
+    let connecting = client.follow(FollowNews {
+        asks_for_views: false,
+    });
     let mut stream = match absence.during(connecting).await {
         Ok(stream) => stream,
         Err(error) => return error,

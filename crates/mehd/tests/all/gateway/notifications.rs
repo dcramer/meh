@@ -358,7 +358,7 @@ async fn a_question_nobody_could_hear_rings_once_an_app_connects() {
         .unread_when(|unread| unread.contains_key(&thread))
         .await;
 
-    let mut news = remote.app.follow(FollowNews {}).await.unwrap();
+    let mut news = remote.app.follow(FollowNews::OURS).await.unwrap();
     drop(news.next().await);
     remote.after_minutes(0);
     assert!(alerted(&mut news).await.contains("Which?"));
@@ -369,7 +369,7 @@ async fn a_phone_rings_once_you_left_your_computer() {
     let remote = remote().await;
     let (mut news, _) = remote.ready().await;
     let phone = remote.net.join("phone", DeviceKind::Phone).await;
-    let mut its = phone.follow(FollowNews {}).await.unwrap();
+    let mut its = phone.follow(FollowNews::OURS).await.unwrap();
     drop(its.next().await);
     remote.app.ask(SayHere {}).await.unwrap();
     let thread = remote.finished("one").await;

@@ -15,7 +15,7 @@ impl Repos {
         let net = Net::new().await;
         let remote = net.repository().display().to_string();
         let r = remote_of(net, Some(remote)).await;
-        let mut news = r.app.follow(FollowNews {}).await.unwrap();
+        let mut news = r.app.follow(FollowNews::OURS).await.unwrap();
         let mut index = Index::default();
         let online = |index: &Index| index.workers.get(&r.worker).is_some_and(|w| w.online);
         until(&mut news, &mut index, online).await;

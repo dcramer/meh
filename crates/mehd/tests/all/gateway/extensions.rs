@@ -1334,12 +1334,12 @@ async fn a_restart_deletes_nothing_before_it_knows_which_extensions_there_are() 
 async fn an_app_gets_an_extensions_mark_and_not_its_files() {
     let remote = remote().await;
     let its = package("1");
-    let mut news = remote.app.follow(FollowNews {}).await.unwrap();
+    let mut news = remote.app.follow(FollowNews::OURS).await.unwrap();
     let mut index = Index::default();
     change(&remote.app, [Asks::Extension(its.clone())]).await;
     let has_it = |index: &Index| index.state.extensions.contains_key(TOY);
     until(&mut news, &mut index, has_it).await;
-    for index in [index, remote.app.ask(GetIndex {}).await.unwrap()] {
+    for index in [index, remote.app.ask(GetIndex::OURS).await.unwrap()] {
         let kept = &index.state.extensions[TOY];
         assert_eq!((kept.package(), &kept.mark), (None, &its.mark()));
     }

@@ -1,5 +1,5 @@
 use crate::{desk::Desk, words::say};
-use meh_extensions::{Ask, Call, Extension, Thread, ThreadInList, ours, those_on};
+use meh_extensions::{Ask, Call, Extension, Thread, ThreadInList, those_on};
 use meh_link::api::threads_below;
 use meh_proto::{folder::Found, id::ThreadId, ui::View};
 use serde_json::{Value, json};
@@ -24,9 +24,8 @@ pub async fn all(desk: &Desk, thread: ThreadId) -> Vec<Arc<Extension>> {
         let load = |it: Result<Extension, String>| it.ok().map(Arc::new);
         let kept = state.extensions.iter();
         let kept = kept.filter_map(|(id, kept)| load(Extension::kept(id, &kept.package()?)));
-        let all = ours().iter().cloned().chain(kept);
         let tried = tried.and_then(|package| load(Extension::tried(&package)));
-        let mut all = those_on(all, &state, tried);
+        let mut all = those_on(kept, &state, tried);
         all.retain(|it| it.has_tab());
         all
     };

@@ -234,7 +234,7 @@ async fn it_answers_what_it_was_asked_before_it_stops() {
     let address = listening[0].to_string();
     let paired = client::pair(&address, &code, false, introduction);
     let app = Client::new(paired.await.unwrap().0, key).unwrap();
-    let mut news = app.follow(FollowNews {}).await.unwrap();
+    let mut news = app.follow(FollowNews::OURS).await.unwrap();
     news.next().await.unwrap();
     let device = gpu.id;
     let mut asked = tokio::spawn(async move { app.ask(CheckGateway { device }).await });

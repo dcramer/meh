@@ -1,8 +1,9 @@
 use super::offers::Offer;
 pub use crate::gateway::shared::sign_ins::App;
 use crate::gateway::shared::sign_ins::{BuiltIn, WithASecret};
-use meh_extensions::IN_THE_APP;
 use meh_proto::{extension::Kept, profile::Harness};
+
+pub(super) const IN_OLDER_ONES: [&str; 2] = ["changes", "files"];
 
 const PUT_IN: [&str; 6] = [
     "pi",
@@ -80,17 +81,12 @@ pub(super) fn all(apps: &Apps) -> Vec<Offer> {
 }
 
 fn put_in() -> impl Iterator<Item = &'static str> {
-    Harness::IN_MEH.into_iter().map(Harness::slug).chain(PUT_IN)
-}
-
-pub(super) fn in_the_app() -> Vec<Offer> {
-    IN_THE_APP
-        .map(|name| shipped(&Apps::default(), name))
-        .into()
+    let agents = Harness::IN_MEH.into_iter().map(Harness::slug);
+    agents.chain(IN_OLDER_ONES).chain(PUT_IN)
 }
 
 pub(super) fn comes_with_meh(name: &str) -> bool {
-    put_in().chain(IN_THE_APP).any(|its| its == name)
+    put_in().any(|its| its == name)
 }
 
 #[cfg(test)]
@@ -153,13 +149,6 @@ mod tests {
         let added = Harness::added("pi").unwrap();
         let expected = Harness::IN_MEH.into_iter().chain([added]).map(named);
         assert_eq!(agents, expected.collect::<Vec<_>>());
-    }
-
-    #[test]
-    fn whats_built_into_the_app_can_be_offered_again() {
-        let built_in = meh_extensions::ours().iter().map(|it| it.id.clone());
-        let offered = in_the_app().into_iter().map(|offer| offer.id);
-        assert_eq!(offered.collect::<Vec<_>>(), built_in.collect::<Vec<_>>());
     }
 
     #[test]

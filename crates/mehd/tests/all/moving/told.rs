@@ -41,13 +41,13 @@ async fn a_secret_is_only_in_the_gateways_database() {
     let sentry = Sentry::start().await;
     let mut net = Net::new().await;
     let app = net.app.clone();
-    let mut news = app.follow(FollowNews {}).await.unwrap();
+    let mut news = app.follow(FollowNews::OURS).await.unwrap();
     let to = ReportTo::Own(sentry.address.clone());
     let changes = [Change::Reports { to }, Change::FullReports { on: true }];
     change(&app, changes.map(Asks::Set)).await;
     let id = net.with_secret().await;
 
-    let index = app.ask(GetIndex {}).await.unwrap();
+    let index = app.ask(GetIndex::OURS).await.unwrap();
     let connector = *index.state.connectors.keys().next().unwrap();
     let sets = async |value: &str| {
         app.ask(SetConnectorKey {
@@ -83,7 +83,7 @@ async fn a_secret_is_only_in_the_gateways_database() {
         let device = computer.device();
         said += &json!(app.ask(GetReport { device }).await.unwrap()).to_string();
     }
-    said += &json!(app.ask(GetIndex {}).await.unwrap()).to_string();
+    said += &json!(app.ask(GetIndex::OURS).await.unwrap()).to_string();
     said += &json!(app.ask(GetLog::default()).await.unwrap()).to_string();
     assert!(said.contains("set TOKEN for docs"), "it says who set it");
     assert!(!said.contains(SECRET));

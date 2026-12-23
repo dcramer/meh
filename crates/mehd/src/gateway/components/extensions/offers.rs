@@ -125,8 +125,7 @@ pub(super) fn now(state: &State, settings: &shared::State, own: Version) -> Vec<
             package: state.packages.get(&kept.mark)?.clone(),
         })
     });
-    let removed = kept.chain(state.in_the_app.iter().cloned());
-    let removed = removed.filter(|offer| is_removed(&offer.id));
+    let removed = kept.filter(|offer| is_removed(&offer.id));
     for offer in removed {
         if !all.iter().any(|(its, _)| its.id == offer.id) {
             all.push((offer, Yours::Nothing));

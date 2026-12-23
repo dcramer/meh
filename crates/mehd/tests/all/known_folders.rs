@@ -140,7 +140,7 @@ impl Mac {
     }
 
     async fn has(&self) -> Vec<ProjectId> {
-        let index: meh_link::api::Index = self.client.ask(GetIndex {}).await.unwrap();
+        let index: meh_link::api::Index = self.client.ask(GetIndex::OURS).await.unwrap();
         index.workers[&self.worker]
             .projects
             .has
