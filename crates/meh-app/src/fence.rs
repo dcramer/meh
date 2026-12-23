@@ -40,7 +40,9 @@ fn builder(folder: Option<PathBuf>, context: &mut Option<WebContext>) -> WebView
 #[cfg(windows)]
 fn closed(builder: WebViewBuilder<'_>, port: u16) -> WebViewBuilder<'_> {
     use wry::WebViewBuilderExtWindows as _;
-    builder.with_additional_browser_args(browser_args(port))
+    builder
+        .with_additional_browser_args(browser_args(port))
+        .with_browser_accelerator_keys(false)
 }
 
 #[cfg(target_os = "linux")]
