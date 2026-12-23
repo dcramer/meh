@@ -54,7 +54,9 @@ Follow the steps in `docs/releasing.md`, with this in addition.
     later, so it's added then.
   - **At the end,** where to get meh and where to tell us that something's broken.
 
-  Show them to the person.
+- **Write a post too,** in the tone of the notes: the two or three things people would switch or update for, without hashtags or emoji.
+  It has at most 240 characters, counted with its link, `https://github.com/dcramer/meh/releases/tag/v<version>`. Keep it in no file.
+- Show the person the notes and the post together, before the tag.
 - `./dev test --clean` runs on the commit that gets the tag, with the notes in it. What lands later goes in the next version.
 
 **Build and sign**
@@ -86,6 +88,7 @@ Follow the steps in `docs/releasing.md`, with this in addition.
 - They publish it. From then on its files can't change any more.
 - Run `./dev release offer <folder>` right after, on `main`: `/install` and updates read the version from it. If it names a download that
   the site has no button for, put that back in the same commit.
+- Give the person the post again, ready to paste. They post it, never you.
 - Check the site once it deployed. Then ask about the iPhone app. The log of that run says if the testers have it, or if Apple reviews it
   first.
 
