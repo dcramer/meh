@@ -113,7 +113,7 @@ const start = (more = {}) => ({
   folder: join(folder, 'work/project'),
   keeps_in: join(folder, 'kept'),
   choice,
-  provider: { id: 'acme', name: 'Acme', word: 'a-word', apis: { chat_completions: address }, models: [{ id: 'acme/one', name: 'One', apis: ['chat_completions'], efforts: [], context: 200_000, sees_images: true }] },
+  provider: { id: 'acme', name: 'Acme', word: 'a-word', apis: { chat_completions: address }, models: [{ id: 'acme/one', name: 'One', apis: ['chat_completions'], efforts: [], context: 200_000, longest_answer: 64_000, sees_images: true }] },
   servers: [],
   skills: [],
   ...more,
@@ -161,6 +161,7 @@ test('a turn is said whole, and only what is in the repository is read', { skip:
   assert.deepEqual(adapter.said.findLast(({ method }) => method === 'used').params.usage, { input: 60, output: 10, cache_read: 40, cache_write: 0 });
   const { headers, said } = asked.at(-1);
   assert.equal(headers.authorization, 'Bearer a-word');
+  assert.equal(said.max_tokens, 64_000);
   assert.match(JSON.stringify(said), /IN THE REPOSITORY/);
   assert.doesNotMatch(JSON.stringify(said), /ABOVE THE REPOSITORY/);
   await adapter.close();

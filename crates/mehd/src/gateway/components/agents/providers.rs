@@ -411,6 +411,7 @@ pub fn details(view: &View, key: KeyId) -> Vec<OfferedModel> {
         apis: its.apis.clone(),
         efforts: its.efforts.clone(),
         context: its.context,
+        longest_answer: its.longest_answer,
         sees_images: its.sees_images,
         maker: its.maker.clone(),
     });

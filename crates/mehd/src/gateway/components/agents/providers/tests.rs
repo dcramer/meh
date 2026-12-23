@@ -50,6 +50,7 @@ fn listed(id: &str, name: &str, also: Value) -> Value {
         "id": id, "name": name, "description": "Good at it",
         "endpoints": ["/api/v1/chat/completions", "/api/v1/messages", "/api/v1/responses"],
         "supported_parameters": ["tools", "reasoning"],
+        "top_provider": {"max_completion_tokens": 128_000},
         "architecture": {"output_modalities": ["text"]},
         "reasoning": {"supported_efforts": ["high", "low"], "default_effort": "high"},
     });
@@ -314,9 +315,12 @@ async fn its_models_are_off_until_someone_turns_them_on_and_each_agent_gets_its_
     let told = gateway.with(|core| super::details(&core.view(), key));
     let told: Vec<_> = told
         .iter()
-        .map(|its| (&*its.id, its.efforts.len()))
+        .map(|its| (&*its.id, its.efforts.len(), its.longest_answer))
         .collect();
-    assert_eq!(told, [(all[0], 2), (all[1], 0)]);
+    assert_eq!(
+        told,
+        [(all[0], 2, Some(128_000)), (all[1], 0, Some(128_000))]
+    );
 }
 
 #[tokio::test]
@@ -551,7 +555,7 @@ async fn vercels_models_are_read_as_it_lists_them() {
     let one = |id: &str, also: Value| {
         let mut its = json!({
             "id": id, "name": "Claude Opus 5.6", "type": "language",
-            "created": 1_755_815_280, "released": 1_797_811_200, "context_window": 1_000_000,
+            "created": 1_755_815_280, "released": 1_797_811_200, "context_window": 1_000_000, "max_tokens": 128_000,
             "modalities": {"input": ["text", "image", "pdf"], "output": ["text"]},
             "supported_parameters": ["max_tokens", "tools"],
             "reasoning_options": [
@@ -586,6 +590,7 @@ async fn vercels_models_are_read_as_it_lists_them() {
         }),
         came_ms: Some(1_797_811_200_000),
         context: Some(1_000_000),
+        longest_answer: Some(128_000),
         sees_images: true,
         ..ListedModel::default()
     };
@@ -599,7 +604,7 @@ async fn opencodes_models_are_read_with_the_apis_each_one_has() {
     let one = |id: &str, canonical: &str, api: Value| {
         json!({
             "id": id, "name": id, "canonical_id": canonical, "type": "chat", "created": 1,
-            "release_date": "2026-10-07", "limit": {"context": 1_000_000},
+            "release_date": "2026-10-07", "limit": {"context": 1_000_000, "output": 64_000},
             "modalities": {"input": ["text", "image/png"], "output": ["text"]},
             "capabilities": {
                 "tools": {"supported": true},
@@ -629,6 +634,7 @@ async fn opencodes_models_are_read_with_the_apis_each_one_has() {
     let said = read.iter().map(|its| {
         assert!(its.sees_images && its.price.is_none());
         assert_eq!(its.came_ms, Some(1_791_331_200_000));
+        assert_eq!(its.longest_answer, Some(64_000));
         assert_eq!(its.default_effort.as_deref(), Some("max"));
         let apis: Vec<_> = its.apis.iter().copied().collect();
         (&*its.id, its.maker.as_deref(), apis, its.trains)

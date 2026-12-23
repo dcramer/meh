@@ -53,6 +53,10 @@ struct Said {
     #[serde(default)]
     context_window: Option<u64>,
     #[serde(default)]
+    max_tokens: Option<u64>,
+    #[serde(default)]
+    top_provider: Option<Serves>,
+    #[serde(default)]
     limit: Option<Limit>,
     #[serde(default, rename = "go")]
     terms: Option<Terms>,
@@ -117,6 +121,14 @@ struct ReasoningOption {
 struct Limit {
     #[serde(default)]
     context: Option<u64>,
+    #[serde(default)]
+    output: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct Serves {
+    #[serde(default)]
+    max_completion_tokens: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -280,6 +292,11 @@ impl Said {
             efforts,
             apis,
             price: self.pricing.and_then(|its| its.read()),
+            longest_answer: self
+                .max_tokens
+                .or(self.top_provider.and_then(|its| its.max_completion_tokens))
+                .or(self.limit.as_ref().and_then(|its| its.output))
+                .filter(|tokens| *tokens > 0),
             context: self
                 .context_length
                 .or(self.context_window)

@@ -975,6 +975,7 @@ mod tests {
             apis: BTreeSet::new(),
             efforts: vec![],
             context: None,
+            longest_answer: None,
             sees_images: false,
             maker: None,
         });

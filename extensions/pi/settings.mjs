@@ -25,6 +25,7 @@ const asPiWants = (model, api, address) => ({
   thinkingLevelMap: Object.fromEntries(EFFORTS.map((effort) => [effort, model.efforts.includes(effort) ? effort : null])),
   input: model.sees_images ? ['text', 'image'] : ['text'],
   ...(model.context ? { contextWindow: model.context } : {}),
+  ...(model.longest_answer ? { maxTokens: model.longest_answer } : {}),
   ...whatPiWouldGuess(model, api),
 });
 
