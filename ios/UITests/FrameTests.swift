@@ -99,7 +99,7 @@ final class FrameTests: PhoneTests {
     func testAPageThatGrowsUnderADraggedSliderIsntCut() {
         let phone = Phone(paired: true)
         phone.start("mocks")
-        let slider = phone.see(phone.app.webViews.sliders.firstMatch, "the slider")
+        let slider = phone.app.webViews.sliders.firstMatch
         phone.see(phone.app.webViews.buttons["Open Calculator on a phone"].firstMatch, "the page after it")
         phone.named("Conversation").swipeDown(velocity: .slow)
         phone.rests(slider, "the slider")
@@ -127,15 +127,16 @@ final class FrameTests: PhoneTests {
     }
 
     func testDraggingAPageScrollsTheConversationAndPutsTheKeyboardAway() {
-        let phone = thread(saying: "wide")
+        let phone = thread(saying: "long")
+        phone.send("wide")
         let grow = phone.see(phone.app.webViews.buttons["Grow"].firstMatch, "the page the agent made")
         grow.tap()
-        phone.see(phone.page(saying: "It grew"), "what the tap added")
+        let grew = phone.see(phone.page(saying: "It grew"), "what the tap added")
         phone.named("Message").tap()
         let keyboard = phone.keyboard
         phone.shown(keyboard, "the keyboard")
         phone.rests(keyboard, "the keyboard")
-        let from = phone.named("Conversation").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+        let from = phone.rests(grew, "the page, above the keyboard").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 150)))
         phone.gone(keyboard, "the keyboard, once the page is dragged")
         phone.rests(grow, "the page, without the keyboard")
