@@ -41,6 +41,21 @@ opt-level = 3
 [profile.dev.package.pulley-interpreter]
 opt-level = 3
 
+[profile.dev.package.backtrace]
+opt-level = 3
+
+[profile.dev.package.addr2line]
+opt-level = 3
+
+[profile.dev.package.gimli]
+opt-level = 3
+
+[profile.dev.package.object]
+opt-level = 3
+
+[profile.dev.package.memchr]
+opt-level = 3
+
 [profile.debug]
 debug = true
 

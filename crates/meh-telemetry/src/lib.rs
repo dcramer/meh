@@ -94,7 +94,7 @@ fn begin(
         let home = home.clone();
         move |log| Some(said_by(log, service, home.as_deref()))
     });
-    let starting = Starting::default();
+    let starting = Starting::new(is_on);
     let guard = sentry::init(starting.without_a_stack(options));
     starting.is_over();
     sentry::configure_scope(|scope| {
