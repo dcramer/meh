@@ -690,7 +690,7 @@ pub mod tests {
     #[test]
     fn what_a_gateway_kept_before_an_update_is_forgotten_with_the_rest() {
         let home = home();
-        let kept = before(&home, "0.1.0");
+        let kept = before(&home, "0.0.1");
         fs::create_dir_all(&kept).unwrap();
         let database = kept.join(GATEWAY);
         let keeps = |sql: &str| {
@@ -896,10 +896,10 @@ pub mod tests {
     #[test]
     fn once_an_update_settled_only_the_newest_copy_of_each_database_stays() {
         let home = home();
-        for (version, days) in [("0.1.0", 4), ("0.2.0", 3), ("0.3.0", 2)] {
+        for (version, days) in [("0.0.1", 4), ("0.0.2", 3), ("0.0.3", 2)] {
             keeps(&home, version, THREADS, days * DAY);
         }
-        for (version, days) in [("0.1.0", 4), ("0.2.0", 3)] {
+        for (version, days) in [("0.0.1", 4), ("0.0.2", 3)] {
             keeps(&home, version, GATEWAY, days * DAY);
             keeps(&home, version, SECRETS, days * DAY);
         }
@@ -912,8 +912,8 @@ pub mod tests {
 
         trial.pass(&home);
         let mut newest = [
-            "before-0.2.0/gateway.db".to_owned(),
-            "before-0.2.0/secrets.json".to_owned(),
+            "before-0.0.2/gateway.db".to_owned(),
+            "before-0.0.2/secrets.json".to_owned(),
             format!("before-{own}/threads.db"),
         ];
         newest.sort();
@@ -927,39 +927,39 @@ pub mod tests {
     fn stopping_before_older_copies_are_gone_only_delays_that() {
         let home = home();
         for name in [GATEWAY, SECRETS, THREADS] {
-            keeps(&home, "0.1.0", name, 3 * DAY);
-            keeps(&home, "0.2.0", name, 2 * DAY);
+            keeps(&home, "0.0.1", name, 3 * DAY);
+            keeps(&home, "0.0.2", name, 2 * DAY);
         }
         on_trial(&home);
         fs::remove_file(folder(&home).join(TRIAL)).unwrap();
-        fs::remove_file(before(&home, "0.1.0").join(SECRETS)).unwrap();
+        fs::remove_file(before(&home, "0.0.1").join(SECRETS)).unwrap();
         tidy(&home);
         let newest = ["gateway.db", "secrets.json", "threads.db"];
         assert_eq!(
             all_kept(&home),
-            newest.map(|name| format!("before-0.2.0/{name}"))
+            newest.map(|name| format!("before-0.0.2/{name}"))
         );
     }
 
     #[test]
     fn the_newest_copy_goes_after_a_week_whenever_its_folder_changed() {
         let home = home();
-        keeps(&home, "0.1.0", THREADS, 8 * DAY);
-        keeps(&home, "0.1.0", SECRETS, 8 * DAY);
-        keeps(&home, "0.2.0", GATEWAY, 6 * DAY);
+        keeps(&home, "0.0.1", THREADS, 8 * DAY);
+        keeps(&home, "0.0.1", SECRETS, 8 * DAY);
+        keeps(&home, "0.0.2", GATEWAY, 6 * DAY);
         tidy(&home);
-        assert_eq!(all_kept(&home), ["before-0.2.0/gateway.db"]);
+        assert_eq!(all_kept(&home), ["before-0.0.2/gateway.db"]);
     }
 
     #[test]
     fn neither_an_empty_copy_nor_one_from_the_future_pushes_out_another() {
         let home = home();
-        keeps(&home, "0.1.0", GATEWAY, 2 * DAY);
-        keeps(&home, "0.1.0", SECRETS, 2 * DAY);
-        fs::write(keeps(&home, "0.2.0", GATEWAY, DAY), "").unwrap();
-        keeps(&home, "0.2.0", SECRETS, DAY);
-        keeps(&home, "0.1.0", THREADS, 2 * DAY);
-        let later = keeps(&home, "0.2.0", THREADS, DAY);
+        keeps(&home, "0.0.1", GATEWAY, 2 * DAY);
+        keeps(&home, "0.0.1", SECRETS, 2 * DAY);
+        fs::write(keeps(&home, "0.0.2", GATEWAY, DAY), "").unwrap();
+        keeps(&home, "0.0.2", SECRETS, DAY);
+        keeps(&home, "0.0.1", THREADS, 2 * DAY);
+        let later = keeps(&home, "0.0.2", THREADS, DAY);
         let its = fs::File::options().write(true).open(later).unwrap();
         its.set_modified(SystemTime::now() + DAY).unwrap();
         let all = all_kept(&home);
@@ -971,20 +971,20 @@ pub mod tests {
     #[test]
     fn stopping_while_it_copies_leaves_the_last_copy_and_a_way_back() {
         let home = home();
-        keeps(&home, "0.1.0", THREADS, DAY);
+        keeps(&home, "0.0.1", THREADS, DAY);
         let (store, db) = database(&home, "old");
         let (own, _) = on_trial(&home);
         let partial = folder(&home).join(THREADS).with_extension(PARTIAL);
         fs::write(&partial, "half of").unwrap();
         tidy(&home);
-        assert_eq!(all_kept(&home), ["before-0.1.0/threads.db"]);
+        assert_eq!(all_kept(&home), ["before-0.0.1/threads.db"]);
         drop(db);
         let trial = Trial::resume(&home).unwrap();
         trial.give_up(&home, &own, "crashed").unwrap();
         assert_eq!(says(&store), "old");
         assert!(!partial.exists());
         tidy(&home);
-        assert_eq!(all_kept(&home), ["before-0.1.0/threads.db"]);
+        assert_eq!(all_kept(&home), ["before-0.0.1/threads.db"]);
     }
 
     #[test]
@@ -1027,8 +1027,8 @@ pub mod tests {
             let (store, db) = database(&home, "of the first");
             let own = home.0.join("mehd");
             fs::write(&own, "the one before both").unwrap();
-            begin(&home, &own, "0.1.0".parse().unwrap(), "its sum").unwrap();
-            let first = keeps(&home, "0.1.0", THREADS, HOUR);
+            begin(&home, &own, "0.0.1".parse().unwrap(), "its sum").unwrap();
+            let first = keeps(&home, "0.0.1", THREADS, HOUR);
             let (own, _) = on_trial(&home);
             if changes_it {
                 back_up(&db, &store).unwrap();
@@ -1043,7 +1043,7 @@ pub mod tests {
             assert_eq!(says(&store), "of the first");
             assert_eq!(fs::read_to_string(&own).unwrap(), "the old one");
             tidy(&home);
-            assert_eq!(all_kept(&home), ["before-0.1.0/threads.db"]);
+            assert_eq!(all_kept(&home), ["before-0.0.1/threads.db"]);
         }
     }
 
@@ -1071,7 +1071,7 @@ pub mod tests {
     #[test]
     fn a_copy_made_while_the_clock_was_behind_is_still_the_newest() {
         let home = home();
-        let earlier = keeps(&home, "0.1.0", THREADS, Duration::ZERO);
+        let earlier = keeps(&home, "0.0.1", THREADS, Duration::ZERO);
         let dated = |at| {
             let its = fs::File::options().write(true).open(&earlier).unwrap();
             its.set_modified(at).unwrap();
