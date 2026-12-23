@@ -107,10 +107,13 @@ async fn every_device_that_gets_a_connector_is_asked_and_says_what_happened_ther
     let tried = bench.is_tried().await;
     assert!(tried.trouble.is_empty() && !tried.is_being_tried);
     bench.until_it(there, works).await;
-    let described = bench.on(there).described.clone();
-    let is_told = |index: &Index| index.connector_tools.get(&bench.id) == Some(&described);
-    until(&mut bench.news, &mut bench.index, is_told).await;
     let connector = bench.id;
+    let is_told = |index: &Index| {
+        let its = &index.workers[&there].connectors.used[&connector];
+        index.connector_tools.get(&connector) == Some(&its.described)
+    };
+    until(&mut bench.news, &mut bench.index, is_told).await;
+    let described = bench.on(there).described.clone();
     let its = bench.remote.app.ask(GetConnectorTools {
         connector: connector.into(),
     });
