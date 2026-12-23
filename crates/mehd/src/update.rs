@@ -11,10 +11,7 @@ use crate::{
     spare::why_not_written,
 };
 use meh_link::{
-    api::{
-        NewVersion,
-        updates::{NewerBuild, OfferBuilds},
-    },
+    api::{NewVersion, updates::OfferBuilds},
     build::{Build, Running, Unfit, sum_of},
     client::Client,
     notice::{Notice, Notices, newest_nightly},
@@ -234,18 +231,6 @@ impl Updates {
                 Some(nightly.unwrap_or_else(|| offers(&release)))
             }
         }
-    }
-
-    pub fn newer_than(&self, runs: BuildNumber) -> Option<NewerBuild> {
-        let offers = |channel| self.offered(channel).map(|offer| (channel, offer));
-        let mut all = [Channel::Stable, Channel::Nightly]
-            .into_iter()
-            .filter_map(offers);
-        let (channel, offer) = all.find(|(_, offer)| offer.build > runs)?;
-        Some(NewerBuild {
-            channel,
-            version: offer.version.to_string(),
-        })
     }
 
     pub async fn list_on(&self, channel: Channel) -> Result<Option<(SetText, Set)>, ReleaseError> {
@@ -731,31 +716,6 @@ mod tests {
             () = passes_on => panic!("it stopped"),
             both = meh_testing::soon(both) => assert_eq!(both, [Some(1), Some(2)]),
         }
-    }
-
-    #[test]
-    fn an_own_build_hears_of_a_newer_release_before_a_newer_nightly() {
-        let updates = Updates {
-            keys: Some(Keys::of_releases("")),
-            ..Updates::default()
-        };
-        let newer = |runs| {
-            let newer = updates.newer_than(BuildNumber::new(runs))?;
-            Some((newer.channel, newer.version))
-        };
-        assert_eq!(newer(10), None, "nothing is known yet");
-        updates.notice.send_replace(Some(notice(0, "0.2.0", 20)));
-        updates.heard.send_replace(Some(Instant::now()));
-        let release = Some((Channel::Stable, "0.2.0".to_owned()));
-        assert_eq!(newer(19), release);
-        assert_eq!(newer(20), None);
-        updates
-            .nightly
-            .send_replace(Some(notice(0, "0.2.1-dev.30", 30)));
-        assert_eq!(newer(19), release, "the calmer one");
-        let nightly = Some((Channel::Nightly, "0.2.1-dev.30".to_owned()));
-        assert_eq!(newer(20), nightly);
-        assert_eq!(newer(30), None);
     }
 
     #[tokio::test]

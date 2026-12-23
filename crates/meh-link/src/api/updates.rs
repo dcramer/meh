@@ -1,9 +1,7 @@
 mod state;
 mod underway;
 
-pub use state::{
-    Act, Again, Blocked, Failing, NewerBuild, Percent, UpdateState, Updates, Updating,
-};
+pub use state::{Act, Again, Blocked, Failing, Percent, UpdateState, Updates, Updating};
 pub use underway::{Of, Stage, Underway};
 
 use super::{NewestAgent, endpoint::endpoint};

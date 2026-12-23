@@ -251,12 +251,7 @@ fn list(reach: &Reach, known: &[Known], out: Out) -> Result<()> {
     out.table(&rows);
     out.data(&data);
     let is_none = known.iter().all(|it| it.update.is_none());
-    if let Some(newer) = &reach.index.newer {
-        let (its, to) = (version_name(&newer.version), newer.channel.name());
-        out.say(format!(
-            "{its} is newer than your build. Switch to {to} in the app, or install a newer build."
-        ));
-    } else if is_none && channel == Channel::Dev {
+    if is_none && channel == Channel::Dev {
         out.say("You're on Dev, so your devices only get what you install.");
     } else if is_none && Keys::BUILT_IN.is_some() {
         out.say("Your gateway checks every few hours, and it just did.");

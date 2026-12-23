@@ -1000,8 +1000,8 @@ async fn looking_for_updates_works_while_there_are_no_nightlies() {
     meh_testing::until(asked, |asked| asked.len() == 2).await;
 
     updates.look_now().await.unwrap();
-    let newer = updates.newer_than(BuildNumber::new(0)).unwrap();
-    assert_eq!((newer.channel, &*newer.version), (Channel::Stable, "1.1.0"));
+    let offer = updates.offered(Channel::Stable).unwrap();
+    assert_eq!(offer.version.to_string(), "1.1.0");
     assert!(!updates.has_nightlies());
     updates.follows(Channel::Nightly);
     updates.look_now().await.unwrap_err();

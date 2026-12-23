@@ -363,7 +363,6 @@ impl Shell {
             "Updates",
             self.channel_row(cx)
                 .into_iter()
-                .chain(self.newer_row(cx))
                 .chain(own)
                 .chain(rows)
                 .map(|row| row.render(cx)),

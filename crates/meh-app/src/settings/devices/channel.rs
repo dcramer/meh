@@ -1,14 +1,13 @@
 use crate::{
-    look::look,
     over::{Kind, Line},
     rows::Row,
     shell::Shell,
-    ui::{self, Weight},
+    ui,
 };
 use gpui_kit::*;
 use meh_link::{
-    api::updates::{NewerBuild, UseChannel},
-    release::{Channel, Version, name},
+    api::updates::UseChannel,
+    release::{Channel, Version},
 };
 
 #[derive(Clone, Copy)]
@@ -54,13 +53,6 @@ fn says(runs: Runs) -> &'static str {
     }
 }
 
-fn is_newer(channel: Channel, version: &str) -> String {
-    match channel {
-        Channel::Nightly => "There's a nightly newer than your build".to_owned(),
-        _ => format!("{} is newer than your build", name(version)),
-    }
-}
-
 fn offered(now: Channel, has_nightlies: bool) -> Vec<Channel> {
     let is_offered = |channel: &Channel| match channel {
         Channel::Stable => true,
@@ -93,21 +85,6 @@ impl Shell {
                 shell.show_list(Kind::Channels, window, cx);
             }));
         Some(Row::new("Channel").detail(says(runs)).control(pick))
-    }
-
-    pub(super) fn newer_row(&self, cx: &mut Context<Self>) -> Option<Row> {
-        let NewerBuild { channel, version } = self.hub.read(cx).index.newer.clone()?;
-        let to = channel.name();
-        let switch = ui::button("switch-channel", "Switch", Weight::Plain, cx)
-            .aria_label(format!("Switch to {to}"))
-            .on_click(cx.listener(move |shell, _, _, cx| {
-                shell.change(UseChannel { channel }, cx);
-            }));
-        let row = Row::new(is_newer(channel, &version))
-            .detail(format!("Switch to {to}, or install a newer build."))
-            .lead(ui::dot(look(cx).news))
-            .control(switch);
-        Some(row)
     }
 
     pub fn channel_lines(&self, cx: &App) -> Vec<Line> {
@@ -144,15 +121,6 @@ mod tests {
         assert_eq!(offered(Nightly, false), [Stable, Nightly]);
         assert_eq!(offered(Dev, false), [Stable, Dev]);
         assert_eq!(offered(Dev, true), [Stable, Nightly, Dev]);
-    }
-
-    #[test]
-    fn a_newer_one_goes_by_the_name_people_know() {
-        let newer = |channel, version| is_newer(channel, version);
-        let release = newer(Channel::Stable, "0.1.2");
-        assert_eq!(release, "0.1.2 is newer than your build");
-        let nightly = newer(Channel::Nightly, "0.1.3-dev.1600+abcdef0");
-        assert_eq!(nightly, "There's a nightly newer than your build");
     }
 
     #[test]
