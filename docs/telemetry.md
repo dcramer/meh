@@ -43,8 +43,9 @@ mise trace --home meh-moving-2a0100c6   what one device in a test did
 `user.id` is the install, the same on all its devices. So "users" counts installs.
 
 **`meh.install` is basic telemetry,** on until someone chooses Off. The gateway sends this metric when it starts and every hour, from
-`counting.rs`, past the `Outbox`. It has the install, the release and the environment, and people are promised nothing else is in it.
-Count installs with `count_unique(user.id)`, never by adding it up.
+`counting.rs`, past the `Outbox`. It has the install, the environment and the release, which is also there as `meh.version`, such as
+`0.2.1-dev`, and `meh.build`, such as 2012. People are promised nothing else is in it. Count installs with `count_unique(user.id)`,
+never by adding it up.
 
 - **A conversation is always sent.** Another trace only if something in it failed or took over 500 ms. `LIMITS` in `shape.rs`
   has what may take longer. Each device decides about its own part, so a quick part elsewhere can be missing.

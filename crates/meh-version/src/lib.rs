@@ -46,6 +46,12 @@ impl Version {
         [major, minor, patch, build]
     }
 
+    pub fn without_its_build(self) -> String {
+        let [major, minor, patch] = self.numbers;
+        let stage = if self.is_release() { "" } else { "-dev" };
+        format!("{major}.{minor}.{patch}{stage}")
+    }
+
     pub fn name(self) -> String {
         match self.stage {
             Stage::Release => self.to_string(),
@@ -127,6 +133,15 @@ impl fmt::Display for Version {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_build_between_two_releases_is_the_same_without_its_number() {
+        let of = |version: &str| version.parse::<Version>().unwrap().without_its_build();
+        assert_eq!(of("0.2.0"), "0.2.0");
+        for build in ["0.2.1-dev.2011+2999217", "0.2.1-dev.2012+49f09ca.changed"] {
+            assert_eq!(of(build), "0.2.1-dev");
+        }
+    }
 
     fn version(text: &str) -> Version {
         text.parse().unwrap()

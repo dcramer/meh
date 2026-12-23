@@ -1,7 +1,8 @@
 use crate::{Receiver, Uuid, environment, outbox::post, release};
+use meh_version::{BuildNumber, Version};
 use sentry::{
     Envelope,
-    protocol::{EnvelopeItem, Map, Metric, MetricType, TraceId},
+    protocol::{EnvelopeItem, Map, Metric, MetricType, TraceId, Value},
 };
 use std::time::SystemTime;
 
@@ -19,10 +20,12 @@ async fn send(receiver: &Receiver, install: Uuid) -> Result<(), String> {
 }
 
 fn counted(install: Uuid) -> Result<Vec<u8>, String> {
-    let about = [
-        ("user.id", install.to_string()),
-        ("sentry.release", release()),
-        ("sentry.environment", environment().to_owned()),
+    let about: [(&str, Value); 5] = [
+        ("user.id", install.to_string().into()),
+        ("sentry.release", release().into()),
+        ("sentry.environment", environment().into()),
+        ("meh.version", Version::own().without_its_build().into()),
+        ("meh.build", BuildNumber::own().get().into()),
     ];
     let metric = Metric {
         r#type: MetricType::Counter,
@@ -94,6 +97,8 @@ mod tests {
                 "user.id": text("00000000-0000-0000-0000-000000000007"),
                 "sentry.release": text(&release()),
                 "sentry.environment": text("development"),
+                "meh.version": text(&Version::own().without_its_build()),
+                "meh.build": {"value": BuildNumber::own().get(), "type": "integer"},
             },
         }]});
         assert_eq!(body, only);
