@@ -596,9 +596,9 @@ PLIST
     else
       [ -s "$look_at/invitations" ] || fail 'start a gateway to look at first: ./dev ios look start'
       phone=$look_at/phone
-      set -- "$@" -MehPair "$(invitation)"
     fi
     build
+    [ "$phone" != "$look_at/phone" ] || set -- "$@" -MehPair "$(invitation)"
     mkdir -p "$shots"
     picture=$shots/$name.png
     rm -f "$picture"
