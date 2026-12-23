@@ -6,61 +6,18 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{
-    files::{self, Linked},
+    files::{
+        self, Linked,
+        in_view::{ToBring, the_one_that_saves, to_bring},
+    },
     tabs::Key,
 };
-use meh_proto::ui::View;
-use std::{
-    collections::{BTreeMap, VecDeque},
-    sync::Arc,
-};
+use std::{collections::BTreeMap, sync::Arc};
 
 const MOST_AT_ONCE: usize = 8;
-const MOST: usize = 32;
-const CANT_SHOW: &str = "Can't show this one here.";
-const TOO_MANY: &str = "Too many to show at once.";
 
 type Picture = Result<Arc<Image>, String>;
 pub(super) type InView = BTreeMap<String, Picture>;
-
-#[derive(Debug, Default, PartialEq, Eq)]
-struct ToBring {
-    pictures: VecDeque<String>,
-    others: Vec<(String, &'static str)>,
-}
-
-fn shown_in(view: &View) -> Vec<&str> {
-    match view {
-        View::Column { children } => children.iter().flat_map(shown_in).collect(),
-        View::File { path } => vec![path],
-        _ => vec![],
-    }
-}
-
-fn to_bring(view: &View) -> ToBring {
-    let mut all = ToBring::default();
-    for path in shown_in(view) {
-        let is_known = all.pictures.iter().any(|its| its == path)
-            || all.others.iter().any(|(its, _)| its == path);
-        let path = path.to_owned();
-        match files::picture(&path) {
-            _ if is_known => {}
-            None => all.others.push((path, CANT_SHOW)),
-            Some(_) if all.pictures.len() < MOST => all.pictures.push_back(path),
-            Some(_) => all.others.push((path, TOO_MANY)),
-        }
-    }
-    all
-}
-
-fn the_one_that_saves(view: &View) -> Option<&str> {
-    let mut all = view.files();
-    all.dedup();
-    match all[..] {
-        [path] => Some(path),
-        _ => None,
-    }
-}
 
 fn cant_show(view: &mut InView, path: String, why: String) {
     if !view.get(&path).is_some_and(Result::is_ok) {
@@ -242,54 +199,6 @@ pub(crate) fn image_format(bytes: &[u8]) -> Option<ImageFormat> {
 mod tests {
     use super::*;
     use std::prelude::v1::test;
-
-    fn file(path: &str) -> View {
-        let path = path.to_owned();
-        View::File { path }
-    }
-
-    fn code(saves: bool) -> View {
-        View::Code {
-            path: "a.rs".to_owned(),
-            text: String::new(),
-            line: None,
-            saves,
-        }
-    }
-
-    fn column(children: Vec<View>) -> View {
-        View::Column { children }
-    }
-
-    #[test]
-    fn a_file_can_be_saved_wherever_it_is_if_its_the_only_one() {
-        assert_eq!(the_one_that_saves(&file("a.png")), Some("a.png"));
-        assert_eq!(the_one_that_saves(&code(true)), Some("a.rs"));
-        assert_eq!(the_one_that_saves(&code(false)), None);
-        let below = |more| column([vec![View::nothing("Output", "")], more].concat());
-        let one = below(vec![column(vec![file("a.png")])]);
-        assert_eq!(the_one_that_saves(&one), Some("a.png"));
-        assert_eq!(the_one_that_saves(&below(vec![code(true)])), Some("a.rs"));
-        let two = below(vec![file("a.png"), code(true)]);
-        assert_eq!(the_one_that_saves(&two), None);
-    }
-
-    #[test]
-    fn each_picture_comes_once_in_order_and_whats_left_out_says_why() {
-        let all = (0..MOST + 2).map(|at| file(&format!("{at}.png")));
-        let twice = all.chain([file("0.png"), file("data.bin"), code(true)]);
-        let ToBring { pictures, others } = to_bring(&column(twice.collect()));
-        let first = (0..MOST).map(|at| format!("{at}.png"));
-        assert_eq!(pictures, first.collect::<VecDeque<_>>());
-        let others: Vec<_> = others.iter().map(|(path, why)| (&**path, *why)).collect();
-        let last = [format!("{MOST}.png"), format!("{}.png", MOST + 1)];
-        let expected = [
-            (&*last[0], TOO_MANY),
-            (&*last[1], TOO_MANY),
-            ("data.bin", CANT_SHOW),
-        ];
-        assert_eq!(others, expected);
-    }
 
     #[test]
     fn a_picture_stays_when_its_next_one_doesnt_come() {
