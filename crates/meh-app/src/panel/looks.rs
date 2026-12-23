@@ -1,5 +1,5 @@
 use super::{Side, TERMINAL};
-use crate::{launching::shown_once_drawn, shell::Shell, ui::sentence};
+use crate::{hub::Status, launching::shown_once_drawn, shell::Shell, ui::sentence};
 use gpui_kit::*;
 use meh_client::{
     link::needs_a_newer_mehd,
@@ -72,6 +72,10 @@ impl Side {
         })
     }
 
+    fn begins_another_trial(&mut self, tries: Option<u64>) -> bool {
+        std::mem::replace(&mut self.tries, tries) != tries && tries.is_some()
+    }
+
     fn takes(&mut self, now: Shows<Looked>) -> Came {
         let (view, trouble) = match now {
             Shows::Before { .. } => return Came::Nothing,
@@ -107,12 +111,18 @@ impl Side {
 }
 
 impl Shell {
-    pub(super) fn has_an_older_gateway(&self, cx: &App) -> bool {
-        needs_a_newer_gateway(&self.hub.read(cx).index)
+    pub(super) fn why_no_views(&self, cx: &App) -> Option<String> {
+        let hub = self.hub.read(cx);
+        match hub.status {
+            _ if !needs_a_newer_gateway(&hub.index) => None,
+            _ if hub.board.cant_ask_for_views() => Some(needs_a_newer_mehd(&hub.gateway_name())),
+            Status::Offline(_) => Some(hub.board.nothing_new()),
+            _ => None,
+        }
     }
 
     pub(super) fn has_heard_of_panels(&self, cx: &App) -> bool {
-        self.has_an_older_gateway(cx)
+        self.why_no_views(cx).is_some()
             || match self.side.panels() {
                 Shows::NotYet { is_slow } => is_slow,
                 Shows::Here { .. } | Shows::Before { .. } | Shows::Not { .. } => true,
@@ -133,6 +143,10 @@ impl Shell {
     pub(super) fn follow_panels(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let asked = self.panels_asked_for(cx);
         self.side.panels.are(&self.hub.read(cx).board, asked);
+        let tries = self.trying(cx).map(|its| its.since);
+        if self.side.begins_another_trial(tries) {
+            self.side.panels.asks_again();
+        }
         let now = self.side.panels();
         if let Some(there) = now.here()
             && !Arc::ptr_eq(there, &self.side.there)
@@ -148,7 +162,7 @@ impl Shell {
     fn looks_at(&self, cx: &App) -> Option<LookAtPanel> {
         let panel = self.side.tool().filter(|panel| panel != TERMINAL)?;
         let is_there = self.is_side_open() && self.has_started(cx);
-        let can = is_there && !self.has_an_older_gateway(cx);
+        let can = is_there && !needs_a_newer_gateway(&self.hub.read(cx).index);
         let looking = Some(self.side.looking.clone());
         Some(LookAtPanel {
             thread: self.side.thread.filter(|_| can)?,
@@ -174,21 +188,23 @@ impl Shell {
             }
             self.side.opening = Some(opening);
         }
-        self.says_what_the_gateway_needs(cx);
         self.follow_view(window, cx);
     }
 
-    fn says_what_the_gateway_needs(&mut self, cx: &App) {
+    pub(super) fn side_trouble(&self, cx: &App) -> Option<String> {
+        let needs = self.what_the_gateway_needs(cx);
+        needs.or_else(|| self.side.trouble.clone())
+    }
+
+    fn what_the_gateway_needs(&self, cx: &App) -> Option<String> {
         let is_here = match &self.side.tabs.at {
             Some(Key::Tool(id)) => id != TERMINAL,
             Some(_) => false,
             None => true,
         };
         let is_here = is_here && self.is_side_open() && self.has_started(cx);
-        if is_here && self.has_an_older_gateway(cx) {
-            let gateway = self.hub.read(cx).gateway_name();
-            self.side.trouble = Some(sentence(&needs_a_newer_mehd(&gateway)));
-        }
+        let why = self.why_no_views(cx).filter(|_| is_here);
+        why.map(|why| sentence(&why))
     }
 
     fn follow_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -285,6 +301,21 @@ mod tests {
         side.looking = json!({"file": "src"});
         side.takes(here(drawn("two")));
         assert!(!is_scrolled(&side));
+    }
+
+    #[test]
+    fn the_tabs_are_asked_for_again_once_for_each_trial() {
+        let mut side = Side::default();
+        for (tries, begins) in [
+            (None, false),
+            (Some(1), true),
+            (Some(1), false),
+            (Some(2), true),
+            (None, false),
+            (Some(2), true),
+        ] {
+            assert_eq!(side.begins_another_trial(tries), begins, "{tries:?}");
+        }
     }
 
     #[test]

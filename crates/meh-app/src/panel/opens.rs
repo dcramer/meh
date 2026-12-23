@@ -3,7 +3,6 @@ use crate::shell::{At, Shell};
 use gpui_kit::*;
 use meh_client::{
     files::Opened,
-    link::needs_a_newer_mehd,
     said::{BlockRef, Opens},
     tabs::Tab,
     views::{CHANGE, FILE, what_opens},
@@ -33,9 +32,8 @@ impl Shell {
     }
 
     fn cant_open(&mut self, what: &str, cx: &mut Context<Self>) {
-        if self.has_an_older_gateway(cx) {
-            let gateway = self.hub.read(cx).gateway_name();
-            return self.failed("Couldn't open that", &needs_a_newer_mehd(&gateway), cx);
+        if let Some(why) = self.why_no_views(cx) {
+            return self.failed("Couldn't open that", &why, cx);
         }
         let state = &self.hub.read(cx).index.state;
         let opens = |manifest: &str| {

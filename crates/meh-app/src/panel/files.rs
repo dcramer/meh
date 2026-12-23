@@ -1,4 +1,4 @@
-use super::{AROUND, code::CANT_SHOW};
+use super::AROUND;
 use crate::{
     look::look,
     shell::Shell,
@@ -11,32 +11,53 @@ use meh_client::{
 };
 use meh_proto::ui::View;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, VecDeque},
     sync::Arc,
 };
 
 const MOST_AT_ONCE: usize = 8;
+const MOST: usize = 32;
+const CANT_SHOW: &str = "Can't show this one here.";
+const TOO_MANY: &str = "Too many to show at once.";
 
 type Picture = Result<Arc<Image>, String>;
 pub(super) type InView = BTreeMap<String, Picture>;
 
-fn files_in(view: &View) -> BTreeSet<String> {
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ToBring {
+    pictures: VecDeque<String>,
+    others: Vec<(String, &'static str)>,
+}
+
+fn shown_in(view: &View) -> Vec<&str> {
     match view {
-        View::File { path } => BTreeSet::from([path.clone()]),
-        View::Column { children } => {
-            let all = children.iter().flat_map(files_in);
-            all.take(MOST_AT_ONCE).collect()
-        }
-        _ => BTreeSet::new(),
+        View::Column { children } => children.iter().flat_map(shown_in).collect(),
+        View::File { path } => vec![path],
+        _ => vec![],
     }
 }
 
-fn that_saves(view: &View) -> Option<&str> {
-    match view {
-        View::File { path }
-        | View::Code {
-            path, saves: true, ..
-        } => Some(path),
+fn to_bring(view: &View) -> ToBring {
+    let mut all = ToBring::default();
+    for path in shown_in(view) {
+        let is_known = all.pictures.iter().any(|its| its == path)
+            || all.others.iter().any(|(its, _)| its == path);
+        let path = path.to_owned();
+        match files::picture(&path) {
+            _ if is_known => {}
+            None => all.others.push((path, CANT_SHOW)),
+            Some(_) if all.pictures.len() < MOST => all.pictures.push_back(path),
+            Some(_) => all.others.push((path, TOO_MANY)),
+        }
+    }
+    all
+}
+
+fn the_one_that_saves(view: &View) -> Option<&str> {
+    let mut all = view.files();
+    all.dedup();
+    match all[..] {
+        [path] => Some(path),
         _ => None,
     }
 }
@@ -53,48 +74,56 @@ impl Shell {
         linked: Linked,
         window: &mut Window,
         cx: &mut Context<Self>,
-        then: impl FnOnce(&mut Self, Picture) + 'static,
+        then: impl FnOnce(&mut Self, Picture, &mut Window, &mut Context<Self>) + 'static,
     ) {
         let Some(link) = self.link(cx) else { return };
         let asked = link
             .clone()
             .run(async move { files::whole(&link, linked).await });
-        self.ask_either(asked, window, cx, move |shell, picture, _, _| {
+        self.ask_either(asked, window, cx, move |shell, picture, window, cx| {
             let picture = picture.and_then(|(_, bytes)| {
                 let format = image_format(&bytes).ok_or("that isn't a picture")?;
                 Ok(Arc::new(Image::from_bytes(format, bytes)))
             });
-            then(shell, picture);
+            then(shell, picture, window, cx);
         });
     }
 
     pub(super) fn follow_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let paths = self.side.view().map(files_in).unwrap_or_default();
-        self.side.files.retain(|path, _| paths.contains(path));
-        let (Some(thread), Some(shown)) = (self.side.thread, self.side.view.clone()) else {
+        let ToBring { pictures, others } = self.side.view().map(to_bring).unwrap_or_default();
+        self.side.files.retain(|path, _| pictures.contains(path));
+        for (path, why) in others {
+            self.side.files.insert(path, Err(why.to_owned()));
+        }
+        self.side.files_to_come = pictures;
+        for _ in 0..MOST_AT_ONCE {
+            self.bring_the_next(window, cx);
+        }
+    }
+
+    fn bring_the_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(thread), Some(shown)) = (self.side.thread, &self.side.view) else {
             return;
         };
-        for path in paths {
-            if files::picture(&path).is_none() {
-                cant_show(&mut self.side.files, path, CANT_SHOW.to_owned());
-                continue;
+        let shown = Arc::downgrade(shown);
+        let Some(path) = self.side.files_to_come.pop_front() else {
+            return;
+        };
+        let linked = Linked {
+            thread,
+            path: path.clone(),
+        };
+        self.bring_picture(linked, window, cx, move |shell, picture, window, cx| {
+            let now = shell.side.view.as_ref().map(Arc::downgrade);
+            if !now.is_some_and(|now| now.ptr_eq(&shown)) {
+                return;
             }
-            let shown = Arc::downgrade(&shown);
-            let linked = Linked {
-                thread,
-                path: path.clone(),
-            };
-            self.bring_picture(linked, window, cx, move |shell, picture| {
-                let now = shell.side.view.as_ref().map(Arc::downgrade);
-                if !now.is_some_and(|now| now.ptr_eq(&shown)) {
-                    return;
-                }
-                match picture {
-                    Ok(picture) => drop(shell.side.files.insert(path, Ok(picture))),
-                    Err(why) => cant_show(&mut shell.side.files, path, sentence(&why)),
-                }
-            });
-        }
+            match picture {
+                Ok(picture) => drop(shell.side.files.insert(path, Ok(picture))),
+                Err(why) => cant_show(&mut shell.side.files, path, sentence(&why)),
+            }
+            shell.bring_the_next(window, cx);
+        });
     }
 
     pub(super) fn fill_picture(
@@ -104,7 +133,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let (key, thread) = (Key::Picture(linked.path.clone()), linked.thread);
-        self.bring_picture(linked, window, cx, move |shell, picture| {
+        self.bring_picture(linked, window, cx, move |shell, picture, _, _| {
             if shell.side.thread != Some(thread) {
                 return;
             }
@@ -145,11 +174,14 @@ impl Shell {
         }
     }
 
-    pub(super) fn file_on_screen(&self) -> Option<Linked> {
-        let thread = self.side.thread.filter(|_| self.side.trouble.is_none())?;
+    pub(super) fn file_on_screen(&self, cx: &App) -> Option<Linked> {
+        let thread = self
+            .side
+            .thread
+            .filter(|_| self.side_trouble(cx).is_none())?;
         let path = match &self.side.tabs.at {
             Some(Key::Picture(path)) => path,
-            Some(Key::Tool(_)) => that_saves(self.side.view()?)?,
+            Some(Key::Tool(_)) => the_one_that_saves(self.side.view()?)?,
             _ => return None,
         };
         let path = path.to_owned();
@@ -225,18 +257,38 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_file_can_be_saved_and_code_only_if_its_one() {
-        assert_eq!(that_saves(&file("a.png")), Some("a.png"));
-        assert_eq!(that_saves(&code(true)), Some("a.rs"));
-        assert_eq!(that_saves(&code(false)), None);
+    fn column(children: Vec<View>) -> View {
+        View::Column { children }
     }
 
     #[test]
-    fn no_more_files_are_asked_for_than_one_screen_shows() {
-        let children = (0..40).map(|at| file(&format!("{at}.png"))).collect();
-        assert_eq!(files_in(&View::Column { children }).len(), MOST_AT_ONCE);
-        assert!(files_in(&code(true)).is_empty());
+    fn a_file_can_be_saved_wherever_it_is_if_its_the_only_one() {
+        assert_eq!(the_one_that_saves(&file("a.png")), Some("a.png"));
+        assert_eq!(the_one_that_saves(&code(true)), Some("a.rs"));
+        assert_eq!(the_one_that_saves(&code(false)), None);
+        let below = |more| column([vec![View::nothing("Output", "")], more].concat());
+        let one = below(vec![column(vec![file("a.png")])]);
+        assert_eq!(the_one_that_saves(&one), Some("a.png"));
+        assert_eq!(the_one_that_saves(&below(vec![code(true)])), Some("a.rs"));
+        let two = below(vec![file("a.png"), code(true)]);
+        assert_eq!(the_one_that_saves(&two), None);
+    }
+
+    #[test]
+    fn each_picture_comes_once_in_order_and_whats_left_out_says_why() {
+        let all = (0..MOST + 2).map(|at| file(&format!("{at}.png")));
+        let twice = all.chain([file("0.png"), file("data.bin"), code(true)]);
+        let ToBring { pictures, others } = to_bring(&column(twice.collect()));
+        let first = (0..MOST).map(|at| format!("{at}.png"));
+        assert_eq!(pictures, first.collect::<VecDeque<_>>());
+        let others: Vec<_> = others.iter().map(|(path, why)| (&**path, *why)).collect();
+        let last = [format!("{MOST}.png"), format!("{}.png", MOST + 1)];
+        let expected = [
+            (&*last[0], TOO_MANY),
+            (&*last[1], TOO_MANY),
+            ("data.bin", CANT_SHOW),
+        ];
+        assert_eq!(others, expected);
     }
 
     #[test]

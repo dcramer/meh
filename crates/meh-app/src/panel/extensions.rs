@@ -1,6 +1,6 @@
 use crate::shell::Shell;
 use gpui_kit::App;
-use meh_client::{extensions::Kind, views::needs_a_newer_gateway};
+use meh_client::extensions::Kind;
 use meh_proto::{
     extension::{API, Kept, Ours, is_experimental, name_of, ours_in},
     profile::Harness,
@@ -97,8 +97,8 @@ impl Listed {
 
 impl Shell {
     pub fn listed_extensions(&self, cx: &App) -> Vec<Listed> {
-        let index = &self.hub.read(cx).index;
-        let is_older = needs_a_newer_gateway(index);
+        let hub = self.hub.read(cx);
+        let (index, is_older) = (&hub.index, hub.board.cant_ask_for_views());
         let all = index.state.extensions.iter();
         let shown = all.filter(|(id, _)| index.state.shows(id));
         shown

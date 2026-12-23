@@ -15,7 +15,7 @@ use meh_client::{
     query::Fresh,
     said::{BlockRef, ScreenRef},
     tabs::{Key, Tab, Tabs, local_port, read_url},
-    views::place,
+    views::{needs_a_newer_gateway, place},
 };
 use meh_link::{
     api::{
@@ -353,7 +353,7 @@ impl Shell {
 
     pub(super) fn shut_whats_gone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let hub = self.hub.read(cx);
-        if hub.status != Status::Online || self.has_an_older_gateway(cx) {
+        if hub.status != Status::Online || needs_a_newer_gateway(&hub.index) {
             return;
         }
         let tried = match (self.trying(cx), self.tried(cx)) {

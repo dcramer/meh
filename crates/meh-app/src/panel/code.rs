@@ -4,7 +4,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
 
-pub(super) const CANT_SHOW: &str = "Can't show this one. It may be a binary file.";
+const CANT_SHOW: &str = "Can't show this one. It may be a binary file.";
 
 pub(super) fn diff(path: &str, text: &str, key: &str, look: &Look) -> AnyElement {
     let mut header = true;

@@ -1,4 +1,4 @@
-use super::surface::Clicked;
+use super::surface::{Clicked, Seen};
 use crate::{
     names,
     over::then,
@@ -109,10 +109,10 @@ impl Typed {
         })
     }
 
-    fn key(&self, place: &str, from: Option<&str>) -> String {
+    fn key(&self, place: &str, seen: Option<&Seen>) -> String {
         let action = self.sends.action();
         let Self { label, initial, .. } = self;
-        format!("{place}{:?}", (label, initial, action, from))
+        format!("{place}{:?}", (label, initial, action, seen))
     }
 }
 
@@ -127,8 +127,7 @@ impl Shell {
         let typed = Rc::new(typed);
         let clicked = self.view_now();
         let place = format!("typed-{key}/");
-        let from = clicked.as_ref().map(|clicked| clicked.from.as_str());
-        let its = typed.key(&place, from);
+        let its = typed.key(&place, clicked.as_ref());
         let draft = self.draft_of_typed(&typed);
         let field = match self.inputs_in_view().get(&its) {
             Some(field) => field.clone(),
@@ -327,5 +326,17 @@ mod tests {
         let key = |about: &str| asks(Some(json!(about))).key("typed-1/", None);
         assert_eq!(key("a"), key("a"));
         assert_ne!(key("a"), key("b"));
+    }
+
+    #[test]
+    fn a_field_of_another_step_or_account_isnt_the_same_one() {
+        let seen = |from: &str, at: i32| Seen {
+            from: from.to_owned(),
+            at: Some(json!(at)),
+        };
+        let key = |seen: Seen| asks(None).key("typed-1/", Some(&seen));
+        assert_eq!(key(seen("a", 1)), key(seen("a", 1)));
+        assert_ne!(key(seen("a", 1)), key(seen("a", 2)));
+        assert_ne!(key(seen("a", 1)), key(seen("b", 1)));
     }
 }

@@ -13,6 +13,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     connectors::{self, Row as SignIn},
+    link::needs_a_newer_mehd,
     words,
 };
 use meh_link::{
@@ -301,7 +302,11 @@ impl Shell {
         let needs = self.what_your_threads_need(cx);
         let doing = &self.hub.read(cx).index.work;
         let doing = doing.get(&Key::new(Kind::Exports, ""));
+        let hub = self.hub.read(cx);
+        let is_older = hub.board.cant_ask_for_views() && matches!(needs, Needs::ItsSettings(_));
+        let older = is_older.then(|| needs_a_newer_mehd(&hub.gateway_name()));
         let trouble = doing.and_then(|doing| doing.trouble.as_deref());
+        let trouble = trouble.or(older.as_deref());
         let to = Row::new("Send threads to")
             .detail(says(needs, chosen, now.as_ref(), trouble))
             .refused(trouble.is_some())

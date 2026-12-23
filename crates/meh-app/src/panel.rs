@@ -80,7 +80,7 @@ use meh_proto::{
 use serde_json::Value;
 use std::{
     cell::Cell,
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     rc::Rc,
     sync::Arc,
 };
@@ -127,6 +127,8 @@ pub struct Side {
     larges: BTreeMap<Key, Large>,
     pictures: BTreeMap<Key, Arc<Image>>,
     files: files::InView,
+    files_to_come: VecDeque<String>,
+    tries: Option<u64>,
     pub wide: bool,
     is_brief: bool,
     scroll: ScrollHandle,
@@ -194,6 +196,7 @@ impl Side {
         self.clicked = None;
         self.line = Line::default();
         self.files.clear();
+        self.files_to_come.clear();
         self.trails.clear();
         self.screen = None;
         self.trouble = None;
@@ -413,7 +416,7 @@ impl Shell {
                     shell.show_tool(up, window, cx);
                 }))
         });
-        let save = self.file_on_screen();
+        let save = self.file_on_screen(cx);
         let save = save.map(|linked| self.render_save(linked, cx));
         let up = (back.is_some() || save.is_some()).then(|| {
             div()
@@ -431,13 +434,13 @@ impl Shell {
         let at = self.side.tabs.at.clone();
         let key = self.side.tool().unwrap_or_default();
         let is_said_above = self.has_trial_trouble(cx);
-        let body = match (view, &self.side.trouble) {
+        let body = match (view, self.side_trouble(cx)) {
             _ if at.is_none() => self.render_overview(window, cx),
             _ if at == Some(Key::Things) => self.render_all_things(cx),
             (None, Some(_)) if is_said_above => div().into_any_element(),
             (_, Some(trouble)) if !is_said_above => div()
                 .px(px(16.))
-                .child(ui::quiet(trouble.clone(), cx))
+                .child(ui::quiet(trouble, cx))
                 .into_any_element(),
             _ if let Some(Key::Page(url)) = &at => self.render_page(url, cx),
             _ if let Some(Key::Block { .. }) = &at => {

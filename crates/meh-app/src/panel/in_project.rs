@@ -101,7 +101,9 @@ impl Shell {
             return;
         };
         let hub = self.hub.read(cx);
-        let Some(its) = page_of(&hub.index, id) else {
+        let is_there = hub.index.state.projects.contains_key(&project);
+        let its = page_of(&hub.index, id).filter(|_| is_there);
+        let Some(its) = its else {
             return self.leaves_a_page_thats_gone(window, cx);
         };
         let left = self.in_projects.left.entry((project, id)).or_default();

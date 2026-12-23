@@ -10,7 +10,7 @@ use crate::{
     ui::{self, Weight, mono, sentence},
 };
 use gpui_kit::*;
-use meh_client::{acts::InWords as _, tabs::Tab};
+use meh_client::{acts::InWords as _, query::Fresh, tabs::Tab};
 use meh_link::api::{
     threads::{LetTrialRun, StopTrial},
     views::{BeingTried, KeepTried},
@@ -43,7 +43,9 @@ impl Shell {
     }
 
     pub(super) fn follow_trial(&mut self, cx: &mut Context<Self>) {
-        let Some((trying, tried)) = self.trying(cx).zip(self.tried(cx)) else {
+        let is_new = self.side.panels().is() == Fresh::Now && !self.side.there.is_away;
+        let its = self.trying(cx).zip(self.tried(cx));
+        let Some((trying, tried)) = its.filter(|_| is_new) else {
             return;
         };
         let since = trying.since;
