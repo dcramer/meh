@@ -1,11 +1,27 @@
 import XCTest
 
+private let patience: TimeInterval = 30
+
+@MainActor
+class PhoneTests: XCTestCase {
+    var fold: CGFloat { 0 }
+
+    override func setUp() async throws {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        XCUIDevice.shared.hinge?.angle = fold
+    }
+}
+
 @MainActor
 final class Phone {
+    static let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    private static let isAway = NSPredicate(format: "exists == false OR isHittable == false")
+    static var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
     let app = XCUIApplication()
     let invitation: String
     private let shots: URL?
-    private let patience: TimeInterval = 30
     private static var taken = 0
 
     init(paired: Bool, look: String? = nil, mock: String? = nil, home: String? = nil, owner: String? = nil, types: Bool = true, says: String? = nil, sees first: String = "Jump to anything") {
@@ -30,7 +46,7 @@ final class Phone {
         if paired { see(named(first), first) }
     }
 
-    var device: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "phone" }
+    var device: String { Self.isPad ? "iPad" : "phone" }
 
     var hasColumns: Bool { named("Hide the sidebar").exists || named("Hide the list").exists }
 
@@ -48,6 +64,12 @@ final class Phone {
 
     func text(saying words: String) -> XCUIElement {
         app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+    }
+
+    var keyboard: XCUIElement { app.keyboards.firstMatch }
+
+    var bell: XCUIElement {
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'Notifications'")).firstMatch
     }
 
     @discardableResult
@@ -77,8 +99,7 @@ final class Phone {
     func pick(_ name: String, in lists: String..., closing: Bool = true, file: StaticString = #filePath, line: UInt = #line) {
         for list in lists + [name] { choice(list, file: file, line: line).tap() }
         guard closing else { return }
-        let away = NSPredicate(format: "exists == false OR isHittable == false")
-        let closed = XCTNSPredicateExpectation(predicate: away, object: named("Close the menu"))
+        let closed = XCTNSPredicateExpectation(predicate: Self.isAway, object: named("Close the menu"))
         if XCTWaiter.wait(for: [closed], timeout: 1) != .completed {
             shown(named("Close"), "Close", file: file, line: line).tap()
             gone(named("Close the menu"), "the menu, once \(name) is picked", file: file, line: line)
@@ -93,15 +114,26 @@ final class Phone {
         see(app.buttons.matching(its).firstMatch, "a new thread in \(project)", file: file, line: line)
     }
 
+    static func comes(_ wanted: NSPredicate, of what: Any?, _ why: @autoclosure () -> String, file: StaticString = #filePath, line: UInt = #line) {
+        let came = XCTNSPredicateExpectation(predicate: wanted, object: what)
+        XCTAssertEqual(XCTWaiter.wait(for: [came], timeout: patience), .completed, why(), file: file, line: line)
+    }
+
+    static func comes(_ why: @autoclosure () -> String, file: StaticString = #filePath, line: UInt = #line, when isSo: @escaping @MainActor () -> Bool) {
+        comes(NSPredicate { _, _ in MainActor.assumeIsolated(isSo) }, of: nil, why(), file: file, line: line)
+    }
+
+    func isInFront(file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: patience), "the app never came to the front", file: file, line: line)
+    }
+
     func gone(_ element: XCUIElement, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
-        let away = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false OR isHittable == false"), object: element)
-        XCTAssertEqual(XCTWaiter.wait(for: [away], timeout: patience), .completed, "\(what) never went away", file: file, line: line)
+        Self.comes(Self.isAway, of: element, "\(what) never went away", file: file, line: line)
     }
 
     @discardableResult
     func shown(_ element: XCUIElement, _ what: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
-        let here = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: element)
-        XCTAssertEqual(XCTWaiter.wait(for: [here], timeout: patience), .completed, "\(what) never showed", file: file, line: line)
+        Self.comes(NSPredicate(format: "isHittable == true"), of: element, "\(what) never showed", file: file, line: line)
         return element
     }
 
@@ -120,6 +152,16 @@ final class Phone {
         see(named("Message"), "the thread \(title)")
     }
 
+    func showSidebar() {
+        if hasColumns { return }
+        tap(XCUIDevice.shared.hinge == nil ? "Show the sidebar" : "Threads")
+    }
+
+    func restart() {
+        app.terminate()
+        app.launch()
+    }
+
     func start(_ words: String) {
         tap("New thread")
         send(words)
@@ -131,6 +173,26 @@ final class Phone {
         message.tap()
         message.typeText(words)
         tap("Send")
+    }
+
+    func says(_ words: String, _ why: String? = nil, file: StaticString = #filePath, line: UInt = #line) {
+        let message = named("Message")
+        Self.comes(NSPredicate(format: "value == %@", words), of: message, why ?? "the composer says \(message.value ?? "nothing")", file: file, line: line)
+    }
+
+    func clear() {
+        let message = named("Message")
+        let count = (message.value as? String ?? "").count
+        message.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: count))
+        letItSave()
+    }
+
+    func letItSave() { sleep(1) }
+
+    func dragTheConversationDown() {
+        let page = see(named("Conversation"), "the conversation")
+        let from = page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+        from.press(forDuration: 0.05, thenDragTo: page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)))
     }
 
     @discardableResult

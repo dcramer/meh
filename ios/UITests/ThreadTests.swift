@@ -1,13 +1,7 @@
 import XCTest
 
 @MainActor
-final class ThreadTests: XCTestCase {
-    override func setUp() async throws {
-        continueAfterFailure = false
-        XCUIDevice.shared.orientation = .portrait
-        XCUIDevice.shared.hinge?.angle = 0
-    }
-
+final class ThreadTests: PhoneTests {
     func testAThreadRunsOnTheDeviceYouPick() {
         let phone = Phone(paired: true)
         phone.startThread(in: "calc")
@@ -83,7 +77,7 @@ final class ThreadTests: XCTestCase {
         phone.shoot("many-devices")
         all.tap()
         let search = phone.shown(phone.app.textFields["Search devices"], "the search")
-        XCTAssertFalse(phone.app.keyboards.firstMatch.exists, "the keyboard waits until you tap the search")
+        XCTAssertFalse(phone.keyboard.exists, "the keyboard waits until you tap the search")
         phone.shoot("all-devices")
         let back = phone.choice("Back").frame
         if XCUIDevice.shared.hinge != nil {
@@ -92,7 +86,7 @@ final class ThreadTests: XCTestCase {
         phone.choice("Back").tap()
         phone.choice("All devices").tap()
         phone.shown(search, "the search").tap()
-        phone.shown(phone.app.keyboards.firstMatch, "the keyboard, once you tap the search")
+        phone.shown(phone.keyboard, "the keyboard, once you tap the search")
         search.typeText("stu")
         sleep(1)
         let found = phone.app.buttons.allElementsBoundByIndex.filter { $0.isHittable && $0.frame.maxY < search.frame.minY && $0.frame.minX >= back.minX }
@@ -117,8 +111,7 @@ final class ThreadTests: XCTestCase {
         composer.tap()
         composer.press(forDuration: 1.2)
         phone.see(phone.app.menuItems["Paste"], "Paste, in the menu").tap()
-        let pasted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", message), object: composer)
-        XCTAssertEqual(XCTWaiter.wait(for: [pasted], timeout: 10), .completed, "the whole message is copied")
+        phone.says(message, "the whole message isn't copied")
     }
 
     func testAKeyIsGivenWithTheKeyboardUp() {
@@ -126,7 +119,7 @@ final class ThreadTests: XCTestCase {
         phone.start("secret")
         let field = phone.shown(phone.app.webViews.secureTextFields["STRIPE_TEST_KEY"].firstMatch, "the masked field")
         field.tap()
-        let keyboard = phone.shown(phone.app.keyboards.firstMatch, "the keyboard, once you tap the field")
+        let keyboard = phone.shown(phone.keyboard, "the keyboard, once you tap the field")
         field.typeText("made-up-value")
         let give = phone.shown(phone.app.webViews.buttons["Give it"].firstMatch, "Give it, above the keyboard")
         XCTAssertTrue(give.isEnabled, "Give it waits for a value")
@@ -137,7 +130,7 @@ final class ThreadTests: XCTestCase {
         give.tap()
         let given = NSPredicate(format: "label CONTAINS 'You gave Claude STRIPE_TEST_KEY'")
         let line = phone.shown(phone.app.webViews.buttons.matching(given).firstMatch, "that you gave it")
-        let offer = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Not Now"]
+        let offer = Phone.system.buttons["Not Now"]
         XCTAssertFalse(offer.waitForExistence(timeout: 3) || phone.app.buttons["Not Now"].exists, "iOS offers to save the key as a password")
         phone.shoot("key-given")
         line.tap()
@@ -222,7 +215,7 @@ final class ThreadTests: XCTestCase {
         phone.tap("More")
         phone.tap("Mark as unread")
         phone.gone(phone.named("Mark as unread"), "the menu")
-        if !phone.hasColumns { phone.tap("Show the sidebar") }
+        phone.showSidebar()
         let unread = NSPredicate(format: "identifier == 'Deploy the docs again' AND label CONTAINS 'unread'")
         let itsUnreadRow = phone.app.buttons.matching(unread).firstMatch
         phone.see(itsUnreadRow, "its row, unread though it was open").press(forDuration: 1)

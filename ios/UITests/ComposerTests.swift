@@ -1,22 +1,16 @@
 import XCTest
 
 @MainActor
-final class ComposerTests: XCTestCase {
-    override func setUp() async throws {
-        continueAfterFailure = false
-        XCUIDevice.shared.orientation = .portrait
-        XCUIDevice.shared.hinge?.angle = .pi
-    }
+final class ComposerTests: PhoneTests {
+    override var fold: CGFloat { .pi }
 
     func testDraggingTheConversationPutsTheKeyboardAway() {
         let phone = Phone(paired: true)
         phone.openThread("Explain what calc does")
         phone.see(phone.named("Message"), "the composer").tap()
-        let keyboard = phone.app.keyboards.firstMatch
+        let keyboard = phone.keyboard
         phone.shown(keyboard, "the keyboard, while typing")
-        let page = phone.see(phone.named("Conversation"), "the conversation")
-        let from = page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
-        from.press(forDuration: 0.05, thenDragTo: page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)))
+        phone.dragTheConversationDown()
         phone.gone(keyboard, "the keyboard, once the conversation is dragged")
         phone.shoot("keyboard-dragged-away")
     }
@@ -62,7 +56,7 @@ final class ComposerTests: XCTestCase {
         phone.tap("New thread")
         let message = phone.see(phone.named("Message"), "the composer")
         message.tap()
-        phone.shown(phone.app.keyboards.firstMatch, "the keyboard, while typing")
+        phone.shown(phone.keyboard, "the keyboard, while typing")
         pressPaste(in: phone, until: phone.named("Remove photo.jpg"))
         seeOnePicture(in: phone)
         phone.tap("Remove photo.jpg")
@@ -76,14 +70,12 @@ final class ComposerTests: XCTestCase {
         message.tap()
         message.typeText("Before ")
         paste(into: phone)
-        let pasted = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value CONTAINS 'Copied words'"), object: message)
-        XCTAssertEqual(XCTWaiter.wait(for: [pasted], timeout: 10), .completed, "the words are in the composer")
+        Phone.comes(NSPredicate(format: "value CONTAINS 'Copied words'"), of: message, "the words aren't in the composer")
         let said = message.value as? String ?? ""
         XCTAssertEqual(said.components(separatedBy: "Copied words").count, 2, "the words are there once, not twice: \(said)")
         XCTAssertFalse(phone.named("Remove photo.jpg").exists, "words aren't attached as a picture")
         phone.shoot("words-pasted")
-        message.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: said.count))
+        phone.clear()
     }
 
     private func pressPaste(in phone: Phone, until arrived: XCUIElement) {
@@ -133,20 +125,17 @@ final class ComposerTests: XCTestCase {
         let message = phone.see(phone.named("Message"), "the composer")
         message.tap()
         message.typeText("Half a thought")
-        sleep(1)
-        phone.app.terminate()
-        phone.app.launch()
+        phone.letItSave()
+        phone.restart()
         phone.see(phone.named("Jump to anything"), "the sidebar, after the app came back")
         phone.openThread("Explain what calc does")
         XCTAssertEqual(phone.named("Message").value as? String, "Half a thought", "the draft survives a kill")
         phone.shoot("draft-after-kill")
         phone.named("Message").tap(withNumberOfTaps: 3, numberOfTouches: 1)
         phone.named("Message").typeText(XCUIKeyboardKey.delete.rawValue)
-        let cleared = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value ENDSWITH 'Claude'"), object: phone.named("Message"))
-        XCTAssertEqual(XCTWaiter.wait(for: [cleared], timeout: 10), .completed, "only the prompt is in the composer")
+        Phone.comes(NSPredicate(format: "value ENDSWITH 'Claude'"), of: phone.named("Message"), "more than the prompt is in the composer")
         XCUIDevice.shared.press(.home)
-        XCTAssertTrue(phone.app.wait(for: .runningBackground, timeout: 10), "the app is left, which saves the empty draft")
+        Phone.comes("the app wasn't left, which saves the empty draft") { phone.app.state == .runningBackground }
     }
 
     func testAPictureYouAttachedSurvivesTheAppBeingKilled() {
@@ -154,8 +143,7 @@ final class ComposerTests: XCTestCase {
         phone.tap("New thread")
         attachAPhoto(in: phone)
         phone.shoot("picture-before-kill")
-        phone.app.terminate()
-        phone.app.launch()
+        phone.restart()
         phone.tap("New thread")
         phone.see(phone.named("Remove photo.jpg"), "the photo, after the app came back")
         phone.shoot("picture-after-kill")

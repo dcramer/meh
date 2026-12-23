@@ -1,13 +1,8 @@
 import XCTest
 
 @MainActor
-final class NotificationTests: XCTestCase {
-    private let home = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-
-    override func setUp() async throws {
-        continueAfterFailure = false
-        XCUIDevice.shared.orientation = .portrait
-    }
+final class NotificationTests: PhoneTests {
+    private let home = Phone.system
 
     override func tearDown() async throws {
         XCUIDevice.shared.press(.home)
@@ -18,7 +13,7 @@ final class NotificationTests: XCTestCase {
         let phone = startOneThatAsks(asks)
         goHome(from: phone)
         waitForNotification(asks).tap()
-        XCTAssertTrue(phone.app.wait(for: .runningForeground, timeout: 20), "the app came to the front")
+        phone.isInFront()
         phone.shown(phone.page(saying: "I can fix it in place"), "the thread that asks")
         phone.shoot("opened-from-a-notification")
     }
@@ -39,7 +34,7 @@ final class NotificationTests: XCTestCase {
     }
 
     func testAChoiceOnOneAnswersTheQuestion() throws {
-        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "holding a banner in an iPad's simulator doesn't open it")
+        try XCTSkipIf(Phone.isPad, "holding a banner in an iPad's simulator doesn't open it")
         let words = "Fix add from a notification"
         let phone = startOneThatAsks(words)
         goHome(from: phone)
@@ -50,12 +45,12 @@ final class NotificationTests: XCTestCase {
     }
 
     func testAChoiceOnOneOfALockedPhoneOpensItAndAnswersOnceItsYou() throws {
-        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "holding a banner in an iPad's simulator doesn't open it")
+        try XCTSkipIf(Phone.isPad, "holding a banner in an iPad's simulator doesn't open it")
         let words = "Fix add once it's me"
         let phone = startOneThatAsks(words, on: Phone(paired: true, home: UUID().uuidString, owner: "you", sees: "Use Face ID"))
         goHome(from: phone)
         hold(waitForNotification(words), for: "Fix it in place", of: phone).tap()
-        XCTAssertTrue(phone.app.wait(for: .runningForeground, timeout: 20), "the app came to the front")
+        phone.isInFront()
         phone.see(phone.page(saying: "adds now"), "the answer was taken")
         phone.shoot("answered-on-a-locked-phone")
     }
@@ -64,8 +59,7 @@ final class NotificationTests: XCTestCase {
         for look in ["light", "dark"] {
             let phone = Phone(paired: true, look: look)
             letItNotify()
-            let bell = phone.app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'Notifications'")).firstMatch
-            phone.see(bell, "the bell").tap()
+            phone.see(phone.bell, "the bell").tap()
             phone.tap("Show all")
             let row = phone.app.collectionViews.buttons["Deploy the docs"].firstMatch
             let read = phone.app.buttons["Mark as read"].firstMatch
@@ -78,21 +72,18 @@ final class NotificationTests: XCTestCase {
             let unread = phone.see(phone.app.buttons["Mark as unread"].firstMatch, "what holding it offers")
             phone.shoot("row-held-\(look)")
             unread.tap()
-            let its = NSPredicate(format: "label CONTAINS 'unread'")
-            let isUnread = XCTNSPredicateExpectation(predicate: its, object: row)
-            XCTAssertEqual(XCTWaiter.wait(for: [isUnread], timeout: 20), .completed, "the row is unread again")
+            Phone.comes(NSPredicate(format: "label CONTAINS 'unread'"), of: row, "the row isn't unread again")
         }
     }
 
     func testWhatComesWhileAPanelHidesTheConversationStaysUnread() {
-        let isPad = UIDevice.current.userInterfaceIdiom == .pad
-        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        if Phone.isPad { XCUIDevice.shared.orientation = .landscapeLeft }
         var phone = Phone(paired: true)
         letItNotify()
         phone.start("background short: run every test")
         phone.see(phone.page(saying: "The tests are running"), "that it goes on by itself")
         phone.tap("Changes and files")
-        if isPad {
+        if Phone.isPad {
             phone.tap("Expand")
             phone.shown(phone.named("Split"), "the panel, over the conversation")
         } else {
@@ -104,9 +95,9 @@ final class NotificationTests: XCTestCase {
         let row = phone.app.buttons.matching(unread).firstMatch
         phone.see(row, "its row, unread")
         phone.shoot("unread-after-a-panel")
-        guard isPad else { return }
+        guard Phone.isPad else { return }
         phone.tap("Split")
-        XCTAssertTrue(row.waitForNonExistence(timeout: 10), "it's read once the conversation is back")
+        Phone.comes(NSPredicate(format: "exists == false"), of: row, "it's still unread once the conversation is back")
     }
 
     private func choose(_ words: String, on notification: XCUIElement, of phone: Phone) {
@@ -116,8 +107,7 @@ final class NotificationTests: XCTestCase {
 
     private func hold(_ notification: XCUIElement, for words: String, of phone: Phone) -> XCUIElement {
         notification.press(forDuration: 1.5)
-        let choice = home.buttons[words].firstMatch
-        XCTAssertTrue(choice.waitForExistence(timeout: 10), "never saw \(words) on the notification")
+        let choice = phone.see(home.buttons[words].firstMatch, "\(words) on the notification")
         phone.shoot("choices-on-a-notification", of: home)
         return choice
     }
@@ -137,25 +127,20 @@ final class NotificationTests: XCTestCase {
         if given != nil { phone.tap("Use Face ID") }
         letItNotify()
         phone.tap("New thread")
-        let message = phone.see(phone.named("Message"), "the composer")
-        message.tap()
-        message.typeText(words)
-        phone.tap("Send")
+        phone.send(words)
         return phone
     }
 
     @discardableResult
     private func waitForNotification(_ words: String) -> XCUIElement {
         let its = notification(words)
-        XCTAssertTrue(its.waitForExistence(timeout: 30), "never saw the notification \(words)")
+        Phone.comes(NSPredicate(format: "exists == true"), of: its, "never saw the notification \(words)")
         return its
     }
 
     private func goHome(from phone: Phone) {
         XCUIDevice.shared.press(.home)
-        let left = NSPredicate { app, _ in (app as? XCUIApplication)?.state != .runningForeground }
-        let away = XCTNSPredicateExpectation(predicate: left, object: phone.app)
-        XCTAssertEqual(XCTWaiter.wait(for: [away], timeout: 10), .completed, "the app left the screen")
+        Phone.comes("the app never left the screen") { phone.app.state != .runningForeground }
     }
 
     private func openNotificationCenter() {

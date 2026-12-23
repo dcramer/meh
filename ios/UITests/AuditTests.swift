@@ -1,12 +1,12 @@
 import XCTest
 
 @MainActor
-final class AuditTests: XCTestCase {
+final class AuditTests: PhoneTests {
     private var found: [String] = []
 
     override func setUp() async throws {
+        try await super.setUp()
         continueAfterFailure = true
-        XCUIDevice.shared.orientation = .portrait
     }
 
     private func audit(_ screen: String, of phone: Phone) {
@@ -21,10 +21,6 @@ final class AuditTests: XCTestCase {
         }
     }
 
-    private func showSidebar(_ phone: Phone) {
-        if !phone.hasColumns { phone.tap("Show the sidebar") }
-    }
-
     func testEveryScreenPassesApplesAudit() {
         let unpaired = Phone(paired: false)
         unpaired.see(unpaired.named("Link"), "the pair screen")
@@ -35,16 +31,16 @@ final class AuditTests: XCTestCase {
             audit("sidebar, \(look)", of: phone)
             phone.openThread("Explain what calc does")
             audit("thread, \(look)", of: phone)
-            showSidebar(phone)
+            phone.showSidebar()
             phone.openPage()
             phone.shoot("live-\(look)")
             audit("live, \(look)", of: phone)
             phone.tap("Close panel")
-            showSidebar(phone)
+            phone.showSidebar()
             phone.tap("New thread")
             phone.see(phone.named("Project"), "a new thread")
             audit("new thread, \(look)", of: phone)
-            showSidebar(phone)
+            phone.showSidebar()
             phone.tap("Settings")
             phone.see(phone.named("Devices"), "settings")
             audit("settings, \(look)", of: phone)
@@ -56,7 +52,7 @@ final class AuditTests: XCTestCase {
     func testAboutCreditsAndLicensesPassApplesAudit() {
         for look in ["light", "dark"] {
             let phone = Phone(paired: true, look: look, mock: "typical")
-            showSidebar(phone)
+            phone.showSidebar()
             phone.tap("Settings")
             phone.tap("About meh")
             phone.see(phone.named("Changelog"), "about")

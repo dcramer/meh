@@ -1,13 +1,8 @@
 import XCTest
 
 @MainActor
-final class LayoutTests: XCTestCase {
+final class LayoutTests: PhoneTests {
     private static let edge: CGFloat = 16
-
-    override func setUp() async throws {
-        continueAfterFailure = false
-        XCUIDevice.shared.orientation = .portrait
-    }
 
     func testTheSidebarComesAndGoes() throws {
         try XCTSkipIf(XCUIDevice.shared.hinge != nil, "a Duo has a page or a column, and buttons down the side")
@@ -60,7 +55,6 @@ final class LayoutTests: XCTestCase {
     }
 
     func testAFamilyFoldsByItsArrowAndKeepsWhatIsOpen() {
-        XCUIDevice.shared.hinge?.angle = 0
         let phone = Phone(paired: true, look: "dark", mock: "crowd")
         let (parent, open) = ("Add unit conversions to calc", "Check temperature offsets")
         let (arrow, other) = (phone.named("Fold \(parent)"), phone.row("Document the new units"))
@@ -120,7 +114,7 @@ final class LayoutTests: XCTestCase {
         let settings = phone.named("Settings")
         let before = settings.frame
         phone.named("Message").tap()
-        phone.shown(phone.app.keyboards.firstMatch, "the keyboard, while typing")
+        phone.shown(phone.keyboard, "the keyboard, while typing")
         phone.shoot("sidebar-behind-keyboard")
         XCTAssertEqual(settings.frame, before, "the keyboard doesn't push the sidebar up")
     }
@@ -139,7 +133,7 @@ final class LayoutTests: XCTestCase {
     }
 
     func testAnIPadKeepsColumnsAndTheChoiceWhenItTurns() throws {
-        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "only an iPad turns into columns both ways")
+        try XCTSkipUnless(Phone.isPad, "only an iPad turns into columns both ways")
         let phone = Phone(paired: true)
         phone.openThread("Explain what calc does")
         XCTAssertTrue(phone.hasColumns, "an iPad in portrait has a sidebar column")
@@ -158,7 +152,7 @@ final class LayoutTests: XCTestCase {
     }
 
     func testAnIPadFillsTheHeightAfterTypingAndExpandingThePanel() throws {
-        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "only an iPad expands a panel beside columns")
+        try XCTSkipUnless(Phone.isPad, "only an iPad expands a panel beside columns")
         let phone = Phone(paired: true)
         XCUIDevice.shared.orientation = .landscapeLeft
         phone.openThread("Explain what calc does")
@@ -178,7 +172,6 @@ final class LayoutTests: XCTestCase {
 
     func testFoldingADuoKeepsYourPlaceAndWhatYouTyped() throws {
         guard let hinge = XCUIDevice.shared.hinge else { throw XCTSkip("only an iPhone Duo folds") }
-        hinge.angle = 0
         let phone = Phone(paired: true)
         let (jump, message) = (phone.named("Jump to anything"), phone.named("Message"))
         let (list, back, threads) = (phone.named("Hide the list"), phone.named("Back"), phone.named("Threads"))
@@ -234,7 +227,7 @@ final class LayoutTests: XCTestCase {
             XCTAssertEqual(message.value as? String, "Something new", "what you typed in a new thread, at \(angle)")
         }
         message.tap()
-        message.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "Something new".count))
+        phone.clear()
         phone.tap("Threads")
         phone.shown(jump, "the list, one step back from a new thread")
         phone.openThread("Explain what calc does")
@@ -245,7 +238,6 @@ final class LayoutTests: XCTestCase {
 
     func testEveryPaneOfADuoHasTheSameTopAndBottomLine() throws {
         guard let hinge = XCUIDevice.shared.hinge else { throw XCTSkip("only an iPhone Duo has panes with one top and bottom line") }
-        hinge.angle = 0
         let title = "Coalesce token refresh requests"
         let phone = Phone(paired: true, mock: "typical")
         let (closed, open) = (CGFloat(48), CGFloat(44))
@@ -295,8 +287,7 @@ final class LayoutTests: XCTestCase {
     }
 
     func testTheSideGivesWayToTheKeyboardFromTheBottom() throws {
-        guard let hinge = XCUIDevice.shared.hinge else { throw XCTSkip("only an iPhone Duo has buttons down the side") }
-        hinge.angle = 0
+        try XCTSkipIf(XCUIDevice.shared.hinge == nil, "only an iPhone Duo has buttons down the side")
         let phone = Phone(paired: true, mock: "typical")
         phone.openThread("Coalesce token refresh requests")
         let (new, pull) = (phone.named("New thread"), phone.named("Pull request"))
@@ -304,7 +295,7 @@ final class LayoutTests: XCTestCase {
         phone.shown(pull, "the pull request")
         let top = phone.named("Threads").frame
         phone.named("Message").tap()
-        phone.shown(phone.app.keyboards.firstMatch, "the keyboard")
+        phone.shown(phone.keyboard, "the keyboard")
         phone.gone(new, "New thread, while typing")
         phone.gone(pull, "the pull request, while typing")
         XCTAssertEqual(phone.named("Threads").frame, top, "the top ones never move")
@@ -315,10 +306,9 @@ final class LayoutTests: XCTestCase {
     }
 
     func testTheMessageBoxNeverGoesUnderTheSideButtons() throws {
-        guard let hinge = XCUIDevice.shared.hinge else { throw XCTSkip("only an iPhone Duo has buttons down the side") }
-        hinge.angle = 0
+        try XCTSkipIf(XCUIDevice.shared.hinge == nil, "only an iPhone Duo has buttons down the side")
         let phone = Phone(paired: true)
-        let (message, keyboard) = (phone.named("Message"), phone.app.keyboards.firstMatch)
+        let (message, keyboard) = (phone.named("Message"), phone.keyboard)
         phone.openThread("Explain what calc does")
         isBesideTheButtons(phone, ["Threads", "Changes and files", "More", "New thread"], "a thread")
         message.tap()
@@ -340,8 +330,7 @@ final class LayoutTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(box.minY, title.maxY, "the box covers the title")
         XCTAssertLessThanOrEqual(box.maxY, keyboard.frame.minY, "the keyboard covers the box")
         phone.shoot("box-long-draft")
-        let said = message.value as? String ?? ""
-        message.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: said.count))
+        phone.clear()
     }
 
     func testAnOpenDuoHeldUprightKeepsItsTopBars() throws {
@@ -357,45 +346,37 @@ final class LayoutTests: XCTestCase {
         phone.gone(phone.named("Hide the sidebar"), "the column, folded across")
         clearOfTheCrease(phone, "a thread above the list")
         phone.shoot("half-upright")
-        hinge.angle = CGFloat.pi
     }
 
     private func onTheTopLine(_ element: XCUIElement, _ height: CGFloat, _ what: String) {
-        let there = XCTNSPredicateExpectation(
-            predicate: NSPredicate { [element] _, _ in
-                MainActor.assumeIsolated { element.exists && abs(element.frame.midY - height) < 0.5 }
-            }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [there], timeout: 10), .completed, "\(what) is at \(element.frame.midY), not \(height)")
+        Phone.comes("\(what) is at \(element.frame.midY), not \(height)") {
+            element.exists && abs(element.frame.midY - height) < 0.5
+        }
     }
 
     private func onTheBottomLine(_ phone: Phone, _ names: [String], _ what: String) {
         for name in names {
             let element = phone.named(name)
-            let there = XCTNSPredicateExpectation(
-                predicate: NSPredicate { [phone, element] _, _ in
-                    MainActor.assumeIsolated { element.exists && abs(phone.window.maxY - element.frame.midY - 40) < 0.5 }
-                }, object: nil)
-            XCTAssertEqual(
-                XCTWaiter.wait(for: [there], timeout: 10), .completed,
-                "\(what): \(name) has its middle \(phone.window.maxY - element.frame.midY) above the screen's end, not 40")
+            let above = { @MainActor in phone.window.maxY - element.frame.midY }
+            Phone.comes("\(what): \(name) has its middle \(above()) above the screen's end, not 40") {
+                element.exists && abs(above() - 40) < 0.5
+            }
         }
     }
 
     private func sharesTheBottomLine(_ phone: Phone, _ way: String) {
         let box = phone.shown(phone.named("Message box"), "the message box, \(way)").frame
-        let bell = phone.app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'Notifications'")).firstMatch
-        for (name, element) in [("Settings", phone.named("Settings")), ("the bell", bell)] {
+        for (name, element) in [("Settings", phone.named("Settings")), ("the bell", phone.bell)] {
             XCTAssertEqual(element.frame.midY, box.midY, accuracy: 0.5, "\(name) isn't level with the message box, \(way)")
         }
     }
 
     private func typesAndReturnsToTheBottomLine(_ phone: Phone, _ fold: String) {
-        let (keyboard, page) = (phone.app.keyboards.firstMatch, phone.named("Conversation"))
+        let keyboard = phone.keyboard
         phone.named("Message").tap()
         phone.shown(keyboard, "the keyboard, \(fold)")
         XCTAssertLessThan(phone.named("Message box").frame.maxY, keyboard.frame.minY, "the keyboard covers the box, \(fold)")
-        page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).press(
-            forDuration: 0.05, thenDragTo: page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)))
+        phone.dragTheConversationDown()
         phone.gone(keyboard, "the keyboard, once the conversation is dragged, \(fold)")
         onTheBottomLine(phone, ["Message box", "New thread"], "a thread after typing, \(fold)")
     }

@@ -1,12 +1,8 @@
 import XCTest
 
 @MainActor
-final class LockTests: XCTestCase {
+final class LockTests: PhoneTests {
     private let home = UUID().uuidString
-
-    override func setUp() async throws {
-        continueAfterFailure = false
-    }
 
     func testALockedPhoneOpensOnlyForYou() {
         let first = Phone(paired: true, home: home, owner: "you", sees: "Use Face ID")
@@ -28,8 +24,7 @@ final class LockTests: XCTestCase {
         XCTAssertEqual(lock.value as? String, "On")
         yours.shoot("lock-in-settings")
         lock.tap()
-        let isOff = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == 'Off'"), object: lock)
-        XCTAssertEqual(XCTWaiter.wait(for: [isOff], timeout: 20), .completed, "it's off")
+        Phone.comes(NSPredicate(format: "value == 'Off'"), of: lock, "it's still on")
         yours.app.terminate()
 
         Phone(paired: true, home: home, owner: "someone_else").shoot("not-locked")
@@ -41,7 +36,7 @@ final class LockTests: XCTestCase {
         phone.openThread("Add a subtract function")
         let words = phone.see(phone.page(saying: "Nothing has changed yet"), "the conversation")
 
-        let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let system = Phone.system
         let edge = system.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.998))
         let middle = system.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         edge.press(forDuration: 0.05, thenDragTo: middle, withVelocity: .slow, thenHoldForDuration: 1.5)

@@ -1,12 +1,7 @@
 import XCTest
 
 @MainActor
-final class LiveTests: XCTestCase {
-    override func setUp() async throws {
-        continueAfterFailure = false
-        XCUIDevice.shared.orientation = .portrait
-    }
-
+final class LiveTests: PhoneTests {
     private func at(_ x: CGFloat, _ y: CGFloat, in screen: XCUIElement) -> XCUICoordinate {
         screen.coordinate(withNormalizedOffset: .zero)
             .withOffset(CGVector(dx: x / 1280 * screen.frame.width, dy: y / 1280 * screen.frame.width))
@@ -19,7 +14,7 @@ final class LiveTests: XCTestCase {
         phone.shoot("live")
         at(640, 370, in: screen).tap()
         phone.tap("Type")
-        let keyboard = phone.shown(phone.app.keyboards.firstMatch, "the keyboard")
+        let keyboard = phone.shown(phone.keyboard, "the keyboard")
         for key in ["a", "d", "a", "m", "delete"] { keyboard.keys[key].tap() }
         sleep(2)
         phone.shoot("live-typed")

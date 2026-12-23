@@ -31,18 +31,11 @@ private final class Outside: @unchecked Sendable {
 }
 
 @MainActor
-final class FrameTests: XCTestCase {
-    override func setUp() async throws {
-        continueAfterFailure = false
-        XCUIDevice.shared.orientation = .portrait
-    }
-
+final class FrameTests: PhoneTests {
     private func thread(saying words: String) -> Phone {
         let phone = Phone(paired: true)
         phone.openThread("Explain what calc does")
-        phone.see(phone.named("Message"), "the composer").tap()
-        phone.named("Message").typeText(words)
-        phone.tap("Send")
+        phone.send(words)
         return phone
     }
 
@@ -54,9 +47,7 @@ final class FrameTests: XCTestCase {
         let before = frame.frame.minY - grow.frame.minY
         grow.tap()
         phone.see(phone.page(saying: "It grew"), "what the tap added")
-        let taller = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in MainActor.assumeIsolated { frame.frame.minY - grow.frame.minY > before + 100 } }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [taller], timeout: 10), .completed, "the frame never grew with its page")
+        Phone.comes("the frame never grew with its page") { frame.frame.minY - grow.frame.minY > before + 100 }
         phone.shoot("page-grown")
     }
 
@@ -144,7 +135,7 @@ final class FrameTests: XCTestCase {
         grow.tap()
         phone.see(phone.page(saying: "It grew"), "what the tap added")
         phone.named("Message").tap()
-        let keyboard = phone.app.keyboards.firstMatch
+        let keyboard = phone.keyboard
         phone.shown(keyboard, "the keyboard")
         sleep(1)
         let from = phone.named("Conversation").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))

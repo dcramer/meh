@@ -1,15 +1,9 @@
 import XCTest
 
 @MainActor
-final class TalkTests: XCTestCase {
+final class TalkTests: PhoneTests {
     private static let thread = "Explain what calc does"
     private static let said = "quick: say hello to everyone"
-
-    override func setUp() async throws {
-        continueAfterFailure = false
-        XCUIDevice.shared.orientation = .portrait
-        XCUIDevice.shared.hinge?.angle = 0
-    }
 
     private func opened() -> Phone {
         let phone = Phone(paired: true, types: false, says: Self.said)
@@ -26,8 +20,6 @@ final class TalkTests: XCTestCase {
         return phone
     }
 
-    private var keyboard: (Phone) -> XCUIElement { { $0.app.keyboards.firstMatch } }
-
     private func words(_ phone: Phone, end words: String, line: UInt = #line) {
         let its = NSPredicate(format: "identifier == 'Your words' AND label ENDSWITH %@", ": \(words)")
         phone.see(phone.app.buttons.matching(its).firstMatch, "“\(words)”, in grey", line: line)
@@ -35,16 +27,14 @@ final class TalkTests: XCTestCase {
 
     private func type(_ words: String, in phone: Phone) {
         phone.tap("Type")
-        phone.shown(keyboard(phone), "the keyboard")
+        phone.shown(phone.keyboard, "the keyboard")
         phone.named("Message").typeText(words)
     }
 
     private func clear(_ phone: Phone) {
         if phone.named("Type").exists { phone.tap("Type") }
-        phone.shown(keyboard(phone), "the keyboard")
-        let message = phone.named("Message")
-        let count = (message.value as? String ?? "").count
-        message.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: count))
+        phone.shown(phone.keyboard, "the keyboard")
+        phone.clear()
     }
 
     func testTalkingLeavesTheKeyboardAwayAndXKeepsWhatWasThere() {
@@ -53,14 +43,14 @@ final class TalkTests: XCTestCase {
         type("Before", in: phone)
         phone.tap("Talk")
         words(phone, end: "Before \(Self.said)")
-        XCTAssertFalse(keyboard(phone).exists, "talking put the keyboard away, or left it")
+        XCTAssertFalse(phone.keyboard.exists, "talking put the keyboard away, or left it")
         XCTAssertEqual(phone.named("Message box").frame, rest, "the row keeps its size")
         phone.shoot("talking")
         phone.tap("Throw away")
         words(phone, end: "Before")
-        XCTAssertFalse(keyboard(phone).exists, "throwing away opened the keyboard")
+        XCTAssertFalse(phone.keyboard.exists, "throwing away opened the keyboard")
         phone.tap("Your words")
-        phone.shown(keyboard(phone), "the keyboard, to correct the words")
+        phone.shown(phone.keyboard, "the keyboard, to correct the words")
         XCTAssertEqual(phone.named("Message").value as? String, "Before")
         clear(phone)
     }
@@ -73,15 +63,14 @@ final class TalkTests: XCTestCase {
         phone.see(phone.named("Send"), "Send, beside Talk")
         phone.shoot("said")
         phone.tap("Type")
-        phone.shown(keyboard(phone), "the keyboard")
+        phone.shown(phone.keyboard, "the keyboard")
         XCTAssertEqual(phone.named("Message").value as? String, Self.said)
         phone.named("Message").typeText("!")
-        sleep(1)
-        phone.app.terminate()
-        phone.app.launch()
+        phone.letItSave()
+        phone.restart()
         phone.see(phone.row(Self.thread), Self.thread).tap()
         XCTAssertEqual(phone.see(phone.named("Message"), "the text field again").value as? String, "\(Self.said)!")
-        XCTAssertFalse(keyboard(phone).exists, "coming back opened the keyboard")
+        XCTAssertFalse(phone.keyboard.exists, "coming back opened the keyboard")
         phone.named("Message").tap()
         clear(phone)
     }
@@ -98,12 +87,12 @@ final class TalkTests: XCTestCase {
         middle.press(forDuration: 2)
         phone.see(phone.page(saying: "say hello to everyone"), "what you said, sent")
         phone.gone(phone.named("Your words"), "the grey words, once sent")
-        XCTAssertFalse(keyboard(phone).exists, "holding opened the keyboard")
+        XCTAssertFalse(phone.keyboard.exists, "holding opened the keyboard")
         phone.shoot("sent-by-letting-go")
     }
 
     private func pickEngine(_ name: String, in phone: Phone) {
-        if !phone.hasColumns { phone.tap("Show the sidebar") }
+        phone.showSidebar()
         phone.tap("Settings")
         phone.tap("Speech to text")
         phone.tap(name)
@@ -115,7 +104,7 @@ final class TalkTests: XCTestCase {
     }
 
     private func openThread(_ phone: Phone) {
-        if !phone.hasColumns { phone.tap("Show the sidebar") }
+        phone.showSidebar()
         phone.see(phone.row(Self.thread), Self.thread).tap()
         phone.see(phone.named("Message box"), "the composer")
     }
@@ -127,8 +116,7 @@ final class TalkTests: XCTestCase {
         phone.see(phone.named("Message"), "only the text field")
         XCTAssertFalse(phone.named("Talk").exists, "Talk is still there")
         phone.shoot("off")
-        phone.app.terminate()
-        phone.app.launch()
+        phone.restart()
         phone.see(phone.row(Self.thread), Self.thread).tap()
         phone.see(phone.named("Message"), "the text field, after a restart")
         XCTAssertFalse(phone.named("Talk").exists, "Talk came back by itself")

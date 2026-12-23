@@ -1,0 +1,23 @@
+id: phone-tests-begin-the-same
+language: swift
+severity: error
+message: >-
+  A UI test is a PhoneTests, which holds the phone upright and a Duo closed before each test, or one starts the way the
+  last one left it. For a Duo that starts open, override fold.
+files: ['ios/UITests/**/*.swift']
+ignores: ['ios/UITests/Phone.swift']
+rule:
+  kind: inheritance_specifier
+  regex: '^XCTestCase$'
+---
+id: phone-tests-wait-in-one-way
+language: swift
+severity: error
+message: >-
+  How long until something counts as never is decided in Phone.swift. Use phone.see, shown, gone or says, and Phone.comes
+  for anything else.
+files: ['ios/UITests/**/*.swift']
+ignores: ['ios/UITests/Phone.swift']
+rule:
+  kind: call_expression
+  regex: '^XCTNSPredicateExpectation\('
