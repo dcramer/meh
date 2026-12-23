@@ -331,6 +331,17 @@ impl Between {
     }
 }
 
+async fn on_the_first_of_two_ways(gateway: &Gateway) -> (Client, Between, Between) {
+    let first = Between::open(gateway).await;
+    let other = Between::open(gateway).await;
+    other.network.send_replace(Network::NoAnswers);
+    let client = gateway.client(&[&first.address, &other.address]);
+    client.post::<bool>("/work", &()).await.unwrap();
+    assert_eq!(client.addresses()[0], first.address);
+    other.network.send_replace(Network::Fine);
+    (client, first, other)
+}
+
 async fn silent() -> (TcpListener, String) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap().to_string();
@@ -367,9 +378,7 @@ async fn addresses_where_nothing_answers_cost_little() {
 async fn work_whose_answer_is_lost_isnt_done_twice() {
     quickly(async {
         let gateway = Gateway::open(false).await;
-        let between = Between::open(&gateway).await;
-        let client = gateway.client(&[&between.address, &gateway.address]);
-        client.post::<bool>("/work", &()).await.unwrap();
+        let (client, between, other) = on_the_first_of_two_ways(&gateway).await;
 
         between.network.send_replace(Network::NoAnswers);
         let lost = client.post::<bool>("/work", &()).await.unwrap_err();
@@ -377,7 +386,7 @@ async fn work_whose_answer_is_lost_isnt_done_twice() {
         assert_eq!(gateway.seen.work.load(Ordering::Relaxed), 2);
 
         client.post::<bool>("/work", &()).await.unwrap();
-        assert_eq!(client.addresses()[0], gateway.address, "it moved on");
+        assert_eq!(client.addresses()[0], other.address, "it moved on");
     })
     .await;
 }
@@ -386,15 +395,14 @@ async fn work_whose_answer_is_lost_isnt_done_twice() {
 async fn a_change_whose_answer_is_lost_goes_again_another_way() {
     quickly(async {
         let gateway = Gateway::open(false).await;
-        let between = Between::open(&gateway).await;
-        let client = gateway.client(&[&between.address, &gateway.address]);
+        let (client, between, _other) = on_the_first_of_two_ways(&gateway).await;
         let (thread, pinned) = (ThreadId::made_at(1), true);
         let pin = PinThread { thread, pinned };
         client.ask(pin).await.unwrap();
 
         between.network.send_replace(Network::NoAnswers);
         client.ask(pin).await.unwrap();
-        assert_eq!(gateway.seen.work.load(Ordering::Relaxed), 3);
+        assert_eq!(gateway.seen.work.load(Ordering::Relaxed), 4);
     })
     .await;
 }
