@@ -113,14 +113,15 @@ impl Block {
 }
 
 pub fn bind(listen: &[IpAddr], port: u16) -> io::Result<Vec<TcpListener>> {
-    open_each(listen, port).into_iter().collect()
+    let sockets = open_each(listen::addresses(listen, port));
+    sockets.into_iter().collect()
 }
 
-fn open_each(listen: &[IpAddr], port: u16) -> Vec<io::Result<TcpListener>> {
+fn open_each(addresses: Vec<SocketAddr>) -> Vec<io::Result<TcpListener>> {
     let open = OPEN.lock().unwrap();
     let is_ours = |address: &SocketAddr| open.iter().any(|open| open.address == *address);
-    let addresses = listen::addresses(listen, port).into_iter();
     addresses
+        .into_iter()
         .filter(|address| !is_ours(address))
         .map(open_at)
         .collect()
@@ -139,9 +140,11 @@ pub fn bind_first(
     listen: &[IpAddr],
     ports: impl IntoIterator<Item = u16>,
 ) -> io::Result<(u16, Vec<TcpListener>)> {
+    let listed_once = listen::addresses(listen, DEFAULT_PORT);
     let mut last = io::ErrorKind::AddrInUse.into();
     for port in ports {
-        match bind(listen, port) {
+        let addresses = listed_once.iter().map(|its| (its.ip(), port).into());
+        match open_each(addresses.collect()).into_iter().collect() {
             Ok(sockets) => return Ok((port, sockets)),
             Err(error) => last = error,
         }
@@ -161,7 +164,7 @@ pub fn hold(sockets: Vec<TcpListener>) -> io::Result<()> {
 }
 
 pub fn hold_what_is_free(listen: &[IpAddr], port: u16) -> io::Result<()> {
-    let each = open_each(listen, port).into_iter();
+    let each = open_each(listen::addresses(listen, port)).into_iter();
     each.map(|socket| hold(vec![socket?]))
         .fold(Ok(()), io::Result::and)
 }

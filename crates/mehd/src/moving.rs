@@ -104,17 +104,19 @@ pub fn could_host(home: &Home, own: DeviceId) -> Result<Moved, String> {
         return Ok(there(&addresses, config.name));
     }
     let mut held = HELD.lock().unwrap();
-    if let Some(held) = held.as_mut() {
-        held.keep_for(TRY_IT);
-        let addresses = held.sockets.iter().map(TcpListener::local_addr);
-        let addresses: Vec<_> = addresses.collect::<io::Result<_>>().map_err(say)?;
-        return Ok(there(&addresses, config.name));
-    }
-    let (port, sockets) = ports::bind_first(&[], PORTS)
-        .map_err(|error| format!("couldn't listen on a port there: {error}"))?;
-    let until = Instant::now();
-    held.insert(Held { until, sockets }).keep_for(TRY_IT);
-    Ok(there(&listen::addresses(&[], port), config.name))
+    let held = match &mut *held {
+        Some(held) => held,
+        none => {
+            let (_, sockets) = ports::bind_first(&[], PORTS)
+                .map_err(|error| format!("couldn't listen on a port there: {error}"))?;
+            let until = Instant::now();
+            none.insert(Held { until, sockets })
+        }
+    };
+    held.keep_for(TRY_IT);
+    let addresses = held.sockets.iter().map(TcpListener::local_addr);
+    let addresses: Vec<_> = addresses.collect::<io::Result<_>>().map_err(say)?;
+    Ok(there(&addresses, config.name))
 }
 
 pub async fn take_over(desk: &Desk, take: TakeOver) -> Result<(), String> {
