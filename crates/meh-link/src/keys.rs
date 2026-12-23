@@ -118,21 +118,25 @@ impl DeviceKey {
     }
 
     pub fn load_or_create(path: &Path) -> io::Result<Self> {
-        match fs::read(path) {
-            Ok(bytes) => {
-                let bytes: [u8; 32] = bytes
-                    .try_into()
-                    .map_err(|_| io::Error::other(format!("{} is damaged", path.display())))?;
-                let key = SigningKey::from_bytes(&bytes);
-                Ok(Self { key, file: None }.kept_in(path))
-            }
+        match Self::load(path) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                let key = Self::generate();
-                write_private(path, key.key.as_bytes())?;
-                Ok(key.kept_in(path))
+                one_at_a_time(path, || match Self::load(path) {
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                        Self::generate().put(path)
+                    }
+                    loaded => loaded,
+                })
             }
-            Err(error) => Err(error),
+            loaded => loaded,
         }
+    }
+
+    fn load(path: &Path) -> io::Result<Self> {
+        let bytes: [u8; 32] = fs::read(path)?
+            .try_into()
+            .map_err(|_| io::Error::other(format!("{} is damaged", path.display())))?;
+        let key = SigningKey::from_bytes(&bytes);
+        Ok(Self { key, file: None }.kept_in(path))
     }
 
     pub fn renew(path: &Path) -> io::Result<Self> {
@@ -143,6 +147,10 @@ impl DeviceKey {
     }
 
     pub fn replace(&self, path: &Path) -> io::Result<Self> {
+        one_at_a_time(path, || self.put(path))
+    }
+
+    fn put(&self, path: &Path) -> io::Result<Self> {
         replace_private(path, self.key.as_bytes())?;
         Ok(self.clone().kept_in(path))
     }
@@ -169,6 +177,18 @@ pub fn replace_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     replaced
 }
 
+pub(crate) fn one_at_a_time<T>(path: &Path, make: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let alone = options.open(path.with_extension("lock"))?;
+    match alone.lock() {
+        Err(error) if error.kind() != io::ErrorKind::Unsupported => Err(error),
+        _ => make(),
+    }
+}
+
 pub fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -177,6 +197,19 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut file = options.open(path)?;
     file.write_all(bytes)?;
     file.sync_all()
+}
+
+#[cfg(test)]
+pub(crate) fn at_once<T: Send>(ask: impl Fn() -> T + Sync) -> Vec<T> {
+    let together = std::sync::Barrier::new(8);
+    let asks = || {
+        together.wait();
+        ask()
+    };
+    std::thread::scope(|scope| {
+        let asked: Vec<_> = (0..8).map(|_| scope.spawn(asks)).collect();
+        asked.into_iter().map(|one| one.join().unwrap()).collect()
+    })
 }
 
 #[cfg(test)]
@@ -235,6 +268,42 @@ mod tests {
             DeviceKey::load_or_create(&path).is_err(),
             "never silently replaced"
         );
+    }
+
+    #[test]
+    fn whoever_asks_at_the_same_time_gets_the_same_key() {
+        for _ in 0..20 {
+            let dir = meh_testing::Folder::new();
+            let path = dir.join("device.key");
+            let keys = at_once(|| DeviceKey::load_or_create(&path).unwrap().public());
+            let kept = DeviceKey::load_or_create(&path).unwrap().public();
+            assert!(keys.iter().all(|key| *key == kept));
+        }
+    }
+
+    #[test]
+    fn a_key_is_whole_while_another_replaces_it() {
+        for _ in 0..20 {
+            let dir = meh_testing::Folder::new();
+            let path = dir.join("device.key");
+            at_once(|| {
+                let made = DeviceKey::load_or_create(&path);
+                let replaced = DeviceKey::generate().replace(&path);
+                assert!(made.and(replaced).is_ok());
+                assert!(DeviceKey::load_or_create(&path).is_ok());
+            });
+        }
+    }
+
+    #[test]
+    fn a_first_start_that_was_stopped_halfway_doesnt_stop_the_next() {
+        let dir = meh_testing::Folder::new();
+        let path = dir.join("device.key");
+        fs::write(path.with_extension("lock"), b"").unwrap();
+        fs::write(path.with_extension("new"), b"half").unwrap();
+        let first = DeviceKey::load_or_create(&path).unwrap().public();
+        assert_eq!(DeviceKey::load_or_create(&path).unwrap().public(), first);
+        assert!(!path.with_extension("new").exists());
     }
 
     #[test]

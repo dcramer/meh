@@ -1,4 +1,7 @@
-use crate::{keys::write_private, pairing::Fingerprint};
+use crate::{
+    keys::{one_at_a_time, replace_private},
+    pairing::Fingerprint,
+};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rcgen::PublicKeyData as _;
 use rustls::{
@@ -42,18 +45,31 @@ impl GatewayCertificate {
 
     pub fn load_or_create(dir: &Path) -> io::Result<Self> {
         let (certificate_path, key_path) = (dir.join("gateway.crt"), dir.join("gateway.key"));
-        match (fs::read(&certificate_path), fs::read(&key_path)) {
-            (Ok(certificate), Ok(key)) => Ok(Self {
+        let load = || Self::load(&certificate_path, &key_path);
+        if let Ok(Some(kept)) = load() {
+            return Ok(kept);
+        }
+        one_at_a_time(&key_path, || {
+            if let Some(kept) = load()? {
+                return Ok(kept);
+            }
+            let new = Self::generate()?;
+            replace_private(&key_path, new.key.secret_der())?;
+            replace_private(&certificate_path, new.certificate.as_ref())?;
+            Ok(new)
+        })
+    }
+
+    fn load(certificate: &Path, key: &Path) -> io::Result<Option<Self>> {
+        match (fs::read(certificate), fs::read(key)) {
+            (Ok(certificate), Ok(key)) => Ok(Some(Self {
                 certificate: certificate.into(),
                 key: PrivatePkcs8KeyDer::from(key).into(),
-            }),
+            })),
             (Err(a), Err(b))
                 if a.kind() == io::ErrorKind::NotFound && b.kind() == io::ErrorKind::NotFound =>
             {
-                let new = Self::generate()?;
-                write_private(&key_path, new.key.secret_der())?;
-                write_private(&certificate_path, new.certificate.as_ref())?;
-                Ok(new)
+                Ok(None)
             }
             (Err(error), _) | (_, Err(error)) => Err(error),
         }
@@ -339,6 +355,18 @@ mod tests {
         assert!(
             connect(client, other.server_config().unwrap()).is_err(),
             "it can't change midway"
+        );
+    }
+
+    #[test]
+    fn whoever_asks_at_the_same_time_gets_the_same_certificate() {
+        let dir = meh_testing::Folder::new();
+        let made = crate::keys::at_once(|| GatewayCertificate::load_or_create(&dir).unwrap());
+        let kept = GatewayCertificate::load_or_create(&dir).unwrap();
+        assert!(kept.server_config().is_ok());
+        assert!(
+            made.iter()
+                .all(|one| one.fingerprint() == kept.fingerprint())
         );
     }
 
