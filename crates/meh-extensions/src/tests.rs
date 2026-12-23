@@ -330,13 +330,13 @@ async fn it_shows_only_files_that_it_may_read_and_only_beside_a_thread() {
     let within = |view: Value| json!({"view": "column", "children": [view]});
     let some = json!(["docs"]);
     for (api, read, at, why) in [
-        (9, &json!(true), file("a.png"), None),
-        (9, &some, saves("docs/a.md"), None),
-        (9, &some, file("src/a.png"), Some("scopes")),
-        (9, &some, within(saves("src/a.rs")), Some("scopes")),
-        (9, &some, file("docs/../.env"), Some("scopes")),
-        (9, &json!(false), file("a.png"), Some("scopes")),
-        (8, &json!(true), within(file("a.png")), Some(r#""api": 9"#)),
+        (10, &json!(true), file("a.png"), None),
+        (10, &some, saves("docs/a.md"), None),
+        (10, &some, file("src/a.png"), Some("scopes")),
+        (10, &some, within(saves("src/a.rs")), Some("scopes")),
+        (10, &some, file("docs/../.env"), Some("scopes")),
+        (10, &json!(false), file("a.png"), Some("scopes")),
+        (9, &json!(true), within(file("a.png")), Some(r#""api": 10"#)),
     ] {
         let it = that_shows(api, read);
         let drawn = it.panel(&thread(), at.clone(), nothing).await;

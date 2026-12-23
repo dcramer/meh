@@ -192,7 +192,7 @@ fn thread() -> Thread {
 
 fn made(scopes: &Value, code: &str) -> Extension {
     let manifest = json!({"name": "toy", "description": "", "extensions": {"tools.meh": {
-        "api": 9, "panel": {"name": "Toy", "icon": "box"}, "scopes": scopes,
+        "api": 10, "panel": {"name": "Toy", "icon": "box"}, "scopes": scopes,
     }}});
     let code = format!(
         "import {{ extension, ui }} from \"meh\";\nexport default extension({{ {code} }});"
