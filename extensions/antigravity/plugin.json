@@ -9,6 +9,18 @@
       "name": "Antigravity",
       "icon": "agent-antigravity",
       "agent": { "in_meh": "antigravity", "speaks": ["gemini"], "makers": ["google"] }
+    },
+    "tools.meh.display": {
+      "agent": {
+        "ways": {
+          "subscription": { "name": "Google", "detail": "Free, Plus, Pro or Ultra" },
+          "cloud": { "name": "Google Cloud", "detail": "Billed to a project" }
+        },
+        "key": { "from": "Gemini", "starts": "AIza…" },
+        "accounts": { "nameless": "Google account", "signed_in_nameless": "Signed in with Google" },
+        "limits_elsewhere": "Antigravity on other devices uses the same limits, and shows up here after this profile's next reply.",
+        "own_plan": { "name": "Google plan or Google Cloud", "signs_in": "Sign in to google.com on each device" }
+      }
     }
   }
 }

@@ -48,12 +48,42 @@ pub enum Ends {
     WithACodeToEnterThere,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PaidBy {
+    Subscription,
+    Plan,
+    Key,
+    AgentPlatform,
+}
+
+impl PaidBy {
+    pub fn of(account: &Account) -> Option<Self> {
+        match account {
+            Account::ApiKey { .. } => Some(Self::Key),
+            Account::ChatGpt { .. } => Some(Self::Plan),
+            Account::Subscription { .. } => Some(Self::Subscription),
+            Account::AgentPlatform { .. } => Some(Self::AgentPlatform),
+            Account::Provider { .. } | Account::OnDevice { .. } => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Subscription => "subscription",
+            Self::Plan => "plan",
+            Self::Key => "key",
+            Self::AgentPlatform => "cloud",
+        }
+    }
+}
+
 struct Named {
     name: &'static str,
     short: &'static str,
     slug: &'static str,
     provider: &'static str,
     main_limit: &'static str,
+    signs_in_with: &'static [PaidBy],
     other_ways: &'static [(&'static str, &'static str)],
     plan_token: Option<&'static str>,
     site: Site,
@@ -67,6 +97,7 @@ const CLAUDE_CODE: Named = Named {
     slug: "claude",
     provider: "anthropic",
     main_limit: "claude",
+    signs_in_with: &[PaidBy::Subscription],
     other_ways: &[
         ("bedrock", "Amazon Bedrock"),
         ("vertex", "Google Cloud"),
@@ -92,6 +123,7 @@ const CODEX: Named = Named {
     slug: "codex",
     provider: "openai",
     main_limit: "codex",
+    signs_in_with: &[PaidBy::Plan],
     other_ways: &[("apiKey", "Codex's own API key")],
     plan_token: None,
     site: Site {
@@ -108,6 +140,7 @@ const ANTIGRAVITY: Named = Named {
     slug: "antigravity",
     provider: "gcp.gen_ai",
     main_limit: "",
+    signs_in_with: &[PaidBy::Subscription, PaidBy::AgentPlatform],
     other_ways: &[],
     plan_token: None,
     site: Site {
@@ -231,6 +264,24 @@ impl Harness {
 
     pub fn main_limit(self) -> &'static str {
         self.named().map_or("", |named| named.main_limit)
+    }
+
+    pub fn signs_in_with(self) -> &'static [PaidBy] {
+        self.named().map_or(&[], |named| named.signs_in_with)
+    }
+
+    pub fn takes(self, account: &Account) -> bool {
+        let Some(named) = self.named() else {
+            return matches!(account, Account::Provider { .. });
+        };
+        match account {
+            Account::Provider { .. } | Account::ApiKey { .. } | Account::Subscription { .. } => {
+                true
+            }
+            Account::ChatGpt { .. } => named.signs_in_with.contains(&PaidBy::Plan),
+            Account::AgentPlatform { .. } => named.signs_in_with.contains(&PaidBy::AgentPlatform),
+            Account::OnDevice { .. } => !named.other_ways.is_empty(),
+        }
     }
 
     pub fn plan_token(self) -> Option<&'static str> {

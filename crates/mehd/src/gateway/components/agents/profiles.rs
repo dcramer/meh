@@ -46,6 +46,14 @@ pub(super) fn no_keys_for(
     Some(Failure::from(why).into())
 }
 
+pub(super) fn can_use(harness: Harness, account: &Account) -> Result<()> {
+    if harness.takes(account) {
+        return Ok(());
+    }
+    let why = format!("{} can't use that account", harness.name());
+    Err(Failure::from(why).into())
+}
+
 pub(super) fn takes(step: &mut Step, new: New) -> Result<ProfileId> {
     let New {
         id,
@@ -57,6 +65,7 @@ pub(super) fn takes(step: &mut Step, new: New) -> Result<ProfileId> {
     if step.is_gone(id) {
         return Err(was_removed());
     }
+    can_use(harness, &account)?;
     let there = match step.settings().profiles.get(&id).cloned() {
         Some(its) => {
             let is_it = its.harness == harness && its.account.is(&account);

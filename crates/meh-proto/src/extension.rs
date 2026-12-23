@@ -28,7 +28,7 @@ pub(crate) use agent::may_be_an_agents;
 pub use agent::{Agent, PROTOCOL};
 pub use brings::{Brings, Tools};
 pub use command::{Command, Commands, Download, FilledIn, Packed};
-pub use display::is_experimental;
+pub use display::{display, is_experimental};
 pub use id::{ExtensionId, NotAnExtension};
 pub use needed::{FoundPrograms, Needed, PROGRAMS, lacking};
 pub use offered::{OfferedModel, version_in};

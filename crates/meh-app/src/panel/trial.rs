@@ -215,7 +215,7 @@ impl Shell {
         let title = format!("Let {} run its program?", it.is.shown_as().name);
         let (text, commands) = to_let_run(&it);
         self.confirm_with(title, text, commands, "Let it", agree, window, cx);
-        self.shows_permissions(vec![Permissions::of(&*it)]);
+        self.shows_permissions(vec![Permissions::of(&self.hub.read(cx).index.state, &*it)]);
     }
 
     pub fn has_trial_trouble(&self) -> bool {
@@ -317,9 +317,10 @@ impl Shell {
         let keep = then(move |shell: &mut Self, _, cx| {
             shell.keep_extension(&name, package.clone(), cx);
         });
+        let state = &self.hub.read(cx).index.state;
         let asks = match self.extension(&it.id, cx) {
-            Some(had) => Permissions::since(&*it, &*had),
-            None => Permissions::of(&*it),
+            Some(had) => Permissions::since(state, &*it, &*had),
+            None => Permissions::of(state, &*it),
         };
         self.confirm_with(title, text, commands, button, keep, window, cx);
         self.shows_permissions(vec![asks]);

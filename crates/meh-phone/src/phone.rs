@@ -2269,10 +2269,11 @@ impl Actor {
             }
             Ask::GetAccounts { device } => {
                 let device_name = view::device_name(&self.board.index, device);
+                let state = self.board.index.state.clone();
                 let asked = link.ask(GetAccounts { device });
                 self.asking(id, async move {
                     let found = asked.await?;
-                    Ok(json!({"accounts": profiles::found_accounts(found, &device_name)}))
+                    Ok(json!({"accounts": profiles::found_accounts(&state, found, &device_name)}))
                 });
             }
             Ask::InstallAgent { device, harness } => {

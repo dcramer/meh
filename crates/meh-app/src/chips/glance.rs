@@ -161,7 +161,7 @@ impl Shell {
                 .truncate()
                 .into_any_element(),
             false => {
-                let account = words::account(profile.harness, &profile.account);
+                let account = words::account(&index.state, profile.harness, &profile.account);
                 let icon = ui::agent(profile.harness, &look);
                 render_head(icon, name, account, At::Profile(id), cx)
             }

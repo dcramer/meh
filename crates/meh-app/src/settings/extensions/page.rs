@@ -74,7 +74,7 @@ impl Shell {
             content.extend((!last.is_empty()).then(|| group(last)));
         }
         if let Some(it) = self.extension(id.as_str(), cx) {
-            let does = Permissions::of(&*it).side_by_side(cx);
+            let does = Permissions::of(&self.hub.read(cx).index.state, &*it).side_by_side(cx);
             content.push(section_of("What it does", div(), does));
         }
         if let Some(its) = &its {

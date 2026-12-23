@@ -12,7 +12,7 @@ use gpui_kit::{component::input::InputState, *};
 use meh_client::acts::NotDone;
 use meh_client::{
     door::Door,
-    harness::{By, CHATGPT, about},
+    harness::{CHATGPT, PaidBy, shown},
     known::Shows,
     now_ms,
     paying::{self, KeyFrom},
@@ -59,7 +59,7 @@ pub struct Adding {
 #[derive(Clone, Copy, PartialEq)]
 enum How {
     Here(usize),
-    Signing(By),
+    Signing(PaidBy),
 }
 
 #[derive(Clone)]
@@ -157,7 +157,7 @@ impl Adding {
         Self {
             worker,
             harness,
-            how: How::Signing(By::Subscription),
+            how: How::Signing(PaidBy::Subscription),
             here: vec![],
             here_on: worker,
             new: ProfileId::made_at(now_ms()),
@@ -288,7 +288,7 @@ impl Shell {
         if shared.account.provider_key().is_some() {
             return self.ask_for_another_key(profile, window, cx);
         }
-        let Some(how) = By::of(&shared.account) else {
+        let Some(how) = PaidBy::of(&shared.account) else {
             return self.look_on_device(worker, (profile, shared), window, cx);
         };
         self.add_profile_on(worker, window, cx);
@@ -328,7 +328,7 @@ impl Shell {
         let is_known = hub.index.workers.contains_key(&worker);
         let has_it = !is_known || hub.index.device(worker).presence(harness) == Presence::Here;
         let Some(adding) = self.adding() else { return };
-        if !has_it && adding.how != How::Signing(By::Subscription) {
+        if !has_it && adding.how != How::Signing(PaidBy::Subscription) {
             return self.install_agent(window, cx);
         }
         if let How::Here(at) = adding.how {
@@ -338,15 +338,15 @@ impl Shell {
             }
             return;
         }
-        if adding.how == How::Signing(By::Plan) {
+        if adding.how == How::Signing(PaidBy::Plan) {
             return self.continue_with_chatgpt(window, cx);
         }
-        if adding.how == How::Signing(By::AgentPlatform) {
+        if adding.how == How::Signing(PaidBy::AgentPlatform) {
             return self.ask_for_a_cloud(window, cx);
         }
-        if adding.how == How::Signing(By::Key) {
+        if adding.how == How::Signing(PaidBy::Key) {
             adding.stage = Stage::Key;
-            let starts = about(harness).key.as_ref().map_or("", |key| key.starts);
+            let starts = shown(&self.hub.read(cx).index.state, harness).key.starts;
             let field = secret_field(starts, window, cx);
             field.update(cx, |field, cx| field.focus(window, cx));
             if let Some(setup) = &mut self.setup {
@@ -796,7 +796,10 @@ impl Shell {
                     kept_by_the_gateway(cx),
                     self.foot(None, vec![next], cx),
                 ];
-                (KeyFrom::Maker(adding.harness).title(), content)
+                (
+                    KeyFrom::maker(&self.hub.read(cx).index.state, adding.harness).title(),
+                    content,
+                )
             }
             Stage::AgentPlatform { location } => {
                 let how = format!("{device} signs in with the login gcloud keeps on it.");
@@ -834,7 +837,7 @@ impl Shell {
                 (title, content)
             }
             Stage::Handoff(handoff) => (sign_in, self.render_handoff(handoff, cx)),
-            Stage::Checking if adding.how == How::Signing(By::Plan) => {
+            Stage::Checking if adding.how == How::Signing(PaidBy::Plan) => {
                 let checking = busy("Checking what your plan has", cx);
                 (
                     "Sign in to ChatGPT".into(),
@@ -886,14 +889,13 @@ impl Shell {
         let here = adding.here.iter().enumerate();
         let here = here.filter(|(_, its)| on.contains_key(&its.harness));
         let here = here.map(|(at, its)| {
-            let who = words::account(its.harness, &its.account);
+            let who = words::account(state, its.harness, &its.account);
             let detail = format!("Already signed in on {device}");
             (How::Here(at), its.harness, who, detail)
         });
-        let plans = paying::plans(&agents).into_iter().map(|(agent, way)| {
-            let (name, detail) = (way.name.to_owned(), way.detail.to_owned());
-            (How::Signing(way.by), agent, name, detail)
-        });
+        let plans = paying::plans(state, &agents)
+            .into_iter()
+            .map(|(agent, by, way)| (How::Signing(by), agent, way.name, way.detail));
         let keys = paying::keys(state, &agents);
         let ways = here.chain(plans).enumerate();
         let ways = ways.map(|(at, (how, agent, name, detail))| {
@@ -944,7 +946,7 @@ impl Shell {
         let keys = paying::keys(&self.hub.read(cx).index.state, &agents);
         let tiles = keys.into_iter().map(|from| {
             let device = match &from {
-                KeyFrom::Maker(agent) => on.get(agent).copied(),
+                KeyFrom::Maker(agent, _) => on.get(agent).copied(),
                 KeyFrom::Provider(_) => None,
             };
             let name = SharedString::from(from.name().to_owned());
@@ -987,8 +989,8 @@ impl Shell {
         self.trouble_is_over();
         let Some(adding) = self.adding() else { return };
         let its = match from {
-            KeyFrom::Maker(agent) => {
-                (adding.how, adding.harness) = (How::Signing(By::Key), agent);
+            KeyFrom::Maker(agent, _) => {
+                (adding.how, adding.harness) = (How::Signing(PaidBy::Key), agent);
                 adding.worker = device.unwrap_or(adding.worker);
                 return self.begin(window, cx);
             }
@@ -1128,7 +1130,7 @@ fn kept_by_the_gateway(cx: &App) -> AnyElement {
 }
 
 fn secret_field(
-    starts: &'static str,
+    starts: impl Into<SharedString>,
     window: &mut Window,
     cx: &mut Context<Shell>,
 ) -> Entity<InputState> {

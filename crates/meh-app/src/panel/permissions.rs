@@ -7,9 +7,9 @@ use crate::{
 };
 use gains::Gain;
 use gpui_kit::*;
-use meh_client::{harness::about, words};
+use meh_client::{harness::shown, words};
 use meh_extensions::Extension;
-use meh_link::api::extensions::OfferedExtension;
+use meh_link::{api::extensions::OfferedExtension, shared::State};
 use meh_proto::{
     extension::{API, Account, Agent, Command, Commands, Needs, Provider, Reads, Scopes},
     profile::Harness,
@@ -135,7 +135,7 @@ impl Wants {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Permission {
     RunsOnDevices,
-    SignsIn(&'static str),
+    SignsIn(Harness),
     UsesKeys,
     SendsKeys { whose: String, host: String },
     SignIn(Account),
@@ -180,9 +180,9 @@ impl Permission {
             account.map(|its| its.signs_in_at().to_owned())
         };
         if let Some(agent) = agent {
-            let own_plan = about(*agent).own_plan.as_ref();
+            let has_a_plan = !agent.signs_in_with().is_empty();
             all.push(Self::RunsOnDevices);
-            all.extend(own_plan.map(|its| Self::SignsIn(its.signs_in)));
+            all.extend(has_a_plan.then_some(Self::SignsIn(*agent)));
             all.push(Self::UsesKeys);
         }
         let to = |Sells { name, hosts }: &Sells| {
@@ -211,54 +211,54 @@ impl Permission {
     }
 }
 
-impl From<&Permission> for Says {
-    fn from(it: &Permission) -> Self {
-        match it {
-            Permission::SignIn(account) => {
+impl Permission {
+    fn says(&self, state: &State) -> Says {
+        match self {
+            Self::SignIn(account) => {
                 let also: Vec<_> = account.also_used_at().map(str::to_owned).collect();
                 let site = account.signs_in_at();
                 let says = format!("Sign in to {site} and read from your account");
-                let says = Self::new("log-in", says);
+                let says = Says::new("log-in", says);
                 match also.is_empty() {
                     true => says,
                     false => says.which(format!("It's also used at {}", words::all(&also))),
                 }
             }
-            Permission::RunsOnDevices => Self::new("square-terminal", RUNS_A_PROGRAM),
-            Permission::SignsIn(how) => Self::new("log-in", *how),
-            Permission::UsesKeys => Self::new("key", "Use the keys you choose for it"),
-            Permission::SendsKeys { whose, host } => {
-                Self::new("key", format!("Send your {whose} key to {host}"))
+            Self::RunsOnDevices => Says::new("square-terminal", RUNS_A_PROGRAM),
+            Self::SignsIn(agent) => Says::new("log-in", shown(state, *agent).own_plan.signs_in),
+            Self::UsesKeys => Says::new("key", "Use the keys you choose for it"),
+            Self::SendsKeys { whose, host } => {
+                Says::new("key", format!("Send your {whose} key to {host}"))
             }
-            Permission::Command(name, _) => {
-                Self::new("terminal", format!("Give your agents the {name} command"))
+            Self::Command(name, _) => {
+                Says::new("terminal", format!("Give your agents the {name} command"))
                     .which("It can do anything your sign-in can".to_owned())
             }
-            Permission::SendsThreads(host) => Self::new(
+            Self::SendsThreads(host) => Says::new(
                 "send",
                 format!("Choose where at {host} your threads are sent"),
             ),
-            Permission::Writes(host) => Self::new(
+            Self::Writes(host) => Says::new(
                 "pencil",
                 format!("Make changes at {host} from its settings"),
             ),
-            Permission::Program(Runs {
+            Self::Program(Runs {
                 is_on_the_device, ..
             }) => {
-                let says = Self::new("square-terminal", RUNS_A_PROGRAM);
+                let says = Says::new("square-terminal", RUNS_A_PROGRAM);
                 match is_on_the_device {
                     true => says.which("Apps your agents run on it aren't sandboxed".to_owned()),
                     false => says,
                 }
             }
-            Permission::ReadAll => Self::new("file-text", "Read any file in a thread's worktree"),
-            Permission::ReadSome(places) => {
-                Self::new("file-text", "Read some files in a thread's worktree")
+            Self::ReadAll => Says::new("file-text", "Read any file in a thread's worktree"),
+            Self::ReadSome(places) => {
+                Says::new("file-text", "Read some files in a thread's worktree")
                     .which(places.join(", "))
             }
-            Permission::Changes => Self::new("diff", "See what a thread changed"),
-            Permission::Threads => Self::new("network", "See the threads in a project"),
-            Permission::Say => Self::new("message-square", "Send messages and start threads"),
+            Self::Changes => Says::new("diff", "See what a thread changed"),
+            Self::Threads => Says::new("network", "See the threads in a project"),
+            Self::Say => Says::new("message-square", "Send messages and start threads"),
         }
     }
 }
@@ -308,12 +308,9 @@ impl Says {
 
 type Marked = Vec<(Says, bool)>;
 
-fn marked<T: PartialEq>(all: &[T], had: Option<&[T]>) -> Marked
-where
-    for<'a> &'a T: Into<Says>,
-{
+fn marked<T: PartialEq>(all: &[T], had: Option<&[T]>, says: impl Fn(&T) -> Says) -> Marked {
     let is_new = |it: &T| had.is_some_and(|had| !had.contains(it));
-    all.iter().map(|it| (it.into(), is_new(it))).collect()
+    all.iter().map(|it| (says(it), is_new(it))).collect()
 }
 
 fn group(title: &'static str, all: &Marked, cx: &App) -> Div {
@@ -338,19 +335,23 @@ pub struct Permissions {
 }
 
 impl Permissions {
-    pub fn of(it: impl Into<Wants>) -> Self {
-        Self::beside(&it.into(), None)
+    pub fn of(state: &State, it: impl Into<Wants>) -> Self {
+        Self::beside(state, &it.into(), None)
     }
 
-    pub fn since(it: impl Into<Wants>, had: impl Into<Wants>) -> Self {
-        Self::beside(&it.into(), Some(&had.into()))
+    pub fn since(state: &State, it: impl Into<Wants>, had: impl Into<Wants>) -> Self {
+        Self::beside(state, &it.into(), Some(&had.into()))
     }
 
-    fn beside(it: &Wants, had: Option<&Wants>) -> Self {
+    fn beside(state: &State, it: &Wants, had: Option<&Wants>) -> Self {
         Self {
             of: None,
-            brings: marked(&it.brings, had.map(|had| &*had.brings)),
-            may: marked(&Permission::all(it), had.map(Permission::all).as_deref()),
+            brings: marked(&it.brings, had.map(|had| &*had.brings), |it| it.says(state)),
+            may: marked(
+                &Permission::all(it),
+                had.map(Permission::all).as_deref(),
+                |it| it.says(state),
+            ),
         }
     }
 
@@ -427,7 +428,10 @@ mod tests {
 
     #[test]
     fn an_account_says_where_you_sign_in_and_every_host_that_gets_it() {
-        let says = |hosts| Says::from(&Permission::SignIn(acme(hosts))).to_string();
+        let says = |hosts| {
+            let its = Permission::SignIn(acme(hosts));
+            its.says(&State::default()).to_string()
+        };
         assert_eq!(
             says(&["acme.dev"]),
             "Sign in to acme.dev and read from your account"
@@ -448,7 +452,7 @@ mod tests {
             settings_writes: false,
         };
         let had = wants(&["acme.dev"]);
-        let is_new = |now| Permissions::since(now, had.clone()).may[0].1;
+        let is_new = |now| Permissions::since(&State::default(), now, had.clone()).may[0].1;
         assert!(!is_new(had.clone()));
         assert!(is_new(wants(&["acme.dev", "eu.acme.dev"])));
     }
@@ -469,7 +473,8 @@ mod tests {
 
     fn all_of(wants: &Wants) -> Vec<String> {
         let all = Permission::all(wants).into_iter();
-        all.map(|it| Says::from(&it).to_string()).collect()
+        all.map(|it| it.says(&State::default()).to_string())
+            .collect()
     }
 
     #[test]
@@ -505,7 +510,7 @@ mod tests {
             all_of(&writes),
             ["Sign in to acme.dev and read from your account", row]
         );
-        let may = Permissions::since(wants(true), wants(false)).may;
+        let may = Permissions::since(&State::default(), wants(true), wants(false)).may;
         assert_eq!(
             may.iter().map(|its| its.1).collect::<Vec<_>>(),
             [false, true]
@@ -536,7 +541,7 @@ mod tests {
             all_of(&had),
             ["Sign in to acme.dev and read from your account", row]
         );
-        let new = |now| Permissions::since(now, had.clone()).may[1].1;
+        let new = |now| Permissions::since(&State::default(), now, had.clone()).may[1].1;
         assert!(!new(had.clone()) && new(wants(command("1.2.4"))));
     }
 
@@ -569,17 +574,20 @@ mod tests {
             page: true,
             page_of_account: true,
         };
-        let all = Permissions::of(Wants {
-            agent: None,
-            sells: None,
-            brings: Gain::all(brings, None),
-            scopes,
-            runs: runs("node server.mjs"),
-            account: Some(acme(&["mcp.acme.dev", "eu.acme.dev"])),
-            commands: command("1.2.3"),
-            sends_threads: true,
-            settings_writes: true,
-        });
+        let all = Permissions::of(
+            &State::default(),
+            Wants {
+                agent: None,
+                sells: None,
+                brings: Gain::all(brings, None),
+                scopes,
+                runs: runs("node server.mjs"),
+                account: Some(acme(&["mcp.acme.dev", "eu.acme.dev"])),
+                commands: command("1.2.3"),
+                sends_threads: true,
+                settings_writes: true,
+            },
+        );
         for (it, is_new) in all.brings.iter().chain(&all.may) {
             let path = format!("icons/{}.svg", it.icon);
             assert!(matches!(Assets.load(&path), Ok(Some(_))), "{path}");
@@ -590,17 +598,20 @@ mod tests {
     #[test]
     fn an_agent_without_a_plan_of_its_own_lists_none() {
         let rows = |agent: Harness| {
-            let its = Permissions::of(Wants {
-                agent: Some(agent),
-                sells: None,
-                brings: Gain::plan_of(agent).into_iter().collect(),
-                scopes: Scopes::default(),
-                runs: None,
-                account: None,
-                commands: Commands::new(),
-                sends_threads: false,
-                settings_writes: false,
-            });
+            let its = Permissions::of(
+                &State::default(),
+                Wants {
+                    agent: Some(agent),
+                    sells: None,
+                    brings: Gain::plan_of(agent).into_iter().collect(),
+                    scopes: Scopes::default(),
+                    runs: None,
+                    account: None,
+                    commands: Commands::new(),
+                    sends_threads: false,
+                    settings_writes: false,
+                },
+            );
             let all = its.brings.iter().chain(&its.may);
             all.map(|(it, _)| it.words.to_string()).collect::<Vec<_>>()
         };
@@ -623,7 +634,7 @@ mod tests {
                 provider: its["provider"].clone(),
                 ..OfferedExtension::default()
             };
-            Permissions::of(Wants::of_an_offer(&offer).unwrap())
+            Permissions::of(&State::default(), Wants::of_an_offer(&offer).unwrap())
         };
         let rows = |all: &Marked| {
             let all = all.iter().map(|(it, _)| it.words.to_string());
@@ -695,7 +706,8 @@ mod tests {
         };
         let had = it(false, "node server.mjs", false);
         let new = |now: Wants| {
-            let Permissions { brings, may, .. } = Permissions::since(now, had.clone());
+            let Permissions { brings, may, .. } =
+                Permissions::since(&State::default(), now, had.clone());
             let all = brings.into_iter().chain(may).filter(|(_, is_new)| *is_new);
             all.map(|(it, _)| it.words.to_string()).collect::<Vec<_>>()
         };

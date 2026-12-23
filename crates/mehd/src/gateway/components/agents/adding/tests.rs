@@ -392,3 +392,39 @@ async fn adding_a_profile_lists_its_models_right_away() {
     office.adds(existing, None, from).await.unwrap().unwrap();
     assert_eq!(listed(&office, existing).as_deref(), Some("gemini-4-neon"));
 }
+
+#[tokio::test]
+async fn an_agent_only_gets_an_account_it_can_use() {
+    let bench = Office::new();
+    let project = || Account::AgentPlatform {
+        project: "acme".into(),
+        location: "global".into(),
+    };
+    let added = Harness::added("acme").unwrap();
+    let key = ProfileSource::Key {
+        device: bench.atlas.id,
+        harness: added,
+        key: Hidden("sk-acme".into()),
+    };
+    let refused = bench.adds(ProfileId::made_at(9), None, key);
+    let refused = meh_testing::soon(refused).await.unwrap();
+    assert!(why(refused).contains("can't use that account"));
+    let cases = [
+        (Harness::Codex, project(), false),
+        (Harness::Antigravity, project(), true),
+        (Harness::Antigravity, Account::on_device("bedrock"), false),
+        (CLAUDE, Account::on_device("bedrock"), true),
+        (Harness::Codex, person("dana@acme.dev"), true),
+        (added, person("dana@acme.dev"), false),
+    ];
+    for (at, (harness, account, can)) in (1..).zip(cases) {
+        let from = ProfileSource::Found { harness, account };
+        let added = bench.adds(ProfileId::made_at(at), None, from);
+        let added = meh_testing::soon(added).await.unwrap();
+        assert_eq!(added.is_ok(), can, "{harness} {at}");
+        if !can {
+            let words = format!("{} can't use that account", harness.name());
+            assert!(why(added).contains(&words));
+        }
+    }
+}

@@ -1,5 +1,6 @@
 use super::Says;
-use meh_client::harness::about;
+use meh_client::harness::shown;
+use meh_link::shared::State;
 use meh_proto::{
     extension::{Brings, Needs, Tools},
     profile::Harness,
@@ -9,7 +10,7 @@ use meh_proto::{
 pub enum Gain {
     Agent,
     Provider,
-    Plan(Harness, &'static str),
+    Plan(Harness),
     Tools { server: String, runs: Runs },
     Screens,
     Panel,
@@ -36,8 +37,8 @@ impl Runs {
 
 impl Gain {
     pub fn plan_of(agent: Harness) -> Option<Self> {
-        let its = about(agent).own_plan.as_ref()?;
-        Some(Self::Plan(agent, its.name))
+        let has_one = !agent.signs_in_with().is_empty();
+        has_one.then_some(Self::Plan(agent))
     }
 
     pub fn all(brings: Brings, needs: Option<Needs>) -> Vec<Self> {
@@ -69,27 +70,28 @@ impl Gain {
     }
 }
 
-impl From<&Gain> for Says {
-    fn from(it: &Gain) -> Self {
-        match it {
-            Gain::Agent => Self::new("bot", "An agent"),
-            Gain::Provider => Self::new("key", "A way to pay")
+impl Gain {
+    pub(super) fn says(&self, state: &State) -> Says {
+        match self {
+            Self::Agent => Says::new("bot", "An agent"),
+            Self::Provider => Says::new("key", "A way to pay")
                 .which("One key, in any agent that can use it".to_owned()),
-            Gain::Plan(agent, plan) => {
-                Self::new("key", format!("Your {plan}")).which(format!("Only in {}", agent.name()))
+            Self::Plan(agent) => {
+                let plan = shown(state, *agent).own_plan.name;
+                Says::new("key", format!("Your {plan}")).which(format!("Only in {}", agent.name()))
             }
-            Gain::Tools { server, runs } => Self::new("wrench", "Tools for your agents")
+            Self::Tools { server, runs } => Says::new("wrench", "Tools for your agents")
                 .which(format!("The MCP server {server}, {}", runs.words())),
-            Gain::Screens => Self::new("app-window", "Live screens")
+            Self::Screens => Says::new("app-window", "Live screens")
                 .which("Watch and use what an agent opens".to_owned()),
-            Gain::Panel => {
-                Self::new("panel-right", "A panel").which("Beside each thread".to_owned())
+            Self::Panel => {
+                Says::new("panel-right", "A panel").which("Beside each thread".to_owned())
             }
-            Gain::Page => {
-                Self::new("layout-dashboard", "A page").which("For each project".to_owned())
+            Self::Page => {
+                Says::new("layout-dashboard", "A page").which("For each project".to_owned())
             }
-            Gain::PageOfAccount => {
-                Self::new("layout-dashboard", "A page").which("Across all your projects".to_owned())
+            Self::PageOfAccount => {
+                Says::new("layout-dashboard", "A page").which("Across all your projects".to_owned())
             }
         }
     }
@@ -104,7 +106,7 @@ mod tests {
     fn each_thing_you_get_has_a_row_and_tools_say_where_they_run() {
         let said = |brings: &Brings, needs| {
             let all = Gain::all(brings.clone(), needs).into_iter();
-            all.map(|it| Says::from(&it).to_string())
+            all.map(|it| it.says(&State::default()).to_string())
                 .collect::<Vec<_>>()
         };
         let tools = |host| {

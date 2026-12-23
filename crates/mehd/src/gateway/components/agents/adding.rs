@@ -3,7 +3,7 @@ mod tests;
 
 use super::{
     is_set_up_again, models_found,
-    profiles::{New, no_keys_for, takes},
+    profiles::{New, can_use, no_keys_for, takes},
     providers::{self, NewKey},
     remember_models, remembered_models,
 };
@@ -172,6 +172,7 @@ pub(super) async fn add(gateway: Gateway, caller: Caller, asked: AddProfile) -> 
             key: Hidden(key),
         } => {
             let key = key.trim().to_owned();
+            can_use(harness, &Account::key(&key))?;
             may_be_tried(&gateway, id, device, &group)?;
             is_wanted(&gateway, &caller, device, harness)?;
             let tries = SetKey {

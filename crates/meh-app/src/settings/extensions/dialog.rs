@@ -335,7 +335,7 @@ impl Shell {
         let body = match &dialog.step {
             Step::Add { offer, wants, .. } => vec![
                 words(format!("{}.", offer.about), cx),
-                Permissions::of((**wants).clone()).render(cx),
+                Permissions::of(&self.hub.read(cx).index.state, (**wants).clone()).render(cx),
             ],
             Step::SetUp { .. } => self.render_set_up(dialog.id, cx),
         };

@@ -1404,7 +1404,7 @@ impl Shell {
         };
         let mine = found.iter().filter(|account| account.harness == harness);
         let mine: Vec<_> = mine
-            .map(|found| words::signed_in(harness, &found.account))
+            .map(|found| words::signed_in(&index.state, harness, &found.account))
             .collect();
         if !mine.is_empty() {
             return Some(mine.join(". "));

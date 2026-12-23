@@ -2,9 +2,13 @@ use serde_json::Value;
 
 const DISPLAY: &str = "tools.meh.display";
 
-pub fn is_experimental(manifest: &str) -> bool {
+pub fn display(manifest: &str) -> Value {
     let it: Value = serde_json::from_str(manifest).unwrap_or_default();
-    it["extensions"][DISPLAY]["experimental"] == true
+    it["extensions"][DISPLAY].clone()
+}
+
+pub fn is_experimental(manifest: &str) -> bool {
+    display(manifest)["experimental"] == true
 }
 
 #[cfg(test)]

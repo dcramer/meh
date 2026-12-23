@@ -1,4 +1,4 @@
-use crate::{connectors, harness::about, words};
+use crate::{connectors, harness::shown, words};
 use meh_link::{
     api::{Index, profiles::SignedInAccount, sign_ins::SignInTo},
     habitat::{HabitatKind, is_signed_in_on, suits_device},
@@ -56,7 +56,7 @@ pub fn of_profile(index: &Index, id: ProfileId) -> Vec<SignInTo> {
 fn whose_key(index: &Index, profile: ProfileId) -> Option<String> {
     let its = index.state.profiles.get(&profile)?;
     match &its.account {
-        Account::ApiKey { .. } => Some(about(its.harness).key.as_ref()?.from.to_owned()),
+        Account::ApiKey { .. } => Some(shown(&index.state, its.harness).key.from),
         account => Some(index.state.provider_name(account.provider()?)),
     }
 }
@@ -97,7 +97,7 @@ pub fn is_set_up(profile: ProfileId, found: &[SignedInAccount]) -> bool {
 
 pub fn not_set_up(index: &Index, its: &Profile, on: DeviceId) -> String {
     let (agent, on) = (its.harness.name(), index.state.device_name(on));
-    let way = words::account(its.harness, &its.account);
+    let way = words::account(&index.state, its.harness, &its.account);
     format!("{agent} on {on} isn't set up for {way}. Do that there, then try again.")
 }
 

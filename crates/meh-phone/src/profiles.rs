@@ -2,7 +2,7 @@ use crate::keys;
 use meh_client::{
     agents::{self, Act, Behind},
     compose, devices,
-    harness::{By, about, agent_icon},
+    harness::{PaidBy, agent_icon},
     paying::{self, KeyFrom},
     provider_keys, sign_ins,
     system::{System, device_icon},
@@ -43,7 +43,7 @@ pub fn agent_choices(state: &State) -> Vec<Value> {
             "harness": harness.slug(),
             "name": harness.name(),
             "icon": agent_icon(harness),
-            "site_name": about(harness).site.map(|site| site.name),
+            "site_name": harness.site().map(|site| site.name),
         })
     });
     agents.collect()
@@ -51,15 +51,17 @@ pub fn agent_choices(state: &State) -> Vec<Value> {
 
 pub fn ways_to_pay(state: &State) -> Value {
     let agents: Vec<_> = state.agents_on().collect();
-    let plans = paying::plans(&agents).into_iter().map(|(harness, way)| {
-        json!({
-            "harness": harness.slug(),
-            "icon": agent_icon(harness),
-            "by": by_name(way.by),
-            "name": way.name,
-            "detail": way.detail,
-        })
-    });
+    let plans = paying::plans(state, &agents)
+        .into_iter()
+        .map(|(harness, by, way)| {
+            json!({
+                "harness": harness.slug(),
+                "icon": agent_icon(harness),
+                "by": by.name(),
+                "name": way.name,
+                "detail": way.detail,
+            })
+        });
     let keys = paying::keys(state, &agents);
     json!({
         "plans": plans.collect::<Vec<_>>(),
@@ -70,12 +72,7 @@ pub fn ways_to_pay(state: &State) -> Value {
 
 fn key_from(state: &State, from: &KeyFrom) -> Value {
     let (harness, starts, icon, needs_a_name) = match from {
-        KeyFrom::Maker(agent) => (
-            Some(agent.slug()),
-            about(*agent).key.as_ref().map_or("", |key| key.starts),
-            agent_icon(*agent),
-            false,
-        ),
+        KeyFrom::Maker(agent, key) => (Some(agent.slug()), &*key.starts, agent_icon(*agent), false),
         KeyFrom::Provider(its) => (None, "", keys::icon(state, &its.id), its.has_one_already),
     };
     let agents = from.agents().iter().map(
@@ -94,7 +91,11 @@ fn key_from(state: &State, from: &KeyFrom) -> Value {
     })
 }
 
-pub fn found_accounts(accounts: Vec<SignedInAccount>, device_name: &str) -> Vec<Value> {
+pub fn found_accounts(
+    state: &State,
+    accounts: Vec<SignedInAccount>,
+    device_name: &str,
+) -> Vec<Value> {
     accounts
         .into_iter()
         .filter(|its| its.profiles.is_empty())
@@ -103,27 +104,18 @@ pub fn found_accounts(accounts: Vec<SignedInAccount>, device_name: &str) -> Vec<
                 "harness": its.harness.slug(),
                 "icon": agent_icon(its.harness),
                 "account": its.account,
-                "name": words::account(its.harness, &its.account),
+                "name": words::account(state, its.harness, &its.account),
                 "detail": format!("Already signed in on {device_name}"),
             })
         })
         .collect()
 }
 
-fn by_name(by: By) -> &'static str {
-    match by {
-        By::Subscription => "subscription",
-        By::Plan => "plan",
-        By::Key => "key",
-        By::AgentPlatform => "cloud",
-    }
-}
-
 fn profile_view(index: &Index, id: ProfileId, profile: &Profile) -> Value {
     let now = meh_client::now_ms();
     let state = &index.state;
     let key = profile.account.provider_key();
-    let method = By::of(&profile.account);
+    let method = PaidBy::of(&profile.account);
     let devices = match key {
         Some(_) => vec![],
         None => devices_for(index, id, profile, method.is_some()),
@@ -170,7 +162,7 @@ fn profile_view(index: &Index, id: ProfileId, profile: &Profile) -> Value {
         "can_sign_in_again": matches!(profile.account, Account::ChatGpt { .. }),
         "sign_in_method": match key {
             Some(_) => Some(PROVIDER),
-            None => method.map(by_name),
+            None => method.map(PaidBy::name),
         },
         "devices": devices,
         "remove_summary": remove_summary(index, id, profile),
@@ -232,7 +224,7 @@ pub fn signs_in_where(index: &Index, id: ProfileId) -> Option<DeviceId> {
     if profile.account.provider_key().is_some() {
         return None;
     }
-    let has_a_method = By::of(&profile.account).is_some();
+    let has_a_method = PaidBy::of(&profile.account).is_some();
     let devices = devices_for(index, id, profile, has_a_method);
     signs_in_on(index, &devices, &profile.account).map(|device| device.id)
 }

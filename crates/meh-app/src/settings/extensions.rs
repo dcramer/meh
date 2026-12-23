@@ -316,11 +316,12 @@ impl Shell {
             return;
         }
         let is_one = ask.len() == 1;
+        let state = &self.hub.read(cx).index.state;
         let permissions = ask.iter().filter_map(|offer| {
             let wants = Wants::of_an_offer(offer)?;
             let asks = match self.extension(&offer.extension, cx) {
-                Some(had) => Permissions::since(wants, &*had),
-                None => Permissions::of(wants),
+                Some(had) => Permissions::since(state, wants, &*had),
+                None => Permissions::of(state, wants),
             };
             Some(match is_one {
                 true => asks,

@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 base64.workspace = true
 flate2.workspace = true
+meh-bundle.workspace = true
 meh-link.workspace = true
 meh-pages.workspace = true
 meh-proto.workspace = true
@@ -25,7 +26,6 @@ sha2.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
-meh-bundle.workspace = true
 meh-testing.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 meh-link = { workspace = true, features = ["typescript"] }

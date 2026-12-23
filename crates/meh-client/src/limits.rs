@@ -43,8 +43,8 @@ pub fn limits(index: &Index, id: ProfileId, past: &[Reading], now: u64) -> Limit
         elsewhere.about.to_owned()
     } else {
         let elsewhere = match profile.account.provider() {
-            Some(_) => "",
-            None => harness::about(profile.harness).limits_elsewhere,
+            Some(_) => String::new(),
+            None => harness::shown(&index.state, profile.harness).limits_elsewhere,
         };
         match latest.iter().map(|its| its.reading.as_of_ms).max() {
             None if profile.account.provider().is_some() => {

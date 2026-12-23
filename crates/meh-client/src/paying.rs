@@ -1,37 +1,41 @@
 use crate::{
-    harness::{Way, about},
+    harness::{Key, PaidBy, Way, shown},
     provider_keys::{Provider, providers},
     words,
 };
 use meh_link::shared::State;
-use meh_proto::profile::Harness;
+use meh_proto::profile::{Account, Harness};
 
 const MOST_NAMED: usize = 3;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum KeyFrom {
-    Maker(Harness),
+    Maker(Harness, Key),
     Provider(Provider),
 }
 
 impl KeyFrom {
+    pub fn maker(state: &State, agent: Harness) -> Self {
+        Self::Maker(agent, shown(state, agent).key)
+    }
+
     pub fn name(&self) -> &str {
         match self {
-            Self::Maker(agent) => about(*agent).key.as_ref().map_or("", |key| key.from),
+            Self::Maker(_, key) => &key.from,
             Self::Provider(its) => &its.name,
         }
     }
 
     pub fn agents(&self) -> &[Harness] {
         match self {
-            Self::Maker(agent) => std::slice::from_ref(agent),
+            Self::Maker(agent, _) => std::slice::from_ref(agent),
             Self::Provider(its) => &its.agents,
         }
     }
 
     pub fn id(&self) -> &str {
         match self {
-            Self::Maker(agent) => agent.slug(),
+            Self::Maker(agent, _) => agent.slug(),
             Self::Provider(its) => &its.id,
         }
     }
@@ -46,16 +50,19 @@ impl KeyFrom {
     }
 }
 
-pub fn plans(agents: &[Harness]) -> Vec<(Harness, &'static Way)> {
-    let agents = agents.iter();
-    let ways = agents.flat_map(|agent| about(*agent).ways.iter().map(|way| (*agent, way)));
+pub fn plans(state: &State, agents: &[Harness]) -> Vec<(Harness, PaidBy, Way)> {
+    let ways = agents.iter().flat_map(|agent| {
+        let shown = shown(state, *agent);
+        let all = agent.signs_in_with().iter();
+        all.map(move |by| (*agent, *by, shown.way(*by)))
+    });
     ways.collect()
 }
 
 pub fn keys(state: &State, agents: &[Harness]) -> Vec<KeyFrom> {
     let makers = agents.iter().copied();
-    let makers = makers.filter(|agent| about(*agent).key.is_some());
-    let makers = makers.map(KeyFrom::Maker);
+    let makers = makers.filter(|agent| agent.takes(&Account::unknown_key()));
+    let makers = makers.map(|agent| KeyFrom::maker(state, agent));
     let providers = providers(state).into_iter().map(KeyFrom::Provider);
     makers.chain(providers).collect()
 }

@@ -88,22 +88,23 @@ pub fn pays_with(state: &State, profile: &Profile) -> String {
         Account::Provider { provider, ends, .. } => {
             format!("{}, key ending in {ends}", state.provider_name(provider))
         }
-        its => account(profile.harness, its),
+        its => account(state, profile.harness, its),
     }
 }
 
-pub fn account(of: Harness, account: &Account) -> String {
+pub fn account(state: &State, of: Harness, account: &Account) -> String {
     match account {
         Account::Subscription { email, plan, .. } => {
-            let its = &harness::about(of).accounts;
+            let shown = harness::shown(state, of);
+            let its = &shown.accounts;
             let plan = plan.as_ref();
-            let plan = plan.map(|plan| plan.strip_prefix(its.plan_starts).unwrap_or(plan));
+            let plan = plan.map(|plan| plan.strip_prefix(&*its.plan_starts).unwrap_or(plan));
             let plan = plan.map(|plan| format!("{}{}", its.plan_of, plan_name(plan)));
             let company = account.company().map(str::to_owned);
             let parts = plan.into_iter().chain(email.clone()).chain(company);
             let parts: Vec<_> = parts.collect();
             if parts.is_empty() {
-                its.nameless.into()
+                its.nameless.clone()
             } else {
                 parts.join(", ")
             }
@@ -130,8 +131,8 @@ pub fn account(of: Harness, account: &Account) -> String {
     }
 }
 
-pub fn signed_in(of: Harness, found: &Account) -> String {
-    let nameless = harness::about(of).accounts.signed_in_nameless;
+pub fn signed_in(state: &State, of: Harness, found: &Account) -> String {
+    let nameless = harness::shown(state, of).accounts.signed_in_nameless;
     match (found, nameless) {
         (
             Account::Subscription {
@@ -142,9 +143,9 @@ pub fn signed_in(of: Harness, found: &Account) -> String {
             Some(company) => format!("Signed in as {email}, {company}"),
             None => format!("Signed in as {email}"),
         },
-        (Account::Subscription { .. }, Some(words)) => words.to_owned(),
+        (Account::Subscription { .. }, Some(words)) => words,
         (Account::OnDevice { way }, _) => format!("Uses {}", Account::way_name(way)),
-        _ => format!("Signed in as {}", account(of, found)),
+        _ => format!("Signed in as {}", account(state, of, found)),
     }
 }
 
@@ -271,7 +272,13 @@ mod tests {
 
     #[test]
     fn a_device_says_what_its_agent_already_uses() {
-        let claude = |way: &str| account(Harness::ClaudeCode, &Account::on_device(way));
+        let claude = |way: &str| {
+            account(
+                &State::default(),
+                Harness::ClaudeCode,
+                &Account::on_device(way),
+            )
+        };
         assert_eq!(claude("bedrock"), "Amazon Bedrock");
         assert_eq!(claude("/login managed key"), "Anthropic Console");
         assert_eq!(
@@ -280,7 +287,7 @@ mod tests {
         );
         let found = Account::on_device("bedrock");
         assert_eq!(
-            signed_in(Harness::ClaudeCode, &found),
+            signed_in(&State::default(), Harness::ClaudeCode, &found),
             "Uses Amazon Bedrock"
         );
     }
@@ -408,7 +415,7 @@ mod tests {
             organization: None,
         };
         assert_eq!(
-            account(Harness::Codex, &person),
+            account(&State::default(), Harness::Codex, &person),
             "ChatGPT Pro, dana@acme.dev"
         );
         let seat = Account::Subscription {
@@ -419,10 +426,14 @@ mod tests {
                 name: "Acme".into(),
             }),
         };
-        let said = account(Harness::ClaudeCode, &seat);
+        let said = account(&State::default(), Harness::ClaudeCode, &seat);
         assert!(said.ends_with("Team, dana@acme.dev, Acme"), "{said}");
         assert_eq!(
-            account(Harness::ClaudeCode, &Account::key("sk-ant-4f2a")),
+            account(
+                &State::default(),
+                Harness::ClaudeCode,
+                &Account::key("sk-ant-4f2a")
+            ),
             "API key ending in 4f2a"
         );
         let google = |plan: Option<&str>| {
@@ -432,7 +443,7 @@ mod tests {
                 plan,
                 organization: None,
             };
-            super::account(Harness::Antigravity, &account)
+            super::account(&State::default(), Harness::Antigravity, &account)
         };
         assert_eq!(google(None), "Google account");
         assert_eq!(google(Some("Google AI Pro")), "Google AI Pro");
