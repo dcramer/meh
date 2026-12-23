@@ -640,7 +640,10 @@ test("on a phone the queue is one line, and a tap shows all of it in a sheet tha
 
 test("the queue's sheet closes with a tap beside it, a pull down or Back", async () => {
   const { tab } = await host.open("queue", { platform: "mobile", width: 390 });
-  const pull = (y: number) => tab.fingers(".tray-sheet h2", [{ x: 0, y: 0 }], [{ x: 0, y }]);
+  const pull = async (y: number) => {
+    await tab.fingers(".tray-sheet h2", [{ x: 0, y: 0 }], [{ x: 0, y }]);
+    await tab.run(atRest);
+  };
   await tab.run(opensQueue);
   await pull(30);
   assert.equal(await isSheetOpen(tab), true, "too short a pull");
