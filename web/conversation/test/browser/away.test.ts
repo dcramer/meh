@@ -126,6 +126,23 @@ test("on a phone, nothing stops a glide through turns that aren't drawn yet, and
   assert.deepEqual(tab.errors, []);
 });
 
+for (const platform of ["desktop", "mobile"] as const)
+  test(`a scroll the page hasn't heard of yet isn't taken back when something else changes, on ${platform}`, async () => {
+    for (const [fromEnd, by] of [[400, -40], [400, 40], [60, 40]] as const) {
+      const { tab } = await open([...older, ...SHORT], 300, platform);
+      const moved = await tab.run<number>(`
+        const box = document.querySelector(".scroll"), touched = document.querySelector(".agent p");
+        if (${platform === "mobile"}) touched.dispatchEvent(new TouchEvent("touchstart", { bubbles: true }));
+        box.scrollTop -= ${fromEnd}; ${frame}
+        const turn = [...document.querySelectorAll(".turn")].find((turn) => turn.getBoundingClientRect().bottom > 0), { bottom } = turn.getBoundingClientRect();
+        box.scrollTop += ${by};
+        meh.hear({ tell: "inset", bottom: 8, joined: false });
+        return turn.getBoundingClientRect().bottom - bottom;`);
+      assert.ok(Math.abs(moved + by) < 2, `${fromEnd} px from the end, it moved ${moved} px, not ${-by}`);
+      assert.deepEqual(tab.errors, []);
+    }
+  });
+
 test("on a phone, older turns wait until the scrolling has come to rest", async () => {
   const { tab } = await open(SHORT, 300, "mobile");
   const height = () => tab.run<number>("return document.querySelector('.scroll').scrollHeight");

@@ -78,6 +78,8 @@ export class Scroll {
     if (this.#following) {
       if (!this.#isGliding) this.#box.scrollTop = this.#box.scrollHeight;
     } else if (this.#anchor?.node.isConnected) {
+      const by = this.#box.scrollTop - this.#lastTop;
+      if (by > 0 || !this.#atBottom()) this.#anchor.top -= by;
       const { node, top } = this.#anchor;
       this.#takeBack(node.getBoundingClientRect().top - top);
       if (this.#holdsBadly(node)) this.#anchor = this.#reader.first();
@@ -137,6 +139,7 @@ export class Scroll {
     }
     const { top } = node.getBoundingClientRect();
     change();
+    this.#lastTop = this.#box.scrollTop;
     this.#anchor = { node, top };
     this.#following = false;
     this.settle();
