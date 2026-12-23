@@ -5,6 +5,7 @@ mod keys;
 #[cfg(test)]
 mod later;
 mod screen;
+mod skills;
 #[cfg(test)]
 mod tests;
 mod views;
@@ -28,8 +29,7 @@ use crate::{
 use fixtures::{Seed, ThreadLog};
 use meh_link::{
     api::{
-        Endpoint, ErrorCode, Index, News, PutAway, SkillsThere, StartThread, ThreadNews, Threads,
-        TurnPage, Why,
+        Endpoint, ErrorCode, Index, News, PutAway, StartThread, ThreadNews, Threads, TurnPage, Why,
         activity::GetActivity,
         connectors::{FinishSignIn, SignInStarted, StartSignIn},
         devices::{GetIndex, GetLoad},
@@ -46,7 +46,7 @@ use meh_link::{
         provider_keys::{GetKeysCredit, GetKeysModels},
         settings::ChangeSettings,
         sign_ins::SignInTo,
-        skill_sources::SkillIsNow,
+        skill_sources::{ReadSkill, SetSkills},
         skills::{GetProjectSkills, GetThreadSkills},
         terminals::TerminalNews,
         threads::{
@@ -77,7 +77,6 @@ use meh_proto::{
     id::{BlobId, DeviceId, MessageId, ThreadId},
     outline::{Turn, outline},
     pr::{PrCard, PrId},
-    skills::Skill,
     thing::Thing,
     thread::Summary,
 };
@@ -672,25 +671,13 @@ impl Mock {
                 world.broadcast(Told::News(News::All { index }));
                 reply(&())
             }
-            GetProjectSkills::NAME | GetThreadSkills::NAME => {
-                let sources = world.index.skill_sources.iter();
-                let skills = sources.flat_map(|source| {
-                    let on = source.skills.iter();
-                    let on = on.filter(|skill| skill.is == SkillIsNow::On);
-                    let from = source.name.replace('/', "-");
-                    on.map(move |skill| Skill {
-                        name: format!("{from}:{}", skill.name),
-                        about: skill.about.clone(),
-                        ..Skill::default()
-                    })
-                });
-                let skills = skills.collect();
-                reply(&SkillsThere {
-                    off: vec![],
-                    skills,
-                    is_all: true,
-                    is_looking: false,
-                })
+            GetProjectSkills::NAME | GetThreadSkills::NAME => reply(&skills::there(&world.index)),
+            ReadSkill::NAME => reply(&skills::read(&world.index, &parse(body)?)?),
+            SetSkills::NAME => {
+                skills::set(&mut world.index, &parse(body)?);
+                let index = Box::new(world.index.clone());
+                world.broadcast(Told::News(News::All { index }));
+                reply(&())
             }
             meh_link::api::notifications::SayHere::NAME
             | meh_link::api::notifications::SayWhatRings::NAME

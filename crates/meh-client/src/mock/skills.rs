@@ -1,0 +1,131 @@
+use super::ClientError;
+use meh_link::{
+    api::{
+        Index, OffSkill, SkillsThere,
+        connector_skills::{Difference, FileToReview, SkillToReview},
+        skill_sources::{ReadSkill, SetSkills, SkillIsNow, SkillSource, SourceSkill},
+    },
+    shared::SkillsFrom,
+};
+use meh_proto::skills::Skill;
+
+pub fn source(repository: &str) -> SkillSource {
+    let skill = |name: &str, about: &str, is: SkillIsNow| SourceSkill {
+        id: name.into(),
+        name: name.into(),
+        about: about.into(),
+        is,
+        sum: Some(format!("what's in {name}")),
+        ..SourceSkill::default()
+    };
+    SkillSource {
+        name: repository.to_owned(),
+        from: SkillsFrom::Repository(repository.to_owned()),
+        is_trusted: false,
+        takes_all: false,
+        skills: vec![
+            skill(
+                "release-notes",
+                "Summarize commits since the last tag",
+                SkillIsNow::On,
+            ),
+            skill(
+                "review-pr",
+                "Check a pull request for regressions and missing tests",
+                SkillIsNow::On,
+            ),
+            SourceSkill {
+                was_on: true,
+                ..skill(
+                    "ship-it",
+                    "Release the version that's on main",
+                    SkillIsNow::Off,
+                )
+            },
+            skill(
+                "write-docs",
+                "Write a page for a new feature",
+                SkillIsNow::Off,
+            ),
+        ],
+        has_more: false,
+        review: None,
+        waits_since_ms: 0,
+    }
+}
+
+fn named(source: &SkillSource, skill: &SourceSkill) -> String {
+    format!("{}:{}", source.name.replace('/', "-"), skill.name)
+}
+
+pub fn there(index: &Index) -> SkillsThere {
+    let all = || {
+        let sources = index.skill_sources.iter();
+        sources.flat_map(|source| source.skills.iter().map(move |skill| (source, skill)))
+    };
+    let on = all().filter(|(_, skill)| skill.is == SkillIsNow::On);
+    let off = all().filter(|(_, skill)| skill.is == SkillIsNow::Off);
+    SkillsThere {
+        skills: on
+            .map(|(source, skill)| Skill {
+                name: named(source, skill),
+                about: skill.about.clone(),
+                ..Skill::default()
+            })
+            .collect(),
+        off: off
+            .map(|(source, skill)| OffSkill {
+                from: source.from.clone(),
+                id: skill.id.clone(),
+                name: named(source, skill),
+                about: skill.about.clone(),
+                was_on: skill.was_on,
+            })
+            .collect(),
+        is_all: true,
+        is_looking: false,
+    }
+}
+
+pub fn read(index: &Index, asked: &ReadSkill) -> Result<SkillToReview, ClientError> {
+    let source = index.skill_source(&asked.from);
+    let skill = source.and_then(|source| source.skill(&asked.id));
+    let skill = skill.ok_or_else(super::unavailable)?;
+    let file = |path: &str, since_last_time| FileToReview {
+        path: path.into(),
+        since_last_time,
+    };
+    let (sheet, script) = match skill.was_on {
+        true => (Difference::Changed, Difference::New),
+        false => (Difference::default(), Difference::default()),
+    };
+    Ok(SkillToReview {
+        name: skill.name.clone(),
+        about: skill.about.clone(),
+        sum: skill.sum.clone().unwrap_or_default(),
+        files: vec![
+            file("SKILL.md", sheet),
+            file("references/checklist.md", Difference::default()),
+            file("scripts/run.sh", script),
+        ],
+        sheet: format!(
+            "---\nname: {}\ndescription: {}\n---\n\n# Before you start\n\nRead `references/checklist.md`, and run `scripts/run.sh` from the project's folder. Stop and ask if it fails.\n",
+            skill.name, skill.about
+        ),
+    })
+}
+
+pub fn set(index: &mut Index, asked: &SetSkills) {
+    let source = index
+        .skill_sources
+        .iter_mut()
+        .find(|source| source.from == asked.from);
+    for skill in source.into_iter().flat_map(|source| &mut source.skills) {
+        if asked.yes.get(&skill.id) == skill.sum.as_ref() && skill.sum.is_some() {
+            (skill.is, skill.was_on) = (SkillIsNow::On, false);
+        }
+        if asked.off.contains(&skill.id) {
+            (skill.is, skill.was_on) = (SkillIsNow::Off, false);
+        }
+    }
+}

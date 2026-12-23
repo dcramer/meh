@@ -167,7 +167,7 @@ fun StateMark(state: String, working: Boolean = false) {
 }
 
 @Composable
-private fun Dot(color: Color) {
+internal fun Dot(color: Color) {
     Spacer(Modifier.size(8.dp).background(color, CircleShape))
 }
 
@@ -343,6 +343,18 @@ fun PlainButton(words: String, says: String? = null, isOn: Boolean = true, actio
         contentAlignment = Alignment.Center
     ) {
         Text(words, style = Type.control, color = look.text)
+    }
+}
+
+@Composable
+fun SubmitButton(words: String, enabled: Boolean = true, modifier: Modifier = Modifier.fillMaxWidth(), action: () -> Unit) {
+    val look = LocalLook.current
+    Box(
+        modifier.heightIn(min = Size.row).press(enabled, action)
+            .background(if (enabled) look.text else look.raise3, RoundedCornerShape(Rounded.control)),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(words, style = Type.sans(Size.control, FontWeight.SemiBold), color = if (enabled) look.ink else look.faint)
     }
 }
 

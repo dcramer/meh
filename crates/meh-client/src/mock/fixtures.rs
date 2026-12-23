@@ -12,7 +12,6 @@ use meh_link::{
         notifications::{FinishedUpdate, Happened, Updated},
         projects::ProjectsThere,
         sign_ins::SignInTo,
-        skill_sources::{SkillIsNow, SkillSource, SourceSkill},
         todos::{Todo, What},
         updates::{Of, Stage, Underway, UpdateState, Updating},
         usage::{UsageKept, Used},
@@ -366,30 +365,7 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
         .state
         .skills
         .insert(repository.clone(), Skills::default());
-    let skill = |name: &str, about: &str| SourceSkill {
-        id: name.into(),
-        name: name.into(),
-        about: about.into(),
-        is: SkillIsNow::On,
-        sum: Some(format!("what's in {name}")),
-        ..SourceSkill::default()
-    };
-    index.skill_sources = vec![SkillSource {
-        name: repository.clone(),
-        from: SkillsFrom::Repository(repository),
-        is_trusted: false,
-        takes_all: true,
-        skills: vec![
-            skill("release-notes", "Summarize commits since the last tag"),
-            skill(
-                "review-pr",
-                "Check a pull request for regressions and missing tests",
-            ),
-        ],
-        has_more: false,
-        review: None,
-        waits_since_ms: 0,
-    }];
+    index.skill_sources = vec![super::skills::source(&repository)];
 
     let all_projects = BTreeSet::from([calc_id, web_id, api_id]);
     let its_key = ProfileId::made_at(now.saturating_sub(2 * DAY));

@@ -418,18 +418,6 @@ internal fun Waiting(words: String) {
 }
 
 @Composable
-private fun SubmitButton(words: String, enabled: Boolean = true, action: () -> Unit) {
-    val look = LocalLook.current
-    Box(
-        Modifier.fillMaxWidth().heightIn(min = Size.row).press(enabled, action)
-            .background(if (enabled) look.text else look.raise3, RoundedCornerShape(Rounded.control)),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(words, style = Type.sans(Size.control, FontWeight.SemiBold), color = if (enabled) look.ink else look.faint)
-    }
-}
-
-@Composable
 private fun OpenSignIn(gateway: Gateway, site: String, url: String) {
     SubmitButton("Open $site sign-in page") { gateway.ask("open_link", "url" to url) }
 }

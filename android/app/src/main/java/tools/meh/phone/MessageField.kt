@@ -117,6 +117,8 @@ fun drawn(words: String): DrawnWords {
     return remember(words, quiet) { DrawnWords(words, markers(words), quiet) }
 }
 
+private class Reviewing(val skill: JSONObject, val words: String, val at: JSONObject, val written: String)
+
 @Composable
 fun MessageField(
     gateway: Gateway,
@@ -135,10 +137,9 @@ fun MessageField(
     var focused by remember { mutableStateOf(false) }
     val cursor = value.selection.takeIf { focused && it.collapsed }?.start
     var menu by remember(words, cursor, project) { mutableStateOf<JSONObject?>(null) }
-    val offered = menu?.rows("choices").orEmpty()
-    val choices = offered.filter { it.obj("review") == null }
-    val likely = if (offered.firstOrNull() == choices.firstOrNull()) menu?.optInt("likely", -1) ?: -1 else -1
-    var chosen by remember(menu) { mutableIntStateOf(likely) }
+    val choices = menu?.rows("choices").orEmpty()
+    var chosen by remember(menu) { mutableIntStateOf(menu?.optInt("likely", -1) ?: -1) }
+    var reviewing by remember(draft) { mutableStateOf<Reviewing?>(null) }
 
     val scroll = rememberScrollState()
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
@@ -182,7 +183,15 @@ fun MessageField(
     fun pick(choice: JSONObject) {
         val at = menu ?: return
         menu = null
-        type(value.replaceBytes(at, choice.str("written")))
+        val skill = choice.obj("review")
+        if (skill == null) type(value.replaceBytes(at, choice.str("written")))
+        else reviewing = Reviewing(skill, words, at, choice.str("written"))
+    }
+
+    fun isOn(reviewed: Reviewing) {
+        reviewing = null
+        if (words == reviewed.words) type(TextFieldValue(words).replaceBytes(reviewed.at, reviewed.written))
+        focus.requestFocus()
     }
 
     LaunchedEffect(cursor, words, project, gateway.skillsHeard, gateway.standing, gateway.start) {
@@ -236,6 +245,7 @@ fun MessageField(
         if (choices.isNotEmpty()) {
             SkillList(choices, chosen, skillsAbove, { menu = null }, ::pick)
         }
+        reviewing?.let { SkillReview(gateway, it.skill, { reviewing = null }) { isOn(it) } }
     }
 }
 
@@ -256,6 +266,7 @@ private fun SkillList(
             ) = IntOffset(box.left.roundToInt(), (box.top.roundToInt() - popupContentSize.height - gap).coerceAtLeast(0))
         }
     }
+    val hasMarks = choices.any { it.obj("review") != null }
     Popup(above, onDismissRequest = dismiss) {
         val rows = rememberLazyListState()
         LaunchedEffect(chosen) { if (chosen >= 0) rows.scrollToItem(chosen) }
@@ -285,8 +296,25 @@ private fun SkillList(
                         skill.str("about"), Modifier.weight(1f), color = if (at == chosen) look.quiet else look.faint,
                         style = Type.note, maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
+                    if (hasMarks) Mark(skill.obj("review"))
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun Mark(review: JSONObject?) {
+    val says = when (review?.bool("has_changed")) {
+        true -> "Off, needs another look"
+        false -> "Not turned on yet"
+        null -> ""
+    }
+    Box(Modifier.size(14.dp).semantics { if (says.isNotEmpty()) contentDescription = says }, Alignment.Center) {
+        when (review?.bool("has_changed")) {
+            true -> Dot(LocalLook.current.needsYou)
+            false -> Icon("plus", 14.dp)
+            null -> Unit
         }
     }
 }
