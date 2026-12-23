@@ -18,7 +18,7 @@ To pick a worker, the gateway filters your devices in this order:
 6. **Signed in** to the profile's account.
 7. **Has the model** you picked (an agent that hasn't updated yet can lack newly released models).
 
-Busy workers remain eligible—if multiple workers qualify, meh prefers workers whose last agent install succeeded, then one with an
+Busy workers remain eligible. If multiple workers qualify, meh prefers workers whose last agent install succeeded, then one with an
 existing checkout (so a project stays where it's already cloned), then one with the agent already installed, then the worker with
 the fewest busy threads, and finally by device name. If you pick a busy device directly, the thread still starts there.
 

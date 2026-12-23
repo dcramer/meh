@@ -7,7 +7,7 @@ plate: tree
 import Branches from "../../../drawings/Branches.astro";
 
 By default, every thread in a Git project runs in its own Git worktree under `~/.meh/worktrees/<project>/<name>`, on a dedicated
-`meh/<name>` branch, with its own `PORT` environment variable. That keeps multiple agents from stepping on each other—or on the
+`meh/<name>` branch, with its own `PORT` environment variable. That keeps multiple agents from stepping on each other or on the
 checkout you're editing yourself. (Sandboxes, chats and folder projects work differently; see [Habitats](/docs/habitats/).)
 
 <Branches />
@@ -22,7 +22,7 @@ Before the first turn runs:
 
 1. **Copy ignored files:** a fresh Git worktree only has tracked files, so ignored files like `.env` aren't there by default. If
    the commit has a `.worktreeinclude` file (using `.gitignore`-style patterns), meh copies matching Git-ignored files from your
-   main checkout—up to 100,000 files or 10 GB.
+   main checkout, up to 100,000 files or 10 GB.
 2. **Run your setup script:** runs the project's [setup script](/docs/projects/#what-you-can-set) (30-minute timeout) to install
    dependencies or prepare build tools. (Projects can also define a cleanup script that runs when the
    [janitor removes a worktree](/docs/janitor/#if-cleaning-up-fails).)
@@ -52,7 +52,7 @@ thread is archived, its worktree is always removed after the [janitor's schedule
 ### Branches
 
 meh never touches remote branches and keeps unmerged local branches. A local `meh/` branch is deleted only if it has no unique
-commits—or if its pull request was merged with that exact commit (including squash and rebase merges).
+commits, or if its pull request was merged with that exact commit (including squash and rebase merges).
 
 ### Restoring a thread
 
@@ -64,5 +64,5 @@ files again, and re-runs the setup script. Submodules start empty.
 
 A [chat](/docs/new-thread/#without-a-project) has no repository, so it gets an empty folder of its own. When the janitor removes
 an archived chat's folder, its files are saved temporarily and then **permanently deleted** once the
-[archived-work retention period](/docs/janitor/#when-saved-work-is-deleted) (30 days by default) passes—reopening the chat after
+[archived-work retention period](/docs/janitor/#when-saved-work-is-deleted) (30 days by default) passes. Reopening the chat after
 that starts with an empty folder.

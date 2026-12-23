@@ -52,7 +52,7 @@ Agents never ask for permission, so in a normal worktree only your OS user's per
 
 ## Before you turn it on
 
-- **macOS:** uses Apple's built-in Seatbelt—nothing extra to install.
+- **macOS:** uses Apple's built-in Seatbelt, with nothing extra to install.
 - **Linux:** requires **bubblewrap** (`bwrap`). On Ubuntu, you may also need a one-time command to allow unprivileged sandboxes;
   the device's page in **Settings > Devices** shows the exact command if it's needed.
 - **Supported agents and accounts:** works with Claude Code, Codex, and extension-added agents (such as Pi) using an API key, a
@@ -65,7 +65,7 @@ Agents never ask for permission, so in a normal worktree only your OS user's per
 ## Your keys stay outside
 
 When the agent calls its model provider, it sends a placeholder token through `mehd`. Outside the wall, `mehd` swaps in your real
-API key or ChatGPT pass before forwarding the request and streams the response back—so the real key never enters the sandbox.
+API key or ChatGPT pass before forwarding the request and streams the response back, so the real key never enters the sandbox.
 
 **Claude subscriptions are the one exception.** Only Claude Code may handle a Claude subscription sign-in, so that token lives
 inside the sandbox and a tricked agent could exfiltrate it. meh asks you to sign in once more per profile on each device for

@@ -28,8 +28,8 @@ A thread is one conversation with one agent on one [worker](/docs/worker/). In a
   ]}
 />
 
-This event log is append-only. A thread's title, state and open question all derive from it, and a client that was offline asks
-for the events it missed—which is why every device shows the same state.
+This event log is append-only. A thread's title, state, and open question all derive from it, and a client that was offline asks
+for the events it missed, which is why every device shows the same state.
 
 ## The marks
 
@@ -65,7 +65,7 @@ doesn't report an exact reset time, meh retries every 30 minutes.
 
 ## When a turn is cut off
 
-Closing the app or updating meh doesn't interrupt running turns. A crash or power loss does—and when the worker comes back, the
+Closing the app or updating meh doesn't interrupt running turns. A crash or power loss does. When the worker comes back, the
 thread resumes on its own in the same session: immediately the first time, after 10 seconds the second time, and after 60 seconds
 the third time. On a fourth crash within an hour, it pauses and waits for a message from you so a crash loop doesn't burn tokens.
 
@@ -76,15 +76,15 @@ the third time. On a fourth crash within an hour, it pauses and waits for a mess
 
 ## Archive, restore or delete
 
-Finished threads are archived automatically after a while—see [Janitor](/docs/janitor/#when-a-thread-is-archived) for every
+Finished threads are archived automatically after a while; see [Janitor](/docs/janitor/#when-a-thread-is-archived) for every
 schedule and exception. When a thread's pull request is merged or closed, [the bell](/docs/desktop/#the-bell) records it.
 
 - **Archive by hand:** stops the thread and its subthreads (asking first only if something is running or about to start) and hides
   it from the sidebar. Its conversation stays searchable with **Mod+K**.
 - **Restore:** find an archived thread with **Mod+K** and choose **Restore** or send it a message. Any subthreads archived with
   it come back too, and a restored thread is never archived automatically again.
-- **Delete:** permanently removes the thread and its subthreads—logs, the agent's own session, worktrees, saved changes, and a
-  chat's files. Any offline device deletes its copy once it reconnects. Git branches stay untouched.
+- **Delete:** permanently removes the thread and its subthreads (logs, the agent's own session, worktrees, saved changes, and a
+  chat's files). Any offline device deletes its copy once it reconnects. Git branches stay untouched.
 
 ## What stays in the log
 

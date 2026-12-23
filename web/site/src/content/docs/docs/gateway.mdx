@@ -27,7 +27,7 @@ remove the device. You can inspect usage on each profile's page, in **Activity**
 Your projects, profiles, devices, connectors and skills stay in sync across every client.
 
 When you change a setting in an app, it appears immediately and the last change wins. If the gateway is offline, settings changes
-wait on disk in the app and sync automatically once the gateway is back—even if you quit and reopen the app. Actions that need an immediate
+wait on disk in the app and sync automatically once the gateway is back, even if you quit and reopen the app. Actions that need an immediate
 answer from the gateway, such as adding a device, key or connector, require a live connection. If the gateway refuses a change,
 the app rolls it back and tells you why.
 
@@ -36,7 +36,7 @@ Appearance and notification preferences stay local to each app.
 ## Away from home
 
 For security, the gateway doesn't listen on public internet addresses. To reach it away from home, put your gateway and devices
-on any VPN—meh detects Tailscale, WireGuard, OpenVPN, NetBird, ZeroTier and Nebula automatically.
+on any VPN. meh detects Tailscale, WireGuard, OpenVPN, NetBird, ZeroTier, and Nebula automatically.
 
 If you don't already have a VPN, [Tailscale](https://tailscale.com/download) is the simplest place to start:
 
@@ -48,8 +48,8 @@ There's nothing to configure in meh. Connected apps, phones and workers learn ne
 while you're still on the same network. If your VPN has firewall rules, allow the gateway's port (`7433` by default; `meh status`
 on the gateway shows the active port).
 
-If a device loses track of the gateway—for example, if your router assigns a new local address or you set up a VPN after leaving
-home—click **Can't reach &lt;gateway&gt;** and choose **Change address** in the app (on any computer other than the gateway
+If a device loses track of the gateway (for example, if your router assigns a new local address or you set up a VPN after leaving
+home), click **Can't reach &lt;gateway&gt;** and choose **Change address** in the app (on any computer other than the gateway
 itself). On a worker, run `meh setup join <address>`, which keeps its existing pairing.
 
 ## When a side is gone
@@ -77,7 +77,7 @@ If a gateway is lost for good, see [changing gateways](/docs/moving/).
 
 ## Ports, addresses and audit log
 
-The gateway listens on port `7433`—or the next free port up to `8432`—on private networks and VPNs only, unless you pass a
+The gateway listens on port `7433` (or the next free port up to `8432`) on private networks and VPNs only, unless you pass a
 specific IP address with `meh setup gateway --listen`. Run `meh status` on the gateway to see the active addresses and port. It
 announces itself on your local network by ID (never over a VPN).
 
@@ -85,4 +85,4 @@ announces itself on your local network by ID (never over a VPN).
 Run it on the gateway or from any computer with the desktop app or a script key.
 
 Because whoever controls the gateway controls every worker and holds your keys, read [Security](/docs/security/) before exposing
-more devices—and act quickly [if it's stolen](/docs/moving/#if-it-was-stolen).
+more devices, and act quickly [if it's stolen](/docs/moving/#if-it-was-stolen).

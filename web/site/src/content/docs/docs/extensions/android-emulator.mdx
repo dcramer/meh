@@ -39,7 +39,7 @@ The first time an agent needs Android, meh creates a dedicated AVD (defaulting t
 
 ## Security<a id="what-to-look-out-for" />
 
-:::caution[Runs as your OS user—even for sandboxed threads]
+:::caution[Runs as your OS user, even for sandboxed threads]
 Like [iOS Simulator](/docs/extensions/ios-simulator/#security), the Android Emulator always runs on the host machine as your OS
 user, even when the thread runs inside a [sandbox](/docs/sandbox/). Apps are installed with `adb install -r -g`, granting all
 runtime permissions automatically. Anything you sign in to on the emulator can be used by the agent, so use test accounts only.

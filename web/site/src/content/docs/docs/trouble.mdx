@@ -3,7 +3,7 @@ title: When something's wrong
 description: Start with meh doctor, and find what the most common error messages mean and how to fix them.
 ---
 
-Start by running `meh doctor` on the device with the problem—it checks the service, gateway connection, startup setup, and agents,
+Start by running `meh doctor` on the device with the problem. It checks the service, gateway connection, startup setup, and agents,
 and tells you how to fix what's broken. If you aren't sure which device has the issue, run [`meh`](/docs/command/) on your gateway
 to list every device with a problem.
 
@@ -33,12 +33,12 @@ Most messages tell you what to do right away. These need extra context:
 
 ### A thread stopped or won't start
 
-- **A thread won't start:** no worker currently satisfies all placement checks—see [Where a thread runs](/docs/placement/).
+- **A thread won't start:** no worker currently satisfies all placement checks. See [Where a thread runs](/docs/placement/).
 - **"It keeps being cut off, so now it waits for you":** `mehd` or the agent stopped more than **3 times in an hour**. Check the
   thread's last output and `meh logs` on that worker (for example, to see if a build ran out of memory), then send a message to
   continue.
 - **"...own record of this thread is gone, so it started over from meh's":** the agent's own session files were deleted (for
-  example, by Claude Code's 30-day cleanup). No action is needed—if it missed an earlier detail, remind it. See
+  example, by Claude Code's 30-day cleanup). No action is needed; if it missed an earlier detail, remind it. See
   [what gets replayed](/docs/agents/#two-records-of-one-conversation).
 - **"...can't find this thread's session, but it may still be there":** meh couldn't read one of the agent's session folders. Make
   sure the path named in the message is readable by your user (or its drive is mounted), then send a message.
@@ -84,4 +84,4 @@ Most messages tell you what to do right away. These need extra context:
 
 Choose **Debug report** under **Settings > General** to bundle status checks and the tail of `mehd.log` from every device.
 Secrets, email addresses, and your username are scrubbed automatically, but **device names, folder paths, IP addresses, and any
-extra `MEH_LOG=debug`/`trace` details remain in the report**—review it before sharing publicly.
+extra `MEH_LOG=debug`/`trace` details remain in the report**, so review it before sharing publicly.

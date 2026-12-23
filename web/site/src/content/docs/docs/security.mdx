@@ -21,7 +21,7 @@ Your gateway enforces what each device is allowed to do based on the kind of dev
 - **Phone:** can read, start and answer threads, add or remove profiles (including API keys), sign in to agents and connectors,
   install or update agents, and view devices and usage. It can't change settings, pair or remove devices, delete threads, add
   connectors, or open terminals or pull request panels.
-- **Worker:** runs threads only for projects its [group](/docs/profiles/#keeping-work-and-personal-apart) allows—or all projects
+- **Worker:** runs threads only for projects its [group](/docs/profiles/#keeping-work-and-personal-apart) allows, or all projects
   if it isn't in a group.
 
 ## Keep your devices locked
@@ -53,7 +53,7 @@ instructions without asking. How far a tricked agent gets depends on where it ru
   branches. Unless the worker is in a group, it can also use `gh` with your GitHub sign-in across every repository you can reach
   (and any Git sign-in already on that device always works).
 - **On a computer that also has the desktop app or a script key:** it can read that client's key, which has full access to change
-  settings, start threads, and open terminals on any of your devices—including the gateway, which holds every key.
+  settings, start threads, and open terminals on any of your devices, including the gateway, which holds every key.
 - **On the gateway itself:** if the gateway runs threads in a project that the tricked agent can write to, it can reach every key
   and every worker directly.
 

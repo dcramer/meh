@@ -26,7 +26,7 @@ events, alerts, and dashboards:
 
 In the desktop app under **Settings > Extensions > Sentry**, you can pick a Sentry project to receive thread traces (choosing the
 project is desktop-only). Whenever a turn completes in any thread on any worker, your gateway exports that turn as a single trace
-with every tool call, model name, and token count—even with all apps closed. If Sentry is temporarily unreachable, unsent turns are
+with every tool call, model name, and token count, even with all apps closed. If Sentry is temporarily unreachable, unsent turns are
 retained for up to **30 days**.
 
 Because trace export sends [everything said and done](/docs/logs/#your-threads-in-your-own-tools) from every thread on your

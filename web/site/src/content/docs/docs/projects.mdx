@@ -1,6 +1,6 @@
 ---
 title: Projects
-description: A Git repository—or a folder of repositories—registered once in your gateway.
+description: A Git repository or a folder of repositories registered once in your gateway.
 plate: book
 ---
 
@@ -22,15 +22,15 @@ Choose **New project** from the new-thread composer or at the bottom of **Add a 
 
 - **Empty project:** give it a name and pick where to create it. meh initializes a fresh Git repository ready for threads.
 - **Existing folder without Git:** meh inspects the folder, lists up to 20 files worth checking first (so you don't commit
-  secrets by accident), and offers to initialize Git and commit them—or skip committing if you prefer or if there are too many
+  secrets by accident), and offers to initialize Git and commit them, or skip committing if you prefer or if there are too many
   files.
 
 ## Folder projects
 
 If you add a plain folder containing multiple Git repositories instead of a single repository, meh creates a **folder project**.
-Threads and subthreads run only on that device, directly in the live folder rather than in isolated worktrees—which means
-concurrent threads share the same files on disk, with no [sandbox](/docs/sandbox/), no setup or cleanup scripts, no pull requests
-through meh, and no automatic worktree cleanup by the [janitor](/docs/janitor/).
+Threads and subthreads run only on that device, directly in the live folder rather than in isolated worktrees. Concurrent threads
+share the same files on disk, with no [sandbox](/docs/sandbox/), no setup or cleanup scripts, no pull requests through meh, and no
+automatic worktree cleanup by the [janitor](/docs/janitor/).
 
 ## Where it's cloned
 
@@ -56,5 +56,5 @@ recorded in [`meh audit`](/docs/command/#meh-audit).
 
 ## Removing a project
 
-Removing a project deletes it—and any connectors added only to that project—from meh across all your devices. Your folders,
-checkouts and Git branches on disk are left untouched.
+Removing a project deletes it (and any connectors added only to that project) from meh across all your devices. Your folders,
+checkouts, and Git branches on disk are left untouched.

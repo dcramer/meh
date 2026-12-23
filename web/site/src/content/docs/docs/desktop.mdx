@@ -8,7 +8,7 @@ import Shot from "../../../drawings/Shot.astro";
 
 The desktop app is a [client](/docs/): it shows what the gateway reports and sends what you ask for. You can install it on as
 many computers as you like and they all stay in sync. Unlike the [mobile app](/docs/mobile/), which only manages profiles and
-connector sign-ins alongside threads, the desktop app manages everything—devices, keys, connectors, settings, terminals and pull
+connector sign-ins alongside threads, the desktop app manages everything: devices, keys, connectors, settings, terminals, and pull
 request panels.
 
 <Shot
@@ -16,7 +16,7 @@ request panels.
   alt="The meh desktop app showing projects and threads in the sidebar, a conversation in the middle, and work details in the panel."
 />
 
-The app never runs threads itself—[mehd](/docs/mehd/) does, even when both live on the same machine—so closing or quitting the
+The app never runs threads itself (`mehd` does, even when both live on the same machine), so closing or quitting the
 app stops no agent work. Quitting the app completely stops desktop notifications until you reopen it; by default, closing the
 window leaves meh in the system tray or Dock so notifications keep arriving (on Linux without a tray, closing the last window
 quits the app).
@@ -29,7 +29,7 @@ Beside each thread, the panel opens on **Overview** and holds the thread's work:
   its worktree.
 - **Pull request** and **Terminal** are built in. A terminal is shared across clients at one shared size.
 - **Web pages** let you view sites or a thread's dev server. External websites load directly, pull requests and extension panels
-  come through the gateway, and worker web pages travel as single HTTP requests and replies—so pages that rely on WebSockets
+  come through the gateway, and worker web pages travel as single HTTP requests and replies, so pages that rely on WebSockets
   (such as live reload) don't fully work yet (see **Localhost links** on the [roadmap](/docs/roadmap/)).
 
 ## The bell
@@ -58,8 +58,8 @@ saved on disk, survive quitting the app, and sync automatically once the gateway
 
 ### If you lose the laptop
 
-Threads running on your other [workers](/docs/worker/) are safe. Any unsent drafts or messages—and any threads that ran on the
-laptop itself—are lost.
+Threads running on your other [workers](/docs/worker/) are safe. Any unsent drafts or messages, along with any threads that ran on
+the laptop itself, are lost.
 
 [Remove the laptop](/docs/pairing/#removing-a-device) right away: its key has full access to your gateway. The app erases its
 cached copies the next time it reaches the gateway, but someone who keeps the laptop offline could still read them, so keep full

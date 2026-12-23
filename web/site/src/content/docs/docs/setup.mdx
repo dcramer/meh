@@ -9,10 +9,10 @@ Install the desktop app. When it opens, it checks your network for an existing m
 
 Otherwise it asks **Already use meh?** with three options:
 
-- **Yes, connect to it** — pair with a gateway you already have.
-- **No, set up this Mac or PC** — make this computer your [gateway](/docs/gateway/) and run agents here (on Windows, inside WSL).
+- **Yes, connect to it:** pair with a gateway you already have.
+- **No, set up this Mac or PC:** make this computer your [gateway](/docs/gateway/) and run agents here (on Windows, inside WSL).
   Threads stop when this computer sleeps.
-- **No, set up a server** — put `mehd` on another computer that stays on, so threads keep running when your laptop sleeps.
+- **No, set up a server:** put `mehd` on another computer that stays on, so threads keep running when your laptop sleeps.
 
 You can [move your gateway](/docs/moving/#moving-it) to another device later. Next,
 [pick a project](/docs/projects/#adding-one) and sign in to an agent, which creates a [profile](/docs/profiles/).
@@ -97,7 +97,7 @@ meh installs [the agents](/docs/updates/#agents) automatically.
 
 The install command downloads `mehd` from your desktop app (which may first fetch that build through your gateway), not directly
 from the internet. Each command works once, for 10 minutes, while the **Add device** dialog stays open. Leave the app open until
-the device joins, and allow the app through your firewall—it listens on port `7432` (or another free port if `7432` is busy) on
+the device joins, and allow the app through your firewall. It listens on port `7432` (or another free port if `7432` is busy) on
 your local network and VPNs only.
 
 ## Bring a device back
@@ -115,8 +115,8 @@ Run `meh setup uninstall` to remove `mehd` from a device. If this device is your
 Uninstalling doesn't remove the device from your gateway's list, so [remove it in the app](/docs/pairing/#removing-a-device) too.
 
 :::caution[Uninstalling can delete unpushed work]
-`meh setup uninstall` asks twice: first to remove `mehd`, and then whether to delete `~/.meh` (default: no). Answering yes—or
-passing `--delete-threads`—permanently deletes every thread, worktree and agent sign-in on that device, including work that
+`meh setup uninstall` asks twice: first to remove `mehd`, and then whether to delete `~/.meh` (default: no). Answering yes, or
+passing `--delete-threads`, permanently deletes every thread, worktree, and agent sign-in on that device, including work that
 wasn't pushed. Passing `--yes` alone keeps your threads.
 :::
 

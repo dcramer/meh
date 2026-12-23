@@ -25,12 +25,12 @@ Open **Settings > Devices** and choose **Add device**:
 ### Without a desktop app
 
 Run `meh setup code` on your gateway to print a one-time link and six-character code (valid for 10 minutes, single use). Paste
-the link into a new desktop app to connect your first client, or pass it on a worker or script machine—this is also your recovery
+the link into a new desktop app to connect your first client, or pass it on a worker or script machine. This is also your recovery
 path if you lose access to every paired app.
 
 ## Why six characters are safe
 
-A pairing code lasts **10 minutes**, works **once**, and locks after **5 wrong tries**. It's never sent over the network—both
+A pairing code lasts **10 minutes**, works **once**, and locks after **5 wrong tries**. It's never sent over the network. Both
 sides use it to prove they see the same certificate, so someone watching or intercepting the connection can't steal the code or
 slip between them.
 
@@ -40,7 +40,7 @@ At most three unpaired devices can wait for approval at once. Turning an unknown
 ## If an unknown device joins
 
 When a trusted desktop app approves a device directly, it joins immediately with no extra prompt. If a device joins without a
-trusted desktop app approving it—such as through a `meh setup code` link or a script—and you have a trusted desktop app paired,
+trusted desktop app approving it (such as through a `meh setup code` link or a script) and you have a trusted desktop app paired,
 meh alerts you so you can confirm you meant to add it.
 
 If a device's key ever appears in two places at once (for example, if someone copied its config folder), meh flags it. You can
@@ -75,7 +75,7 @@ gateway (if a stolen device stays offline and never reconnects, its existing loc
 fetch anything new). A removed worker keeps its threads and local agent sign-ins on disk; to clean the machine itself, run
 [`meh setup uninstall`](/docs/setup/#remove-meh).
 
-Your gateway can't be removed—[move it first](/docs/moving/#moving-it) if you're retiring that machine. A worker or phone key can
+Your gateway can't be removed; [move it first](/docs/moving/#moving-it) if you're retiring that machine. A worker or phone key can
 only remove itself; any paired desktop app, script key, or `meh` run directly on the gateway can remove any other device.
 
 ## Replacing a device

@@ -6,7 +6,7 @@ plate: coins
 
 import Grid from "../../../drawings/Grid.astro";
 
-A **profile** pairs an agent with an account and an optional group—for example, "Claude, with your work account." Each thread uses
+A **profile** pairs an agent with an account and an optional group, such as "Claude, with your work account." Each thread uses
 one profile from start to finish, and only that account pays for it. You can add and manage profiles under **Settings >
 Profiles**.
 
@@ -14,14 +14,14 @@ Profiles**.
 
 ### The agent's own sign-in
 
-For subscriptions such as a Claude plan or a Google account for Antigravity, you sign in once on each worker inside meh—even if
+For subscriptions such as a Claude plan or a Google account for Antigravity, you sign in once on each worker inside meh, even if
 the agent is already signed in there for your terminal. meh runs the agent's own login command and opens the maker's page; the
 agent keeps its own sign-in and meh never reads it.
 
 ### API key or shared provider
 
 You enter an API key once, and the gateway shares it with your workers. You can use a direct key from an agent's maker or a shared
-provider—**OpenRouter**, **Vercel AI Gateway**, **OpenCode Go**, or **Radius** (all marked experimental; Radius is offered
+provider: **OpenRouter**, **Vercel AI Gateway**, **OpenCode Go**, or **Radius** (all marked experimental; Radius is offered
 alongside Pi and still requires your own key). When you add a shared provider key, you choose which agents may use it and which
 models to turn on (creating profiles for those agents). Pi and other added agents accept only shared provider keys unless their
 extension declares another sign-in method.
@@ -36,7 +36,7 @@ For Antigravity on Google Cloud, you configure your project and location and use
 
 ### Set up outside meh
 
-On each worker, you can also use an account already configured outside meh—such as Claude Code with Amazon Bedrock, Vertex AI,
+On each worker, you can also use an account already configured outside meh, such as Claude Code with Amazon Bedrock, Vertex AI,
 Foundry, Claude Platform on AWS, an organization's gateway, Console, or a long-lived token, or Codex with its own API key or a
 company provider.
 
@@ -82,8 +82,8 @@ so the app shows you the command to run.
 
 ## When a sign-in stops working
 
-If an account expires or stops working, affected threads pause and wait—and resume automatically once you sign in again. You get
-one notification per device:
+If an account expires or stops working, affected threads pause and resume automatically once you sign in again. You get one
+notification per device:
 
 - Subscription on a worker: *"Sign in to Claude on &lt;device&gt; again"*
 - ChatGPT: *"Sign in to ChatGPT again"*
@@ -91,8 +91,8 @@ one notification per device:
 
 ## Keeping work and personal apart
 
-Assign a profile to a **group** (such as `Work`) under its settings so only projects in that group—and
-[chats](/docs/new-thread/#without-a-project) started with that profile—can use it. Devices, projects, connectors, and skills can
+Assign a profile to a **group** (such as `Work`) under its settings so only projects in that group, and
+[chats](/docs/new-thread/#without-a-project) started with that profile, can use it. Devices, projects, connectors, and skills can
 each belong to one group too; anything without a group works everywhere.
 
 Groups fill in automatically where unambiguous: a newly added project joins a group only if *all* of your existing projects from
@@ -100,4 +100,4 @@ the same GitHub owner are already in that group, and any project or profile adde
 group.
 
 Agents stay inside their thread's group for every subthread they start and can't change groups. Groups prevent accidental mix-ups
-between accounts, but they aren't a security boundary between devices that share a gateway—see [Security](/docs/security/).
+between accounts, but they aren't a security boundary between devices that share a gateway (see [Security](/docs/security/)).

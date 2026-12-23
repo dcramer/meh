@@ -1,6 +1,6 @@
 ---
 title: mehd
-description: The background service behind your gateway and workers—what it starts, how it finds programs, and what it stores.
+description: "The background service behind your gateway and workers: what it starts, how it finds programs, and what it stores."
 plate: lantern
 ---
 
@@ -23,9 +23,9 @@ mehd
    └─ npx some-mcp-server a local connector
 ```
 
-Everything runs as your own OS user—never as `root`.
+Everything runs as your own OS user, never as `root`.
 
-- **Linux:** `systemd` starts `mehd` at boot. For `mehd` to stay running after you log out, user lingering must be enabled—meh
+- **Linux:** `systemd` starts `mehd` at boot. For `mehd` to stay running after you log out, user lingering must be enabled. meh
   tries to turn lingering on automatically during setup, and if it can't, `meh doctor` prints the command to fix it.
 - **macOS:** `launchd` starts `mehd` when you log in, so a headless Mac needs automatic login enabled.
 - **Other environments:** where neither service manager is available, `meh doctor` tells you how to start `mehd`.
@@ -40,7 +40,7 @@ Everything runs as your own OS user—never as `root`.
 
 ## How it finds programs
 
-Agents, setup scripts, local connectors, and Git need the same programs you get in an interactive terminal—including tools you
+Agents, setup scripts, local connectors, and Git need the same programs you get in an interactive terminal, including tools you
 installed via version managers.
 
 Before starting an agent, script, connector, or Git command, `mehd` launches your login shell non-interactively, lets it read its
@@ -106,4 +106,4 @@ Without `systemd` or `launchd`, pass the variable directly whenever you start `m
 ```
 
 `~/.meh` is created readable only by your OS user. Files inside it are not encrypted by meh, so enable full-disk encryption on
-every device—especially your gateway.
+every device, especially your gateway.

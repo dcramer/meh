@@ -17,7 +17,7 @@ Narrow results with two filters (alone, combined, or alongside search words):
 
 ## How search works
 
-Search uses SQLite full-text indexing (FTS5)—not semantic or fuzzy search. Every word you type must match by prefix (so `ref tok`
+Search uses SQLite full-text indexing (FTS5), not semantic or fuzzy search. Every word you type must match by prefix (so `ref tok`
 matches *"refresh token"*). Archived threads are included automatically.
 
 - **What is indexed:** messages, questions and answers, thread suggestions, agent steps and touched file paths, and pull request
@@ -28,7 +28,7 @@ matches *"refresh token"*). Archived threads are included automatically.
 - **Ordering:** threads are ordered by most recent activity; within a thread, matches prioritize what was said over what was done,
   and newer lines over older ones.
 - **On mobile:** open search from the thread list on iPhone, iPad, or Android; mobile searches thread titles, projects, and
-  settings only—not full conversation text.
+  settings only, not full conversation text.
 
 :::note[Secrets pasted into messages are indexed]
 Because search indexes everything people and agents write in messages, any secret pasted directly into a message stays searchable

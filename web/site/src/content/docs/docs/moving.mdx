@@ -36,7 +36,7 @@ version, and have **no threads running on those two devices** (threads on your o
   caption="Your settings, API keys, shared sign-ins and secrets move to the new gateway. The old gateway deletes its gateway secrets and becomes a worker, keeping its threads and local agent sign-ins."
 />
 
-Offline devices, other desktop apps, and phones aren't tested during the reach check—verify they can reach the new gateway
+Offline devices, other desktop apps, and phones aren't tested during the reach check, so verify they can reach the new gateway
 yourself. Leave the old gateway powered on for a while: for **30 days**, it redirects returning devices to the new address. If an
 offline app or phone misses that 30-day window (or the old gateway was shut down early), click **Can't reach &lt;gateway&gt; >
 Change address** to point it at the new address without re-pairing.
@@ -66,7 +66,7 @@ with `atlas` must be added to `studio`.
 
 If you switch to `studio`'s settings and `atlas` becomes a worker, `atlas`'s threads, projects and local agent sign-ins come along,
 while its other gateway settings are deleted. Threads that depended on shared API keys or gateway-held sign-ins will need a new
-[profile](/docs/profiles/) before they can continue. Send or copy any queued messages before switching—unsent messages for the old
+[profile](/docs/profiles/) before they can continue. Send or copy any queued messages before switching; unsent messages for the old
 gateway are kept for 7 days, then deleted.
 
 ## Losing it

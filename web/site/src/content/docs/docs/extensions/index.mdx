@@ -10,7 +10,7 @@ import Status from "../../../../drawings/Status.astro";
 
 <Status is="partial">Built-in extensions and local ones you write work today. Installing an extension from Git isn't built yet.</Status>
 
-An extension adds capabilities to meh—panels, pages, live screens, tools, CLI commands, accounts, agents, or model providers—and
+An extension adds capabilities to meh (panels, pages, live screens, tools, CLI commands, accounts, agents, or model providers) and
 never changes how an agent runs.
 
 | Extension | Status | What it adds |
@@ -61,7 +61,7 @@ is closed.
 ## Adding an extension<a id="adding-one" />
 
 Add an extension once from any desktop app under **Settings > Extensions** after reviewing its permissions. The choice becomes part
-of your [shared settings](/docs/gateway/#shared-settings) and applies to every device—or only the devices you pick on its settings
+of your [shared settings](/docs/gateway/#shared-settings) and applies to every device, or only the devices you pick on its settings
 page.
 
 Each worker checks whether the extension's prerequisites are installed (such as Chrome or Xcode). If something is missing, the
@@ -84,7 +84,7 @@ automatically; with automatic updates off, clicking **Update** shows any permiss
 There is no extension store and meh does not review third-party extensions. Permissions are summarized in meh's own words rather
 than the author's:
 
-- **Outside a sandbox,** an extension's program runs as your OS user with full access to everything you can reach—only install
+- **Outside a sandbox,** an extension's program runs as your OS user with full access to everything you can reach. Only install
   programs you trust.
 - **Inside a [sandbox](/docs/sandbox/),** extension programs run inside the sandbox too, *except* **iOS Simulator** and **Android
   Emulator**, which always run on the host device as your user (and **Blender**, which cannot yet start inside a sandbox on
@@ -96,8 +96,8 @@ than the author's:
 ## Making your own<a id="making-one" />
 
 Ask an agent in any thread to build a custom panel (for example, *"Show me test coverage for this repository"*). The agent writes
-the extension and previews it beside the conversation with `extension_try`, updating live as you refine it. Only you—never the
-agent—can click **Keep** to save it across all your threads and devices.
+the extension and previews it beside the conversation with `extension_try`, updating live as you refine it. Only you (never the
+agent) can click **Keep** to save it across all your threads and devices.
 
 See [Building an extension](/docs/extensions/building/) for the full manifest, API, and message reference. If you only need to give
 agents a service's MCP tools, add a [connector](/docs/mcp/) instead.
