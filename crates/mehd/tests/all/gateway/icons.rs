@@ -2,7 +2,10 @@ use super::*;
 use axum::{Router, body::Body, extract::Request, http::Response};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use meh_link::{
-    api::icons::{GetIcon, LookForIcons},
+    api::{
+        extensions::GetDrawing,
+        icons::{GetIcon, LookForIcons},
+    },
     icons::sum_of,
     listen::encrypt,
     tls,
@@ -149,6 +152,31 @@ async fn icons_are_asked_for_when_someone_looks_and_then_kept() {
     assert_eq!(again.index().icons, index.icons);
     look(&app).await;
     assert!(sites.asked().is_empty(), "they're good for a month");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_gets_the_drawing_of_every_agent_and_provider() {
+    let remote = remote_in(Net::new().await).await;
+    let (_, index) = remote.ready().await;
+    let state = &index.state;
+    let shipped = state.extensions.iter();
+    let shipped = shipped.filter(|(_, its)| its.is_an_agent() || its.provider().is_some());
+    let shipped: Vec<_> = shipped.map(|(id, _)| id).collect();
+    assert!(shipped.len() > 4);
+    for id in shipped {
+        let icon = state.extensions[id].icon().unwrap();
+        let sum = index.drawings[&icon].clone();
+        let png = remote.app.file(GetDrawing { sum: sum.clone() }).await;
+        let png = png.unwrap();
+        assert_eq!(png.mime, "image/png");
+        assert_eq!(sum_of(&png.bytes.0), sum, "{id}");
+    }
+    let Err(ClientError::Refused { code, .. }) =
+        remote.app.file(GetDrawing { sum: "abc".into() }).await
+    else {
+        panic!("there's no such drawing");
+    };
+    assert_eq!(code, ErrorCode::Gone);
 }
 
 #[tokio::test(flavor = "multi_thread")]

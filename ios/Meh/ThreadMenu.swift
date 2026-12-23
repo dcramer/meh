@@ -35,7 +35,7 @@ struct ThreadMenu: View {
                 } label: {
                     Text("Profile")
                     Text(name)
-                    if let icon = info.profileIcon { Image(icon) }
+                    if let icon = info.profileIcon { Drawings.shared.image(icon) }
                 }
                 .disabled(!canOpen)
                 .named("Profile")

@@ -1094,6 +1094,13 @@ impl Actor {
                     self.tell(json!({"heard": "trouble", "text": format!("{what}. {why}")}));
                 }
                 Notice::SettingsAreBack => {}
+                Notice::Drawings(drawings) => {
+                    let drawings = drawings.iter();
+                    let drawings: BTreeMap<_, _> = drawings
+                        .map(|(name, png)| (name, STANDARD.encode(png)))
+                        .collect();
+                    self.tell(json!({"heard": "drawings", "drawings": drawings}));
+                }
             }
         }
         self.page.shows(&self.board);

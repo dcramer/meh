@@ -1,18 +1,30 @@
-use meh_proto::extension::{CODE, Package};
+use meh_proto::extension::{CODE, Kept, Package};
+use std::collections::BTreeMap;
 
 struct Folder {
     name: &'static str,
     manifest: &'static str,
+    drawing: Option<&'static str>,
     files: &'static [(&'static str, &'static str)],
 }
 
 macro_rules! folders {
-    ($($name:literal [$($file:literal),*]),+ $(,)?) => {
+    ($($name:literal $(with $drawing:literal)? [$($file:literal),*]),+ $(,)?) => {
         &[$(Folder {
             name: $name,
             manifest: from!($name, "plugin.json"),
+            drawing: if_any!($(from!($name, $drawing))?),
             files: &[$(($file, from!($name, $file))),*],
         }),+]
+    };
+}
+
+macro_rules! if_any {
+    () => {
+        None
+    };
+    ($its:expr) => {
+        Some($its)
     };
 }
 
@@ -24,19 +36,19 @@ macro_rules! from {
 
 const ALL: &[Folder] = folders![
     "android-emulator" ["mcp.json", "server.mjs"],
-    "antigravity" [],
+    "antigravity" with "icon.svg" [],
     "blender" ["mcp.json", "server.mjs", "view.py"],
     "browser" ["mcp.json", "server.mjs"],
     "changes" ["tools.meh/main.ts"],
-    "claude" [],
-    "codex" [],
+    "claude" with "icon.svg" [],
+    "codex" with "icon.svg" [],
     "files" ["tools.meh/main.ts"],
-    "github" [],
+    "github" with "icon.svg" [],
     "graph" ["tools.meh/main.ts"],
     "ios-simulator" ["mcp.json", "server.mjs"],
-    "openrouter" [],
-    "pi" ["adapter.mjs", "asked.mjs", "inside.mjs", "lines.mjs", "probe.mjs", "session.mjs", "settings.mjs", "steps.mjs"],
-    "sentry" ["mcp.json", "tools.meh/main.ts"],
+    "openrouter" with "icon.svg" [],
+    "pi" with "icon.svg" ["adapter.mjs", "asked.mjs", "inside.mjs", "lines.mjs", "probe.mjs", "session.mjs", "settings.mjs", "steps.mjs"],
+    "sentry" with "icon.svg" ["mcp.json", "tools.meh/main.ts"],
 ];
 
 pub fn names() -> impl Iterator<Item = &'static str> {
@@ -58,6 +70,14 @@ pub fn package(name: &str) -> Package {
     package
 }
 
+pub fn drawings() -> BTreeMap<String, &'static str> {
+    let drawn = ALL.iter().filter_map(|folder| {
+        let icon = Kept::without_files(&Package::new(folder.manifest, "")).icon();
+        Some((icon?, folder.drawing?))
+    });
+    drawn.collect()
+}
+
 fn folder(name: &str) -> &'static Folder {
     let found = ALL.iter().find(|folder| folder.name == name);
     found.unwrap_or_else(|| panic!("meh brings no extension called {name}"))
@@ -67,9 +87,10 @@ fn folder(name: &str) -> &'static Folder {
 mod tests {
     use super::*;
     use meh_proto::extension::MANIFEST;
-    use std::{collections::BTreeMap, fs, path::Path};
+    use std::{fs, path::Path};
 
     const NOT_PACKED: &str = "test";
+    const DRAWING: &str = "icon.svg";
 
     fn files_in(folder: &Path, within: &str) -> Vec<String> {
         let all = fs::read_dir(folder.join(within)).unwrap();
@@ -97,7 +118,9 @@ mod tests {
         });
         let packed = ALL.iter().map(|its| {
             let files = its.files.iter().map(|(at, _)| (*at).to_owned());
-            let mut files: Vec<_> = files.chain([MANIFEST.to_owned()]).collect();
+            let drawing = its.drawing.map(|_| DRAWING.to_owned());
+            let files = files.chain(drawing).chain([MANIFEST.to_owned()]);
+            let mut files: Vec<_> = files.collect();
             files.sort();
             (its.name.to_owned(), files)
         });
@@ -106,6 +129,15 @@ mod tests {
             folders.collect::<BTreeMap<_, _>>(),
             "list each file in crates/meh-bundle/src/lib.rs"
         );
+    }
+
+    #[test]
+    fn a_drawing_goes_by_the_name_of_its_icon_and_isnt_a_file_of_the_package() {
+        let drawn = ALL.iter().filter(|its| its.drawing.is_some());
+        assert_eq!(drawings().len(), drawn.count(), "each has its own icon");
+        for name in names() {
+            assert!(!package(name).files.contains_key(DRAWING), "{name}");
+        }
     }
 
     #[test]

@@ -238,6 +238,7 @@ impl Gateway {
             updates: Some(BTreeMap::new()),
             questions: members::questions(settings.state()),
             may_answer: members::may_answer(settings.state()),
+            drawings: components::extensions::drawings(),
             ..Index::default()
         };
         components::threads::join(&mut index);

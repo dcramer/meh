@@ -143,8 +143,9 @@ fn model(its: &ModelRow) -> Value {
     json!({"id": its.id, "name": its.name, "says": its.says, "is_on": its.is_on})
 }
 
-pub fn icon(state: &State, provider: &str) -> String {
-    service_icon(&provider_keys::provider_icon(state, provider), "key")
+pub fn icon(index: &Index, provider: &str) -> String {
+    let its = provider_keys::provider_icon(&index.state, provider);
+    service_icon(index, &its, "key")
 }
 
 #[cfg(test)]
@@ -271,7 +272,7 @@ mod tests {
     #[tokio::test]
     async fn a_second_key_needs_a_name() {
         let board = board().await;
-        let ways = ways_to_pay(&board.index.state);
+        let ways = ways_to_pay(&board.index);
         let keys = ways["keys"].as_array().unwrap();
         let last = keys.last().unwrap();
         assert_eq!(last["title"], "Add another OpenRouter key");

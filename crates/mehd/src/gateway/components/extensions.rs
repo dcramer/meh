@@ -1,3 +1,4 @@
+mod drawings;
 mod keeping;
 mod newer_commands;
 mod offers;
@@ -8,6 +9,7 @@ mod store;
 mod tests;
 mod updating;
 
+pub use drawings::sums as drawings;
 pub use keeping::fit;
 pub use newer_commands::hold_back as hold_commands_back;
 pub use requests::routes;

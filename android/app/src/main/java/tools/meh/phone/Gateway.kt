@@ -407,6 +407,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                 }
             }
             "skills" -> skillsHeard++
+            "drawings" -> Drawings.hear(event)
             "page" -> runPage?.invoke(event.str("js"))
             "waiting" -> {
                 pageWaiting[thread] = event.str("waiting")

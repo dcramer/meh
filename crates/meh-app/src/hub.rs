@@ -1,6 +1,6 @@
 use crate::{
-    door::WHAT_IT_GETS, icons::Icons, look, notifications::Tag, packages::Packages, setup::Pick,
-    shell::At, speech::Speech, updates::AppUpdates,
+    door::WHAT_IT_GETS, icons::Icons, logos, look, notifications::Tag, packages::Packages,
+    setup::Pick, shell::At, speech::Speech, updates::AppUpdates,
 };
 use gpui_kit::*;
 use meh_client::{
@@ -1018,6 +1018,7 @@ impl Hub {
                     cx.emit(HubEvent::NotAnswered(Box::new(answer), problem));
                 }
                 Notice::Answered(_) => {}
+                Notice::Drawings(drawings) => logos::bring(&drawings),
                 Notice::SettingsAreBack => {
                     self.follow_settings(cx);
                     self.clear_answered(cx);

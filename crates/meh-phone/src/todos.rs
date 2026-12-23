@@ -11,13 +11,12 @@ use meh_proto::id::DeviceId;
 use serde_json::{Value, json};
 
 const IN_THE_BROWSER: &str = "Finish in your browser";
-const MARKS: [&str; 3] = ["github", "sentry", "openrouter"];
 const A_SERVICE: &str = "plug";
 const EXTENSIONS: &str = "puzzle";
 const WARNING: &str = "triangle-alert";
 
-pub fn service_icon(icon: &str, or: &str) -> String {
-    let is_there = MARKS.contains(&icon);
+pub fn service_icon(index: &Index, icon: &str, or: &str) -> String {
+    let is_there = index.drawings.contains_key(icon);
     if is_there { icon } else { or }.to_owned()
 }
 
@@ -25,8 +24,8 @@ fn mark(index: &Index, row: &Row) -> String {
     let is_a_service = matches!(row.whats[..], [What::SignIn(_)]);
     match &row.logo {
         Logo::Agent(harness) => agent_icon(*harness),
-        Logo::Extension(icon) if is_a_service => service_icon(icon, A_SERVICE),
-        Logo::Extension(icon) => service_icon(icon, EXTENSIONS),
+        Logo::Extension(icon) if is_a_service => service_icon(index, icon, A_SERVICE),
+        Logo::Extension(icon) => service_icon(index, icon, EXTENSIONS),
         Logo::Site(_) if is_a_service => A_SERVICE.to_owned(),
         Logo::Site(_) | Logo::Extensions => EXTENSIONS.to_owned(),
         Logo::Device(device) => icon(index, *device).to_owned(),
@@ -106,10 +105,7 @@ mod tests {
     fn the_phone_has_every_mark_it_names() {
         let icons = Path::new(env!("CARGO_MANIFEST_DIR"));
         let icons = icons.join("../../ios/Meh/Assets.xcassets/Icons");
-        for icon in MARKS
-            .into_iter()
-            .chain([A_SERVICE, EXTENSIONS, WARNING, "server", "key"])
-        {
+        for icon in [A_SERVICE, EXTENSIONS, WARNING, "server", "key"] {
             let drawing = icons.join(format!("{icon}.imageset/{icon}.svg"));
             assert!(drawing.exists(), "{icon} isn't in the phone's icons");
         }

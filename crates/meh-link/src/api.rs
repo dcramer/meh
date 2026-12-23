@@ -135,6 +135,8 @@ pub struct Index {
     #[serde(default)]
     pub icons: BTreeMap<String, Icon>,
     #[serde(default)]
+    pub drawings: BTreeMap<String, String>,
+    #[serde(default)]
     pub models: agents::Models,
     #[serde(
         default,

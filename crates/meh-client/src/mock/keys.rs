@@ -4,7 +4,8 @@ use meh_link::{
         agents::{ModelsOf, Offered},
         provider_keys::{CreditLeft, Family, KeysModel, KeysModels, ListedModel, Price},
     },
-    shared::{Profile, State},
+    icons::sum_of,
+    shared::Profile,
 };
 use meh_proto::{
     extension::{Kept, Package},
@@ -51,11 +52,14 @@ fn pretend() -> Pretend {
     serde_json::from_str(include_str!("openrouter.json")).expect("a pretend provider")
 }
 
-pub(super) fn provider(state: &mut State) {
+pub(super) fn provider(index: &mut Index) {
     for (id, its) in pretend().extensions {
         let manifest = json!({"name": id, "extensions": {"tools.meh": its}}).to_string();
         let kept = Kept::without_files(&Package::new(manifest, ""));
-        state.extensions.insert(id, kept);
+        let icon = kept.icon().expect("it has one");
+        let sum = sum_of(icon.as_bytes());
+        index.drawings.insert(icon, sum);
+        index.state.extensions.insert(id, kept);
     }
 }
 

@@ -198,6 +198,7 @@ fn index_with_everything() -> Index {
             },
         }),
     );
+    all["drawings"] = json!({"X": "A1"});
     all["state"]["asked_skills"] = json!({"acme/skills": {"X": {"at_ms": 1}}});
     all["state"]["extensions_used_in"] = json!({"coverage": {"chats": false}});
     all["state"]["keys"] = json!({key: {"models": ["X"], "off": [profile]}});
@@ -223,6 +224,7 @@ fn index_with_everything() -> Index {
             notifications,
             newest_agents,
             icons,
+            drawings,
             models,
             agent_sign_ins,
             connector_tools,

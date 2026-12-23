@@ -103,6 +103,13 @@ endpoint!(
 );
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GetDrawing {
+    pub sum: String,
+}
+
+endpoint!(GetDrawing: GET "/v2/extensions/drawings/{sum}" (sum), Read => File);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReadAccount {
     pub extension: ExtensionId,
     pub drawn_for: String,

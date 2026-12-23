@@ -1,5 +1,5 @@
 use super::{
-    State,
+    State, drawings,
     keeping::add,
     offers::{self, recommended},
 };
@@ -16,7 +16,7 @@ use meh_link::{
     api::{
         endpoint::File,
         extensions::{
-            AccountAnswer, AccountUser, AddExtension, CheckExtension, GetAccountUser,
+            AccountAnswer, AccountUser, AddExtension, CheckExtension, GetAccountUser, GetDrawing,
             GetExtensionPackage, GetOfferedExtensions, OfferedExtensions, ReadAccount,
             WriteToAccount, Written,
         },
@@ -33,6 +33,7 @@ pub fn routes() -> Routes {
         .on(get_offers)
         .on(add_extension)
         .file(get_package)
+        .file(get_drawing)
         .on(read_account)
         .on(write_to_account)
         .on(get_account_user)
@@ -106,5 +107,13 @@ pub async fn get_package(gateway: Gateway, _: Caller, asked: GetExtensionPackage
             mime: "application/json".to_owned(),
             bytes: Bytes(json(package).into_bytes()),
         })
+    })
+}
+
+pub async fn get_drawing(_: Gateway, _: Caller, asked: GetDrawing) -> Result<File> {
+    let png = drawings::png(&asked.sum).ok_or(CantSet::Gone("icon"))?;
+    Ok(File {
+        mime: "image/png".to_owned(),
+        bytes: Bytes(png),
     })
 }

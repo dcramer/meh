@@ -141,11 +141,11 @@ pub fn even_digits() -> FontFeatures {
 pub fn has_icon(name: &str) -> bool {
     let is_plain = |c: char| c.is_ascii_alphanumeric() || c == '-';
     let is_name = !name.is_empty() && name.chars().all(is_plain);
-    is_name
-        && matches!(
-            logos::Assets.load(&format!("icons/{name}.svg")),
-            Ok(Some(_))
-        )
+    let is_in_the_app = || {
+        let asset = logos::Assets.load(&format!("icons/{name}.svg"));
+        matches!(asset, Ok(Some(_)))
+    };
+    is_name && (logos::brought(name).is_some() || is_in_the_app())
 }
 
 pub fn known_icon(name: &str) -> &'static str {
@@ -163,10 +163,11 @@ pub fn known_icon(name: &str) -> &'static str {
 }
 
 pub fn icon(name: &str) -> Svg {
-    svg()
-        .path(SharedString::from(format!("icons/{name}.svg")))
-        .size(px(16.))
-        .flex_none()
+    let drawing = match logos::brought(name) {
+        Some(brought) => svg().data(&brought),
+        None => svg().path(SharedString::from(format!("icons/{name}.svg"))),
+    };
+    drawing.size(px(16.)).flex_none()
 }
 
 pub fn pr(name: &'static str, tone: Tone, look: &Look) -> Svg {

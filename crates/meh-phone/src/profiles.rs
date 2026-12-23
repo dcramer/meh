@@ -49,7 +49,8 @@ pub fn agent_choices(state: &State) -> Vec<Value> {
     agents.collect()
 }
 
-pub fn ways_to_pay(state: &State) -> Value {
+pub fn ways_to_pay(index: &Index) -> Value {
+    let state = &index.state;
     let agents: Vec<_> = state.agents_on().collect();
     let plans = paying::plans(&agents).into_iter().map(|(harness, way)| {
         json!({
@@ -64,11 +65,11 @@ pub fn ways_to_pay(state: &State) -> Value {
     json!({
         "plans": plans.collect::<Vec<_>>(),
         "whose_keys": (!keys.is_empty()).then(|| paying::whose_keys(&keys)),
-        "keys": keys.iter().map(|from| key_from(state, from)).collect::<Vec<_>>(),
+        "keys": keys.iter().map(|from| key_from(index, from)).collect::<Vec<_>>(),
     })
 }
 
-fn key_from(state: &State, from: &KeyFrom) -> Value {
+fn key_from(index: &Index, from: &KeyFrom) -> Value {
     let (harness, starts, icon, needs_a_name) = match from {
         KeyFrom::Maker(agent) => (
             Some(agent.slug()),
@@ -76,7 +77,7 @@ fn key_from(state: &State, from: &KeyFrom) -> Value {
             agent_icon(*agent),
             false,
         ),
-        KeyFrom::Provider(its) => (None, "", keys::icon(state, &its.id), its.has_one_already),
+        KeyFrom::Provider(its) => (None, "", keys::icon(index, &its.id), its.has_one_already),
     };
     let agents = from.agents().iter().map(
         |agent| json!({"harness": agent.slug(), "name": agent.name(), "icon": agent_icon(*agent)}),
@@ -139,7 +140,7 @@ fn profile_view(index: &Index, id: ProfileId, profile: &Profile) -> Value {
     };
     let can_sign_in = key.is_some() || sign_in_on.is_some();
     let icon = match profile.account.provider() {
-        Some(provider) => keys::icon(state, provider),
+        Some(provider) => keys::icon(index, provider),
         None => agent_icon(profile.harness),
     };
     let limits_about = if profile.account.pays_per_use() {
@@ -494,7 +495,11 @@ mod tests {
             (&pi["name"], &pi["site_name"]),
             (&json!("Pi"), &Value::Null)
         );
-        let keys = ways_to_pay(&state)["keys"].take();
+        let keys = ways_to_pay(&Index {
+            state,
+            ..Index::default()
+        })["keys"]
+            .take();
         let keys = keys.as_array().unwrap().iter();
         let whose: Vec<_> = keys.map(|key| key["name"].clone()).collect();
         assert_eq!(whose, ["Anthropic", "OpenAI", "Gemini"]);

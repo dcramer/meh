@@ -5,7 +5,7 @@ use meh_link::{
         WantSkills, Whose,
         devices::{FollowNews, GetIndex},
         endpoint::File,
-        extensions::GetExtensionPackage,
+        extensions::{GetDrawing, GetExtensionPackage},
         files::{About, GetFile},
         icons::GetIcon,
         members::{Leave, MakeCode, NewCode, TypeCode},
@@ -725,9 +725,19 @@ impl Link {
     }
 
     pub fn icon(&self, sum: String) -> Asked<Vec<u8>> {
+        self.picture(GetIcon { sum: sum.clone() }, sum)
+    }
+
+    pub fn drawing(&self, sum: String) -> Asked<Vec<u8>> {
+        self.picture(GetDrawing { sum: sum.clone() }, sum)
+    }
+
+    fn picture<E>(&self, asked: E, sum: String) -> Asked<Vec<u8>>
+    where
+        E: Endpoint<Answer = File> + Send + 'static,
+    {
         let peer = self.peer.clone();
         self.run(async move {
-            let asked = GetIcon { sum: sum.clone() };
             let picture = peer.file(asked).await?.bytes.0;
             match sum_of(&picture) == sum {
                 true => Ok(picture),

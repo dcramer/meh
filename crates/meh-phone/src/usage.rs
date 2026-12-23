@@ -103,7 +103,7 @@ fn card(
         "name": profile.name,
         "account": words::pays_with(&index.state, profile),
         "icon": match profile.account.provider() {
-            Some(provider) => keys::icon(&index.state, provider),
+            Some(provider) => keys::icon(index, provider),
             None => agent_icon(profile.harness),
         },
         "windows": windows,

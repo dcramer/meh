@@ -791,6 +791,7 @@ final class Gateway {
         case "trouble":
             trouble = said["text"] as? String
         case "skills": skillsHeard += 1
+        case "drawings": Drawings.shared.hear(said)
         case "speech_model": speech.hear(model: said)
         case "speech": speech.hear(said)
         case "answered":

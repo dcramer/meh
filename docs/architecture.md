@@ -142,7 +142,7 @@ Nothing outside these names an agent. Add it to `Harness::ALL` and the compiler 
 | **`LiveAgent`** | `session.rs` in its folder | What a running one does, and its `Capabilities` |
 | **`About`** | `meh-client/src/harness.rs` | What the apps say about it |
 
-It also needs a logo in `meh-app/logos` and `ios/Meh/Assets.xcassets/Icons`, a list of the options it may get, and its maker's terms in [terms.md](terms.md).
+It also needs a drawing as the `icon.svg` of its extension, which every app gets from the gateway, a list of the options it may get, and its maker's terms in [terms.md](terms.md).
 
 ### What a thread reads
 

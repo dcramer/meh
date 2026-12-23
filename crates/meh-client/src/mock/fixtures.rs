@@ -391,7 +391,7 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
 
     let all_projects = BTreeSet::from([calc_id, web_id, api_id]);
     let its_key = ProfileId::made_at(now.saturating_sub(2 * DAY));
-    keys::provider(&mut index.state);
+    keys::provider(&mut index);
     let key = (None, "sk-or-v1-4f2a");
     keys::add(&mut index, its_key, key, None, &BTreeSet::new());
     keys::turn_on(&mut index, its_key, &["anthropic/opus", "openai/gpt"]);

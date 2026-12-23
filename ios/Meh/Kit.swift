@@ -199,12 +199,35 @@ struct Press: ButtonStyle {
     }
 }
 
+@MainActor @Observable
+final class Drawings {
+    static let shared = Drawings()
+    private static let pixelsToAPoint: CGFloat = 4
+    private static let unknown = "puzzle"
+    private var brought: [String: UIImage] = [:]
+
+    func hear(_ said: [String: Any]) {
+        let drawings = said["drawings"] as? [String: String] ?? [:]
+        brought = drawings.compactMapValues { drawing in
+            Data(base64Encoded: drawing)
+                .flatMap { UIImage(data: $0, scale: Self.pixelsToAPoint) }?
+                .withRenderingMode(.alwaysTemplate)
+        }
+    }
+
+    func image(_ name: String) -> Image {
+        if let drawing = brought[name] { return Image(uiImage: drawing) }
+        let isUnknown = !name.isEmpty && UIImage(named: name) == nil
+        return Image(isUnknown ? Self.unknown : name)
+    }
+}
+
 struct Icon: View {
     let name: String
     var size: CGFloat = Size.icon
 
     var body: some View {
-        Image(name)
+        Drawings.shared.image(name)
             .renderingMode(.template)
             .resizable()
             .scaledToFit()

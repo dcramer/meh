@@ -1,0 +1,149 @@
+use crate::cache::{Cache, Key, Shelf};
+use meh_link::icons::sum_of;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+
+const NAME: &str = "drawings";
+const MOST_BYTES: u64 = 1024 * 1024;
+
+pub type Pictures = BTreeMap<String, Arc<[u8]>>;
+
+pub(crate) struct Drawings {
+    kept: Shelf,
+    here: BTreeMap<String, (String, Arc<[u8]>)>,
+    coming: BTreeSet<String>,
+    is_untold: bool,
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Follows {
+    pub changed: bool,
+    pub asks: Vec<String>,
+}
+
+impl Drawings {
+    pub(crate) fn on(cache: &Cache) -> Self {
+        Self {
+            kept: cache.shelf(NAME, MOST_BYTES),
+            here: BTreeMap::new(),
+            coming: BTreeSet::new(),
+            is_untold: false,
+        }
+    }
+
+    pub(crate) fn follow(&mut self, listed: &BTreeMap<String, String>) -> Follows {
+        let before = self.here.len();
+        self.here.retain(|name, _| listed.contains_key(name));
+        let mut follows = Follows {
+            changed: self.here.len() != before,
+            asks: vec![],
+        };
+        for (name, sum) in listed {
+            if self.here.get(name).is_some_and(|(its, _)| its == sum) {
+                continue;
+            }
+            let Some(key) = Key::of_sum(sum) else {
+                continue;
+            };
+            match self.kept.get(key).filter(|png| sum_of(png) == *sum) {
+                Some(png) => {
+                    let its = (sum.clone(), png.into());
+                    self.here.insert(name.clone(), its);
+                    follows.changed = true;
+                }
+                None if self.coming.insert(sum.clone()) => follows.asks.push(sum.clone()),
+                None => {}
+            }
+        }
+        follows
+    }
+
+    pub(crate) fn came(
+        &mut self,
+        listed: &BTreeMap<String, String>,
+        sum: &str,
+        png: Option<Vec<u8>>,
+    ) -> Option<Pictures> {
+        self.coming.remove(sum);
+        if let Some((key, png)) = Key::of_sum(sum).zip(png) {
+            let shared: Arc<[u8]> = png.as_slice().into();
+            self.kept.put(key, png);
+            for (name, _) in listed.iter().filter(|(_, its)| *its == sum) {
+                let its = (sum.to_owned(), shared.clone());
+                self.here.insert(name.clone(), its);
+                self.is_untold = true;
+            }
+        }
+        let is_told = self.coming.is_empty() && std::mem::take(&mut self.is_untold);
+        is_told.then(|| self.all())
+    }
+
+    pub(crate) fn all(&self) -> Pictures {
+        let here = self.here.iter();
+        here.map(|(name, (_, png))| (name.clone(), png.clone()))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn listed(all: &[(&str, &[u8])]) -> BTreeMap<String, String> {
+        let all = all.iter();
+        all.map(|(name, png)| ((*name).to_owned(), sum_of(png)))
+            .collect()
+    }
+
+    #[test]
+    fn a_drawing_is_asked_for_once_and_the_old_one_stays_until_the_new_one_is_here() {
+        let cache = Cache::memory();
+        let mut drawings = Drawings::on(&cache);
+        let first = listed(&[("acme", b"one")]);
+        let sum = sum_of(b"one");
+        assert_eq!(drawings.follow(&first).asks, std::slice::from_ref(&sum));
+        assert_eq!(drawings.follow(&first), Follows::default());
+        assert_eq!(drawings.came(&first, &sum, None), None);
+        assert_eq!(drawings.follow(&first).asks, std::slice::from_ref(&sum));
+        assert!(drawings.came(&first, &sum, Some(b"one".to_vec())).is_some());
+
+        let second = listed(&[("acme", b"two")]);
+        let follows = drawings.follow(&second);
+        assert_eq!(
+            (follows.changed, follows.asks),
+            (false, vec![sum_of(b"two")])
+        );
+        assert_eq!(*drawings.all()["acme"], *b"one");
+        assert!(
+            drawings
+                .came(&second, &sum_of(b"two"), Some(b"two".to_vec()))
+                .is_some()
+        );
+        assert_eq!(*drawings.all()["acme"], *b"two");
+
+        let mut again = Drawings::on(&cache);
+        let from_disk = Follows {
+            changed: true,
+            asks: vec![],
+        };
+        assert_eq!(again.follow(&second), from_disk);
+        assert_eq!(again.all(), drawings.all());
+        assert!(again.follow(&BTreeMap::new()).changed);
+        assert!(again.all().is_empty());
+    }
+
+    #[test]
+    fn those_that_come_together_are_told_once_also_if_the_last_one_fails() {
+        let mut drawings = Drawings::on(&Cache::memory());
+        let both = listed(&[("acme", b"one"), ("other", b"two")]);
+        assert_eq!(drawings.follow(&both).asks.len(), 2);
+        assert_eq!(
+            drawings.came(&both, &sum_of(b"one"), Some(b"one".to_vec())),
+            None
+        );
+        let told = drawings.came(&both, &sum_of(b"two"), None).unwrap();
+        assert!(told.keys().eq(["acme"]));
+    }
+}

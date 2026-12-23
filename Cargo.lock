@@ -6026,6 +6026,7 @@ dependencies = [
  "rcgen",
  "regex",
  "reqwest 0.13.5",
+ "resvg",
  "rusqlite",
  "rustix",
  "serde",

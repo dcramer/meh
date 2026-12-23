@@ -8,6 +8,7 @@ use crate::{
     compose::Start,
     copies::Limits,
     drafts::{self, Arrived, Back, Drafts, Of, Origin, Posted, Returned, Written, Wrote},
+    drawings::{Drawings, Pictures},
     known::{self, Knowable, Showing, Store, Told},
     link::{Link, needs_a_newer_mehd},
     now_ms,
@@ -133,6 +134,7 @@ pub struct Board {
     answers: Answers,
     has_changed: bool,
     beside: Beside,
+    drawings: Drawings,
     stopping: BTreeSet<ThreadId>,
 }
 
@@ -161,6 +163,7 @@ enum What {
     KeepsIndex,
     Came(ThreadId, Result<ThreadsFound, ClientError>),
     AsksAgain(ThreadId),
+    Drawing(String, Result<Vec<u8>, ClientError>),
     Notice(Box<Notice>),
 }
 
@@ -192,6 +195,7 @@ pub enum Notice {
     Answered(Answer),
     NotAnswered(Answer, Problem),
     SettingsAreBack,
+    Drawings(Pictures),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -247,6 +251,7 @@ impl Board {
         let known = Store::on(&cache, move |told| {
             let _ = tells.send(Happened(What::Known(told)));
         });
+        let drawings = Drawings::on(&cache);
         let board = Self {
             index: Shown::default(),
             link: None,
@@ -269,6 +274,7 @@ impl Board {
             answers,
             has_changed: false,
             beside: Beside::default(),
+            drawings,
             stopping: BTreeSet::new(),
         };
         (board, happened)
@@ -579,6 +585,26 @@ impl Board {
             self.heard_ms = heard_ms;
             self.index.beneath(|known| *known = index);
             self.queue.shows_again(&mut self.index);
+            self.follow_drawings();
+        }
+    }
+
+    fn follow_drawings(&mut self) {
+        let follows = self.drawings.follow(&self.index.drawings);
+        if follows.changed {
+            let shows = What::Notice(Box::new(Notice::Drawings(self.drawings.all())));
+            let _ = self.happens.send(Happened(shows));
+        }
+        for sum in follows.asks {
+            let Some(link) = &self.link else {
+                self.drawings.came(&self.index.drawings, &sum, None);
+                continue;
+            };
+            let (asked, happens) = (link.drawing(sum.clone()), self.happens.clone());
+            link.spawn(async move {
+                let came = What::Drawing(sum, asked.await);
+                let _ = happens.send(Happened(came));
+            });
         }
     }
 
@@ -684,6 +710,14 @@ impl Board {
         self.keeps_index_soon = false;
         self.cache.clear();
         self.known.moves_to(&self.cache);
+        self.draws_again();
+    }
+
+    fn draws_again(&mut self) {
+        self.drawings = Drawings::on(&self.cache);
+        let none = What::Notice(Box::new(Notice::Drawings(self.drawings.all())));
+        let _ = self.happens.send(Happened(none));
+        self.follow_drawings();
     }
 
     pub fn set_limits(&self, limits: &Limits) {
@@ -757,6 +791,7 @@ impl Board {
         self.index.beneath(|index| beside.hears(index, news));
         if is_whole {
             self.queue.shows_again(&mut self.index);
+            self.follow_drawings();
         }
         self.stopping.retain(|thread| {
             self.index
@@ -877,6 +912,7 @@ impl Board {
         (self.cache, self.keeps_index_soon) = (stores.cache, false);
         (self.is_away, self.heard_ms) = (false, 0);
         self.known.moves_to(&self.cache);
+        self.draws_again();
     }
 
     pub fn finish_keeping(&mut self) {
@@ -1253,6 +1289,11 @@ impl Board {
                 self.has_changed = true;
                 vec![]
             }
+            What::Drawing(sum, answer) => {
+                let listed = &self.index.drawings;
+                let all = self.drawings.came(listed, &sum, answer.ok());
+                all.map(Notice::Drawings).into_iter().collect()
+            }
             What::KeepsIndex => {
                 self.keeps_index();
                 vec![]
@@ -1341,6 +1382,26 @@ pub(crate) mod tests {
     fn pin(thread: ThreadId) -> PinThread {
         let pinned = true;
         PinThread { thread, pinned }
+    }
+
+    #[tokio::test]
+    async fn icons_are_asked_for_again_once_what_was_kept_is_cleared() {
+        let (mut board, mut happened) = board(Bench::new());
+        let sum = meh_link::icons::sum_of(b"one");
+        let drawings = [("acme".to_owned(), sum.clone())];
+        board.index.beneath(|its| its.drawings = drawings.into());
+        board.follow_drawings();
+        board.happened(Happened(What::Drawing(sum.clone(), Ok(b"one".to_vec()))));
+        assert_eq!(*board.drawings.all()["acme"], *b"one");
+
+        while happened.try_recv().is_ok() {}
+        board.forgets_what_it_knew();
+        let Happened(What::Notice(told)) = happened.recv().await.unwrap() else {
+            panic!("the icons it had are gone first");
+        };
+        assert!(matches!(*told, Notice::Drawings(all) if all.is_empty()));
+        let asked = happened.recv().await.unwrap().0;
+        assert!(matches!(asked, What::Drawing(its, _) if its == sum));
     }
 
     #[tokio::test]

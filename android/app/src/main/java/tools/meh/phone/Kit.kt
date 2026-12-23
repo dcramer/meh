@@ -3,7 +3,9 @@ package tools.meh.phone
 import android.animation.ValueAnimator
 import android.content.res.AssetManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.util.Base64
 import android.util.LruCache
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateDpAsState
@@ -69,6 +71,20 @@ fun Modifier.press(enabled: Boolean = true, action: () -> Unit): Modifier = comp
     )
 }
 
+object Drawings {
+    var brought by mutableStateOf(emptyMap<String, ImageBitmap>())
+        private set
+
+    fun hear(said: JSONObject) {
+        val drawings = said.getJSONObject("drawings")
+        brought = drawings.keys().asSequence().mapNotNull { name ->
+            val png = Base64.decode(drawings.getString(name), Base64.DEFAULT)
+            BitmapFactory.decodeByteArray(png, 0, png.size)?.let { name to it.asImageBitmap() }
+        }.toMap()
+    }
+}
+
+private const val UNKNOWN = "puzzle"
 private val drawings = LruCache<String, ImageBitmap>(128)
 
 private fun AssetManager.icon(name: String, pixels: Int): ImageBitmap? {
@@ -92,11 +108,15 @@ fun Icon(
 ) {
     val assets = LocalContext.current.assets
     val pixels = with(LocalDensity.current) { size.roundToPx() }
-    val image = remember(name, pixels) { assets.icon(name, pixels) }
+    val image = Drawings.brought[name] ?: remember(name, pixels) {
+        assets.icon(name, pixels) ?: assets.icon(UNKNOWN, pixels).takeIf { name.isNotBlank() }
+    }
     if (image == null) {
         Spacer(modifier.size(size))
     } else {
-        Image(image, null, modifier.size(size), colorFilter = ColorFilter.tint(color))
+        Image(
+            image, null, modifier.size(size), colorFilter = ColorFilter.tint(color), filterQuality = FilterQuality.Medium
+        )
     }
 }
 

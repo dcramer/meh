@@ -43,6 +43,7 @@ portable-pty.workspace = true
 prost.workspace = true
 regex.workspace = true
 reqwest.workspace = true
+resvg.workspace = true
 sha2.workspace = true
 flate2.workspace = true
 tar.workspace = true

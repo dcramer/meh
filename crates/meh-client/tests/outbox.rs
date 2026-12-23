@@ -698,7 +698,9 @@ impl<'a> Driven<'a> {
                 }
             }
             while let Ok(happened) = self.happened.try_recv() {
-                self.said.extend(self.board.happened(happened));
+                let said = self.board.happened(happened).into_iter();
+                let isnt_a_drawing = |it: &_| !matches!(it, board::Notice::Drawings(_));
+                self.said.extend(said.filter(isnt_a_drawing));
             }
             is_so(self)
         });
