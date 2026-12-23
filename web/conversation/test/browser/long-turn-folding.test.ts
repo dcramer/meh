@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { many, script } from "../../dev/script.ts";
-import { hostForTests } from "./host.ts";
+import { NOW, hostForTests } from "./host.ts";
 
 const host = hostForTests();
 
 test("a step changes one line, and a turn's end folds its work above the answer", async () => {
-  const { tab } = await host.open("long", { edit: (scene) => Object.assign(scene, many(3, Date.now())) });
+  const { tab } = await host.open("long", { edit: (scene) => Object.assign(scene, many(3, NOW)) });
   const told = script(200);
   const found = await tab.run<{ wrong: string[] }>(`
     const told = ${JSON.stringify(told)};
-    const summary = ${JSON.stringify(many(3, Date.now()).summary)};
+    const summary = ${JSON.stringify(many(3, NOW).summary)};
     const wrong = [];
     let seq = ${many(3, 0).events.length}, before = 0;
     for (const [i, one] of told.entries()) {
@@ -29,7 +29,7 @@ test("a step changes one line, and a turn's end folds its work above the answer"
 });
 
 test("a running step's time doesn't move the page", async () => {
-  const before = many(3, Date.now());
+  const before = many(3, NOW);
   const { tab } = await host.open("long", { edit: (scene) => Object.assign(scene, before) });
   const [without, withTime] = await tab.run<[[boolean, number], [boolean, number]]>(`
     const summary = ${JSON.stringify(before.summary)};

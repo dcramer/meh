@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Platform } from "../../src/proto.ts";
 import { scenes } from "../../dev/scenes.ts";
 import { FAULTS } from "./faults.ts";
-import { hostForTests } from "./host.ts";
+import { NOW, hostForTests } from "./host.ts";
 import { atRest } from "./rest.ts";
 import { stretched } from "./stretched.ts";
 
@@ -14,7 +14,7 @@ const OPEN_EVERYTHING = `document.querySelectorAll("button[aria-expanded=false]:
 export function everyStateFits(platform: Platform) {
   const widths = WIDTHS[platform];
   const host = hostForTests();
-  const states = Object.entries(scenes(Date.now())).filter(([, { events }]) => events.length < 1000);
+  const states = Object.entries(scenes(NOW)).filter(([, { events }]) => events.length < 1000);
   for (const [state] of states) {
     test(state, async () => {
       const faults: string[] = [];

@@ -4,7 +4,7 @@ import { looks } from "../../dev/looks.ts";
 import { type Scene } from "../../dev/scenes.ts";
 import type { Event } from "../../src/proto.ts";
 import { type Tab } from "./chrome.ts";
-import { TOKEN, calls, frame, hostForTests } from "./host.ts";
+import { NOW, TOKEN, calls, frame, hostForTests } from "./host.ts";
 import { atRest } from "./rest.ts";
 
 const host = hostForTests();
@@ -48,7 +48,7 @@ test("a number shows what Enter sends, and the answer is your message when the l
   assert.doesNotMatch(await says(), /Sending/);
   await sending({ question: "q1", text: "Keep the macros on 0.8 for now" });
   const seq = scene.events.length + 1;
-  await append(tab, { seq, at_ms: Date.now(), kind: "answered", id: "q1", answer: "Keep the macros on 0.8 for now", device: "01JDEVICE00000000000000001" }, { ...scene.summary, seq });
+  await append(tab, { seq, at_ms: NOW, kind: "answered", id: "q1", answer: "Keep the macros on 0.8 for now", device: "01JDEVICE00000000000000001" }, { ...scene.summary, seq });
   await tab.until("return !document.querySelector('.question')");
   assert.equal(await tab.run(text(".you:has(.asked) .words")), "Keep the macros on 0.8 for now");
   assert.equal(await tab.run(text(".you > .what > .asked")), "How should I handle it? Show all");
@@ -71,7 +71,7 @@ test("a dismissed question leaves a line at once, which opens the whole question
   await nothing(false);
   assert.equal(await isAsked(), true, "it was refused");
   const seq = scene.events.length + 1;
-  await append(tab, { seq, at_ms: Date.now(), kind: "question_withdrawn", id: "q1", question: "", dismissed: true }, { ...scene.summary, seq, asks_nothing: true });
+  await append(tab, { seq, at_ms: NOW, kind: "question_withdrawn", id: "q1", question: "", dismissed: true }, { ...scene.summary, seq, asks_nothing: true });
   await tab.until("return !document.querySelector('.question')");
   await tab.run("document.querySelector('.line .act[aria-expanded]').click()");
   assert.equal(await tab.run("return document.querySelector('.whole-question').checkVisibility()"), true);
@@ -167,7 +167,7 @@ test("the app hears when a thread is on screen, and how long its script took", a
 
 test("a gap asks for what's missing and shows nothing past it until then", async () => {
   const { tab, scene } = await host.open("finished");
-  const note = (seq: number) => ({ seq, at_ms: Date.now(), kind: "note", text: `note ${seq}` });
+  const note = (seq: number) => ({ seq, at_ms: NOW, kind: "note", text: `note ${seq}` });
   const last = scene.events.length;
   const summary = { ...scene.summary, seq: last + 3 };
   await append(tab, note(last + 3), summary);
@@ -196,7 +196,7 @@ test("text on its way shows a block at a time, and nothing already shown is draw
   await live(" part.\n\n- one\n- tw");
   assert.equal(await shown(), "First part.\n\nSecond part.");
   const seq = scene.events.length + 1;
-  await append(tab, { seq, at_ms: Date.now(), kind: "agent_message", id: "live1", content: [{ type: "text", text: "First **part**.\n\nSecond part.\n\n- one\n- two" }] }, { ...scene.summary, seq });
+  await append(tab, { seq, at_ms: NOW, kind: "agent_message", id: "live1", content: [{ type: "text", text: "First **part**.\n\nSecond part.\n\n- one\n- two" }] }, { ...scene.summary, seq });
   await tab.until(`return ${last}.innerText.includes("two")`);
   assert.equal(await tab.run(`return kept.isConnected && kept === ${last}.querySelector('.md > :first-child')`), true);
   assert.equal((await tab.run<string>("return document.querySelector('.log').innerText")).split("Second part").length, 2);
@@ -227,7 +227,7 @@ test("the place you're reading stays put, and the bottom is followed", async () 
   const atBottom = "const b = document.querySelector('.scroll'); return b.scrollHeight - b.scrollTop - b.clientHeight < 2";
   assert.equal(await tab.run(atBottom), true);
   let seq = scene.events.length;
-  const say = (words: string) => append(tab, { seq: ++seq, at_ms: Date.now(), kind: "agent_message", id: `x${seq}`, content: [{ type: "text", text: words }] }, { ...scene.summary, seq });
+  const say = (words: string) => append(tab, { seq: ++seq, at_ms: NOW, kind: "agent_message", id: `x${seq}`, content: [{ type: "text", text: words }] }, { ...scene.summary, seq });
   await say("at the bottom");
   await tab.run(atRest);
   assert.equal(await tab.run(atBottom), true);
@@ -297,7 +297,7 @@ test("every mark is on the edge everything starts on or inside its card, and its
 test("what arrives as the window changes size is shown", async () => {
   const { tab, scene } = await host.open("finished");
   const seq = scene.events.length + 1;
-  const event = { seq, at_ms: Date.now(), kind: "user_message", id: "late", device: "01JDEVICE00000000000000002", content: [{ type: "text", text: "Here at last" }] };
+  const event = { seq, at_ms: NOW, kind: "user_message", id: "late", device: "01JDEVICE00000000000000002", content: [{ type: "text", text: "Here at last" }] };
   await tab.run(`
     meh.hear({ tell: "append", event: ${JSON.stringify(event)}, summary: ${JSON.stringify({ ...scene.summary, seq })} });
     const box = document.querySelector(".scroll");
@@ -572,7 +572,7 @@ test("a picture that can't be had says so", async () => {
   const { tab, scene } = await host.open("finished");
   const seq = scene.summary.seq + 1;
   const image = { type: "image", mime: "image/png", data: { blob: { id: "gone", bytes: 9 } } };
-  await append(tab, { seq, at_ms: Date.now(), kind: "shown", by: "show", content: [image] }, { ...scene.summary, seq });
+  await append(tab, { seq, at_ms: NOW, kind: "shown", by: "show", content: [image] }, { ...scene.summary, seq });
   await tab.until("return [...document.querySelectorAll('.tile .not-now')].some((n) => n.textContent.startsWith(\"Couldn't load this\"))");
 });
 
@@ -581,7 +581,7 @@ test("a file that isn't text can be saved but not copied", async () => {
   const seq = scene.summary.seq + 1;
   const file = (uri: string, mime: string, data: object) => ({ type: "resource", uri, mime, data });
   const content = [file("a.zip", "application/zip", { base64: "aGk=" }), file("a.json", "application/json", { base64: "e30=" })];
-  await append(tab, { seq, at_ms: Date.now(), kind: "shown", by: "show", content }, { ...scene.summary, seq });
+  await append(tab, { seq, at_ms: NOW, kind: "shown", by: "show", content }, { ...scene.summary, seq });
   const offers = "return ['a.zip', 'a.json'].map((name) => ['Copy', 'Save'].filter((label) => document.querySelector(`[aria-label='${label} ${name}']`)).join())";
   await tab.until("return document.querySelector(\"[aria-label='Save a.zip']\")");
   assert.deepEqual(await tab.run(offers), ["Save", "Copy,Save"]);
@@ -623,8 +623,8 @@ test("it says why the agent is waiting, until something arrives", async () => {
   const { tab, scene } = await host.open("finished");
   const words = "return document.querySelector('.turn:last-child .now-line')?.innerText ?? ''";
   const seq = scene.summary.seq;
-  await append(tab, { seq: seq + 1, at_ms: Date.now(), kind: "turn_finished", outcome: "finished", usage: {} }, { ...scene.summary, seq: seq + 1 });
-  await append(tab, { seq: seq + 2, at_ms: Date.now(), kind: "turn_started" }, { ...scene.summary, seq: seq + 2 });
+  await append(tab, { seq: seq + 1, at_ms: NOW, kind: "turn_finished", outcome: "finished", usage: {} }, { ...scene.summary, seq: seq + 1 });
+  await append(tab, { seq: seq + 2, at_ms: NOW, kind: "turn_started" }, { ...scene.summary, seq: seq + 2 });
   await tab.run(`meh.hear({ tell: "live", live: { live: "trouble", text: "Can't reach Anthropic. Trying again." } })`);
   await tab.until(`${words}.includes("Can't reach Anthropic. Trying again.")`);
   await tab.run(`meh.hear({ tell: "live", live: { live: "text", message: "after", append: "Here" } })`);
@@ -644,7 +644,7 @@ test("a turn on a device that went offline stands still until it's back", async 
   assert.match(before.said, /Offline\./);
   assert.match(before.said, /Working for (59m|1h)/, "until it went offline");
   assert.equal(before.moves, 0);
-  await tab.run(`const now = Date.now; Date.now = () => now() + 90_000; document.dispatchEvent(new Event("visibilitychange")); ${frame}`);
+  await tab.run(`passes(90_000); ${frame}`);
   assert.deepEqual(await looks(), before);
   await goes(null);
   const after = await looks();
@@ -655,7 +655,7 @@ test("a turn on a device that went offline stands still until it's back", async 
 test("only apps on screen run", async () => {
   const { tab } = await host.open("finished", {
     edit: (scene) => {
-      for (let i = 0; i < 12; i++) scene.events.push({ seq: scene.events.length + 1, at_ms: Date.now(), kind: "user_message", id: `f${i}`, device: null, content: [{ type: "text", text: "More.\n\nAnd more." }] } as Event);
+      for (let i = 0; i < 12; i++) scene.events.push({ seq: scene.events.length + 1, at_ms: NOW, kind: "user_message", id: `f${i}`, device: null, content: [{ type: "text", text: "More.\n\nAnd more." }] } as Event);
       scene.summary.seq = scene.events.length;
     },
   });
@@ -868,7 +868,7 @@ test("only a new turn, a question, its answer, a reply and what a turn made move
   assert.deepEqual(await tab.run(`return ${NEWS}`), [], "nothing moves because a thread opened");
   let seq = scene.events.length;
   const push = (kind: object, change: object = {}) =>
-    tab.run<string[]>(`meh.hear({ tell: "append", event: ${JSON.stringify({ seq: ++seq, at_ms: Date.now(), ...kind })}, summary: ${JSON.stringify({ ...scene.summary, ...change, seq })} });
+    tab.run<string[]>(`meh.hear({ tell: "append", event: ${JSON.stringify({ seq: ++seq, at_ms: NOW, ...kind })}, summary: ${JSON.stringify({ ...scene.summary, ...change, seq })} });
       await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); return ${NEWS}`);
   await tab.run("document.documentElement.style.setProperty('--pace', '20')");
   const moves = (kind: { kind: string }) => ["asked", "turn_finished"].includes(kind.kind);

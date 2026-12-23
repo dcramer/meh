@@ -152,3 +152,16 @@ ignores: ['crates/meh-testing/src/timeline.rs']
 rule:
   kind: call_expression
   has: { field: function, regex: '(^|::)yield_now$' }
+---
+id: page-tests-clock-stands-still
+language: typescript
+severity: error
+message: >-
+  A clock that runs gives another answer on a busy computer. The page's stands still at NOW from host.ts: make events
+  with it, and let time go by with passes(ms) in the page. Only a test of the ticking itself opens with ticks: true.
+files: ['web/conversation/test/browser/*.test.ts', 'web/conversation/test/browser/{layout,shots}.ts']
+rule:
+  any:
+    - pattern: Date.now()
+    - { kind: string, regex: 'Date\.now = ' }
+    - { kind: template_string, regex: 'Date\.now = ' }

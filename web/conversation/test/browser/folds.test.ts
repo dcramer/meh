@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { many } from "../../dev/script.ts";
 import type { Tab } from "./chrome.ts";
-import { frame, hostForTests } from "./host.ts";
+import { NOW, frame, hostForTests } from "./host.ts";
 
 const host = hostForTests();
 
@@ -33,7 +33,7 @@ test("details stay open when you scroll away and back", async () => {
   const { tab } = await host.open("folded", {
     height: 500,
     edit: (scene) => {
-      const more = many(20, Date.now()).events.map((event) => ({ ...event, seq: event.seq + scene.events.length }));
+      const more = many(20, NOW).events.map((event) => ({ ...event, seq: event.seq + scene.events.length }));
       scene.events.push(...more);
       scene.summary.seq = scene.events.length;
     },

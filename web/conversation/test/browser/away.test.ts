@@ -4,12 +4,12 @@ import { many } from "../../dev/script.ts";
 import type { Event, Platform } from "../../src/proto.ts";
 import { outlined, told } from "../from-rust.ts";
 import type { Tab } from "./chrome.ts";
-import { calls, frame, hostForTests } from "./host.ts";
+import { NOW, calls, frame, hostForTests } from "./host.ts";
 import { atRest } from "./rest.ts";
 
 const host = hostForTests();
 
-const older = many(20, Date.now()).events;
+const older = many(20, NOW).events;
 const later = (events: Event[]) => events.map((event): Event => {
   const seq = event.seq + older.length;
   return event.kind === "skipped" ? { ...event, seq, last: event.last + older.length } : { ...event, seq };
@@ -20,6 +20,7 @@ const [first, second] = SHORT.filter((event) => event.kind === "turn_finished").
 
 const open = (events = [...older, ...SHORT], height = 900, platform: Platform = "desktop") => host.open("long", {
   height,
+  ticks: true,
   platform,
   edit: (scene) => {
     const last = WHOLE.at(-1)!.seq;
@@ -94,7 +95,7 @@ test("older turns come in above what you read, which stays put", async () => {
 });
 
 test("on a phone, nothing stops a glide through turns that aren't drawn yet, and what you read stays put", async () => {
-  const { tab } = await open([...many(60, Date.now()).events.map((event) => ("content" in event && event.kind === "agent_message" ? { ...event, content: [{ type: "text" as const, text: "One\n\n".repeat((event.seq % 7) * 4 + 1) }] } : event))], 300, "mobile");
+  const { tab } = await open([...many(60, NOW).events.map((event) => ("content" in event && event.kind === "agent_message" ? { ...event, content: [{ type: "text" as const, text: "One\n\n".repeat((event.seq % 7) * 4 + 1) }] } : event))], 300, "mobile");
   const seen = await tab.run<{ stopped: number[]; jumped: number; gave: number; slack: string; moved: number }>(`
     const box = document.querySelector(".scroll"), log = document.querySelector(".log");
     const { get, set } = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop");

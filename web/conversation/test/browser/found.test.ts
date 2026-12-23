@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { many } from "../../dev/script.ts";
 import type { Event, EventKind } from "../../src/proto.ts";
 import type { Tab } from "./chrome.ts";
-import { hostForTests } from "./host.ts";
+import { NOW, hostForTests } from "./host.ts";
 import { atRest } from "./rest.ts";
 
 const host = hostForTests();
@@ -26,9 +26,9 @@ const SEQ_BEFORE = many(3, 0).events.length;
 
 const open = () => host.open("long", {
   edit: (scene) => {
-    const { events, summary } = many(3, Date.now());
-    const more: Event[] = told.map((kind, i) => ({ seq: SEQ_BEFORE + i + 1, at_ms: Date.now(), ...kind }));
-    const after = many(3, Date.now()).events.map((event) => ({ ...event, seq: event.seq + SEQ_BEFORE + told.length }));
+    const { events, summary } = many(3, NOW);
+    const more: Event[] = told.map((kind, i) => ({ seq: SEQ_BEFORE + i + 1, at_ms: NOW, ...kind }));
+    const after = many(3, NOW).events.map((event) => ({ ...event, seq: event.seq + SEQ_BEFORE + told.length }));
     const all = [...events, ...more, ...after];
     Object.assign(scene, { events: all, summary: { ...summary, seq: all.length } });
   },
@@ -60,7 +60,7 @@ test("a found line is in view with its words marked, wherever it was hidden", as
 test("a line that isn't here yet is shown once it comes", async () => {
   const { tab, scene } = await open();
   const seq = scene.events.length + 1;
-  const event = { seq, at_ms: Date.now(), kind: "note", text: "Bump sqlx" };
+  const event = { seq, at_ms: NOW, kind: "note", text: "Bump sqlx" };
   await tab.run(`meh.hear({ tell: "find", seq: ${seq}, words: ["sqlx"] }); ${atRest}`);
   assert.equal(await tab.run("return CSS.highlights.has('found')"), false);
   await tab.run(`meh.hear({ tell: "append", event: ${JSON.stringify(event)}, summary: ${JSON.stringify({ ...scene.summary, seq })} }); ${atRest}`);

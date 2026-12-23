@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Tab } from "./chrome.ts";
-import { calls, hostForTests } from "./host.ts";
+import { NOW, calls, hostForTests } from "./host.ts";
 import { atRest } from "./rest.ts";
 
 const host = hostForTests();
 
 const DEVICE = "01JDEVICE00000000000000002";
-const message = (id: string, text: string, more: object = {}) => ({ id, at_ms: Date.now(), queued: false, starts: false, goes_back: false, busy: true, waits: null, not_sent: null, held: false, from: null, content: [{ type: "text", text }], ...more });
+const message = (id: string, text: string, more: object = {}) => ({ id, at_ms: NOW, queued: false, starts: false, goes_back: false, busy: true, waits: null, not_sent: null, held: false, from: null, content: [{ type: "text", text }], ...more });
 const send = (tab: Tab, ...sent: object[]) => tab.run(`meh.hear({ tell: "sending", messages: ${JSON.stringify(sent)} }); await new Promise(requestAnimationFrame)`);
-const said = (seq: number, id: string, text: string, more: object = {}) => ({ seq, at_ms: Date.now(), kind: "user_message", id, device: DEVICE, content: [{ type: "text", text }], ...more });
+const said = (seq: number, id: string, text: string, more: object = {}) => ({ seq, at_ms: NOW, kind: "user_message", id, device: DEVICE, content: [{ type: "text", text }], ...more });
 const last = async (tab: Tab) => (await calls(tab)).filter(({ call }) => !["closable", "queues"].includes(call)).at(-1) as { call: string; message?: string; text?: string };
 const press = (tab: Tab, title: string) => tab.run(`[...document.querySelectorAll('.tray [title="${title}"]')].find((button) => !button.hidden).click()`);
 const seen = (tab: Tab, selector: string) => tab.run<string>(`await new Promise(requestAnimationFrame); const node = document.querySelector(${JSON.stringify(selector)}); return !node || node.hidden ? "" : node.innerText`);

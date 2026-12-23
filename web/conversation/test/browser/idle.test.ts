@@ -6,7 +6,7 @@ import { atRest } from "./rest.ts";
 const host = hostForTests();
 
 test("nothing ticks when nothing runs", async () => {
-  const { tab, scene } = await host.open("finished");
+  const { tab, scene } = await host.open("finished", { ticks: true });
   await tab.run(atRest);
   assert.deepEqual(await tab.run("return waitingFor()"), []);
   assert.deepEqual(await tab.run("return document.getAnimations().map((a) => a.animationName)"), []);

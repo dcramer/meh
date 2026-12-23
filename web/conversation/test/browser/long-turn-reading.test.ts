@@ -1,18 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { many, script } from "../../dev/script.ts";
-import { hostForTests } from "./host.ts";
+import { NOW, hostForTests } from "./host.ts";
 import { atRest } from "./rest.ts";
 
 const host = hostForTests();
 
 test("two hundred steps move nothing you're reading under a gallery that grows, and swap nothing that's running", async (t) => {
-  const { tab } = await host.open("long", { edit: (scene) => Object.assign(scene, many(3, Date.now())) });
+  const { tab } = await host.open("long", { edit: (scene) => Object.assign(scene, many(3, NOW)) });
   const told = script(200);
   const before = many(3, 0).events.length;
   const found = await tab.run<{ wrong: string[]; reading: number; moved: number; open: string | null; steps: number }>(`
     const told = ${JSON.stringify(told)};
-    const summary = ${JSON.stringify(many(3, Date.now()).summary)};
+    const summary = ${JSON.stringify(many(3, NOW).summary)};
     const box = document.querySelector(".scroll");
     const wrong = [];
     const known = new Map();

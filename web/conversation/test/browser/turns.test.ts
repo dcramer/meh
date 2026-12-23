@@ -4,7 +4,7 @@ import { type Scene, shot, summaryAfter } from "../../dev/scenes.ts";
 import { many } from "../../dev/script.ts";
 import type { Event, EventKind, Tell } from "../../src/proto.ts";
 import { type Tab } from "./chrome.ts";
-import { calls, frame, hostForTests, teller } from "./host.ts";
+import { NOW, calls, frame, hostForTests, teller } from "./host.ts";
 import { atRest } from "./rest.ts";
 
 const host = hostForTests();
@@ -683,7 +683,7 @@ test("a touch screen's desktop queue shows what you can do once you tap a messag
 
 test("a message that wasn't sent is what the queue's line is about", async () => {
   const { tab } = await host.open("queue", { platform: "mobile", width: 390 });
-  await tab.run(`meh.hear({ tell: "sending", messages: [${JSON.stringify({ id: "u1", at_ms: Date.now(), queued: false, starts: false, goes_back: false, busy: false, held: false, waits: null, not_sent: "There's a newer message.", content: [{ type: "text", text: "Look here" }] })}] }); ${frame}`);
+  await tab.run(`meh.hear({ tell: "sending", messages: [${JSON.stringify({ id: "u1", at_ms: NOW, queued: false, starts: false, goes_back: false, busy: false, held: false, waits: null, not_sent: "There's a newer message.", content: [{ type: "text", text: "Look here" }] })}] }); ${frame}`);
   assert.match(await tab.run(`return ${line}.innerText`), /^1 not sent\s+Look here$/);
   await tab.run(opensQueue);
   assert.equal(await tab.run("return document.querySelector('.tray-sheet h2').innerText"), "4 queued");
@@ -928,7 +928,7 @@ test("what still runs and what it waits for is there before the turns they began
   assert.deepEqual(await behind(background.tab), ["Run the whole test suite 8m"]);
   const waiting = await host.open("waiting", { edit: newest });
   assert.match(await waiting.tab.run("return document.querySelector('.waits').innerText"), /^Waiting for checks on #482/);
-  const wakesUp = await host.open("finished", { edit: (scene) => void (scene.summary.wake_ups = [{ id: "w1", text: "Look at the deploy", at_ms: Date.now() + 60_000 }]) });
+  const wakesUp = await host.open("finished", { edit: (scene) => void (scene.summary.wake_ups = [{ id: "w1", text: "Look at the deploy", at_ms: NOW + 60_000 }]) });
   assert.match(await wakesUp.tab.run("return document.querySelector('.waits').innerText"), /Look at the deploy/);
 });
 
@@ -943,7 +943,7 @@ test("several things in the background share a card, also while the agent works"
 });
 
 const prints = (minutesAgo: number | null, ...lines: string[]) => {
-  const last_ms = minutesAgo === null ? null : Date.now() - minutesAgo * 60_000;
+  const last_ms = minutesAgo === null ? null : NOW - minutesAgo * 60_000;
   const printed = { line: lines.at(-1) ?? null, last_ms, silent_from_ms: last_ms && last_ms + 5 * 60_000, whole: ["$ ./dev test", ...lines].join("\n") };
   return `meh.hear(${JSON.stringify({ tell: "printed", task: "b1", printed } satisfies Tell)});`;
 };
@@ -975,7 +975,7 @@ test("something in the background shows its latest line, and opens to more", asy
 test("a command goes silent by itself when nothing more is heard", async () => {
   const { tab } = await host.open("background");
   await tab.run(printsOne());
-  await tab.run("const now = Date.now; Date.now = () => now() + 40 * 60_000; document.dispatchEvent(new Event('visibilitychange'))");
+  await tab.run("passes(40 * 60_000)");
   assert.equal((await behind(tab))[0], "Run the whole test suite No output for 40m 48m");
 });
 
@@ -1011,7 +1011,7 @@ test("something in the background is stopped from inside its row, and only once"
 test("rows of what still runs are alike: one line, with the time and the arrow in one column", async () => {
   for (const width of [1000, 360]) {
     const { tab, scene } = await host.open("handedOut", { width });
-    await teller(tab, scene)({ kind: "background", tasks: [{ id: "b1", subject: "Run the whole test suite", since_ms: Date.now() - 9 * 60_000 }] });
+    await teller(tab, scene)({ kind: "background", tasks: [{ id: "b1", subject: "Run the whole test suite", since_ms: NOW - 9 * 60_000 }] });
     await tab.run(`${printsOne()} ${atRest}`);
     const rows = await tab.run<number[][]>(`return [...document.querySelectorAll(".going > li")].map((row) => {
       const box = (what) => row.querySelector(what).getBoundingClientRect();
@@ -1812,7 +1812,7 @@ test("you're still at the end when the thread gets shorter just before it grows"
   const { tab, scene } = await host.open("queue", { height: 300 });
   await tab.run(lengthen);
   const seq = scene.events.length + 1;
-  const reply: Event = { seq, at_ms: Date.now(), kind: "replied", id: "long", content: [{ type: "text", text: Array(9).fill("One more thing to know about it.").join("\n\n") }] };
+  const reply: Event = { seq, at_ms: NOW, kind: "replied", id: "long", content: [{ type: "text", text: Array(9).fill("One more thing to know about it.").join("\n\n") }] };
   await tab.run(`${shorten} meh.hear({ tell: "append", event: ${JSON.stringify(reply)}, summary: ${JSON.stringify({ ...scene.summary, seq })} }); ${atRest}`);
   assert.equal(await tab.run(atEnd), true);
 });
@@ -1913,7 +1913,7 @@ test("a link to this computer says which computer it means", async () => {
 });
 
 test("only turns near the window have elements, and what you left comes back as it was", async () => {
-  const scene = many(800, Date.now());
+  const scene = many(800, NOW);
   const { tab } = await host.open("long", { edit: (one) => Object.assign(one, scene) });
   const built = () => tab.run<number[]>("return [document.querySelectorAll('.turn').length, document.querySelectorAll('*').length]");
   const [turns, elements] = await built();

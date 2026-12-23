@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { type Tab } from "./chrome.ts";
 import { type Scene, card, shot, summaryAfter } from "../../dev/scenes.ts";
 import type { Event, EventKind, PlanItem, Tell } from "../../src/proto.ts";
-import { start } from "./host.ts";
+import { NOW, start } from "./host.ts";
 import { atRest } from "./rest.ts";
 
 const folder = process.argv[2] ?? "dist/shots";
@@ -21,7 +21,7 @@ const half = "The limiter works, with **one catch**: behind the proxy every requ
 const checks = ["licenses  1.3 s", "format  1.4 s", "conversation  1.4 s", "clippy  10.0 s"].map((line) => `  ok  ${line}`);
 const whole = ["$ ./dev test --staged", ...checks].join("\n");
 const prints = (minutesAgo: number) => {
-  const last_ms = Date.now() - minutesAgo * 60_000;
+  const last_ms = NOW - minutesAgo * 60_000;
   return `meh.hear(${JSON.stringify({ tell: "printed", task: "b1", printed: { line: checks.at(-1)!.trim(), last_ms, silent_from_ms: last_ms + 5 * 60_000, whole } } satisfies Tell)})`;
 };
 const printsNow = prints(0);
@@ -31,24 +31,24 @@ const pull = (change: Partial<typeof card>) => `meh.hear({ tell: "pullRequest", 
 
 const taken = ({ events, summary }: Scene) => {
   const seq = events.length + 1;
-  const event = { seq, at_ms: Date.now(), kind: "delivered", messages: ["q1", "q2", "q3"] };
+  const event = { seq, at_ms: NOW, kind: "delivered", messages: ["q1", "q2", "q3"] };
   return JSON.stringify({ tell: "append", event, summary: { ...summary, seq } });
 };
 
 const TWELVE = Array.from({ length: 12 }, (_, i): PlanItem => ({ text: `Move \`settings/part-${i + 1}.tsx\` to the new list`, status: i < 4 ? "done" : i === 4 ? "doing" : "pending" }));
 const HAPPENS: Record<string, EventKind> = {
   PLANNED: { kind: "plan", items: TWELVE },
-  PAUSED: { kind: "paused", window: "5-hour", until_ms: Date.now() + 90 * 60_000, auto_resume: true, tries_again: false },
+  PAUSED: { kind: "paused", window: "5-hour", until_ms: NOW + 90 * 60_000, auto_resume: true, tries_again: false },
   BACKGROUND: { kind: "background", tasks: [{ id: "b1", subject: "Run the whole test suite" }] },
 };
 const happens = ({ events, summary }: Scene, what: string) => {
-  const event: Event = { seq: events.length + 1, at_ms: Date.now(), ...HAPPENS[what]! };
+  const event: Event = { seq: events.length + 1, at_ms: NOW, ...HAPPENS[what]! };
   return `meh.hear({ tell: "append", event: ${JSON.stringify(event)}, summary: ${JSON.stringify(summaryAfter(summary, event))} })`;
 };
 const unsent = [
   { id: "u1", content: [{ type: "text", text: "Now run the whole suite a hundred times." }], waits: "Waiting for atlas", not_sent: null },
   { id: "u2", content: [{ type: "image", mime: "image/svg+xml", data: { blob: "blob-screen-1", bytes: 1 } }, { type: "text", text: "And make it look like this." }], waits: null, not_sent: "There's a newer message." },
-].map((message) => ({ ...message, at_ms: Date.now(), queued: false, starts: false, goes_back: false, busy: false }));
+].map((message) => ({ ...message, at_ms: NOW, queued: false, starts: false, goes_back: false, busy: false }));
 const send = `meh.hear({ tell: "sending", messages: ${JSON.stringify(unsent)} })`;
 
 const OPEN_QUEUE = `document.querySelector(".tray-line").click();`;

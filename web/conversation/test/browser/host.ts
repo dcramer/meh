@@ -10,6 +10,16 @@ import { type Tab, launch } from "./chrome.ts";
 import { WATCH } from "./rest.ts";
 
 export const TOKEN = "the-token";
+export const NOW = Date.now();
+
+const STANDS_STILL = `{
+  let now = ${NOW};
+  Date.now = () => now;
+  window.passes = (ms) => {
+    now += ms;
+    document.dispatchEvent(new Event("visibilitychange"));
+  };
+}`;
 
 export async function start() {
   const server = await serve();
@@ -18,11 +28,12 @@ export async function start() {
     throw error;
   });
 
-  async function open(name: string, options: { before?: string; theme?: keyof typeof looks; width?: number; height?: number; platform?: Platform; isOneBlock?: boolean; edit?: (scene: Scene) => void } = {}) {
+  async function open(name: string, options: { before?: string; theme?: keyof typeof looks; width?: number; height?: number; platform?: Platform; isOneBlock?: boolean; ticks?: boolean; edit?: (scene: Scene) => void } = {}) {
     const tab = await chrome.tab();
     if (options.platform === "mobile") await tab.isTouched();
     await tab.size(options.width ?? 1000, options.height ?? 900);
     await tab.inject(WATCH);
+    if (!options.ticks) await tab.inject(STANDS_STILL);
     await tab.inject(
       `window.posted = []; window.steps = {};
         window.heard = (said) => { posted.push(said); if (said.call === "needStep") setTimeout(() => meh.hear({ tell: "step", seq: said.seq, step: steps[said.seq] ?? null })); };
@@ -33,7 +44,7 @@ export async function start() {
     if (options.before) await tab.inject(options.before);
     await tab.send("Page.navigate", { url: `${server.url}conversation.html` });
     await tab.until("return window.posted?.some((m) => m.call === 'ready')");
-    const scene = structuredClone(scenes(Date.now())[name]!);
+    const scene = structuredClone(scenes(NOW)[name]!);
     options.edit?.(scene);
     const steps = Object.fromEntries(scene.events.flatMap((event) => (event.kind === "step" ? [[event.seq, event]] : [])));
     scene.events = scene.events.map(inBrief);
@@ -83,8 +94,9 @@ export const frame = "await new Promise(requestAnimationFrame); await new Promis
 
 export function teller(tab: Tab, scene: { events: Event[]; summary: Summary }) {
   let summary = { ...scene.summary, seq: scene.events.length };
-  return (kind: EventKind, change: Partial<Summary> = {}, laterMs = 0) => {
-    const event: Event = { seq: summary.seq + 1, at_ms: Date.now() + laterMs, ...kind };
+  return async (kind: EventKind, change: Partial<Summary> = {}, laterMs = 0) => {
+    const now = await tab.run<number>("return Date.now()");
+    const event: Event = { seq: summary.seq + 1, at_ms: now + laterMs, ...kind };
     summary = summaryAfter(summary, event);
     return tab.run(`meh.hear({ tell: "append", event: ${JSON.stringify(event)}, summary: ${JSON.stringify({ ...summary, ...change })} }); ${frame}`);
   };
