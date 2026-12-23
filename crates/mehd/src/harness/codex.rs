@@ -14,7 +14,6 @@ use crate::{
         self, Asks, Inspected, Looks, NotStarted, Reply,
         sessions::{Search, name},
     },
-    commands::stand_in,
     install::npm::{Package, Setup},
     process::{Process, pipes},
     processes::Environment,
@@ -451,11 +450,6 @@ impl LiveHarness for Live {
         environment: Environment,
     ) -> Reply<'a, LiveStart> {
         Box::pin(async move {
-            let mut environment = environment;
-            if let Some(commands) = &spec.commands {
-                let given = |name: &str| std::env::var(name).ok();
-                environment.extend(stand_in::puts_it_first_after_startup(commands, given));
-            }
             let meh = Meh {
                 program: &env.program,
                 environment,
@@ -463,7 +457,7 @@ impl LiveHarness for Live {
             };
             let path = spec.path.as_deref();
             let mut more = self.vouch(&spec.program, &spec.sign_in, &meh, path).await?;
-            more.extend(match spec.told.is_nothing() {
+            more.extend(match spec.told.settings.is_empty() {
                 false => spec.told.settings,
                 true => {
                     let (program, socket) = (&env.program, &env.agent_socket);

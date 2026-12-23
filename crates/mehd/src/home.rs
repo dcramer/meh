@@ -42,6 +42,9 @@ impl Home {
     pub fn stores(&self) -> PathBuf {
         self.0.join("stores")
     }
+    pub fn shell(&self) -> PathBuf {
+        self.0.join("shell")
+    }
     pub fn accounts(&self) -> PathBuf {
         self.0.join("accounts")
     }

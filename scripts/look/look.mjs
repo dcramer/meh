@@ -161,8 +161,8 @@ function furnish({ agents, theme, wsl, ssh, signedIn, projects, found, connector
     put(join(base, 'agents/pi/version'), '1.10.0');
   }
   put(join(base, 'agents/claude.mjs'), `import ${JSON.stringify(agent('claude.mjs'))};\n`);
-  if (agents.includes('claude')) put(join(home, '.claude/.credentials.json'), '{}');
-  for (const name of signedIn) put(join(base, 'ssh', name, '.claude/.credentials.json'), '{}');
+  if (agents.includes('claude')) put(join(home, '.meh/accounts/claude/.credentials.json'), '{}');
+  for (const name of signedIn) put(join(base, 'ssh', name, '.meh/accounts/claude/.credentials.json'), '{}');
   const lacks = process.env.LOOK_LACKS ?? (signedIn.length ? 'fable' : '');
   if (lacks) put(join(home, '.claude/lacks'), lacks);
   if (agents.includes('codex')) put(join(home, '.meh/accounts/codex/auth.json'), '{}');

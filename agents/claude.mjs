@@ -107,14 +107,14 @@ function saysWhenItGoesOn({ run, folder }) {
 
 const SIGNS_IN = /^CLAUDE_CODE_(USE_|SKIP_\w+_AUTH$|OAUTH_|API_KEY_|CLIENT_)/;
 
-function environment({ config_dir, as_it_is, on_plan, api_key, provider, env }) {
+function environment({ config_dir, settings_from, as_it_is, on_plan, api_key, provider, env }) {
   const result = { ...process.env };
   const inClaudeCode = 'CLAUDECODE' in result;
   for (const name of Object.keys(result)) {
     if (as_it_is && (!inClaudeCode || SIGNS_IN.test(name))) continue;
     if (name === 'CLAUDECODE' || name.startsWith('CLAUDE_CODE_')) delete result[name];
   }
-  const own = variablesInSettings(config_dir);
+  const own = variablesInSettings({ config_dir, settings_from });
   const isKept = ([name]) => as_it_is || KEPT_VARIABLES.includes(name);
   Object.assign(result, Object.fromEntries(Object.entries(own).filter(isKept)), env);
   if (!as_it_is) {
@@ -179,7 +179,7 @@ const KEPT_VARIABLES = [
   'DISABLE_TELEMETRY',
   'DO_NOT_TRACK',
 ];
-const KEPT_SETTINGS = ['autoMemoryDirectory', 'autoMemoryEnabled', 'cleanupPeriodDays', 'proxyAuthHelper'];
+const KEPT_SETTINGS = ['autoMemoryEnabled', 'cleanupPeriodDays', 'proxyAuthHelper'];
 const HOW_ITS_SET_UP = ['apiKeyHelper', 'awsAuthRefresh', 'awsCredentialExport', 'gcpAuthRefresh', 'modelOverrides'];
 const ONLY_COUNT_IN_ITS_OWN_FILE = ['customHeadersHelper', 'forceLoginGatewayUrl'];
 
@@ -191,17 +191,21 @@ function settingsIn(file) {
   }
 }
 
-const folderOfThePerson = (config_dir) => config_dir || process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
+const usualFolder = () => join(homedir(), '.claude');
+const folderOfThePerson = ({ settings_from, config_dir }) =>
+  settings_from || config_dir || process.env.CLAUDE_CONFIG_DIR || usualFolder();
 
-const settingsOfThePerson = (config_dir) => settingsIn(join(folderOfThePerson(config_dir), 'settings.json'));
+const settingsOfThePerson = (params) => settingsIn(join(folderOfThePerson(params), 'settings.json'));
 
-function variablesInSettings(config_dir) {
-  const folder = config_dir || process.env.CLAUDE_CONFIG_DIR || homedir();
-  return { ...settingsIn(join(folder, '.claude.json')).env, ...settingsOfThePerson(config_dir).env };
+function variablesInSettings(params) {
+  const folder = folderOfThePerson(params);
+  const isTheUsual = folder === usualFolder() && process.env.CLAUDE_CONFIG_DIR !== folder;
+  const besides = settingsIn(join(isTheUsual ? homedir() : folder, '.claude.json'));
+  return { ...besides.env, ...settingsOfThePerson(params).env };
 }
 
-function sourcesOfSettings({ config_dir }) {
-  const own = settingsOfThePerson(config_dir);
+function sourcesOfSettings(params) {
+  const own = params.as_it_is ? settingsOfThePerson(params) : {};
   const needsItsFile = ONLY_COUNT_IN_ITS_OWN_FILE.some((name) => own[name]);
   return [...(needsItsFile ? ['user'] : []), 'project', 'local'];
 }
@@ -229,11 +233,12 @@ function foldersAbove(folder) {
   return above === folder ? [] : [above, ...foldersAbove(above)];
 }
 
-function instructionsOutside({ folder, config_dir }) {
+function instructionsOutside(params) {
+  const { folder } = params;
   const patternsIn = (at, files) => files.map((file) => join(at.replace(MEANS_MORE_IN_A_PATTERN, '?'), file));
   const above = [folder, withoutItsLinks(folder)].flatMap(foldersAbove);
-  const isRead = sourcesOfSettings({ config_dir }).includes('user');
-  const theirs = isRead ? [folderOfThePerson(config_dir)] : [];
+  const isRead = sourcesOfSettings(params).includes('user');
+  const theirs = isRead ? [folderOfThePerson(params)] : [];
   return [...new Set([
     ...above.flatMap((at) => patternsIn(at, INSTRUCTIONS_IN_A_FOLDER)),
     ...[...theirs, ...theirs.map(withoutItsLinks)].flatMap((at) => patternsIn(at, INSTRUCTIONS_OF_THE_PERSON)),
@@ -241,8 +246,12 @@ function instructionsOutside({ folder, config_dir }) {
 }
 
 function keptFromThePerson(params) {
-  const own = settingsOfThePerson(params.config_dir);
-  const names = keepsToOneAccount(params) ? KEPT_SETTINGS : [...KEPT_SETTINGS, ...HOW_ITS_SET_UP];
+  const own = settingsOfThePerson(params);
+  const names = [
+    ...KEPT_SETTINGS,
+    ...(params.as_it_is ? ['autoMemoryDirectory'] : []),
+    ...(keepsToOneAccount(params) ? [] : HOW_ITS_SET_UP),
+  ];
   const kept = Object.fromEntries(names.filter((name) => name in own).map((name) => [name, own[name]]));
   const { deny } = own.permissions ?? {};
   return deny?.length ? { ...kept, permissions: { deny } } : kept;
@@ -256,8 +265,8 @@ function proxiesInTheEnvironment() {
   return Object.fromEntries(names.map((name) => [name, withItsScheme(process.env[name])]));
 }
 
-function variablesOfThePerson(config_dir) {
-  return { ...process.env, ...proxiesInTheEnvironment(), ...variablesInSettings(config_dir) };
+function variablesOfThePerson(params) {
+  return { ...process.env, ...proxiesInTheEnvironment(), ...variablesInSettings(params) };
 }
 
 function withoutAnotherWayToPay(headers) {
@@ -265,8 +274,8 @@ function withoutAnotherWayToPay(headers) {
   return headers.split('\n').filter((line) => !PAYS_IN_A_HEADER.includes(nameIn(line))).join('\n');
 }
 
-function connectionOfThePerson({ config_dir }) {
-  const own = variablesOfThePerson(config_dir);
+function connectionOfThePerson(params) {
+  const own = variablesOfThePerson(params);
   const sameInBothSpellings = (name) => {
     const [upper, lower] = inBothSpellings(name);
     return [[upper, own[upper] ?? own[lower] ?? ''], [lower, own[lower] ?? own[upper] ?? '']];

@@ -13,7 +13,7 @@ use super::{
 use crate::{
     adapter::{
         self, Asks, Inspected, Looks, NotStarted, Reply,
-        sessions::{Search, starts_with},
+        sessions::{Search, name, starts_with},
     },
     commands::stand_in,
     install::npm::{Package, Setup},
@@ -44,6 +44,17 @@ const HOME: &str = "CLAUDE_CONFIG_DIR";
 const BEFORE_EACH_COMMAND: &str = "CLAUDE_ENV_FILE";
 const ONE_SHOT_IDLE: Duration = Duration::from_secs(15);
 const BY_SESSION: [&str; 5] = ["file-history", "session-env", "tasks", "todos", "debug"];
+const CONNECTS_WITH: [&str; 9] = [
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "NODE_EXTRA_CA_CERTS",
+    "NODE_TLS_REJECT_UNAUTHORIZED",
+    "CLAUDE_CODE_CLIENT_CERT",
+    "CLAUDE_CODE_CLIENT_KEY",
+    "CLAUDE_CODE_CLIENT_KEY_PASSPHRASE",
+];
 const OTHER_WAYS_IN: [&str; 12] = [
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
@@ -177,8 +188,8 @@ impl super::OnDevice for OnDevice {
         folder_from(HOME, ".claude")
     }
 
-    fn folder_of_mehs_own(&self, _: &Path) -> Option<PathBuf> {
-        None
+    fn folder_of_mehs_own(&self, accounts: &Path) -> Option<PathBuf> {
+        Some(accounts.join("claude"))
     }
 
     fn folder_in_a_project(&self) -> Option<&'static str> {
@@ -210,19 +221,24 @@ impl super::OnDevice for OnDevice {
         ["auth", "login"].map(str::to_owned).into()
     }
 
+    fn connects_with(&self, settings_from: &Path) -> Environment {
+        let settings = std::fs::read(settings_from.join("settings.json")).unwrap_or_default();
+        let settings: Value = serde_json::from_slice(&settings).unwrap_or_default();
+        let set = CONNECTS_WITH
+            .iter()
+            .flat_map(|name| [name.to_string(), name.to_lowercase()]);
+        set.filter_map(|name| Some((name.clone(), settings["env"][&*name].as_str()?.to_owned())))
+            .collect()
+    }
+
     fn sign_out(&self) -> &'static str {
         "auth logout"
     }
 
     fn seems_signed_in(&self) -> bool {
-        let folder = self.settings_folder();
-        let kept = if cfg!(target_os = "macos") {
-            folder_from(HOME, "").join(".claude.json")
-        } else {
-            folder.join(".credentials.json")
-        };
-        let settings = std::fs::read(folder.join("settings.json")).unwrap_or_default();
-        kept.is_file() || has_another_way_in(&settings, |name| std::env::var(name).ok())
+        let settings = self.settings_folder().join("settings.json");
+        let settings = std::fs::read(settings).unwrap_or_default();
+        has_another_way_in(&settings, |name| std::env::var(name).ok())
     }
 
     fn sign_of_a_sign_in(&self, own: Option<&Path>) -> SignOfASignIn {
@@ -230,8 +246,9 @@ impl super::OnDevice for OnDevice {
         let about = whose_in(own);
         let ids = ["accountUuid", "organizationUuid"].map(|id| about[id].as_str());
         let ids: Vec<_> = ids.into_iter().flatten().collect();
+        let is_in_the_keychain = cfg!(target_os = "macos") && !ids.is_empty();
         SignOfASignIn {
-            is_kept: folder.join(ITS_SIGN_IN).is_file(),
+            is_kept: is_in_the_keychain || folder.join(ITS_SIGN_IN).is_file(),
             account: (!ids.is_empty()).then(|| ids.join("/")),
         }
     }
@@ -248,6 +265,14 @@ impl super::OnDevice for OnDevice {
         Some("CronList")
     }
 
+    fn memories(&self, search: &Search, folder: &Path, of_repositories_in: &Path) -> Vec<PathBuf> {
+        let inside = format!("{}-", as_a_name(of_repositories_in));
+        let all = search.inside(&folder.join("projects"));
+        let its = all.into_iter().filter(|at| name(at).starts_with(&inside));
+        let its = its.map(|at| at.join("memory"));
+        its.filter(|at| !search.inside(at).is_empty()).collect()
+    }
+
     fn records(&self, search: &Search, folder: &Path, session: &str) -> Vec<PathBuf> {
         let projects = search.inside(&folder.join("projects"));
         let all = projects.iter().flat_map(|project| search.inside(project));
@@ -259,6 +284,12 @@ impl super::OnDevice for OnDevice {
         let own = own.into_iter().flatten();
         own.filter(|path| starts_with(path, session)).collect()
     }
+}
+
+fn as_a_name(folder: &Path) -> String {
+    let really = folder.canonicalize();
+    let path = really.as_deref().unwrap_or(folder).to_string_lossy();
+    path.replace(|c: char| !c.is_ascii_alphanumeric(), "-")
 }
 
 fn settings_file(user: &Path, folder: Option<PathBuf>) -> PathBuf {
@@ -544,7 +575,11 @@ mod tests {
         );
         assert_eq!(organization_of("sam@acme.dev"), None, "it kept another's");
     }
-    use std::{collections::BTreeSet, path::Path};
+    use crate::harness::OnDevice as _;
+    use std::{
+        collections::{BTreeMap, BTreeSet},
+        path::Path,
+    };
 
     #[test]
     fn the_sidecar_keeps_every_other_way_in_out() {
@@ -565,6 +600,22 @@ mod tests {
         assert_eq!(usual, Path::new("/home/dana/.claude.json"));
         let moved = settings_file(user, Some("/work/claude".into()));
         assert_eq!(moved, Path::new("/work/claude/.claude.json"));
+    }
+
+    #[test]
+    fn someone_signs_in_over_the_connection_they_set_up() {
+        let folder = meh_testing::Folder::new();
+        let set = |name: &str| ((name.to_owned()), format!("its {name}"));
+        let theirs: BTreeMap<_, _> = ["https_proxy", "NODE_EXTRA_CA_CERTS"].map(set).into();
+        let mut env = theirs.clone();
+        env.extend([set("ANTHROPIC_API_KEY"), set("AWS_PROFILE")]);
+        let settings = serde_json::json!({ "env": env }).to_string();
+        std::fs::write(folder.join("settings.json"), settings).unwrap();
+        assert_eq!(super::OnDevice.connects_with(&folder), theirs);
+        let sidecar = include_str!("../../../../agents/claude.mjs");
+        for name in super::CONNECTS_WITH {
+            assert!(sidecar.contains(&format!("'{name}'")), "{name}");
+        }
     }
 
     #[test]

@@ -1,7 +1,3 @@
-mod startup;
-
-pub use startup::puts_it_first_after_startup;
-
 use crate::search_path::all_in;
 use std::{
     collections::BTreeSet,
@@ -47,7 +43,6 @@ pub fn lay_out(folder: &Path, mehd: &Path, names: &BTreeSet<String>) -> io::Resu
     let its = shlex::try_quote(&its).map_err(io::Error::other)?;
     let first = format!("export PATH={its}:\"$PATH\"\n");
     places(&puts_it_first(folder), &first, 0o644)?;
-    startup::lay_out(folder)?;
     for entry in fs::read_dir(folder)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -61,7 +56,7 @@ pub fn lay_out(folder: &Path, mehd: &Path, names: &BTreeSet<String>) -> io::Resu
     Ok(())
 }
 
-fn places(file: &Path, wanted: &str, mode: u32) -> io::Result<()> {
+pub(super) fn places(file: &Path, wanted: &str, mode: u32) -> io::Result<()> {
     if fs::read_to_string(file).is_ok_and(|now| now == wanted) {
         return Ok(());
     }

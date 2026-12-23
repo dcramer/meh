@@ -7,6 +7,7 @@ use crate::{
         Asks, ItsSkills, Known, NotStarted, Output, Reply, skills::as_it_reads_them,
         terms::unlisted_setting,
     },
+    commands::shell,
     harness::{LiveAgent, models as harness_models},
     now_ms,
     process::Process,
@@ -327,6 +328,12 @@ pub fn keeps_the_path(path: &str) -> [String; 2] {
 }
 
 const NO_PLUGINS: [&str; 2] = ["-c", "features.plugins=false"];
+const NO_SHELL_SETUP: [&str; 4] = [
+    "-c",
+    "allow_login_shell=false",
+    "-c",
+    "features.shell_snapshot=false",
+];
 const SAYS_WHAT_SKILLS_ARE_FOR: [&str; 2] = ["-c", "features.omit_skill_descriptions=false"];
 
 pub fn spawn(
@@ -339,6 +346,9 @@ pub fn spawn(
 ) -> std::io::Result<Child> {
     let mut settings = meh.map(Meh::hooks).unwrap_or_default();
     settings.extend(NO_PLUGINS.map(str::to_owned));
+    if meh.is_some_and(|meh| shell::is_left_out_in(&meh.environment)) {
+        settings.extend(NO_SHELL_SETUP.map(str::to_owned));
+    }
     settings.extend(SAYS_WHAT_SKILLS_ARE_FOR.map(str::to_owned));
     settings.extend_from_slice(more);
     if sign_in.api_key.is_some() {

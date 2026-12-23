@@ -11,7 +11,7 @@ use serde_json::json;
 async fn signing_in_or_out_outside_meh_is_noticed() {
     let place = Place::new();
     let signed_out = place.folder.join("home/signed-out");
-    let about_the_account = place.folder.join("home/.claude.json");
+    let about_the_account = place.claudes_folder().join(".claude.json");
     std::fs::write(&signed_out, "").unwrap();
     let mut place = place.start_as_a_gateway().await;
     let (client, _) = place.client("app").await;
@@ -55,7 +55,7 @@ async fn signing_in_or_out_outside_meh_is_noticed() {
 async fn a_thread_where_nobody_is_signed_in_waits_for_that_and_starts_by_itself() {
     let place = Place::with_a_gateway().await.with_a_project().await;
     let signed_out = place.folder.join("home/signed-out");
-    let about_the_account = place.folder.join("home/.claude.json");
+    let about_the_account = place.claudes_folder().join(".claude.json");
     std::fs::write(&signed_out, "").unwrap();
     let account = json!({"oauthAccount": {"accountUuid": "nobody"}});
     std::fs::write(&about_the_account, account.to_string()).unwrap();

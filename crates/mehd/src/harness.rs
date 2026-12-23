@@ -104,6 +104,9 @@ pub trait OnDevice: Send + Sync {
     }
 
     fn sign_in(&self, folder: Option<&Path>) -> Vec<String>;
+    fn connects_with(&self, _settings_from: &Path) -> Environment {
+        Environment::new()
+    }
     fn sign_out(&self) -> &'static str;
     fn seems_signed_in(&self) -> bool;
     fn sign_of_a_sign_in(&self, own: Option<&Path>) -> SignOfASignIn;
@@ -126,6 +129,10 @@ pub trait OnDevice: Send + Sync {
 
     fn shows_plans_with(&self) -> Option<&'static str> {
         None
+    }
+
+    fn memories(&self, _: &Search, _folder: &Path, _of_repositories_in: &Path) -> Vec<PathBuf> {
+        vec![]
     }
 
     fn records(&self, search: &Search, folder: &Path, session: &str) -> Vec<PathBuf>;

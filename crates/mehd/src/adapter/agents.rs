@@ -6,9 +6,11 @@ use super::{
 use crate::{
     commands::stand_in,
     door::Door,
-    harness::{KeyCheck, OneShotShop, Probes, ProbesSet, adapted::protocol::Files, on_device},
+    harness::{
+        KeyCheck, OneShotShop, Probes, ProbesSet, adapted::protocol::Files, model_service::Told,
+        on_device,
+    },
     install::{self, Installer, Program},
-    log_error,
     processes::Environment,
     runner::{PlanSpec, ProgramSpec, Runtime, SessionSetup, SidecarSpec, SignInSpec, StartSession},
     search_path,
@@ -58,7 +60,7 @@ pub struct Agents {
     runtime: Arc<dyn Runtime>,
     probes: ProbesSet,
     profiles: Mutex<HashMap<ProfileId, (Harness, SignInSpec)>>,
-    signed_out: Mutex<HashMap<ProfileId, Harness>>,
+    signed_out: Mutex<HashMap<ProfileId, (Harness, SignInSpec)>>,
 }
 
 impl Agents {
@@ -82,7 +84,8 @@ impl Agents {
     }
 
     fn waits_for_a_sign_in(&self, id: ProfileId) -> Option<Harness> {
-        self.signed_out.lock().unwrap().get(&id).copied()
+        let signed_out = self.signed_out.lock().unwrap();
+        signed_out.get(&id).map(|(harness, _)| *harness)
     }
 
     fn profile(&self, id: ProfileId) -> Result<(Harness, SignInSpec), String> {
@@ -133,7 +136,8 @@ impl Agents {
     async fn look_at(&self, harness: Harness, sign_in: &SignInSpec) -> Result<Inspected, String> {
         self.shop.programs.need(harness).await?;
         let probe = self.probes.of(harness);
-        let (account, mut models) = probe.inspect(&self.shop, sign_in).await?;
+        let sign_in = with_the_persons_settings(harness, sign_in.clone());
+        let (account, mut models) = probe.inspect(&self.shop, &sign_in).await?;
         probe.mark_older(&mut models);
         Ok((account, models))
     }
@@ -233,12 +237,16 @@ impl Agents {
             Some(folder) => path.map(|path| stand_in::before(folder, &path)),
             None => path,
         };
+        let shell = self.shop.setup.shell(path.as_deref())?;
         let tools = self.shop.setup.tools();
         let instructions = self.shop.setup.instructions(launch.thread).to_owned();
         let servers = self.shop.setup.servers(launch.thread);
         let spec = StartSession {
             thread: launch.thread,
-            told: Default::default(),
+            told: Told {
+                environment: shell,
+                ..Told::default()
+            },
             harness,
             program: ProgramSpec {
                 path: program.path.clone(),
@@ -279,6 +287,15 @@ impl Agents {
         Ok(why.map_or(NotStarted::SessionGone, |why| {
             may_still_be_there(harness, &why).into()
         }))
+    }
+}
+
+fn with_the_persons_settings(of: Harness, sign_in: SignInSpec) -> SignInSpec {
+    let is_in_mehs_folder = sign_in.home.is_some() && !sign_in.as_it_is;
+    let theirs = || is_in_mehs_folder.then(|| on_device(of).settings_folder());
+    SignInSpec {
+        settings_from: sign_in.settings_from.clone().or_else(theirs),
+        ..sign_in
     }
 }
 
@@ -357,11 +374,17 @@ impl Catalog for Agents {
 
     fn set_profile(&self, id: ProfileId, harness: Harness, sign_in: SignInSpec) {
         self.signed_out.lock().unwrap().remove(&id);
+        let sign_in = with_the_persons_settings(harness, sign_in);
         self.profiles.lock().unwrap().insert(id, (harness, sign_in));
     }
 
-    fn expect_sign_in(&self, id: ProfileId, harness: Harness) {
-        self.signed_out.lock().unwrap().insert(id, harness);
+    fn expect_sign_in(&self, id: ProfileId, harness: Harness, home: Option<PathBuf>) {
+        let sign_in = SignInSpec {
+            home,
+            ..SignInSpec::default()
+        };
+        let mut signed_out = self.signed_out.lock().unwrap();
+        signed_out.insert(id, (harness, sign_in));
     }
 
     fn forget_keys(&self, profiles: &BTreeSet<ProfileId>) {
@@ -434,7 +457,8 @@ impl Catalog for Agents {
 
     fn forget<'a>(&'a self, profile: ProfileId, session: &'a str) -> Reply<'a, ()> {
         Box::pin(async move {
-            let Ok((harness, sign_in)) = self.profile(profile) else {
+            let signed_out = || self.signed_out.lock().unwrap().get(&profile).cloned();
+            let Some((harness, sign_in)) = self.profile(profile).ok().or_else(signed_out) else {
                 return Ok(());
             };
             let probe = self.probes.of(harness);
@@ -446,8 +470,6 @@ impl Catalog for Agents {
                 if let Some(Files { records, leftovers }) = files {
                     return sessions::delete(records.into_iter().chain(leftovers));
                 }
-                let brought = sessions::bring(harness, &folder, &session);
-                log_error("couldn't bring a session along to delete it", brought);
                 sessions::forget(harness, &folder, &session);
             });
             deleted.await.map_err(|error| error.to_string())
@@ -466,11 +488,13 @@ impl Catalog for Agents {
         let program = self.shop.programs.ready(harness)?.path;
         let mut command = vec![program.display().to_string()];
         command.extend(its.sign_in(home));
+        let connects = home.map(|_| its.connects_with(&its.settings_folder()));
         let variable = its.home_variable().map(str::to_owned);
         let home = home.map(|home| home.display().to_string());
         let home = variable.zip(home);
         let browser = ("BROWSER".to_owned(), "true".to_owned());
-        Ok((command, home.into_iter().chain([browser]).collect()))
+        let set = connects.into_iter().flatten().chain(home).chain([browser]);
+        Ok((command, set.collect()))
     }
 
     fn sign_out(&self, harness: Harness, home: Option<&Path>) -> Option<String> {

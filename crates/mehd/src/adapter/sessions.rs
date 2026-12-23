@@ -1,9 +1,10 @@
-use crate::harness::on_device;
+use crate::{harness::on_device, log_error};
 use meh_proto::profile::Harness;
 use std::{
     cell::RefCell,
     fs,
     io::{self, Read},
+    os::unix::fs::symlink,
     path::{Path, PathBuf},
 };
 
@@ -19,7 +20,7 @@ impl Search {
         entries.iter().map(fs::DirEntry::path).collect()
     }
 
-    fn trouble(self) -> Result<(), String> {
+    pub fn trouble(self) -> Result<(), String> {
         match self.trouble.into_inner() {
             Some((path, error)) => Err(format!("{}: {error}", path.display())),
             None => Ok(()),
@@ -45,21 +46,36 @@ pub fn bring(harness: Harness, to: &Path, session: &str) -> Result<(), String> {
 }
 
 pub fn bring_from(from: &Path, harness: Harness, to: &Path, session: &str) -> Result<(), String> {
-    let its = on_device(harness);
-    let is_there = || !its.records(&Search::default(), to, session).is_empty();
-    if from == to || !is_whole(session) || is_there() {
+    if from == to || !is_whole(session) {
         return Ok(());
     }
-    let search = Search::default();
-    for path in its.records(&search, from, session).into_iter().rev() {
-        let within = path.strip_prefix(from).unwrap_or(&path);
-        let moved = move_to(&path, &to.join(within));
-        moved.map_err(|error| format!("{}: {error}", path.display()))?;
+    let its = on_device(harness);
+    let comes = |path: &Path| {
+        let within = path.strip_prefix(from).unwrap_or(path);
+        let moved = comes_along(path, &to.join(within));
+        moved.map_err(|error| format!("{}: {error}", path.display()))
+    };
+    for path in its.leftovers(&Search::default(), from, session) {
+        log_error("couldn't bring along what a session left", comes(&path));
     }
-    search.trouble()
+    let search = Search::default();
+    for path in its.records(&search, from, session) {
+        comes(&path)?;
+    }
+    match its.records(&Search::default(), to, session).is_empty() {
+        true => search.trouble(),
+        false => Ok(()),
+    }
 }
 
-fn move_to(from: &Path, to: &Path) -> io::Result<()> {
+fn is_there(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok()
+}
+
+fn comes_along(from: &Path, to: &Path) -> io::Result<()> {
+    if is_there(to) {
+        return adds_whats_missing(from, to);
+    }
     if let Some(folder) = to.parent() {
         fs::create_dir_all(folder)?;
     }
@@ -67,37 +83,97 @@ fn move_to(from: &Path, to: &Path) -> io::Result<()> {
         Err(error) if error.kind() == io::ErrorKind::CrossesDevices => {}
         moved => return moved,
     }
-    if !from.is_dir() {
-        fs::copy(from, to)?;
-        return fs::remove_file(from);
+    is_copied(from, to)?;
+    is_gone(from)
+}
+
+fn adds_whats_missing(from: &Path, to: &Path) -> io::Result<()> {
+    let is_folder = |path: &Path| fs::symlink_metadata(path).is_ok_and(|its| its.is_dir());
+    if !is_folder(from) || !is_folder(to) {
+        return Ok(());
     }
     for entry in fs::read_dir(from)? {
-        let path = entry?.path();
-        move_to(&path, &to.join(name(&path)))?;
+        let entry = entry?;
+        comes_along(&entry.path(), &to.join(entry.file_name()))?;
     }
-    fs::remove_dir(from)
+    Ok(())
+}
+
+pub fn is_copied(from: &Path, to: &Path) -> io::Result<()> {
+    if is_there(to) {
+        return Ok(());
+    }
+    if let Some(folder) = to.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    let coming = to.with_file_name(format!(".{}.coming", name(to)));
+    if is_there(&coming) {
+        is_gone(&coming)?;
+    }
+    copy_all(from, &coming)?;
+    fs::rename(&coming, to)
+}
+
+pub fn copy_all(from: &Path, to: &Path) -> io::Result<()> {
+    let kind = fs::symlink_metadata(from)?.file_type();
+    if kind.is_symlink() {
+        return symlink(fs::read_link(from)?, to);
+    }
+    if !kind.is_dir() {
+        fs::copy(from, to)?;
+        return fs::File::open(to)?.sync_all();
+    }
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        copy_all(&entry.path(), &to.join(entry.file_name()))?;
+    }
+    Ok(())
+}
+
+fn is_gone(path: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(path)?.is_dir() {
+        true => fs::remove_dir_all(path),
+        false => fs::remove_file(path),
+    }
 }
 
 pub fn forget(harness: Harness, folder: &Path, session: &str) {
+    forget_from(
+        &on_device(harness).settings_folder(),
+        harness,
+        folder,
+        session,
+    );
+}
+
+fn forget_from(usual: &Path, harness: Harness, folder: &Path, session: &str) {
     if !is_whole(session) {
         return;
     }
     let search = Search::default();
     let its = on_device(harness);
-    let files = its.records(&search, folder, session);
-    let files = files.into_iter();
-    delete(files.chain(its.leftovers(&search, folder, session)));
+    let records = |folder| its.records(&search, folder, session);
+    let own = records(folder);
+    let is_sure = search.trouble.borrow().is_none();
+    let never_came = is_sure && own.is_empty() && usual != folder;
+    let theirs = if never_came {
+        records(usual)
+    } else {
+        Vec::new()
+    };
+    let left_in = |folder| its.leftovers(&search, folder, session);
+    let theirs_left = match theirs.is_empty() {
+        true => vec![],
+        false => left_in(usual),
+    };
+    let all = own.into_iter().chain(left_in(folder));
+    delete(all.chain(theirs).chain(theirs_left));
 }
 
 pub fn delete(files: impl IntoIterator<Item = PathBuf>) {
     for path in files {
-        let is_folder = fs::symlink_metadata(&path).is_ok_and(|its| its.is_dir());
-        let gone = if is_folder {
-            fs::remove_dir_all(&path)
-        } else {
-            fs::remove_file(&path)
-        };
-        if let Err(error) = gone {
+        if let Err(error) = is_gone(&path) {
             tracing::warn!("exception.message" = %error, "couldn't delete a session's file");
         }
     }
@@ -197,6 +273,14 @@ mod tests {
         let (theirs, ours) = (root.join("theirs"), root.join("ours"));
         for (harness, paths) in [
             (
+                Harness::ClaudeCode,
+                vec![
+                    format!("file-history/{OWN}/a@v1"),
+                    format!("projects/-home-dana-api/{OWN}.jsonl"),
+                    format!("projects/-home-dana-api/{OWN}/subagents/one.jsonl"),
+                ],
+            ),
+            (
                 Harness::Codex,
                 vec![format!(
                     "sessions/2026/04/19/rollout-2026-04-19T09-09-32-{OWN}.jsonl"
@@ -228,6 +312,90 @@ mod tests {
             fs::remove_dir_all(&theirs).unwrap();
             fs::remove_dir_all(&ours).unwrap();
         }
+    }
+
+    #[test]
+    fn a_session_that_only_came_along_in_part_comes_whole_the_next_time() {
+        let root = meh_testing::Folder::new();
+        let (theirs, ours) = (root.join("theirs"), root.join("ours"));
+        let paths = [
+            format!("projects/-home-dana-api/{OWN}.jsonl"),
+            format!("projects/-home-dana-api/{OWN}/subagents/one.jsonl"),
+        ];
+        write(&ours, &paths[0]);
+        write(&theirs, &paths[1]);
+        bring_from(&theirs, Harness::ClaudeCode, &ours, OWN).unwrap();
+        assert_eq!(left(&ours), paths);
+        assert_eq!(left(&theirs), [""; 0]);
+    }
+
+    #[test]
+    fn a_folder_that_only_came_along_in_part_gets_the_rest() {
+        let root = meh_testing::Folder::new();
+        let (theirs, ours) = (root.join("theirs"), root.join("ours"));
+        let paths = ["one.md", "two.md"].map(|file| format!("antigravity-cli/brain/{OWN}/{file}"));
+        write(&theirs, &paths[0]);
+        write(&theirs, &paths[1]);
+        write(&ours, &paths[0]);
+        fs::write(ours.join(&paths[0]), "newer").unwrap();
+        bring_from(&theirs, Harness::Antigravity, &ours, OWN).unwrap();
+        assert_eq!(left(&ours), paths);
+        assert_eq!(fs::read_to_string(ours.join(&paths[0])).unwrap(), "newer");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_session_thats_here_goes_on_whatever_is_wrong_in_the_persons_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = meh_testing::Folder::new();
+        let (theirs, ours) = (root.join("theirs"), root.join("ours"));
+        write(&theirs, "projects/-home-dana-other/one.jsonl");
+        let other = theirs.join("projects/-home-dana-other");
+        let allows = |folder: &Path, mode| {
+            fs::set_permissions(folder, fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let brings = || bring_from(&theirs, Harness::ClaudeCode, &ours, OWN);
+        allows(&other, 0o0);
+        assert!(brings().is_err(), "it may be there");
+        write(&ours, &format!("projects/-home-dana-api/{OWN}.jsonl"));
+        let brought = brings();
+        allows(&other, 0o700);
+        assert_eq!(brought, Ok(()));
+
+        let path = format!("projects/-home-dana-api/{OWN}.jsonl");
+        write(&theirs, &path);
+        let own = ours.join("projects/-home-dana-api");
+        allows(&own, 0o0);
+        forget_from(&theirs, Harness::ClaudeCode, &ours, OWN);
+        allows(&own, 0o700);
+        assert!(theirs.join(&path).is_file(), "it couldn't tell if it came");
+    }
+
+    #[test]
+    fn a_copy_that_stopped_halfway_never_counts() {
+        let root = meh_testing::Folder::new();
+        for path in ["from/one", "from/two", "to/.brain.coming/one"] {
+            write(&root, path);
+        }
+        let to = root.join("to/brain");
+        is_copied(&root.join("from"), &to).unwrap();
+        assert_eq!(left(&to), ["one", "two"]);
+        assert_eq!(left(&root.join("to")), ["brain/one", "brain/two"]);
+        assert_eq!(left(&root.join("from")), ["one", "two"]);
+    }
+
+    #[test]
+    fn a_session_that_came_along_only_goes_from_mehs_own_folder() {
+        let root = meh_testing::Folder::new();
+        let (theirs, ours) = (root.join("theirs"), root.join("ours"));
+        let path = format!("projects/-home-dana-api/{OWN}.jsonl");
+        write(&theirs, &path);
+        write(&ours, &path);
+        forget_from(&theirs, Harness::ClaudeCode, &ours, OWN);
+        assert_eq!(left(&ours), [""; 0]);
+        assert_eq!(left(&theirs), [&*path], "the person's own copy");
+        forget_from(&theirs, Harness::ClaudeCode, &ours, OWN);
+        assert_eq!(left(&theirs), [""; 0], "it never came along");
     }
 
     #[cfg(unix)]

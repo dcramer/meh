@@ -19,6 +19,7 @@ use crate::{
     new_thread, now_ms,
     panels::reading,
     problem::{self, Exit, Problem},
+    processes::Environment,
     runner::{AdapterSpec, CallContext, CallId, HostCall, SessionSetup},
     store::SavedToolCall,
     traced,
@@ -784,6 +785,11 @@ impl SessionSetup for Arc<Tools> {
 
     fn commands_in(&self, path: &str) -> Option<PathBuf> {
         Some(self.desk().ok()?.commands_in(path))
+    }
+
+    fn shell(&self, path: Option<&str>) -> Result<Environment, String> {
+        let desk = self.desk().map_err(|problem| problem.to_string())?;
+        desk.shell_for_agents(path)
     }
 
     fn about_skills(&self, thread: ThreadId, said: &[Block]) -> Option<String> {

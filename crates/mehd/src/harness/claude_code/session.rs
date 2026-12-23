@@ -208,6 +208,7 @@ impl Sidecar {
             "model": spec.choice.model,
             "effort": spec.choice.effort,
             "config_dir": sign_in.home,
+            "settings_from": sign_in.settings_from,
             "as_it_is": sign_in.as_it_is,
             "on_plan": sign_in.on_plan,
             "api_key": sign_in.api_key,
@@ -541,7 +542,7 @@ impl Drop for Claude {
 }
 
 fn who_asks(claude: &Path, sign_in: &SignInSpec) -> Value {
-    json!({"claude_code": claude, "config_dir": sign_in.home,
+    json!({"claude_code": claude, "config_dir": sign_in.home, "settings_from": sign_in.settings_from,
         "as_it_is": sign_in.as_it_is, "api_key": sign_in.api_key,
         "provider": provider::variables(sign_in, None),
         "env": search_path::latest().into_iter().collect::<BTreeMap<_, _>>()})

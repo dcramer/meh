@@ -1,5 +1,6 @@
 use super::{Desk, Held};
 use crate::{
+    adapter::sessions::{self, Search},
     harness::{
         AlsoTakes, SignOfASignIn,
         model_service::{GetsToItsModels, gets_to_its_models},
@@ -29,6 +30,7 @@ use meh_proto::{
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    io,
     path::{Path, PathBuf},
 };
 
@@ -232,11 +234,41 @@ impl Desk {
         self.has_looked_at(places, asked)
     }
 
+    fn brings_memory(&self, to: &Place, from: &Path) -> io::Result<()> {
+        let is_the_usual = to.is_same(&Place::usual(to.harness, &self.0.home.accounts()));
+        let Some(folder) = to.folder.as_ref().filter(|_| is_the_usual) else {
+            return Ok(());
+        };
+        let _one = self.0.bringing_memory.lock().unwrap();
+        let has_come = folder.with_extension("has-its-memory");
+        if to.account.is_none() || has_come.exists() {
+            return Ok(());
+        }
+        let its = on_device(to.harness);
+        let home = &self.0.home;
+        for repositories in [home.repositories(), home.chat_repositories()] {
+            let search = Search::default();
+            let memories = its.memories(&search, from, &repositories);
+            search.trouble().map_err(io::Error::other)?;
+            for memory in memories {
+                let within = memory.strip_prefix(from).map_err(io::Error::other)?;
+                sessions::is_copied(&memory, &folder.join(within))?;
+            }
+        }
+        std::fs::write(has_come, "")
+    }
+
     pub(super) fn has_looked_at(
         &self,
         mut places: Vec<Place>,
         asked: BTreeSet<Harness>,
     ) -> Vec<FoundAccount> {
+        for place in &places {
+            log_error(
+                "couldn't bring an agent's memory",
+                self.brings_memory(place, &on_device(place.harness).settings_folder()),
+            );
+        }
         let mut held = self.0.held.lock().unwrap();
         let signed_in = self.how_sign_ins_ended(&mut held, &places);
         self.takes_sign_ins_for_sandboxes(&mut held);
@@ -513,7 +545,9 @@ impl Desk {
                     false => profiles.insert(*id),
                 };
             } else if profile.account.is_signed_in_on_each_device() {
-                self.0.catalog.expect_sign_in(*id, profile.harness);
+                let home = Place::usual(profile.harness, &self.0.home.accounts()).folder;
+                let catalog = &self.0.catalog;
+                catalog.expect_sign_in(*id, profile.harness, home);
             }
         }
         let organizations = organizations_missing(held);
@@ -806,7 +840,7 @@ mod tests {
         assert_eq!(
             *catalog.0.lock().unwrap(),
             [
-                (Harness::ClaudeCode, None),
+                (Harness::ClaudeCode, Some(accounts.join("claude"))),
                 (Harness::Codex, Some(accounts.join("codex"))),
                 (
                     Harness::Antigravity,
@@ -825,12 +859,62 @@ mod tests {
             };
             place.is_where_it_belongs()
         };
-        for of in [Harness::Codex, Harness::Antigravity] {
+        for of in Harness::IN_MEH {
             assert!(!belongs(of, None, false), "{of:?}");
             assert!(belongs(of, Some("/accounts/second"), false), "{of:?}");
         }
-        assert!(belongs(Harness::Codex, None, true), "such as Bedrock");
-        assert!(belongs(Harness::ClaudeCode, None, false));
+        for of in [Harness::ClaudeCode, Harness::Codex] {
+            assert!(belongs(of, None, true), "such as {of:?} with Bedrock");
+        }
+    }
+
+    #[test]
+    fn what_threads_remember_comes_along_once_someone_signed_in() {
+        let folder = meh_testing::Folder::new();
+        let desk = no_agents::desk(&folder);
+        let theirs = folder.join("theirs");
+        let inside = |repositories: PathBuf| {
+            std::fs::create_dir_all(&repositories).unwrap();
+            let path = repositories.canonicalize().unwrap().join("api");
+            let name = path.to_string_lossy();
+            name.replace(|c: char| !c.is_ascii_alphanumeric(), "-")
+        };
+        let home = &desk.0.home;
+        let ours = [home.repositories(), home.chat_repositories()].map(inside);
+        for project in ours.iter().map(|name| &**name).chain(["-home-dana-rts"]) {
+            let project = theirs.join("projects").join(project);
+            std::fs::create_dir_all(project.join("memory")).unwrap();
+            std::fs::write(project.join("memory/MEMORY.md"), "Dense").unwrap();
+            std::fs::write(project.join("one.jsonl"), "{}").unwrap();
+        }
+        let mut place = Place::usual(Harness::ClaudeCode, &home.accounts());
+        let projects = place.folder.as_ref().unwrap().join("projects");
+        desk.brings_memory(&place, &theirs).unwrap();
+        assert!(!projects.exists(), "nobody signed in");
+
+        place.account = Some(Account::Subscription {
+            email: None,
+            plan: None,
+            organization: None,
+        });
+        desk.brings_memory(&place, &theirs).unwrap();
+        let brought = std::fs::read_dir(&projects).unwrap();
+        let brought: BTreeSet<_> = brought.map(|entry| entry.unwrap().file_name()).collect();
+        assert_eq!(brought, ours.iter().map(Into::into).collect());
+        let memory = projects.join(&ours[0]).join("memory");
+        assert!(memory.join("MEMORY.md").is_file());
+        assert!(!projects.join(&ours[0]).join("one.jsonl").exists());
+        assert!(
+            theirs
+                .join("projects")
+                .join(&ours[0])
+                .join("memory/MEMORY.md")
+                .is_file()
+        );
+
+        std::fs::remove_dir_all(&memory).unwrap();
+        desk.brings_memory(&place, &theirs).unwrap();
+        assert!(!memory.exists(), "someone cleared it");
     }
 
     #[test]

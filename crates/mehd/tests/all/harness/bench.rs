@@ -16,6 +16,7 @@ use mehd::{
         Catalog, Work,
         agents::{Agents, Programs},
     },
+    commands::shell,
     door::Door,
     home::Home,
     install::Installer,
@@ -102,6 +103,7 @@ impl Bench {
     pub async fn at(site: Site, harness: Harness, meh: Meh, anthropic: PretendAnthropic) -> Self {
         let openai = PretendOpenai::with(anthropic.mind.clone()).await;
         let door = Door::new(&site.path("run"), env!("CARGO_BIN_EXE_mehd").into());
+        *meh.3.lock().unwrap() = Some((site.path("shell"), shell::a_persons_own()));
         let meh = Arc::new(meh);
         let plan = openai.account.clone();
         let owner = Arc::new(move |method: String, params: Value| {
@@ -115,6 +117,7 @@ impl Bench {
         Self {
             sign_in: SignInSpec {
                 home: Some(account.clone()),
+                settings_from: Some(account.clone()),
                 ..SignInSpec::default()
             },
             choice: ModelChoice {

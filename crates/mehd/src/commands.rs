@@ -1,5 +1,6 @@
 pub mod door;
 mod outside;
+pub mod shell;
 pub mod stand_in;
 
 use serde::{Deserialize, Serialize};

@@ -806,7 +806,7 @@ async fn a_turn_and_its_background_task_survive_a_mehd_update_without_pausing() 
     std::os::unix::fs::symlink(real_node(), &bin_node).unwrap();
     std::fs::write(place.folder.join("agents/claude.mjs"), SCRIPTED_CLAUDE_MJS).unwrap();
 
-    let bg_dest = place.folder.join("home/bg-program");
+    let bg_dest = place.claudes_folder().join("bg-program");
     std::os::unix::fs::symlink(meh_testing::lasting_program(&place.folder), &bg_dest).unwrap();
 
     place.start();
@@ -817,7 +817,7 @@ async fn a_turn_and_its_background_task_survive_a_mehd_update_without_pausing() 
     let thread = place
         .start_a_thread("WITH_BG GATE:upd1", "Update test")
         .await;
-    let home_dir = place.folder.join("home");
+    let home_dir = place.claudes_folder();
     meh_testing::until(
         async || home_dir.join("in-turn-upd1").exists() && home_dir.join("bg.pid").exists(),
         |ready| *ready,

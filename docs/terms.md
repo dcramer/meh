@@ -51,8 +51,9 @@ Each agent gets them the way its maker documents: Claude Code as a plugin with n
 
 Codex only lists their names unless `features.omit_skill_descriptions` is off, so meh turns it off.
 
-[A person's own stay out](architecture.md#what-a-thread-reads), also with what the makers have for it: `settingSources` and
-`claudeMdExcludes` in Claude Code, `CODEX_HOME`, `skills.config`, `hooks.state`, `notify` and `features.plugins` in Codex,
+[A person's own stay out](architecture.md#what-a-thread-reads), also with what the makers have for it: `CLAUDE_CONFIG_DIR`,
+`settingSources` and `claudeMdExcludes` in Claude Code, `CODEX_HOME`, `skills.config`, `hooks.state`, `notify`, `features.plugins`, `allow_login_shell` and
+`features.shell_snapshot` in Codex,
 and `--gemini-dir` in Antigravity.
 
 ## What says that an agent heard something

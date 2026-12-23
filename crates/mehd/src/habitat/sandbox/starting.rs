@@ -7,7 +7,7 @@ use super::{
     wall::{Behind, Runs, Wall, rusts_own, toolchains},
 };
 use crate::{
-    adapter::Reply,
+    adapter::{Reply, sessions::copy_all},
     habitat::worktree::delete,
     harness::{model_service::GetsToItsModels, on_device},
     home::Home,
@@ -25,10 +25,7 @@ use crate::{
 use meh_proto::id::ThreadId;
 use std::{
     fs, io,
-    os::unix::{
-        fs::{PermissionsExt, symlink},
-        net::UnixListener,
-    },
+    os::unix::{fs::PermissionsExt, net::UnixListener},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -67,22 +64,6 @@ pub struct InRoom {
 
 fn said(error: io::Error) -> String {
     error.to_string()
-}
-
-fn copy_all(from: &Path, to: &Path) -> io::Result<()> {
-    let kind = fs::symlink_metadata(from)?.file_type();
-    if kind.is_symlink() {
-        return symlink(fs::read_link(from)?, to);
-    }
-    if !kind.is_dir() {
-        return fs::copy(from, to).map(drop);
-    }
-    fs::create_dir_all(to)?;
-    for entry in fs::read_dir(from)? {
-        let entry = entry?;
-        copy_all(&entry.path(), &to.join(entry.file_name()))?;
-    }
-    Ok(())
 }
 
 impl InRoom {
@@ -289,6 +270,7 @@ impl InRoom {
             cloud: None,
             as_it_is: false,
             on_plan: spec.sign_in.on_plan,
+            settings_from: None,
         };
         Ok(spec)
     }

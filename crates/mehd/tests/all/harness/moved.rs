@@ -5,21 +5,30 @@ use super::{
 };
 use meh_proto::{event::TurnEnd, profile::Harness};
 use mehd::adapter::settings_folder;
-use std::path::Path;
+use std::{
+    fs::DirEntry,
+    path::{Path, PathBuf},
+};
 
-fn records(folder: &Path, session: &str) -> usize {
+const CLAUDES_OWN_STATISTICS: &str = "telemetry";
+
+fn records(folder: &Path, session: &str) -> Vec<PathBuf> {
     let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
-    let its = entries.map(|entry| {
+    let isnt_sent_yet = |entry: &DirEntry| entry.file_name() == CLAUDES_OWN_STATISTICS;
+    let its = entries.filter(|entry| !isnt_sent_yet(entry));
+    let its = its.flat_map(|entry| {
         let is_its = entry.file_name().to_string_lossy().contains(session);
-        match entry.file_type().unwrap().is_dir() {
-            true => usize::from(is_its) + records(&entry.path(), session),
-            false => usize::from(is_its),
-        }
+        let inside = match entry.file_type().unwrap().is_dir() {
+            true => records(&entry.path(), session),
+            false => vec![],
+        };
+        is_its.then(|| entry.path()).into_iter().chain(inside)
     });
-    its.sum()
+    its.collect()
 }
 
 async fn goes_on_in_mehs_own_folder(harness: Harness) {
+    let none: [PathBuf; 0] = [];
     let mut bench = Bench::pretend(harness, false).await;
     let ours = bench.sign_in.home.take();
     let theirs = settings_folder(harness, &bench.sign_in);
@@ -37,7 +46,7 @@ async fn goes_on_in_mehs_own_folder(harness: Harness) {
     let first = worker.local(thread).unwrap().session.unwrap();
     worker.stop().await;
     drop((worker, updates, agents));
-    assert!(records(&theirs, &first) > 0, "{harness:?}");
+    assert!(!records(&theirs, &first).is_empty(), "{harness:?}");
 
     bench.sign_in.home = ours;
     let (_agents, worker) = bench.start();
@@ -50,11 +59,11 @@ async fn goes_on_in_mehs_own_folder(harness: Harness) {
     for once in ["What colour is the shed?", "Is it dry?"] {
         assert_eq!(heard.matches(once).count(), 1, "{once}: {heard}");
     }
-    assert_eq!(records(&theirs, &first), 0, "{harness:?}");
-    assert!(records(&bench.account, &first) > 0, "{harness:?}");
+    assert_eq!(records(&theirs, &first), none, "{harness:?}");
+    assert!(!records(&bench.account, &first).is_empty(), "{harness:?}");
     worker.delete(thread).await.unwrap();
     worker.stop().await;
-    assert_eq!(records(&bench.account, &first), 0, "{harness:?}");
+    assert_eq!(records(&bench.account, &first), none, "{harness:?}");
 }
 
 #[test]
@@ -62,7 +71,7 @@ async fn goes_on_in_mehs_own_folder(harness: Harness) {
 fn a_thread_from_your_own_folder_goes_on_in_mehs() {
     with_a_home(|_| {
         without_the_internet(async {
-            for harness in [Harness::Codex, Harness::Antigravity] {
+            for harness in Harness::IN_MEH {
                 goes_on_in_mehs_own_folder(harness).await;
             }
         });

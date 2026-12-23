@@ -5,7 +5,7 @@ use mehd::{
     commands::{
         AskToRun, Run,
         door::{self, Leads, Opened},
-        stand_in,
+        shell, stand_in,
     },
     runner::{CallContext, HostCall, SessionSetup},
 };
@@ -45,6 +45,7 @@ pub struct Meh(
     pub Mutex<Vec<(ThreadId, String, Value)>>,
     pub Mutex<Vec<PathBuf>>,
     pub Mutex<Option<PathBuf>>,
+    pub Mutex<Option<(PathBuf, PathBuf)>>,
 );
 
 impl Meh {
@@ -63,6 +64,7 @@ impl Meh {
         Self(
             Mutex::default(),
             Mutex::new(vec![folder.to_owned()]),
+            Mutex::default(),
             Mutex::default(),
         )
     }
@@ -89,6 +91,11 @@ impl SessionSetup for Meh {
     fn skills(&self, _: ThreadId) -> Work<Vec<PathBuf>> {
         let skills = self.1.lock().unwrap().clone();
         Box::pin(async { skills })
+    }
+    fn shell(&self, path: Option<&str>) -> Result<BTreeMap<String, String>, String> {
+        let shell = self.3.lock().unwrap();
+        let (folder, theirs) = shell.as_ref().unwrap();
+        shell::without_a_persons_setup(folder, theirs, path).map_err(|error| error.to_string())
     }
     fn commands_in(&self, _: &str) -> Option<PathBuf> {
         let folder = self.2.lock().unwrap();

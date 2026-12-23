@@ -172,6 +172,8 @@ pub struct SignInSpec {
     pub cloud: Option<Cloud>,
     pub as_it_is: bool,
     pub on_plan: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings_from: Option<PathBuf>,
 }
 
 impl SignInSpec {
@@ -988,6 +990,7 @@ mod tests {
             }),
             sign_in: SignInSpec {
                 home: Some(PathBuf::from("/accounts/a")),
+                settings_from: Some(PathBuf::from("/person")),
                 api_key: Some("sk-1".to_owned()),
                 plan: Some(PlanSpec {
                     name: "chatgpt-1".to_owned(),
@@ -1296,6 +1299,7 @@ mod tests {
                     }),
                     sign_in: SignInSpec {
                         home: Some(PathBuf::from("/acc")),
+                        settings_from: None,
                         api_key: Some("k".to_owned()),
                         plan: Some(PlanSpec {
                             name: "p".to_owned(),

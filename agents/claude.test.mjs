@@ -224,6 +224,32 @@ test('what a person set up for themselves stays out, but not what keeps their fi
   }
 });
 
+test("in meh's own folder a person's rules and connection still count, but not where they keep an agent's memory", async () => {
+  put('theirs/settings.json', JSON.stringify({
+    autoMemoryDirectory: '~/notes',
+    autoMemoryEnabled: false,
+    customHeadersHelper: 'own-headers',
+    permissions: { deny: ['Read(~/.ssh/**)'] },
+    env: { NODE_EXTRA_CA_CERTS: '/own.pem' },
+  }));
+  put('ours/settings.json', JSON.stringify({ cleanupPeriodDays: 1, permissions: { deny: ['Bash'] } }));
+  const [settings_from, config_dir] = ['theirs', 'ours'].map((name) => join(folder, name));
+  const { settingSources, settings: { env: _, claudeMdExcludes: __, ...settings }, env } = await given({}, { on_plan: true, settings_from, config_dir });
+  assert.deepEqual(settingSources, ['project', 'local']);
+  assert.deepEqual(settings, { autoMemoryEnabled: false, permissions: { deny: ['Read(~/.ssh/**)'] }, apiKeyHelper: '' });
+  assert.equal(env.NODE_EXTRA_CA_CERTS, '/own.pem');
+  assert.equal(env.CLAUDE_CONFIG_DIR, config_dir);
+  const there = await given({}, { as_it_is: true, config_dir: settings_from });
+  assert.equal(there.settings.autoMemoryDirectory, '~/notes', 'their memory stays where it is');
+});
+
+test("variables beside a person's folder count too", async () => {
+  put('at-home/.claude.json', JSON.stringify({ env: { NODE_EXTRA_CA_CERTS: '/beside.pem' } }));
+  const HOME = join(folder, 'at-home');
+  const { env } = await given({ HOME }, { on_plan: true, settings_from: join(HOME, '.claude'), config_dir: join(folder, 'ours') });
+  assert.equal(env.NODE_EXTRA_CA_CERTS, '/beside.pem');
+});
+
 test("a person's own file still counts when it has what Claude Code reads nowhere else", async () => {
   put('company/settings.json', JSON.stringify({ customHeadersHelper: 'own-headers' }));
   const { settingSources } = await given({}, { as_it_is: true, config_dir: join(folder, 'company') });

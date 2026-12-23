@@ -136,8 +136,7 @@ impl Place {
             "agents/node_modules/@anthropic-ai/claude/claude",
             CLAUDE_VERSION,
         );
-        program("home/.claude/.credentials.json", "{}");
-        program("home/.claude.json", "{}");
+        std::fs::create_dir_all(place.folder.join("home")).unwrap();
         for name in ["meh", "mehd"] {
             let mehd = env!("CARGO_BIN_EXE_mehd");
             symlink(mehd, place.folder.join("bin").join(name)).unwrap();
@@ -195,7 +194,23 @@ impl Place {
         self.start_with(&[]);
     }
 
+    pub fn claudes_folder(&self) -> PathBuf {
+        self.folder.join("home/.meh/accounts/claude")
+    }
+
+    fn has_claude_signed_in(&self) {
+        let folder = self.claudes_folder();
+        std::fs::create_dir_all(&folder).unwrap();
+        for file in [".credentials.json", ".claude.json"] {
+            let file = folder.join(file);
+            if !file.exists() {
+                std::fs::write(file, "{}").unwrap();
+            }
+        }
+    }
+
     pub fn start_with(&mut self, more: &[(&str, &str)]) {
+        self.has_claude_signed_in();
         let log = std::fs::File::create(self.folder.join("mehd.log")).unwrap();
         let mut command = self.command("mehd", more);
         self.running = Some(command.stdout(Stdio::null()).stderr(log).spawn().unwrap());

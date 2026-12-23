@@ -9,10 +9,11 @@ use crate::{
     commands::{
         AskToRun, Run,
         door::{self, Leads, Opened},
-        stand_in,
+        shell, stand_in,
     },
     log_error,
     private::{bring_folder_to_disk, bring_to_disk},
+    processes::Environment,
     search_path,
     words::say,
 };
@@ -326,6 +327,13 @@ impl Desk {
 
     fn runs_of_commands(&self) -> PathBuf {
         self.home().0.join(FOR_ONE_RUN)
+    }
+
+    pub fn shell_for_agents(&self, path: Option<&str>) -> Result<Environment, String> {
+        let _one = self.0.commands.laying.lock().unwrap();
+        let laid_out =
+            shell::without_a_persons_setup(&self.home().shell(), &shell::a_persons_own(), path);
+        laid_out.map_err(|error| format!("couldn't get a shell ready: {error}"))
     }
 
     fn stand_ins(&self) -> PathBuf {

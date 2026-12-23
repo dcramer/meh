@@ -23,7 +23,7 @@ use crate::{
     commands::{AskToRun, Run},
     habitat::sandbox::Asked,
     ports::takes_connections,
-    processes,
+    processes::{self, Environment},
     rpc::RpcError,
     tools::definitions::INSTRUCTIONS,
     words::say,
@@ -107,6 +107,9 @@ pub trait SessionSetup: HostCall {
     }
     fn commands_in(&self, _path: &str) -> Option<PathBuf> {
         None
+    }
+    fn shell(&self, _path: Option<&str>) -> Result<Environment, String> {
+        Ok(Environment::new())
     }
     fn adapter(&self, of: Harness, _keeps_in: PathBuf) -> Work<Result<AdapterSpec, String>> {
         let why = format!("{} comes with no extension", of.name());
