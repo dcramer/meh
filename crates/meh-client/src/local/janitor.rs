@@ -8,6 +8,7 @@ use std::{
 
 const EVERY: Duration = Duration::from_secs(60);
 const GIVES_BACK_EVERY: Duration = Duration::from_secs(10 * 60);
+const GIVES_MORE_BACK_AFTER: Duration = Duration::from_secs(5);
 const PAGES_AT_ONCE: u32 = 500;
 const ROUNDS_PER_LIMIT: u64 = 16;
 const USUAL_BYTES: u64 = 200_000_000;
@@ -86,7 +87,7 @@ pub struct Janitor {
     limits: &'static [Limit],
     most: u64,
     held: u64,
-    began: HashMap<Chore, Instant>,
+    due: HashMap<Chore, Instant>,
 }
 
 impl Janitor {
@@ -96,7 +97,7 @@ impl Janitor {
             limits,
             most: USUAL_BYTES,
             held: 0,
-            began: Chore::ALL.map(|chore| (chore, now)).into(),
+            due: Chore::ALL.map(|chore| (chore, now + chore.every())).into(),
         }
     }
 
@@ -106,17 +107,19 @@ impl Janitor {
 
     pub fn keeps_within(&mut self, most: u64) {
         if most < std::mem::replace(&mut self.most, most) {
-            self.began.clear();
+            self.due.clear();
         }
     }
 
     pub fn goes_round(&mut self, db: &mut Connection) -> Result<()> {
         let is_too_much = holds(db)? > self.most.max(self.held) + self.most / ROUNDS_PER_LIMIT;
         for chore in Chore::ALL {
-            let began = self.began.get(&chore);
-            let is_due = began.is_none_or(|began| began.elapsed() >= chore.every());
+            let is_due = self
+                .due
+                .get(&chore)
+                .is_none_or(|due| *due <= Instant::now());
             if is_due || is_too_much {
-                self.began.insert(chore, Instant::now());
+                self.due.insert(chore, Instant::now() + chore.every());
                 let done = self.does(chore, db);
                 if done.as_ref().is_err_and(super::database::is_damaged) {
                     return done;
@@ -132,14 +135,16 @@ impl Janitor {
         match chore {
             Chore::KeepWithinLimits => {
                 let tx = db.transaction()?;
+                let most = most_in_items(&tx, self.most)?;
                 for its in self.limits {
-                    let_go(&tx, its.name, share_of(self.limits, its.most, self.most))?;
+                    let_go(&tx, its.name, share_of(self.limits, its.most, most))?;
                 }
                 tx.commit()
             }
             Chore::GiveSpaceBack => {
                 if give_space_back(db)? {
-                    self.began.remove(&chore);
+                    self.due
+                        .insert(chore, Instant::now() + GIVES_MORE_BACK_AFTER);
                 }
                 Ok(())
             }
@@ -151,6 +156,17 @@ fn holds(db: &Connection) -> Result<u64> {
     let ask = |what| db.pragma_query_value(None, what, |row| row.get::<_, i64>(0));
     let pages = ask("page_count")? - ask("freelist_count")?;
     Ok((pages * ask("page_size")?) as u64)
+}
+
+fn most_in_items(db: &Connection, most: u64) -> Result<u64> {
+    let items = db.query_row("SELECT coalesce(sum(bytes), 0) FROM item", [], |row| {
+        row.get::<_, i64>(0)
+    })? as u64;
+    let held = holds(db)?;
+    Ok(match held > most {
+        true => (u128::from(most) * u128::from(items) / u128::from(held)) as u64,
+        false => most,
+    })
 }
 
 fn let_go(db: &Connection, collection: &str, most: u64) -> Result<()> {

@@ -808,18 +808,16 @@ impl Board {
         });
         if let Some(thread) = is_deleted {
             self.drafts.is_deleted(thread);
-        }
-        if is_whole {
-            let threads = &self.index.threads;
-            self.drafts
-                .tidy(|thread| threads.contains_key(&thread), now);
+            self.local.forgets_thread(thread);
         }
         if is_whole || is_deleted.is_some() {
-            let threads = self.index.threads.keys().copied().collect();
+            let threads: BTreeSet<_> = self
+                .index
+                .beneath(|index| index.threads.keys().copied().collect());
             self.queries.only(&threads);
-            match is_deleted {
-                Some(thread) if !is_whole => self.local.forgets_threads(vec![thread]),
-                _ => self.local.threads_are(threads),
+            if is_whole {
+                self.drafts.tidy(|thread| threads.contains(&thread), now);
+                self.local.threads_are(threads);
             }
         }
         self.keeps_index_soon();
@@ -1354,10 +1352,16 @@ impl Drop for Unsure {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::sidebar::tests::Bench;
+    use crate::{
+        local::{collections::ThreadAnswers, pack_json},
+        sidebar::tests::Bench,
+    };
     use base64::{Engine as _, prelude::BASE64_STANDARD};
     use meh_link::{
-        api::{HeldAnswer, threads::PinThread},
+        api::{
+            HeldAnswer,
+            threads::{DeleteThread, PinThread},
+        },
         client::Paired,
         keys::DeviceKey,
         tls::GatewayCertificate,
@@ -1456,6 +1460,24 @@ pub(crate) mod tests {
     fn its_back(board: &mut Board) {
         let index = Box::new(board.index.beneath(|index| index.clone()));
         board.hears(News::All { index });
+    }
+
+    #[tokio::test]
+    async fn a_deleted_threads_copies_stay_until_the_gateway_says_its_gone() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("Fix the race", |_| {});
+        let (mut board, _happened) = board(bench);
+        let key = (Some(thread), "its answer".to_owned());
+        let kept = |board: &Board| board.local().items::<ThreadAnswers>().get(&key).is_some();
+        let answer = pack_json(b"1").unwrap();
+        board.local().items::<ThreadAnswers>().put(&key, answer);
+        board.tell(DeleteThread { thread });
+        assert!(!board.index.threads.contains_key(&thread), "it shows");
+        its_back(&mut board);
+        assert!(!board.index.threads.contains_key(&thread));
+        assert!(kept(&board));
+        board.hears(News::ThreadGone { thread });
+        assert!(!kept(&board));
     }
 
     #[tokio::test]

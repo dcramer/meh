@@ -1563,7 +1563,12 @@ impl Actor {
                 self.tell_drafts();
                 self.set_standing(Standing::Removed(why));
             }
-            Told::Suspended(_) => self.set_standing(Standing::Suspended),
+            Told::Suspended(_) if self.standing == Standing::Suspended => {}
+            Told::Suspended(_) => {
+                self.board.forgets_what_it_knew();
+                self.copies.forget();
+                self.set_standing(Standing::Suspended);
+            }
             Told::TooOld => self.set_standing(Standing::TooOld),
             Told::Moved(paired) => {
                 self.save(&paired);
@@ -1602,6 +1607,7 @@ impl Actor {
             }
             Done::Paired(Ok(paired), id) => {
                 let (paired, key) = *paired;
+                self.board.forgets_what_it_knew();
                 if let Err(error) = key.replace(&key_file(&self.home)) {
                     return self.reply(id, Err(format!("Couldn't keep this phone's key: {error}")));
                 }
@@ -4083,7 +4089,18 @@ mod tests {
         let index = Box::default();
         bench.actor.told(Told::News(News::All { index }));
         bench.heard();
+        let thread = bench.thread(None);
+        let summary = bench.actor.board.index.threads[&thread].summary.clone();
+        let mut copy = meh_client::copies::Copy::starting(summary);
+        copy.events.push(meh_proto::event::Event {
+            seq: 1,
+            at_ms: 1,
+            kind: meh_proto::event::EventKind::note("For its eyes only".to_owned()),
+        });
+        bench.actor.copies.keep(thread, copy);
+        assert!(bench.actor.copies.open(thread).0.is_some());
         bench.actor.told(Told::Suspended("it's suspended".into()));
+        assert!(bench.actor.copies.open(thread).0.is_none());
         let heard = bench.heard();
         let said = heard.iter().find(|said| said["heard"] == "standing");
         let said = said.expect("how it stands");

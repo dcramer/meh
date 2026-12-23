@@ -168,7 +168,7 @@ fn what_doesnt_fit_changes_nothing_and_is_asked_for_whole() {
         assert_eq!(talks.read(thread(1)), Some(whole.clone()), "{spans:?}");
         assert!(talks.lacks(thread(1)), "{spans:?}");
     }
-    talks.replace_if_newer(thread(1), 9, talk("Whole", &[(1, 9)]));
+    talks.replace(thread(1), 9, talk("Whole", &[(1, 9)]));
     assert_eq!(talks.read(thread(1)), Some(talk("Whole", &[(1, 9)])));
     assert!(!talks.lacks(thread(1)));
 }
@@ -178,9 +178,15 @@ fn a_window_thats_behind_doesnt_turn_a_log_back() {
     let talks = LocalStore::memory().log::<Talks>();
     talks.replace(thread(1), 10, talk("New", &[(5, 10)]));
     talks.join(thread(1), 8, titled("Old"), lines(&[(1, 4)]));
-    talks.replace_if_newer(thread(1), 8, talk("Old", &[(1, 8)]));
+    talks.replace(thread(1), 8, talk("Old", &[(1, 8)]));
+    talks.replace(thread(1), 10, talk("Begins later", &[(7, 10)]));
     let whole = talk("New", &[(1, 4), (5, 10)]);
     assert_eq!(talks.read(thread(1)), Some(whole));
+    talks.join(thread(1), 12, titled("Has a gap"), lines(&[(12, 12)]));
+    assert!(talks.lacks(thread(1)));
+    talks.replace(thread(1), 10, talk("Mended", &[(1, 10)]));
+    let mended = talk("Mended", &[(1, 10)]);
+    assert_eq!(talks.read(thread(1)), Some(mended));
 }
 
 #[test]
@@ -195,8 +201,15 @@ fn another_apps_log_stays_another_apps_until_its_whole_again() {
     talks.join(thread(1), 6, titled(""), lines(&[(1, 2)]));
     assert!(!talks.read(thread(1)).unwrap().is_from_this_app);
     assert_eq!(talks.cursors(), BTreeMap::new());
-    talks.replace(thread(1), 6, talk("", &[(1, 6)]));
-    assert!(talks.read(thread(1)).unwrap().is_from_this_app);
+    talks.replace(thread(1), 6, talk("", &[(4, 6)]));
+    let fresh = talks.read(thread(1)).unwrap();
+    assert!(fresh.is_from_this_app, "though it's no newer");
+    let older = Logged {
+        is_from_this_app: false,
+        ..talk("", &[(1, 7)])
+    };
+    talks.replace(thread(1), 7, older);
+    assert_eq!(talks.read(thread(1)), Some(fresh));
 }
 
 #[test]
@@ -208,7 +221,7 @@ fn a_thread_takes_all_that_goes_with_it_along() {
         talks.replace(thread(id), 1, talk("", &[(1, 1)]));
     }
     store.items::<Icons>().put(&"red".into(), vec![1]);
-    store.forgets_threads(vec![thread(1)]);
+    store.forgets_thread(thread(1));
     store.threads_are([thread(3)].into());
     let left = [1, 2, 3].map(|id| {
         let has = talks.read(thread(id)).is_some();
@@ -223,13 +236,53 @@ fn a_thread_takes_all_that_goes_with_it_along() {
 }
 
 #[test]
+fn a_window_that_closes_late_doesnt_bring_a_deleted_thread_back() {
+    let store = LocalStore::memory();
+    let (pictures, talks) = (store.items::<Pictures>(), store.log::<Talks>());
+    let picture = (thread(1), blob(1));
+    let comes = || {
+        talks.replace(thread(1), 1, talk("", &[(1, 1)]));
+        pictures.put(&picture, vec![1]);
+        (
+            talks.read(thread(1)).is_some(),
+            pictures.get(&picture).is_some(),
+        )
+    };
+    assert_eq!(comes(), (true, true));
+    store.forgets_thread(thread(1));
+    assert_eq!(comes(), (false, false));
+    store.threads_are([thread(1)].into());
+    assert_eq!(comes(), (true, true), "the gateway has it after all");
+}
+
+#[test]
+fn many_small_items_dont_take_more_than_the_limit_either() {
+    let place = Place::new();
+    let store = place.open();
+    let pictures = store.items::<Pictures>();
+    for id in 0..4000 {
+        pictures.put(&(thread(id), blob(1)), vec![1; 10]);
+    }
+    store.set_most(300_000);
+    store.waits();
+    let pages = "SELECT (SELECT page_count FROM pragma_page_count)
+                      - (SELECT freelist_count FROM pragma_freelist_count)";
+    let held = store
+        .db
+        .reads(|db| db.query_row(pages, [], |row| row.get::<_, i64>(0)))
+        .unwrap()
+        * 4096;
+    assert!((100_000..330_000).contains(&held), "{held} bytes");
+}
+
+#[test]
 fn the_janitor_keeps_each_collection_within_its_own_share() {
     let place = Place::new();
     let store = place.open();
     let (icons, pictures) = (store.items::<Icons>(), store.items::<Pictures>());
     for id in 1..=4_u8 {
         icons.put(&id.to_string(), vec![0; 400]);
-        pictures.put(&(thread(id.into()), blob(1)), vec![0; 4000]);
+        pictures.put(&(thread(id.into()), blob(1)), vec![0; 400_000]);
     }
     icons.put(&"large".into(), vec![0; 5000]);
     store.writes(store.generation(), |db| {
@@ -238,7 +291,7 @@ fn the_janitor_keeps_each_collection_within_its_own_share() {
              UPDATE item SET used_ms = 100 WHERE collection = 'icons' AND name IN ('1', 'large')",
         )
     });
-    store.set_most(20_000);
+    store.set_most(2_000_000);
     store.waits();
     let names = |collection: &str| -> Vec<String> {
         store.db.reads(|db| {
@@ -249,7 +302,7 @@ fn the_janitor_keeps_each_collection_within_its_own_share() {
         })
     };
     assert_eq!(names("icons"), ["1", "4"], "the last used ones that fit");
-    assert_eq!(names("pictures").len(), 2, "9,000 is their share");
+    assert_eq!(names("pictures").len(), 2, "999,000 is their share");
 }
 
 #[test]

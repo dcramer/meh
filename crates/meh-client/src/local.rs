@@ -209,12 +209,18 @@ enum Job {
     Flush(Sender<()>),
 }
 
+#[derive(Default)]
+struct Threads {
+    lacking: BTreeSet<ThreadId>,
+    deleted: BTreeSet<ThreadId>,
+}
+
 #[derive(Clone)]
 pub struct LocalStore {
     db: Arc<Database>,
     generation: Arc<AtomicU64>,
     clearing: Arc<AtomicUsize>,
-    lacking: Arc<Mutex<BTreeSet<ThreadId>>>,
+    threads: Arc<Mutex<Threads>>,
     writer: Writes,
 }
 
@@ -257,7 +263,7 @@ impl LocalStore {
             db: writer.db.clone(),
             generation: writer.generation.clone(),
             clearing: writer.clearing.clone(),
-            lacking: Arc::default(),
+            threads: Arc::default(),
             writer: starts(writer),
         }
     }
@@ -293,15 +299,17 @@ impl LocalStore {
         self.sends(Job::Most(bytes));
     }
 
-    pub fn forgets_threads(&self, threads: Vec<ThreadId>) {
+    pub fn forgets_thread(&self, thread: ThreadId) {
+        self.threads().deleted.insert(thread);
         self.writes(self.generation(), move |tx| {
-            threads
-                .into_iter()
-                .try_for_each(|thread| janitor::forgets_thread(tx, &thread.to_string()))
+            janitor::forgets_thread(tx, &thread.to_string())
         });
     }
 
     pub fn threads_are(&self, threads: BTreeSet<ThreadId>) {
+        self.threads()
+            .deleted
+            .retain(|thread| !threads.contains(thread));
         self.writes(self.generation(), move |tx| {
             janitor::drop_deleted_threads(tx, &threads)
         });
@@ -311,7 +319,7 @@ impl LocalStore {
         self.db.is_to_be_cleared();
         self.generation.fetch_add(1, Ordering::AcqRel);
         self.clearing.fetch_add(1, Ordering::AcqRel);
-        self.lacking().clear();
+        *self.threads() = Threads::default();
         self.sends(Job::Clear);
     }
 
@@ -333,19 +341,17 @@ impl LocalStore {
 
     #[cfg(test)]
     pub fn waits(&self) {
-        for _ in 0..2 {
-            let (done, flushed) = channel();
-            self.sends(Job::Flush(done));
-            flushed.recv().unwrap();
-        }
+        let (done, flushed) = channel();
+        self.sends(Job::Flush(done));
+        flushed.recv().unwrap();
     }
 
     fn generation(&self) -> u64 {
         self.generation.load(Ordering::Acquire)
     }
 
-    fn lacking(&self) -> MutexGuard<'_, BTreeSet<ThreadId>> {
-        self.lacking.lock().unwrap_or_else(PoisonError::into_inner)
+    fn threads(&self) -> MutexGuard<'_, Threads> {
+        self.threads.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn writes(
@@ -354,6 +360,19 @@ impl LocalStore {
         write: impl FnOnce(&Connection) -> Result<()> + Send + 'static,
     ) {
         self.sends(Job::Write(generation, Box::new(write)));
+    }
+
+    fn writes_in(
+        &self,
+        generation: u64,
+        thread: Option<ThreadId>,
+        write: impl FnOnce(&Connection) -> Result<()> + Send + 'static,
+    ) {
+        let store = self.clone();
+        self.writes(generation, move |tx| {
+            let is_deleted = thread.is_some_and(|it| store.threads().deleted.contains(&it));
+            if is_deleted { Ok(()) } else { write(tx) }
+        });
     }
 
     fn reads<T>(
@@ -399,7 +418,8 @@ impl<C: Collection> Items<C> {
 
     pub fn put(&self, key: &C::Key, item: C::Item) {
         let at = At::of::<C>(key);
-        self.store.writes(self.generation, move |tx| {
+        let thread = key.thread();
+        self.store.writes_in(self.generation, thread, move |tx| {
             let Some(body) = item.write() else {
                 return Ok(());
             };
@@ -459,11 +479,11 @@ impl Writer {
             }
         }
         self.saves(writes);
+        let kept = self.db.writes(|db| self.janitor.goes_round(db));
+        self.looks_at("clean up the local store", kept);
         for done in flushed {
             let _ = done.send(());
         }
-        let kept = self.db.writes(|db| self.janitor.goes_round(db));
-        self.looks_at("clean up the local store", kept);
     }
 
     fn saves(&self, writes: Vec<(u64, Write)>) {

@@ -21,7 +21,7 @@ use meh_proto::{
     thread::{ApplyError, Summary},
 };
 use std::{
-    collections::{BTreeMap, HashMap, VecDeque},
+    collections::{HashMap, VecDeque},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
@@ -207,27 +207,35 @@ impl Saves {
     }
 
     pub fn fills_what_lacks(&self, copy: &Copy) {
-        if self.log.lacks(self.thread) && !copy.events.is_empty() {
-            let whole = copy.clone().into();
-            self.log.replace_if_newer(self.thread, copy.seq(), whole);
+        if self.log.lacks(self.thread) {
+            self.starts_over(copy);
         }
     }
 
+    pub fn are_past(&self) -> bool {
+        self.log.is_past()
+    }
+
     pub fn closes(self, copy: Option<Copy>) {
-        let copy = copy.filter(|copy| !copy.events.is_empty());
-        let seq = copy.as_ref().map(Copy::goes_on_from);
-        if let Some(copy) = copy {
-            self.log
-                .replace_if_newer(self.thread, copy.seq(), copy.into());
+        if let Some(copy) = copy.filter(|copy| !copy.events.is_empty()) {
+            self.log.replace(self.thread, copy.seq(), copy.into());
         }
-        self.copies.closes(self.thread, seq);
+    }
+}
+
+impl Drop for Saves {
+    fn drop(&mut self) {
+        let open = &mut self.copies.lock().open;
+        if let Some(at) = open.iter().position(|open| *open == self.thread) {
+            open.remove(at);
+        }
     }
 }
 
 struct Kept {
     local: LocalStore,
     early: usize,
-    cursors: BTreeMap<ThreadId, u64>,
+    round: u64,
     open: Vec<ThreadId>,
     asked: HashMap<ThreadId, u64>,
     next: VecDeque<ThreadId>,
@@ -248,13 +256,17 @@ impl Copies {
 
     pub fn moves_to(&self, local: &LocalStore) {
         let mut kept = self.lock();
-        let (early, asking) = (kept.early, kept.asking);
-        *kept = Kept::on(local, early);
-        kept.asking = asking;
+        kept.local = local.clone();
+        kept.leaves();
     }
 
     fn lock(&self) -> MutexGuard<'_, Kept> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    #[cfg(test)]
+    pub fn is_cleared(&self) {
+        self.local().clear();
     }
 
     fn local(&self) -> LocalStore {
@@ -271,16 +283,6 @@ impl Copies {
             copies: self.clone(),
         };
         (copy, saves)
-    }
-
-    fn closes(&self, thread: ThreadId, seq: Option<u64>) {
-        let mut kept = self.lock();
-        if let Some(at) = kept.open.iter().position(|open| *open == thread) {
-            kept.open.remove(at);
-        }
-        if let Some(seq) = seq {
-            kept.cursors.insert(thread, seq);
-        }
     }
 
     pub fn keep(&self, thread: ThreadId, copy: Copy) {
@@ -326,10 +328,7 @@ impl Copies {
     }
 
     pub fn forget(&self) {
-        let mut kept = self.lock();
-        kept.cursors.clear();
-        kept.asked.clear();
-        kept.next.clear();
+        self.lock().leaves();
     }
 
     pub fn is_back(&self) {
@@ -337,18 +336,18 @@ impl Copies {
     }
 
     pub fn keep_up(&self, link: &Link, index: &Index) {
-        let more = {
+        let (more, round) = {
             let mut kept = self.lock();
             kept.drop_deleted(index);
             kept.next = kept.wanted(index).into();
             let more = AT_ONCE.min(kept.next.len()).saturating_sub(kept.asking);
             kept.asking += more;
-            more
+            (more, kept.round)
         };
         for _ in 0..more {
             let (copies, asks) = (self.clone(), link.clone());
             link.spawn(async move {
-                while let Some((thread, log)) = copies.next() {
+                while let Some((thread, log)) = copies.next(round) {
                     copies.bring(&asks, thread, log).await;
                 }
             });
@@ -370,8 +369,11 @@ impl Copies {
         }
     }
 
-    fn next(&self) -> Option<(ThreadId, LogOf<Conversations>)> {
+    fn next(&self, round: u64) -> Option<(ThreadId, LogOf<Conversations>)> {
         let mut kept = self.lock();
+        if kept.round != round {
+            return None;
+        }
         let next = kept.next.pop_front();
         if next.is_none() {
             kept.asking -= 1;
@@ -380,12 +382,8 @@ impl Copies {
     }
 
     fn came(&self, thread: ThreadId, log: &LogOf<Conversations>, copy: Copy) {
-        let seq = copy.seq();
-        let mut kept = self.lock();
-        let is_newer = kept.cursors.get(&thread) < Some(&seq);
-        if is_newer && !kept.open.contains(&thread) && !copy.events.is_empty() && log.is_current() {
-            kept.cursors.insert(thread, seq);
-            log.replace_if_newer(thread, seq, copy.into());
+        if !copy.events.is_empty() {
+            log.replace(thread, copy.seq(), copy.into());
         }
     }
 }
@@ -401,7 +399,7 @@ impl Kept {
         Self {
             local: local.clone(),
             early,
-            cursors: local.log::<Conversations>().cursors(),
+            round: 0,
             open: vec![],
             asked: HashMap::new(),
             next: VecDeque::new(),
@@ -409,10 +407,16 @@ impl Kept {
         }
     }
 
+    fn leaves(&mut self) {
+        self.round += 1;
+        self.asking = 0;
+        self.asked.clear();
+        self.next.clear();
+    }
+
     fn drop_deleted(&mut self, index: &Index) {
-        let is_there = |thread: &ThreadId| index.threads.contains_key(thread);
-        self.cursors.retain(|thread, _| is_there(thread));
-        self.asked.retain(|thread, _| is_there(thread));
+        self.asked
+            .retain(|thread, _| index.threads.contains_key(thread));
     }
 
     fn wanted(&mut self, index: &Index) -> Vec<ThreadId> {
@@ -428,14 +432,17 @@ impl Kept {
             .collect();
         threads.sort_by_key(|(_, listed)| std::cmp::Reverse(likely(listed)));
         threads.truncate(self.early);
-        threads.retain(|(thread, listed)| self.is_behind(**thread, listed));
+        let cursors = self.local.log::<Conversations>().cursors();
+        threads.retain(|(thread, listed)| {
+            self.is_behind(**thread, cursors.get(thread).copied(), listed)
+        });
         for (thread, listed) in &threads {
             self.asked.insert(**thread, listed.summary.seq);
         }
         threads.into_iter().map(|(thread, _)| *thread).collect()
     }
 
-    fn is_behind(&self, thread: ThreadId, now: &Listed) -> bool {
+    fn is_behind(&self, thread: ThreadId, cursor: Option<u64>, now: &Listed) -> bool {
         let is_waiting = self.next.contains(&thread);
         let was_asked = self
             .asked
@@ -444,9 +451,7 @@ impl Kept {
         if self.open.contains(&thread) || (was_asked && !is_waiting) {
             return false;
         }
-        self.cursors
-            .get(&thread)
-            .is_none_or(|seq| *seq < now.summary.seq && !now.status.works())
+        cursor.is_none_or(|seq| seq < now.summary.seq && !now.status.works())
     }
 }
 
@@ -461,6 +466,7 @@ mod tests {
         outline::Skipped,
     };
     use meh_testing::Pretend as _;
+    use std::collections::BTreeSet;
 
     fn note(seq: u64) -> Event {
         let text = seq.to_string();
@@ -553,10 +559,6 @@ mod tests {
         Kept::on(&LocalStore::memory(), early)
     }
 
-    fn known(all: &[(u64, u64)]) -> BTreeMap<ThreadId, u64> {
-        all.iter().map(|&(id, seq)| (thread(id), seq)).collect()
-    }
-
     #[test]
     fn a_pinned_thread_comes_first_and_an_archived_or_unreachable_one_never() {
         let mut kept = kept(5);
@@ -595,14 +597,17 @@ mod tests {
         let index = threads(&[(1, 5, false), (2, 5, false), (3, 5, true)]);
         assert_eq!(kept.wanted(&index), [thread(3), thread(2)]);
         assert_eq!(kept.wanted(&index), [], "asked already");
-        kept.cursors = known(&[(2, 5), (3, 5)]);
+        let log = kept.local.log::<Conversations>();
+        for id in [2, 3] {
+            log.replace(thread(id), 5, talk(1..=5).into());
+        }
         let went_on = threads(&[(2, 9, false), (3, 9, true)]);
         assert_eq!(kept.wanted(&went_on), [thread(2)], "not while it works");
         kept.open = vec![thread(3)];
         let at_rest = threads(&[(2, 9, false), (3, 12, false)]);
         assert_eq!(kept.wanted(&at_rest), [], "the open one follows by itself");
         kept.drop_deleted(&threads(&[(2, 9, false)]));
-        assert_eq!(kept.cursors, known(&[(2, 5)]));
+        assert!(kept.asked.keys().eq([&thread(2)]));
     }
 
     fn talk(seqs: std::ops::RangeInclusive<u64>) -> Copy {
@@ -611,7 +616,7 @@ mod tests {
     }
 
     #[test]
-    fn a_copy_that_came_late_doesnt_replace_a_newer_or_open_one() {
+    fn a_copy_that_came_late_doesnt_replace_a_newer_one() {
         let copies = Copies::default();
         let came = |seq| {
             let log = copies.local().log();
@@ -628,7 +633,53 @@ mod tests {
         let (copy, saves) = copies.open(thread(1));
         came(12);
         saves.closes(copy);
-        assert_eq!(now(), Some(9));
+        assert_eq!(now(), Some(12));
+    }
+
+    #[test]
+    fn what_the_janitor_let_go_is_fetched_again_once_the_gateway_is_back() {
+        let copies = Copies::default();
+        copies.keep(thread(1), talk(1..=5));
+        let index = threads(&[(1, 5, false)]);
+        assert_eq!(copies.lock().wanted(&index), []);
+        copies.local().threads_are(BTreeSet::new());
+        copies.is_back();
+        assert_eq!(copies.lock().wanted(&index), [thread(1)]);
+    }
+
+    #[test]
+    fn a_window_that_closed_isnt_open_anymore_however_it_closed() {
+        let copies = Copies::default();
+        let index = threads(&[(1, 5, false)]);
+        let two = [copies.open(thread(1)).1, copies.open(thread(1)).1];
+        for saves in two {
+            assert_eq!(copies.lock().wanted(&index), []);
+            drop(saves);
+        }
+        assert_eq!(copies.lock().wanted(&index), [thread(1)]);
+    }
+
+    #[test]
+    fn whoever_asks_a_gateway_never_gets_the_next_ones_threads() {
+        let copies = Copies::default();
+        let begins = || {
+            let mut kept = copies.lock();
+            kept.asking += 1;
+            kept.next = [thread(1), thread(2)].into();
+            kept.round
+        };
+        let before = begins();
+        assert!(copies.next(before).is_some());
+        for leaves in [Copies::forget, |its: &Copies| {
+            its.moves_to(&LocalStore::memory());
+        }] {
+            let before = begins();
+            leaves(&copies);
+            let now = begins();
+            assert!(copies.next(before).is_none());
+            assert_eq!(copies.lock().asking, 1, "it doesn't count anymore");
+            assert!(copies.next(now).is_some());
+        }
     }
 
     #[test]
@@ -646,7 +697,8 @@ mod tests {
         local.waits();
 
         let again = Copies::on(&LocalStore::open(&folder));
-        assert_eq!(again.lock().cursors, known(&[(1, 6)]));
+        let cursors = again.local().log::<Conversations>().cursors();
+        assert_eq!(cursors, [(thread(1), 6)].into());
         assert_eq!(again.open(thread(1)).0, Some(copy));
     }
 
@@ -684,7 +736,7 @@ mod tests {
         let (_, saves) = copies.open(thread(1));
         let mut copy = talk(1..=3);
         saves.starts_over(&copy);
-        copies.local().forgets_threads(vec![thread(1)]);
+        copies.local().threads_are(BTreeSet::new());
         copy.add(note(4)).unwrap();
         saves.adds(&copy, vec![note(4)]);
         assert_eq!(copies.open(thread(1)).0, None);

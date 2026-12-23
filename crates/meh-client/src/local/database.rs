@@ -32,8 +32,8 @@ const TABLES: &str = "
         first INTEGER NOT NULL,
         last INTEGER NOT NULL,
         body BLOB NOT NULL,
-        PRIMARY KEY (item, first)
-    ) STRICT, WITHOUT ROWID;
+        UNIQUE (item, first)
+    ) STRICT;
 ";
 
 pub struct Database {

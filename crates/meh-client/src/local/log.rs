@@ -30,6 +30,7 @@ pub struct LogOf<L> {
 struct Held {
     id: i64,
     cursor: u64,
+    is_from_this_app: bool,
 }
 
 fn at<L: Log>(thread: ThreadId) -> At {
@@ -50,15 +51,45 @@ fn app_of(is_from_this_app: bool) -> &'static str {
 impl At {
     fn held(&self, db: &Connection) -> Result<Option<Held>> {
         let mut held = db.prepare_cached(
-            "SELECT id, cursor FROM item WHERE collection = ?1 AND thread = ?2 AND name = ?3",
+            "SELECT id, cursor, app FROM item WHERE collection = ?1 AND thread = ?2 AND name = ?3",
         )?;
         held.query_row(params![self.collection, self.thread, self.name], |row| {
             Ok(Held {
                 id: row.get(0)?,
                 cursor: row.get::<_, i64>(1)? as u64,
+                is_from_this_app: row.get::<_, String>(2)? == VERSION,
             })
         })
         .optional()
+    }
+}
+
+impl Held {
+    fn begins_at(&self, db: &Connection) -> Result<Option<u64>> {
+        db.prepare_cached("SELECT min(first) FROM entry WHERE item = ?1")?
+            .query_row([self.id], |row| row.get::<_, Option<i64>>(0))
+            .map(|first| first.map(|first| first as u64))
+    }
+
+    fn is_better<L: Log>(
+        &self,
+        db: &Connection,
+        cursor: u64,
+        its: &Logged<L::Head, L::Entry>,
+        lacks: bool,
+    ) -> Result<bool> {
+        if !self.is_from_this_app {
+            return Ok(false);
+        }
+        if !its.is_from_this_app || self.cursor != cursor {
+            return Ok(!its.is_from_this_app || self.cursor > cursor);
+        }
+        let begins = its.entries.first().map(|entry| L::span(entry).0);
+        let held = self.begins_at(db)?;
+        Ok(match lacks {
+            true => held < begins,
+            false => held <= begins,
+        })
     }
 }
 
@@ -87,7 +118,13 @@ fn replace<L: Log>(
     at: &At,
     cursor: u64,
     its: &Logged<L::Head, L::Entry>,
+    lacks: bool,
 ) -> Result<bool> {
+    if let Some(held) = at.held(db)?
+        && held.is_better::<L>(db, cursor, its, lacks)?
+    {
+        return Ok(true);
+    }
     let Some((head, entries)) = its.head.write().zip(packed::<L>(&its.entries)) else {
         return Ok(false);
     };
@@ -234,48 +271,41 @@ impl<L: Log> LogOf<L> {
             .collect()
     }
 
-    pub fn is_current(&self) -> bool {
-        self.generation == self.store.generation()
+    pub fn is_past(&self) -> bool {
+        self.generation != self.store.generation()
     }
 
     pub fn lacks(&self, thread: ThreadId) -> bool {
-        self.store.lacking().contains(&thread)
+        self.store.threads().lacking.contains(&thread)
     }
 
     fn does(
         &self,
         thread: ThreadId,
-        does: impl FnOnce(&Connection) -> Result<bool> + Send + 'static,
+        does: impl FnOnce(&Connection, bool) -> Result<bool> + Send + 'static,
     ) {
-        let lacking = self.store.clone();
-        self.store.writes(self.generation, move |db| {
-            let done = does(db);
-            match matches!(done, Ok(true)) {
-                true => lacking.lacking().remove(&thread),
-                false => lacking.lacking().insert(thread),
-            };
-            done.map(|_| ())
-        });
+        let store = self.store.clone();
+        self.store
+            .writes_in(self.generation, Some(thread), move |db| {
+                let lacks = store.threads().lacking.contains(&thread);
+                let done = does(db, lacks);
+                let lacking = &mut store.threads().lacking;
+                match matches!(done, Ok(true)) {
+                    true => lacking.remove(&thread),
+                    false => lacking.insert(thread),
+                };
+                done.map(|_| ())
+            });
     }
 
     pub fn replace(&self, thread: ThreadId, cursor: u64, its: Logged<L::Head, L::Entry>) {
-        self.does(thread, move |db| {
-            replace::<L>(db, &at::<L>(thread), cursor, &its)
-        });
-    }
-
-    pub fn replace_if_newer(&self, thread: ThreadId, cursor: u64, its: Logged<L::Head, L::Entry>) {
-        self.does(thread, move |db| {
-            let at = at::<L>(thread);
-            match at.held(db)? {
-                Some(held) if held.cursor >= cursor => Ok(true),
-                _ => replace::<L>(db, &at, cursor, &its),
-            }
+        self.does(thread, move |db, lacks| {
+            replace::<L>(db, &at::<L>(thread), cursor, &its, lacks)
         });
     }
 
     pub fn join(&self, thread: ThreadId, cursor: u64, head: L::Head, entries: Vec<L::Entry>) {
-        self.does(thread, move |db| {
+        self.does(thread, move |db, _| {
             join::<L>(db, &at::<L>(thread), cursor, &head, &entries)
         });
     }

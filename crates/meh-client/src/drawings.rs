@@ -61,7 +61,9 @@ impl Drawings {
         sum: &str,
         png: Option<Vec<u8>>,
     ) -> Option<Pictures> {
-        self.coming.remove(sum);
+        if !self.coming.remove(sum) {
+            return None;
+        }
         if let Some(png) = png {
             let shared: Arc<[u8]> = png.as_slice().into();
             self.kept
@@ -128,6 +130,13 @@ mod tests {
         assert_eq!(again.follow(&second), from_disk);
         assert_eq!(again.all(), drawings.all());
         assert!(again.follow(&BTreeMap::new()).changed);
+
+        let sum = sum_of(b"late");
+        let mut elsewhere = Drawings::on(LocalStore::memory());
+        let late = elsewhere.came(&BTreeMap::new(), &sum, Some(b"late".to_vec()));
+        assert_eq!(late, None);
+        let kept = elsewhere.kept.items::<collections::Drawings>();
+        assert_eq!(kept.get(&sum), None, "another gateway was asked for it");
         assert!(again.all().is_empty());
     }
 

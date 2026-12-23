@@ -453,6 +453,29 @@ async fn a_turn_that_runs_is_still_here_when_the_app_starts_again_without_a_gate
     );
 }
 
+#[tokio::test]
+async fn an_open_thread_is_saved_again_once_its_own_gateway_lets_the_device_back_in() {
+    let mut threads = Threads::new();
+    let thread = threads.thread("a", |_| {});
+    let mut bench = bench(threads);
+    bench.ready();
+    bench.lists(thread, |summary| summary.seq = 5);
+    bench.shows(thread, vec![skips(1, 5)]);
+    let kept = |bench: &Bench| bench.page.copies.open(thread).0.map(|copy| copy.seq());
+    assert_eq!(kept(&bench), Some(5));
+    bench.page.copies.is_cleared();
+    assert_eq!(kept(&bench), None);
+
+    let own = bench.board.link.take();
+    let mock = Mock::new(Scenario::Typical, Pacing::Instant);
+    bench.board.link = Some(mock.link(Handle::current()));
+    bench.comes(What::News(ThreadNews::CaughtUp));
+    assert_eq!(kept(&bench), None, "that's another gateway's");
+    bench.board.link = own;
+    bench.comes(What::News(ThreadNews::CaughtUp));
+    assert_eq!(kept(&bench), Some(5));
+}
+
 #[tokio::test(start_paused = true)]
 async fn older_messages_that_didnt_come_are_asked_for_again_until_they_do() {
     let mut threads = Threads::new();

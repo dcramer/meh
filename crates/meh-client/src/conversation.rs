@@ -998,7 +998,12 @@ impl<V: View> Conversation<V> {
             return;
         }
         match what {
-            What::News(news) => self.news(news),
+            What::News(news) => {
+                if matches!(news, ThreadNews::CaughtUp) {
+                    self.saves_again(board);
+                }
+                self.news(news);
+            }
             What::Older(page) => self.take_older(*page),
             What::Step(seq, step) => {
                 let step = step.as_ref();
@@ -1108,6 +1113,18 @@ impl<V: View> Conversation<V> {
     fn saves(&self, does: impl FnOnce(&Saves, &Copy)) {
         if let Some(saves) = &self.saves {
             self.read(|copy| does(saves, copy));
+        }
+    }
+
+    fn saves_again(&mut self, board: &Board) {
+        let (Some(link), Some(thread)) = (self.link(), self.thread()) else {
+            return;
+        };
+        let gateway = |link: &Link| link.paired().gateway;
+        let is_same = board.link.as_ref().map(gateway) == Some(gateway(&link));
+        if is_same && self.saves.as_ref().is_some_and(Saves::are_past) {
+            self.saves = Some(self.copies.open(thread).1);
+            self.saves(Saves::starts_over);
         }
     }
 

@@ -423,6 +423,7 @@ impl Hub {
         wsl: Option<wsl::InWsl>,
         cx: &mut Context<Self>,
     ) -> std::io::Result<()> {
+        self.board.forgets_what_it_knew();
         let key = self.folder.keep_key(&key)?;
         (self.device, self.key) = (paired.device, key);
         self.prefs.device = Some(self.device);
