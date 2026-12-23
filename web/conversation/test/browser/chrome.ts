@@ -19,7 +19,7 @@ type Reply = { result: any } | { error: { message: string } };
 export class Tab {
   #socket: WebSocket;
   #next = 1;
-  #waiting = new Map<number, (reply: Reply) => void>();
+  #waiting = new Map<number, { answer: (reply: Reply) => void; sessionId?: string }>();
   #closed: Promise<void>;
   readonly errors: string[] = [];
   readonly requests: string[] = [];
@@ -29,7 +29,7 @@ export class Tab {
     socket.onmessage = ({ data }) => {
       const message = JSON.parse(data);
       if (message.id) {
-        this.#waiting.get(message.id)?.(message);
+        this.#waiting.get(message.id)?.answer(message);
         this.#waiting.delete(message.id);
       } else if (message.method === "Runtime.exceptionThrown") {
         this.errors.push(message.params.exceptionDetails.exception?.description ?? message.params.exceptionDetails.text);
@@ -43,13 +43,21 @@ export class Tab {
         this.#frames.delete(message.sessionId);
       } else if (message.method === "Target.detachedFromTarget") {
         this.#frames.delete(message.params.sessionId);
+        this.#giveUpOn((sessionId) => sessionId === message.params.sessionId, FRAME_IS_GONE);
       }
     };
     this.#closed = new Promise((resolve) => (socket.onclose = () => {
-      for (const answer of this.#waiting.values()) answer({ error: { message: "The tab closed." } });
-      this.#waiting.clear();
+      this.#giveUpOn(() => true, "The tab closed.");
       resolve();
     }));
+  }
+
+  #giveUpOn(isGone: (sessionId?: string) => boolean, message: string) {
+    for (const [id, { answer, sessionId }] of this.#waiting) {
+      if (!isGone(sessionId)) continue;
+      this.#waiting.delete(id);
+      answer({ error: { message } });
+    }
   }
 
   static async open(address: string): Promise<Tab> {
@@ -84,7 +92,7 @@ export class Tab {
   async send(method: string, params: object = {}, sessionId?: string): Promise<any> {
     if (this.#socket.readyState !== WebSocket.OPEN) throw new Error(`${method}: The tab closed.`);
     const id = this.#next++;
-    const reply = new Promise<Reply>((resolve) => this.#waiting.set(id, resolve));
+    const reply = new Promise<Reply>((resolve) => this.#waiting.set(id, { answer: resolve, sessionId }));
     this.#socket.send(JSON.stringify({ id, method, params, sessionId }));
     const got = await soon(reply, () => `${method} never got an answer: ${JSON.stringify(params).slice(0, 400)}`);
     if ("error" in got) throw new Error(`${method}: ${got.error.message}`);
@@ -116,7 +124,7 @@ export class Tab {
   }
 
   untilInFrame<T = any>(code: string): Promise<T> {
-    return until(code, async () => (this.#frames.size ? this.inFrame<T>(code) : (null as T)));
+    return until(code, async () => (this.#frames.size ? this.inFrame<T>(code).catch(unlessItWasReplaced) : null) as T);
   }
 
   #isTouched = false;
@@ -236,6 +244,13 @@ export class Tab {
 
 const keepsTheMacAwakeWith = ({ pid }: ChildProcess) => void spawn("caffeinate", ["-i", "-s", "-w", `${pid}`], { stdio: "ignore" }).unref();
 const letGoOf = (whatOthersMayKeepOpen: Socket) => void whatOthersMayKeepOpen.unref();
+
+const FRAME_IS_GONE = "Session with given id not found.";
+
+function unlessItWasReplaced(error: Error): null {
+  if (!/Session with given id not found|Inspected target navigated or closed/.test(error.message)) throw error;
+  return null;
+}
 
 function unlessTheFrameIsGone(error: Error) {
   if (!/Session with given id not found|The tab closed/.test(error.message)) throw error;

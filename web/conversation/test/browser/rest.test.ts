@@ -17,6 +17,14 @@ test("the page comes to rest though a frame goes elsewhere when it's asked", asy
   assert.equal(await tab.inFrame("return location.search"), "?left");
 });
 
+test("a frame that's taken away leaves no question without an answer", async () => {
+  const { tab } = await host.open("finished");
+  await tab.untilInFrame("return document.readyState === 'complete'");
+  const asked = assert.rejects(tab.inFrame("await new Promise(() => {})"), /Session with given id not found/);
+  await tab.run("document.querySelector('iframe').remove()");
+  await asked;
+});
+
 test("the page comes to rest only once what it asked for is there", async () => {
   const { tab } = await host.open("finished");
   await tab.run(atRest);
