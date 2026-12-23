@@ -211,6 +211,9 @@ struct Shell: View {
             case .devices: show([.devices])
             case .device(let id): show([.devices, .device(id)])
             case .speech: show([.speech])
+            case .about: show([.about])
+            case .credits: show([.about, .credits])
+            case .licenses: show([.about, .credits, .licenses])
             case .settings: break
             default: show([])
             }
@@ -218,7 +221,7 @@ struct Shell: View {
         .onChange(of: navPath.count) { _, count in
             guard count == 0 else { return }
             switch trail.place {
-            case .usage, .profiles, .profile, .devices, .device, .speech: trail.place = .settings
+            case .usage, .profiles, .profile, .devices, .device, .speech, .about, .credits, .licenses: trail.place = .settings
             default: break
             }
         }
@@ -286,7 +289,7 @@ struct Shell: View {
                     )
                 case .newThread:
                     NewThreadScreen { trail.go(to: .thread($0)) }
-                case .settings, .usage, .profiles, .profile, .devices, .device, .speech:
+                case .settings, .usage, .profiles, .profile, .devices, .device, .speech, .about, .credits, .licenses:
                     SettingsScreen { navPath.append($0) }
                 case .notifications:
                     NotificationsScreen { trail.go(to: .thread($0)) }
@@ -320,7 +323,11 @@ struct Shell: View {
                     case .speech:
                         SpeechScreen(back: popNav)
                     case .about:
-                        AboutScreen(back: popNav)
+                        AboutScreen(back: popNav) { navPath.append(SettingsRoute.credits) }
+                    case .credits:
+                        CreditsScreen(back: popNav) { navPath.append(SettingsRoute.licenses) }
+                    case .licenses:
+                        LicensesScreen(back: popNav)
                     }
                 }
                 .nativePushDestination()

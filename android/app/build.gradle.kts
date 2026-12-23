@@ -92,6 +92,10 @@ android {
 
 kotlin { compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 } }
 
+configurations.matching { it.name in listOf("debugRuntimeClasspath", "releaseRuntimeClasspath") }.configureEach {
+    resolutionStrategy.activateDependencyLocking()
+}
+
 tasks.named("preBuild") { dependsOn(phoneResources, conversation) }
 
 dependencies {

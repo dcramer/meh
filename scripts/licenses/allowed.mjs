@@ -18,6 +18,7 @@ export const ALLOWED = [
   'Unicode-3.0',
   'Unlicense',
   'Zlib',
+  'blessing',
 ];
 
 export const TERMS_OF_INSTALLED_PACKAGES = {

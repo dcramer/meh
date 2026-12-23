@@ -35,7 +35,6 @@ ignores:
   - 'crates/mehd/src/gateway/store/from_changes.rs'
   - 'crates/mehd/src/install/{google,sidecar}.rs'
   - 'crates/meh-app/src/{logos,tips}.rs'
-  - 'crates/meh-desktop/src/licenses.rs'
   - 'crates/meh-link/src/api/wire.rs'
   - 'crates/meh-client/src/page_types.rs'
   - 'crates/**/tests.rs'

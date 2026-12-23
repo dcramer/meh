@@ -27,3 +27,4 @@ void meh_phone_hear(const Phone *phone, const float *samples, size_t count, uint
 void meh_phone_write(const char *asked, MehHear hear, void *context);
 void meh_phone_newline(const char *asked, MehHear hear, void *context);
 void meh_phone_list_markers(const char *asked, MehHear hear, void *context);
+void meh_phone_credits(const char *asked, MehHear hear, void *context);

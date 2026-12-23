@@ -3,7 +3,6 @@ pub mod carried;
 pub mod catching_up;
 pub mod claim;
 pub mod installer;
-pub mod licenses;
 pub mod moving;
 pub mod nearby;
 pub mod placement;

@@ -158,3 +158,7 @@ JNIEXPORT jbyteArray JNICALL Java_tools_meh_phone_Native_edit(JNIEnv *env, jobje
 JNIEXPORT jbyteArray JNICALL Java_tools_meh_phone_Native_markers(JNIEnv *env, jobject self, jbyteArray words) {
     return ask(env, words, meh_phone_list_markers);
 }
+
+JNIEXPORT jbyteArray JNICALL Java_tools_meh_phone_Native_credited(JNIEnv *env, jobject self, jbyteArray json) {
+    return ask(env, json, meh_phone_credits);
+}

@@ -12,6 +12,7 @@
     },
     "tools.meh.display": {
       "agent": {
+        "maker": "Google",
         "ways": {
           "subscription": { "name": "Google", "detail": "Free, Plus, Pro or Ultra" },
           "cloud": { "name": "Google Cloud", "detail": "Billed to a project" }

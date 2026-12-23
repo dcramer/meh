@@ -1,3 +1,4 @@
+mod credits;
 mod devices;
 mod folded;
 mod keys;
@@ -273,6 +274,21 @@ pub unsafe extern "C" fn meh_phone_list_markers(
     };
     if let Some(markers) = text(asked).and_then(|asked| list_markers_json(&asked)) {
         caller.tell(markers);
+    }
+}
+
+#[unsafe(no_mangle)]
+#[expect(
+    clippy::missing_safety_doc,
+    reason = "the mobile apps call it, with a function and what that function gets back"
+)]
+pub unsafe extern "C" fn meh_phone_credits(asked: *const c_char, hear: Hear, context: *mut c_void) {
+    let caller = Caller {
+        hear,
+        context: context as usize,
+    };
+    if let Some(said) = text(asked).and_then(|asked| credits::answer(&asked)) {
+        caller.tell(said);
     }
 }
 

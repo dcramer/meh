@@ -119,6 +119,7 @@ struct Root: View {
         .background(look.ink.ignoresSafeArea())
         .background { LockCover(lock: gateway.lock, look: look) }
         .environment(\.look, look)
+        .environment(\.theme, theme)
         .environment(choosing)
         .tint(look.text)
         .preferredColorScheme(theme == .system ? shot?.scheme : look.isDark ? .dark : .light)
@@ -186,6 +187,9 @@ struct Root: View {
         case .settings: trail.place = .settings
         case .devices: trail.place = .devices
         case .speech: trail.place = .speech
+        case .about: trail.place = .about
+        case .credits: trail.place = .credits
+        case .licenses: trail.place = .licenses
         case .device:
             let workers = gateway.devices.filter(\.worker)
             let shown = workers.first { !$0.needs.isEmpty } ?? workers.first
@@ -229,7 +233,9 @@ struct Root: View {
             return false
         case .settings, .devices:
             return (gateway.standing == .online || gateway.devicesAreOld) && placed
-        case .new, .speech, .notifications:
+        case .licenses:
+            return ShotMarks.showsLicenses
+        case .new, .speech, .about, .credits, .notifications:
             return gateway.standing == .online && placed
         }
     }

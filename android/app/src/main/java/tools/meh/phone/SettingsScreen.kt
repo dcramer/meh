@@ -33,6 +33,8 @@ fun SettingsScreen(gateway: Gateway, showSidebar: (() -> Unit)?, initial: String
             "settings" -> listOf(initial)
             "profile" -> listOf("settings", "profiles", initial)
             "device" -> listOf("settings", "devices", initial)
+            "credits" -> listOf("settings", "about", initial)
+            "licenses" -> listOf("settings", "about", "credits", initial)
             else -> listOf("settings", initial)
         }
         mutableStateOf(pages)
@@ -72,7 +74,9 @@ fun SettingsScreen(gateway: Gateway, showSidebar: (() -> Unit)?, initial: String
                 DeviceScreen(gateway, devices.find { it.str("id") == id }, device, ::back, openThread)
             }
             "speech" -> SpeechScreen(gateway, ::back)
-            "about" -> AboutScreen(gateway, ::back)
+            "about" -> AboutScreen(gateway, ::back) { open("credits") }
+            "credits" -> CreditsScreen(gateway.theme, ::back) { open("licenses") }
+            "licenses" -> LicensesScreen(::back)
             else -> Settings(gateway, device, showSidebar, ::open)
         }
     }
@@ -181,7 +185,7 @@ internal fun Setting(
 }
 
 @Composable
-private fun HubRow(icon: String, title: String, value: String = "", open: () -> Unit) {
+internal fun HubRow(icon: String, title: String, value: String = "", open: () -> Unit) {
     val look = LocalLook.current
     Setting(title, leading = { Icon(icon) }, trailing = {
         if (value.isNotEmpty()) Text(value, style = Type.control, color = look.quiet)
@@ -348,31 +352,13 @@ private fun NeedRow(gateway: Gateway, need: JSONObject, isOld: Boolean) {
 }
 
 @Composable
-private fun Fact(label: String, value: String) {
+internal fun Fact(label: String, value: String) {
     val look = LocalLook.current
     Panel {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(label, style = Type.sans(Size.control, FontWeight.Medium), color = look.quiet)
             Spacer(Modifier.weight(1f))
             Text(value, style = Type.control, color = look.text, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-        }
-    }
-}
-
-@Composable
-private fun AboutScreen(gateway: Gateway, back: () -> Unit) {
-    SettingsPage("About meh", back) {
-        SettingsGroup {
-            Fact("Version", "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
-            Fact("Gateway", gateway.name.ifEmpty { "Not paired" })
-        }
-        SettingsGroup {
-            Panel {
-                Text(
-                    "The app keeps no conversations, only its key and where your gateway is.",
-                    style = Type.control, color = LocalLook.current.quiet
-                )
-            }
         }
     }
 }

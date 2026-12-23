@@ -1,6 +1,6 @@
-mod about;
 mod advanced;
 mod connectors;
+mod credits;
 mod devices;
 mod extensions;
 pub use extensions::Take;
@@ -261,7 +261,7 @@ impl Shell {
         let mut content: Vec<_> = tabs.into_iter().collect();
         content.extend(match at {
             At::Settings(Page::General) => self.render_general(window, cx),
-            At::Credits => self.render_credits(cx),
+            At::Credits => self.render_credits(window, cx),
             At::Settings(Page::Profiles) => self.render_profiles(window, cx),
             At::Profile(id) => self.render_profile(id, cx),
             At::KeyModels(key) => self.render_models_page(key, window, cx),

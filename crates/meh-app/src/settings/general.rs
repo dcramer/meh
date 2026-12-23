@@ -3,13 +3,12 @@ mod your_threads;
 use crate::{
     names,
     rows::{Head, Row, section, segment, segments},
-    settings::about,
     shell::{At, Shell},
     ui::{self, Weight, sentence},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_client::words;
+use meh_client::{credits, words};
 use meh_link::{
     api::{
         devices::GetDebugReport,
@@ -282,19 +281,16 @@ impl Shell {
     }
 
     fn render_about(&self, cx: &mut Context<Self>) -> AnyElement {
-        let changes = about::changelog(self.hub.read(cx).channel());
+        let changes = credits::changelog(self.hub.read(cx).channel());
         let changelog = ui::button("changelog", "Changelog", Weight::Plain, cx)
             .on_click(move |_, _, cx| cx.open_url(changes));
         let credits = ui::button("credits", "Credits", Weight::Plain, cx)
             .on_click(cx.listener(|shell, _, window, cx| shell.go(At::Credits, window, cx)));
         let (update, button) = self.app_update(cx);
-        let version =
-            Row::new(format!("meh {}", name_and_commit(VERSION)))
-                .detail(update.unwrap_or_else(|| {
-                    concat!("Open source, ", env!("CARGO_PKG_LICENSE")).to_owned()
-                }))
-                .control(div().flex().gap(px(8.)).child(changelog).child(credits))
-                .show_some(button);
+        let version = Row::new(format!("meh {}", name_and_commit(VERSION)))
+            .detail(update.unwrap_or_else(|| credits::LICENSE.to_owned()))
+            .control(div().flex().gap(px(8.)).child(changelog).child(credits))
+            .show_some(button);
         section("About", [version.render(cx)])
     }
 

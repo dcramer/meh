@@ -1,5 +1,7 @@
 package tools.meh.phone
 
+import org.json.JSONObject
+
 object Native {
     init {
         System.loadLibrary("meh_jni")
@@ -19,6 +21,8 @@ object Native {
     fun newline(json: String) = edit(json.encodeToByteArray())?.decodeToString()
     fun listMarkers(text: String) = markers(text.encodeToByteArray())?.decodeToString()
 
+    fun credits(asked: JSONObject) = JSONObject(checkNotNull(credited(asked.toString().encodeToByteArray())).decodeToString())
+
     external fun raiseFence(phone: Long): Int
     external fun hear(phone: Long, samples: FloatArray, samplesPerSecond: Int)
     private external fun open(home: ByteArray, listener: Listener): Long
@@ -26,5 +30,6 @@ object Native {
     private external fun dictate(phone: Long, json: ByteArray)
     private external fun written(json: ByteArray): ByteArray?
     private external fun edit(json: ByteArray): ByteArray?
+    private external fun credited(json: ByteArray): ByteArray?
     private external fun markers(text: ByteArray): ByteArray?
 }

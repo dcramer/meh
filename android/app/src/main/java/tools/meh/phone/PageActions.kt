@@ -23,7 +23,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
-private fun Context.openLink(url: String) {
+internal fun Context.openLink(url: String) {
     val uri = Uri.parse(url)
     val intent = when (uri.scheme) {
         "https", "http" -> {

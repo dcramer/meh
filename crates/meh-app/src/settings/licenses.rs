@@ -3,7 +3,6 @@ use crate::{
     look::look,
     names::{self, Named as _},
     rows::{Head, scrolls_by_page},
-    settings::about::LICENSES,
     shell::{At, Shell},
     ui::{self, Lit as _},
 };
@@ -14,8 +13,10 @@ use gpui_kit::{
     },
     *,
 };
-use meh_client::words;
-use meh_desktop::licenses::{Package, without_centering};
+use meh_client::{
+    credits::{LICENSES, Package},
+    words,
+};
 use std::collections::BTreeSet;
 
 const DRAWN_BEYOND_THE_EDGES: Pixels = px(400.);
@@ -65,15 +66,10 @@ impl LicenseList {
     fn show_found(&mut self, cx: &mut Context<Self>) {
         let found = LICENSES.search(&self.search.read(cx).value());
         self.rows.clear();
-        let groups = [
-            ("In the apps and mehd", found.in_meh),
-            ("Installed by meh", found.installed_by_meh),
-        ];
-        for (name, packages) in groups {
-            if !packages.is_empty() {
-                self.rows.push(Row::Heading(name));
-                self.rows.extend(packages.into_iter().map(Row::Package));
-            }
+        for group in found {
+            self.rows.push(Row::Heading(group.name));
+            self.rows
+                .extend(group.packages.into_iter().map(Row::Package));
         }
         if self.rows.is_empty() {
             self.rows.push(Row::Nothing);
@@ -205,27 +201,24 @@ impl LicenseList {
                 list.open_or_close(row, cx);
             }));
         let body = open.then(|| {
-            let by = package.by.as_ref().map(|by| format!(" It's by {by}."));
-            let note = package.standard_text.then(|| {
-                format!(
-                    "It comes without a copy of its license, so this is the standard text.{}",
-                    by.unwrap_or_default()
-                )
-            });
             div()
                 .flex()
                 .flex_col()
-                .gap(px(16.))
+                .gap(px(28.))
                 .pl(px(11.))
                 .pt(px(6.))
                 .pb(px(16.))
-                .children(note.map(|note| ui::quiet(note, cx).text_color(look.text)))
+                .children(
+                    package
+                        .note()
+                        .map(|note| ui::quiet(note, cx).text_color(look.text)),
+                )
                 .children(LICENSES.texts(package).map(|text| {
                     div()
                         .text_size(px(12.))
                         .line_height(relative(1.5))
                         .text_color(look.quiet)
-                        .child(without_centering(text))
+                        .child(text)
                 }))
         });
         div().child(head).children(body).into_any_element()

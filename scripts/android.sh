@@ -17,7 +17,7 @@ usage() {
 ./dev android lint                   check the debug app
 ./dev android shot <screen> <look>   build it, render a screen to target/android-shots and quit.
                                      Use pair, sidebar, jump, reachability, thread, new, settings, themes, usage,
-                                     profiles, profile, devices, device, notifications, speech, about,
+                                     profiles, profile, devices, device, notifications, speech, about, credits, licenses,
                                      live, changes, files, lock, locked, milestone2 or all.
                                      The look is dark, light or both
   --mock <scenario>                  typical (default), empty, offline, suspended, error, crowd, long or sign-ins
@@ -120,7 +120,7 @@ case "$command" in
   shot)
     [ $# -ge 2 ] || fail 'shot takes a screen and a look'
     core="pair sidebar thread new"
-    more="settings themes usage devices device profiles profile notifications speech about live changes files lock locked"
+    more="settings themes usage devices device profiles profile notifications speech about credits licenses live changes files lock locked"
     case "$1" in
       all) screens="$core $more" ;;
       milestone2) screens=$more ;;

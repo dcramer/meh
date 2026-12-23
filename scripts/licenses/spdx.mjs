@@ -37,8 +37,10 @@ export function licensesToFollow(tree, allowed) {
 
 const unique = (all) => [...new Set(all)];
 
+const IN_WORDS = { blessing: 'Public domain' };
+
 export function inWords(tree, inside = false) {
-  if (typeof tree === 'string') return tree.replace(' WITH ', ' with ');
+  if (typeof tree === 'string') return IN_WORDS[tree] ?? tree.replace(' WITH ', ' with ');
   const words = (tree.any ?? tree.all).map((part) => inWords(part, true)).join(tree.any ? ' or ' : ' and ');
   return inside ? `(${words})` : words;
 }

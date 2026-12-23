@@ -1,3 +1,4 @@
+use super::palettes::{self, Palette};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
@@ -80,6 +81,10 @@ impl Theme {
             Self::SolarizedLight => "Solarized Light",
             Self::AyuLight => "Ayu Light",
         }
+    }
+
+    pub fn palette(self) -> &'static Palette {
+        palettes::of(self, true)
     }
 
     pub fn if_known<'de, D: Deserializer<'de>>(theme: D) -> Result<Option<Self>, D::Error> {

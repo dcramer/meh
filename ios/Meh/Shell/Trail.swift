@@ -10,6 +10,9 @@ enum Place: Hashable {
     case devices
     case device(String)
     case speech
+    case about
+    case credits
+    case licenses
     case notifications
     case nothing
 

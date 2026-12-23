@@ -7,7 +7,7 @@ import { ALLOWED, TERMS_OF_INSTALLED_PACKAGES } from './allowed.mjs';
 import { inWords, licensesToFollow, parseExpression } from './spdx.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
-const OUT = join(root, 'crates/meh-app/assets/licenses.json');
+const OUT = join(root, 'crates/meh-client/assets/licenses.json');
 const STANDARD_TEXTS = join(import.meta.dirname, 'standard');
 
 const RELEASE_TARGETS = [
@@ -19,6 +19,8 @@ const RELEASE_TARGETS = [
   'aarch64-apple-darwin',
   'x86_64-pc-windows-gnu',
 ];
+
+const PHONE_TARGETS = ['aarch64-apple-ios', 'aarch64-linux-android'];
 
 const ENGINE = ['--manifest-path', join(root, 'crates/meh-extensions/engine/Cargo.toml')];
 const ENGINE_TARGET = 'wasm32-wasip1';
@@ -51,6 +53,51 @@ const SWIFT_PACKAGES = [
   },
 ];
 
+const ANDROID_BUILD = 'android/app/build.gradle.kts';
+const ANDROID_LOCK = 'android/app/gradle.lockfile';
+const WRITE_THE_LOCK = 'android/gradlew -p android :app:dependencies --write-locks';
+const MAVEN = ['https://dl.google.com/dl/android/maven2', 'https://repo1.maven.org/maven2'];
+const ANDROID_LICENSES = {
+  'androidx.': 'Apache-2.0',
+  'com.caverock:': 'Apache-2.0',
+  'com.google.auto.value:': 'Apache-2.0',
+  'com.google.guava:': 'Apache-2.0',
+  'com.google.zxing:': 'Apache-2.0',
+  'org.jetbrains': 'Apache-2.0',
+  'org.jspecify:': 'Apache-2.0',
+};
+const IN_A_POM = { 'Apache-2.0': /apache/i };
+
+const THEMES = {
+  GitHub: 'GitHub',
+  'One Dark Pro': 'Binaryify',
+  'Atom One Light': 'Mahmoud Ali',
+  Dracula: 'Dracula Theme',
+  'Tokyo Night': 'Enkia',
+  Catppuccin: 'Catppuccin',
+  Gruvbox: 'Pavel Pertsev, JD',
+  Nord: 'Sven Greb',
+  'Rosé Pine': 'Rosé Pine',
+  Solarized: 'Ethan Schoonover',
+  Ayu: 'Ike Kurghinyan',
+  'Sentry Sentinel': 'Sentry',
+};
+const themes = Object.entries(THEMES).map(([name, by]) => ({ name: `${name} theme`, version: '', license: 'MIT', kind: 'theme', installed_by_meh: false, by }));
+
+const BUNDLED = [
+  { name: 'ggml', license: 'MIT', by: 'The ggml authors' },
+  { name: 'SQLite', license: 'blessing', by: 'D. Richard Hipp and team' },
+].map((it) => ({ ...it, version: '', kind: 'bundled', installed_by_meh: false }));
+
+const DOWNLOADED = [
+  { name: 'Antigravity', license: "Google's terms", by: 'Google', read_at: 'antigravity.google/terms' },
+  { name: 'Claude Code', license: "Anthropic's terms", by: 'Anthropic', read_at: 'code.claude.com/docs/en/legal-and-compliance' },
+  { name: 'Nemotron Labs Unified ASR', license: 'OpenMDW-1.1', by: 'NVIDIA', read_at: 'openmdw.ai/license/1-1' },
+  { name: 'Nemotron Labs Unified ASR for Core ML', license: 'OpenMDW-1.1', by: "Fluid Inference, from NVIDIA's", read_at: 'openmdw.ai/license/1-1' },
+  { name: 'Node.js', license: 'MIT', by: 'OpenJS Foundation', read_at: 'github.com/nodejs/node/blob/main/LICENSE' },
+  { name: 'Parakeet Ultra', license: 'CC-BY-4.0', by: "Moondream, from NVIDIA's Parakeet v3", read_at: 'creativecommons.org/licenses/by/4.0' },
+].map((it) => ({ ...it, version: '', kind: 'download', installed_by_meh: true }));
+
 const withoutColor = { ...process.env, CARGO_TERM_COLOR: 'never' };
 const cargo = (...args) =>
   execFileSync('cargo', args, {
@@ -65,7 +112,8 @@ function cratesInReleases() {
   const targets = RELEASE_TARGETS.flatMap((target) => ['--target', target]);
   const listed = ['-e', 'normal', '--prefix', 'none', '-f', '{p}|{l}'];
   const ours = cargo('tree', '--locked', '-p', 'meh-app', '-p', 'mehd', '-p', 'meh-speech', ...listed, ...targets);
-  const tree = ours + cargo('tree', '--locked', ...ENGINE, ...listed, '--target', ENGINE_TARGET);
+  const phones = cargo('tree', '--locked', '-p', 'meh-phone', ...listed, ...PHONE_TARGETS.flatMap((target) => ['--target', target]));
+  const tree = ours + phones + cargo('tree', '--locked', ...ENGINE, ...listed, '--target', ENGINE_TARGET);
   const found = new Map();
   for (const line of tree.split('\n')) {
     const [, name, version, more, license] = line.match(/^(\S+) v(\S+)([^|]*)\|(.*?)(?: \(\*\))?$/) ?? [];
@@ -98,15 +146,34 @@ export function swiftPackages(project, known = SWIFT_PACKAGES) {
   });
 }
 
+export function androidPackages(lock, known = ANDROID_LICENSES) {
+  const listed = [...lock.matchAll(/^([^#:\s]+:[^:\s]+):([^=\s]+)=/gm)].map(([, name, version]) => ({ name, version }));
+  const names = new Set(listed.map((it) => it.name));
+  const isAVariant = (name) => /-(android|jvm)$/.test(name) && names.has(name.replace(/-(android|jvm)$/, ''));
+  const hasCode = ({ name }) => !name.endsWith('-bom') && !isAVariant(name);
+  return listed.filter(hasCode).map(({ name, version }) => {
+    const group = Object.keys(known).find((start) => name.startsWith(start));
+    return { name, version, license: known[group] ?? '', kind: 'android', installed_by_meh: false };
+  });
+}
+
+export function notInLock(build, lock) {
+  const locked = new Map([...lock.matchAll(/^([^#:\s]+:[^:\s]+):([^=\s]+)=/gm)].map(([, name, version]) => [name, version]));
+  const declared = [...build.matchAll(/^\s*implementation\((?:platform\()?"([^:"]+:[^:"]+)(?::([^"]+))?"/gm)];
+  return declared.filter(([, name, version]) => !locked.has(name) || (version && locked.get(name) !== version)).map(([, name, version]) => [name, version].filter(Boolean).join(':'));
+}
+
 function everything() {
   const swift = swiftPackages(readFileSync(join(root, 'ios/project.yml'), 'utf8'));
-  const all = [...cratesInReleases(), ...NPM_FOLDERS.flatMap(npmPackages), ...COPIED_IN, ...swift];
+  const android = androidPackages(readFileSync(join(root, ANDROID_LOCK), 'utf8'));
+  const all = [...cratesInReleases(), ...NPM_FOLDERS.flatMap(npmPackages), ...COPIED_IN, ...swift, ...android, ...themes, ...BUNDLED, ...DOWNLOADED];
   const once = new Map(all.map((it) => [`${it.kind} ${it.name} ${it.version}`, it]));
   const order = new Intl.Collator('en', { numeric: true });
   return [...once.values()].sort((a, b) => order.compare(a.name, b.name) || order.compare(a.version, b.version));
 }
 
-export function judge({ name, license, installed_by_meh }) {
+export function judge({ name, license, installed_by_meh, kind }) {
+  if (kind === 'download') return { words: license, ids: [] };
   const terms = Object.keys(TERMS_OF_INSTALLED_PACKAGES).find((start) => name.startsWith(start));
   if (terms && installed_by_meh) return { words: TERMS_OF_INSTALLED_PACKAGES[terms], ids: [] };
   if (!license) return { wrong: "doesn't say what its license is" };
@@ -133,7 +200,7 @@ const withoutLayoutDifferences = (text) =>
 
 function cratesTexts() {
   const about = (target, ...more) => JSON.parse(cargo('metadata', '--locked', '--format-version', '1', '--filter-platform', target, ...more)).packages;
-  const packages = [...RELEASE_TARGETS.flatMap((target) => about(target)), ...about(ENGINE_TARGET, ...ENGINE)];
+  const packages = [...[...RELEASE_TARGETS, ...PHONE_TARGETS].flatMap((target) => about(target)), ...about(ENGINE_TARGET, ...ENGINE)];
   return new Map(
     packages.map(({ name, version, manifest_path, authors }) => {
       const folder = dirname(manifest_path);
@@ -184,14 +251,45 @@ async function swiftText({ name, version, from, files }) {
   return { texts: await Promise.all(texts), by: [] };
 }
 
+async function pom(name, version) {
+  const [group, artifact] = name.split(':');
+  const path = `${group.replaceAll('.', '/')}/${artifact}/${version}/${artifact}-${version}.pom`;
+  for (const from of MAVEN) {
+    const answer = await fetch(`${from}/${path}`);
+    if (answer.ok) return answer.text();
+    if (answer.status !== 404) throw new Error(`${from}/${path}: ${answer.status}`);
+  }
+  throw new Error(`${name} ${version} isn't at ${MAVEN.join(' or ')}`);
+}
+
+export function inPom(text) {
+  const inside = (tag, of) => of.match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`))?.[1].trim() ?? '';
+  const parent = inside('parent', text);
+  const makers = [...inside('developers', text).matchAll(/<developer>([\s\S]*?)<\/developer>/g)].map(([, one]) => inside('name', one));
+  return {
+    license: inside('name', inside('licenses', text)),
+    by: makers.filter(Boolean),
+    parent: parent && { name: `${inside('groupId', parent)}:${inside('artifactId', parent)}`, version: inside('version', parent) },
+  };
+}
+
+async function androidText({ name, version, license }) {
+  let said = inPom(await pom(name, version));
+  const by = said.by;
+  while (!said.license && said.parent) said = inPom(await pom(said.parent.name, said.parent.version));
+  if (!IN_A_POM[license].test(said.license)) throw new Error(`${name} ${version} says its license is "${said.license}", not ${license}`);
+  return { texts: [], by: by.length ? by : said.by };
+}
+
 async function write(all) {
   const own = cratesTexts();
-  const npm = all.filter((it) => it.kind === 'npm' && !it.partOf);
-  for (let at = 0; at < npm.length; at += 10) {
-    const some = npm.slice(at, at + 10);
-    const said = await Promise.all(some.map(npmText));
-    some.forEach(({ name, version }, one) => own.set(`npm ${name} ${version}`, said[one]));
+  const fetched = all.filter((it) => (it.kind === 'npm' && !it.partOf) || it.kind === 'android');
+  for (let at = 0; at < fetched.length; at += 10) {
+    const some = fetched.slice(at, at + 10);
+    const said = await Promise.all(some.map((it) => (it.kind === 'npm' ? npmText(it) : androidText(it))));
+    some.forEach(({ kind, name, version }, one) => own.set(`${kind} ${name} ${version}`, said[one]));
   }
+  for (const it of all.filter((it) => ['theme', 'bundled'].includes(it.kind))) own.set(`${it.kind} ${it.name} `, { texts: [], by: [it.by] });
   for (const it of all.filter((it) => it.kind === 'swift')) own.set(`swift ${it.name} ${it.version}`, await swiftText(it));
   const texts = {};
   const keep = (text) => {
@@ -201,6 +299,7 @@ async function write(all) {
   };
   const packages = all.map((it) => {
     const { name, version, kind, installed_by_meh, partOf } = it;
+    if (kind === 'download') return { name, version, license: it.license, kind, installed_by_meh, by: it.by, read_at: it.read_at, texts: [] };
     const whole = partOf ? all.find((other) => other.kind === kind && other.name === partOf) : it;
     const said = own.get(`${kind === 'rust' ? '' : `${kind} `}${whole.name} ${whole.version}`);
     const { words, ids } = judge(it);
@@ -226,12 +325,17 @@ async function write(all) {
 }
 
 export function differences(listed, real) {
-  const say = ({ name, version, license }) => `${name} ${version}, ${license}`;
+  const say = ({ name, version, license }) => `${[name, version].filter(Boolean).join(' ')}, ${license}`;
   const [before, now] = [new Set(listed.map(say)), new Set(real.map(say))];
   return [...[...now].filter((it) => !before.has(it)).map((it) => `+ ${it}`), ...[...before].filter((it) => !now.has(it)).map((it) => `- ${it}`)];
 }
 
 if (process.argv[1] === import.meta.filename) {
+  const missing = notInLock(...[ANDROID_BUILD, ANDROID_LOCK].map((file) => readFileSync(join(root, file), 'utf8')));
+  if (missing.length) {
+    console.error(`${ANDROID_LOCK} doesn't have ${missing.join(', ')}, which ${ANDROID_BUILD} asks for. Run: ${WRITE_THE_LOCK}`);
+    process.exit(1);
+  }
   const all = everything();
   const wrong = all.map((it) => ({ ...it, ...judge(it) })).filter((it) => it.wrong);
   if (wrong.length) {

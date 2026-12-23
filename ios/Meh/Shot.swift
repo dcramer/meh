@@ -16,6 +16,9 @@ enum Screen: String, CaseIterable, Sendable {
     case devices
     case device
     case speech
+    case about
+    case credits
+    case licenses
     case notifications
 
     var sidebarOut: Bool {
@@ -27,6 +30,7 @@ enum Screen: String, CaseIterable, Sendable {
 enum ShotMarks {
     static var answered = false
     static var showsLive = false
+    static var showsLicenses = false
 }
 
 struct Shot: Sendable {

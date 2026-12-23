@@ -2,6 +2,7 @@ import SwiftUI
 
 extension EnvironmentValues {
     @Entry var look: Look = .mehDark
+    @Entry var theme: Theme = .system
     @Entry var isOutOfSight = false
 }
 

@@ -8,6 +8,8 @@ enum SettingsRoute: Hashable {
     case device(String)
     case speech
     case about
+    case credits
+    case licenses
 }
 
 struct SettingsScreen: View {
@@ -324,49 +326,7 @@ struct SpeechScreen: View {
     }
 }
 
-struct AboutScreen: View {
-    let back: () -> Void
-    @Environment(\.column) private var column
-    @Environment(Gateway.self) private var gateway
-    @Environment(\.look) private var look
-
-    private var version: String {
-        let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
-        if let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String, !build.isEmpty {
-            return "\(short) (\(build))"
-        }
-        return short
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            TopBar(title: "About meh", back: back) { EmptyView() }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    VStack(spacing: 2) {
-                        FactRow(label: "Version", value: version)
-                        FactRow(label: "Gateway", value: gateway.gatewayName ?? "Not paired")
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
-                    Panel {
-                        Text("The app keeps no conversations, only its key and where your gateway is.")
-                            .font(.control)
-                            .foregroundStyle(look.quiet)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
-                }
-                .padding(.horizontal, column.margin)
-                .padding(.vertical, Layout.margin)
-                .frame(maxWidth: Layout.form, alignment: .leading)
-                .frame(maxWidth: .infinity)
-            }
-        }
-        .background(look.ink)
-    }
-}
-
-private struct HubRow: View {
+struct HubRow: View {
     let icon: String
     let title: String
     var value: String = ""
@@ -405,7 +365,7 @@ private struct HubRow: View {
     }
 }
 
-private struct FactRow: View {
+struct FactRow: View {
     let label: String
     let value: String
     @Environment(\.look) private var look

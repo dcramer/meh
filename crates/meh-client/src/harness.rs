@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct Shown {
+    pub maker: String,
     ways: BTreeMap<String, Way>,
     pub key: Key,
     pub accounts: Accounts,
@@ -150,6 +151,7 @@ mod tests {
             }
             let Shown { key, own_plan, .. } = &shown;
             for words in [
+                &shown.maker,
                 &key.from,
                 &key.starts,
                 &own_plan.name,

@@ -52,4 +52,38 @@ final class AuditTests: XCTestCase {
         }
         XCTAssertTrue(found.isEmpty, "\n" + found.joined(separator: "\n"))
     }
+
+    func testAboutCreditsAndLicensesPassApplesAudit() {
+        for look in ["light", "dark"] {
+            let phone = Phone(paired: true, look: look, mock: "typical")
+            showSidebar(phone)
+            phone.tap("Settings")
+            phone.tap("About meh")
+            phone.see(phone.named("Changelog"), "about")
+            audit("about, \(look)", of: phone)
+            phone.tap("Credits")
+            phone.see(phone.named("All licenses"), "the credits")
+            phone.shoot("credits-\(look)")
+            audit("credits, \(look)", of: phone)
+            phone.app.swipeUp(velocity: .fast)
+            phone.app.swipeUp(velocity: .fast)
+            phone.shoot("credits-end-\(look)")
+            audit("the end of the credits, \(look)", of: phone)
+            phone.shown(phone.named("All licenses"), "the link to the licenses").tap()
+            phone.tap("Search packages")
+            phone.named("Search packages").typeText("libsqlite3-sys\n")
+            phone.shown(phone.row("libsqlite3-sys"), "the package").tap()
+            phone.see(phone.text(saying: "Permission is hereby granted"), "its license")
+            phone.shoot("license-\(look)")
+            audit("licenses, \(look)", of: phone)
+            phone.tap("Back")
+            phone.shown(phone.named("All licenses"), "the credits again")
+            phone.tap("Back")
+            phone.shown(phone.named("Changelog"), "about again")
+            phone.tap("Back")
+            phone.shown(phone.named("Devices"), "settings again")
+            phone.app.terminate()
+        }
+        XCTAssertTrue(found.isEmpty, "\n" + found.joined(separator: "\n"))
+    }
 }

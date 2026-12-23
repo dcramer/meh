@@ -5,7 +5,8 @@ mod tests;
 mod theme;
 
 pub use colour::Colour;
-use palettes::{Grounds, Palette};
+use palettes::Grounds;
+pub use palettes::Palette;
 use serde::Serialize;
 use std::sync::LazyLock;
 pub use theme::Theme;

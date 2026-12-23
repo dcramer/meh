@@ -12,6 +12,7 @@
     },
     "tools.meh.display": {
       "agent": {
+        "maker": "Anthropic",
         "ways": {
           "subscription": { "name": "Claude", "detail": "Pro, Max, Team or Enterprise" }
         },

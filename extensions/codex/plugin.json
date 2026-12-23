@@ -12,6 +12,7 @@
     },
     "tools.meh.display": {
       "agent": {
+        "maker": "OpenAI",
         "ways": {
           "plan": { "name": "ChatGPT", "detail": "Plus, Pro, Business or Enterprise" }
         },

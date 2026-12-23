@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
-import { differences, judge, swiftPackages, topLevelFiles } from './licenses.mjs';
+import { androidPackages, differences, inPom, judge, notInLock, swiftPackages, topLevelFiles } from './licenses.mjs';
 import { inWords, licensesToFollow, parseExpression } from './spdx.mjs';
 
 const crate = (license) => ({ name: 'left-pad', license, installed_by_meh: false });
@@ -60,6 +60,21 @@ test('takes the Swift packages from the project, and one without a known license
   assert.match(judge(eye).wrong, /doesn't say/);
 });
 
+test('takes the Android packages from the lock file, once for each platform they are split into', () => {
+  const lock = '# generated\nsome.eye:ui-android:1.0=debug\nsome.eye:ui:1.0=debug\nsome.eye:eye-bom:2.0=debug\nother:ear-jvm:3.0=debug\nempty=\n';
+  const [ui, ear, ...more] = androidPackages(lock, { 'some.': 'MIT' });
+  assert.deepEqual([ui.name, ui.version, judge(ui).words, more], ['some.eye:ui', '1.0', 'MIT', []]);
+  assert.equal(ear.name, 'other:ear-jvm');
+  assert.match(judge(ear).wrong, /doesn't say/);
+});
+
+test("reads a license from an Android package, or finds whose it has", () => {
+  const its = inPom('<project><licenses><license><name>Apache 2.0</name></license></licenses><developers><developer><name>Eye</name></developer></developers></project>');
+  assert.deepEqual([its.license, its.by, its.parent], ['Apache 2.0', ['Eye'], '']);
+  const child = inPom('<project><parent><groupId>some</groupId><artifactId>all</artifactId><version>1</version></parent></project>');
+  assert.deepEqual([child.license, child.by, child.parent], ['', [], { name: 'some:all', version: '1' }]);
+});
+
 test('finds the license at the top of an npm package, and not one further down', () => {
   const file = (path, text) => {
     const header = Buffer.alloc(512);
@@ -70,4 +85,12 @@ test('finds the license at the top of an npm package, and not one further down',
   };
   const packed = gzipSync(Buffer.concat([file('package/LICENSE', 'Yes'), file('package/lib/LICENSE', 'No'), Buffer.alloc(1024)]));
   assert.deepEqual(topLevelFiles(packed), { LICENSE: 'Yes' });
+});
+
+test('says when a library is asked for that the lock file lacks', () => {
+  const build = 'dependencies {\n  implementation(platform("some:bom:1"))\n  implementation("some:ui")\n  implementation("some:ear:2.0")\n}\n';
+  const lock = (ear) => `# made by Gradle\nsome:bom:1=release\nsome:ear:${ear}=release\nsome:ui:3=release\n`;
+  assert.deepEqual(notInLock(build, lock('2.0')), []);
+  assert.deepEqual(notInLock(build, lock('1.9')), ['some:ear:2.0']);
+  assert.deepEqual(notInLock(build, 'some:ear:2.0=release\n'), ['some:bom:1', 'some:ui']);
 });

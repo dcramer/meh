@@ -39,9 +39,9 @@ usage() {
   --simulator                    with the iOS Simulator extension on. Its phone counts as one of the two that may run
 ./dev ios shot <screen> <look>   build it, render one screen to target/ios-shots and quit. The screen is
                                  pair, lock, locked, sidebar, jump, thread, live, new, usage, settings, profile, devices,
-                                 device, speech or notifications, the look dark or light. All but pair and locked need ./dev ios look start first
+                                 device, speech, about, credits, licenses or notifications, the look dark or light. All but pair and locked need ./dev ios look start first
   --thread words                 the thread whose title has these words, for thread and live
-  --typed words                  what's typed in Jump to anything, or in a new thread
+  --typed words                  what's typed in Jump to anything, in a new thread or in licenses
   --say words                    send these in the thread first, as if typed, then take the shot
   --name name                    the picture's name, instead of <screen>-<look>
   --size 890x626                 the window's size in points, instead of an iPhone's. It must fit this screen

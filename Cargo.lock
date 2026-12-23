@@ -5726,7 +5726,6 @@ dependencies = [
  "anyhow",
  "base64 0.23.1",
  "embed-resource",
- "flate2",
  "futures-channel",
  "gdkx11",
  "gpui-kit",
