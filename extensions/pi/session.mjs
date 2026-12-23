@@ -7,7 +7,7 @@ import { eachLine, writeLine } from './lines.mjs';
 import { environmentFor, fileOf, sessionsIn, settingsFor } from './settings.mjs';
 import { stepOf } from './steps.mjs';
 
-const CAN = { steer: true, steers_at_once: false, names_threads: false, runs_in_the_background: false };
+const CAN = { steer: true, steers_at_once: false, names_threads: false, says_when_blocked: false, runs_in_the_background: false };
 
 const inWords = (error) => {
   const text = /^\d{3}: (\{.*\})$/s.exec(error ?? '')?.[1];

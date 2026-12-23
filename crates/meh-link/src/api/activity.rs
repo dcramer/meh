@@ -70,4 +70,6 @@ pub struct Details {
     pub removed: u64,
     pub turns_counted: u64,
     pub turns_with_commits_counted: u64,
+    pub turns_blocked: u64,
+    pub turns_with_blocks_counted: u64,
 }

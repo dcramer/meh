@@ -433,7 +433,9 @@ fn percent(part: u64, whole: u64) -> String {
     let share = part as f64 * 100. / whole.max(1) as f64;
     match share {
         0. => "0%".into(),
+        ..0.1 => "under 0.1%".into(),
         ..10. => format!("{share:.1}%"),
+        99.5.. if part < whole => "over 99%".into(),
         _ => format!("{share:.0}%"),
     }
 }
@@ -459,6 +461,10 @@ pub fn agent_facts(found: &Activity) -> Vec<Fact> {
         ("Turns", words::grouped(its.turns)),
         ("Longest turn", words::spent(its.longest_ms)),
     ];
+    if its.turns_with_blocks_counted > 0 {
+        let share = percent(its.turns_blocked, its.turns_with_blocks_counted);
+        facts.push(("Turns blocked by safeguards", share));
+    }
     if its.turns_counted > 0 {
         facts.extend([
             ("Steps", words::grouped(its.steps)),
@@ -480,6 +486,8 @@ pub fn whats_missing(found: &Activity) -> Vec<String> {
     let lacks = [
         lacks("Steps and messages", its.turns_counted),
         lacks("Commits", its.turns_with_commits_counted),
+        lacks("Blocks by safeguards", its.turns_with_blocks_counted)
+            .filter(|_| its.turns_with_blocks_counted > 0),
     ];
     lacks.into_iter().flatten().collect()
 }

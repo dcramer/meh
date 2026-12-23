@@ -22,6 +22,7 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     steer: true,
     steers_at_once: false,
     names_threads: true,
+    says_when_blocked: true,
 };
 
 const LATE_MS: u64 = 60 * 1000;

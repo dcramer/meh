@@ -271,6 +271,7 @@ impl Runtime for Crowd {
             steer: true,
             steers_at_once: false,
             names_threads: false,
+            says_when_blocked: false,
         };
         Box::pin(async move {
             Ok(StartResult::Started(StartedSession {

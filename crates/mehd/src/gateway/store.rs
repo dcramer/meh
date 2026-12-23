@@ -39,7 +39,7 @@ use std::{cell::Cell, collections::BTreeMap, path::Path};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-pub const STEPS: [Step; 44] = [
+pub const STEPS: [Step; 45] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -139,6 +139,7 @@ pub const STEPS: [Step; 44] = [
     Step::Sql(connectors::WITHOUT_CALLS),
     Step::Sql(settings::LARGER_PARCELS),
     Step::Sql(usage::FACTS),
+    Step::Sql(usage::BLOCKED),
 ];
 
 fn name_this_install(tx: &rusqlite::Transaction) -> std::result::Result<(), migrate::Failure> {
@@ -660,6 +661,22 @@ mod tests {
         let had = "SELECT had FROM used_from";
         let had: i64 = db.query_row(had, [], |row| row.get(0)).unwrap();
         assert_eq!(had, 0);
+    }
+
+    #[test]
+    fn a_gateway_from_before_blocks_were_counted_doesnt_know_of_any_and_asks_again() {
+        let mut db = Connection::open_in_memory().unwrap();
+        migrate(&mut db, None, &STEPS[..44]).unwrap();
+        let its = "INSERT INTO used_from VALUES (1, 'worker', 'ledger', 7);
+             INSERT INTO used (ended_ms, thread, seq, model, chose, source, project, profile,
+                 began_ms, ended, input, output, cache_read, cache_write, work_ms, steps, failed)
+             VALUES (9, 't', 5, 'big', 'big', 1, 'p', 'p', 1, 'failed', 1, 1, 0, 0, 8, 3, 2);";
+        db.execute_batch(its).unwrap();
+        migrate(&mut db, None, &STEPS).unwrap();
+        let its = "SELECT had, was_blocked, steps, failed FROM used_from, used";
+        let its: (i64, Option<bool>, i64, i64) =
+            db.query_row(its, [], |row| row.try_into()).unwrap();
+        assert_eq!(its, (0, None, 3, 2));
     }
 
     #[test]

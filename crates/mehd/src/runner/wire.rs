@@ -874,6 +874,7 @@ mod tests {
                     steer: true,
                     steers_at_once: false,
                     names_threads: true,
+                    says_when_blocked: false,
                 },
                 has_skills: true,
             },
@@ -926,6 +927,7 @@ mod tests {
                 steer: true,
                 steers_at_once: true,
                 names_threads: false,
+                says_when_blocked: false,
             })),
             SessionOutput::Ephemeral(EphemeralOutput::ToolDone),
         ] {
@@ -999,6 +1001,7 @@ mod tests {
                 steer: true,
                 steers_at_once: false,
                 names_threads: false,
+                says_when_blocked: false,
             }
         );
     }
@@ -1483,7 +1486,7 @@ mod tests {
             &uses(Some([(thread, 3)].into())),
         );
         assert_wire_json(
-            r#"{"reply":"inventory","protocol_version":1,"runner_id":"r0","version":"1.2.0","started_at_ms":100,"pid":42,"using_paths":["/opt/claude"],"sessions":[{"run_id":"run1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","harness":"codex","session_id":"s1","program_version":"0.150.0","program_match":null,"capabilities":{"steer":true,"steers_at_once":false,"names_threads":false},"has_skills":false,"in_turn":true,"ended":false,"pending_question":"01ARZ3NDEKTSV4RRFFQ69G5FAW","in_flight":["h1"],"sent":["h0"],"last_seq":5,"acked":3}],"scripts":[{"script_id":"sc1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","kind":"Setup","finished":{"Ok":null}}],"servers":[{"slot":"s1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","config_hash":"h","era":"e1","hello":{"serverInfo":{"name":"gh"}},"tools_changed":true,"is_closed":false,"has_screen":true}],"screens":[{"thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","open":{"at":2,"all":[]}}],"terminals":[{"id":"t1","end":12}],"succeeded_terminals":["t0"],"pending_calls":[{"call_id":"c1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","run_id":"run1","after_seq":5}]}"#,
+            r#"{"reply":"inventory","protocol_version":1,"runner_id":"r0","version":"1.2.0","started_at_ms":100,"pid":42,"using_paths":["/opt/claude"],"sessions":[{"run_id":"run1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","harness":"codex","session_id":"s1","program_version":"0.150.0","program_match":null,"capabilities":{"steer":true,"steers_at_once":false,"names_threads":false,"says_when_blocked":false},"has_skills":false,"in_turn":true,"ended":false,"pending_question":"01ARZ3NDEKTSV4RRFFQ69G5FAW","in_flight":["h1"],"sent":["h0"],"last_seq":5,"acked":3}],"scripts":[{"script_id":"sc1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","kind":"Setup","finished":{"Ok":null}}],"servers":[{"slot":"s1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","config_hash":"h","era":"e1","hello":{"serverInfo":{"name":"gh"}},"tools_changed":true,"is_closed":false,"has_screen":true}],"screens":[{"thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","open":{"at":2,"all":[]}}],"terminals":[{"id":"t1","end":12}],"succeeded_terminals":["t0"],"pending_calls":[{"call_id":"c1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","run_id":"run1","after_seq":5}]}"#,
             &RunnerReply::Inventory(Box::new(Inventory {
                 protocol_version: 1,
                 runner_id: "r0".to_owned(),
@@ -1503,6 +1506,7 @@ mod tests {
                         steer: true,
                         steers_at_once: false,
                         names_threads: false,
+                        says_when_blocked: false,
                     },
                     has_skills: false,
                     in_turn: true,
@@ -1548,7 +1552,7 @@ mod tests {
             })),
         );
         assert_wire_json(
-            r#"{"reply":"start_session","Started":{"run_id":"run1","session":"s1","capabilities":{"steer":false,"steers_at_once":false,"names_threads":true},"has_skills":true}}"#,
+            r#"{"reply":"start_session","Started":{"run_id":"run1","session":"s1","capabilities":{"steer":false,"steers_at_once":false,"names_threads":true,"says_when_blocked":false},"has_skills":true}}"#,
             &RunnerReply::StartSession(StartOutcome::Started {
                 run_id: "run1".to_owned(),
                 session: "s1".to_owned(),
@@ -1556,6 +1560,7 @@ mod tests {
                     steer: false,
                     steers_at_once: false,
                     names_threads: true,
+                    says_when_blocked: false,
                 },
                 has_skills: true,
             }),

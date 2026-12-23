@@ -25,6 +25,7 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     steer: true,
     steers_at_once: false,
     names_threads: false,
+    says_when_blocked: true,
 };
 
 fn server_name(call: &Value) -> &str {

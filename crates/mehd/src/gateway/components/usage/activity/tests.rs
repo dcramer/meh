@@ -151,6 +151,36 @@ fn an_older_copy_of_a_turn_doesnt_take_away_what_is_known_of_it() {
 }
 
 #[test]
+fn whether_a_turn_was_blocked_is_known_only_of_those_that_said_so() {
+    let folder = Folder::new();
+    let book = book(&folder);
+    let said = |number, was_blocked| TurnUsed {
+        did: Some(Did {
+            steps: 4,
+            was_blocked,
+            ..Did::default()
+        }),
+        ..turn(number, number, HOUR, used(3))
+    };
+    let turns = [said(1, Some(true)), said(2, Some(false)), said(3, None)];
+    let known = || {
+        let its = look(&book, &asks(&[0])).details;
+        (
+            its.turns,
+            its.turns_blocked,
+            its.turns_with_blocks_counted,
+            its.steps,
+        )
+    };
+    book.take(id(1), "a", &turns).unwrap();
+    assert_eq!(known(), (3, 1, 2, 12));
+    book.take(id(1), "b", &[said(1, None)]).unwrap();
+    assert_eq!(known(), (3, 1, 2, 12), "an older copy takes nothing away");
+    book.take(id(1), "c", &[said(3, Some(true))]).unwrap();
+    assert_eq!(known(), (3, 2, 3, 12), "a newer copy teaches it");
+}
+
+#[test]
 fn another_turn_in_the_place_of_one_doesnt_get_what_that_one_did() {
     let folder = Folder::new();
     let book = book(&folder);

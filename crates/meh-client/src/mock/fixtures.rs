@@ -1505,6 +1505,8 @@ pub fn activity(index: &Index, asked: &GetActivity) -> Activity {
             removed: 19_377,
             turns_counted: 1_700,
             turns_with_commits_counted: 900,
+            turns_blocked: 5,
+            turns_with_blocks_counted: 1_700,
         },
         starts: asked.since.starts().to_vec(),
         periods: periods.collect(),

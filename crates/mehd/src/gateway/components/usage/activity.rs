@@ -36,6 +36,9 @@ pub const FACTS: &str = "ALTER TABLE used ADD COLUMN work_ms INTEGER;
          LIMIT 1);
      UPDATE used_from SET had = 0;";
 
+pub const BLOCKED: &str = "ALTER TABLE used ADD COLUMN was_blocked INTEGER;
+     UPDATE used_from SET had = 0;";
+
 const ASKED_FOR: &str = "ended_ms >= ?1 AND ended_ms < ?2
      AND (?3 IS NULL OR project = ?3) AND (?4 IS NULL OR profile IN (SELECT value FROM json_each(?4)))
      AND (?5 IS NULL OR coalesce(nullif(model, ''), chose) = ?5)
@@ -54,7 +57,8 @@ pub(super) struct Facts {
 
 pub(super) fn facts_of(db: &Connection, turn: &TurnUsed) -> rusqlite::Result<Facts> {
     let mut query = db.prepare_cached(
-        "SELECT pull_request, messages, steps, failed, compacted, asked, commits, added, removed
+        "SELECT pull_request, messages, steps, failed, compacted, asked, commits, added, removed,
+             was_blocked
          FROM used WHERE thread = ?1 AND seq = ?2 AND ended_ms = ?3 AND work_ms IS NOT NULL",
     )?;
     let its = params![
@@ -74,6 +78,7 @@ pub(super) fn facts_of(db: &Connection, turn: &TurnUsed) -> rusqlite::Result<Fac
             failed: or_none(3)?,
             compacted: or_none(4)?,
             asked: or_none(5)?,
+            was_blocked: row.get(9)?,
         };
         let made = Made {
             commits: or_none(6)?,
@@ -87,8 +92,13 @@ pub(super) fn facts_of(db: &Connection, turn: &TurnUsed) -> rusqlite::Result<Fac
         })
     });
     let had = had.optional()?.unwrap_or_default();
+    let was_blocked = had.did.and_then(|did| did.was_blocked);
+    let did = turn.did.map(|did| Did {
+        was_blocked: did.was_blocked.or(was_blocked),
+        ..did
+    });
     Ok(Facts {
-        did: turn.did.or(had.did),
+        did: did.or(had.did),
         made: turn.made.or(had.made),
         pull_request: turn.pull_request.or(had.pull_request),
     })
@@ -106,11 +116,13 @@ fn work_ms(turn: &TurnUsed) -> u64 {
 
 pub(super) fn keep(db: &Connection, turn: &TurnUsed, facts: &Facts) -> rusqlite::Result<()> {
     let (did, made) = (facts.did, facts.made);
+    let was_blocked = did.and_then(|did| did.was_blocked);
     let did = |of: fn(Did) -> u64| did.map(|did| capped(of(did)));
     let made = |of: fn(Made) -> u64| made.map(|made| capped(of(made)));
     db.prepare_cached(
         "UPDATE used SET work_ms = ?3, pull_request = ?4, messages = ?5, steps = ?6, failed = ?7,
-             compacted = ?8, asked = ?9, commits = ?10, added = ?11, removed = ?12
+             compacted = ?8, asked = ?9, commits = ?10, added = ?11, removed = ?12,
+             was_blocked = ?13
          WHERE thread = ?1 AND seq = ?2 AND model = (SELECT model FROM used
              WHERE thread = ?1 AND seq = ?2
              ORDER BY input + output + cache_read + cache_write DESC, model LIMIT 1)",
@@ -128,6 +140,7 @@ pub(super) fn keep(db: &Connection, turn: &TurnUsed, facts: &Facts) -> rusqlite:
         made(|it| it.commits),
         made(|it| it.added),
         made(|it| it.removed),
+        was_blocked,
     ])?;
     Ok(())
 }
@@ -269,7 +282,8 @@ fn details(db: &Connection, whole: &[&dyn ToSql; 6]) -> Kept<Details> {
              coalesce(sum(cache_write), 0), count(work_ms), coalesce(max(work_ms), 0),
              coalesce(sum(steps), 0), coalesce(sum(failed), 0), coalesce(sum(compacted), 0),
              coalesce(sum(asked), 0), coalesce(sum(added), 0), coalesce(sum(removed), 0),
-             count(steps), count(commits), sum(cost_micros)
+             count(steps), count(commits), sum(cost_micros),
+             coalesce(sum(was_blocked), 0), count(was_blocked)
          FROM used WHERE {ASKED_FOR}"
     ))?;
     Ok(query.query_row(&whole[..], |row| {
@@ -289,6 +303,8 @@ fn details(db: &Connection, whole: &[&dyn ToSql; 6]) -> Kept<Details> {
             turns_counted: number(row, 12)?,
             turns_with_commits_counted: number(row, 13)?,
             cost_micros: row.get::<_, Option<i64>>(14)?.map(i64::cast_unsigned),
+            turns_blocked: number(row, 15)?,
+            turns_with_blocks_counted: number(row, 16)?,
             subthreads: 0,
         })
     })?)

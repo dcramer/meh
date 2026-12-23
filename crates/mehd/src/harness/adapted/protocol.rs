@@ -92,6 +92,7 @@ pub struct Can {
     pub steer: bool,
     pub steers_at_once: bool,
     pub names_threads: bool,
+    pub says_when_blocked: bool,
     pub runs_in_the_background: bool,
 }
 

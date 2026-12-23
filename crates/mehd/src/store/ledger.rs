@@ -48,6 +48,7 @@ pub fn note(
     summary: &Summary,
     under_way: Option<UnderWay>,
     event: &Event,
+    says_when_blocked: bool,
 ) -> Result<()> {
     let id = thread.to_string();
     let project: String =
@@ -67,7 +68,7 @@ pub fn note(
         db,
         &TurnUsed {
             pull_request: summary.pr.as_ref().map(|pr| pr.number),
-            did: did::count(db, &id, event.seq.cast_signed())?,
+            did: did::count(db, &id, event.seq.cast_signed(), says_when_blocked)?,
             ..turn
         },
     )

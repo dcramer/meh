@@ -24,7 +24,7 @@ use std::{
     sync::Arc,
 };
 
-pub use activity::{FACTS, Knows};
+pub use activity::{BLOCKED, FACTS, Knows};
 pub use requests::routes;
 use time::Past;
 
