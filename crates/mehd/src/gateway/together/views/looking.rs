@@ -19,7 +19,7 @@ use meh_link::{
         Scope, for_thread, order,
         views::{
             BeingTried, GetPanels, LookAtPage, LookAtPanel, LookAtSettings, Looked, Panels, Saw,
-            mark_of,
+            mark_of, place_among_panels,
         },
     },
 };
@@ -27,7 +27,6 @@ use meh_proto::{
     extension::is_own,
     folder::Watched,
     id::ThreadId,
-    pr::PULL_REQUEST_PANEL,
     ui::{Glance, TERMINAL_PANEL, Tab, View},
 };
 use serde::Serialize;
@@ -41,13 +40,6 @@ use tokio::{runtime::Handle, sync::oneshot, task::JoinSet, time::timeout};
 
 pub const LONGEST: Duration = Duration::from_secs(30);
 const GLANCES_WITHIN: Duration = Duration::from_secs(10);
-const ORDER: [&str; 5] = [
-    "changes",
-    PULL_REQUEST_PANEL,
-    TERMINAL_PANEL,
-    "preview",
-    "files",
-];
 
 pub fn turns(gateway: &Gateway) -> Turns {
     gateway.with(|core| core.view().mine::<views::State>().turns.clone())
@@ -473,8 +465,7 @@ pub async fn get_panels(gateway: Gateway, caller: Caller, asked: GetPanels) -> R
         tabs.push(its.tab);
         tried = tried.or(its.tried);
     }
-    let place = |tab: &Tab| ORDER.iter().position(|id| *id == tab.id);
-    tabs.sort_by_key(|tab| place(tab).unwrap_or(ORDER.len()));
+    tabs.sort_by_key(|tab| place_among_panels(&tab.id));
     let as_of = mark_of(&(&asked, &its.now.given, &tabs, &tried, &watched));
     let now = its.now;
     gateway.with(|core| views::knows(&mut core.view(), &as_of, its_tabs(now, watched)));

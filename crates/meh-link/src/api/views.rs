@@ -3,8 +3,9 @@ use crate::{build::hex, shared::State};
 use meh_proto::{
     extension::{API, ExtensionId, Kept, Named, Ours, Page, ours_in},
     id::{ClickId, ProjectId, ThreadId},
+    pr::PULL_REQUEST_PANEL,
     readable::in_an_app,
-    ui::{Tab, View},
+    ui::{TERMINAL_PANEL, Tab, View},
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
@@ -12,8 +13,20 @@ use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
 
 const LONG: usize = 1024 * 1024;
-const FIRST: [&str; 2] = ["changes", "files"];
+const PANELS_IN_ORDER: [&str; 5] = [
+    "changes",
+    PULL_REQUEST_PANEL,
+    TERMINAL_PANEL,
+    "preview",
+    "files",
+];
 const SHORT: usize = 16;
+
+pub fn place_among_panels(id: &str) -> usize {
+    let mut all = PANELS_IN_ORDER.iter();
+    all.position(|its| *its == id)
+        .unwrap_or(PANELS_IN_ORDER.len())
+}
 
 pub fn mark_of(what: &impl Serialize) -> String {
     let said = json!(what).to_string();
@@ -82,7 +95,7 @@ impl State {
             Some((id, kept, ours.filter(|ours| ours.api <= API)?))
         });
         let mut known: Vec<_> = known.collect();
-        known.sort_by_key(|(id, ..)| FIRST.iter().position(|it| it == id).unwrap_or(FIRST.len()));
+        known.sort_by_key(|(id, ..)| place_among_panels(id));
         let places = known.iter().flat_map(|(id, kept, ours)| {
             let itself = (
                 self.extension_name(id),
