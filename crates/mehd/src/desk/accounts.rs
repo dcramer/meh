@@ -528,6 +528,7 @@ impl Desk {
             .collect();
         projects.extend(held.state.chats());
         let mut info = WorkerInfo {
+            is_getting_ready: !(held.has_heard_the_state && held.has_been_lent),
             projects: ProjectsThere {
                 has: projects,
                 remotes,
@@ -589,7 +590,8 @@ impl Desk {
     }
 
     pub fn forget_lent(&self) {
-        self.set_lent(Lend::nothing());
+        self.0.held.lock().unwrap().has_been_lent = false;
+        self.lends(Lend::nothing());
     }
 
     #[cfg(test)]
@@ -601,6 +603,11 @@ impl Desk {
     }
 
     pub(super) fn set_lent(&self, lend: Lend) {
+        self.0.held.lock().unwrap().has_been_lent = true;
+        self.lends(lend);
+    }
+
+    fn lends(&self, lend: Lend) {
         let mut held = self.0.held.lock().unwrap();
         let is_lent = |key: &String| lend.lent.0.values().any(|lent| lent == key);
         held.refused_keys.retain(is_lent);
@@ -868,7 +875,13 @@ mod tests {
             let agents = desk.info().agents;
             (agents.organizations, agents.profiles.contains(&id))
         };
+        assert!(desk.info().is_getting_ready);
         assert_eq!(says(None), ([(id, in_one("1"))].into(), true));
+        assert!(desk.info().is_getting_ready, "a key may still come");
+        desk.forget_lent();
+        assert!(desk.info().is_getting_ready, "it was turned away");
+        desk.set_lent(Lend::nothing());
+        assert!(!desk.info().is_getting_ready);
         assert_eq!(says(Some(in_one("1"))), ([].into(), true));
         assert_eq!(says(Some(in_one("2"))), ([].into(), false), "another one's");
     }

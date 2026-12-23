@@ -206,6 +206,7 @@ impl Default for Asked {
 struct Held {
     state: State,
     has_heard_the_state: bool,
+    has_been_lent: bool,
     info: WorkerInfo,
     folders: Folders,
     load: Option<Load>,
@@ -284,6 +285,7 @@ impl Desk {
         let mut finder = Finder::new();
         let hardware = finder.look();
         let info = WorkerInfo {
+            is_getting_ready: true,
             system: meh_link::pretend::system(),
             tags: tags::automatic(&hardware),
             extensions: ExtensionsThere {
@@ -322,6 +324,7 @@ impl Desk {
             folders: Folders::new(),
             state,
             has_heard_the_state: false,
+            has_been_lent: false,
             info,
             load: None,
             checkouts,

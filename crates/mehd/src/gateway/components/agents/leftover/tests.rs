@@ -468,6 +468,11 @@ async fn one_where_someone_may_have_signed_in_unseen_keeps_it() {
             if removed_early {
                 remove(gateway, profile);
             }
+            let starts = WorkerInfo {
+                is_getting_ready: true,
+                ..WorkerInfo::default()
+            };
+            back.says(gateway, starts);
             back.says(gateway, own(None, &[]));
             back.says(gateway, own(Some(OwnSignIn::WithoutAProfile), &[]));
             if !removed_early {

@@ -290,13 +290,21 @@ fn picks(view: &View, start: &StartThread) -> std::result::Result<DeviceId, NotP
     place::pick_to_live_in(view.index(), project, profile, model, &start.on)
 }
 
+fn could_be(start: &StartThread, id: DeviceId) -> bool {
+    match start.on {
+        Where::Computer { id: only } => id == only,
+        Where::Tag { .. } | Where::Anywhere => true,
+    }
+}
+
+fn waits_for_one_to_get_ready(view: &View, start: &StartThread) -> bool {
+    let mut workers = view.index().workers.iter();
+    workers.any(|(id, info)| info.online && info.is_getting_ready && could_be(start, *id))
+}
+
 pub fn waits_for_a_check(view: &View, start: &StartThread) -> bool {
     let Ok(wanted) = wanted(view, start) else {
         return false;
-    };
-    let could_be = |id: &DeviceId| match start.on {
-        Where::Computer { id: only } => *id == only,
-        Where::Tag { .. } | Where::Anywhere => true,
     };
     let state = &view.index().state;
     let is_for_one = |id: &DeviceId| wanted.on(state, start.project, *id) == HabitatKind::Sandbox;
@@ -304,7 +312,7 @@ pub fn waits_for_a_check(view: &View, start: &StartThread) -> bool {
     let is_checking = |(id, info): (&DeviceId, &WorkerInfo)| {
         let checks_for_sandboxes = info.is_checking_for_sandboxes() && is_for_one(id);
         let is_unsure = checks_for_sandboxes || place::waits_for_its_gpu(view.index(), start, *id);
-        info.online && could_be(id) && is_unsure
+        info.online && could_be(start, *id) && is_unsure
     };
     workers.any(is_checking) && matches!(picks(view, start), Err(why) if why.why == Why::Offline)
 }
@@ -315,7 +323,10 @@ pub fn can_start(view: &View, thread: ThreadId) -> bool {
     its.is_some_and(|its| match its.on {
         _ if may_go_on(view, thread).is_err() => true,
         Some(on) => view.has_said_hello(on),
-        None => !matches!(picks(view, &its.start), Err(why) if why.why == Why::Offline),
+        None => match picks(view, &its.start) {
+            Ok(on) => !view.index().workers[&on].is_getting_ready,
+            Err(why) => why.why != Why::Offline && !waits_for_one_to_get_ready(view, &its.start),
+        },
     })
 }
 

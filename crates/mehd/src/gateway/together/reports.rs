@@ -184,6 +184,9 @@ fn take_in(
     brought: Brought,
     now_called: projects::NowCalled,
 ) -> Result<()> {
+    if let Some(before) = step.index().workers.get(&worker) {
+        info.keep_until_it_is_ready(before);
+    }
     let reported = Reported {
         device: worker,
         is_new: devices::is_a_new_worker(step, worker)?,

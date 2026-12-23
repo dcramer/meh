@@ -175,6 +175,31 @@ fn what_follows_from_a_report_is_saved_with_it_or_not_at_all() {
 }
 
 #[test]
+fn a_device_that_starts_again_is_known_as_before_until_its_ready() {
+    let held = Held::new();
+    let its = || {
+        let index = held.bench.gateway.index();
+        let info = index.workers[&held.worker.id].clone();
+        (info.agents.profiles, info.projects.has)
+    };
+    let mut has_it = held.later();
+    has_it.projects.has.insert(held.project);
+    has_it.agents.profiles.insert(ProfileId::made_at(1));
+    held.says(&Report::Info { info: has_it }).unwrap();
+    let before = its();
+    assert_eq!((before.0.len(), before.1.len()), (1, 1));
+    let starts = WorkerInfo {
+        is_getting_ready: true,
+        ..WorkerInfo::default()
+    };
+    held.says(&hello(starts, &[held.thread])).unwrap();
+    assert_eq!(its(), before);
+    let info = WorkerInfo::default();
+    held.says(&Report::Info { info }).unwrap();
+    assert_eq!(its(), Default::default(), "now it knows it has none");
+}
+
+#[test]
 fn what_a_device_brings_is_saved_with_the_device_or_not_at_all() {
     let bench = Bench::new();
     let worker = Worker::joins(&bench.gateway, 2);

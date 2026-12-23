@@ -88,6 +88,8 @@ pub struct WorkerInfo {
     pub problems: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub was: Option<DeviceId>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_getting_ready: bool,
     #[serde(flatten)]
     pub agents: AgentsThere,
     #[serde(flatten)]
@@ -112,6 +114,20 @@ impl WorkerInfo {
         }
         self.hardware = self.hardware.map(Hardware::in_short);
         self
+    }
+
+    pub fn keep_until_it_is_ready(&mut self, before: &Self) {
+        if !self.is_getting_ready {
+            return;
+        }
+        let (agents, projects) = (&before.agents, &before.projects);
+        self.agents.profiles.clone_from(&agents.profiles);
+        self.agents.refused.clone_from(&agents.refused);
+        self.projects.has.clone_from(&projects.has);
+        self.projects.remotes.clone_from(&projects.remotes);
+        self.projects.folders.clone_from(&projects.folders);
+        let inside = &before.habitats.signed_in_for_sandboxes;
+        self.habitats.signed_in_for_sandboxes.clone_from(inside);
     }
 
     pub fn takes_messages(&self) -> bool {

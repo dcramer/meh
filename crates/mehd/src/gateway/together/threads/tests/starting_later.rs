@@ -53,6 +53,13 @@ async fn start_comes(worker: &mut Worker) -> Start {
     }
 }
 
+fn getting_ready() -> WorkerInfo {
+    WorkerInfo {
+        is_getting_ready: true,
+        ..WorkerInfo::default()
+    }
+}
+
 fn is_about_it(what: &What) -> bool {
     is_a_start(what) || matches!(what, What::Thread(_))
 }
@@ -96,6 +103,20 @@ impl Queue {
     fn near_is_back(&mut self) {
         self.home.near.comes_back(&self.home.gateway);
         self.home.says_hello(&self.home.near, true);
+    }
+
+    fn near_comes_back_with(&mut self, info: WorkerInfo) {
+        let near = &mut self.home.near;
+        near.comes_back(&self.home.gateway);
+        let hello = Report::Hello {
+            info,
+            threads: Default::default(),
+            projects: Default::default(),
+            profiles: Default::default(),
+            there: Default::default(),
+            parts: 0,
+        };
+        near.reports(&self.home.gateway, hello);
     }
 
     fn far_is_back(&mut self) {
@@ -169,6 +190,46 @@ async fn a_new_thread_waits_for_a_device_and_starts_once_with_the_words_it_has_b
     assert_eq!(*saw, BTreeSet::from([id(10)]));
     queue.answers(came.order).await;
     queue.its_all_there().await;
+}
+
+#[tokio::test]
+async fn one_that_may_start_anywhere_waits_until_a_device_knows_what_it_has() {
+    let mut queue = Queue::while_all_are_off();
+    let project = queue.home.start.project;
+    let cant_be_cloned = queue.home.bench.edits(|state| {
+        state.projects.get_mut(&project).unwrap().remote = None;
+    });
+    cant_be_cloned.unwrap();
+    queue.home.far.comes_back(&queue.home.gateway);
+    queue.home.says_hello(&queue.home.far, true);
+    queue.far_is_off();
+    assert_eq!(queue.starts_it().await.unwrap().device, None);
+    queue.near_comes_back_with(getting_ready());
+    meh_testing::comes_to_rest().await;
+    let near = &mut queue.home.near;
+    assert!(near.wasnt_asked(is_a_start), "its checkout may be gone");
+    queue.home.says_hello(&queue.home.near, false);
+    meh_testing::comes_to_rest().await;
+    assert!(queue.home.near.wasnt_asked(is_a_start), "and it is");
+    queue.home.far.comes_back(&queue.home.gateway);
+    queue.home.says_hello(&queue.home.far, true);
+    start_comes(&mut queue.home.far).await;
+}
+
+#[tokio::test]
+async fn one_isnt_refused_by_a_device_that_hasnt_said_who_is_signed_in_yet() {
+    let mut queue = Queue::while_all_are_off();
+    queue.near_comes_back_with(WorkerInfo::default());
+    queue.home.is_off();
+    queue.home.start.on = Where::Computer {
+        id: queue.home.near.id,
+    };
+    assert_eq!(queue.starts_it().await.unwrap().device, None);
+    queue.near_comes_back_with(getting_ready());
+    meh_testing::comes_to_rest().await;
+    assert!(queue.home.near.wasnt_asked(is_a_start));
+    queue.home.says_hello(&queue.home.near, true);
+    start_comes(&mut queue.home.near).await;
 }
 
 #[tokio::test]
