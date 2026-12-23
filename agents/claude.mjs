@@ -496,6 +496,7 @@ async function pump(params, session) {
   } catch (cause) {
     error = cause.message;
   }
+  await session.claude.return();
   runs.delete(run);
   notify('closed', { run, error });
 }

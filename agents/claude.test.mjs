@@ -56,6 +56,11 @@ put('node_modules/@anthropic-ai/claude-agent-sdk/sdk.js', `
       if (options.model === 'hangs') process.stderr.write('closed');
       options.closes?.();
     },
+    async return() {
+      if (options.model !== 'exits late') return;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      process.stdout.write(JSON.stringify({ method: 'exited' }) + String.fromCharCode(10));
+    },
     cancelAsyncMessage: async (handover) => handover === 'unread',
     async backgroundTasks(id) {
       if (id === 'off') throw new Error('background tasks are off');
@@ -696,6 +701,22 @@ test('a name that never comes is looked for a few times in the first turns, and 
   const unnamed = [{ run: 'one', thread: 'one', session: 'unnamed' }];
   assert.deepEqual(await titles(unnamed, [16]), { found: {}, told: 0, looks: 16 });
   assert.deepEqual(await titles(unnamed, [16, 32, 48, 48, 48]), { found: {}, told: 0, looks: 48 });
+});
+
+test('a thread has only stopped once Claude Code has exited', async () => {
+  const sidecar = spawn(process.execPath, [join(folder, 'claude.mjs')], { env: { PATH: process.env.PATH } });
+  const ask = (id, method, params) => JSON.stringify({ id, method, params: { run: 'one', ...params } }) + '\n';
+  const lines = createInterface({ input: sidecar.stdout });
+  sidecar.stdin.write(ask(1, 'start', { claude_code, folder: '/repo', thread: 'one', resume: 'stays', model: 'exits late' }));
+  await once(lines, 'line');
+  sidecar.stdin.write(ask(2, 'stop'));
+  const told = [];
+  for await (const line of lines) {
+    const { id, method } = JSON.parse(line);
+    told.push(method ?? id);
+    if (id === 2) sidecar.stdin.end();
+  }
+  assert.deepEqual(told, ['exited', 'closed', 2]);
 });
 
 test('nobody looks for the name of a thread that stopped', async () => {
