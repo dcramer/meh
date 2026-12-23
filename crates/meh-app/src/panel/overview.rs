@@ -12,13 +12,11 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
-    find::is_many,
     now_ms,
-    tabs::{Tab, address, not_on},
+    overview::{self, NOTHING_YET, Row, icon_or_puzzle},
+    tabs::Tab,
     views::CHANGE,
-    words,
 };
-use meh_link::api::OnScreen;
 use meh_proto::{
     pr::PULL_REQUEST_PANEL,
     thing::Thing,
@@ -27,28 +25,7 @@ use meh_proto::{
 use serde_json::Value;
 use std::fmt::Display;
 
-const NEWEST: usize = 5;
 pub(super) const BESIDE_A_ROW: f32 = 8.;
-
-pub fn icon_of(plugin: &Plugin) -> &str {
-    if plugin.icon.is_empty() {
-        "puzzle"
-    } else {
-        &plugin.icon
-    }
-}
-
-fn about(thing: &Thing) -> String {
-    if let Some(used) = &thing.used {
-        return used.about.clone();
-    }
-    let at = thing.url.as_deref().map(address);
-    match (at, &thing.title) {
-        (Some(at), Some(title)) if at != title => at.to_owned(),
-        (Some(_), _) => String::new(),
-        (None, _) => thing.kind.word().to_owned(),
-    }
-}
 
 impl Shell {
     pub fn render_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -86,7 +63,7 @@ impl Shell {
                 .children(made)
                 .when(!say.is_empty(), |body| body.child(list(say)))
                 .when(is_empty, |body| {
-                    let nothing = ui::quiet("Nothing to look at yet.", cx);
+                    let nothing = ui::quiet(NOTHING_YET, cx);
                     body.child(nothing.py(px(36.)).flex().justify_center())
                 })
             })
@@ -110,25 +87,23 @@ impl Shell {
     }
 
     fn render_made(&self, up: &[Up], cx: &mut Context<Self>) -> Option<AnyElement> {
-        let now = now_ms();
-        let screens = self.side.on_screen.iter().enumerate();
-        let screens = screens.map(|(at, it)| self.render_on_screen(at, it, cx));
-        let is_up = |thing: &&Thing| {
+        let is_up = |thing: &Thing| {
             up.iter().any(|up| {
                 up.opens
                     .as_ref()
                     .is_some_and(|tab| tab.key == Tab::thing(thing).key)
             })
         };
-        let mut rows: Vec<_> = screens.collect();
         let all = &self.side.things;
-        let is_many = is_many(all.total);
-        let most = if is_many { NEWEST } else { all.items.len() };
-        let things = not_on(&all.items, &self.side.on_screen).filter(|it| !is_up(it));
-        let things = things.take(most).enumerate();
-        rows.extend(things.map(|(at, thing)| self.render_thing(("thing", at), thing, now, cx)));
-        if is_many {
-            rows.push(self.render_all(all.total, cx));
+        let icon_of = |by: &str| self.icon_of_screens(by, cx);
+        let made = overview::made(all, &self.side.on_screen, now_ms(), is_up, icon_of);
+        let live = made.live.into_iter().enumerate();
+        let live = live.map(|(at, row)| self.render_shown(("on-screen", at), row, cx));
+        let mut rows: Vec<_> = live.collect();
+        let things = made.things.into_iter().enumerate();
+        rows.extend(things.map(|(at, row)| self.render_shown(("thing", at), row, cx)));
+        if let Some(says) = made.all {
+            rows.push(self.render_all(says, cx));
         }
         if all.items.is_empty() && self.side_trouble(cx).is_none() {
             let why = self.newest_things().why_not();
@@ -138,25 +113,19 @@ impl Shell {
         (!rows.is_empty()).then(|| section(ui::label(self.shown_by(cx), cx), rows))
     }
 
-    pub(super) fn render_thing(
+    pub(super) fn render_shown(
         &self,
         id: impl Into<ElementId>,
-        thing: &Thing,
-        now: u64,
+        row: Row,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (more, when) = (about(thing), words::ago(thing.at_ms, now));
-        let mut tab = Tab::thing(thing);
-        if let Some(used) = &thing.used {
-            tab.icon = self.icon_of_screens(&used.by, cx);
-        }
-        self.render_opens(id, tab, more, when, cx)
+        let Row { tab, about, when } = row;
+        self.render_opens(id, tab, about, when, cx)
             .into_any_element()
     }
 
-    fn render_all(&self, total: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn render_all(&self, says: String, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
-        let says = format!("All {total}");
         line("all-of-them", says.clone(), cx)
             .items_center()
             .h(px(32.))
@@ -170,20 +139,7 @@ impl Shell {
     pub(super) fn shown_by(&self, cx: &App) -> String {
         let profiles = &self.hub.read(cx).index.state.profiles;
         let profile = self.profile(cx).and_then(|id| profiles.get(&id));
-        let agent = profile.map_or("The agent", |profile| profile.harness.short_name());
-        format!("From {agent}")
-    }
-
-    fn render_on_screen(&self, at: usize, it: &OnScreen, cx: &mut Context<Self>) -> AnyElement {
-        let when = "Live".to_owned();
-        self.render_opens(
-            ("on-screen", at),
-            Tab::screen(it),
-            it.about.clone(),
-            when,
-            cx,
-        )
-        .into_any_element()
+        overview::shown_by(profile)
     }
 
     fn render_opens(
@@ -231,7 +187,7 @@ fn render_button(plugin: &Plugin, cx: &mut Context<Shell>) -> AnyElement {
         .hover(|style| style.bg(look.raise_2))
         .ring(look.focus)
         .child(
-            ui::icon(icon_of(plugin))
+            ui::icon(icon_or_puzzle(&plugin.icon))
                 .size(px(14.))
                 .text_color(look.quiet),
         )
@@ -258,7 +214,7 @@ fn render_glance(plugin: &Plugin, cx: &mut Context<Shell>) -> AnyElement {
     )
     .items_center()
     .min_h(px(32.))
-    .child(ui::icon(icon_of(plugin)).text_color(look.quiet))
+    .child(ui::icon(icon_or_puzzle(&plugin.icon)).text_color(look.quiet))
     .child(name(plugin.name.clone()))
     .child(quietly(more, &look))
     .when(failed, |row| row.child(ui::dot(look.failed)))

@@ -7,15 +7,13 @@ use gpui_kit::component::{
 use gpui_kit::*;
 use meh_client::{
     now_ms,
+    overview::{ASKS_BEFORE_THE_END, Row, SEARCH, searches},
     query::{Fresh, LiveQuery, Shows},
     tabs::{Key, Tab},
     things::ThingsIn,
 };
 use meh_link::api::threads::ThingPage;
 use std::{ops::Range, sync::Arc};
-
-const SEARCH: &str = "Search what it showed";
-const ASKS_BEFORE_THE_END: usize = 20;
 
 #[derive(Default)]
 pub struct AllThings {
@@ -109,7 +107,7 @@ impl Shell {
         };
         let total = self.side.things.total;
         field.update(cx, |field, cx| {
-            field.set_placeholder(format!("Search {total}"), window, cx);
+            field.set_placeholder(searches(total), window, cx);
         });
     }
 
@@ -158,7 +156,8 @@ impl Shell {
             let shown = page.items.get(range.clone()).unwrap_or_default();
             let rows = range.zip(shown);
             rows.map(|(at, thing)| {
-                let row = shell.render_thing(("any-thing", at), thing, now, cx);
+                let row = Row::thing(thing, now, |by| shell.icon_of_screens(by, cx));
+                let row = shell.render_shown(("any-thing", at), row, cx);
                 div().w_full().child(row)
             })
             .collect()

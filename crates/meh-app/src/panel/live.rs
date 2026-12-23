@@ -1,9 +1,8 @@
 use crate::{names, over::Line, shell::Shell, ui};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_client::said::ScreenRef;
+use meh_client::{overview::icon_of_screens, said::ScreenRef};
 use meh_link::api::{Button, OnScreen};
-use meh_proto::extension::ours_in;
 use meh_screens::sight::is_below;
 
 impl Shell {
@@ -39,11 +38,7 @@ impl Shell {
                 .is
                 .as_ref()
         };
-        let its = tried()
-            .or(kept)
-            .and_then(|kept| ours_in(&kept.manifest).ok());
-        let icon = its.and_then(|its| Some(its.screens?.icon));
-        icon.unwrap_or_else(|| "app-window".to_owned())
+        icon_of_screens(tried().or(kept))
     }
 
     fn see_screens(&mut self, all: &[OnScreen], window: &mut Window, cx: &mut Context<Self>) {

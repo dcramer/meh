@@ -46,6 +46,7 @@ pub mod notifications;
 pub mod on_page;
 pub mod opening;
 pub mod outbox;
+pub mod overview;
 pub mod paying;
 pub mod picker;
 pub mod pleasantries;

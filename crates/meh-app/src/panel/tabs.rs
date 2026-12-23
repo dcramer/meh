@@ -1,4 +1,4 @@
-use super::{Side, TERMINAL, overview, things::AllThings};
+use super::{Side, TERMINAL, things::AllThings};
 use crate::{
     hub::Status,
     large::Large,
@@ -13,6 +13,7 @@ use gpui_kit::*;
 use meh_client::{
     drafts::Of,
     files::Linked,
+    overview::icon_or_puzzle,
     query::Fresh,
     said::{BlockRef, ScreenRef},
     tabs::{Key, Tab, Tabs, local_port, read_url},
@@ -79,7 +80,7 @@ impl Shell {
             return self.open_page(url, window, cx);
         }
         let key = Key::Tool(plugin.id.clone());
-        let tab = Tab::new(key, &plugin.name, overview::icon_of(&plugin));
+        let tab = Tab::new(key, &plugin.name, icon_or_puzzle(&plugin.icon));
         self.side.leave();
         self.side.tabs.open(tab);
         self.side.left.remove(&plugin.id);

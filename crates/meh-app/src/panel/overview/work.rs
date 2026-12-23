@@ -8,6 +8,7 @@ use crate::{
 use gpui_kit::*;
 use meh_client::{
     now_ms,
+    overview::icon_or_puzzle,
     printed::Says,
     pull_request::{Drawn, Together},
     tabs::{Tab, address, local_port},
@@ -233,7 +234,7 @@ impl Shell {
             line("changes", plugin.name.clone(), cx)
                 .items_center()
                 .h(px(36.))
-                .child(ui::icon(super::icon_of(plugin)).text_color(look.quiet))
+                .child(ui::icon(icon_or_puzzle(&plugin.icon)).text_color(look.quiet))
                 .child(name(plugin.name.clone()))
                 .child(quietly(glance.more, &look))
                 .children(glance.counts.map(|counts| added_and_removed(counts, &look)))
