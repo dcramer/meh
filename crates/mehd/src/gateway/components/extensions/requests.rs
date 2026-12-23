@@ -1,6 +1,7 @@
 use super::{
     State, drawings,
     keeping::add,
+    known_to,
     offers::{self, recommended},
 };
 use crate::gateway::{
@@ -14,6 +15,7 @@ use crate::gateway::{
 };
 use meh_link::{
     api::{
+        devices::BEFORE_CLIENTS_SAID,
         endpoint::File,
         extensions::{
             AccountAnswer, AccountUser, AddExtension, CheckExtension, GetAccountUser, GetDrawing,
@@ -56,13 +58,13 @@ impl DeviceRelay for CheckExtension {
 pub async fn get_offers(
     gateway: Gateway,
     _: Caller,
-    _: GetOfferedExtensions,
+    asked: GetOfferedExtensions,
 ) -> Result<OfferedExtensions> {
     gateway.with(|core| {
         let view = core.view();
         let (state, settings) = (view.mine::<State>(), &view.index().state);
         let offers = offers::now(state, settings, Version::own()).into_iter();
-        let offers = offers.map(|(offer, yours)| offer.shown(yours));
+        let offers = offers.map(|(offer, yours)| offer.shown(yours, asked.knows_extensions));
         Ok(OfferedExtensions {
             offers: offers.collect(),
             recommended: recommended(&state.offered),
@@ -101,11 +103,17 @@ pub async fn add_extension(gateway: Gateway, caller: Caller, asked: AddExtension
 pub async fn get_package(gateway: Gateway, _: Caller, asked: GetExtensionPackage) -> Result<File> {
     gateway.with(|core| {
         let view = core.view();
-        let package = view.mine::<State>().packages.get(&asked.mark);
+        let packages = &view.mine::<State>().packages;
+        let older = || {
+            let all = packages.values();
+            let mut older = all.filter_map(|it| known_to(BEFORE_CLIENTS_SAID, it));
+            older.find(|package| asked.mark == package.mark())
+        };
+        let package = packages.get(&asked.mark).cloned().or_else(older);
         let package = package.ok_or(CantSet::Gone("extension"))?;
         Ok(File {
             mime: "application/json".to_owned(),
-            bytes: Bytes(json(package).into_bytes()),
+            bytes: Bytes(json(&package).into_bytes()),
         })
     })
 }

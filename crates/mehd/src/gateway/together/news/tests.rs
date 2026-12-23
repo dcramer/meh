@@ -1,11 +1,20 @@
 use super::*;
 use crate::gateway::{
     bench::{Bench, Laptop, Worker, with_a_thread},
+    components::extensions::{get_offers, get_package},
     shared::api::{Software, listens},
 };
 use axum::http::HeaderMap;
 use futures_core::Stream as _;
-use meh_link::load::Load;
+use meh_link::{
+    api::{
+        devices::BEFORE_CLIENTS_SAID,
+        extensions::{GetExtensionPackage, GetOfferedExtensions},
+        settings::Change,
+    },
+    load::Load,
+};
+use meh_proto::extension::Package;
 use std::pin::Pin;
 use tokio::sync::watch;
 
@@ -97,7 +106,10 @@ async fn an_older_app_never_gets_the_two_it_brings_itself() {
     let app = Laptop::joins(gateway).id;
     for asks_for_views in [true, false] {
         let caller = gateway.lets_in(app, &[Scope::Member]).unwrap();
-        let asked = GetIndex { asks_for_views };
+        let asked = GetIndex {
+            asks_for_views,
+            ..GetIndex::OURS
+        };
         let index = get_index(gateway.clone(), caller, asked).await.unwrap();
         let state = Box::new(gateway.index().state);
         let changed = News::State {
@@ -106,7 +118,11 @@ async fn an_older_app_never_gets_the_two_it_brings_itself() {
             may_answer: [].into(),
             views: None,
         };
-        let changed = as_asked(changed, FollowNews { asks_for_views });
+        let asked = FollowNews {
+            asks_for_views,
+            ..FollowNews::OURS
+        };
+        let changed = as_asked(gateway, changed, asked);
         let News::State { state: later, .. } = changed else {
             panic!("it's still about settings");
         };
@@ -120,4 +136,50 @@ async fn an_older_app_never_gets_the_two_it_brings_itself() {
     let views = gateway.index().views.unwrap();
     let first: Vec<_> = views[..2].iter().map(|it| &*it.extension).collect();
     assert_eq!(first, ["changes", "files"]);
+}
+
+#[tokio::test]
+async fn an_older_client_gets_each_extension_as_it_knows_it() {
+    let bench = Bench::new();
+    let gateway = &bench.gateway;
+    let app = Laptop::joins(gateway).id;
+    let caller = || gateway.lets_in(app, &[Scope::Admin]).unwrap();
+    let asked: GetIndex = serde_json::from_str("{}").unwrap();
+    let index = get_index(gateway.clone(), caller(), asked).await.unwrap();
+    let follows: FollowNews = serde_json::from_str("{}").unwrap();
+    let whole = Box::new(gateway.index());
+    let News::All { index: told } = as_asked(gateway, News::All { index: whole }, follows) else {
+        panic!("it's still all of it");
+    };
+    assert_eq!(told.state, index.state);
+
+    let now = gateway.index().state;
+    for (id, kept) in &index.state.extensions {
+        assert!(kept.is_known_to(BEFORE_CLIENTS_SAID), "{id}");
+        let is_same = now.extensions[id].is_known_to(BEFORE_CLIENTS_SAID);
+        assert_eq!(kept.mark == now.extensions[id].mark, is_same, "{id}");
+        let mark = kept.mark.clone();
+        let asked = GetExtensionPackage { mark };
+        let file = get_package(gateway.clone(), caller(), asked).await.unwrap();
+        let package: Package = serde_json::from_slice(&file.bytes.0).unwrap();
+        assert_eq!(package.mark(), kept.mark, "{id}");
+        assert_eq!(package.manifest, kept.manifest, "{id}");
+    }
+    let pi = &index.state.extensions["pi"];
+    assert!(pi.is_an_agent() && !pi.manifest.contains("pi_messages"));
+    assert!(now.extensions["pi"].manifest.contains("pi_messages"));
+    assert_eq!(index.state.extensions_off, now.extensions_off);
+
+    let extension = "pi".to_owned();
+    gateway.set(Change::RemoveExtension { extension }).unwrap();
+    let offered = async |asked| {
+        let all = get_offers(gateway.clone(), caller(), asked).await.unwrap();
+        let mut all = all.offers.into_iter();
+        all.find(|offer| offer.extension == "pi").unwrap()
+    };
+    let older = offered(serde_json::from_str("{}").unwrap()).await;
+    let newest = offered(GetOfferedExtensions::OURS).await;
+    assert_eq!(older.api, BEFORE_CLIENTS_SAID);
+    assert!(newest.api > BEFORE_CLIENTS_SAID);
+    assert_eq!(older.mark, newest.mark, "that's what is added");
 }

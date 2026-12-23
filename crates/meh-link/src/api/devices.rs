@@ -16,6 +16,7 @@ use super::{
 };
 use crate::{habitat::HabitatsThere, hardware::Hardware, load::LoadReport, release::BuildNumber};
 use meh_proto::{
+    extension::API,
     id::{DeviceId, ThreadId},
     profile::Harness,
     system::System,
@@ -23,18 +24,27 @@ use meh_proto::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+pub const BEFORE_CLIENTS_SAID: u32 = 8;
+
 const MOST_PROBLEMS: usize = 50;
 const LONGEST_PROBLEM: usize = 4 * 1024;
+
+pub(super) fn before_clients_said() -> u32 {
+    BEFORE_CLIENTS_SAID
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GetIndex {
     #[serde(default)]
     pub asks_for_views: bool,
+    #[serde(default = "before_clients_said")]
+    pub knows_extensions: u32,
 }
 
 impl GetIndex {
     pub const OURS: Self = Self {
         asks_for_views: true,
+        knows_extensions: API,
     };
 }
 
@@ -44,11 +54,14 @@ endpoint!(GetIndex: GET "/v2/index" (), Member => Index);
 pub struct FollowNews {
     #[serde(default)]
     pub asks_for_views: bool,
+    #[serde(default = "before_clients_said")]
+    pub knows_extensions: u32,
 }
 
 impl FollowNews {
     pub const OURS: Self = Self {
         asks_for_views: true,
+        knows_extensions: API,
     };
 }
 

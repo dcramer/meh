@@ -15,6 +15,8 @@ pub use keeping::put_files;
 pub use keeping::{fit, keep_tried};
 pub use newer_commands::hold_back as hold_commands_back;
 pub use requests::routes;
+#[cfg(test)]
+pub use requests::{get_offers, get_package};
 pub use shipped::{App, Apps};
 pub use store::packages_of_their_own;
 pub use updating::{forget_what_acts_while_off, look_now, put_in};
@@ -53,6 +55,36 @@ pub fn follow(view: &mut View) {
 pub fn without_those_it_has(state: &mut shared::State) {
     let has = |id: &str| shipped::IN_OLDER_ONES.contains(&id);
     state.extensions.retain(|id, _| !has(id));
+}
+
+pub fn as_known_to_a_client(view: &View, state: &mut shared::State, knows: u32) {
+    for (id, kept) in &mut state.extensions {
+        if kept.is_known_to(knows) {
+            continue;
+        }
+        let package = newest_if_gone(view, id, kept);
+        if let Some(older) = package.and_then(|package| known_to(knows, package)) {
+            (kept.manifest, kept.mark) = (older.manifest.clone(), older.mark());
+        }
+    }
+}
+
+fn known_to(knows: u32, package: &Package) -> Option<Package> {
+    let kept = Kept::without_files(package);
+    if kept.is_known_to(knows) || !package.code.is_empty() {
+        return None;
+    }
+    kept.with_files_of(package).as_known_to(knows)?.package()
+}
+
+fn newest_if_gone<'a>(view: &'a View, id: &str, kept: &mut Kept) -> Option<&'a Package> {
+    let packages = &view.mine::<State>().packages;
+    if !packages.contains_key(&kept.mark)
+        && let Some(newer) = view.index().state.extensions.get(id)
+    {
+        *kept = newer.clone();
+    }
+    packages.get(&kept.mark)
 }
 
 pub fn without_newer(state: &mut shared::State, knows: u32) {
@@ -108,15 +140,8 @@ pub fn package(view: &View, id: &str) -> Option<Package> {
 }
 
 pub fn with_files(view: &View, mut state: shared::State) -> shared::State {
-    let packages = &view.mine::<State>().packages;
-    let now = &view.index().state.extensions;
     state.extensions.retain(|id, kept| {
-        if !packages.contains_key(&kept.mark)
-            && let Some(newer) = now.get(id)
-        {
-            *kept = newer.clone();
-        }
-        let Some(package) = packages.get(&kept.mark) else {
+        let Some(package) = newest_if_gone(view, id, kept) else {
             tracing::error!(id, "an extension's files are gone");
             return false;
         };

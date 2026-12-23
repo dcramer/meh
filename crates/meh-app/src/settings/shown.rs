@@ -88,10 +88,10 @@ impl Shell {
         shown.models.are(board, models);
         let credit = keys.iter().map(|key| GetKeysCredit { key: *key });
         shown.credit.are(board, credit);
-        let extensions = shows_extensions.then_some(GetOfferedExtensions {});
+        let extensions = shows_extensions.then_some(GetOfferedExtensions::OURS);
         shown.extensions.are(board, extensions);
         if matches!(at, At::Settings(_)) {
-            board.brings(&GetOfferedExtensions {});
+            board.brings(&GetOfferedExtensions::OURS);
             board.brings(&offers);
         }
         shown.offers.are(board, shows_offers.then_some(offers));
@@ -106,7 +106,9 @@ impl Shell {
         if whose.is_some() {
             self.fields.connectors.follow_tools(its);
         }
-        let offered = shown.extensions.without_drawing(&GetOfferedExtensions {});
+        let offered = shown
+            .extensions
+            .without_drawing(&GetOfferedExtensions::OURS);
         self.fields.extensions.follow(&offered.is());
         self.follow_notifications(cx);
     }
@@ -163,6 +165,9 @@ impl Shell {
     }
 
     pub fn offered_extensions(&self) -> Shows<OfferedExtensions> {
-        self.fields.shown.extensions.now(&GetOfferedExtensions {})
+        self.fields
+            .shown
+            .extensions
+            .now(&GetOfferedExtensions::OURS)
     }
 }

@@ -1317,7 +1317,7 @@ fn what_a_screen_knew_is_there_after_a_quit_and_asked_again_when_its_back() {
     assert!(!says_nothing_new(&driven), "it hasn't asked yet");
     driven.until("it says how old it is", |_| usage.now().as_of().is_some());
     assert!(!says_nothing_new(&driven));
-    let missing = driven.board.shows(GetOfferedExtensions {});
+    let missing = driven.board.shows(GetOfferedExtensions::OURS);
     assert!(matches!(missing.now(), Shows::Not { .. }));
 
     atlas.is_back();

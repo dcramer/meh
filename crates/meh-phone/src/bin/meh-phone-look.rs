@@ -161,7 +161,7 @@ async fn add_skills(link: &Link) -> Result<()> {
 
 async fn add_extension(link: &Link, gateway: DeviceId, name: &str) -> Result<()> {
     let id = own_id(name);
-    let offers = link.ask(GetOfferedExtensions {}).await?.offers;
+    let offers = link.ask(GetOfferedExtensions::OURS).await?.offers;
     let offer = offers.into_iter().find(|offer| offer.extension == id);
     let offer = offer.ok_or("meh doesn't ship that extension")?;
     let (extension, mark) = (offer.extension, offer.mark);

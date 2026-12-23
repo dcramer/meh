@@ -1,4 +1,4 @@
-use super::{State, shipped::comes_with_meh};
+use super::{State, known_to, shipped::comes_with_meh};
 use meh_link::{
     api::extensions::{OfferedExtension, Yours},
     release::Version,
@@ -38,20 +38,22 @@ impl Offer {
         }
     }
 
-    pub(super) fn shown(&self, yours: Yours) -> OfferedExtension {
-        let manifest: Value = serde_json::from_str(&self.package.manifest).unwrap_or_default();
+    pub(super) fn shown(&self, yours: Yours, knows: u32) -> OfferedExtension {
+        let older = known_to(knows, &self.package);
+        let package = older.as_ref().unwrap_or(&self.package);
+        let manifest: Value = serde_json::from_str(&package.manifest).unwrap_or_default();
         let text = |it: &Value| it.as_str().map(str::to_owned);
         let its = &manifest["extensions"]["tools.meh"];
-        let ours = ours_in(&self.package.manifest).ok();
+        let ours = ours_in(&package.manifest).ok();
         let shown_as = ours.map(|ours| ours.shown_as().clone()).unwrap_or_default();
-        let program = self.package.program().ok().flatten();
+        let program = package.program().ok().flatten();
         OfferedExtension {
             extension: self.id.clone(),
             name: shown_as.name,
             icon: shown_as.icon,
             about: text(&manifest["description"]).unwrap_or_default(),
             site: text(&manifest["homepage"]),
-            brings: self.package.brings(),
+            brings: package.brings(),
             api: its["api"]
                 .as_u64()
                 .and_then(|api| api.try_into().ok())
@@ -64,9 +66,9 @@ impl Offer {
             sends_threads: its["sends_threads"] == true,
             settings_writes: its["settings_writes"] == true,
             runs: program.map(|program| program.words()),
-            on_device: self.package.runs_on_the_device(),
+            on_device: package.runs_on_the_device(),
             needs: text(&its["needs"]),
-            experimental: is_experimental(&self.package.manifest),
+            experimental: is_experimental(&package.manifest),
             mark: self.mark.clone(),
             yours,
         }

@@ -7,13 +7,16 @@ pub(super) use setting_up::could_change;
 pub use setting_up::{SetsUp, has_stopped, set_up_by};
 pub use state::{ExtensionOn, ExtensionState, OnDevice, SettingUp, SetupIs};
 
-use super::endpoint::{File, endpoint};
+use super::{
+    devices::before_clients_said,
+    endpoint::{File, endpoint},
+};
 use crate::shared::{
     State,
     setting::{CantSet, Setting, has_room},
 };
 use meh_proto::{
-    extension::{self, Brings, ExtensionId, Kept, Package, Works, is_own},
+    extension::{self, API, Brings, ExtensionId, Kept, Package, Works, is_own},
     id::{ClickId, DeviceId, ProfileId, ThreadId},
 };
 use serde::{Deserialize, Serialize};
@@ -23,7 +26,16 @@ use std::collections::{BTreeMap, BTreeSet};
 const AS_JSON_AT_MOST: usize = 6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GetOfferedExtensions {}
+pub struct GetOfferedExtensions {
+    #[serde(default = "before_clients_said")]
+    pub knows_extensions: u32,
+}
+
+impl GetOfferedExtensions {
+    pub const OURS: Self = Self {
+        knows_extensions: API,
+    };
+}
 
 endpoint!(
     GetOfferedExtensions: GET "/v2/extensions/offers" (), Admin => OfferedExtensions

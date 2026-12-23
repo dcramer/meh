@@ -93,7 +93,7 @@ pub(super) fn comes_with_meh(name: &str) -> bool {
 mod tests {
     use super::*;
     use meh_link::api::extensions::Yours;
-    use meh_proto::extension::Account;
+    use meh_proto::extension::{API, Account};
 
     #[test]
     fn a_client_is_filled_in_and_a_build_without_one_still_has_it() {
@@ -118,7 +118,7 @@ mod tests {
             for never in [SENTRYS, GITHUBS, "hush"] {
                 assert!(!with.package.manifest.contains(never));
             }
-            let shown = with.shown(Yours::Current);
+            let shown = with.shown(Yours::Current, API);
             [with.id, shown.name, shown.icon]
         });
         let both: Vec<_> = both.collect();
@@ -137,7 +137,7 @@ mod tests {
             let agent = kept.agent(&offer.id)?;
             offer.package.is_all_known().unwrap();
             assert!(offer.package.fits() && kept.runs_on_devices());
-            let shown = offer.shown(Yours::Current);
+            let shown = offer.shown(Yours::Current, API);
             assert!(shown.brings.agent && !shown.about.is_empty());
             Some((agent, [shown.extension, shown.name, shown.icon]))
         });

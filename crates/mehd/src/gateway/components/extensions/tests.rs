@@ -145,7 +145,7 @@ impl Office {
 
     async fn offered(&self) -> OfferedExtension {
         let gateway = self.bench.gateway.clone();
-        let offers = get_offers(gateway, self.caller(), GetOfferedExtensions {}).await;
+        let offers = get_offers(gateway, self.caller(), GetOfferedExtensions::OURS).await;
         offers.unwrap().offers.remove(0)
     }
 
@@ -620,6 +620,35 @@ async fn the_news_has_no_files_and_an_order_for_a_worker_has_them() {
 }
 
 #[tokio::test]
+async fn an_older_client_gets_the_newest_and_only_what_doesnt_draw() {
+    let its = Office::offering(toy(&json!({}), "0"));
+    let known = |mut package: Package, was: &str| {
+        let newer = package.manifest.replace(was, r#""api":9"#);
+        assert_ne!(*newer, *package.manifest);
+        package.manifest = newer.into();
+        package
+    };
+    let reaches = |scope| known(reaching("https://mcp.toy.dev", scope), r#""api":2"#);
+    let draws = known(toy(&json!({}), "1"), r#""api":1"#);
+    let told = |mut state: shared::State| {
+        let mut core = its.bench.gateway.core();
+        as_known_to_a_client(&core.view(), &mut state, 8);
+        state.extensions.remove(TOY).unwrap()
+    };
+
+    its.keeps(reaches("read")).await.unwrap();
+    let before = its.bench.gateway.index().state;
+    assert!(told(before.clone()).is_known_to(8));
+    its.keeps(reaches("write")).await.unwrap();
+    let late = told(before);
+    assert!(late.is_known_to(8) && late.manifest.contains("write"));
+
+    its.keeps(draws.clone()).await.unwrap();
+    let same = told(its.bench.gateway.index().state);
+    assert_eq!((same.mark, same.manifest), (draws.mark(), draws.manifest));
+}
+
+#[tokio::test]
 async fn a_device_that_doesnt_know_what_one_is_made_for_hears_that_its_off_but_there() {
     let its = Office::offering(toy(&json!({}), "1"));
     let gateway = &its.bench.gateway;
@@ -818,7 +847,7 @@ fn what_meh_offers_can_be_read_and_kept() {
     assert!(!all.is_empty());
     for offer in all {
         assert!(offer.package.fits(), "{}", offer.id);
-        let shown = offer.shown(Yours::Nothing);
+        let shown = offer.shown(Yours::Nothing, API);
         let words = [&shown.name, &shown.icon, &shown.about];
         assert!(words.iter().all(|it| !it.is_empty()), "{shown:?}");
         assert!(shown.site.is_some() && shown.api > 0, "{shown:?}");
@@ -894,7 +923,7 @@ async fn what_ships_with_meh_is_on_from_the_start_and_comes_back_after_its_remov
     let laptop = Laptop::joins(gateway);
     let caller = gateway.lets_in(laptop.id, &[Scope::Admin]).unwrap();
     let offered = async |id: &str| {
-        let offers = get_offers(gateway.clone(), caller.clone(), GetOfferedExtensions {}).await;
+        let offers = get_offers(gateway.clone(), caller.clone(), GetOfferedExtensions::OURS).await;
         let mut offers = offers.unwrap().offers.into_iter();
         offers.find(|offer| offer.extension == id)
     };
