@@ -6,13 +6,10 @@ use super::{
     settle,
     there::there,
 };
-use crate::{
-    gateway::{
-        Gateway, GatewayError, Keep, Result,
-        base::work::Asking,
-        shared::{access::Caller, api::Routes},
-    },
-    packs::is_a_name,
+use crate::gateway::{
+    Gateway, GatewayError, Keep, Result,
+    base::work::Asking,
+    shared::{access::Caller, api::Routes},
 };
 use meh_link::{
     api::{
@@ -24,7 +21,6 @@ use meh_link::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-const ODD_NAME: &str = "it has a name that no agent can use";
 const OF: &str = "\u{0}";
 
 pub fn routes() -> Routes {
@@ -147,9 +143,6 @@ fn turns_on(
     for (id, sum) in yes {
         source.yes(id, sum)?;
         let name = source.now(id).map_or(id, |now| &now.name);
-        if !is_a_name(name) {
-            return Err(ODD_NAME);
-        }
         lines.push(format!("approved {name} from {OF}"));
     }
     Ok(())
