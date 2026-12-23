@@ -649,6 +649,7 @@ async fn what_a_connector_brings_is_offered_and_goes_as_soon_as_the_gateway_says
     bench.gets(thread).await;
     app.ask(wants_a_sign_in(true)).await.unwrap();
     assert_eq!(offered(&bench, false).await, (nothing(), nothing()));
+    bench.hears_its_now(tracker, URI, None).await;
     let said = bench.doesnt_get(thread).await;
     assert!(said.contains("the person signs in to Tracker"), "{said}");
     assert!(!bench.finds(thread, json!({})).await.contains("triage"));
