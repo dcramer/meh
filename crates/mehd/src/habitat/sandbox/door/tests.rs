@@ -4,8 +4,7 @@ mod outside;
 
 use super::*;
 use crate::{
-    harness::model_service::gets_to_its_models, open_files::lets_a_mac_open_enough,
-    processes::Environment,
+    harness::gets_to_its_models, open_files::lets_a_mac_open_enough, processes::Environment,
 };
 use axum::Router;
 use meh_link::{listen::encrypt, tls::GatewayCertificate};

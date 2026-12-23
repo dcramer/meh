@@ -1,4 +1,5 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
+use meh_harness::Package;
 use meh_link::{
     api::agents::AgentFile,
     release::{FetchError, Version, fetch, is_signed},
@@ -70,19 +71,6 @@ impl Default for Registry {
             key: KEY.to_owned(),
         }
     }
-}
-
-pub struct Package {
-    pub name: &'static str,
-    pub for_system: fn(&str, Version, &str) -> (String, String),
-    pub program: fn(&Path) -> Option<PathBuf>,
-    pub setup: Setup,
-}
-
-pub struct Setup {
-    pub scope: &'static str,
-    pub about: &'static str,
-    pub version: &'static str,
 }
 
 impl Registry {

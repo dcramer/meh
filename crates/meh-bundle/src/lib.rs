@@ -88,7 +88,7 @@ mod tests {
     use meh_proto::extension::MANIFEST;
     use std::{fs, path::Path};
 
-    const NOT_PACKED: &str = "test";
+    const NOT_PACKED: [&str; 2] = ["native", "test"];
 
     fn files_in(folder: &Path, within: &str) -> Vec<String> {
         let all = fs::read_dir(folder.join(within)).unwrap();
@@ -97,7 +97,7 @@ mod tests {
             let name = file.file_name().into_string().unwrap();
             let path = format!("{within}{name}");
             match file.file_type().unwrap().is_dir() {
-                true if path == NOT_PACKED => vec![],
+                true if NOT_PACKED.contains(&&*path) => vec![],
                 true => files_in(folder, &format!("{path}/")),
                 false => vec![path],
             }

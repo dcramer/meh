@@ -1,6 +1,6 @@
 # Staying within the makers' terms
 
-Read this before you change `mehd/src/harness`, `mehd/src/adapter`, `mehd/src/install` or `agents/claude.mjs`. It's our
+Read this before you change `extensions/*/native`, `mehd/src/harness`, `mehd/src/adapter`, `mehd/src/install` or `agents/claude.mjs`. It's our
 reading, not legal advice, of 17 December 2026.
 
 ## Our rules
@@ -14,8 +14,8 @@ reading, not legal advice, of 17 December 2026.
 | **One person's account does that person's work.** No sharing, and no switching accounts to get past a limit | A thread's profile can't change |
 | **The agent says it's run by meh** | `initialize` in each session |
 
-What isn't on a list is refused before the agent sees it: `RULES` and `SETTINGS` in `harness/codex/terms.rs`, `RULES` in
-`harness/antigravity/terms.rs`, and `MAY_SET` in `agents/claude.mjs`. **Before you add to one,** find the option in the
+What isn't on a list is refused before the agent sees it: `RULES` and `SETTINGS` in `codex/native/src/terms.rs`, `RULES` in
+`antigravity/native/src/terms.rs`, and `MAY_SET` in `agents/claude.mjs`. **Before you add to one,** find the option in the
 maker's documentation and check it against the terms below. Never `developerInstructions`, `baseInstructions`,
 `dynamicTools` or `_meta`: they change the prompt or the tools.
 

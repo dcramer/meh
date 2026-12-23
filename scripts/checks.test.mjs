@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import test from 'node:test';
-import { andWhatUsesThem, changedBy, cratesHere, extensionsToTest, inTree, LINT, linksForAMac, touchesAHarness, whatAMacLinks } from './checks.mjs';
+import { andWhatUsesThem, changedBy, cratesHere, extensionsToTest, folderOf, inTree, LINT, linksForAMac, touchesAHarness, whatAMacLinks } from './checks.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const crates = cratesHere();
@@ -18,8 +18,8 @@ test('a crate is tested with everything that uses it', () => {
 });
 
 test('a crate has its folder\'s name, the shared lints, and is never published', () => {
-  for (const folder of readdirSync(join(root, 'crates'))) {
-    const manifest = readFileSync(join(root, 'crates', folder, 'Cargo.toml'), 'utf8');
+  for (const folder of crates) {
+    const manifest = readFileSync(join(folderOf(folder), 'Cargo.toml'), 'utf8');
     const [, about] = manifest.match(/^\[package\]\n([^[]*)/m);
     assert.equal(about.match(/^name = "(.*)"$/m)[1], folder);
     assert.match(about, /^publish = false$/m, folder);
@@ -38,8 +38,8 @@ test('agents lint with what the checks do, so nothing is linted twice', () => {
 
 test('workspace dependencies declare their features once, and no crate builds a staticlib by default', () => {
   const testOnly = new Set(['test', 'test-util', 'typescript']);
-  for (const folder of readdirSync(join(root, 'crates'))) {
-    const manifest = readFileSync(join(root, 'crates', folder, 'Cargo.toml'), 'utf8');
+  for (const folder of crates) {
+    const manifest = readFileSync(join(folderOf(folder), 'Cargo.toml'), 'utf8');
     let section = '';
     for (const raw of manifest.split('\n')) {
       const line = raw.trim();
@@ -92,7 +92,7 @@ test('mehd is linked for a Mac again only when what it links differs, whichever 
 });
 
 test('the real agents run when what meh does with them changes, or nobody says what did', () => {
-  for (const file of ['agents/claude.mjs', 'crates/mehd/src/adapter.rs', 'crates/mehd/src/adapter/agents.rs', 'crates/mehd/src/harness/codex.rs', 'crates/mehd/src/worker/actor/asking.rs', 'crates/mehd/src/worker/actor/resting.rs', 'crates/mehd/tests/all/harness/mind.rs', 'crates/mehd/tests/all/adapted.rs', 'extensions/pi/session.mjs']) {
+  for (const file of ['agents/claude.mjs', 'crates/mehd/src/adapter.rs', 'crates/mehd/src/adapter/agents.rs', 'crates/mehd/src/harness/adapted.rs', 'crates/meh-harness/src/rpc.rs', 'extensions/codex/native/src/session.rs', 'crates/mehd/src/worker/actor/asking.rs', 'crates/mehd/src/worker/actor/resting.rs', 'crates/mehd/tests/all/harness/mind.rs', 'crates/mehd/tests/all/adapted.rs', 'extensions/pi/session.mjs']) {
     assert.ok(existsSync(join(root, file)) && touchesAHarness(['README.md', file]), file);
   }
   assert.ok(touchesAHarness(undefined));
@@ -102,6 +102,7 @@ test('the real agents run when what meh does with them changes, or nobody says w
 test('an extension is packed again when it changes, and tested when it or what its tests read does', () => {
   assert.deepEqual(tested('extensions/browser/server.mjs'), ['meh-bundle']);
   assert.deepEqual(tested('extensions/browser/test/server.test.mjs'), []);
+  assert.deepEqual(tested('extensions/codex/native/src/session.rs'), ['meh-codex']);
   assert.deepEqual(extensionsToTest(['extensions/browser/test/server.test.mjs', 'extensions/graph/plugin.json'], false), ['browser']);
   assert.deepEqual(extensionsToTest(['crates/meh-extensions/engine/src/meh.js'], false), ['sentry']);
   assert.deepEqual(extensionsToTest(['scripts/look/sentrys_spans.mjs'], false), ['sentry'], 'also what those read');
@@ -149,7 +150,7 @@ test('everything is tested when it could be anything, or nobody says what change
 test('a crate is tested when a file it reads from elsewhere changes', () => {
   let found = 0;
   for (const crate of all) {
-    const folder = join(root, 'crates', crate);
+    const folder = folderOf(crate);
     for (const name of readdirSync(folder, { recursive: true }).filter((file) => file.endsWith('.rs'))) {
       const file = join(folder, name);
       for (const [, path] of readFileSync(file, 'utf8').matchAll(/"((?:\.\.\/)+[^"\n]+)"/g)) {

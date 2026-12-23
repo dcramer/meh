@@ -34,7 +34,7 @@ use mehd::{
     },
     harness::{
         adapted::{Probing, protocol::Choice},
-        model_service::gets_to_its_models,
+        gets_to_its_models,
     },
     home::Home,
     internet::Internet,

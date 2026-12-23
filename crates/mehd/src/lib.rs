@@ -27,14 +27,12 @@ mod mcp;
 mod migrate;
 pub mod moving;
 mod names;
-mod notes;
 mod one_at_a_time;
 pub mod open_files;
 mod packs;
 mod panels;
 mod panics;
 mod passage;
-mod patience;
 mod pc;
 pub mod ports;
 mod post;
@@ -43,12 +41,9 @@ pub use meh_link::problem;
 #[cfg(test)]
 mod no_agents;
 mod private;
-mod process;
-mod processes;
 mod programs;
 mod proxy;
 mod repository;
-mod rpc;
 pub mod runner;
 mod scratch;
 pub mod search_path;
@@ -68,15 +63,9 @@ pub mod worker;
 #[cfg(test)]
 mod world;
 
+use meh_harness::{notes, now_ms, patience, process, processes, rpc};
 use meh_proto::id::ThreadId;
 use std::fmt::{Debug, Display};
-
-fn now_ms() -> u64 {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
-}
 
 fn new_thread() -> ThreadId {
     ThreadId::made_at(now_ms())

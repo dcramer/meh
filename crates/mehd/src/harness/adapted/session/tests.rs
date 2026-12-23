@@ -1,5 +1,5 @@
 use super::*;
-use crate::harness::odd::{self, Heard};
+use meh_harness::odd::{self, Heard};
 use serde_json::from_value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 use tokio::io::{BufReader, DuplexStream, Lines, ReadHalf, WriteHalf, duplex, split};

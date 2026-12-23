@@ -24,7 +24,6 @@ use crate::{
     habitat::sandbox::Asked,
     ports::takes_connections,
     processes::{self, Environment},
-    rpc::RpcError,
     tools::definitions::INSTRUCTIONS,
     words::say,
     worker::WorkerError,
@@ -50,16 +49,6 @@ use std::{
     pin::Pin,
 };
 use tokio::sync::{broadcast, mpsc};
-
-impl From<RpcError> for NotSent {
-    fn from(error: RpcError) -> Self {
-        match error {
-            RpcError::Closed => Self::Stopped,
-            RpcError::Unanswered => Self::Unsure,
-            error => Self::Refused(error.to_string()),
-        }
-    }
-}
 
 #[derive(Clone, Debug, Default)]
 pub struct CallContext {

@@ -5702,6 +5702,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "meh-antigravity"
+version = "0.2.1"
+dependencies = [
+ "meh-harness",
+ "meh-link",
+ "meh-proto",
+ "meh-testing",
+ "rand 0.10.5",
+ "reqwest 0.13.5",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "meh-app"
 version = "0.2.1"
 dependencies = [
@@ -5760,6 +5776,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "meh-claude"
+version = "0.2.1"
+dependencies = [
+ "axum",
+ "meh-harness",
+ "meh-link",
+ "meh-proto",
+ "meh-testing",
+ "rand 0.10.5",
+ "reqwest 0.13.5",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "meh-client"
 version = "0.2.1"
 dependencies = [
@@ -5783,6 +5814,26 @@ dependencies = [
  "tokio-rustls",
  "tracing",
  "ts-rs",
+]
+
+[[package]]
+name = "meh-codex"
+version = "0.2.1"
+dependencies = [
+ "axum",
+ "meh-harness",
+ "meh-link",
+ "meh-proto",
+ "meh-testing",
+ "meh-thread",
+ "rand 0.10.5",
+ "reqwest 0.13.5",
+ "serde_json",
+ "shlex",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml 1.2.3+spec-1.1.0",
+ "tracing",
 ]
 
 [[package]]
@@ -5822,6 +5873,28 @@ dependencies = [
  "swc_ts_fast_strip",
  "tokio",
  "wasmtime",
+]
+
+[[package]]
+name = "meh-harness"
+version = "0.2.1"
+dependencies = [
+ "axum",
+ "libc",
+ "meh-link",
+ "meh-proto",
+ "meh-telemetry",
+ "meh-testing",
+ "rand 0.10.5",
+ "reqwest 0.13.5",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "sysinfo 0.40.5",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -6011,9 +6084,13 @@ dependencies = [
  "landlock",
  "libc",
  "mdns-sd",
+ "meh-antigravity",
  "meh-bundle",
+ "meh-claude",
  "meh-client",
+ "meh-codex",
  "meh-extensions",
+ "meh-harness",
  "meh-link",
  "meh-mac-room",
  "meh-proto",

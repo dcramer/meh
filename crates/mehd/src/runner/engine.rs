@@ -1,6 +1,6 @@
 use super::{
-    CallContext, DurableOutput, EphemeralOutput, HostCall, NumberedOutput, ProgramMatch, RunId,
-    ScriptId, SessionOutput, StartOutcome, StartSession, scripts,
+    DurableOutput, EphemeralOutput, NumberedOutput, ProgramMatch, RunId, ScriptId, SessionOutput,
+    StartOutcome, StartSession, scripts,
     server::Leaves,
     services::{LocalServices, ServiceCallbacks},
     transport::Connection,
@@ -20,6 +20,7 @@ use crate::{
     now_ms, processes,
     worker::WorkerError,
 };
+use meh_harness::Host;
 use meh_link::{pretend, release::Version};
 use meh_proto::{
     event::EventKind,
@@ -129,28 +130,10 @@ struct PendingCall {
 
 struct EngineHost(Arc<Engine>);
 
-impl HostCall for EngineHost {
-    fn call(
-        &self,
-        thread: ThreadId,
-        _: CallContext,
-        name: String,
-        arguments: Value,
-    ) -> Work<Value> {
+impl Host for EngineHost {
+    fn call(&self, thread: ThreadId, name: String, arguments: Value) -> Work<Value> {
         let engine = self.0.clone();
         Box::pin(async move { engine.host_call(thread, name, arguments).await })
-    }
-
-    fn ask_server(
-        &self,
-        thread: ThreadId,
-        _: CallContext,
-        name: String,
-        method: String,
-        params: Value,
-    ) -> Work<Result<Value, Refusal>> {
-        let engine = self.0.clone();
-        Box::pin(async move { engine.host_ask_server(thread, name, method, params).await })
     }
 
     fn finished_a_step(&self, thread: ThreadId) -> Work<()> {
@@ -1232,11 +1215,12 @@ impl Engine {
             program: self.door.program.clone(),
             agent_socket: self.door.socket().to_path_buf(),
             host: Arc::new(EngineHost(self.clone())),
-            internet: Internet::usual(),
         };
         let mut spec = spec;
         let starting = match spec.adapter.take() {
-            Some(adapter) => adapted::start(&env, adapter, spec, environment).await,
+            Some(adapter) => {
+                adapted::start(&env, Internet::usual(), adapter, spec, environment).await
+            }
             None => {
                 let its = self.harnesses.of(harness);
                 match its {

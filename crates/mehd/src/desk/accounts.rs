@@ -2,9 +2,8 @@ use super::{Desk, Held};
 use crate::{
     adapter::sessions::{self, Search},
     harness::{
-        AlsoTakes, SignOfASignIn,
-        model_service::{GetsToItsModels, gets_to_its_models},
-        on_device, one_that_takes,
+        AlsoTakes, SignOfASignIn, gets_to_its_models, model_service::GetsToItsModels, on_device,
+        one_that_takes,
     },
     log_error, repository,
     runner::{Cloud, ProviderSpec, SignInSpec, says_its_session},

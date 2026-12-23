@@ -57,6 +57,7 @@ const ANSWERS_WITHIN: Duration = Duration::from_secs(120);
 
 pub struct Agents {
     shop: OneShotShop,
+    setup: Arc<dyn SessionSetup>,
     runtime: Arc<dyn Runtime>,
     probes: ProbesSet,
     profiles: Mutex<HashMap<ProfileId, (Harness, SignInSpec)>>,
@@ -71,13 +72,10 @@ impl Agents {
         runtime: Arc<dyn Runtime>,
     ) -> Self {
         Self {
-            shop: OneShotShop {
-                programs,
-                setup,
-                door,
-            },
+            shop: OneShotShop { programs, door },
+            probes: ProbesSet::new(setup.clone()),
+            setup,
             runtime,
-            probes: ProbesSet::default(),
             profiles: Mutex::default(),
             signed_out: Mutex::default(),
         }
@@ -169,7 +167,9 @@ impl Agents {
         session: &str,
     ) -> Result<(), String> {
         let (folder, session) = (settings_folder(harness, sign_in), session.to_owned());
-        let brought = meh_telemetry::blocking(move || sessions::bring(harness, &folder, &session));
+        let brought = meh_telemetry::blocking(move || {
+            sessions::bring(&*on_device(harness), &folder, &session)
+        });
         let brought = brought.await.map_err(|error| error.to_string())?;
         brought.map_err(|why| may_still_be_there(harness, &why))
     }
@@ -188,7 +188,7 @@ impl Agents {
         let (folder, session) = (settings_folder(harness, &sign_in), session.to_owned());
         let looked = meh_telemetry::blocking(move || match files {
             Some(its) => sessions::cant_be_read(Search::default(), &its.records),
-            None => sessions::why_unreadable(harness, &folder, &session),
+            None => sessions::why_unreadable(&*on_device(harness), &folder, &session),
         });
         looked.await.map_err(|error| error.to_string())
     }
@@ -215,14 +215,14 @@ impl Agents {
         let adapter = match harness.is_added() {
             true => {
                 let keeps_in = settings_folder(harness, &sign_in);
-                Some(self.shop.setup.adapter(harness, keeps_in).await?)
+                Some(self.setup.adapter(harness, keeps_in).await?)
             }
             false => None,
         };
         let (program, path, skills) = tokio::join!(
             self.shop.programs.need(harness),
             search_path::to_start(launch.thread),
-            self.shop.setup.skills(launch.thread),
+            self.setup.skills(launch.thread),
         );
         let program = program?;
         let installer = &self.shop.programs.installer;
@@ -233,15 +233,15 @@ impl Agents {
         let path = path.map(|(_, value)| value);
         let path = path.or_else(|| std::env::var("PATH").ok());
         let commands = path.as_deref();
-        let commands = commands.and_then(|path| self.shop.setup.commands_in(path));
+        let commands = commands.and_then(|path| self.setup.commands_in(path));
         let path = match &commands {
             Some(folder) => path.map(|path| stand_in::before(folder, &path)),
             None => path,
         };
-        let shell = self.shop.setup.shell(path.as_deref())?;
-        let tools = self.shop.setup.tools();
-        let instructions = self.shop.setup.instructions(launch.thread).to_owned();
-        let servers = self.shop.setup.servers(launch.thread);
+        let shell = self.setup.shell(path.as_deref())?;
+        let tools = self.setup.tools();
+        let instructions = self.setup.instructions(launch.thread).to_owned();
+        let servers = self.setup.servers(launch.thread);
         let spec = StartSession {
             thread: launch.thread,
             told: Told {
@@ -366,7 +366,7 @@ impl Catalog for Agents {
     }
 
     fn about_skills(&self, thread: ThreadId, said: &[Block]) -> Option<String> {
-        self.shop.setup.about_skills(thread, said)
+        self.setup.about_skills(thread, said)
     }
 
     fn skills<'a>(&'a self, looks: &'a Looks) -> Reply<'a, Vec<Skill>> {
@@ -471,7 +471,7 @@ impl Catalog for Agents {
                 if let Some(Files { records, leftovers }) = files {
                     return sessions::delete(records.into_iter().chain(leftovers));
                 }
-                sessions::forget(harness, &folder, &session);
+                sessions::forget(&*on_device(harness), &folder, &session);
             });
             deleted.await.map_err(|error| error.to_string())
         })
@@ -575,7 +575,7 @@ fn for_a_shell(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::install::agent_versions::tests::pretend;
+    use meh_testing::pretend;
 
     #[tokio::test]
     async fn a_thread_that_cant_start_says_whether_its_agent_is_missing_or_too_old() {

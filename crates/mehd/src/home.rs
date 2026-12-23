@@ -1,4 +1,5 @@
 use crate::{files::Files, spare::Spare};
+pub use meh_harness::home_folder;
 use std::{
     error::Error,
     fs::{File, TryLockError},
@@ -110,8 +111,4 @@ impl Home {
     pub fn spare(&self) -> Spare {
         Spare::beside(&self.0.join("threads.db"))
     }
-}
-
-pub fn home_folder() -> PathBuf {
-    std::env::home_dir().unwrap_or_default()
 }

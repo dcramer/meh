@@ -27,7 +27,7 @@ use mehd::{
             wall::of_this_system,
         },
     },
-    harness::model_service::gets_to_its_models,
+    harness::gets_to_its_models,
     home::Home,
     runner::{client::Runners, everywhere::Everywhere},
     store::Store,

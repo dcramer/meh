@@ -2,14 +2,12 @@ id: harness-in-one-place
 language: rust
 severity: error
 message: >-
-  What's true of one agent goes in its file in mehd/src/harness, or in its record in meh-client/src/harness.rs. Ask
+  What's true of one agent goes in its extension, in extensions/*/native, or in its record in meh-client/src/harness.rs. Ask
   through those, so a new agent only has to be described there.
 files: ['crates/*/src/**']
 ignores:
   - 'crates/meh-proto/src/profile.rs'
   - 'crates/meh-client/src/harness.rs'
-  - 'crates/mehd/src/harness.rs'
-  - 'crates/mehd/src/harness/**'
   - 'crates/**/tests.rs'
   - 'crates/**/tests/**'
 rule:
@@ -27,14 +25,13 @@ id: harness-words-in-one-place
 language: rust
 severity: error
 message: >-
-  Words, files and settings that name an agent go in its file in mehd/src/harness, or in its record in
+  Words, files and settings that name an agent go in its extension, in extensions/*/native, or in its record in
   meh-proto/src/profile.rs or meh-client/src/harness.rs. Ask through those, so a new agent only has to be described there.
 files: ['crates/*/src/**']
 ignores:
   - 'crates/meh-bundle/src/lib.rs'
   - 'crates/meh-proto/src/profile.rs'
   - 'crates/meh-client/src/harness.rs'
-  - 'crates/mehd/src/harness/**'
   - 'crates/mehd/src/gateway/store/from_changes.rs'
   - 'crates/mehd/src/install/{google,sidecar}.rs'
   - 'crates/meh-app/src/{logos,tips}.rs'

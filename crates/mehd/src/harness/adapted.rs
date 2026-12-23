@@ -109,13 +109,14 @@ async fn runs(
 
 pub(crate) async fn start(
     env: &LiveEnv,
+    internet: Internet,
     adapter: AdapterSpec,
     spec: StartSession,
     environment: Environment,
 ) -> Result<LiveStart, String> {
     let internet = match adapter.in_a_sandbox {
         true => Internet::through_a_sandboxes_door(),
-        false => env.internet.clone(),
+        false => internet,
     };
     let provider = spec.sign_in.provider.as_ref();
     let folder = &spec.folder;

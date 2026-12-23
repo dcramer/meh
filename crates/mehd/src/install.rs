@@ -15,6 +15,8 @@ use crate::{
     update::trial,
 };
 use google::{Downloads, GoogleError};
+pub use meh_harness::Program;
+use meh_harness::Setup;
 use meh_link::{
     api::{
         AgentVersion, NextAgent,
@@ -247,13 +249,6 @@ pub struct Agents {
     pub versions: BTreeMap<Harness, AgentVersion>,
 }
 
-#[derive(Clone, Debug, Default)]
-pub struct Program {
-    pub path: PathBuf,
-    pub version: Option<Version>,
-    _in_use: Arc<()>,
-}
-
 pub struct Installer {
     all: PathBuf,
     node: PathBuf,
@@ -400,7 +395,7 @@ impl Installer {
         Some(Program {
             path,
             version: Some(version),
-            _in_use: held,
+            in_use: held,
         })
     }
 
@@ -869,11 +864,11 @@ fn given(folder: &Path, of: Harness) -> Option<Program> {
         return Some(Program {
             path: program_in(of, &folder)?,
             version: version.trim().parse().ok(),
-            _in_use: Arc::default(),
+            in_use: Arc::default(),
         });
     };
     let modules = folder.join("node_modules");
-    let npm::Setup {
+    let Setup {
         scope,
         about,
         version,
@@ -888,7 +883,7 @@ fn given(folder: &Path, of: Harness) -> Option<Program> {
     Some(Program {
         path,
         version: about[version].as_str().and_then(|text| text.parse().ok()),
-        _in_use: Arc::default(),
+        in_use: Arc::default(),
     })
 }
 
@@ -932,7 +927,6 @@ async fn finish(command: Command, doing: &str) -> Result<()> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::install::agent_versions::tests::pretend;
     use aws_lc_rs::{
         digest,
         rand::SystemRandom,
@@ -941,6 +935,7 @@ pub(crate) mod tests {
     use axum::{Json, Router, extract::State, routing::get};
     use base64::{Engine, engine::general_purpose::STANDARD};
     use flate2::{Compression, write::GzEncoder};
+    use meh_testing::pretend;
     use serde_json::json;
 
     const GOOGLES: &str = "1.5.99";

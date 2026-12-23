@@ -1,0 +1,247 @@
+use meh_harness::patience::answer_within;
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    process::Command,
+    time::Duration,
+};
+
+const ANSWERS_WITHIN: Duration = Duration::from_secs(60);
+const MAKER: &str = "openai";
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+pub fn token_command(program: &Path, socket: &Path, name: &str) -> Vec<String> {
+    vec![
+        program.display().to_string(),
+        "token".to_owned(),
+        socket.display().to_string(),
+        name.to_owned(),
+    ]
+}
+
+pub enum Whose {
+    ThePlans,
+    AProviders,
+}
+
+impl Whose {
+    fn id(&self) -> &'static str {
+        match self {
+            Self::ThePlans => "chatgpt_plan",
+            Self::AProviders => "shared_key",
+        }
+    }
+
+    fn name(&self) -> &'static str {
+        match self {
+            Self::ThePlans => "ChatGPT plan",
+            Self::AProviders => "Shared key",
+        }
+    }
+}
+
+pub enum Token<'a> {
+    From(&'a [String]),
+    In(&'a str),
+}
+
+pub fn settings(
+    whose: &Whose,
+    api: &str,
+    token: &Token<'_>,
+    models: Option<&Path>,
+    headers: &BTreeMap<String, String>,
+) -> Vec<String> {
+    let (id, name, api) = (whose.id(), json!(whose.name()), json!(api));
+    let signs_in = match token {
+        Token::From(command) => {
+            let (command, args) = (json!(command.first()), json!(command.get(1..)));
+            format!(
+                "auth={{command={command},args={args},timeout_ms=15000,refresh_interval_ms=300000}}"
+            )
+        }
+        Token::In(variable) => format!("env_key={}", json!(variable)),
+    };
+    let headers = headers.iter();
+    let headers = headers.map(|(name, is)| format!("{}={}", json!(name), json!(is)));
+    let headers: Vec<_> = headers.collect();
+    let headers = match headers.is_empty() {
+        true => String::new(),
+        false => format!(",http_headers={{{}}}", headers.join(",")),
+    };
+    let provider = format!(
+        "{{name={name},base_url={api},wire_api=\"responses\",\
+         requires_openai_auth=false,supports_websockets=false,{signs_in}{headers}}}"
+    );
+    let models = models.map(|file| format!("model_catalog_json={}", json!(file)));
+    [
+        format!("model_provider={}", json!(id)),
+        format!("model_providers.{id}={provider}"),
+    ]
+    .into_iter()
+    .chain(models)
+    .flat_map(|setting| ["-c".to_owned(), setting])
+    .collect()
+}
+
+pub fn models_file(home: &Path, version: &str) -> PathBuf {
+    home.join(format!("models-{version}.json"))
+}
+
+pub async fn prepare(
+    codex: &Path,
+    api: &str,
+    token: &[String],
+    home: &Path,
+    version: &str,
+    path: Option<&str>,
+    checking: bool,
+) -> Result<(), String> {
+    let file = models_file(home, version);
+    let written = std::fs::metadata(&file).and_then(|about| about.modified());
+    let age = written.ok().and_then(|at| at.elapsed().ok());
+    if !checking && age.is_some_and(|age| age < DAY) {
+        return Ok(());
+    }
+    let mut listed = match list(api, token, version).await {
+        Ok(listed) => listed,
+        Err(error) if checking => return Err(error),
+        Err(_) if age.is_some() => return Ok(()),
+        Err(_) => json!(null),
+    };
+    if !lists_some(&listed) {
+        listed = its_own(codex, home, path).await?;
+    }
+    keep_to_what_a_plan_takes(&mut listed);
+    save(&file, &listed)
+}
+
+pub async fn prepare_for_a_provider(
+    codex: &Path,
+    home: &Path,
+    version: &str,
+    path: Option<&str>,
+) -> Result<(), String> {
+    let file = models_file(home, version);
+    if file.exists() {
+        return Ok(());
+    }
+    let own = its_own(codex, home, path).await?;
+    save(&file, &as_providers_name_them(&own))
+}
+
+fn lists_some(listed: &Value) -> bool {
+    let all = listed["models"].as_array();
+    all.is_some_and(|all| !all.is_empty())
+}
+
+async fn its_own(codex: &Path, home: &Path, path: Option<&str>) -> Result<Value, String> {
+    let mut asks = Command::new(codex);
+    asks.args(["debug", "models", "--bundled"])
+        .envs(path.map(|path| ("PATH", path)))
+        .env("CODEX_HOME", home);
+    let own = answer_within(ANSWERS_WITHIN, asks).await;
+    let own = own.ok_or("Codex took too long to say which models it knows")?;
+    let own = own.map_err(|e| format!("couldn't start Codex: {e}"))?;
+    let listed = serde_json::from_slice(&own.stdout).unwrap_or_default();
+    match lists_some(&listed) {
+        true => Ok(listed),
+        false => Err("Codex didn't say which models it knows".to_owned()),
+    }
+}
+
+fn save(file: &Path, listed: &Value) -> Result<(), String> {
+    let partial = file.with_extension(format!("{:x}", rand::random::<u32>()));
+    std::fs::write(&partial, listed.to_string())
+        .and_then(|()| std::fs::rename(&partial, file))
+        .map_err(|e| format!("couldn't save the models for Codex: {e}"))
+}
+
+fn as_providers_name_them(listed: &Value) -> Value {
+    let own = listed["models"].as_array().into_iter().flatten();
+    let named = own.flat_map(|model| {
+        let slug = model["slug"].as_str().unwrap_or_default();
+        [slug.to_owned(), format!("{MAKER}/{slug}")].map(|slug| {
+            let mut model = model.clone();
+            model["slug"] = json!(slug);
+            model["use_responses_lite"] = json!(false);
+            model["supports_search_tool"] = json!(false);
+            model["tool_mode"] = json!(null);
+            model
+        })
+    });
+    json!({"models": named.collect::<Vec<_>>()})
+}
+
+fn keep_to_what_a_plan_takes(listed: &mut Value) {
+    for model in listed["models"].as_array_mut().into_iter().flatten() {
+        if !looks_tools_up_in_its_own_code(model) {
+            model["supports_search_tool"] = json!(false);
+        }
+    }
+}
+
+fn looks_tools_up_in_its_own_code(model: &Value) -> bool {
+    model["tool_mode"] == "code_mode_only" && model["deferred_message_user_tools"] != true
+}
+
+async fn list(api: &str, token: &[String], version: &str) -> Result<Value, String> {
+    let [program, args @ ..] = token else {
+        return Err("this device has no ChatGPT sign-in".to_owned());
+    };
+    let mut asks = Command::new(program);
+    asks.args(args);
+    let token = answer_within(ANSWERS_WITHIN, asks).await;
+    let token = token.ok_or("your ChatGPT sign-in didn't come in time")?;
+    let token = token.map_err(|e| format!("couldn't get your ChatGPT sign-in: {e}"))?;
+    if !token.status.success() {
+        return Err("this device has no ChatGPT sign-in".to_owned());
+    }
+    let http = meh_link::tls::internet()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let asked = http
+        .get(format!("{api}/models?client_version={version}"))
+        .bearer_auth(String::from_utf8_lossy(&token.stdout).trim());
+    let reply = asked.send().await;
+    let reply = reply.map_err(|_| "couldn't reach OpenAI to see your plan's models".to_owned())?;
+    let status = reply.status();
+    if !status.is_success() {
+        return Err(format!(
+            "OpenAI wouldn't say which models your plan has: {status}"
+        ));
+    }
+    let text = reply.text().await.unwrap_or_default();
+    Ok(serde_json::from_str(&text).unwrap_or_default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_model_that_would_ask_openai_to_search_gets_every_tool() {
+        let mut listed = json!({"models": [
+            {"slug": "in-code", "tool_mode": "code_mode_only", "supports_search_tool": true},
+            {"slug": "asks", "tool_mode": null, "supports_search_tool": true},
+            {"slug": "both", "tool_mode": "code_mode", "supports_search_tool": true},
+            {"slug": "unsaid", "supports_search_tool": true},
+            {"slug": "never", "tool_mode": "code_mode_only", "supports_search_tool": false},
+            {
+                "slug": "asks-to-message",
+                "tool_mode": "code_mode_only",
+                "deferred_message_user_tools": true,
+                "supports_search_tool": true
+            },
+        ]});
+        keep_to_what_a_plan_takes(&mut listed);
+        let models = listed["models"].as_array().unwrap().iter();
+        let looks_up: Vec<_> = models
+            .filter(|model| model["supports_search_tool"] == true)
+            .map(|model| model["slug"].as_str().unwrap())
+            .collect();
+        assert_eq!(looks_up, ["in-code"]);
+    }
+}

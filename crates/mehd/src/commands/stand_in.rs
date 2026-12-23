@@ -1,4 +1,5 @@
 use crate::search_path::all_in;
+use meh_harness::shell::puts_it_first;
 use std::{
     collections::BTreeSet,
     fs::{self, File},
@@ -17,10 +18,6 @@ pub fn is_one(program: &Path) -> bool {
 
 pub fn somebodys_own(path: &str, name: &str) -> Option<PathBuf> {
     all_in(path, name).find(|program| !is_one(program))
-}
-
-pub fn puts_it_first(folder: &Path) -> PathBuf {
-    folder.with_extension("sh")
 }
 
 pub fn before(folder: &Path, path: &str) -> String {

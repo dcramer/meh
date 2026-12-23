@@ -11,6 +11,10 @@ workspace = true
 
 [dependencies]
 meh-bundle.workspace = true
+meh-antigravity.workspace = true
+meh-claude.workspace = true
+meh-codex.workspace = true
+meh-harness.workspace = true
 meh-extensions.workspace = true
 meh-link.workspace = true
 meh-proto.workspace = true
@@ -57,6 +61,7 @@ jiff.workspace = true
 
 [dev-dependencies]
 meh-client.workspace = true
+meh-harness = { workspace = true, features = ["test"] }
 meh-link = { workspace = true, features = ["typescript"] }
 meh-proto = { workspace = true, features = ["typescript"] }
 meh-thread = { workspace = true, features = ["typescript"] }

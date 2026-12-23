@@ -8,7 +8,7 @@ use crate::{
             door::{Keeper, Lodger, Refused},
         },
     },
-    harness::model_service::{GetsToItsModels, gets_to_its_models},
+    harness::{gets_to_its_models, model_service::GetsToItsModels},
     internet::Internet,
     way::Way,
     words::say,

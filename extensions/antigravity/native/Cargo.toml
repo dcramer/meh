@@ -1,0 +1,26 @@
+[package]
+name = "meh-antigravity"
+description = "Runs Antigravity"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+meh-harness.workspace = true
+meh-link.workspace = true
+meh-proto.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+meh-harness = { workspace = true, features = ["test"] }
+meh-testing.workspace = true
+rand.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

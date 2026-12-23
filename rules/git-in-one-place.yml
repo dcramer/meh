@@ -4,7 +4,7 @@ severity: error
 message: >-
   A git hook or git rebase --exec sets GIT_DIR, and then this works in that repository, not in its folder. Start with
   git::command() from mehd.
-files: ['crates/mehd/**']
+files: ['crates/meh-harness/**', 'crates/mehd/**', 'extensions/*/native/**']
 ignores: ['crates/mehd/src/git.rs']
 rule:
   pattern: Command::new("git")

@@ -54,6 +54,16 @@ pub fn lasting_program(folder: &Path) -> PathBuf {
     shows_its_environment
 }
 
+#[cfg(unix)]
+pub fn pretend(folder: &Path, name: &str, says: &str) {
+    std::fs::create_dir_all(folder).unwrap();
+    let file = folder.join(name);
+    let beside = folder.join(format!("{name}.new"));
+    std::fs::write(&beside, format!("#!/bin/sh\n{says}\n")).unwrap();
+    std::fs::set_permissions(&beside, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    std::fs::rename(beside, file).unwrap();
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;

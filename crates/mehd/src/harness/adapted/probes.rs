@@ -4,27 +4,29 @@ use super::{
 };
 use crate::{
     adapter::{Asks, Inspected, Known, Looks, Reply, says_its_limits_as_it_works, settings_folder},
-    harness::{KeyCheck, OneShotShop, Probes as ProbesTrait},
+    harness::{KeyCheck, Probes as ProbesTrait},
     internet::Internet,
     processes::Environment,
-    runner::{ProviderSpec, SignInSpec},
+    runner::{ProviderSpec, SessionSetup, SignInSpec},
     search_path,
 };
+use meh_harness::Shop;
 use meh_proto::{profile::Harness, quota::Reading, skills::Skill};
 use reqwest::Client;
+use std::sync::Arc;
 
-pub struct Probes(pub Harness);
+pub struct Probes(pub Harness, pub Arc<dyn SessionSetup>);
 
 impl Probes {
     async fn begins(
         &self,
-        shop: &OneShotShop,
+        shop: &dyn Shop,
         sign_in: &SignInSpec,
         provider: Option<&ProviderSpec>,
     ) -> Result<Probing, String> {
         let of = self.0;
-        let adapter = shop.setup.adapter(of, settings_folder(of, sign_in)).await?;
-        let program = shop.programs.ready(of)?;
+        let adapter = self.1.adapter(of, settings_folder(of, sign_in)).await?;
+        let program = shop.ready(of)?;
         let environment: Environment = search_path::now().await.into_iter().collect();
         let internet = Internet::usual();
         Probing::begin(&adapter, provider, &program.path, internet, &environment).await
@@ -32,11 +34,7 @@ impl Probes {
 }
 
 impl ProbesTrait for Probes {
-    fn inspect<'a>(
-        &'a self,
-        shop: &'a OneShotShop,
-        sign_in: &'a SignInSpec,
-    ) -> Reply<'a, Inspected> {
+    fn inspect<'a>(&'a self, shop: &'a dyn Shop, sign_in: &'a SignInSpec) -> Reply<'a, Inspected> {
         Box::pin(async {
             let provider = sign_in.provider.as_ref();
             let probing = self.begins(shop, sign_in, provider).await?;
@@ -48,7 +46,7 @@ impl ProbesTrait for Probes {
 
     fn skills<'a>(
         &'a self,
-        shop: &'a OneShotShop,
+        shop: &'a dyn Shop,
         sign_in: &'a SignInSpec,
         looks: &'a Looks,
     ) -> Reply<'a, Vec<Skill>> {
@@ -62,7 +60,7 @@ impl ProbesTrait for Probes {
 
     fn answer_once<'a>(
         &'a self,
-        shop: &'a OneShotShop,
+        shop: &'a dyn Shop,
         sign_in: &'a SignInSpec,
         model: &'a str,
         asked: &'a str,
@@ -82,7 +80,7 @@ impl ProbesTrait for Probes {
 
     fn what_it_heard<'a>(
         &'a self,
-        shop: &'a OneShotShop,
+        shop: &'a dyn Shop,
         sign_in: &'a SignInSpec,
         asks: &'a Asks,
     ) -> Reply<'a, Known> {
@@ -94,17 +92,13 @@ impl ProbesTrait for Probes {
         })
     }
 
-    fn limits<'a>(
-        &'a self,
-        _: &'a OneShotShop,
-        _: &'a SignInSpec,
-    ) -> Reply<'a, Option<Vec<Reading>>> {
+    fn limits<'a>(&'a self, _: &'a dyn Shop, _: &'a SignInSpec) -> Reply<'a, Option<Vec<Reading>>> {
         says_its_limits_as_it_works()
     }
 
     fn files_of<'a>(
         &'a self,
-        shop: &'a OneShotShop,
+        shop: &'a dyn Shop,
         sign_in: &'a SignInSpec,
         session: &'a str,
     ) -> Reply<'a, Option<Files>> {

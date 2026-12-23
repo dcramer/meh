@@ -1,7 +1,4 @@
 pub mod agents;
-pub mod sessions;
-pub mod skills;
-pub mod terms;
 pub mod title;
 
 pub use crate::mcp::Refusal;
@@ -9,97 +6,29 @@ use crate::{
     harness::on_device,
     install::{self, Program},
     processes::{self, Environment},
-    runner::{Capabilities, PlanSpec, ProgramMatch, SignInSpec, StartSession},
+    runner::{PlanSpec, ProgramMatch, SignInSpec, StartSession},
+};
+pub use meh_harness::{
+    Asks, Inspected, ItsSkills, Known, Looks, NotStarted, Output, Reply, Work, new_uuid, retrying,
+    runs_nothing_in_the_background, says_its_limits_as_it_works, sessions, skills, terms,
 };
 use meh_link::release::Version;
 use meh_proto::{
     content::Block,
-    event::{EventKind, Live, ModelChoice},
+    event::ModelChoice,
     id::{ProfileId, ThreadId},
-    profile::{Account, Harness, Model},
+    profile::Harness,
     quota::Reading,
     skills::Skill,
     tally::Tally,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
-    future::Future,
     path::{Path, PathBuf},
-    pin::Pin,
 };
 
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Output {
-    Event(EventKind),
-    Live(Live),
-    Quota(Vec<Reading>),
-    Capabilities(Capabilities),
-    HasNoPlans(bool),
-    Session(String),
-    Title(String),
-    SignedOut,
-    CutOff(String),
-    Heard { handover: String, is_saved: bool },
-    Dropped(String),
-}
-
-pub struct Asks {
-    pub thread: ThreadId,
-    pub profile: ProfileId,
-    pub session: String,
-    pub handovers: Vec<String>,
-    pub last_known: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Known {
-    NoSession,
-    Has {
-        handovers: Vec<String>,
-        would_show_the_rest: bool,
-    },
-}
-
-pub fn new_uuid() -> String {
-    let bits =
-        rand::random::<u128>() & !(0xF000 << 64 | 0xC000 << 48) | 0x4000 << 64 | 0x8000 << 48;
-    let hex = format!("{bits:032x}");
-    [
-        &hex[..8],
-        &hex[8..12],
-        &hex[12..16],
-        &hex[16..20],
-        &hex[20..],
-    ]
-    .join("-")
-}
-
-pub fn retrying(company: &str, status: Option<u64>) -> String {
-    match status {
-        None => format!("Can't reach {company}. Trying again."),
-        Some(429) => format!("{company} is getting too many requests. Trying again."),
-        Some(503 | 529) => format!("{company} is overloaded. Trying again."),
-        Some(status) => format!("{company} answered with an error ({status}). Trying again."),
-    }
-}
-
 pub fn settings_folder(of: Harness, sign_in: &SignInSpec) -> PathBuf {
-    sign_in
-        .home
-        .clone()
-        .unwrap_or_else(|| on_device(of).settings_folder())
-}
-
-pub type Reply<'a, T, E = String> = Pin<Box<dyn Future<Output = Result<T, E>> + Send + 'a>>;
-
-pub type ItsSkills = Work<Result<Vec<Skill>, String>>;
-
-pub fn runs_nothing_in_the_background<'a>() -> Reply<'a, ()> {
-    Box::pin(async { Err("this agent runs nothing in the background".to_owned()) })
-}
-
-pub fn says_its_limits_as_it_works<'a>() -> Reply<'a, Option<Vec<Reading>>> {
-    Box::pin(async { Ok(None) })
+    sign_in.folder(&*on_device(of))
 }
 
 pub struct Launch {
@@ -121,30 +50,6 @@ pub enum Prepared {
         hold: Option<Program>,
     },
     NotSignedIn,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum NotStarted {
-    #[error("the agent's own session is gone")]
-    SessionGone,
-    #[error("{0}")]
-    Because(String),
-}
-
-impl From<String> for NotStarted {
-    fn from(error: String) -> Self {
-        Self::Because(error)
-    }
-}
-
-pub type Inspected = (Option<Account>, Vec<Model>);
-
-pub type Work<T> = Pin<Box<dyn Future<Output = T> + Send>>;
-
-pub struct Looks {
-    pub profile: ProfileId,
-    pub folder: PathBuf,
-    pub packs: Vec<PathBuf>,
 }
 
 pub trait Catalog: Send + Sync {

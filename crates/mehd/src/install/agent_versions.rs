@@ -20,18 +20,9 @@ pub async fn version(program: &Path) -> Option<Version> {
 }
 
 #[cfg(test)]
-pub mod tests {
+mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
-
-    pub fn pretend(folder: &Path, name: &str, says: &str) {
-        std::fs::create_dir_all(folder).unwrap();
-        let file = folder.join(name);
-        let beside = folder.join(format!("{name}.new"));
-        std::fs::write(&beside, format!("#!/bin/sh\n{says}\n")).unwrap();
-        std::fs::set_permissions(&beside, std::fs::Permissions::from_mode(0o755)).unwrap();
-        std::fs::rename(beside, file).unwrap();
-    }
+    use meh_testing::pretend;
 
     #[test]
     fn every_agent_says_its_version_in_its_own_way() {

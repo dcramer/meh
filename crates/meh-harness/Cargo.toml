@@ -1,0 +1,36 @@
+[package]
+name = "meh-harness"
+description = "What an agent provides to run in meh, and what agents share"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+test = []
+
+[dependencies]
+meh-link.workspace = true
+meh-proto.workspace = true
+meh-telemetry.workspace = true
+axum.workspace = true
+rand.workspace = true
+reqwest.workspace = true
+rustix.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sysinfo.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+meh-testing.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

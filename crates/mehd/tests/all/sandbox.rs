@@ -25,7 +25,7 @@ use mehd::{
         room::Room,
         wall::of_this_system,
     },
-    harness::model_service::gets_to_its_models,
+    harness::gets_to_its_models,
     home::Home,
     internet::Internet,
     runner::{

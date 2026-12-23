@@ -133,13 +133,14 @@ asks again when it got no answer.
 
 ## What's true of one agent
 
-Nothing outside these names an agent. Add it to `Harness::ALL` and the compiler asks for the rest.
+Nothing outside these names an agent. One of meh's own implements the traits of `meh-harness` in a crate in its extension, and
+`NATIVE` in `mehd/src/harness.rs` lists it.
 
 | | Where | Says |
 | --- | --- | --- |
 | **`Harness`** | `meh-proto/src/profile.rs` | Names, maker, limits, accounts it takes |
-| **`OnDevice`, `LiveHarness`** | `mehd/src/harness/`, a file each | What's true without running it, and how a runner starts it |
-| **`LiveAgent`** | `session.rs` in its folder | What a running one does, and its `Capabilities` |
+| **`OnDevice`, `Probes`, `LiveHarness`** | `extensions/*/native/src/lib.rs` | What's true without running it, and how a runner starts it |
+| **`LiveAgent`** | `session.rs` beside it | What a running one does, and its `Capabilities` |
 | **`About`** | `meh-client/src/harness.rs` | What the apps say about it |
 
 It also needs a drawing as the `icon.svg` of its extension, which every app gets from the gateway, a list of the options it may get, and its maker's terms in [terms.md](terms.md).

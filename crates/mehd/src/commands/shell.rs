@@ -1,12 +1,12 @@
 use super::stand_in::places;
 use crate::{processes::Environment, search_path::found_in};
+use meh_harness::shell::LEADS_TO_OURS;
 use portable_pty::CommandBuilder;
 use std::{
     fs, io,
     path::{Path, PathBuf},
 };
 
-const LEADS_TO_OURS: &str = "ZDOTDIR";
 const FOR_ZSH: &str = "\
 if [[ $ZSH_EXECUTION_STRING == *SNAPSHOT_FILE=* && -f $HOME/.zshrc ]]; then
   source() {
@@ -29,10 +29,6 @@ esac
 exec {bash} --noprofile --norc \"$@\"
 "
     )
-}
-
-pub fn is_left_out_in(environment: &Environment) -> bool {
-    environment.contains_key(LEADS_TO_OURS)
 }
 
 pub fn a_persons_own() -> PathBuf {

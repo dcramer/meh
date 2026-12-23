@@ -1,3 +1,4 @@
+pub use meh_harness::sessions::Files;
 use meh_proto::{
     content::Block,
     event::{BackgroundTask, FileChange, PlanItem, StepKind, StepStatus, Usage},
@@ -241,11 +242,4 @@ pub struct ItHeard {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FilesOf {
     pub session: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Files {
-    pub records: Vec<PathBuf>,
-    pub leftovers: Vec<PathBuf>,
 }

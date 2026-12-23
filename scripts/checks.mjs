@@ -18,12 +18,12 @@ const BUILT_INTO_NOTHING = [
   /^(\.gitignore|LICENSE|deny\.toml|sgconfig\.yml)$/,
 ];
 const ALSO_READ_BY = [
-  { files: /^agents\//, crates: ['mehd'] },
+  { files: /^agents\//, crates: ['mehd', 'meh-claude'] },
   { files: /^web\/conversation\//, crates: [APP, PAGES], browser: true },
   { files: /^web\/conversation\/(src\/proto\.ts|src\/pr-status\.ts|src\/column\.css|src\/corners\.css|dev\/looks\.ts|test\/from-rust\.ts)$/, crates: ['meh-client'] },
   { files: /^scripts\/(pages\.sh|packages\.sh|packages-to-install\.mjs)$/, crates: [PAGES] },
   { files: /^crates\/meh-extensions\/(meh\.d\.ts|starter\/)/, crates: ['mehd'] },
-  { files: /^extensions\/[^/]+\/(?!test\/)/, crates: ['meh-bundle'] },
+  { files: /^extensions\/[^/]+\/(?!test\/|native\/)/, crates: ['meh-bundle'] },
   { files: /^crates\/meh-pages\/(shown\.html|looks\.json)$/, crates: ['mehd', 'meh-client'] },
   { files: /^crates\/meh-link\/src\/api\//, crates: ['mehd'] },
   { files: /^crates\/meh-app\/assets\/licenses\.json$/, crates: ['meh-desktop'] },
@@ -37,7 +37,7 @@ const ALSO_READ_BY = [
   { files: /^ios\/Meh\/Assets\.xcassets\/Icons\//, crates: ['meh-phone'] },
 ];
 const DECIDES_WHAT_A_MAC_LINKS =
-  /^(Cargo\.(toml|lock)|crates\/[^/]+\/Cargo\.toml|\.cargo\/.+|rust-toolchain\.toml|scripts\/((mehd|zig|rcodesign|mac-sign|symbols|built-in)\.sh|mac-frameworks\/.+))$/;
+  /^(Cargo\.(toml|lock)|crates\/[^/]+\/Cargo\.toml|extensions\/[^/]+\/native\/Cargo\.toml|\.cargo\/.+|rust-toolchain\.toml|scripts\/((mehd|zig|rcodesign|mac-sign|symbols|built-in)\.sh|mac-frameworks\/.+))$/;
 
 export const linksForAMac = (changes) => !changes || changes.some((file) => DECIDES_WHAT_A_MAC_LINKS.test(file));
 
@@ -54,10 +54,11 @@ export function whatAMacLinks(dependencies, folder, files) {
 const TOUCHES_A_HARNESS = [
   /^agents\//,
   /^scripts\/(agents-for-tests\.sh|commands-for-tests\.mjs)$/,
-  /^crates\/mehd\/src\/(adapter|harness|install|mcp|processes|rpc|worker\/actor\/(asking|cut_off|handing|resting|starting_over))(\.rs$|\/)/,
+  /^crates\/meh-harness\/src\//,
+  /^crates\/mehd\/src\/(adapter|harness|install|mcp|worker\/actor\/(asking|cut_off|handing|resting|starting_over))(\.rs$|\/)/,
   /^crates\/mehd\/src\/(commands|streamed|cli\/commanded|desk\/commands|gateway\/components\/connectors\/door)(\.rs$|\/)/,
   /^crates\/mehd\/tests\/all\/(adapted|harness|gateway\/(sentry|github|commanding))(\.rs$|\/)/,
-  /^extensions\/((sentry|github)\/plugin\.json$|pi\/)/,
+  /^extensions\/((sentry|github)\/plugin\.json$|pi\/|[^/]+\/native\/)/,
 ];
 export const touchesAHarness = (changes) => !changes || changes.some((file) => TOUCHES_A_HARNESS.some((files) => files.test(file)));
 
@@ -83,7 +84,11 @@ export function extensionsToTest(changes, harnesses) {
   return readdirSync(resolve(root, 'extensions')).filter((name) => testsOf(name).length && (!changes || isTouched(name)));
 }
 
-export const cratesHere = () => readdirSync(resolve(root, 'crates'));
+const NATIVE = /^extensions\/([^/]+)\/native\//;
+const natives = () => readdirSync(resolve(root, 'extensions')).filter((name) => existsSync(resolve(root, 'extensions', name, 'native')));
+const folders = () => new Map([...readdirSync(resolve(root, 'crates')).map((name) => [name, `crates/${name}`]), ...natives().map((name) => [`meh-${name}`, `extensions/${name}/native`])]);
+export const cratesHere = () => [...folders().keys()];
+export const folderOf = (crate) => resolve(root, folders().get(crate));
 
 export function changedBy(changes, crates) {
   const everything = { crates: new Set(crates), browser: true };
@@ -96,7 +101,7 @@ export function changedBy(changes, crates) {
       reader.crates.forEach((name) => changed.add(name));
       browser ||= reader.browser ?? false;
     }
-    const [, own] = file.match(/^crates\/([^/]+)\//) ?? [];
+    const own = file.match(/^crates\/([^/]+)\//)?.[1] ?? `meh-${file.match(NATIVE)?.[1]}`;
     if (crates.includes(own)) changed.add(own);
     else if (!readers.length && !BUILT_INTO_NOTHING.some((files) => files.test(file))) return everything;
   }
