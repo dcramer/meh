@@ -3,9 +3,9 @@ mod coming;
 mod place;
 
 use crate::{
-    Back, CloseWindow, Complete, Confirm, Dismiss, Down, Forward, FullScreen, GoIn, GoOut, Jump,
-    Minimize, NewThread, NextThread, NextWaiting, OpenSettings, Pick, PreviousThread, ShowKeys,
-    Talk as TalkAction, ToggleSidebar, ToggleTerminal, Up, ZoomWindow,
+    CloseWindow, Complete, Confirm, Dismiss, Down, FullScreen, GoIn, GoOut, Jump, Minimize,
+    NewThread, NextThread, NextWaiting, OpenNth, OpenSettings, Pick, PreviousThread, ShowKeys,
+    Talk as TalkAction, ThreadAbove, ThreadBelow, ToggleSidebar, ToggleTerminal, Up, ZoomWindow,
     activity::View,
     composer::Composer,
     door::LettingIn,
@@ -48,7 +48,7 @@ use meh_client::{
     notes,
     pleasantries::{Moment, say},
     said::{self, BlockRef},
-    sidebar::{self, Page, Showing},
+    sidebar::{self, Page, Showing, Way},
     skills,
     tabs::local_port,
     to_thread::ToThread,
@@ -189,7 +189,6 @@ pub struct Shell {
     pub at: At,
     was_there: bool,
     back: Vec<At>,
-    forward: Vec<At>,
     pub composer: Composer,
     pub peek: Option<Entity<Peek>>,
     pub tips: Entity<Tips>,
@@ -430,7 +429,6 @@ impl Shell {
             at: At::Nothing,
             was_there: false,
             back: vec![],
-            forward: vec![],
             composer,
             peek: None,
             tips: cx.new(|_| Tips::new()),
@@ -768,7 +766,6 @@ impl Shell {
         if self.at != At::Nothing {
             self.back.push(self.at);
         }
-        self.forward.clear();
         self.arrive(at, window, cx);
     }
 
@@ -786,34 +783,6 @@ impl Shell {
         match there {
             Some(at) => self.go(at, window, cx),
             None => self.new_thread(window, cx),
-        }
-    }
-
-    fn step(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.coming = None;
-        let pages = self.pages(cx);
-        let is_on = |at: &At| match at {
-            At::Extension(_, id) => pages.get(*id).is_some(),
-            At::PageOfAccount(id) => pages.of_account(*id).is_some(),
-            _ => true,
-        };
-        let (from, to) = if back {
-            (&mut self.back, &mut self.forward)
-        } else {
-            (&mut self.forward, &mut self.back)
-        };
-        let index = &self.hub.read(cx).index;
-        let may_be = |at: &At| at.thread().is_some() || at.is_in(index);
-        let next = std::iter::from_fn(|| from.pop()).find(|at| may_be(at) && is_on(at));
-        if let Some(at) = next {
-            if let At::Thread(thread) = at
-                && !at.is_in(index)
-            {
-                from.push(at);
-                return self.waits_for(thread, By::Step { back }, window, cx);
-            }
-            to.push(self.at);
-            self.arrive(at, window, cx);
         }
     }
 
@@ -836,7 +805,7 @@ impl Shell {
 
     pub fn leave_everything(&mut self, cx: &mut Context<Self>) {
         self.at = At::Nothing;
-        (self.back, self.forward) = (vec![], vec![]);
+        self.back.clear();
         (self.wanted, self.coming, self.shows_trouble) = (None, None, false);
         self.fields.activity = View::default();
         self.page.update(cx, |page, _| page.close());
@@ -989,27 +958,32 @@ impl Shell {
         self.side.let_go(cx);
     }
 
-    fn next_thread(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
-        if self.setup.is_some() {
-            return;
-        }
-        self.showing.unsent = self.hub.read(cx).outbox().not_sent();
-        let sections = sidebar::sections(&self.hub.read(cx).index, &self.showing);
-        let threads: Vec<_> = sections
-            .into_iter()
-            .flat_map(|section| section.rows)
-            .map(|row| row.thread)
-            .collect();
-        let here = threads
-            .iter()
-            .position(|thread| self.at == At::Thread(*thread));
-        let next = match here {
-            Some(at) => (at as isize + by).rem_euclid(threads.len() as isize) as usize,
-            None if by > 0 => 0,
-            None => threads.len().saturating_sub(1),
-        };
-        if let Some(thread) = threads.get(next) {
-            self.go(At::Thread(*thread), window, cx);
+    fn next_thread(
+        &mut self,
+        way: Way,
+        stops_at: impl Fn(&sidebar::Row) -> bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let next = sidebar::next(&self.listed(cx), self.at.thread(), way, stops_at);
+        self.open_listed(next, window, cx);
+    }
+
+    fn open_nth(&mut self, nth: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let thread = sidebar::top_threads(&self.listed(cx)).nth(nth - 1);
+        self.open_listed(thread, window, cx);
+    }
+
+    fn open_listed(
+        &mut self,
+        thread: Option<ThreadId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(thread) = thread.filter(|_| self.setup.is_none()) {
+            self.leave_over(window, cx);
+            self.go(At::Thread(thread), window, cx);
+            cx.notify();
         }
     }
 
@@ -1887,16 +1861,23 @@ impl Render for Shell {
             .on_action(cx.listener(|shell, _: &ToggleSidebar, _, cx| {
                 shell.keep(cx, |kept| kept.sidebar_hidden = !kept.sidebar_hidden);
             }))
-            .on_action(cx.listener(|shell, _: &Back, window, cx| shell.step(true, window, cx)))
-            .on_action(cx.listener(|shell, _: &Forward, window, cx| shell.step(false, window, cx)))
             .on_action(
                 cx.listener(|shell, _: &NextWaiting, window, cx| shell.next_waiting(window, cx)),
             )
-            .on_action(
-                cx.listener(|shell, _: &NextThread, window, cx| shell.next_thread(1, window, cx)),
-            )
+            .on_action(cx.listener(|shell, _: &NextThread, window, cx| {
+                shell.next_thread(Way::Down, |_| true, window, cx)
+            }))
             .on_action(cx.listener(|shell, _: &PreviousThread, window, cx| {
-                shell.next_thread(-1, window, cx)
+                shell.next_thread(Way::Up, |_| true, window, cx)
+            }))
+            .on_action(cx.listener(|shell, _: &ThreadAbove, window, cx| {
+                shell.next_thread(Way::Up, sidebar::Row::is_top, window, cx)
+            }))
+            .on_action(cx.listener(|shell, _: &ThreadBelow, window, cx| {
+                shell.next_thread(Way::Down, sidebar::Row::is_top, window, cx)
+            }))
+            .on_action(cx.listener(|shell, OpenNth(nth): &OpenNth, window, cx| {
+                shell.open_nth(*nth, window, cx)
             }))
             .on_action(cx.listener(|shell, _: &ToggleTerminal, window, cx| {
                 shell.toggle_terminal(window, cx)

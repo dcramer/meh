@@ -77,7 +77,7 @@ impl Section {
 }
 
 fn joined(mut rows: Vec<Row>) -> Vec<Row> {
-    let below = rows.iter().skip(1).map(|row| row.depth > 0);
+    let below = rows.iter().skip(1).map(|row| !row.is_top());
     let below: Vec<_> = below.chain([false]).collect();
     for (row, goes_on) in rows.iter_mut().zip(below) {
         row.goes_on = goes_on;
@@ -121,6 +121,10 @@ pub struct Row {
 }
 
 impl Row {
+    pub fn is_top(&self) -> bool {
+        self.depth == 0
+    }
+
     pub fn project_beside_title(&self) -> Option<&str> {
         let has_room = self.detail.is_empty();
         self.project.as_deref().filter(|_| has_room)
@@ -176,7 +180,7 @@ pub fn sections(index: &Index, showing: &Showing) -> Vec<Section> {
         let mut within = pinned_in.iter();
         let has_chats = within.any(|its| index.state.is_for_chats(*its));
         if index.state.real_projects().count() > 1 || has_chats {
-            for row in rows.iter_mut().filter(|row| row.depth == 0) {
+            for row in rows.iter_mut().filter(|row| row.is_top()) {
                 let project = index.threads[&row.thread].project;
                 row.project = Some(project_name(index, project));
             }
@@ -206,6 +210,41 @@ pub fn sections(index: &Index, showing: &Showing) -> Vec<Section> {
         false => section,
     });
     sections
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    Up,
+    Down,
+}
+
+pub fn next(
+    sections: &[Section],
+    open: Option<ThreadId>,
+    way: Way,
+    stops_at: impl Fn(&Row) -> bool,
+) -> Option<ThreadId> {
+    let rows: Vec<_> = sections.iter().flat_map(|section| &section.rows).collect();
+    let here = rows.iter().position(|row| open == Some(row.thread));
+    let (above, below) = match here {
+        Some(here) => (&rows[..here], &rows[here + 1..]),
+        None => (&rows[..0], &rows[..0]),
+    };
+    let mut stops = |row: &&&Row| stops_at(row);
+    let found = match way {
+        Way::Up => above.iter().rfind(&mut stops),
+        Way::Down => below.iter().find(&mut stops),
+    };
+    let found = found.or_else(|| match way {
+        Way::Up => rows.iter().rfind(stops),
+        Way::Down => rows.iter().find(stops),
+    });
+    found.map(|row| row.thread)
+}
+
+pub fn top_threads(sections: &[Section]) -> impl Iterator<Item = ThreadId> {
+    let rows = sections.iter().flat_map(|section| &section.rows);
+    rows.filter(|row| row.is_top()).map(|row| row.thread)
 }
 
 fn families(index: &Index) -> BTreeMap<ThreadId, Vec<ThreadId>> {
@@ -979,6 +1018,40 @@ pub(crate) mod tests {
         let rows = sections[0].rows.iter();
         let goes_on: Vec<_> = rows.map(|row| row.goes_on).collect();
         assert_eq!(goes_on, [true, true, true, true, true, false]);
+    }
+
+    #[test]
+    fn going_up_and_down_goes_around_and_can_skip_subthreads() {
+        let mut bench = Bench::new();
+        let last = bench.thread("Last", |_| {});
+        let middle = bench.thread("Middle", |_| {});
+        let under = bench.thread("Under middle", |s| {
+            s.parent = Some(middle);
+            s.pretend("running", true);
+        });
+        let first = bench.thread("First", |_| {});
+        let pinned = bench.thread("Pinned", |s| s.pinned = true);
+        let away = bench.thread("Away", |s| s.archived = Some(Archived::ByHand));
+        let sections = sections(&bench.index, &Showing::default());
+        let tops: Vec<_> = top_threads(&sections).collect();
+        assert_eq!(tops, [pinned, first, middle, last]);
+
+        let top = |open, way| next(&sections, open, way, Row::is_top).unwrap();
+        let any = |open, way| next(&sections, open, way, |_| true).unwrap();
+        assert_eq!(top(Some(first), Way::Down), middle);
+        assert_eq!(top(Some(middle), Way::Down), last);
+        assert_eq!(any(Some(middle), Way::Down), under);
+        assert_eq!(top(Some(last), Way::Up), middle);
+        assert_eq!(any(Some(last), Way::Up), under);
+        assert_eq!(top(Some(under), Way::Up), middle);
+        assert_eq!(top(Some(under), Way::Down), last);
+        assert_eq!(top(Some(last), Way::Down), pinned);
+        assert_eq!(top(Some(pinned), Way::Up), last);
+        for not_listed in [None, Some(away)] {
+            assert_eq!(top(not_listed, Way::Down), pinned);
+            assert_eq!(top(not_listed, Way::Up), last);
+        }
+        assert_eq!(next(&[], Some(first), Way::Down, Row::is_top), None);
     }
 
     #[test]

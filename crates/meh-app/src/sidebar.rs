@@ -140,19 +140,21 @@ impl Shell {
             .into_any_element()
     }
 
+    pub fn listed(&mut self, cx: &App) -> Vec<Section> {
+        let hub = self.hub.read(cx);
+        self.showing.open = self.at.thread();
+        self.showing.unsent = hub.outbox().not_sent();
+        sidebar::sections(&hub.index, &self.showing)
+    }
+
     pub fn render_sidebar(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
         let settings = self.at.page().is_some();
         if settings {
             return self.render_pages(window, cx);
         }
+        let sections = self.listed(cx);
         let hub = self.hub.read(cx);
-        self.showing.open = match self.at {
-            At::Thread(thread) => Some(thread),
-            _ => None,
-        };
-        self.showing.unsent = hub.outbox().not_sent();
-        let sections = sidebar::sections(&hub.index, &self.showing);
         let has_pinned = sections
             .first()
             .is_some_and(|section| section.group == Group::Pinned);
@@ -295,7 +297,7 @@ impl Shell {
             .mt(if is_pinned { ABOVE_PINS } else { ABOVE_PROJECT })
             .children(name)
             .children(section.rows.into_iter().map(|row| {
-                let is_pin = is_pinned && row.depth == 0;
+                let is_pin = is_pinned && row.is_top();
                 self.render_row(row, is_pin, cx)
             }))
             .drag_over::<Dragged>(move |style, _, _, _| style.bg(look.pick))
@@ -540,7 +542,7 @@ impl Shell {
             .cursor_pointer()
             .text_color(if selected || is_for_you {
                 look.text
-            } else if row.depth == 0 {
+            } else if row.is_top() {
                 look.thread
             } else {
                 look.quiet
@@ -607,12 +609,12 @@ impl Shell {
                     shell.menu_is_of(thread);
                 }),
             )
-            .when(row.depth == 0, |line| {
+            .when(row.is_top(), |line| {
                 line.on_drag(Dragged { thread, title }, |dragged, _, _, cx| {
                     cx.new(|_| dragged.clone())
                 })
             });
-        let ends = row.depth > 0 && !row.goes_on;
+        let ends = !row.is_top() && !row.goes_on;
         let row = div().when(ends, |it| it.pb(BELOW_FAMILY)).child(line);
         self.places
             .row(thread.to_string(), row, look.rail, cx)
@@ -803,7 +805,7 @@ impl Shell {
 }
 
 fn height(row: &Row) -> Pixels {
-    if row.depth == 0 { ROW } else { SUBTHREAD }
+    if row.is_top() { ROW } else { SUBTHREAD }
 }
 
 fn in_marks(mark: AnyElement) -> Div {

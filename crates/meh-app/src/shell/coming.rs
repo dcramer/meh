@@ -8,7 +8,6 @@ use std::collections::BTreeSet;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum By {
     Someone,
-    Step { back: bool },
     Itself,
 }
 
@@ -56,26 +55,20 @@ impl Shell {
             return;
         };
         if is_gone {
-            let is_it = |at: &At| *at == At::Thread(thread);
-            self.back.retain(|at| !is_it(at));
-            self.forward.retain(|at| !is_it(at));
+            self.back.retain(|at| *at != At::Thread(thread));
         }
         self.tell_whats_open(window, cx);
         match coming.by {
-            By::Step { back } if is_gone => self.step(back, window, cx),
-            By::Someone | By::Step { .. } => self.failed("Couldn't open that thread", &why, cx),
+            By::Someone => self.failed("Couldn't open that thread", &why, cx),
             By::Itself => {}
         }
     }
 
     fn it_came(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Coming { thread, by, finds }) = self.coming.take() else {
+        let Some(Coming { thread, finds, .. }) = self.coming.take() else {
             return;
         };
-        match by {
-            By::Step { back } => self.step(back, window, cx),
-            By::Someone | By::Itself => self.go(At::Thread(thread), window, cx),
-        }
+        self.go(At::Thread(thread), window, cx);
         if let Some((seq, words)) = finds {
             self.page
                 .update(cx, |page, _| page.find(thread, seq, words));

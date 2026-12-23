@@ -1,7 +1,7 @@
 use crate::{
-    About, ActualSize, Back, CloseAll, CloseWindow, Forward, Hide, HideOthers, Jump, Minimize,
-    MinimizeAll, NewThread, NextThread, NextWaiting, OpenSettings, PreviousThread, Quit, ShowAll,
-    ShowKeys, ToggleSidebar, ToggleTerminal, ZoomIn, ZoomOut, ZoomWindow,
+    About, ActualSize, CloseAll, CloseWindow, Hide, HideOthers, Jump, Minimize, MinimizeAll,
+    NewThread, NextThread, NextWaiting, OpenNth, OpenSettings, PreviousThread, Quit, ShowAll,
+    ShowKeys, ThreadAbove, ThreadBelow, ToggleSidebar, ToggleTerminal, ZoomIn, ZoomOut, ZoomWindow,
     shell::{At, come_back},
 };
 #[cfg(target_os = "macos")]
@@ -13,6 +13,18 @@ use gpui_kit::{
 use meh_client::sidebar::Page;
 #[cfg(target_os = "macos")]
 use objc2::{runtime::Sel, sel};
+
+const NTH: [&str; 9] = [
+    "First thread",
+    "Second thread",
+    "Third thread",
+    "Fourth thread",
+    "Fifth thread",
+    "Sixth thread",
+    "Seventh thread",
+    "Eighth thread",
+    "Ninth thread",
+];
 
 pub fn start(cx: &mut App) {
     cx.on_action(|_: &Quit, cx| cx.quit());
@@ -78,6 +90,8 @@ fn menus() -> Vec<Menu> {
         checked: false,
         disabled: false,
     };
+    let nth = NTH.into_iter().zip(1..);
+    let nth = nth.map(|(name, nth)| item(name, Box::new(OpenNth(nth))));
     vec![
         Menu::new("meh").items([
             item("About meh", Box::new(About)),
@@ -101,6 +115,9 @@ fn menus() -> Vec<Menu> {
             ),
             item("Next thread", Box::new(NextThread)),
             item("Previous thread", Box::new(PreviousThread)),
+            item("Thread above", Box::new(ThreadAbove)),
+            item("Thread below", Box::new(ThreadBelow)),
+            MenuItem::submenu(Menu::new("Open").items(nth)),
             MenuItem::Separator,
             item("Close window", Box::new(CloseWindow)),
         ]),
@@ -120,9 +137,6 @@ fn menus() -> Vec<Menu> {
             item("Zoom in", Box::new(ZoomIn)),
             item("Zoom out", Box::new(ZoomOut)),
             item("Actual size", Box::new(ActualSize)),
-            MenuItem::Separator,
-            item("Back", Box::new(Back)),
-            item("Forward", Box::new(Forward)),
             MenuItem::Separator,
         ]),
         Menu::new("Window").items([
