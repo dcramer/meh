@@ -1,11 +1,11 @@
 use meh_link::{api::DEFAULT_PORT, listen};
 use rustix::{
     io::{FdFlags, fcntl_setfd},
-    net::Shutdown,
+    net::{AddressFamily, Shutdown, SocketType, bind as bind_to, ipproto::TCP, socket, sockopt},
 };
 use std::{
     io,
-    net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream},
     os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd, RawFd},
     path::Path,
     process::Command,
@@ -37,6 +37,27 @@ struct Open {
 pub fn takes_connections(port: u16) -> bool {
     let here = (Ipv4Addr::LOCALHOST, port).into();
     TcpStream::connect_timeout(&here, CONNECTS_WITHIN).is_ok()
+}
+
+fn fits_beside_others(at: SocketAddr) -> io::Result<()> {
+    let family = match at {
+        SocketAddr::V4(_) => AddressFamily::INET,
+        SocketAddr::V6(_) => AddressFamily::INET6,
+    };
+    let tries = kept_to_itself(socket(family, SocketType::STREAM, Some(TCP))?)?;
+    sockopt::set_socket_reuseaddr(&tries, true)?;
+    if at.is_ipv6() {
+        sockopt::set_ipv6_v6only(&tries, true)?;
+    }
+    Ok(bind_to(&tries, &at)?)
+}
+
+fn is_served_everywhere(port: u16) -> bool {
+    let everywhere: [IpAddr; 2] = [Ipv4Addr::UNSPECIFIED.into(), Ipv6Addr::UNSPECIFIED.into()];
+    everywhere.into_iter().any(|address| {
+        let fits = fits_beside_others((address, port).into());
+        fits.is_err_and(|error| error.kind() == io::ErrorKind::AddrInUse)
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,6 +99,9 @@ impl Block {
         for at in 0..self.count {
             let port = self.first
                 + (u32::from(begins) + u32::from(at)).rem_euclid(self.count.into()) as u16;
+            if is_served_everywhere(port) {
+                continue;
+            }
             match tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await {
                 Err(error) if error.kind() == io::ErrorKind::AddrInUse => {}
                 other => return other,
@@ -294,6 +318,19 @@ mod tests {
             "30208+128",
         ] {
             assert_eq!(Block::read(odd), None, "{odd}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_port_where_a_program_listens_on_every_address_is_left_to_it() {
+        for everywhere in [
+            IpAddr::from(Ipv4Addr::UNSPECIFIED),
+            Ipv6Addr::UNSPECIFIED.into(),
+        ] {
+            let its = TcpListener::bind((everywhere, 0)).unwrap();
+            let block = Block::new(its.local_addr().unwrap().port(), 1);
+            let refused = block.listens().await.unwrap_err();
+            assert_eq!(refused.kind(), io::ErrorKind::AddrInUse, "{everywhere}");
         }
     }
 
