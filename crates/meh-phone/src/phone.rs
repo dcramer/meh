@@ -2993,10 +2993,7 @@ mod tests {
     impl Trial {
         fn hear(&self, kind: &str) -> Value {
             loop {
-                let said = self
-                    .heard
-                    .recv_timeout(Duration::from_secs(10))
-                    .unwrap_or_else(|_| panic!("never heard {kind}"));
+                let said = meh_testing::next_from(&self.heard);
                 let said: Value = serde_json::from_str(&said).expect("JSON");
                 if said["heard"] == kind {
                     return said;
@@ -4279,8 +4276,8 @@ mod tests {
         let mut does = |call: &str, index: usize| {
             let block = json!({"seq": 1, "index": index});
             says(&mut bench, thread, json!({"call": call, "block": block}));
-            let heard = bench.heard.recv_timeout(Duration::from_secs(10));
-            serde_json::from_str::<Value>(&heard.expect("it's heard")).expect("JSON")
+            let heard = meh_testing::next_from(&bench.heard);
+            serde_json::from_str::<Value>(&heard).expect("JSON")
         };
         let text = json!({"heard": "copy", "text": "cargo test"});
         assert_eq!(does("copyBlock", 0), text);
@@ -5180,10 +5177,7 @@ mod tests {
             bench.happens();
         }
         let next = || {
-            let said = bench
-                .heard
-                .recv_timeout(Duration::from_secs(5))
-                .expect("a reply");
+            let said = meh_testing::next_from(&bench.heard);
             serde_json::from_str::<Value>(&said).expect("JSON")
         };
         let mut replies = vec![];

@@ -12,7 +12,12 @@ pub use pretend::Pretend;
 pub use programs::pretend;
 pub use programs::{answer_of, lasting_program};
 pub use signer::Signer;
-use std::{fmt::Debug, panic::Location, time::Duration};
+use std::{
+    fmt::Debug,
+    panic::Location,
+    sync::mpsc::{Receiver, RecvTimeoutError},
+    time::Duration,
+};
 pub use timeline::{Timeline, comes_to_rest, lives_through, quickly};
 use tokio::time::{Instant, advance, pause, resume, sleep, timeout};
 
@@ -79,6 +84,18 @@ pub fn blocks_until<T: Debug>(
         );
         std::thread::sleep(LEAST_BETWEEN_LOOKS);
     }
+}
+
+#[track_caller]
+pub fn next_from<T>(told: &Receiver<T>) -> T {
+    let asked_at = Location::caller();
+    told.recv_timeout(IS_STUCK).unwrap_or_else(|why| {
+        let why = match why {
+            RecvTimeoutError::Timeout => "never came",
+            RecvTimeoutError::Disconnected => "ended before it came",
+        };
+        panic!("what {asked_at} waits for {why}")
+    })
 }
 
 #[track_caller]
@@ -167,6 +184,18 @@ mod tests {
             hears(&mut heard, next, |heard| heard.len() == 2),
         );
         assert!(said.contains("ended before it came. So far: ["), "{said}");
+    }
+
+    #[test]
+    fn what_another_thread_says_is_waited_for_until_it_cant_come() {
+        let (say, told) = std::sync::mpsc::channel();
+        std::thread::spawn(move || say.send("one").unwrap());
+        assert_eq!(next_from(&told), "one");
+        let said = why(&at_once(), async {
+            next_from(&told);
+        });
+        assert!(said.contains("lib.rs:"), "{said}");
+        assert!(said.ends_with("ended before it came"), "{said}");
     }
 
     #[test]

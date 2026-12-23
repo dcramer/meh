@@ -50,6 +50,28 @@ rule:
           stopBy: end
           has: { field: function, regex: '(^|::)quickly$' }
 ---
+id: tests-hear-other-threads-in-one-way
+language: rust
+severity: error
+message: >-
+  How long until something counts as never is decided in meh_testing. Wait for what another thread sends with next_from,
+  and for one of several with blocks_until. A paused clock doesn't make recv_timeout any shorter.
+files: ['**/tests/**/*.rs', '**/tests.rs']
+rule:
+  kind: field_identifier
+  regex: '^recv_timeout$'
+---
+id: unit-tests-hear-other-threads-in-one-way
+language: rust
+severity: error
+message: >-
+  How long until something counts as never is decided in meh_testing. Wait for what another thread sends with next_from,
+  and for one of several with blocks_until. A paused clock doesn't make recv_timeout any shorter.
+rule:
+  kind: field_identifier
+  regex: '^recv_timeout$'
+  inside: { kind: mod_item, stopBy: end, has: { field: name, regex: '^tests$' } }
+---
 id: page-tests-dont-wait-a-while
 language: typescript
 severity: error

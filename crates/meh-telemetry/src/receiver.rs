@@ -232,10 +232,7 @@ mod tests {
 
     #[test]
     fn nothing_is_sent_on_a_connection_that_may_have_been_dropped() {
-        use std::{
-            io::{Read, Write},
-            time::Duration,
-        };
+        use std::io::{Read, Write};
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = server.local_addr().unwrap().port();
@@ -252,12 +249,11 @@ mod tests {
         });
         let dsn = format!("http://a@127.0.0.1:{port}/0").parse().unwrap();
         let transport = Receiver::new(dsn, true).transport().unwrap();
-        let arrived = [(); 2].map(|()| {
+        for _ in 0..2 {
             transport.send_envelope(sentry::protocol::Event::default().into());
-            hear.recv_timeout(Duration::from_secs(5)).is_ok()
-        });
+            meh_testing::next_from(&hear);
+        }
         std::mem::forget(transport);
-        assert_eq!(arrived, [true, true], "a report was lost");
     }
 
     #[test]

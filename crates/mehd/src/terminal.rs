@@ -228,10 +228,7 @@ impl Terminals {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{
-        sync::mpsc,
-        time::{Duration, Instant},
-    };
+    use std::sync::mpsc;
 
     #[test]
     fn typing_output_replay_and_the_end() {
@@ -251,15 +248,14 @@ mod tests {
         };
         terminals.start("t", &start).unwrap();
         let until = |seen: &mut String, wanted: &str| {
-            let deadline = Instant::now() + Duration::from_secs(5);
-            while !seen.contains(wanted) {
-                let left = deadline.saturating_duration_since(Instant::now());
-                let bytes = hear
-                    .recv_timeout(left)
-                    .unwrap_or_else(|_| panic!("no {wanted}: {seen}"));
-                assert!(!bytes.is_empty(), "ended without {wanted}: {seen}");
-                seen.push_str(&String::from_utf8_lossy(&bytes));
-            }
+            let look = || {
+                if let Ok(bytes) = hear.try_recv() {
+                    assert!(!bytes.is_empty(), "ended without {wanted}: {seen}");
+                    seen.push_str(&String::from_utf8_lossy(&bytes));
+                }
+                seen.clone()
+            };
+            meh_testing::blocks_until(look, |seen| seen.contains(wanted));
         };
         let mut seen = String::new();
         until(&mut seen, "24 80");
@@ -277,11 +273,7 @@ mod tests {
         assert_eq!(end, replay.len() as u64);
         terminals.write("t", b"dana\n".to_vec()).unwrap();
         until(&mut seen, "hello dana");
-        while !hear
-            .recv_timeout(Duration::from_secs(5))
-            .unwrap()
-            .is_empty()
-        {}
+        while !meh_testing::next_from(&hear).is_empty() {}
         assert!(!terminals.is_open("t"));
         assert!(terminals.write("t", vec![]).is_err());
         assert!(terminals.take_success("t"));
@@ -301,7 +293,7 @@ mod tests {
             environment: &Environment::default(),
         };
         terminals.start("t", &start).unwrap();
-        while !hear.recv_timeout(Duration::from_secs(5)).unwrap() {}
+        while !meh_testing::next_from(&hear) {}
         assert!(!terminals.take_success("t"));
     }
 }

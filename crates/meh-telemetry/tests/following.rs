@@ -1,20 +1,19 @@
-use meh_telemetry::{Setting, Uuid, follow, start, test};
+use meh_telemetry::{Setting, Uuid, follow, leaving, start, test};
 use receiver::receiver;
-use std::time::Duration;
 
 #[path = "shared/receiver.rs"]
 mod receiver;
 
-fn go_wrong() {
+fn go_wrong(when: &str) {
     let why = std::io::Error::other("fatal: secret-plan isn't in /home/dana/secret/plan.md");
-    meh_telemetry::report!(why, "couldn't save");
+    meh_telemetry::report!(why, "couldn't save {when}");
 }
 
 #[test]
 fn a_device_follows_the_setting_without_starting_again() {
     let _telemetry = start("mehd");
     let (port, told) = receiver();
-    let heard = |wait| told.recv_timeout(Duration::from_millis(wait)).ok();
+    let hears = || meh_testing::next_from(&told);
     let mut setting = Setting {
         share: false,
         dsn: Some(format!("http://key@127.0.0.1:{port}/7")),
@@ -24,18 +23,18 @@ fn a_device_follows_the_setting_without_starting_again() {
     let trying = tokio::runtime::Builder::new_current_thread();
     let trying = { trying }.enable_all().build().unwrap();
 
-    go_wrong();
+    go_wrong("before it knows");
     follow(&setting);
-    go_wrong();
-    assert_eq!(heard(300), None, "sent before anybody said yes");
+    go_wrong("before a yes");
+    leaving();
     assert_eq!(trying.block_on(test()), Err("Diagnostics are off".into()));
 
     setting.share = true;
     follow(&setting);
-    go_wrong();
-    let report = heard(5000).expect("nothing was sent after a yes");
+    go_wrong("after a yes");
+    let report = hears();
     assert!(report.contains("/api/7/envelope/"), "{report}");
-    assert!(report.contains("couldn't save"), "{report}");
+    assert!(report.contains("couldn't save after a yes"), "{report}");
     assert!(
         report.contains("Custom { kind: Other, error: … }"),
         "{report}"
@@ -54,7 +53,7 @@ fn a_device_follows_the_setting_without_starting_again() {
         );
         let _in = turn.enter();
     }
-    let report = heard(5000).expect("a trace wasn't sent");
+    let report = hears();
     assert!(report.contains("invoke_agent Codex"), "{report}");
     let install = r#""user":{"id":"00000000-0000-0000-0000-000000000007"}"#;
     assert!(report.contains(install), "{report}");
@@ -62,17 +61,25 @@ fn a_device_follows_the_setting_without_starting_again() {
     assert!(report.contains(r#""public_key":"key""#), "{report}");
     assert!(!report.contains("secret"), "{report}");
     assert_eq!(trying.block_on(test()), Ok(()));
-    assert!(heard(5000).unwrap().contains("A test report from meh"));
+    assert!(hears().contains("A test report from meh"));
 
     setting.full = true;
     follow(&setting);
-    go_wrong();
-    let report = heard(5000).expect("nothing was sent in full");
+    go_wrong("in full");
+    let report = hears();
     let why = "fatal: secret-plan isn't in /home/dana/secret/plan.md";
     assert!(report.contains(why), "{report}");
 
     setting.share = false;
     follow(&setting);
-    go_wrong();
-    assert_eq!(heard(300), None, "sent after a no");
+    go_wrong("after a no");
+    leaving();
+    setting.share = true;
+    follow(&setting);
+    go_wrong("after another yes");
+    let report = hears();
+    assert!(
+        report.contains("couldn't save after another yes"),
+        "{report}"
+    );
 }

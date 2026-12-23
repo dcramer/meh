@@ -337,10 +337,11 @@ impl Wanted {
         let (ends, ended) = mpsc::channel();
         let takes = move || {
             let often = Duration::from_millis(1);
-            while ended.recv_timeout(often) == Err(mpsc::RecvTimeoutError::Timeout) {
+            while ended.try_recv() == Err(mpsc::TryRecvError::Empty) {
                 if let Ok(taken) = std::net::TcpListener::bind(("127.0.0.1", port)) {
                     return Some(taken);
                 }
+                std::thread::park_timeout(often);
             }
             None
         };

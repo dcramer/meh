@@ -1,6 +1,5 @@
 use meh_telemetry::{Setting, follow, happened, here, leaving, start_without_traces};
 use receiver::receiver;
-use std::time::Duration;
 
 #[path = "shared/receiver.rs"]
 mod receiver;
@@ -23,9 +22,10 @@ fn it_sends_what_went_wrong_and_what_happened_but_no_trace() {
     }
     happened("lose the gateway").tell();
     leaving();
+    meh_telemetry::report!(std::io::Error::other("no room"), "comes last");
     let mut sent = String::new();
-    while let Ok(more) = told.recv_timeout(Duration::from_secs(1)) {
-        sent.push_str(&more);
+    while !sent.contains("comes last") {
+        sent.push_str(&meh_testing::next_from(&told));
     }
     assert!(sent.contains("couldn't save"), "{sent}");
     assert!(sent.contains("lose the gateway"), "{sent}");

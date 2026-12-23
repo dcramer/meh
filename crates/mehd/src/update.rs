@@ -723,8 +723,7 @@ mod tests {
                 its.heed(notice(2, "0.3.0", 30));
                 takes.send(())
             });
-            let was_taken = taken.recv_timeout(Duration::from_secs(5));
-            assert!(was_taken.is_ok(), "it waits for the one before");
+            meh_testing::next_from(&taken);
         });
         updates.heed(notice(1, "0.2.0", 20));
         let both = async { [passed_on.recv().await, passed_on.recv().await] };
@@ -1063,7 +1062,6 @@ mod tests {
             its.reached_gateway();
             reports.send(())
         });
-        let was_answered = answered.recv_timeout(Duration::from_secs(5));
-        assert!(was_answered.is_ok(), "the trial blocks every report");
+        meh_testing::next_from(&answered);
     }
 }
