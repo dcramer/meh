@@ -3,7 +3,7 @@ use crate::gateway::{Result, Step, View};
 use meh_link::{
     api::{
         Index, News, Why,
-        notifications::{Happened, SayWhatRings},
+        notifications::{About, Happened, SayWhatRings},
     },
     pairing::DeviceKind,
     shared::Device,
@@ -143,6 +143,13 @@ fn finishes(view: &View, now_ms: u64) -> Finishes {
     }
 }
 
+fn is_subthread(index: &Index, thread: ThreadId) -> bool {
+    index
+        .threads
+        .get(&thread)
+        .is_some_and(|its| its.summary.parent.is_some())
+}
+
 pub fn due(view: &View, now_ms: u64) -> Due {
     let app = who_rings(view, now_ms, Ringing::NeedsYou);
     let finishes = finishes(view, now_ms);
@@ -153,7 +160,7 @@ pub fn due(view: &View, now_ms: u64) -> Due {
         came.partition(|row| row.is.what == Happened::Finished);
     let mut due = Due::default();
     let is_open = |id| view.devices().is_open_app(id);
-    others_due(&mut due, app, &others, is_open);
+    others_due(&mut due, index, app, &others, is_open);
     finished_due(
         &mut due,
         state,
@@ -167,17 +174,29 @@ pub fn due(view: &View, now_ms: u64) -> Due {
 
 fn others_due(
     due: &mut Due,
+    index: &Index,
     app: Option<DeviceId>,
     rows: &[&Row],
     is_open: impl Fn(DeviceId) -> bool,
 ) {
-    let Some(app) = app else { return };
     for is in rows.iter().map(|row| &row.is) {
+        let is_child = is_subthread(index, is.thread);
         let (why, text) = match &is.what {
             Happened::NeedsYou { text, .. } => (Why::NeedsYou, text),
+            Happened::Failed { .. } | Happened::Unread { .. } if is_child => {
+                due.settled.push(is.thread);
+                continue;
+            }
+            Happened::Unread {
+                about: About::Held, ..
+            } => {
+                due.settled.push(is.thread);
+                continue;
+            }
             Happened::Failed { text } | Happened::Unread { text, .. } => (Why::Failed, text),
             Happened::Finished | Happened::Archived { .. } | Happened::Unknown => continue,
         };
+        let Some(app) = app else { continue };
         let news = alert(why, text.clone(), &[is.thread]);
         if is_open(app) {
             due.alerts.push((app, news));
@@ -196,13 +215,18 @@ fn finished_due(
     (rows, now_ms): (&[&Row], u64),
     is_open: impl Fn(DeviceId) -> bool,
 ) {
+    let (children, roots): (Vec<_>, Vec<_>) = rows
+        .iter()
+        .copied()
+        .partition(|row| is_subthread(index, row.is.thread));
+    due.settled.extend(children.iter().map(|row| row.is.thread));
     let last_used_ms = last_used_ms(state, index);
     let heard = |hearing| {
         let is_it = move |row: &&&Row| {
             let its = Hearing::of(row.is.came_ms, last_used_ms, now_ms);
             its == hearing
         };
-        rows.iter().filter(is_it)
+        roots.iter().filter(is_it)
     };
     let seen = heard(Hearing::WasSeen).map(|row| row.is.thread);
     due.settled.extend(seen);

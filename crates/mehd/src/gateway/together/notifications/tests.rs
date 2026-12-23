@@ -420,3 +420,157 @@ fn an_offline_phone_with_a_push_pass_is_picked_unless_the_relay_is_off() {
         "push registration survives restarts"
     );
 }
+
+#[test]
+fn subthreads_ring_only_when_directly_blocked_and_held_writes_stay_quiet() {
+    use meh_proto::{
+        event::ModelChoice,
+        id::ProfileId,
+        thread::{Summary, WaitsForYou},
+    };
+
+    let home = Home::new();
+    let gateway = &home.bench.gateway;
+    let (worker, link) = home.worker;
+    let child = ThreadId::made_at(20);
+    let mut summary = Summary::start(&Event {
+        seq: 1,
+        at_ms: now_ms(),
+        kind: EventKind::Created {
+            title: "Child".into(),
+            profile: ProfileId::made_at(1),
+            choice: ModelChoice {
+                model: "m".into(),
+                effort: None,
+            },
+            parent: Some(home.thread),
+            is_sandboxed: false,
+        },
+    })
+    .unwrap();
+    let report = |summary: &Summary| {
+        gateway
+            .report(
+                worker,
+                link,
+                vec![Report::Thread {
+                    thread: child,
+                    project: ProjectId::made_at(1),
+                    summary: Box::new(summary.clone()),
+                }],
+            )
+            .unwrap();
+    };
+    let apply = |summary: &mut Summary, kind: EventKind| {
+        summary.note_what_shows();
+        let event = Event {
+            seq: summary.seq + 1,
+            at_ms: now_ms(),
+            kind,
+        };
+        summary.apply(&event).unwrap();
+    };
+    report(&summary);
+
+    apply(&mut summary, EventKind::TurnStarted);
+    apply(
+        &mut summary,
+        EventKind::turn_finished(TurnEnd::Finished, Usage::default()),
+    );
+    apply(
+        &mut summary,
+        EventKind::Unread {
+            unread: true,
+            because: None,
+        },
+    );
+    assert_eq!(
+        rings(&home, || {
+            report(&summary);
+            gateway.tick(now_ms() + 10 * MINUTE_MS);
+        }),
+        0,
+        "subthread finishing stays silent"
+    );
+    assert!(gateway.index().notifications.unread.contains_key(&child));
+
+    apply(&mut summary, EventKind::TurnStarted);
+    apply(
+        &mut summary,
+        EventKind::turn_finished(
+            TurnEnd::Failed {
+                error: "boom".into(),
+            },
+            Usage::default(),
+        ),
+    );
+    apply(
+        &mut summary,
+        EventKind::Unread {
+            unread: true,
+            because: None,
+        },
+    );
+    assert_eq!(
+        rings(&home, || report(&summary)),
+        0,
+        "subthread failure reports to its parent instead of ringing"
+    );
+
+    apply(&mut summary, EventKind::TurnStarted);
+    apply(
+        &mut summary,
+        EventKind::Asked {
+            id: QuestionId::made_at(2),
+            question: "Which way?".into(),
+            choices: vec![],
+            pick: None,
+            blocks: true,
+            offer: None,
+        },
+    );
+    assert_eq!(
+        rings(&home, || report(&summary)),
+        1,
+        "a subthread directly blocked on you rings"
+    );
+
+    let mut parent = gateway
+        .index()
+        .threads
+        .remove(&home.thread)
+        .unwrap()
+        .summary;
+    parent.waits_for_you = Some(WaitsForYou::YouStoppedIt);
+    apply(
+        &mut parent,
+        EventKind::Unread {
+            unread: true,
+            because: Some("\"Child\" wrote to it. You stopped it, so now it waits for you.".into()),
+        },
+    );
+    assert_eq!(
+        rings(&home, || {
+            gateway
+                .report(
+                    worker,
+                    link,
+                    vec![Report::Thread {
+                        thread: home.thread,
+                        project: ProjectId::made_at(1),
+                        summary: Box::new(parent.clone()),
+                    }],
+                )
+                .unwrap();
+        }),
+        0,
+        "a subthread writing to a held parent stays silent"
+    );
+    assert!(
+        gateway
+            .index()
+            .notifications
+            .unread
+            .contains_key(&home.thread)
+    );
+}
