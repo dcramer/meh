@@ -59,7 +59,7 @@ pub(super) fn open(log: &ThreadLog) -> Open {
 
 fn buttons() -> Vec<Button> {
     [
-        ("back", "Back", "arrow-left"),
+        ("back", "Back in the browser", "arrow-left"),
         ("forward", "Forward", "arrow-right"),
         ("reload", "Reload", "refresh-cw"),
         ("size", "Screen size", "smartphone"),

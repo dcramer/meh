@@ -468,7 +468,7 @@ const devtools = (url) =>
 
 const BLANK = "about:blank";
 const PRESSES = [
-  { id: "back", name: "Back", icon: "arrow-left" },
+  { id: "back", name: "Back in the browser", icon: "arrow-left" },
   { id: "reload", name: "Reload", icon: "rotate-cw" },
 ];
 
