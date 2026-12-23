@@ -85,17 +85,33 @@ async fn a_lower_limit_takes_the_place_of_a_thread_with_more_to_do() {
 }
 
 #[tokio::test]
-async fn turns_nobody_asked_for_keep_the_place_a_few_times_at_most() {
+async fn after_a_turn_nobody_asked_for_the_threads_in_line_go_first() {
+    let mut bench = Bench::with_room_for(1).await;
+    let (one, two) = bench.one_works_and_two_is_in_line().await;
+    bench.tell(one, "news 1").await;
+    bench.finish().await;
+    assert!(bench.hears_next().await.starts_with("send news 1"));
+    bench.tell(one, "news 2").await;
+    bench.finish().await;
+    assert_eq!(bench.hears_next().await, "send two");
+    bench.line(|room| in_line(room, one)).await;
+    bench.say_as_a_person(two, "two again").await;
+    bench.finish().await;
+    assert_eq!(bench.hears_next().await, "send two again");
+    bench.finish().await;
+    assert!(bench.hears_next().await.starts_with("send news 2"));
+}
+
+#[tokio::test]
+async fn your_message_keeps_the_place_also_after_a_turn_nobody_asked_for() {
     let mut bench = Bench::with_room_for(1).await;
     let (one, _) = bench.one_works_and_two_is_in_line().await;
-    for n in 1..=MOST_WAKES + 1 {
-        bench.tell(one, &format!("from a thread {n}")).await;
-        bench.finish().await;
-        let heard = bench.hears_next().await;
-        let goes_on = heard.contains(&format!("from a thread {n}"));
-        assert_eq!(goes_on, n <= MOST_WAKES, "{n}: {heard}");
-    }
-    assert_eq!(bench.fake.heard().pop().unwrap(), "send two");
+    bench.tell(one, "news").await;
+    bench.finish().await;
+    assert!(bench.hears_next().await.starts_with("send news"));
+    bench.say_as_a_person(one, "one again").await;
+    bench.finish().await;
+    assert_eq!(bench.hears_next().await, "send one again");
 }
 
 #[tokio::test]
@@ -306,8 +322,10 @@ async fn a_hold_that_cant_be_written_is_tried_again_later() {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;
     bench.started().await;
-    bench.use_up_turns_without_a_person(thread).await;
     bench.finish().await;
+    bench.is_settled().await;
+    let profile = bench.worker.summary(thread).unwrap().profile;
+    bench.worker.agents_are_off([profile].into());
     bench.is_settled().await;
     let mut writes = 0;
     let breaks = move || {
@@ -326,5 +344,5 @@ async fn a_hold_that_cant_be_written_is_tried_again_later() {
     store.with(|store| store.breaks_when(Box::new(|| None)));
     bench.worker.tool_done(thread).await.unwrap();
     bench.is_settled().await;
-    assert_eq!(held(&bench), Some(WaitsForYou::OutOfTurns));
+    assert_eq!(held(&bench), Some(WaitsForYou::AgentOff));
 }

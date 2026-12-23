@@ -187,15 +187,12 @@ fn what_arrives_starts_a_turn_or_shows_as_queued() {
         waits_for_you: None,
         interrupts: false,
         next_turn_is_free: false,
-        is_out_of_turns: false,
-        has_planned: false,
-        runs_something: false,
         has_session: true,
         has_place: false,
         account: Account::Ready,
         is_agent_off: false,
     };
-    let out_of_turns = Thread { is_out_of_turns: true, ..rests.clone() };
+    let is_off = Thread { is_agent_off: true, ..rests.clone() };
     let works = State::Working { takes_more: true };
     for (case, thread, what, arrival) in [
         ("at rest", rests.clone(), YOURS, Starts),
@@ -213,9 +210,8 @@ fn what_arrives_starts_a_turn_or_shows_as_queued() {
         ("a limit", Thread { state: State::Paused, ..rests.clone() }, YOURS, Queues),
         ("signed out", Thread { state: State::SignedOut, ..rests.clone() }, What::Answer { from_a_person: true }, Queues),
         ("its session is asked", Thread { told: Told::Asked, ..rests }, YOURS, Queues),
-        ("you, out of turns", out_of_turns.clone(), YOURS, Starts),
-        ("a thread, out of turns", out_of_turns.clone(), A_THREADS, Waits(OutOfTurns)),
-        ("a thread, in the last turn", Thread { state: works, ..out_of_turns }, A_THREADS, Queues),
+        ("its agent is off", is_off.clone(), A_THREADS, Waits(WaitsForYou::AgentOff)),
+        ("its agent is off in a turn", Thread { state: works, ..is_off }, A_THREADS, Queues),
     ] {
         assert_eq!(arrives(thread, what), arrival, "{case}");
     }

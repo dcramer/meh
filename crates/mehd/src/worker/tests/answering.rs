@@ -98,12 +98,14 @@ async fn whoever_answers_first_did_and_only_the_same_one_may_say_it_again() {
 }
 
 #[tokio::test]
-async fn a_threads_answer_doesnt_give_a_thread_more_turns() {
+async fn a_threads_answer_doesnt_let_a_thread_go_on_that_waits_for_the_person() {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;
     bench.started().await;
-    bench.use_up_turns_without_a_person(thread).await;
     let question = bench.asks_which(thread).await;
+    bench
+        .was_held_by_an_older_mehd(thread, WaitsForYou::OutOfTurns)
+        .await;
     let before = bench.fake.heard().len();
     bench
         .thread_answers(thread, question, "A", parent())

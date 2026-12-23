@@ -88,24 +88,15 @@ async fn a_message_stops_making_room_and_the_worktree_stays() {
 }
 
 #[tokio::test]
-async fn how_many_turns_go_without_you_can_change_and_holds_after_a_restart() {
+async fn what_someone_set_holds_after_a_restart() {
     let mut bench = Bench::new();
-    let fewer = Advanced {
-        turns_alone: 1,
+    let forever = Advanced {
         archived_days: None,
         ..Advanced::USUAL
     };
-    bench.worker.set_advanced(fewer).unwrap();
-    let thread = bench.thread("one").await;
-    bench.started().await;
-    bench.finish().await;
-    bench.tell(thread, "from a thread").await;
-    bench.started().await;
-    bench.finish().await;
-    bench.tell(thread, "and again").await;
-    assert!(bench.why_its_unread(thread).is_some(), "it waits");
+    bench.worker.set_advanced(forever).unwrap();
     bench.restart();
-    assert_eq!(bench.worker.advanced(), fewer);
+    assert_eq!(bench.worker.advanced(), forever);
 }
 
 #[tokio::test]

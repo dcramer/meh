@@ -69,9 +69,6 @@ fn waits_for_you() -> String {
     meh_thread::waits_for_you(WaitsForYou::OutOfTurns)
 }
 
-const MOST_WAKES: u32 = Advanced::USUAL.turns_alone;
-const TURNS_ALONE: usize = MOST_WAKES as usize;
-
 #[derive(Default)]
 struct Script {
     heard: Vec<String>,
@@ -919,12 +916,22 @@ impl Bench {
         question
     }
 
-    async fn use_up_turns_without_a_person(&mut self, thread: ThreadId) {
-        for n in 1..=MOST_WAKES {
-            self.finish().await;
-            self.tell(thread, &format!("from a thread {n}")).await;
-            self.started().await;
-        }
+    async fn goes_on_with_nobody_asking(&mut self, thread: ThreadId) {
+        self.finish().await;
+        self.tell(thread, "from a thread").await;
+        self.started().await;
+    }
+
+    async fn was_held_by_an_older_mehd(&mut self, thread: ThreadId, why: WaitsForYou) {
+        self.is_settled().await;
+        let sql = "UPDATE threads SET local = json_set(local, '$.waits_for_you', ?2)
+                   WHERE id = ?1";
+        let why = serde_json::to_value(why).unwrap();
+        let db = rusqlite::Connection::open(self.dir.join("threads.db")).unwrap();
+        let its = [thread.to_string(), why.as_str().unwrap().to_owned()];
+        assert_eq!(db.execute(sql, its).unwrap(), 1);
+        self.restart();
+        self.is_settled().await;
     }
 
     #[track_caller]
@@ -1524,48 +1531,43 @@ fn held() -> EventKind {
 }
 
 #[tokio::test]
-async fn a_pull_request_wakes_a_thread_a_few_times_at_most() {
+async fn a_thread_goes_on_however_many_turns_nobody_asked_for() {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;
     bench.started().await;
-    for n in 1..=MOST_WAKES {
-        bench.fake.say(finished(TurnEnd::Finished));
-        bench
-            .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
-            .await;
-        bench.worker.wake(thread, format!("fix {n}")).await.unwrap();
+    for n in 1..=20 {
+        let news = format!("news {n}");
+        if n % 2 == 0 {
+            bench.tell(thread, &news).await;
+            bench.finish().await;
+        } else {
+            bench.finish().await;
+            bench.worker.wake(thread, news.clone()).await.unwrap();
+        }
         bench.started().await;
+        let heard = bench.fake.heard().pop().unwrap();
+        assert!(heard.starts_with(&format!("send {news}")), "{heard}");
+        assert_eq!(bench.worker.local(thread).unwrap().wakes, n);
     }
-    bench.fake.say(finished(TurnEnd::Finished));
-    bench
-        .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
-        .await;
-    bench
-        .worker
-        .wake(thread, "one too many".into())
-        .await
-        .unwrap();
-    let log = bench.worker.after(thread, 0, 100).unwrap();
-    assert_eq!(log.last().unwrap().kind, held());
-    let told = format!("one too many {}", waits_for_you());
-    assert_eq!(bench.why_its_unread(thread), Some(told));
+    let summary = bench.finish().await;
+    assert_eq!(
+        (summary.waits_for_you, summary.waiting_since_ms),
+        (None, None)
+    );
     bench.say_as_a_person(thread, "two").await;
     bench.started().await;
-    let heard = bench.fake.heard();
-    let fixes = (1..=MOST_WAKES).map(|n| format!("send fix {n}\n\n{NOBODY_ASKED}"));
-    assert_eq!(heard[1..=TURNS_ALONE], fixes.collect::<Vec<_>>());
-    let expected = "send two+<meh-note>\none too many\n</meh-note>";
-    assert_eq!(heard[TURNS_ALONE + 1], expected);
+    assert_eq!(bench.fake.heard().pop().unwrap(), "send two");
+    assert_eq!(bench.worker.local(thread).unwrap().wakes, 0);
 }
 
 #[tokio::test]
-async fn threads_start_a_few_turns_in_a_row_at_most() {
+async fn a_thread_an_older_mehd_held_for_its_turns_waits_until_a_person_writes() {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;
     bench.started().await;
-    bench.use_up_turns_without_a_person(thread).await;
     bench.finish().await;
-    bench.restart();
+    let why = WaitsForYou::OutOfTurns;
+    bench.was_held_by_an_older_mehd(thread, why).await;
     let from = Sender {
         thread: ThreadId::made_at(7),
         title: "Another".into(),
@@ -1596,7 +1598,7 @@ async fn threads_start_a_few_turns_in_a_row_at_most() {
     let summary = bench.worker.summary(thread).unwrap();
     assert_eq!(summary.mark(), Mark::Idle);
     assert!(!summary.as_stored().due && summary.unread.is_some());
-    assert_eq!(bench.fake.heard().len(), TURNS_ALONE + 1);
+    assert_eq!(bench.fake.heard(), ["send one"]);
     assert!(summary.waiting_since_ms.is_some());
     bench.worker.ask(thread, send()).await.unwrap();
     let again = bench.worker.summary(thread).unwrap();
@@ -1606,40 +1608,8 @@ async fn threads_start_a_few_turns_in_a_row_at_most() {
     bench.say_as_a_person(thread, "go on").await;
     bench.started().await;
     assert_eq!(
-        bench.fake.heard()[TURNS_ALONE + 1],
+        bench.fake.heard()[1],
         "send one too many+one too many+go on"
-    );
-    bench.use_up_turns_without_a_person(thread).await;
-    assert_eq!(
-        bench.fake.heard().len(),
-        2 * (TURNS_ALONE + 1),
-        "it starts counting again"
-    );
-}
-
-#[tokio::test]
-async fn messages_between_busy_threads_count_too() {
-    let mut bench = Bench::new();
-    let thread = bench.thread("one").await;
-    bench.started().await;
-    for n in 1..=MOST_WAKES {
-        bench.tell(thread, &format!("from a thread {n}")).await;
-        bench.fake.say(finished(TurnEnd::Finished));
-        bench.started().await;
-    }
-    bench.tell(thread, "one too many").await;
-    bench.fake.say(finished(TurnEnd::Finished));
-    let summary = bench
-        .until(|kind| matches!(kind, EventKind::Note { .. }))
-        .await;
-    assert!(!summary.as_stored().due && !summary.as_stored().running);
-    assert_eq!(bench.fake.heard().len(), TURNS_ALONE + 1);
-
-    bench.say_as_a_person(thread, "go on").await;
-    bench.started().await;
-    assert_eq!(
-        bench.fake.heard()[TURNS_ALONE + 1],
-        "send one too many+go on"
     );
 }
 
@@ -1648,15 +1618,12 @@ async fn a_persons_message_starts_a_turn_whatever_else_is_queued() {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;
     bench.started().await;
-    bench.use_up_turns_without_a_person(thread).await;
+    bench.goes_on_with_nobody_asking(thread).await;
     bench.say_as_a_person(thread, "from you").await;
     bench.tell(thread, "from a thread").await;
     bench.fake.say(finished(TurnEnd::Finished));
     bench.started().await;
-    assert_eq!(
-        bench.fake.heard()[TURNS_ALONE + 1],
-        "send from you+from a thread"
-    );
+    assert_eq!(bench.fake.heard()[2], "send from you+from a thread");
     assert_eq!(bench.worker.local(thread).unwrap().wakes, 0);
 }
 
@@ -1666,7 +1633,7 @@ async fn a_turn_cut_off_by_a_limit_resumes_whatever_came_since() {
         let mut bench = Bench::new();
         let thread = bench.thread("one").await;
         bench.started().await;
-        bench.use_up_turns_without_a_person(thread).await;
+        bench.goes_on_with_nobody_asking(thread).await;
         if from_a_thread {
             bench.tell(thread, "news").await;
         } else {
@@ -1684,7 +1651,7 @@ async fn a_turn_cut_off_by_a_limit_resumes_whatever_came_since() {
         let heard = bench.fake.heard().pop().unwrap();
         assert!(heard.starts_with("send news"), "{heard}");
         let wakes = bench.worker.local(thread).unwrap().wakes;
-        assert_eq!(wakes, MOST_WAKES, "resuming isn't counted");
+        assert_eq!(wakes, 1, "resuming isn't counted");
     }
 }
 
@@ -1693,7 +1660,7 @@ async fn news_that_comes_during_a_turn_counts_if_it_starts_another() {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;
     bench.started().await;
-    for n in 1..=MOST_WAKES {
+    for n in 1..=3 {
         for news in ["a", "b"] {
             let news = format!("{news}{n}");
             bench.worker.wake(thread, news).await.unwrap();
@@ -1703,16 +1670,6 @@ async fn news_that_comes_during_a_turn_counts_if_it_starts_another() {
         let wakes = bench.worker.local(thread).unwrap().wakes;
         assert_eq!(wakes, n, "once a turn, however much news");
     }
-    bench.worker.wake(thread, "too late".into()).await.unwrap();
-    bench.fake.say(finished(TurnEnd::Finished));
-    let is_note = |kind: &EventKind| matches!(kind, EventKind::Note { .. });
-    assert!(!bench.until(is_note).await.as_stored().running);
-    assert_eq!(bench.fake.heard().len(), TURNS_ALONE + 1);
-
-    bench.say_as_a_person(thread, "go on").await;
-    bench.started().await;
-    let expected = "send go on+<meh-note>\ntoo late\n</meh-note>";
-    assert_eq!(bench.fake.heard()[TURNS_ALONE + 1], expected);
 }
 
 #[tokio::test]
@@ -1721,11 +1678,11 @@ async fn news_heard_during_a_turn_isnt_counted() {
     bench.fake.0.lock().unwrap().steerable = true;
     let thread = bench.thread("one").await;
     bench.started().await;
-    for n in 0..=MOST_WAKES {
+    for n in 0..3 {
         bench.worker.wake(thread, n.to_string()).await.unwrap();
         bench.worker.tool_done(thread).await.unwrap();
     }
-    assert_eq!(bench.fake.heard().len(), TURNS_ALONE + 2);
+    assert_eq!(bench.fake.heard().len(), 4);
     assert_eq!(bench.worker.local(thread).unwrap().wakes, 0);
 }
 
@@ -1734,7 +1691,7 @@ async fn your_answer_starts_a_turn_that_isnt_counted() {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;
     bench.started().await;
-    bench.use_up_turns_without_a_person(thread).await;
+    bench.goes_on_with_nobody_asking(thread).await;
     let asked = bench.worker.ask_user(thread, "Which?".into(), vec![], None);
     asked.await.unwrap();
     let question = bench.finish().await.question.unwrap();
@@ -1742,7 +1699,7 @@ async fn your_answer_starts_a_turn_that_isnt_counted() {
     let answered = bench.worker.answer(thread, question, answer, person, None);
     answered.await.unwrap();
     bench.started().await;
-    assert!(bench.fake.heard()[TURNS_ALONE + 1].contains("This"));
+    assert!(bench.fake.heard()[2].contains("This"));
     assert_eq!(bench.worker.local(thread).unwrap().wakes, 0);
 }
 
