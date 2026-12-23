@@ -8,7 +8,7 @@ use std::time::SystemTime;
 const NAME: &str = "meh.install";
 
 pub async fn count(install: Uuid) -> Result<(), String> {
-    match Receiver::ours().filter(|_| !cfg!(debug_assertions)) {
+    match Receiver::ours() {
         Some(receiver) => send(&receiver, install).await,
         None => Ok(()),
     }
@@ -54,13 +54,13 @@ mod tests {
     use serde_json::{Value, json};
 
     #[tokio::test]
-    async fn it_goes_to_the_address_and_says_when_it_couldnt() {
+    async fn it_goes_to_the_built_in_address_and_says_when_it_couldnt() {
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let (port, told) = receiver::receiver();
-        let to = |port| Receiver::at(&format!("http://key@127.0.0.1:{port}/7")).unwrap();
         let install = Uuid::from_u128(7);
-        let sent = send(&to(port), install).await;
-        assert_eq!(sent, Ok(()));
+        assert_eq!(count(install).await, Ok(()));
+        crate::testing::build_in(&format!("http://key@127.0.0.1:{port}/7"));
+        assert_eq!(count(install).await, Ok(()));
         let heard = meh_testing::next_from(&told);
         assert!(heard.starts_with("POST /api/7/envelope/"), "{heard}");
         assert!(heard.contains("meh.install"), "{heard}");
@@ -68,7 +68,8 @@ mod tests {
         let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let nobody = closed.local_addr().unwrap().port();
         drop(closed);
-        let lost = send(&to(nobody), install).await;
+        let nobody = Receiver::at(&format!("http://key@127.0.0.1:{nobody}/7")).unwrap();
+        let lost = send(&nobody, install).await;
         assert!(lost.unwrap_err().starts_with("Couldn't reach"));
     }
 
