@@ -4,6 +4,7 @@ use meh_link::{
     api::{
         ConnectorSignIn, GitHub, Index, KnownSkill, KnownSkills, Listed, Notification, States,
         WorkerInfo,
+        activity::{Activity, Amounts, Details, GetActivity, MOST_ROWS, Part},
         agents::{AgentFailure, AgentVersion, AgentsThere, ModelsOf, Offered},
         notifications::{FinishedUpdate, Happened, Updated},
         projects::ProjectsThere,
@@ -1435,6 +1436,92 @@ fn sample_load_report(load: Load, thread_ids: &[ThreadId], now: u64) -> LoadRepo
         }),
         cleaned: cleaned.collect(),
         ..LoadReport::default()
+    }
+}
+
+pub fn activity(index: &Index, asked: &GetActivity) -> Activity {
+    let sample = |weight: u64| Amounts {
+        work_ms: weight * 41 * 60_000,
+        tokens: weight * 9_400_000,
+        messages: weight * 3,
+        threads: weight,
+        commits: weight * 2,
+    };
+    let state = &index.state;
+    let starts = asked.since.starts().len() as u64;
+    let periods = (0..starts).map(|at| match at % 24 {
+        0..8 => Amounts::default(),
+        hour => sample((at * 7 + hour * 5) % 13),
+    });
+    fn parts<'a, Id: Clone + 'a>(
+        ids: impl Iterator<Item = (&'a Id, String)>,
+        sample: impl Fn(u64) -> Amounts,
+    ) -> Vec<Part<Id>> {
+        let part = |(at, (id, name)): (u64, (&Id, String))| Part {
+            id: id.clone(),
+            name: Some(name),
+            amounts: sample(200 / (at + 1)),
+        };
+        (0..).zip(ids).take(MOST_ROWS).map(part).collect()
+    }
+    let threads = index.threads.iter();
+    let used = state.profiles.values().map(|its| its.harness);
+    let used: BTreeSet<_> = used
+        .map(|harness| sample_models(harness).remove(0).id)
+        .collect();
+    let models = used
+        .into_iter()
+        .zip([260, 160, 40])
+        .map(|(id, weight)| Part {
+            id,
+            name: None,
+            amounts: sample(weight),
+        });
+    Activity {
+        all: sample(420),
+        details: Details {
+            input: 44_000_000,
+            output: 100_000_000,
+            cache_read: 3_600_000_000,
+            cache_write: 204_000_000,
+            cost_micros: Some(1_284_000_000),
+            subthreads: 212,
+            turns: 1_912,
+            longest_ms: 3 * 60 * 60_000,
+            steps: 35_872,
+            failed: 640,
+            compacted: 121,
+            asked: 63,
+            added: 48_210,
+            removed: 19_377,
+            turns_counted: 1_700,
+            turns_with_commits_counted: 900,
+        },
+        starts: asked.since.starts().to_vec(),
+        periods: periods.collect(),
+        projects: parts(
+            state
+                .projects
+                .iter()
+                .map(|(id, its)| (id, its.name.clone())),
+            sample,
+        ),
+        profiles: parts(
+            state
+                .profiles
+                .iter()
+                .map(|(id, its)| (id, its.name.clone())),
+            sample,
+        ),
+        models: models.collect(),
+        devices: parts(
+            state.devices.iter().map(|(id, its)| (id, its.name.clone())),
+            sample,
+        ),
+        threads: parts(
+            threads.map(|(id, its)| (id, its.summary.title.clone())),
+            sample,
+        ),
     }
 }
 

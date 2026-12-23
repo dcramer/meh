@@ -110,6 +110,19 @@ pub fn minutes(ms: u64) -> String {
     }
 }
 
+pub fn grouped(n: u64) -> String {
+    let digits = n.to_string();
+    let first = digits.len() % 3;
+    let mut said = String::new();
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && at % 3 == first {
+            said.push(',');
+        }
+        said.push(digit);
+    }
+    said
+}
+
 pub fn tokens(n: u64) -> String {
     match n {
         0..1_000 => n.to_string(),
@@ -171,6 +184,12 @@ mod tests {
             assert_eq!(format_clock(&zdt, true), c24);
             assert_eq!(format_clock(&zdt, false), c12);
         }
+    }
+
+    #[test]
+    fn long_numbers_are_in_groups() {
+        let said = [0, 12, 999, 1_000, 95_872, 1_234_567].map(grouped);
+        assert_eq!(said, ["0", "12", "999", "1,000", "95,872", "1,234,567"]);
     }
 
     #[test]

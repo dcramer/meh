@@ -218,6 +218,8 @@ fn a_test(now_ms: u64, user_id: Option<String>) -> Vec<super::span::Span> {
             by_itself: false,
             rests: vec![],
             pull_request: None,
+            did: None,
+            made: None,
         },
         agent: "meh",
         provider: "meh",

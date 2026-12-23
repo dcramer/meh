@@ -16,8 +16,14 @@ pub enum Question {
     Folder(Look),
     LastWorkedIn,
     IsUntouched,
-    CommitAll { why: String },
+    CommitAll {
+        why: String,
+    },
     CheckedOut,
+    MadeSince {
+        counted: worktree::Counted,
+        until_ms: Option<u64>,
+    },
 }
 
 impl Question {
@@ -28,6 +34,9 @@ impl Question {
             Self::IsUntouched => json!(is_untouched(tree)?),
             Self::CheckedOut => json!(worktree::commit_and_branch(tree)),
             Self::CommitAll { why } => json!(worktree::commit_all(tree, why)?),
+            Self::MadeSince { counted, until_ms } => {
+                json!(worktree::made_since(tree, counted, *until_ms)?)
+            }
         })
     }
 
@@ -38,6 +47,7 @@ impl Question {
             Self::IsUntouched => json!(false),
             Self::CheckedOut => json!(Option::<(String, Option<String>)>::None),
             Self::CommitAll { .. } => json!(()),
+            Self::MadeSince { .. } => json!(Option::<worktree::MadeSince>::None),
         })
     }
 }

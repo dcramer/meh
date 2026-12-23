@@ -39,7 +39,7 @@ use std::{cell::Cell, collections::BTreeMap, path::Path};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-pub const STEPS: [Step; 43] = [
+pub const STEPS: [Step; 44] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -138,6 +138,7 @@ pub const STEPS: [Step; 43] = [
     code!(threads::has_its_own_folder),
     Step::Sql(connectors::WITHOUT_CALLS),
     Step::Sql(settings::LARGER_PARCELS),
+    Step::Sql(usage::FACTS),
 ];
 
 fn name_this_install(tx: &rusqlite::Transaction) -> std::result::Result<(), migrate::Failure> {
@@ -632,6 +633,33 @@ mod tests {
         let its = "SELECT had, by_itself, rests FROM used_from, used";
         let its: (i64, bool, String) = db.query_row(its, [], |row| row.try_into()).unwrap();
         assert_eq!(its, (0, false, "[]".into()));
+    }
+
+    #[test]
+    fn a_gateway_from_before_activity_knows_how_long_old_turns_worked_and_asks_for_the_rest() {
+        let mut db = Connection::open_in_memory().unwrap();
+        migrate(&mut db, None, &STEPS[..43]).unwrap();
+        let its = r#"INSERT INTO used_from VALUES (1, 'worker', 'ledger', 7);
+             INSERT INTO used (ended_ms, thread, seq, model, chose, source, project, profile,
+                 began_ms, ended, input, output, cache_read, cache_write, rests)
+             VALUES
+                 (900, 't', 5, 'big', 'big', 1, 'p', 'p', 100, 'finished', 1, 9, 0, 0,
+                     '[{"from_ms": 200, "to_ms": 300}, {"from_ms": 850}]'),
+                 (900, 't', 5, 'small', 'big', 1, 'p', 'p', 100, 'finished', 1, 1, 0, 0, '[]'),
+                 (900, 'u', 5, 'big', 'big', 1, 'p', 'p', 100, 'finished', 1, 1, 0, 0, '{'),
+                 (900, 'v', 5, 'big', 'big', 1, 'p', 'p', 100, 'finished', 1, 1, 0, 0, '["x"]'),
+                 (900, 'w', 5, 'big', 'big', 1, 'p', 'p', 950, 'finished', 1, 1, 0, 0, '[]');"#;
+        db.execute_batch(its).unwrap();
+        migrate(&mut db, None, &STEPS).unwrap();
+        let mut worked = db
+            .prepare("SELECT work_ms FROM used ORDER BY thread, model")
+            .unwrap();
+        let worked = worked.query_map([], |row| row.get(0)).unwrap();
+        let worked: Vec<Option<i64>> = worked.collect::<rusqlite::Result<_>>().unwrap();
+        assert_eq!(worked, [Some(650), None, Some(800), Some(800), Some(0)]);
+        let had = "SELECT had FROM used_from";
+        let had: i64 = db.query_row(had, [], |row| row.get(0)).unwrap();
+        assert_eq!(had, 0);
     }
 
     #[test]

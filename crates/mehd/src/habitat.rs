@@ -23,8 +23,8 @@ use std::{
 };
 pub use taken::{NotTaken, Taken, Wants, read_up_to};
 pub use worktree::{
-    Leaving, Look, OnUnsaved, PutAwayTree, Worktree, delete, delete_whats_left, drop_merged,
-    has_any_of, slug, start_chat, where_it_ended,
+    Counted, Leaving, Look, MadeSince, OnUnsaved, PutAwayTree, Worktree, delete, delete_whats_left,
+    drop_merged, has_any_of, slug, start_chat, where_it_ended,
 };
 #[cfg(test)]
 pub(crate) use worktree::{
@@ -37,6 +37,7 @@ type Reply<'a, T> = adapter::Reply<'a, T, WorkerError>;
 pub trait Habitat: Send + Sync {
     fn is_there(&self) -> bool;
     fn is_away(&self) -> bool;
+    fn answers_at_once(&self) -> bool;
     fn runs_in(&self) -> PathBuf;
     fn opened(&self) -> Result<PathBuf, WorkerError>;
     fn ask(&self, question: Question) -> Reply<'_, Value>;
@@ -76,6 +77,14 @@ impl dyn Habitat {
 
     pub async fn checked_out(&self) -> Result<Option<(String, Option<String>)>, WorkerError> {
         self.answer(Question::CheckedOut).await
+    }
+
+    pub async fn made_since(
+        &self,
+        counted: Counted,
+        until_ms: Option<u64>,
+    ) -> Result<Option<MadeSince>, WorkerError> {
+        self.answer(Question::MadeSince { counted, until_ms }).await
     }
 
     pub async fn commit_all(&self, why: &str) -> Result<(), WorkerError> {

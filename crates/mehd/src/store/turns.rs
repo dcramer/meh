@@ -344,6 +344,20 @@ impl Reads<'_> {
     pub fn last_turn_ended_at(&self, thread: ThreadId) -> Result<u64> {
         Ok(last_finished(self.db, thread)?.cast_unsigned())
     }
+
+    pub fn next_turn_began_ms(&self, thread: ThreadId, after: u64) -> Result<Option<u64>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT body ->> '$.at_ms' FROM events
+             WHERE thread = ?1 AND seq > ?2 AND iif(json_valid(body),
+                 body ->> '$.kind' = 'turn_started' AND body ->> '$.at_ms' IS NOT NULL, 0)
+             ORDER BY seq LIMIT 1",
+        )?;
+        let its = params![thread.to_string(), after.cast_signed()];
+        let began = query
+            .query_row(its, |row| row.get::<_, i64>(0))
+            .optional()?;
+        Ok(began.map(i64::cast_unsigned))
+    }
 }
 
 fn last_finished(db: &Connection, thread: ThreadId) -> Result<i64> {

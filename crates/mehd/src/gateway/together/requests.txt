@@ -1,3 +1,4 @@
+GET    /v2/activity                     read     GetActivity
 POST   /v2/agent-sign-ins               profiles SignInToAgent
 POST   /v2/agent-sign-ins/{profile}/code profiles SendAgentSignInCode
 DELETE /v2/agent-sign-ins/{profile}/{run} profiles EndAgentSignIn

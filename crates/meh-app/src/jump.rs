@@ -15,6 +15,7 @@ use gpui_kit::{
     *,
 };
 use meh_client::{
+    activity::Asked,
     link::Link,
     opening::{Opening, Screen},
     queue::is_an_older_gateways,
@@ -168,6 +169,7 @@ impl Shell {
             Place::NewThread => self.new_thread(window, cx),
             Place::NewChat => self.new_chat(window, cx),
             Place::Notifications => self.go(At::Notifications, window, cx),
+            Place::Activity => self.show_activity(Asked::default(), window, cx),
             Place::AddProject => self.add_project(window, cx),
             Place::NewProject => self.new_project(window, cx),
             Place::AddComputer => self.add_computer(window, cx),

@@ -104,6 +104,7 @@ pub fn preview(index: &Index, place: Place, looking: &Looking, now: u64) -> Prev
         Place::NewThread => says("Pick a project, then say what you want."),
         Place::NewChat => says("A thread without a project."),
         Place::Notifications => says("What came of your threads."),
+        Place::Activity => says("What your agents did, and how much of it."),
         Place::AddProject => says("One you already have."),
         Place::NewProject => says("An empty one, from just a name."),
         Place::AddComputer => says("Another computer to run threads on."),

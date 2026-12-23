@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod activity;
 mod chips;
 mod code_boxes;
 mod composer;
@@ -202,6 +203,7 @@ fn parse_mock() -> Option<(hub::MockLaunch, Option<shell::At>)> {
     });
     let at = value("--at").and_then(|name| match name.as_str() {
         "notifications" => Some(shell::At::Notifications),
+        "activity" => Some(shell::At::Activity),
         "new" => Some(shell::At::New(None)),
         "settings" | "general" => Some(shell::At::Settings(Page::General)),
         "devices" => Some(shell::At::Settings(Page::Devices)),

@@ -124,6 +124,7 @@ fn before_you_type(
         Some(Place::NewThread),
         has_chats.then_some(Place::NewChat),
         Some(Place::Notifications),
+        Some(Place::Activity),
         Some(Place::AddComputer),
         Some(Place::Keys),
     ];
@@ -281,6 +282,7 @@ fn places_named(index: &Index, read: &Typed, pages: &Pages) -> Vec<Match> {
     let doing = [
         Place::NewThread,
         Place::Notifications,
+        Place::Activity,
         Place::AddProject,
         Place::NewProject,
         Place::AddComputer,
@@ -324,6 +326,7 @@ pub(super) fn name(index: &Index, place: Place) -> String {
         Place::NewThread => "New thread".into(),
         Place::NewChat => "New chat".into(),
         Place::Notifications => "Notifications".into(),
+        Place::Activity => "Activity".into(),
         Place::AddProject => "Add a project".into(),
         Place::NewProject => "New project".into(),
         Place::AddComputer => "Add a device".into(),

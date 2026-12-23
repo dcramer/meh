@@ -2,6 +2,7 @@ mod branches;
 mod changes;
 mod chat;
 mod look;
+mod made;
 mod naming;
 mod off_branch;
 mod put_away;
@@ -33,6 +34,7 @@ pub use branches::{PutAwayTree, drop_merged};
 pub use changes::{changes, diff};
 pub use chat::{commit_all, start_chat, start_chat_over};
 pub use look::{Look, OnUnsaved, last_worked_in_ms, look};
+pub use made::{Counted, MadeSince, made_since};
 pub use naming::{free_name, is_named_after, name_branch, slug};
 pub use put_away::{
     Leaving, comes_back_at, delete, delete_whats_left, discard, forget, put_away, restore,

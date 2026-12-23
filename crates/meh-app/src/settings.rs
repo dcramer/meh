@@ -26,6 +26,7 @@ mod used_in;
 mod warnings;
 
 use crate::{
+    activity,
     hub::Hub,
     notifications::AllNotifications,
     panel::{InputsInView, ItsView},
@@ -56,6 +57,7 @@ pub struct Fields {
     pub your_threads: general::Unsent,
     pub licenses: Option<Entity<licenses::LicenseList>>,
     pub notifications: Option<AllNotifications>,
+    pub activity: activity::View,
     pub connectors: connectors::State,
     pub extensions: extensions::State,
     pub its_view: ItsView,
@@ -86,6 +88,7 @@ struct Held {
 impl Fields {
     pub fn start_over(self) -> Self {
         Self {
+            activity: self.activity,
             connectors: self.connectors.start_over(),
             extensions: self.extensions.start_over(),
             meter: self.meter,

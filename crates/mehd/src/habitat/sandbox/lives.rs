@@ -273,6 +273,10 @@ impl Habitat for Sandbox {
         !self.is_there()
     }
 
+    fn answers_at_once(&self) -> bool {
+        self.is_there() && self.is_awake()
+    }
+
     fn runs_in(&self) -> PathBuf {
         self.tree.path.clone()
     }

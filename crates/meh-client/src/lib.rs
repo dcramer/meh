@@ -1,3 +1,4 @@
+pub mod activity;
 pub mod agent_sign_in;
 pub mod agents;
 pub mod answers;

@@ -1,5 +1,8 @@
 use super::*;
-use meh_link::api::usage::{GetThreadUsage, GetUsage, Periods, ThreadUsed, UsageKept};
+use meh_link::api::{
+    activity::GetActivity,
+    usage::{GetThreadUsage, GetUsage, Periods, ThreadUsed, UsageKept},
+};
 use meh_proto::event::Usage;
 
 fn since(starts: &[u64]) -> GetUsage {
@@ -114,4 +117,39 @@ async fn a_threads_usage_counts_what_ran_below_it_and_was_deleted_since() {
         .chain(used.below.iter().map(|it| &it.usage));
     assert_eq!(all, apart.map(its).sum::<u64>());
     assert_eq!(all, 4 * EACH_TURN_USES);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn activity_says_what_was_done_by_whom_and_still_counts_whats_gone() {
+    let remote = remote().await;
+    let (mut news, mut index) = remote.ready().await;
+    let thread = remote.start("one").await;
+    until_used(&remote.app, 1).await;
+    let asks = |project| GetActivity {
+        since: Periods::starting(vec![0]).unwrap(),
+        project,
+        profile: None,
+        model: None,
+        device: None,
+    };
+    let everything = asks(None);
+    let look = async || remote.app.ask(everything.clone()).await.unwrap();
+    let found = look().await;
+    assert_eq!(found.all.tokens, found.periods[0].tokens);
+    assert_eq!((found.all.messages, found.all.threads), (1, 1));
+    assert_eq!(found.projects[0].id, remote.project);
+    assert_eq!(found.profiles[0].id, remote.profile);
+    assert_eq!(found.devices[0].id, remote.worker);
+    assert!(found.projects[0].name.is_some() && found.devices[0].name.is_some());
+    assert_eq!(found.threads[0].id, thread);
+    assert!(found.threads[0].name.is_some());
+    let other = asks(Some(meh_proto::id::ProjectId::made_at(1)));
+    assert_eq!(remote.app.ask(other).await.unwrap().all.tokens, 0);
+
+    remote.desk.worker().delete(thread).await.unwrap();
+    let is_gone = |index: &Index| !index.threads.contains_key(&thread);
+    until(&mut news, &mut index, is_gone).await;
+    let after = look().await;
+    assert_eq!(after.all, found.all);
+    assert_eq!(after.threads[0].name, None);
 }

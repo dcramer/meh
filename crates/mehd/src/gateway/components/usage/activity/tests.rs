@@ -1,0 +1,227 @@
+use crate::gateway::{
+    components::usage::{Book, Knows},
+    store::Store,
+};
+use meh_link::api::{
+    activity::{Activity, GetActivity},
+    usage::{Did, Ended, Made, Periods, TurnUsed},
+};
+use meh_proto::{
+    event::{ModelChoice, Usage},
+    tally::Tally,
+    thread::Rest,
+};
+use meh_testing::Folder;
+use std::{
+    collections::{BTreeSet, HashMap},
+    fmt::Debug,
+    str::FromStr,
+};
+
+const HOUR: u64 = 60 * 60 * 1000;
+
+fn id<T: FromStr<Err: Debug>>(number: u64) -> T {
+    format!("{number:026}").parse().unwrap()
+}
+
+fn asks(starts: &[u64]) -> GetActivity {
+    GetActivity {
+        since: Periods::starting(starts.to_vec()).unwrap(),
+        project: None,
+        profile: None,
+        model: None,
+        device: None,
+    }
+}
+
+fn used(output: u64) -> Usage {
+    Usage {
+        output,
+        ..Usage::default()
+    }
+}
+
+fn turn(number: u64, thread: u64, ended_ms: u64, usage: impl Into<Tally>) -> TurnUsed {
+    TurnUsed {
+        number,
+        thread: id(thread),
+        parent: None,
+        seq: number,
+        project: id(1),
+        profile: id(1),
+        choice: ModelChoice {
+            model: "chosen".into(),
+            effort: None,
+        },
+        began_ms: ended_ms - 1000,
+        ended_ms,
+        end: Ended::Finished,
+        usage: usage.into(),
+        by_itself: false,
+        rests: vec![],
+        pull_request: None,
+        did: Some(Did {
+            messages: 1,
+            steps: 4,
+            ..Did::default()
+        }),
+        made: None,
+    }
+}
+
+fn book(folder: &Folder) -> Book {
+    let path = folder.join("gateway.db");
+    drop(Store::open(&path).unwrap());
+    Book::open(&path).unwrap()
+}
+
+fn knows_nothing() -> Knows {
+    Knows {
+        parents: HashMap::new(),
+        same_key: HashMap::new(),
+    }
+}
+
+fn look(book: &Book, asked: &GetActivity) -> Activity {
+    book.activity(asked, &knows_nothing()).unwrap()
+}
+
+#[test]
+fn a_turn_of_two_models_counts_its_work_once_and_each_models_tokens() {
+    let folder = Folder::new();
+    let book = book(&folder);
+    let by_model = [("big".to_owned(), used(30)), ("small".to_owned(), used(5))];
+    let two = Tally {
+        all: used(35),
+        by_model: by_model.into(),
+    };
+    let rested = TurnUsed {
+        rests: vec![Rest {
+            from_ms: HOUR - 900,
+            to_ms: Some(HOUR - 500),
+            for_you: true,
+        }],
+        ..turn(1, 1, HOUR, two)
+    };
+    let turns = [rested, turn(2, 2, 3 * HOUR, used(7))];
+    book.take(id(1), "a", &turns).unwrap();
+    let found = look(&book, &asks(&[0, 2 * HOUR]));
+    assert_eq!((found.all.work_ms, found.all.tokens), (1600, 42));
+    assert_eq!((found.all.messages, found.all.threads), (2, 2));
+    assert_eq!((found.details.turns, found.details.steps), (2, 8));
+    let tokens: Vec<_> = found.periods.iter().map(|its| its.tokens).collect();
+    assert_eq!(tokens, [35, 7]);
+    let models = found.models.iter();
+    let models: Vec<_> = models
+        .map(|its| (its.id.as_str(), its.amounts.tokens, its.amounts.messages))
+        .collect();
+    assert_eq!(models, [("big", 30, 1), ("chosen", 7, 1), ("small", 5, 0)]);
+    let only = GetActivity {
+        model: Some("chosen".into()),
+        ..asks(&[0])
+    };
+    assert_eq!(look(&book, &only).all.tokens, 7);
+}
+
+#[test]
+fn an_older_copy_of_a_turn_doesnt_take_away_what_is_known_of_it() {
+    let folder = Folder::new();
+    let book = book(&folder);
+    let made = Made {
+        commits: 2,
+        added: 9,
+        removed: 1,
+    };
+    let whole = TurnUsed {
+        made: Some(made),
+        pull_request: Some(12),
+        ..turn(1, 1, HOUR, used(3))
+    };
+    let older = TurnUsed {
+        did: None,
+        ..turn(1, 1, HOUR, used(3))
+    };
+    let one = id(1);
+    book.take(one, "a", &[whole]).unwrap();
+    book.take(one, "b", &[older]).unwrap();
+    let found = look(&book, &asks(&[0]));
+    assert_eq!((found.all.commits, found.details.steps), (2, 4));
+    assert_eq!((found.details.added, found.details.removed), (9, 1));
+    assert_eq!(found.details.turns, 1);
+}
+
+#[test]
+fn what_was_never_counted_isnt_counted_as_nothing() {
+    let folder = Folder::new();
+    let book = book(&folder);
+    let old = TurnUsed {
+        did: None,
+        ..turn(1, 1, HOUR, used(3))
+    };
+    let turns = [old, turn(2, 1, HOUR, used(3))];
+    book.take(id(1), "a", &turns).unwrap();
+    let details = look(&book, &asks(&[0])).details;
+    assert_eq!((details.turns, details.turns_counted), (2, 1));
+    assert_eq!(details.turns_with_commits_counted, 0);
+}
+
+#[test]
+fn a_family_counts_under_the_thread_on_top_and_a_circle_ends() {
+    let folder = Folder::new();
+    let book = book(&folder);
+    let below = |number, thread, parent| TurnUsed {
+        parent: Some(id(parent)),
+        ..turn(number, thread, HOUR, used(1))
+    };
+    let turns = [turn(1, 1, HOUR, used(1)), below(2, 3, 2), below(3, 8, 9)];
+    let circle = below(4, 9, 8);
+    book.take(id(1), "a", &turns).unwrap();
+    book.take(id(1), "a", &[circle]).unwrap();
+    let not_ended = Knows {
+        parents: HashMap::from([(id(2), id(1))]),
+        ..knows_nothing()
+    };
+    let found = book.activity(&asks(&[0]), &not_ended).unwrap();
+    let top = found.threads.iter().find(|it| it.id == id(1));
+    assert_eq!(top.unwrap().amounts.threads, 2);
+    assert_eq!(found.details.subthreads, 3);
+}
+
+#[test]
+fn a_clock_that_was_wrong_cant_add_years_of_work() {
+    let folder = Folder::new();
+    let book = book(&folder);
+    let odd = TurnUsed {
+        began_ms: 0,
+        ..turn(1, 1, 1_800_000_000_000, used(1))
+    };
+    book.take(id(1), "a", &[odd]).unwrap();
+    assert_eq!(look(&book, &asks(&[0])).all.work_ms, 24 * HOUR);
+}
+
+#[test]
+fn profiles_with_one_key_are_one() {
+    let folder = Folder::new();
+    let book = book(&folder);
+    let with = |number, profile| TurnUsed {
+        profile: id(profile),
+        ..turn(number, number, HOUR, used(1))
+    };
+    let turns = [with(1, 1), with(2, 2), with(3, 3)];
+    book.take(id(1), "a", &turns).unwrap();
+    let same = BTreeSet::from([id(1), id(2)]);
+    let knows = Knows {
+        same_key: HashMap::from([(id(1), same.clone()), (id(2), same)]),
+        ..knows_nothing()
+    };
+    let all = book.activity(&asks(&[0]), &knows).unwrap();
+    let profiles = all.profiles.iter();
+    let profiles: Vec<_> = profiles.map(|its| (its.id, its.amounts.tokens)).collect();
+    assert_eq!(profiles, [(id(1), 2), (id(3), 1)]);
+    let second = GetActivity {
+        profile: Some(id(2)),
+        ..asks(&[0])
+    };
+    let second = book.activity(&second, &knows).unwrap();
+    assert_eq!((second.all.tokens, second.starts), (2, vec![0]));
+}

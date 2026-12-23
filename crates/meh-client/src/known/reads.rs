@@ -7,6 +7,7 @@ use crate::{
 use meh_link::{
     api::{
         Index,
+        activity::GetActivity,
         connectors::{GetConnector, GetOffers},
         devices::GetLoad,
         extensions::{GetAccountUser, GetOfferedExtensions, ReadAccount},
@@ -112,6 +113,7 @@ known! {
 
 impl Reads for GetAccountUser {}
 impl Reads for GetOffers {}
+impl Reads for GetActivity {}
 impl Reads for GetUsage {}
 impl Reads for ListThings {}
 impl Reads for ReadAccount {}

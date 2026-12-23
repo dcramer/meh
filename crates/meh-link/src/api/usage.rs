@@ -34,6 +34,30 @@ pub struct TurnUsed {
     pub rests: Vec<Rest>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pull_request: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub did: Option<Did>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made: Option<Made>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(default)]
+pub struct Did {
+    pub messages: u64,
+    pub steps: u64,
+    pub failed: u64,
+    pub compacted: u64,
+    pub asked: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(default)]
+pub struct Made {
+    pub commits: u64,
+    pub added: u64,
+    pub removed: u64,
 }
 
 impl TurnUsed {

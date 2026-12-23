@@ -44,6 +44,10 @@ impl Habitat for Folder {
         false
     }
 
+    fn answers_at_once(&self) -> bool {
+        self.is_there()
+    }
+
     fn runs_in(&self) -> PathBuf {
         self.path.clone()
     }

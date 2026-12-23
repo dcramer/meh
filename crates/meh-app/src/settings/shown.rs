@@ -1,14 +1,16 @@
 use crate::shell::{At, Shell};
 use gpui_kit::{App, Context};
 use meh_client::{
+    activity::Asked,
     connectors::{OffersFor, page_of, tools_of},
-    known::{Showings, Shows},
+    known::{Showing, Showings, Shows},
     provider_keys,
     sidebar::Page,
     usage::EachDayKept,
 };
 use meh_link::{
     api::{
+        activity::Activity,
         connectors::{ConnectorPage, GetConnector, Offers},
         devices::GetLoad,
         extensions::{GetOfferedExtensions, OfferedExtensions},
@@ -26,6 +28,7 @@ use std::sync::Arc;
 #[derive(Default)]
 pub struct Shown {
     usage: Showings<EachDayKept>,
+    activity: Option<Showing<Asked>>,
     loads: Showings<GetLoad>,
     guides: Showings<GetProjectGuide>,
     models: Showings<GetKeysModels>,
@@ -69,6 +72,13 @@ impl Shell {
         let index = &board.index;
         let shown = &mut self.fields.shown;
         shown.usage.are(board, shows_usage.then_some(EachDayKept));
+        let asked = &self.fields.activity.asked;
+        match &mut shown.activity {
+            shown if at != At::Activity => *shown = None,
+            Some(shown) if shown.of() == asked => {}
+            Some(shown) => shown.turns_to(asked.clone()),
+            none => *none = Some(board.shows(asked.clone())),
+        }
         shown
             .loads
             .are(board, device.map(|device| GetLoad { device }));
@@ -99,6 +109,11 @@ impl Shell {
         let offered = shown.extensions.without_drawing(&GetOfferedExtensions {});
         self.fields.extensions.follow(&offered.is());
         self.follow_notifications(cx);
+    }
+
+    pub fn activity_shown(&self) -> Shows<Activity> {
+        let shown = self.fields.shown.activity.as_ref();
+        shown.map_or(Shows::NotYet { is_slow: false }, Showing::now)
     }
 
     pub(super) fn usage_kept(&self) -> Shows<UsageKept> {

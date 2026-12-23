@@ -1,3 +1,4 @@
+mod activity;
 mod requests;
 mod time;
 
@@ -23,6 +24,7 @@ use std::{
     sync::Arc,
 };
 
+pub use activity::{FACTS, Knows};
 pub use requests::routes;
 use time::Past;
 
@@ -114,6 +116,7 @@ macro_rules! below {
 pub struct Book {
     writes: Arc<Aside<Connection>>,
     reads: Arc<Aside<Connection>>,
+    adds_up: Arc<Aside<Connection>>,
 }
 
 impl Book {
@@ -121,6 +124,7 @@ impl Book {
         Ok(Self {
             writes: Arc::new(Aside::new(db::open(path, "NORMAL")?)),
             reads: Arc::new(Aside::new(db::open(path, "NORMAL")?)),
+            adds_up: Arc::new(Aside::new(db::open(path, "NORMAL")?)),
         })
     }
 
@@ -372,6 +376,7 @@ pub fn forget(step: &Step, profiles: &[ProfileId]) -> Result<()> {
 
 fn replace(db: &Connection, source: i64, turn: &TurnUsed) -> rusqlite::Result<()> {
     let thread = turn.thread.to_string();
+    let facts = activity::facts_of(db, turn)?;
     db.prepare_cached("DELETE FROM used WHERE thread = ?1 AND seq = ?2")?
         .execute(params![thread, capped(turn.seq)])?;
     let mut insert = db.prepare_cached(
@@ -404,7 +409,7 @@ fn replace(db: &Connection, source: i64, turn: &TurnUsed) -> rusqlite::Result<()
             db::json(&turn.rests),
         ])?;
     }
-    Ok(())
+    activity::keep(db, turn, &facts)
 }
 
 fn capped(count: u64) -> i64 {
@@ -485,6 +490,8 @@ mod tests {
                 by_itself: false,
                 rests: vec![],
                 pull_request: None,
+                did: None,
+                made: None,
             }
         }
 

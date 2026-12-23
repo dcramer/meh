@@ -40,6 +40,8 @@ threads 39 204a4e69 sql 83554c70
 threads 40 204a4e69 code things::list_whats_there
 threads 41 204a4e69 saves Harness: string
 threads 42 204a4e69 sql 5f1e0ab4
+threads 43 8ecb6fb6 sql 8df5d4a8
+threads 44 8ecb6fb6 code ledger::count_what_each_did
 output 1 6910a30f sql 1317ca09
 gateway 1 819f5eb3 sql 620a2a24
 gateway 2 99a6b15f sql 57da7b42
@@ -84,3 +86,4 @@ gateway 40 b7443f64 sql 92ea1086
 gateway 41 b7443f64 code threads::has_its_own_folder
 gateway 42 b73e74d2 sql b79feee8
 gateway 43 b73e74d2 sql 3d5c5f29
+gateway 44 16ca84bb sql 87793380

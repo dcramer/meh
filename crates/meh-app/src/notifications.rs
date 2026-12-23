@@ -604,7 +604,7 @@ impl Shell {
     }
 }
 
-fn centred(content: Div) -> Div {
+pub fn centred(content: Div) -> Div {
     let column = content.w_full().max_w(px(748.)).px(px(24.));
     div().w_full().flex().justify_center().child(column)
 }

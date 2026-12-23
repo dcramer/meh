@@ -6,6 +6,7 @@ use crate::{
     Back, CloseWindow, Complete, Confirm, Dismiss, Down, Forward, GoIn, GoOut, Jump, NewThread,
     NextThread, NextWaiting, OpenSettings, Pick, PreviousThread, ShowKeys, Talk as TalkAction,
     ToggleSidebar, ToggleTerminal, Up,
+    activity::View,
     composer::Composer,
     door::LettingIn,
     edge::Held,
@@ -86,6 +87,7 @@ pub enum At {
     ExtensionSettings(ExtensionId),
     PageOfAccount(ExtensionId),
     Notifications,
+    Activity,
     Credits,
     Licenses,
 }
@@ -797,6 +799,7 @@ impl Shell {
         self.at = At::Nothing;
         (self.back, self.forward) = (vec![], vec![]);
         (self.wanted, self.coming, self.shows_trouble) = (None, None, false);
+        self.fields.activity = View::default();
         self.page.update(cx, |page, _| page.close());
     }
 
@@ -1640,6 +1643,7 @@ impl Shell {
             At::New(_) => (div().into_any_element(), true),
             At::Licenses => (self.render_licenses(), false),
             At::Notifications => (self.render_notifications(cx), false),
+            At::Activity => (self.render_activity(cx), false),
             At::Extension(project, id) => (self.render_in_project(project, id, window, cx), false),
             At::PageOfAccount(id) => (self.render_page_of_account(id, window, cx), false),
             _ if self.at.page().is_some() => (self.render_settings(window, cx), false),

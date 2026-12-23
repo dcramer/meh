@@ -15,8 +15,8 @@ use crate::{
     files::Files,
     git::GitError,
     habitat::{
-        self, Folder, Habitat, Host, LivesIn, NewSandbox, NewTree, Repo, Repos, Worktree,
-        sandbox::Sandbox,
+        self, Counted, Folder, Habitat, Host, LivesIn, MadeSince, NewSandbox, NewTree, Repo, Repos,
+        Worktree, sandbox::Sandbox,
     },
     log_error, now_ms,
     one_at_a_time::OneAtATime,
@@ -178,6 +178,7 @@ pub enum Update {
     NeedsTitle {
         thread: ThreadId,
     },
+    CommitsCounted,
     BranchNamed {
         thread: ThreadId,
     },
@@ -1037,6 +1038,33 @@ impl Worker {
 
     pub fn ledger(&self) -> Result<String> {
         Ok(self.shared.look_up(|reads| reads.ledger())?)
+    }
+
+    pub fn next_turn_began_ms(&self, thread: ThreadId, after: u64) -> Result<Option<u64>> {
+        Ok(self
+            .shared
+            .look_up(|reads| reads.next_turn_began_ms(thread, after))?)
+    }
+
+    pub fn commits_counted(&self, thread: ThreadId) -> Result<Counted> {
+        Ok(self.shared.look_up(|reads| reads.commits_counted(thread))?)
+    }
+
+    pub fn commits_uncounted(&self, only: Option<ThreadId>) -> Result<Vec<TurnUsed>> {
+        Ok(self
+            .shared
+            .look_up(|reads| reads.commits_uncounted(only, now_ms()))?)
+    }
+
+    pub fn made(&self, thread: ThreadId, seq: u64, its: &MadeSince, until_ms: u64) -> Result<()> {
+        if self
+            .shared
+            .store
+            .with(|store| store.made(thread, seq, its, until_ms))?
+        {
+            let _ = self.shared.updates.send(Update::CommitsCounted);
+        }
+        Ok(())
     }
 
     pub fn used_after(&self, number: u64, limit: usize) -> Result<Vec<TurnUsed>> {

@@ -212,6 +212,7 @@ impl Shell {
                                 shell.go(At::Settings(Page::General), window, cx)
                             })),
                     )
+                    .child(self.render_activity_button(cx))
                     .child(self.render_bell(cx)),
             )
             .child(self.render_edge(Edge::Sidebar, cx))

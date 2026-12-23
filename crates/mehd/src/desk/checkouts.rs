@@ -1,5 +1,11 @@
 use super::Desk;
-use crate::{habitat::LivesIn, log_error, worker::Update};
+use crate::{
+    habitat::{LivesIn, MadeSince},
+    log_error, now_ms,
+    store::Local,
+    worker::{Update, WorkerError},
+};
+use meh_link::api::usage::{Made, TurnUsed};
 use meh_proto::{
     event::{CheckedOut, Event, EventKind},
     id::{ProjectId, ThreadId},
@@ -26,14 +32,29 @@ struct Asked {
     since: Instant,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum For {
+    #[default]
+    Checkouts,
+    Commits,
+}
+
 #[derive(Default)]
 struct Looks {
+    what: For,
     waiting: VecDeque<Asked>,
     running: JoinSet<()>,
     threads: HashMap<Id, ThreadId>,
 }
 
 impl Looks {
+    fn at(what: For) -> Self {
+        Self {
+            what,
+            ..Self::default()
+        }
+    }
+
     fn asks(&mut self, asked: Asked) {
         self.waiting.retain(|other| other.thread != asked.thread);
         self.waiting.push_back(asked);
@@ -50,8 +71,13 @@ impl Looks {
 
     fn begin(&mut self, desk: &Desk) {
         while let Some(asked) = self.next() {
-            let desk = desk.clone();
-            let look = async move { desk.keep_what_is_checked_out(asked).await };
+            let (desk, what) = (desk.clone(), self.what);
+            let look = async move {
+                match what {
+                    For::Checkouts => desk.keep_what_is_checked_out(asked).await,
+                    For::Commits => desk.count_commits(asked).await,
+                }
+            };
             let id = self.running.spawn(look).id();
             self.threads.insert(id, asked.thread);
         }
@@ -69,11 +95,15 @@ impl Looks {
 impl Desk {
     pub async fn follow_checkouts(self) {
         let mut updates = self.worker().updates();
-        let mut looks = Looks::default();
+        let mut looks = Looks::at(For::Checkouts);
+        let mut counts = Looks::at(For::Commits);
+        self.makes_up_for(&mut counts);
         loop {
             looks.begin(&self);
+            counts.begin(&self);
             let update = tokio::select! {
                 () = looks.one_is_over() => continue,
+                () = counts.one_is_over() => continue,
                 update = updates.recv() => update,
             };
             match update {
@@ -82,18 +112,90 @@ impl Desk {
                     project,
                     event,
                     ..
-                }) if begins_or_ends(&event) && self.state().threads_go_to().is_some() => {
-                    looks.asks(Asked {
+                }) if begins_or_ends(&event) => {
+                    let asked = Asked {
                         thread,
                         project,
                         at: event.seq,
                         since: Instant::now(),
-                    });
+                    };
+                    if self.state().threads_go_to().is_some() {
+                        looks.asks(asked);
+                    }
+                    if !matches!(event.kind, EventKind::TurnStarted) {
+                        counts.asks(asked);
+                    }
                 }
-                Ok(_) | Err(RecvError::Lagged(_)) => {}
+                Err(RecvError::Lagged(_)) => self.makes_up_for(&mut counts),
+                Ok(_) => {}
                 Err(RecvError::Closed) => return,
             }
         }
+    }
+
+    fn makes_up_for(&self, counts: &mut Looks) {
+        let uncounted = self.worker().commits_uncounted(None);
+        let uncounted = log_error("couldn't see which commits aren't counted", uncounted);
+        for turn in uncounted.unwrap_or_default() {
+            counts.asks(Asked {
+                thread: turn.thread,
+                project: turn.project,
+                at: turn.seq,
+                since: Instant::now(),
+            });
+        }
+    }
+
+    async fn count_commits(&self, Asked { thread, .. }: Asked) {
+        let Ok(local) = self.worker().local(thread) else {
+            return;
+        };
+        if local.lives_in == LivesIn::Folder || local.removed {
+            return;
+        }
+        let uncounted = self.worker().commits_uncounted(Some(thread));
+        let uncounted = log_error("couldn't see which commits aren't counted", uncounted);
+        for turn in uncounted.unwrap_or_default() {
+            let counted = self.count_what_it_made(&turn, &local).await;
+            if log_error("couldn't count what a turn committed", counted) != Some(true) {
+                return;
+            }
+        }
+    }
+
+    async fn count_what_it_made(
+        &self,
+        turn: &TurnUsed,
+        local: &Local,
+    ) -> Result<bool, WorkerError> {
+        let (worker, thread) = (self.worker(), turn.thread);
+        let counted = worker.commits_counted(thread)?;
+        let mut next = worker.next_turn_began_ms(thread, turn.seq)?;
+        let (made, until) = loop {
+            let now = now_ms();
+            let made = if local.is_chat {
+                Some(MadeSince {
+                    made: Some(Made::default()),
+                    upto: None,
+                })
+            } else {
+                let habitat = worker.habitat_of(thread, local);
+                if !habitat.answers_at_once() {
+                    return Ok(false);
+                }
+                habitat.made_since(counted.clone(), next).await?
+            };
+            let since = worker.next_turn_began_ms(thread, turn.seq)?;
+            if since == next {
+                break (made, next.unwrap_or(now));
+            }
+            next = since;
+        };
+        let Some(made) = made else {
+            return Ok(false);
+        };
+        worker.made(thread, turn.seq, &made, until)?;
+        Ok(true)
     }
 
     async fn keep_what_is_checked_out(&self, asked: Asked) {
@@ -306,6 +408,64 @@ mod tests {
             let address = its.repository.as_deref();
             assert_eq!(address, Some("https://github.com/acme/api"));
         }
+    }
+
+    #[tokio::test]
+    async fn what_a_turn_committed_is_counted_and_sent_without_threads_going_anywhere() {
+        let shop = Shop::opens().await;
+        let mut updates = shop.desk.worker().updates();
+        tokio::spawn(shop.desk.clone().follow_checkouts());
+        meh_testing::comes_to_rest().await;
+        shop.has(EventKind::TurnStarted).await;
+        std::fs::write(shop.place.join("more"), "a\nb\n").unwrap();
+        git(&shop.place, ["add", "--all"]).unwrap();
+        git(&shop.place, ["commit", "-q", "-m", "More"]).unwrap();
+        let ended = shop.has(ends()).await;
+        let made = async || {
+            let turns = shop.desk.worker().used_after(0, 9).unwrap();
+            assert_eq!(turns.len(), 1, "a turn is there once");
+            (turns[0].seq, turns[0].number, turns[0].made)
+        };
+        let (seq, number, made) = meh_testing::until(made, |its| its.2.is_some()).await;
+        assert_eq!((seq, number), (ended, 2), "it's handed over again");
+        let made = made.unwrap();
+        assert_eq!((made.commits, made.added, made.removed), (1, 2, 0));
+        let heard = std::iter::from_fn(|| updates.try_recv().ok());
+        assert!(
+            heard
+                .into_iter()
+                .any(|it| matches!(it, Update::CommitsCounted))
+        );
+        assert_eq!(shop.kept(), []);
+    }
+
+    #[tokio::test]
+    async fn each_turn_gets_its_own_commits_also_when_mehd_wasnt_there_to_count() {
+        let shop = Shop::opens().await;
+        let commit = |name: &str, later_s: u64| {
+            let date = format!("{} +0000", now_ms() / 1000 + later_s);
+            let mut git = std::process::Command::new("git");
+            git.current_dir(&shop.place).env("GIT_COMMITTER_DATE", date);
+            git.args(["commit", "-q", "--allow-empty", "-m", name]);
+            assert!(git.status().unwrap().success());
+        };
+        shop.has(EventKind::TurnStarted).await;
+        commit("one", 0);
+        shop.has(ends()).await;
+        shop.has(EventKind::TurnStarted).await;
+        commit("two", 5);
+        commit("three", 5);
+        shop.has(ends()).await;
+        tokio::spawn(shop.desk.clone().follow_checkouts());
+        let made = async || {
+            let turns = shop.desk.worker().used_after(0, 9).unwrap();
+            let made = turns.iter().filter_map(|turn| Some(turn.made?.commits));
+            made.collect::<Vec<_>>()
+        };
+        meh_testing::until(made, |made| *made == [1, 2]).await;
+        shop.has(EventKind::TurnStarted).await;
+        shop.has(ends()).await;
+        meh_testing::until(made, |made| *made == [1, 2, 0]).await;
     }
 
     #[tokio::test]

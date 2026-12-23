@@ -29,6 +29,7 @@ use meh_link::{
     api::{
         Endpoint, ErrorCode, Index, News, PutAway, SkillsThere, StartThread, ThreadNews, Threads,
         TurnPage, Why,
+        activity::GetActivity,
         connectors::{FinishSignIn, SignInStarted, StartSignIn},
         devices::{GetIndex, GetLoad},
         endpoint::File,
@@ -412,6 +413,7 @@ impl Mock {
         match name {
             GetIndex::NAME => reply(&world.index),
             GetUsage::NAME => reply(&world.usage),
+            GetActivity::NAME => reply(&fixtures::activity(&world.index, &parse(body)?)),
             SearchTitles::NAME => {
                 let found = titles(&world.index, &parse(body)?);
                 let threads = with_those_above(&world.index.threads, found);

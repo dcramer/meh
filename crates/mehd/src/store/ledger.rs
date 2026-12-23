@@ -1,4 +1,9 @@
-use super::{Failure, Reads, Result, StoreError};
+mod did;
+
+pub use did::{COUNTED, count_what_each_did};
+
+use super::{Failure, Reads, Result, Store, StoreError};
+use crate::habitat::{Counted, MadeSince};
 use meh_link::api::usage::TurnUsed;
 use meh_proto::{
     event::{Event, EventKind, ModelChoice},
@@ -62,6 +67,7 @@ pub fn note(
         db,
         &TurnUsed {
             pull_request: summary.pr.as_ref().map(|pr| pr.number),
+            did: did::count(db, &id, event.seq.cast_signed())?,
             ..turn
         },
     )
@@ -104,6 +110,8 @@ impl Its {
             by_itself: under_way.by_itself,
             rests: under_way.rests,
             pull_request: None,
+            did: None,
+            made: None,
         })
     }
 }
@@ -219,7 +227,30 @@ pub fn learn_when_each_rested(tx: &Transaction) -> std::result::Result<(), Failu
     Ok(())
 }
 
+impl Store {
+    pub fn made(
+        &mut self,
+        thread: ThreadId,
+        seq: u64,
+        its: &MadeSince,
+        until_ms: u64,
+    ) -> Result<bool> {
+        let tx = self.db.transaction()?;
+        let is_new = did::made(&tx, thread, seq, its, until_ms)?;
+        tx.commit()?;
+        Ok(is_new)
+    }
+}
+
 impl Reads<'_> {
+    pub fn commits_counted(&self, thread: ThreadId) -> Result<Counted> {
+        did::counted(self.db, thread)
+    }
+
+    pub fn commits_uncounted(&self, only: Option<ThreadId>, now_ms: u64) -> Result<Vec<TurnUsed>> {
+        did::uncounted(self.db, only, now_ms)
+    }
+
     pub fn ledger(&self) -> Result<String> {
         let id = self
             .db
@@ -250,7 +281,7 @@ impl Reads<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Change, STEPS, Store, insert_event, tests::with_thread};
+    use super::super::{Change, STEPS, insert_event, tests::with_thread};
     use super::*;
     use crate::migrate::migrate;
     use meh_link::api::usage::Ended;
@@ -401,6 +432,8 @@ mod tests {
             by_itself: false,
             rests: vec![],
             pull_request: None,
+            did: None,
+            made: None,
         };
         for thread in [parent, child, gone] {
             write(&db, &turn(thread)).unwrap();

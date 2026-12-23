@@ -809,6 +809,7 @@ impl Desk {
             | Update::BranchNamed { .. }
             | Update::SetupsChanged => vec![],
             Update::Gone { thread } => vec![Report::ThreadGone { thread }],
+            Update::CommitsCounted => vec![],
         }
     }
 

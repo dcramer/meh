@@ -36,6 +36,8 @@ pub(in super::super) fn used(end: Ended, by_model: &[(&str, Usage)]) -> TurnUsed
         by_itself: false,
         rests: vec![],
         pull_request: None,
+        did: None,
+        made: None,
     }
 }
 

@@ -111,7 +111,7 @@ type Result<T> = std::result::Result<T, StoreError>;
 
 const WAITS: Duration = Duration::from_secs(5);
 
-pub const STEPS: [Step; 42] = [
+pub const STEPS: [Step; 44] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -185,6 +185,8 @@ pub const STEPS: [Step; 42] = [
     code!(things::list_whats_there),
     Step::Saves(&["Harness: string"]),
     Step::Sql(LISTS_ALL_IT_JUST_HEARD),
+    Step::Sql(ledger::COUNTED),
+    code!(ledger::count_what_each_did),
 ];
 
 const LISTS_ALL_IT_JUST_HEARD: &str = "

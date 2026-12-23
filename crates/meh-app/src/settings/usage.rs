@@ -1,11 +1,13 @@
 use crate::{
     look::look,
+    names::Named as _,
     rows::{Row, panel, section_with},
     shell::{At, Shell},
-    ui::{self, busy},
+    ui::{self, Ring as _, busy},
 };
 use gpui_kit::*;
 use meh_client::{
+    activity::Asked,
     provider_keys::could_start_with,
     usage::{self, DAYS_SHOWN, Day, Used},
     words,
@@ -59,8 +61,24 @@ impl Shell {
         if let Some(as_of) = its.as_of() {
             all = format!("{as_of}: {all}");
         }
-        let chart = panel(cx).p(px(16.)).id("used");
-        let chart = chart.child(self.render_days(&used.days, cx));
+        let look = look(cx);
+        let chart = panel(cx)
+            .p(px(16.))
+            .id("used")
+            .role(Role::Link)
+            .named("Activity of this profile")
+            .tab_index(0)
+            .cursor_pointer()
+            .hover(|style| style.bg(look.raise_2))
+            .ring(look.focus)
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                let its = Asked {
+                    profile: Some(id),
+                    ..Asked::default()
+                };
+                shell.show_activity(its, window, cx);
+            }))
+            .child(self.render_days(&used.days, cx));
         let threads = used.heaviest.into_iter().enumerate().map(|(at, heavy)| {
             let to = At::Thread(heavy.thread);
             Row::new(heavy.title)

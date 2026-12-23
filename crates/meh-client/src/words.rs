@@ -4,7 +4,7 @@ use meh_link::{
     api::{Index, agents::EVERY_DEVICE_TAKES},
     shared::{Profile, State},
 };
-pub use meh_proto::words::{ago, all, clock, count, local, tokens, when};
+pub use meh_proto::words::{ago, all, clock, count, grouped, local, tokens, when};
 use meh_proto::{
     event::ModelChoice,
     id::ProfileId,
@@ -79,7 +79,8 @@ pub fn bytes(n: u64) -> String {
 }
 
 pub fn dollars(micros: u64) -> String {
-    format!("${:.2}", micros as f64 / 1e6)
+    let cents = (micros + 5_000) / 10_000;
+    format!("${}.{:02}", grouped(cents / 100), cents % 100)
 }
 
 pub fn pays_with(state: &State, profile: &Profile) -> String {
@@ -295,6 +296,7 @@ mod tests {
             ["812 bytes", "3.2 GB", "46 MB"]
         );
         assert_eq!(dollars(4_120_000), "$4.12");
+        assert_eq!(dollars(6_421_195_000), "$6,421.20");
         assert_eq!(ago(NOW - 90_000, NOW), "1 minute ago");
         assert_eq!(
             ago(NOW + 5, NOW),

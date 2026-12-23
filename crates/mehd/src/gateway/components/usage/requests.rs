@@ -1,4 +1,4 @@
-use super::{Book, time};
+use super::{Book, Knows, time};
 use crate::{
     gateway::{
         Gateway, Result, View,
@@ -6,15 +6,53 @@ use crate::{
     },
     now_ms,
 };
-use meh_link::api::usage::{Below, GetThreadUsage, GetUsage, ThreadUsed, UsageKept};
+use meh_link::api::{
+    activity::{Activity, GetActivity},
+    usage::{Below, GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
+};
 use std::collections::BTreeSet;
 
 pub fn routes() -> Routes {
-    Routes::default().on(get_usage).on(get_thread_usage)
+    Routes::default()
+        .on(get_activity)
+        .on(get_usage)
+        .on(get_thread_usage)
 }
 
 fn book(view: &View) -> Book {
     view.mine::<Book>().clone()
+}
+
+pub async fn get_activity(gateway: Gateway, _: Caller, asked: GetActivity) -> Result<Activity> {
+    let (book, knows) = gateway.with(|core| {
+        let view = core.view();
+        let threads = view.index().threads.iter();
+        let parents = threads.filter_map(|(id, its)| Some((*id, its.summary.parent?)));
+        let parents = parents.collect();
+        let state = &view.index().state;
+        let ids = state.profiles.keys();
+        let same_key = ids.map(|id| (*id, state.with_the_same_key(*id))).collect();
+        (book(&view), Knows { parents, same_key })
+    });
+    let mut found = book.activity(&asked, &knows)?;
+    gateway.with(|core| {
+        let view = core.view();
+        let (index, state) = (view.index(), &view.index().state);
+        for part in &mut found.projects {
+            part.name = state.projects.get(&part.id).map(|its| its.name.clone());
+        }
+        for part in &mut found.profiles {
+            part.name = state.profiles.get(&part.id).map(|its| its.name.clone());
+        }
+        for part in &mut found.devices {
+            part.name = state.devices.get(&part.id).map(|its| its.name.clone());
+        }
+        for part in &mut found.threads {
+            let listed = index.threads.get(&part.id);
+            part.name = listed.map(|listed| listed.summary.title.clone());
+        }
+    });
+    Ok(found)
 }
 
 pub async fn get_usage(gateway: Gateway, _: Caller, asked: GetUsage) -> Result<UsageKept> {

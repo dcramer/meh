@@ -9,7 +9,7 @@ use crate::{
     ui::{self, Weight},
 };
 use gpui_kit::*;
-use meh_client::{sidebar::Page, words};
+use meh_client::{activity::Asked, sidebar::Page, words};
 use meh_link::{
     api::{
         projects::RemoveProject,
@@ -137,7 +137,14 @@ impl Shell {
             danger: true,
             ..remove
         };
-        self.show_menu(at, vec![rename, remove], window, cx);
+        let activity = Line::new("Activity", move |shell, window, cx| {
+            let its = Asked {
+                project: Some(id),
+                ..Asked::default()
+            };
+            shell.show_activity(its, window, cx);
+        });
+        self.show_menu(at, vec![rename, activity, remove], window, cx);
     }
 }
 

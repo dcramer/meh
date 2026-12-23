@@ -55,6 +55,7 @@ impl Desk {
 async fn a_turn_ends(updates: &mut Receiver<Update>) -> bool {
     loop {
         match updates.recv().await {
+            Ok(Update::CommitsCounted) => return true,
             Ok(Update::Event { event, .. }) if ends_a_turn(&event.kind) => return true,
             Err(RecvError::Lagged(_)) => return true,
             Err(RecvError::Closed) => return false,
