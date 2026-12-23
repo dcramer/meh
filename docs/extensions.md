@@ -4,9 +4,8 @@
 change starts there, and tests run its example. This is what was decided, and what bites. The plan, the research and what
 was measured are in [#313](https://github.com/dcramer/meh/issues/313).
 
-A **view** runs behind a wall, in the desktop app and, when an agent reads the panel, on the thread's device. A
-**program** runs as you on the device of the thread that uses it. The gateway runs neither, but it keeps an extension's
-**account**, calls its **server at an address**, passes on what its **commands** ask, reads for its **settings** and a
+A **view** runs behind a wall, on the gateway. A **program** runs as you on the device of the thread that uses it. The gateway
+keeps an extension's **account**, calls its **server at an address**, passes on what its **commands** ask, reads for its **settings** and a
 **page of the account**, and sends threads where those say.
 
 ## Decided
@@ -27,8 +26,8 @@ A **view** runs behind a wall, in the desktop app and, when an agent reads the p
   adds it trusts it with that.
 - **Scopes are all or nothing, in meh's words.** One that this meh doesn't know stops it from loading.
 - **Adding one is the only decision it needs.** It's then on every device where it works. Someone can choose devices or tags
-  for its program instead, or leave some out, and the gateway alone knows the choice: any other device gets only the view, for
-  agents to read, and hears that the rest is off. What only works on a Mac says `needs`, and a tag such as
+  for its program instead, or leave some out, and the gateway alone knows the choice: any other device hears that
+  it's off. What only works on a Mac says `needs`, and a tag such as
   `ios-simulator:ready` leads agents there.
 - **No store and no review.** So the wall and what you agreed to are all there is.
 - **Agents can write one and never install one.**
@@ -65,7 +64,9 @@ looking. It ends when `mcp.json` or a file it names changes.
 | **Sending threads** | `gateway/components/exports.rs` and its folder |
 | **Its server, and trying one** | `mehd/src/desk/extensions.rs`, `desk/trying.rs` |
 | **Live screens** | `crates/meh-screens`: `host` speaks to the program, `viewer` is what every app uses |
-| **Drawing it, and the permissions** | `meh-app/src/panel/extensions.rs`, `panel/permissions.rs`, `panel/its_view.rs` |
+| **Running its views, and what a click does** | `gateway/together/views/` |
+| **Asking for them** | `meh-client/src/views` |
+| **Showing them, and the permissions** | `meh-app/src/panel/looks.rs`, `panel/clicks.rs`, `panel/view.rs`, `panel/its_view.rs`, `panel/permissions.rs` |
 
 **Something meh can do for extensions is a crate of its own,** as `meh-screens` is. It has the rules and what's said to the
 program, so an extension brings only what's particular to it, and no app or runner decides any of it again.

@@ -110,7 +110,7 @@ An agent starts with `extension_try` and the name of a folder. That's also what 
     { name: "You keep it", text: "Now it's in every thread", is: "you" },
   ]}
   turns={[{ from: 2, to: 1, name: "Not right yet" }]}
-  caption="It's drawn in the desktop app, so somebody has to have the thread open there. If you have an extension with that name already, the agent gets a copy, and keeping it replaces yours."
+  caption="If you have an extension with that name already, the agent gets a copy, and keeping it replaces yours."
 />
 
 ### With a program<a id="while-youre-trying-it" />
@@ -317,7 +317,7 @@ What `panel`, `glance` and an action can do with the `thread` they get. All that
 </May>
 
 - **Paths start at the thread's worktree.** Anything outside it is refused, also through a link, and so is `.git`.
-- **What an action does happens after it,** once the panel is drawn again. If the action or the drawing fails, nothing was sent, started or kept.
+- **What an action does happens after it.** If the action fails, nothing was sent, started or kept.
 - **What it kept and chose goes when it's removed,** everywhere. Replacing it keeps that.
 
 ### Sending text safely<a id="what-an-agent-is-sent" />
@@ -388,7 +388,7 @@ It gets [what a settings view reads](#settings), and nothing else: `account`, `s
 A row can still open a [thread](#rows) whose ID the service has, but it can't have a [graph](#graphs).
 
 It's drawn when you open it, when you pick something, and when the sign-in or `sends_to` changes. What it drew last shows until then, and what
-was there stays while a pick is drawn. For another sign-in or `sends_to` it goes at once, and `main.ts` starts over, with nothing it remembered. While you're trying the
+was there stays while a pick is drawn. For another sign-in or `sends_to` it goes at once. While you're trying the
 extension it isn't drawn, since it has no account yet.
 
 ### Graphs<a id="boxes" />
@@ -904,7 +904,6 @@ doesn't know a scope doesn't load the extension, and says which one it is.
 | `it can be 64 KB at most` | Leave files out of the command, or get them from npm |
 | `this project has another server called <name>` | Give the server in `mcp.json` another name |
 | `<package> needs an exact version, such as <package>@1.2.3` | Write the version in `args` |
-| `It hasn't run: nobody has this thread open in an app.` | Carry on. It's drawn once somebody opens the thread |
 
 When something fails, the rest goes on:
 

@@ -34,7 +34,7 @@ Everything else a device knows, it reports, and the gateway keeps it.
 - **Lists that meh ships with,** such as known connectors, come from the gateway.
 - **What a client keeps is a copy that may be gone,** on a `Shelf`. Never a key.
 - **Clients do on purpose:** setting up a device, introducing two gateways, opening the browser to sign in, updating
-  themselves, running extensions, speech to text, and keeping what couldn't be sent.
+  themselves, speech to text, and keeping what couldn't be sent.
 
 Both apps use `Board` for the list of threads and what waits to be sent, and `Conversation` for the open one.
 
