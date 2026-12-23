@@ -53,6 +53,7 @@ class Choosing(private val gateway: Gateway) {
         private set
     var title by mutableStateOf(Rect.Zero)
     var pane by mutableStateOf<Rect?>(null)
+    var turnsOn by mutableStateOf<JSONObject?>(null)
     val isOpen get() = source != null
 
     val lists: List<JSONObject>
@@ -71,7 +72,10 @@ class Choosing(private val gateway: Gateway) {
 
     fun open() = show(Source.NewThread, emptyList())
 
-    fun openModel(thread: String) = show(Source.Thread(thread), listOf("Model"))
+    fun openModel(thread: String) {
+        show(Source.Thread(thread), emptyList())
+        lists.firstOrNull()?.let(::go) ?: close()
+    }
 
     private fun show(from: Source?, first: List<String>) {
         source = from
@@ -79,8 +83,12 @@ class Choosing(private val gateway: Gateway) {
         showsAll = false
     }
 
-    fun go(list: String) {
-        path = path + list
+    fun go(list: JSONObject) {
+        val its = list.obj("turns_on")
+        if (its == null) path = path + list.str("name") else {
+            close()
+            turnsOn = its
+        }
     }
 
     fun showAll() {
@@ -99,7 +107,7 @@ class Choosing(private val gateway: Gateway) {
     fun openForShot(lists: List<String>, thread: String?) {
         if (thread == null) open() else openModel(thread)
         for (name in lists) {
-            if (current?.obj("all")?.str("name") == name) showAll() else if (name.isNotEmpty() && name !in path) go(name)
+            if (current?.obj("all")?.str("name") == name) showAll() else if (name.isNotEmpty() && name !in path) path = path + name
         }
     }
 
@@ -161,12 +169,17 @@ private class LastShown {
 }
 
 @Composable
-fun ChoiceMenu(choosing: Choosing) {
+fun ChoiceMenu(gateway: Gateway, choosing: Choosing) {
     val look = LocalLook.current
     val isShown = choosing.isOpen && !choosing.showsAll
     val moves = tween<Float>(if (LocalStill.current) 0 else Motion.usual, easing = Motion.curve)
     val row = choiceRowHeight()
     BackHandler(isShown, choosing::back)
+    choosing.turnsOn?.let { its ->
+        val done = { choosing.turnsOn = null }
+        DisposableEffect(its.str("key")) { onDispose { gateway.ask("look_at_key", "key" to JSONObject.NULL) } }
+        Sheet(done, large = true) { ModelsPage(gateway, its.str("key"), its.str("name"), done) }
+    }
     AnimatedVisibility(isShown, enter = fadeIn(moves), exit = fadeOut(moves)) {
         val last = remember { LastShown() }
         val now = if (isShown) choosing.cards(row) else emptyList()
@@ -239,7 +252,7 @@ private fun Card(choosing: Choosing, card: ChoiceCard, height: Dp, behind: Int) 
                 }
                 if (card.hasLine) Line()
                 for (list in card.lists) {
-                    ChoiceLine(list.obj("mark"), list.str("name"), list.str("says")) { choosing.go(list.str("name")) }
+                    ChoiceLine(list.obj("mark"), list.str("name"), list.str("says")) { choosing.go(list) }
                 }
             }
         }

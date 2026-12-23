@@ -12,7 +12,8 @@ use gpui_kit::*;
 use meh_client::acts::InWords as _;
 use meh_client::{
     provider_keys::{
-        self, KeysAgent, ProviderOff, how_many_on, turning_agent, turning_provider_on,
+        self, KeysAgent, ProviderOff, how_many_on, no_agent_has_a_model, turning_agent,
+        turning_provider_on,
     },
     words,
 };
@@ -141,6 +142,7 @@ impl Shell {
     }
 
     fn agent_row(&self, key: KeyId, its: KeysAgent, cx: &mut Context<Self>) -> Stateful<Div> {
+        let about = provider_keys::about_agent(&self.hub.read(cx).index, &its);
         let (agent, on) = (its.agent, its.is_on);
         let id = SharedString::from(format!("may-use-{}", agent.slug()));
         let switch = ui::switch(id, agent.name(), on, cx).on_click(cx.listener({
@@ -159,7 +161,7 @@ impl Shell {
         }));
         Row::new(agent.name())
             .lead(ui::agent(agent, &look(cx)).size(px(20.)))
-            .detail(its.only.unwrap_or_default())
+            .detail(about.unwrap_or_default())
             .control(switch)
             .render(cx)
     }
@@ -170,9 +172,9 @@ impl Shell {
         let listed = listed.here().map(|its| &**its);
         let on = how_many_on(&hub.index.state, key, listed);
         let row = Row::new("Models").state(format!("{on} on"), cx);
-        let row = match on {
-            0 => row.show(needs_you(cx)),
-            _ => row,
+        let row = match no_agent_has_a_model(&hub.index, key) {
+            true => row.show(needs_you(cx)),
+            false => row,
         };
         let open =
             cx.listener(move |shell, _, window, cx| shell.go(At::KeyModels(key), window, cx));

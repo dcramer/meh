@@ -175,17 +175,7 @@ struct KeySections: View {
         .onChange(of: key) { gateway.tell(["ask": "look_at_key", "key": key]) }
         .onDisappear { gateway.tell(["ask": "look_at_key", "key": NSNull()]) }
         .sheet(isPresented: $picking) {
-            NavigationStack {
-                KeyModelsList(key: key)
-                    .navigationTitle("Models in \(name)")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Done") { picking = false }
-                        }
-                    }
-            }
-            .tint(look.text)
+            KeyModelsSheet(key: key, name: name) { picking = false }
         }
     }
 
@@ -237,6 +227,27 @@ struct AgentRow: View {
         .accessibilityValue(isOn ? "On" : "Off")
         .named(agent.name)
         .disabled(agent.isTurnedOff == true)
+    }
+}
+
+struct KeyModelsSheet: View {
+    let key: String
+    let name: String
+    let done: () -> Void
+    @Environment(\.look) private var look
+
+    var body: some View {
+        NavigationStack {
+            KeyModelsList(key: key)
+                .navigationTitle("Models in \(name)")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done", action: done)
+                    }
+                }
+        }
+        .tint(look.text)
     }
 }
 

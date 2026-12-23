@@ -14,7 +14,7 @@ use crate::{
 };
 use meh_proto::{
     extension::{Works, is_from_an_extension, name_of, ready_tag, tags_which},
-    id::{ConnectorId, DeviceId, ProfileId, ProjectId},
+    id::{ConnectorId, DeviceId, KeyId, ProfileId, ProjectId},
     profile::{Account, Harness},
     readable::those_known,
 };
@@ -622,6 +622,12 @@ pub fn takes_model(
     }
 }
 
+pub fn needs_a_model(index: &Index, profile: ProfileId) -> Option<KeyId> {
+    let key = index.state.profiles.get(&profile)?.account.provider_key()?;
+    let its = index.models.get(&profile);
+    its.is_none_or(|its| its.all.is_empty()).then_some(key)
+}
+
 fn its_provider_has(index: &Index, profile: ProfileId, model: &str) -> Result<(), NotPlaced> {
     let its = index.state.profiles.get(&profile);
     let Some(its) = its.filter(|its| its.account.provider().is_some()) else {
@@ -632,11 +638,16 @@ fn its_provider_has(index: &Index, profile: ProfileId, model: &str) -> Result<()
         let why = Why::NoModel;
         Err(NotPlaced { why, words })
     };
-    let Some(on) = index.models.get(&profile) else {
+    if needs_a_model(index, profile).is_some() {
         return refused(format!("Turn on a model for {name} first"));
-    };
+    }
     let is_any = model.is_empty() || model == EVERY_DEVICE_TAKES;
-    match is_any || on.all.iter().any(|its| its.model.id == model) {
+    let mut on = index
+        .models
+        .get(&profile)
+        .into_iter()
+        .flat_map(|on| &on.all);
+    match is_any || on.any(|its| its.model.id == model) {
         true => Ok(()),
         false => refused(format!("{model} isn't on for {name}")),
     }
@@ -696,9 +707,7 @@ fn choose_among(
     {
         return Err(format!("{} is only for {group} projects", shared.name).into());
     }
-    if let Some(model) = model {
-        its_provider_has(index, profile, model)?;
-    }
+    its_provider_has(index, profile, model.unwrap_or_default())?;
     let kind = |id| wanted.on(&index.state, project, id);
     let is_later = |id: DeviceId| {
         counts == Counts::WhatMayCome

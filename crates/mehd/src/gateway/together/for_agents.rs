@@ -244,16 +244,18 @@ fn usable_profiles(index: &Index, asker: DeviceId, asked: &ask::Profiles) -> Vec
     let usable = |(id, devices): (ProfileId, Vec<DeviceId>)| {
         let profile = &index.state.profiles[&id];
         let models = usable_models(index, asker, project, id);
-        let nobody_said = "no device it's signed in on has listed its models yet";
-        let has_said = index.models.contains_key(&id);
-        let no_models_because = (!has_said).then(|| nobody_said.to_owned());
+        let no_models_because = match place::needs_a_model(index, id) {
+            Some(_) => Some("no model is on"),
+            None if index.models.contains_key(&id) => None,
+            None => Some("no device it's signed in on has listed its models yet"),
+        };
         let names = devices.iter().map(|its| index.state.device_name(*its));
         UsableProfile {
             id,
             name: index.state.name_for_agents(id).unwrap_or_default(),
             harness: profile.harness,
             devices: names.collect(),
-            no_models_because,
+            no_models_because: no_models_because.map(str::to_owned),
             models,
             state: index.profile(id, now_ms()).into_owned(),
         }

@@ -9,7 +9,7 @@ use meh_link::{
     api::{UsableProfile, ask, profiles::Room},
     place,
     shared::State,
-    words::room,
+    words::{room, sentence},
 };
 use meh_proto::{
     event::ModelChoice,
@@ -128,7 +128,7 @@ fn described(its: &UsableProfile, own: ProfileId, now: u64) -> String {
         model(its_own, room.map(|room| left(room, now)))
     }));
     if let Some(why) = &its.no_models_because {
-        lines.push(format!("  Unknown: {why}"));
+        lines.push(format!("  {}", sentence(why)));
     } else if its.models.is_empty() {
         lines.push("  None.".to_owned());
     }
@@ -258,7 +258,7 @@ mod tests {
         its.no_models_because = Some("Truckee is offline".into());
         assert_eq!(
             described(&its, ProfileId::made_at(2), NOW),
-            "\"Codex, on Truckee\": Codex, on Truckee, atlas. Unknown what's left. Models:\n  Unknown: Truckee is offline"
+            "\"Codex, on Truckee\": Codex, on Truckee, atlas. Unknown what's left. Models:\n  Truckee is offline."
         );
     }
 

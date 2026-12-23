@@ -8,12 +8,11 @@ final class Choosing {
         case thread(String)
     }
 
-    static let model = "Model"
-
     private(set) var source: Source?
     private(set) var path: [String] = []
     private(set) var showsAll = false
     private(set) var picked = 0
+    var turnsOn: TurnsOn?
     var title = CGRect.zero
     var pane: CGRect?
     var sideButtons: CGRect?
@@ -22,9 +21,16 @@ final class Choosing {
 
     func open() { (source, path, showsAll) = (.newThread, [], false) }
 
-    func openModel(of thread: String) { (source, path, showsAll) = (.thread(thread), [Self.model], false) }
+    func open(_ model: ChoiceList, of thread: String) {
+        if let its = model.turnsOn { return turnsOn = its }
+        (source, path, showsAll) = (.thread(thread), [model.name], false)
+    }
 
-    func go(into list: String) { path.append(list) }
+    func go(into list: ChoiceList) {
+        guard let its = list.turnsOn else { return path.append(list.name) }
+        close()
+        turnsOn = its
+    }
 
     func showAll() {
         Keyboard.dismiss()
@@ -131,7 +137,7 @@ private struct ChoiceCard: @MainActor Identifiable {
 struct ChoiceMenu: View {
     private static let gap: CGFloat = 8
 
-    let choosing: Choosing
+    @Bindable var choosing: Choosing
     let acts: Acts
     @AccessibilityFocusState private var focused: String?
     @Environment(Gateway.self) private var gateway
@@ -145,6 +151,10 @@ struct ChoiceMenu: View {
         }
         .follows(isShown)
         .follows(choosing.path)
+        .sheet(item: $choosing.turnsOn) { its in
+            KeyModelsSheet(key: its.key, name: its.name) { choosing.turnsOn = nil }
+                .onDisappear { gateway.tell(["ask": "look_at_key", "key": NSNull()]) }
+        }
     }
 
     private var menu: some View {
@@ -214,7 +224,7 @@ struct ChoiceMenu: View {
                     }
                     if !card.rows.isEmpty, !card.lists.isEmpty { line }
                     ForEach(card.lists) { list in
-                        ChoiceLine(mark: list.mark, name: list.name, says: list.says) { choosing.go(into: list.name) }
+                        ChoiceLine(mark: list.mark, name: list.name, says: list.says) { choosing.go(into: list) }
                     }
                 }
             }

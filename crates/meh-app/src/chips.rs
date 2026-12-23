@@ -12,11 +12,13 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     compose::{self, Fit},
-    provider_keys::needs_a_model,
     usage::EachDayKept,
     words,
 };
-use meh_link::api::{profiles::Room, usage::UsageKept};
+use meh_link::{
+    api::{profiles::Room, usage::UsageKept},
+    place::needs_a_model,
+};
 use meh_proto::{event::ModelChoice, id::ProfileId, profile::Harness};
 use std::sync::Arc;
 

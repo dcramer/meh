@@ -6,8 +6,8 @@ use meh_client::{
     harness::agent_icon,
     limits, now_ms,
     provider_keys::{
-        self, FamilyRow, ModelRow, Ticked, WHAT_MODELS_ARE_FOR, agents, credit_says, how_many_on,
-        models, turning_agent, waits_for_models,
+        self, FamilyRow, ModelRow, Ticked, WHAT_MODELS_ARE_FOR, about_agent, agents, credit_says,
+        how_many_on, models, no_agent_has_a_model, turning_agent, waits_for_models,
     },
     query::LiveQuery,
 };
@@ -83,13 +83,14 @@ fn said(board: &Board, shown: &Shown, is_looked_at: bool, now_ms: u64) -> Value 
     let on = how_many_on(state, key, listed);
     let waits = waits_for_models(&models);
     let agents = agents(state, key).into_iter().map(|its| {
+        let about = about_agent(&board.index, &its);
         json!({
             "harness": its.agent.slug(),
             "name": its.agent.name(),
             "icon": agent_icon(its.agent),
             "detail": match its.is_turned_off {
                 true => Some("Removed".to_owned()),
-                false => its.only,
+                false => about,
             },
             "is_on": its.is_on,
             "is_turned_off": its.is_turned_off,
@@ -103,7 +104,7 @@ fn said(board: &Board, shown: &Shown, is_looked_at: bool, now_ms: u64) -> Value 
         "add_credit": provider_keys::add_credit(state, key),
         "agents": agents.collect::<Vec<_>>(),
         "on": format!("{on} on"),
-        "needs_a_model": on == 0,
+        "needs_a_model": no_agent_has_a_model(&board.index, key),
         "models_are_for": WHAT_MODELS_ARE_FOR,
         "models": listed
             .filter(|_| waits.is_none())

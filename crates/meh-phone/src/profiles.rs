@@ -129,6 +129,7 @@ fn profile_view(index: &Index, id: ProfileId, profile: &Profile) -> Value {
         }
         None => None,
     };
+    let lacks_a_model = key.is_some_and(|key| provider_keys::no_agent_has_a_model(index, key));
     let can_sign_in = key.is_some() || sign_in_on.is_some();
     let icon = match profile.account.provider() {
         Some(provider) => keys::icon(state, provider),
@@ -156,6 +157,7 @@ fn profile_view(index: &Index, id: ProfileId, profile: &Profile) -> Value {
         "account": words::pays_with(&index.state, profile),
         "group": profile.group,
         "needs": needs,
+        "needs_you": needs.is_some() || lacks_a_model,
         "sign_in_button": can_sign_in.then(|| sign_ins::button(&profile.account)),
         "sign_in_on": sign_in_on.map(|device| device.id),
         "is_shared": profile.account.is_shared(),

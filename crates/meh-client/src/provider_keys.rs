@@ -14,6 +14,7 @@ use meh_link::{
         settings::Change,
     },
     find::score,
+    place::needs_a_model,
     shared::{Profile, State},
 };
 use meh_proto::{
@@ -145,6 +146,16 @@ fn only(state: &State, agent: Harness) -> Option<String> {
     let makes = makers.iter().map(|maker| models_by(maker));
     let makes: Vec<_> = makes.map(str::to_owned).collect();
     (!makes.is_empty()).then(|| format!("Its {} models", words::all(&makes)))
+}
+
+pub fn about_agent(index: &Index, its: &KeysAgent) -> Option<String> {
+    let on = its.profile.filter(|_| its.is_on);
+    let has_none = on.is_some_and(|id| needs_a_model(index, id).is_some());
+    match (&its.only, has_none) {
+        (Some(only), true) => Some(format!("{only}. None on")),
+        (None, true) => Some("No models on".to_owned()),
+        (only, false) => only.clone(),
+    }
 }
 
 pub fn asks_to_turn_off(state: &State, key: KeyId, agent: Harness) -> String {
@@ -375,21 +386,25 @@ pub fn how_many_on(state: &State, key: KeyId, listed: Option<&KeysModels>) -> us
         .count()
 }
 
-pub fn needs_a_model(index: &Index, profile: ProfileId) -> Option<KeyId> {
-    let key = index.state.profiles.get(&profile)?.account.provider_key()?;
-    let its = index.models.get(&profile);
-    its.is_none_or(|its| its.all.is_empty()).then_some(key)
-}
-
 pub fn could_start_with(index: &Index, id: ProfileId) -> Option<ProfileId> {
-    let mut all = index.state.with_the_same_key(id).into_iter();
-    all.find(|id| index.state.is_on(*id) && needs_a_model(index, *id).is_none())
+    let state = &index.state;
+    let mut all = state.with_the_same_key(id).into_iter();
+    all.find(|id| {
+        state.profiles.contains_key(id) && state.is_on(*id) && needs_a_model(index, *id).is_none()
+    })
 }
 
-pub fn or_one_with_a_model(index: &Index, id: ProfileId) -> ProfileId {
-    let needs_one = needs_a_model(index, id).is_some();
-    let other = needs_one.then(|| could_start_with(index, id)).flatten();
-    other.unwrap_or(id)
+pub fn has_a_model_on(state: &State, id: ProfileId) -> bool {
+    let its = state.profiles.get(&id);
+    let key = its.and_then(|its| its.account.provider_key());
+    let key = key.and_then(|key| state.keys.get(&key));
+    key.is_none_or(|key| !key.models.is_empty())
+}
+
+pub fn no_agent_has_a_model(index: &Index, key: KeyId) -> bool {
+    let on = index.state.paid_with(key).map(|(id, _)| *id);
+    let mut on = on.filter(|id| index.state.is_on(*id)).peekable();
+    on.peek().is_some() && on.all(|id| needs_a_model(index, id).is_some())
 }
 
 pub fn no_model_is_on(state: &State, profile: ProfileId) -> String {

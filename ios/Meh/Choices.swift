@@ -52,6 +52,12 @@ struct AllOfThem: Codable, Equatable, Sendable {
     let rows: [Choice]
 }
 
+struct TurnsOn: Codable, Equatable, Identifiable, Sendable {
+    let key: String
+    let name: String
+    var id: String { key }
+}
+
 struct ChoiceList: Codable, Equatable, Identifiable, Sendable {
     let name: String
     let mark: ChoiceMark
@@ -59,6 +65,7 @@ struct ChoiceList: Codable, Equatable, Identifiable, Sendable {
     let rows: [Choice]
     let all: AllOfThem?
     let lists: [ChoiceList]
+    let turnsOn: TurnsOn?
     var id: String { name }
 }
 

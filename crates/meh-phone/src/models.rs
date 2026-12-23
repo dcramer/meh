@@ -1,12 +1,13 @@
-use crate::menu::{List, Mark, Pick, Row};
+use crate::menu::{List, Mark, Pick, Row, TurnsOn};
 use meh_client::{
     harness::agent_icon,
     models::{Effort, Menu, NOT_LISTED_YET, Offer},
-    now_ms,
-    provider_keys::{needs_a_model, no_model_is_on},
-    words,
+    now_ms, words,
 };
-use meh_link::api::{Index, Listed, agents};
+use meh_link::{
+    api::{Index, Listed, agents},
+    place::needs_a_model,
+};
 use meh_proto::{event::ModelChoice, id::ProfileId};
 use serde_json::{Map, Value, json};
 
@@ -47,21 +48,14 @@ pub fn list(
     let now = now_ms();
     let harness = index.state.profiles.get(&profile).map(|its| its.harness);
     let logo = Mark::icon(harness.map_or_else(|| "server".to_owned(), agent_icon));
-    let menu = Menu::of(index, offered, profile, chosen, now);
-    if needs_a_model(index, profile).is_some() {
-        let none = Row {
-            mark: logo.clone(),
-            name: no_model_is_on(&index.state, profile),
-            says: "Turn one on in its profile".to_owned(),
-            is_refused: true,
-            is_chosen: false,
-            pick: Pick::Model {
-                profile,
-                choice: chosen.clone(),
-            },
+    if let Some(key) = needs_a_model(index, profile) {
+        let name = index.state.key_name(key);
+        return List {
+            turns_on: Some(TurnsOn { key, name }),
+            ..List::new(MODEL, logo, "Choose models".to_owned(), vec![])
         };
-        return List::new(MODEL, logo, "Choose models".to_owned(), vec![none]);
     }
+    let menu = Menu::of(index, offered, profile, chosen, now);
     let pick = |choice| Pick::Model { profile, choice };
     let row = |offer: Offer| {
         let lost = offer.lost_effort.as_ref();
@@ -100,7 +94,7 @@ pub fn list(
     let efforts = efforts(menu.efforts, pick);
     model
         .lists
-        .extend(efforts.filter(|list| list.has_a_choice()));
+        .extend(efforts.filter(|list| list.rows.len() > 1));
     model
 }
 

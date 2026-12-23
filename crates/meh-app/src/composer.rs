@@ -24,7 +24,9 @@ use meh_client::{
     limits,
     outbox::is_starting,
     pleasantries::{Moment, say},
-    prompts, sign_ins, words,
+    prompts,
+    provider_keys::{could_start_with, has_a_model_on},
+    sign_ins, words,
 };
 use meh_link::{
     api::{StartThread, profiles::Room, sign_ins::SignInTo},
@@ -56,6 +58,7 @@ pub struct Composer {
     cards: BTreeMap<FileId, Option<Card>>,
     shown: String,
     start: Start,
+    added: Option<ProfileId>,
     untouched: Option<String>,
     skills: skills::Skills,
 }
@@ -111,6 +114,7 @@ impl Composer {
             cards: BTreeMap::new(),
             shown: String::new(),
             start: Start::default(),
+            added: None,
             untouched: None,
             skills: skills::Skills::default(),
         }
@@ -182,6 +186,7 @@ impl Shell {
         let hub = self.hub.read(cx);
         let draft = hub.drafts().text(&of).to_owned();
         if let At::New(project) = self.at {
+            self.composer.added = None;
             self.composer.start = project.map_or_else(Start::default, |project| {
                 Start::usual(&hub.index, project, hub.prefs.last_place.get(&project))
             });
@@ -249,6 +254,7 @@ impl Shell {
         let last = hub.prefs.last_place.get(&project);
         let start = self.composer.start.for_project(&hub.index, project, last);
         self.at = At::New(Some(project));
+        self.composer.added = None;
         self.start_with(|its| *its = start, window, cx);
         self.remember_project(project, cx);
         self.side_opened(window, cx);
@@ -285,6 +291,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.composer.added = None;
         self.start_with(|start| start.pick_profile(profile), window, cx);
         let state = &self.hub.read(cx).index.state;
         let its_chats = match self.at {
@@ -293,6 +300,18 @@ impl Shell {
         };
         if let Some(chats) = its_chats.filter(|chats| self.at != At::New(Some(*chats))) {
             self.change_project(chats, window, cx);
+        }
+    }
+
+    pub fn starts_with_added(
+        &mut self,
+        profile: ProfileId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if has_a_model_on(&self.hub.read(cx).index.state, profile) {
+            self.composer.added = Some(profile);
+            self.complete_start(window, cx);
         }
     }
 
@@ -333,6 +352,14 @@ impl Shell {
     }
 
     pub fn complete_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let added = self
+            .composer
+            .added
+            .filter(|_| matches!(self.at, At::New(_)));
+        let index = &self.hub.read(cx).index;
+        if let Some(id) = added.and_then(|id| could_start_with(index, id)) {
+            self.pick_profile(id, window, cx);
+        }
         let At::New(Some(project)) = self.at else {
             return;
         };

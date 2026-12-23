@@ -2,7 +2,7 @@ use meh_client::find::is_many;
 use meh_link::find::score;
 use meh_proto::{
     event::ModelChoice,
-    id::{DeviceId, ProfileId, ProjectId},
+    id::{DeviceId, KeyId, ProfileId, ProjectId},
 };
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
@@ -61,6 +61,12 @@ pub struct All {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct TurnsOn {
+    pub key: KeyId,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct List {
     pub name: &'static str,
     pub mark: Mark,
@@ -68,6 +74,7 @@ pub struct List {
     pub rows: Vec<Row>,
     pub all: Option<All>,
     pub lists: Vec<List>,
+    pub turns_on: Option<TurnsOn>,
 }
 
 pub struct Many {
@@ -85,6 +92,7 @@ impl List {
             rows,
             all: None,
             lists: vec![],
+            turns_on: None,
         }
     }
 
@@ -113,7 +121,8 @@ impl List {
     }
 
     pub fn has_a_choice(&self) -> bool {
-        self.rows.len() > 1 || !self.lists.is_empty()
+        let has_another = self.rows.iter().any(|row| !row.is_chosen);
+        has_another || !self.lists.is_empty() || self.turns_on.is_some()
     }
 }
 

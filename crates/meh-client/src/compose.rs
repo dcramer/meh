@@ -4,7 +4,7 @@ pub use bullets::{Edit, ListMarker, MarkerKind, after_newline, list_markers, new
 
 use crate::{
     outbox::{To, Unsent},
-    provider_keys::{self, needs_a_model, or_one_with_a_model},
+    provider_keys,
     words::sentence,
 };
 use meh_link::{
@@ -86,20 +86,11 @@ impl Start {
             let place = place.or_else(|| places.iter().find(may)).or(places.first());
             place.map(|place| Where::Computer { id: place.worker })
         });
-        let mut allowed = place::allowed(&index.state, project);
-        allowed.retain(|id| place::suits(&index.state, project, *id));
-        let ready = |id: &ProfileId| {
-            let on = on.as_ref().unwrap_or(&Where::Anywhere);
-            place::pick(index, project, *id, None, on).is_ok()
-        };
-        let profile = recent::profile(index, project)
-            .or_else(|| allowed.iter().copied().find(ready))
-            .or(allowed.first().copied());
+        let profile = usual_profile(index, project, on.as_ref());
         Self {
             on,
-            profile: profile.map(|id| or_one_with_a_model(index, id)),
-            model: None,
-            picked: Picked::default(),
+            profile,
+            ..Self::default()
         }
     }
 
@@ -133,6 +124,7 @@ impl Start {
 
     pub fn pick_model(&mut self, choice: ModelChoice) {
         self.model = Some(choice);
+        self.picked.profile = self.profile.is_some();
     }
 
     pub fn offered(&self, index: &Index, project: ProjectId) -> Vec<agents::Offered> {
@@ -170,18 +162,21 @@ impl Start {
     pub fn complete(&mut self, index: &Index, project: ProjectId, last: Option<&Where>) -> bool {
         let guessed_wrong = self.guessed_before_its_folder_was_known(index, project);
         let before = self.clone();
+        let needs_a_model = |id| place::needs_a_model(index, id).is_some();
         if self.on.is_none() || self.profile.is_none() || guessed_wrong {
             let usual = Self::usual(index, project, last);
             if guessed_wrong {
                 self.on = usual.on.clone().or(self.on.take());
-                if !self.picked.profile {
-                    self.profile = usual.profile.or(self.profile);
-                }
+            }
+            if guessed_wrong && !self.picked.profile {
+                self.profile = usual.profile.or(self.profile);
             }
             self.on = self.on.take().or(usual.on);
             self.profile = self.profile.or(usual.profile);
         }
-        self.profile = self.profile.map(|id| or_one_with_a_model(index, id));
+        if !self.picked.profile && self.profile.is_some_and(needs_a_model) {
+            self.profile = usual_profile(index, project, self.on.as_ref()).or(self.profile);
+        }
         if self.profile != before.profile {
             self.model = None;
         }
@@ -220,6 +215,22 @@ impl Start {
         });
         picked.or_else(|| place::sign_in_at(index, project, on))
     }
+}
+
+fn usual_profile(index: &Index, project: ProjectId, on: Option<&Where>) -> Option<ProfileId> {
+    let mut allowed = place::allowed(&index.state, project);
+    allowed.retain(|id| place::suits(&index.state, project, *id));
+    let ready = |id: &ProfileId| {
+        let on = on.unwrap_or(&Where::Anywhere);
+        place::pick(index, project, *id, None, on).is_ok()
+    };
+    let has_a_model = |id: &ProfileId| place::needs_a_model(index, *id).is_none();
+    let last = recent::profile(index, project);
+    last.filter(has_a_model)
+        .or_else(|| allowed.iter().copied().find(ready))
+        .or_else(|| allowed.iter().copied().find(has_a_model))
+        .or(last)
+        .or(allowed.first().copied())
 }
 
 pub fn likely_project(
@@ -612,13 +623,7 @@ pub fn candidates(
     let last = recent::profile(index, project);
     let mut there = allowed;
     there.retain(|(id, _)| !is_off_there(*id));
-    let with_a_model = there
-        .iter()
-        .filter(|(id, _)| needs_a_model(index, *id).is_none());
-    let could: BTreeSet<_> = with_a_model
-        .filter_map(|(id, _)| state.profiles[id].account.provider_key())
-        .collect();
-    there.retain(|(id, _)| needs_a_model(index, *id).is_none_or(|key| !could.contains(&key)));
+    there.retain(|(id, _)| place::needs_a_model(index, *id).is_none());
     let mut candidates: Vec<_> = there
         .into_iter()
         .map(|(id, project)| {
@@ -660,7 +665,7 @@ mod tests {
     use meh_link::{
         api::{
             AgentFailure, AgentsThere, ProjectsThere, WorkerInfo,
-            agents::ModelsOf,
+            agents::{ModelsOf, Offered},
             devices::DeviceState,
             extensions::{ExtensionThere, RunsOn},
             settings::Change,
@@ -668,6 +673,7 @@ mod tests {
         habitat::Sandboxes,
         keys::DeviceKey,
         pairing::DeviceKind,
+        place::Why,
         shared::{Device, Profile, Project, ProviderKey},
     };
     use meh_proto::{
@@ -1497,55 +1503,98 @@ mod tests {
         assert_eq!(first(&bench), Some(billed), "it's what you used last");
     }
 
-    #[test]
-    fn a_key_starts_with_an_agent_that_can_run_what_is_on() {
+    fn with_a_key() -> (Bench, KeyId, [ProfileId; 2]) {
         let mut bench = Bench::new();
         bench.index.threads.clear();
         bench.index.state.profiles.clear();
-        let (project, key) = (bench.project, KeyId::made_at(1));
-        let [claude, other] =
-            [(1, Harness::ClaudeCode), (2, Harness::Codex)].map(|(n, harness)| {
-                let id = add_profile(&mut bench, n, "key");
-                let its = bench.index.state.profiles.get_mut(&id).unwrap();
-                its.account = Account::at_provider("acme", key, "sk-acme-4f2a");
-                its.harness = harness;
-                id
-            });
+        let key = KeyId::made_at(1);
+        let its = [(1, Harness::ClaudeCode), (2, Harness::Codex)].map(|(n, harness)| {
+            let id = add_profile(&mut bench, n, "key");
+            let its = bench.index.state.profiles.get_mut(&id).unwrap();
+            its.account = Account::at_provider("acme", key, "sk-acme-4f2a");
+            its.harness = harness;
+            id
+        });
         bench.index.state.keys.insert(key, ProviderKey::default());
-        let offered = |bench: &Bench| {
-            let (all, hidden) = candidates(&bench.index, project, None, NOW);
-            assert_eq!(hidden, 0);
-            all.iter().map(|its| its.profile).collect::<BTreeSet<_>>()
-        };
+        (bench, key, its)
+    }
+
+    fn offers(bench: &mut Bench, id: ProfileId, all: Vec<Offered>) {
+        let said_by = BTreeSet::new();
+        bench.index.models.insert(id, ModelsOf { said_by, all });
+    }
+
+    #[test]
+    fn only_a_guess_moves_to_an_agent_that_can_run_what_is_on() {
+        let (mut bench, key, [claude, other]) = with_a_key();
+        let project = bench.project;
         let says = |bench: &Bench| provider_keys::no_model_is_on(&bench.index.state, claude);
-        let mut guessed = Start::usual(&bench.index, project, None);
+        let guessed = Start::usual(&bench.index, project, None);
         let mut picked = guessed.clone();
         picked.pick_profile(claude);
-        assert_eq!(guessed.profile, Some(claude));
-        assert_eq!(offered(&bench), [claude, other].into(), "nothing is on");
+        assert_eq!(
+            guessed.profile,
+            Some(claude),
+            "the key shows, not a sign-in"
+        );
         assert_eq!(says(&bench), "No model is on");
 
-        let turn_on = |bench: &mut Bench, id| {
-            let all = vec![model("some")];
-            let said_by = BTreeSet::new();
-            bench.index.models.insert(id, ModelsOf { said_by, all });
-            let its = bench.index.state.keys.get_mut(&key).unwrap();
-            its.models.insert(format!("acme/{id}"));
-        };
-        turn_on(&mut bench, other);
-        assert_eq!(offered(&bench), [other].into());
+        offers(&mut bench, other, vec![model("some")]);
+        let its = bench.index.state.keys.get_mut(&key).unwrap();
+        its.models.insert("some".into());
         assert_eq!(says(&bench), "No model for Claude Code is on");
-        for start in [&mut guessed, &mut picked] {
-            assert!(start.complete(&bench.index, project, None));
-            assert_eq!(start.profile, Some(other));
-            assert!(!start.complete(&bench.index, project, None), "it's settled");
-        }
-        let usual = Start::usual(&bench.index, project, None);
-        assert_eq!(usual.profile, Some(other));
+        let mut moved = guessed.clone();
+        assert!(moved.complete(&bench.index, project, None));
+        assert_eq!(moved.profile, Some(other));
+        assert!(!moved.complete(&bench.index, project, None), "it's settled");
+        assert!(
+            !picked.complete(&bench.index, project, None),
+            "a pick stays"
+        );
+        let mut with_a_model = guessed.clone();
+        with_a_model.pick_model(chosen("gone", None));
+        let before = with_a_model.clone();
+        with_a_model.complete(&bench.index, project, None);
+        assert_eq!(with_a_model, before, "so does the agent of a picked model");
 
-        turn_on(&mut bench, claude);
-        assert_eq!(offered(&bench), [claude, other].into());
-        assert!(!picked.complete(&bench.index, project, None), "it can too");
+        let worker = bench.worker;
+        started(&mut bench, project, claude, worker);
+        let usual = Start::usual(&bench.index, project, None);
+        assert_eq!(usual.profile, Some(other), "what you used last can't start");
+        offers(&mut bench, claude, vec![model("another")]);
+        let usual = Start::usual(&bench.index, project, None);
+        assert_eq!(usual.profile, Some(claude));
+    }
+
+    #[test]
+    fn a_menu_has_exactly_the_agents_that_can_start() {
+        let has = [None, Some(vec![]), Some(vec![model("some")])];
+        for (first, second) in has.iter().flat_map(|a| has.iter().map(move |b| (a, b))) {
+            for is_off in [false, true] {
+                let (mut bench, key, both) = with_a_key();
+                for (id, all) in both.into_iter().zip([first, second]) {
+                    if let Some(all) = all {
+                        offers(&mut bench, id, all.clone());
+                    }
+                }
+                if is_off {
+                    let its = bench.index.state.keys.get_mut(&key).unwrap();
+                    its.off.insert(both[0]);
+                }
+                let project = bench.project;
+                let (all, _) = candidates(&bench.index, project, None, NOW);
+                let offered: Vec<_> = all.iter().map(|its| its.profile).collect();
+                let can_start = |id: &ProfileId| {
+                    let picked = place::pick(&bench.index, project, *id, None, &Where::Anywhere);
+                    !picked.is_err_and(|its| its.why == Why::NoModel)
+                        && bench.index.state.is_on(*id)
+                };
+                let could: Vec<_> = both.into_iter().filter(can_start).collect();
+                assert_eq!(offered, could, "{first:?} {second:?} {is_off}");
+                let none = provider_keys::no_agent_has_a_model(&bench.index, key);
+                assert_eq!(none, could.is_empty());
+            }
+        }
     }
 
     #[test]

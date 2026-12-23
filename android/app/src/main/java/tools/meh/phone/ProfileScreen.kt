@@ -55,7 +55,7 @@ internal fun ProfilesScreen(gateway: Gateway, back: () -> Unit, open: (String) -
                                 style = Type.note, color = look.quiet
                             )
                         }
-                        if (!profile.isNull("needs")) StateMark("needs_you")
+                        if (profile.bool("needs_you")) StateMark("needs_you")
                         else if (profile.bool("has_update")) Icon("arrow-up", 14.dp, look.quiet)
                     }
                 ) { open(profile.str("id")) }

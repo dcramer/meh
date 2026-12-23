@@ -247,3 +247,31 @@ fn prices_and_credit_read_like_money() {
     assert_eq!(left(3820), "$38.20 left");
     assert_eq!(left(-50), "No credit left");
 }
+
+#[test]
+fn an_agent_of_a_key_says_if_it_has_no_model_on() {
+    let (state, key, id) = state();
+    let mut index = Index {
+        state,
+        ..Index::default()
+    };
+    let says = |index: &Index, at: usize| {
+        let its = agents(&index.state, key).swap_remove(at);
+        about_agent(index, &its)
+    };
+    let none = "Its Claude models. None on";
+    assert_eq!(says(&index, 0).as_deref(), Some(none));
+    assert_eq!(says(&index, 1).as_deref(), Some("Its GPT models"), "off");
+    assert!(no_agent_has_a_model(&index, key));
+
+    let its = json!({"said_by": [], "all": [{
+        "id": "opus", "name": "Opus", "description": "", "efforts": [],
+        "default_effort": null, "is_default": false, "only_on": null,
+    }]});
+    let its = serde_json::from_value(its).expect("its models");
+    index.models.insert(id, its);
+    assert_eq!(says(&index, 0).as_deref(), Some("Its Claude models"));
+    assert!(!no_agent_has_a_model(&index, key));
+    index.state = turned(&index.state, key, 0, false);
+    assert!(!no_agent_has_a_model(&index, key), "nothing to turn on");
+}

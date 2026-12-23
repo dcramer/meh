@@ -691,7 +691,7 @@ impl Shell {
             return;
         }
         match self.at {
-            At::New(_) => self.pick_profile(id, window, cx),
+            At::New(_) => self.starts_with_added(id, window, cx),
             at if is_new && at.page().is_some() => {
                 self.go(At::Profile(id), window, cx);
             }

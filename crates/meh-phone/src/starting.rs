@@ -187,8 +187,8 @@ impl Starting {
             || "Choose a device".to_owned(),
             |on| compose::where_name(index, on),
         );
-        let list = List::new("Device", mark, says, rows);
-        list.has_a_choice().then(|| list.shortened(&many))
+        let has_several = rows.len() > 1;
+        has_several.then(|| List::new("Device", mark, says, rows).shortened(&many))
     }
 
     fn profile(&self, index: &Index, project: ProjectId) -> Option<List> {
@@ -261,7 +261,7 @@ mod tests {
         shared::{Device, Profile, Project},
     };
     use meh_proto::{
-        id::DeviceId,
+        id::{DeviceId, KeyId},
         profile::{Account, Harness},
     };
 
@@ -390,6 +390,59 @@ mod tests {
         starting.pick(&bench.index, pick(&devices[2]));
         let said = starting.news(&bench.index).expect("it changed");
         assert_eq!(chosen(&said, "Device"), ["Anywhere"]);
+    }
+
+    #[test]
+    fn an_agent_without_a_model_has_a_line_that_turns_one_on() {
+        let mut bench = bench();
+        let (claude, codex) = (bench.profile, ProfileId::made_at(2));
+        let key = KeyId::made_at(1);
+        for (id, harness) in [(claude, Harness::ClaudeCode), (codex, Harness::Codex)] {
+            let its = Profile {
+                name: "OpenRouter".into(),
+                harness,
+                account: Account::at_provider("openrouter", key, "sk-or-4f2a"),
+                group: None,
+            };
+            bench.index.state.profiles.insert(id, its);
+        }
+        let mut starting = Starting::default();
+        starting.go_to(&bench.index, bench.project);
+        let said = starting.news(&bench.index).expect("it's new");
+        assert_eq!(lists(&said), ["Device", "Model"], "no agent can start");
+        let model = &said["lists"][1];
+        assert_eq!(model["says"], "Choose models");
+        let turns_on = json!({"key": key, "name": "OpenRouter"});
+        assert_eq!(model["turns_on"], turns_on);
+
+        let mut picked = Starting::default();
+        picked.go_to(&bench.index, bench.project);
+        picked.pick(&bench.index, Pick::Profile { profile: claude });
+        let some = Offered {
+            model: serde_json::from_value(json!({
+                "id": "gpt", "name": "GPT", "description": "", "efforts": [],
+                "default_effort": null, "is_default": false,
+            }))
+            .expect("a model"),
+            only_on: None,
+        };
+        let its = ModelsOf {
+            said_by: [].into(),
+            all: vec![some],
+        };
+        bench.index.models.insert(codex, its);
+        let said = starting.news(&bench.index).expect("it changed");
+        assert_eq!(lists(&said), ["Device"], "it moved to the one that can");
+        let start = starting.in_project(&bench.index, bench.project);
+        assert_eq!(start.profile, Some(codex));
+
+        let said = picked.news(&bench.index).expect("it changed");
+        assert_eq!(lists(&said), ["Device", "Profile", "Model"], "a pick stays");
+        assert_eq!(names(rows(&said, "Profile")), ["OpenRouter"]);
+        assert_eq!(chosen(&said, "Profile"), [""; 0]);
+        picked.pick(&bench.index, pick(&rows(&said, "Profile")[0]));
+        let said = picked.news(&bench.index).expect("it changed");
+        assert_eq!(lists(&said), ["Device"]);
     }
 
     #[test]

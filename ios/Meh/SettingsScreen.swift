@@ -419,7 +419,7 @@ private struct ProfileRow: View {
                             .padding(.vertical, 3)
                             .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
                     }
-                    if profile.needs != nil {
+                    if profile.needsYou {
                         StateMark(state: .needsYou)
                     } else if profile.hasUpdate == true {
                         Icon(name: "arrow-up", size: 14)

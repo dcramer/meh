@@ -106,7 +106,7 @@ private struct ThreadChoices: View, Equatable {
         }
         if let model = shows.model {
             Button {
-                choosing.openModel(of: thread)
+                if let its = gateway.models[thread] { choosing.open(its, of: thread) }
             } label: {
                 Text(model.name)
                 Text(model.says)

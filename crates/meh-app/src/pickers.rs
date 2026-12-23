@@ -12,13 +12,14 @@ use meh_client::{
     compose::{self, Place, ProjectChoice},
     extensions, harness, limits,
     models::{Effort, Menu, NOT_LISTED_YET, Offer},
-    provider_keys::{needs_a_model, no_model_is_on},
+    provider_keys::no_model_is_on,
     sidebar::Page,
     sign_ins::{self, key_refused},
     usage, words,
 };
 use meh_link::{
     api::{agents, profiles::Room, threads::ChooseModel},
+    place::needs_a_model,
     shared::Where,
 };
 use meh_proto::{event::ModelChoice, id::ProjectId};

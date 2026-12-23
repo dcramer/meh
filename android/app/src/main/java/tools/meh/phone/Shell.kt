@@ -119,7 +119,7 @@ fun Shell(gateway: Gateway) {
                 if (phone) Drawer(gateway, choosing, trail) else Columns(gateway, choosing, trail, three)
             }
         }
-        CompositionLocalProvider(LocalTalkSize provides talkSize) { ChoiceMenu(choosing) }
+        CompositionLocalProvider(LocalTalkSize provides talkSize) { ChoiceMenu(gateway, choosing) }
     }
 
     val ready = when (gateway.shot) {

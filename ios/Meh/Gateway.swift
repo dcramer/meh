@@ -186,6 +186,7 @@ struct ProfileInfo: Codable, Identifiable, Equatable, Sendable {
     let account: String
     let group: String?
     let needs: String?
+    let needsYou: Bool
     let key: String?
     let provider: String?
     let same: [String]

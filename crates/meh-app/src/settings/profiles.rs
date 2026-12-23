@@ -17,8 +17,13 @@ use crate::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
-    agents::turning_on, compose, harness, limits, provider_keys, sidebar::Page, sign_ins,
-    usage::DAYS_SHOWN, words,
+    agents::turning_on,
+    compose, harness, limits,
+    provider_keys::{self, no_agent_has_a_model, why_its_refused},
+    sidebar::Page,
+    sign_ins,
+    usage::DAYS_SHOWN,
+    words,
 };
 use meh_link::{
     api::{
@@ -101,18 +106,26 @@ impl Shell {
         let left = left.map(|left| ui::quiet(left, cx).flex_none());
         let used = used.filter(|_| left.is_none());
         let who = words::pays_with(&self.hub.read(cx).index.state, &profile);
-        let sign_in = (waits || wanted.is_some()).then(|| {
+        let is_refused = key.is_some_and(|key| why_its_refused(index, key).is_some());
+        let signs_in = waits || wanted.is_some() || is_refused;
+        let to_models = key.filter(|key| !signs_in && no_agent_has_a_model(index, *key));
+        let sign_in = (signs_in || to_models.is_some()).then(|| {
+            let words = match to_models {
+                Some(_) => "Choose models",
+                None => sign_ins::button(&profile.account),
+            };
             let button = ui::button(
                 SharedString::from(format!("sign-in-{id}")),
-                sign_ins::button(&profile.account),
+                words,
                 Weight::Plain,
                 cx,
             )
             .on_click(cx.listener(move |shell, _, window, cx| {
                 cx.stop_propagation();
-                match wanted {
-                    Some(to) => shell.sign_in_wanted(to, window, cx),
-                    None => shell.sign_in_to(id, window, cx),
+                match (to_models, wanted) {
+                    (Some(key), _) => shell.go(At::KeyModels(key), window, cx),
+                    (None, Some(to)) => shell.sign_in_wanted(to, window, cx),
+                    (None, None) => shell.sign_in_to(id, window, cx),
                 }
             }));
             let keep = |_: &MouseDownEvent, _: &mut Window, cx: &mut App| cx.stop_propagation();
@@ -254,7 +267,7 @@ impl Shell {
             let says = match place::why_off(index, None, id) {
                 Some(why) => why,
                 None => match key {
-                    Some(key) if provider_keys::why_its_refused(index, key).is_some() => {
+                    Some(key) if why_its_refused(index, key).is_some() => {
                         "Needs another key".to_owned()
                     }
                     Some(key) => self
