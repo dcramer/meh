@@ -235,8 +235,12 @@ final class ThreadTests: PhoneTests {
         phone.see(phone.named("Unpin"), "that it's pinned")
         phone.tap("Archive")
         phone.gone(phone.row("Deploy the docs again"), "the archived row")
-        let newThread = NSPredicate(format: "identifier == 'New thread' AND selected == true")
-        phone.see(phone.app.buttons.matching(newThread).firstMatch, "New thread, behind the list")
+        if XCUIDevice.shared.hinge == nil {
+            let newThread = NSPredicate(format: "identifier == 'New thread' AND selected == true")
+            phone.see(phone.app.buttons.matching(newThread).firstMatch, "New thread, behind the list")
+        } else {
+            phone.see(phone.named("Project"), "a new thread, behind the list")
+        }
         phone.shoot("archived")
         XCTAssertTrue(phone.named("Settings").isHittable, "archiving the open thread closed the list")
     }
