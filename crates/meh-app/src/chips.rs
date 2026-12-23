@@ -141,12 +141,10 @@ impl Shell {
                 let ask = Chip::new("project", Lead::Icon("folder"), "Choose a project".into());
                 return vec![ask.opens(Kind::Projects)];
             }
-            At::New(Some(project)) if hub.index.state.is_for_chats(project) => {
-                Some(("message-circle", "Chat".to_owned()))
-            }
-            At::New(Some(project)) => {
-                Some(("folder", meh_client::project_name(&hub.index, project)))
-            }
+            At::New(Some(project)) => Some((
+                meh_client::project_icon(&hub.index, project),
+                compose::starts_in(&hub.index, project),
+            )),
             _ => None,
         };
 

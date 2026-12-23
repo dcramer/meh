@@ -436,6 +436,15 @@ fn is_only_missing_a_sign_in(
         && !is_signed_in_at(index, project, profile, on)
 }
 
+pub const CHAT: &str = "Chat";
+
+pub fn starts_in(index: &Index, project: ProjectId) -> String {
+    match index.state.is_for_chats(project) {
+        true => CHAT.to_owned(),
+        false => crate::project_name(index, project),
+    }
+}
+
 pub fn notice(index: &Index, project: ProjectId, start: &Start) -> Option<String> {
     let on = start.on.as_ref()?;
     let project_name = crate::project_name(index, project);

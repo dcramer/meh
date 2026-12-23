@@ -48,7 +48,9 @@ impl Shell {
         let chat = index.state.chats().next().map(|_| Line {
             icon: Some("message-circle"),
             on: is_chat,
-            ..Line::new("Chat", |shell, window, cx| shell.new_chat(window, cx))
+            ..Line::new(compose::CHAT, |shell, window, cx| {
+                shell.new_chat(window, cx)
+            })
         });
         let lines = compose::projects(index)
             .into_iter()

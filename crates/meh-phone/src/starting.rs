@@ -136,7 +136,7 @@ impl Starting {
         let profile = self.start.profile.filter(|_| self.start.picked.profile);
         let chats = recent::chats(index, profile);
         let is_chat = state.is_for_chats(project);
-        let chat = chats.map(|id| row(id, CHAT.to_owned(), is_chat));
+        let chat = chats.map(|id| row(id, compose::CHAT.to_owned(), is_chat));
         let real = compose::projects(index).into_iter();
         let real = real.map(|its| row(its.id, its.name, its.id == project));
         let rows: Vec<_> = chat.into_iter().chain(real).collect();
@@ -149,7 +149,7 @@ impl Starting {
             last_used: recent::each(index, |its| used(its.project)),
         };
         let mark = Mark::icon(project_icon(index, project));
-        List::new("Project", mark, project_name(index, project), rows).shortened(&many)
+        List::new("Project", mark, compose::starts_in(index, project), rows).shortened(&many)
     }
 
     fn device(&self, index: &Index, project: ProjectId) -> Option<List> {
@@ -246,15 +246,6 @@ const PROFILE: &str = "Profile";
 
 fn with_a_choice(lists: Vec<List>) -> Vec<List> {
     lists.into_iter().filter(List::has_a_choice).collect()
-}
-
-const CHAT: &str = "Chat";
-
-fn project_name(index: &Index, project: ProjectId) -> String {
-    match index.state.is_for_chats(project) {
-        true => CHAT.to_owned(),
-        false => meh_client::project_name(index, project),
-    }
 }
 
 #[cfg(test)]
