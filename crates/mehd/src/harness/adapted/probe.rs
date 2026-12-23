@@ -8,7 +8,6 @@ use crate::{
 use meh_proto::{
     profile::{Account, Model},
     quota::Reading,
-    skills::Skill,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
@@ -97,15 +96,6 @@ impl Probe {
     pub async fn models(&self) -> Result<Vec<Model>, String> {
         let its: wire::Models = self.asks(wire::MODELS, &serde_json::json!({})).await?;
         checks::models(its.models).map_err(|why| self.odd(&why))
-    }
-
-    pub async fn skills(&self, folder: &Path, skills: &[PathBuf]) -> Result<Vec<Skill>, String> {
-        let asked = wire::LookForSkills {
-            folder: folder.to_owned(),
-            skills: skills.to_owned(),
-        };
-        let its: wire::Skills = self.asks(wire::SKILLS, &asked).await?;
-        checks::skills(its.skills).map_err(|why| self.odd(&why))
     }
 
     pub async fn answer_once(&self, text: &str, choice: wire::Choice) -> Result<String, String> {

@@ -714,10 +714,6 @@ impl Actor {
                 tool_calls: vec![tool_call],
                 ..Change::default()
             })?,
-            Command::Skills(reply) => {
-                let session = self.process.session();
-                let _ = reply.send(session.and_then(|session| session.skills()));
-            }
             Command::Pin(pinned) if pinned != self.summary.pinned => {
                 self.log(EventKind::Pinned { pinned })?;
             }

@@ -9,7 +9,6 @@ use crate::{
         shared::access::Caller,
     },
     now_ms,
-    packs::sum_of,
 };
 use meh_link::{
     answer::read,
@@ -32,7 +31,7 @@ use std::{
 const AGAIN_AFTER: Duration = Duration::from_secs(60);
 const AGAIN_AFTER_IT_FAILED: Duration = Duration::from_secs(5);
 const FORGOTTEN_AFTER: Duration = Duration::from_secs(10 * 60);
-const ANSWERS_WITHIN: Duration = Duration::from_secs(15 * 60);
+const ANSWERS_WITHIN: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Of {
@@ -43,8 +42,7 @@ struct Of {
 }
 
 impl Of {
-    fn key(&self, given: &[Skill]) -> Key {
-        let given = serde_json::to_vec(given).expect("skills always serialize");
+    fn key(&self) -> Key {
         let Self {
             worker,
             profile,
@@ -52,7 +50,7 @@ impl Of {
             thread,
         } = self;
         let thread = thread.map_or_else(String::new, |thread| thread.to_string());
-        let which = format!("{worker}/{profile}/{project}/{thread}/{}", sum_of(&given));
+        let which = format!("{worker}/{profile}/{project}/{thread}");
         Key::new(Kind::AgentSkills, which)
     }
 }
@@ -60,7 +58,6 @@ impl Of {
 #[derive(Clone, Debug, PartialEq)]
 struct List {
     asked_ms: u64,
-    given: Vec<Skill>,
     its: Option<Vec<Skill>>,
 }
 
@@ -73,12 +70,8 @@ fn is_within(since_ms: u64, time: Duration, now_ms: u64) -> bool {
 }
 
 impl Lists {
-    fn of(&self, of: Of, given: &[Skill]) -> Option<&List> {
-        self.0.get(&of).filter(|list| list.given == given)
-    }
-
-    fn is_fresh(&self, of: Of, given: &[Skill], now_ms: u64) -> bool {
-        self.of(of, given).is_some_and(|list| {
+    fn is_fresh(&self, of: Of, now_ms: u64) -> bool {
+        self.0.get(&of).is_some_and(|list| {
             let lasts = match list.its {
                 Some(_) => AGAIN_AFTER,
                 None => AGAIN_AFTER_IT_FAILED,
@@ -91,21 +84,21 @@ impl Lists {
         self.0.retain(|of, _| !gone.contains(&of.worker));
     }
 
-    fn asks(&mut self, of: Of, given: &[Skill], now_ms: u64) {
+    fn asks(&mut self, of: Of, now_ms: u64) {
         let is_kept = |list: &List| is_within(list.asked_ms, FORGOTTEN_AFTER, now_ms);
         self.0.retain(|_, list| is_kept(list));
-        let its = self.of(of, given).and_then(|list| list.its.clone());
+        let its = self.0.get(&of).and_then(|list| list.its.clone());
         let list = List {
             asked_ms: now_ms,
-            given: given.to_vec(),
             its,
         };
         self.0.insert(of, list);
     }
 
-    fn answers(&mut self, of: Of, given: &[Skill], found: Option<Vec<Skill>>, now_ms: u64) {
-        let list = self.0.get_mut(&of).filter(|list| list.given == given);
-        let Some(list) = list else { return };
+    fn answers(&mut self, of: Of, found: Option<Vec<Skill>>, now_ms: u64) {
+        let Some(list) = self.0.get_mut(&of) else {
+            return;
+        };
         if found.is_none() {
             list.asked_ms = now_ms;
         }
@@ -152,7 +145,7 @@ struct Asked {
 
 fn can_say(index: &Index, of: Of) -> bool {
     let info = index.workers.get(&of.worker);
-    info.is_some_and(|info| info.online && info.agents.profiles.contains(&of.profile))
+    info.is_some_and(|info| info.online)
 }
 
 fn who_can_say(index: &Index, by: By, runs_on: Option<Of>) -> Option<Of> {
@@ -219,7 +212,7 @@ fn now(view: &mut View, asked: &Asked) -> SkillsThere {
     let given = &asked.given;
     let state = view.mine::<State>();
     let says_it_itself = asked.asks.filter(|_| asked.asks == asked.runs_on);
-    let list = says_it_itself.and_then(|of| state.lists.of(of, given));
+    let list = says_it_itself.and_then(|of| state.lists.0.get(&of));
     let its = list.and_then(|list| list.its.clone());
     let is_all = its.is_some() && asked.is_sure;
     let from_the_agent = its.map(|its| {
@@ -237,7 +230,7 @@ fn now(view: &mut View, asked: &Asked) -> SkillsThere {
         let runs_on = runs_on.map(|of| of.worker);
         state.brought.with(asked.of, runs_on, given.clone())
     });
-    let key = asked.asks.map(|of| of.key(given));
+    let key = asked.asks.map(|of| of.key());
     SkillsThere {
         off: add_connectors(view.index(), asked.of.project, &mut skills),
         skills,
@@ -254,16 +247,15 @@ pub async fn there(
 ) -> Result<SkillsThere> {
     let asked = gateway.with(|core| whose(core.view().index(), &whose_are_they))?;
     let asking = asked.asks.and_then(|of| {
-        let given = &asked.given;
-        let key = of.key(given);
-        let asks = ask(gateway.clone(), caller, of, given.clone());
+        let key = of.key();
+        let asks = ask(gateway.clone(), caller, of);
         gateway.with(|core| {
             let (mut view, now) = (core.view(), now_ms());
             let lists = &mut view.mine_mut::<State>().lists;
-            if lists.is_fresh(of, given, now) {
+            if lists.is_fresh(of, now) {
                 return view.work(|work| work.joins(&key));
             }
-            lists.asks(of, given, now);
+            lists.asks(of, now);
             Some(view.work(|work| work.once(key, ANSWERS_WITHIN, asks, now)))
         })
     });
@@ -277,12 +269,7 @@ pub async fn there(
     })
 }
 
-async fn ask(
-    gateway: Gateway,
-    caller: Caller,
-    of: Of,
-    given: Vec<Skill>,
-) -> std::result::Result<(), Failed> {
+async fn ask(gateway: Gateway, caller: Caller, of: Of) -> std::result::Result<(), Failed> {
     let command = for_worker::Skills {
         profile: of.profile,
         project: of.project,
@@ -295,13 +282,13 @@ async fn ask(
         .await
         .and_then(|found| Ok(read::<for_worker::Skills>(found)?));
     if let Err(error) = &found {
-        tracing::warn!("exception.message" = %error, "an agent didn't say which skills it has");
+        tracing::warn!("exception.message" = %error, "a device didn't say which skills a project has");
     }
     let its = found.as_ref().ok().cloned();
     gateway.with(|core| {
         let mut view = core.view();
         let lists = &mut view.mine_mut::<State>().lists;
-        lists.answers(of, &given, its, now_ms());
+        lists.answers(of, its, now_ms());
     });
     let found = found?;
     if of.thread.is_none() {
@@ -311,7 +298,7 @@ async fn ask(
         };
         gateway.with(|core| {
             core.save(While::ItsTheGateway, Keep::Soon, |step| {
-                brought::learn(step, by, of.worker, &found, &given)
+                brought::learn(step, by, of.worker, &found)
             })
         })?;
     }
@@ -346,58 +333,32 @@ mod tests {
         }]
     }
 
-    fn its(lists: &Lists, of: Of, given: &[Skill]) -> Option<Vec<Skill>> {
-        lists.of(of, given)?.its.clone()
+    fn its(lists: &Lists, of: Of) -> Option<Vec<Skill>> {
+        lists.0.get(&of)?.its.clone()
     }
 
     #[test]
-    fn an_agent_is_asked_once_a_minute_and_sooner_if_that_failed() {
-        let (mut lists, of, given) = (Lists::default(), of(), skill("acme-skills:ship"));
-        assert!(!lists.is_fresh(of, &given, START));
-        lists.asks(of, &given, START);
-        lists.answers(of, &given, Some(skill("test")), START + 9);
-        assert!(lists.is_fresh(of, &given, START + 59_999));
-        assert!(!lists.is_fresh(of, &given, START + 60_000));
-        assert!(
-            !lists.is_fresh(of, &given, START - 1),
-            "the clock was set back"
-        );
+    fn a_device_is_asked_once_a_minute_and_sooner_if_that_failed() {
+        let (mut lists, of) = (Lists::default(), of());
+        assert!(!lists.is_fresh(of, START));
+        lists.asks(of, START);
+        lists.answers(of, Some(skill("test")), START + 9);
+        assert!(lists.is_fresh(of, START + 59_999));
+        assert!(!lists.is_fresh(of, START + 60_000));
+        assert!(!lists.is_fresh(of, START - 1), "the clock was set back");
         let again = START + 60_000;
-        lists.asks(of, &given, again);
-        assert_eq!(
-            its(&lists, of, &given),
-            Some(skill("test")),
-            "until it answers"
-        );
-        lists.answers(of, &given, None, again + 10);
-        assert_eq!(its(&lists, of, &given), None);
-        assert!(
-            lists.is_fresh(of, &given, again + 5_009),
-            "it only just failed"
-        );
-        assert!(
-            !lists.is_fresh(of, &given, again + 5_010),
-            "it may work now"
-        );
+        lists.asks(of, again);
+        assert_eq!(its(&lists, of), Some(skill("test")), "until it answers");
+        lists.answers(of, None, again + 10);
+        assert_eq!(its(&lists, of), None);
+        assert!(lists.is_fresh(of, again + 5_009), "it only just failed");
+        assert!(!lists.is_fresh(of, again + 5_010), "it may work now");
         let other = Of {
             thread: Some(ThreadId::made_at(1)),
             ..of
         };
-        lists.asks(other, &given, again + 11 * 60_000);
+        lists.asks(other, again + 11 * 60_000);
         assert_eq!(lists.0.len(), 1, "nobody asked for the other for long");
-    }
-
-    #[test]
-    fn what_you_picked_since_counts_at_once() {
-        let (mut lists, of) = (Lists::default(), of());
-        let (before, now) = (skill("a:ship"), skill("a:test"));
-        assert_ne!(of.key(&before), of.key(&now));
-        lists.asks(of, &before, START);
-        lists.asks(of, &now, START);
-        lists.answers(of, &before, Some(skill("ship")), START);
-        assert_eq!(its(&lists, of, &now), None);
-        lists.answers(of, &now, Some(skill("test")), START);
-        assert_eq!(its(&lists, of, &now), Some(skill("test")));
     }
 
     #[test]
@@ -443,7 +404,6 @@ mod tests {
             for (at, worker) in [of.worker, other.worker].into_iter().enumerate() {
                 let info = index.workers.entry(worker).or_default();
                 info.online = online[at];
-                info.agents.profiles.insert(of.profile);
                 if clones[at] {
                     info.projects.has.insert(of.project);
                 }

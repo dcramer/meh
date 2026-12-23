@@ -13,7 +13,7 @@ use super::{
     },
 };
 use crate::{
-    adapter::{ItsSkills, Reply, Work},
+    adapter::{Reply, Work},
     door,
     habitat::sandbox::Asked,
     home::Home,
@@ -484,8 +484,6 @@ impl Runners {
                 );
                 let remote = RemoteSession {
                     run_id: session.run_id.clone(),
-                    runner_id: runner.id.clone(),
-                    has_skills: session.has_skills,
                     conn: runner.conn.clone(),
                     runners: Arc::downgrade(self),
                 };
@@ -1387,8 +1385,6 @@ impl Runners {
 
 struct RemoteSession {
     run_id: RunId,
-    runner_id: String,
-    has_skills: bool,
     conn: Connection,
     runners: Weak<Runners>,
 }
@@ -1568,25 +1564,6 @@ impl Session for RemoteSession {
             }
         })
     }
-
-    fn skills(&self) -> Option<ItsSkills> {
-        if !self.has_skills {
-            return None;
-        }
-        let conn = self.conn.clone();
-        let req = RunnerRequest::SessionSkills {
-            run_id: self.run_id.clone(),
-        };
-        let _ = &self.runner_id;
-        Some(Box::pin(async move {
-            match conn.request::<RunnerRequest, RunnerReply>(&req).await {
-                Ok(RunnerReply::Skills { skills }) => Ok(skills),
-                Ok(RunnerReply::Error { message }) => Err(message),
-                Ok(_) => Err("unexpected runner reply".to_owned()),
-                Err(error) => Err(error),
-            }
-        }))
-    }
 }
 
 struct StartSessionGuard<'a>(&'a Runners);
@@ -1637,7 +1614,6 @@ impl Runtime for Arc<Runners> {
                     run_id,
                     session,
                     capabilities,
-                    has_skills,
                 }) => {
                     let (tx, rx) = mpsc::unbounded_channel();
                     self.registers(&runner.id, |state| {
@@ -1666,8 +1642,6 @@ impl Runtime for Arc<Runners> {
                     });
                     let remote = RemoteSession {
                         run_id: run_id.clone(),
-                        runner_id: runner.id.clone(),
-                        has_skills,
                         conn: runner.conn.clone(),
                         runners: Arc::downgrade(self),
                     };
@@ -2838,7 +2812,6 @@ mod tests {
             run_id: RunId::from("run"),
             session: "session".to_owned(),
             capabilities: Default::default(),
-            has_skills: false,
         };
         let runners = goes_before_its_answer_is_read(RunnerReply::StartSession(started));
         let spec = read(json!({"thread": thread, "harness": "claude_code",
@@ -3022,7 +2995,6 @@ mod tests {
                 program_match: None,
                 paid_with: None,
                 capabilities: super::super::Capabilities::default(),
-                has_skills: false,
                 in_turn,
                 ended,
                 pending_question: None,

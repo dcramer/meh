@@ -9,11 +9,7 @@ use meh_proto::{
     event::{EventKind, StepStatus, TurnEnd},
     profile::Harness,
 };
-use mehd::{
-    adapter::{Catalog, Looks},
-    tools::definitions::INSTRUCTIONS,
-    worker::Update,
-};
+use mehd::{adapter::Catalog, tools::definitions::INSTRUCTIONS, worker::Update};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, process::Command};
 
@@ -77,15 +73,6 @@ async fn try_with(plan: bool) {
     );
     let (agents, worker) = bench.start();
     let mut updates = worker.updates();
-    let looks = Looks {
-        profile: bench.profile,
-        folder: bench.site.path("repo"),
-        packs: vec![skills],
-    };
-    let skills = agents.skills(&looks).await.unwrap();
-    for name in [SKILL, "look"] {
-        assert!(skills.iter().any(|skill| skill.name == name), "{skills:?}");
-    }
     let thread = bench.thread(&worker, ASKS).await;
     let (end, usage) = ends_with(&mut updates).await;
     assert_eq!(end, TurnEnd::Finished);

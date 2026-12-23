@@ -6,7 +6,7 @@ mod translator;
 use self::session::Sidecar;
 use axum::http::Method;
 use meh_harness::{
-    Asks, Inspected, KeyCheck, LiveEnv, LiveHarness, LiveStart, Looks, Native, NotStarted, Package,
+    Asks, Inspected, KeyCheck, LiveEnv, LiveHarness, LiveStart, Native, NotStarted, Package,
     Probes as ProbesTrait, Reply, Setup, Shop, SignInSpec, SignOfASignIn, Source, StartSession,
     Work, folder_from, given_in,
     model_service::{GetsToItsModels, KeyIn, ModelService, Told},
@@ -20,7 +20,6 @@ use meh_proto::{
     extension::{Api, Provider},
     profile::{Account, Harness, Organization},
     quota::Reading,
-    skills::Skill,
 };
 use reqwest::Client;
 use serde_json::Value;
@@ -428,23 +427,6 @@ impl ProbesTrait for Probes {
             let about = whose_in(sign_in.home.as_deref());
             let account = account.map(|its| with_its_organization(its, &about));
             Ok((account, models))
-        })
-    }
-
-    fn skills<'a>(
-        &'a self,
-        shop: &'a dyn Shop,
-        sign_in: &'a SignInSpec,
-        looks: &'a Looks,
-    ) -> Reply<'a, Vec<Skill>> {
-        Box::pin(async move {
-            let lease = self.lease(shop).await?;
-            let claude = shop.ready(Harness::ClaudeCode)?;
-            let path = shop.path();
-            let asked = lease
-                .sidecar
-                .skills(&claude.path, sign_in, path.as_deref(), looks);
-            asked.await.map_err(|error| error.to_string())
         })
     }
 

@@ -109,7 +109,6 @@ struct SessionEntry {
     using_paths: Vec<PathBuf>,
     tools: Value,
     instructions: String,
-    has_skills: bool,
     agent: Arc<dyn LiveAgent>,
     state: Mutex<SessionState>,
     drained: Notify,
@@ -537,7 +536,6 @@ impl Engine {
                 )
                 .await
             }
-            RunnerRequest::SessionSkills { run_id } => self.session_skills(&run_id).await,
             RunnerRequest::Ack { run_id, seq } => {
                 self.ack(&run_id, seq);
                 RunnerReply::Ok
@@ -917,7 +915,6 @@ impl Engine {
                         program_match: entry.program_match.clone(),
                         paid_with: entry.paid_with.clone(),
                         capabilities: state.capabilities,
-                        has_skills: entry.has_skills,
                         in_turn: state.in_turn,
                         ended: state.ended,
                         pending_question: state.pending_question,
@@ -1293,7 +1290,6 @@ impl Engine {
             LiveStart::Started { agent, outputs } => {
                 let session_id = agent.session();
                 let capabilities = agent.capabilities();
-                let has_skills = agent.skills().is_some();
                 let entry = SessionEntry {
                     run_id: run_id.clone(),
                     thread,
@@ -1304,7 +1300,6 @@ impl Engine {
                     using_paths,
                     tools,
                     instructions,
-                    has_skills,
                     agent: Arc::from(agent),
                     state: Mutex::new(SessionState::of(session_id.clone(), capabilities)),
                     drained: Notify::new(),
@@ -1315,7 +1310,6 @@ impl Engine {
                     run_id,
                     session: session_id,
                     capabilities,
-                    has_skills,
                 })
             }
             LiveStart::NotSignedIn => RunnerReply::StartSession(StartOutcome::NotSignedIn),
@@ -1766,23 +1760,6 @@ impl Engine {
         RunnerReply::Ok
     }
 
-    async fn session_skills(&self, run_id: &str) -> RunnerReply {
-        let Some(entry) = self.sessions.lock().unwrap().get(run_id).cloned() else {
-            return RunnerReply::Error {
-                message: "that session isn't running".to_owned(),
-            };
-        };
-        let Some(skills) = entry.agent.skills() else {
-            return RunnerReply::Error {
-                message: "session has no skills".to_owned(),
-            };
-        };
-        match skills.await {
-            Ok(skills) => RunnerReply::Skills { skills },
-            Err(message) => RunnerReply::Error { message },
-        }
-    }
-
     fn ack(&self, run_id: &str, seq: u64) {
         let removed = {
             let mut sessions = self.sessions.lock().unwrap();
@@ -1987,9 +1964,6 @@ mod tests {
         fn move_to_background(&self) -> Reply<'_, bool> {
             meh_harness::moves_nothing_to_the_background()
         }
-        fn skills(&self) -> Option<meh_harness::ItsSkills> {
-            None
-        }
         fn may_begin_what_it_hasnt_read(&self) -> bool {
             false
         }
@@ -2034,7 +2008,6 @@ mod tests {
                 using_paths: vec![],
                 tools: Value::Null,
                 instructions: String::new(),
-                has_skills: false,
                 agent: Arc::new(agent),
                 state: Mutex::new(SessionState::of(
                     "session".into(),

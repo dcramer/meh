@@ -174,11 +174,6 @@ impl Serves {
                 let has_moved = self.agent.move_to_background().await.map_err(failed)?;
                 Ok(shown(wire::Moved { has_moved }))
             }
-            wire::SKILLS => {
-                let skills = self.agent.skills().expect("it said it has them");
-                let skills = skills.await.map_err(failed)?;
-                Ok(shown(wire::Skills { skills }))
-            }
             wire::STOP => {
                 let stopped = self.agent.interrupt().await;
                 stopped.map(|()| json!({})).map_err(failed)
@@ -377,7 +372,6 @@ pub async fn serve(native: Native, pipe: DuplexStream, mut ends: watch::Receiver
     let started = wire::Started {
         session: serves.agent.session(),
         can: serves.can(serves.agent.capabilities()),
-        has_skills: serves.agent.skills().is_some(),
         who: None,
     };
     answers(&first["id"], Ok(shown(started)));

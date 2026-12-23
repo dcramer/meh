@@ -5,7 +5,7 @@ use super::{
     who::is_who_pays,
 };
 use crate::{
-    adapter::{Asks, Inspected, Known, Looks, Reply, says_its_limits_as_it_works},
+    adapter::{Asks, Inspected, Known, Reply, says_its_limits_as_it_works},
     harness::{KeyCheck, Probes as ProbesTrait},
     internet::Internet,
     processes::Environment,
@@ -13,7 +13,7 @@ use crate::{
     search_path,
 };
 use meh_harness::Shop;
-use meh_proto::{profile::Harness, quota::Reading, skills::Skill};
+use meh_proto::{profile::Harness, quota::Reading};
 use reqwest::Client;
 use std::sync::Arc;
 
@@ -90,20 +90,6 @@ impl ProbesTrait for Probes {
             let inspected = inspects(&probing.probe, sign_in).await;
             probing.end().await;
             inspected
-        })
-    }
-
-    fn skills<'a>(
-        &'a self,
-        shop: &'a dyn Shop,
-        sign_in: &'a SignInSpec,
-        looks: &'a Looks,
-    ) -> Reply<'a, Vec<Skill>> {
-        Box::pin(async {
-            let probing = self.begins(shop, sign_in, Pays::Nothing).await?;
-            let skills = probing.probe.skills(&looks.folder, &looks.packs).await;
-            probing.end().await;
-            skills
         })
     }
 

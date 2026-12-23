@@ -5,8 +5,8 @@ use super::{
     translator::{CAPABILITIES, Translator},
 };
 use meh_harness::{
-    Asks, Capabilities, GivenBack, Host, ItsSkills, Known, LiveAgent, Looks, NotSent, NotStarted,
-    Output, Reply, SignInSpec, StartSession, new_uuid,
+    Asks, Capabilities, GivenBack, Host, ItsSkills, Known, LiveAgent, NotSent, NotStarted, Output,
+    Reply, SignInSpec, StartSession, new_uuid,
     notes::noted,
     now_ms,
     rpc::{self, Incoming, NOT_FOUND, Peer, RpcError},
@@ -39,7 +39,6 @@ use tokio::{
 };
 
 const NOT_RUNNING: i64 = -32001;
-const LISTS_SKILLS_WITHIN: Duration = Duration::from_secs(25);
 const GOES_ON_WITHIN: Duration = Duration::from_secs(3);
 
 type Routes = Arc<Mutex<HashMap<u64, Route>>>;
@@ -163,22 +162,6 @@ impl Sidecar {
             last_known,
         )
         .await
-    }
-
-    pub async fn skills(
-        &self,
-        claude: &Path,
-        sign_in: &SignInSpec,
-        path: Option<&str>,
-        looks: &Looks,
-    ) -> Result<Vec<Skill>, RpcError> {
-        let mut params = who_asks(claude, sign_in, path);
-        params["folder"] = json!(looks.folder);
-        params["skills"] = json!(looks.packs);
-        params["on_plan"] = json!(sign_in.on_plan);
-        params["within_ms"] = json!(LISTS_SKILLS_WITHIN.as_millis() as u64);
-        let reply = self.peer.request("skills_in", params).await?;
-        Ok(read_skills(&reply))
     }
 
     pub async fn start(
@@ -709,10 +692,6 @@ impl LiveAgent for Claude {
     fn may_begin_what_it_hasnt_read(&self) -> bool {
         let translator = self.translator.lock().unwrap();
         translator.may_begin_what_it_hasnt_read()
-    }
-
-    fn skills(&self) -> Option<ItsSkills> {
-        Some(self.its_skills())
     }
 
     fn interrupt(&self) -> Reply<'_, ()> {

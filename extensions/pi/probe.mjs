@@ -39,16 +39,6 @@ export class Probe {
     return { models };
   }
 
-  async skills({ folder, skills }) {
-    if (!skills.length) return { skills: [] };
-    const given = skills.flatMap((path) => ['--skill', path]);
-    const said = await this.#pi(['--mode', 'rpc', ...PLAIN, ...given], { cwd: folder, input: `${JSON.stringify({ id: 'skills', type: 'get_commands' })}\n` });
-    const reply = said.split('\n').filter(Boolean).map((line) => JSON.parse(line)).find(({ id }) => id === 'skills');
-    if (!reply?.success) throw new Error(reply?.error ?? "Pi didn't say which skills it has");
-    const found = reply.data.commands.filter(({ source }) => source === 'skill');
-    return { skills: found.map(({ name, description }) => ({ name: name.replace(/^skill:/, ''), about: description ?? '' })) };
-  }
-
   async ask({ text, choice }) {
     const thinks = choice.effort ? ['--thinking', choice.effort] : [];
     const said = await this.#pi(['--print', ...PLAIN, '--model', `meh/${choice.model}`, ...thinks], { cwd: tmpdir(), input: text });

@@ -42,12 +42,11 @@ use meh_proto::{
     known::Known,
     pr::{Check, CheckState, MergeMethod, Mergeable, Merging, PrDetail, Review, Verdict},
     profile::{Account, Harness, Model},
-    skills::Skill,
     thread::{Mark, Summary},
 };
 use meh_testing::soon;
 use mehd::{
-    adapter::{Catalog, Inspected, Launch, Looks, NotStarted, Prepared, Reply, Work},
+    adapter::{Catalog, Inspected, Launch, NotStarted, Prepared, Reply, Work},
     config::{Config, Role},
     desk::{At, Desk},
     gateway::{App, Apps, Elsewhere, Gateway, github::Places, http, updates},
@@ -246,7 +245,7 @@ impl Catalog for Echoes {
         self.agents.lock().unwrap().clone()
     }
     fn harness(&self, _: ProfileId) -> Option<Harness> {
-        self.agents().map(|_| Harness::Codex)
+        Some(Harness::Codex)
     }
     fn set_profile(&self, _: ProfileId, _: Harness, _: SignInSpec) {}
     fn inspect<'a>(&'a self, harness: Harness, sign_in: &'a SignInSpec) -> Reply<'a, Inspected> {
@@ -277,35 +276,6 @@ impl Catalog for Echoes {
             organization: None,
         });
         Box::pin(async { Ok((account, vec![model])) })
-    }
-    fn skills<'a>(&'a self, looks: &'a Looks) -> Reply<'a, Vec<Skill>> {
-        let own = looks.folder.join(".agents/skills");
-        let packs = looks.packs.iter().map(|pack| {
-            let plugin = std::fs::read(pack.join("plugin.json")).unwrap();
-            let plugin: serde_json::Value = serde_json::from_slice(&plugin).unwrap();
-            let from = format!("{}:", plugin["name"].as_str().unwrap());
-            (from, pack.join("skills"))
-        });
-        let own = (String::new(), own);
-        let folders = [own.clone(), own].into_iter().chain(packs);
-        let named = folders.flat_map(|(from, folder)| {
-            let found = std::fs::read_dir(folder).into_iter().flatten().flatten();
-            found.map(move |its| {
-                let sheet = std::fs::read_to_string(its.path().join("SKILL.md"));
-                let sheet = sheet.unwrap_or_default();
-                let mut lines = sheet.lines();
-                let about = lines.find_map(|line| line.strip_prefix("description: "));
-                let about = about.and_then(|about| serde_json::from_str(about).ok());
-                Skill {
-                    name: format!("{from}{}", its.file_name().into_string().unwrap()),
-                    about: about.unwrap_or_else(|| "Looks for what could go wrong. ".repeat(100)),
-                    ..Skill::default()
-                }
-            })
-        });
-        let mut named: Vec<_> = named.collect();
-        named.sort_by(|a, b| a.name.cmp(&b.name));
-        Box::pin(async { Ok(named) })
     }
     fn check_key<'a>(&'a self, _: Harness, key: &'a str) -> Reply<'a, ()> {
         let works = key.starts_with("sk-good");

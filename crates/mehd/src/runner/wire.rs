@@ -20,7 +20,6 @@ use meh_proto::{
     id::{QuestionId, ThreadId},
     profile::Harness,
     quota::Reading,
-    skills::Skill,
 };
 use meh_screens::host::Used;
 use serde::{Deserialize, Serialize};
@@ -72,8 +71,6 @@ pub enum StartOutcome {
         run_id: RunId,
         session: String,
         capabilities: Capabilities,
-        #[serde(default)]
-        has_skills: bool,
     },
     NotSignedIn,
     SessionGone,
@@ -270,8 +267,6 @@ pub struct SessionInventory {
     #[serde(default)]
     pub capabilities: Capabilities,
     #[serde(default)]
-    pub has_skills: bool,
-    #[serde(default)]
     pub in_turn: bool,
     #[serde(default)]
     pub ended: bool,
@@ -463,9 +458,6 @@ pub enum RunnerRequest {
         #[serde(default)]
         program_match: Option<ProgramMatch>,
     },
-    SessionSkills {
-        run_id: RunId,
-    },
     Ack {
         run_id: RunId,
         seq: u64,
@@ -584,9 +576,6 @@ pub enum RunnerReply {
     },
     Interrupt {
         outcome: InterruptOutcome,
-    },
-    Skills {
-        skills: Vec<Skill>,
     },
     ScriptStarted {
         script_id: ScriptId,
@@ -880,7 +869,6 @@ mod tests {
                     names_threads: true,
                     says_when_blocked: false,
                 },
-                has_skills: true,
             },
             StartOutcome::NotSignedIn,
             StartOutcome::SessionGone,
@@ -1246,12 +1234,6 @@ mod tests {
             },
         );
         assert_wire_json(
-            r#"{"op":"session_skills","run_id":"r1"}"#,
-            &RunnerRequest::SessionSkills {
-                run_id: "r1".to_owned(),
-            },
-        );
-        assert_wire_json(
             r#"{"op":"ack","run_id":"r1","seq":9}"#,
             &RunnerRequest::Ack {
                 run_id: "r1".to_owned(),
@@ -1494,7 +1476,7 @@ mod tests {
             &uses(Some([(thread, 3)].into())),
         );
         assert_wire_json(
-            r#"{"reply":"inventory","protocol_version":1,"runner_id":"r0","version":"1.2.0","started_at_ms":100,"pid":42,"using_paths":["/opt/claude"],"sessions":[{"run_id":"run1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","harness":"codex","session_id":"s1","program_version":"0.150.0","program_match":null,"capabilities":{"steer":true,"steers_at_once":false,"names_threads":false,"says_when_blocked":false},"has_skills":false,"in_turn":true,"ended":false,"pending_question":"01ARZ3NDEKTSV4RRFFQ69G5FAW","in_flight":["h1"],"sent":["h0"],"last_seq":5,"acked":3}],"scripts":[{"script_id":"sc1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","kind":"Setup","finished":{"Ok":null}}],"servers":[{"slot":"s1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","config_hash":"h","era":"e1","hello":{"serverInfo":{"name":"gh"}},"tools_changed":true,"is_closed":false,"has_screen":true}],"screens":[{"thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","open":{"at":2,"all":[]}}],"terminals":[{"id":"t1","end":12}],"succeeded_terminals":["t0"],"pending_calls":[{"call_id":"c1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","run_id":"run1","after_seq":5}]}"#,
+            r#"{"reply":"inventory","protocol_version":1,"runner_id":"r0","version":"1.2.0","started_at_ms":100,"pid":42,"using_paths":["/opt/claude"],"sessions":[{"run_id":"run1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","harness":"codex","session_id":"s1","program_version":"0.150.0","program_match":null,"capabilities":{"steer":true,"steers_at_once":false,"names_threads":false,"says_when_blocked":false},"in_turn":true,"ended":false,"pending_question":"01ARZ3NDEKTSV4RRFFQ69G5FAW","in_flight":["h1"],"sent":["h0"],"last_seq":5,"acked":3}],"scripts":[{"script_id":"sc1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","kind":"Setup","finished":{"Ok":null}}],"servers":[{"slot":"s1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","config_hash":"h","era":"e1","hello":{"serverInfo":{"name":"gh"}},"tools_changed":true,"is_closed":false,"has_screen":true}],"screens":[{"thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","open":{"at":2,"all":[]}}],"terminals":[{"id":"t1","end":12}],"succeeded_terminals":["t0"],"pending_calls":[{"call_id":"c1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","run_id":"run1","after_seq":5}]}"#,
             &RunnerReply::Inventory(Box::new(Inventory {
                 protocol_version: 1,
                 runner_id: "r0".to_owned(),
@@ -1516,7 +1498,6 @@ mod tests {
                         names_threads: false,
                         says_when_blocked: false,
                     },
-                    has_skills: false,
                     in_turn: true,
                     ended: false,
                     pending_question: Some(question),
@@ -1560,7 +1541,7 @@ mod tests {
             })),
         );
         assert_wire_json(
-            r#"{"reply":"start_session","Started":{"run_id":"run1","session":"s1","capabilities":{"steer":false,"steers_at_once":false,"names_threads":true,"says_when_blocked":false},"has_skills":true}}"#,
+            r#"{"reply":"start_session","Started":{"run_id":"run1","session":"s1","capabilities":{"steer":false,"steers_at_once":false,"names_threads":true,"says_when_blocked":false}}}"#,
             &RunnerReply::StartSession(StartOutcome::Started {
                 run_id: "run1".to_owned(),
                 session: "s1".to_owned(),
@@ -1570,7 +1551,6 @@ mod tests {
                     names_threads: true,
                     says_when_blocked: false,
                 },
-                has_skills: true,
             }),
         );
         assert_wire_json(

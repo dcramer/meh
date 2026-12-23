@@ -150,7 +150,6 @@ fn session(run: &str, thread: ThreadId) -> SessionInventory {
         program_match: None,
         paid_with: None,
         capabilities: super::super::Capabilities::default(),
-        has_skills: false,
         in_turn: false,
         ended: false,
         pending_question: None,

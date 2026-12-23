@@ -269,20 +269,6 @@ impl Desk {
         ready
     }
 
-    pub(super) fn names_of_stand_ins(
-        &self,
-        project: ProjectId,
-        thread: Option<ThreadId>,
-    ) -> BTreeSet<String> {
-        let on = self.skills_offered(project);
-        let mut names: BTreeSet<_> = on.iter().map(Offered::called).collect();
-        let began_with = self.0.skills.began_with.lock().unwrap();
-        if let Some(its) = thread.and_then(|thread| began_with.get(&thread)) {
-            names.extend(its.iter().map(|(called, _)| called.clone()));
-        }
-        names
-    }
-
     pub(super) fn begins_with_whats_on(&self, thread: ThreadId, project: ProjectId) {
         let on = self
             .skills_offered(project)

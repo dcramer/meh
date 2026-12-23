@@ -553,12 +553,6 @@ async fn skills(peer: &Peer, folder: &Path, personal: &Personal) -> Result<Vec<S
     Ok(skills.filter_map(read).collect())
 }
 
-pub async fn skills_in(peer: &Peer, folder: &Path, packs: &[PathBuf]) -> Result<Vec<Skill>> {
-    let personal = Personal::look(peer, folder).await?;
-    use_packs(peer, packs).await;
-    skills(peer, folder, &personal).await
-}
-
 const TURNS_AT_ONCE: u32 = 10;
 const NEVER_BEGAN: &str = "thread not loaded: ";
 
@@ -889,10 +883,6 @@ pub struct Codex {
 }
 
 impl LiveAgent for Codex {
-    fn skills(&self) -> Option<ItsSkills> {
-        Some(self.session.its_skills())
-    }
-
     fn session(&self) -> String {
         self.session.id().to_owned()
     }

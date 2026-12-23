@@ -360,17 +360,6 @@ test('it answers without a session, and knows what one has heard', { skip: !prog
   const { models } = await probe.asks('models', {});
   assert.deepEqual(models.map(({ id, efforts }) => [id, efforts]), [['acme/one', ['low', 'high']]]);
 
-  const skill = join(folder, 'skills/tidy');
-  mkdirSync(skill, { recursive: true });
-  writeFileSync(join(skill, 'SKILL.md'), '---\nname: tidy\ndescription: Tidies up\n---\nTidy.');
-  const { skills } = await probe.asks('skills', { folder: join(folder, 'work/project'), skills: [skill] });
-  assert.deepEqual(skills, [{ name: 'tidy', about: 'Tidies up' }]);
-
-  const keyless = new Adapter('probe');
-  await keyless.asks('open', { protocol: 1, program: its, keeps_in, provider: null });
-  assert.deepEqual(await keyless.asks('skills', { folder: join(folder, 'work/project'), skills: [skill] }), { skills });
-  await keyless.close();
-
   asked = [];
   const { text } = await probe.asks('ask', { text: 'name this', choice });
   assert.equal(text, 'heard 1');

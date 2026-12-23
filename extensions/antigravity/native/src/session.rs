@@ -3,8 +3,7 @@ use super::{
     translator::{CAPABILITIES, SIGN_IN_NEEDED, Translator},
 };
 use meh_harness::{
-    Capabilities, Cloud, ItsSkills, LiveAgent, NotSent, NotStarted, Output, Reply, SignInSpec,
-    models, now_ms,
+    Capabilities, Cloud, LiveAgent, NotSent, NotStarted, Output, Reply, SignInSpec, models, now_ms,
     process::Process,
     processes::{Environment, runs_something_besides},
     rpc::{self, INTERNAL, Incoming, NOT_FOUND, Peer, RpcError},
@@ -649,11 +648,6 @@ impl Antigravity {
 }
 
 impl LiveAgent for Antigravity {
-    fn skills(&self) -> Option<ItsSkills> {
-        let all = self.session.skills.clone();
-        Some(Box::pin(async { Ok(all) }))
-    }
-
     fn session(&self) -> String {
         self.session.id.clone()
     }

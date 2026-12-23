@@ -2,7 +2,6 @@ use super::protocol::{BackgroundSaid, Paused, Question, Used};
 use meh_proto::{
     event::{BackgroundTask, WakeUp},
     profile::Model,
-    skills::Skill,
 };
 
 const MOST_AT_ONCE: usize = 200;
@@ -41,10 +40,6 @@ fn at_most<T>(most: usize, what: &str, all: &[T]) -> Checked<()> {
         true => Ok(()),
         false => Err(format!("named too many {what}")),
     }
-}
-
-pub fn skills(all: Vec<Skill>) -> Checked<Vec<Skill>> {
-    at_most(MOST_LISTED, "skills", &all).map(|()| all)
 }
 
 pub fn models(all: Vec<Model>) -> Checked<Vec<Model>> {
@@ -160,7 +155,5 @@ mod tests {
             assert!(session(odd.to_owned()).is_err(), "{odd:?}");
         }
         assert!(wake_ups(vec![wake_up("w1"); MOST_AT_ONCE + 1]).is_err());
-        assert!(skills(vec![Skill::default(); MOST_LISTED]).is_ok());
-        assert!(skills(vec![Skill::default(); MOST_LISTED + 1]).is_err());
     }
 }

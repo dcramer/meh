@@ -6,12 +6,7 @@ use super::{
 };
 use meh_proto::{event::TurnEnd, profile::Harness};
 use mehd::{
-    adapter::{Catalog, Looks},
-    desk::skills::shared_skills,
-    harness::Described,
-    home::Home,
-    search_path::found_in,
-    worker::NewThread,
+    desk::skills::skills_for, harness::Described, search_path::found_in, worker::NewThread,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -162,16 +157,9 @@ async fn reads_only_what_every_device_has(
     set_up(site, &theirs);
     site.is_a_repository();
 
-    let (agents, worker) = bench.start();
+    let (_agents, worker) = bench.start();
     let mut updates = worker.updates();
-    let home = Home(site.path(""));
-    let shared = shared_skills(&home, harness, &repo).await;
-    let looks = Looks {
-        profile: bench.profile,
-        folder: repo.clone(),
-        packs: shared.into_iter().collect(),
-    };
-    let listed = agents.skills(&looks).await.unwrap();
+    let listed = skills_for(harness, &repo);
     let listed: Vec<_> = listed.iter().map(|skill| &*skill.name).collect();
     assert_eq!(listed, [OF_THE_REPOSITORY[1]], "{harness:?}, {runs_in:?}");
 

@@ -688,10 +688,6 @@ impl Agent {
 
     async fn answers_without_a_session(&self) {
         let place = Place::of(self).await;
-        let skill = place.folder.join("packs/tidy");
-        std::fs::create_dir_all(&skill).unwrap();
-        let about = "---\nname: tidy\ndescription: Tidies up\n---\nTidy.\n";
-        std::fs::write(skill.join("SKILL.md"), about).unwrap();
         let program = Program {
             path: place.agent.program.clone(),
             ..Program::default()
@@ -702,10 +698,6 @@ impl Agent {
         let models = probe.models().await.unwrap();
         let models: Vec<_> = models.iter().map(|it| it.id.as_str()).collect();
         assert_eq!(models, [MODEL]);
-        let skills = probe.skills(&place.folder.join("work"), &[skill]).await;
-        let skills = skills.unwrap();
-        assert_eq!(skills.len(), 1);
-        assert_eq!(skills[0].name, "tidy");
         let choice = Choice {
             model: MODEL.to_owned(),
             effort: None,

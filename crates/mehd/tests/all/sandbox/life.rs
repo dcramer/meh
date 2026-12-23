@@ -1,6 +1,7 @@
 use super::{Nobody, grounds, may_make_one};
-use meh_proto::id::ThreadId;
+use meh_proto::{id::ThreadId, profile::Harness};
 use mehd::{
+    desk::skills::skills_for,
     git::command,
     habitat::{
         Habitat, LivesIn, NewTree, NotTaken, OnUnsaved, Repo, Repos, Wants, Worktree,
@@ -63,8 +64,9 @@ fn a_life() -> Life {
     fs::create_dir_all(&repo).unwrap();
     git(&repo, &["init", "--quiet", "-b", "main"]);
     fs::write(repo.join("readme"), "hello\n").unwrap();
-    fs::write(repo.join(".gitignore"), ".env\n").unwrap();
-    fs::write(repo.join(".worktreeinclude"), ".env\n").unwrap();
+    let left_out = ".env\n.agents/skills/local/\n";
+    fs::write(repo.join(".gitignore"), left_out).unwrap();
+    fs::write(repo.join(".worktreeinclude"), left_out).unwrap();
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "--quiet", "-m", "First"]);
     git(&repo, &["remote", "add", "origin", ON_GITHUB]);
@@ -75,6 +77,9 @@ fn a_life() -> Life {
     let known = ["clone", "--quiet", "--bare", ".", store.to_str().unwrap()];
     git(&repo, &known);
     fs::write(repo.join(".env"), "PORT=1\n").unwrap();
+    let local = repo.join(".agents/skills/local");
+    fs::create_dir_all(&local).unwrap();
+    fs::write(local.join("SKILL.md"), "Only here.").unwrap();
 
     let thread = ThreadId::made_at(1);
     let room = Room::of(&home.rooms(), thread);
@@ -116,6 +121,15 @@ fn a_life() -> Life {
 }
 
 impl Life {
+    async fn lists_skills(&self) -> Vec<String> {
+        let laid_out = meh_testing::Folder::new();
+        let habitat: &dyn Habitat = &self.sandbox;
+        let its = habitat.for_agents().await.unwrap();
+        its.put_in(&laid_out.join("its")).unwrap();
+        let skills = skills_for(Harness::Codex, &laid_out.join("its"));
+        skills.into_iter().map(|skill| skill.name).collect()
+    }
+
     fn at(&self) -> PathBuf {
         self.sandbox.runs_in()
     }
@@ -188,6 +202,13 @@ async fn a_sandboxed_thread_works_rests_and_comes_back() {
     assert!(!its_copy.exists());
     fs::remove_dir_all(its.at().join("some")).unwrap();
 
+    let ship = its.at().join(".agents/skills/ship");
+    fs::create_dir_all(&ship).unwrap();
+    fs::write(ship.join("SKILL.md"), "Ship it.").unwrap();
+    symlink(&secret, ship.with_file_name("planted")).unwrap();
+    habitat.commit_all("Ship").await.unwrap();
+    assert_eq!(its.lists_skills().await, ["local", "ship"]);
+    let home = habitat.comes_back_at().await.unwrap();
     git(&its.repo, &["branch", "meh/other", &home]);
     habitat.hears_of("meh/other".to_owned()).await.unwrap();
     assert_eq!(git(&its.at(), &["rev-parse", "meh/other"]), {
@@ -202,6 +223,10 @@ async fn a_sandboxed_thread_works_rests_and_comes_back() {
     assert_eq!(habitat.last_worked_in_ms().await.unwrap(), worked_in);
     assert!(!habitat.is_untouched().await.unwrap());
     assert!(runtime.rooms_awake().is_empty(), "asking didn't wake it");
+    fs::write(its.repo.join(".worktreeinclude"), "").unwrap();
+    git(&its.repo, &["commit", "--quiet", "-am", "Copy nothing"]);
+    assert_eq!(its.lists_skills().await, ["local", "ship"]);
+    assert!(runtime.rooms_awake().is_empty(), "listing didn't wake it");
     assert!(!habitat.changes().await.unwrap().is_empty());
     assert_eq!(runtime.rooms_awake(), [its.sandbox.thread]);
 

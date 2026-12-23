@@ -49,7 +49,7 @@ put('node_modules/@anthropic-ai/claude-agent-sdk/sdk.js', `
       return options;
     },
     supportedModels: async () => [],
-    supportedCommands: async () => options.model === 'hangs' ? new Promise(() => {}) : [
+    supportedCommands: async () => [
       { name: 'init', description: '', builtin: true },
       { name: 'acme-skills:ship', description: JSON.stringify(options) },
     ],
@@ -339,36 +339,6 @@ test("the project's shared skills keep their names, as those of another folder",
   const { additionalDirectories, plugins } = await given({}, { skills: ['/skills/acme', shared] });
   assert.deepEqual(additionalDirectories, [shared]);
   assert.deepEqual(plugins.map(({ path }) => path), ['/skills/acme']);
-});
-
-test('looking for skills in a repository runs none of its hooks and is as careful with the account', async () => {
-  const { skills } = await asked(everyWay, 'skills_in', { as_it_is: true, on_plan: true, folder: '/work/api', skills: ['/skills/acme'], within_ms: 5000 });
-  assert.deepEqual(skills.map(({ name }) => name), ['acme-skills:ship'], "not Claude Code's own");
-  const { cwd, settings, plugins, strictMcpConfig } = JSON.parse(skills[0].about);
-  assert.equal(cwd, '/work/api');
-  assert.equal(settings.disableAllHooks, true);
-  assert.equal(settings.env.ANTHROPIC_BASE_URL, 'https://api.anthropic.com');
-  assert.deepEqual(plugins, [{ type: 'local', path: '/skills/acme', skipMcpDiscovery: true }]);
-  assert.equal(strictMcpConfig, true);
-});
-
-test('looking for skills runs no command a repository set up for signing in', async () => {
-  const { skills } = await asked({}, 'skills_in', { as_it_is: true, folder: '/work/api', within_ms: 5000 });
-  const { settings } = JSON.parse(skills[0].about);
-  for (const name of ['apiKeyHelper', 'proxyAuthHelper', 'awsAuthRefresh', 'awsCredentialExport', 'gcpAuthRefresh']) {
-    assert.equal(settings[name], '', name);
-  }
-});
-
-test('a Claude Code that never lists its skills is closed', async () => {
-  const sidecar = spawn(process.execPath, [join(folder, 'claude.mjs')], { stdio: 'pipe' });
-  const params = { claude_code, as_it_is: true, model: 'hangs', within_ms: 50 };
-  sidecar.stdin.write(JSON.stringify({ id: 1, method: 'skills_in', params }) + '\n');
-  const closed = once(sidecar.stderr, 'data');
-  const [line] = await once(createInterface({ input: sidecar.stdout }), 'line');
-  assert.match(JSON.parse(line).error.message, /took too long/);
-  assert.equal(String(await closed), 'closed');
-  sidecar.stdin.end();
 });
 
 const proxiesOf = ({ settings }) =>

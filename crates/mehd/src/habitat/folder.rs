@@ -108,7 +108,7 @@ impl Habitat for Folder {
     }
 
     fn for_agents(&self) -> Reply<'_, ForAgents> {
-        Box::pin(async { Ok(ForAgents::default()) })
+        Box::pin(async { Err(WorkerError::Agent("that folder isn't there now".to_owned())) })
     }
 
     fn name_branch(&self, _title: String) -> Reply<'_, Option<String>> {

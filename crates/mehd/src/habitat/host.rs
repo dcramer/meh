@@ -6,7 +6,7 @@ use super::{
 use crate::{
     git,
     passage::Passage,
-    repository::{self, ForAgents, Toward, for_agents, included},
+    repository::{self, ForAgents, Toward, for_agents, included, included_for_agents},
     search_path,
     store::Local,
     way::Way,
@@ -142,7 +142,8 @@ impl Habitat for Host {
                 return Ok(ForAgents::default());
             }
             let at = worktree::comes_back_at(repo, &host.tree)?;
-            for_agents(repo.to_owned(), &at, &[])
+            let copied = included_for_agents(repo, &host.tree.base)?;
+            for_agents(repo.to_owned(), &at, &copied)
         })
     }
 

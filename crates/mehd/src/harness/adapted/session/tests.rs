@@ -458,27 +458,17 @@ async fn it_is_only_asked_for_what_it_said_it_can() {
     let (session, _outputs, _adapter) = a_session().await;
     let plain = agent(session);
     assert_eq!(plain.move_to_background().await, Ok(false));
-    assert!(plain.skills().is_none());
     let can = json!({"moves_to_background": true});
-    let is = json!({"session": "s1", "can": can, "has_skills": true});
+    let is = json!({"session": "s1", "can": can});
     let (session, _outputs, mut adapter) = a_session_that(is).await;
     let able = agent(session);
-    let skill = json!({"name": "ship"});
     let its = async {
         let asked = adapter.is_asked().await;
         assert_eq!(asked["method"], "move_to_background");
         adapter.answers(&asked, json!({"has_moved": true})).await;
-        let asked = adapter.is_asked().await;
-        assert_eq!(asked["method"], "skills");
-        adapter.answers(&asked, json!({"skills": [skill]})).await;
     };
-    let asks = async {
-        let moved = able.move_to_background().await;
-        (moved, able.skills().unwrap().await)
-    };
-    let ((moved, skills), ()) = tokio::join!(asks, its);
+    let (moved, ()) = tokio::join!(able.move_to_background(), its);
     assert_eq!(moved, Ok(true));
-    assert_eq!(skills.unwrap().len(), 1);
 }
 
 #[test]

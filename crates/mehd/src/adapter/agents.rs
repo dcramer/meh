@@ -1,5 +1,5 @@
 use super::{
-    Asks, Catalog, Command, Inspected, Known, Launch, Looks, NotStarted, Prepared, Reply,
+    Asks, Catalog, Command, Inspected, Known, Launch, NotStarted, Prepared, Reply,
     sessions::{self, Search},
     title,
 };
@@ -21,7 +21,6 @@ use meh_proto::{
     id::{ProfileId, ThreadId},
     profile::Harness,
     quota::Reading,
-    skills::Skill,
 };
 use reqwest::StatusCode;
 use std::{
@@ -216,13 +215,6 @@ impl Agents {
         looked.await.map_err(|error| error.to_string())
     }
 
-    async fn list_skills(&self, looks: &Looks) -> Result<Vec<Skill>, String> {
-        let (harness, sign_in) = self.profile(looks.profile)?;
-        self.shop.programs.need(harness).await?;
-        let probe = self.probes.of(harness);
-        probe.skills(&self.shop, &sign_in, looks).await
-    }
-
     async fn prepare_launch(&self, launch: Launch) -> Result<Prepared, NotStarted> {
         let apart = self.signs_in_apart(launch.thread, launch.profile)?;
         if apart.is_none() && self.waits_for_a_sign_in(launch.profile).is_some() {
@@ -378,10 +370,6 @@ impl Catalog for Agents {
 
     fn about_skills(&self, thread: ThreadId, said: &[Block]) -> Option<String> {
         self.setup.about_skills(thread, said)
-    }
-
-    fn skills<'a>(&'a self, looks: &'a Looks) -> Reply<'a, Vec<Skill>> {
-        Box::pin(self.list_skills(looks))
     }
 
     fn set_profile(&self, id: ProfileId, harness: Harness, sign_in: SignInSpec) {

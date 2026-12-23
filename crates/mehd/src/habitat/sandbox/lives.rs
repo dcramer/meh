@@ -14,7 +14,7 @@ use crate::{
     },
     passage::Passage,
     private::remove,
-    repository::{self, ForAgents, Toward, for_agents, included},
+    repository::{self, ForAgents, Toward, for_agents, included, included_for_agents},
     runner::{NoAnswer, Runtime},
     way::Way,
     worker::WorkerError,
@@ -387,10 +387,17 @@ impl Habitat for Sandbox {
     }
 
     fn for_agents(&self) -> Reply<'_, ForAgents> {
-        Box::pin(self.in_repo(|repo, its| {
-            let at = worktree::comes_back_at(repo, &its.tree)?;
-            for_agents(repo.to_owned(), &at, &[])
-        }))
+        Box::pin(async move {
+            if self.answers_at_once() {
+                self.comes_home().await?;
+            }
+            self.in_repo(|repo, its| {
+                let at = worktree::comes_back_at(repo, &its.tree)?;
+                let copied = included_for_agents(repo, &its.tree.base)?;
+                for_agents(repo.to_owned(), &at, &copied)
+            })
+            .await
+        })
     }
 
     fn name_branch(&self, title: String) -> Reply<'_, Option<String>> {

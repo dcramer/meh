@@ -295,19 +295,9 @@ function connectionOfThePerson(params) {
   };
 }
 
-const RUNS_NOTHING = {
-  disableAllHooks: true,
-  apiKeyHelper: '',
-  customHeadersHelper: '',
-  proxyAuthHelper: '',
-  awsAuthRefresh: '',
-  awsCredentialExport: '',
-  gcpAuthRefresh: '',
-};
-
 function settingsOver(params) {
   const claudeMdExcludes = instructionsOutside(params);
-  const own = { ...keptFromThePerson(params), claudeMdExcludes, ...(params.runs_nothing && RUNS_NOTHING) };
+  const own = { ...keptFromThePerson(params), claudeMdExcludes };
   if (!keepsToOneAccount(params)) return own;
   return { ...own, apiKeyHelper: '', env: { ...paying(params), ...connectionOfThePerson(params) } };
 }
@@ -541,18 +531,6 @@ async function choose(session, { model, effort }) {
   }
 }
 
-async function within(ms, work) {
-  let timer;
-  const tooLong = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error('Claude Code took too long to list its skills')), ms);
-  });
-  try {
-    return await Promise.race([work, tooLong]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 async function itsSkills(claude) {
   const all = await claude.supportedCommands();
   const skills = all.filter(({ builtin }) => !builtin);
@@ -645,10 +623,6 @@ const methods = {
 
   async skills({ run }) {
     return itsSkills(find(run).claude);
-  },
-
-  async skills_in(params) {
-    return inspect({ ...params, runs_nothing: true }, (claude) => within(params.within_ms, itsSkills(claude)));
   },
 
   async inspect(params) {

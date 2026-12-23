@@ -3,7 +3,7 @@ use crate::{
     adapter::skills::{BY_ITSELF, IN_A_PLUGIN},
     desk::Desk,
     packs::sum_of,
-    repository::{included_for_agents, uncommitted_skills},
+    repository::{included_in_a_new_one, uncommitted_skills},
     words::say,
 };
 use meh_proto::id::ProjectId;
@@ -34,7 +34,7 @@ impl Desk {
             return Ok(None);
         };
         let look = meh_telemetry::blocking(move || {
-            uncommitted_skills(&repo, &included_for_agents(&repo)?)
+            uncommitted_skills(&repo, &included_in_a_new_one(&repo)?)
         });
         let found = tokio::time::timeout(NEWEST_WITHIN, look).await;
         let found = found.map_err(|_| "looking for them took too long")?;

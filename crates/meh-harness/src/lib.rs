@@ -205,12 +205,6 @@ pub type Inspected = (Option<Account>, Vec<Model>);
 
 pub type Work<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
-pub struct Looks {
-    pub profile: ProfileId,
-    pub folder: PathBuf,
-    pub packs: Vec<PathBuf>,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AlsoTakes {
     ChatGptPlan,
@@ -352,12 +346,6 @@ pub struct SignOfASignIn {
 
 pub trait Probes: Send + Sync {
     fn inspect<'a>(&'a self, shop: &'a dyn Shop, sign_in: &'a SignInSpec) -> Reply<'a, Inspected>;
-    fn skills<'a>(
-        &'a self,
-        shop: &'a dyn Shop,
-        sign_in: &'a SignInSpec,
-        looks: &'a Looks,
-    ) -> Reply<'a, Vec<Skill>>;
     fn answer_once<'a>(
         &'a self,
         shop: &'a dyn Shop,
@@ -402,7 +390,6 @@ pub trait LiveAgent: Send + Sync {
     fn close(&self) -> Reply<'_, ()>;
     fn stop_task<'a>(&'a self, task: &'a str) -> Reply<'a, ()>;
     fn answer<'a>(&'a self, question: QuestionId, answer: &'a str) -> Reply<'a, (), NotSent>;
-    fn skills(&self) -> Option<ItsSkills>;
     fn may_begin_what_it_hasnt_read(&self) -> bool;
     fn can_rest(&self) -> bool;
 }

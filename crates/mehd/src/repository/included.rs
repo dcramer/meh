@@ -14,8 +14,12 @@ pub fn included(repo: &Path, commit: &str) -> Result<Vec<String>> {
     listed(repo, commit, |_| true)
 }
 
-pub fn included_for_agents(repo: &Path) -> Result<Vec<String>> {
-    let its = |start: String| listed(repo, &start, |file| is_for_agents(file.as_bytes()));
+pub fn included_for_agents(repo: &Path, commit: &str) -> Result<Vec<String>> {
+    listed(repo, commit, |file| is_for_agents(file.as_bytes()))
+}
+
+pub fn included_in_a_new_one(repo: &Path) -> Result<Vec<String>> {
+    let its = |start: String| included_for_agents(repo, &start);
     would_start_at(repo).map_or_else(|| Ok(vec![]), its)
 }
 
@@ -116,10 +120,10 @@ mod tests {
         assert!(includes_any(&own, &start()));
         let files = included(&own, &start()).unwrap();
         assert_eq!(files, [".env", "app/.env.local", "config/keys/dev.pem"]);
-        assert!(included_for_agents(&own).unwrap().is_empty());
+        assert!(included_in_a_new_one(&own).unwrap().is_empty());
         create_dir_all(own.join("config/keys/.agents")).unwrap();
         write(own.join("config/keys/.agents/key.md"), "").unwrap();
-        let for_agents = included_for_agents(&own).unwrap();
+        let for_agents = included_in_a_new_one(&own).unwrap();
         assert_eq!(for_agents, ["config/keys/.agents/key.md"]);
 
         let tree = repo.thread("Fix it");

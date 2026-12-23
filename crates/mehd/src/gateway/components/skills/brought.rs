@@ -78,13 +78,7 @@ impl Brought {
     }
 }
 
-pub(super) fn learn(
-    step: &mut Step,
-    by: By,
-    device: DeviceId,
-    found: &[Skill],
-    given: &[Skill],
-) -> Result<()> {
+pub(super) fn learn(step: &mut Step, by: By, device: DeviceId, found: &[Skill]) -> Result<()> {
     let settings = step.settings();
     let is_there = settings.projects.contains_key(&by.project)
         && settings.profiles.contains_key(&by.profile)
@@ -92,8 +86,7 @@ pub(super) fn learn(
     if !is_there {
         return Ok(());
     }
-    let is_given = |skill: &&Skill| given.iter().any(|its| its.name == skill.name);
-    let brought = found.iter().filter(|its| !is_given(its)).cloned();
+    let brought = found.iter().cloned();
     let (only_there, everywhere) = brought.partition(|its: &Skill| its.is_only_here);
     put(step, Of { by, only_on: None }, Some(everywhere))?;
     let only_on = Some(device);

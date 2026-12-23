@@ -9,7 +9,7 @@ use crate::{
     runner::{PlanSpec, ProgramMatch, SignInSpec, StartSession},
 };
 pub use meh_harness::{
-    Asks, Inspected, ItsSkills, Known, Looks, NotStarted, Output, Reply, Work, new_uuid, retrying,
+    Asks, Inspected, Known, NotStarted, Output, Reply, Work, new_uuid, retrying,
     runs_nothing_in_the_background, says_its_limits_as_it_works, sessions, skills, terms,
 };
 use meh_link::release::Version;
@@ -19,7 +19,6 @@ use meh_proto::{
     id::{ProfileId, ThreadId},
     profile::Harness,
     quota::Reading,
-    skills::Skill,
     tally::Tally,
 };
 use std::{
@@ -80,9 +79,6 @@ pub trait Catalog: Send + Sync {
     fn expect_sign_in(&self, _: ProfileId, _: Harness, _: SignInSpec) {}
     fn forget_keys(&self, _: &BTreeSet<ProfileId>) {}
     fn inspect<'a>(&'a self, harness: Harness, sign_in: &'a SignInSpec) -> Reply<'a, Inspected>;
-    fn skills<'a>(&'a self, _: &'a Looks) -> Reply<'a, Vec<Skill>> {
-        Box::pin(async { Ok(vec![]) })
-    }
     fn check_key<'a>(&'a self, _: Harness, _: &'a str) -> Reply<'a, ()> {
         Box::pin(async { Ok(()) })
     }

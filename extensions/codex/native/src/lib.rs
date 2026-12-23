@@ -5,9 +5,9 @@ mod translator;
 
 use axum::http::Method;
 use meh_harness::{
-    AlsoTakes, Asks, Inspected, KeyCheck, LiveEnv, LiveHarness, LiveStart, Looks, Native,
-    NotStarted, Package, Probes as ProbesTrait, ProgramSpec, Reply, Setup, Shop, SignInSpec,
-    SignOfASignIn, Source, StartSession, folder_from, given_in,
+    AlsoTakes, Asks, Inspected, KeyCheck, LiveEnv, LiveHarness, LiveStart, Native, NotStarted,
+    Package, Probes as ProbesTrait, ProgramSpec, Reply, Setup, Shop, SignInSpec, SignOfASignIn,
+    Source, StartSession, folder_from, given_in,
     model_service::{GetsToItsModels, KeyIn, ModelService, ToTell, Told},
     process::{Process, pipes},
     processes::Environment,
@@ -20,7 +20,6 @@ use meh_proto::{
     extension::{Api, Provider},
     profile::{Account, Harness},
     quota::Reading,
-    skills::Skill,
 };
 use plan::{Token, Whose};
 use reqwest::Client;
@@ -344,22 +343,6 @@ impl ProbesTrait for Probes {
                 session::initialize(&peer, sign_in.api_key.as_deref()).await?;
                 let account = session::account(&peer, sign_in).await?;
                 Ok::<_, SessionError>((account, session::models(&peer).await?))
-            };
-            read.await.map_err(|error| error.to_string())
-        })
-    }
-
-    fn skills<'a>(
-        &'a self,
-        shop: &'a dyn Shop,
-        sign_in: &'a SignInSpec,
-        looks: &'a Looks,
-    ) -> Reply<'a, Vec<Skill>> {
-        Box::pin(async move {
-            let (_process, peer, _incoming) = spare(shop, sign_in, true).await?;
-            let read = async {
-                session::initialize(&peer, sign_in.api_key.as_deref()).await?;
-                session::skills_in(&peer, &looks.folder, &looks.packs).await
             };
             read.await.map_err(|error| error.to_string())
         })

@@ -4,10 +4,11 @@ use crate::{
     harness::on_device,
     scratch::Scratch,
 };
+use meh_link::build::sum_of;
 use meh_proto::profile::Harness;
 use std::{
     ffi::OsString,
-    fs::{File, create_dir_all, read, write},
+    fs::{File, create_dir_all, write},
     path::{Path, PathBuf},
 };
 
@@ -125,9 +126,8 @@ impl ForAgents {
     pub fn whats_in_it(&self) -> Result<Vec<u8>> {
         let mut all = self.listed.clone();
         for file in &self.copied {
-            let content = read(self.repo.join(file))?;
-            all.extend(format!("{file}\0{}\0", content.len()).as_bytes());
-            all.extend(content);
+            let sum = sum_of(&self.repo.join(file))?;
+            all.extend(format!("{file}\0{sum}\0").as_bytes());
         }
         Ok(all)
     }

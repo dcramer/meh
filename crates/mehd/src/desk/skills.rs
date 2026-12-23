@@ -4,19 +4,17 @@ pub mod offered;
 mod served;
 mod uncommitted;
 
-pub use crate::repository::shared_skills;
+pub use crate::repository::{guide::skills_for, shared_skills};
 
 use self::{offered::OfRepository, uncommitted::UNCOMMITTED};
 use super::{Desk, last_used};
 use crate::{
-    adapter::Looks,
+    adapter::skills::in_packs,
     git::GitError,
-    habitat::LivesIn,
-    harness::on_device,
     home::Home,
     log_error,
     packs::{about::shortened, is_a_name, is_a_sum, sum_of},
-    repository::{self, ForAgents, Toward, for_agents, included_for_agents},
+    repository::{self, ForAgents, Toward, for_agents, included_for_agents, included_in_a_new_one},
     words::say,
 };
 use meh_link::{api::for_worker, shared::State};
@@ -35,7 +33,6 @@ use std::{
 };
 
 const NEWEST_WITHIN: Duration = Duration::from_secs(5);
-const LIST: Duration = Duration::from_secs(30);
 const KEEP_UNUSED: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 pub const KNOWN: &str = "skills";
 
@@ -158,20 +155,6 @@ impl Skills {
     }
 }
 
-fn is_only_here(copied: Vec<String>) -> impl Fn(&Skill) -> bool {
-    let copied = copied.into_iter().filter_map(|file| {
-        let skill = Path::new(&file)
-            .parent()
-            .filter(|_| file.ends_with("/SKILL.md"))?;
-        Some(skill.file_name()?.to_str()?.to_owned())
-    });
-    let copied: BTreeSet<_> = copied.collect();
-    move |skill| match skill.name.split_once(':') {
-        Some((UNCOMMITTED, _)) => true,
-        _ => skill.is_only_here || copied.contains(&skill.name),
-    }
-}
-
 impl Desk {
     fn know_skills(&self, change: impl FnOnce(&mut Known)) {
         let mut known = self.0.skills.known.lock().unwrap();
@@ -251,7 +234,7 @@ impl Desk {
         let Ok(Some(repo)) = self.known_checkout(project).map(|it| it.filter(|_| !skips)) else {
             return vec![];
         };
-        let look = meh_telemetry::blocking(move || included_for_agents(&repo));
+        let look = meh_telemetry::blocking(move || included_in_a_new_one(&repo));
         let found = tokio::time::timeout(NEWEST_WITHIN, look).await;
         found
             .ok()
@@ -280,7 +263,7 @@ impl Desk {
         let _ = tokio::time::timeout(NEWEST_WITHIN, fetch).await;
         self.lay_out_for_agents(move || match repository::would_start_at(&repo) {
             Some(start) => {
-                let copied = included_for_agents(&repo)?;
+                let copied = included_for_agents(&repo, &start)?;
                 for_agents(repo, &start, &copied)
             }
             None => Ok(ForAgents::default()),
@@ -310,12 +293,14 @@ impl Desk {
     async fn its_folder(&self, of: &for_worker::Skills) -> Result<PathBuf, String> {
         let its = |thread| {
             let local = self.0.worker.local(thread).ok()?;
-            let is_on_the_host = matches!(local.lives_in, LivesIn::Host | LivesIn::Folder);
-            is_on_the_host.then(|| self.0.worker.habitat_of(thread, &local))
+            Some(self.0.worker.habitat_of(thread, &local))
         };
         match of.thread.and_then(its) {
-            Some(habitat) if habitat.is_there() => habitat.opened().map_err(say),
             Some(habitat) => {
+                let opened = habitat.is_there().then(|| habitat.opened().ok());
+                if let Some(folder) = opened.flatten() {
+                    return Ok(folder);
+                }
                 let its = habitat.for_agents().await.map_err(say)?;
                 self.lay_out_for_agents(|| Ok(its)).await
             }
@@ -323,50 +308,42 @@ impl Desk {
         }
     }
 
-    async fn ask_a_new_agent(&self, of: for_worker::Skills) -> Result<Vec<Skill>, String> {
-        let agent = self.0.catalog.harness(of.profile);
-        if let Some(agent) = agent.filter(|agent| on_device(*agent).waits_for_its_first_use()) {
-            self.used_agent(agent);
-        }
-        let (folder, mut packs) = tokio::join!(self.its_folder(&of), self.packs(of.project));
-        let folder = folder?;
-        if let Some(agent) = agent {
-            packs.extend(shared_skills(self.home(), agent, &folder).await);
-        }
-        let looks = Looks {
-            profile: of.profile,
-            folder,
-            packs,
-        };
-        self.0.catalog.skills(&looks).await
-    }
-
     pub(super) async fn list_skills(&self, of: for_worker::Skills) -> Result<Vec<Skill>, String> {
-        let is_only_here = is_only_here(self.copied(of.project).await);
-        let stand_ins = self.names_of_stand_ins(of.project, of.thread);
-        let list = async {
-            let its_agents = match of.thread {
-                Some(thread) => self.0.worker.skills(thread).await,
-                None => None,
-            };
-            match its_agents {
-                Some(skills) => skills.await,
-                None => self.ask_a_new_agent(of).await,
-            }
-        };
-        let listed = tokio::time::timeout(LIST, list).await;
-        let listed = listed.map_err(|_| "the agent took too long to list its skills")??;
-        let mut names = BTreeSet::new();
-        let first = listed
-            .into_iter()
-            .filter(|its| !stand_ins.contains(&its.name))
-            .filter(|its| names.insert(its.name.clone()));
-        let short = first.map(|its| Skill {
-            about: shortened(&its.about),
-            is_only_here: is_only_here(&its),
-            name: its.name,
+        let agent = self.state().profiles.get(&of.profile).map(|it| it.harness);
+        let agent = agent.ok_or("this device doesn't know that profile yet")?;
+        let (copied, folder, uncommitted) = tokio::join!(
+            self.copied(of.project),
+            self.its_folder(&of),
+            self.uncommitted(of.project)
+        );
+        let folder = folder?;
+        if !folder.is_dir() {
+            return Err("that project's folder isn't there now".to_owned());
+        }
+        let uncommitted = uncommitted.unwrap_or_else(|error| {
+            tracing::warn!("exception.message" = %error, "couldn't list what isn't committed");
+            None
         });
-        Ok(short.collect())
+        let look = move || {
+            let inside = std::fs::canonicalize(&folder).unwrap_or_default();
+            let copied: BTreeSet<_> = copied.iter().map(|file| inside.join(file)).collect();
+            let committed = skills_for(agent, &folder).into_iter().map(|its| Skill {
+                is_only_here: copied.contains(&its.leads_to),
+                name: its.name,
+                about: its.about,
+            });
+            let not_committed = in_packs(uncommitted.as_slice()).into_iter();
+            let not_committed = not_committed.map(|its| Skill {
+                is_only_here: true,
+                ..its
+            });
+            let mut all: Vec<_> = committed.chain(not_committed).collect();
+            for its in &mut all {
+                its.about = shortened(&its.about);
+            }
+            all
+        };
+        meh_telemetry::blocking(look).await.map_err(say)
     }
 }
 

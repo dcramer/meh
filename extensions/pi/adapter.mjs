@@ -7,7 +7,7 @@ const NO_METHOD = -32601;
 const INTERNAL = -32603;
 const FOR = {
   session: { it: Session, answers: ['start', 'say', 'steer', 'give_back', 'stop', 'stop_task', 'answer'] },
-  probe: { it: Probe, answers: ['open', 'models', 'skills', 'ask', 'what_it_heard', 'files'] },
+  probe: { it: Probe, answers: ['open', 'models', 'ask', 'what_it_heard', 'files'] },
 };
 
 const { it: It, answers } = FOR[process.env.MEH_FOR];

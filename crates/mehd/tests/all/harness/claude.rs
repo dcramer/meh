@@ -11,11 +11,7 @@ use meh_proto::{
     profile::Harness,
 };
 use meh_testing::soon;
-use mehd::{
-    adapter::{Catalog, Looks},
-    runner::SignInSpec,
-    tools::definitions::INSTRUCTIONS,
-};
+use mehd::{runner::SignInSpec, tools::definitions::INSTRUCTIONS};
 use serde_json::{Value, json};
 use std::{
     os::unix::fs::PermissionsExt, path::PathBuf, process::Command, sync::Arc, time::Duration,
@@ -180,26 +176,8 @@ async fn run(way: Way, given: Given, network: Network) -> (Vec<Asked>, Vec<Asked
         as_it_is: matches!(way, Way::SetUpThere(_)),
         ..bench.sign_in
     };
-    let (agents, worker) = bench.start();
+    let (_agents, worker) = bench.start();
     let mut updates = worker.updates();
-    let looks = Looks {
-        profile: bench.profile,
-        folder: repo.clone(),
-        packs: vec![skills],
-    };
-    let skills = agents.skills(&looks).await.unwrap();
-    let has = |name: &str, about: &str| {
-        let mut its = skills.iter().filter(|skill| skill.name == name);
-        its.any(|skill| skill.about == about)
-    };
-    assert!(has(SKILL, "Ships it") && has("look", "Looks"), "{skills:?}");
-    let is_its_own = skills.iter().any(|skill| skill.name == "init");
-    assert!(!is_its_own, "{skills:?}");
-    for name in ran {
-        let ran = repo.join(format!("{name}-ran")).exists();
-        assert!(!ran, "looking for skills ran {name}");
-    }
-
     let thread = bench.thread(&worker, "Fix the token refresh race").await;
     assert_eq!(ends(&mut updates).await, TurnEnd::Finished);
     while worker.summary(thread).unwrap().title != "Token refresh race" {
@@ -216,8 +194,6 @@ async fn run(way: Way, given: Given, network: Network) -> (Vec<Asked>, Vec<Asked
         name: None,
         size: None,
     };
-    let its_own = worker.skills(thread).await.unwrap().await.unwrap();
-    assert!(its_own.iter().any(|its| its.name == SKILL), "{its_own:?}");
     worker
         .set_context(
             thread,

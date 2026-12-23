@@ -20,7 +20,7 @@ pub use meh_screens::host::Used;
 pub use wire::*;
 
 use crate::{
-    adapter::{ItsSkills, Reply, Work},
+    adapter::{Reply, Work},
     commands::{AskToRun, Run},
     habitat::sandbox::Asked,
     ports::takes_connections,
@@ -139,9 +139,6 @@ pub trait Session: Send + Sync {
         stop_all: bool,
         program_match: Option<ProgramMatch>,
     ) -> Reply<'_, ()>;
-    fn skills(&self) -> Option<ItsSkills> {
-        None
-    }
 }
 
 pub struct StartedSession {

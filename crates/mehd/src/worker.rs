@@ -10,7 +10,7 @@ pub use crate::habitat::OnUnsaved;
 pub use actor::cut_off::was_at_work;
 
 use crate::{
-    adapter::{Catalog, ItsSkills},
+    adapter::Catalog,
     aside::Aside,
     files::Files,
     git::GitError,
@@ -332,7 +332,6 @@ enum Command {
         seq: u64,
         done: oneshot::Sender<()>,
     },
-    Skills(oneshot::Sender<Option<ItsSkills>>),
     Pin(bool),
     Read(u64),
     Unread(Option<String>),
@@ -1658,12 +1657,6 @@ impl Worker {
         tool_call: Option<SavedToolCall>,
     ) -> Result<()> {
         self.ask(thread, Command::Record { kind, tool_call }).await
-    }
-
-    pub async fn skills(&self, thread: ThreadId) -> Option<ItsSkills> {
-        let (reply, answer) = oneshot::channel();
-        self.ask(thread, Command::Skills(reply)).await.ok()?;
-        answer.await.ok()?
     }
 
     pub async fn forget_notes(&self, is_gone: impl Fn(&str) -> bool) -> Result<()> {

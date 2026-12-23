@@ -5,16 +5,15 @@ mod translator;
 
 use meh_harness::{
     Accounts as AccountsTrait, AlsoTakes, Asks, Inspected, KeyCheck, Known, LiveEnv, LiveHarness,
-    LiveStart, Looks, Native, NotStarted, OnDevice as OnDeviceTrait, Probes as ProbesTrait, Reply,
-    Shop, SignInSpec, SignOfASignIn, Source, StartSession,
+    LiveStart, Native, NotStarted, OnDevice as OnDeviceTrait, Probes as ProbesTrait, Reply, Shop,
+    SignInSpec, SignOfASignIn, Source, StartSession,
     process::{Process, pipes},
     processes::Environment,
     rpc::{self, Peer, RpcError},
     sessions::{self, Files, Search, starts_with},
-    skills::in_packs,
 };
 use meh_link::release::Version;
-use meh_proto::{profile::Harness, quota::Reading, skills::Skill};
+use meh_proto::{profile::Harness, quota::Reading};
 use reqwest::Client;
 use session::{Antigravity, Made, Meh, Options, Session, SessionError};
 use std::{
@@ -187,15 +186,6 @@ impl ProbesTrait for Probes {
             spare.leaves_nothing().await;
             found
         })
-    }
-
-    fn skills<'a>(
-        &'a self,
-        _: &'a dyn Shop,
-        _: &'a SignInSpec,
-        looks: &'a Looks,
-    ) -> Reply<'a, Vec<Skill>> {
-        Box::pin(async { Ok(in_packs(&looks.packs)) })
     }
 
     fn answer_once<'a>(

@@ -31,7 +31,6 @@ use meh_proto::{
     },
     extension::Notes,
     profile::Harness,
-    skills::Skill,
     thread::{Doing, Mark},
 };
 use meh_testing::passes;
@@ -526,14 +525,6 @@ impl RunnerSession for FakeSession {
             self.0.lock().unwrap().ended.push(self.run_id.clone());
             Ok(())
         })
-    }
-    fn skills(&self) -> Option<ItsSkills> {
-        let ship = Skill {
-            name: "ship".into(),
-            about: String::new(),
-            ..Skill::default()
-        };
-        Some(Box::pin(async { Ok(vec![ship]) }))
     }
     fn stop_task<'a>(&'a self, task: &'a str) -> Reply<'a, ()> {
         self.hear("stop_task", &[Block::text(task)]);
@@ -2486,18 +2477,6 @@ async fn an_agent_is_told_what_was_counted_in_its_session_so_far() {
         [0, 100, 107, 107, 0],
         "a new session begins at zero"
     );
-}
-
-#[tokio::test]
-async fn only_an_agent_thats_running_says_which_skills_it_has() {
-    let mut bench = Bench::new();
-    let thread = bench.thread("one").await;
-    bench.started().await;
-    let its = bench.worker.skills(thread).await.unwrap().await.unwrap();
-    assert_eq!(its[0].name, "ship");
-    bench.finish().await;
-    bench.restart();
-    assert!(bench.worker.skills(thread).await.is_none());
 }
 
 #[tokio::test]

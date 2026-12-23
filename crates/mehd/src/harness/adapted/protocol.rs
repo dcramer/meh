@@ -4,7 +4,6 @@ use meh_proto::{
     event::{BackgroundTask, Blocked, FileChange, PlanItem, StepKind, StepStatus, Usage, WakeUp},
     extension::{Api, OfferedModel},
     profile::{Model, Organization},
-    skills::Skill,
     tally::Tally,
 };
 use serde::{Deserialize, Deserializer, Serialize};
@@ -24,7 +23,6 @@ pub const BETWEEN_STEPS: &str = "between_steps";
 
 pub const OPEN: &str = "open";
 pub const MODELS: &str = "models";
-pub const SKILLS: &str = "skills";
 pub const ASK: &str = "ask";
 pub const WHAT_IT_HEARD: &str = "what_it_heard";
 pub const FILES: &str = "files";
@@ -169,8 +167,6 @@ pub struct Started {
     pub session: String,
     #[serde(default)]
     pub can: Can,
-    #[serde(default)]
-    pub has_skills: bool,
     #[serde(default)]
     pub who: Option<Who>,
 }
@@ -366,17 +362,6 @@ pub struct Open {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Models {
     pub models: Vec<Model>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LookForSkills {
-    pub folder: PathBuf,
-    pub skills: Vec<PathBuf>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Skills {
-    pub skills: Vec<Skill>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

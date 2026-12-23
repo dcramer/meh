@@ -3,20 +3,19 @@ use super::{
     for_agents::{agents_folders, is_instructions},
 };
 use crate::{
+    adapter::skills::{BY_ITSELF, InAProject, called, in_a_project, leads_inside},
+    harness::on_device,
     mcp::shortened,
-    packs::{
-        NOT_TEXT,
-        about::{about, whole},
-        as_shown, as_text, stays_inside,
-    },
+    packs::{NOT_TEXT, about::whole, as_shown, as_text, stays_inside},
 };
 use meh_link::api::{
     connector_skills::{FileToReview, SkillToReview},
     guide::{GuideSkill, Instructions},
 };
+use meh_proto::profile::Harness;
 use std::{
-    collections::{BTreeMap, BTreeSet},
-    fs::{File, canonicalize, read_dir},
+    collections::BTreeSet,
+    fs::{File, read_dir},
     io::Read as _,
     path::{Path, PathBuf},
 };
@@ -24,7 +23,6 @@ use std::{
 const SKILLS: &str = "skills";
 const MOST_LOOKED_AT: usize = 5_000;
 const MOST_INSTRUCTIONS: usize = 50;
-const MOST_SKILLS: usize = 500;
 const MOST_FILES: usize = 500;
 const MOST_HEADINGS: usize = 12;
 const LONGEST_HEADING: usize = 60;
@@ -83,28 +81,26 @@ fn is_in_a_skill(folder: &Path, path: &str) -> bool {
 }
 
 fn skills(folder: &Path) -> Vec<GuideSkill> {
-    let mut found = BTreeMap::new();
-    for of in agents_folders() {
-        let within = format!("{of}/{SKILLS}");
-        let Some(entries) = place(folder, &within).and_then(|it| read_dir(it).ok()) else {
-            continue;
-        };
-        for entry in entries.flatten().take(MOST_LOOKED_AT) {
-            let Ok(name) = entry.file_name().into_string() else {
-                continue;
-            };
-            let path = format!("{within}/{name}");
-            if found.contains_key(&name) || found.len() == MOST_SKILLS {
-                continue;
-            }
-            if let Ok(sheet) = text(folder, &format!("{path}/{SKILL}")) {
-                let about = about(&sheet).description;
-                let its = GuideSkill { path, name, about };
-                found.insert(its.name.clone(), its);
-            }
-        }
-    }
-    found.into_values().collect()
+    let places: Vec<_> = agents_folders()
+        .map(|of| format!("{of}/{SKILLS}"))
+        .collect();
+    let all = in_a_project(folder, places.iter().map(String::as_str));
+    all.into_iter()
+        .map(
+            |InAProject {
+                 path, name, about, ..
+             }| GuideSkill { path, name, about },
+        )
+        .collect()
+}
+
+pub fn skills_for(agent: Harness, folder: &Path) -> Vec<InAProject> {
+    let agent = on_device(agent);
+    let of_its_own = agent.folder_in_a_project();
+    let of_its_own = of_its_own.map(|of| format!("{of}/{SKILLS}"));
+    let places = [agent.skills_in_a_project()].into_iter();
+    let places = places.chain(of_its_own.as_deref()).chain([BY_ITSELF]);
+    in_a_project(folder, places)
 }
 
 pub fn part(folder: &Path, sum: String, path: &str) -> Result<SkillToReview, String> {
@@ -130,9 +126,10 @@ pub fn part(folder: &Path, sum: String, path: &str) -> Result<SkillToReview, Str
         path,
         ..FileToReview::default()
     });
+    let its = whole(&sheet);
     Ok(SkillToReview {
-        name,
-        about: whole(&sheet).description,
+        name: called(&name, &its).unwrap_or(name),
+        about: its.description,
         sum,
         files: files.collect(),
         sheet: as_shown(&sheet),
@@ -157,11 +154,7 @@ fn a_skill(path: &str) -> Result<&str, String> {
 }
 
 fn place(folder: &Path, path: &str) -> Option<PathBuf> {
-    let place = stays_inside(path).then(|| canonicalize(folder.join(path)))?;
-    let place = place.ok()?;
-    place
-        .starts_with(canonicalize(folder).ok()?)
-        .then_some(place)
+    stays_inside(path).then(|| leads_inside(folder, path))?
 }
 
 fn text(folder: &Path, path: &str) -> Result<String, String> {
@@ -279,6 +272,25 @@ mod tests {
             about: "Ships it.".to_owned(),
         };
         assert_eq!(guide.skills, [ship]);
+    }
+
+    #[test]
+    fn an_agent_has_the_shared_ones_and_those_in_its_own_folder() {
+        let folder = a_repository();
+        std::fs::remove_file(folder.join(".claude/skills")).unwrap();
+        for of in [".claude", ".codex"] {
+            let sheet = format!("---\ndescription: In {of}.\n---\n");
+            put(&folder, &format!("{of}/skills/look/SKILL.md"), &sheet);
+        }
+        let has = |agent| {
+            let all = skills_for(agent, &folder).into_iter();
+            all.map(|its| format!("{}: {}", its.name, its.about))
+                .collect::<Vec<_>>()
+        };
+        let ship = "ship: Ships it.";
+        assert_eq!(has(Harness::ClaudeCode), ["look: In .claude.", ship]);
+        assert_eq!(has(Harness::Codex), ["look: In .codex.", ship]);
+        assert_eq!(has(Harness::Antigravity), [ship]);
     }
 
     #[test]

@@ -12,7 +12,7 @@ use crate::{
     rpc::{self, Incoming, Peer, RpcError},
     runner::{AdapterSpec, Capabilities, GivenBack, NotSent, SignInSpec},
 };
-use meh_harness::{ItsSkills, moves_nothing_to_the_background, shown, shows_itself};
+use meh_harness::{moves_nothing_to_the_background, shown, shows_itself};
 use meh_proto::{
     content::Block,
     event::{EventKind, Live, ModelChoice, Response, Step, StepStatus, TurnEnd},
@@ -374,7 +374,6 @@ pub type MayGoOn = Box<dyn Fn() -> Work<()> + Send + Sync>;
 pub struct Session {
     peer: Peer,
     state: Arc<Mutex<State>>,
-    has_skills: bool,
     paid: Paid,
 }
 
@@ -407,12 +406,7 @@ impl Session {
             may_go_on,
         );
         tokio::spawn(listens);
-        let its = Self {
-            peer,
-            state,
-            has_skills: started.has_skills,
-            paid,
-        };
+        let its = Self { peer, state, paid };
         Ok((its, receiver))
     }
 
@@ -557,19 +551,6 @@ impl LiveAgent for Adapted {
             let its: wire::Moved =
                 serde_json::from_value(answer).map_err(|error| error.to_string())?;
             Ok(its.has_moved)
-        })
-    }
-
-    fn skills(&self) -> Option<ItsSkills> {
-        let peer = self.session.peer.clone();
-        self.session.has_skills.then(|| -> ItsSkills {
-            Box::pin(async move {
-                let answer = peer.request(wire::SKILLS, json!({})).await;
-                let answer = answer.map_err(|error| error.to_string())?;
-                let its: wire::Skills =
-                    serde_json::from_value(answer).map_err(|error| error.to_string())?;
-                checks::skills(its.skills)
-            })
         })
     }
 

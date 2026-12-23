@@ -537,12 +537,12 @@ fn what_a_project_brings_is_known_after_a_restart_until_its_gone() {
     let [laptop, gpu] = [2, 3].map(|at| Worker::joins(&bench.gateway, at).id);
     let learns = |gateway: &Gateway, device, own: &[&str]| {
         let mut core = gateway.core();
-        let mut found = vec![skill("look"), skill("acme:ship")];
+        let mut found = vec![skill("look")];
         found.extend(own.iter().map(|its| meh_proto::skills::Skill {
             is_only_here: true,
             ..skill(its)
         }));
-        let learn = |step: &mut Step| brought::learn(step, by, device, &found, &found[1..2]);
+        let learn = |step: &mut Step| brought::learn(step, by, device, &found);
         core.save(While::ItsTheGateway, Keep::Soon, learn).unwrap();
     };
     let known = |gateway: &Gateway, device, given: &[&str]| {
