@@ -178,7 +178,7 @@ private fun Drawer(gateway: Gateway, choosing: Choosing, trail: Trail) {
             Spacer(Modifier.fillMaxHeight().width(16.dp).then(drag))
         }
         if (trail.panel != null) {
-            Sheet({ trail.panel = null }, large = true, handle = false) {
+            Sheet({ trail.panel = null }, large = true, handle = false, hasPages = true) {
                 Box(Modifier.fillMaxWidth().fillMaxHeight(0.94f)) { SidePanel(gateway, trail, false) }
             }
         }
