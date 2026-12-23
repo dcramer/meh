@@ -137,7 +137,7 @@ impl Spare {
         let (stdout, stdin) = pipes(&mut process)?;
         let (peer, _incoming) = rpc::connect(stdout, stdin, Some(terms::RULES));
         Ok(Self {
-            process: Some(Process::new(process)),
+            process: Some(Process::of(&program, process)),
             peer,
             settings: sign_in.folder(&OnDevice),
             session: Made::new(),
@@ -299,9 +299,25 @@ impl LiveHarness for Live {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_harness::one_program::OneProgram;
     use tokio::{io::duplex, process::Command};
 
     const SESSION: &str = "ec33ebf9-0cba-4100-8142-c61503f6c587";
+
+    #[tokio::test]
+    async fn its_program_is_in_use_for_as_long_as_its_asked() {
+        let folder = meh_testing::Folder::new();
+        meh_testing::pretend(&folder, "antigravity", "exec sleep 60");
+        let shop = OneProgram::at(folder.join("antigravity"));
+        let sign_in = SignInSpec {
+            home: Some(folder.join("account")),
+            ..SignInSpec::default()
+        };
+        let mut spare = Spare::start(&shop, &sign_in).unwrap();
+        assert!(shop.is_in_use());
+        spare.leaves_nothing().await;
+        assert!(!shop.is_in_use());
+    }
 
     #[tokio::test]
     async fn a_session_nobody_asked_for_is_gone_even_when_the_answer_never_came() {

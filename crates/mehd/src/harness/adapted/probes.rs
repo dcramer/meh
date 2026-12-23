@@ -29,7 +29,7 @@ impl Probes {
         let program = shop.ready(of)?;
         let environment: Environment = search_path::now().await.into_iter().collect();
         let internet = Internet::usual();
-        Probing::begin(&adapter, provider, &program.path, internet, &environment).await
+        Probing::begin(&adapter, provider, program, internet, &environment).await
     }
 }
 

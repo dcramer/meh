@@ -1,7 +1,11 @@
+use crate::Program;
 use rustix::process::{
     Pid, Signal, WaitId, WaitIdOptions, kill_process_group, test_kill_process_group, waitid,
 };
-use std::{sync::Mutex, time::Duration};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tokio::{
     process::{Child, ChildStdin, ChildStdout},
     sync::watch,
@@ -18,6 +22,7 @@ struct Group {
     first: Child,
     id: Pid,
     _is_there: Option<IsThere>,
+    _in_use: Option<Arc<()>>,
 }
 
 #[derive(Clone, Default)]
@@ -48,19 +53,24 @@ impl Drop for IsThere {
 
 impl Process {
     pub fn new(leads_a_group: Child) -> Self {
-        Self::counted(leads_a_group, None)
+        Self::counted(leads_a_group, None, None)
+    }
+
+    pub fn of(program: &Program, leads_a_group: Child) -> Self {
+        Self::counted(leads_a_group, None, Some(program.in_use.clone()))
     }
 
     pub fn one_of(programs: &Programs, leads_a_group: Child) -> Self {
-        Self::counted(leads_a_group, Some(programs.one_more()))
+        Self::counted(leads_a_group, Some(programs.one_more()), None)
     }
 
-    fn counted(first: Child, is_there: Option<IsThere>) -> Self {
+    fn counted(first: Child, is_there: Option<IsThere>, in_use: Option<Arc<()>>) -> Self {
         let id = first.id().and_then(|id| Pid::from_raw(id.cast_signed()));
         Self(Mutex::new(id.map(|id| Group {
             first,
             id,
             _is_there: is_there,
+            _in_use: in_use,
         })))
     }
 

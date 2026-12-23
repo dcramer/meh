@@ -299,10 +299,10 @@ async fn service_settings(
 
 async fn spare(shop: &dyn Shop, sign_in: &SignInSpec, checking: bool) -> Result<Spare, String> {
     let here = std::env::temp_dir();
-    let codex = shop.ready(Harness::Codex)?;
+    let program = shop.ready(Harness::Codex)?;
     let codex = ProgramSpec {
-        path: codex.path,
-        version: codex.version,
+        path: program.path.clone(),
+        version: program.version,
     };
     let path = shop.path();
     let door = shop.door();
@@ -326,7 +326,7 @@ async fn spare(shop: &dyn Shop, sign_in: &SignInSpec, checking: bool) -> Result<
     .map_err(|e| format!("couldn't start Codex: {e}"))?;
     let (stdout, stdin) = pipes(&mut process)?;
     let (peer, incoming) = rpc::connect(stdout, stdin, Some(terms::RULES));
-    Ok((Process::new(process), peer, incoming))
+    Ok((Process::of(&program, process), peer, incoming))
 }
 
 pub struct Probes;
@@ -506,8 +506,19 @@ impl LiveHarness for Live {
 
 #[cfg(test)]
 mod tests {
-    use super::{has_another_way_in, settings_file};
-    use std::path::Path;
+    use super::*;
+    use meh_harness::one_program::OneProgram;
+
+    #[tokio::test]
+    async fn its_program_is_in_use_for_as_long_as_its_asked() {
+        let folder = meh_testing::Folder::new();
+        meh_testing::pretend(&folder, "codex", "exec sleep 60");
+        let shop = OneProgram::at(folder.join("codex"));
+        let spare = spare(&shop, &SignInSpec::default(), true).await.unwrap();
+        assert!(shop.is_in_use());
+        spare.0.end().await;
+        assert!(!shop.is_in_use());
+    }
 
     #[test]
     fn its_settings_are_where_its_variable_says() {

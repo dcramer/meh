@@ -15,6 +15,7 @@ use crate::{
     runner::{AdapterSpec, ProviderSpec, StartSession},
 };
 use door::Door;
+use meh_harness::Program;
 pub use on_device::OnDevice;
 use probe::Probe;
 pub use probes::Probes;
@@ -162,13 +163,14 @@ pub struct Probing {
     pub probe: Probe,
     process: Process,
     _door: Option<Door>,
+    _program: Program,
 }
 
 impl Probing {
     pub async fn begin(
         adapter: &AdapterSpec,
         provider: Option<&ProviderSpec>,
-        program: &Path,
+        program: Program,
         internet: Internet,
         environment: &Environment,
     ) -> Result<Self, String> {
@@ -176,7 +178,7 @@ impl Probing {
         let its = runs(adapter, provider, internet, "probe", &folder, environment).await?;
         let open = Open {
             protocol: VERSION,
-            program: program.to_owned(),
+            program: program.path.clone(),
             keeps_in: adapter.keeps_in.clone(),
             provider: its.provider,
         };
@@ -185,6 +187,7 @@ impl Probing {
             probe,
             process: its.process,
             _door: its.door,
+            _program: program,
         })
     }
 

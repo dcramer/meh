@@ -9,6 +9,7 @@ use axum::{
     routing::post,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
+use meh_harness::Program;
 use meh_link::{
     listen::encrypt,
     release::Version,
@@ -385,18 +386,20 @@ impl<'a> Place<'a> {
     }
 
     async fn probes(&self) -> Probing {
+        let program = Program {
+            path: self.agent.program.clone(),
+            ..Program::default()
+        };
+        self.probes_with(program).await
+    }
+
+    async fn probes_with(&self, program: Program) -> Probing {
         let trusting = tls::internet().tls_danger_accept_invalid_certs(true);
         let internet = Internet::pretend(self.internet, trusting);
         let path = std::env::var("PATH").unwrap();
         let environment = BTreeMap::from([("PATH".to_owned(), path)]);
         let (adapter, provider) = (self.adapter(), Self::provider());
-        let probing = Probing::begin(
-            &adapter,
-            Some(&provider),
-            &self.agent.program,
-            internet,
-            &environment,
-        );
+        let probing = Probing::begin(&adapter, Some(&provider), program, internet, &environment);
         probing.await.unwrap()
     }
 
@@ -688,7 +691,12 @@ impl Agent {
         std::fs::create_dir_all(&skill).unwrap();
         let about = "---\nname: tidy\ndescription: Tidies up\n---\nTidy.\n";
         std::fs::write(skill.join("SKILL.md"), about).unwrap();
-        let probing = place.probes().await;
+        let program = Program {
+            path: place.agent.program.clone(),
+            ..Program::default()
+        };
+        let in_use = Arc::downgrade(&program.in_use);
+        let probing = place.probes_with(program).await;
         let probe = &probing.probe;
         let models = probe.models().await.unwrap();
         let models: Vec<_> = models.iter().map(|it| it.id.as_str()).collect();
@@ -724,7 +732,9 @@ impl Agent {
         let files = probe.files(&talks.id).await.unwrap();
         assert!(!files.records.is_empty());
         assert!(files.records.iter().all(|path| path.exists()));
+        assert!(in_use.upgrade().is_some());
         probing.end().await;
+        assert!(in_use.upgrade().is_none());
     }
 
     async fn passes(&self) {

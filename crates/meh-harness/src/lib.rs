@@ -3,6 +3,8 @@ pub mod models;
 pub mod notes;
 #[cfg(feature = "test")]
 pub mod odd;
+#[cfg(feature = "test")]
+pub mod one_program;
 pub mod patience;
 pub mod process;
 pub mod processes;
