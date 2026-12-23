@@ -36,6 +36,8 @@ const MOST_PICTURES: u32 = 4;
 const MOST_SAID: usize = 20;
 const LONGEST_SAID: usize = 300;
 const ERRORS: &str = "errors";
+const SOCKET: &str = "SingletonSocket";
+const COOKIE: &str = "SingletonCookie";
 const STOPPED: &str = "Chrome stopped before the page was drawn";
 const OPTIONS: [&str; 13] = [
     "--headless",
@@ -92,13 +94,13 @@ impl Page {
 
     async fn draw_with(&self, program: &Path, within: Duration) -> problem::Result<Drawn> {
         let _turn = DRAWING.acquire().await.map_err(say)?;
-        let scratch = Scratch::new().map_err(say)?;
-        let errors = File::create(scratch.join(ERRORS)).map_err(say)?;
+        let profile = Profile(Scratch::new().map_err(say)?);
+        let errors = File::create(profile.0.join(ERRORS)).map_err(say)?;
         let mut child = Command::new("sh")
             .args(["-c", WITH_ITS_PIPES])
             .arg(program)
             .args(OPTIONS)
-            .arg(format!("--user-data-dir={}", scratch.display()))
+            .arg(format!("--user-data-dir={}", profile.0.display()))
             .arg("about:blank")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -128,7 +130,7 @@ impl Page {
             Ok(Err(why)) => why,
             Err(_) => late(within, chrome.started_in, chrome.waits_for),
         };
-        Err(match last_words(&scratch) {
+        Err(match last_words(&profile.0) {
             Some(said) => format!("{why}. The last error Chrome wrote: {said}").into(),
             None => why.into(),
         })
@@ -183,6 +185,21 @@ fn last_words(scratch: &Path) -> Option<String> {
     let said = String::from_utf8_lossy(&said);
     let last = said.lines().rfind(|line| !line.trim().is_empty())?;
     Some(last.chars().take(LONGEST_SAID).collect())
+}
+
+struct Profile(Scratch);
+
+impl Drop for Profile {
+    fn drop(&mut self) {
+        let socket = std::fs::read_link(self.0.join(SOCKET));
+        let Some(beside) = socket.as_deref().ok().and_then(Path::parent) else {
+            return;
+        };
+        for name in [SOCKET, COOKIE] {
+            let _ = std::fs::remove_file(beside.join(name));
+        }
+        let _ = std::fs::remove_dir(beside);
+    }
 }
 
 struct Chrome {
@@ -496,6 +513,21 @@ mod tests {
             .err()
             .unwrap();
         assert_eq!(why.to_string(), "Chrome didn't start within 0 s");
+    }
+
+    #[test]
+    fn what_chrome_keeps_beside_its_profile_goes_with_it() {
+        let folder = meh_testing::Folder::new();
+        let beside = folder.join("com.google.Chrome.LoNfM5");
+        std::fs::create_dir(&beside).unwrap();
+        let profile = Profile(Scratch::within(&folder).unwrap());
+        for name in [SOCKET, COOKIE] {
+            std::fs::write(beside.join(name), "").unwrap();
+            std::os::unix::fs::symlink(beside.join(name), profile.0.join(name)).unwrap();
+        }
+        let at = profile.0.to_path_buf();
+        drop(profile);
+        assert!(!at.exists() && !beside.exists());
     }
 
     #[test]
