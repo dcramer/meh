@@ -13,32 +13,44 @@ an agent a repeatable workflow, such as how your team reviews or ships code.
 
 ### Your project
 
-Put shared project skills in `.agents/skills`—every agent reads them (including Claude Code, alongside `.claude/skills` for Claude
-and `.codex/skills` for Codex). No approval is needed, and changes apply to new threads right away; uncommitted skills in your
-local checkout are also offered to new threads on that device as `uncommitted:<name>`.
+Put shared project skills in `.agents/skills`. Every agent reads that folder, including Claude Code (alongside `.claude/skills`
+for Claude and `.codex/skills` for Codex). No approval is needed, and changes apply to new threads right away. Uncommitted skills
+in your local checkout are also offered to new threads on that device as `uncommitted:<name>`.
 
-meh ignores personal skill folders such as `~/.claude/skills` because your other workers don't have them (except for accounts
-[configured outside meh](/docs/profiles/#kinds-of-account) such as Bedrock, which run in their normal home directories).
+meh ignores personal skill folders such as `~/.claude/skills` because your other workers don't have them. Accounts
+[configured outside meh](/docs/profiles/#kinds-of-account), such as Bedrock, are the exception and keep using their normal home
+directories.
 
 ### A GitHub repository
 
-Add a repository under **Settings > Skills**, then turn on individual skills—or turn on **All** to include new ones as they appear.
-Skills start off until you approve them. If you have push access to the repository and automatic updates are on (with GitHub signed
-in), changes update automatically. Otherwise, updates wait for you to click **Update**—including new skills added to a repository
-you can't push to, even when **All** is turned on. The gateway checks repositories every **5 minutes** while an app is open and
-GitHub is signed in, or hourly otherwise.
+Add a repository in **Settings > Skills**. Public repositories need no GitHub sign-in to add them or get new versions. Private
+repositories require a [GitHub sign-in](/docs/pull-requests/#signing-in).
 
 ### A connector
 
-Add a [connector](/docs/mcp/), then enable the skills it offers under **Settings > Skills**. Connector skills start off until you
-turn them on, and updates always wait for **Update**. Connector skills whose files can change dynamically at any time cannot be
-enabled.
+Add a [connector](/docs/mcp/), then manage its skills in **Settings > Skills**. A connector skill whose files can change at any
+time can't be turned on.
+
+### Turning skills on and approving updates
+
+Repositories and connectors work the same way. Every skill is off until you turn it on in **Settings > Skills**. When a skill's
+author publishes a new version, it waits for **Review** in **Settings > Skills**. The approved version stays on until you click
+**Update**.
 
 :::caution[A skill's scripts run without asking]
-Read a skill before enabling it—and be cautious with untrusted repositories, since project skills in `.agents/skills` require no
-approval. Outside a [sandbox](/docs/sandbox/), scripts inside a skill run without asking and have your full OS user permissions on
-that worker.
+Read a skill before turning it on, and be cautious with untrusted repositories, since project skills in `.agents/skills` need no
+approval. Outside a [sandbox](/docs/sandbox/), a skill's scripts run without asking and have your full permissions on that worker.
 :::
+
+Each repository's and connector's page in **Settings > Skills** has the switch **Approve new versions automatically**, marked
+**Unsafe**. It's off by default for every source, including a repository you can push to. With it on, new versions of skills you've
+turned on go live without anyone reading them, so new instructions and scripts reach agents that run with your permissions.
+
+The menu above a source's list of skills has **All**, which turns on its skills and covers skills added later. With **All** alone,
+a skill added later still waits for a review; together with **Approve new versions automatically**, it goes live by itself. Turning
+one skill off ends **All** and leaves the other skills on.
+
+A phone can review a skill and turn it on or off. Only the desktop app has **All** and **Approve new versions automatically**.
 
 ## Asking for a skill by name
 
@@ -116,13 +128,17 @@ not be asked again).
 
 ## When a skill changes or is turned off
 
-When a repository or connector publishes a new version, your previously approved version stays active across devices until it
-updates—either automatically (for a GitHub repo you can push to, with [GitHub signed in](/docs/pull-requests/#signing-in) and
-automatic updates on) or when you click **Update** under **Settings > Skills**.
+The gateway checks repositories every hour, or every 5 minutes while an app is open and GitHub is signed in. Click **Check for
+updates** in **Settings > Skills** to check right away. New versions follow the
+[approval rules above](#turning-skills-on-and-approving-updates). The general **Update automatically** setting under **Settings >
+Devices** doesn't apply to skills.
 
-Agents can no longer load a skill if you turn it off, if its connector stops offering it, or if you
-[sign out](/docs/mcp/#its-page) of a connector that requires authentication. Any thread that already loaded the skill keeps its
-copy on disk.
+If a skill's author deletes it, your approved version stays on until you turn it off, and **Settings > Skills** says the author
+removed it.
+
+Agents can no longer load a skill if you turn it off, remove its source, or sign out of what it needs: a
+[connector](/docs/mcp/#signing-out-or-removing) that requires sign-in, or GitHub for a private repository. Signing back in with the
+same account brings the skill back. Any thread that already loaded a skill keeps its copy on disk.
 
 ## What a skill may still need
 

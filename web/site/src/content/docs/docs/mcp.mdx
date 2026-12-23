@@ -83,8 +83,8 @@ Opening a connector in **Settings > Connectors** shows:
 
 **Sign out** keeps the connector configured and asks the service to revoke its access. If the service doesn't confirm revocation,
 meh warns *"Its access at &lt;place&gt; may still be live"* so you can revoke it directly on that service. While signed out,
-agents receive only whatever unauthenticated tools or skills the service exposes publicly; any skills you previously approved
-return automatically when you sign back in.
+agents receive only the unauthenticated tools and approved public skills the service exposes; any approved skills that need
+sign-in return automatically when you sign back in with the same account.
 
 Removing a connector blocks further calls to it immediately and deletes its stored key or sign-in from your gateway (without
 modifying any local Claude Code, Codex, or `.mcp.json` files). Note that a running agent keeps the old tool names in its context
