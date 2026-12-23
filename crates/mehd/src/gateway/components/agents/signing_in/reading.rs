@@ -3,16 +3,16 @@ use meh_proto::profile::{Ends, Site};
 fn owns(site: &Site, link: &str) -> bool {
     let rest = link.strip_prefix("https://").unwrap_or_default();
     let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    site.hosts.contains(&host)
+    site.hosts.iter().any(|its| its == host)
 }
 
 pub(super) fn read(site: &Site, shown: &str) -> Option<(String, Option<String>)> {
     let links = shown.match_indices("https://");
     let mut links = links.filter_map(|(at, _)| find_link(&shown[at..]));
     let page = links.find(|link| owns(site, link))?;
-    match site.ends {
+    match &site.ends {
         Ends::WithACodeToPaste { asked_for_with } => {
-            shown.contains(asked_for_with).then_some((page, None))
+            shown.contains(&**asked_for_with).then_some((page, None))
         }
         Ends::WithACodeToEnterThere => find_code(shown).map(|code| (page, Some(code))),
     }
@@ -46,7 +46,8 @@ fn find_code(text: &str) -> Option<String> {
 const ANY_PROGRAM_SAYS: [&str; 2] = ["error: ", "failed to "];
 
 fn where_it_complains(site: &Site, text: &str) -> Option<usize> {
-    let starts = site.refuses_with.iter().chain(&ANY_PROGRAM_SAYS);
+    let starts = site.refuses_with.iter().map(String::as_str);
+    let starts = starts.chain(ANY_PROGRAM_SAYS);
     starts.filter_map(|start| text.rfind(start)).max()
 }
 
@@ -54,15 +55,15 @@ pub(super) fn find_complaint(site: &Site, text: &str) -> Option<String> {
     let at = where_it_complains(site, text)?;
     let said = text[at..].split_whitespace().collect::<Vec<_>>().join(" ");
     let its = site.refuses_with.iter().filter(|its| its.ends_with(": "));
-    let bare = its.filter_map(|its| said.strip_prefix(its)).next();
+    let bare = its.filter_map(|its| said.strip_prefix(&**its)).next();
     Some(bare.unwrap_or(&said).to_owned())
 }
 
 pub(super) fn asks_again(site: &Site, text: &str) -> bool {
-    let Ends::WithACodeToPaste { asked_for_with } = site.ends else {
+    let Ends::WithACodeToPaste { asked_for_with } = &site.ends else {
         return false;
     };
-    where_it_complains(site, text).is_some_and(|at| text[at..].contains(asked_for_with))
+    where_it_complains(site, text).is_some_and(|at| text[at..].contains(&**asked_for_with))
 }
 
 pub(super) fn is_about_the_code(complaint: &str) -> bool {
@@ -178,21 +179,25 @@ impl PlainText {
 mod tests {
     use super::*;
 
-    const PASTE_SITE: Site = Site {
-        name: "Example",
-        hosts: &["auth.example.com"],
-        ends: Ends::WithACodeToPaste {
-            asked_for_with: "Paste code",
-        },
-        refuses_with: &["Couldn't log in: "],
-    };
+    fn site(host: &str, ends: Ends, refuses_with: &str) -> Site {
+        Site {
+            name: "Example".to_owned(),
+            hosts: vec![host.to_owned()],
+            ends,
+            refuses_with: vec![refuses_with.to_owned()],
+        }
+    }
 
-    const DEVICE_SITE: Site = Site {
-        name: "Device",
-        hosts: &["device.example.com"],
-        ends: Ends::WithACodeToEnterThere,
-        refuses_with: &["Error logging in"],
-    };
+    fn paste_site() -> Site {
+        let asked_for_with = "Paste code".to_owned();
+        let ends = Ends::WithACodeToPaste { asked_for_with };
+        site("auth.example.com", ends, "Couldn't log in: ")
+    }
+
+    fn device_site() -> Site {
+        let ends = Ends::WithACodeToEnterThere;
+        site("device.example.com", ends, "Error logging in")
+    }
 
     #[test]
     fn a_link_is_found_even_when_its_broken_up() {
@@ -211,12 +216,12 @@ mod tests {
     fn paste_site_waits_for_the_whole_link_and_prompt() {
         let page = "https://auth.example.com/oauth/authorize?code=true&state=abc";
         let early = "Opening browser to sign in…\nhttps://auth.example.com/oauth/auth";
-        assert_eq!(read(&PASTE_SITE, early), None);
+        assert_eq!(read(&paste_site(), early), None);
         let all =
             format!("If the browser didn't open, visit:\n{page}\n\nPaste code here if prompted > ");
-        assert_eq!(read(&PASTE_SITE, &all), Some((page.to_owned(), None)));
+        assert_eq!(read(&paste_site(), &all), Some((page.to_owned(), None)));
         let elsewhere = all.replace("auth.example.com", "auth.example.com.evil.example");
-        assert_eq!(read(&PASTE_SITE, &elsewhere), None);
+        assert_eq!(read(&paste_site(), &elsewhere), None);
     }
 
     #[test]
@@ -225,7 +230,7 @@ mod tests {
                      2. Enter this one-time code (expires in 15 minutes)\n   AB12-CD34E\n";
         let page = "https://device.example.com/device".to_owned();
         assert_eq!(
-            read(&DEVICE_SITE, shown),
+            read(&device_site(), shown),
             Some((page, Some("AB12-CD34E".into())))
         );
     }
@@ -234,16 +239,16 @@ mod tests {
     fn a_refused_code_says_so_in_the_agents_own_words() {
         let shown = "Paste code here if prompted > Couldn't log in: That code wasn't accepted.\n";
         assert_eq!(
-            find_complaint(&PASTE_SITE, shown).unwrap(),
+            find_complaint(&paste_site(), shown).unwrap(),
             "That code wasn't accepted."
         );
-        assert_eq!(find_complaint(&PASTE_SITE, "Logged in."), None);
+        assert_eq!(find_complaint(&paste_site(), "Logged in."), None);
         let shown = "Error logging in with device code: it expired\n";
         assert_eq!(
-            find_complaint(&DEVICE_SITE, shown).as_deref(),
+            find_complaint(&device_site(), shown).as_deref(),
             Some(shown.trim())
         );
-        assert_eq!(find_complaint(&PASTE_SITE, shown), None);
+        assert_eq!(find_complaint(&paste_site(), shown), None);
     }
 
     #[test]
@@ -268,10 +273,10 @@ mod tests {
     #[test]
     fn it_only_asks_again_after_it_complained() {
         let echoed = "abc123\nPaste code here if prompted > ";
-        assert!(!asks_again(&PASTE_SITE, echoed));
+        assert!(!asks_again(&paste_site(), echoed));
         let again = format!("Couldn't log in: That code is wrong.\n{echoed}");
-        assert!(asks_again(&PASTE_SITE, &again));
-        assert!(!asks_again(&DEVICE_SITE, &again));
+        assert!(asks_again(&paste_site(), &again));
+        assert!(!asks_again(&device_site(), &again));
     }
 
     #[test]
@@ -280,7 +285,7 @@ mod tests {
         plain.push(b"\x1b]0;Sign in\x07\x1b[36mhttps://auth.example.com/o/oauth2/auth?a=1");
         plain.push(b"&state=xyz\x1b[0m\r\nThen\x1b[1CPaste code:");
         assert_eq!(
-            read(&PASTE_SITE, plain.shown()),
+            read(&paste_site(), plain.shown()),
             Some((
                 "https://auth.example.com/o/oauth2/auth?a=1&state=xyz".to_owned(),
                 None

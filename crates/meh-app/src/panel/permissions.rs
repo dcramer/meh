@@ -12,7 +12,7 @@ use meh_extensions::Extension;
 use meh_link::{api::extensions::OfferedExtension, shared::State};
 use meh_proto::{
     extension::{API, Account, Agent, Command, Commands, Needs, Provider, Reads, Scopes},
-    profile::Harness,
+    profile::{Harness, Ways},
 };
 use serde::Deserialize as _;
 use serde_json::Value;
@@ -44,7 +44,7 @@ impl Sells {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Wants {
     brings: Vec<Gain>,
-    agent: Option<Harness>,
+    agent: Option<(Harness, Ways)>,
     sells: Option<Sells>,
     scopes: Scopes,
     runs: Option<Runs>,
@@ -56,10 +56,13 @@ pub struct Wants {
 
 impl From<&Extension> for Wants {
     fn from(it: &Extension) -> Self {
-        let agent = it.is.agent.as_ref().and_then(|agent| agent.harness(&it.id));
+        let agent = it.is.agent.as_ref();
+        let agent = agent.and_then(|agent| Some((agent.harness(&it.id)?, agent.ways())));
         let brings = Gain::all(it.brings.clone(), it.is.needs).into_iter();
         Self {
-            brings: brings.chain(agent.and_then(Gain::plan_of)).collect(),
+            brings: brings
+                .chain(agent.as_ref().and_then(Gain::plan_of))
+                .collect(),
             agent,
             sells: it
                 .is
@@ -88,7 +91,10 @@ impl Wants {
         let needs = offer.needs.as_deref().and_then(Needs::named);
         let agent = match &offer.agent {
             Value::Null => None,
-            agent => Some(Agent::deserialize(agent).ok()?.harness(&offer.extension)?),
+            agent => {
+                let agent = Agent::deserialize(agent).ok()?;
+                Some((agent.harness(&offer.extension)?, agent.ways()))
+            }
         };
         let sells = match &offer.provider {
             Value::Null => None,
@@ -98,7 +104,9 @@ impl Wants {
             )),
         };
         let brings = Gain::all(offer.brings.clone(), needs).into_iter();
-        let brings = brings.chain(agent.and_then(Gain::plan_of)).collect();
+        let brings = brings
+            .chain(agent.as_ref().and_then(Gain::plan_of))
+            .collect();
         let runs = offer.runs.clone().map(|command| Runs {
             command,
             is_on_the_device: offer.on_device,
@@ -179,8 +187,8 @@ impl Permission {
             let account = account.as_ref().filter(|_| is);
             account.map(|its| its.signs_in_at().to_owned())
         };
-        if let Some(agent) = agent {
-            let has_a_plan = agent.has_its_own_sign_in();
+        if let Some((agent, ways)) = agent {
+            let has_a_plan = ways.has_its_own_sign_in();
             all.push(Self::RunsOnDevices);
             all.extend(has_a_plan.then_some(Self::SignsIn(*agent)));
             all.push(Self::UsesKeys);
@@ -597,13 +605,14 @@ mod tests {
 
     #[test]
     fn an_agent_without_a_plan_of_its_own_lists_none() {
-        let rows = |agent: Harness| {
+        let rows = |of: Harness| {
+            let agent = (of, State::default().ways(of));
             let its = Permissions::of(
                 &State::default(),
                 Wants {
+                    brings: Gain::plan_of(&agent).into_iter().collect(),
                     agent: Some(agent),
                     sells: None,
-                    brings: Gain::plan_of(agent).into_iter().collect(),
                     scopes: Scopes::default(),
                     runs: None,
                     account: None,

@@ -83,12 +83,13 @@ impl Place {
         self.harness == profile.harness && account.is_some_and(|found| found.is(&profile.account))
     }
 
-    fn sign_in(&self) -> SignInSpec {
+    fn sign_in(&self, state: &State) -> SignInSpec {
+        let pays_per_use = |its: &Account| state.ways(self.harness).pays_per_use(its);
         SignInSpec {
             home: self.folder.clone(),
             cloud: self.account.as_ref().and_then(Cloud::of),
             as_it_is: self.as_it_is,
-            on_plan: self.account.as_ref().is_some_and(|its| !its.pays_per_use()),
+            on_plan: self.account.as_ref().is_some_and(|its| !pays_per_use(its)),
             ..SignInSpec::default()
         }
     }
@@ -209,7 +210,7 @@ impl Desk {
     }
 
     pub(super) async fn asks_who(&self, place: &mut Place) -> Result<(), String> {
-        let sign_in = place.sign_in();
+        let sign_in = place.sign_in(&self.0.held.lock().unwrap().state);
         let (account, models) = self.0.catalog.inspect(place.harness, &sign_in).await?;
         (place.account, place.models) = (account, models);
         place.agent = self.version_of(place.harness);
@@ -479,7 +480,7 @@ impl Desk {
             });
         }
         let place = places.iter().find(|place| place.is_for(profile))?;
-        Some(place.sign_in())
+        Some(place.sign_in(state))
     }
 
     pub(super) fn is_refused(&self, held: &Held, id: ProfileId, profile: &Profile) -> bool {

@@ -28,7 +28,7 @@ use meh_link::{
 };
 use meh_proto::{
     id::{DeviceId, ProfileId},
-    profile::Harness,
+    profile::{Harness, Site},
 };
 use reading::{PlainText, asks_again, find_complaint, is_about_the_code, read};
 use std::{collections::BTreeMap, time::Duration};
@@ -68,6 +68,7 @@ struct Run {
     caller: Caller,
     group: Option<String>,
     is: Asked,
+    site: Site,
     has_begun: bool,
     is_over: bool,
     terminal: Option<u64>,
@@ -125,6 +126,7 @@ struct Ours {
     profile: ProfileId,
     group: Option<String>,
     is: Asked,
+    site: Site,
     terminal: Option<u64>,
     is_there: bool,
     codes_heard: usize,
@@ -160,10 +162,10 @@ impl Heard {
         self.at = self.at.max(end);
     }
 
-    fn closed(&self, harness: Harness) -> Closed {
+    fn closed(&self, site: &Site) -> Closed {
         let since = self.since_the_code.as_ref();
         let shown = since.unwrap_or(&self.all).shown();
-        let complaint = harness.site().and_then(|site| find_complaint(site, shown));
+        let complaint = find_complaint(site, shown);
         Closed {
             refused_the_code: since.is_some()
                 && complaint.as_deref().is_some_and(is_about_the_code),
@@ -284,10 +286,9 @@ pub(super) async fn start(gateway: Gateway, caller: Caller, asked: SignInToAgent
         group,
         habitat,
     } = asked;
-    if harness.site().is_none() {
-        let why = format!("{} has no sign-in of its own", harness.name());
-        return Err(Failure::from(why).into());
-    }
+    let site = gateway.with(|core| core.view().index().state.ways(harness).site);
+    let no_site = || Failure::from(format!("{} has no sign-in of its own", harness.name()));
+    let site = site.ok_or_else(no_site)?;
     is_wanted(&gateway, &caller, device, harness)?;
     gateway.with(|core| {
         let mut view = core.view();
@@ -318,6 +319,7 @@ pub(super) async fn start(gateway: Gateway, caller: Caller, asked: SignInToAgent
             caller,
             group,
             is,
+            site,
             has_begun: false,
             is_over: false,
             terminal: None,
@@ -397,6 +399,7 @@ impl Ours {
                 profile,
                 group: run.group.clone(),
                 is: run.is,
+                site: run.site.clone(),
                 terminal: run.terminal,
                 is_there: false,
                 codes_heard: 0,
@@ -603,7 +606,7 @@ impl Ours {
     }
 
     async fn follows(&mut self, terminal: &str) -> Going<Closed> {
-        let harness = self.is.harness;
+        let site = self.site.clone();
         let mut heard = Heard::default();
         let mut has_missed_some = true;
         loop {
@@ -621,7 +624,7 @@ impl Ours {
                     }
                     Ok(None) | Err(GatewayError::Worker(_)) => {
                         self.hears_whats_left(terminal, &mut heard);
-                        return Ok(heard.closed(harness));
+                        return Ok(heard.closed(&site));
                     }
                     Err(_) => {}
                 }
@@ -632,7 +635,7 @@ impl Ours {
             match wake {
                 Wake::Said(of, _) if of != terminal => {}
                 Wake::Said(_, chunk) if chunk.bytes.0.is_empty() => {
-                    return Ok(heard.closed(harness));
+                    return Ok(heard.closed(&site));
                 }
                 Wake::Said(_, chunk) if chunk.at > heard.at => has_missed_some = true,
                 Wake::Said(_, chunk) => heard.feed(&chunk),
@@ -643,9 +646,7 @@ impl Ours {
     }
 
     fn shows_where_it_is(&mut self, heard: &mut Heard) -> Going<()> {
-        let Some(site) = self.is.harness.site() else {
-            return Ok(());
-        };
+        let site = &self.site;
         let since = heard.since_the_code.as_ref();
         let asks_again = since.is_some_and(|its| asks_again(site, its.shown()));
         if heard.page.is_some() && !asks_again {

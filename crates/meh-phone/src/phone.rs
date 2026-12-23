@@ -1823,7 +1823,7 @@ impl Actor {
         let Some(its) = &self.agent_sign_in else {
             return;
         };
-        let refused = its.refused_the_code();
+        let refused = its.refused_the_code(&self.board.index.state);
         let refused = refused.map(|why| format!("{why} Open the page again to get a new one."));
         let mut said = json!(its.is());
         (said["heard"], said["refused"]) = (json!("agent_sign_in"), json!(refused));

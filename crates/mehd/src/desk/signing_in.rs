@@ -204,7 +204,8 @@ impl Desk {
         let for_sandboxes = {
             let held = self.0.held.lock().unwrap();
             let its = held.state.profiles.get(&profile);
-            habitat == Some(HabitatKind::Sandbox) && its.is_some_and(signs_in_apart)
+            habitat == Some(HabitatKind::Sandbox)
+                && its.is_some_and(|its| signs_in_apart(&held.state, its))
         };
         if is_new && !for_sandboxes {
             let found = self.look_for_accounts().await;

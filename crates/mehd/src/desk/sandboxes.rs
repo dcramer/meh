@@ -8,7 +8,7 @@ use crate::{
 };
 use meh_link::{
     habitat::{HabitatsThere, Sandboxes},
-    shared::Profile,
+    shared::{Profile, State},
 };
 use meh_proto::{
     id::ProfileId,
@@ -24,8 +24,9 @@ use std::{
 
 const LOOKS_AGAIN: Duration = Duration::from_secs(60);
 
-pub(super) fn signs_in_apart(profile: &Profile) -> bool {
-    profile.harness.in_a_sandbox(&profile.account) == InASandbox::SignsInApart
+pub(super) fn signs_in_apart(state: &State, profile: &Profile) -> bool {
+    let ways = state.ways(profile.harness);
+    ways.in_a_sandbox(&profile.account) == InASandbox::SignsInApart
 }
 
 fn is_whose(profile: &Profile, folder: &Path) -> bool {

@@ -7,7 +7,7 @@ use super::{
 };
 use meh_proto::{
     id::{KeyId, ProfileId},
-    profile::{Account, Harness},
+    profile::{Account, Harness, Ways},
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, fmt};
@@ -170,11 +170,17 @@ impl State {
         its.for_each(|its| its.account = account.clone());
     }
 
+    pub fn ways(&self, of: Harness) -> Ways {
+        let described = || self.extensions.get(of.slug())?.agent_with_an_adapter();
+        let as_built = Ways::as_built(of);
+        as_built.unwrap_or_else(|| described().map(|its| its.ways()).unwrap_or_default())
+    }
+
     pub fn pays_per_use(&self, its: &Profile) -> bool {
         let provider = its.account.provider();
         let provider = provider.and_then(|id| self.extensions.get(id)?.provider());
         let has_a_plan = provider.is_some_and(|its| its.limits.is_some());
-        its.account.pays_per_use() && !has_a_plan
+        self.ways(its.harness).pays_per_use(&its.account) && !has_a_plan
     }
 
     pub fn may_use(&self, agent: Harness, provider: &str) -> bool {

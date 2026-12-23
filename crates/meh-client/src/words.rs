@@ -116,7 +116,7 @@ pub fn account(state: &State, of: Harness, account: &Account) -> String {
         Account::AgentPlatform { project, location } => {
             format!("Agent Platform, {project} in {location}")
         }
-        Account::OnDevice { way } => Account::way_name(way),
+        Account::OnDevice { way } => state.ways(of).name_of(way),
         Account::Provider { ends, .. } => format!("Key ending in {ends}"),
         Account::ApiKey { organization, ends } => {
             let key = if ends.is_empty() {
@@ -144,7 +144,7 @@ pub fn signed_in(state: &State, of: Harness, found: &Account) -> String {
             None => format!("Signed in as {email}"),
         },
         (Account::Subscription { .. }, Some(words)) => words,
-        (Account::OnDevice { way }, _) => format!("Uses {}", Account::way_name(way)),
+        (Account::OnDevice { way }, _) => format!("Uses {}", state.ways(of).name_of(way)),
         _ => format!("Signed in as {}", account(state, of, found)),
     }
 }

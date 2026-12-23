@@ -163,8 +163,16 @@ impl Index {
         let Some((its, info)) = its.zip(self.workers.get(&device)) else {
             return HabitatKind::Worktree;
         };
-        let has = |kind| is_signed_in(info, kind, (profile, its.harness, &its.account));
-        let could = its.harness.in_a_sandbox(&its.account) == InASandbox::SignsInApart
+        let has = |kind| {
+            is_signed_in(
+                &self.state,
+                info,
+                kind,
+                (profile, its.harness, &its.account),
+            )
+        };
+        let could = self.state.ways(its.harness).in_a_sandbox(&its.account)
+            == InASandbox::SignsInApart
             && matches!(
                 info.habitats.sandboxes,
                 Some(Sandboxes::Ready | Sandboxes::Checking)
@@ -247,8 +255,14 @@ pub fn suits_device(index: &Index, kind: HabitatKind, id: DeviceId) -> Result<()
     }
 }
 
-pub fn suits_agent(kind: HabitatKind, of: Harness, account: &Account) -> Result<(), String> {
-    match kind == HabitatKind::Sandbox && of.in_a_sandbox(account) == InASandbox::CantRun {
+pub fn suits_agent(
+    state: &State,
+    kind: HabitatKind,
+    of: Harness,
+    account: &Account,
+) -> Result<(), String> {
+    let is_in_one = kind == HabitatKind::Sandbox;
+    match is_in_one && state.ways(of).in_a_sandbox(account) == InASandbox::CantRun {
         true => Err(format!(
             "{} can't run in a sandbox with this account yet",
             of.name()
@@ -283,16 +297,24 @@ pub fn is_signed_in_on(
 ) -> bool {
     let its = index.state.profiles.get(&profile);
     let its = its.zip(index.workers.get(&device));
-    its.is_some_and(|(its, info)| is_signed_in(info, kind, (profile, its.harness, &its.account)))
+    its.is_some_and(|(its, info)| {
+        is_signed_in(
+            &index.state,
+            info,
+            kind,
+            (profile, its.harness, &its.account),
+        )
+    })
 }
 
 pub fn is_signed_in(
+    state: &State,
     info: &WorkerInfo,
     kind: HabitatKind,
     (id, of, account): (ProfileId, Harness, &Account),
 ) -> bool {
-    let has_its_own =
-        kind == HabitatKind::Sandbox && of.in_a_sandbox(account) == InASandbox::SignsInApart;
+    let has_its_own = kind == HabitatKind::Sandbox
+        && state.ways(of).in_a_sandbox(account) == InASandbox::SignsInApart;
     match has_its_own {
         true => info.habitats.signed_in_for_sandboxes.contains(&id),
         false => info.agents.profiles.contains(&id),

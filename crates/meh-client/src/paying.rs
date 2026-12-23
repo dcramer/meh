@@ -53,15 +53,15 @@ impl KeyFrom {
 pub fn plans(state: &State, agents: &[Harness]) -> Vec<(Harness, PaidBy, Way)> {
     let ways = agents.iter().flat_map(|agent| {
         let shown = shown(state, *agent);
-        let all = agent.signs_in_with().iter();
-        all.map(move |by| (*agent, *by, shown.way(*by)))
+        let all = state.ways(*agent).signs_in_with.into_iter();
+        all.map(move |by| (*agent, by, shown.way(by)))
     });
     ways.collect()
 }
 
 pub fn keys(state: &State, agents: &[Harness]) -> Vec<KeyFrom> {
     let makers = agents.iter().copied();
-    let makers = makers.filter(|agent| agent.takes(&Account::unknown_key()));
+    let makers = makers.filter(|agent| state.ways(*agent).takes(&Account::unknown_key()));
     let makers = makers.map(|agent| KeyFrom::maker(state, agent));
     let providers = providers(state).into_iter().map(KeyFrom::Provider);
     makers.chain(providers).collect()

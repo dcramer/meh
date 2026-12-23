@@ -172,7 +172,8 @@ pub(super) async fn add(gateway: Gateway, caller: Caller, asked: AddProfile) -> 
             key: Hidden(key),
         } => {
             let key = key.trim().to_owned();
-            can_use(harness, &Account::key(&key))?;
+            let account = Account::key(&key);
+            gateway.with(|core| can_use(&core.view().index().state, harness, &account))?;
             may_be_tried(&gateway, id, device, &group)?;
             is_wanted(&gateway, &caller, device, harness)?;
             let tries = SetKey {

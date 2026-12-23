@@ -46,8 +46,8 @@ pub(super) fn no_keys_for(
     Some(Failure::from(why).into())
 }
 
-pub(super) fn can_use(harness: Harness, account: &Account) -> Result<()> {
-    if harness.takes(account) {
+pub(super) fn can_use(state: &State, harness: Harness, account: &Account) -> Result<()> {
+    if state.ways(harness).takes(account) {
         return Ok(());
     }
     let why = format!("{} can't use that account", harness.name());
@@ -65,7 +65,7 @@ pub(super) fn takes(step: &mut Step, new: New) -> Result<ProfileId> {
     if step.is_gone(id) {
         return Err(was_removed());
     }
-    can_use(harness, &account)?;
+    can_use(step.settings(), harness, &account)?;
     let there = match step.settings().profiles.get(&id).cloned() {
         Some(its) => {
             let is_it = its.harness == harness && its.account.is(&account);
@@ -224,7 +224,7 @@ pub(super) fn name_for(state: &State, harness: Harness, account: &Account) -> St
         Account::ApiKey { ends, .. } | Account::Provider { ends, .. } => format!("key {ends}"),
         Account::AgentPlatform { project, .. } => project.clone(),
         Account::ChatGpt { .. } => "ChatGPT plan".into(),
-        Account::OnDevice { way } => Account::way_name(way),
+        Account::OnDevice { way } => state.ways(harness).name_of(way),
     };
     let name = format!("{agent} ({about})");
     let others = (2..).map(|number| format!("{name} {number}"));

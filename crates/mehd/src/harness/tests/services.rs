@@ -3,7 +3,7 @@ use axum::http::Method;
 use meh_proto::{
     extension::{Api, Provider},
     id::KeyId,
-    profile::{Account, Harness, InASandbox},
+    profile::{Account, Harness, InASandbox, Ways},
 };
 use serde_json::json;
 
@@ -179,7 +179,11 @@ fn the_apps_and_the_device_agree_on_which_accounts_can_be_in_a_sandbox() {
                 Some(GetsToItsModels::ThroughMeh { .. }) => InASandbox::ThroughMeh,
                 None => InASandbox::CantRun,
             };
-            assert_eq!(of.in_a_sandbox(account), says, "{of:?} with {account:?}");
+            assert_eq!(
+                Ways::as_built(of).unwrap_or_default().in_a_sandbox(account),
+                says,
+                "{of:?} with {account:?}"
+            );
         }
     }
 }

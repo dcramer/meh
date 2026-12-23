@@ -728,7 +728,7 @@ fn choose_among(
         return Err(why.into());
     }
     let could_be_in_one = |id| {
-        habitat::suits_agent(kind(id), shared.harness, &shared.account)?;
+        habitat::suits_agent(&index.state, kind(id), shared.harness, &shared.account)?;
         habitat::suits_project(index, kind(id), project)
     };
     let first = left[0];
@@ -757,8 +757,9 @@ fn choose_among(
         return Err(why.filter(|_| one).unwrap_or_else(none).into());
     }
     let who = (profile, shared.harness, &shared.account);
-    let signed_in =
-        |id: &DeviceId| habitat::is_signed_in(&index.workers[id], kind(*id), who) || is_later(*id);
+    let signed_in = |id: &DeviceId| {
+        habitat::is_signed_in(&index.state, &index.workers[id], kind(*id), who) || is_later(*id)
+    };
     let online = |id: &DeviceId| index.workers[id].takes_messages();
     if !left.iter().any(online) {
         let words = if one {

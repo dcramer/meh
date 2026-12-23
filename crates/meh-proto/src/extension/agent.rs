@@ -1,7 +1,7 @@
 use super::{
     Api, Download, Packed, Provider, command::are_downloads, is_name, program::is_exact_version,
 };
-use crate::profile::Harness;
+use crate::profile::{Harness, Ways};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -33,6 +33,12 @@ impl Agent {
             Some(slug) => Harness::IN_MEH.into_iter().find(|of| of.slug() == slug),
             None => Harness::added(id),
         }
+    }
+
+    pub fn ways(&self) -> Ways {
+        let in_meh = self.in_meh.as_ref();
+        let of = in_meh.and_then(|slug| Harness::IN_MEH.into_iter().find(|of| of.slug() == slug));
+        of.and_then(Ways::as_built).unwrap_or_default()
     }
 
     pub fn has_an_adapter(&self) -> bool {

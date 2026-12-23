@@ -142,8 +142,8 @@ mod tests {
     fn each_agent_that_comes_with_meh_says_all_of_it() {
         for of in Harness::IN_MEH {
             let shown = shown(&State::default(), of);
-            for by in of.signs_in_with() {
-                let way = shown.way(*by);
+            for by in State::default().ways(of).signs_in_with {
+                let way = shown.way(by);
                 assert!(
                     !way.name.is_empty() && !way.detail.is_empty(),
                     "{of}: {by:?}"

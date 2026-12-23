@@ -1,4 +1,5 @@
 use super::{
+    PLAN_TOKEN,
     background::{LOOKS_EVERY, Watching},
     provider,
     translator::{CAPABILITIES, Translator},
@@ -15,7 +16,7 @@ use meh_proto::{
     content::{Block, Data},
     event::ModelChoice,
     id::{QuestionId, ThreadId},
-    profile::{Account, Harness, Model},
+    profile::{Account, Harness, Model, Ways},
     skills::Skill,
 };
 use serde_json::{Value, json};
@@ -484,7 +485,7 @@ fn pays_instead(account: &Value, sign_in: &SignInSpec) -> Option<String> {
         SignInSpec {
             provider: Some(_), ..
         } => provider::KEY,
-        SignInSpec { as_it_is: true, .. } => Harness::ClaudeCode.plan_token().unwrap_or_default(),
+        SignInSpec { as_it_is: true, .. } => PLAN_TOKEN,
         _ => "",
     };
     let is_plan = account["subscriptionType"].is_string();
@@ -493,7 +494,9 @@ fn pays_instead(account: &Value, sign_in: &SignInSpec) -> Option<String> {
 }
 
 fn paid_by_another(way: &str) -> String {
-    let way = Account::way_name(way);
+    let way = Ways::as_built(Harness::ClaudeCode)
+        .unwrap_or_default()
+        .name_of(way);
     format!(
         "This would be paid with {way}, not the account you picked, so it didn't start. \
         Start a new thread with {way}, or ask who manages Claude Code there"
@@ -790,10 +793,7 @@ mod tests {
         let plan = json!({"tokenSource": "claude.ai", "apiProvider": direct});
         assert_eq!(way(plan), None, "that's the usual sign-in");
         let token = json!({"tokenSource": "CLAUDE_CODE_OAUTH_TOKEN", "apiProvider": direct});
-        assert_eq!(
-            way(token),
-            on_device(Harness::ClaudeCode.plan_token().unwrap())
-        );
+        assert_eq!(way(token), on_device(PLAN_TOKEN));
         let key_beside_a_token = json!({"tokenSource": "CLAUDE_CODE_OAUTH_TOKEN",
             "apiKeySource": "ANTHROPIC_API_KEY", "apiProvider": direct});
         assert_eq!(way(key_beside_a_token), on_device("ANTHROPIC_API_KEY"));

@@ -135,7 +135,7 @@ impl Shell {
         if !handoff.its.moves_on(&hub.index) {
             return;
         }
-        let refused = handoff.its.refused_the_code();
+        let refused = handoff.its.refused_the_code(&hub.index.state);
         match handoff.is().clone() {
             AgentSignInIs::Open { url, code, .. } => {
                 handoff.terminal = None;

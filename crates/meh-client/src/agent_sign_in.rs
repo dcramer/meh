@@ -1,6 +1,9 @@
-use meh_link::api::{
-    Hidden, Index,
-    profiles::{AgentSignInIs, EndAgentSignIn, SendAgentSignInCode},
+use meh_link::{
+    api::{
+        Hidden, Index,
+        profiles::{AgentSignInIs, EndAgentSignIn, SendAgentSignInCode},
+    },
+    shared::State,
 };
 use meh_proto::{id::ProfileId, profile::Harness};
 
@@ -70,11 +73,9 @@ impl AgentSignIn {
         self.is_sending = false;
     }
 
-    pub fn refused_the_code(&self) -> Option<String> {
-        let who = self
-            .harness
-            .site()
-            .map_or(self.harness.name(), |site| site.name);
+    pub fn refused_the_code(&self, state: &State) -> Option<String> {
+        let site = state.ways(self.harness).site;
+        let who = site.map_or_else(|| self.harness.name().to_owned(), |site| site.name);
         match self.is() {
             AgentSignInIs::Open { codes_refused, .. } if *codes_refused > 0 => {
                 Some(format!("{who} refused that code."))
@@ -162,7 +163,7 @@ mod tests {
         its.has_begun(1);
         lists(&mut index, profile, 1, open(0));
         assert!(its.moves_on(&index) && its.takes_a_code());
-        assert_eq!(its.refused_the_code(), None);
+        assert_eq!(its.refused_the_code(&index.state), None);
         let sends = its.sends("abc".to_owned()).unwrap();
         assert_eq!((sends.profile, sends.run), (profile, Some(1)));
         assert!(its.sends("abc".to_owned()).is_none(), "one at a time");
@@ -170,7 +171,10 @@ mod tests {
         assert_eq!(its.is(), &AgentSignInIs::Checking);
         lists(&mut index, profile, 1, open(1));
         assert!(its.moves_on(&index) && its.takes_a_code());
-        assert_eq!(its.refused_the_code().unwrap(), "Claude refused that code.");
+        assert_eq!(
+            its.refused_the_code(&index.state).unwrap(),
+            "Claude refused that code."
+        );
     }
 
     #[test]

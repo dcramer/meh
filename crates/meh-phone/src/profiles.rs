@@ -43,7 +43,7 @@ pub fn agent_choices(state: &State) -> Vec<Value> {
             "harness": harness.slug(),
             "name": harness.name(),
             "icon": agent_icon(harness),
-            "site_name": harness.site().map(|site| site.name),
+            "site_name": state.ways(harness).site.map(|site| site.name),
         })
     });
     agents.collect()
