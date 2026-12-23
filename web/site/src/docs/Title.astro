@@ -1,10 +1,29 @@
 ---
+import { headers } from "../plates/headers.js";
+import { engrave } from "../plates/scenes.js";
+
 const { entry } = Astro.locals.starlightRoute;
-const size = entry.id === "docs" ? "big" : "small";
+const isBig = entry.id === "docs";
+const plate = entry.data.plate;
+const header = plate ? headers[plate] : undefined;
+if (plate && !header) throw new Error(`There's no header engraving “${plate}”`);
+const [x, y, w, h] = header?.crop ?? [0, 0, 1, 1];
+const ratio = (w / h).toFixed(3);
 ---
 
-<h1 id="_top" data-size={size} data-alone={entry.data.alone ?? entry.data.title} data-pagefind-meta="title[data-alone]">{entry.data.title}</h1>
-<p class="lead">{entry.data.description}</p>
-<canvas class="face" data-size={size} aria-hidden="true"></canvas>
+<div class:list={["band-head", isBig && "big", !isBig && !header && "bare"]}>
+  <div class="band-said">
+    <h1 id="_top" data-size={isBig ? "big" : "small"} data-alone={entry.data.alone ?? entry.data.title} data-pagefind-meta="title[data-alone]">{entry.data.title}</h1>
+    <p class="lead">{entry.data.description}</p>
+  </div>
+  {header && (
+    <div class:list={["band-art", header.stands && "stands"]} style={`--r:${ratio}`} aria-hidden="true">
+      {[true, false].map((isLit) => (
+        <svg viewBox={`${x} ${y} ${w} ${h}`} class={isLit ? "light:sl-hidden" : "dark:sl-hidden"} stroke-linejoin="round" stroke-linecap="round" set:html={engrave(plate, isLit)} />
+      ))}
+    </div>
+  )}
+</div>
+{isBig && <canvas class="face" data-size="big" aria-hidden="true"></canvas>}
 
 <script>import "./band.js";</script>

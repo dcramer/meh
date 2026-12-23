@@ -3,4 +3,9 @@ import { docsLoader } from "@astrojs/starlight/loaders";
 import { docsSchema } from "@astrojs/starlight/schema";
 import { z } from "astro/zod";
 
-export const collections = { docs: defineCollection({ loader: docsLoader(), schema: docsSchema({ extend: z.object({ alone: z.string().optional() }) }) }) };
+export const collections = {
+  docs: defineCollection({
+    loader: docsLoader(),
+    schema: docsSchema({ extend: z.object({ alone: z.string().optional(), plate: z.string().optional() }) }),
+  }),
+};

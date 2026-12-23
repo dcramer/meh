@@ -1,12 +1,10 @@
 ---
 title: Janitor
 description: Agents leave a lot behind. The janitor cleans up after them, so you don't have to.
+plate: broom
 ---
 
-import Plate from "../../../drawings/Plate.astro";
 import Route from "../../../drawings/Route.astro";
-
-<Plate name="broom" alt="A broom sweeps up a heap of stars. A moon with a bored face is among them." />
 
 Each thread has its own worktree, and an agent fills it with build output, packages and test data. Extensions leave more, such as
 simulators. On every [worker](/docs/worker/), a janitor puts away what's no longer used.

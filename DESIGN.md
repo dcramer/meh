@@ -229,7 +229,7 @@ The name is always lowercase, except when it's a word: “Nothing needs you. Meh
 ## Drawings
 
 Everything is engraved: one ink on one ground, with light and shade made of lines. Code draws it, from one face, in
-[`face.js`](web/site/src/face.js), and each page of the docs has its own in [`plates`](web/site/src/plates).
+[`face.js`](web/site/src/face.js), and concept pages of the docs carry one in their header from [`plates`](web/site/src/plates).
 
 - **The sun is the gateway, a planet a worker, a moon a thread, a star a client.**
 - **Faces are bored.** Lids half down, mouth flat. They can look, sleep or be wide awake, but never smile.

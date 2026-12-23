@@ -1,4 +1,4 @@
-import { ellipse, smooth, turned } from "./tools.js";
+import { ellipse, smooth } from "./tools.js";
 
 const TURN = 2 * Math.PI;
 const DARK = "var(--on-band)";
@@ -86,22 +86,6 @@ export const programs = {
       stars([70, 70, 6], [150, 40, 4], [120, 190, 5], [210, 110, 6], [60, 280, 6], [520, 190, 5], [640, 60, 7], [600, 270, 6], [660, 180, 4]);
     },
   },
-
-  caliper: {
-    size: [720, 320],
-    paint({ body, hatch, line, stars }) {
-      const [x, y, r] = [360, 192, 98];
-      const [left, right] = [x - r - 2, x + r + 2];
-      hatch([[left - 62, 40], [680, 40], [680, 72], [left - 62, 72]], (_, b) => 1 - (b - 40) / 46, { gap: 2.7 });
-      for (let i = 0; i < 38; i++) line([[left + 6 + i * 11, 72], [left + 6 + i * 11, i % 5 ? 65 : 58]], 1.1);
-      body("moon", x, y, r, { lids: 0.35, gaze: [-0.03, 0.03] });
-      const jaw = (inner, way) => [[inner, 28], [inner, 262], [inner - way * 9, 274], [inner - way * 22, 196], [inner - way * 52, 122], [inner - way * 62, 84], [inner - way * 62, 28]];
-      hatch(jaw(left, 1), (a) => 0.95 - (a - left + 62) / 120, { lean: 1.57, gap: 2.7 });
-      hatch(jaw(right, -1), (a) => 0.8 - (a - right) / 90, { lean: 1.57, gap: 2.7 });
-      stars([60, 60, 6], [130, 180, 5], [70, 280, 7], [210, 270, 4], [560, 150, 6], [650, 120, 4], [630, 260, 7], [530, 290, 4]);
-    },
-  },
-
 
   glass: {
     size: [720, 320],
@@ -280,91 +264,6 @@ export const programs = {
       for (const y of [-9, 9]) line(Array.from({ length: 25 }, (_, i) => [x + 43 * Math.cos((i / 24) * Math.PI), top + long / 2 + y + 5 * Math.sin((i / 24) * Math.PI)]), 1.6);
       for (const way of [-1, 1]) lathe([x + way * 41, 124], [x + way * 62, 124], 8, { tilt: 0.2 });
       stars([50, 50, 6], [90, 250, 5], [400, 40, 5], [390, 276, 4], [580, 60, 7], [650, 130, 5], [600, 220, 5], [676, 270, 6], [120, 110, 4]);
-    },
-  },
-
-  bell: {
-    size: [720, 310],
-    paint({ body, lathe, line, stars }) {
-      const [x, y] = [360, 232];
-      lathe([x, y], [x, y + 28], [[0, 128], [0.3, 134], [0.55, 134], [0.6, 142], [1, 146]], { tilt: 0.2 });
-      lathe([x, y - 118], [x, y - 4], (t) => 114 * Math.sqrt(1 - (1 - Math.min(1, t + 0.012)) ** 2.4), { tilt: 0.2, cap: "none" });
-      lathe([x, y - 136], [x, y - 112], [[0, 6], [0.5, 6], [0.55, 12], [1, 14]], { tilt: 0.2 });
-      body("moon", x, y - 148, 21, { lids: 0.1, gaze: [0, 0.03] });
-      for (const way of [0, 0.5]) for (const far of [150, 172, 194]) line(ellipse(x, y - 80, far, far * 0.92, { from: way - 0.055, to: way + 0.055 }), far > 180 ? 1 : 1.8);
-      stars([60, 60, 7], [150, 110, 5], [110, 250, 5], [240, 50, 5], [490, 46, 6], [600, 70, 5], [650, 160, 7], [610, 270, 5]);
-    },
-  },
-
-  letter: {
-    size: [720, 310],
-    paint({ body, hatch, line, stars, fill, loop }) {
-      const lean = -0.09;
-      const at = (points) => turned(points, 360, 160, lean);
-      const [l, t, r, b] = [216, 64, 504, 256];
-      hatch(at([[l + 14, t + 16], [r + 14, t + 16], [r + 14, b + 14], [l + 14, b + 14]]), 0.12, { gap: 2.7, lean });
-      hatch(at([[l, t], [r, t], [r, b], [l, b]]), 0.93, { lean });
-      const down = (x, y) => 0.9 - Math.max(0, (Math.abs(x - 360) - 40) / 260) - (y - 160) / 600;
-      hatch(at([[l, t], [352, 176], [l, b]]), (x) => 0.55 + (360 - x) / 420, { lean });
-      hatch(at([[r, t], [368, 176], [r, b]]), (x) => 0.8 - (x - 360) / 260, { lean });
-      hatch(at([[l, b], [350, 160], [370, 160], [r, b]]), down, { lean });
-      hatch(at([[l, t], [r, t], [374, 186], [360, 194], [346, 186]]), (_, y) => 1.02 - Math.max(0, y - 120) / 110, { lean, outline: 1.8 });
-      const wax = Array.from({ length: 40 }, (_, i) => {
-        const angle = (i / 40) * TURN;
-        const far = 47 + 3.4 * Math.sin(angle * 5 + 1) + 2 * Math.sin(angle * 8);
-        return [362 + Math.cos(angle) * far, 182 + Math.sin(angle) * far];
-      });
-      fill(wax.map(([x, y]) => [x + 3, y + 4]), DARK);
-      hatch(wax, 0.35, { gap: 2.7, outline: 1.6 });
-      body("moon", 362, 182, 36, { on: "face", lids: 0.1, gaze: [0, 0.02] });
-      for (const [far, y] of [[60, 118], [90, 150], [50, 182]]) line([[180 - far, y], [180, y - 9]], 1.5);
-      stars([60, 50, 6], [150, 250, 5], [60, 220, 4], [560, 50, 5], [620, 120, 7], [580, 230, 5], [670, 260, 6], [690, 50, 4]);
-      loop(wax, 1.6);
-    },
-  },
-
-  bottle: {
-    size: [720, 330],
-    paint({ lathe, line, sea, stars, body, loop, fill }) {
-      body("moon", 590, 84, 50, { lids: 0.2, gaze: [-0.075, 0.03] });
-      const [neck, foot] = [[494, 128], [262, 214]];
-      const long = Math.hypot(neck[0] - foot[0], neck[1] - foot[1]);
-      const d = [(foot[0] - neck[0]) / long, (foot[1] - neck[1]) / long];
-      const on = (far, off) => [neck[0] + d[0] * far - d[1] * off, neck[1] + d[1] * far + d[0] * off];
-      const wide = (far) => (far < 58 ? 15 : far < 108 ? 15 + 39 * (0.5 - 0.5 * Math.cos(((far - 58) / 50) * Math.PI)) : far > long - 8 ? 54 - (far - long + 8) : 54);
-      const side = (way, from = 0, to = long, by = 0) => Array.from({ length: 50 }, (_, i) => on(from + ((to - from) * i) / 49, way * (wide(from + ((to - from) * i) / 49) - by)));
-      const edge = [...side(1), ...side(-1).reverse()];
-      fill(edge);
-      lathe(on(206, -4), on(116, -4), 26, { tilt: 0.3, gap: 3.4, cap: "open", grain: () => 0.2 });
-      lathe(on(166, -4), on(156, -4), 27.5, { tilt: 0.3, gap: 2.4, cap: "none", dim: 0.7 });
-      loop(edge, 1.8);
-      for (let i = 0; i < 5; i++) line(side(1, 104 + i * 7, long - 14 - i * 16, 6 + i * 3.4), 1);
-      for (let i = 0; i < 3; i++) line(side(1, 14, 56 - i * 8, 4 + i * 3), 0.9);
-      for (let i = 0; i < 7; i++) line(side(-1, 112 + i * 4, long - 12, 4 + i * 2.6), 1.2);
-      lathe(on(-8, 0), on(4, 0), 19, { tilt: 0.24 });
-      lathe(on(-34, 0), on(-6, 0), [[0, 14], [1, 12]], { tilt: 0.24, grain: (s, a) => 0.2 * Math.sin(s * 3 + a * 9) });
-      sea(212, 330, { first: 7, grow: 1.16 });
-      stars([60, 50, 7], [150, 100, 5], [240, 50, 5], [340, 80, 6], [440, 40, 4], [690, 40, 5], [90, 160, 4], [676, 150, 6]);
-    },
-  },
-
-  plaster: {
-    size: [720, 320],
-    paint({ body, paper, lathe, line, stars, fill, isLit, pencil }) {
-      body("moon", 350, 164, 132, { lids: -0.05, gaze: [0.03, 0.035] });
-      const strip = (lean) => {
-        const [x, y] = [308, 82];
-        const edge = turned([...ellipse(x + 34, y, 14, 14, { from: -0.25, to: 0.25, steps: 10 }), ...ellipse(x - 34, y, 14, 14, { from: 0.25, to: 0.75, steps: 10 })], x, y, lean);
-        fill(edge.map(([a, b]) => [a + 2, b + 3]), DARK);
-        paper(edge, 0, { outline: 1.8 });
-        for (const way of [-1, 1]) for (const a of [24, 32, 40]) for (const b of [-5, 5]) line(turned([[x + way * a, y + b], [x + way * a + 0.5, y + b]], x, y, lean), 2.2, pencil);
-      };
-      strip(0.5);
-      strip(-0.7);
-      lathe([520, 176], [376, 226], [[0, 9], [0.04, 9], [0.8, 8], [1, 5]], { tilt: 0.24, gap: 3.4, grain: () => 0.25 });
-      line([[508, 180], [420, 210.6]], 2.4, pencil);
-      for (let i = 0; i < 9; i++) line([[498 - i * 10, 178 + i * 3.47], [500 - i * 10, 183 + i * 3.47]], isLit ? 1.6 : 1, pencil);
-      stars([60, 60, 7], [150, 150, 5], [80, 260, 5], [190, 40, 4], [540, 60, 6], [630, 110, 5], [600, 240, 7], [680, 280, 4]);
     },
   },
 

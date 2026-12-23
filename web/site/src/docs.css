@@ -106,8 +106,18 @@ main > .content-panel:first-child {
   background: var(--band);
   color: var(--on-band);
 }
+main > .content-panel:first-child:has(.bare) { padding-block: calc(var(--sl-nav-height) + 1.25rem) 1.75rem; }
 main > .content-panel > .sl-container { margin-inline: 0; }
-main > .content-panel > .sl-container > h1 {
+.band-head {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 2rem;
+}
+.band-said { flex: 1; min-width: 0; }
+.band-said > h1 {
   position: relative;
   z-index: 1;
   margin: 0;
@@ -118,9 +128,19 @@ main > .content-panel > .sl-container > h1 {
   text-wrap: balance;
   color: inherit;
 }
-main > .content-panel > .sl-container > h1[data-size="big"] { font-size: clamp(3rem, 5.3vw, 4.75rem); }
+.band-said > h1[data-size="big"] { font-size: clamp(3rem, 5.3vw, 4.75rem); }
 .lead { position: relative; z-index: 1; max-width: 29em; font-size: 1.125rem; line-height: 1.45; text-wrap: pretty; }
-.sl-container > .lead { margin-top: 1rem; }
+.band-said > .lead { margin-top: 1rem; }
+.band-art {
+  --tall: 176px;
+  --wide: min(384px, 44%);
+  flex: none;
+  align-self: center;
+  width: min(var(--wide), calc(var(--tall) * var(--r)));
+  margin-block: -0.75rem;
+}
+.band-art.stands { align-self: flex-end; margin-bottom: -2rem; }
+.band-art svg { width: 100%; height: auto; vertical-align: top; overflow: hidden; }
 canvas.face { position: absolute; inset: 0; width: 100%; height: 100%; }
 
 .right-sidebar-panel :is(h2, a) { color: var(--sl-color-gray-3); }
@@ -134,7 +154,6 @@ mobile-starlight-toc a[aria-current="true"] { color: var(--sl-color-white); }
   mobile-starlight-toc nav { position: sticky; top: var(--sl-nav-height); border: 0; }
   mobile-starlight-toc summary { border-bottom: 1px solid var(--line); padding-inline: var(--sl-content-pad-x); }
   main > .content-panel:first-child:has([data-size="big"]) { padding-bottom: 11rem; }
-  canvas.face[data-size="small"] { display: none; }
 }
 @media (max-width: 49.99rem) {
   .main-frame, .main-frame > div, .main-pane, main { display: contents; }
@@ -143,6 +162,11 @@ mobile-starlight-toc a[aria-current="true"] { color: var(--sl-color-white); }
   .page mobile-starlight-toc nav { grid-area: 2 / 1; }
   main > .content-panel { grid-area: 3 / 1; }
   main > .content-panel:first-child { grid-area: 1 / 1; }
+  main > .content-panel:first-child:has(.band-art) { padding-bottom: 1.25rem; }
+  .band-head { flex-direction: column; align-items: stretch; gap: 1rem; }
+  .band-said { flex: none; }
+  .band-art { --tall: 112px; --wide: 100%; align-self: flex-start; margin: 0; }
+  .band-art.stands { align-self: flex-start; margin-bottom: -1.25rem; }
   .sidebar-pane { background: var(--sl-color-black); }
 }
 @media (min-width: 50rem) {
@@ -183,9 +207,16 @@ mobile-starlight-toc a[aria-current="true"] { color: var(--sl-color-white); }
   .right-sidebar-container { grid-area: 2 / 4; width: auto; margin: 0; }
   .right-sidebar { position: sticky; top: var(--sl-nav-height); width: auto; height: auto; max-height: calc(100vh - var(--sl-nav-height)); padding: 1.25rem 0 0; border: 0; }
   .right-sidebar-panel .sl-container { width: auto; max-width: none; }
-  main > .content-panel:first-child .sl-container { max-width: min(var(--sl-content-width), 100% - var(--contents-width)); }
+  main > .content-panel:first-child .sl-container { max-width: min(calc(var(--sl-content-width) + var(--contents-width) + 2.5rem), 100%); }
+  main > .content-panel:first-child:has(.bare) .sl-container,
+  main > .content-panel:first-child:has(.big) .sl-container { max-width: min(var(--sl-content-width), 100% - var(--contents-width)); }
   main > .content-panel:first-child { display: flex; align-items: flex-end; min-height: 16.5rem; }
+  main > .content-panel:first-child:has(.bare) { min-height: 0; padding-block: calc(var(--sl-nav-height) + 1.5rem) 2rem; }
   main > .content-panel:first-child:has([data-size="big"]) { min-height: 23rem; padding-bottom: 2.75rem; }
+  .band-art {
+    --wide: 384px;
+    margin-right: max(0px, calc((var(--contents-width) - min(var(--wide), calc(var(--tall) * var(--r)))) / 2));
+  }
   .lead { max-width: 27em; }
   [data-size="big"] + .lead { max-width: 21em; font-size: 1.25rem; }
 }

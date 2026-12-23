@@ -1,14 +1,12 @@
 ---
 title: Projects
 description: A git repository and its settings. Set it up once, and every worker can use it.
+plate: book
 ---
 
-import Plate from "../../../drawings/Plate.astro";
 import Route from "../../../drawings/Route.astro";
 import Sky from "../../../drawings/Sky.astro";
 import Status from "../../../drawings/Status.astro";
-
-<Plate name="book" alt="An open book. Three planets float above it, and all of them can read it." />
 
 A project's settings are on the [gateway](/docs/gateway/). Its code isn't: each worker clones it, and any checkout with the same
 remote belongs to the project. A repository without a remote only works on the device it's on.

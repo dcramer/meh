@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { htmlToMarkdown, llmsTxt } from "./docs/markdown.js";
+import { headers } from "./plates/headers.js";
 import { scenes } from "./plates/scenes.js";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
@@ -81,12 +82,18 @@ test("the roadmap has every page that says it isn't finished, and no other", () 
   assert.deepEqual(planned.toSorted(), unfinished.toSorted());
 });
 
-test("every page has a plate, or the drawing of the whole, and no two share one", () => {
-  const drawn = pages.map((name) => [name, [...read(`content/docs/docs/${name}`).matchAll(/<Plate\s+name="(\w+)"/g)].map(([, plate]) => plate)]);
+test("each plate is used once, and every header plate has a crop", () => {
+  const used = pages.flatMap((name) => {
+    const text = read(`content/docs/docs/${name}`);
+    const front = text.match(/^plate:\s*(\w+)$/m)?.[1];
+    const inline = [...text.matchAll(/<Plate\s+name="(\w+)"/g)].map(([, plate]) => plate);
+    if (front) assert.ok(front in headers, `${name}: missing crop for ${front}`);
+    return [front, ...inline].filter(Boolean);
+  });
   const whole = pages.filter((name) => read(`content/docs/docs/${name}`).includes("<Whole"));
   assert.deepEqual(whole, ["index.mdx"]);
-  assert.deepEqual(drawn.filter(([name, plates]) => plates.length === 0 && !whole.includes(name)), []);
-  assert.deepEqual(drawn.flatMap(([, plates]) => plates).toSorted(), Object.keys(scenes).toSorted());
+  assert.deepEqual(used.toSorted(), Object.keys(scenes).toSorted());
+  assert.deepEqual(Object.keys(headers).toSorted(), pages.map((name) => read(`content/docs/docs/${name}`).match(/^plate:\s*(\w+)$/m)?.[1]).filter(Boolean).toSorted());
 });
 
 test("the splash pages link to the pages the App Store asks for", () => {
