@@ -34,7 +34,7 @@ impl Agent {
         let own = place.key_of_the_last_thread();
         let own: Vec<_> = own.iter().map(|(name, its)| (*name, &**its)).collect();
         let mut bridge = place
-            .command("mehd mcp connectors", &own)
+            .command("mehd mcp meh_connectors", &own)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -217,7 +217,7 @@ async fn what_an_agent_speaks_is_between_it_and_meh() {
         let instructions =
             "notes_: each tool's name starts with its connector's.\n\n# Notes\nLook first.";
         assert_eq!(hello["instructions"], instructions);
-        assert_eq!(hello["serverInfo"]["name"], "connectors");
+        assert_eq!(hello["serverInfo"]["name"], meh_link::servers::CONNECTORS);
 
         let call = json!({"name": "notes_find", "arguments": {}, "_meta": {
             "io.modelcontextprotocol/clientInfo": {"name": "agent"}, "progressToken": 7,
@@ -285,7 +285,7 @@ async fn an_agent_gets_what_only_newer_versions_allow_in_a_form_it_knows() {
     let mut agent = Agent::start(&place);
     let greeted = agent.probe_then_greet();
     let who = &greeted["result"]["serverInfo"];
-    assert_eq!(who["name"], "connectors", "{greeted}");
+    assert_eq!(who["name"], meh_link::servers::CONNECTORS, "{greeted}");
     assert!(who["version"].is_string(), "{greeted}");
     let listed = agent.ask("tools/list", json!({}));
     let schema = json!({

@@ -9,52 +9,23 @@ use crate::{
         Desk,
         skills::{kept::File, offered::Offered},
     },
-    mcp::{
-        Answer,
-        skills::{SHEET, SKILLS, Whole},
-    },
+    mcp::skills::{SHEET, Whole},
     packs::sum_of,
     words::say,
 };
 use meh_proto::id::ThreadId;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{io, time::Duration};
 use tokio::time::timeout;
 
 pub const TOOL: &str = "skill_load";
-pub const NAMES: [&str; 2] = [TOOL, "skill_read"];
+pub const NAMES_BEFORE: [&str; 2] = [TOOL, "skill_read"];
 const ANSWERS_WITHIN: Duration = Duration::from_secs(60);
 const LOOKS_WITHIN: Duration = Duration::from_secs(10);
 const TOOK_TOO_LONG: &str = "it took too long to get it. Try again";
 const NOT_IN_ITS_REPOSITORY: &str = "its repository doesn't have that skill any more";
 
 type Files = Vec<(String, Vec<u8>, bool)>;
-
-pub fn tool() -> Value {
-    json!({
-        "name": TOOL,
-        "description": "Get a skill before you follow it. Call it when a skill says so, or when \
-                        a skill, a connector or the person names one you don't have. You get its \
-                        instructions, and a folder with all its files.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "skill": {
-                    "type": "string",
-                    "description": "Its whole name, such as sentry:debug-issue, or its \
-                                    connector and address, such as \
-                                    sentry:skill://debug-issue/SKILL.md",
-                },
-            },
-            "required": ["skill"],
-        },
-        "annotations": {"readOnlyHint": true},
-    })
-}
-
-pub fn are_in(can: &Value) -> bool {
-    can["extensions"][SKILLS].is_object()
-}
 
 const NOT_THERE: &str = "nobody has said yes to it";
 
@@ -115,28 +86,19 @@ fn asked_for(arguments: &Value) -> &str {
 }
 
 impl Proxy {
-    pub(super) async fn load_skill(&self, desk: &Desk, thread: ThreadId, params: &Value) -> Answer {
-        let asked = asked_for(&params["arguments"]);
-        let (text, is_error) = match self.loads_skill(desk, thread, asked).await {
-            Ok(words) => (words, false),
-            Err(why) => (why, true),
-        };
-        Ok(json!({"content": [{"type": "text", "text": text}], "isError": is_error}))
-    }
-
-    pub(super) fn list_skills(desk: &Desk, thread: ThreadId, params: &Value) -> Answer {
+    pub fn list_skills(desk: &Desk, thread: ThreadId, asked: &Value) -> Result<String, String> {
         let project = desk.worker().project(thread);
         let project = project.map_err(|error| error.to_string())?;
-        let text = listed::told(&desk.skills_offered(project), &params["arguments"]);
-        Ok(json!({"content": [{"type": "text", "text": text}]}))
+        Ok(listed::told(&desk.skills_offered(project), asked))
     }
 
-    async fn loads_skill(
+    pub async fn load_skill(
         &self,
         desk: &Desk,
         thread: ThreadId,
-        asked: &str,
+        asked: &Value,
     ) -> Result<String, String> {
+        let asked = asked_for(asked);
         let project = desk.worker().project(thread);
         let project = project.map_err(|error| error.to_string())?;
         let offers = || desk.skill_offered_as(project, asked);
@@ -176,6 +138,7 @@ impl Proxy {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn a_skill_is_found_as_its_written_in_a_message_too() {

@@ -20,6 +20,7 @@ use crate::{
     panels::reading,
     problem::{self, Exit, Problem},
     processes::Environment,
+    proxy::Proxy,
     runner::{AdapterSpec, CallContext, CallId, HostCall, SessionSetup, SignInSpec},
     store::SavedToolCall,
     traced,
@@ -562,6 +563,11 @@ impl Tools {
                 Ok(reply)
             }
             "panel_list" => Ok(reading::list(desk, thread).await),
+            "skill_load" => {
+                let loads = desk.proxy().load_skill(desk, thread, &arguments);
+                Ok(Box::pin(loads).await?)
+            }
+            "skill_list" => Ok(Proxy::list_skills(desk, thread, &arguments)?),
             "extension_try" => {
                 if replayed {
                     return Err(Problem::from(REPLAYED_MAY_HAVE_HAPPENED));

@@ -41,14 +41,14 @@ send OpenAI a `tool_search`, which fails there.
 What meh says of itself is in its MCP server's `instructions`. Codex counts on the first 512 characters, and Antigravity puts
 them in a file, so what matters most is in the tools' descriptions too.
 
-What connectors say of themselves goes together in the `instructions` of `connectors`, with their names first. Codex lists only
+What connectors say of themselves goes together in the `instructions` of `meh_connectors`, with their names first. Codex lists only
 about 250 characters of it, and gives the rest with each tool it looks up. Claude Code cuts it at 4,096.
 
 ## Skills
 
 Each agent gets a stand-in for each, the way its maker documents: Claude Code as a plugin with nothing but skills, Codex with
 `skills/extraRoots/set`, Antigravity in ACP's `additionalDirectories`. It has the skill's name and what it's for, and says to get the
-rest with `skill_load`, from the MCP server `connectors`. That puts the whole skill with the thread's files, since scripts need a
+rest with `skill_load`, from the MCP server `meh`. That puts the whole skill with the thread's files, since scripts need a
 folder.
 
 A project's own are in `.agents/skills`. Claude Code only reads `.claude/skills`, so `additionalDirectories` gives it a folder with

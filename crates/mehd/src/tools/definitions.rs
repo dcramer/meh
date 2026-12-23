@@ -547,6 +547,29 @@ pub const TOOLS: &[Tool] = &[
         before: &[],
     },
     Tool {
+        name: "skill_load",
+        about: "Get a skill before you follow it. Call it when a skill says so, or when a skill, a \
+                connector or the person names one you don't have. You get its instructions, and a \
+                folder with all its files.",
+        arguments: &[text(
+            "skill",
+            "Its whole name, such as sentry:debug-issue, or its connector and address, such as \
+             sentry:skill://debug-issue/SKILL.md",
+        )
+        .required()],
+        before: &[],
+    },
+    Tool {
+        name: "skill_list",
+        about: "Find skills from connectors and repositories, also those turned on since you \
+                started. Get one with skill_load.",
+        arguments: &[
+            text("search", "Words in its name or what it's for"),
+            text("cursor", "From the answer before"),
+        ],
+        before: &[],
+    },
+    Tool {
         name: "pr_open",
         about: "Push your branch and open a pull request for it. That's how work lands, unless the \
                 person or the project says otherwise. It pushes with the person's sign-in, and meh \

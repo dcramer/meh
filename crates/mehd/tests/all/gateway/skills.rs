@@ -20,7 +20,6 @@ use meh_link::api::{
     todos::{PutOff, What},
     work::{Key, Kind},
 };
-use meh_link::servers::CONNECTORS;
 use meh_link::shared::SkillsFrom;
 use meh_proto::skills::Picked;
 use mehd::worker::{Cleanup, OnUnsaved};
@@ -241,21 +240,9 @@ async fn look_again(remote: &Remote, once_it_rests: &str) {
     remote.app.ask(all).await.unwrap();
 }
 
-async fn asks(desk: &Desk, thread: ThreadId, method: &str, params: serde_json::Value) -> String {
-    let asked = desk.proxy().agent(desk, thread, CONNECTORS, method, params);
-    asked.await.unwrap().to_string()
-}
-
 async fn loads(desk: &Desk, thread: ThreadId, skill: &str) -> Result<String, String> {
-    let skill = format!("acme-skills:{skill}");
-    let asked = json!({"name": "skill_load", "arguments": {"skill": skill}});
-    let answer = asks(desk, thread, "tools/call", asked).await;
-    let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
-    let said = answer["content"][0]["text"].as_str().unwrap().to_owned();
-    match answer["isError"] == true {
-        true => Err(said),
-        false => Ok(said),
-    }
+    let skill = json!({"skill": format!("acme-skills:{skill}")});
+    mehs(desk, thread, "skill_load", skill).await
 }
 
 async fn has(desk: &Desk, thread: ThreadId, skill: &str) -> Option<String> {
@@ -329,12 +316,8 @@ async fn a_thread_anywhere_has_the_skills_you_picked_and_others_changes_wait() {
     let stand_in = std::fs::read_to_string(stand_in).unwrap();
     assert!(stand_in.contains("description: \"Ships it"), "{stand_in}");
     assert!(stand_in.contains(r#"{"skill":"acme/skills:ship"}"#));
-    assert_eq!(remote.desk.mcp_servers(thread), [CONNECTORS]);
-    let since = remote.start("since").await;
-    let tools = asks(&remote.desk, since, "tools/list", json!({})).await;
-    for tool in ["skill_load", "skill_list"] {
-        assert!(tools.contains(tool), "also without a connector: {tools}");
-    }
+    let none: [&str; 0] = [];
+    assert_eq!(remote.desk.mcp_servers(thread), none, "no connector is on");
     let said = loads(&remote.desk, thread, "ship").await.unwrap();
     assert!(
         said.starts_with("From the repository acme/skills."),

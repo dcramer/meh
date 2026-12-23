@@ -19,7 +19,7 @@ use checks::Checks;
 use meh_link::{
     api::{ConnectorUse, order},
     seen,
-    servers::CONNECTORS,
+    servers::{CONNECTORS, CONNECTORS_BEFORE},
     shared::McpServer,
 };
 use meh_proto::{
@@ -47,6 +47,7 @@ use tracing::Instrument;
 
 mod agents_side;
 mod as_objects;
+mod before;
 mod beside;
 mod checks;
 mod instructions;
@@ -272,7 +273,7 @@ pub struct Proxy {
     said: Mutex<HashMap<(ThreadId, String), String>>,
     locked_out: Mutex<HashSet<(ThreadId, String)>>,
     shown: Mutex<HashMap<(ThreadId, String), Arc<Shown>>>,
-    together: Mutex<HashMap<ThreadId, together::Started>>,
+    together: Mutex<HashMap<(ThreadId, String), together::Started>>,
     working: Mutex<Vec<(ThreadId, AbortHandle)>>,
     checks: Checks,
 }
@@ -496,7 +497,10 @@ impl Proxy {
     }
 
     pub fn agent_starts(&self, thread: ThreadId) {
-        self.together.lock().unwrap().remove(&thread);
+        self.together
+            .lock()
+            .unwrap()
+            .retain(|(its, _), _| *its != thread);
         self.shown
             .lock()
             .unwrap()
@@ -727,8 +731,9 @@ impl Proxy {
         params: Value,
     ) -> Answer {
         mcp::check(&params)?;
-        if name == CONNECTORS {
-            return self.connectors(desk, thread, call_id, method, params).await;
+        if [CONNECTORS, CONNECTORS_BEFORE].contains(&name) {
+            let called = (call_id, name);
+            return self.connectors(desk, thread, called, method, params).await;
         }
         let at = &At::called(name);
         let serving = desk.serves_as(thread, at);

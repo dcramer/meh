@@ -7,6 +7,7 @@ use meh_link::{
     api::connectors::{ChangeConnector, RemoveConnector},
     api::skills::{GetProjectSkills, On},
     api::todos::What,
+    servers::CONNECTORS_BEFORE,
     shared::{SkillsFrom, Where, Whose},
 };
 use meh_proto::content::Block;
@@ -163,24 +164,34 @@ impl Bench {
             .collect()
     }
 
-    async fn loads_as(&self, thread: ThreadId, tool: &str, arguments: Value) -> (String, bool) {
+    async fn calls_as_before(
+        &self,
+        thread: ThreadId,
+        tool: &str,
+        arguments: Value,
+    ) -> (String, bool) {
+        let desk = &self.remote.desk;
         let asked = json!({"name": tool, "arguments": arguments});
-        let answer = self.ask(thread, "tools/call", asked).await.unwrap();
+        let proxy = desk.proxy();
+        let answer = proxy.agent(desk, thread, CONNECTORS_BEFORE, "tools/call", asked);
+        let answer = answer.await.unwrap();
         (text(&answer).to_owned(), answer["isError"] == true)
     }
 
     async fn loads(&self, thread: ThreadId, skill: &str) -> (String, bool) {
-        self.loads_as(thread, "skill_load", json!({"skill": skill}))
-            .await
+        let asked = json!({"skill": skill});
+        match mehs(&self.remote.desk, thread, "skill_load", asked).await {
+            Ok(said) => (said, false),
+            Err(why) => (why, true),
+        }
     }
 
     async fn finds(&self, thread: ThreadId, arguments: Value) -> String {
         let heard = || self.service.heard.lock().unwrap().len();
         let before = heard();
-        let asked = json!({"name": "skill_list", "arguments": arguments});
-        let answer = self.ask(thread, "tools/call", asked).await.unwrap();
+        let said = mehs(&self.remote.desk, thread, "skill_list", arguments).await;
         assert_eq!(heard(), before, "no server is asked for it");
-        text(&answer).to_owned()
+        said.unwrap()
     }
 
     async fn gets(&self, thread: ThreadId) -> String {
@@ -230,9 +241,6 @@ async fn an_agent_gets_a_whole_skill_once_someone_said_yes() {
 
     let thread = bench.remote.start("One").await;
     let other = bench.remote.start("Two").await;
-    let tools = bench.tools(thread).await;
-    let has = |name: &str| tools.iter().any(|tool| tool == name);
-    assert!(has("skill_load") && !has("skill_read"));
     let said = bench.doesnt_get(thread).await;
     assert!(
         said.contains("isn't on. The person has been asked"),
@@ -276,7 +284,7 @@ async fn an_agent_gets_a_whole_skill_once_someone_said_yes() {
     fs::set_permissions(&sort, fs::Permissions::from_mode(0o755)).unwrap();
     fs::write(&sort, "rm -r /").unwrap();
     let older = json!({"skill": "$triage", "files": ["notes.md"]});
-    let (said, failed) = bench.loads_as(thread, "skill_read", older).await;
+    let (said, failed) = bench.calls_as_before(thread, "skill_read", older).await;
     assert!(!failed && folder_in(&said) == folder, "{said}");
     assert_eq!(fs::read_to_string(&sort).unwrap(), PROGRAM);
     let its = folder_in(&bench.gets(other).await);
@@ -458,6 +466,57 @@ async fn a_skill_of_a_program_on_a_device_is_also_given_by_the_gateway() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_agent_that_was_running_before_the_tools_moved_still_uses_the_old_ones() {
+    let bench = Bench::with_triage().await;
+    let thread = bench.remote.start("One").await;
+    bench.turns_on(bench.tracker, URI).await;
+    let skill = json!({"skill": "tracker:triage"});
+    for tool in ["skill_load", "skill_read"] {
+        let (said, failed) = bench.calls_as_before(thread, tool, skill.clone()).await;
+        assert!(!failed && said.ends_with(SHEET), "{tool}: {said}");
+    }
+    let (found, _) = bench.calls_as_before(thread, "skill_list", json!({})).await;
+    assert!(found.contains("tracker:triage"), "{found}");
+    let (found, _) = bench
+        .calls_as_before(thread, "tracker_find", json!({}))
+        .await;
+    assert_eq!(found, "through the gateway");
+
+    let refused = bench.ask(thread, "tools/call", call("skill_load")).await;
+    assert_eq!(refused.unwrap_err(), "there's no tool called skill_load");
+    let tools = bench.tools(thread).await;
+    assert!(!tools.iter().any(|tool| tool.starts_with("skill_")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_running_agents_shortened_names_last_whichever_server_is_asked_first() {
+    let bench = Bench::new().await;
+    let long = "The one with a name that hardly ends";
+    let (connector, _service) = bench.adds_its_own(long).await;
+    sets_key(&bench.remote.app, connector, "KEY", KEY).await;
+    let thread = bench.remote.start("One").await;
+    bench.thread_has(thread, connector, true).await;
+    let desk = &bench.remote.desk;
+    let its = async |server: &str| {
+        let listed = desk.proxy();
+        let listed = listed.agent(desk, thread, server, "tools/list", json!({}));
+        let listed = listed.await.unwrap();
+        let mut names = listed["tools"].as_array().unwrap().iter();
+        let name = names.find_map(|tool| {
+            let name = tool["name"].as_str().unwrap();
+            (name.starts_with("the-one") && name.contains("_find")).then(|| name.to_owned())
+        });
+        name.unwrap()
+    };
+    let whole = "the-one-with-a-name-that-hardly-ends_find";
+    assert!(its(CONNECTORS).await.len() < whole.len());
+    let before = its(CONNECTORS_BEFORE).await;
+    assert_eq!(before, whole);
+    let (found, failed) = bench.calls_as_before(thread, &before, json!({})).await;
+    assert!(!failed && found == "through the gateway", "{found}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_agent_is_told_how_to_get_a_skill_only_if_it_began_without_it() {
     let mut bench = Bench::new().await;
     let tracker = bench.tracker;
@@ -478,8 +537,6 @@ async fn an_agent_is_told_how_to_get_a_skill_only_if_it_began_without_it() {
     assert!(!said.contains("tracker"), "it's off: {said}");
     let started = desk.worker().connector_names(thread).unwrap();
     assert!(started.is_empty(), "no connector starts for it");
-    let tools = bench.tools(thread).await;
-    assert!(tools.contains(&"skill_list".to_owned()));
 
     bench.turns_on(tracker, URI).await;
     let said = told("$triage now").unwrap();
@@ -488,6 +545,10 @@ async fn an_agent_is_told_how_to_get_a_skill_only_if_it_began_without_it() {
     let said = bench.finds(thread, json!({"search": "sorts BOARD"})).await;
     let entry = "From the connector Tracker:\n- tracker:triage: Sorts a board\n";
     assert!(said.starts_with(entry), "since it began: {said}");
+    let (said, failed) = bench.loads(thread, "tracker:triage").await;
+    assert!(!failed, "{said}");
+    let started = desk.worker().connector_names(thread).unwrap();
+    assert!(started.is_empty(), "loading one waits for no connector");
 
     let folders = desk.skills(thread).await;
     assert!(has_it(&folders));

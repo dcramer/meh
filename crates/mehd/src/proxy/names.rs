@@ -1,15 +1,14 @@
 use crate::store::connector_names::Names;
 use meh_link::{
     icons::sum_of,
-    servers::{as_agents_know, plain_name},
+    servers::{MEH, as_agents_know, plain_name},
 };
 use std::collections::BTreeSet;
 
-const LONGEST: usize = 64 - "mcp__connectors_meh__".len();
+const LONGEST_WITH_ITS_SERVER: usize = 64 - "mcp___meh__".len();
 const LONGEST_CONNECTOR: usize = 20;
 const SUM: usize = 6;
 const OF_MEHS_TOOLS: &str = "skill";
-const MEH: &str = "meh";
 
 pub fn kept(connector: &str, leads: &str, began_with: &mut Names) -> String {
     let own = as_agents_know(connector);
@@ -21,9 +20,8 @@ pub fn kept(connector: &str, leads: &str, began_with: &mut Names) -> String {
     name
 }
 
-pub fn keep_ours(began_with: &mut Names) {
-    let ours = began_with.entry(OF_MEHS_TOOLS.to_owned());
-    ours.or_insert_with(|| MEH.to_owned());
+pub fn longest_in(server: &str) -> usize {
+    LONGEST_WITH_ITS_SERVER - server.len()
 }
 
 pub fn are_ours_kept(began_with: &Names) -> bool {
@@ -39,6 +37,7 @@ pub fn scheme(connector: &str) -> String {
 }
 
 pub fn in_one_server(
+    longest: usize,
     prefix: &str,
     leads: &str,
     name: &str,
@@ -46,14 +45,14 @@ pub fn in_one_server(
 ) -> String {
     let plain = plain_name(name);
     let whole = format!("{prefix}_{plain}");
-    if whole.len() <= LONGEST && taken.insert(whole.clone()) {
+    if whole.len() <= longest && taken.insert(whole.clone()) {
         return whole;
     }
-    let mut start = match whole.len() <= LONGEST {
+    let mut start = match whole.len() <= longest {
         true => whole,
         false => format!("{:.LONGEST_CONNECTOR$}_{plain}", prefix),
     };
-    start.truncate(LONGEST - SUM - 1);
+    start.truncate(longest - SUM - 1);
     let mut sum = sum_of(format!("{leads}/{name}").as_bytes());
     sum.truncate(SUM);
     let short = format!("{start}_{sum}");
@@ -64,12 +63,16 @@ pub fn in_one_server(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_link::servers::{CONNECTORS, CONNECTORS_BEFORE};
+
+    const LONGEST: usize = 39;
 
     #[test]
     fn a_tools_name_starts_with_its_connectors_and_fits_every_agent() {
         let mut taken = BTreeSet::new();
         let mut name = |connector: &str, name: &str| {
             in_one_server(
+                LONGEST,
                 &as_agents_know(connector),
                 &format!("connector/{connector}"),
                 name,
@@ -85,7 +88,7 @@ mod tests {
         let shortened = name("Sentry", long);
         assert_eq!(shortened.len(), LONGEST);
         assert!(
-            shortened.starts_with("sentry_find_everything_there_is_abou_"),
+            shortened.starts_with("sentry_find_everything_there_is_"),
             "{shortened}"
         );
         assert_ne!(shortened, name("Sentry", &format!("{long}_again")));
@@ -97,10 +100,24 @@ mod tests {
     }
 
     #[test]
+    fn a_whole_name_fits_and_what_a_running_agent_knows_stays_as_it_was() {
+        assert_eq!(longest_in(CONNECTORS), LONGEST);
+        assert_eq!(longest_in(CONNECTORS_BEFORE), 43);
+        let whole = format!("mcp__{CONNECTORS}_meh__{}", "a".repeat(LONGEST));
+        assert_eq!(whole.len(), 64);
+    }
+
+    #[test]
     fn two_tools_never_get_one_name() {
         let mut taken = BTreeSet::new();
         let mut name = |connector: &str, name: &str| {
-            in_one_server(&as_agents_know(connector), connector, name, &mut taken)
+            in_one_server(
+                LONGEST,
+                &as_agents_know(connector),
+                connector,
+                name,
+                &mut taken,
+            )
         };
         let all = [
             name("a", "b_c"),

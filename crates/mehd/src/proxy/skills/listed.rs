@@ -6,25 +6,6 @@ use std::collections::BTreeSet;
 pub const LIST: &str = "skill_list";
 const ON_A_PAGE: usize = 30;
 
-pub fn tool() -> Value {
-    json!({
-        "name": LIST,
-        "description": "Find skills from connectors and repositories, also those turned on since \
-                        you started. Get one with skill_load.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "search": {
-                    "type": "string",
-                    "description": "Words in its name or what it's for",
-                },
-                "cursor": {"type": "string", "description": "From the answer before"},
-            },
-        },
-        "annotations": {"readOnlyHint": true},
-    })
-}
-
 struct Search(BTreeSet<String>);
 
 impl Search {

@@ -1,7 +1,7 @@
 mod api;
 mod command;
 
-use super::{Net, Remote, nowhere, remote_in};
+use super::{CONNECTORS, Net, Remote, nowhere, remote_in};
 use axum::{
     Json, Router,
     body::to_bytes,
@@ -295,7 +295,7 @@ impl Remote {
     ) -> Result<Value, String> {
         let proxy = self.desk.proxy();
         let answer = proxy
-            .agent(&self.desk, thread, "connectors", method, params)
+            .agent(&self.desk, thread, CONNECTORS, method, params)
             .await;
         answer.map_err(|why| why.message)
     }

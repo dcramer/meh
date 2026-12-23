@@ -86,7 +86,7 @@ impl SessionSetup for Meh {
             "inputSchema": {"type": "object", "properties": {"message": {"type": "string"}}}}])
     }
     fn servers(&self, _: ThreadId) -> Vec<String> {
-        vec!["connectors".to_owned()]
+        vec![meh_link::servers::CONNECTORS.to_owned()]
     }
     fn skills(&self, _: ThreadId) -> Work<Vec<PathBuf>> {
         let skills = self.1.lock().unwrap().clone();
@@ -115,7 +115,7 @@ impl HostCall for Meh {
         let answer = match &*method {
             "initialize" => json!({"protocolVersion": params["protocolVersion"],
                 "instructions": what_the_connectors_say(),
-                "capabilities": {"tools": {}}, "serverInfo": {"name": "connectors", "version": "1"}}),
+                "capabilities": {"tools": {}}, "serverInfo": {"name": meh_link::servers::CONNECTORS, "version": "1"}}),
             "tools/list" => {
                 let about = format!("{IN_A_BIG_CONNECTOR}. ").repeat(60);
                 let tool = |n: usize| {

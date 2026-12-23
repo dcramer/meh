@@ -6,7 +6,9 @@ use std::sync::LazyLock;
 pub const AUTHORIZATION: &str = "Authorization";
 const LONGEST_NAME: usize = 40;
 
-pub const CONNECTORS: &str = "connectors";
+pub const MEH: &str = "meh";
+pub const CONNECTORS: &str = "meh_connectors";
+pub const CONNECTORS_BEFORE: &str = "connectors";
 
 pub fn plain_name(name: &str) -> String {
     let plain = |c: char| match c {
@@ -15,7 +17,15 @@ pub fn plain_name(name: &str) -> String {
     };
     let name: String = name.chars().map(plain).collect();
     match &*name {
-        "meh" | CONNECTORS => format!("{name}-server"),
+        MEH | CONNECTORS_BEFORE => format!("{name}-server"),
+        _ => name,
+    }
+}
+
+pub fn beside_ours(name: &str) -> String {
+    let name = plain_name(name);
+    match &*name {
+        CONNECTORS => format!("{name}-server"),
         _ => name,
     }
 }
@@ -255,7 +265,10 @@ mod tests {
     #[test]
     fn names_are_ones_agents_take() {
         assert_eq!(plain_name("Acme bench.tools"), "Acme-bench-tools");
-        assert_eq!(plain_name("meh"), "meh-server");
+        for ours in ["meh", "meh_connectors", "connectors"] {
+            assert_eq!(beside_ours(ours), format!("{ours}-server"));
+        }
+        assert_eq!(plain_name("meh_connectors"), "meh_connectors");
         assert_eq!(as_agents_know("Acme bench"), as_agents_know("acme-Bench"));
     }
 

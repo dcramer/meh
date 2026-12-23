@@ -17,7 +17,10 @@ pub mod skills;
 mod spec;
 pub mod terms;
 
-use meh_link::{release::Version, servers::CONNECTORS};
+use meh_link::{
+    release::Version,
+    servers::{CONNECTORS, MEH},
+};
 use meh_proto::{
     content::Block,
     event::{EventKind, Live, ModelChoice},
@@ -225,9 +228,13 @@ pub fn percent(share: f64) -> Option<f64> {
     Some(share * 100.0).filter(|percent| percent.is_finite())
 }
 
+pub fn shows_itself(server: &str, tool: &str) -> bool {
+    server == MEH && !tool.starts_with("skill_")
+}
+
 pub fn shown(server: &str, tool: &str) -> String {
     match server {
-        CONNECTORS => tool.to_owned(),
+        MEH | CONNECTORS => tool.to_owned(),
         _ => format!("{server}.{tool}"),
     }
 }

@@ -1,6 +1,7 @@
 mod pace;
 
-use meh_harness::{Capabilities, Output, rpc::RpcError, shown, within};
+use meh_harness::{Capabilities, Output, rpc::RpcError, shown, shows_itself, within};
+use meh_link::servers::{CONNECTORS, MEH};
 use meh_proto::{
     content::Block,
     event::{
@@ -13,12 +14,22 @@ use pace::Pace;
 use serde_json::{Map, Value};
 use std::{collections::HashMap, path::PathBuf};
 
+const MEHS_SERVERS: [&str; 2] = [CONNECTORS, MEH];
+
 pub const CAPABILITIES: Capabilities = Capabilities {
     steer: true,
     steers_at_once: true,
     names_threads: true,
     says_when_blocked: true,
 };
+
+fn of_mehs_servers(name: &str) -> Option<(&'static str, &str)> {
+    let name = name.strip_prefix("mcp_")?;
+    MEHS_SERVERS.into_iter().find_map(|server| {
+        let tool = name.strip_prefix(server)?.strip_prefix('_')?;
+        Some((server, tool))
+    })
+}
 
 pub const SIGN_IN_NEEDED: i64 = -32000;
 
@@ -265,12 +276,12 @@ impl Translator {
             keys.iter().find_map(|key| input[*key].as_str())
         };
         let (kind, name, title) = (text("kind"), text("name"), text("title"));
-        let server = input(&["ServerName"]);
-        let is_mehs = server == Some("meh")
-            || [name, title]
-                .iter()
-                .any(|name| name.starts_with("mcp_meh_"));
-        if is_mehs {
+        let called = input(&["ServerName"]).map(|server| {
+            let tool = input(&["ToolName"]).unwrap_or(title);
+            (server, tool)
+        });
+        let from = called.or_else(|| [name, title].into_iter().find_map(of_mehs_servers));
+        if from.is_some_and(|(server, tool)| shows_itself(server, tool)) {
             return None;
         }
         let places = call.get("locations").and_then(Value::as_array);
@@ -291,11 +302,8 @@ impl Translator {
                 usual.to_owned()
             }
         };
-        let (kind, subject) = match (kind, server) {
-            (_, Some(server)) => {
-                let tool = input(&["ToolName"]).unwrap_or(title);
-                (StepKind::Other, shown(server, tool))
-            }
+        let (kind, subject) = match (kind, from) {
+            (_, Some((server, tool))) => (StepKind::Other, shown(server, tool)),
             ("execute", _) => {
                 let command = input(&["CommandLine", "command"]);
                 (StepKind::Run, named(command.unwrap_or_default()))
@@ -651,6 +659,14 @@ mod tests {
         let of = |server: &str| json!({"ServerName": server, "ToolName": "find"});
         assert!(call(of("meh"), "call_mcp_tool").is_empty());
         assert!(call(json!({}), "mcp_meh_user_ask").is_empty());
+        let skill = json!({"ServerName": "meh", "ToolName": "skill_load"});
+        assert_eq!(step(call(skill, "call_skill")).subject, "skill_load");
+        for (name, subject) in [
+            ("mcp_meh_skill_list", "skill_list"),
+            ("mcp_meh_connectors_linear_find", "linear_find"),
+        ] {
+            assert_eq!(step(call(json!({}), name)).subject, subject);
+        }
         assert_eq!(step(call(of("linear"), "call_mcp")).subject, "linear.find");
     }
 

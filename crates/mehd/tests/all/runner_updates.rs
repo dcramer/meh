@@ -2458,7 +2458,7 @@ createInterface({{ input: process.stdin }}).on('line', (line) => {{
         .ask_server(
             t,
             CallContext::default(),
-            "connectors".to_owned(),
+            meh_link::servers::CONNECTORS.to_owned(),
             "tools/list".to_owned(),
             json!({}),
         )
@@ -2481,7 +2481,7 @@ createInterface({{ input: process.stdin }}).on('line', (line) => {{
                 replayed: false,
                 after_attach: false,
             },
-            "connectors".to_owned(),
+            meh_link::servers::CONNECTORS.to_owned(),
             "tools/call".to_owned(),
             params.clone(),
         )
@@ -2503,7 +2503,7 @@ createInterface({{ input: process.stdin }}).on('line', (line) => {{
                 replayed: true,
                 after_attach: false,
             },
-            "connectors".to_owned(),
+            meh_link::servers::CONNECTORS.to_owned(),
             "tools/call".to_owned(),
             params.clone(),
         )
@@ -2526,7 +2526,7 @@ createInterface({{ input: process.stdin }}).on('line', (line) => {{
                 replayed: true,
                 after_attach: false,
             },
-            "connectors".to_owned(),
+            meh_link::servers::CONNECTORS.to_owned(),
             "tools/call".to_owned(),
             params,
         )

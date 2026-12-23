@@ -1,7 +1,7 @@
 mod pace;
 
 use super::session;
-use meh_harness::{Capabilities, Output, retrying, shown, within};
+use meh_harness::{Capabilities, Output, retrying, shown, shows_itself, within};
 use meh_proto::{
     content::Block,
     event::{
@@ -502,9 +502,11 @@ impl Translator {
                 let paths: Vec<_> = files.iter().map(|f| f.path.as_str()).collect();
                 (StepKind::Edit, paths.join(", "), files, vec![])
             }
-            Some("mcpToolCall") if server_name(item) == "meh" => return vec![],
             Some("mcpToolCall") => {
-                let name = |key: &str| item[key].as_str().unwrap_or_default();
+                let tool = item["tool"].as_str().unwrap_or_default();
+                if shows_itself(server_name(item), tool) {
+                    return vec![];
+                }
                 let mut result: Vec<_> = item["result"]["content"]
                     .as_array()
                     .into_iter()
@@ -514,7 +516,7 @@ impl Translator {
                 result.extend(item["error"]["message"].as_str().map(Block::text));
                 (
                     StepKind::Other,
-                    shown(server_name(item), name("tool")),
+                    shown(server_name(item), tool),
                     vec![],
                     result,
                 )
@@ -702,6 +704,26 @@ mod tests {
                 content
             })]
         );
+    }
+
+    #[test]
+    fn only_a_tool_that_doesnt_show_itself_is_a_step() {
+        let called = |server: &str, tool: &str| {
+            let item = json!({"type": "mcpToolCall", "id": "l", "server": server, "tool": tool});
+            codex().notification("item/completed", &completed(item), NOW)
+        };
+        assert_eq!(called("meh", "user_ask"), []);
+        for (server, tool, subject) in [
+            ("meh", "skill_load", "skill_load"),
+            ("meh_connectors", "linear_find", "linear_find"),
+            ("acme", "ship", "acme.ship"),
+        ] {
+            let said = called(server, tool).pop();
+            let Some(Output::Event(EventKind::Step(step))) = said else {
+                panic!("{said:?}")
+            };
+            assert_eq!(step.subject, subject);
+        }
     }
 
     #[test]

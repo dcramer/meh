@@ -446,13 +446,13 @@ async function turn(run, words, handover) {
     }
     if (what === 'connector') {
       const of = words.match(/\bof (\w+)/)?.[1] ?? 'tickets';
-      const calls = (name, args) => server(run, 'connectors', `${of}_${name}`, args);
+      const calls = (name, args) => server(run, 'meh_connectors', `${of}_${name}`, args);
       if (of === 'sentry') await calls('search_issues', { query: 'is:unresolved' });
       else await calls('show_ticket', { number: '12' });
       return end();
     }
     if (what === 'wants') {
-      for (const skill of words.split(/\bwants\b/i)[1].match(/[\w:./-]+/g) ?? []) await say(`${await server(run, 'connectors', 'skill_load', { skill })}\n\n`);
+      for (const skill of words.split(/\bwants\b/i)[1].match(/[\w:./-]+/g) ?? []) await say(`${JSON.stringify(await tool('skill_load', { skill }))}\n\n`);
       return end();
     }
     if (what === 'escape') {

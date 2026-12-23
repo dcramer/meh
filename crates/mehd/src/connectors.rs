@@ -15,7 +15,7 @@ use crate::{
 use described::Described;
 use meh_link::{
     api::{ConnectorUse, Heard, tools::ConnectorTools},
-    servers::plain_name,
+    servers::{beside_ours, plain_name},
     shared::{Connector, McpServer, State, Whose},
 };
 use meh_proto::{
@@ -158,7 +158,7 @@ impl Serving {
             false => Runs::WithItsThread,
         };
         Ok(package.program()?.map(|program| Self {
-            name: plain_name(&program.name),
+            name: beside_ours(&program.name),
             source: Source::Extension {
                 id: id.into(),
                 mark: package.mark().into(),

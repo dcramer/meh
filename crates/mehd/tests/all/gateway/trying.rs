@@ -1,4 +1,6 @@
-use super::{Asks, Net, Remote, change, remote_in, sets_key, sign_in_to, tracker::Tracker, until};
+use super::{
+    Asks, CONNECTORS, Net, Remote, change, remote_in, sets_key, sign_in_to, tracker::Tracker, until,
+};
 use meh_link::{
     api::{
         ConnectorUse, Index, News,
@@ -168,7 +170,7 @@ async fn a_threads_calls_say_whether_a_connector_works() {
         let find = json!({"name": "notes_find", "arguments": {}});
         let proxy = desk.proxy();
         proxy
-            .agent(&desk, thread, "connectors", "tools/call", find)
+            .agent(&desk, thread, CONNECTORS, "tools/call", find)
             .await
     };
     call().await.unwrap();
@@ -213,7 +215,7 @@ async fn a_token_that_was_renewed_meanwhile_is_still_kept_from_an_agent() {
         let find = json!({"name": "notes_find", "arguments": {}});
         async move {
             let proxy = desk.proxy();
-            let asked = proxy.agent(&desk, thread, "connectors", "tools/call", find);
+            let asked = proxy.agent(&desk, thread, CONNECTORS, "tools/call", find);
             asked.await
         }
     };
@@ -248,7 +250,7 @@ async fn what_a_server_refuses_keeps_its_lines_for_the_agent_and_never_holds_a_k
     let call = async |name: &str| {
         let call = json!({"name": format!("notes_{name}"), "arguments": {}});
         let proxy = desk.proxy();
-        let asked = proxy.agent(&desk, thread, "connectors", "tools/call", call);
+        let asked = proxy.agent(&desk, thread, CONNECTORS, "tools/call", call);
         asked.await
     };
     let refused = call("find").await.unwrap_err();

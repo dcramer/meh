@@ -27,6 +27,7 @@ use meh_link::{
     load::{Load, Room},
     pairing::{Bytes, DeviceKind, Introduction},
     release::{VERSION, name_and_commit},
+    servers::CONNECTORS,
     shared::{Archiving, For, McpServer, State, UsedIn, Where},
 };
 use meh_proto::{
@@ -3266,7 +3267,19 @@ async fn agent_platform_is_a_sign_in_of_the_device_it_was_tried_on() {
     assert_eq!(found.len(), 2, "it's still there after a look: {found:?}");
 }
 
-pub async fn sign_in_to(app: &Client, id: ConnectorId) {
+pub async fn mehs(
+    desk: &Desk,
+    thread: ThreadId,
+    tool: &str,
+    arguments: serde_json::Value,
+) -> Result<String, String> {
+    let tools = Tools::new();
+    tools.connect(desk.clone());
+    let answer = tools.run(thread, tool, arguments).await;
+    answer.map_err(|problem| problem.to_string())
+}
+
+async fn sign_in_to(app: &Client, id: ConnectorId) {
     let back = start_signing_in_to(app, id).await.unwrap();
     finish_signing_in_to(app, id, &back).await.unwrap();
 }
@@ -3373,15 +3386,13 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
     .unwrap();
     let ask = async |thread, method: &str| {
         let params = json!({"name": "tracker_find", "arguments": {}});
-        let asked = desk
-            .proxy()
-            .agent(desk, thread, "connectors", method, params);
+        let asked = desk.proxy().agent(desk, thread, CONNECTORS, method, params);
         asked.await.unwrap()
     };
     for thread in threads {
         assert_eq!(
             ask(thread, "initialize").await["serverInfo"]["name"],
-            "connectors"
+            CONNECTORS
         );
         assert_eq!(
             ask(thread, "tools/list").await["tools"][0]["name"],
@@ -3429,7 +3440,7 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
     let calls = async || {
         let params = json!({"name": "tracker_find", "arguments": {}});
         let proxy = desk.proxy();
-        let asked = proxy.agent(desk, threads[0], "connectors", "tools/call", params);
+        let asked = proxy.agent(desk, threads[0], CONNECTORS, "tools/call", params);
         asked.await
     };
     let shown = || gateway.index().connectors[&id].clone();

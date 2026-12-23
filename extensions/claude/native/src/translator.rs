@@ -1,5 +1,5 @@
 use super::background::Job;
-use meh_harness::{Capabilities, Output, percent, retrying, shown, within};
+use meh_harness::{Capabilities, Output, percent, retrying, shown, shows_itself, within};
 use meh_proto::{
     content::{Block, Data},
     event::{
@@ -699,11 +699,11 @@ impl Translator {
             "WebFetch" => (StepKind::Read, input("url").to_owned()),
             "Task" | "Agent" => (StepKind::Other, input("description").to_owned()),
             "ToolSearch" => return None,
-            _ if name.starts_with("mcp__meh__") => return None,
             _ => {
                 let name = name.strip_prefix("mcp__").unwrap_or(name);
                 let name = name.strip_prefix("claude_ai_").unwrap_or(name);
                 let subject = match name.split_once("__") {
+                    Some((server, tool)) if shows_itself(server, tool) => return None,
                     Some((server, tool)) => shown(server, tool),
                     None => name.to_owned(),
                 };
@@ -1038,6 +1038,23 @@ mod tests {
         assert!(said.contains(&heard), "{said:?}");
         let again = json!({"type": "user", "uuid": "h-1", "isReplay": true});
         assert_eq!(claude.message(&again, NOW), []);
+    }
+
+    #[test]
+    fn only_a_tool_that_doesnt_show_itself_is_a_step() {
+        let called = |name: &str| {
+            let block = json!({"type": "tool_use", "id": "a", "name": name, "input": {}});
+            let step = Translator::new("/work").step(&block, None);
+            step.map(|step| step.subject)
+        };
+        assert_eq!(called("mcp__meh__user_ask"), None);
+        for (name, subject) in [
+            ("mcp__meh__skill_load", "skill_load"),
+            ("mcp__meh_connectors__linear_find", "linear_find"),
+            ("mcp__acme__ship", "acme.ship"),
+        ] {
+            assert_eq!(called(name).as_deref(), Some(subject));
+        }
     }
 
     #[test]

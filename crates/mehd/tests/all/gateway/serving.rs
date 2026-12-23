@@ -1,6 +1,6 @@
 mod skills;
 
-use super::{Asks, Net, Remote, ages, change, remote_in, sets_key, until};
+use super::{Asks, CONNECTORS, Net, Remote, ages, change, mehs, remote_in, sets_key, until};
 use axum::{
     Json, Router,
     http::{HeaderMap, StatusCode},
@@ -35,7 +35,6 @@ use std::{
 
 const PRETEND: &str = include_str!("../../data/mcp.sh");
 const KEY: &str = "ntn-secret-4f2a";
-const CONNECTORS: &str = "connectors";
 
 #[derive(Clone, Default)]
 struct Service {

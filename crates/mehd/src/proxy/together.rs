@@ -1,7 +1,7 @@
 use super::{
-    At, Proxy, ToolCall, agents_side, as_objects,
+    At, Proxy, ToolCall, agents_side, as_objects, before,
     instructions::{self, Said},
-    is_for, names, skills,
+    is_for, names,
 };
 use crate::{
     connectors::{Learned, Source},
@@ -11,7 +11,7 @@ use crate::{
     rpc,
     store::connector_names::Names,
 };
-use meh_link::servers::CONNECTORS;
+use meh_link::servers::CONNECTORS_BEFORE;
 use meh_proto::id::ThreadId;
 use serde_json::{Map, Value, json};
 use std::{
@@ -38,12 +38,11 @@ pub type Started = Arc<tokio::sync::OnceCell<Arc<Together>>>;
 
 #[derive(PartialEq)]
 pub struct Together {
+    longest: usize,
     hello: Value,
     parts: Vec<Part>,
     tools: Vec<Named>,
     prompts: Prompts,
-    reads_skills: bool,
-    lists_skills: bool,
 }
 
 #[derive(Default)]
@@ -83,8 +82,8 @@ struct Called<'a> {
 }
 
 impl Together {
-    fn of(all: AllStarted, began_with: &mut Names, has_skills: bool) -> Self {
-        names::keep_ours(began_with);
+    fn of(server: &str, all: AllStarted, began_with: &mut Names) -> Self {
+        let longest = names::longest_in(server);
         let AllStarted { all, locked_out } = all;
         let all: Vec<_> = all
             .into_iter()
@@ -98,7 +97,7 @@ impl Together {
         let instructions = instructions::together(&said.collect::<Vec<_>>(), &locked_out);
         let mut capabilities = Map::from_iter([("tools".to_owned(), json!({}))]);
         let (mut parts, mut tools) = (vec![], vec![]);
-        let mut taken = BTreeSet::from(skills::NAMES.map(str::to_owned));
+        let mut taken = before::taken_in(server);
         let mut schemes = BTreeSet::new();
         for (part, (prefix, at, its)) in all.into_iter().enumerate() {
             let can = its.hello["capabilities"].clone();
@@ -110,7 +109,7 @@ impl Together {
             }
             let named = its.tools.into_iter().map(|is| {
                 let name = is["name"].as_str().unwrap_or_default();
-                let name = names::in_one_server(&prefix, at.leads(), name, &mut taken);
+                let name = names::in_one_server(longest, &prefix, at.leads(), name, &mut taken);
                 Named { name, part, is }
             });
             tools.extend(named);
@@ -126,14 +125,12 @@ impl Together {
             });
         }
         let hello = json!({"capabilities": capabilities, "instructions": instructions});
-        let reads_skills = has_skills || parts.iter().any(|part| skills::are_in(&part.can));
         Self {
+            longest,
             hello,
             parts,
             tools,
             prompts: Prompts::default(),
-            reads_skills,
-            lists_skills: reads_skills && names::are_ours_kept(began_with),
         }
     }
 
@@ -144,9 +141,7 @@ impl Together {
             is["name"] = json!(tool.name);
             is
         });
-        let reads = self.reads_skills.then(skills::tool);
-        let lists = self.lists_skills.then(skills::listed::tool);
-        json!({"tools": tools.chain(reads).chain(lists).collect::<Vec<_>>()})
+        json!({"tools": tools.collect::<Vec<_>>()})
     }
 
     fn called(&self, name: &Value) -> Result<Called<'_>, Refusal> {
@@ -182,7 +177,13 @@ impl Together {
         }
         let mut taken = known.keys().cloned().collect();
         let name = name.as_str().unwrap_or_default();
-        let name = names::in_one_server(&part.prefix, part.at.leads(), name, &mut taken);
+        let name = names::in_one_server(
+            self.longest,
+            &part.prefix,
+            part.at.leads(),
+            name,
+            &mut taken,
+        );
         known.insert(name.clone(), is);
         name
     }
@@ -240,19 +241,18 @@ impl Part {
 }
 
 impl Proxy {
-    pub(super) async fn together(&self, desk: &Desk, thread: ThreadId) -> Arc<Together> {
+    async fn together(&self, desk: &Desk, thread: ThreadId, server: &str) -> Arc<Together> {
         let started = {
             let mut all = self.together.lock().unwrap();
-            all.entry(thread).or_default().clone()
+            let key = (thread, server.to_owned());
+            all.entry(key).or_default().clone()
         };
         let starts = started.get_or_init(|| async {
             let all = self.starts(desk, thread).await;
             let kept = desk.worker().connector_names(thread);
             let kept = log_error("couldn't read a thread's connectors", kept).unwrap_or_default();
             let mut began_with = kept.clone();
-            let project = desk.worker().project(thread);
-            let has_skills = project.is_ok_and(|project| !desk.skills_offered(project).is_empty());
-            let new = Together::of(all, &mut began_with, has_skills);
+            let new = Together::of(server, all, &mut began_with);
             if began_with != kept {
                 let added = desk.worker().add_connector_names(thread, &began_with);
                 log_error("couldn't save a thread's connectors", added);
@@ -301,30 +301,24 @@ impl Proxy {
         started
     }
 
-    fn calls_our_list(desk: &Desk, thread: ThreadId, method: &str, params: &Value) -> bool {
-        let is_so_called = method == "tools/call" && params["name"] == skills::listed::LIST;
-        is_so_called && {
-            let kept = desk.worker().connector_names(thread);
-            let kept = log_error("couldn't read a thread's connectors", kept);
-            kept.is_some_and(|kept| names::are_ours_kept(&kept))
-        }
-    }
-
     pub(super) async fn connectors(
         &self,
         desk: &Desk,
         thread: ThreadId,
-        call_id: Option<&str>,
+        (call_id, server): (Option<&str>, &str),
         method: &str,
         mut params: Value,
     ) -> Answer {
         if method == "ping" {
             return Ok(json!({}));
         }
-        if Self::calls_our_list(desk, thread, method, &params) {
-            return Self::list_skills(desk, thread, &params);
+        if server == CONNECTORS_BEFORE
+            && method == "tools/call"
+            && let Some(said) = self.called_before(desk, thread, &params).await
+        {
+            return said;
         }
-        let its = self.together(desk, thread).await;
+        let its = self.together(desk, thread, server).await;
         if let Some((method, key, address)) = LISTED.into_iter().find(|(name, ..)| *name == method)
         {
             let lists = |part: &Part, item: &mut Value| part.marks(&mut item[address]);
@@ -332,11 +326,8 @@ impl Proxy {
             return Ok(json!({key: all.await}));
         }
         match method {
-            "initialize" => Ok(agents_side::greeting(&params, &its.hello, CONNECTORS)),
+            "initialize" => Ok(agents_side::greeting(&params, &its.hello, server)),
             "tools/list" => Ok(its.tools()),
-            "tools/call" if skills::NAMES.iter().any(|name| params["name"] == *name) => {
-                Box::pin(self.load_skill(desk, thread, &params)).await
-            }
             "tools/call" => {
                 let Called { part, name, tool } = its.called(&params["name"])?;
                 params["name"] = name;
@@ -513,7 +504,10 @@ impl Proxy {
 mod tests {
     use super::*;
     use crate::{connectors::Serving, mcp::Listed};
-    use meh_link::shared::{Connector, McpServer, UsedIn};
+    use meh_link::{
+        servers::CONNECTORS,
+        shared::{Connector, McpServer, UsedIn},
+    };
     use meh_proto::id::ConnectorId;
 
     fn all(names: [&str; 2]) -> Together {
@@ -543,11 +537,11 @@ mod tests {
             all: began.collect(),
             ..AllStarted::default()
         };
-        Together::of(began, &mut Names::new(), false)
+        Together::of(CONNECTORS, began, &mut Names::new())
     }
 
     #[test]
-    fn a_connectors_tool_and_mehs_never_share_a_name_and_one_from_before_keeps_its_own() {
+    fn a_running_agent_finds_each_tool_by_the_name_it_was_given() {
         let connector = Connector {
             name: "Skill".into(),
             server: McpServer::Command {
@@ -558,9 +552,10 @@ mod tests {
             used_in: UsedIn::default(),
         };
         let serving = Serving::connector(ConnectorId::made_at(1), &connector);
-        let named = |mut began_with: Names| {
+        let long = "finds_everything_there_is_to_find_out";
+        let named = |server: &str, mut began_with: Names| {
             let listed = Listed {
-                tools: vec![json!({"name": "list"}), json!({"name": "read"})],
+                tools: vec![json!({"name": "load"}), json!({"name": long})],
                 fresh_for_ms: None,
                 skills: None,
             };
@@ -570,22 +565,26 @@ mod tests {
                 all: vec![(At::of(&serving), learned)],
                 ..AllStarted::default()
             };
-            let tools = Together::of(began, &mut began_with, true).tools();
-            let tools = tools["tools"].as_array().unwrap().iter();
-            let names = tools.map(|tool| tool["name"].as_str().unwrap().to_owned());
-            (names.collect::<Vec<_>>(), began_with)
+            let its = Together::of(server, began, &mut began_with);
+            its.tools
+                .into_iter()
+                .map(|its| its.name)
+                .collect::<Vec<_>>()
         };
-        let (new, kept) = named(Names::new());
-        assert_eq!(
-            new,
-            ["skill-2_list", "skill-2_read", "skill_load", "skill_list"]
+        let whole = format!("skill_{long}");
+        assert_eq!(whole.len(), 43);
+        let now = named(CONNECTORS, Names::new());
+        assert_eq!((&*now[0], now[1].len()), ("skill_load", 39));
+        let kept = || Names::from([("skill".to_owned(), serving.leads())]);
+        let before = named(CONNECTORS_BEFORE, kept());
+        assert!(
+            before[0].starts_with("skill_load_"),
+            "ours had it: {before:?}"
         );
-        assert!(names::are_ours_kept(&kept));
-        let before = Names::from([("skill".to_owned(), serving.leads())]);
-        let (old, kept) = named(before);
-        let lists = old.iter().filter(|name| *name == "skill_list").count();
-        assert_eq!((&*old[0], lists), ("skill_list", 1), "{old:?}");
-        assert!(!names::are_ours_kept(&kept));
+        assert_eq!(before[1], whole);
+        let ours = Names::from([("skill".to_owned(), "meh".to_owned())]);
+        let before = named(CONNECTORS_BEFORE, ours);
+        assert_eq!(before[0], "skill-2_load");
     }
 
     #[test]

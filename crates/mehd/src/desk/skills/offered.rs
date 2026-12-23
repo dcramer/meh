@@ -12,7 +12,7 @@ use crate::{
     words::say,
 };
 use meh_link::{
-    servers::{CONNECTORS, as_agents_know},
+    servers::{MEH, as_agents_know},
     shared::SkillsFrom,
 };
 use meh_proto::{
@@ -150,7 +150,7 @@ impl Offered {
         format!(
             "---\nname: {name}\ndescription: {about}\n---\n\n\
              This skill is from {from}, and only this stand-in is on disk. Before you do \
-             anything else, get it with the tool `{TOOL}` of the MCP server `{CONNECTORS}`:\n\n\
+             anything else, get it with the tool `{TOOL}` of the MCP server `{MEH}`:\n\n\
              {}\n\n\
              Then do what it says. If that fails, say why, and don't guess what the skill would \
              say.\n",
@@ -316,7 +316,7 @@ impl Desk {
             }
             Some(format!(
                 "{name} is a skill. If you don't have it, since it was turned on after you were \
-                 started, get it with the tool {TOOL} of the MCP server {CONNECTORS}, as {}.",
+                 started, get it with the tool {TOOL}, as {}.",
                 json!({"skill": its.asked_for_as()})
             ))
         });
