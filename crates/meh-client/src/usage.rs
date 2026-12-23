@@ -3,9 +3,10 @@ mod time;
 pub use time::{Slice, Time, Waited};
 
 use crate::{
-    known::{Gets, Knowable, Version},
     link::BoxFuture,
-    now_ms, project_name, words,
+    now_ms, project_name,
+    query::{Gets, Query, Version},
+    words,
 };
 use meh_link::{
     api::{
@@ -27,7 +28,7 @@ const MOST_NAMED: usize = 3;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EachDayKept;
 
-impl Knowable for EachDayKept {
+impl Query for EachDayKept {
     type Answer = UsageKept;
 
     const NAME: &'static str = GetUsage::NAME;

@@ -1,6 +1,6 @@
 use crate::{
-    known::{Gets, Knowable, Version},
     link::BoxFuture,
+    query::{Gets, Query, Version},
     words,
 };
 use meh_link::{
@@ -252,7 +252,7 @@ fn called(model: &str) -> String {
     }
 }
 
-impl Knowable for Asked {
+impl Query for Asked {
     type Answer = Activity;
 
     const NAME: &'static str = GetActivity::NAME;

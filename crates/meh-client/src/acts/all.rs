@@ -4,8 +4,8 @@ use crate::{
     connectors::{self, OffersFor},
     door::Door,
     drafts::Posted,
-    known::Store,
     link::BoxFuture,
+    query::Queries,
     words,
 };
 use meh_link::{
@@ -67,8 +67,8 @@ macro_rules! acts {
                     Some(sum_of(&$replaced))
                 })?
 
-                $(fn makes_old(&self, known: &Store) {
-                    known.are_old::<$old>();
+                $(fn makes_old(&self, queries: &Queries) {
+                    queries.are_old::<$old>();
                 })?
 
                 $(fn begins_while_away(&self) -> bool {
@@ -214,8 +214,8 @@ impl<A: Act> Act for Said<A> {
         self.act.begins_while_away()
     }
 
-    fn makes_old(&self, known: &Store) {
-        self.act.makes_old(known);
+    fn makes_old(&self, queries: &Queries) {
+        self.act.makes_old(queries);
     }
 
     fn itself(&self) -> &dyn Any {

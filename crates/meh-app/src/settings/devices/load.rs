@@ -11,8 +11,8 @@ use crate::{
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
-    known::Shows,
     load::{self, ThreadLine},
+    query::Shows,
     words::bytes,
 };
 use meh_link::load::{Load, LoadReport, Short, disk_size};

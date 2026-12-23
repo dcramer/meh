@@ -12,12 +12,12 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{
-    known::Shows,
     project_page::{
         From, LeadsTo, NO_INSTRUCTIONS, SetupFailed, Shared, WITHOUT_INSTRUCTIONS, not_added,
         own_connectors, setup_failed, shared_connectors, shared_skills, sign_in_problems,
     },
     prompts::{NEW_SKILL, WRITE_INSTRUCTIONS, fix_setup},
+    query::Shows,
     skills::details::Which,
 };
 use meh_link::{

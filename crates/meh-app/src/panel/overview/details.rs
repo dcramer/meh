@@ -10,8 +10,8 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
-    known::{Showing, Shows},
     now_ms,
+    query::{LiveQuery, Shows},
     usage::{OfThread, OneBelow, Waited, of_thread},
     words,
 };
@@ -35,7 +35,7 @@ impl Shell {
     ) -> Option<AnyElement> {
         let look = look(cx);
         let hub = self.hub.read(cx);
-        let used = self.side.used.all().next().map(Showing::now);
+        let used = self.side.used.all().next().map(LiveQuery::now);
         let used = used.as_ref().and_then(Shows::here);
         let used = used.and_then(|used| of_thread(&hub.index, used, now_ms()));
         let is_open = self.kept.details_open;

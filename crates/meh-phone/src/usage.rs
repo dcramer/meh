@@ -1,9 +1,9 @@
 use crate::keys;
 use meh_client::{
     harness::agent_icon,
-    known::Shows,
     limits::{self, LOW, Limits},
     provider_keys::listed,
+    query::Shows,
     usage::{self, DAYS_SHOWN, Used},
     words,
 };
@@ -135,7 +135,7 @@ fn days(used: &[Used]) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_client::known::Fresh;
+    use meh_client::query::Fresh;
     use meh_link::api::usage::{self as kept, UsageKept};
     use meh_proto::{
         event,

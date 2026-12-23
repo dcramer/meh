@@ -12,7 +12,7 @@ use meh_client::{
         Asked, Bar, By, Fact, Measure, Opens, Range, Row, agent_facts, bars, beside, headline,
         is_unknown, rows, token_facts, whats_missing,
     },
-    known::Shows,
+    query::Shows,
 };
 use meh_link::api::activity::{Activity, MOST_ROWS};
 

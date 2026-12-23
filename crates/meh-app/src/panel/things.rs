@@ -6,8 +6,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 use meh_client::{
-    known::{Fresh, Showing, Shows},
     now_ms,
+    query::{Fresh, LiveQuery, Shows},
     tabs::{Key, Tab},
     things::ThingsIn,
 };
@@ -20,7 +20,7 @@ const ASKS_BEFORE_THE_END: usize = 20;
 #[derive(Default)]
 pub struct AllThings {
     field: Option<Entity<InputState>>,
-    shown: Option<Showing<ThingsIn>>,
+    shown: Option<LiveQuery<ThingsIn>>,
     scroll: UniformListScrollHandle,
 }
 

@@ -1,5 +1,5 @@
-mod known;
 mod page;
+mod query;
 mod skills;
 mod source;
 pub mod tools;
@@ -11,7 +11,6 @@ use crate::{
     servers::{self, LeadsTo},
     words,
 };
-pub use known::{OffersFor, page_of, tools_of};
 use meh_link::{
     api::{
         Index,
@@ -24,6 +23,7 @@ use meh_proto::{
     id::{ConnectorId, DeviceId, ProjectId},
 };
 pub use page::{FailedOn, failed_on, scopes};
+pub use query::{OffersFor, page_of, tools_of};
 pub use skills::{Files, Skill, Skills, ToReview};
 pub use source::{Source, by_source};
 pub use way_in::{Act, WayIn};

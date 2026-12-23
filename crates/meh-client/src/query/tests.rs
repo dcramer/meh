@@ -28,7 +28,7 @@ fn thread() -> ThreadId {
 }
 
 struct Bench {
-    store: Store,
+    store: Queries,
     link: Link,
     says: Arc<Says>,
     index: Index,
@@ -43,7 +43,7 @@ impl Bench {
         let link = says.link();
         let (tells, told) = unbounded_channel();
         Self {
-            store: Store::on(local.clone(), move |it| drop(tells.send(it))),
+            store: Queries::on(local.clone(), move |it| drop(tells.send(it))),
             link,
             says,
             index: Index::default(),
@@ -111,7 +111,7 @@ struct PanelOf {
     at: &'static str,
 }
 
-impl Knowable for PanelOf {
+impl Query for PanelOf {
     type Answer = String;
 
     const NAME: &'static str = "Panel";
@@ -487,7 +487,7 @@ async fn one_more_goes_as_soon_as_somebody_leaves_another() {
     assert_eq!(bench.next().asks.len(), MOST_AT_ONCE);
     assert_eq!(bench.next().asks.len(), 0);
     bench.hears();
-    let is_asked = |it: &Showing<PanelOf>| {
+    let is_asked = |it: &LiveQuery<PanelOf>| {
         let all = bench.store.all();
         all.entries[&it.held.name].asking.is_some()
     };
@@ -598,7 +598,7 @@ async fn a_change_ends_the_wait_after_any_failure() {
 async fn whats_only_partly_there_shows_and_isnt_kept() {
     #[derive(Clone)]
     struct Partly;
-    impl Knowable for Partly {
+    impl Query for Partly {
         type Answer = String;
         const NAME: &'static str = "Partly";
         fn key(&self) -> String {
@@ -634,7 +634,7 @@ fn whats_shown_twice_at_once_is_looked_at_once_and_then_its_quiet() {
         all
     };
     let twice = || [file("a.rs"), file("a.rs")];
-    let mut shown = Showings::default();
+    let mut shown = LiveQueries::default();
     shown.are(&board, twice());
     assert_eq!((settle(&mut board), shown.all().count()), (1, 1));
     shown.are(&board, twice());

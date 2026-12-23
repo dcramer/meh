@@ -1,7 +1,7 @@
 use super::state;
 use crate::{
-    known::{Gets, Knowable, Version},
     link::BoxFuture,
+    query::{Gets, Query, Version},
 };
 use meh_link::{
     api::{
@@ -34,7 +34,7 @@ pub fn tools_of(
 #[derive(Clone, Debug, PartialEq)]
 pub struct OffersFor(pub UsedIn);
 
-impl Knowable for OffersFor {
+impl Query for OffersFor {
     type Answer = Offers;
 
     const NAME: &'static str = GetOffers::NAME;

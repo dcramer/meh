@@ -9,9 +9,9 @@ use gpui_kit::*;
 use meh_client::{
     connectors,
     extensions::{Id, drawn::LastDrawn},
-    known::{Fresh, Gets, Knowable, Showing, Shows, Version},
     link::{BoxFuture, Link},
     now_ms,
+    query::{Fresh, Gets, LiveQuery, Query, Shows, Version},
     sidebar::Page,
 };
 use meh_extensions::{Account, Ask, Destination, Drawn, Extension, InAccount, OfAccount, SendsTo};
@@ -72,7 +72,7 @@ struct InAnAccount {
     at: Option<Value>,
 }
 
-impl Knowable for InAnAccount {
+impl Query for InAnAccount {
     type Answer = LastDrawn;
 
     const NAME: &'static str = "InAnAccount";
@@ -240,7 +240,7 @@ pub struct ItsView {
     good: Option<Good>,
     trouble: Option<Trouble>,
     looking: Option<Value>,
-    shown: Option<Showing<InAnAccount>>,
+    shown: Option<LiveQuery<InAnAccount>>,
     is_awaited: bool,
     drawn: Option<Arc<LastDrawn>>,
     takes_a_step: bool,
@@ -317,7 +317,7 @@ impl ItsView {
         (good.is_a_step || !good.up.is_null()).then(|| good.up.clone())
     }
 
-    fn looks(&mut self, shown: Showing<InAnAccount>) {
+    fn looks(&mut self, shown: LiveQuery<InAnAccount>) {
         self.shown = Some(shown);
         self.awaits();
     }
@@ -327,7 +327,7 @@ impl ItsView {
     }
 
     fn follows(&mut self) -> bool {
-        let now = self.shown.as_ref().map(Showing::without_drawing);
+        let now = self.shown.as_ref().map(LiveQuery::without_drawing);
         now.is_some_and(|now| self.takes(now))
     }
 

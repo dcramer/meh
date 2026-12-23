@@ -5,7 +5,7 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::acts::InWords as _;
-use meh_client::known::Fresh;
+use meh_client::query::Fresh;
 use meh_link::api::extensions::{
     AddExtension, ExtensionFrom, OfferedExtension, OfferedExtensions, Yours,
 };

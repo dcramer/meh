@@ -1,4 +1,4 @@
-use crate::{copies::TURNS_AT_FIRST, known::Reads};
+use crate::{copies::TURNS_AT_FIRST, query::Reads};
 use meh_link::{
     api::{
         Endpoint, ErrorCode, Frame, Index, News, OnScreen, SkillsThere, ThreadNews, WantSkills,

@@ -4,12 +4,12 @@ use meh_client::{
     board::Board,
     find::is_many,
     harness::agent_icon,
-    known::Showing,
     limits, now_ms,
     provider_keys::{
         self, FamilyRow, ModelRow, Ticked, WHAT_MODELS_ARE_FOR, agents, credit_says, how_many_on,
         models, turning_agent, waits_for_models,
     },
+    query::LiveQuery,
 };
 use meh_link::{
     api::{
@@ -30,8 +30,8 @@ pub struct Keys {
 
 struct Shown {
     key: KeyId,
-    models: Showing<GetKeysModels>,
-    credit: Showing<GetKeysCredit>,
+    models: LiveQuery<GetKeysModels>,
+    credit: LiveQuery<GetKeysCredit>,
 }
 
 impl Keys {

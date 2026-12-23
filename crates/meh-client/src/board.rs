@@ -9,12 +9,12 @@ use crate::{
     compose::Start,
     drafts::{self, Arrived, Back, Drafts, Of, Origin, Posted, Returned, Written, Wrote},
     drawings::{Drawings, Pictures},
-    known::{self, Knowable, Showing, Store, Told},
     link::{Link, needs_a_newer_mehd},
     live::Writers,
     local::LocalStore,
     now_ms,
     outbox::{self, Errand, Gone, Outbox, Outcome, Row, To},
+    query::{self, LiveQuery, Queries, Query, Told},
     queue::{self, By, Queue, Waiting, Went, is_an_older_gateways},
     said::Said,
     settings::Wanted,
@@ -121,7 +121,7 @@ pub struct Board {
     drafts: Drafts,
     outbox: Outbox,
     queue: Queue,
-    known: Store,
+    queries: Queries,
     looks_again_ms: Option<u64>,
     keeps_index_soon: bool,
     local: LocalStore,
@@ -256,7 +256,7 @@ impl Board {
             local,
         } = stores;
         let tells = happens.clone();
-        let known = Store::on(local.clone(), move |told| {
+        let queries = Queries::on(local.clone(), move |told| {
             let _ = tells.send(Happened(What::Known(told)));
         });
         let drawings = Drawings::on(local.clone());
@@ -266,7 +266,7 @@ impl Board {
             drafts,
             outbox,
             queue,
-            known,
+            queries,
             looks_again_ms: None,
             keeps_index_soon: false,
             local,
@@ -644,23 +644,23 @@ impl Board {
 
     pub fn as_of(&self) -> Option<String> {
         let is_old = self.is_away && self.heard_ms > 0;
-        is_old.then(|| known::as_of(self.heard_ms))
+        is_old.then(|| query::as_of(self.heard_ms))
     }
 
-    pub fn shows<K: Knowable>(&self, its: K) -> Showing<K> {
-        self.known.shows(its)
+    pub fn shows<K: Query>(&self, its: K) -> LiveQuery<K> {
+        self.queries.shows(its)
     }
 
-    pub fn brings<K: Knowable>(&self, its: &K) {
-        self.known.brings(its);
+    pub fn brings<K: Query>(&self, its: &K) {
+        self.queries.brings(its);
     }
 
     fn asks_for_whats_shown(&mut self) {
         let link = self.link.clone().filter(|_| self.is_online);
-        let (known, has_the_list) = (&self.known, self.has_the_list);
+        let (queries, has_the_list) = (&self.queries, self.has_the_list);
         let next = self
             .index
-            .beneath(|index| known.asks(index, has_the_list, link.as_ref(), now_ms()));
+            .beneath(|index| queries.asks(index, has_the_list, link.as_ref(), now_ms()));
         if next.shows_more {
             self.draws();
         }
@@ -719,7 +719,7 @@ impl Board {
     pub fn forgets_what_it_knew(&mut self) {
         self.keeps_index_soon = false;
         self.local.clear();
-        self.known.moves_to(self.local.clone());
+        self.queries.moves_to(self.local.clone());
         self.draws_again();
     }
 
@@ -743,12 +743,12 @@ impl Board {
 
     fn is_not_there(&mut self) {
         (self.is_online, self.has_the_list) = (false, false);
-        self.known.is_cut_off(None);
+        self.queries.is_cut_off(None);
     }
 
     fn is_there(&mut self) {
         (self.is_online, self.has_the_list, self.is_away) = (true, false, false);
-        self.known.is_back();
+        self.queries.is_back();
         self.outbox.is_back();
         self.queue.is_back();
         self.answers.is_back();
@@ -816,7 +816,7 @@ impl Board {
         }
         if is_whole || is_deleted.is_some() {
             let threads = self.index.threads.keys().copied().collect();
-            self.known.only(&threads);
+            self.queries.only(&threads);
             match is_deleted {
                 Some(thread) if !is_whole => self.local.forgets_threads(vec![thread]),
                 _ => self.local.threads_are(threads),
@@ -870,7 +870,7 @@ impl Board {
         }
         self.is_not_there();
         self.is_away = true;
-        self.known.is_cut_off(Some(self.cant_reach()));
+        self.queries.is_cut_off(Some(self.cant_reach()));
         self.keeps_index();
     }
 
@@ -924,7 +924,7 @@ impl Board {
         self.drafts = stores.drafts;
         (self.local, self.keeps_index_soon) = (stores.local, false);
         (self.is_away, self.heard_ms) = (false, 0);
-        self.known.moves_to(self.local.clone());
+        self.queries.moves_to(self.local.clone());
         self.draws_again();
     }
 
@@ -1287,7 +1287,7 @@ impl Board {
             What::Known(told) => {
                 if let Told::Came(came) = told {
                     let why = came.error().map(|error| self.why_no_answer(error));
-                    self.known.came(*came, why, now_ms());
+                    self.queries.came(*came, why, now_ms());
                     self.has_changed = true;
                 }
                 self.asks_for_whats_shown();

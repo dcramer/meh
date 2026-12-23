@@ -18,9 +18,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{component::input::InputState, *};
 use meh_client::acts::{Act, NotDone};
 use meh_client::find::is_many;
-use meh_client::known::Showing;
 use meh_client::look::Theme;
 use meh_client::pleasantries::{Moment, say};
+use meh_client::query::LiveQuery;
 use meh_client::usage::EachDayKept;
 use meh_client::{pull_request::Tone, search::Quoted, sidebar::Place};
 use meh_link::{client::ClientError, find::score};
@@ -294,7 +294,7 @@ pub struct List {
     pointed: Option<(usize, Task<()>)>,
     thread: Option<ThreadId>,
     models: Vec<Line>,
-    pub usage: Option<Showing<EachDayKept>>,
+    pub usage: Option<LiveQuery<EachDayKept>>,
 }
 
 struct Inside {

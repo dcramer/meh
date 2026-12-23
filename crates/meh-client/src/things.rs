@@ -1,7 +1,7 @@
 use crate::{
-    known::{Gets, Knowable, Version},
     link::BoxFuture,
     outbox::is_starting,
+    query::{Gets, Query, Version},
 };
 use meh_link::{
     api::{
@@ -39,7 +39,7 @@ impl ThingsIn {
     }
 }
 
-impl Knowable for ThingsIn {
+impl Query for ThingsIn {
     type Answer = ThingPage;
 
     const NAME: &'static str = "ThingsIn";

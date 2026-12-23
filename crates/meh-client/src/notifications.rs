@@ -1,8 +1,8 @@
 use crate::{
     NONE, Named,
     board::Board,
-    known::Showings,
     pull_request::{self, Tone},
+    query::LiveQueries,
     todos, underway, words,
 };
 use meh_link::api::{
@@ -255,7 +255,7 @@ fn short(at_ms: u64, now: u64) -> String {
 
 #[derive(Default)]
 pub struct History {
-    pages: Showings<ListNotifications>,
+    pages: LiveQueries<ListNotifications>,
     all: Vec<Notification>,
     updates: Vec<FinishedUpdate>,
     besides: Threads,

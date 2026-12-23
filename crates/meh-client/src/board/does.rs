@@ -192,9 +192,9 @@ impl Board {
         let about = [("rpc.method", A::NAME), ("error.type", outcome)];
         meh_telemetry::timed("meh.act.duration", at.elapsed(), &about);
         if let Some(thread) = act.goes_with() {
-            self.known.is_old_with(thread);
+            self.queries.is_old_with(thread);
         }
-        act.makes_old(&self.known);
+        act.makes_old(&self.queries);
         let mut notices = vec![];
         match answer {
             Ok(answer) => {

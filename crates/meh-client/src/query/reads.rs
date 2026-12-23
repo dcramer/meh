@@ -1,4 +1,4 @@
-use super::{Gets, Knowable, Reads, Result, Version};
+use super::{Gets, Query, Reads, Result, Version};
 use crate::{
     connectors::state,
     link::BoxFuture,
@@ -56,7 +56,7 @@ macro_rules! known {
         $(
             impl Reads for $request {}
 
-            impl Knowable for $request {
+            impl Query for $request {
                 type Answer = <Self as meh_link::api::Endpoint>::Answer;
 
                 const NAME: &'static str = <Self as meh_link::api::Endpoint>::NAME;

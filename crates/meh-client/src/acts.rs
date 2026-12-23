@@ -1,8 +1,8 @@
 use crate::{
     board::Problem,
     drafts::Posted,
-    known::{Reads, Store},
     link::{BoxFuture, Link, Patience},
+    query::{Queries, Reads},
 };
 use meh_link::{
     api::{Endpoint, ErrorCode, Index},
@@ -68,7 +68,7 @@ pub trait Act: Send + Sync + 'static {
         self
     }
 
-    fn makes_old(&self, _: &Store) {}
+    fn makes_old(&self, _: &Queries) {}
 
     fn but(&self, _: &Self::Answer, _: &Index) -> Vec<Problem> {
         vec![]

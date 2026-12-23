@@ -100,7 +100,7 @@ struct Written<T> {
 
 pub trait Reads: Endpoint {}
 
-pub trait Knowable: Clone + Send + Sync + 'static {
+pub trait Query: Clone + Send + Sync + 'static {
     type Answer: Answers;
 
     const NAME: &'static str;
@@ -363,22 +363,22 @@ impl Sends {
     }
 }
 
-impl<K: Knowable> Asks for K {
+impl<K: Query> Asks for K {
     fn version(&self, index: &Index) -> Version {
-        Knowable::version(self, index)
+        Query::version(self, index)
     }
 
     fn at_most_every_ms(&self, index: &Index) -> u64 {
-        Knowable::at_most_every_ms(self, index)
+        Query::at_most_every_ms(self, index)
     }
 
     fn has_enough(&self, answer: &AnyAnswer) -> bool {
         let answer = answer.downcast_ref();
-        answer.is_some_and(|its| Knowable::has_enough(self, its))
+        answer.is_some_and(|its| Query::has_enough(self, its))
     }
 
     fn goes_with(&self) -> Option<ThreadId> {
-        Knowable::goes_with(self)
+        Query::goes_with(self)
     }
 
     fn ask(
@@ -400,7 +400,7 @@ impl<K: Knowable> Asks for K {
             is_partial: Arc::default(),
         };
         let is_partial = gets.is_partial.clone();
-        let asked = Knowable::ask(self, index, gets);
+        let asked = Query::ask(self, index, gets);
         Box::pin(async move {
             let answer = asked.await;
             let goes_on_disk = !is_partial.load(Ordering::Relaxed);
@@ -414,7 +414,7 @@ fn kept_as(name: &str, goes_with: Option<ThreadId>) -> (Option<ThreadId>, String
     (goes_with, sum_of(name.as_bytes()))
 }
 
-fn kept<K: Knowable>(local: &LocalStore, its: &K, name: &str) -> Option<Answered> {
+fn kept<K: Query>(local: &LocalStore, its: &K, name: &str) -> Option<Answered> {
     let goes_with = its.goes_with();
     let key = kept_as(name, goes_with);
     let packed = match goes_with {
@@ -463,9 +463,9 @@ pub struct Next {
 }
 
 #[derive(Clone)]
-pub struct Store(Arc<Mutex<All>>);
+pub struct Queries(Arc<Mutex<All>>);
 
-fn name_of<K: Knowable>(its: &K) -> String {
+fn name_of<K: Query>(its: &K) -> String {
     let key = its.key();
     match key.len() > LONGEST_VERSION {
         true => format!("{} {}", K::NAME, sum_of(key.as_bytes())),
@@ -578,7 +578,7 @@ impl All {
         going.filter(|it| (it.looks == 0) == is_ahead).count()
     }
 
-    fn entry<K: Knowable>(&mut self, its: &K) -> (&mut Entry, String) {
+    fn entry<K: Query>(&mut self, its: &K) -> (&mut Entry, String) {
         let name = name_of(its);
         self.uses += 1;
         if !self.entries.contains_key(&name) {
@@ -621,7 +621,7 @@ impl All {
     }
 }
 
-impl Store {
+impl Queries {
     pub fn on(local: LocalStore, tells: impl Fn(Told) + Send + Sync + 'static) -> Self {
         Self(Arc::new(Mutex::new(All {
             local,
@@ -642,15 +642,15 @@ impl Store {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub fn shows<K: Knowable>(&self, its: K) -> Showing<K> {
-        Showing {
+    pub fn shows<K: Query>(&self, its: K) -> LiveQuery<K> {
+        LiveQuery {
             held: self.holds(&its),
             its,
             before: None,
         }
     }
 
-    pub fn brings<K: Knowable>(&self, its: &K) {
+    pub fn brings<K: Query>(&self, its: &K) {
         let mut all = self.all();
         let (entry, _) = all.entry(its);
         entry.is_ahead = entry.answered.is_none();
@@ -658,7 +658,7 @@ impl Store {
         all.wakes();
     }
 
-    pub fn keeps<K: Knowable>(&self, its: &K, answer: K::Answer) {
+    pub fn keeps<K: Query>(&self, its: &K, answer: K::Answer) {
         let mut all = self.all();
         let (entry, _) = all.entry(its);
         entry.wanted = None;
@@ -676,7 +676,7 @@ impl Store {
         all.wakes();
     }
 
-    fn holds<K: Knowable>(&self, its: &K) -> Held {
+    fn holds<K: Query>(&self, its: &K) -> Held {
         let mut all = self.all();
         let (entry, name) = all.entry(its);
         entry.asks = Arc::new(its.clone());
@@ -873,7 +873,7 @@ impl Store {
         }
     }
 
-    pub fn are_old<K: Knowable>(&self) {
+    pub fn are_old<K: Query>(&self) {
         let kind = format!("{} ", K::NAME);
         self.turns_old(|(it, _)| it.starts_with(&kind));
     }
@@ -900,7 +900,7 @@ impl Store {
 }
 
 struct Held {
-    all: Store,
+    all: Queries,
     name: String,
 }
 
@@ -923,13 +923,13 @@ impl Drop for Held {
     }
 }
 
-pub struct Showing<K: Knowable> {
+pub struct LiveQuery<K: Query> {
     its: K,
     held: Held,
     before: Option<(u64, Arc<K::Answer>)>,
 }
 
-impl<K: Knowable> Showing<K> {
+impl<K: Query> LiveQuery<K> {
     pub fn of(&self) -> &K {
         &self.its
     }
@@ -1025,15 +1025,15 @@ impl<K: Knowable> Showing<K> {
     }
 }
 
-pub struct Showings<K: Knowable>(BTreeMap<String, Showing<K>>);
+pub struct LiveQueries<K: Query>(BTreeMap<String, LiveQuery<K>>);
 
-impl<K: Knowable> Default for Showings<K> {
+impl<K: Query> Default for LiveQueries<K> {
     fn default() -> Self {
         Self(BTreeMap::new())
     }
 }
 
-impl<K: Knowable + PartialEq> Showings<K> {
+impl<K: Query + PartialEq> LiveQueries<K> {
     pub fn are(&mut self, board: &Board, all: impl IntoIterator<Item = K>) {
         let all: BTreeMap<_, _> = all.into_iter().map(|its| (name_of(&its), its)).collect();
         let mut had = std::mem::take(&mut self.0);
@@ -1053,21 +1053,21 @@ impl<K: Knowable + PartialEq> Showings<K> {
             .collect();
     }
 
-    pub fn all(&self) -> impl Iterator<Item = &Showing<K>> {
+    pub fn all(&self) -> impl Iterator<Item = &LiveQuery<K>> {
         self.0.values()
     }
 
-    fn get(&self, its: &K, sees: fn(&Showing<K>) -> Shows<K::Answer>) -> Shows<K::Answer> {
+    fn get(&self, its: &K, sees: fn(&LiveQuery<K>) -> Shows<K::Answer>) -> Shows<K::Answer> {
         let shown = self.0.get(&name_of(its));
         shown.map_or(Shows::NotYet { is_slow: false }, sees)
     }
 
     pub fn now(&self, its: &K) -> Shows<K::Answer> {
-        self.get(its, Showing::now)
+        self.get(its, LiveQuery::now)
     }
 
     pub fn without_drawing(&self, its: &K) -> Shows<K::Answer> {
-        self.get(its, Showing::without_drawing)
+        self.get(its, LiveQuery::without_drawing)
     }
 
     pub fn are_drawn(&self) {
@@ -1075,10 +1075,10 @@ impl<K: Knowable + PartialEq> Showings<K> {
     }
 
     pub fn asks_again(&self) {
-        self.all().for_each(Showing::asks_again);
+        self.all().for_each(LiveQuery::asks_again);
     }
 
     pub fn are_old(&self) {
-        self.all().for_each(Showing::is_old);
+        self.all().for_each(LiveQuery::is_old);
     }
 }

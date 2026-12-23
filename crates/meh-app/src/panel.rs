@@ -62,10 +62,10 @@ use meh_client::acts::PressesInPanel;
 use meh_client::{
     drafts::Posted,
     files::{self, Linked, Opened},
-    known::{Showing, Showings, Shows},
     link::Link,
     opening::Opening,
     outbox::is_starting,
+    query::{LiveQueries, LiveQuery, Shows},
     said::{BlockRef, Opens, ScreenRef},
     tabs::{Key, Tab, Tabs, local_port, read_url},
     things::ThingsIn,
@@ -132,9 +132,9 @@ pub struct Side {
     plugins: Vec<Plugin>,
     tabs: Tabs,
     things: Arc<ThingPage>,
-    newest: Showings<ThingsIn>,
-    used: Showings<GetThreadUsage>,
-    trails: BTreeMap<ThreadId, Showing<ReadTrail>>,
+    newest: LiveQueries<ThingsIn>,
+    used: LiveQueries<GetThreadUsage>,
+    trails: BTreeMap<ThreadId, LiveQuery<ReadTrail>>,
     all: AllThings,
     view: Option<View>,
     left: BTreeMap<String, (Value, View)>,
@@ -719,7 +719,7 @@ impl Shell {
     fn newest_things(&self) -> Shows<ThingPage> {
         let mut all = self.side.newest.all();
         all.next()
-            .map_or(Shows::NotYet { is_slow: false }, Showing::now)
+            .map_or(Shows::NotYet { is_slow: false }, LiveQuery::now)
     }
 
     fn follow_usage(&mut self, cx: &App) {

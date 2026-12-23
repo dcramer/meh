@@ -1,7 +1,7 @@
 use meh_client::{
     disk,
-    known::Shows,
     load::{self, ThreadLine},
+    query::Shows,
     words::{bytes, clock, count},
 };
 use meh_link::{
@@ -245,7 +245,7 @@ pub fn said(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_client::known::Fresh;
+    use meh_client::query::Fresh;
     use meh_link::{
         disk::{Own, Taken},
         load::{Moment, Room, ThreadLoad},

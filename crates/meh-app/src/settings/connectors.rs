@@ -24,7 +24,7 @@ use lines::Pointed;
 use meh_client::{
     acts::{Ended, NotDone, SignedIn, SignsIn},
     connectors::{self, Act, JustAdded, Offer, Row as Connector, Shown},
-    known::Fresh,
+    query::Fresh,
     servers,
     sidebar::Page,
     sign_ins,

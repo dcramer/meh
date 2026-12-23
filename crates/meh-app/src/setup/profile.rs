@@ -13,10 +13,10 @@ use meh_client::acts::NotDone;
 use meh_client::{
     door::Door,
     harness::{CHATGPT, PaidBy, shown},
-    known::Shows,
     now_ms,
     paying::{self, KeyFrom},
     provider_keys::{KEPT_BY_THE_GATEWAY, Provider, WHAT_MODELS_ARE_FOR, how_many_on},
+    query::Shows,
     sidebar::Page,
     sign_ins, words,
 };

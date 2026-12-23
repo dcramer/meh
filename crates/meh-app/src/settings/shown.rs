@@ -3,8 +3,8 @@ use gpui_kit::{App, Context};
 use meh_client::{
     activity::Asked,
     connectors::{OffersFor, page_of, tools_of},
-    known::{Showing, Showings, Shows},
     provider_keys,
+    query::{LiveQueries, LiveQuery, Shows},
     sidebar::Page,
     usage::EachDayKept,
 };
@@ -27,16 +27,16 @@ use std::sync::Arc;
 
 #[derive(Default)]
 pub struct Shown {
-    usage: Showings<EachDayKept>,
-    activity: Option<Showing<Asked>>,
-    loads: Showings<GetLoad>,
-    guides: Showings<GetProjectGuide>,
-    models: Showings<GetKeysModels>,
-    credit: Showings<GetKeysCredit>,
-    offers: Showings<OffersFor>,
-    pages: Showings<GetConnector>,
-    tools: Showings<GetConnectorTools>,
-    extensions: Showings<GetOfferedExtensions>,
+    usage: LiveQueries<EachDayKept>,
+    activity: Option<LiveQuery<Asked>>,
+    loads: LiveQueries<GetLoad>,
+    guides: LiveQueries<GetProjectGuide>,
+    models: LiveQueries<GetKeysModels>,
+    credit: LiveQueries<GetKeysCredit>,
+    offers: LiveQueries<OffersFor>,
+    pages: LiveQueries<GetConnector>,
+    tools: LiveQueries<GetConnectorTools>,
+    extensions: LiveQueries<GetOfferedExtensions>,
 }
 
 impl Shell {
@@ -113,7 +113,7 @@ impl Shell {
 
     pub fn activity_shown(&self) -> Shows<Activity> {
         let shown = self.fields.shown.activity.as_ref();
-        shown.map_or(Shows::NotYet { is_slow: false }, Showing::now)
+        shown.map_or(Shows::NotYet { is_slow: false }, LiveQuery::now)
     }
 
     pub(super) fn usage_kept(&self) -> Shows<UsageKept> {

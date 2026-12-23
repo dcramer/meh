@@ -3,8 +3,9 @@ mod tests;
 
 use crate::{
     harness::models_by,
-    known::{Fresh, Shows},
-    now_ms, sign_ins, words,
+    now_ms,
+    query::{Fresh, Shows},
+    sign_ins, words,
 };
 use meh_link::{
     api::{
