@@ -237,7 +237,8 @@ impl Skill {
     fn found(&self) -> Found {
         let name = self.name.clone();
         match self.is {
-            SkillIsNow::On | SkillIsNow::Coming => Found::Is(SkillIs::On),
+            SkillIsNow::On => Found::Is(SkillIs::On),
+            SkillIsNow::Coming => Found::Is(SkillIs::Coming { name }),
             SkillIsNow::CantBeUsed => Found::Is(SkillIs::CantBeUsed { name }),
             SkillIsNow::Off => Found::Wanted(self.clone()),
         }

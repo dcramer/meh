@@ -15,6 +15,10 @@ use tokio::time::timeout;
 fn said(asked: &str, is: SkillIs) -> String {
     match is {
         SkillIs::On => format!("{asked} was just turned on. Get it again"),
+        SkillIs::Coming { name } => format!(
+            "{name} is on, but the gateway doesn't have its files yet. Carry on without it if you \
+             can, and get it again in a few minutes. If it still isn't there then, tell the person"
+        ),
         SkillIs::Off { name, was_asked } => {
             let person = match was_asked {
                 true => "was asked before",

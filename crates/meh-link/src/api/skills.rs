@@ -77,6 +77,9 @@ impl TryFrom<String> for On {
 #[serde(tag = "is", rename_all = "snake_case")]
 pub enum SkillIs {
     On,
+    Coming {
+        name: String,
+    },
     Off {
         name: String,
         was_asked: bool,
