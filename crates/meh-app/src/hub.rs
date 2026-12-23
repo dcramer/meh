@@ -9,7 +9,7 @@ use meh_client::{
     asks::{self, About, Ask},
     board::{Board, Happened, Notice, Problem, Stores, TakenBack},
     changes::Change,
-    copies::{Copies, Limits},
+    copies::Copies,
     crowd::Crowd,
     devices::{self, RESTARTS_WITHIN},
     drafts::{self, Arrived, Brings, Of, Posted, Wrote},
@@ -44,7 +44,6 @@ use meh_link::{
     concern::Concern,
     keys::DeviceKey,
     pairing::DeviceKind,
-    shared::advanced::Advanced,
 };
 use meh_proto::{
     extension::Package,
@@ -153,11 +152,6 @@ fn ring(tag: Tag, title: String, text: &str, cx: &App) {
     });
 }
 
-fn copies(stores: &Stores) -> Copies {
-    let limits = Limits::within(Advanced::USUAL.app_cache_bytes);
-    Copies::on_disk(limits, &stores.cache)
-}
-
 impl Hub {
     pub fn start(cx: &mut App) -> anyhow::Result<Entity<Self>> {
         let folder = Folder::usual();
@@ -177,7 +171,7 @@ impl Hub {
             prefs.forgets_older_drafts();
         }
         folder.save(&prefs)?;
-        let copies = copies(&stores);
+        let copies = Copies::on(&stores.local);
         let updates = AppUpdates::new(Updater::new(&folder));
         let speech = cx.new(|cx| Speech::new(&folder, network.handle(), cx));
         let (board, mut happened) = Board::new(stores);
@@ -259,7 +253,7 @@ impl Hub {
         let updates = AppUpdates::new(None);
         let speech = cx.new(|cx| Speech::new(&folder, network.handle(), cx));
         let stores = Stores::memory();
-        let copies = copies(&stores);
+        let copies = Copies::on(&stores.local);
         let (board, mut happened) = Board::new(stores);
         let link = mock.link(network.handle());
         let mut following = link.follow();
@@ -351,7 +345,7 @@ impl Hub {
         prefs.welcomed = true;
         self.prefs = prefs;
         let stores = Stores::memory();
-        self.copies = copies(&stores);
+        self.copies.moves_to(&stores.local);
         self.board.swap_stores(stores);
         let link = mock.link(self.network.handle());
         let mut following = link.follow();
@@ -673,14 +667,12 @@ impl Hub {
 
     fn limit_copies(&self) {
         let most = self.board.index.state.advanced.app_cache_bytes;
-        let limits = Limits::within(most);
-        self.copies.set_limits(limits);
-        self.board.set_limits(&limits);
+        self.board.local().set_most(most);
     }
 
     fn keep_copies(&self, is_back: bool) {
         if is_back {
-            self.copies.is_back(&self.board.index);
+            self.copies.is_back();
         }
         if let Some(link) = &self.board.link {
             self.copies.keep_up(link, &self.board.index);

@@ -2,7 +2,7 @@ use crate::{
     asking::Asking,
     blocks::{self, decode},
     board::{Board, Changed, Ended},
-    copies::{Copies, Copy, OLDER_TURNS},
+    copies::{Copies, Copy, OLDER_TURNS, Saves},
     drafts::{Of, Origin, Written, Wrote},
     frames::{self, Holds},
     holds::{self, Held},
@@ -267,7 +267,10 @@ impl Serves {
         let Some((link, asked)) = asked else {
             return then(Err(not_here()));
         };
-        link.spawn(async move { then(asked.await.map_err(NotShown::from)) });
+        link.spawn(async move {
+            let asked = asked.await.map(|it| (it.mime, it.bytes));
+            then(asked.map_err(NotShown::from));
+        });
     }
 
     pub fn frame(
@@ -306,7 +309,7 @@ impl Serves {
             Ok(data) => then(Ok(framed(data))),
             Err(asked) => link.spawn(async move {
                 let data = asked.await.map_err(|error| error.to_string());
-                then(data.map(|(_, data)| framed(data)));
+                then(data.map(|its| framed(its.bytes)));
             }),
         }
     }
@@ -329,7 +332,7 @@ pub struct Conversation<V> {
     waiting: Waiting,
     place: Option<Place>,
     finds: Option<(u64, Vec<String>)>,
-    kept: Option<(ThreadId, u64)>,
+    saves: Option<Saves>,
     starts: bool,
     started: Option<ThreadId>,
     listed: Option<Listed>,
@@ -385,7 +388,7 @@ impl<V: View> Conversation<V> {
             waiting: Waiting::No,
             place: None,
             finds: None,
-            kept: None,
+            saves: None,
             starts: false,
             started: None,
             listed: None,
@@ -748,7 +751,8 @@ impl<V: View> Conversation<V> {
         self.asking = asking;
         let listed = board.index.threads.get(&thread);
         let starting = listed.filter(|listed| is_starting(listed));
-        let kept = self.copies.open(thread);
+        let (kept, saves) = self.copies.open(thread);
+        self.saves = Some(saves);
         if let Some(listed) = starting {
             self.starts = true;
             let copy = Copy::starting(listed.summary.clone());
@@ -903,13 +907,14 @@ impl<V: View> Conversation<V> {
         self.printed.clear();
         (self.closable, self.queues, self.starts) = (false, false, false);
         self.sends_when_stopped = false;
-        let (thread, copy) = {
+        let copy = {
             let mut open = self.lock();
             open.link = None;
-            (open.thread.take(), open.copy.take())
+            open.thread = None;
+            open.copy.take()
         };
-        if let Some(thread) = thread {
-            self.copies.close(thread, copy);
+        if let Some(saves) = self.saves.take() {
+            saves.closes(copy);
         }
     }
 
@@ -977,6 +982,7 @@ impl<V: View> Conversation<V> {
             }
             What::Turn(seq, turn) => {
                 let whole = turn.and_then(|turn| self.change(|copy| copy.put_turn(turn)));
+                self.adds(whole.clone().unwrap_or_default());
                 let events = whole.as_deref();
                 self.tell(&Tells::Turn { seq, events });
             }
@@ -1007,6 +1013,7 @@ impl<V: View> Conversation<V> {
         match news {
             ThreadNews::Turns { page } => {
                 self.lock().copy = Some(Copy::from(*page));
+                self.saves(Saves::starts_over);
                 self.goes_by_the_list();
                 if self.shown {
                     self.load();
@@ -1063,21 +1070,33 @@ impl<V: View> Conversation<V> {
         self.printed.get(task)
     }
 
-    fn keep_at_rest(&mut self) {
-        let Some(thread) = self.thread().filter(|_| self.waiting == Waiting::No) else {
+    fn keep_at_rest(&self) {
+        if self.waiting != Waiting::No {
             return;
-        };
+        }
         let is_working = |listed: &Listed| listed.status.works();
         if self.listed.as_ref().is_none_or(is_working) {
             return;
         }
-        let Some(seq) = self.read(Copy::seq) else {
-            return;
-        };
-        if self.kept != Some((thread, seq)) {
-            self.kept = Some((thread, seq));
-            self.read(|copy| self.copies.keep(thread, copy));
+        self.saves(Saves::fills_what_lacks);
+    }
+
+    fn saves(&self, does: impl FnOnce(&Saves, &Copy)) {
+        if let Some(saves) = &self.saves {
+            self.read(|copy| does(saves, copy));
         }
+    }
+
+    fn adds(&self, events: Vec<Event>) {
+        self.saves(|saves, copy| saves.adds(copy, events));
+    }
+
+    fn save_event(&self, event: &Event) {
+        self.saves(|saves, copy| match copy.events.as_slice() {
+            [_] => saves.starts_over(copy),
+            [.., last] if last.seq == event.seq => saves.adds(copy, vec![event.clone()]),
+            _ => {}
+        });
     }
 
     fn event(&mut self, event: Event) {
@@ -1092,6 +1111,9 @@ impl<V: View> Conversation<V> {
                 None => Copy::start(event.clone()).map(|started| *copy = Some(started)),
             }
         };
+        if added.is_ok() {
+            self.save_event(&event);
+        }
         self.goes_by_the_list();
         if added.is_ok() && self.shown {
             let now = self.on_page();
@@ -1144,6 +1166,7 @@ impl<V: View> Conversation<V> {
         if older.is_empty() {
             return;
         }
+        self.adds(older.clone());
         if self.shown {
             self.tell(&Tells::Older { events: &older });
         }

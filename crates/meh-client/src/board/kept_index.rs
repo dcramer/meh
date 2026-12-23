@@ -1,28 +1,15 @@
-use crate::cache::{Cache, Shelf, pack, unpack};
+use crate::local::{LocalStore, Packed, collections::TheList};
 use meh_link::api::Index;
 
-const NAME: &str = "index";
-pub(crate) const KEPT_BYTES: u64 = 8 << 20;
+pub(super) fn get(local: &LocalStore) -> Option<(u64, Index)> {
+    local.items::<TheList>().get(&()).map(|Packed(kept)| kept)
+}
 
-pub struct KeptIndex(Shelf);
-
-impl KeptIndex {
-    pub fn on(cache: &Cache) -> Self {
-        Self(cache.shelf(NAME, KEPT_BYTES))
-    }
-
-    pub(super) fn get(&self) -> Option<(u64, Index)> {
-        self.0.get(NAME).and_then(|kept| unpack(&kept))
-    }
-
-    pub(super) fn put(&self, heard_ms: u64, index: &Index) {
-        let mut index = index.clone();
-        index.threads.retain(|_, listed| listed.summary.seq > 0);
-        index.agent_sign_ins.clear();
-        if let Some(packed) = pack(&(heard_ms, index)) {
-            self.0.put(NAME, packed);
-        }
-    }
+pub(super) fn put(local: &LocalStore, heard_ms: u64, index: &Index) {
+    let mut index = index.clone();
+    index.threads.retain(|_, listed| listed.summary.seq > 0);
+    index.agent_sign_ins.clear();
+    local.items::<TheList>().put(&(), Packed((heard_ms, index)));
 }
 
 #[cfg(test)]
@@ -52,9 +39,9 @@ mod tests {
             },
         };
         index.agent_sign_ins.insert(ProfileId::made_at(5), its);
-        let kept = KeptIndex::on(&Cache::memory());
-        kept.put(1, &index);
-        let (_, kept) = kept.get().expect("it was kept");
+        let local = LocalStore::memory();
+        put(&local, 1, &index);
+        let (_, kept) = get(&local).expect("it was kept");
         assert!(kept.agent_sign_ins.is_empty());
         assert_eq!(kept.threads.len(), index.threads.len());
     }

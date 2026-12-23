@@ -1,8 +1,9 @@
 use crate::{
-    board::kept_index,
-    cache::{Cache, Key, Shelf, pack, unpack},
-    known,
     link::{Asked, Link},
+    local::{
+        LocalStore, LogOf, Logged, Packed,
+        collections::{Conversations, Icons, Packages, Picture, Pictures},
+    },
 };
 use meh_link::{
     api::{
@@ -11,7 +12,6 @@ use meh_link::{
     },
     client::ClientError,
     icons::sum_of,
-    release::VERSION,
 };
 use meh_proto::{
     event::Event,
@@ -20,13 +20,9 @@ use meh_proto::{
     outline::Turn,
     thread::{ApplyError, Summary},
 };
-use serde::{Deserialize, Serialize};
 use std::{
-    collections::{HashMap, VecDeque},
-    sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
-        mpsc::{Receiver, channel},
-    },
+    collections::{BTreeMap, HashMap, VecDeque},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
 const AT_ONCE: usize = 2;
@@ -34,18 +30,11 @@ const NEWEST_TURNS: usize = 5;
 pub const TURNS_AT_FIRST: usize = 30;
 pub const OLDER_TURNS: usize = 100;
 const EARLY: usize = 200;
-const ICON_BYTES: u64 = 1024 * 1024;
-const PACKAGE_BYTES: u64 = 16 * 1024 * 1024;
-const MOST_IN_MEMORY: u64 = 64 * 1024 * 1024;
-const THREADS_SHARE: u64 = 12;
-const ANSWERS_SHARE: u64 = 6;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Copy {
     pub summary: Summary,
     pub events: Vec<Event>,
-    before: Option<u64>,
-    #[serde(skip)]
     is_another_apps: bool,
 }
 
@@ -54,7 +43,6 @@ impl From<TurnPage> for Copy {
         Self {
             summary: page.summary,
             events: events_of(page.turns),
-            before: page.before,
             is_another_apps: false,
         }
     }
@@ -68,13 +56,12 @@ fn newest(thread: ThreadId, limit: usize) -> ListTurns {
     }
 }
 
-async fn picture(
-    link: Link,
-    thread: ThreadId,
-    blob: BlobId,
-) -> Result<(String, Vec<u8>), ClientError> {
+async fn picture(link: Link, thread: ThreadId, blob: BlobId) -> Result<Picture, ClientError> {
     let file = link.file(GetBlob { thread, blob }).await?;
-    Ok((file.mime, file.bytes.0))
+    Ok(Picture {
+        mime: file.mime,
+        bytes: file.bytes.0,
+    })
 }
 
 fn events_of(turns: Vec<Turn>) -> Vec<Event> {
@@ -86,7 +73,6 @@ impl Copy {
         Self {
             summary,
             events: vec![],
-            before: None,
             is_another_apps: false,
         }
     }
@@ -111,7 +97,8 @@ impl Copy {
     }
 
     pub fn before(&self) -> Option<u64> {
-        self.before
+        let first = self.events.first().map(|event| event.seq);
+        first.filter(|first| *first > 1)
     }
 
     pub fn add(&mut self, event: Event) -> Result<(), ApplyError> {
@@ -133,7 +120,6 @@ impl Copy {
         if !fits {
             return vec![];
         }
-        self.before = page.before;
         self.events.splice(0..0, older.iter().cloned());
         older
     }
@@ -146,7 +132,7 @@ impl Copy {
         let known_from = self.events.first().map(|event| event.seq);
         let joins = first <= self.seq() + 1 && known_from.is_some_and(|known| known < first);
         if !joins {
-            let is_whole = newest.before.is_none();
+            let is_whole = newest.before().is_none();
             if is_whole {
                 *self = newest;
             }
@@ -173,310 +159,181 @@ impl Copy {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Limits {
-    pub early: usize,
-    pub bytes: usize,
-    pub pictures: u64,
-    pub answers: u64,
-}
-
-impl Limits {
-    pub fn within(all_bytes: u64) -> Self {
-        let fixed = ICON_BYTES + PACKAGE_BYTES + kept_index::KEPT_BYTES;
-        let answers = (all_bytes / ANSWERS_SHARE).min(known::MOST_BYTES_ON_DISK);
-        let threads = (all_bytes / THREADS_SHARE).min(MOST_IN_MEMORY);
+impl From<Copy> for Logged<Packed<Summary>, Packed<Event>> {
+    fn from(copy: Copy) -> Self {
         Self {
-            early: EARLY,
-            bytes: threads as usize,
-            pictures: all_bytes.saturating_sub(fixed + answers + threads),
-            answers,
+            head: Packed(copy.summary),
+            entries: packed(copy.events),
+            is_from_this_app: !copy.is_another_apps,
         }
     }
 }
 
-#[derive(Clone, PartialEq)]
-struct Packed {
-    goes_on_from: u64,
-    is_another_apps: bool,
-    bytes: Box<[u8]>,
-}
-
-impl Packed {
-    fn pack(copy: &Copy) -> Option<Self> {
-        Some(Self {
-            goes_on_from: copy.goes_on_from(),
-            is_another_apps: copy.is_another_apps,
-            bytes: pack(copy)?.into(),
-        })
-    }
-
-    fn unpack(&self) -> Option<Copy> {
-        Some(Copy {
-            is_another_apps: self.is_another_apps,
-            ..unpack(&self.bytes)?
-        })
-    }
-
-    fn to_file(&self, app: &str) -> Vec<u8> {
-        let app = match self.is_another_apps {
-            true => "",
-            false => app,
-        };
-        let seq = self.goes_on_from.to_le_bytes();
-        [app.as_bytes(), b"\n", &seq, &*self.bytes].concat()
-    }
-
-    fn from_file(file: &[u8], app: &str) -> Option<Self> {
-        let end = file.iter().position(|byte| *byte == b'\n')?;
-        let (seq, bytes) = file[end + 1..].split_first_chunk()?;
-        let is_another_apps = file[..end] != *app.as_bytes();
-        Some(Self {
-            goes_on_from: match is_another_apps {
-                true => 0,
-                false => u64::from_le_bytes(*seq),
-            },
-            is_another_apps,
-            bytes: bytes.into(),
-        })
+impl From<Logged<Packed<Summary>, Packed<Event>>> for Copy {
+    fn from(its: Logged<Packed<Summary>, Packed<Event>>) -> Self {
+        let entries = its.entries.into_iter();
+        Self {
+            summary: its.head.0,
+            events: entries.map(|Packed(event)| event).collect(),
+            is_another_apps: !its.is_from_this_app,
+        }
     }
 }
 
-#[derive(Clone)]
-struct Disk {
-    threads: Shelf,
-    pictures: Shelf,
-    icons: Shelf,
-    packages: Shelf,
+fn packed(events: Vec<Event>) -> Vec<Packed<Event>> {
+    events.into_iter().map(Packed).collect()
 }
 
-impl Disk {
-    fn threads(&self) -> Vec<(ThreadId, Packed)> {
-        let files = self.threads.oldest_first().into_iter();
-        files
-            .filter_map(|(name, file)| {
-                Some((name.parse().ok()?, Packed::from_file(&file, VERSION)?))
-            })
-            .collect()
-    }
+pub struct Saves {
+    thread: ThreadId,
+    log: LogOf<Conversations>,
+    copies: Copies,
+}
 
-    fn picture(&self, thread: ThreadId, blob: BlobId) -> Option<(String, Vec<u8>)> {
-        let file = self.pictures.get((thread, blob))?;
-        let end = file.iter().position(|byte| *byte == b'\n')?;
-        let mime = String::from_utf8(file[..end].to_vec()).ok()?;
-        Some((mime, file[end + 1..].to_vec()))
-    }
-
-    fn keep_picture(&self, thread: ThreadId, blob: BlobId, mime: &str, bytes: &[u8]) {
-        let file = [mime.as_bytes(), b"\n", bytes].concat();
-        self.pictures.put((thread, blob), file);
-    }
-
-    fn icon(&self, sum: &str) -> Option<Vec<u8>> {
-        let icon = self.icons.get(Key::of_sum(sum)?)?;
-        (sum_of(&icon) == sum).then_some(icon)
-    }
-
-    fn keep_icon(&self, sum: &str, icon: &[u8]) {
-        if let Some(key) = Key::of_sum(sum) {
-            self.icons.put(key, icon.to_vec());
+impl Saves {
+    pub fn starts_over(&self, copy: &Copy) {
+        if !copy.events.is_empty() {
+            self.log
+                .replace(self.thread, copy.seq(), copy.clone().into());
         }
     }
 
-    fn package(&self, mark: &str) -> Option<Package> {
-        let file = self.packages.get(Key::of_sum(mark)?)?;
-        let package: Package = serde_json::from_slice(&file).ok()?;
-        (package.mark() == mark).then_some(package)
-    }
-
-    fn keep_package(&self, mark: &str, package: &Package) {
-        let file = serde_json::to_vec(package).ok();
-        if let Some((key, file)) = Key::of_sum(mark).zip(file) {
-            self.packages.put(key, file);
+    pub fn adds(&self, copy: &Copy, events: Vec<Event>) {
+        if !events.is_empty() {
+            let head = Packed(copy.summary.clone());
+            let events = packed(events);
+            self.log.join(self.thread, copy.seq(), head, events);
         }
     }
 
-    fn remove(&self, thread: ThreadId) {
-        self.threads.remove(thread);
-        self.pictures.remove(thread);
+    pub fn fills_what_lacks(&self, copy: &Copy) {
+        if self.log.lacks(self.thread) && !copy.events.is_empty() {
+            let whole = copy.clone().into();
+            self.log.replace_if_newer(self.thread, copy.seq(), whole);
+        }
     }
 
-    fn only(&self, index: &Index) {
-        self.threads.only(index.threads.keys().copied());
-        self.pictures.only(index.threads.keys().copied());
-        let icons = index.icons.values();
-        self.icons
-            .only(icons.filter_map(|icon| Key::of_sum(&icon.sum)));
-        let kept = index.state.extensions.values();
-        self.packages
-            .only(kept.filter_map(|kept| Key::of_sum(&kept.mark)));
+    pub fn closes(self, copy: Option<Copy>) {
+        let copy = copy.filter(|copy| !copy.events.is_empty());
+        let seq = copy.as_ref().map(Copy::goes_on_from);
+        if let Some(copy) = copy {
+            self.log
+                .replace_if_newer(self.thread, copy.seq(), copy.into());
+        }
+        self.copies.closes(self.thread, seq);
     }
 }
 
-#[derive(Default)]
 struct Kept {
-    limits: Limits,
-    copies: HashMap<ThreadId, (Packed, u64)>,
-    uses: u64,
-    open: Option<ThreadId>,
+    local: LocalStore,
+    early: usize,
+    cursors: BTreeMap<ThreadId, u64>,
+    open: Vec<ThreadId>,
     asked: HashMap<ThreadId, u64>,
     next: VecDeque<ThreadId>,
     asking: usize,
-    disk: Option<Disk>,
-    is_forgotten: bool,
-    from_disk: Option<Receiver<Vec<(ThreadId, Packed)>>>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Copies(Arc<Mutex<Kept>>);
 
 impl Copies {
-    pub fn new(limits: Limits) -> Self {
-        Self(Arc::new(Mutex::new(Kept {
-            limits,
-            ..Kept::default()
-        })))
+    pub fn on(local: &LocalStore) -> Self {
+        Self::ahead(local, EARLY)
     }
 
-    pub fn on_disk(limits: Limits, cache: &Cache) -> Self {
-        let disk = Disk {
-            threads: cache.shelf("threads", limits.bytes as u64),
-            pictures: cache.shelf("pictures", limits.pictures),
-            icons: cache.shelf("icons", ICON_BYTES),
-            packages: cache.shelf("packages", PACKAGE_BYTES),
-        };
-        let (found, from_disk) = channel();
-        let reading = disk.clone();
-        std::thread::spawn(move || found.send(reading.threads()));
-        Self(Arc::new(Mutex::new(Kept {
-            limits,
-            disk: Some(disk),
-            from_disk: Some(from_disk),
-            ..Kept::default()
-        })))
+    pub fn ahead(local: &LocalStore, early: usize) -> Self {
+        Self(Arc::new(Mutex::new(Kept::on(local, early))))
     }
 
-    pub fn set_limits(&self, limits: Limits) {
-        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if kept.limits == limits {
-            return;
-        }
-        kept.limits = limits;
-        if let Some(disk) = &kept.disk {
-            disk.threads.set_most(limits.bytes as u64);
-            disk.pictures.set_most(limits.pictures);
-        }
-        kept.make_room();
+    pub fn moves_to(&self, local: &LocalStore) {
+        let mut kept = self.lock();
+        let (early, asking) = (kept.early, kept.asking);
+        *kept = Kept::on(local, early);
+        kept.asking = asking;
     }
 
     fn lock(&self) -> MutexGuard<'_, Kept> {
-        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let found = kept.from_disk.take().and_then(|found| found.recv().ok());
-        for (thread, packed) in found.into_iter().flatten() {
-            kept.hold(thread, packed);
-        }
-        kept
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn disk(&self) -> Option<Disk> {
-        let kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        kept.disk.clone().filter(|_| !kept.is_forgotten)
+    fn local(&self) -> LocalStore {
+        self.lock().local.clone()
     }
 
-    pub fn open(&self, thread: ThreadId) -> Option<Copy> {
-        let packed = {
-            let mut kept = self.lock();
-            kept.open = Some(thread);
-            kept.used(thread)
+    pub fn open(&self, thread: ThreadId) -> (Option<Copy>, Saves) {
+        let log = self.local().log();
+        self.lock().open.push(thread);
+        let copy = log.read(thread).map(Copy::from);
+        let saves = Saves {
+            thread,
+            log,
+            copies: self.clone(),
         };
-        packed.and_then(|packed| packed.unpack())
+        (copy, saves)
     }
 
-    pub fn close(&self, thread: ThreadId, copy: Option<Copy>) {
-        if let Some(copy) = copy {
-            self.keep(thread, &copy);
-        }
+    fn closes(&self, thread: ThreadId, seq: Option<u64>) {
         let mut kept = self.lock();
-        kept.open = kept.open.filter(|open| *open != thread);
-    }
-
-    pub fn keep(&self, thread: ThreadId, copy: &Copy) {
-        let packed = Packed::pack(copy).filter(|_| !copy.events.is_empty());
-        if let Some(packed) = packed {
-            self.lock().keep(thread, packed);
+        if let Some(at) = kept.open.iter().position(|open| *open == thread) {
+            kept.open.remove(at);
+        }
+        if let Some(seq) = seq {
+            kept.cursors.insert(thread, seq);
         }
     }
 
-    pub fn blob(&self, link: &Link, thread: ThreadId, blob: BlobId) -> Asked<(String, Vec<u8>)> {
-        let Some(disk) = self.disk() else {
-            return link.run(picture(link.clone(), thread, blob));
-        };
-        let asks = link.clone();
+    pub fn keep(&self, thread: ThreadId, copy: Copy) {
+        let (_, saves) = self.open(thread);
+        saves.closes(Some(copy));
+    }
+
+    pub fn blob(&self, link: &Link, thread: ThreadId, blob: BlobId) -> Asked<Picture> {
+        let (pictures, asks) = (self.local().items::<Pictures>(), link.clone());
         link.run(async move {
-            if let Some(kept) = disk.picture(thread, blob) {
+            if let Some(kept) = pictures.get(&(thread, blob)) {
                 return Ok(kept);
             }
-            let (mime, bytes) = picture(asks, thread, blob).await?;
-            disk.keep_picture(thread, blob, &mime, &bytes);
-            Ok((mime, bytes))
+            let came = picture(asks, thread, blob).await?;
+            pictures.put(&(thread, blob), came.clone());
+            Ok(came)
         })
     }
 
     pub fn icon(&self, link: &Link, sum: String) -> Asked<Vec<u8>> {
-        let Some(disk) = self.disk() else {
-            return link.icon(sum);
-        };
-        let asks = link.clone();
+        let (icons, asks) = (self.local().items::<Icons>(), link.clone());
         link.run(async move {
-            if let Some(kept) = disk.icon(&sum) {
+            if let Some(kept) = icons.get(&sum).filter(|icon| sum_of(icon) == sum) {
                 return Ok(kept);
             }
             let icon = asks.icon(sum.clone()).await?;
-            disk.keep_icon(&sum, &icon);
+            icons.put(&sum, icon.clone());
             Ok(icon)
         })
     }
 
     pub fn package(&self, link: &Link, mark: String) -> Asked<Package> {
-        let Some(disk) = self.disk() else {
-            return link.package(mark);
-        };
-        let asks = link.clone();
+        let (packages, asks) = (self.local().items::<Packages>(), link.clone());
         link.run(async move {
-            if let Some(kept) = disk.package(&mark) {
+            let kept = packages.get(&mark).map(|Packed(package)| package);
+            if let Some(kept) = kept.filter(|package| package.mark() == mark) {
                 return Ok(kept);
             }
             let package = asks.package(mark.clone()).await?;
-            disk.keep_package(&mark, &package);
+            packages.put(&mark, Packed(package.clone()));
             Ok(package)
         })
     }
 
-    pub fn with<T>(&self, thread: ThreadId, read: impl FnOnce(&Copy) -> T) -> Option<T> {
-        let packed = self.packed(thread)?;
-        packed.unpack().map(|copy| read(&copy))
-    }
-
-    fn packed(&self, thread: ThreadId) -> Option<Packed> {
-        let kept = self.lock();
-        kept.copies.get(&thread).map(|(packed, _)| packed.clone())
-    }
-
     pub fn forget(&self) {
         let mut kept = self.lock();
-        kept.copies.clear();
+        kept.cursors.clear();
         kept.asked.clear();
         kept.next.clear();
-        kept.is_forgotten = true;
     }
 
-    pub fn is_back(&self, index: &Index) {
-        let mut kept = self.lock();
-        kept.asked.clear();
-        kept.is_forgotten = false;
-        if let Some(disk) = &kept.disk {
-            disk.only(index);
-        }
+    pub fn is_back(&self) {
+        self.lock().asked.clear();
     }
 
     pub fn keep_up(&self, link: &Link, index: &Index) {
@@ -491,105 +348,70 @@ impl Copies {
         for _ in 0..more {
             let (copies, asks) = (self.clone(), link.clone());
             link.spawn(async move {
-                while let Some(thread) = copies.next() {
-                    copies.bring(&asks, thread).await;
+                while let Some((thread, log)) = copies.next() {
+                    copies.bring(&asks, thread, log).await;
                 }
             });
         }
     }
 
-    async fn bring(&self, link: &Link, thread: ThreadId) {
-        let kept = self.packed(thread).filter(|kept| !kept.is_another_apps);
-        if let Some(mut copy) = kept.and_then(|packed| packed.unpack()) {
+    async fn bring(&self, link: &Link, thread: ThreadId, log: LogOf<Conversations>) {
+        let kept = log.read(thread).filter(|kept| kept.is_from_this_app);
+        if let Some(mut copy) = kept.map(Copy::from) {
             let Ok(newest) = link.ask(newest(thread, NEWEST_TURNS)).await else {
                 return;
             };
             if copy.put_newest(newest) {
-                return self.came(thread, &copy);
+                return self.came(thread, &log, copy);
             }
         }
         if let Ok(page) = link.ask(newest(thread, TURNS_AT_FIRST)).await {
-            self.came(thread, &page.into());
+            self.came(thread, &log, page.into());
         }
     }
 
-    fn next(&self) -> Option<ThreadId> {
+    fn next(&self) -> Option<(ThreadId, LogOf<Conversations>)> {
         let mut kept = self.lock();
         let next = kept.next.pop_front();
         if next.is_none() {
             kept.asking -= 1;
         }
-        next
+        next.map(|thread| (thread, kept.local.log()))
     }
 
-    fn came(&self, thread: ThreadId, copy: &Copy) {
-        let Some(packed) = Packed::pack(copy) else {
-            return;
-        };
+    fn came(&self, thread: ThreadId, log: &LogOf<Conversations>, copy: Copy) {
+        let seq = copy.seq();
         let mut kept = self.lock();
-        let known = kept.copies.get(&thread);
-        let known = known.map(|(known, _)| known.goes_on_from);
-        if kept.open != Some(thread) && known < Some(packed.goes_on_from) {
-            kept.keep(thread, packed);
+        let is_newer = kept.cursors.get(&thread) < Some(&seq);
+        if is_newer && !kept.open.contains(&thread) && !copy.events.is_empty() && log.is_current() {
+            kept.cursors.insert(thread, seq);
+            log.replace_if_newer(thread, seq, copy.into());
         }
     }
 }
 
+impl Default for Copies {
+    fn default() -> Self {
+        Self::on(&LocalStore::memory())
+    }
+}
+
 impl Kept {
-    fn keep(&mut self, thread: ThreadId, packed: Packed) {
-        if self.is_forgotten {
-            return;
+    fn on(local: &LocalStore, early: usize) -> Self {
+        Self {
+            local: local.clone(),
+            early,
+            cursors: local.log::<Conversations>().cursors(),
+            open: vec![],
+            asked: HashMap::new(),
+            next: VecDeque::new(),
+            asking: 0,
         }
-        if let Some(disk) = &self.disk {
-            let before = self.copies.get(&thread).map(|(before, _)| before);
-            match before == Some(&packed) {
-                true => disk.threads.used(thread),
-                false => disk.threads.put(thread, packed.to_file(VERSION)),
-            }
-        }
-        self.hold(thread, packed);
-    }
-
-    fn used(&mut self, thread: ThreadId) -> Option<Packed> {
-        self.uses += 1;
-        let (packed, used) = self.copies.get_mut(&thread)?;
-        *used = self.uses;
-        Some(packed.clone())
-    }
-
-    fn hold(&mut self, thread: ThreadId, packed: Packed) {
-        self.uses += 1;
-        self.copies.insert(thread, (packed, self.uses));
-        self.make_room();
-    }
-
-    fn make_room(&mut self) {
-        while self.bytes() > self.limits.bytes {
-            let oldest = self.copies.iter().min_by_key(|(_, (_, used))| *used);
-            let Some(oldest) = oldest.map(|(thread, _)| *thread) else {
-                return;
-            };
-            self.drop_copy(oldest);
-        }
-    }
-
-    fn drop_copy(&mut self, thread: ThreadId) {
-        self.copies.remove(&thread);
-        if let Some(disk) = &self.disk {
-            disk.remove(thread);
-        }
-    }
-
-    fn bytes(&self) -> usize {
-        let copies = self.copies.values();
-        copies.map(|(packed, _)| packed.bytes.len()).sum()
     }
 
     fn drop_deleted(&mut self, index: &Index) {
         let is_there = |thread: &ThreadId| index.threads.contains_key(thread);
-        let kept = self.copies.keys().copied();
-        let gone: Vec<_> = kept.filter(|thread| !is_there(thread)).collect();
-        gone.into_iter().for_each(|thread| self.drop_copy(thread));
+        self.cursors.retain(|thread, _| is_there(thread));
         self.asked.retain(|thread, _| is_there(thread));
     }
 
@@ -605,7 +427,7 @@ impl Kept {
             .filter(|(_, listed)| listed.summary.archived.is_none() && is_online(listed))
             .collect();
         threads.sort_by_key(|(_, listed)| std::cmp::Reverse(likely(listed)));
-        threads.truncate(self.limits.early);
+        threads.truncate(self.early);
         threads.retain(|(thread, listed)| self.is_behind(**thread, listed));
         for (thread, listed) in &threads {
             self.asked.insert(**thread, listed.summary.seq);
@@ -619,34 +441,26 @@ impl Kept {
             .asked
             .get(&thread)
             .is_some_and(|seq| *seq >= now.summary.seq);
-        if self.open == Some(thread) || (was_asked && !is_waiting) {
+        if self.open.contains(&thread) || (was_asked && !is_waiting) {
             return false;
         }
-        match self.copies.get(&thread) {
-            Some((packed, _)) => packed.goes_on_from < now.summary.seq && !now.status.works(),
-            None => true,
-        }
+        self.cursors
+            .get(&thread)
+            .is_none_or(|seq| *seq < now.summary.seq && !now.status.works())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{cache::tests::Folder, sidebar::tests::summary};
-    use meh_link::{api::WorkerInfo, icons::Icon};
+    use crate::sidebar::tests::summary;
+    use meh_link::api::WorkerInfo;
     use meh_proto::{
         event::EventKind,
         id::{DeviceId, ProjectId},
         outline::Skipped,
     };
     use meh_testing::Pretend as _;
-
-    const LIMITS: Limits = Limits {
-        early: 5,
-        bytes: 1000,
-        pictures: 1000,
-        answers: 1000,
-    };
 
     fn note(seq: u64) -> Event {
         let text = seq.to_string();
@@ -689,41 +503,6 @@ mod tests {
 
     fn seqs(copy: &Copy) -> Vec<u64> {
         copy.events.iter().map(|event| event.seq).collect()
-    }
-
-    #[test]
-    fn all_thats_kept_fits_in_what_you_choose() {
-        let mb = 1_000_000;
-        let all = [100, 200, 500, 2000].map(|all| Limits::within(all * mb));
-        let threads = all.map(|limits| limits.bytes as u64 / mb);
-        assert_eq!(threads, [8, 16, 41, 67], "these are also in memory");
-        let pictures = all.map(|limits| limits.pictures / mb);
-        assert_eq!(pictures, [48, 123, 398, 1873]);
-        let answers = all.map(|limits| limits.answers / mb);
-        assert_eq!(answers, [16, 33, 33, 33]);
-    }
-
-    #[test]
-    fn a_smaller_limit_applies_at_once_and_a_bigger_one_loses_nothing() {
-        let folder = Folder::new();
-        let cache = folder.cache();
-        let copies = Copies::on_disk(LIMITS, &cache);
-        let (one, two) = (BlobId::made_at(1), BlobId::made_at(2));
-        let disk = copies.disk().unwrap();
-        let pictures = |limit| {
-            copies.set_limits(Limits {
-                pictures: limit,
-                ..LIMITS
-            });
-            cache.flush();
-            [one, two].map(|blob| disk.picture(thread(1), blob).is_some())
-        };
-        disk.keep_picture(thread(1), one, "image/png", &[0; 400]);
-        disk.keep_picture(thread(1), two, "image/png", &[0; 400]);
-        assert_eq!(pictures(5000), [true, true]);
-        let left = pictures(500);
-        assert_eq!(left.iter().filter(|is_there| **is_there).count(), 1);
-        assert_eq!(pictures(100), [false, false]);
     }
 
     #[test]
@@ -771,27 +550,11 @@ mod tests {
     }
 
     fn kept(early: usize) -> Kept {
-        Kept {
-            limits: Limits { early, ..LIMITS },
-            ..Kept::default()
-        }
+        Kept::on(&LocalStore::memory(), early)
     }
 
-    #[test]
-    fn likely_threads_are_wanted_once_and_again_when_they_come_to_rest() {
-        let mut kept = kept(2);
-        let index = threads(&[(1, 5, false), (2, 5, false), (3, 5, true)]);
-        assert_eq!(kept.wanted(&index), [thread(3), thread(2)]);
-        assert_eq!(kept.wanted(&index), [], "asked already");
-        for id in [2, 3] {
-            let copy = page(5, None, vec![vec![skipped(1, 5)]]).into();
-            kept.keep(thread(id), Packed::pack(&copy).unwrap());
-        }
-        let went_on = threads(&[(2, 9, false), (3, 9, true)]);
-        assert_eq!(kept.wanted(&went_on), [thread(2)], "not while it works");
-        kept.open = Some(thread(3));
-        let at_rest = threads(&[(2, 9, false), (3, 12, false)]);
-        assert_eq!(kept.wanted(&at_rest), [], "the open one follows by itself");
+    fn known(all: &[(u64, u64)]) -> BTreeMap<ThreadId, u64> {
+        all.iter().map(|&(id, seq)| (thread(id), seq)).collect()
     }
 
     #[test]
@@ -804,133 +567,6 @@ mod tests {
         change(1, |listed| listed.summary.pinned = true);
         change(3, |listed| listed.worker = DeviceId::made_at(9));
         assert_eq!(kept.wanted(&index), [thread(1), thread(2)]);
-    }
-
-    #[test]
-    fn a_copy_that_came_late_doesnt_replace_a_newer_or_open_one() {
-        let copies = Copies::new(LIMITS);
-        let copy = |seq| Copy::from(page(seq, None, vec![vec![skipped(1, seq)]]));
-        copies.came(thread(1), &copy(9));
-        copies.came(thread(1), &copy(5));
-        assert_eq!(copies.with(thread(1), Copy::seq), Some(9));
-        let open = copies.open(thread(1));
-        copies.came(thread(1), &copy(12));
-        assert_eq!(copies.with(thread(1), Copy::seq), Some(9));
-        copies.close(thread(1), open);
-        assert_eq!(copies.with(thread(1), Copy::seq), Some(9));
-    }
-
-    #[test]
-    fn a_closed_thread_comes_back_as_it_was() {
-        let copies = Copies::new(LIMITS);
-        let mut copy = Copy::from(page(10, None, vec![vec![note(1), skipped(2, 10)]]));
-        copy.add(note(11)).unwrap();
-        copies.close(thread(1), Some(copy.clone()));
-        assert_eq!(copies.with(thread(1), Copy::seq), Some(11));
-        assert_eq!(copies.open(thread(1)), Some(copy));
-        assert_eq!(copies.open(thread(2)), None);
-    }
-
-    #[test]
-    fn an_app_that_starts_again_still_has_its_threads() {
-        let folder = Folder::new();
-        let index = threads(&[(1, 10, false)]);
-        let copy = Copy::from(page(10, None, vec![vec![note(1), skipped(2, 10)]]));
-        let cache = folder.cache();
-        Copies::on_disk(LIMITS, &cache).keep(thread(1), &copy);
-        cache.flush();
-
-        let reopened = folder.cache();
-        let again = Copies::on_disk(LIMITS, &reopened);
-        assert_eq!(again.open(thread(1)), Some(copy));
-        again.close(thread(1), None);
-        assert_eq!(again.lock().wanted(&index), [], "nothing to fetch again");
-
-        again.lock().drop_deleted(&threads(&[]));
-        reopened.flush();
-        let after = Copies::on_disk(LIMITS, &folder.cache());
-        assert_eq!(after.open(thread(1)), None);
-    }
-
-    #[test]
-    fn what_another_version_kept_is_shown_but_fetched_from_the_start() {
-        let copy = Copy::from(page(10, None, vec![vec![note(1), skipped(2, 10)]]));
-        let file = Packed::pack(&copy).unwrap().to_file("0.1.0");
-        let kept = Packed::from_file(&file, "0.2.0").unwrap();
-        let shown = kept.unpack().unwrap();
-        assert_eq!(seqs(&shown), seqs(&copy));
-        assert_eq!((shown.seq(), shown.goes_on_from()), (10, 0));
-
-        let kept_again = Packed::pack(&shown).unwrap().to_file("0.2.0");
-        let again = Packed::from_file(&kept_again, "0.2.0").unwrap();
-        assert!(again.is_another_apps, "showing it doesn't make it whole");
-
-        let index = threads(&[(1, 10, false)]);
-        let mut kept = kept_of(again);
-        assert_eq!(kept.wanted(&index), [thread(1)]);
-    }
-
-    fn kept_of(packed: Packed) -> Kept {
-        let mut its = kept(5);
-        its.hold(thread(1), packed);
-        its
-    }
-
-    #[test]
-    fn a_thread_thats_still_open_when_all_is_forgotten_isnt_kept_again() {
-        let copies = Copies::new(LIMITS);
-        let copy = Copy::from(page(10, None, vec![vec![skipped(1, 10)]]));
-        copies.open(thread(1));
-        copies.forget();
-        copies.close(thread(1), Some(copy.clone()));
-        assert_eq!(copies.with(thread(1), Copy::seq), None);
-        copies.is_back(&threads(&[(1, 10, false)]));
-        copies.keep(thread(1), &copy);
-        assert_eq!(copies.with(thread(1), Copy::seq), Some(10));
-    }
-
-    #[test]
-    fn a_picture_comes_back_as_it_was() {
-        let folder = Folder::new();
-        let cache = folder.cache();
-        let copies = Copies::on_disk(LIMITS, &cache);
-        let disk = copies.disk().unwrap();
-        let blob = BlobId::made_at(1);
-        disk.keep_picture(thread(1), blob, "image/png", b"a\nb");
-        cache.flush();
-        let kept = disk.picture(thread(1), blob);
-        assert_eq!(kept, Some(("image/png".into(), b"a\nb".to_vec())));
-    }
-
-    #[test]
-    fn an_icon_comes_back_only_as_it_was_and_while_its_used() {
-        let folder = Folder::new();
-        let cache = folder.cache();
-        let copies = Copies::on_disk(LIMITS, &cache);
-        let disk = copies.disk().unwrap();
-        let sum = sum_of(b"red");
-        disk.keep_icon(&sum, b"red");
-        disk.keep_icon("../../elsewhere", b"red");
-        disk.keep_icon(&sum_of(b"blue"), b"not blue");
-        cache.flush();
-        assert_eq!(disk.icon(&sum), Some(b"red".to_vec()));
-        assert_eq!(disk.icon("../../elsewhere"), None);
-        assert_eq!(disk.icon(&sum_of(b"blue")), None);
-        assert_eq!(disk.icons.oldest_first().len(), 2);
-
-        let mut index = Index::default();
-        let icon = Icon {
-            sum: sum.clone(),
-            fades_on_dark: false,
-            fades_on_light: false,
-        };
-        index.icons.insert("acme.dev".into(), icon);
-        copies.is_back(&index);
-        cache.flush();
-        assert_eq!(disk.icons.oldest_first(), [(sum, b"red".to_vec())]);
-        copies.is_back(&Index::default());
-        cache.flush();
-        assert!(disk.icons.oldest_first().is_empty());
     }
 
     #[test]
@@ -954,32 +590,105 @@ mod tests {
     }
 
     #[test]
-    fn the_least_recently_used_goes_when_they_take_too_much() {
-        let mut kept = kept(5);
-        let large = Packed {
-            goes_on_from: 1,
-            is_another_apps: false,
-            bytes: vec![0; LIMITS.bytes / 2].into(),
-        };
-        for id in [1, 2, 1, 3] {
-            kept.keep(thread(id), large.clone());
-        }
-        let mut left: Vec<_> = kept.copies.keys().copied().collect();
-        left.sort();
-        assert_eq!(left, [thread(1), thread(3)]);
-        assert_eq!(kept.bytes(), LIMITS.bytes);
+    fn likely_threads_are_wanted_once_and_again_when_they_come_to_rest() {
+        let mut kept = kept(2);
+        let index = threads(&[(1, 5, false), (2, 5, false), (3, 5, true)]);
+        assert_eq!(kept.wanted(&index), [thread(3), thread(2)]);
+        assert_eq!(kept.wanted(&index), [], "asked already");
+        kept.cursors = known(&[(2, 5), (3, 5)]);
+        let went_on = threads(&[(2, 9, false), (3, 9, true)]);
+        assert_eq!(kept.wanted(&went_on), [thread(2)], "not while it works");
+        kept.open = vec![thread(3)];
+        let at_rest = threads(&[(2, 9, false), (3, 12, false)]);
+        assert_eq!(kept.wanted(&at_rest), [], "the open one follows by itself");
+        kept.drop_deleted(&threads(&[(2, 9, false)]));
+        assert_eq!(kept.cursors, known(&[(2, 5)]));
+    }
+
+    fn talk(seqs: std::ops::RangeInclusive<u64>) -> Copy {
+        let last = *seqs.end();
+        page(last, None, vec![seqs.map(note).collect()]).into()
     }
 
     #[test]
-    fn a_deleted_thread_goes_right_away() {
-        let mut kept = kept(5);
-        let index = threads(&[(1, 5, false), (2, 5, false)]);
-        for id in kept.wanted(&index) {
-            let copy = page(5, None, vec![vec![skipped(1, 5)]]).into();
-            kept.keep(id, Packed::pack(&copy).unwrap());
-        }
-        kept.drop_deleted(&threads(&[(2, 5, false)]));
-        assert_eq!(kept.copies.keys().collect::<Vec<_>>(), [&thread(2)]);
-        assert_eq!(kept.asked.keys().collect::<Vec<_>>(), [&thread(2)]);
+    fn a_copy_that_came_late_doesnt_replace_a_newer_or_open_one() {
+        let copies = Copies::default();
+        let came = |seq| {
+            let log = copies.local().log();
+            copies.came(thread(1), &log, talk(1..=seq));
+        };
+        let now = || {
+            let (copy, saves) = copies.open(thread(1));
+            saves.closes(None);
+            copy.map(|copy| copy.seq())
+        };
+        came(9);
+        came(5);
+        assert_eq!(now(), Some(9));
+        let (copy, saves) = copies.open(thread(1));
+        came(12);
+        saves.closes(copy);
+        assert_eq!(now(), Some(9));
+    }
+
+    #[test]
+    fn a_turn_thats_running_is_there_after_a_crash() {
+        let folder = meh_testing::Folder::new();
+        let local = LocalStore::open(&folder);
+        let (none, saves) = Copies::on(&local).open(thread(1));
+        assert_eq!(none, None);
+        let mut copy = talk(3..=5);
+        saves.starts_over(&copy);
+        copy.add(note(6)).unwrap();
+        saves.adds(&copy, vec![note(6)]);
+        let older = copy.put_older(page(6, None, vec![vec![note(1), note(2)]]));
+        saves.adds(&copy, older);
+        local.waits();
+
+        let again = Copies::on(&LocalStore::open(&folder));
+        assert_eq!(again.lock().cursors, known(&[(1, 6)]));
+        assert_eq!(again.open(thread(1)).0, Some(copy));
+    }
+
+    #[test]
+    fn what_another_version_kept_is_shown_but_fetched_from_the_start() {
+        let copies = Copies::default();
+        let mut copy = talk(1..=9);
+        copy.is_another_apps = true;
+        copies.keep(thread(1), copy);
+        let index = threads(&[(1, 9, false)]);
+        let (copy, saves) = copies.open(thread(1));
+        let mut copy = copy.unwrap();
+        assert_eq!((copy.seq(), copy.goes_on_from()), (9, 0));
+        copy.add(note(10)).unwrap();
+        saves.adds(&copy, vec![note(10)]);
+        saves.closes(Some(copy));
+        assert_eq!(copies.lock().wanted(&index), [thread(1)]);
+        assert_eq!(copies.open(thread(1)).0.unwrap().goes_on_from(), 0);
+    }
+
+    #[test]
+    fn a_thread_that_was_open_when_the_gateway_was_left_isnt_kept_again() {
+        let copies = Copies::default();
+        copies.keep(thread(1), talk(1..=3));
+        let (copy, saves) = copies.open(thread(1));
+        copies.local().clear();
+        copies.forget();
+        saves.closes(copy);
+        assert_eq!(copies.open(thread(1)).0, None);
+    }
+
+    #[test]
+    fn what_couldnt_be_added_is_saved_whole_once_it_rests() {
+        let copies = Copies::default();
+        let (_, saves) = copies.open(thread(1));
+        let mut copy = talk(1..=3);
+        saves.starts_over(&copy);
+        copies.local().forgets_threads(vec![thread(1)]);
+        copy.add(note(4)).unwrap();
+        saves.adds(&copy, vec![note(4)]);
+        assert_eq!(copies.open(thread(1)).0, None);
+        saves.fills_what_lacks(&copy);
+        assert_eq!(copies.open(thread(1)).0, Some(copy));
     }
 }

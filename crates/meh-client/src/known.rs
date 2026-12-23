@@ -1,7 +1,11 @@
 use crate::{
     board::Board,
-    cache::{Cache, Key, Shelf, pack_json, unpack_json},
     link::{BoxFuture, Link},
+    local::{
+        LocalStore,
+        collections::{OtherAnswers, ThreadAnswers},
+        pack_json, unpack_json,
+    },
     now_ms,
     words::ago,
 };
@@ -39,7 +43,6 @@ const MOST_AHEAD_AT_ONCE: usize = 2;
 const MOST_IN_MEMORY: usize = 256;
 const MOST_BYTES_IN_MEMORY: usize = 32 << 20;
 const LARGEST_ON_DISK: usize = 2 << 20;
-pub const MOST_BYTES_ON_DISK: u64 = 32 << 20;
 
 type Result<T> = std::result::Result<T, ClientError>;
 type AnyAnswer = Arc<dyn Any + Send + Sync>;
@@ -93,10 +96,6 @@ struct Written<T> {
     at_ms: u64,
     version: Version,
     answer: T,
-}
-
-fn file_of(key: &str) -> Option<Key> {
-    Key::of_sum(&sum_of(key.as_bytes()))
 }
 
 pub trait Reads: Endpoint {}
@@ -411,59 +410,40 @@ impl<K: Knowable> Asks for K {
     }
 }
 
-fn share_of_threads(bytes: u64) -> u64 {
-    bytes - share_of_the_rest(bytes)
+fn kept_as(name: &str, goes_with: Option<ThreadId>) -> (Option<ThreadId>, String) {
+    (goes_with, sum_of(name.as_bytes()))
 }
 
-fn share_of_the_rest(bytes: u64) -> u64 {
-    bytes / 4
+fn kept<K: Knowable>(local: &LocalStore, its: &K, name: &str) -> Option<Answered> {
+    let goes_with = its.goes_with();
+    let key = kept_as(name, goes_with);
+    let packed = match goes_with {
+        Some(_) => local.items::<ThreadAnswers>().get(&key),
+        None => local.items::<OtherAnswers>().get(&key),
+    };
+    let json = unpack_json(&packed?)?;
+    let kept: Written<K::Answer> = serde_json::from_str(&json).ok()?;
+    Some(Answered {
+        its: Arc::new(kept.answer),
+        at_ms: kept.at_ms,
+        version: kept.version,
+        connection: None,
+        is_from_this_app: kept.app == VERSION,
+        is_whole: true,
+        bytes: json.len(),
+    })
 }
 
-struct Shelves {
-    of_threads: Shelf,
-    of_the_rest: Shelf,
-}
-
-impl Shelves {
-    fn on(cache: &Cache) -> Self {
-        Self {
-            of_threads: cache.shelf("answers", share_of_threads(MOST_BYTES_ON_DISK)),
-            of_the_rest: cache.shelf("known", share_of_the_rest(MOST_BYTES_ON_DISK)),
-        }
-    }
-
-    fn set_most(&self, bytes: u64) {
-        self.of_threads.set_most(share_of_threads(bytes));
-        self.of_the_rest.set_most(share_of_the_rest(bytes));
-    }
-
-    fn place(&self, name: &str, goes_with: Option<ThreadId>) -> Option<(&Shelf, Key)> {
-        let key = file_of(name)?;
-        Some(match goes_with {
-            Some(thread) => (&self.of_threads, key.within(thread)),
-            None => (&self.of_the_rest, key),
-        })
-    }
-
-    fn get<K: Knowable>(&self, its: &K, name: &str) -> Option<Answered> {
-        let (shelf, key) = self.place(name, its.goes_with())?;
-        let packed = shelf.get(key)?;
-        let json = unpack_json(&packed)?;
-        let kept: Written<K::Answer> = serde_json::from_str(&json).ok()?;
-        Some(Answered {
-            its: Arc::new(kept.answer),
-            at_ms: kept.at_ms,
-            version: kept.version,
-            connection: None,
-            is_from_this_app: kept.app == VERSION,
-            is_whole: true,
-            bytes: json.len(),
-        })
+fn keep(local: &LocalStore, name: &str, goes_with: Option<ThreadId>, packed: Vec<u8>) {
+    let key = kept_as(name, goes_with);
+    match goes_with {
+        Some(_) => local.items::<ThreadAnswers>().put(&key, packed),
+        None => local.items::<OtherAnswers>().put(&key, packed),
     }
 }
 
 struct All {
-    shelves: Shelves,
+    local: LocalStore,
     entries: BTreeMap<String, Entry>,
     is_online: bool,
     away: Option<String>,
@@ -603,7 +583,7 @@ impl All {
         self.uses += 1;
         if !self.entries.contains_key(&name) {
             self.makes_room();
-            let entry = Entry::new(Arc::new(its.clone()), self.shelves.get(its, &name));
+            let entry = Entry::new(Arc::new(its.clone()), kept(&self.local, its, &name));
             self.entries.insert(name.clone(), entry);
         }
         let entry = self.entries.get_mut(&name).expect("it was just put there");
@@ -642,9 +622,9 @@ impl All {
 }
 
 impl Store {
-    pub fn on(cache: &Cache, tells: impl Fn(Told) + Send + Sync + 'static) -> Self {
+    pub fn on(local: LocalStore, tells: impl Fn(Told) + Send + Sync + 'static) -> Self {
         Self(Arc::new(Mutex::new(All {
-            shelves: Shelves::on(cache),
+            local,
             entries: BTreeMap::new(),
             is_online: false,
             away: None,
@@ -732,13 +712,9 @@ impl Store {
         (all.is_online, all.away) = (false, away);
     }
 
-    pub fn set_most(&self, bytes: u64) {
-        self.all().shelves.set_most(bytes);
-    }
-
-    pub fn moves_to(&self, cache: &Cache) {
+    pub fn moves_to(&self, local: LocalStore) {
         let mut all = self.all();
-        all.shelves = Shelves::on(cache);
+        all.local = local;
         (all.is_online, all.away) = (false, None);
         all.gateways += 1;
         all.entries.retain(|_, it| it.looks > 0);
@@ -876,9 +852,8 @@ impl Store {
                     entry.came_ms = Some(now_ms);
                 }
                 let goes_with = entry.asks.goes_with();
-                let place = all.shelves.place(&came.name, goes_with);
-                if let (Some(packed), Some((shelf, key))) = (got.packed, place) {
-                    shelf.put(key, packed);
+                if let Some(packed) = got.packed {
+                    keep(&all.local, &came.name, goes_with, packed);
                 }
             }
             Err(error) => {
@@ -917,7 +892,6 @@ impl Store {
 
     pub fn only(&self, threads: &BTreeSet<ThreadId>) {
         let mut all = self.all();
-        all.shelves.of_threads.only(threads.iter().copied());
         all.entries.retain(|_, it| {
             let its = it.asks.goes_with();
             it.looks > 0 || its.is_none_or(|its| threads.contains(&its))

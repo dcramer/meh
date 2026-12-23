@@ -1,17 +1,14 @@
-use crate::cache::{Cache, Key, Shelf};
+use crate::local::{LocalStore, collections};
 use meh_link::icons::sum_of;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
 
-const NAME: &str = "drawings";
-const MOST_BYTES: u64 = 1024 * 1024;
-
 pub type Pictures = BTreeMap<String, Arc<[u8]>>;
 
 pub(crate) struct Drawings {
-    kept: Shelf,
+    kept: LocalStore,
     here: BTreeMap<String, (String, Arc<[u8]>)>,
     coming: BTreeSet<String>,
     is_untold: bool,
@@ -24,9 +21,9 @@ pub(crate) struct Follows {
 }
 
 impl Drawings {
-    pub(crate) fn on(cache: &Cache) -> Self {
+    pub(crate) fn on(kept: LocalStore) -> Self {
         Self {
-            kept: cache.shelf(NAME, MOST_BYTES),
+            kept,
             here: BTreeMap::new(),
             coming: BTreeSet::new(),
             is_untold: false,
@@ -44,10 +41,8 @@ impl Drawings {
             if self.here.get(name).is_some_and(|(its, _)| its == sum) {
                 continue;
             }
-            let Some(key) = Key::of_sum(sum) else {
-                continue;
-            };
-            match self.kept.get(key).filter(|png| sum_of(png) == *sum) {
+            let kept = self.kept.items::<collections::Drawings>().get(sum);
+            match kept.filter(|png| sum_of(png) == *sum) {
                 Some(png) => {
                     let its = (sum.clone(), png.into());
                     self.here.insert(name.clone(), its);
@@ -67,9 +62,11 @@ impl Drawings {
         png: Option<Vec<u8>>,
     ) -> Option<Pictures> {
         self.coming.remove(sum);
-        if let Some((key, png)) = Key::of_sum(sum).zip(png) {
+        if let Some(png) = png {
             let shared: Arc<[u8]> = png.as_slice().into();
-            self.kept.put(key, png);
+            self.kept
+                .items::<collections::Drawings>()
+                .put(&sum.to_owned(), png);
             for (name, _) in listed.iter().filter(|(_, its)| *its == sum) {
                 let its = (sum.to_owned(), shared.clone());
                 self.here.insert(name.clone(), its);
@@ -99,8 +96,8 @@ mod tests {
 
     #[test]
     fn a_drawing_is_asked_for_once_and_the_old_one_stays_until_the_new_one_is_here() {
-        let cache = Cache::memory();
-        let mut drawings = Drawings::on(&cache);
+        let kept = LocalStore::memory();
+        let mut drawings = Drawings::on(kept.clone());
         let first = listed(&[("acme", b"one")]);
         let sum = sum_of(b"one");
         assert_eq!(drawings.follow(&first).asks, std::slice::from_ref(&sum));
@@ -123,7 +120,7 @@ mod tests {
         );
         assert_eq!(*drawings.all()["acme"], *b"two");
 
-        let mut again = Drawings::on(&cache);
+        let mut again = Drawings::on(kept.clone());
         let from_disk = Follows {
             changed: true,
             asks: vec![],
@@ -136,7 +133,7 @@ mod tests {
 
     #[test]
     fn those_that_come_together_are_told_once_also_if_the_last_one_fails() {
-        let mut drawings = Drawings::on(&Cache::memory());
+        let mut drawings = Drawings::on(LocalStore::memory());
         let both = listed(&[("acme", b"one"), ("other", b"two")]);
         assert_eq!(drawings.follow(&both).asks.len(), 2);
         assert_eq!(

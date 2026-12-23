@@ -1,19 +1,18 @@
 mod beside;
 mod does;
-pub(crate) mod kept_index;
+mod kept_index;
 
 use crate::{
     acts::{Acts, may_have_arrived},
     answers::{self, Answer, Answers, Writing},
-    cache::Cache,
     changes::{Change, Shown},
     compose::Start,
-    copies::Limits,
     drafts::{self, Arrived, Back, Drafts, Of, Origin, Posted, Returned, Written, Wrote},
     drawings::{Drawings, Pictures},
     known::{self, Knowable, Showing, Store, Told},
     link::{Link, needs_a_newer_mehd},
     live::Writers,
+    local::LocalStore,
     now_ms,
     outbox::{self, Errand, Gone, Outbox, Outcome, Row, To},
     queue::{self, By, Queue, Waiting, Went, is_an_older_gateways},
@@ -23,7 +22,6 @@ use crate::{
     to_thread::ToThread,
 };
 use beside::Beside;
-pub use kept_index::KeptIndex;
 use meh_link::{
     api::{
         ErrorCode, News, StartThread,
@@ -71,8 +69,7 @@ pub struct Stores {
     pub outbox: Outbox,
     pub answers: Answers,
     pub queue: Queue,
-    pub index: KeptIndex,
-    pub cache: Cache,
+    pub local: LocalStore,
 }
 
 impl Stores {
@@ -84,7 +81,6 @@ impl Stores {
         home: &Path,
         older: impl FnOnce(&mut Outbox) -> Result<Vec<(Of, String)>, String>,
     ) -> io::Result<Self> {
-        let cache = Cache::open(&home.join("cache"))?;
         let mut outbox = Outbox::open(outbox::folder(home));
         let mut answers = Answers::open(answers::file(home));
         let sent = outbox.origins().chain(answers.origins());
@@ -104,20 +100,17 @@ impl Stores {
             outbox,
             answers,
             queue: Queue::open(queue::file(home)),
-            index: KeptIndex::on(&cache),
-            cache,
+            local: LocalStore::open(&home.join("cache")),
         })
     }
 
     pub fn memory() -> Self {
-        let cache = Cache::memory();
         Self {
             drafts: Drafts::memory(),
             outbox: Outbox::memory(),
             answers: Answers::memory(),
             queue: Queue::memory(),
-            index: KeptIndex::on(&cache),
-            cache,
+            local: LocalStore::memory(),
         }
     }
 }
@@ -130,9 +123,8 @@ pub struct Board {
     queue: Queue,
     known: Store,
     looks_again_ms: Option<u64>,
-    kept_index: KeptIndex,
     keeps_index_soon: bool,
-    cache: Cache,
+    local: LocalStore,
     is_online: bool,
     has_the_list: bool,
     is_away: bool,
@@ -261,14 +253,13 @@ impl Board {
             outbox,
             answers,
             queue,
-            index,
-            cache,
+            local,
         } = stores;
         let tells = happens.clone();
-        let known = Store::on(&cache, move |told| {
+        let known = Store::on(local.clone(), move |told| {
             let _ = tells.send(Happened(What::Known(told)));
         });
-        let drawings = Drawings::on(&cache);
+        let drawings = Drawings::on(local.clone());
         let board = Self {
             index: Shown::default(),
             link: None,
@@ -277,9 +268,8 @@ impl Board {
             queue,
             known,
             looks_again_ms: None,
-            kept_index: index,
             keeps_index_soon: false,
-            cache,
+            local,
             is_online: false,
             has_the_list: false,
             is_away: false,
@@ -599,7 +589,7 @@ impl Board {
     }
 
     pub fn recalls(&mut self) {
-        let kept = self.kept_index.get().filter(|_| self.heard_ms == 0);
+        let kept = kept_index::get(&self.local).filter(|_| self.heard_ms == 0);
         if let Some((heard_ms, index)) = kept {
             self.heard_ms = heard_ms;
             self.index.beneath(|known| *known = index);
@@ -647,8 +637,9 @@ impl Board {
             true => now_ms(),
             false => self.heard_ms,
         };
-        let kept = &self.kept_index;
-        self.index.beneath(|index| kept.put(heard_ms, index));
+        let local = &self.local;
+        self.index
+            .beneath(|index| kept_index::put(local, heard_ms, index));
     }
 
     pub fn as_of(&self) -> Option<String> {
@@ -708,8 +699,8 @@ impl Board {
         }
     }
 
-    pub fn cache(&self) -> &Cache {
-        &self.cache
+    pub fn local(&self) -> &LocalStore {
+        &self.local
     }
 
     fn cant_reach(&self) -> String {
@@ -727,20 +718,16 @@ impl Board {
 
     pub fn forgets_what_it_knew(&mut self) {
         self.keeps_index_soon = false;
-        self.cache.clear();
-        self.known.moves_to(&self.cache);
+        self.local.clear();
+        self.known.moves_to(self.local.clone());
         self.draws_again();
     }
 
     fn draws_again(&mut self) {
-        self.drawings = Drawings::on(&self.cache);
+        self.drawings = Drawings::on(self.local.clone());
         let none = What::Notice(Box::new(Notice::Drawings(self.drawings.all())));
         let _ = self.happens.send(Happened(none));
         self.follow_drawings();
-    }
-
-    pub fn set_limits(&self, limits: &Limits) {
-        self.known.set_most(limits.answers);
     }
 
     pub fn knows_a_list(&self) -> bool {
@@ -830,6 +817,10 @@ impl Board {
         if is_whole || is_deleted.is_some() {
             let threads = self.index.threads.keys().copied().collect();
             self.known.only(&threads);
+            match is_deleted {
+                Some(thread) if !is_whole => self.local.forgets_threads(vec![thread]),
+                _ => self.local.threads_are(threads),
+            }
         }
         self.keeps_index_soon();
         self.send_what_waits();
@@ -931,10 +922,9 @@ impl Board {
         self.stopping.clear();
         (self.outbox, self.answers, self.queue) = (stores.outbox, stores.answers, stores.queue);
         self.drafts = stores.drafts;
-        self.kept_index = stores.index;
-        (self.cache, self.keeps_index_soon) = (stores.cache, false);
+        (self.local, self.keeps_index_soon) = (stores.local, false);
         (self.is_away, self.heard_ms) = (false, 0);
-        self.known.moves_to(&self.cache);
+        self.known.moves_to(self.local.clone());
         self.draws_again();
     }
 
@@ -943,7 +933,7 @@ impl Board {
         self.drafts.flush();
         self.lets_drafts_go();
         self.queue.flush();
-        self.cache.flush();
+        self.local.flush();
     }
 
     pub fn drafts(&self) -> &Drafts {

@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
     board::{Happened, Stores, tests::board},
+    local::LocalStore,
     look::Theme,
     mock::{Mock, Pacing, Scenario},
     models::tests::model,
@@ -415,6 +416,43 @@ async fn a_new_thread_goes_on_once_its_worker_has_it_or_is_gone() {
 }
 
 #[tokio::test]
+async fn a_turn_that_runs_is_still_here_when_the_app_starts_again_without_a_gateway() {
+    let folder = meh_testing::Folder::new();
+    let mut threads = Threads::new();
+    let thread = threads.thread("a", |_| {});
+    let mut bench = bench(threads);
+    let local = LocalStore::open(&folder);
+    bench.page.copies = Copies::on(&local);
+    bench.ready();
+    bench.lists(thread, |summary| {
+        summary.pretend("running", true);
+        summary.seq = 5;
+    });
+    bench.shows(thread, vec![skips(4, 5)]);
+    let said = |seq| Event {
+        seq,
+        at_ms: seq,
+        kind: EventKind::note(format!("Step {seq}")),
+    };
+    for seq in 6..=8 {
+        let event = said(seq);
+        bench.comes(What::News(ThreadNews::Event { event }));
+    }
+    let older = bench.page_of(thread, vec![skips(1, 3)], None);
+    bench.comes(What::Older(Box::new(older)));
+    let whole = bench.page.read(Clone::clone).unwrap();
+    assert_eq!(whole.events.len(), 5);
+    local.waits();
+
+    let again = Copies::on(&LocalStore::open(&folder));
+    assert_eq!(
+        again.open(thread).0,
+        Some(whole),
+        "nothing was closed first"
+    );
+}
+
+#[tokio::test]
 async fn a_thread_that_was_here_is_shown_before_the_gateway_answers() {
     let mut threads = Threads::new();
     let thread = threads.thread("a", |_| {});
@@ -422,11 +460,7 @@ async fn a_thread_that_was_here_is_shown_before_the_gateway_answers() {
     let summary = bench.board.index.threads[&thread].summary.clone();
     let mut copy = Copy::starting(summary);
     copy.events.push(skips(1, 1));
-    bench.page.copies = Copies::new(crate::copies::Limits {
-        bytes: 1 << 20,
-        ..Default::default()
-    });
-    bench.page.copies.keep(thread, &copy);
+    bench.page.copies.keep(thread, copy);
     bench.ready();
     bench.page.open(&bench.board, thread, None);
     assert_eq!(bench.told("load").len(), 1);

@@ -60,7 +60,7 @@ pub fn bytes(block: Block, copies: &Copies, link: &Link, thread: ThreadId) -> As
         }
         Data::Blob { id, .. } => copies.blob(link, thread, id),
     };
-    link.run(async move { Ok(blob.await?.1) })
+    link.run(async move { Ok(blob.await?.bytes) })
 }
 
 #[cfg(test)]

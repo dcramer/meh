@@ -38,12 +38,12 @@ struct Bench {
 }
 
 impl Bench {
-    fn on(cache: &Cache) -> Self {
+    fn on(local: &LocalStore) -> Self {
         let says = Arc::<Says>::default();
         let link = says.link();
         let (tells, told) = unbounded_channel();
         Self {
-            store: Store::on(cache, move |it| drop(tells.send(it))),
+            store: Store::on(local.clone(), move |it| drop(tells.send(it))),
             link,
             says,
             index: Index::default(),
@@ -164,8 +164,8 @@ fn found(text: &str) -> Value {
 
 #[tokio::test]
 async fn a_panel_is_there_after_a_restart_without_a_gateway_and_says_how_old_it_is() {
-    let cache = Cache::memory();
-    let mut before = Bench::on(&cache);
+    let local = LocalStore::memory();
+    let mut before = Bench::on(&local);
     before.store.is_back();
     let shown = before.store.shows(file("a.rs"));
     assert_eq!(shown.now(), Shows::NotYet { is_slow: false });
@@ -173,7 +173,7 @@ async fn a_panel_is_there_after_a_restart_without_a_gateway_and_says_how_old_it_
     before.goes_on().await;
     assert_eq!(here(shown.now()), ("one".into(), Fresh::Now));
 
-    let mut after = Bench::on(&cache);
+    let mut after = Bench::on(&local);
     let shown = after.store.shows(file("a.rs"));
     assert_eq!(here(shown.now()), ("one".into(), Fresh::Coming));
     after.store.is_cut_off(Some("Can't reach atlas.".into()));
@@ -195,7 +195,7 @@ async fn a_panel_is_there_after_a_restart_without_a_gateway_and_says_how_old_it_
 
 #[tokio::test]
 async fn what_the_list_says_didnt_change_isnt_asked_again_after_a_drop() {
-    let mut bench = Bench::on(&Cache::memory());
+    let mut bench = Bench::on(&LocalStore::memory());
     bench.store.is_back();
     let id = ConnectorId::made_at(1);
     let connector = Whose::Connector(id);
@@ -214,7 +214,7 @@ async fn what_the_list_says_didnt_change_isnt_asked_again_after_a_drop() {
 
 #[tokio::test]
 async fn whats_missing_is_asked_for_at_once_and_whats_old_waits_for_the_list() {
-    let mut bench = Bench::on(&Cache::memory());
+    let mut bench = Bench::on(&LocalStore::memory());
     bench.store.is_back();
     let old = bench.store.shows(file("a.rs"));
     bench.will_say(found("a"));
@@ -235,7 +235,7 @@ async fn whats_missing_is_asked_for_at_once_and_whats_old_waits_for_the_list() {
 
 #[tokio::test]
 async fn going_from_one_place_to_another_keeps_the_last_until_the_next_is_there() {
-    let mut bench = Bench::on(&Cache::memory());
+    let mut bench = Bench::on(&LocalStore::memory());
     bench.store.is_back();
     let mut shown = bench.store.shows(file("a.rs"));
     bench.will_say(found("a"));
@@ -271,7 +271,7 @@ fn read(sum: &str) -> Value {
 
 #[tokio::test]
 async fn a_refusal_keeps_what_was_there_and_says_why() {
-    let mut bench = Bench::on(&Cache::memory());
+    let mut bench = Bench::on(&LocalStore::memory());
     bench.store.is_back();
     let shown = bench.store.shows(guide());
     bench.will_say(read("1"));
@@ -291,7 +291,7 @@ fn offers(ids: &[&str]) -> Value {
 
 #[tokio::test]
 async fn a_part_shows_until_the_rest_is_there() {
-    let mut bench = Bench::on(&Cache::memory());
+    let mut bench = Bench::on(&LocalStore::memory());
     bench.store.is_back();
     let shown = bench.store.shows(OffersFor(UsedIn::default()));
     let many = |all: Offers| all.offers.len();
@@ -313,7 +313,7 @@ async fn a_part_shows_until_the_rest_is_there() {
 
 #[tokio::test]
 async fn a_list_grows_without_shrinking_first_and_asks_again_once_more_was_shown() {
-    let mut bench = Bench::on(&Cache::memory());
+    let mut bench = Bench::on(&LocalStore::memory());
     bench.store.is_back();
     let page = |titles: &[&str], next: Option<At>| {
         let thing = |title: &&str| Thing {
@@ -349,7 +349,7 @@ async fn a_list_grows_without_shrinking_first_and_asks_again_once_more_was_shown
 
 #[tokio::test]
 async fn an_answer_to_the_connection_before_changes_nothing() {
-    let mut bench = Bench::on(&Cache::memory());
+    let mut bench = Bench::on(&LocalStore::memory());
     bench.store.is_back();
     let shown = bench.store.shows(file("a.rs"));
     bench.will_say(found("old"));
@@ -368,7 +368,7 @@ async fn an_answer_to_the_connection_before_changes_nothing() {
 
 #[tokio::test]
 async fn what_nobody_wants_anymore_stops_at_once() {
-    let mut bench = Bench::on(&Cache::memory());
+    let mut bench = Bench::on(&LocalStore::memory());
     bench.store.is_back();
     let shown = bench.store.shows(file("a.rs"));
     let next = bench.next();
@@ -383,7 +383,7 @@ async fn what_nobody_wants_anymore_stops_at_once() {
 
 #[tokio::test]
 async fn it_says_why_once_two_tries_failed_and_a_refusal_at_once() {
-    let mut bench = Bench::on(&Cache::memory());
+    let mut bench = Bench::on(&LocalStore::memory());
     bench.store.is_back();
     let shown = bench.store.shows(file("a.rs"));
     bench.goes_on().await;
@@ -397,12 +397,12 @@ async fn it_says_why_once_two_tries_failed_and_a_refusal_at_once() {
 
 #[tokio::test]
 async fn whats_shown_survives_moving_to_another_gateway() {
-    let mut bench = Bench::on(&Cache::memory());
+    let mut bench = Bench::on(&LocalStore::memory());
     bench.store.is_back();
     let shown = bench.store.shows(file("a.rs"));
     bench.will_say(found("here"));
     bench.goes_on().await;
-    bench.store.moves_to(&Cache::memory());
+    bench.store.moves_to(LocalStore::memory());
     assert!(matches!(shown.now(), Shows::NotYet { .. }));
     bench.store.is_back();
     bench.will_say(found("there"));
@@ -412,23 +412,24 @@ async fn whats_shown_survives_moving_to_another_gateway() {
 
 #[tokio::test]
 async fn an_answer_goes_from_the_disk_with_its_thread_also_after_a_restart() {
-    let cache = Cache::memory();
-    let mut before = Bench::on(&cache);
+    let local = LocalStore::memory();
+    let mut before = Bench::on(&local);
     before.store.is_back();
     let shown = before.store.shows(file("a.rs"));
     before.will_say(found("secret plans"));
     before.goes_on().await;
     drop(shown);
 
-    let after = Bench::on(&cache);
+    let after = Bench::on(&local);
     after.store.only(&BTreeSet::new());
+    local.threads_are(BTreeSet::new());
     let shown = after.store.shows(file("a.rs"));
     assert!(matches!(shown.now(), Shows::NotYet { .. }));
 }
 
 #[tokio::test]
 async fn a_window_nobody_sees_asks_once_and_then_waits_until_its_drawn() {
-    let mut bench = Bench::on(&Cache::memory());
+    let mut bench = Bench::on(&LocalStore::memory());
     bench.store.is_back();
     let shown = bench.store.shows(file("a.rs"));
     bench.will_say(found("one"));
@@ -448,7 +449,7 @@ async fn a_window_nobody_sees_asks_once_and_then_waits_until_its_drawn() {
 
 #[tokio::test]
 async fn it_says_when_to_look_again_so_nothing_polls() {
-    let bench = Bench::on(&Cache::memory());
+    let bench = Bench::on(&LocalStore::memory());
     let now = now_ms();
     let next = |bench: &Bench| {
         bench
@@ -465,7 +466,7 @@ async fn it_says_when_to_look_again_so_nothing_polls() {
 
 #[tokio::test]
 async fn whats_brought_ahead_waits_for_whats_on_the_screen() {
-    let mut bench = Bench::on(&Cache::memory());
+    let mut bench = Bench::on(&LocalStore::memory());
     bench.store.is_back();
     bench.store.brings(&file("a.rs"));
     let shown = bench.store.shows(file("b.rs"));
@@ -479,7 +480,7 @@ async fn whats_brought_ahead_waits_for_whats_on_the_screen() {
 
 #[tokio::test]
 async fn one_more_goes_as_soon_as_somebody_leaves_another() {
-    let mut bench = Bench::on(&Cache::memory());
+    let mut bench = Bench::on(&LocalStore::memory());
     bench.store.is_back();
     let at = ["a", "b", "c", "d", "e", "f", "g"];
     let mut shown: Vec<_> = at.map(|at| bench.store.shows(file(at))).into();
@@ -499,7 +500,7 @@ async fn one_more_goes_as_soon_as_somebody_leaves_another() {
 
 #[tokio::test]
 async fn a_window_nobody_sees_doesnt_try_again_either() {
-    let mut bench = Bench::on(&Cache::memory());
+    let mut bench = Bench::on(&LocalStore::memory());
     bench.store.is_back();
     let shown = bench.store.shows(file("a.rs"));
     bench.will_say(found("one"));
@@ -514,7 +515,7 @@ async fn a_window_nobody_sees_doesnt_try_again_either() {
 
 #[tokio::test]
 async fn what_a_button_answered_shows_at_once_and_is_asked_for_again() {
-    let mut bench = Bench::on(&Cache::memory());
+    let mut bench = Bench::on(&LocalStore::memory());
     bench.store.is_back();
     let shown = bench.store.shows(file("a.rs"));
     bench.goes_on().await;
@@ -531,20 +532,20 @@ async fn what_a_button_answered_shows_at_once_and_is_asked_for_again() {
 
 #[tokio::test]
 async fn nothing_of_another_gateway_shows_while_the_next_is_awaited() {
-    let mut bench = Bench::on(&Cache::memory());
+    let mut bench = Bench::on(&LocalStore::memory());
     bench.store.is_back();
     let mut shown = bench.store.shows(file("a.rs"));
     bench.will_say(found("a"));
     bench.goes_on().await;
     shown.turns_to(file("b.rs"));
     assert!(matches!(shown.now(), Shows::Before { .. }));
-    bench.store.moves_to(&Cache::memory());
+    bench.store.moves_to(LocalStore::memory());
     assert!(matches!(shown.now(), Shows::NotYet { .. }));
 }
 
 #[tokio::test]
 async fn a_file_that_changes_right_after_it_came_is_asked_for_without_a_wait_of_its_own() {
-    let mut bench = Bench::on(&Cache::memory());
+    let mut bench = Bench::on(&LocalStore::memory());
     bench.store.is_back();
     let shown = bench.store.shows(file("a.rs"));
     bench.will_say(found("one"));
@@ -558,7 +559,7 @@ async fn a_file_that_changes_right_after_it_came_is_asked_for_without_a_wait_of_
 
 #[tokio::test]
 async fn whats_missing_waits_for_somebody_to_see_it_too() {
-    let mut bench = Bench::on(&Cache::memory());
+    let mut bench = Bench::on(&LocalStore::memory());
     bench.store.is_back();
     let shown = bench.store.shows(file("a.rs"));
     assert_eq!(bench.goes_on().await.len(), 1, "that one fails");
@@ -569,7 +570,7 @@ async fn whats_missing_waits_for_somebody_to_see_it_too() {
 
 #[tokio::test]
 async fn whats_asked_for_when_it_drops_is_asked_for_again() {
-    let bench = Bench::on(&Cache::memory());
+    let bench = Bench::on(&LocalStore::memory());
     bench.store.is_back();
     let _shown = bench.store.shows(file("a.rs"));
     assert_eq!(bench.next().asks.len(), 1);
@@ -580,7 +581,7 @@ async fn whats_asked_for_when_it_drops_is_asked_for_again() {
 
 #[tokio::test]
 async fn a_change_ends_the_wait_after_any_failure() {
-    let mut bench = Bench::on(&Cache::memory());
+    let mut bench = Bench::on(&LocalStore::memory());
     bench.store.is_back();
     let shown = bench.store.shows(file("a.rs"));
     for _ in 0..3 {
@@ -611,13 +612,13 @@ async fn whats_only_partly_there_shows_and_isnt_kept() {
             Box::pin(async { Ok("some of it".to_owned()) })
         }
     }
-    let cache = Cache::memory();
-    let mut bench = Bench::on(&cache);
+    let local = LocalStore::memory();
+    let mut bench = Bench::on(&local);
     bench.store.is_back();
     let shown = bench.store.shows(Partly);
     bench.goes_on().await;
     assert_eq!(here(shown.now()), ("some of it".into(), Fresh::Now));
-    let after = Bench::on(&cache);
+    let after = Bench::on(&local);
     assert_eq!(after.store.shows(Partly).now().here(), None);
 }
 

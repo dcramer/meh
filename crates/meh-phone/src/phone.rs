@@ -30,13 +30,13 @@ use meh_client::{
     compose,
     connectors::ToReview,
     conversation::{Around, Came, Conversation, NotShown, Own, View, Waiting, Wants},
-    copies::{Copies, Limits},
+    copies::Copies,
     door::Door,
     drafts::{self, Arrived, Brings, Of, Written, Wrote},
     fence::Fence,
     files::{self, Linked, Opened},
     frames,
-    known::{MOST_BYTES_ON_DISK, Showing},
+    known::Showing,
     link::{Following, Link, Network, Told, forget_this_app},
     look::{Look, Theme},
     mock::{Mock, Pacing, Scenario},
@@ -104,12 +104,8 @@ use tokio::{
     time::MissedTickBehavior,
 };
 
-const COPIES: Limits = Limits {
-    early: 50,
-    bytes: 8 << 20,
-    pictures: 0,
-    answers: MOST_BYTES_ON_DISK,
-};
+const EARLY: usize = 50;
+const LOCAL_BYTES: u64 = 100_000_000;
 
 const A_MINUTE: Duration = Duration::from_secs(60);
 const WAITS_FOR_THE_BROWSER: Duration = Duration::from_secs(10 * 60);
@@ -576,7 +572,7 @@ impl Phone {
         let (done, finished) = unbounded_channel();
         let _ = std::fs::remove_file(home.join("sidebar.json"));
         let stores = stores_in(&home)?;
-        let copies = Copies::new(COPIES);
+        let copies = Copies::ahead(&stores.local, EARLY);
         let savings = Savings::new(&home);
         let fence = Arc::new(Mutex::new(Fence::raise()));
         let (board, happened) = Board::new(stores);
@@ -786,6 +782,7 @@ fn stores_in(home: &Path) -> io::Result<Stores> {
     if drafts::folder(home).exists() {
         let _ = std::fs::remove_file(older_drafts::file(home));
     }
+    stores.local.set_most(LOCAL_BYTES);
     Ok(stores)
 }
 
@@ -1411,6 +1408,7 @@ impl Actor {
         self.lock = Lock::memory();
         self.folded = Folded::default();
         self.board.swap_stores(Stores::memory());
+        self.copies.moves_to(self.board.local());
         let link = mock.link(self.runtime.clone());
         self.news = Some(link.follow());
         self.board.connects(link);
@@ -1428,6 +1426,7 @@ impl Actor {
             Err(error) => return self.reply(id, Err(error.to_string())),
         };
         self.board.swap_stores(stores);
+        self.copies.moves_to(self.board.local());
         self.lock = Lock::load(lock::file(&self.home));
         self.folded = Folded::load(folded::file(&self.home));
         self.tell_drafts();
@@ -1538,7 +1537,7 @@ impl Actor {
                 if is_back {
                     self.say_what_rings();
                     self.send_push_registration();
-                    self.copies.is_back(&self.board.index);
+                    self.copies.is_back();
                     self.send_answered_early();
                     if let Some(to) = self.signs_in_to.take() {
                         self.sign_in(to);
@@ -1612,6 +1611,7 @@ impl Actor {
                     && let Ok(stores) = stores_in(&self.home)
                 {
                     self.board.swap_stores(stores);
+                    self.copies.moves_to(self.board.local());
                     self.tell_drafts();
                 }
                 self.leaves_its_gateway();
@@ -1996,6 +1996,7 @@ impl Actor {
         if let Ask::FallsAsleep = ask {
             if !self.in_front {
                 self.news = None;
+                self.board.local().flush();
             }
             return self.reply(id, Ok(Value::Null));
         }
@@ -3111,8 +3112,9 @@ mod tests {
         }))
         .expect("paired");
         let link = Link::new(paired, key, runtime.handle().clone()).expect("a link");
-        let copies = Copies::new(COPIES);
-        let (mut board, happened) = Board::new(stores_in(&home).unwrap());
+        let stores = stores_in(&home).unwrap();
+        let copies = Copies::ahead(&stores.local, EARLY);
+        let (mut board, happened) = Board::new(stores);
         let news = Some(link.follow());
         board.connects(link);
         board.hears(News::All {
@@ -3216,7 +3218,7 @@ mod tests {
             }));
             let mut copy = meh_client::copies::Copy::starting(summary);
             copy.events.push(event.expect("an event"));
-            self.actor.copies.keep(thread, &copy);
+            self.actor.copies.keep(thread, copy);
             self.actor.page.open(&self.actor.board, thread, None);
             self.is_ready();
             self.heard();
@@ -4716,7 +4718,7 @@ mod tests {
         });
         copy.events
             .push(serde_json::from_value(used).expect("an event"));
-        bench.actor.copies.keep(thread, &copy);
+        bench.actor.copies.keep(thread, copy);
         bench.actor.page.open(&bench.actor.board, thread, None);
         bench.is_ready();
         bench.actor.settle();
