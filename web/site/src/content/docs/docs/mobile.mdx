@@ -10,7 +10,7 @@ import Plate from "../../../drawings/Plate.astro";
 import Sky from "../../../drawings/Sky.astro";
 import Status from "../../../drawings/Status.astro";
 
-<Status is="partial">It can't ring a locked phone, and it isn't in the App Store.</Status>
+<Status is="partial">It isn't in a store, and a locked Android phone stays silent.</Status>
 
 <Plate name="pocket" alt="A moon with a bored face, looking out of a phone." />
 
@@ -53,10 +53,10 @@ both. So the two differ only on purpose, and [each difference is written down](h
 
 ## Waking it up
 
-The gateway notifies the app while it's open, and you can answer a question from the notification. Locked, or with the app
-closed, the phone stays silent until you open it.
+The gateway notifies the app while it's open, and you can answer a question from the notification. An iPhone also rings while it's
+locked or the app is closed. An Android phone stays silent until you open the app.
 
-Only Apple can wake an iPhone, and Apple only listens to the app's maker. So your gateway would have to send its
+Only Apple can wake an iPhone, and Apple only listens to the app's maker. So your gateway sends those
 notifications through a relay of ours:
 
 <Sky
@@ -73,4 +73,5 @@ notifications through a relay of ours:
   ]}
 />
 
-It would be the only server of ours that anything of yours passes through, so whether to run it isn't decided.
+It's the only server of ours that anything of yours passes through. It sees which iPhone, when, and your gateway's address, and keeps
+nothing. If you don't allow notifications on the iPhone, your gateway sends it none.

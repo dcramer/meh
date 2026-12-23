@@ -24,8 +24,7 @@ On purpose. Anything else that differs is a bug.
 - **Any change to the scroll position ends a fling,** on iOS 26. So while a finger or a fling moves the page, `scroll.ts`
   takes the difference from a margin, and settles it once it's still.
 - **A suspended app looks connected.** It ends its own connection after 20 seconds, so the gateway doesn't ring a phone
-  that can't hear. A locked iPhone doesn't ring until there's a relay:
-  [#219](https://github.com/dcramer/meh/issues/219).
+  that can't hear. It then rings an iPhone through the relay in `web/site/src/push`.
 - **The GPU is refused in the background.** The speech model is let go then, and the text is made once the app is back.
 - **SwiftUI's `TextField` never offers Paste for a picture.** So the message field is our own `UITextView`.
 - **Rust can't find the time zone** and takes UTC. The app tells it.
