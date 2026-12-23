@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fromAnswer, write } from '../nightly-notes.mjs';
 import { ask, request } from './ask.mjs';
@@ -47,7 +48,10 @@ test('it asks once, and keeps nothing at OpenAI', async () => {
   assert.equal(url, 'https://api.openai.com/v1/responses');
   assert.equal(headers.authorization, 'Bearer key');
   assert.ok(signal instanceof AbortSignal);
-  const { model, reasoning, store, input } = JSON.parse(body);
+  const { model, reasoning, store, instructions, input } = JSON.parse(body);
+  const guide = readFileSync(new URL('../../release-notes/README.md', import.meta.url), 'utf8');
+  assert.ok(instructions.startsWith(guide), 'a release and a nightly are written by one guide');
+  for (const section of ['New', 'Changed for you', 'Fixed']) assert.ok(guide.includes(`**${section}:**`), `the guide says what goes in ${section}`);
   assert.deepEqual({ model, reasoning, store }, { model: 'gpt-6-luna', reasoning: { effort: 'high' }, store: false });
   assert.deepEqual(JSON.parse(input)[1], { commit: b, title: 'feat(app): Do it', text: 'So it does.', phone: true });
 });

@@ -46,8 +46,15 @@ Follow the steps in `docs/releasing.md`, with this in addition.
 - See that both computers that verify have what they need, before you build: `./dev setup --check`, `docker info` on Linux,
   `gh auth status`, free disk, nothing else building, and that they won't fall asleep (`caffeinate` on a Mac). For signing,
   `gh secret list --env release` has to name `MEH_RELEASE_KEY`.
-- Write the notes like [the first](../../../release-notes/0.1.0.md). Read every commit in `git log v$(scripts/verify/previous.sh <version>)..`, and take each claim from the
-  code, not from a commit's title. Show them to the person.
+- Write the notes as [the guide](../../../release-notes/README.md) says, which a nightly's follow too, and like
+  [0.2.0's](../../../release-notes/0.2.0.md). Read every commit in `git log v$(scripts/verify/previous.sh <version>)..`, and take each
+  claim from the code, not from a commit's title. Only a release also has these:
+  - **Above the sections,** what it brings in a sentence or two, and that it's still a beta.
+  - **What's missing,** as the last section: what doesn't work yet, from the open issues, with a link to each. What the VMs show comes
+    later, so it's added then.
+  - **At the end,** where to get meh and where to tell us that something's broken.
+
+  Show them to the person.
 - `./dev test --clean` runs on the commit that gets the tag, with the notes in it. What lands later goes in the next version.
 
 **Build and sign**
@@ -71,8 +78,8 @@ Follow the steps in `docs/releasing.md`, with this in addition.
 - **Look at every picture** in `<folder>.verified`. The scripts know that a button is there and painted, not that it looks right.
   Compare with [`DESIGN.md`](../../../DESIGN.md) if something seems off.
 - Report what passed, failed and was blocked, with the pictures that matter, and what [can't be tried](#what-this-cant-try). If something
-  failed or was blocked, say not to publish it. If the notes promise too much, correct both the file on `main` and the draft's text:
-  `verify` compares them.
+  failed or was blocked, say not to publish it. If the notes promise too much, or the VMs showed that something's missing, correct
+  both the file on `main` and the draft's text: `verify` compares them.
 
 **Publish and offer**
 
