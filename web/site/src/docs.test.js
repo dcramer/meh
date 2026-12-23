@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import { plain } from "./docs/plain.js";
+import { htmlToMarkdown, llmsTxt } from "./docs/markdown.js";
 import { scenes } from "./plates/scenes.js";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
@@ -119,15 +119,41 @@ test("a link to where something once was still arrives", () => {
   assert.deepEqual(lost, []);
 });
 
-test("agents read the same page about building an extension, without its drawings", () => {
-  const [, title, body] = page("extensions/building").match(/^---\ntitle: (.*)\n[\s\S]*?\n---\n([\s\S]*)$/);
-  const text = plain({ title, description: "What it's about" }, body);
-  const isCode = (_, at) => at % 2 === 1;
-  const code = (of) => of.split(/^(```[\s\S]*?^```)$/m).filter(isCode);
-  assert.deepEqual(code(text), code(body));
-  const words = text.split(/^```[\s\S]*?^```$/m).join("");
-  assert.doesNotMatch(words, /^<|^import |\]\(\//m);
-  const said = [...body.matchAll(/ (?:text|say|caption)(?:: |=)"([^"<]+)"/g)].map(([, words_]) => words_);
-  assert.ok(said.length > 30, `only found ${said}`);
-  assert.deepEqual(said.filter((it) => !words.includes(it)), []);
+test("built HTML turns into clean Markdown for agents, without losing drawings or code", () => {
+  const sample = `<!doctype html><html><body><main>
+    <div class="content-panel"><h1 id="_top" data-alone="Skills">Skills</h1><p class="lead">Add a skill once.</p><canvas class="face" aria-hidden="true"></canvas></div>
+    <div class="content-panel"><div class="sl-markdown-content">
+      <h2>How it works<a class="sl-anchor-link" href="#how-it-works"><span>Section</span></a></h2>
+      <p>Read <a href="/docs/mcp/">connectors</a> and run <code>skill_load</code>.</p>
+      <figure class="drawing not-content"><svg aria-hidden="true"><text>Hidden</text></svg><ol class="sr-only"><li>Step one: Do it</li></ol><figcaption>Caption with <a href="/docs/gateway/">link</a>.</figcaption></figure>
+      <aside aria-label="Careful" class="starlight-aside"><p class="starlight-aside__title" aria-hidden="true">Careful</p><p>Scripts run as you.</p></aside>
+      <div class="expressive-code"><figure class="frame"><pre data-language="sh"><code><div class="ec-line"><div class="code"><span>meh status</span></div></div></code></pre><div class="copy"><button>Copy</button></div></figure></div>
+    </div></div>
+  </main></body></html>`;
+  const md = htmlToMarkdown(sample);
+  assert.match(md, /^# Skills\n\nAdd a skill once\./);
+  assert.match(md, /## How it works\n/);
+  assert.doesNotMatch(md, /Section|Hidden|Copy/);
+  assert.match(md, /\[connectors\]\(https:\/\/meh\.tools\/docs\/mcp\/\)/);
+  assert.match(md, /1\. Step one: Do it/);
+  assert.match(md, /> \*\*Careful\*\*\n>\n> Scripts run as you\./);
+  assert.match(md, /```sh\nmeh status\n```/);
+
+  const index = llmsTxt([{ label: "Overview", pages: [{ title: "Skills", mdPath: "/docs/skills.md", description: "Add a skill once." }] }]);
+  assert.match(index, /- \[Skills\]\(https:\/\/meh\.tools\/docs\/skills\.md\): Add a skill once\./);
+
+  const builtBuilding = new URL("../dist/docs/extensions/building.md", import.meta.url);
+  if (existsSync(builtBuilding)) {
+    const [, body] = page("extensions/building").match(/^---[\s\S]*?\n---\n([\s\S]*)$/);
+    const text = readFileSync(builtBuilding, "utf8");
+    const isCode = (_, at) => at % 2 === 1;
+    const code = (of) => of.split(/^(```[\s\S]*?^```)$/m).filter(isCode);
+    assert.deepEqual(code(text), code(body));
+    const words = text.split(/^```[\s\S]*?^```$/m).join("");
+    assert.doesNotMatch(words, /^<|^import |\]\(\//m);
+    const said = [...body.matchAll(/ (?:text|say|caption)(?:: |=)"([^"<]+)"/g)].map(([, words_]) => words_);
+    assert.ok(said.length > 30, `only found ${said}`);
+    assert.deepEqual(said.filter((it) => !words.includes(it)), []);
+    assert.ok(existsSync(new URL("../dist/llms.txt", import.meta.url)));
+  }
 });
