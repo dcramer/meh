@@ -19,7 +19,7 @@ use meh_client::{
     agents::turning_on,
     attached,
     column::Column,
-    compose::{self, Refused, Start},
+    compose::{self, Start},
     drafts::{Attached, Of, Origin, Written},
     limits,
     outbox::is_starting,
@@ -28,7 +28,8 @@ use meh_client::{
 };
 use meh_link::{
     api::{StartThread, profiles::Room, sign_ins::SignInTo},
-    habitat, place,
+    habitat::{self, Wanted},
+    place,
     shared::Where,
 };
 use meh_proto::{
@@ -458,27 +459,29 @@ impl Shell {
                 Ok(shared) => shared,
                 Err(why) => return self.cant(sentence(why), cx),
             };
-            let place = if shared.account.is_shared() {
-                "Your gateway".to_owned()
-            } else {
-                hub.device_name(worker)
-            };
-            let (title, why) = if sign_ins::has_key(&shared.account) {
-                let to = SignInTo::Profile { profile, on: None };
-                let title = sign_ins::not_signed_in(&hub.index, to);
-                (title, "Your message is still here.".to_owned())
-            } else {
-                let why = format!("{place} got signed out. Your message is still here.");
-                (format!("Sign in to {}?", shared.name), why)
-            };
-            return self.confirm(
-                title,
-                why,
-                sign_ins::button(&shared.account),
-                then(move |shell, window, cx| shell.sign_in_to(profile, window, cx)),
-                window,
-                cx,
-            );
+            if !shared.account.is_signed_in_on_each_device() {
+                let place = if shared.account.is_shared() {
+                    "Your gateway".to_owned()
+                } else {
+                    hub.device_name(worker)
+                };
+                let (title, why) = if sign_ins::has_key(&shared.account) {
+                    let to = SignInTo::Profile { profile, on: None };
+                    let title = sign_ins::not_signed_in(&hub.index, to);
+                    (title, "Your message is still here.".to_owned())
+                } else {
+                    let why = format!("{place} got signed out. Your message is still here.");
+                    (format!("Sign in to {}?", shared.name), why)
+                };
+                return self.confirm(
+                    title,
+                    why,
+                    sign_ins::button(&shared.account),
+                    then(move |shell, window, cx| shell.sign_in_to(profile, window, cx)),
+                    window,
+                    cx,
+                );
+            }
         }
         if self.link(cx).is_none() {
             return;
@@ -552,13 +555,12 @@ impl Shell {
             return self.cant("Choose a device to run this on.", cx);
         };
         let index = &self.hub.read(cx).index;
-        match compose::refused(index, project, profile, &choice.model, &on) {
-            Some(Refused::NeedsSignIn(worker)) => {
-                return self.sign_in_on(worker, profile, window, cx);
-            }
-            Some(Refused::Because(why)) => return self.cant(why, cx),
-            None => {}
-        }
+        let wanted = (project, Wanted::AS_PICKED);
+        let signs_in_on = compose::signs_in_on(index, wanted, profile, &choice.model, &on);
+        let signs_in_on = match signs_in_on {
+            Ok(signs_in_on) => signs_in_on,
+            Err(why) => return self.cant(why, cx),
+        };
         let Written { content, origin } = match self.written(&Of::New, &text, cx) {
             Ok(written) => written,
             Err(why) => return self.cant(sentence(&why), cx),
@@ -584,7 +586,7 @@ impl Shell {
                 prefs.last_place.insert(project, last);
             });
         });
-        self.launch(start, origin, window, cx);
+        self.launch(start, origin, signs_in_on, window, cx);
     }
 
     pub fn start_like(
@@ -602,13 +604,14 @@ impl Shell {
         };
         let on = Where::Computer { id: listed.worker };
         let (project, profile) = (listed.project, listed.summary.profile);
-        let model = Some(&*listed.summary.choice.model);
+        let model = &listed.summary.choice.model;
         let wanted = index.split_off_from(thread);
         let kind = wanted.on(&index.state, project, listed.worker);
-        let refused = place::pick_signed_in(index, (project, wanted), profile, model, &on).err();
-        if let Some(why) = refused.filter(|why| !why.may_be_later()) {
-            return self.cant(sentence(&why.words), cx);
-        }
+        let signs_in_on = compose::signs_in_on(index, (project, wanted), profile, model, &on);
+        let signs_in_on = match signs_in_on {
+            Ok(signs_in_on) => signs_in_on,
+            Err(why) => return self.cant(why, cx),
+        };
         let start = StartThread {
             id: ThreadId::made_at(meh_client::now_ms()),
             on,
@@ -624,26 +627,30 @@ impl Shell {
             may_wait: false,
             habitat: Some(kind),
         };
-        self.launch(start, None, window, cx);
+        self.launch(start, None, signs_in_on, window, cx);
     }
 
     fn launch(
         &mut self,
         start: StartThread,
         origin: Option<Origin>,
+        signs_in_on: Option<DeviceId>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.link(cx).is_none() {
             return;
         }
-        let id = start.id;
+        let (id, profile) = (start.id, start.profile);
         self.page.update(cx, |page, cx| {
             page.with_board(cx, |conversation, board| {
                 conversation.start(board, start, origin);
             });
         });
         self.go(At::Thread(id), window, cx);
+        if let Some(device) = signs_in_on {
+            self.sign_in_on(device, profile, window, cx);
+        }
     }
 
     pub fn begin_thread(

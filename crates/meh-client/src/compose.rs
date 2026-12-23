@@ -13,7 +13,7 @@ use meh_link::{
         agents::{self, Presence},
         profiles::Room,
     },
-    habitat::HabitatKind,
+    habitat::{HabitatKind, Wanted},
     place, recent,
     shared::{State, Where},
 };
@@ -446,29 +446,21 @@ pub fn starts_in(index: &Index, project: ProjectId) -> String {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Refused {
-    NeedsSignIn(DeviceId),
-    Because(String),
-}
-
-pub fn refused(
+pub fn signs_in_on(
     index: &Index,
-    project: ProjectId,
+    project: (ProjectId, Wanted),
     profile: ProfileId,
     model: &str,
     on: &Where,
-) -> Option<Refused> {
+) -> Result<Option<DeviceId>, String> {
     let model = Some(model);
-    let why = place::pick(index, project, profile, model, on).err()?;
-    if why.may_be_later() {
-        return None;
+    match place::pick_signed_in(index, project, profile, model, on) {
+        Err(why) if !why.may_be_later() => {
+            let waits = place::pick_to_live_in(index, project, profile, model, on);
+            waits.map(Some).map_err(|_| sentence(&why.words))
+        }
+        _ => Ok(None),
     }
-    let waits = place::pick_or_wait_for_a_sign_in(index, project, profile, model, on);
-    Some(match waits {
-        Ok(device) => Refused::NeedsSignIn(device),
-        Err(_) => Refused::Because(sentence(&why.words)),
-    })
 }
 
 pub fn notice(index: &Index, project: ProjectId, start: &Start) -> Option<String> {

@@ -26,7 +26,7 @@ use meh_client::{
     attached,
     blocks::{self, Clip},
     board::{Board, Changed, Happened, Notice, Problem, Stores},
-    compose::{self, Refused},
+    compose,
     connectors::ToReview,
     conversation::{Around, Came, Conversation, NotShown, Own, View, Waiting, Wants},
     copies::{Copies, Limits},
@@ -73,6 +73,7 @@ use meh_link::{
         updates::{CheckAgent, UpdateAgent},
     },
     client::{self, ClientError, Paired},
+    habitat::Wanted,
     keys::{DeviceKey, replace_private},
     pairing::{Code, DeviceKind, Introduction},
     reporting,
@@ -2795,14 +2796,12 @@ impl Actor {
             return self.reply(id, Err(why.into()));
         };
         let on = start.on.unwrap_or(Where::Anywhere);
-        match compose::refused(index, project, profile, &choice.model, &on) {
-            Some(Refused::NeedsSignIn(device)) => {
-                self.asks_to_sign_in(profile, Some(device));
-                return self.reply(id, Ok(Value::Null));
-            }
-            Some(Refused::Because(why)) => return self.reply(id, Err(why)),
-            None => {}
-        }
+        let wanted = (project, Wanted::AS_PICKED);
+        let signs_in_on = compose::signs_in_on(index, wanted, profile, &choice.model, &on);
+        let signs_in_on = match signs_in_on {
+            Ok(signs_in_on) => signs_in_on,
+            Err(why) => return self.reply(id, Err(why)),
+        };
         let written = self.board.drafts().written(&Of::New, text, files);
         let Written { content, origin } = match written {
             Ok(written) => written,
@@ -2831,6 +2830,9 @@ impl Actor {
             self.flush();
         }
         self.reply(id, Ok(json!(thread)));
+        if signs_in_on.is_some() {
+            self.asks_to_sign_in(profile, signs_in_on);
+        }
     }
 
     fn pair(&mut self, id: Option<u64>, link: &str, code: &str, name: String) {
@@ -3757,38 +3759,45 @@ mod tests {
     }
 
     #[test]
-    fn a_new_thread_where_its_profile_isnt_signed_in_asks_for_that_and_keeps_your_words() {
+    fn a_new_thread_starts_and_asks_for_the_sign_in_it_waits_for() {
         let mut bench = bench();
         let project = bench.can_start();
         let own = bench.gateway();
         bench.ask(json!({"ask": "compose", "project": project}));
-        bench.ask(json!({"ask": "draft", "key": "new", "text": "Fix it"}));
-        let signed_in = |bench: &mut Bench, is_there: bool| {
+        let signed_out = |bench: &mut Bench, account: Option<Value>| {
             bench.actor.board.index.beneath(|index| {
-                let profile = *index.state.profiles.keys().next().expect("a profile");
                 let its = &mut index.workers.get_mut(&own).expect("atlas").agents;
-                its.profiles = is_there.then_some(profile).into_iter().collect();
+                its.profiles.clear();
                 its.own_sign_ins = Some(BTreeMap::new());
+                let profile = index.state.profiles.values_mut().next();
+                if let Some(account) = account {
+                    profile.expect("a profile").account =
+                        serde_json::from_value(account).expect("an account");
+                }
             });
         };
-        signed_in(&mut bench, false);
-        bench.heard();
         let start = json!({"ask": "start", "project": project, "text": "Fix it"});
+        signed_out(&mut bench, None);
+        bench.heard();
         bench.ask(start.clone());
         let heard = bench.heard();
         let sheet = heard.iter().find(|said| said["heard"] == "sign_in");
         assert_eq!(sheet.expect("the sheet")["device"], json!(own));
-        let reply = heard.last().expect("a reply");
-        assert_eq!(
-            (&reply["ok"], &reply["error"]),
-            (&json!(null), &json!(null))
-        );
-        assert_eq!(bench.typed("new"), Some("Fix it"));
-        assert!(bench.actor.board.index.threads.is_empty());
+        let reply = heard.iter().find(|said| said["heard"] == "reply");
+        assert!(reply.expect("a reply")["ok"].is_string(), "{heard:?}");
+        assert_eq!(bench.actor.board.index.threads.len(), 1);
 
-        signed_in(&mut bench, true);
+        bench.ask(json!({"ask": "draft", "key": "new", "text": "Fix it"}));
+        let on_device = json!({"type": "on_device", "way": "bedrock"});
+        signed_out(&mut bench, Some(on_device));
+        bench.heard();
         bench.ask(start);
-        assert!(bench.heard().last().expect("a reply")["ok"].is_string());
+        let heard = bench.heard();
+        let reply = heard.last().expect("a reply");
+        assert_eq!(reply["error"], "Claude isn't signed in on atlas.");
+        assert!(!heard.iter().any(|said| said["heard"] == "sign_in"));
+        assert_eq!(bench.typed("new"), Some("Fix it"));
+        assert_eq!(bench.actor.board.index.threads.len(), 1);
     }
 
     #[test]
