@@ -254,7 +254,7 @@ async function update(given) {
     await home.check('The new release arrives', () => home.gets('desk', release.version, ['mehd-darwin-arm64', home.disk]));
     await refusesAWrongSignature(home, release, previous);
     await theGatewayUpdates(home, release);
-    await theAppUpdates(home, release);
+    await theAppUpdates(home, release, thread);
     await home.check('Apple signed and notarized the updated app too, as the same team', () => {
       const team = home.hasAppleSignatures('desk', release, '/Applications/meh.app');
       home.isNotarized('desk', '/Applications/meh.app', 'execute');

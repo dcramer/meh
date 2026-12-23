@@ -190,7 +190,7 @@ export async function windowsUpdate(given) {
     const threads = await household(home, previous);
     await refusesAWrongSignature(home, release, previous);
     await theGatewayUpdates(home, release);
-    await theAppUpdates(home, release);
+    await theAppUpdates(home, release, threads[0]);
     await home.check('The update replaced everything it brings', () => home.isInstalled('pc', release));
     await comesBack(home, release, threads);
   } finally {

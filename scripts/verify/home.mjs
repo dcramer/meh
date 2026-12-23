@@ -4,11 +4,18 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 export const WALLPAPER = 'ff00ff';
 const COLOURS_IN_TEXT = 8;
+const LOOKS_UNTIL_STILL = 5;
 const MOST_OF_A_LOG = 1_000_000;
 export const PATHS = 'export PATH=$HOME/.local/bin:$PATH';
 
 export const isSo = (claim, otherwise) => {
   if (!claim) throw new Error(otherwise);
+};
+
+const onceStill = (looks) => {
+  let [before, now] = [null, looks()];
+  for (let more = LOOKS_UNTIL_STILL; more > 0 && !before?.equals(now); more -= 1) [before, now] = [now, looks()];
+  return now;
 };
 
 export const devicesIn = (index) => Object.entries(index.workers).map(([id, worker]) => ({
@@ -39,7 +46,7 @@ export class Home {
         await does();
       } catch (error) {
         try {
-          for (const guest of guests.names()) this.picture(guest, `failed-${guest}`);
+          for (const guest of guests.names()) this.picture(guest, `failed-${guest}`, { atOnce: true });
           for (const guest of this.devices()) this.keepsLog(guest);
         } catch (unseen) {
           error.message += `\nIt couldn't all be kept: ${unseen.message}`;
@@ -57,8 +64,9 @@ export class Home {
     return this.run(guest, `if [ -e ${path} ]; then echo yes; else echo no; fi`) === 'yes';
   }
 
-  picture(guest, name) {
-    this.guests.shot(guest, join(this.pictures, `${this.name}-${name}.png`));
+  picture(guest, name, { atOnce = false } = {}) {
+    const looks = () => this.guests.screen(guest);
+    writeFileSync(join(this.pictures, `${this.name}-${name}.png`), this.guests.png(atOnce ? looks() : onceStill(looks)));
   }
 
   keepsLog(guest) {
@@ -155,6 +163,12 @@ export class Home {
     const [, header, , tall] = this.where(guest, 'Show the side panel');
     const top = header + tall + 20;
     await this.isDrawn(guest, 'the conversation', [left, top, width, bottom - 40 - top]);
+  }
+
+  async showsThread(guest, said) {
+    this.showsWhatWasSaid(guest, said);
+    await this.showsConversation(guest);
+    await this.isDrawn(guest, 'Settings');
   }
 
   setsUp(guest) {
@@ -268,9 +282,7 @@ export async function showsAThread(home) {
     thread = await home.start('desk', 'desk');
     const said = await home.finishes('desk', thread);
     home.screen(at, 'click:Quick');
-    home.showsWhatWasSaid(at, said);
-    await home.showsConversation(at);
-    await home.isDrawn(at, 'Settings');
+    await home.showsThread(at, said);
     home.picture(at, '4-thread');
   });
   return thread;
@@ -319,9 +331,10 @@ export async function theGatewayUpdates(home, release, others = []) {
   });
 }
 
-export async function theAppUpdates(home, release) {
+export async function theAppUpdates(home, release, thread) {
   const { at } = home;
-  await home.check('The app updates itself and opens again', async () => {
+  await home.check('The app updates itself, opens again and shows the thread', async () => {
+    const said = await home.finishes('desk', thread);
     await home.closes(at);
     home.open(at);
     home.screen(at, 'click:Settings', 'click:Devices');
@@ -335,7 +348,7 @@ export async function theAppUpdates(home, release) {
       isSo(now && now !== before, "the app didn't open again");
     }, 120);
     await home.withoutQuestions(at, () => home.screen(at, 'within:3', 'wait:Settings'), 30);
-    await home.isDrawn(at, 'Settings');
+    await home.showsThread(at, said);
     home.picture(at, '7-updated');
     await home.becomes('desk', "the app isn't the new one", (index) => showsApp(index, release));
   });

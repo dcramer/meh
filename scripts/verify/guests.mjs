@@ -1,12 +1,11 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { statSync, writeFileSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const IMAGE = 'meh-verify';
 const MOST_SECONDS = 3600;
-const LOOKS_UNTIL_STILL = 5;
 export const running = new Set();
 export const KEPT = join(process.env.XDG_CACHE_HOME ?? join(homedir(), '.cache'), 'meh-dev/verify');
 const here = import.meta.dirname;
@@ -145,10 +144,8 @@ export class Guests {
     return docker(['exec', this.name, 'cat', `/tmp/run/${guest}.png`], { encoding: 'buffer' });
   }
 
-  shot(guest, to) {
-    let [before, now] = [null, this.screen(guest)];
-    for (let more = LOOKS_UNTIL_STILL; more > 0 && !before?.equals(now); more -= 1) [before, now] = [now, this.screen(guest)];
-    writeFileSync(to, now);
+  png(screen) {
+    return screen;
   }
 
   colours(guest, [left, top, width, height]) {

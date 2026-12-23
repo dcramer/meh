@@ -77,7 +77,7 @@ export async function update(given) {
     const threads = await household(home, previous);
     await refusesAWrongSignature(home, release, previous);
     await theGatewayUpdates(home, release, ['atlas']);
-    await theAppUpdates(home, release);
+    await theAppUpdates(home, release, threads[0]);
     await check('Threads from before go on, on both devices', async () => {
       for (const thread of threads) await home.answers('desk', thread, 'quick: and what does add do');
     });
