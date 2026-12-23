@@ -200,6 +200,7 @@ enum Ask {
         said: Value,
     },
     CopyMessage,
+    Dismiss,
     OpenLink {
         url: String,
     },
@@ -501,6 +502,7 @@ impl Ask {
             | Self::PutOff { .. }
             | Self::ClearNotifications { .. }
             | Self::CopyMessage
+            | Self::Dismiss
             | Self::Watch { .. }
             | Self::UseScreen { .. }
             | Self::Point { .. }
@@ -612,6 +614,7 @@ impl Phone {
             news: None,
             page,
             waiting: None,
+            can_dismiss: false,
             copies,
             done,
             outside: BTreeMap::new(),
@@ -748,6 +751,7 @@ struct Actor {
     news: Option<Following<Told>>,
     page: Conversation<ToApp>,
     waiting: Option<(ThreadId, &'static str)>,
+    can_dismiss: bool,
     copies: Copies,
     done: UnboundedSender<Done>,
     outside: BTreeMap<QuestionId, u64>,
@@ -1223,6 +1227,11 @@ impl Actor {
         self.follow_screens();
         self.tell_pointing();
         self.tell_lock();
+        let can_dismiss = self.page.has_something_open();
+        if self.can_dismiss != can_dismiss {
+            self.can_dismiss = can_dismiss;
+            self.tell(json!({"heard": "can_dismiss", "on": can_dismiss}));
+        }
         let Some(thread) = self.page.thread() else {
             self.waiting = None;
             return;
@@ -2098,6 +2107,10 @@ impl Actor {
             }
             Ask::CopyMessage => {
                 self.page.copy_message();
+                self.reply(id, Ok(Value::Null));
+            }
+            Ask::Dismiss => {
+                self.page.dismiss();
                 self.reply(id, Ok(Value::Null));
             }
             Ask::Say {
@@ -3138,6 +3151,7 @@ mod tests {
             news,
             page,
             waiting: None,
+            can_dismiss: false,
             copies,
             done,
             outside: BTreeMap::new(),
@@ -4207,6 +4221,30 @@ mod tests {
         let mut said = said;
         (said["token"], said["thread"]) = (json!(bench.token), json!(thread));
         bench.ask(json!({"ask": "page_said", "said": said}));
+    }
+
+    #[test]
+    fn the_phone_hears_when_back_closes_something_in_the_conversation() {
+        let mut bench = bench();
+        let thread = showing(&mut bench, &json!([]));
+        bench.actor.settle();
+        bench.heard();
+        let mut hears = |on: Option<bool>| {
+            if let Some(on) = on {
+                says(&mut bench, thread, json!({"call": "closable", "on": on}));
+            } else {
+                bench.ask(json!({"ask": "close"}));
+            }
+            bench.actor.settle();
+            let heard = bench.heard().into_iter();
+            let told = heard.filter(|said| said["heard"] == "can_dismiss");
+            told.map(|said| said["on"] == true).collect::<Vec<_>>()
+        };
+        assert_eq!(hears(Some(true)), [true]);
+        assert_eq!(hears(Some(true)), [false; 0]);
+        assert_eq!(hears(Some(false)), [false]);
+        assert_eq!(hears(Some(true)), [true]);
+        assert_eq!(hears(None), [false], "leaving the thread closes it too");
     }
 
     #[test]

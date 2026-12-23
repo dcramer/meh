@@ -118,6 +118,8 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     var found by mutableStateOf<JSONObject?>(null)
     var hasQueue by mutableStateOf(false)
         private set
+    var canDismiss by mutableStateOf(false)
+        private set
     var trouble by mutableStateOf<String?>(null)
     var savings by mutableStateOf<List<JSONObject>>(emptyList())
         private set
@@ -414,6 +416,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                 if (pageWaiting[thread] == "loading") hasQueue = false
             }
             "queues" -> hasQueue = event.bool("on")
+            "can_dismiss" -> canDismiss = event.bool("on")
             "reply" -> {
                 val reply = replies[event.optLong("id")]
                 if (!event.isNull("error")) {

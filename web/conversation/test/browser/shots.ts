@@ -51,6 +51,8 @@ const unsent = [
 ].map((message) => ({ ...message, at_ms: Date.now(), queued: false, starts: false, goes_back: false, busy: false }));
 const send = `meh.hear({ tell: "sending", messages: ${JSON.stringify(unsent)} })`;
 
+const OPEN_QUEUE = `document.querySelector(".tray-line").click();`;
+
 const SHOTS: { name: string; scene: string; height: number; do?: string; inset?: number; joined?: boolean; platform?: "mobile" }[] = [
   { name: "running", scene: "running", height: 760, do: `meh.hear({ tell: "live", live: { live: "thinking" } })` },
   { name: "watching", scene: "running", height: 860, do: `meh.hear({ tell: "live", live: ${JSON.stringify({ live: "text", message: "live1", append: half })} })` },
@@ -125,8 +127,12 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "folded-open", scene: "folded", height: 1000, do: `document.querySelectorAll(".details > button").forEach((b) => b.click())` },
   { name: "failure", scene: "failure", height: 560 },
   { name: "queue", scene: "queue", height: 900, inset: 96, joined: true },
-  { name: "queue-phone", scene: "queue", height: 660, inset: 96, platform: "mobile" },
-  { name: "queue-phone-open", scene: "queue", height: 660, inset: 96, platform: "mobile", do: `document.querySelector(".tray-bar").click(); document.querySelector(".tray-words").click()` },
+  { name: "queue-phone", scene: "queue", height: 660, inset: 8, platform: "mobile" },
+  { name: "queue-phone-open", scene: "queue", height: 660, inset: 8, platform: "mobile", do: OPEN_QUEUE },
+  { name: "queue-phone-editing", scene: "queue", height: 660, inset: 8, platform: "mobile", do: `${OPEN_QUEUE} document.querySelector(".tray [title=Edit]").click()` },
+  { name: "queue-phone-long", scene: "queue", height: 420, inset: 8, platform: "mobile", do: `${OPEN_QUEUE} document.querySelector(".tray li:nth-child(2) .tray-words").click()` },
+  { name: "queue-phone-unsent", scene: "queue", height: 660, inset: 8, platform: "mobile", do: send },
+  { name: "queue-phone-unsent-open", scene: "queue", height: 660, inset: 8, platform: "mobile", do: `${send}; ${OPEN_QUEUE}` },
   { name: "editing", scene: "queue", height: 900, inset: 96, joined: true, do: `[...document.querySelectorAll(".tray button")].find((b) => b.title === "Edit").click()` },
   { name: "editing-picture", scene: "queue", height: 900, inset: 96, joined: true, do: `[...document.querySelectorAll(".tray button")].findLast((b) => b.title === "Edit").click()` },
   { name: "queue-apart", scene: "queue", height: 900, inset: 130 },

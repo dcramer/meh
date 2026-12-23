@@ -1,6 +1,7 @@
 package tools.meh.phone
 
 import android.text.format.DateFormat
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
@@ -38,6 +39,7 @@ fun ThreadScreen(gateway: Gateway, choosing: Choosing, thread: String, trail: Tr
     } else null
     val away = if (waiting != "offline" && livesAway != null) "$livesAway." else null
     DisposableEffect(choosing) { onDispose { choosing.pane = null } }
+    BackHandler(gateway.canDismiss && !LocalCovered.current) { gateway.ask("dismiss") }
 
     BoxWithConstraints(
         Modifier.fillMaxSize().background(look.ink).onGloballyPositioned { choosing.pane = it.boundsInRoot() }

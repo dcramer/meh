@@ -577,28 +577,107 @@ test("queued messages from other threads stay out of the tray", async () => {
   assert.match(await tab.run("return document.querySelector('.log').innerText"), /From another thread[^]*Finished batch 1\./);
 });
 
-test("on mobile, more than one queued message folds behind a toggle bar", async () => {
+const line = "document.querySelector('.tray-line')";
+const isSheetOpen = (tab: Tab) => tab.run<boolean>("return document.querySelector('.tray-sheet').checkVisibility()");
+const opensQueue = `${line}.click(); ${atRest}`;
+
+test("on a phone the queue is one line, and a tap shows all of it in a sheet that moves nothing", async () => {
   const { tab, scene } = await host.open("queue", { platform: "mobile", width: 390 });
   const tell = teller(tab, scene);
-  assert.equal(await tab.run("return document.querySelector('.tray').classList.contains('folded')"), true);
-  assert.equal(await tab.run("return document.querySelector('.tray ul').hidden"), true);
-  assert.match(await tab.run("return document.querySelector('.tray-bar').innerText"), /3 queued\s+Also make it work on a phone\./);
-  assert.equal(await tab.run("return document.querySelector('.tray-bar').getAttribute('aria-expanded')"), "false");
-
-  await tab.run("document.querySelector('.tray-bar').click()");
-  assert.equal(await tab.run("return document.querySelector('.tray').classList.contains('folded')"), false);
-  assert.equal(await tab.run("return document.querySelector('.tray ul').hidden"), false);
-  assert.equal(await tab.run("return document.querySelector('.tray-bar').getAttribute('aria-expanded')"), "true");
-
-  await tab.run("document.querySelector('.tray-words').click()");
-  assert.equal(await tab.run("return document.querySelector('.tray li').classList.contains('picked')"), true);
-  await tab.run("document.querySelector('.tray-bar').click()");
-  assert.equal(await tab.run("return document.querySelector('.tray ul').hidden"), true);
-  assert.equal(await tab.run("return document.querySelector('.tray li').classList.contains('picked')"), false);
+  const places = () => tab.run<number[]>("return [...document.querySelectorAll('.turn > *, .tray-line')].map((node) => node.getBoundingClientRect().top)");
+  assert.match(await tab.run(`return ${line}.innerText`), /^3 queued\s+Also make it work on a phone\.$/);
+  assert.equal(await isSheetOpen(tab), false);
+  const before = await places();
+  await tab.run(opensQueue);
+  assert.equal(await isSheetOpen(tab), true);
+  assert.deepEqual(await places(), before);
+  assert.match(await tab.run("return document.querySelector('.tray-sheet').innerText"), /^3 queued\s+Send all now\s+Also make[^]*The billing[^]*It should look like this\.\s+1 image$/);
 
   for (const id of ["q2", "q3"]) await tell({ kind: "message_removed", id });
-  assert.equal(await tab.run("return document.querySelector('.tray-bar')"), null);
-  assert.equal(await tab.run("return document.querySelector('.tray ul').hidden"), false);
+  assert.match(await tab.run(`return ${line}.innerText`), /^1 queued\s+Also make it work on a phone\.$/);
+  assert.equal(await tab.run("return document.querySelector('.tray-now').innerText"), "Send now");
+  await tell({ kind: "delivered", messages: ["q1"] });
+  assert.equal(await isSheetOpen(tab), false, "nothing's left in it");
+  assert.deepEqual((await calls(tab)).flatMap((call) => (call.call === "closable" ? [call.on] : [])), [true, false]);
+  assert.equal(await tab.run("return document.querySelector('.scroll').inert"), false);
+});
+
+test("the queue's sheet closes with a tap beside it, a pull down or Back", async () => {
+  const { tab } = await host.open("queue", { platform: "mobile", width: 390 });
+  const pull = (y: number) => tab.fingers(".tray-sheet h2", [{ x: 0, y: 0 }], [{ x: 0, y }]);
+  await tab.run(opensQueue);
+  await pull(30);
+  assert.equal(await isSheetOpen(tab), true, "too short a pull");
+  assert.equal(await tab.run("return document.querySelector('.tray-sheet').style.translate"), "");
+  await pull(120);
+  assert.equal(await isSheetOpen(tab), false);
+  await tab.run(opensQueue);
+  await tab.run("document.elementFromPoint(100, 60).click()");
+  assert.equal(await isSheetOpen(tab), false);
+  await tab.run(opensQueue);
+  await tab.run("meh.hear({ tell: 'dismiss' })");
+  assert.equal(await isSheetOpen(tab), false);
+});
+
+test("closing the queue's sheet keeps what you changed, but never deletes a message", async () => {
+  for (const [words, call] of [["Make it work on a phone, too.", "editMessage"], [" ", "leaveEdit"], ["Also make it work on a phone.", "leaveEdit"]] as const) {
+    const { tab } = await host.open("queue", { platform: "mobile", width: 390 });
+    await tab.run(opensQueue);
+    await tab.run(`${button("Edit")}.click(); ${field}.value = ${JSON.stringify(words)}; meh.hear({ tell: 'dismiss' })`);
+    assert.equal(await isSheetOpen(tab), false);
+    assert.deepEqual((await calls(tab)).filter((one) => ["editMessage", "leaveEdit", "removeMessage"].includes(one.call)).map((one) => one.call), [call]);
+  }
+});
+
+const changes = async (tab: Tab) => (await calls(tab)).flatMap((one) => (one.call === "editMessage" ? [[one.message, one.text]] : []));
+
+test("closing the queue's sheet saves each message you changed, and none that changed elsewhere", async () => {
+  const { tab, scene } = await host.open("queue", { platform: "mobile", width: 390 });
+  const tell = teller(tab, scene);
+  await tab.run(opensQueue);
+  await tab.run(`for (const edit of [...document.querySelectorAll(".tray [title=Edit]")]) edit.click()`);
+  await tell({ kind: "message_edited", id: "q3", content: [{ type: "text", text: "Changed on a computer." }] });
+  await tab.run(`const [first, second] = document.querySelectorAll(".tray textarea"); first.value = "One"; second.value = "Two"; meh.hear({ tell: 'dismiss' })`);
+  assert.deepEqual(await changes(tab), [["q1", "One"], ["q2", "Two"]]);
+  assert.match(await tab.run(`return ${line}.innerText`), /^3 queued\s+One$/);
+  assert.equal(await isSheetOpen(tab), false);
+});
+
+test("a change that's refused after the sheet closed comes back to be seen", async () => {
+  const { tab } = await host.open("queue", { platform: "mobile", width: 390 });
+  await tab.run(opensQueue);
+  await tab.run(`${button("Edit")}.click(); ${field}.value = "One"; meh.hear({ tell: 'dismiss' })`);
+  await settle(tab, "refused");
+  assert.equal(await isSheetOpen(tab), true);
+  assert.deepEqual(await tab.run(`return [${field}.value, ${field}.offsetHeight >= 20]`), ["One", true]);
+});
+
+test("a long queued message you edit shows its end above the keyboard", async () => {
+  const { tab } = await host.open("queue", { platform: "mobile", width: 390, height: 700 });
+  await tab.run(opensQueue);
+  await tab.run(`${button("Edit")}.click(); ${field}.value = "Another line.\\n".repeat(30); ${field}.dispatchEvent(new Event("input")); ${field}.setSelectionRange(999, 999)`);
+  await tab.size(390, 330);
+  await tab.run(atRest);
+  const [end, top, bottom] = await tab.run<number[]>(`const field = ${field}; const at = field.getBoundingClientRect(); return [field.scrollHeight - field.clientHeight - field.scrollTop, at.top, at.bottom]`);
+  assert.ok(end! < 2 && top! >= 0 && bottom! <= 330, JSON.stringify([end, top, bottom]));
+});
+
+test("a touch screen's desktop queue shows what you can do once you tap a message", async () => {
+  const { tab } = await host.open("queue", { width: 390 });
+  await tab.isTouched();
+  await tab.size(390, 800);
+  const shown = () => tab.run<boolean[]>("return [...document.querySelectorAll('.tray-actions')].map((node) => node.checkVisibility())");
+  assert.deepEqual(await shown(), [false, false, false]);
+  await tab.run("document.querySelector('.tray-words').click()");
+  assert.deepEqual(await shown(), [true, false, false]);
+});
+
+test("a message that wasn't sent is what the queue's line is about", async () => {
+  const { tab } = await host.open("queue", { platform: "mobile", width: 390 });
+  await tab.run(`meh.hear({ tell: "sending", messages: [${JSON.stringify({ id: "u1", at_ms: Date.now(), queued: false, starts: false, goes_back: false, busy: false, held: false, waits: null, not_sent: "There's a newer message.", content: [{ type: "text", text: "Look here" }] })}] }); ${frame}`);
+  assert.match(await tab.run(`return ${line}.innerText`), /^1 not sent\s+Look here$/);
+  await tab.run(opensQueue);
+  assert.equal(await tab.run("return document.querySelector('.tray-sheet h2').innerText"), "4 queued");
 });
 
 test("a turn after one that's done starts where it says so, and its message lands there", async () => {
@@ -801,7 +880,7 @@ test("what you're writing stays when the thread is loaded again", async () => {
 test("Enter saves an edit, but starts a new line on a phone", async () => {
   for (const [platform, saves] of [["desktop", true], ["mobile", false]] as const) {
     const { tab } = await host.open("queue", { platform, width: platform === "mobile" ? 390 : 1000 });
-    if (platform === "mobile") await tab.run("document.querySelector('.tray-bar').click()");
+    if (platform === "mobile") await tab.run("document.querySelector('.tray-line').click()");
     await tab.run(`${button("Edit")}.click()`);
     await tab.key("Enter");
     assert.equal((await edits(tab)).includes("editMessage"), saves, platform);

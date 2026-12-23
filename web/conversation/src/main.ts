@@ -99,9 +99,9 @@ function openWhole(block: Block, ref: BlockRef) {
 }
 
 const wholePage = new WholePage(send, frames, () => {
-  box.inert = tray.el.inert = wholePage.isOpen;
+  tray.el.inert = wholePage.isOpen;
   showWays();
-  tellClosable();
+  opensOrCloses();
 });
 const panel: Panel = {
   get hasPanel() {
@@ -159,7 +159,7 @@ const startingMark = el("span", { class: "mark" });
 setIcon(startingMark, "running");
 const startingLine = el("div", { class: "entry line starting", hidden: true }, startingMark, el("div", {}, "Starting."));
 const going = new GoingBox(context);
-const tray = new Tray(send, tellClosable, (on, goes) => send({ call: "queues", on, goes }), sendNow, () => host.platform !== "mobile");
+const tray = new Tray(send, opensOrCloses, (on, goes) => send({ call: "queues", on, goes }), sendNow, () => host.platform !== "mobile");
 const aloud = new Aloud();
 const catchingUp = el("div", { class: "entry line", hidden: true }, el("div", {}, "Catching up."));
 const earlier = el("div", { class: "entry line", hidden: true }, el("div", { class: "on-its-way" }, "Loading."));
@@ -356,6 +356,12 @@ function tellClosable() {
   if (on === toldClosable) return;
   toldClosable = on;
   send({ call: "closable", on });
+}
+
+function opensOrCloses() {
+  box.inert = wholePage.isOpen || tray.hasSheetOpen;
+  latest.inert = asking.line.inert = tray.hasSheetOpen;
+  tellClosable();
 }
 
 let ticking: ReturnType<typeof setTimeout> | undefined;

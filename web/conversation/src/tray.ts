@@ -4,6 +4,7 @@ import { slide } from "./motion.ts";
 import type { Id, Tell } from "./proto.ts";
 import { count } from "./time.ts";
 import { Drag } from "./tray/drag.ts";
+import { Sheet, type Summary } from "./tray/sheet.ts";
 import { type Move, type Queued, type Unsent, moved, textOf } from "./turns.ts";
 import { asks } from "./words.ts";
 
@@ -19,13 +20,9 @@ export class Tray {
   #rows = new Map<Id, TrayRow>();
   #queue: readonly Queued[] = [];
   #moves: Move[] = [];
-  #bar: HTMLButtonElement;
-  #barMark = el("span", { class: "mark" }, icon("wait"));
-  #barSummary = el("span", { class: "tray-summary" });
-  #barPreview = el("span", { class: "tray-preview" });
   #list = el("ul");
+  #sheet: Sheet;
   #isSendingNow = false;
-  #isOpen = false;
   #does: Does = "idle";
   #drag: Drag;
   #changed: () => void;
@@ -40,17 +37,26 @@ export class Tray {
     this.#send = send;
     this.#changed = changed;
     this.#shown = shown;
-    this.#bar = el("button", { class: "tray-bar", onclick: () => this.#toggle() }, this.#barMark, this.#barSummary, this.#barPreview, el("span", { class: "tray-chevron" }, icon("opens")));
+    this.#sheet = new Sheet(this.#list, () => this.sendAllNow(true), () => this.#closeSheet(), () => this.#sheetTurned());
     this.#drag = new Drag(this.#list, (node) => this.#sortable.some((row) => row.el === node && !row.isEditing), (node, next) => this.#drop(node, next), changed);
-    this.el = el("section", { class: "tray", label: "Waiting to be sent", hidden: true }, this.#list);
+    this.el = el("section", { class: "tray", label: "Waiting to be sent", hidden: true });
+    addEventListener("resize", () => {
+      for (const row of this.#rows.values()) row.fit();
+      this.#edited?.el.scrollIntoView({ block: "nearest" });
+    });
+  }
+
+  get hasSheetOpen(): boolean {
+    return this.#sheet.isOpen;
   }
 
   get isBusy(): boolean {
-    return this.#drag.isOn || this.#edited !== undefined;
+    return this.#drag.isOn || this.#sheet.isOpen || this.#edited !== undefined;
   }
 
   cancel() {
     if (this.#drag.isOn) this.#drag.cancel();
+    else if (this.#sheet.isOpen) this.#closeSheet();
     else this.#edited?.cancel();
   }
 
@@ -64,7 +70,7 @@ export class Tray {
     return rows.length > 1 ? rows : [];
   }
 
-  get #folds(): boolean {
+  get #isOneLine(): boolean {
     return !this.#enterSends();
   }
 
@@ -104,7 +110,6 @@ export class Tray {
     this.#drag.cancel();
     this.#rows.clear();
     this.#queue = this.#moves = [];
-    this.#isOpen = false;
     this.#list.replaceChildren();
     this.#show();
   }
@@ -120,8 +125,8 @@ export class Tray {
       this.#arrange();
     } else if (message) {
       this.#rows.get(message)?.settled(about, ended);
-      this.#show();
     }
+    this.#show();
   }
 
   #rowChanged() {
@@ -129,11 +134,17 @@ export class Tray {
     this.#changed();
   }
 
-  #toggle() {
+  #closeSheet() {
     this.#drag.cancel();
-    this.#isOpen = !this.#isOpen;
-    if (!this.#isOpen) this.#clearPicked();
+    for (const row of this.#rows.values()) row.finish();
+    this.#clearPicked();
+    this.#sheet.close();
     this.#show();
+  }
+
+  #sheetTurned() {
+    for (const row of this.#rows.values()) row.fit();
+    this.#changed();
   }
 
   #pick(id: Id) {
@@ -149,21 +160,10 @@ export class Tray {
       .map((node) => [...this.#rows.values()].find((row) => row.el === node))
       .filter((row): row is TrayRow => row !== undefined && !row.el.hidden);
     const isEmpty = visible.length === 0;
-    const hasBar = this.#folds && visible.length > 1;
-    if (!hasBar) this.#isOpen = false;
-    else if (visible.some((row) => row.isEditing || row.isUrgent)) this.#isOpen = true;
-    const isCollapsed = hasBar && !this.#isOpen;
-    if (hasBar) {
-      if (this.#bar.parentElement !== this.el) this.el.prepend(this.#bar);
-      this.#barSummary.textContent = `${visible.length} queued`;
-      this.#barPreview.textContent = visible[0]!.preview;
-      this.#bar.setAttribute("aria-expanded", String(!isCollapsed));
-      setIcon(this.#barMark, visible.some((row) => row.isFailed) ? "failed" : "wait");
-    } else {
-      this.#bar.remove();
-    }
-    this.#list.hidden = isCollapsed;
-    this.el.classList.toggle("folded", isCollapsed);
+    if (!this.el.firstChild) this.el.append(...(this.#isOneLine ? [this.#sheet.line, this.#sheet.away, this.#sheet.el] : [this.#list]));
+    if (isEmpty) this.#sheet.close();
+    else this.#sheet.show(summaryOf(visible));
+    if (this.#isOneLine && visible.some((row) => row.isEditing)) this.#sheet.open();
     const goes = !isEmpty && this.#going.length > 0;
     const told = `${isEmpty} ${goes}`;
     if (this.#told === told) return;
@@ -188,7 +188,8 @@ export class Tray {
     const label = this.#going.length > 1 ? "Send all now" : "Send now";
     const isOffered = this.#does === "running" || this.#does === "starting";
     const isReady = this.#does === "running" && !this.#isSendingNow;
-    for (const row of this.#rows.values()) row.offerToSend(isOffered && label, isReady);
+    this.#sheet.offerToSend(this.#going.length > 0 && isOffered && label, isReady);
+    for (const row of this.#rows.values()) row.offerToSend(isOffered && !this.#isOneLine && label, isReady);
   }
 
   #drop(node: HTMLElement, next: Element | null) {
@@ -237,6 +238,15 @@ export class Tray {
 
 const isInOrder = (queue: readonly Queued[], wanted: readonly Queued[]) => queue.every(({ id }, i) => id === wanted[i]!.id);
 
+function summaryOf(rows: TrayRow[]): Summary {
+  const all = rows.length;
+  const failed = rows.filter((row) => row.isUrgent);
+  if (failed.length) return { mark: "failed", all, words: `${failed.length} not sent`, preview: failed[0]!.preview };
+  const paused = rows.filter((row) => row.isHeld);
+  if (paused.length) return { mark: "paused", all, words: `${paused.length} paused`, preview: paused[0]!.preview };
+  return { mark: "wait", all, words: `${all} queued`, preview: rows[0]!.preview };
+}
+
 class TrayRow {
   readonly el: HTMLElement;
   readonly id: Id;
@@ -262,6 +272,7 @@ class TrayRow {
   #edit: HTMLButtonElement;
   #delete: HTMLButtonElement;
   #field: HTMLTextAreaElement | null = null;
+  #began: string | null = null;
   #enterSends: () => boolean;
 
   constructor(message: Queued, send: Send, gone: () => void, changed: () => void, sendNow: () => void, step: (by: -1 | 1) => void, pick: () => void, enterSends: () => boolean) {
@@ -311,12 +322,12 @@ class TrayRow {
     return !this.#isAnswer && !this.#unsent && !this.el.classList.contains("late");
   }
 
-  get isFailed(): boolean {
-    return this.#unsent?.not_sent != null;
+  get isUrgent(): boolean {
+    return this.#unsent?.not_sent != null || this.el.classList.contains("late");
   }
 
-  get isUrgent(): boolean {
-    return this.isFailed || this.el.classList.contains("late");
+  get isHeld(): boolean {
+    return this.#isHeld;
   }
 
   get isPicked(): boolean {
@@ -328,7 +339,7 @@ class TrayRow {
   }
 
   get preview(): string {
-    return (this.#sent ?? this.#text).trim() || this.#more;
+    return (this.#field?.value ?? this.#sent ?? this.#text).trim() || this.#more;
   }
 
   when(words: string) {
@@ -377,6 +388,21 @@ class TrayRow {
 
   cancel() {
     this.#done(null);
+  }
+
+  finish() {
+    const text = this.#field?.value ?? "";
+    this.#done(text.trim() && text !== this.#began ? text : null);
+  }
+
+  fit() {
+    const field = this.#field;
+    if (!field) return;
+    const { scrollTop } = field;
+    field.style.height = "0";
+    field.style.height = `${field.scrollHeight}px`;
+    const isAtTheEnd = field.selectionEnd === field.value.length;
+    field.scrollTop = isAtTheEnd ? field.scrollHeight : scrollTop;
   }
 
   taken(): boolean {
@@ -430,13 +456,10 @@ class TrayRow {
     if (begins) this.#send({ call: "beginEdit", message: this.id });
     this.setPicked(false);
     const field = (this.#field = el("textarea", { label: "Message" }));
+    this.#began = begins ? text : null;
     field.value = text;
     field.rows = 1;
-    const fit = () => {
-      field.style.height = "0";
-      field.style.height = `${field.scrollHeight}px`;
-    };
-    field.addEventListener("input", fit);
+    field.addEventListener("input", () => this.fit());
     field.addEventListener("keydown", (event) => {
       if (event.isComposing) return;
       if (event.key === "Escape") this.cancel();
@@ -449,9 +472,9 @@ class TrayRow {
     this.#said.replaceWith(field);
     this.el.classList.add("open");
     this.#actions.replaceChildren(save, this.#delete);
-    fit();
-    field.focus();
     field.setSelectionRange(field.value.length, field.value.length);
+    this.fit();
+    field.focus();
     this.#changed();
   }
 
