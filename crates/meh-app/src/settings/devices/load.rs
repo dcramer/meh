@@ -123,9 +123,12 @@ impl Shell {
             loop {
                 cx.background_executor().timer(AGAIN).await;
                 let is_here = shell.update(cx, |shell, cx| {
-                    shell.load_is_old();
-                    cx.notify();
-                    shell.at == At::Device(id)
+                    let is_here = shell.at == At::Device(id);
+                    if is_here {
+                        shell.load_is_old();
+                        cx.notify();
+                    }
+                    is_here
                 });
                 if !is_here.unwrap_or_default() {
                     return;

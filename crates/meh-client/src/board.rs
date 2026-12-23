@@ -5,11 +5,13 @@ use crate::{
     answers::{self, Answer, Answers, Writing},
     cache::Cache,
     changes::{Change, Shown},
+    compose::Start,
     copies::Limits,
+    drafts::{self, Arrived, Back, Drafts, Of, Origin, Posted, Returned, Written, Wrote},
     known::{self, Knowable, Showing, Store, Told},
     link::{Link, needs_a_newer_mehd},
     now_ms,
-    outbox::{self, Errand, Gone, Outbox, Outcome, Row, To, Unsent},
+    outbox::{self, Errand, Gone, Outbox, Outcome, Row, To},
     queue::{self, By, Queue, Waiting, Went, is_an_older_gateways},
     said::Said,
     settings::Wanted,
@@ -34,7 +36,7 @@ use meh_link::{
 };
 use meh_proto::{
     content::Block,
-    id::{EditId, MessageId, ProjectId, ThreadId},
+    id::{EditId, FileId, MessageId, ProjectId, ThreadId},
 };
 use serde::Serialize;
 use std::{collections::BTreeSet, io, path::Path, time::Duration};
@@ -51,7 +53,10 @@ const LOOKS_AT_WHAT_WAITS_EVERY: Duration = Duration::from_secs(1);
 
 pub use beside::Brought;
 
+const UNSAVED: &str = "Couldn't save what you're writing";
+
 pub struct Stores {
+    pub drafts: Drafts,
     pub outbox: Outbox,
     pub answers: Answers,
     pub queue: Queue,
@@ -61,10 +66,32 @@ pub struct Stores {
 
 impl Stores {
     pub fn open(home: &Path) -> io::Result<Self> {
+        Self::open_after(home, |_| Ok(vec![]))
+    }
+
+    pub fn open_after(
+        home: &Path,
+        older: impl FnOnce(&mut Outbox) -> Result<Vec<(Of, String)>, String>,
+    ) -> io::Result<Self> {
         let cache = Cache::open(&home.join("cache"))?;
+        let mut outbox = Outbox::open(outbox::folder(home));
+        let mut answers = Answers::open(answers::file(home));
+        let sent = outbox.origins().chain(answers.origins());
+        let sent: Vec<_> = sent.cloned().collect();
+        let older = || older(&mut outbox);
+        let folder = drafts::folder(home);
+        let drafts = Drafts::open(&folder, older, &sent, now_ms());
+        let drafts = drafts.unwrap_or_else(|why| Drafts::only_here(&folder, why));
+        for back in drafts.came_back() {
+            match back {
+                Back::Message(message) => outbox.remove(message, now_ms()),
+                Back::Answer { .. } => answers.went_back(back),
+            }
+        }
         Ok(Self {
-            outbox: Outbox::open(outbox::folder(home)),
-            answers: Answers::open(answers::file(home)),
+            drafts,
+            outbox,
+            answers,
             queue: Queue::open(queue::file(home)),
             index: KeptIndex::on(&cache),
             cache,
@@ -74,6 +101,7 @@ impl Stores {
     pub fn memory() -> Self {
         let cache = Cache::memory();
         Self {
+            drafts: Drafts::memory(),
             outbox: Outbox::memory(),
             answers: Answers::memory(),
             queue: Queue::memory(),
@@ -86,6 +114,7 @@ impl Stores {
 pub struct Board {
     pub index: Shown,
     pub link: Option<Link>,
+    drafts: Drafts,
     outbox: Outbox,
     queue: Queue,
     known: Store,
@@ -132,7 +161,7 @@ enum What {
     KeepsIndex,
     Came(ThreadId, Result<ThreadsFound, ClientError>),
     AsksAgain(ThreadId),
-    Notice(Notice),
+    Notice(Box<Notice>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -173,7 +202,7 @@ pub struct Problem {
 }
 
 impl Problem {
-    fn once(what: impl Into<String>, why: impl Into<String>) -> Self {
+    pub fn once(what: impl Into<String>, why: impl Into<String>) -> Self {
         Self {
             what: what.into(),
             why: why.into(),
@@ -183,10 +212,18 @@ impl Problem {
 }
 
 #[derive(Debug, PartialEq)]
+pub struct TakenBack {
+    pub thread: ThreadId,
+    pub project: ProjectId,
+    pub start: Start,
+    pub text: String,
+}
+
+#[derive(Debug, PartialEq)]
 pub enum Changed {
     Stays,
     NeverStarted(ProjectId),
-    GoesBack(Box<Unsent>),
+    GoesBack(MessageId),
 }
 
 impl Happened {
@@ -199,6 +236,7 @@ impl Board {
     pub fn new(stores: Stores) -> (Self, UnboundedReceiver<Happened>) {
         let (happens, happened) = unbounded_channel();
         let Stores {
+            drafts,
             outbox,
             answers,
             queue,
@@ -212,6 +250,7 @@ impl Board {
         let board = Self {
             index: Shown::default(),
             link: None,
+            drafts,
             outbox,
             queue,
             known,
@@ -406,7 +445,7 @@ impl Board {
         self.waits(Change::Thread(told), By::Someone, hears);
     }
 
-    pub fn answer(&mut self, asked: AnswerQuestion, typed: Option<String>) -> bool {
+    pub fn answer(&mut self, asked: AnswerQuestion, typed: Option<Wrote>) -> bool {
         let (thread, question) = (asked.thread, asked.question);
         let gateway = self.link.as_ref().map(|link| link.paired().gateway);
         let Some(gateway) = gateway.filter(|_| !self.answers.is_going(question)) else {
@@ -417,9 +456,14 @@ impl Board {
             thread,
             question,
             text: asked.answer,
-            typed,
+            origin: typed
+                .as_ref()
+                .and_then(|typed| self.drafts.typed(typed.of.as_ref()?, &typed.text)),
+            typed: typed.map(|typed| typed.text),
         };
-        self.answers.add(writing, now_ms());
+        let (origin, now) = (writing.origin.clone(), now_ms());
+        self.answers.add(writing, now);
+        self.drafts.takes(origin, self.answers.is_kept(), now);
         self.has_changed = true;
         self.send_what_waits();
         true
@@ -466,6 +510,9 @@ impl Board {
         let (answer, why) = match notice {
             answers::Notice::Arrived(answer) => return Notice::Answered(answer),
             answers::Notice::Back(answer, why) => (answer, why),
+            answers::Notice::CantGoBack(why) => {
+                return Notice::Problem(Problem::once(UNSAVED, why));
+            }
         };
         let asked = AnswerQuestion {
             thread: answer.thread,
@@ -673,7 +720,14 @@ impl Board {
 
     pub fn hears(&mut self, news: News) {
         let is_whole = matches!(news, News::All { .. });
-        let is_deleted = matches!(news, News::ThreadGone { .. });
+        let is_deleted = match news {
+            News::ThreadGone { thread }
+            | News::NotOnTheList {
+                thread,
+                listed: None,
+            } => Some(thread),
+            _ => None,
+        };
         if !self.is_online || (is_whole && self.has_the_list) {
             self.is_there();
         }
@@ -710,7 +764,15 @@ impl Board {
                 .get(thread)
                 .is_some_and(|listed| listed.status.is_in_a_turn())
         });
-        if is_whole || is_deleted {
+        if let Some(thread) = is_deleted {
+            self.drafts.is_deleted(thread);
+        }
+        if is_whole {
+            let threads = &self.index.threads;
+            self.drafts
+                .tidy(|thread| threads.contains_key(&thread), now);
+        }
+        if is_whole || is_deleted.is_some() {
             let threads = self.index.threads.keys().copied().collect();
             self.known.only(&threads);
         }
@@ -774,6 +836,8 @@ impl Board {
             self.answers.was_refused_by(link.paired().gateway);
         }
         self.queue.forget_all();
+        self.drafts.forget_all();
+        self.has_changed = true;
         self.send_what_waits();
     }
 
@@ -795,6 +859,7 @@ impl Board {
         self.is_not_there();
         self.link = None;
         self.starts_over();
+        self.drafts.forget_all();
         self.outbox.forget_all();
         self.answers.forget_all();
     }
@@ -807,6 +872,7 @@ impl Board {
         self.unread_again.clear();
         self.stopping.clear();
         (self.outbox, self.answers, self.queue) = (stores.outbox, stores.answers, stores.queue);
+        self.drafts = stores.drafts;
         self.kept_index = stores.index;
         (self.cache, self.keeps_index_soon) = (stores.cache, false);
         (self.is_away, self.heard_ms) = (false, 0);
@@ -815,14 +881,70 @@ impl Board {
 
     pub fn finish_keeping(&mut self) {
         self.keeps_index();
+        self.drafts.flush();
+        self.lets_drafts_go();
         self.queue.flush();
         self.cache.flush();
     }
 
-    pub fn write(&mut self, thread: ThreadId, content: Vec<Block>) -> Option<MessageId> {
+    pub fn drafts(&self) -> &Drafts {
+        &self.drafts
+    }
+
+    pub fn types(&mut self, of: &Of, text: &str) -> bool {
+        let is_changed = self.drafts.types(of, text, now_ms());
+        self.has_changed |= is_changed;
+        self.tells_unsaved_drafts();
+        is_changed
+    }
+
+    pub fn puts_back(&mut self, of: &Of, words: &str) {
+        self.drafts.puts_words_back(of, words, now_ms());
+        self.has_changed = true;
+    }
+
+    pub fn attaches(&mut self, of: &Of, file: Arrived) {
+        self.drafts.attaches(of, file, now_ms());
+        self.has_changed = true;
+    }
+
+    pub fn detaches(&mut self, of: &Of, file: FileId) {
+        self.has_changed |= self.drafts.detaches(of, file, now_ms());
+    }
+
+    fn tells_unsaved_drafts(&mut self) {
+        if let Some(error) = self.drafts.couldnt_save() {
+            self.notice(Notice::Problem(Problem::once(UNSAVED, error)));
+        }
+    }
+
+    pub fn has_said(&mut self, said: &Posted) {
+        self.has_changed |= self.drafts.has_said(said, now_ms());
+    }
+
+    fn lets_drafts_go(&mut self) {
+        if !self.drafts.has_left() {
+            return;
+        }
+        let mut needed: BTreeSet<_> = self.outbox.origins_not_kept().collect();
+        if !self.answers.is_kept() {
+            needed.extend(self.answers.origins().map(Origin::draft));
+        }
+        self.drafts.lets_go(&needed);
+    }
+
+    fn takes_the_draft_of(&mut self, message: MessageId, origin: Option<Origin>) {
+        let is_kept = self.outbox.is_kept(message);
+        self.drafts.takes(origin, is_kept, now_ms());
+    }
+
+    pub fn write(&mut self, thread: ThreadId, written: impl Into<Written>) -> Option<MessageId> {
         let gateway = self.link.as_ref()?.paired().gateway;
         let listed = self.index.threads.get(&thread)?;
-        let id = self.outbox.say(gateway, thread, listed, content, now_ms());
+        let written = written.into();
+        let origin = written.origin.clone();
+        let id = self.outbox.say(gateway, thread, listed, written, now_ms());
+        self.takes_the_draft_of(id, origin);
         if self.stopping.contains(&thread) {
             self.outbox.stopped(thread);
         }
@@ -830,12 +952,14 @@ impl Board {
         Some(id)
     }
 
-    pub fn start(&mut self, mut start: StartThread) -> Option<MessageId> {
+    pub fn start(&mut self, mut start: StartThread, origin: Option<Origin>) -> Option<MessageId> {
         let gateway = self.link.as_ref()?.paired().gateway;
         let shown = shown_to_live_in(&self.index, &start);
         start.habitat = Some(start.wants().given(shown));
         self.has_changed = true;
-        Some(self.outbox.start(gateway, start, now_ms()))
+        let id = self.outbox.start(gateway, start, origin.clone(), now_ms());
+        self.takes_the_draft_of(id, origin);
+        Some(id)
     }
 
     pub fn waiting(&self) -> usize {
@@ -909,10 +1033,7 @@ impl Board {
         match said {
             Said::TakeBack { .. } => {
                 let back = starts_in.filter(|_| !outbox.is_going(id));
-                return Some(match back.and_then(|_| outbox.get(id)) {
-                    Some(unsent) => Changed::GoesBack(Box::new(unsent.clone())),
-                    None => Changed::Stays,
-                });
+                return Some(back.map_or(Changed::Stays, |_| Changed::GoesBack(id)));
             }
             Said::EditMessage { text, .. } => {
                 if outbox.is_held(id) {
@@ -939,13 +1060,41 @@ impl Board {
         self.outbox.has_arrived(message, now_ms());
     }
 
-    pub fn went_back(&mut self, message: MessageId) {
+    pub fn takes_back(&mut self, message: MessageId) -> Option<TakenBack> {
+        let unsent = self.outbox.get(message)?;
+        let (To::NewThread(start), Some(again)) = (&unsent.to, Start::again(unsent)) else {
+            return None;
+        };
+        let texts = unsent.content.iter().filter_map(|block| match block {
+            Block::Text { text } => Some(&**text),
+            _ => None,
+        });
+        let back = TakenBack {
+            thread: start.id,
+            project: start.project,
+            start: again,
+            text: texts.collect::<Vec<_>>().join("\n\n"),
+        };
+        let content = &unsent.content;
+        let returned = Returned {
+            back: Back::Message(message),
+            draft: unsent.origin().map(Origin::draft),
+        };
+        let drafts = &mut self.drafts;
+        let put_back = drafts.puts_back(&Of::New, &back.text, content, Some(returned), now_ms());
+        if let Err(error) = put_back {
+            let what = "Couldn't change that message";
+            self.notice(Notice::Problem(Problem::once(what, error)));
+            return None;
+        }
         self.outbox.remove(message, now_ms());
+        self.has_changed = true;
         self.send_what_waits();
+        Some(back)
     }
 
     fn notice(&self, notice: Notice) {
-        let _ = self.happens.send(Happened(What::Notice(notice)));
+        let _ = self.happens.send(Happened(What::Notice(Box::new(notice))));
     }
 
     pub fn send_what_waits(&mut self) {
@@ -980,6 +1129,8 @@ impl Board {
             self.settle_answers(&link, &not_known);
             self.look_again_soon(&link);
         }
+        self.lets_drafts_go();
+        self.tells_unsaved_drafts();
         if let Some(error) = self.outbox.couldnt_keep() {
             let what = "Couldn't keep your message on this device";
             self.notice(Notice::Problem(Problem::once(what, error)));
@@ -1048,7 +1199,20 @@ impl Board {
                     .err()
                     .map(|error| self.why_not_answered(error));
                 let why = |_: &ClientError| words.unwrap_or_default();
-                let notice = self.answers.went(number, answer, why, now_ms());
+                let drafts = &mut self.drafts;
+                let puts_back = |answer: &Answer| {
+                    let Some(words) = &answer.typed else {
+                        return Ok(());
+                    };
+                    let of = answer.origin.as_ref().map(|its| its.of.clone());
+                    let of = of.unwrap_or(Of::Thread(answer.thread));
+                    let returned = Returned {
+                        back: answer.back(),
+                        draft: answer.origin.as_ref().map(Origin::draft),
+                    };
+                    drafts.puts_back(&of, words, &[], Some(returned), now_ms())
+                };
+                let notice = self.answers.went(number, answer, why, puts_back, now_ms());
                 self.settled(notice)
             }
             What::Came(thread, answer) => {
@@ -1093,7 +1257,7 @@ impl Board {
                 self.keeps_index();
                 vec![]
             }
-            What::Notice(notice) => vec![notice],
+            What::Notice(notice) => vec![*notice],
             What::Looks => {
                 self.is_looking = false;
                 self.queue.goes_on();
@@ -1189,6 +1353,22 @@ pub(crate) mod tests {
         let too_old = "atlas needs a newer mehd for this";
         assert_eq!(why(ErrorCode::UnknownRequest), too_old);
         assert_eq!(why(ErrorCode::Refused), "no");
+    }
+
+    #[tokio::test]
+    async fn drafts_go_with_a_thread_off_the_list_and_when_the_gateway_removes_this_device() {
+        let (mut board, _happened) = board(Bench::new());
+        let thread = ThreadId::made_at(1);
+        board.types(&Of::Thread(thread), "Never mind");
+        board.types(&Of::New, "This stays");
+        board.hears(News::NotOnTheList {
+            thread,
+            listed: None,
+        });
+        let left: Vec<_> = board.drafts().iter().map(|(of, _)| of.clone()).collect();
+        assert_eq!(left, [Of::New]);
+        board.was_refused();
+        assert_eq!(board.drafts().iter().count(), 0);
     }
 
     fn refused() -> Result<(), ClientError> {

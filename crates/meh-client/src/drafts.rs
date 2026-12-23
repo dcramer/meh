@@ -1,0 +1,561 @@
+use crate::{attached, compose};
+use meh_proto::{
+    content::Block,
+    id::{DraftId, FileId, MessageId, QuestionId, ThreadId},
+};
+use serde::{Deserialize, Serialize};
+use shelf::Shelf;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs, io,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
+
+pub use shelf::{Arrived, Keeper};
+
+mod shelf;
+#[cfg(test)]
+mod tests;
+
+const UNREACHABLE_FOR: Duration = Duration::from_secs(90 * 24 * 60 * 60);
+
+pub fn folder(home: &Path) -> PathBuf {
+    home.join("drafts")
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Of {
+    New,
+    Thread(ThreadId),
+    Field { thread: ThreadId, on: String },
+}
+
+impl Of {
+    pub fn keyed(key: &str) -> Option<Self> {
+        match key {
+            compose::NEW => Some(Self::New),
+            key => key.parse().ok().map(Self::Thread),
+        }
+    }
+
+    pub fn key(&self) -> Option<String> {
+        match self {
+            Self::New => Some(compose::NEW.to_owned()),
+            Self::Thread(thread) => Some(thread.to_string()),
+            Self::Field { .. } => None,
+        }
+    }
+
+    fn thread(&self) -> Option<ThreadId> {
+        match self {
+            Self::New => None,
+            Self::Thread(thread) | Self::Field { thread, .. } => Some(*thread),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+enum Kept {
+    At(PathBuf),
+    Brought(Arc<shelf::Brought>),
+    Here(Arc<[u8]>),
+}
+
+impl Default for Kept {
+    fn default() -> Self {
+        Self::Here(Arc::default())
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Attached {
+    pub id: FileId,
+    pub name: String,
+    bytes: u64,
+    #[serde(skip)]
+    kept: Kept,
+}
+
+impl PartialEq for Attached {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
+impl Attached {
+    pub fn path(&self) -> Option<&Path> {
+        match &self.kept {
+            Kept::At(path) => Some(path),
+            Kept::Brought(file) => Some(file.path()),
+            Kept::Here(_) => None,
+        }
+    }
+
+    pub fn read(&self) -> io::Result<Vec<u8>> {
+        match &self.kept {
+            Kept::At(path) => fs::read(path),
+            Kept::Brought(file) => fs::read(file.path()),
+            Kept::Here(bytes) => Ok(bytes.to_vec()),
+        }
+    }
+}
+
+pub enum Brings {
+    Bytes(Vec<u8>),
+    File(PathBuf),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Back {
+    Message(MessageId),
+    Answer { question: QuestionId, at_ms: u64 },
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Returned {
+    pub back: Back,
+    pub draft: Option<DraftId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Going {
+    draft: DraftId,
+    text: String,
+    attached: Vec<Attached>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Draft {
+    id: DraftId,
+    of: Of,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    back: Option<Back>,
+    changed_ms: u64,
+    pub text: String,
+    pub attached: Vec<Attached>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    going: Vec<Going>,
+}
+
+fn ids(files: &[Attached]) -> impl Iterator<Item = FileId> {
+    files.iter().map(|file| file.id)
+}
+
+impl Draft {
+    fn new(of: Of, now_ms: u64) -> Self {
+        Self {
+            id: DraftId::made_at(now_ms),
+            of,
+            back: None,
+            changed_ms: now_ms,
+            text: String::new(),
+            attached: vec![],
+            going: vec![],
+        }
+    }
+
+    fn is_worth_keeping(&self) -> bool {
+        !self.text.trim().is_empty() || !self.attached.is_empty() || !self.going.is_empty()
+    }
+
+    fn is_untouched(&self) -> bool {
+        self.text.is_empty() && self.attached.is_empty() && self.going.is_empty()
+    }
+
+    fn files(&self) -> impl Iterator<Item = &Attached> {
+        let going = self.going.iter().flat_map(|part| &part.attached);
+        self.attached.iter().chain(going)
+    }
+
+    fn after(&self, sent: &Origin, now_ms: u64) -> Self {
+        let stays = |file: &&Attached| !sent.files.contains(&file.id);
+        Self {
+            text: sent.stays.clone(),
+            attached: self.attached.iter().filter(stays).cloned().collect(),
+            going: self.going.clone(),
+            ..Self::new(self.of.clone(), now_ms)
+        }
+    }
+
+    fn goes(&self, sent: &Origin) -> Going {
+        let text = self.text.strip_suffix(&*sent.stays);
+        let went = |file: &&Attached| sent.files.contains(&file.id);
+        Going {
+            draft: self.id,
+            text: text.unwrap_or(&self.text).trim_end().to_owned(),
+            attached: self.attached.iter().filter(went).cloned().collect(),
+        }
+    }
+
+    fn joins(&mut self, went: Going) {
+        self.text = compose::above(&went.text, &self.text);
+        self.attached.splice(0..0, went.attached);
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Origin {
+    pub of: Of,
+    draft: DraftId,
+    stays: String,
+    files: Vec<FileId>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Posted {
+    of: Of,
+    draft: DraftId,
+    text: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wrote {
+    pub text: String,
+    pub of: Option<Of>,
+}
+
+impl Wrote {
+    pub fn into(of: Of, text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            of: Some(of),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Written {
+    pub content: Vec<Block>,
+    pub origin: Option<Origin>,
+}
+
+impl From<Vec<Block>> for Written {
+    fn from(content: Vec<Block>) -> Self {
+        Self {
+            content,
+            origin: None,
+        }
+    }
+}
+
+pub struct Drafts {
+    shelf: Shelf,
+    trouble: Option<String>,
+    all: BTreeMap<Of, Draft>,
+}
+
+impl Drafts {
+    pub fn memory() -> Self {
+        Self {
+            shelf: Shelf::memory(),
+            trouble: None,
+            all: BTreeMap::new(),
+        }
+    }
+
+    pub fn only_here(folder: &Path, why: String) -> Self {
+        Self {
+            shelf: Shelf::broken(folder, why.clone()),
+            trouble: Some(why),
+            ..Self::memory()
+        }
+    }
+
+    pub fn open<'a>(
+        folder: &Path,
+        older: impl FnOnce() -> Result<Vec<(Of, String)>, String>,
+        sent: impl IntoIterator<Item = &'a Origin>,
+        now_ms: u64,
+    ) -> Result<Self, String> {
+        let brings = || {
+            let mut all = BTreeMap::new();
+            for (of, text) in older()? {
+                let new = || Draft::new(of.clone(), now_ms);
+                let draft = all.entry(of.clone()).or_insert_with(new);
+                draft.text = compose::above(&draft.text, &text);
+            }
+            Ok(all.into_values().filter(Draft::is_worth_keeping).collect())
+        };
+        let shelf = Shelf::open(folder, brings)?;
+        let sent: BTreeMap<_, _> = sent.into_iter().map(|its| (its.draft, its)).collect();
+        let (read, is_all) = shelf.read().map_err(|error| error.to_string())?;
+        let mut all = BTreeMap::new();
+        for before in read {
+            let mut draft = match sent.get(&before.id) {
+                Some(sent) => before.after(sent, now_ms),
+                None => before.clone(),
+            };
+            for went in std::mem::take(&mut draft.going).into_iter().rev() {
+                if !sent.contains_key(&went.draft) {
+                    draft.joins(went);
+                }
+            }
+            if draft != before {
+                shelf.save_soonest(
+                    &draft.of,
+                    Some(&draft).filter(|it| it.is_worth_keeping()),
+                    vec![],
+                );
+            }
+            if draft.is_worth_keeping() {
+                all.insert(draft.of.clone(), draft);
+            }
+        }
+        if is_all {
+            shelf.sweep(all.values());
+        }
+        Ok(Self {
+            shelf,
+            trouble: None,
+            all,
+        })
+    }
+
+    pub fn of(&self, of: &Of) -> Option<&Draft> {
+        self.all.get(of)
+    }
+
+    pub fn text(&self, of: &Of) -> &str {
+        self.of(of).map_or("", |draft| &draft.text)
+    }
+
+    pub fn attached(&self, of: &Of) -> &[Attached] {
+        self.of(of).map_or(&[], |draft| &draft.attached)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&Of, &Draft)> {
+        self.all.iter()
+    }
+
+    pub fn came_back(&self) -> impl Iterator<Item = Back> {
+        self.all.values().filter_map(|draft| draft.back)
+    }
+
+    pub fn keeper(&self) -> Keeper {
+        self.shelf.keeper()
+    }
+
+    fn change(&mut self, of: &Of, now_ms: u64, change: impl FnOnce(&mut Draft)) -> bool {
+        let known = self.all.remove(of);
+        let new = || Draft::new(of.clone(), now_ms);
+        let mut draft = known.clone().unwrap_or_else(new);
+        change(&mut draft);
+        let is_changed = match &known {
+            Some(known) => *known != draft,
+            None => !draft.is_untouched(),
+        };
+        if !is_changed {
+            self.all.extend(known.map(|known| (of.clone(), known)));
+            return false;
+        }
+        draft.changed_ms = now_ms;
+        let had = known.iter().flat_map(|known| ids(&known.attached));
+        let gone = had.filter(|file| !ids(&draft.attached).any(|its| its == *file));
+        let gone = gone.collect();
+        if draft.text.trim().is_empty() && draft.attached.is_empty() {
+            (draft.id, draft.back) = (DraftId::made_at(now_ms), None);
+        }
+        let kept = Some(draft.clone()).filter(Draft::is_worth_keeping);
+        self.shelf.save(of, kept, gone);
+        if !draft.is_untouched() {
+            self.all.insert(of.clone(), draft);
+        }
+        true
+    }
+
+    pub fn types(&mut self, of: &Of, text: &str, now_ms: u64) -> bool {
+        self.change(of, now_ms, |draft| text.clone_into(&mut draft.text))
+    }
+
+    pub fn attaches(&mut self, of: &Of, brought: Arrived, now_ms: u64) {
+        if let Some(file) = self.shelf.takes_in(brought) {
+            self.change(of, now_ms, |draft| draft.attached.push(file));
+        }
+    }
+
+    pub fn detaches(&mut self, of: &Of, file: FileId, now_ms: u64) -> bool {
+        self.change(of, now_ms, |draft| {
+            draft.attached.retain(|its| its.id != file);
+        })
+    }
+
+    pub fn puts_back(
+        &mut self,
+        of: &Of,
+        text: &str,
+        content: &[Block],
+        returned: Option<Returned>,
+        now_ms: u64,
+    ) -> Result<(), String> {
+        let keeper = self.keeper();
+        let files = content.iter().filter_map(attached::bytes);
+        let files = files.map(|(name, bytes)| keeper.keep(&name, Brings::Bytes(bytes), now_ms));
+        let files = files.map(|kept| kept.map(|brought| brought.file));
+        let files: Vec<_> = files.collect::<Result<_, _>>()?;
+        let mut draft = match self.of(of) {
+            Some(draft) => draft.clone(),
+            None => Draft::new(of.clone(), now_ms),
+        };
+        draft.changed_ms = now_ms;
+        let mut gone = vec![];
+        if let Some(Returned { back, draft: went }) = returned {
+            draft.back = Some(back);
+            let went = draft.going.extract_if(.., |part| Some(part.draft) == went);
+            gone = went
+                .flat_map(|part| part.attached)
+                .map(|file| file.id)
+                .collect();
+        }
+        draft.text = compose::above(text, &draft.text);
+        draft.attached.splice(0..0, files);
+        if !draft.is_worth_keeping() {
+            return Ok(());
+        }
+        self.shelf.save_now(of, Some(&draft), gone)?;
+        self.all.insert(of.clone(), draft);
+        Ok(())
+    }
+
+    pub fn puts_words_back(&mut self, of: &Of, words: &str, now_ms: u64) {
+        if self.puts_back(of, words, &[], None, now_ms).is_err() {
+            let text = compose::above(words, self.text(of));
+            self.types(of, &text, now_ms);
+        }
+    }
+
+    pub fn typed(&self, of: &Of, text: &str) -> Option<Origin> {
+        let draft = self.of(of)?;
+        let stays = compose::without(text, &draft.text);
+        (stays != draft.text).then(|| Origin {
+            of: of.clone(),
+            draft: draft.id,
+            stays,
+            files: vec![],
+        })
+    }
+
+    pub fn says(&self, of: &Of, text: &str) -> Option<Posted> {
+        let draft = self.of(of)?;
+        Some(Posted {
+            of: of.clone(),
+            draft: draft.id,
+            text: text.trim().to_owned(),
+        })
+    }
+
+    pub fn has_said(&mut self, said: &Posted, now_ms: u64) -> bool {
+        let its = self.of(&said.of).filter(|draft| draft.id == said.draft);
+        let rest = its.and_then(|draft| draft.text.trim_start().strip_prefix(&*said.text));
+        let is_there = |rest: &str| rest.is_empty() || rest.starts_with(char::is_whitespace);
+        if !rest.is_some_and(is_there) {
+            return false;
+        }
+        let origin = self.typed(&said.of, &said.text);
+        self.takes(origin, true, now_ms);
+        true
+    }
+
+    pub fn written(&self, of: &Of, text: &str, files: &[FileId]) -> Result<Written, String> {
+        let text = text.trim();
+        let its = self.attached(of).iter();
+        let its = its.filter(|file| files.contains(&file.id));
+        let blocks = its.map(|file| match file.read() {
+            Ok(bytes) => Ok(attached::block(&file.name, bytes)),
+            Err(error) => Err(attached::failed(&file.name, &error.to_string())),
+        });
+        let blocks: Vec<_> = blocks.collect::<Result<_, _>>()?;
+        if blocks.len() != files.len() {
+            return Err("a file you attached isn't there any more".into());
+        }
+        Ok(Written {
+            content: attached::with_text(blocks, text),
+            origin: self.of(of).map(|draft| Origin {
+                of: of.clone(),
+                draft: draft.id,
+                stays: compose::without(text, &draft.text),
+                files: files.to_vec(),
+            }),
+        })
+    }
+
+    pub fn takes(&mut self, sent: Option<Origin>, is_kept: bool, now_ms: u64) {
+        let its = |sent: &Origin| self.of(&sent.of).is_some_and(|it| it.id == sent.draft);
+        let Some(sent) = sent.filter(its) else { return };
+        let Some(draft) = self.all.get(&sent.of) else {
+            return;
+        };
+        let mut rest = draft.after(&sent, now_ms);
+        if !is_kept {
+            rest.going.push(draft.goes(&sent));
+        }
+        let gone = if is_kept { sent.files } else { vec![] };
+        self.puts(rest, gone);
+    }
+
+    fn puts(&mut self, draft: Draft, gone: Vec<FileId>) {
+        let of = draft.of.clone();
+        let kept = Some(&draft).filter(|draft| draft.is_worth_keeping());
+        self.shelf.save_soonest(&of, kept, gone);
+        match draft.is_untouched() {
+            true => self.all.remove(&of),
+            false => self.all.insert(of, draft),
+        };
+    }
+
+    pub fn has_left(&self) -> bool {
+        self.all.values().any(|draft| !draft.going.is_empty())
+    }
+
+    pub fn lets_go(&mut self, needed: &BTreeSet<DraftId>) {
+        let is_done = |part: &Going| !needed.contains(&part.draft);
+        let its = self.all.values().filter(|it| it.going.iter().any(is_done));
+        for mut draft in its.cloned().collect::<Vec<_>>() {
+            let done = draft.going.extract_if(.., |part| is_done(part));
+            let gone = done.flat_map(|part| part.attached).map(|file| file.id);
+            let gone = gone.collect();
+            self.puts(draft, gone);
+        }
+    }
+
+    fn forget_if(&mut self, is_gone: impl Fn(&Draft) -> bool) {
+        for (of, draft) in self.all.extract_if(.., |_, draft| is_gone(draft)) {
+            let files = draft.files().map(|file| file.id).collect();
+            self.shelf.save_soonest(&of, None, files);
+        }
+    }
+
+    pub fn is_deleted(&mut self, thread: ThreadId) {
+        self.forget_if(|draft| draft.of.thread() == Some(thread));
+    }
+
+    pub fn tidy(&mut self, is_listed: impl Fn(ThreadId) -> bool, now_ms: u64) {
+        let unreachable_for = UNREACHABLE_FOR.as_millis() as u64;
+        self.forget_if(|draft| {
+            let is_old = now_ms.saturating_sub(draft.changed_ms) > unreachable_for;
+            is_old && draft.of.thread().is_some_and(|thread| !is_listed(thread))
+        });
+    }
+
+    pub fn forget_all(&mut self) {
+        self.all.clear();
+        self.shelf.starts_over();
+    }
+
+    pub fn couldnt_save(&mut self) -> Option<String> {
+        self.trouble.take().or_else(|| self.shelf.trouble())
+    }
+
+    pub fn flush(&self) {
+        self.shelf.flush();
+    }
+}
+
+impl Origin {
+    pub fn draft(&self) -> DraftId {
+        self.draft
+    }
+}

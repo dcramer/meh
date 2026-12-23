@@ -6,6 +6,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use meh_client::{
     answers,
     board::{self, Board, Changed, Happened, Stores},
+    drafts::{Brings, Of, Written, Wrote},
     known::{Fresh, Shows},
     link::{Following, Link, Told},
     now_ms,
@@ -34,7 +35,7 @@ use meh_proto::{
     content::{Block, Data},
     event::{EventKind, ModelChoice},
     extension::Notes,
-    id::{MessageId, QuestionId, ThreadId},
+    id::{FileId, MessageId, QuestionId, ThreadId},
     thread::Doing,
 };
 use std::{
@@ -174,26 +175,9 @@ impl<'a> App<'a> {
     }
 
     fn start(&mut self, text: &str) -> ThreadId {
-        let start = StartThread {
-            id: ThreadId::made_at(self.atlas.now_ms()),
-            on: Where::Anywhere,
-            project: self.atlas.project,
-            profile: self.atlas.profile,
-            choice: ModelChoice {
-                model: "echo".into(),
-                effort: None,
-            },
-            content: vec![Block::text(text)],
-            parent: None,
-            sender: None,
-            title: None,
-            notes: Notes::new(),
-            message: None,
-            may_wait: false,
-            habitat: None,
-        };
+        let start = start(self.atlas, text);
         let (thread, gateway) = (start.id, self.link.paired().gateway);
-        self.outbox.start(gateway, start, self.atlas.now_ms());
+        self.outbox.start(gateway, start, None, self.atlas.now_ms());
         self.goes_on();
         thread
     }
@@ -217,6 +201,27 @@ impl<'a> App<'a> {
 
     fn put_away(&mut self, told: &ToThread) {
         assert!(self.outbox.put_away(told, &self.index, self.atlas.now_ms()));
+    }
+}
+
+fn start(atlas: &Atlas, text: &str) -> StartThread {
+    StartThread {
+        id: ThreadId::made_at(atlas.now_ms()),
+        on: Where::Anywhere,
+        project: atlas.project,
+        profile: atlas.profile,
+        choice: ModelChoice {
+            model: "echo".into(),
+            effort: None,
+        },
+        content: vec![Block::text(text)],
+        parent: None,
+        sender: None,
+        title: None,
+        notes: Notes::new(),
+        message: None,
+        may_wait: false,
+        habitat: None,
     }
 }
 
@@ -721,11 +726,10 @@ fn an_answer_whose_reply_was_lost_is_found_in_its_thread() {
         let atlas = Atlas::new();
         let (mut driven, home, thread, question) = asked(&atlas);
         atlas.lose_replies();
-        assert!(
-            driven
-                .board
-                .answer(yes(thread, question), Some("Yes".into()))
-        );
+        assert!(driven.board.answer(
+            yes(thread, question),
+            Some(Wrote::into(Of::Thread(thread), "Yes"))
+        ));
         driven.until("it arrives", |_| atlas.answers(thread) == ["Yes"]);
         assert!(answers::file(&home).exists(), "its words are kept");
         if quits {
@@ -748,7 +752,10 @@ fn an_answer_given_offline_arrives_once_after_a_quit() {
         let atlas = Atlas::new();
         let (mut driven, home, thread, question) = asked(&atlas);
         driven.is_cut_off();
-        assert!(driven.board.answer(yes(thread, question), typed));
+        assert!(driven.board.answer(
+            yes(thread, question),
+            typed.map(|it| Wrote::into(Of::Thread(thread), it))
+        ));
         let mut driven = driven.quits_and_opens(&home);
         assert!(driven.board.answering(thread).unwrap().waits.is_some());
         assert_eq!(atlas.answers(thread), [""; 0]);
@@ -770,17 +777,141 @@ fn an_answer_another_device_was_quicker_with_comes_back() {
         question,
         answer: "No".into(),
     });
-    assert!(
-        driven
-            .board
-            .answer(yes(thread, question), Some("Yes".into()))
-    );
+    let of = Of::Thread(thread);
+    driven.board.types(&of, "Yes\n\nThen this");
+    let typed = Some(Wrote::into(of.clone(), "Yes"));
+    assert!(driven.board.answer(yes(thread, question), typed));
+    assert_eq!(driven.board.drafts().text(&of), "Then this");
     driven.until("it says so", |it| !it.said.is_empty());
     let [board::Notice::NotAnswered(answer, _)] = &driven.said[..] else {
         panic!("{:?}", driven.said);
     };
     assert_eq!(answer.typed.as_deref(), Some("Yes"));
+    assert_eq!(driven.board.drafts().text(&of), "Yes\n\nThen this");
     assert_eq!(atlas.answers(thread), ["No"]);
+}
+
+fn attaches(board: &mut Board, of: &Of, name: &str, bytes: &[u8]) -> FileId {
+    let keeper = board.drafts().keeper();
+    let file = keeper.keep(name, Brings::Bytes(bytes.to_vec()), now_ms());
+    let file = file.unwrap();
+    let id = file.file.id;
+    board.attaches(of, file);
+    id
+}
+
+#[test]
+fn what_you_wrote_offline_is_in_one_place_after_a_quit() {
+    let atlas = Atlas::new();
+    let (App { link, home, .. }, thread) = with_a_thread(&atlas);
+    let mut driven = Driven::open(&atlas, link, &home);
+    driven.until("it's online", |it| {
+        it.board.index.threads.contains_key(&thread)
+    });
+    driven.is_cut_off();
+    let of = Of::Thread(thread);
+    let goes = attaches(&mut driven.board, &of, "notes.md", b"hi");
+    let stays = attaches(&mut driven.board, &of, "later.md", b"not yet");
+    driven.board.types(&of, "Read this\n\nAnd then");
+    let written = driven.board.drafts().written(&of, "Read this", &[goes]);
+    let message = driven.board.write(thread, written.unwrap()).unwrap();
+    let is_right = |board: &Board| {
+        let (drafts, sent) = (board.drafts(), board.outbox().get(message).unwrap());
+        let left: Vec<_> = drafts.attached(&of).iter().map(|file| file.id).collect();
+        assert_eq!((drafts.text(&of), &*left), ("And then", &[stays][..]));
+        assert_eq!(sent.content.last(), Some(&Block::text("Read this")));
+        assert_eq!(sent.content.len(), 2);
+    };
+    is_right(&driven.board);
+    let mut driven = driven.quits_and_opens(&home);
+    is_right(&driven.board);
+    atlas.is_back();
+    driven.until("it arrives", |_| atlas.told(thread).len() == 2);
+}
+
+#[test]
+fn a_thread_that_never_went_comes_back_as_you_wrote_it() {
+    let atlas = Atlas::new();
+    let App { link, home, .. } = App::new(&atlas);
+    let mut driven = Driven::open(&atlas, link, &home);
+    driven.until("it's online", |it| {
+        it.board.index.state.projects.contains_key(&atlas.project)
+    });
+    driven.is_cut_off();
+    let file = attaches(&mut driven.board, &Of::New, "notes.md", b"hi");
+    driven.board.types(&Of::New, "Read this");
+    let written = driven
+        .board
+        .drafts()
+        .written(&Of::New, "Read this", &[file]);
+    let Written { content, origin } = written.unwrap();
+    let start = StartThread {
+        content,
+        ..start(&atlas, "")
+    };
+    let message = driven.board.start(start, origin).unwrap();
+    assert_eq!(driven.board.drafts().of(&Of::New), None);
+    driven.board.types(&Of::New, "Another");
+    let of_the_outbox = |home: &Path| {
+        let all = std::fs::read_dir(outbox::folder(home)).unwrap().flatten();
+        let read = |path: PathBuf| (path.clone(), std::fs::read(path).unwrap());
+        all.map(|it| read(it.path())).collect::<Vec<_>>()
+    };
+    let before = of_the_outbox(&home);
+    let back = driven.board.takes_back(message).unwrap();
+    assert_eq!(back.text, "Read this");
+    for (path, bytes) in before {
+        std::fs::write(path, bytes).unwrap();
+    }
+    let driven = driven.quits_and_opens(&home);
+    let is_there_twice = driven.board.outbox().holds(message);
+    assert!(!is_there_twice, "a crash came before it left the outbox");
+    let drafts = driven.board.drafts();
+    assert_eq!(drafts.text(&Of::New), "Read this\n\nAnother");
+    let [file] = drafts.attached(&Of::New) else {
+        panic!("it's {:?}", drafts.attached(&Of::New));
+    };
+    assert_eq!(
+        (&*file.name, file.read().unwrap()),
+        ("notes.md", b"hi".to_vec())
+    );
+}
+
+#[test]
+fn a_comment_that_was_posted_leaves_what_you_typed_since() {
+    let atlas = Atlas::new();
+    let (mut driven, thread) = with_a_thread_at_a_board(&atlas);
+    let of = Of::Field {
+        thread,
+        on: "comment".into(),
+    };
+    driven.board.types(&of, "Looks good");
+    let said = driven.board.drafts().says(&of, "Looks good").unwrap();
+    driven.board.types(&of, "Looks good\n\nAlso check this");
+    driven.board.has_said(&said);
+    assert_eq!(driven.board.drafts().text(&of), "Also check this");
+    driven.board.types(&of, "Something else");
+    driven.board.has_said(&said);
+    assert_eq!(driven.board.drafts().text(&of), "Something else");
+}
+
+#[test]
+fn what_you_were_writing_goes_with_its_thread() {
+    let atlas = Atlas::new();
+    let (mut driven, thread) = with_a_thread_at_a_board(&atlas);
+    let reply = Of::Field {
+        thread,
+        on: "graph".into(),
+    };
+    driven.board.types(&Of::Thread(thread), "Never mind");
+    driven.board.types(&reply, "Nor this");
+    driven.board.types(&Of::New, "This stays");
+    driven.board.tell(delete(thread));
+    driven.until("it's gone", |it| {
+        !it.board.index.threads.contains_key(&thread) && it.board.drafts().of(&reply).is_none()
+    });
+    let left: Vec<_> = driven.board.drafts().iter().map(|(of, _)| of).collect();
+    assert_eq!(left, [&Of::New]);
 }
 
 #[test]

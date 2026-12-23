@@ -3,6 +3,7 @@ use crate::{
     blocks::{self, decode},
     board::{Board, Changed, Ended},
     copies::{Copies, Copy, OLDER_TURNS},
+    drafts::{Of, Origin, Written, Wrote},
     frames::{self, Holds},
     holds::{self, Held},
     link::{Asked, Following, Link, Since},
@@ -1209,7 +1210,10 @@ impl<V: View> Conversation<V> {
                     question,
                     answer: text,
                 };
-                if !board.answer(asked, typed.clone()) {
+                let its = typed
+                    .clone()
+                    .map(|text| Wrote::into(Of::Thread(thread), text));
+                if !board.answer(asked, its) {
                     return None;
                 }
                 self.shows(board);
@@ -1394,9 +1398,9 @@ impl<V: View> Conversation<V> {
         &mut self,
         board: &mut Board,
         thread: ThreadId,
-        content: Vec<Block>,
+        written: impl Into<Written>,
     ) -> Option<MessageId> {
-        let id = board.write(thread, content)?;
+        let id = board.write(thread, written)?;
         self.sends(board, id, || Asking::message(thread, id));
         if self.thread() == Some(thread) {
             self.shows(board);
@@ -1405,9 +1409,14 @@ impl<V: View> Conversation<V> {
         Some(id)
     }
 
-    pub fn start(&mut self, board: &mut Board, start: StartThread) -> Option<MessageId> {
+    pub fn start(
+        &mut self,
+        board: &mut Board,
+        start: StartThread,
+        origin: Option<Origin>,
+    ) -> Option<MessageId> {
         let thread = start.id;
-        let id = board.start(start)?;
+        let id = board.start(start, origin)?;
         self.sends(board, id, || Asking::thread(thread));
         Some(id)
     }

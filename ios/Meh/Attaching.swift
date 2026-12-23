@@ -4,13 +4,26 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct Attached: Identifiable {
-    let id = UUID()
+struct Attached: Identifiable, Equatable {
+    let id: String
     let name: String
-    let data: Data
-    let picture: UIImage?
+    let path: String?
 
-    var said: [String: String] { ["name": name, "data": data.base64EncodedString()] }
+    static func all(_ said: Any?) -> [Attached] {
+        (said as? [[String: Any]] ?? []).compactMap { file in
+            guard let id = file["id"] as? String, let name = file["name"] as? String else { return nil }
+            return Attached(id: id, name: name, path: file["path"] as? String)
+        }
+    }
+}
+
+struct StillAttaching: LocalizedError {
+    var errorDescription: String? { "Still attaching a file. Give it a second." }
+}
+
+struct Brought {
+    let name: String
+    let at: URL
 }
 
 private struct PickedVideo: Transferable {
@@ -19,70 +32,70 @@ private struct PickedVideo: Transferable {
     static var transferRepresentation: some TransferRepresentation {
         FileRepresentation(importedContentType: .movie) { received in
             let ext = received.file.pathExtension.isEmpty ? "mov" : received.file.pathExtension
-            let copy = FileManager.default.temporaryDirectory
-                .appendingPathComponent(UUID().uuidString)
-                .appendingPathExtension(ext)
-            try FileManager.default.copyItem(at: received.file, to: copy)
-            return Self(url: copy)
+            return Self(url: try Brought.copy(received.file, ext))
         }
     }
 }
 
-extension Attached {
+extension Brought {
     private static let longestSide = 2048
-    private static let preview = 120
 
-    static func picture(_ original: Data, name: String = "photo.jpg") -> Attached? {
+    static func picture(_ original: Data, name: String = "photo.jpg") -> Brought? {
         guard let source = CGImageSourceCreateWithData(original as CFData, nil),
             let image = small(source, longestSide),
             let data = UIImage(cgImage: image).jpegData(compressionQuality: 0.85)
         else { return nil }
-        return Attached(name: name, data: data, picture: small(source, preview).map { UIImage(cgImage: $0) })
+        let at = fresh("jpg")
+        guard (try? data.write(to: at)) != nil else { return nil }
+        return Brought(name: name, at: at)
     }
 
-    static func picture(_ copied: UIImage, name: String = "photo.jpg") -> Attached? {
+    static func picture(_ copied: UIImage, name: String = "photo.jpg") -> Brought? {
         copied.jpegData(compressionQuality: 1).flatMap { picture($0, name: name) }
     }
 
-    static func file(_ data: Data, name: String) -> Attached {
-        let source = CGImageSourceCreateWithData(data as CFData, nil)
-        return Attached(
-            name: name, data: data, picture: source.flatMap { small($0, preview) }.map { UIImage(cgImage: $0) })
-    }
-
-    static func video(at url: URL, name: String) async throws -> Attached {
-        let bytes = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-        if bytes <= mostBytes {
-            let data = try Data(contentsOf: url)
-            return Attached(name: name, data: data, picture: await videoPreview(at: url))
-        }
+    static func video(at url: URL, name: String) async throws -> Brought {
         guard let smaller = try await compressVideo(at: url) else { throw TooBig(name: name) }
-        defer { try? FileManager.default.removeItem(at: smaller) }
-        let compressedBytes = try smaller.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-        guard compressedBytes <= mostBytes else { throw TooBig(name: name) }
-        let data = try Data(contentsOf: smaller)
+        guard try size(smaller) <= mostBytes else {
+            try? FileManager.default.removeItem(at: smaller)
+            throw TooBig(name: name)
+        }
         let stem = URL(fileURLWithPath: name).deletingPathExtension().lastPathComponent
-        let mp4 = (stem.isEmpty ? "video" : stem) + ".mp4"
-        return Attached(name: mp4, data: data, picture: await videoPreview(at: smaller))
+        return Brought(name: (stem.isEmpty ? "video" : stem) + ".mp4", at: smaller)
     }
 
-    static func file(at url: URL) async throws -> Attached {
+    static func file(at url: URL, name: String? = nil) async throws -> Brought {
         let isOurs = url.startAccessingSecurityScopedResource()
         defer { if isOurs { url.stopAccessingSecurityScopedResource() } }
-        let name = url.lastPathComponent
+        let name = name ?? url.lastPathComponent
         let type = UTType(filenameExtension: url.pathExtension)
-        if type?.conforms(to: .movie) == true || type?.conforms(to: .video) == true {
+        guard try size(url) <= mostBytes else {
+            let isVideo = type?.conforms(to: .movie) == true || type?.conforms(to: .video) == true
+            guard isVideo else { throw TooBig(name: name) }
             return try await video(at: url, name: name)
         }
-        let bytes = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-        guard bytes <= mostBytes else { throw TooBig(name: name) }
-        let data = try Data(contentsOf: url)
         if type?.conforms(to: .heic) == true,
-            let picture = picture(data, name: url.deletingPathExtension().lastPathComponent + ".jpg")
+            let picture = picture(try Data(contentsOf: url), name: url.deletingPathExtension().lastPathComponent + ".jpg")
         {
             return picture
         }
-        return file(data, name: name)
+        return Brought(name: name, at: try copy(url, url.pathExtension))
+    }
+
+    static func copy(_ url: URL, _ ext: String) throws -> URL {
+        let copy = fresh(ext)
+        try FileManager.default.copyItem(at: url, to: copy)
+        return copy
+    }
+
+    private static func fresh(_ ext: String) -> URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+            .appendingPathExtension(ext)
+    }
+
+    private static func size(_ url: URL) throws -> Int {
+        try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
     }
 
     private static let mostBytes = 20 * 1024 * 1024
@@ -92,18 +105,8 @@ extension Attached {
         var errorDescription: String? { "Couldn't attach \(name): the limit is 20 MB." }
     }
 
-    private static func videoPreview(at url: URL) async -> UIImage? {
-        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
-        generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = CGSize(width: preview, height: preview)
-        guard let frame = try? await generator.image(at: .zero).image else { return nil }
-        return UIImage(cgImage: frame)
-    }
-
     private static func compressVideo(at url: URL) async throws -> URL? {
-        let destination = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString)
-            .appendingPathExtension("mp4")
+        let destination = fresh("mp4")
         guard let session = AVAssetExportSession(asset: AVURLAsset(url: url), presetName: AVAssetExportPresetMediumQuality)
         else { return nil }
         session.shouldOptimizeForNetworkUse = true
@@ -115,14 +118,34 @@ extension Attached {
             return nil
         }
     }
+}
 
-    private static func small(_ source: CGImageSource, _ side: Int) -> CGImage? {
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: side,
-        ]
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+private func small(_ source: CGImageSource, _ side: Int) -> CGImage? {
+    let options: [CFString: Any] = [
+        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceThumbnailMaxPixelSize: side,
+    ]
+    return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+}
+
+private enum Thumbnail {
+    private static let side = 120
+
+    static func isThere(for name: String) -> Bool {
+        let type = UTType(filenameExtension: URL(fileURLWithPath: name).pathExtension)
+        return type?.conforms(to: .image) == true || type?.conforms(to: .audiovisualContent) == true
+    }
+
+    static func of(_ path: String) async -> UIImage? {
+        let url = URL(fileURLWithPath: path)
+        if let source = CGImageSourceCreateWithURL(url as CFURL, nil), let picture = small(source, side) {
+            return UIImage(cgImage: picture)
+        }
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: side, height: side)
+        return (try? await generator.image(at: .zero).image).map { UIImage(cgImage: $0) }
     }
 }
 
@@ -163,47 +186,42 @@ struct AttachButton: View {
 
     private func paste() {
         let pictures = UIPasteboard.general.images ?? []
-        gateway.attach(to: draft) { pictures.map { Attached.picture($0) } }
+        gateway.attach(pictures, to: draft) { Brought.picture($0) }
     }
 
     private func take(_ picked: [PhotosPickerItem]) {
-        gateway.attach(to: draft) {
-            var all: [Attached?] = []
-            for item in picked {
-                let types = item.supportedContentTypes
-                let isVideo = !types.contains { $0.conforms(to: .image) }
-                    && types.contains { $0.conforms(to: .movie) || $0.conforms(to: .video) }
-                if isVideo, let video = try await item.loadTransferable(type: PickedVideo.self) {
-                    defer { try? FileManager.default.removeItem(at: video.url) }
-                    let ext = video.url.pathExtension.isEmpty ? "mov" : video.url.pathExtension
-                    all.append(try await Attached.video(at: video.url, name: "video.\(ext)"))
-                } else {
-                    let data = try await item.loadTransferable(type: Data.self)
-                    all.append(data.flatMap { Attached.picture($0) })
-                }
+        gateway.attach(picked, to: draft) { item in
+            let types = item.supportedContentTypes
+            let isVideo = !types.contains { $0.conforms(to: .image) }
+                && types.contains { $0.conforms(to: .movie) || $0.conforms(to: .video) }
+            if isVideo, let video = try await item.loadTransferable(type: PickedVideo.self) {
+                defer { try? FileManager.default.removeItem(at: video.url) }
+                return try await Brought.file(at: video.url, name: "video.\(video.url.pathExtension)")
             }
-            return all
+            return try await item.loadTransferable(type: Data.self).flatMap { Brought.picture($0) }
         }
     }
 
     private func take(_ urls: [URL]) {
-        gateway.attach(to: draft) {
-            var all: [Attached?] = []
-            for url in urls {
-                all.append(try await Attached.file(at: url))
-            }
-            return all
-        }
+        gateway.attach(urls, to: draft) { try await Brought.file(at: $0) }
     }
 }
 
 extension Gateway {
-    func attach(to draft: String, _ read: @escaping @Sendable () async throws -> [Attached?]) {
+    func attach<One: Sendable>(
+        _ picked: [One], to draft: String, _ read: @escaping @Sendable (One) async throws -> Brought?
+    ) {
         Task {
             do {
-                let all = try await Task.detached(operation: read).value
-                attached[draft, default: []] += all.compactMap(\.self)
-                if all.contains(where: { $0 == nil }) { trouble = "Couldn't read that attachment." }
+                try await arrives(in: draft) { set in
+                    for one in picked {
+                        if let file = try await Task.detached(operation: { try await read(one) }).value {
+                            try await attach(file, to: draft, of: set)
+                        } else {
+                            trouble = "Couldn't read that attachment."
+                        }
+                    }
+                }
             } catch {
                 trouble = error.localizedDescription
             }
@@ -220,37 +238,52 @@ struct AttachedRow: View {
         if let all = gateway.attached[draft], !all.isEmpty {
             ScrollView(.horizontal) {
                 HStack(spacing: 6) {
-                    ForEach(all) { card($0) }
+                    ForEach(all) { AttachedCard(file: $0, draft: draft) }
                 }
             }
             .scrollIndicators(.hidden)
         }
     }
+}
 
-    private func card(_ one: Attached) -> some View {
+private struct AttachedCard: View {
+    private static let side: CGFloat = 34
+
+    let file: Attached
+    let draft: String
+    @State private var picture: UIImage?
+    @State private var hasLooked = false
+    @Environment(Gateway.self) private var gateway
+    @Environment(\.look) private var look
+
+    var body: some View {
         HStack(spacing: 8) {
-            if let picture = one.picture {
+            if let picture {
                 Image(uiImage: picture)
                     .resizable()
                     .scaledToFill()
-                    .frame(width: 34, height: 34)
+                    .frame(width: Self.side, height: Self.side)
                     .clipShape(RoundedRectangle(cornerRadius: Rounded.card - 5))
                     .accessibilityHidden(true)
+            } else if !hasLooked, Thumbnail.isThere(for: file.name) {
+                Color.clear.frame(width: Self.side, height: Self.side)
             } else {
                 Icon(name: "file").foregroundStyle(look.quiet)
             }
-            Text(one.name)
+            Text(file.name)
                 .font(.control)
                 .foregroundStyle(look.text)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .frame(maxWidth: 180)
                 .fixedSize()
-            IconButton(icon: "x", name: "Remove \(one.name)") {
-                gateway.attached[draft]?.removeAll { $0.id == one.id }
-            }
+            IconButton(icon: "x", name: "Remove \(file.name)") { gateway.detach(file, from: draft) }
         }
         .padding(.leading, 5)
         .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.card))
+        .task(id: file) {
+            if let path = file.path { picture = await Thumbnail.of(path) }
+            hasLooked = true
+        }
     }
 }

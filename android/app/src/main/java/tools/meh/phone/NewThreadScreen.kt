@@ -80,13 +80,11 @@ private fun NewThread(
     fun start(project: String) {
         if (starting) return
         starting = true
-        val words = gateway.drafts[draft].orEmpty()
         gateway.scope.launch {
             try {
                 val thread = gateway.send(draft, json("ask" to "start", "project" to project))
                 if (thread is String) {
                     gateway.lastProject = project
-                    if (gateway.drafts[draft] == words) gateway.type(draft, "")
                     started(thread)
                 }
             } catch (error: CancellationException) {

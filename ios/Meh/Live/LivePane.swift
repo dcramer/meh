@@ -156,7 +156,7 @@ struct LivePane<Buttons: View>: View {
 
     private func takePicture() {
         guard let image = live.picture.still?.image else { return }
-        gateway.attach(to: thread) { [Attached.picture(image, name: "screen.jpg")] }
+        gateway.attach([image], to: thread) { Brought.picture($0, name: "screen.jpg") }
     }
 }
 

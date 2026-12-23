@@ -6,12 +6,12 @@ use gpui_kit::*;
 use meh_client::{
     answers::Answer,
     asks::{self, About, Ask},
-    board::{Board, Happened, Notice, Problem, Stores},
+    board::{Board, Happened, Notice, Problem, Stores, TakenBack},
     changes::Change,
-    compose,
     copies::{Copies, Limits},
     crowd::Crowd,
     devices::{self, RESTARTS_WITHIN},
+    drafts::{self, Arrived, Brings, Of, Posted, Wrote},
     link::{Asked, Link, Network, Told},
     look::Theme,
     mock::{Mock, Pacing, Scenario},
@@ -34,6 +34,7 @@ use meh_link::{
         notifications::{SayHere, SayWhatRings},
         settings::{Change as Setting, ReportTo},
         sign_ins::SignInTo,
+        threads::AnswerQuestion,
         todos::What,
     },
     client::Paired,
@@ -42,7 +43,7 @@ use meh_link::{
     pairing::DeviceKind,
     shared::advanced::Advanced,
 };
-use meh_proto::id::{DeviceId, MessageId, QuestionId, ThreadId};
+use meh_proto::id::{DeviceId, FileId, MessageId, QuestionId, ThreadId};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ops::Deref,
@@ -66,7 +67,7 @@ pub enum HubEvent {
     Open(At),
     Moved(String),
     Unsent(ThreadId, Problem),
-    NotAnswered(Answer, Problem),
+    NotAnswered(Box<Answer>, Problem),
 }
 
 const APPROVE: &str = "approve";
@@ -87,6 +88,7 @@ pub struct Hub {
     pub device: DeviceId,
     network: Network,
     pub board: Board,
+    arriving: BTreeMap<Of, usize>,
     hearing: Option<Task<()>>,
     pub copies: Copies,
     pub(crate) icons: Icons,
@@ -156,14 +158,17 @@ impl Hub {
         let device = *prefs
             .device
             .get_or_insert_with(|| DeviceId::made_at(meh_client::now_ms()));
-        folder.save(&prefs)?;
         prefs.diagnostics.apply(prefs.install);
         let network = Network::start()?;
         let crowd = Crowd::pretended();
         let stores = match crowd {
             Some(_) => Stores::memory(),
-            None => Stores::open(&folder.0)?,
+            None => Stores::open_after(&folder.0, |_| Ok(prefs.older_drafts()))?,
         };
+        if drafts::folder(&folder.0).exists() {
+            prefs.forgets_older_drafts();
+        }
+        folder.save(&prefs)?;
         let copies = copies(&stores);
         let updates = AppUpdates::new(Updater::new(&folder));
         let speech = cx.new(|cx| Speech::new(&folder, network.handle(), cx));
@@ -176,6 +181,7 @@ impl Hub {
             device,
             network,
             board,
+            arriving: BTreeMap::new(),
             hearing: None,
             copies,
             icons: Icons::default(),
@@ -256,6 +262,7 @@ impl Hub {
             device,
             network,
             board,
+            arriving: BTreeMap::new(),
             hearing: None,
             copies,
             icons: Icons::default(),
@@ -632,6 +639,8 @@ impl Hub {
             Told::Refused(why) => {
                 self.status = Status::Refused(why);
                 self.forget_copies();
+                self.prefs.forgets_older_drafts();
+                self.save(cx);
                 self.board.was_refused();
             }
             Told::Suspended(_) if self.status == Status::Suspended => {}
@@ -681,9 +690,9 @@ impl Hub {
         self.board.finish_keeping();
     }
 
-    pub fn went_back(&mut self, message: MessageId, cx: &mut Context<Self>) {
-        self.board.went_back(message);
+    pub fn takes_back(&mut self, message: MessageId, cx: &mut Context<Self>) -> Option<TakenBack> {
         cx.notify();
+        self.board.takes_back(message)
     }
 
     fn follow_settings(&mut self, cx: &mut Context<Self>) {
@@ -930,19 +939,68 @@ impl Hub {
         }
     }
 
-    pub fn change_draft(
-        &mut self,
-        key: String,
-        change: impl FnOnce(&str) -> String,
-        cx: &mut Context<Self>,
-    ) {
-        self.remember(cx, |prefs| {
-            let typed = prefs.drafts.remove(&key).unwrap_or_default();
-            let text = change(&typed);
-            if !text.trim().is_empty() {
-                prefs.drafts.insert(key, text);
+    pub fn types(&mut self, of: &Of, text: &str, cx: &mut Context<Self>) {
+        if self.board.types(of, text) {
+            cx.notify();
+        }
+    }
+
+    pub fn attach<R>(&mut self, of: Of, reads: Vec<R>, cx: &mut Context<Self>)
+    where
+        R: FnOnce() -> Result<(String, Vec<u8>), String> + Send + 'static,
+    {
+        if reads.is_empty() {
+            return;
+        }
+        *self.arriving.entry(of.clone()).or_default() += reads.len();
+        let keeper = self.board.drafts().keeper();
+        cx.spawn(async move |hub, cx| {
+            for read in reads {
+                let keeper = keeper.clone();
+                let kept = cx.background_spawn(async move {
+                    let (name, bytes) = read()?;
+                    keeper.keep(&name, Brings::Bytes(bytes), meh_client::now_ms())
+                });
+                let kept = kept.await;
+                let _ = hub.update(cx, |hub, cx| hub.arrived(&of, kept, cx));
             }
+        })
+        .detach();
+    }
+
+    fn arrived(&mut self, of: &Of, kept: Result<Arrived, String>, cx: &mut Context<Self>) {
+        self.arriving.retain(|its, left| {
+            *left -= usize::from(its == of);
+            *left > 0
         });
+        match kept {
+            Ok(file) => self.board.attaches(of, file),
+            Err(error) => {
+                let problem = Problem::once("Couldn't attach that", error);
+                cx.emit(HubEvent::Problem(problem));
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn is_arriving(&self, of: &Of) -> bool {
+        self.arriving.contains_key(of)
+    }
+
+    pub fn detaches(&mut self, of: &Of, file: FileId, cx: &mut Context<Self>) {
+        self.board.detaches(of, file);
+        cx.notify();
+    }
+
+    pub fn has_said(&mut self, said: &Posted, cx: &mut Context<Self>) {
+        self.board.has_said(said);
+        cx.notify();
+    }
+
+    pub fn replies(&mut self, asked: AnswerQuestion, of: Of, cx: &mut Context<Self>) {
+        let typed = asked.answer.clone();
+        self.board.answer(asked, Some(Wrote::into(of, typed)));
+        cx.notify();
     }
 
     pub fn try_again(&mut self, change: Change, cx: &mut Context<Self>) {
@@ -957,12 +1015,7 @@ impl Hub {
                 Notice::Problem(problem) => cx.emit(HubEvent::Problem(problem)),
                 Notice::NotSent(thread, problem) => cx.emit(HubEvent::Unsent(thread, problem)),
                 Notice::NotAnswered(answer, problem) => {
-                    let words = answer.typed.as_ref().filter(|_| cx.windows().is_empty());
-                    if let Some(words) = words {
-                        let back = |typed: &str| compose::above(words, typed);
-                        self.change_draft(answer.thread.to_string(), back, cx);
-                    }
-                    cx.emit(HubEvent::NotAnswered(answer, problem));
+                    cx.emit(HubEvent::NotAnswered(Box::new(answer), problem));
                 }
                 Notice::Answered(_) => {}
                 Notice::SettingsAreBack => {

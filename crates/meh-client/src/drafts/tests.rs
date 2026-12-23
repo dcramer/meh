@@ -1,0 +1,504 @@
+use super::*;
+use meh_testing::Folder;
+
+const NOW: u64 = 1_797_300_000_000;
+const DAY: u64 = 24 * 60 * 60 * 1000;
+
+fn nothing_older() -> Result<Vec<(Of, String)>, String> {
+    Ok(vec![])
+}
+
+fn open(home: &Folder) -> Drafts {
+    open_after(home, None)
+}
+
+fn open_after(home: &Folder, sent: Option<&Origin>) -> Drafts {
+    Drafts::open(&folder(home), nothing_older, sent, NOW).unwrap()
+}
+
+fn on_disk(home: &Folder) -> usize {
+    let files = |at: PathBuf| {
+        let all = fs::read_dir(at).unwrap().flatten();
+        all.filter(|it| it.path().is_file()).count()
+    };
+    files(folder(home)) + files(folder(home).join("files"))
+}
+
+fn a_thread() -> Of {
+    Of::Thread(ThreadId::made_at(1))
+}
+
+fn attach(drafts: &mut Drafts, of: &Of, name: &str, bytes: &[u8]) -> FileId {
+    let brings = Brings::Bytes(bytes.to_vec());
+    let file = drafts.keeper().keep(name, brings, NOW).unwrap();
+    let id = file.file.id;
+    drafts.attaches(of, file, NOW);
+    id
+}
+
+fn names(drafts: &Drafts, of: &Of) -> Vec<String> {
+    let all = drafts.attached(of).iter();
+    all.map(|file| file.name.clone()).collect()
+}
+
+fn its_file(home: &Folder) -> PathBuf {
+    let all = fs::read_dir(folder(home)).unwrap().flatten();
+    let mut all = all.map(|it| it.path()).filter(|path| path.is_file());
+    let file = all.next().expect("a box has a file");
+    assert_eq!(all.next(), None);
+    file
+}
+
+fn crashes(drafts: Drafts) {
+    drafts.flush();
+    std::mem::forget(drafts);
+}
+
+#[test]
+fn words_and_files_are_there_after_a_crash() {
+    let home = Folder::new();
+    let mut drafts = open(&home);
+    let comment = Of::Field {
+        thread: ThreadId::made_at(1),
+        on: "pull-request".into(),
+    };
+    drafts.types(&Of::New, "Half a thought", NOW);
+    attach(&mut drafts, &Of::New, "Photo.PNG", b"\x89PNG");
+    drafts.types(&comment, "Nit", NOW);
+    crashes(drafts);
+    let drafts = open(&home);
+    assert_eq!(drafts.text(&Of::New), "Half a thought");
+    assert_eq!(drafts.text(&comment), "Nit");
+    let [photo] = drafts.attached(&Of::New) else {
+        panic!("there's one");
+    };
+    assert_eq!(photo.read().unwrap(), b"\x89PNG");
+    assert!(photo.path().unwrap().ends_with(format!("{}.png", photo.id)));
+}
+
+#[test]
+fn whats_emptied_leaves_nothing_behind() {
+    let home = Folder::new();
+    let mut drafts = open(&home);
+    let of = a_thread();
+    drafts.types(&of, "Never mind", NOW);
+    let file = attach(&mut drafts, &of, "notes.md", b"# Notes");
+    drafts.flush();
+    assert_eq!(on_disk(&home), 2);
+    assert!(drafts.detaches(&of, file, NOW));
+    drafts.types(&of, "  ", NOW);
+    assert_eq!(drafts.text(&of), "  ", "the box still has them");
+    drafts.flush();
+    assert_eq!(on_disk(&home), 0);
+}
+
+fn sends(drafts: &mut Drafts, of: &Of, text: &str, files: &[FileId], is_kept: bool) -> Origin {
+    let origin = drafts.written(of, text, files).unwrap().origin;
+    drafts.takes(origin.clone(), is_kept, NOW + 1);
+    origin.unwrap()
+}
+
+#[test]
+fn whats_sent_goes_and_whats_beside_it_stays() {
+    let home = Folder::new();
+    let mut drafts = open(&home);
+    let of = a_thread();
+    drafts.types(&of, "Go on\n\nAnd then?", NOW);
+    let one = attach(&mut drafts, &of, "one.txt", b"1");
+    attach(&mut drafts, &of, "two.txt", b"2");
+    let written = drafts.written(&of, "Go on", &[one]).unwrap();
+    let file = attached::block("one.txt", b"1".into());
+    assert_eq!(written.content, [file, Block::text("Go on")]);
+    drafts.takes(written.origin, true, NOW);
+    assert_eq!(drafts.text(&of), "And then?");
+    crashes(drafts);
+    let drafts = open(&home);
+    assert_eq!(drafts.text(&of), "And then?");
+    assert_eq!(names(&drafts, &of), ["two.txt"]);
+    assert_eq!(on_disk(&home), 2);
+}
+
+#[test]
+fn after_a_crash_whats_in_the_outbox_isnt_offered_and_the_rest_is() {
+    let home = Folder::new();
+    let mut drafts = open(&home);
+    let of = a_thread();
+    drafts.types(&of, "Fix", NOW);
+    let one = attach(&mut drafts, &of, "one.txt", b"1");
+    attach(&mut drafts, &of, "two.txt", b"2");
+    drafts.flush();
+    let file = its_file(&home);
+    let before = fs::read(&file).unwrap();
+    drafts.types(&of, "Fix it", NOW);
+    let sent = drafts.written(&of, "Fix it", &[one]).unwrap().origin;
+    drop(drafts);
+    fs::write(&file, before).unwrap();
+    let drafts = open_after(&home, sent.as_ref());
+    assert_eq!(drafts.text(&of), "");
+    assert_eq!(names(&drafts, &of), ["two.txt"]);
+    assert_eq!(on_disk(&home), 2);
+    let two = drafts.attached(&of)[0].id;
+    let sent = drafts.written(&of, "", &[two]).unwrap().origin;
+    drop(drafts);
+    assert_eq!(open_after(&home, sent.as_ref()).of(&of), None);
+    assert_eq!(on_disk(&home), 0);
+}
+
+#[test]
+fn it_stays_on_disk_until_the_outbox_has_it_there() {
+    let home = Folder::new();
+    let mut drafts = open(&home);
+    let of = a_thread();
+    drafts.types(&of, "First\n\nSecond", NOW);
+    let sent = sends(&mut drafts, &of, "First", &[], false);
+    assert_eq!(drafts.text(&of), "Second");
+    drafts.lets_go(&BTreeSet::from([sent.draft()]));
+    assert!(drafts.has_left());
+    assert_eq!(on_disk(&home), 1);
+    std::mem::forget(drafts);
+    let mut drafts = open(&home);
+    assert_eq!(drafts.text(&of), "First\n\nSecond");
+    sends(&mut drafts, &of, "First\n\nSecond", &[], false);
+    assert!(drafts.has_left());
+    drafts.lets_go(&BTreeSet::new());
+    assert_eq!(on_disk(&home), 0);
+}
+
+#[test]
+fn only_words_that_are_in_it_are_taken() {
+    let mut drafts = Drafts::memory();
+    let of = a_thread();
+    drafts.types(&of, "Half a thought", NOW);
+    assert_eq!(
+        drafts.typed(&of, "Yes"),
+        None,
+        "it came from somewhere else"
+    );
+    let sent = drafts.typed(&of, "Half a thought");
+    drafts.types(&of, "", NOW);
+    drafts.types(&of, "Another", NOW);
+    drafts.takes(sent, true, NOW);
+    assert_eq!(drafts.text(&of), "Another");
+}
+
+#[test]
+fn whats_typed_again_right_after_it_was_emptied_is_kept() {
+    let home = Folder::new();
+    let mut drafts = open(&home);
+    for text in ["Hello", " ", " world", "", "again"] {
+        drafts.types(&Of::New, text, NOW);
+    }
+    crashes(drafts);
+    assert_eq!(open(&home).text(&Of::New), "again");
+    assert_eq!(on_disk(&home), 1);
+}
+
+#[test]
+fn what_comes_back_goes_above_whats_typed() {
+    let home = Folder::new();
+    let mut drafts = open(&home);
+    drafts.types(&Of::New, "Second", NOW);
+    attach(&mut drafts, &Of::New, "two.txt", b"2");
+    let content = [
+        attached::block("one.png", b"\x89PNG".into()),
+        Block::text("First"),
+    ];
+    drafts
+        .puts_back(&Of::New, "First", &content, None, NOW)
+        .unwrap();
+    std::mem::forget(drafts);
+    let drafts = open(&home);
+    assert_eq!(drafts.text(&Of::New), "First\n\nSecond");
+    assert_eq!(names(&drafts, &Of::New), ["one.png", "two.txt"]);
+}
+
+#[test]
+fn an_older_apps_words_move_in_once() {
+    let home = Folder::new();
+    let of = a_thread();
+    let older = || {
+        Ok(vec![
+            (of.clone(), "Kept".to_owned()),
+            (Of::New, " ".to_owned()),
+            (Of::New, "One window".to_owned()),
+            (Of::New, "Another window".to_owned()),
+        ])
+    };
+    let at = folder(&home);
+    fs::write(at.with_extension("new"), b"half a drafts.json").unwrap();
+    let mut drafts = Drafts::open(&at, older, None, NOW).unwrap();
+    assert_eq!(drafts.text(&Of::New), "One window\n\nAnother window");
+    assert_eq!(drafts.text(&of), "Kept");
+    let sent = drafts.typed(&of, "Kept");
+    drafts.takes(sent, true, NOW);
+    drop(drafts);
+    let drafts = Drafts::open(&at, older, None, NOW).unwrap();
+    assert_eq!(drafts.text(&of), "", "it was sent since");
+}
+
+#[test]
+fn an_older_app_that_cant_hand_over_is_asked_again() {
+    let home = Folder::new();
+    let at = folder(&home);
+    let refuses = || Err("No space left".to_owned());
+    let failed = Drafts::open(&at, refuses, None, NOW).err();
+    assert_eq!(failed.as_deref(), Some("No space left"));
+    let older = || Ok(vec![(Of::New, "Kept".to_owned())]);
+    let drafts = Drafts::open(&at, older, None, NOW).unwrap();
+    assert_eq!(drafts.text(&Of::New), "Kept");
+}
+
+#[test]
+fn it_says_once_that_it_cant_save_and_tries_again() {
+    let home = Folder::new();
+    let mut drafts = open(&home);
+    let at = folder(&home);
+    fs::remove_dir_all(&at).unwrap();
+    fs::write(&at, b"in the way").unwrap();
+    drafts.types(&Of::New, "Still here", NOW);
+    drafts.flush();
+    assert!(drafts.couldnt_save().is_some());
+    drafts.flush();
+    assert_eq!(drafts.couldnt_save(), None);
+    fs::remove_file(&at).unwrap();
+    drafts.types(&Of::New, "Still here!", NOW);
+    crashes(drafts);
+    assert_eq!(open(&home).text(&Of::New), "Still here!");
+}
+
+#[test]
+fn a_draft_goes_with_its_thread_and_never_for_its_age_alone() {
+    let mut drafts = Drafts::memory();
+    let [deleted, listed, unlisted] = [1, 2, 3].map(ThreadId::made_at);
+    for thread in [deleted, listed, unlisted] {
+        drafts.types(&Of::Thread(thread), "Words", NOW);
+    }
+    drafts.is_deleted(deleted);
+    assert_eq!(drafts.iter().count(), 2);
+    drafts.tidy(|thread| thread == listed, NOW + 89 * DAY);
+    assert_eq!(drafts.iter().count(), 2);
+    drafts.tidy(|thread| thread == listed, NOW + 91 * DAY);
+    let left: Vec<_> = drafts.iter().map(|(of, _)| of.clone()).collect();
+    assert_eq!(left, [Of::Thread(listed)]);
+}
+
+#[test]
+fn a_file_the_phone_brings_is_moved_and_a_half_one_isnt_offered() {
+    let home = Folder::new();
+    let mut drafts = open(&home);
+    let brought = home.join("picked.mov");
+    fs::write(&brought, b"film").unwrap();
+    let brings = Brings::File(brought.clone());
+    let file = drafts.keeper().keep("clip.mov", brings, NOW).unwrap();
+    drafts.attaches(&Of::New, file, NOW);
+    assert!(!brought.exists());
+    let path = drafts.attached(&Of::New)[0].path().unwrap().to_owned();
+    assert_eq!(fs::read(&path).unwrap(), b"film");
+    crashes(drafts);
+    fs::write(&path, b"fi").unwrap();
+    assert_eq!(names(&open(&home), &Of::New), Vec::<String>::new());
+}
+
+#[test]
+fn a_mock_deletes_the_file_it_was_brought_once_its_gone() {
+    let home = Folder::new();
+    let brought = home.join("picked.txt");
+    fs::write(&brought, b"1").unwrap();
+    let mut drafts = Drafts::memory();
+    let brings = Brings::File(brought.clone());
+    let file = drafts.keeper().keep("one.txt", brings, NOW).unwrap();
+    let id = file.file.id;
+    drafts.attaches(&Of::New, file, NOW);
+    assert_eq!(drafts.attached(&Of::New)[0].path(), Some(&*brought));
+    assert!(brought.exists());
+    drafts.detaches(&Of::New, id, NOW);
+    assert!(!brought.exists());
+}
+
+#[test]
+fn a_crash_halfway_through_sending_doubles_nothing() {
+    for is_kept in [true, false] {
+        let home = Folder::new();
+        let mut drafts = open(&home);
+        let of = a_thread();
+        drafts.types(&of, "First\n\nSecond", NOW);
+        attach(&mut drafts, &of, "one.txt", b"1");
+        drafts.flush();
+        let path = its_file(&home);
+        let whole = std::fs::read(&path).unwrap();
+        let sent = sends(&mut drafts, &of, "First", &[], is_kept);
+        drafts.flush();
+        drop(drafts);
+        std::fs::write(&path, whole).unwrap();
+        let drafts = open_after(&home, is_kept.then_some(&sent));
+        let left = match is_kept {
+            true => "Second",
+            false => "First\n\nSecond",
+        };
+        assert_eq!(drafts.text(&of), left);
+        assert_eq!(names(&drafts, &of), ["one.txt"]);
+    }
+}
+
+#[test]
+fn a_message_never_goes_without_a_file_it_should_have() {
+    let home = Folder::new();
+    let mut drafts = open(&home);
+    let of = a_thread();
+    let gone = attach(&mut drafts, &of, "one.txt", b"1");
+    drafts.detaches(&of, gone, NOW);
+    assert!(drafts.written(&of, "", &[gone]).is_err());
+    let folder = home.join("a folder");
+    std::fs::create_dir(&folder).unwrap();
+    let kept = drafts
+        .keeper()
+        .keep("a folder", Brings::File(folder.clone()), NOW);
+    assert!(kept.is_err() && folder.exists());
+}
+
+#[test]
+fn whats_left_of_a_draft_joins_the_rest_even_if_it_ends_alike() {
+    let home = Folder::new();
+    let mut drafts = open(&home);
+    let of = a_thread();
+    drafts.types(&of, "Done\n\none", NOW);
+    drafts.flush();
+    sends(&mut drafts, &of, "Done", &[], false);
+    crashes(drafts);
+    assert_eq!(open(&home).text(&of), "Done\n\none");
+}
+
+#[test]
+fn a_file_that_arrives_after_everything_was_forgotten_goes_too() {
+    let home = Folder::new();
+    let mut drafts = open(&home);
+    let brings = Brings::Bytes(b"private".to_vec());
+    let late = drafts.keeper().keep("late.txt", brings, NOW).unwrap();
+    assert_eq!(on_disk(&home), 1);
+    drafts.forget_all();
+    drafts.attaches(&Of::New, late, NOW);
+    assert!(drafts.attached(&Of::New).is_empty());
+    assert_eq!(on_disk(&home), 0);
+    attach(&mut drafts, &Of::New, "next.txt", b"1");
+    assert_eq!(names(&drafts, &Of::New), ["next.txt"]);
+}
+
+#[test]
+fn while_nothing_can_be_saved_nothing_is_taken_back_and_unpairing_deletes_it_all() {
+    let home = Folder::new();
+    let at = folder(&home);
+    fs::create_dir_all(&at).unwrap();
+    fs::write(at.join("old.json"), b"private").unwrap();
+    let mut drafts = Drafts::only_here(&at, "No space left".into());
+    assert_eq!(drafts.couldnt_save().as_deref(), Some("No space left"));
+    let back = drafts.puts_back(&Of::New, "First", &[], None, NOW);
+    assert_eq!(back.unwrap_err(), "No space left");
+    drafts.types(&Of::New, "Still here", NOW);
+    assert_eq!(drafts.text(&Of::New), "Still here");
+    drafts.forget_all();
+    assert!(!at.exists(), "it needs no room to start over");
+    drafts.types(&Of::New, "For the next gateway", NOW);
+    crashes(drafts);
+    assert_eq!(open(&home).text(&Of::New), "For the next gateway");
+}
+
+#[test]
+fn unpairing_deletes_what_cant_be_read_too() {
+    let home = Folder::new();
+    drop(open(&home));
+    fs::write(folder(&home).join("new.json"), b"from a newer app").unwrap();
+    fs::write(folder(&home).join("files/left.txt"), b"private").unwrap();
+    let mut drafts = open(&home);
+    assert_eq!(on_disk(&home), 2, "a newer app may read them");
+    drafts.forget_all();
+    assert_eq!(on_disk(&home), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_draft_the_disk_doesnt_give_is_never_written_over() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let home = Folder::new();
+    let mut drafts = open(&home);
+    drafts.types(&Of::New, "Kept", NOW);
+    attach(&mut drafts, &Of::New, "one.txt", b"1");
+    drop(drafts);
+    let at = folder(&home);
+    let allow = |it: &Path, mode| {
+        let mode = fs::Permissions::from_mode(mode);
+        fs::set_permissions(it, mode).unwrap();
+    };
+    for (it, refuses) in [
+        (its_file(&home), 0o000),
+        (at.clone(), 0o300),
+        (at.join("files"), 0o000),
+    ] {
+        let before = fs::metadata(&it).unwrap().permissions().mode();
+        allow(&it, refuses);
+        assert!(Drafts::open(&at, nothing_older, None, NOW).is_err());
+        allow(&it, before);
+        let drafts = open(&home);
+        assert_eq!(drafts.text(&Of::New), "Kept");
+        assert_eq!(names(&drafts, &Of::New), ["one.txt"]);
+    }
+}
+
+#[test]
+fn what_comes_back_unsent_is_there_once() {
+    let home = Folder::new();
+    let mut drafts = open(&home);
+    let of = a_thread();
+    drafts.types(&of, "First\n\nSecond", NOW);
+    let sent = sends(&mut drafts, &of, "First", &[], false);
+    let returned = Returned {
+        back: Back::Message(MessageId::made_at(1)),
+        draft: Some(sent.draft()),
+    };
+    drafts
+        .puts_back(&of, "First", &[], Some(returned), NOW)
+        .unwrap();
+    assert!(!drafts.has_left());
+    std::mem::forget(drafts);
+    assert_eq!(open(&home).text(&of), "First\n\nSecond");
+}
+
+#[test]
+fn whats_left_after_sending_is_saved_once_the_disk_can() {
+    let home = Folder::new();
+    let mut drafts = open(&home);
+    let of = a_thread();
+    drafts.types(&of, "First\n\nSecond", NOW);
+    attach(&mut drafts, &of, "one.txt", b"1");
+    drafts.flush();
+    let (at, aside) = (folder(&home), home.join("aside"));
+    fs::rename(&at, &aside).unwrap();
+    fs::write(&at, b"in the way").unwrap();
+    let sent = sends(&mut drafts, &of, "First", &[], true);
+    assert_eq!(drafts.text(&of), "Second");
+    fs::remove_file(&at).unwrap();
+    fs::rename(&aside, &at).unwrap();
+    let whole = fs::read(its_file(&home)).unwrap();
+    crashes(drafts);
+    assert_eq!(open(&home).text(&of), "Second");
+    fs::write(its_file(&home), whole).unwrap();
+    let drafts = open_after(&home, Some(&sent));
+    assert_eq!(drafts.text(&of), "Second");
+    assert_eq!(names(&drafts, &of), ["one.txt"]);
+}
+
+#[test]
+fn only_what_was_posted_leaves_its_draft() {
+    let mut drafts = Drafts::memory();
+    let of = a_thread();
+    drafts.types(&of, "Yes", NOW);
+    let said = drafts.says(&of, "Yes").unwrap();
+    drafts.types(&of, "Yes, but rename it", NOW);
+    assert!(!drafts.has_said(&said, NOW));
+    drafts.types(&of, "", NOW);
+    drafts.types(&of, "Yes", NOW);
+    assert!(!drafts.has_said(&said, NOW), "it was typed again");
+    let said = drafts.says(&of, "Yes").unwrap();
+    drafts.types(&of, "Yes\n\nAnd this", NOW);
+    assert!(drafts.has_said(&said, NOW));
+    assert_eq!(drafts.text(&of), "And this");
+}

@@ -33,6 +33,13 @@ pub fn above(words: &str, typed: &str) -> String {
     }
 }
 
+pub fn catches_up(draft: &str, shown: &str, typed: &str) -> String {
+    match draft.strip_suffix(shown) {
+        Some(before) => above(before.trim_end(), typed),
+        None => typed.to_owned(),
+    }
+}
+
 pub fn below(typed: &str, words: &str) -> String {
     match typed.trim_end() {
         "" => words.to_owned(),
@@ -639,6 +646,18 @@ mod tests {
     use std::collections::BTreeSet;
 
     const NOW: u64 = 1_797_300_000_000;
+
+    #[test]
+    fn what_came_back_while_you_typed_stays_above_it() {
+        for (draft, shown, typed, all) in [
+            ("Hel", "Hel", "Hello", "Hello"),
+            ("Yes\n\nHel", "Hel", "Hello", "Yes\n\nHello"),
+            ("Yes", "", "Hello", "Yes\n\nHello"),
+            ("Another", "Hel", "Hello", "Hello"),
+        ] {
+            assert_eq!(catches_up(draft, shown, typed), all);
+        }
+    }
 
     #[test]
     fn words_that_went_leave_what_was_typed_after_them() {

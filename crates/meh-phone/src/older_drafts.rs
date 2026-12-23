@@ -1,5 +1,6 @@
 use meh_client::{
     compose,
+    drafts::Of,
     outbox::{Before, Outbox, To},
 };
 use meh_link::{api::StartThread, keys::replace_private, shared::Where};
@@ -14,12 +15,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub const NEW: &str = compose::NEW;
+const NEW: &str = compose::NEW;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Drafts {
-    pub typed: BTreeMap<String, String>,
+pub struct OlderDrafts {
+    typed: BTreeMap<String, String>,
     #[serde(flatten)]
     before: BeforeTheOutbox,
 }
@@ -79,11 +80,13 @@ fn joined(messages: &[Outgoing]) -> String {
     texts.join("\n\n")
 }
 
-impl Drafts {
-    pub fn load(file: &Path) -> Self {
-        let kept = std::fs::read(file).ok();
-        let kept = kept.and_then(|bytes| serde_json::from_slice::<Self>(&bytes).ok());
-        kept.unwrap_or_default()
+impl OlderDrafts {
+    pub fn load(file: &Path) -> io::Result<Self> {
+        match std::fs::read(file) {
+            Ok(bytes) => Ok(serde_json::from_slice(&bytes).unwrap_or_default()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(error),
+        }
     }
 
     pub fn save(&self, file: &Path) -> io::Result<()> {
@@ -130,24 +133,14 @@ impl Drafts {
         typed.is_some_and(|typed| typed.trim() == text.trim())
     }
 
-    pub fn type_in(&mut self, key: String, text: String) -> bool {
-        let was = self.typed.get(&key).cloned();
-        if text.trim().is_empty() {
-            self.typed.remove(&key);
-        } else {
-            self.typed.insert(key.clone(), text);
-        }
-        self.typed.get(&key) != was.as_ref()
+    pub fn waits_for_a_gateway(&self) -> bool {
+        self.before != BeforeTheOutbox::default()
     }
 
-    pub fn take(&mut self, key: &str, words: &str) {
-        let typed = self.typed.remove(key).unwrap_or_default();
-        self.type_in(key.to_owned(), compose::without(words, &typed));
-    }
-
-    pub fn put_back(&mut self, key: &str, words: &str) {
-        let typed = self.typed.remove(key).unwrap_or_default();
-        self.type_in(key.to_owned(), compose::above(words, &typed));
+    pub fn typed(self) -> Vec<(Of, String)> {
+        let all = self.typed.into_iter();
+        all.filter_map(|(key, text)| Some((Of::keyed(&key)?, text)))
+            .collect()
     }
 }
 
@@ -172,9 +165,9 @@ mod tests {
             file(&self.0)
         }
 
-        fn hands_over(&self, old: &Value) -> (Drafts, Outbox) {
+        fn hands_over(&self, old: &Value) -> (OlderDrafts, Outbox) {
             std::fs::write(self.file(), old.to_string()).unwrap();
-            let mut drafts = Drafts::load(&self.file());
+            let mut drafts = OlderDrafts::load(&self.file()).unwrap();
             let mut outbox = Outbox::open(outbox::folder(&self.0));
             drafts.hand_over(&mut outbox, self.1).unwrap();
             let handed_over = drafts.clone();
@@ -186,17 +179,6 @@ mod tests {
 
     fn says(outbox: &Outbox, id: MessageId) -> Vec<Block> {
         outbox.get(id).expect("it's there").content.clone()
-    }
-
-    #[test]
-    fn what_was_typed_outlives_the_app() {
-        let home = Home::new();
-        let mut drafts = Drafts::load(&home.file());
-        let key = ThreadId::made_at(1).to_string();
-        assert!(drafts.type_in(key.clone(), "Half a thought".into()));
-        assert!(!drafts.type_in(key.clone(), "Half a thought".into()));
-        drafts.save(&home.file()).unwrap();
-        assert_eq!(Drafts::load(&home.file()).typed[&key], "Half a thought");
     }
 
     #[test]
@@ -250,7 +232,7 @@ mod tests {
             "returned": {back.to_string(): [outgoing(back, one, "One")]},
         });
         std::fs::write(home.file(), old.to_string()).unwrap();
-        let mut drafts = Drafts::load(&home.file());
+        let mut drafts = OlderDrafts::load(&home.file()).unwrap();
         let was = drafts.clone();
         let folder = outbox::folder(&home.0);
         std::fs::write(&folder, "a file, so nothing can be kept in it").unwrap();
@@ -259,7 +241,7 @@ mod tests {
         assert_eq!(drafts, was);
         assert_eq!(outbox.waiting(home.1), 0);
         drafts.save(&home.file()).unwrap();
-        assert_eq!(Drafts::load(&home.file()), was);
+        assert_eq!(OlderDrafts::load(&home.file()).unwrap(), was);
 
         std::fs::remove_file(&folder).unwrap();
         drafts.hand_over(&mut outbox, home.1).unwrap();
@@ -284,7 +266,7 @@ mod tests {
         };
         let there = start(json!({"on": "computer", "id": DeviceId::made_at(1)}));
         let (drafts, outbox) = home.hands_over(&there);
-        assert_eq!(drafts, Drafts::default());
+        assert_eq!(drafts, OlderDrafts::default());
         let its: ThreadId = serde_json::from_value(there["starting"]["id"].clone()).unwrap();
         assert_eq!(outbox.not_sent(), [its].into(), "yours to send");
 
@@ -295,24 +277,12 @@ mod tests {
     }
 
     #[test]
-    fn words_that_come_back_go_above_what_was_typed_since_and_leave_it_there() {
-        let mut drafts = Drafts::default();
-        let typed = |drafts: &Drafts| drafts.typed.get(NEW).cloned();
-        drafts.put_back(NEW, "First");
-        drafts.put_back(NEW, "Before");
-        assert_eq!(typed(&drafts).as_deref(), Some("Before\n\nFirst"));
-        drafts.take(NEW, "First");
-        assert_eq!(typed(&drafts).as_deref(), Some("Before\n\nFirst"));
-        drafts.take(NEW, "Before");
-        assert_eq!(typed(&drafts).as_deref(), Some("First"));
-        drafts.take(NEW, " First");
-        assert_eq!(typed(&drafts), None);
-    }
-
-    #[test]
     fn a_broken_file_starts_empty_rather_than_failing() {
         let home = Home::new();
         std::fs::write(home.file(), "{not json").unwrap();
-        assert_eq!(Drafts::load(&home.file()), Drafts::default());
+        assert_eq!(
+            OlderDrafts::load(&home.file()).unwrap(),
+            OlderDrafts::default()
+        );
     }
 }

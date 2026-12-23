@@ -645,6 +645,7 @@ impl Shell {
         self.read_open(window, cx);
         self.keep_up_with_skills(window, cx);
         self.follow_whats_shown(cx);
+        self.follow_draft(window, cx);
         self.settle(window, cx);
         self.sign_in_if_told(window, cx);
         self.complete_start(window, cx);
@@ -1010,12 +1011,11 @@ impl Shell {
         }
         match wants {
             Wants::Unsent(changed) => self.unsent_changed(thread, changed, window, cx),
-            Wants::Answers { question, typed } => {
+            Wants::Answers { question, .. } => {
                 let from = window.window_handle().window_id();
                 self.hub
                     .update(cx, |hub, _| hub.answered_in.insert(*question, from));
-                self.take_words(At::Thread(thread), typed, window, cx);
-                self.keep_now(cx);
+                self.follow_draft(window, cx);
             }
             Wants::Queues { .. } => cx.notify(),
             Wants::Thread(thread) => self.go(At::Thread(*thread), window, cx),

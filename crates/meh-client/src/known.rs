@@ -1012,18 +1012,17 @@ impl<K: Knowable> Showing<K> {
     }
 
     pub fn asks_again(&self) {
-        self.is_old();
-        let mut all = self.held.all.all();
-        if let Some(entry) = all.entries.get_mut(&self.held.name) {
-            entry.is_drawn = true;
-        }
-        all.wakes();
+        self.turns_old(true);
     }
 
     pub fn is_old(&self) {
+        self.turns_old(false);
+    }
+
+    fn turns_old(&self, is_drawn: bool) {
         let mut all = self.held.all.all();
         if let Some(entry) = all.entries.get_mut(&self.held.name) {
-            entry.is_stale = true;
+            (entry.is_stale, entry.is_drawn) = (true, entry.is_drawn || is_drawn);
             (entry.wanted, entry.failed, entry.came_ms) = (None, None, None);
         }
         all.wakes();

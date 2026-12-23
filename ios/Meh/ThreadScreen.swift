@@ -175,10 +175,7 @@ struct ThreadScreen: View {
     }
 
     private func send() {
-        let text = gateway.drafts[thread, default: ""]
         let here = thread
-        let files = gateway.attached[here, default: []]
-        gateway.keepDrafts()
         sending = true
         justSent = true
         Task {
@@ -187,8 +184,7 @@ struct ThreadScreen: View {
         }
         Task {
             do {
-                _ = try await gateway.askObject(["ask": "say", "thread": here, "text": text, "attached": files.map(\.said)])
-                gateway.went(files, from: here)
+                _ = try await gateway.send(["ask": "say", "thread": here], from: here)
             } catch {
                 gateway.trouble = error.localizedDescription
             }

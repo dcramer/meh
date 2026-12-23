@@ -16,7 +16,7 @@ struct MessageField: View {
         Writing(
             words: gateway.drafts[draft, default: ""], prompt: prompt, most: most, look: look, skills: skills,
             type: { gateway.type($0, in: draft) },
-            attach: { copied in gateway.attach(to: draft) { copied.map { Attached.picture($0) } } }
+            attach: { gateway.attach($0, to: draft) { Brought.picture($0) } }
         )
         .id(draft)
     }

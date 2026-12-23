@@ -1,4 +1,7 @@
-use crate::queue::isnt_decided;
+use crate::{
+    drafts::{Back, Origin},
+    queue::isnt_decided,
+};
 use meh_link::{
     api::{Index, threads::AnswerQuestion},
     client::ClientError,
@@ -28,6 +31,8 @@ pub struct Answer {
     pub question: QuestionId,
     pub text: String,
     pub typed: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Origin>,
     #[serde(default, rename = "is_back", skip_serializing)]
     went_back: bool,
     gateway: DeviceId,
@@ -37,12 +42,19 @@ pub struct Answer {
     #[serde(skip)]
     tries: usize,
     #[serde(skip)]
+    is_told: bool,
+    #[serde(skip)]
     next_ms: u64,
     #[serde(skip)]
     now: Now,
 }
 
 impl Answer {
+    pub fn back(&self) -> Back {
+        let (question, at_ms) = (self.question, self.at_ms);
+        Back::Answer { question, at_ms }
+    }
+
     fn rests(&mut self, now_ms: u64) {
         let last = TRIES_AFTER_MS.len() - 1;
         self.next_ms = now_ms + TRIES_AFTER_MS[self.tries.min(last)];
@@ -62,6 +74,7 @@ enum Now {
 pub enum Notice {
     Arrived(Answer),
     Back(Answer, String),
+    CantGoBack(String),
 }
 
 pub struct Writing {
@@ -70,6 +83,7 @@ pub struct Writing {
     pub question: QuestionId,
     pub text: String,
     pub typed: Option<String>,
+    pub origin: Option<Origin>,
 }
 
 pub struct Answers {
@@ -113,6 +127,7 @@ impl Answers {
             question,
             text,
             typed,
+            origin,
         } = writing;
         self.numbers += 1;
         self.all.retain(|answer| answer.question != question);
@@ -121,11 +136,13 @@ impl Answers {
             question,
             text,
             typed,
+            origin,
             went_back: false,
             gateway,
             at_ms: now_ms,
             number: self.numbers,
             tries: 0,
+            is_told: false,
             next_ms: 0,
             now: Now::Waits,
         });
@@ -174,6 +191,7 @@ impl Answers {
         number: u64,
         answer: Result<(), ClientError>,
         why: impl FnOnce(&ClientError) -> String,
+        puts_back: impl FnOnce(&Answer) -> Result<(), String>,
         now_ms: u64,
     ) -> Option<Notice> {
         let at = self.at(number)?;
@@ -185,9 +203,24 @@ impl Answers {
             self.all[at].rests(now_ms);
             return None;
         }
+        if let Err(unsaved) = puts_back(&self.all[at]) {
+            let answer = &mut self.all[at];
+            let was_told = std::mem::replace(&mut answer.is_told, true);
+            answer.now = Now::Waits;
+            answer.rests(now_ms);
+            return (!was_told).then_some(Notice::CantGoBack(unsaved));
+        }
         let answer = self.all.remove(at);
         self.keep();
         Some(Notice::Back(answer, why(&error)))
+    }
+
+    pub fn went_back(&mut self, back: Back) {
+        let before = self.all.len();
+        self.all.retain(|answer| answer.back() != back);
+        if self.all.len() != before {
+            self.keep();
+        }
     }
 
     pub fn is_back(&mut self) {
@@ -249,6 +282,10 @@ impl Answers {
         self.all[at].now = Now::Arrived;
         self.keep();
         Notice::Arrived(answer)
+    }
+
+    pub fn origins(&self) -> impl Iterator<Item = &Origin> {
+        self.all.iter().filter_map(|answer| answer.origin.as_ref())
     }
 
     pub fn is_kept(&self) -> bool {

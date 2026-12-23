@@ -94,6 +94,8 @@ ids! {
     ThreadId,
     MessageId,
     EditId,
+    DraftId,
+    FileId,
     QuestionId,
     SecretRequestId,
     SuggestionId,

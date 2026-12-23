@@ -36,6 +36,7 @@ fn says(thread: ThreadId, question: QuestionId, text: &str) -> Writing {
         question,
         text: text.into(),
         typed: Some(text.into()),
+        origin: None,
     }
 }
 
@@ -61,7 +62,7 @@ fn unreachable() -> ClientError {
 }
 
 fn went(answers: &mut Answers, number: u64, error: ClientError) -> Option<Notice> {
-    answers.went(number, Err(error), ToString::to_string, NOW)
+    answers.went(number, Err(error), ToString::to_string, |_| Ok(()), NOW)
 }
 
 fn refused() -> ClientError {
@@ -107,12 +108,15 @@ fn one_that_was_lost_on_the_way_goes_again_until_the_gateway_says_what_it_is() {
         let mut now = NOW;
         for wait in TRIES_AFTER_MS {
             let lost = Err(ClientError::Lost);
-            assert_eq!(answers.went(number, lost, ToString::to_string, now), None);
+            assert_eq!(
+                answers.went(number, lost, ToString::to_string, |_| Ok(()), now),
+                None
+            );
             assert_eq!(sends(&mut answers, now + wait - 1), None);
             now += wait;
             assert_eq!(sends(&mut answers, now), Some(number));
         }
-        let notice = answers.went(number, says, ToString::to_string, now);
+        let notice = answers.went(number, says, ToString::to_string, |_| Ok(()), now);
         assert_eq!(matches!(notice, Some(Notice::Arrived(_))), arrived);
         assert_eq!(matches!(notice, Some(Notice::Back(..))), !arrived);
         assert!(!answers.is_waiting() && !file(&home.0).exists());
@@ -155,7 +159,7 @@ fn what_becomes_of_one_answer_leaves_the_next_alone() {
     let thread = ThreadId::made_at(1);
     let first = goes(&mut answers, says(thread, question(1), "Yes"));
     let second = goes(&mut answers, says(thread, question(2), "No"));
-    let notice = answers.went(first, Ok(()), ToString::to_string, NOW);
+    let notice = answers.went(first, Ok(()), ToString::to_string, |_| Ok(()), NOW);
     assert!(matches!(notice, Some(Notice::Arrived(it)) if it.question == question(1)));
     assert!(answers.is_going(question(2)));
     assert!(
@@ -175,7 +179,7 @@ fn one_that_arrived_is_on_its_way_until_the_list_says_so() {
     let asks = |summary: &mut meh_proto::thread::Summary| summary.question = Some(question(1));
     let thread = bench.thread("a", asks);
     let number = goes(&mut answers, says(thread, question(1), "Yes"));
-    answers.went(number, Ok(()), ToString::to_string, NOW);
+    answers.went(number, Ok(()), ToString::to_string, |_| Ok(()), NOW);
     assert!(!file(&home.0).exists());
     answers.tidy(&bench.index, &BTreeSet::new(), gateway(), NOW);
     assert!(answers.on_its_way(thread).is_some());
@@ -203,4 +207,32 @@ fn an_answer_moves_with_its_thread_and_goes_when_thats_deleted() {
     assert!(answers.is_going(question(1)), "that's another gateway");
     answers.tidy(&bench.index, &BTreeSet::new(), other, NOW);
     assert!(!answers.is_going(question(1)));
+}
+
+#[test]
+fn an_answer_that_cant_go_back_to_its_draft_stays_and_goes_there_once() {
+    let home = Home::new();
+    let mut answers = home.open();
+    let number = goes(&mut answers, says_yes());
+    let is_refused = |answers: &mut Answers, unsaved: Result<(), String>| {
+        answers.went(
+            number,
+            Err(refused()),
+            ToString::to_string,
+            |_| unsaved,
+            NOW,
+        )
+    };
+    let full = || Err("No space left".to_owned());
+    assert_eq!(went(&mut answers, number, unreachable()), None);
+    let notice = is_refused(&mut answers, full());
+    assert_eq!(notice, Some(Notice::CantGoBack("No space left".into())));
+    let notice = is_refused(&mut answers, full());
+    assert_eq!(notice, None, "it says so once");
+    let mut after_a_crash = home.open();
+    let back = after_a_crash.all[0].back();
+    after_a_crash.went_back(back);
+    assert!(home.open().all.is_empty());
+    let notice = is_refused(&mut answers, Ok(()));
+    assert!(matches!(notice, Some(Notice::Back(..))));
 }

@@ -1,4 +1,7 @@
-use crate::to_thread::ToThread;
+use crate::{
+    drafts::{Origin, Written},
+    to_thread::ToThread,
+};
 use meh_link::{
     api::{HeldMessage, Index, Listed, NotSent, StartThread},
     habitat::HabitatKind,
@@ -9,7 +12,7 @@ use meh_proto::{
     content::Block,
     event::{Event, EventKind, Sender},
     gist,
-    id::{DeviceId, EditId, MessageId, ThreadId},
+    id::{DeviceId, DraftId, EditId, MessageId, ThreadId},
     thread::{Needs, Status, Summary},
 };
 use serde::{Deserialize, Serialize};
@@ -95,11 +98,17 @@ pub struct Unsent {
     reworded_by: Option<EditId>,
     #[serde(default)]
     owed: Option<Owed>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    origin: Option<Origin>,
     #[serde(skip)]
     now: Now,
 }
 
 impl Unsent {
+    pub fn origin(&self) -> Option<&Origin> {
+        self.origin.as_ref()
+    }
+
     pub fn thread(&self) -> ThreadId {
         match &self.to {
             To::Thread { thread, .. } => *thread,
@@ -252,7 +261,7 @@ impl Outbox {
         gateway: DeviceId,
         thread: ThreadId,
         listed: &Listed,
-        content: Vec<Block>,
+        written: impl Into<Written>,
         now_ms: u64,
     ) -> MessageId {
         let queued = will_queue(&listed.status);
@@ -262,13 +271,19 @@ impl Outbox {
             after: seq,
             seen: seq,
         };
-        self.add(gateway, to, content, queued, now_ms)
+        self.add(gateway, to, written.into(), queued, now_ms)
     }
 
-    pub fn start(&mut self, gateway: DeviceId, mut start: StartThread, now_ms: u64) -> MessageId {
+    pub fn start(
+        &mut self,
+        gateway: DeviceId,
+        mut start: StartThread,
+        origin: Option<Origin>,
+        now_ms: u64,
+    ) -> MessageId {
         let content = std::mem::take(&mut start.content);
         let to = To::NewThread(Box::new(start));
-        self.add(gateway, to, content, false, now_ms)
+        self.add(gateway, to, Written { content, origin }, false, now_ms)
     }
 
     pub fn take_over(&mut self, before: Before) -> Result<(), String> {
@@ -285,6 +300,7 @@ impl Outbox {
             edits: BTreeSet::new(),
             reworded_by: None,
             owed: None,
+            origin: None,
             now: Now::default(),
         };
         let starts = |unsent: &Unsent| unsent.starts().map(|start| start.id);
@@ -307,7 +323,7 @@ impl Outbox {
         &mut self,
         gateway: DeviceId,
         to: To,
-        content: Vec<Block>,
+        Written { content, origin }: Written,
         queued: bool,
         now_ms: u64,
     ) -> MessageId {
@@ -324,6 +340,7 @@ impl Outbox {
             edits: BTreeSet::new(),
             reworded_by: None,
             owed: None,
+            origin,
             now: Now {
                 is_new: true,
                 queued,
@@ -667,6 +684,19 @@ impl Outbox {
             unsent.not_sent = Some(NotSent::Held);
             keep(&self.shelf, unsent);
         }
+    }
+
+    pub fn origins(&self) -> impl Iterator<Item = &Origin> {
+        self.all.iter().filter_map(|unsent| unsent.origin.as_ref())
+    }
+
+    pub fn origins_not_kept(&self) -> impl Iterator<Item = DraftId> {
+        let is_only_here = |unsent: &&Unsent| {
+            let now = &unsent.now;
+            now.unsaved.is_some() && now.arrived_ms.is_none() && !unsent.is_taken_away()
+        };
+        let all = self.all.iter().filter(is_only_here);
+        all.filter_map(|unsent| Some(unsent.origin.as_ref()?.draft()))
     }
 
     pub fn couldnt_keep(&mut self) -> Option<String> {

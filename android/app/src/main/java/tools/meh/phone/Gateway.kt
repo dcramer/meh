@@ -131,6 +131,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     val answered = mutableStateMapOf<String, Boolean>()
     val drafts = mutableStateMapOf<String, String>()
     val attached = mutableStateMapOf<String, List<JSONObject>>()
+    private val arriving = mutableStateMapOf<String, Int>()
     var loaded by mutableStateOf(false)
     var runPage: ((String) -> Unit)? = null
     var pageAsked: ((JSONObject) -> Unit)? = null
@@ -139,6 +140,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     internal val delivery = BackgroundDelivery(this, testing)
     private var saving: Job? = null
     private val unsaved = mutableSetOf<String>()
+    private var draftsSet = 0L
     private var asked = 0L
     private val replies = mutableMapOf<Long, CompletableDeferred<Any?>>()
     internal val phone: Long
@@ -195,6 +197,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
 
     private fun demo(scenario: String, instant: Boolean = false) {
         isDemo = true
+        keepDrafts()
         ask("mock", "scenario" to scenario, "instant" to instant)
     }
 
@@ -236,8 +239,8 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
 
     fun pause() {
         lock.pause()
-        ask("in_back")
         keepDrafts()
+        ask("in_back")
     }
 
     fun back() {
@@ -261,11 +264,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         replies[id] = reply
         try {
             request.put("id", id)
-            if ((request.optJSONArray("attached")?.length() ?: 0) > 0) {
-                withContext(Dispatchers.Default) { ask(request) }
-            } else {
-                ask(request)
-            }
+            ask(request)
             reply.await()
         } finally {
             replies.remove(id)
@@ -274,21 +273,43 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
 
     fun isEmpty(key: String) = drafts[key].isNullOrBlank() && attached[key].isNullOrEmpty()
 
-    fun canSend(key: String) = if (speech.talks(key)) speech.talk?.sends == null else !isEmpty(key)
+    fun canSend(key: String) = if (speech.talks(key)) speech.talk?.sends == null else !isEmpty(key) && !isArriving(key)
 
     suspend fun send(key: String, ask: JSONObject): Any? {
-        val files = attached[key].orEmpty()
+        check(!isArriving(key)) { "Still attaching a file. Give it a second." }
         keepDrafts()
         trouble = null
-        val answer = request(ask.put("text", drafts[key].orEmpty()).put("attached", JSONArray(files)))
-        if (files.isNotEmpty()) attached[key] = attached[key].orEmpty() - files.toSet()
-        return answer
+        val files = attached[key].orEmpty().map { it.str("id") }
+        return request(ask.put("text", drafts[key].orEmpty()).put("files", JSONArray(files)))
     }
+
+    suspend fun attach(key: String, name: String, file: File, set: Long) = try {
+        request(json("ask" to "attach", "key" to key, "name" to name, "path" to file.path, "set" to set))
+    } catch (error: Exception) {
+        file.delete()
+        throw error
+    }
+
+    fun detach(key: String, file: JSONObject) {
+        attached[key] = attached[key].orEmpty() - file
+        ask("detach", "key" to key, "file" to file.str("id"))
+    }
+
+    suspend fun arrives(key: String, brings: suspend (set: Long) -> Unit) {
+        arriving[key] = (arriving[key] ?: 0) + 1
+        try {
+            brings(draftsSet)
+        } finally {
+            arriving[key] = (arriving[key] ?: 1) - 1
+        }
+    }
+
+    private fun isArriving(key: String) = (arriving[key] ?: 0) > 0
 
     fun type(key: String, text: String) {
         drafts[key] = text
         unsaved.add(key)
-        saving?.cancel()
+        if (saving?.isActive == true) return
         saving = scope.launch {
             delay(400)
             keepDrafts()
@@ -302,7 +323,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
 
     fun keepDrafts() {
         saving?.cancel()
-        for (key in unsaved) ask("draft", "key" to key, "text" to drafts[key].orEmpty())
+        for (key in unsaved) ask("draft", "key" to key, "text" to drafts[key].orEmpty(), "set" to draftsSet)
         unsaved.clear()
     }
 
@@ -348,7 +369,6 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                     state = JSONObject()
                     start = null
                     models = JSONObject()
-                    attached.clear()
                     pageWaiting.clear()
                     answered.clear()
                     found = null
@@ -414,8 +434,14 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             "trouble" -> trouble = event.str("text")
             "drafts" -> {
                 val saved = event.obj("drafts") ?: return
-                drafts.keys.toList().filter { it !in unsaved && !saved.has(it) }.forEach(drafts::remove)
-                for (id in saved.keys()) if (id !in unsaved) drafts[id] = saved.str(id)
+                draftsSet = event.getLong("set")
+                saving?.cancel()
+                unsaved.clear()
+                drafts.clear()
+                for (id in saved.keys()) drafts[id] = saved.str(id)
+                val files = event.obj("attached") ?: return
+                attached.clear()
+                for (id in files.keys()) attached[id] = files.rows(id)
             }
             "take", "put_back" -> {
                 val typed = drafts[key].orEmpty()
@@ -433,7 +459,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                     keepDrafts()
                 }
             }
-            "attached" -> attached[key] = event.rows("attached") + attached[key].orEmpty()
+            "attached" -> attached[key] = event.rows("attached")
         }
     }
 }

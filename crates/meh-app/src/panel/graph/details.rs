@@ -13,13 +13,14 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
+    compose,
     corners::Bubble,
+    drafts::Of,
     graph::{Is, Kind, Node},
     words,
 };
 use meh_link::api::threads::AnswerQuestion;
 use meh_proto::{
-    content::Block,
     event::{PlanStatus, StepKind},
     gist,
     id::ThreadId,
@@ -66,6 +67,11 @@ fn bubble(text: String, look: &Look) -> Div {
     )
 }
 
+fn reply_to(thread: ThreadId) -> Of {
+    let on = "graph".to_owned();
+    Of::Field { thread, on }
+}
+
 impl Shell {
     fn room_for_details(&self, key: &str) -> f32 {
         let bounds = self.canvas(key).bounds.get();
@@ -107,14 +113,58 @@ impl Shell {
         }
         let field = cx.new(|cx| InputState::new(window, cx).placeholder("Reply"));
         let whose = key.to_owned();
-        cx.subscribe_in(&field, window, move |shell, _, event, window, cx| {
+        cx.subscribe_in(&field, window, move |shell, field, event, window, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
                 shell.replies(&whose, window, cx);
+            }
+            if matches!(event, InputEvent::Change) {
+                shell.reply_changed(&whose, field, cx);
             }
         })
         .detach();
         if let Some(canvas) = self.canvas_mut(key) {
             canvas.reply = Some(field.clone());
+        }
+        field
+    }
+
+    fn reply_changed(&mut self, key: &str, field: &Entity<InputState>, cx: &mut Context<Self>) {
+        let field = field.read(cx);
+        let to = self.canvas(key).replies_to;
+        let Some(of) = to.filter(|_| !field.is_composing()).map(reply_to) else {
+            return;
+        };
+        let typed = field.value().to_string();
+        let draft = self.hub.read(cx).drafts().text(&of);
+        let text = compose::catches_up(draft, &self.canvas(key).shown, &typed);
+        if text != typed {
+            cx.notify();
+        }
+        if let Some(canvas) = self.canvas_mut(key) {
+            canvas.shown = typed;
+        }
+        self.hub.update(cx, |hub, cx| hub.types(&of, &text, cx));
+    }
+
+    fn shows_reply(
+        &mut self,
+        key: &str,
+        thread: ThreadId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
+        let field = self.reply_field(key, window, cx);
+        let is_another = self.canvas(key).replies_to != Some(thread);
+        if field.read(cx).is_composing() && !is_another {
+            return field;
+        }
+        let of = reply_to(thread);
+        let text = self.hub.read(cx).drafts().text(&of).to_owned();
+        if *field.read(cx).value() != *text {
+            field.update(cx, |field, cx| field.set_value(text.clone(), window, cx));
+        }
+        if let Some(canvas) = self.canvas_mut(key) {
+            (canvas.replies_to, canvas.shown) = (Some(thread), text);
         }
         field
     }
@@ -130,26 +180,29 @@ impl Shell {
         let Some(thread) = node.thread.filter(|_| !text.is_empty()) else {
             return;
         };
-        field.update(cx, |field, cx| field.set_value("", window, cx));
+        let of = reply_to(thread);
         let asks = node.asks.filter(|asks| asks.answered.is_none());
         match asks {
-            Some(asks) => self.tell(
-                AnswerQuestion {
+            Some(asks) => {
+                let asked = AnswerQuestion {
                     thread,
                     question: asks.question,
                     answer: text,
-                },
-                cx,
-            ),
+                };
+                self.hub
+                    .update(cx, |hub, cx| hub.replies(asked, of.clone(), cx));
+            }
             None => {
-                let content = vec![Block::text(&text)];
-                let sent = gist::asked(&content);
-                self.say_to(thread, content, cx);
+                let written = self.hub.read(cx).drafts().written(&of, &text, &[]);
+                let Ok(written) = written else { return };
+                let sent = gist::asked(&written.content);
+                self.say_to(thread, written, cx);
                 if let Some(canvas) = self.canvas_mut(key) {
                     canvas.sent = Some((thread, sent));
                 }
             }
         }
+        self.shows_reply(key, thread, window, cx);
         cx.notify();
     }
 
@@ -162,7 +215,9 @@ impl Shell {
         let node = self.canvas(key).picked()?.clone();
         let look = look(cx);
         let width = self.room_for_details(key);
-        let field = node.thread.map(|_| self.reply_field(key, window, cx));
+        let field = node
+            .thread
+            .map(|thread| self.shows_reply(key, thread, window, cx));
         let took = node.took(meh_client::now_ms());
         let title = node.title.clone();
         let small = |id: &str, icon: &'static str, label: &'static str| {

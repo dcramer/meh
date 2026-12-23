@@ -1,9 +1,9 @@
 use super::{Speech, SpeechEvent};
 use crate::{
-    Talk as TalkAction, composer::draft_key, keys, look::look, names::Named as _, shell::Shell, ui,
+    Talk as TalkAction, composer::draft_of, keys, look::look, names::Named as _, shell::Shell, ui,
 };
 use gpui_kit::*;
-use meh_client::speech::Written;
+use meh_client::{drafts::Of, speech::Written};
 use meh_proto::speech::Trouble;
 use std::time::{Duration, Instant};
 
@@ -11,7 +11,7 @@ const A_TAP: Duration = Duration::from_millis(300);
 const LONGEST: Duration = Duration::from_secs(5 * 60);
 
 pub struct Talk {
-    draft: String,
+    draft: Of,
     written: Written,
     held_since: Option<Instant>,
     is_over: bool,
@@ -30,7 +30,7 @@ impl Shell {
         }
         self.close_skills(cx);
         let is_covered = self.setup.is_some() || self.over.is_some() || self.shows_trouble;
-        let Some(draft) = draft_key(self.at).filter(|_| !is_covered) else {
+        let Some(draft) = draft_of(self.at).filter(|_| !is_covered) else {
             return;
         };
         let speech = self.speech(cx);
@@ -106,7 +106,7 @@ impl Shell {
     }
 
     fn write_down(&mut self, said: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let is_here = |talk: &&mut Talk, at| draft_key(at).as_ref() == Some(&talk.draft);
+        let is_here = |talk: &&mut Talk, at| draft_of(at).as_ref() == Some(&talk.draft);
         let at = self.at;
         let Some(talk) = &mut self.talk else { return };
         if is_here(&talk, at) {
@@ -123,14 +123,10 @@ impl Shell {
             return self.composer_changed(cx);
         }
         self.hub.update(cx, |hub, cx| {
-            hub.remember(cx, |prefs| {
-                let typed = prefs.drafts.remove(&talk.draft).unwrap_or_default();
-                let edit = talk.written.write(said, &typed, typed.len());
-                let text = edit.apply(&typed);
-                if !text.trim().is_empty() {
-                    prefs.drafts.insert(talk.draft.clone(), text);
-                }
-            });
+            let typed = hub.drafts().text(&talk.draft);
+            let edit = talk.written.write(said, typed, typed.len());
+            let text = edit.apply(typed);
+            hub.types(&talk.draft, &text, cx);
         });
     }
 
@@ -147,7 +143,7 @@ impl Shell {
 
     pub fn talks_here(&self) -> Option<&'static str> {
         let talk = self.talk.as_ref()?;
-        let is_here = draft_key(self.at).as_ref() == Some(&talk.draft);
+        let is_here = draft_of(self.at).as_ref() == Some(&talk.draft);
         is_here.then_some(match talk.is_over {
             false => "Listening",
             true => "Writing it down",

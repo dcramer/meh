@@ -1,6 +1,7 @@
 use super::its_view::DrawnBy;
 use crate::shell::{At, Shell};
 use gpui_kit::{component::input::InputState, *};
+use meh_client::drafts::Posted;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -34,6 +35,7 @@ impl Shell {
     pub(super) fn acts(
         &mut self,
         action: Value,
+        said: Option<Posted>,
         clicked: &Clicked,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -43,7 +45,7 @@ impl Shell {
             at if at.draws_in_an_account() => {
                 self.act_in_its_settings(&action, clicked.as_ref(), window, cx)
             }
-            _ => self.run_tool(action, window, cx),
+            _ => self.run_tool(action, said, window, cx),
         }
     }
 

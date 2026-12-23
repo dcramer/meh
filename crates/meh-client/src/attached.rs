@@ -1,37 +1,22 @@
 use crate::{blocks::decode, words};
 use base64::prelude::*;
 use meh_proto::content::{Block, Data};
-use serde::{Deserialize, Serialize};
 
 const MOST_BYTES: u64 = 20 * 1024 * 1024;
 const LONGEST_NAME: usize = 40;
+pub const PASTED: &str = "pasted.txt";
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct File {
-    pub name: String,
-    pub data: String,
-}
-
-impl File {
-    pub fn of(block: &Block) -> Option<Self> {
-        let data = match block {
-            Block::Image { data, .. } | Block::Resource { data, .. } => data,
-            _ => return None,
-        };
-        let data = match data {
-            Data::Base64(data) => data.clone(),
-            Data::Text(text) => BASE64_STANDARD.encode(text),
-            Data::Blob { .. } => return None,
-        };
-        let name = name(block);
-        Some(Self { name, data })
-    }
-
-    pub fn block(&self) -> Result<Block, String> {
-        let bytes = decode(&self.data).ok_or_else(|| failed(&self.name, "it didn't arrive"))?;
-        fits(&self.name, bytes.len() as u64)?;
-        Ok(block(&self.name, bytes))
-    }
+pub fn bytes(block: &Block) -> Option<(String, Vec<u8>)> {
+    let data = match block {
+        Block::Image { data, .. } | Block::Resource { data, .. } => data,
+        _ => return None,
+    };
+    let bytes = match data {
+        Data::Base64(data) => decode(data)?,
+        Data::Text(text) => text.clone().into_bytes(),
+        Data::Blob { .. } => return None,
+    };
+    Some((name(block), bytes))
 }
 
 pub fn failed(name: &str, why: &str) -> String {
@@ -56,17 +41,24 @@ pub fn name(block: &Block) -> String {
     }
 }
 
-pub fn block(name: &str, bytes: Vec<u8>) -> Block {
+fn ending(name: &str) -> String {
     let ending = name.rsplit_once('.').map_or("", |(_, ending)| ending);
-    let ending = ending.to_lowercase();
-    let image = match &*ending {
+    ending.to_lowercase()
+}
+
+pub fn picture(name: &str) -> Option<&'static str> {
+    match &*ending(name) {
         "png" => Some("image/png"),
         "jpg" | "jpeg" => Some("image/jpeg"),
         "webp" => Some("image/webp"),
         "gif" => Some("image/gif"),
         _ => None,
-    };
-    if let Some(mime) = image {
+    }
+}
+
+pub fn block(name: &str, bytes: Vec<u8>) -> Block {
+    let ending = ending(name);
+    if let Some(mime) = picture(name) {
         return Block::Image {
             mime: mime.into(),
             data: Data::Base64(BASE64_STANDARD.encode(bytes)),
@@ -127,11 +119,9 @@ mod tests {
             ("report.pdf", b"%PDF\xff"),
             ("clip.mp4", b"\x00\x00\x00\x18ftyp\xff"),
         ];
-        for (name, bytes) in files {
-            let block = block(name, bytes.to_vec());
-            let file = File::of(&block).unwrap();
-            assert_eq!(file.name, name);
-            assert_eq!(file.block(), Ok(block));
+        for (name, its) in files {
+            let block = block(name, its.to_vec());
+            assert_eq!(bytes(&block), Some((name.to_owned(), its.to_vec())));
         }
         let video = block("clip.mov", b"\x00\x00\x00\x14ftyp\xff".to_vec());
         assert!(matches!(video, Block::Resource { mime, .. } if mime == "video/quicktime"));
@@ -141,8 +131,8 @@ mod tests {
     fn what_someone_pointed_at_is_attached_as_words_whatever_its_called() {
         let block = pointed("logo/dark.png\nThe <img> in the header").unwrap();
         assert_eq!(name(&block), "logo dark png");
-        let file = File::of(&block).unwrap();
-        assert_eq!(file.block(), Ok(block.clone()));
+        let its = b"The <img> in the header".to_vec();
+        assert_eq!(bytes(&block), Some(("logo dark png".into(), its)));
         assert!(matches!(
             block,
             Block::Resource { mime, data: Data::Text(text), .. }

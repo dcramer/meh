@@ -24,12 +24,7 @@ final class ComposerTests: XCTestCase {
     func testAPictureGoesWithAMessage() {
         let phone = Phone(paired: true)
         phone.openThread("Explain what calc does")
-        phone.tap("Attach files")
-        phone.see(phone.app.buttons["Photos"], "where to attach from").tap()
-        let photo = phone.app.images.matching(NSPredicate(format: "label BEGINSWITH 'Photo'")).firstMatch
-        phone.see(photo, "a photo to pick").tap()
-        phone.see(phone.app.buttons["Add"], "the button that adds it").tap()
-        phone.see(phone.named("Remove photo.jpg"), "the photo in the composer")
+        attachAPhoto(in: phone)
         phone.shoot("picture-attached")
         phone.tap("Send")
         phone.gone(phone.named("Remove photo.jpg"), "the photo in the composer")
@@ -99,6 +94,15 @@ final class ComposerTests: XCTestCase {
         }
     }
 
+    private func attachAPhoto(in phone: Phone) {
+        phone.tap("Attach files")
+        phone.see(phone.app.buttons["Photos"], "where to attach from").tap()
+        let photo = phone.app.images.matching(NSPredicate(format: "label BEGINSWITH 'Photo'")).firstMatch
+        phone.see(photo, "a photo to pick").tap()
+        phone.see(phone.app.buttons["Add"], "the button that adds it").tap()
+        phone.see(phone.named("Remove photo.jpg"), "the photo in the composer")
+    }
+
     private func copyAPicture() {
         let size = CGSize(width: 60, height: 60)
         UIPasteboard.general.image = UIGraphicsImageRenderer(size: size).image { drawn in
@@ -136,8 +140,28 @@ final class ComposerTests: XCTestCase {
         phone.openThread("Explain what calc does")
         XCTAssertEqual(phone.named("Message").value as? String, "Half a thought", "the draft survives a kill")
         phone.shoot("draft-after-kill")
-        phone.named("Message").tap()
-        phone.named("Message").typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "Half a thought".count))
-        sleep(1)
+        phone.named("Message").tap(withNumberOfTaps: 3, numberOfTouches: 1)
+        phone.named("Message").typeText(XCUIKeyboardKey.delete.rawValue)
+        let cleared = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value ENDSWITH 'Claude'"), object: phone.named("Message"))
+        XCTAssertEqual(XCTWaiter.wait(for: [cleared], timeout: 10), .completed, "only the prompt is in the composer")
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(phone.app.wait(for: .runningBackground, timeout: 10), "the app is left, which saves the empty draft")
+    }
+
+    func testAPictureYouAttachedSurvivesTheAppBeingKilled() {
+        let phone = Phone(paired: true)
+        phone.tap("New thread")
+        attachAPhoto(in: phone)
+        phone.shoot("picture-before-kill")
+        phone.app.terminate()
+        phone.app.launch()
+        phone.tap("New thread")
+        phone.see(phone.named("Remove photo.jpg"), "the photo, after the app came back")
+        phone.shoot("picture-after-kill")
+        phone.tap("Send")
+        phone.gone(phone.named("Remove photo.jpg"), "the photo in the composer")
+        phone.see(phone.app.webViews.images.firstMatch, "the photo in the thread it started")
+        phone.shoot("picture-sent-after-kill")
     }
 }

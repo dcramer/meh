@@ -79,6 +79,8 @@ struct Canvas {
     scene: Rc<Scene>,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     reply: Option<Entity<InputState>>,
+    replies_to: Option<ThreadId>,
+    shown: String,
     sent: Option<(ThreadId, String)>,
     focus: FocusHandle,
 }
@@ -96,6 +98,8 @@ impl Canvas {
             scene: Rc::default(),
             bounds: Rc::default(),
             reply: None,
+            replies_to: None,
+            shown: String::new(),
             sent: None,
             focus: cx.focus_handle(),
         }

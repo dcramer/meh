@@ -2,7 +2,7 @@ use super::surface::Clicked;
 use crate::{
     names,
     over::then,
-    shell::Shell,
+    shell::{At, Shell},
     ui::{self, Weight},
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -10,7 +10,11 @@ use gpui_kit::{
     component::input::{InputEvent, InputState},
     *,
 };
-use meh_proto::ui::{Asks, Button, Does};
+use meh_client::drafts::Of;
+use meh_proto::{
+    id::ThreadId,
+    ui::{Asks, Button, Does},
+};
 use serde_json::{Value, json};
 use std::rc::Rc;
 
@@ -95,6 +99,16 @@ impl Typed {
         })
     }
 
+    fn draft_in(&self, thread: Option<ThreadId>, panel: Option<String>) -> Option<Of> {
+        let (Sends::ItsText(action), Some(panel)) = (&self.sends, panel) else {
+            return None;
+        };
+        Some(Of::Field {
+            thread: thread?,
+            on: format!("{panel} {} {action}", self.label),
+        })
+    }
+
     fn key(&self, place: &str, clicked: &Clicked) -> String {
         let action = self.sends.action();
         let Self { label, initial, .. } = self;
@@ -114,6 +128,7 @@ impl Shell {
         let clicked = self.view_now();
         let place = format!("typed-{key}/");
         let its = typed.key(&place, &clicked);
+        let draft = self.draft_of_typed(&typed);
         let field = match self.inputs_in_view().get(&its) {
             Some(field) => field.clone(),
             None => {
@@ -125,15 +140,25 @@ impl Shell {
                 };
                 let field = cx.new(|cx| state(window, cx));
                 let (its, typed, clicked) = (its.clone(), typed.clone(), clicked.clone());
-                cx.subscribe_in(&field, window, move |shell, _, event, window, cx| {
+                let drawn = draft.clone();
+                cx.subscribe_in(&field, window, move |shell, field, event, window, cx| {
                     if matches!(event, InputEvent::PressEnter { .. }) {
                         shell.send_typed(&its, &typed, &clicked, window, cx);
+                    }
+                    if let Some(draft) = drawn
+                        .as_ref()
+                        .filter(|_| matches!(event, InputEvent::Change))
+                    {
+                        shell.hub_types(draft, field, cx);
                     }
                 })
                 .detach();
                 field
             }
         };
+        if let Some(draft) = &draft {
+            self.shows_draft(draft, &field, window, cx);
+        }
         let fields = self.inputs_in_view();
         fields.retain(|key, _| !key.starts_with(&place));
         fields.insert(its.clone(), field.clone());
@@ -166,6 +191,35 @@ impl Shell {
             .child(send)
     }
 
+    fn draft_of_typed(&self, typed: &Typed) -> Option<Of> {
+        let is_a_panel = matches!(self.at, At::Thread(_));
+        let thread = self.side.thread.filter(|_| is_a_panel);
+        typed.draft_in(thread, self.side.tool())
+    }
+
+    fn hub_types(&self, of: &Of, field: &Entity<InputState>, cx: &mut Context<Self>) {
+        let field = field.read(cx);
+        if !field.is_composing() {
+            let text = field.value();
+            self.hub.update(cx, |hub, cx| hub.types(of, &text, cx));
+        }
+    }
+
+    fn shows_draft(
+        &self,
+        of: &Of,
+        field: &Entity<InputState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = self.hub.read(cx).drafts().text(of).to_owned();
+        field.update(cx, |field, cx| {
+            if !field.is_composing() && *field.value() != *text {
+                field.set_value(text, window, cx);
+            }
+        });
+    }
+
     fn send_typed(
         &mut self,
         its: &str,
@@ -178,19 +232,23 @@ impl Shell {
         let Some(field) = field.filter(|_| !self.waits_in_view()) else {
             return;
         };
-        let action = match typed.sends.takes(&field.read(cx).value()) {
+        let text = field.read(cx).value();
+        let draft = self.draft_of_typed(typed);
+        let drafts = self.hub.read(cx).drafts();
+        let said = draft.as_ref().and_then(|of| drafts.says(of, &text));
+        let action = match typed.sends.takes(&text) {
             Ok(action) => action,
             Err(why) if why.is_empty() => return,
             Err(why) => return self.cant(format!("{} {why}.", typed.label), cx),
         };
         let (initial, clicked) = (typed.initial.clone(), clicked.clone());
         let sends = move |shell: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-            if !shell.at.draws_in_an_account() {
+            if draft.is_none() && !shell.at.draws_in_an_account() {
                 field.update(cx, |field, cx| {
                     field.set_value(initial.clone(), window, cx);
                 });
             }
-            shell.acts(action.clone(), &clicked, window, cx);
+            shell.acts(action.clone(), said.clone(), &clicked, window, cx);
         };
         self.once_sure(typed.confirm.as_deref(), &typed.button, sends, window, cx);
     }
@@ -206,7 +264,7 @@ impl Shell {
     ) {
         let clicked = clicked.clone();
         let acts = move |shell: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-            shell.acts(action.clone(), &clicked, window, cx);
+            shell.acts(action.clone(), None, &clicked, window, cx);
         };
         self.once_sure(confirm, button, acts, window, cx);
     }

@@ -391,7 +391,8 @@ final class Gateway {
     var trouble: String?
     var answered: Set<String> = []
     var drafts: [String: String] = [:]
-    var attached: [String: [Attached]] = [:]
+    private(set) var attached: [String: [Attached]] = [:]
+    private var arriving: [String: Int] = [:]
     var dragged = 0
     var touched = 0
     var invited: String?
@@ -422,6 +423,7 @@ final class Gateway {
     @ObservationIgnored private var watched: UInt64 = 0
     @ObservationIgnored private var unsaved: [String: String] = [:]
     @ObservationIgnored private var saving: Task<Void, Never>?
+    @ObservationIgnored private var draftsSet = 0
     @ObservationIgnored private let network = NWPathMonitor()
     @ObservationIgnored private var lastPathKey: String?
 
@@ -547,6 +549,7 @@ final class Gateway {
     func enterDemo(scenario: String = "typical", instant: Bool = false) {
         switch standing {
         case .starting, .unpaired, .removed:
+            keepDrafts()
             tell(["ask": "mock", "scenario": scenario, "instant": instant])
         default:
             trouble = "This \(Platform.device) is paired with \(gatewayName ?? "a gateway") already. Unpair it in Settings first."
@@ -603,7 +606,7 @@ final class Gateway {
         touched += 1
         drafts[key] = text
         unsaved[key] = text
-        saving?.cancel()
+        guard saving == nil else { return }
         saving = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(400))
             guard !Task.isCancelled else { return }
@@ -615,10 +618,36 @@ final class Gateway {
         type(Words.below(words, drafts[key] ?? ""), in: key)
     }
 
-    func went(_ files: [Attached], from key: String) {
-        let gone = Set(files.map(\.id))
-        attached[key]?.removeAll { gone.contains($0.id) }
+    func send(_ what: [String: Any], from key: String) async throws -> Data {
+        guard !isArriving(key) else { throw StillAttaching() }
+        keepDrafts()
+        var what = what
+        what["text"] = drafts[key, default: ""]
+        what["files"] = attached[key, default: []].map(\.id)
+        return try await ask(what)
     }
+
+    func attach(_ file: Brought, to key: String, of set: Int) async throws {
+        do {
+            _ = try await ask(["ask": "attach", "key": key, "name": file.name, "path": file.at.path, "set": set])
+        } catch {
+            try? FileManager.default.removeItem(at: file.at)
+            throw error
+        }
+    }
+
+    func detach(_ file: Attached, from key: String) {
+        attached[key]?.removeAll { $0.id == file.id }
+        tell(["ask": "detach", "key": key, "file": file.id])
+    }
+
+    func arrives(in key: String, _ brings: (_ set: Int) async throws -> Void) async rethrows {
+        arriving[key, default: 0] += 1
+        defer { arriving[key, default: 1] -= 1 }
+        try await brings(draftsSet)
+    }
+
+    private func isArriving(_ key: String) -> Bool { arriving[key, default: 0] > 0 }
 
     func isEmpty(_ key: String) -> Bool {
         attached[key, default: []].isEmpty
@@ -626,14 +655,14 @@ final class Gateway {
     }
 
     func canSend(_ key: String) -> Bool {
-        speech.talks(in: key) ? speech.talk?.sends == nil : !isEmpty(key)
+        speech.talks(in: key) ? speech.talk?.sends == nil : !isEmpty(key) && !isArriving(key)
     }
 
     func keepDrafts() {
         saving?.cancel()
         saving = nil
         for (key, text) in unsaved {
-            send(["ask": "draft", "key": key, "text": text])
+            send(["ask": "draft", "key": key, "text": text, "set": draftsSet])
         }
         unsaved = [:]
     }
@@ -746,18 +775,18 @@ final class Gateway {
                     choices: said["choices"] as? [String] ?? []
                 ))
         case "drafts":
-            drafts = (said["drafts"] as? [String: String] ?? [:]).merging(unsaved) { _, typed in typed }
+            saving?.cancel()
+            (saving, unsaved) = (nil, [:])
+            draftsSet = (said["set"] as? NSNumber)?.intValue ?? 0
+            drafts = said["drafts"] as? [String: String] ?? [:]
+            attached = (said["attached"] as? [String: Any] ?? [:]).mapValues(Attached.all)
         case "put_back":
             changeDraft(said) { words, typed in Words.above(words, typed) }
         case "take":
             changeDraft(said) { words, typed in Words.without(words, typed) }
         case "attached":
-            guard let key = said["key"] as? String, let files = said["attached"] as? [[String: String]] else { return }
-            let back = files.compactMap { file -> Attached? in
-                guard let name = file["name"], let data = file["data"].flatMap({ Data(base64Encoded: $0) }) else { return nil }
-                return .file(data, name: name)
-            }
-            attached[key] = back + attached[key, default: []]
+            guard let key = said["key"] as? String else { return }
+            attached[key] = Attached.all(said["attached"])
         case "trouble":
             trouble = said["text"] as? String
         case "skills": skillsHeard += 1
@@ -801,7 +830,6 @@ final class Gateway {
             isSynced = false
             sections = []
             threads = [:]
-            attached = [:]
             start = nil
             models = [:]
             news = nil

@@ -10,7 +10,6 @@ use crate::{
     shell::{At, Shell},
     ui::{self, Ring as _, Weight, sentence, shortcut},
 };
-use base64::prelude::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     component::input::{InputEvent, Textarea, TextareaState},
@@ -19,9 +18,9 @@ use gpui_kit::{
 use meh_client::{
     agents::turning_on,
     attached,
-    blocks::decode,
     column::Column,
     compose::{self, Start},
+    drafts::{Attached, Of, Origin, Written},
     limits,
     outbox::is_starting,
     pleasantries::{Moment, say},
@@ -33,31 +32,30 @@ use meh_link::{
     shared::Where,
 };
 use meh_proto::{
-    content::{Block, Data},
+    content::Block,
     event::ModelChoice,
     extension::Notes,
-    id::{DeviceId, ProfileId, ProjectId, QuestionId, ThreadId},
+    id::{DeviceId, FileId, ProfileId, ProjectId, QuestionId, ThreadId},
     thread::Needs,
 };
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
 const LONG_PASTE: usize = 2_000;
 const MOST_ROWS: usize = 14;
 
 #[derive(Clone)]
-pub struct Attached {
-    name: String,
-    block: Block,
-    picture: Option<std::sync::Arc<Image>>,
+struct Card {
+    label: String,
+    picture: Option<Arc<Image>>,
 }
 
 pub struct Composer {
     pub field: Entity<TextareaState>,
     placeholder: String,
-    attached: Vec<Attached>,
+    cards: BTreeMap<FileId, Option<Card>>,
+    shown: String,
     start: Start,
     untouched: Option<String>,
-    put_away: BTreeMap<String, Vec<Attached>>,
     skills: skills::Skills,
 }
 
@@ -109,10 +107,10 @@ impl Composer {
         Self {
             field,
             placeholder: String::new(),
-            attached: vec![],
+            cards: BTreeMap::new(),
+            shown: String::new(),
             start: Start::default(),
             untouched: None,
-            put_away: BTreeMap::new(),
             skills: skills::Skills::default(),
         }
     }
@@ -126,48 +124,62 @@ impl Composer {
     }
 }
 
-pub fn draft_key(at: At) -> Option<String> {
+pub fn draft_of(at: At) -> Option<Of> {
     match at {
-        At::Thread(thread) => Some(thread.to_string()),
-        At::New(_) => Some(compose::NEW.to_owned()),
+        At::Thread(thread) => Some(Of::Thread(thread)),
+        At::New(_) => Some(Of::New),
         _ => None,
     }
 }
 
-fn blocks(files: &[Attached], text: &str) -> Vec<Block> {
-    attached::with_text(files.iter().map(|file| file.block.clone()), text)
+fn card(file: &Attached) -> Card {
+    let format = attached::picture(&file.name).and_then(ImageFormat::from_mime_type);
+    let is_read = format.is_some() || file.name == attached::PASTED;
+    let read = is_read.then(|| file.read().unwrap_or_default());
+    let read = read.unwrap_or_default();
+    let label = match &*file.name {
+        attached::PASTED => {
+            let lines = String::from_utf8_lossy(&read).lines().count();
+            format!("Pasted text, {}", words::count(lines as u64, "line"))
+        }
+        name => name.to_owned(),
+    };
+    Card {
+        label,
+        picture: format.map(|format| Arc::new(Image::from_bytes(format, read))),
+    }
 }
 
 impl Shell {
     pub fn composer_changed(&mut self, cx: &mut Context<Self>) {
-        let Some(key) = draft_key(self.at) else {
+        let field = self.composer.field.read(cx);
+        let Some(of) = draft_of(self.at).filter(|_| !field.is_composing()) else {
             return;
         };
-        let text = self.composer.field.read(cx).value().to_string();
+        let typed = field.value().to_string();
+        let draft = self.hub.read(cx).drafts().text(&of);
+        let text = compose::catches_up(draft, &self.composer.shown, &typed);
+        let is_behind = text != typed;
+        self.composer.shown = typed;
         if let Some(peek) = self.peek.as_ref().filter(|_| !text.is_empty()) {
             peek.update(cx, |peek, cx| peek.read_along(cx));
             self.tips.update(cx, |tips, cx| tips.stay(cx));
         }
         self.hub.update(cx, |hub, cx| {
-            hub.remember(cx, |prefs| {
-                if text.trim().is_empty() {
-                    prefs.drafts.remove(&key);
-                } else {
-                    prefs.drafts.insert(key, text);
-                }
-            });
+            hub.types(&of, &text, cx);
+            if is_behind {
+                cx.notify();
+            }
         });
         cx.notify();
     }
 
     pub fn fill_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.composer.attached.clear();
-        let Some(key) = draft_key(self.at) else {
+        let Some(of) = draft_of(self.at) else {
             return;
         };
-        self.composer.attached = self.composer.put_away.remove(&key).unwrap_or_default();
         let hub = self.hub.read(cx);
-        let draft = hub.prefs.drafts.get(&key).cloned().unwrap_or_default();
+        let draft = hub.drafts().text(&of).to_owned();
         if let At::New(project) = self.at {
             self.composer.start = project.map_or_else(Start::default, |project| {
                 Start::usual(&hub.index, project, hub.prefs.last_place.get(&project))
@@ -176,8 +188,46 @@ impl Shell {
         let fewest_rows = if matches!(self.at, At::New(_)) { 3 } else { 1 };
         self.composer.field.update(cx, |field, cx| {
             field.set_auto_grow(fewest_rows, MOST_ROWS, cx);
-            field.set_value(lists::content(draft), window, cx);
+            field.set_value(lists::content(draft.clone()), window, cx);
         });
+        self.composer.shown = draft;
+        self.follow_draft(window, cx);
+    }
+
+    pub fn follow_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(of) = draft_of(self.at) else { return };
+        let text = self.hub.read(cx).drafts().text(&of).to_owned();
+        if text != self.composer.shown && !self.composer.field.read(cx).is_composing() {
+            self.composer.shown.clone_from(&text);
+            self.turns_to(text, window, cx);
+            cx.notify();
+        }
+        let files = self.hub.read(cx).drafts().attached(&of).to_vec();
+        let cards = &mut self.composer.cards;
+        cards.retain(|id, _| files.iter().any(|file| file.id == *id));
+        for file in files {
+            if self.composer.cards.contains_key(&file.id) {
+                continue;
+            }
+            let id = file.id;
+            self.composer.cards.insert(id, None);
+            let drawn = cx.background_spawn(async move { card(&file) });
+            cx.spawn(async move |shell, cx| {
+                let drawn = drawn.await;
+                let _ = shell.update(cx, |shell, cx| {
+                    if let Some(card) = shell.composer.cards.get_mut(&id) {
+                        *card = Some(drawn);
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+    }
+
+    fn attached<'a>(&self, cx: &'a App) -> &'a [Attached] {
+        let of = draft_of(self.at);
+        of.map_or(&[], |of| self.hub.read(cx).drafts().attached(&of))
     }
 
     fn remember_project(&self, project: ProjectId, cx: &mut Context<Self>) {
@@ -340,8 +390,12 @@ impl Shell {
             return self.stop_talking(cx);
         }
         let text = self.composer.field.read(cx).value().trim().to_owned();
-        if text.is_empty() && self.composer.attached.is_empty() {
+        if text.is_empty() && self.attached(cx).is_empty() {
             return;
+        }
+        let of = draft_of(self.at);
+        if of.is_some_and(|of| self.hub.read(cx).is_arriving(&of)) {
+            return self.cant("Still attaching a file. Give it a second.", cx);
         }
         match self.at {
             At::Thread(thread) => self.reply(thread, text, window, cx),
@@ -362,7 +416,7 @@ impl Shell {
         let Some(listed) = hub.index.threads.get(&thread) else {
             return;
         };
-        let is_answer = listed.summary.question.is_some() && self.composer.attached.is_empty();
+        let is_answer = listed.summary.question.is_some() && self.attached(cx).is_empty();
         let waits_on_the_gateway = hub.index.starting.contains_key(&thread);
         if is_starting(listed) && !waits_on_the_gateway {
             let words = "This thread hasn't started yet. Give it a second.";
@@ -427,27 +481,32 @@ impl Shell {
         if self.link(cx).is_none() {
             return;
         }
-        let content = self.content(&text);
-        self.say_to(thread, content, cx);
+        let written = match self.written(&Of::Thread(thread), &text, cx) {
+            Ok(written) => written,
+            Err(why) => return self.cant(sentence(&why), cx),
+        };
+        self.say_to(thread, written, cx);
         self.remember_project(project, cx);
-        self.clear_composer(window, cx);
-        self.keep_now(cx);
+        self.composer.focus(window, cx);
+        self.follow_draft(window, cx);
     }
 
-    pub fn say_to(&self, thread: ThreadId, content: Vec<Block>, cx: &mut Context<Self>) {
+    fn written(&self, of: &Of, text: &str, cx: &App) -> Result<Written, String> {
+        let drafts = self.hub.read(cx).drafts();
+        let files: Vec<_> = drafts.attached(of).iter().map(|file| file.id).collect();
+        drafts.written(of, text, &files)
+    }
+
+    pub fn say_to(&self, thread: ThreadId, written: impl Into<Written>, cx: &mut Context<Self>) {
         self.page.update(cx, |page, cx| {
             page.with_board(cx, |conversation, board| {
-                conversation.write(board, thread, content);
+                conversation.write(board, thread, written);
             });
         });
     }
 
-    pub fn keep_now(&self, cx: &mut Context<Self>) {
-        self.hub.update(cx, |hub, cx| hub.save(cx));
-    }
-
     fn number_typed(&self, cx: &App) -> Option<usize> {
-        if !self.composer.attached.is_empty() {
+        if !self.attached(cx).is_empty() {
             return None;
         }
         let value = self.composer.field.read(cx).value();
@@ -500,6 +559,10 @@ impl Shell {
                 Err(_) => self.cant(sentence(&why.words), cx),
             };
         }
+        let Written { content, origin } = match self.written(&Of::New, &text, cx) {
+            Ok(written) => written,
+            Err(why) => return self.cant(sentence(&why), cx),
+        };
         let last = on.clone();
         let start = StartThread {
             id: ThreadId::made_at(meh_client::now_ms()),
@@ -507,7 +570,7 @@ impl Shell {
             project,
             profile,
             choice,
-            content: self.content(&text),
+            content,
             parent: None,
             sender: None,
             title: None,
@@ -521,8 +584,7 @@ impl Shell {
                 prefs.last_place.insert(project, last);
             });
         });
-        self.clear_composer(window, cx);
-        self.launch(start, window, cx);
+        self.launch(start, origin, window, cx);
     }
 
     pub fn start_like(
@@ -562,57 +624,26 @@ impl Shell {
             may_wait: false,
             habitat: Some(kind),
         };
-        self.launch(start, window, cx);
+        self.launch(start, None, window, cx);
     }
 
-    fn launch(&mut self, start: StartThread, window: &mut Window, cx: &mut Context<Self>) {
+    fn launch(
+        &mut self,
+        start: StartThread,
+        origin: Option<Origin>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.link(cx).is_none() {
             return;
         }
         let id = start.id;
         self.page.update(cx, |page, cx| {
             page.with_board(cx, |conversation, board| {
-                conversation.start(board, start);
+                conversation.start(board, start, origin);
             });
         });
         self.go(At::Thread(id), window, cx);
-        self.keep_now(cx);
-    }
-
-    fn content(&mut self, text: &str) -> Vec<Block> {
-        blocks(&std::mem::take(&mut self.composer.attached), text)
-    }
-
-    fn clear_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.composer.focus(window, cx);
-        self.composer
-            .field
-            .update(cx, |field, cx| field.set_value("", window, cx));
-        self.composer_changed(cx);
-    }
-
-    pub fn put_back(
-        &mut self,
-        at: At,
-        words: &str,
-        mut attached: Vec<Attached>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(key) = draft_key(at) else { return };
-        if draft_key(self.at).as_ref() == Some(&key) {
-            let text = compose::above(words, &self.composer.field.read(cx).value());
-            attached.append(&mut self.composer.attached);
-            self.composer.attached = attached;
-            self.change_above(text, window, cx);
-            return self.composer_changed(cx);
-        }
-        if !attached.is_empty() {
-            self.composer.put_away.insert(key.clone(), attached);
-        }
-        self.hub.update(cx, |hub, cx| {
-            hub.change_draft(key, |typed| compose::above(words, typed), cx);
-        });
     }
 
     pub fn begin_thread(
@@ -641,68 +672,46 @@ impl Shell {
         self.composer.focus(window, cx);
     }
 
-    fn change_above(&self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn turns_to(&self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         self.composer.field.update(cx, |field, cx| {
-            let (selected, before) = (field.selected_range(), field.value().len());
-            let now = text.len();
+            let (selected, before) = (field.selected_range(), field.value());
+            let added = match text.ends_with(&*before) {
+                true => text.len() - before.len(),
+                false => 0,
+            };
+            let start = text.floor_char_boundary(selected.start + added);
+            let end = text.floor_char_boundary(selected.end + added);
             field.set_value(lists::content(text), window, cx);
-            let moved = |at: usize| now.saturating_sub(before - at);
-            field.set_selected_range(moved(selected.start)..moved(selected.end), cx);
+            field.set_selected_range(start..end, cx);
         });
     }
 
-    pub fn take_words(&mut self, at: At, words: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(key) = draft_key(at) else { return };
-        if draft_key(self.at).as_ref() == Some(&key) {
-            let typed = self.composer.field.read(cx).value();
-            let left = compose::without(words, &typed);
-            if left != *typed {
-                self.change_above(left, window, cx);
-                self.composer_changed(cx);
-            }
-            return;
+    fn attach<R>(&self, reads: Vec<R>, cx: &mut Context<Self>)
+    where
+        R: FnOnce() -> Result<(String, Vec<u8>), String> + Send + 'static,
+    {
+        if let Some(of) = draft_of(self.at) {
+            self.hub.update(cx, |hub, cx| hub.attach(of, reads, cx));
         }
-        self.hub.update(cx, |hub, cx| {
-            hub.change_draft(key, |typed| compose::without(words, typed), cx);
-        });
     }
 
-    fn attach_files(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
-        cx.spawn_in(window, async move |shell, cx| {
-            for path in paths {
-                let read = cx.background_spawn(async move { read_file(&path) }).await;
-                let _ = shell.update(cx, |shell, cx| match read {
-                    Ok(attached) => {
-                        shell.composer.attached.push(attached);
-                        cx.notify();
-                    }
-                    Err(error) => shell.failed("Couldn't attach that", &error, cx),
-                });
-            }
-        })
-        .detach();
+    fn attach_files(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let reads = paths.into_iter().map(|path| move || read_file(&path));
+        self.attach(reads.collect(), cx);
     }
 
-    fn pasted(
-        &mut self,
-        item: &ClipboardItem,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    fn pasted(&mut self, item: &ClipboardItem, cx: &mut Context<Self>) -> bool {
         let mut taken = false;
         for entry in item.entries() {
             match entry {
                 ClipboardEntry::Image(image) => {
                     let name = format!("image.{}", image.format.extension());
-                    self.composer.attached.push(attach_image(
-                        name,
-                        image.format,
-                        image.bytes.clone(),
-                    ));
+                    let bytes = image.bytes.clone();
+                    self.attach(vec![move || Ok((name, bytes))], cx);
                     taken = true;
                 }
                 ClipboardEntry::ExternalPaths(paths) => {
-                    self.attach_files(paths.paths().to_vec(), window, cx);
+                    self.attach_files(paths.paths().to_vec(), cx);
                     taken = true;
                 }
                 ClipboardEntry::String(_) => {}
@@ -712,24 +721,20 @@ impl Shell {
             .text()
             .filter(|text| !taken && text.chars().nth(LONG_PASTE).is_some());
         if let Some(text) = text {
-            let lines = words::count(text.lines().count() as u64, "line");
-            self.composer.attached.push(Attached {
-                name: format!("Pasted text, {lines}"),
-                block: Block::Resource {
-                    uri: "file:///pasted.txt".into(),
-                    mime: "text/plain".into(),
-                    data: Data::Text(text),
-                },
-                picture: None,
-            });
+            self.attach(
+                vec![move || Ok((attached::PASTED.into(), text.into_bytes()))],
+                cx,
+            );
             taken = true;
         }
         cx.notify();
         taken
     }
 
-    pub fn attach_pointed(&mut self, it: Block, window: &mut Window, cx: &mut Context<Self>) {
-        self.composer.attached.push(attach(it));
+    pub fn attach_pointed(&mut self, it: &Block, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(read) = attached::bytes(it) {
+            self.attach(vec![|| Ok(read)], cx);
+        }
         self.composer.focus(window, cx);
         cx.notify();
     }
@@ -752,8 +757,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let name = format!("screen.{}", picture.format.extension());
-        let attached = attach_image(name, picture.format, picture.bytes.clone());
-        self.composer.attached.push(attached);
+        let bytes = picture.bytes.clone();
+        self.attach(vec![|| Ok((name, bytes))], cx);
         self.composer.focus(window, cx);
         cx.notify();
     }
@@ -768,9 +773,7 @@ impl Shell {
         let asked = cx.prompt_for_paths(options);
         cx.spawn_in(window, async move |shell, cx| {
             if let Ok(Ok(Some(paths))) = asked.await {
-                let _ = shell.update_in(cx, |shell, window, cx| {
-                    shell.attach_files(paths, window, cx)
-                });
+                let _ = shell.update(cx, |shell, cx| shell.attach_files(paths, cx));
             }
         })
         .detach();
@@ -789,7 +792,7 @@ impl Shell {
     }
 
     fn is_composer_empty(&self, cx: &App) -> bool {
-        self.composer.field.read(cx).value().trim().is_empty() && self.composer.attached.is_empty()
+        self.composer.field.read(cx).value().trim().is_empty() && self.attached(cx).is_empty()
     }
 
     pub fn stoppable_by_key(&self, window: &Window, cx: &App) -> Option<ThreadId> {
@@ -871,9 +874,9 @@ impl Shell {
             .bordered(false)
             .aria_label("Message")
             .token(lists::render)
-            .on_paste(move |item, window, cx| {
+            .on_paste(move |item, _, cx| {
                 shell
-                    .update(cx, |shell, cx| shell.pasted(item, window, cx))
+                    .update(cx, |shell, cx| shell.pasted(item, cx))
                     .unwrap_or(false)
             });
         let now = meh_client::now_ms();
@@ -968,7 +971,7 @@ impl Shell {
             let _ = shell.update(cx, |shell, cx| {
                 let field = shell.composer.field.clone();
                 field.update(cx, |field, cx| point_at(field, at, window, cx));
-                if !shell.pasted(&selected, window, cx) {
+                if !shell.pasted(&selected, cx) {
                     field.update(cx, |field, cx| insert(field, &selected, window, cx));
                 }
             });
@@ -1040,8 +1043,8 @@ impl Shell {
             .child(self.holes.record())
             .child(self.spots.record_borderless("composer".into()))
             .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(look.raise_3))
-            .on_drop(cx.listener(|shell, paths: &ExternalPaths, window, cx| {
-                shell.attach_files(paths.paths().to_vec(), window, cx);
+            .on_drop(cx.listener(|shell, paths: &ExternalPaths, _, cx| {
+                shell.attach_files(paths.paths().to_vec(), cx);
             }));
         let notice = notice.map(|words| {
             div()
@@ -1138,23 +1141,29 @@ impl Shell {
     }
 
     fn render_attached(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.composer.attached.is_empty() {
+        let of = draft_of(self.at)?;
+        let files = self.attached(cx).to_vec();
+        if files.is_empty() {
             return None;
         }
         let look = look(cx);
-        let cards = self
-            .composer
-            .attached
-            .iter()
-            .enumerate()
-            .map(|(at, attached)| {
-                let picture = attached.picture.clone().map(|picture| {
-                    img(picture)
-                        .size(px(34.))
-                        .rounded(px(5.))
-                        .object_fit(ObjectFit::Cover)
-                        .into_any_element()
-                });
+        let cards =
+            files.into_iter().enumerate().map(|(at, file)| {
+                let card = self.composer.cards.get(&file.id).cloned().flatten();
+                let (id, of) = (file.id, of.clone());
+                let picture = card.as_ref().and_then(|card| card.picture.clone());
+                let picture = match picture {
+                    Some(picture) => Some(
+                        img(picture)
+                            .size(px(34.))
+                            .rounded(px(5.))
+                            .object_fit(ObjectFit::Cover)
+                            .into_any_element(),
+                    ),
+                    None => attached::picture(&file.name)
+                        .map(|_| div().size(px(34.)).into_any_element()),
+                };
+                let label = card.map_or(file.name, |card| card.label);
                 div()
                     .flex()
                     .items_center()
@@ -1167,18 +1176,12 @@ impl Shell {
                     .child(picture.unwrap_or_else(|| {
                         ui::icon("file").text_color(look.quiet).into_any_element()
                     }))
-                    .child(
-                        div()
-                            .max_w(px(180.))
-                            .truncate()
-                            .child(attached.name.clone()),
-                    )
+                    .child(div().max_w(px(180.)).truncate().child(label))
                     .child(
                         ui::icon_button(("detach", at), "x", "Remove", &self.holes, cx)
                             .size(px(22.))
                             .on_click(cx.listener(move |shell, _, _, cx| {
-                                shell.composer.attached.remove(at);
-                                cx.notify();
+                                shell.hub.update(cx, |hub, cx| hub.detaches(&of, id, cx));
                             })),
                     )
             });
@@ -1194,40 +1197,7 @@ impl Shell {
     }
 }
 
-pub fn attach(block: Block) -> Attached {
-    let name = attached::name(&block);
-    let picture = match &block {
-        Block::Image {
-            mime,
-            data: Data::Base64(text),
-            ..
-        } => ImageFormat::from_mime_type(mime).zip(decode(text)),
-        _ => None,
-    };
-    let picture = picture.map(|(format, bytes)| Image::from_bytes(format, bytes));
-    Attached {
-        name,
-        block,
-        picture: picture.map(std::sync::Arc::new),
-    }
-}
-
-fn attach_image(name: String, format: ImageFormat, bytes: Vec<u8>) -> Attached {
-    let data = Data::Base64(BASE64_STANDARD.encode(&bytes));
-    let block = Block::Image {
-        mime: format.mime_type().into(),
-        data,
-        name: Some(name.clone()),
-        size: None,
-    };
-    Attached {
-        name,
-        block,
-        picture: Some(std::sync::Arc::new(Image::from_bytes(format, bytes))),
-    }
-}
-
-fn read_file(path: &std::path::Path) -> Result<Attached, String> {
+fn read_file(path: &std::path::Path) -> Result<(String, Vec<u8>), String> {
     let name = path
         .file_name()
         .unwrap_or_default()
@@ -1240,5 +1210,5 @@ fn read_file(path: &std::path::Path) -> Result<Attached, String> {
     }
     attached::fits(&name, about.len())?;
     let bytes = std::fs::read(path).map_err(|error| failed(&error))?;
-    Ok(attach(attached::block(&name, bytes)))
+    Ok((name, bytes))
 }

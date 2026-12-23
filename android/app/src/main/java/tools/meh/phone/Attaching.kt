@@ -6,8 +6,6 @@ import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.provider.OpenableColumns
-import android.util.Base64
-import android.util.Base64OutputStream
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
@@ -28,13 +26,11 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import java.io.ByteArrayOutputStream
-import java.nio.ByteBuffer
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 
 private const val mostBytes = 20 * 1024 * 1024
 
@@ -51,7 +47,9 @@ private fun small(source: ImageDecoder.Source, side: Int): Bitmap {
     }
 }
 
-private fun ContentResolver.attachment(uri: Uri, media: Boolean): JSONObject {
+private data class Brought(val name: String, val file: File)
+
+private fun ContentResolver.attachment(uri: Uri, media: Boolean, cache: File): Brought {
     require(uri.scheme == ContentResolver.SCHEME_CONTENT)
     val mime = getType(uri).orEmpty()
     val isVideo = mime.startsWith("video/")
@@ -70,39 +68,48 @@ private fun ContentResolver.attachment(uri: Uri, media: Boolean): JSONObject {
         jpeg -> name.substringBeforeLast('.') + ".jpg"
         else -> name
     }
-    val output = ByteArrayOutputStream()
-    Base64OutputStream(output, Base64.NO_WRAP).use { encoded ->
-        if (jpeg) {
-            val photo = small(ImageDecoder.createSource(this, uri), 2048)
-            check(photo.compress(Bitmap.CompressFormat.JPEG, 85, encoded))
-        } else {
-            checkNotNull(openInputStream(uri)).use { input ->
-                var size = 0
-                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read < 0) break
-                    size += read
-                    if (size > mostBytes) error("Couldn't attach $title. The limit is 20 MB.")
-                    encoded.write(buffer, 0, read)
+    val file = File.createTempFile("attached-", null, cache)
+    try {
+        file.outputStream().use { output ->
+            if (jpeg) {
+                val photo = small(ImageDecoder.createSource(this, uri), 2048)
+                check(photo.compress(Bitmap.CompressFormat.JPEG, 85, output))
+            } else {
+                checkNotNull(openInputStream(uri)).use { input ->
+                    var size = 0
+                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        size += read
+                        if (size > mostBytes) error("Couldn't attach $title. The limit is 20 MB.")
+                        output.write(buffer, 0, read)
+                    }
                 }
             }
         }
+    } catch (error: Exception) {
+        file.delete()
+        throw error
     }
-    return json("name" to title, "data" to output.toString("US-ASCII"))
+    return Brought(title, file)
 }
 
 private fun Gateway.attach(draft: String, uris: List<Uri>, pictures: Boolean) {
     scope.launch {
         try {
-            val files = withContext(Dispatchers.IO) {
-                uris.map { context.contentResolver.attachment(it, pictures) }
+            arrives(draft) { set ->
+                for (uri in uris) {
+                    val brought = withContext(Dispatchers.IO) {
+                        context.contentResolver.attachment(uri, pictures, context.cacheDir)
+                    }
+                    attach(draft, brought.name, brought.file, set)
+                }
             }
-            attached[draft] = attached[draft].orEmpty() + files
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            trouble = error.message?.takeIf { it.startsWith("Couldn't attach") } ?: "Couldn't read that file."
+            trouble = error.message?.takeIf { it.startsWith("Couldn't") } ?: "Couldn't read that file."
         }
     }
 }
@@ -147,14 +154,12 @@ fun AttachedRow(gateway: Gateway, draft: String) {
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         files.forEach { file ->
-            key(file) {
+            key(file.str("id")) {
                 val name = file.str("name")
-                val picture by produceState<Bitmap?>(null, file) {
+                val path = file.str("path")
+                val picture by produceState<Bitmap?>(null, path) {
                     value = withContext(Dispatchers.IO) {
-                        runCatching {
-                            val bytes = ByteBuffer.wrap(Base64.decode(file.str("data"), Base64.DEFAULT))
-                            small(ImageDecoder.createSource(bytes), 120)
-                        }.getOrNull()
+                        runCatching { small(ImageDecoder.createSource(File(path)), 120) }.getOrNull()
                     }
                 }
                 Row(
@@ -177,7 +182,7 @@ fun AttachedRow(gateway: Gateway, draft: String) {
                         maxLines = 1, overflow = TextOverflow.MiddleEllipsis
                     )
                     IconButton("x", "Remove $name") {
-                        gateway.attached[draft] = gateway.attached[draft].orEmpty() - file
+                        gateway.detach(draft, file)
                     }
                 }
             }

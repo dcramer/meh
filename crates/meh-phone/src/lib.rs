@@ -1,5 +1,4 @@
 mod devices;
-mod drafts;
 mod folded;
 mod keys;
 mod load;
@@ -7,6 +6,7 @@ mod lock;
 mod menu;
 mod models;
 mod naming;
+mod older_drafts;
 mod panel;
 mod phone;
 mod profiles;

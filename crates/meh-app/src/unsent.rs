@@ -1,18 +1,10 @@
-use crate::{
-    composer::attach,
-    shell::{At, Shell},
-};
+use crate::shell::{At, Shell};
 use gpui_kit::*;
 use meh_client::{
     answers::Answer,
-    board::{Changed, Problem},
-    compose::Start,
-    outbox::{To, Unsent},
+    board::{Changed, Problem, TakenBack},
 };
-use meh_proto::{
-    content::Block,
-    id::{ProjectId, ThreadId},
-};
+use meh_proto::id::{MessageId, ProjectId, ThreadId};
 
 impl Shell {
     pub fn see_if_it_started(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -52,10 +44,6 @@ impl Shell {
         if !self.is_mine(answer, window, cx) {
             return;
         }
-        if let Some(words) = answer.typed.clone() {
-            self.put_back(At::Thread(answer.thread), &words, vec![], window, cx);
-            self.keep_now(cx);
-        }
         self.show_problem(problem, cx);
     }
 
@@ -69,27 +57,23 @@ impl Shell {
         match changed {
             Changed::Stays => {}
             Changed::NeverStarted(project) => self.leave_unstarted(thread, *project, window, cx),
-            Changed::GoesBack(unsent) => self.change_start(unsent, window, cx),
+            Changed::GoesBack(message) => self.change_start(*message, window, cx),
         }
     }
 
-    fn change_start(&mut self, unsent: &Unsent, window: &mut Window, cx: &mut Context<Self>) {
-        let (To::NewThread(start), Some(again)) = (&unsent.to, Start::again(unsent)) else {
+    fn change_start(&mut self, message: MessageId, window: &mut Window, cx: &mut Context<Self>) {
+        let back = self.hub.update(cx, |hub, cx| hub.takes_back(message, cx));
+        let Some(TakenBack {
+            thread,
+            project,
+            start,
+            ..
+        }) = back
+        else {
             return;
         };
-        let (mut text, mut attached) = (vec![], vec![]);
-        for block in unsent.content.clone() {
-            match block {
-                Block::Text { text: its } => text.push(its),
-                block => attached.push(attach(block)),
-            }
-        }
-        self.leave_unstarted(unsent.thread(), start.project, window, cx);
-        self.start_with(|start| *start = again, window, cx);
-        let at = At::New(Some(start.project));
-        self.put_back(at, &text.join("\n\n"), attached, window, cx);
-        self.keep_now(cx);
-        self.hub.update(cx, |hub, cx| hub.went_back(unsent.id, cx));
+        self.leave_unstarted(thread, project, window, cx);
+        self.start_with(|its| *its = start, window, cx);
     }
 
     fn leave_unstarted(

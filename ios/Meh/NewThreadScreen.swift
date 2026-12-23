@@ -160,16 +160,11 @@ struct NewThreadScreen: View {
     private func start(in project: String) {
         starting = true
         trouble = nil
-        gateway.keepDrafts()
-        let said = text
-        let files = gateway.attached[Gateway.newThread, default: []]
         Task {
             do {
-                let data = try await gateway.ask(["ask": "start", "project": project, "text": said, "attached": files.map(\.said)])
+                let data = try await gateway.send(["ask": "start", "project": project], from: Gateway.newThread)
                 if let thread = (try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)) as? String {
                     lastProject = project
-                    gateway.went(files, from: Gateway.newThread)
-                    if gateway.drafts[Gateway.newThread] == said { gateway.drafts[Gateway.newThread] = "" }
                     started(thread)
                 }
             } catch {

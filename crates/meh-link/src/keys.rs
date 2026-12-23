@@ -169,7 +169,7 @@ pub fn replace_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     replaced
 }
 
-pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]

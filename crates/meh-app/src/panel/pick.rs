@@ -139,10 +139,16 @@ impl Shell {
         }
         match (does, picks) {
             (Some(does), Picks::Nothing) => {
-                self.acts(json!({"does": does}), clicked, window, cx);
+                self.acts(json!({"does": does}), None, clicked, window, cx);
             }
             (Some(does), Picks::One(choice)) => {
-                self.acts(json!({"does": does, "about": choice}), clicked, window, cx);
+                self.acts(
+                    json!({"does": does, "about": choice}),
+                    None,
+                    clicked,
+                    window,
+                    cx,
+                );
             }
             (_, Picks::Create(_)) | (None, _) => self.look_at(value, clicked, window, cx),
         }

@@ -59,6 +59,7 @@ use gpui_kit::{
     *,
 };
 use meh_client::{
+    drafts::Posted,
     files::{self, Linked, Opened},
     known::{Showing, Showings, Shows},
     link::Link,
@@ -77,6 +78,7 @@ use meh_link::{
         threads::{KeepNote, ListPanels, ReadTrail, ThingPage, UsePanel, WatchFolder},
         usage::GetThreadUsage,
     },
+    client::ClientError,
     habitat::HabitatKind,
 };
 use meh_proto::{
@@ -992,7 +994,7 @@ impl Shell {
                               window: &mut Window,
                               cx: &mut Context<Self>| {
                     shell.side.wide = false;
-                    shell.attach_pointed(it.clone(), window, cx);
+                    shell.attach_pointed(it, window, cx);
                 };
                 cx.subscribe_in(&screen, window, points).detach();
                 self.side.screen = Some(screen);
@@ -1205,10 +1207,16 @@ impl Shell {
 
     fn show_tool(&mut self, action: Value, window: &mut Window, cx: &mut Context<Self>) {
         self.side.looking = action.clone();
-        self.run_tool(action, window, cx);
+        self.run_tool(action, None, window, cx);
     }
 
-    fn run_tool(&mut self, action: Value, window: &mut Window, cx: &mut Context<Self>) {
+    fn run_tool(
+        &mut self,
+        action: Value,
+        said: Option<Posted>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let tool = self.side.tool().filter(|_| self.kept.panel_open);
         let (Some(thread), Some(tool), Some(link)) = (self.side.thread, tool, self.link(cx)) else {
             return;
@@ -1218,7 +1226,7 @@ impl Shell {
         if is_an_extension(&tool) {
             let all = self.extensions(cx).into_iter();
             if let Some(it) = all.into_iter().find(|it| it.id == tool) {
-                self.run_extension(it, action, opening, window, cx);
+                self.run_extension(it, action, said, opening, window, cx);
             }
             return;
         }
@@ -1230,6 +1238,7 @@ impl Shell {
                 action,
             })
         });
+        let asked = self.leaves_the_draft_once_said(asked, said, |_| true, cx);
         self.ask_either(asked, window, cx, move |shell, shown, window, cx| {
             if shell.side.thread != Some(thread) || shell.side.tool().as_ref() != Some(&tool) {
                 return;
@@ -1263,10 +1272,28 @@ impl Shell {
         cx.notify();
     }
 
+    fn leaves_the_draft_once_said<T: 'static>(
+        &self,
+        asked: impl Future<Output = Result<T, ClientError>> + 'static,
+        said: Option<Posted>,
+        is_done: impl FnOnce(&T) -> bool + 'static,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<T, ClientError>> {
+        let hub = self.hub.clone();
+        cx.spawn(async move |_, cx| {
+            let answer = asked.await;
+            if let Some(said) = said.filter(|_| answer.as_ref().is_ok_and(is_done)) {
+                hub.update(cx, |hub, cx| hub.has_said(&said, cx));
+            }
+            answer
+        })
+    }
+
     fn run_extension(
         &mut self,
         it: Arc<Extension>,
         action: Value,
+        said: Option<Posted>,
         opening: Opening,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1304,6 +1331,8 @@ impl Shell {
                 Ok(drawn)
             })
         });
+        let is_done = |drawn: &Drawn| drawn.view.is_ok();
+        let asked = self.leaves_the_draft_once_said(asked, said, is_done, cx);
         self.ask_either(asked, window, cx, move |shell, drawn, window, cx| {
             if shell.side.thread != Some(thread) || shell.side.tool().as_ref() != Some(&id) {
                 return;

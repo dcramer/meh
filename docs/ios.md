@@ -33,8 +33,7 @@ On purpose. Anything else that differs is a bug.
 - **A notification has at most four actions,** and an answer given there goes only to the question it showed.
 - **An icon that Rust names** needs its drawing in `Assets.xcassets/Icons`.
 
-What's typed is saved in `drafts.json`, never
-sent to the gateway, and kept out of backups with the key and the outbox.
+What's typed and attached is saved in `drafts`, never sent to the gateway, and kept out of backups with the key and the outbox.
 
 ## Pages in the conversation aren't trusted
 

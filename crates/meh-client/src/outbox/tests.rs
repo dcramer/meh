@@ -129,7 +129,7 @@ impl Trial {
             habitat: None,
         };
         let (thread, gateway) = (start.id, self.gateway());
-        let id = self.outbox.start(gateway, start, WRITTEN);
+        let id = self.outbox.start(gateway, start, None, WRITTEN);
         (thread, id)
     }
 

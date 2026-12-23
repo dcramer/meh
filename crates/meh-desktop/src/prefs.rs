@@ -2,7 +2,7 @@ use crate::{
     placement::Placement,
     wsl::{Awake, InWsl},
 };
-use meh_client::{compose::NEW, look::Theme, said::Place, speech::Listener, tabs::Tabs};
+use meh_client::{drafts::Of, look::Theme, said::Place, speech::Listener, tabs::Tabs};
 use meh_link::{
     client::Paired,
     keys::{DeviceKey, replace_private},
@@ -54,7 +54,8 @@ pub struct Prefs {
     pub thread: Option<ThreadId>,
     pub places: BTreeMap<ThreadId, Place>,
     pub tabs: BTreeMap<ThreadId, Tabs>,
-    pub drafts: BTreeMap<String, String>,
+    #[serde(rename = "drafts", skip_serializing_if = "BTreeMap::is_empty")]
+    before_drafts: BTreeMap<String, String>,
     pub last_place: BTreeMap<ProjectId, Where>,
     pub last_project: Option<ProjectId>,
     pub welcomed: bool,
@@ -79,22 +80,18 @@ impl Prefs {
         self.theme.get_or_insert(before);
     }
 
-    fn join_drafts(&mut self) {
-        let old: Vec<_> = self
-            .drafts
-            .keys()
-            .filter(|key| key.starts_with("new:"))
-            .cloned()
-            .collect();
-        let old: Vec<_> = old
-            .iter()
-            .filter_map(|key| self.drafts.remove(key))
-            .collect();
-        if !old.is_empty() {
-            let mut all: Vec<_> = self.drafts.remove(NEW).into_iter().collect();
-            all.extend(old);
-            self.drafts.insert(NEW.into(), all.join("\n\n"));
-        }
+    pub fn older_drafts(&self) -> Vec<(Of, String)> {
+        let of = |key: &str| match key.starts_with("new:") {
+            true => Some(Of::New),
+            false => Of::keyed(key),
+        };
+        let all = self.before_drafts.iter();
+        all.filter_map(|(key, text)| Some((of(key)?, text.clone())))
+            .collect()
+    }
+
+    pub fn forgets_older_drafts(&mut self) {
+        self.before_drafts.clear();
     }
 }
 
@@ -122,7 +119,6 @@ impl Folder {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Prefs::default(),
             Err(error) => return Err(error),
         };
-        prefs.join_drafts();
         prefs.choose_the_theme_of_before();
         if prefs.device.is_none() {
             prefs.device = Some(DeviceId::made_at(meh_client::now_ms()));
@@ -150,6 +146,7 @@ impl Folder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn folder() -> meh_testing::Within<Folder> {
         meh_testing::Folder::new().holds(Folder)
@@ -160,7 +157,6 @@ mod tests {
         let folder = folder();
         let first = folder.load().unwrap();
         let mut prefs = first.clone();
-        prefs.drafts.insert("x".into(), "not sent".into());
         prefs.theme = Some(Theme::Dracula);
         folder.save(&prefs).unwrap();
         assert_eq!(folder.load().unwrap(), prefs);
@@ -190,14 +186,23 @@ mod tests {
     }
 
     #[test]
-    fn drafts_that_belonged_to_projects_become_one() {
+    fn an_older_apps_drafts_are_there_until_they_moved() {
         let folder = folder();
         std::fs::create_dir_all(&folder.0).unwrap();
-        let old = r#"{"drafts":{"new:1":"Fix it","new:2":"Then ship","7":"A reply"}}"#;
-        std::fs::write(folder.file(), old).unwrap();
-        let drafts = folder.load().unwrap().drafts;
-        assert_eq!(drafts[NEW], "Fix it\n\nThen ship");
-        assert_eq!((drafts.len(), drafts["7"].as_str()), (2, "A reply"));
+        let thread = ThreadId::made_at(1);
+        let old = json!({"drafts": {"new:1": "Fix it", "new": "Then ship", thread.to_string(): "A reply", "x": "?"}});
+        std::fs::write(folder.file(), old.to_string()).unwrap();
+        let mut prefs = folder.load().unwrap();
+        let mut drafts = prefs.older_drafts();
+        drafts.sort();
+        let new = |text: &str| (Of::New, text.to_owned());
+        let reply = (Of::Thread(thread), "A reply".to_owned());
+        assert_eq!(drafts, [new("Fix it"), new("Then ship"), reply]);
+        folder.save(&prefs).unwrap();
+        assert_eq!(folder.load().unwrap(), prefs);
+        prefs.forgets_older_drafts();
+        folder.save(&prefs).unwrap();
+        assert_eq!(folder.load().unwrap().older_drafts(), []);
     }
 
     #[test]

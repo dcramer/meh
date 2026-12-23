@@ -1,8 +1,6 @@
 package tools.meh.phone
 
 import android.graphics.Bitmap
-import android.util.Base64
-import android.util.Base64OutputStream
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,8 +21,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -131,17 +130,29 @@ fun LivePane(
     }
 }
 
+private fun Bitmap.asJpeg(cache: File): File {
+    val file = File.createTempFile("attached-", null, cache)
+    try {
+        file.outputStream().use { check(compress(Bitmap.CompressFormat.JPEG, 85, it)) }
+    } catch (error: Exception) {
+        file.delete()
+        throw error
+    }
+    return file
+}
+
 private fun Gateway.attachScreen(thread: String, image: Bitmap) {
     scope.launch {
-        val encoded = withContext(Dispatchers.Default) {
-            val buffer = ByteArrayOutputStream()
-            val done = Base64OutputStream(buffer, Base64.NO_WRAP).use {
-                image.compress(Bitmap.CompressFormat.JPEG, 85, it)
+        try {
+            arrives(thread) { set ->
+                val file = withContext(Dispatchers.IO) { image.asJpeg(context.cacheDir) }
+                attach(thread, "screen.jpg", file, set)
             }
-            if (done) buffer.toString("US-ASCII") else null
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            trouble = "Couldn't attach that picture."
         }
-        if (encoded == null) trouble = "Couldn't attach that picture."
-        else attached[thread] = attached[thread].orEmpty() + json("name" to "screen.jpg", "data" to encoded)
     }
 }
 

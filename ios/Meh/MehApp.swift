@@ -33,8 +33,8 @@ struct MehApp: App {
                         Task { await gateway.lock.isBack() }
                         gateway.speech.front()
                     } else if was != phase {
-                        gateway.tell(["ask": "in_back"])
                         gateway.keepDrafts()
+                        gateway.tell(["ask": "in_back"])
                         if phase == .background {
                             gateway.lock.leaves()
                             gateway.speech.back()

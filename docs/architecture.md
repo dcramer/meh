@@ -49,6 +49,7 @@ drops of 30 seconds. Only what has to be live may stop: a terminal, a screen, a 
 | **What never was** | It says it's loading once 400 ms have passed. It never looks empty | `Shows::NotYet` |
 | **What couldn't come** | It says why. What was there stays | `Shows::Not`, or `Fresh::Failed` beside what's there |
 | **What may be old** | It says how old, once the gateway is away | `Fresh::AsOf` |
+| **What someone is writing** | On disk as it's typed, with what's attached, until it's sent. Never cleared to make room | `Drafts`, through `Board::types` and `attaches`. Never only in the text box |
 | **What someone does** | Shown at once, and on disk until the gateway has it. If it can't wait, it says so and keeps the words | `Board::tell` and `change` |
 | **Coming back** | Each view asks again by itself, also after a drop too short to mention | `Board::shows` does it for what's drawn. `Store::is_back` counts as a new connection, not the status people see |
 | **What goes first** | What someone did, what's on the screen, the list of threads, then what's fetched ahead. None waits for one after it | |
