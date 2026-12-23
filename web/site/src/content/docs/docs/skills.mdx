@@ -3,130 +3,64 @@ title: Skills
 description: Add a skill once, and every agent on every device can use it.
 ---
 
-import Grid from "../../../drawings/Grid.astro";
 import Plate from "../../../drawings/Plate.astro";
 import Route from "../../../drawings/Route.astro";
-import Seq from "../../../drawings/Seq.astro";
 import Sky from "../../../drawings/Sky.astro";
 
 <Plate name="reading" alt="Three moons read from the same open book." />
 
 A [skill](https://agentskills.io) teaches an agent one kind of work, such as how your team writes a pull request. It's a folder with
-instructions, and sometimes scripts.
+instructions in `SKILL.md`, and sometimes scripts.
 
-## The three kinds
+## Where skills come from
 
-They differ in where they're from. Once one is on, every agent uses it in the same way.
+| Source | How to add it | Approval |
+| --- | --- | --- |
+| **Your project** | Commit it to `.agents/skills` | None. Changes show up in new threads |
+| **A GitHub repository** | Add it in **Settings > Skills**, then turn on skills or **All** (includes ones added later) | Off until turned on; updates wait unless you can push there |
+| **A [connector](/docs/mcp/)** | Add it, then turn on its skills in **Settings > Skills** | Off until turned on; updates wait |
 
-<Sky
-  zones={[{ name: "The thread's device", has: ["agent", "worker", "project"] }]}
-  bodies={{
-    agent: { is: "moon", at: [0, 0], name: "Agent" },
-    project: { is: "craft", at: [0, 1], name: "Your project", text: "Skills in its own repository" },
-    worker: { is: "planet", at: [1, 0], name: "Worker" },
-    gateway: { is: "sun", at: [2, 0], name: "Gateway", text: "Keeps a copy of those that are on" },
-    github: { is: "far", at: [3, 0], name: "A repository", text: "On GitHub" },
-    service: { is: "far", at: [3, 1], name: "A connector", text: "MCP, such as Sentry" },
-  }}
-  beams={[
-    { from: "project", to: "agent" },
-    { from: "github", to: "gateway" },
-    { from: "service", to: "gateway" },
-    { from: "gateway", to: "worker" },
-    { from: "worker", to: "agent" },
-  ]}
-  caption="An agent finds your project's skills by itself. It gets all others through meh."
-/>
+`.agents/skills` is the one folder for a project's skills, used by every agent, including Claude Code. meh ignores personal folders
+such as `~/.claude/skills` because your other devices don't have them.
 
-| | How to add one |
-| --- | --- |
-| **In your project** | Put it where your agents look: `.claude/skills` for Claude Code, `.agents/skills` for others. Commit it to share it |
-| **From a repository** | Add the repository in **Settings > Skills**, and switch on some skills, or **All** with those added later |
-| **From a [connector](/docs/mcp/)** | Add the connector, and switch on its skills in **Settings > Skills** |
-
-What's in your own folders, such as `~/.claude/skills`, isn't used, since your other devices don't have it.
-
-## When it needs your yes
-
-<Grid
-  columns={["In your project", "From a repository", "From a connector"]}
-  rows={[
-    ["To use it at all", { no: "No" }, { yes: "Switch it on" }, { yes: "Switch it on" }],
-    ["To use it again, or run its scripts", { no: "No" }, { no: "No" }, { no: "No" }],
-    ["To use a new version", { no: "No" }, { partly: "If you can't push there" }, { yes: "Update" }],
-  ]}
-  caption="Your yes counts for every agent and device, in the <a href='/docs/profiles/#keeping-work-and-personal-apart'>group</a> that the repository or connector is in."
-/>
-
-:::caution[Agents run scripts without asking]
-A skill's scripts can do anything you could do on that device, also those in your project, unless the thread runs in a
-[sandbox](/docs/sandbox/). So read a skill before you switch it on.
+:::caution[A skill's scripts run without asking]
+Read a skill before you turn it on. Its scripts run without asking you and have your rights on that device, unless the thread runs in
+a [sandbox](/docs/sandbox/).
 :::
 
-## When there's a new version
+## Asking for a skill by name
 
-<Route
-  stops={[
-    { name: "It changes", text: "On GitHub or the connector's server" },
-    { name: "The old one stays on", text: "The new one waits on your gateway" },
-    { name: "You click Update", is: "you", text: "Once you've looked at it" },
-    { name: "Agents get the new one" },
+At the start of a thread, the agent sees each skill's name and description and decides when one fits. To ask for one directly, type
+`$` in your message and pick it: `$ship` from your project, `$acme-skills:ship` from `acme/skills`, or `$sentry:debug` from Sentry.
+
+## How an agent loads a skill
+
+<Sky
+  zones={[{ name: "The thread's device", has: ["agent", "project"] }]}
+  bodies={{
+    github: { is: "far", at: [0, 0], name: "A repository", text: "On GitHub" },
+    service: { is: "far", at: [0, 1], name: "A connector", text: "Such as Sentry" },
+    gateway: { is: "sun", at: [1, 0], name: "Gateway", text: "Keeps a copy" },
+    agent: { is: "moon", at: [2, 0], name: "Agent" },
+    project: { is: "craft", at: [2, 1], name: "Your project", text: "In the worktree" },
+  }}
+  beams={[
+    { from: "github", to: "gateway" },
+    { from: "service", to: "gateway" },
+    { from: "gateway", to: "agent", say: "When needed" },
+    { from: "project", to: "agent" },
   ]}
-  caption="If you can push to a repository, its changes don't wait for you. meh knows that once you <a href='/docs/pull-requests/#signing-in'>sign in to GitHub</a>, and only with automatic updates on."
+  caption="The gateway keeps a copy of each skill you turn on, so agents on every device can load it even when GitHub or a connector is down."
 />
 
-Agents can't get a skill anymore once it's off, or the service that it's from removes it. The same goes once you
-[sign out](/docs/mcp/#its-page) of its connector, unless the service gives it to anybody. A thread can still use the files it already
-has.
+A project's skills are already in the thread's worktree, so the agent reads them there. For a skill from a repository or connector,
+the agent calls `skill_load`:
 
-## An agent wants one that's off
+```text
+skill_load  sentry:debug
+```
 
-<Route
-  stops={[
-    { name: "It asks for it", text: "By its full name" },
-    { name: "You're notified", text: "The agent hears that it's off" },
-    { name: "You switch it on", is: "you" },
-    { name: "It can use it", text: "Tell it to try again" },
-  ]}
-  turns={[{ from: 1, is: "you", name: "You click Leave it off", text: "You aren't asked about it again" }]}
-/>
-
-## Asking for one by name
-
-Agents don't always notice that a skill fits. To make sure, type `$` in a message and pick one.
-
-| From | Its full name |
-| --- | --- |
-| Your project | `$ship` |
-| The repository `acme/skills` | `$acme-skills:ship` |
-| The connector Sentry | `$sentry:debug` |
-
-The last part is enough if only one skill is called that.
-
-## How an agent uses one
-
-It finds your project's skills in the worktree. Of all others, it only sees the name and what each is for. When one fits, it gets the
-rest with one call of `skill_load`, a tool from meh:
-
-<Seq
-  actors={["Agent", "Worker", "Gateway", "Sentry"]}
-  steps={[
-    { later: "When you switch it on" },
-    { from: "Gateway", to: "Sentry", say: "All files of <code>debug</code>, please" },
-    { from: "Sentry", to: "Gateway", say: "Here they are" },
-    { at: "Gateway", do: "Checks them, and keeps a copy" },
-    { later: "When an agent needs it" },
-    { from: "Agent", to: "Worker", say: "<code>skill_load</code>: <code>sentry:debug</code>" },
-    { from: "Worker", to: "Gateway", say: "The one that's on, please" },
-    { from: "Gateway", to: "Worker", say: "All its files" },
-    { at: "Worker", do: "Puts them with the thread's files" },
-    { from: "Worker", to: "Agent", say: "The instructions, and where the files are" },
-    { at: "Agent", do: "Follows them, and runs a script" },
-  ]}
-  caption="A repository's skills come in the same way, from GitHub."
-/>
-
-This is what the agent gets back:
+meh puts the skill's files on the thread's device, read-only, and replies with `SKILL.md` and where the files are:
 
 ```text wrap
 From the connector Sentry. All its files are in ~/.meh/files/…/debug.
@@ -146,11 +80,31 @@ description: For finding what causes an error
 …
 ```
 
-With `skill_list` it finds others that are on, also those you switched on since it started. Your project and the agent's own folders
-stay as they are.
+If you turn on a skill after a thread starts, the agent can find it with `skill_list`. If it calls `skill_load` for a skill that's
+off, you get a notification to turn it on or leave it off. Turn it on and tell the agent to try again; leave it off and you won't be
+asked about it again.
+
+## When a skill changes
+
+For a repository or connector:
+
+<Route
+  stops={[
+    { name: "New version", text: "The gateway finds it" },
+    { name: "Waits", text: "Old one stays in use" },
+    { name: "You click Update", is: "you", text: "In Settings > Skills" },
+    { name: "In use", text: "On every device" },
+  ]}
+  turns={[
+    { from: 0, name: "A repository you can push to", text: "Updates by itself" },
+  ]}
+  caption="Automatic updates need your <a href='/docs/pull-requests/#signing-in'>GitHub sign-in</a> in meh and automatic updates left on."
+/>
+
+Agents can't load a skill anymore if you turn it off, if its connector stops offering it, or if you
+[sign out](/docs/mcp/#its-page) of a connector whose skill needs that sign-in. A thread that already loaded it keeps its files.
 
 ## What a skill may still need
 
-- **Its commands.** If it uses one such as `sentry-cli`, install that and sign in to it on each device.
-- **Its MCP servers.** meh takes only the skills from a repository. If they need an MCP server, add it as a
-  [connector](/docs/mcp/).
+- **Commands.** If a skill runs a command such as `sentry-cli`, install it and sign in to it on each device.
+- **MCP servers.** meh takes only the skills from a repository. If they need an MCP server, add it as a [connector](/docs/mcp/).
