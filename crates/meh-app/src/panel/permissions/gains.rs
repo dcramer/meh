@@ -1,16 +1,16 @@
 use super::Says;
-use meh_client::harness::shown;
+use meh_client::harness::shown_with;
 use meh_link::shared::State;
 use meh_proto::{
     extension::{Brings, Needs, Tools},
-    profile::{Harness, Ways},
+    profile::{Harness, Site, Ways},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Gain {
     Agent,
     Provider,
-    Plan(Harness),
+    Plan(Harness, Option<Site>),
     Tools { server: String, runs: Runs },
     Screens,
     Panel,
@@ -38,7 +38,8 @@ impl Runs {
 impl Gain {
     pub fn plan_of(agent: &(Harness, Ways)) -> Option<Self> {
         let (of, ways) = agent;
-        ways.has_its_own_sign_in().then_some(Self::Plan(*of))
+        ways.has_its_own_sign_in()
+            .then_some(Self::Plan(*of, ways.site.clone()))
     }
 
     pub fn all(brings: Brings, needs: Option<Needs>) -> Vec<Self> {
@@ -76,8 +77,8 @@ impl Gain {
             Self::Agent => Says::new("bot", "An agent"),
             Self::Provider => Says::new("key", "A way to pay")
                 .which("One key, in any agent that can use it".to_owned()),
-            Self::Plan(agent) => {
-                let plan = shown(state, *agent).own_plan.name;
+            Self::Plan(agent, site) => {
+                let plan = shown_with(state, *agent, site.clone()).own_plan.name;
                 Says::new("key", format!("Your {plan}")).which(format!("Only in {}", agent.name()))
             }
             Self::Tools { server, runs } => Says::new("wrench", "Tools for your agents")

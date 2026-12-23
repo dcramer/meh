@@ -1,5 +1,5 @@
 use crate::harness::on_device;
-use meh_harness::sessions::{Search, bring_from, forget, forget_from, is_copied, why_unreadable};
+use meh_harness::sessions::{Search, bring, forget, is_copied, why_unreadable};
 use meh_proto::profile::Harness;
 use std::{fs, path::Path};
 
@@ -45,11 +45,11 @@ fn only_that_sessions_files_go() {
         }
     }
     write(&folder, "history.jsonl");
-    forget(&*on_device(Harness::ClaudeCode), &folder, "019d");
+    forget(&*on_device(Harness::ClaudeCode), &folder, &folder, "019d");
     assert_eq!(left(&folder).len(), 13);
-    forget(&*on_device(Harness::ClaudeCode), &folder, OWN);
-    forget(&*on_device(Harness::Codex), &folder, OWN);
-    forget(&*on_device(Harness::Antigravity), &folder, OWN);
+    forget(&*on_device(Harness::ClaudeCode), &folder, &folder, OWN);
+    forget(&*on_device(Harness::Codex), &folder, &folder, OWN);
+    forget(&*on_device(Harness::Antigravity), &folder, &folder, OWN);
     let left = left(&folder);
     assert_eq!(left.len(), 7, "{left:?}");
     assert!(left.iter().all(|path| !path.contains(OWN)), "{left:?}");
@@ -86,14 +86,14 @@ fn a_session_comes_along_once_and_no_others() {
         for path in paths.iter().chain([&other]) {
             write(&theirs, path);
         }
-        bring_from(&theirs, &*on_device(harness), &ours, OWN).unwrap();
+        bring(&*on_device(harness), &theirs, &ours, OWN).unwrap();
         assert_eq!(left(&ours), paths, "{harness:?}");
         assert_eq!(left(&theirs), [&*other], "{harness:?}");
         for path in &paths {
             write(&theirs, path);
             fs::write(ours.join(path), "newer").unwrap();
         }
-        bring_from(&theirs, &*on_device(harness), &ours, OWN).unwrap();
+        bring(&*on_device(harness), &theirs, &ours, OWN).unwrap();
         for path in &paths {
             assert_eq!(fs::read_to_string(ours.join(path)).unwrap(), "newer");
         }
@@ -112,7 +112,7 @@ fn a_session_that_only_came_along_in_part_comes_whole_the_next_time() {
     ];
     write(&ours, &paths[0]);
     write(&theirs, &paths[1]);
-    bring_from(&theirs, &*on_device(Harness::ClaudeCode), &ours, OWN).unwrap();
+    bring(&*on_device(Harness::ClaudeCode), &theirs, &ours, OWN).unwrap();
     assert_eq!(left(&ours), paths);
     assert_eq!(left(&theirs), [""; 0]);
 }
@@ -126,7 +126,7 @@ fn a_folder_that_only_came_along_in_part_gets_the_rest() {
     write(&theirs, &paths[1]);
     write(&ours, &paths[0]);
     fs::write(ours.join(&paths[0]), "newer").unwrap();
-    bring_from(&theirs, &*on_device(Harness::Antigravity), &ours, OWN).unwrap();
+    bring(&*on_device(Harness::Antigravity), &theirs, &ours, OWN).unwrap();
     assert_eq!(left(&ours), paths);
     assert_eq!(fs::read_to_string(ours.join(&paths[0])).unwrap(), "newer");
 }
@@ -142,7 +142,7 @@ fn a_session_thats_here_goes_on_whatever_is_wrong_in_the_persons_folder() {
     let allows = |folder: &Path, mode| {
         fs::set_permissions(folder, fs::Permissions::from_mode(mode)).unwrap();
     };
-    let brings = || bring_from(&theirs, &*on_device(Harness::ClaudeCode), &ours, OWN);
+    let brings = || bring(&*on_device(Harness::ClaudeCode), &theirs, &ours, OWN);
     allows(&other, 0o0);
     assert!(brings().is_err(), "it may be there");
     write(&ours, &format!("projects/-home-dana-api/{OWN}.jsonl"));
@@ -154,7 +154,7 @@ fn a_session_thats_here_goes_on_whatever_is_wrong_in_the_persons_folder() {
     write(&theirs, &path);
     let own = ours.join("projects/-home-dana-api");
     allows(&own, 0o0);
-    forget_from(&theirs, &*on_device(Harness::ClaudeCode), &ours, OWN);
+    forget(&*on_device(Harness::ClaudeCode), &theirs, &ours, OWN);
     allows(&own, 0o700);
     assert!(theirs.join(&path).is_file(), "it couldn't tell if it came");
 }
@@ -179,10 +179,10 @@ fn a_session_that_came_along_only_goes_from_mehs_own_folder() {
     let path = format!("projects/-home-dana-api/{OWN}.jsonl");
     write(&theirs, &path);
     write(&ours, &path);
-    forget_from(&theirs, &*on_device(Harness::ClaudeCode), &ours, OWN);
+    forget(&*on_device(Harness::ClaudeCode), &theirs, &ours, OWN);
     assert_eq!(left(&ours), [""; 0]);
     assert_eq!(left(&theirs), [&*path], "the person's own copy");
-    forget_from(&theirs, &*on_device(Harness::ClaudeCode), &ours, OWN);
+    forget(&*on_device(Harness::ClaudeCode), &theirs, &ours, OWN);
     assert_eq!(left(&theirs), [""; 0], "it never came along");
 }
 
@@ -196,7 +196,7 @@ fn one_that_cant_be_brought_isnt_gone() {
     let folder = theirs.join("antigravity-cli/conversations");
     let brings = |mode| {
         fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
-        let brought = bring_from(&theirs, &*on_device(Harness::Antigravity), &ours, OWN);
+        let brought = bring(&*on_device(Harness::Antigravity), &theirs, &ours, OWN);
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
         brought
     };

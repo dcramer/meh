@@ -36,6 +36,7 @@ use tokio::sync::mpsc;
 pub const AGENT: Native = Native {
     of: Harness::Codex,
     on_device: || Box::new(OnDevice),
+    accounts: || Box::new(Accounts),
     probes: || Arc::new(Probes),
     live: || Box::new(Live::default()),
 };
@@ -141,14 +142,6 @@ impl meh_harness::OnDevice for OnDevice {
         Some(plan::models_file(home, &named(version)))
     }
 
-    fn home_variable(&self) -> Option<&'static str> {
-        Some(HOME)
-    }
-
-    fn settings_folder(&self) -> PathBuf {
-        folder_from(HOME, ".codex")
-    }
-
     fn folder_of_mehs_own(&self, accounts: &Path) -> Option<PathBuf> {
         Some(accounts.join("codex"))
     }
@@ -170,34 +163,8 @@ impl meh_harness::OnDevice for OnDevice {
         servers::plugins(&its["plugins"], |its| its["enabled"] != false)
     }
 
-    fn sign_in(&self, _: Option<&Path>) -> Vec<String> {
-        ["login", "--device-auth"].map(str::to_owned).into()
-    }
-
-    fn sign_out(&self) -> &'static str {
-        "logout"
-    }
-
-    fn seems_signed_in(&self) -> bool {
-        let folder = self.settings_folder();
-        let config = std::fs::read_to_string(folder.join("config.toml")).unwrap_or_default();
-        has_another_way_in(&config)
-    }
-
-    fn sign_of_a_sign_in(&self, own: Option<&Path>) -> SignOfASignIn {
-        let folder = own.map_or_else(|| self.settings_folder(), Path::to_owned);
-        SignOfASignIn {
-            is_kept: folder.join("auth.json").is_file(),
-            account: None,
-        }
-    }
-
     fn also_takes(&self) -> Option<AlsoTakes> {
         Some(AlsoTakes::ChatGptPlan)
-    }
-
-    fn can_run_as_it_is(&self) -> bool {
-        true
     }
 
     fn records(&self, search: &Search, folder: &Path, session: &str) -> Vec<PathBuf> {
@@ -215,6 +182,44 @@ impl meh_harness::OnDevice for OnDevice {
             .flat_map(|day| search.inside(&day))
             .filter(its)
             .collect()
+    }
+}
+
+pub struct Accounts;
+
+impl meh_harness::Accounts for Accounts {
+    fn home_variable(&self) -> Option<String> {
+        Some(HOME.to_owned())
+    }
+
+    fn settings_folder(&self) -> PathBuf {
+        folder_from(HOME, ".codex")
+    }
+
+    fn sign_in(&self, _: Option<&Path>) -> Vec<String> {
+        ["login", "--device-auth"].map(str::to_owned).into()
+    }
+
+    fn sign_out(&self, _: Option<&Path>) -> Vec<String> {
+        vec!["logout".to_owned()]
+    }
+
+    fn seems_signed_in(&self) -> bool {
+        let folder = self.settings_folder();
+        let config = std::fs::read_to_string(folder.join("config.toml")).unwrap_or_default();
+        has_another_way_in(&config)
+    }
+
+    fn sign_of_a_sign_in(&self, own: Option<&Path>) -> SignOfASignIn {
+        let folder = own.map_or_else(|| self.settings_folder(), Path::to_owned);
+        SignOfASignIn {
+            is_kept: folder.join("auth.json").is_file(),
+            account: None,
+        }
+    }
+
+    fn can_run_as_it_is(&self) -> bool {
+        true
     }
 }
 

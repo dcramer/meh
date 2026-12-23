@@ -20,7 +20,7 @@ use crate::{
     panels::reading,
     problem::{self, Exit, Problem},
     processes::Environment,
-    runner::{AdapterSpec, CallContext, CallId, HostCall, SessionSetup},
+    runner::{AdapterSpec, CallContext, CallId, HostCall, SessionSetup, SignInSpec},
     store::SavedToolCall,
     traced,
     words::{self, say},
@@ -755,11 +755,11 @@ impl HostCall for Arc<Tools> {
 }
 
 impl SessionSetup for Arc<Tools> {
-    fn adapter(&self, of: Harness, keeps_in: PathBuf) -> Work<Result<AdapterSpec, String>> {
+    fn adapter(&self, of: Harness, sign_in: SignInSpec) -> Work<Result<AdapterSpec, String>> {
         let desk = self.desk().cloned();
         Box::pin(async move {
             let desk = desk.map_err(|problem| problem.to_string())?;
-            desk.adapter(of, keeps_in).await
+            desk.adapter(of, &sign_in).await
         })
     }
 

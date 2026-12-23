@@ -100,7 +100,7 @@ pub trait SessionSetup: HostCall {
     fn shell(&self, _path: Option<&str>) -> Result<Environment, String> {
         Ok(Environment::new())
     }
-    fn adapter(&self, of: Harness, _keeps_in: PathBuf) -> Work<Result<AdapterSpec, String>> {
+    fn adapter(&self, of: Harness, _: SignInSpec) -> Work<Result<AdapterSpec, String>> {
         let why = format!("{} comes with no extension", of.name());
         Box::pin(async { Err(why) })
     }

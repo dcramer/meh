@@ -1,9 +1,15 @@
-use super::protocol as wire;
+use super::{limits, protocol as wire, who};
 use crate::{
     adapter::{Asks, Known},
+    now_ms,
     rpc::{self, Peer, RpcError},
+    runner::AdapterSpec,
 };
-use meh_proto::{profile::Model, skills::Skill};
+use meh_proto::{
+    profile::{Account, Model},
+    quota::Reading,
+    skills::Skill,
+};
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
     path::{Path, PathBuf},
@@ -17,8 +23,8 @@ const SHORTEST_SESSION: usize = 16;
 const WITHIN: Duration = Duration::from_secs(60);
 
 pub struct Probe {
-    name: String,
-    keeps_in: PathBuf,
+    adapter: AdapterSpec,
+    as_it_is: bool,
     peer: Peer,
 }
 
@@ -34,15 +40,15 @@ fn is_of(session: &str, keeps_in: &Path, path: &Path) -> bool {
 
 impl Probe {
     pub async fn open(
-        name: &str,
+        adapter: &AdapterSpec,
         reader: impl AsyncRead + Unpin + Send + 'static,
         writer: impl AsyncWrite + Unpin + Send + 'static,
         open: &wire::Open,
     ) -> Result<Self, String> {
         let (peer, _) = rpc::connect_within(LARGEST, |_| Ok(()), reader, writer, None);
         let its = Self {
-            name: name.to_owned(),
-            keeps_in: open.keeps_in.clone(),
+            adapter: adapter.clone(),
+            as_it_is: matches!(open.pays, Some(wire::Pays::AsItIs { .. })),
             peer,
         };
         its.asks::<serde_json::Value>(wire::OPEN, open).await?;
@@ -54,7 +60,7 @@ impl Probe {
         method: &str,
         asked: &impl Serialize,
     ) -> Result<Result<A, RpcError>, String> {
-        let name = &self.name;
+        let name = &self.adapter.name;
         let asked = serde_json::to_value(asked).expect("the protocol is plain JSON");
         let reply = tokio::time::timeout(WITHIN, self.peer.request(method, asked)).await;
         match reply.map_err(|_| format!("{name} took too long to answer"))? {
@@ -72,6 +78,18 @@ impl Probe {
     ) -> Result<A, String> {
         let reply = self.reply(method, asked).await?;
         reply.map_err(|error| error.to_string())
+    }
+
+    pub async fn who(&self) -> Result<Option<Account>, String> {
+        let its: wire::IsIn = self.asks(wire::WHO, &serde_json::json!({})).await?;
+        who::read(its.who, &self.adapter, self.as_it_is)
+    }
+
+    pub async fn limits(&self) -> Result<Option<Vec<Reading>>, String> {
+        let its: wire::Left = self.asks(wire::LIMITS, &serde_json::json!({})).await?;
+        let odd = |why| format!("{}'s adapter {why}", self.adapter.name);
+        let read = its.limits.map(|its| limits::read(its, now_ms()));
+        read.transpose().map_err(odd)
     }
 
     pub async fn models(&self) -> Result<Vec<Model>, String> {
@@ -117,8 +135,8 @@ impl Probe {
         };
         let its: wire::Files = self.asks(wire::FILES, &asked).await?;
         let mut all = its.records.iter().chain(&its.leftovers);
-        if let Some(odd) = all.find(|path| !is_of(session, &self.keeps_in, path)) {
-            let (name, odd) = (&self.name, odd.display());
+        if let Some(odd) = all.find(|path| !is_of(session, &self.adapter.keeps_in, path)) {
+            let (name, odd) = (&self.adapter.name, odd.display());
             return Err(format!(
                 "{name} named a file that isn't this session's: {odd}"
             ));
@@ -130,7 +148,7 @@ impl Probe {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::harness::adapted::protocol::VERSION;
+    use crate::harness::adapted::protocol::KEYS_ONLY;
     use meh_proto::id::{ProfileId, ThreadId};
     use serde_json::{Value, json};
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -160,12 +178,18 @@ mod tests {
         });
         let (reader, writer) = tokio::io::split(ours);
         let open = wire::Open {
-            protocol: VERSION,
+            protocol: KEYS_ONLY,
             program: "/agent".into(),
-            keeps_in,
+            keeps_in: keeps_in.clone(),
             provider: None,
+            pays: None,
         };
-        Probe::open("Odd", reader, writer, &open).await.unwrap()
+        let odd = AdapterSpec {
+            name: "Odd".to_owned(),
+            keeps_in,
+            ..AdapterSpec::default()
+        };
+        Probe::open(&odd, reader, writer, &open).await.unwrap()
     }
 
     fn asks() -> Asks {

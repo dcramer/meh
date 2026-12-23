@@ -48,11 +48,7 @@ impl Search {
     }
 }
 
-pub fn bring(its: &dyn OnDevice, to: &Path, session: &str) -> Result<(), String> {
-    bring_from(&its.settings_folder(), its, to, session)
-}
-
-pub fn bring_from(from: &Path, its: &dyn OnDevice, to: &Path, session: &str) -> Result<(), String> {
+pub fn bring(its: &dyn OnDevice, from: &Path, to: &Path, session: &str) -> Result<(), String> {
     if from == to || !is_whole(session) {
         return Ok(());
     }
@@ -146,11 +142,7 @@ fn is_gone(path: &Path) -> io::Result<()> {
     }
 }
 
-pub fn forget(its: &dyn OnDevice, folder: &Path, session: &str) {
-    forget_from(&its.settings_folder(), its, folder, session);
-}
-
-pub fn forget_from(usual: &Path, its: &dyn OnDevice, folder: &Path, session: &str) {
+pub fn forget(its: &dyn OnDevice, usual: &Path, folder: &Path, session: &str) {
     if !is_whole(session) {
         return;
     }

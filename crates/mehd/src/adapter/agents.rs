@@ -1,14 +1,14 @@
 use super::{
     Asks, Catalog, Command, Inspected, Known, Launch, Looks, NotStarted, Prepared, Reply,
     sessions::{self, Search},
-    settings_folder, title,
+    title,
 };
 use crate::{
     commands::stand_in,
     door::Door,
     harness::{
-        KeyCheck, OneShotShop, Probes, ProbesSet, adapted::protocol::Files, has_an_adapter,
-        model_service::Told, on_device,
+        Accounts, Described, KeyCheck, OneShotShop, Probes, ProbesSet, adapted::protocol::Files,
+        has_an_adapter, model_service::Told, on_device,
     },
     install::{self, Installer, Program},
     processes::Environment,
@@ -62,6 +62,7 @@ pub struct Agents {
     probes: ProbesSet,
     profiles: Mutex<HashMap<ProfileId, (Harness, SignInSpec)>>,
     signed_out: Mutex<HashMap<ProfileId, (Harness, SignInSpec)>>,
+    described: Mutex<Described>,
 }
 
 impl Agents {
@@ -78,6 +79,24 @@ impl Agents {
             runtime,
             profiles: Mutex::default(),
             signed_out: Mutex::default(),
+            described: Mutex::default(),
+        }
+    }
+
+    fn accounts(&self, of: Harness) -> Box<dyn Accounts> {
+        self.described.lock().unwrap().accounts(of)
+    }
+
+    fn folder(&self, of: Harness, sign_in: &SignInSpec) -> PathBuf {
+        sign_in.folder(&*self.accounts(of))
+    }
+
+    fn with_the_persons_settings(&self, of: Harness, sign_in: SignInSpec) -> SignInSpec {
+        let is_in_mehs_folder = sign_in.home.is_some() && !sign_in.as_it_is;
+        let theirs = || is_in_mehs_folder.then(|| self.accounts(of).settings_folder());
+        SignInSpec {
+            settings_from: sign_in.settings_from.clone().or_else(theirs),
+            ..sign_in
         }
     }
 
@@ -135,7 +154,7 @@ impl Agents {
     async fn look_at(&self, harness: Harness, sign_in: &SignInSpec) -> Result<Inspected, String> {
         self.shop.programs.need(harness).await?;
         let probe = self.probes.of(harness);
-        let sign_in = with_the_persons_settings(harness, sign_in.clone());
+        let sign_in = self.with_the_persons_settings(harness, sign_in.clone());
         let (account, mut models) = probe.inspect(&self.shop, &sign_in).await?;
         probe.mark_older(&mut models);
         Ok((account, models))
@@ -166,9 +185,10 @@ impl Agents {
         sign_in: &SignInSpec,
         session: &str,
     ) -> Result<(), String> {
-        let (folder, session) = (settings_folder(harness, sign_in), session.to_owned());
+        let (folder, session) = (self.folder(harness, sign_in), session.to_owned());
+        let usual = self.accounts(harness).settings_folder();
         let brought = meh_telemetry::blocking(move || {
-            sessions::bring(&*on_device(harness), &folder, &session)
+            sessions::bring(&*on_device(harness), &usual, &folder, &session)
         });
         let brought = brought.await.map_err(|error| error.to_string())?;
         brought.map_err(|why| may_still_be_there(harness, &why))
@@ -185,7 +205,7 @@ impl Agents {
             Ok(files) => files,
             Err(why) => return Ok(Some(why)),
         };
-        let (folder, session) = (settings_folder(harness, &sign_in), session.to_owned());
+        let (folder, session) = (self.folder(harness, &sign_in), session.to_owned());
         let looked = meh_telemetry::blocking(move || match files {
             Some(its) => sessions::cant_be_read(Search::default(), &its.records),
             None => sessions::why_unreadable(&*on_device(harness), &folder, &session),
@@ -213,10 +233,7 @@ impl Agents {
             self.bring(harness, &sign_in, session).await?;
         }
         let adapter = match has_an_adapter(harness) {
-            true => {
-                let keeps_in = settings_folder(harness, &sign_in);
-                Some(self.setup.adapter(harness, keeps_in).await?)
-            }
+            true => Some(self.setup.adapter(harness, sign_in.clone()).await?),
             false => None,
         };
         let (program, path, skills) = tokio::join!(
@@ -288,15 +305,6 @@ impl Agents {
         Ok(why.map_or(NotStarted::SessionGone, |why| {
             may_still_be_there(harness, &why).into()
         }))
-    }
-}
-
-fn with_the_persons_settings(of: Harness, sign_in: SignInSpec) -> SignInSpec {
-    let is_in_mehs_folder = sign_in.home.is_some() && !sign_in.as_it_is;
-    let theirs = || is_in_mehs_folder.then(|| on_device(of).settings_folder());
-    SignInSpec {
-        settings_from: sign_in.settings_from.clone().or_else(theirs),
-        ..sign_in
     }
 }
 
@@ -375,7 +383,7 @@ impl Catalog for Agents {
 
     fn set_profile(&self, id: ProfileId, harness: Harness, sign_in: SignInSpec) {
         self.signed_out.lock().unwrap().remove(&id);
-        let sign_in = with_the_persons_settings(harness, sign_in);
+        let sign_in = self.with_the_persons_settings(harness, sign_in);
         self.profiles.lock().unwrap().insert(id, (harness, sign_in));
     }
 
@@ -466,12 +474,13 @@ impl Catalog for Agents {
             let files = probe.files_of(&self.shop, &sign_in, session);
             let files = tokio::time::timeout(ANSWERS_WITHIN, files).await;
             let files = files.unwrap_or_else(|_| Err("it took too long to answer".to_owned()))?;
-            let (folder, session) = (settings_folder(harness, &sign_in), session.to_owned());
+            let (folder, session) = (self.folder(harness, &sign_in), session.to_owned());
+            let usual = self.accounts(harness).settings_folder();
             let deleted = meh_telemetry::blocking(move || {
                 if let Some(Files { records, leftovers }) = files {
                     return sessions::delete(records.into_iter().chain(leftovers));
                 }
-                sessions::forget(&*on_device(harness), &folder, &session);
+                sessions::forget(&*on_device(harness), &usual, &folder, &session);
             });
             deleted.await.map_err(|error| error.to_string())
         })
@@ -485,12 +494,16 @@ impl Catalog for Agents {
     }
 
     fn sign_in(&self, harness: Harness, home: Option<&Path>) -> Result<Command, String> {
-        let its = on_device(harness);
+        let its = self.accounts(harness);
+        let args = its.sign_in(home);
+        if args.is_empty() {
+            return Err(format!("{} has no sign-in of its own", harness.name()));
+        }
         let program = self.shop.programs.ready(harness)?.path;
         let mut command = vec![program.display().to_string()];
-        command.extend(its.sign_in(home));
+        command.extend(args);
         let connects = home.map(|_| its.connects_with(&its.settings_folder()));
-        let variable = its.home_variable().map(str::to_owned);
+        let variable = its.home_variable();
         let home = home.map(|home| home.display().to_string());
         let home = variable.zip(home);
         let browser = ("BROWSER".to_owned(), "true".to_owned());
@@ -500,7 +513,7 @@ impl Catalog for Agents {
 
     fn sign_out(&self, harness: Harness, home: Option<&Path>) -> Option<String> {
         let program = self.shop.programs.ready(harness).ok()?;
-        Some(sign_out_command(harness, &program.path, home))
+        sign_out_command(&*self.accounts(harness), &program.path, home)
     }
 
     fn agents(&self) -> Option<install::Agents> {
@@ -518,8 +531,10 @@ impl Catalog for Agents {
         Box::pin(async move { self.shop.programs.need(harness).await.map(drop) })
     }
 
-    fn adapters_are_made_for(&self, versions: BTreeMap<Harness, Version>) {
-        self.shop.programs.installer.adapters_are_made_for(versions);
+    fn hears_of_agents(&self, described: Described) {
+        let made_for = described.made_for();
+        *self.described.lock().unwrap() = described;
+        self.shop.programs.installer.adapters_are_made_for(made_for);
     }
 
     fn hear_newest(&self, newest: BTreeMap<String, String>) {
@@ -551,15 +566,16 @@ impl Catalog for Agents {
     }
 }
 
-fn sign_out_command(of: Harness, program: &Path, home: Option<&Path>) -> String {
-    let its = on_device(of);
+fn sign_out_command(its: &dyn Accounts, program: &Path, home: Option<&Path>) -> Option<String> {
+    let args = its.sign_out(home);
+    let args: Vec<_> = args.iter().map(|arg| for_a_shell(Path::new(arg))).collect();
+    if args.is_empty() {
+        return None;
+    }
     let home = home.and_then(|home| its.home_for_a_command(home));
     let home = home.map(|(variable, home)| format!("{variable}={}", for_a_shell(&home)));
-    let command = format!("{} {}", for_a_shell(program), its.sign_out());
-    home.into_iter()
-        .chain([command])
-        .collect::<Vec<_>>()
-        .join(" ")
+    let all = home.into_iter().chain([for_a_shell(program)]).chain(args);
+    Some(all.collect::<Vec<_>>().join(" "))
 }
 
 fn for_a_shell(path: &Path) -> String {
@@ -604,7 +620,8 @@ mod tests {
     #[test]
     fn signing_out_is_one_command_for_the_folder_it_was_made_in() {
         let of = |harness, program: &str, home: Option<&str>| {
-            sign_out_command(harness, Path::new(program), home.map(Path::new))
+            let its = Described::default().accounts(harness);
+            sign_out_command(&*its, Path::new(program), home.map(Path::new)).unwrap()
         };
         assert_eq!(of(Harness::Codex, "codex", None), "codex logout");
         assert_eq!(

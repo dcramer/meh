@@ -1,4 +1,4 @@
-use crate::{OnDevice, model_service::Told, rpc::RpcError};
+use crate::{Accounts, model_service::Told, rpc::RpcError};
 use meh_link::release::Version;
 use meh_proto::{
     event::ModelChoice,
@@ -48,6 +48,8 @@ pub enum NotSent {
     Refused(String),
     #[error("{0}")]
     Never(String),
+    #[error("nobody is signed in to pay for this")]
+    NotSignedIn,
     #[error("the agent stopped before it got this")]
     Stopped,
     #[error("the agent stopped, and may have got this")]
@@ -68,7 +70,7 @@ pub struct SidecarSpec {
     pub script: PathBuf,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AdapterSpec {
     pub name: String,
     pub command: PathBuf,
@@ -76,6 +78,12 @@ pub struct AdapterSpec {
     pub keeps_in: PathBuf,
     #[serde(default)]
     pub in_a_sandbox: bool,
+    #[serde(default)]
+    pub protocol: u32,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub ways: BTreeSet<String>,
+    #[serde(default)]
+    pub one_a_device: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,10 +160,12 @@ pub struct SignInSpec {
     pub on_plan: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings_from: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub who: Option<Account>,
 }
 
 impl SignInSpec {
-    pub fn folder(&self, of: &dyn OnDevice) -> PathBuf {
+    pub fn folder(&self, of: &dyn Accounts) -> PathBuf {
         let usual = || of.settings_folder();
         self.home.clone().unwrap_or_else(usual)
     }

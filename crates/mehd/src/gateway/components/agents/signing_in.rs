@@ -69,6 +69,7 @@ struct Run {
     group: Option<String>,
     is: Asked,
     site: Site,
+    mark: Option<String>,
     has_begun: bool,
     is_over: bool,
     terminal: Option<u64>,
@@ -127,6 +128,7 @@ struct Ours {
     group: Option<String>,
     is: Asked,
     site: Site,
+    mark: Option<String>,
     terminal: Option<u64>,
     is_there: bool,
     codes_heard: usize,
@@ -286,9 +288,13 @@ pub(super) async fn start(gateway: Gateway, caller: Caller, asked: SignInToAgent
         group,
         habitat,
     } = asked;
-    let site = gateway.with(|core| core.view().index().state.ways(harness).site);
-    let no_site = || Failure::from(format!("{} has no sign-in of its own", harness.name()));
-    let site = site.ok_or_else(no_site)?;
+    let (site, mark) = gateway.with(|core| {
+        let view = core.view();
+        let state = &view.index().state;
+        let no_site = || Failure::from(format!("{} has no sign-in of its own", harness.name()));
+        let site = state.ways(harness).site.ok_or_else(no_site)?;
+        Ok((site, state.mark_of_agent(harness)))
+    })?;
     is_wanted(&gateway, &caller, device, harness)?;
     gateway.with(|core| {
         let mut view = core.view();
@@ -320,6 +326,7 @@ pub(super) async fn start(gateway: Gateway, caller: Caller, asked: SignInToAgent
             group,
             is,
             site,
+            mark,
             has_begun: false,
             is_over: false,
             terminal: None,
@@ -400,6 +407,7 @@ impl Ours {
                 group: run.group.clone(),
                 is: run.is,
                 site: run.site.clone(),
+                mark: run.mark.clone(),
                 terminal: run.terminal,
                 is_there: false,
                 codes_heard: 0,
@@ -522,11 +530,14 @@ impl Ours {
 
     async fn begins(&mut self, id: u64, mut may_be_back: bool) -> Going<Began> {
         loop {
+            let mark = self.mark_on_the_device();
+            self.is_from_the_same()?;
             let begins = BeginAgentSignIn {
                 id,
                 harness: self.is.harness,
                 profile: self.profile,
                 habitat: Some(self.is.habitat),
+                mark,
             };
             match self.asks(begins, WITHOUT_A_NEW_STAGE).await {
                 Err(GatewayError::CutOff(_)) => may_be_back = true,
@@ -570,8 +581,28 @@ impl Ours {
         }
     }
 
+    fn mark_on_the_device(&self) -> Option<String> {
+        self.gateway.with(|core| {
+            let view = core.view();
+            let knows = view.links_as(self.is.device).knows_extensions;
+            let extensions = &view.index().state.extensions;
+            let is_sent = extensions.get(self.is.harness.slug())?.is_known_to(knows);
+            self.mark.clone().filter(|_| is_sent)
+        })
+    }
+
+    fn is_from_the_same(&self) -> Going<()> {
+        let mark = self.mark.as_deref();
+        let same = self.gateway.with(|core| {
+            let view = core.view();
+            view.index().state.still_brings(self.is.harness, mark)
+        });
+        same.map_err(Stop::Failed)
+    }
+
     fn adds(&self, found: FoundAccount) -> Going<ProfileId> {
         self.goes_on()?;
+        self.is_from_the_same()?;
         let models = Some((self.is.device, found.models)).filter(|(_, its)| !its.is_empty());
         let new = New {
             id: self.profile,

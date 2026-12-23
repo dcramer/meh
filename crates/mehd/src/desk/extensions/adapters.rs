@@ -1,32 +1,34 @@
 use super::{here, unpack};
-use crate::{desk::Desk, harness::has_an_adapter, runner::AdapterSpec, words::say};
-use meh_link::{release::Version, shared::State};
+use crate::{
+    desk::Desk,
+    harness::{Described, has_an_adapter},
+    runner::{AdapterSpec, SignInSpec},
+    words::say,
+};
+use meh_link::shared::State;
 use meh_proto::{
     extension::{Agent, in_root, ours_in},
     profile::Harness,
 };
-use std::{collections::BTreeMap, path::PathBuf};
 
 const NODE: &str = "node";
 
 impl Desk {
-    pub(in crate::desk) fn what_adapters_are_made_for(
-        &self,
-        state: &State,
-    ) -> BTreeMap<Harness, Version> {
+    pub(in crate::desk) fn described(&self, state: &State) -> Described {
         let used = self.0.here.in_use(state);
         let all = state
             .agents()
             .filter(|of| has_an_adapter(*of))
             .filter_map(|of| {
                 let agent = ours_in(&used.get(of.slug())?.manifest).ok()?.agent?;
-                Some((of, agent.version.parse().ok()?))
+                Some((of, agent))
             });
-        all.collect()
+        Described::by_extensions(all)
     }
 
-    pub async fn adapter(&self, of: Harness, keeps_in: PathBuf) -> Result<AdapterSpec, String> {
+    pub async fn adapter(&self, of: Harness, sign_in: &SignInSpec) -> Result<AdapterSpec, String> {
         let state = self.state();
+        let keeps_in = sign_in.folder(&*self.described(&state).accounts(of));
         let id = of.slug();
         let package = self.0.here.in_use(&state).remove(id);
         let package = package.filter(|_| state.has_on(id));
@@ -51,6 +53,9 @@ impl Desk {
             args: agent.args.iter().map(|arg| in_root(arg, &within)).collect(),
             keeps_in,
             in_a_sandbox: false,
+            protocol: agent.protocol(),
+            ways: agent.set_up_there().map(str::to_owned).collect(),
+            one_a_device: agent.signs_in.is_some_and(|its| its.one_a_device),
         })
     }
 }

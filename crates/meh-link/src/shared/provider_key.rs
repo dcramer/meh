@@ -176,6 +176,22 @@ impl State {
         as_built.unwrap_or_else(|| described().map(|its| its.ways()).unwrap_or_default())
     }
 
+    pub fn mark_of_agent(&self, of: Harness) -> Option<String> {
+        let its = self.extensions.get(of.slug());
+        let its = its.filter(|_| !Harness::IN_MEH.contains(&of));
+        its.map(|its| its.mark.clone())
+    }
+
+    pub fn still_brings(&self, of: Harness, mark: Option<&str>) -> Result<(), String> {
+        let name = of.name();
+        match (mark, self.mark_of_agent(of)) {
+            (None, _) => Ok(()),
+            (Some(_), None) => Err(format!("{name} was removed")),
+            (Some(began), Some(now)) if began == now => Ok(()),
+            (Some(_), Some(_)) => Err(format!("{name} was updated meanwhile. Sign in again")),
+        }
+    }
+
     pub fn pays_per_use(&self, its: &Profile) -> bool {
         let provider = its.account.provider();
         let provider = provider.and_then(|id| self.extensions.get(id)?.provider());

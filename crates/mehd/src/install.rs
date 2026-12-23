@@ -213,7 +213,7 @@ impl Sources {
 
 pub type Asks = Box<dyn Fn(AskForAgent) -> Reply<'static, AgentFile> + Send + Sync>;
 
-fn kept_as(of: Harness) -> String {
+pub fn kept_as(of: Harness) -> String {
     match Harness::IN_MEH.contains(&of) {
         true => of.slug().to_owned(),
         false => format!("with-{}", of.slug().replace(':', ".")),

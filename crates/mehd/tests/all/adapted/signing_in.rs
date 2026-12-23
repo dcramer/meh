@@ -1,0 +1,330 @@
+use crate::runner_updates::real_node;
+use meh_link::{
+    api::{
+        FoundAccount, Report, TerminalAction,
+        for_worker::{BeginAgentSignIn, Terminal, WhoSignedIn, terminal_of_sign_in},
+        order::{self, Order},
+        profiles::Began,
+    },
+    pairing::Bytes,
+    shared::{Profile, State},
+};
+use meh_proto::{
+    content::Block,
+    event::{EventKind, ModelChoice, TurnEnd},
+    extension::{Kept, Package},
+    id::{DeviceId, ProfileId, ProjectId, ThreadId},
+    profile::{Account, Harness},
+    thread::Summary,
+};
+use mehd::{
+    adapter::agents::{Agents, Programs},
+    desk::{Desk, Session},
+    door::Door,
+    home::Home,
+    install::Installer,
+    runner::client::Runners,
+    store::Store,
+    tools::Tools,
+    worker::{NewThread, Update, Worker},
+};
+use serde::de::DeserializeOwned;
+use serde_json::json;
+use std::{
+    collections::BTreeMap,
+    fs::Permissions,
+    os::unix::fs::PermissionsExt,
+    path::PathBuf,
+    sync::Arc,
+};
+use tokio::sync::{Mutex, mpsc};
+
+const ACME: &str = "acme";
+const ITS_PROGRAM: &str = r#"#!/bin/sh
+case "$1" in
+  login)
+    printf 'Open https://acme.dev/login\nPaste the code: '
+    read -r who
+    [ -n "$who" ] || exit 1
+    printf '{"email":"%s@acme.dev","plan":"Pro"}' "$who" > "$ACME_HOME/auth.json" ;;
+  logout) rm "$ACME_HOME/auth.json" ;;
+esac
+"#;
+
+fn acme() -> Harness {
+    Harness::added(ACME).unwrap()
+}
+
+fn its_extension() -> Package {
+    extension_with(false)
+}
+
+fn extension_with(one_a_device: bool) -> Package {
+    let agent = json!({
+        "protocol": 2, "command": "node", "args": ["${PLUGIN_ROOT}/adapter.mjs"],
+        "version": "1.2.0",
+        "get": {"linux-x64": {"url": "https://acme.dev/it.tar.gz", "sha256": "0".repeat(64),
+            "file": "acme/acme"}},
+        "signs_in": {
+            "at": {"name": "Acme", "hosts": ["acme.dev"],
+                "code": {"paste_when_asked": "Paste the code"}},
+            "with": ["login"], "out": ["logout"], "folder_in": "ACME_HOME",
+            "leaves": ["auth.json"], "one_a_device": one_a_device,
+        },
+    });
+    let its = json!({"api": 9, "name": "Acme", "agent": agent});
+    let manifest = json!({"name": ACME, "extensions": {"tools.meh": its}});
+    let mut package = Package::new(manifest.to_string(), "");
+    let adapter = include_str!("agent.mjs").into();
+    package.files.insert("adapter.mjs".to_owned(), adapter);
+    package
+}
+
+struct Device {
+    folder: meh_testing::Folder,
+    desk: Desk,
+    runners: Arc<Runners>,
+    session: Session,
+    reports: Mutex<mpsc::Receiver<Report>>,
+    profile: ProfileId,
+}
+
+impl Drop for Device {
+    fn drop(&mut self) {
+        self.runners.kill_spawned_now();
+    }
+}
+
+impl Device {
+    async fn new() -> Self {
+        let folder = meh_testing::Folder::new();
+        folder.repository("repo");
+        folder.write("agents/with-acme-1.2.0/program", "acme/acme");
+        let program = folder.write("agents/with-acme-1.2.0/acme/acme", ITS_PROGRAM);
+        std::fs::set_permissions(program, Permissions::from_mode(0o700)).unwrap();
+        for made in ["trees", "user", "meh"] {
+            std::fs::create_dir_all(folder.join(made)).unwrap();
+        }
+        let home = Home(folder.join("meh"));
+        let mehd = PathBuf::from(env!("CARGO_BIN_EXE_mehd"));
+        let tools = Tools::new();
+        let host = Arc::new(tools.clone());
+        let runners = Runners::new(home.clone(), mehd.clone(), host.clone());
+        let programs = Programs {
+            openai: String::new(),
+            installer: Arc::new(Installer::new(folder.join("agents"), real_node())),
+        };
+        let door = Door::new(&folder.join("run"), mehd);
+        let runtime = runners.runtime();
+        let agents = Arc::new(Agents::new(programs, host, door, runtime.clone()));
+        let store = Store::open(&folder.join("threads.db")).unwrap();
+        let worker = Worker::start(store, agents.clone(), runtime.clone()).unwrap();
+        let (own, user) = (DeviceId::made_at(1), folder.join("user"));
+        let desk = Desk::new(own, home, user, worker, agents, runtime).unwrap();
+        tools.connect(desk.clone());
+        runners.attach_all(false).await.unwrap();
+        runners.begin_all(BTreeMap::new(), BTreeMap::new()).await;
+        let (session, reports) = desk.open(None).await;
+        Self {
+            folder,
+            desk,
+            runners,
+            session,
+            reports: Mutex::new(reports),
+            profile: ProfileId::made_at(1),
+        }
+    }
+
+    async fn asks<T: DeserializeOwned>(&self, id: u64, what: order::What) -> Result<T, String> {
+        let order = Order {
+            id,
+            device: None,
+            traceparent: None,
+            what,
+        };
+        let mut reports = self.reports.lock().await;
+        self.session.take(order).await;
+        loop {
+            let report = meh_testing::soon(reports.recv()).await.unwrap();
+            if let Report::Answer { order, result } = report
+                && order == id
+            {
+                let answer = result.map_err(|failure| failure.to_string())?;
+                return Ok(serde_json::from_value(answer).unwrap());
+            }
+        }
+    }
+
+    async fn knows(&self, profile: Option<Account>) {
+        self.knows_of(&its_extension(), acme(), profile).await;
+    }
+
+    async fn knows_of(&self, package: &Package, harness: Harness, profile: Option<Account>) {
+        let kept = Kept::without_files(package).with_files_of(package);
+        let mut state = State::default();
+        state.extensions.insert(ACME.to_owned(), kept);
+        if let Some(account) = profile {
+            let profile = Profile {
+                name: "Dana".into(),
+                harness,
+                account,
+                group: None,
+            };
+            state.profiles.insert(self.profile, profile);
+        }
+        let state = Box::new(state);
+        self.asks::<()>(1, order::State { state }.into())
+            .await
+            .unwrap();
+    }
+
+    async fn begins(&self, id: u64) -> Result<Began, String> {
+        self.begins_for(id, self.profile).await
+    }
+
+    async fn begins_for(&self, id: u64, profile: ProfileId) -> Result<Began, String> {
+        let begin = BeginAgentSignIn {
+            id,
+            harness: acme(),
+            profile,
+            habitat: None,
+            mark: None,
+        };
+        let command = begin.into();
+        self.asks(id, order::Worker { command }.into()).await
+    }
+
+    async fn signs_in(&self, id: u64, says: &str) -> Result<Option<FoundAccount>, String> {
+        assert_eq!(self.begins(id).await, Ok(Began::Opened));
+        self.types(id, says).await
+    }
+
+    async fn types(&self, id: u64, says: &str) -> Result<Option<FoundAccount>, String> {
+        self.enters(id, says).await;
+        self.who(id).await
+    }
+
+    async fn enters(&self, id: u64, says: &str) {
+        let line = Bytes(format!("{says}\n").into_bytes());
+        let action = TerminalAction::Type { bytes: line };
+        let terminal = terminal_of_sign_in(id);
+        let command = Terminal { terminal, action }.into();
+        let types = self.asks::<Option<serde_json::Value>>(id, order::Worker { command }.into());
+        types.await.unwrap();
+    }
+
+    async fn who(&self, id: u64) -> Result<Option<FoundAccount>, String> {
+        let who = async || {
+            let command = WhoSignedIn { id }.into();
+            self.asks(id, order::Worker { command }.into()).await
+        };
+        let has_ended = |who: &Result<_, String>| {
+            let is_open = "that sign-in hasn't ended";
+            who.as_ref().map_or_else(|it| it != is_open, |_| true)
+        };
+        meh_testing::until(who, has_ended).await
+    }
+
+    async fn starts(&self, number: u64) -> ThreadId {
+        let new = NewThread {
+            sandbox: None,
+            message: None,
+            is_chat: false,
+            is_folder: false,
+            id: ThreadId::made_at(number),
+            title: Some("Look".into()),
+            setup: Default::default(),
+            project: ProjectId::made_at(1),
+            profile: self.profile,
+            choice: ModelChoice {
+                model: "acme-1".into(),
+                effort: None,
+            },
+            repo: self.folder.join("repo"),
+            root: self.folder.join("trees"),
+            from: "main".into(),
+            parent: None,
+            sender: None,
+            content: vec![Block::text("Look around")],
+            device: None,
+            notes: Default::default(),
+        };
+        self.desk.worker().create(new).await.unwrap()
+    }
+
+    async fn until(&self, thread: ThreadId, is: impl Fn(&Summary) -> bool) -> Summary {
+        let summary = async || {
+            let mut all = self.desk.worker().all().unwrap();
+            all.remove(&thread).map(|(_, summary)| summary)
+        };
+        let is = |its: &Option<Summary>| its.as_ref().is_some_and(&is);
+        meh_testing::until(summary, is).await.unwrap()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_added_agent_signs_in_and_only_that_account_pays() {
+    let device = Device::new().await;
+    device.knows(None).await;
+    assert_eq!(device.signs_in(2, "").await, Ok(None), "it was given up");
+    let found = device.signs_in(3, "dana").await.unwrap().unwrap();
+    let Account::Subscription { email, plan, .. } = &found.account else {
+        panic!("{found:?}");
+    };
+    let said = (email.as_deref(), plan.as_deref());
+    assert_eq!(said, (Some("dana@acme.dev"), Some("Pro")));
+    assert_eq!(found.models[0].id, "acme-1");
+
+    device.knows(Some(found.account)).await;
+    let profile = device.profile;
+    let limits = device.desk.catalog().limits(profile).await.unwrap();
+    assert_eq!(limits.unwrap()[0].left_percent(0), Some(70.5));
+
+    let mut updates = device.desk.worker().updates();
+    let thread = device.starts(1).await;
+    let end = loop {
+        let update = meh_testing::soon(updates.recv()).await.unwrap();
+        if let Update::Event { event, .. } = update
+            && let EventKind::TurnFinished { end, .. } = event.kind
+        {
+            break end;
+        }
+    };
+    assert_eq!(end, TurnEnd::Finished);
+    let was_said = |words: &str| {
+        let events = device.desk.worker().after(thread, 0, 100).unwrap();
+        let says = |kind: &EventKind| serde_json::to_string(kind).unwrap();
+        events.iter().any(|event| says(&event.kind).contains(words))
+    };
+    assert!(was_said("dana@acme.dev paid for 1"));
+
+    let accounts = device.folder.join("meh/accounts");
+    let folders = std::fs::read_dir(accounts).unwrap();
+    let mut kept = folders.map(|its| its.unwrap().path().join("auth.json"));
+    let kept = kept.find(|its| its.is_file()).unwrap();
+    std::fs::write(kept, r#"{"email":"sam@client.co"}"#).unwrap();
+    let limits = device.desk.catalog().limits(profile).await;
+    assert!(limits.is_err(), "these are Sam's: {limits:?}");
+    let content = vec![Block::text("And there?")];
+    let person = Some(DeviceId::made_at(1));
+    let worker = device.desk.worker();
+    worker.send(thread, content, person).await.unwrap();
+    for refused in [thread, device.starts(2).await] {
+        let waits = device.until(refused, |its| its.sign_in.is_some()).await;
+        assert!(waits.sign_in.unwrap().contains("Acme"));
+    }
+    assert!(!was_said("sam@client.co"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_stays_with_the_extension_and_the_agent_it_began_for() {
+    let device = Device::new().await;
+    device.knows(None).await;
+    assert_eq!(device.begins(2).await, Ok(Began::Opened));
+    let mut newer = its_extension();
+    let adapter = newer.files.get_mut("adapter.mjs").unwrap();
+    *adapter = format!("{adapter}\n").into();
+    device.knows_of(&newer, acme(), None).await;
+    let refused = device.types(2, "dana").await.unwrap_err();
+    assert_eq!(refused, "Acme was updated meanwhile. Sign in again");
+}

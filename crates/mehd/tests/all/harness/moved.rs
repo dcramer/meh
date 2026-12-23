@@ -4,7 +4,7 @@ use super::{
     site::with_a_home,
 };
 use meh_proto::{event::TurnEnd, profile::Harness};
-use mehd::adapter::settings_folder;
+use mehd::harness::Described;
 use std::{
     fs::DirEntry,
     path::{Path, PathBuf},
@@ -31,7 +31,10 @@ async fn goes_on_in_mehs_own_folder(harness: Harness) {
     let none: [PathBuf; 0] = [];
     let mut bench = Bench::pretend(harness, false).await;
     let ours = bench.sign_in.home.take();
-    let theirs = settings_folder(harness, &bench.sign_in);
+    let theirs = {
+        let its = Described::default().accounts(harness);
+        bench.sign_in.folder(&*its)
+    };
     std::fs::create_dir_all(&theirs).unwrap();
     std::fs::copy(
         bench.account.join("config.toml"),

@@ -2,7 +2,7 @@ use super::{Desk, Held};
 use crate::{
     files::ONLY_YOU,
     habitat::{delete, sandbox::away_from_the_keychain},
-    harness::{model_service::GetsToItsModels, on_device},
+    harness::{Described, model_service::GetsToItsModels, on_device},
     log_error,
     words::say,
 };
@@ -30,7 +30,8 @@ pub(super) fn signs_in_apart(state: &State, profile: &Profile) -> bool {
 }
 
 fn is_whose(profile: &Profile, folder: &Path) -> bool {
-    let found = on_device(profile.harness).signed_in_as(folder);
+    let its = Described::default().accounts(profile.harness);
+    let found = its.signed_in_as(folder);
     found.is_some_and(|found| profile.account.is(&found))
 }
 

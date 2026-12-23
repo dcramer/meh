@@ -35,6 +35,7 @@ use tokio::sync::Mutex;
 pub const AGENT: Native = Native {
     of: Harness::ClaudeCode,
     on_device: || Box::new(OnDevice),
+    accounts: || Box::new(Accounts),
     probes: || Arc::new(Probes::default()),
     live: || Box::new(Live::default()),
 };
@@ -177,16 +178,8 @@ impl meh_harness::OnDevice for OnDevice {
         }
     }
 
-    fn home_variable(&self) -> Option<&'static str> {
-        Some(HOME)
-    }
-
     fn temporary_variable(&self) -> Option<&'static str> {
         Some("CLAUDE_CODE_TMPDIR")
-    }
-
-    fn settings_folder(&self) -> PathBuf {
-        folder_from(HOME, ".claude")
     }
 
     fn folder_of_mehs_own(&self, accounts: &Path) -> Option<PathBuf> {
@@ -222,6 +215,42 @@ impl meh_harness::OnDevice for OnDevice {
         all.collect()
     }
 
+    fn shows_plans_with(&self) -> Option<&'static str> {
+        Some("CronList")
+    }
+
+    fn memories(&self, search: &Search, folder: &Path, of_repositories_in: &Path) -> Vec<PathBuf> {
+        let inside = format!("{}-", as_a_name(of_repositories_in));
+        let all = search.inside(&folder.join("projects"));
+        let its = all.into_iter().filter(|at| name(at).starts_with(&inside));
+        let its = its.map(|at| at.join("memory"));
+        its.filter(|at| !search.inside(at).is_empty()).collect()
+    }
+
+    fn records(&self, search: &Search, folder: &Path, session: &str) -> Vec<PathBuf> {
+        let projects = search.inside(&folder.join("projects"));
+        let all = projects.iter().flat_map(|project| search.inside(project));
+        all.filter(|path| starts_with(path, session)).collect()
+    }
+
+    fn leftovers(&self, search: &Search, folder: &Path, session: &str) -> Vec<PathBuf> {
+        let own = BY_SESSION.map(|kind| search.inside(&folder.join(kind)));
+        let own = own.into_iter().flatten();
+        own.filter(|path| starts_with(path, session)).collect()
+    }
+}
+
+pub struct Accounts;
+
+impl meh_harness::Accounts for Accounts {
+    fn home_variable(&self) -> Option<String> {
+        Some(HOME.to_owned())
+    }
+
+    fn settings_folder(&self) -> PathBuf {
+        folder_from(HOME, ".claude")
+    }
+
     fn sign_in(&self, _: Option<&Path>) -> Vec<String> {
         ["auth", "login"].map(str::to_owned).into()
     }
@@ -236,8 +265,8 @@ impl meh_harness::OnDevice for OnDevice {
             .collect()
     }
 
-    fn sign_out(&self) -> &'static str {
-        "auth logout"
+    fn sign_out(&self, _: Option<&Path>) -> Vec<String> {
+        ["auth", "logout"].map(str::to_owned).into()
     }
 
     fn seems_signed_in(&self) -> bool {
@@ -264,30 +293,6 @@ impl meh_harness::OnDevice for OnDevice {
 
     fn can_run_as_it_is(&self) -> bool {
         true
-    }
-
-    fn shows_plans_with(&self) -> Option<&'static str> {
-        Some("CronList")
-    }
-
-    fn memories(&self, search: &Search, folder: &Path, of_repositories_in: &Path) -> Vec<PathBuf> {
-        let inside = format!("{}-", as_a_name(of_repositories_in));
-        let all = search.inside(&folder.join("projects"));
-        let its = all.into_iter().filter(|at| name(at).starts_with(&inside));
-        let its = its.map(|at| at.join("memory"));
-        its.filter(|at| !search.inside(at).is_empty()).collect()
-    }
-
-    fn records(&self, search: &Search, folder: &Path, session: &str) -> Vec<PathBuf> {
-        let projects = search.inside(&folder.join("projects"));
-        let all = projects.iter().flat_map(|project| search.inside(project));
-        all.filter(|path| starts_with(path, session)).collect()
-    }
-
-    fn leftovers(&self, search: &Search, folder: &Path, session: &str) -> Vec<PathBuf> {
-        let own = BY_SESSION.map(|kind| search.inside(&folder.join(kind)));
-        let own = own.into_iter().flatten();
-        own.filter(|path| starts_with(path, session)).collect()
     }
 }
 
@@ -574,7 +579,7 @@ mod tests {
         );
         assert_eq!(organization_of("sam@acme.dev"), None, "it kept another's");
     }
-    use meh_harness::OnDevice as _;
+    use meh_harness::Accounts as _;
     use std::{
         collections::{BTreeMap, BTreeSet},
         path::Path,
@@ -612,7 +617,7 @@ mod tests {
         env.extend([set("ANTHROPIC_API_KEY"), set("AWS_PROFILE")]);
         let settings = serde_json::json!({ "env": env }).to_string();
         std::fs::write(folder.join("settings.json"), settings).unwrap();
-        assert_eq!(super::OnDevice.connects_with(&folder), theirs);
+        assert_eq!(super::Accounts.connects_with(&folder), theirs);
         let sidecar = include_str!("../../../../agents/claude.mjs");
         for name in super::CONNECTS_WITH {
             assert!(sidecar.contains(&format!("'{name}'")), "{name}");

@@ -242,7 +242,7 @@ fn is_a_file(name: &str) -> bool {
     (1..=LONGEST_FILE).contains(&name.len()) && name.bytes().all(is_fine) && !is_a_place
 }
 
-fn is_a_path(path: &str) -> bool {
+pub(super) fn is_a_path(path: &str) -> bool {
     path.len() <= LONGEST_FILE && path.split('/').all(is_a_file)
 }
 

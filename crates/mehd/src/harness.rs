@@ -1,8 +1,10 @@
 pub mod adapted;
+mod described;
 
 use crate::{adapter::agents::Programs, door::Door, runner::SessionSetup, search_path};
+pub use described::Described;
 pub use meh_harness::{
-    AlsoTakes, KeyCheck, LiveAgent, LiveEnv, LiveHarness, LiveStart, OnDevice, Probes,
+    Accounts, AlsoTakes, KeyCheck, LiveAgent, LiveEnv, LiveHarness, LiveStart, OnDevice, Probes,
     SignOfASignIn, Source, model_service, servers,
 };
 use meh_harness::{DoorSpec, Native, Program, Shop, SidecarSpec};

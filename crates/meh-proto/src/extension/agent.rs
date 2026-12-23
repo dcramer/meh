@@ -2,16 +2,22 @@ use super::{
     Api, Download, Packed, Provider, command::are_downloads, is_name, program::is_exact_version,
 };
 use crate::profile::{Harness, Ways};
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const PROTOCOL: u32 = 1;
+mod accounts;
+
+pub use accounts::{Keeps, SignsIn, Way};
+
+pub const PROTOCOL: u32 = 2;
+const PROTOCOL_WITH_KEYS_ONLY: u32 = 1;
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Agent {
     #[serde(default)]
     in_meh: Option<String>,
+    #[serde(default)]
     speaks: BTreeSet<Api>,
     #[serde(default)]
     pub makers: BTreeSet<String>,
@@ -25,6 +31,16 @@ pub struct Agent {
     pub version: String,
     #[serde(default)]
     pub get: BTreeMap<String, Download>,
+    #[serde(default, deserialize_with = "given")]
+    pub signs_in: Option<SignsIn>,
+    #[serde(default, deserialize_with = "given")]
+    pub keeps: Option<Keeps>,
+    #[serde(default, deserialize_with = "given")]
+    as_it_is: Option<BTreeMap<String, Way>>,
+}
+
+fn given<'de, D: Deserializer<'de>, T: Deserialize<'de>>(from: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(from).map(Some)
 }
 
 impl Agent {
@@ -38,7 +54,20 @@ impl Agent {
     pub fn ways(&self) -> Ways {
         let in_meh = self.in_meh.as_ref();
         let of = in_meh.and_then(|slug| Harness::IN_MEH.into_iter().find(|of| of.slug() == slug));
-        of.and_then(Ways::as_built).unwrap_or_default()
+        of.and_then(Ways::as_built)
+            .unwrap_or_else(|| self.ways_it_says())
+    }
+
+    pub fn set_up_there(&self) -> impl Iterator<Item = &str> {
+        self.as_it_is.iter().flatten().map(|(way, _)| &**way)
+    }
+
+    pub fn protocol(&self) -> u32 {
+        self.protocol.unwrap_or(PROTOCOL_WITH_KEYS_ONLY)
+    }
+
+    pub(super) fn needs_a_newer_api(&self) -> bool {
+        self.protocol() > PROTOCOL_WITH_KEYS_ONLY || self.has_accounts()
     }
 
     pub fn has_an_adapter(&self) -> bool {
@@ -66,19 +95,27 @@ impl Agent {
     pub(super) fn is_all_known(&self) -> Result<(), String> {
         let has_a_program = !self.version.is_empty() || !self.get.is_empty();
         if let Some(slug) = &self.in_meh {
-            let brings_its_own = self.protocol.is_some() || !self.command.is_empty();
+            let brings_its_own =
+                self.protocol.is_some() || !self.command.is_empty() || self.has_accounts();
             return match self.harness(slug) {
+                Some(_) if self.speaks.is_empty() => {
+                    Err("speaks says which kinds of API it can use".to_owned())
+                }
                 Some(_) if !brings_its_own && !has_a_program => Ok(()),
                 Some(_) => Err("one that's in meh brings no program".to_owned()),
                 None => Err("this meh has no such agent".to_owned()),
             };
         }
         match self.protocol {
-            Some(PROTOCOL) => {}
+            Some(PROTOCOL_WITH_KEYS_ONLY) if self.has_accounts() => {
+                return Err(format!("signing in needs protocol {PROTOCOL}"));
+            }
+            Some(PROTOCOL_WITH_KEYS_ONLY..=PROTOCOL) => {}
             Some(newer) => return Err(format!("protocol {newer} needs another meh")),
             None => return Err(format!("protocol says which one it speaks, {PROTOCOL}")),
         }
-        if self.speaks.is_empty() {
+        self.are_accounts_known()?;
+        if self.speaks.is_empty() && !self.has_accounts() {
             return Err("speaks says which kinds of API it can use".to_owned());
         }
         if self.command.is_empty() {

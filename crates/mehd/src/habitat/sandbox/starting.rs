@@ -273,6 +273,7 @@ impl InRoom {
             as_it_is: false,
             on_plan: spec.sign_in.on_plan,
             settings_from: None,
+            who: None,
         };
         Ok(spec)
     }

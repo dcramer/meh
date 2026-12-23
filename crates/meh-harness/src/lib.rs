@@ -46,6 +46,7 @@ use tokio::sync::mpsc;
 pub struct Native {
     pub of: Harness,
     pub on_device: fn() -> Box<dyn OnDevice>,
+    pub accounts: fn() -> Box<dyn Accounts>,
     pub probes: fn() -> Arc<dyn Probes>,
     pub live: fn() -> Box<dyn LiveHarness>,
 }
@@ -225,15 +226,10 @@ pub trait OnDevice: Send + Sync {
         false
     }
 
-    fn home_variable(&self) -> Option<&'static str>;
     fn temporary_variable(&self) -> Option<&'static str> {
         None
     }
-    fn settings_folder(&self) -> PathBuf;
     fn folder_of_mehs_own(&self, accounts: &Path) -> Option<PathBuf>;
-    fn home_for_a_command(&self, folder: &Path) -> Option<(&'static str, PathBuf)> {
-        Some((self.home_variable()?, folder.to_owned()))
-    }
     fn folder_in_a_project(&self) -> Option<&'static str> {
         None
     }
@@ -255,22 +251,8 @@ pub trait OnDevice: Send + Sync {
         vec![]
     }
 
-    fn sign_in(&self, folder: Option<&Path>) -> Vec<String>;
-    fn connects_with(&self, _settings_from: &Path) -> Environment {
-        Environment::new()
-    }
-    fn sign_out(&self) -> &'static str;
-    fn seems_signed_in(&self) -> bool;
-    fn sign_of_a_sign_in(&self, own: Option<&Path>) -> SignOfASignIn;
-    fn signed_in_as(&self, _: &Path) -> Option<Account> {
-        None
-    }
-    fn can_run_as_it_is(&self) -> bool;
     fn also_takes(&self) -> Option<AlsoTakes> {
         None
-    }
-    fn has_one_account_a_device(&self) -> bool {
-        false
     }
     fn gets_to_its_models(&self, _: &Account, _: Option<&Provider>) -> Option<GetsToItsModels> {
         None
@@ -290,6 +272,38 @@ pub trait OnDevice: Send + Sync {
     fn records(&self, search: &Search, folder: &Path, session: &str) -> Vec<PathBuf>;
     fn leftovers(&self, _: &Search, _folder: &Path, _session: &str) -> Vec<PathBuf> {
         vec![]
+    }
+}
+
+pub trait Accounts: Send + Sync {
+    fn home_variable(&self) -> Option<String>;
+
+    fn settings_folder(&self) -> PathBuf;
+
+    fn home_for_a_command(&self, folder: &Path) -> Option<(String, PathBuf)> {
+        Some((self.home_variable()?, folder.to_owned()))
+    }
+
+    fn sign_in(&self, folder: Option<&Path>) -> Vec<String>;
+
+    fn connects_with(&self, _settings_from: &Path) -> Environment {
+        Environment::new()
+    }
+
+    fn sign_out(&self, folder: Option<&Path>) -> Vec<String>;
+
+    fn seems_signed_in(&self) -> bool;
+
+    fn sign_of_a_sign_in(&self, own: Option<&Path>) -> SignOfASignIn;
+
+    fn signed_in_as(&self, _: &Path) -> Option<Account> {
+        None
+    }
+
+    fn can_run_as_it_is(&self) -> bool;
+
+    fn has_one_account_a_device(&self) -> bool {
+        false
     }
 }
 

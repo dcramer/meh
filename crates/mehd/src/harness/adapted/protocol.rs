@@ -3,13 +3,13 @@ use meh_proto::{
     content::Block,
     event::{BackgroundTask, Blocked, FileChange, PlanItem, StepKind, StepStatus, Usage},
     extension::{Api, OfferedModel},
-    profile::Model,
+    profile::{Model, Organization},
     skills::Skill,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::{collections::BTreeMap, fmt, path::PathBuf};
 
-pub const VERSION: u32 = 1;
+pub const KEYS_ONLY: u32 = 1;
 
 pub const START: &str = "start";
 pub const SAY: &str = "say";
@@ -26,6 +26,8 @@ pub const SKILLS: &str = "skills";
 pub const ASK: &str = "ask";
 pub const WHAT_IT_HEARD: &str = "what_it_heard";
 pub const FILES: &str = "files";
+pub const WHO: &str = "who";
+pub const LIMITS: &str = "limits";
 
 pub const NOT_SIGNED_IN: i64 = 1;
 pub const SESSION_GONE: i64 = 2;
@@ -42,6 +44,8 @@ pub struct Start {
     pub choice: Choice,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<Provider>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pays: Option<Pays>,
     #[serde(default)]
     pub servers: Vec<Server>,
     #[serde(default)]
@@ -72,6 +76,70 @@ impl fmt::Debug for Provider {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "with", rename_all = "snake_case")]
+pub enum Pays {
+    SignIn,
+    AsItIs {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        way: Option<String>,
+        on_a_plan: bool,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Who {
+    SignedIn(SignedIn),
+    SetUpWith(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignedIn {
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub plan: Option<String>,
+    #[serde(default)]
+    pub organization: Option<Organization>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IsIn {
+    #[serde(deserialize_with = "said")]
+    pub who: Option<Who>,
+}
+
+fn said<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Who>, D::Error> {
+    Option::deserialize(from)
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Left {
+    pub limits: Option<Vec<Limit>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Limits {
+    pub limits: Vec<Limit>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Limit {
+    #[serde(default = "of_all")]
+    pub limit: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    pub window: String,
+    pub used_percent: f64,
+    #[serde(default)]
+    pub resets_at_ms: Option<u64>,
+}
+
+fn of_all() -> String {
+    "all".to_owned()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Server {
     pub name: String,
     pub command: PathBuf,
@@ -84,6 +152,8 @@ pub struct Started {
     pub session: String,
     #[serde(default)]
     pub can: Can,
+    #[serde(default)]
+    pub who: Option<Who>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -145,6 +215,7 @@ pub enum Said {
     Compacted,
     Retries { why: String },
     Used(Used),
+    Limits(Limits),
     Blocked(Blocked),
     Background { tasks: Vec<BackgroundTask> },
     Asks(Question),
@@ -200,6 +271,8 @@ pub struct Open {
     pub keeps_in: PathBuf,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<Provider>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pays: Option<Pays>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

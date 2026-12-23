@@ -59,6 +59,8 @@ requests! {
             profile: ProfileId,
             #[serde(default, skip_serializing_if = "Option::is_none")]
             habitat: Option<HabitatKind>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            mark: Option<String>,
         } => Began;
         WhoSignedIn { id: u64 } => Option<FoundAccount>;
         UseAgentPlatform { project: String, location: String } => FoundAccount;

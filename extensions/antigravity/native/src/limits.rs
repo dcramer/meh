@@ -54,7 +54,7 @@ pub fn folder(sign_in: &SignInSpec) -> Option<&Path> {
 
 pub async fn ask(
     program: &Path,
-    home: Option<(&str, PathBuf)>,
+    home: Option<(String, PathBuf)>,
     path: Option<String>,
 ) -> Result<Vec<Reading>, String> {
     let mut asked = Command::new(program);
@@ -188,7 +188,13 @@ mod tests {
             said()
         );
         pretend(&folder, "agy", &says);
-        let ask = || super::ask(&program, Some(("HOME", "/accounts/one".into())), None);
+        let ask = || {
+            super::ask(
+                &program,
+                Some(("HOME".into(), "/accounts/one".into())),
+                None,
+            )
+        };
         assert_eq!(ask().await.unwrap().len(), 4);
         pretend(&folder, "agy", "echo 'Error: Please sign in.' >&2; exit 1");
         assert_eq!(

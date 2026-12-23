@@ -1,9 +1,10 @@
 use crate::{
     adapter::sessions::Search,
     harness::{
-        OnDevice as OnDeviceTrait, SignOfASignIn, Source,
+        OnDevice as OnDeviceTrait, Source,
         model_service::{GetsToItsModels, ModelService, Told},
     },
+    install::kept_as,
 };
 use meh_link::release::Version;
 use meh_proto::{
@@ -39,36 +40,8 @@ impl OnDeviceTrait for OnDevice {
         })
     }
 
-    fn home_variable(&self) -> Option<&'static str> {
-        None
-    }
-
-    fn settings_folder(&self) -> PathBuf {
-        crate::home::home_folder().join(format!(".{}", self.0.slug()))
-    }
-
     fn folder_of_mehs_own(&self, accounts: &Path) -> Option<PathBuf> {
-        Some(accounts.join(self.0.slug()))
-    }
-
-    fn sign_in(&self, _: Option<&Path>) -> Vec<String> {
-        vec![]
-    }
-
-    fn sign_out(&self) -> &'static str {
-        ""
-    }
-
-    fn seems_signed_in(&self) -> bool {
-        false
-    }
-
-    fn sign_of_a_sign_in(&self, _: Option<&Path>) -> SignOfASignIn {
-        SignOfASignIn::default()
-    }
-
-    fn can_run_as_it_is(&self) -> bool {
-        false
+        Some(accounts.join(kept_as(self.0)))
     }
 
     fn records(&self, _: &Search, _: &Path, _: &str) -> Vec<PathBuf> {

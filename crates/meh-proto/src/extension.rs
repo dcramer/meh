@@ -25,7 +25,7 @@ mod provider;
 
 pub use account::{Account, Who, name_in};
 pub(crate) use agent::may_be_an_agents;
-pub use agent::{Agent, PROTOCOL};
+pub use agent::{Agent, Keeps, PROTOCOL, SignsIn};
 pub use brings::{Brings, Tools};
 pub use command::{Command, Commands, Download, FilledIn, Packed};
 pub use display::{display, is_experimental};
@@ -53,6 +53,7 @@ const SINCE_ADDED_AGENTS: u32 = 7;
 const SINCE_PLANS_OF_PROVIDERS: u32 = 8;
 pub const SINCE_PI_MESSAGES: u32 = 9;
 const SINCE_NAMED_PROVIDERS: u32 = 9;
+const SINCE_ACCOUNTS_OF_AGENTS: u32 = 9;
 const OWN: &str = "own:";
 const LONGEST_NAME: usize = 40;
 const LARGEST_NOTE: usize = 1024;
@@ -472,6 +473,11 @@ impl Ours {
             return Err(needs_api("programs", SINCE_PROGRAMS));
         }
         let has_an_adapter = self.agent.as_ref().is_some_and(Agent::has_an_adapter);
+        let mut agent = self.agent.iter();
+        if self.api < SINCE_ACCOUNTS_OF_AGENTS && agent.any(Agent::needs_a_newer_api) {
+            let what = "an agent that signs in, or speaks protocol 2,";
+            return Err(needs_api(what, SINCE_ACCOUNTS_OF_AGENTS));
+        }
         if self.api < SINCE_ADDED_AGENTS && has_an_adapter {
             return Err(needs_api("an agent with an adapter", SINCE_ADDED_AGENTS));
         }
@@ -1006,6 +1012,10 @@ impl Kept {
             return None;
         }
         if api < SINCE_ADDED_AGENTS && ours.agent.as_ref().is_some_and(Agent::has_an_adapter) {
+            return None;
+        }
+        let mut agent = ours.agent.iter();
+        if api < SINCE_ACCOUNTS_OF_AGENTS && agent.any(Agent::needs_a_newer_api) {
             return None;
         }
         let is_newer = |kind: &Api| !kind.is_known_to(api);

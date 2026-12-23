@@ -1,12 +1,16 @@
-use super::door::Door;
-use super::protocol::{self as wire, Can, Ended, Said};
+use super::{
+    door::Door,
+    limits,
+    protocol::{self as wire, Can, Ended, Said},
+    who::{self, is_who_pays},
+};
 use crate::{
     adapter::{Output, Reply, Work},
     harness::LiveAgent,
     now_ms,
     process::Process,
     rpc::{self, Incoming, Peer, RpcError},
-    runner::{Capabilities, GivenBack, NotSent},
+    runner::{AdapterSpec, Capabilities, GivenBack, NotSent, SignInSpec},
 };
 use meh_proto::{
     content::Block,
@@ -19,14 +23,17 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
     sync::{Arc, Mutex},
+    time::Duration,
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     sync::mpsc,
+    time::timeout,
 };
 
 const LARGEST: u64 = 64 * 1024 * 1024;
 const MOST_STEPS_AT_ONCE: usize = 1_000;
+const SAYS_WHO_WITHIN: Duration = Duration::from_secs(20);
 
 #[derive(Debug, PartialEq)]
 pub enum NoStart {
@@ -48,6 +55,7 @@ impl From<RpcError> for NoStart {
 fn not_sent(error: RpcError) -> NotSent {
     match error {
         RpcError::Refused(wire::NEVER, why, _) => NotSent::Never(why),
+        RpcError::Refused(wire::NOT_SIGNED_IN, ..) => NotSent::NotSignedIn,
         error => error.into(),
     }
 }
@@ -67,6 +75,7 @@ fn params(what: &impl Serialize) -> Value {
 
 struct State {
     can: Can,
+    has_limits: bool,
     in_turn: bool,
     unheard: Vec<String>,
     rests: bool,
@@ -78,9 +87,10 @@ struct State {
 }
 
 impl State {
-    fn of(can: Can) -> Self {
+    fn of(can: Can, has_limits: bool) -> Self {
         Self {
             can,
+            has_limits,
             in_turn: false,
             unheard: vec![],
             rests: false,
@@ -154,6 +164,13 @@ impl State {
             Said::Compacted => event(EventKind::Compacted),
             Said::Retries { why } => vec![Output::Live(Live::Trouble { text: why })],
             Said::Used(used) => self.uses(used),
+            Said::Limits(its) if self.has_limits => match limits::read(its.limits, now_ms()) {
+                Ok(readings) => vec![Output::Quota(readings)],
+                Err(why) => {
+                    tracing::warn!("an adapter {why}");
+                    vec![]
+                }
+            },
             Said::Blocked(blocked) if self.in_turn => event(EventKind::blocked(blocked)),
             Said::Background { tasks } if self.can.runs_in_the_background => {
                 event(EventKind::Background { tasks })
@@ -263,31 +280,54 @@ impl State {
     }
 }
 
+pub struct Paid {
+    pub by: Option<SignInSpec>,
+    pub adapter: AdapterSpec,
+}
+
+impl Paid {
+    fn is_by_its_profile(&self, said: Option<wire::Who>) -> Result<(), NoStart> {
+        let Some(sign_in) = &self.by else {
+            return Ok(());
+        };
+        let found = who::read(said, &self.adapter, sign_in.as_it_is);
+        let found = found.map_err(NoStart::Because)?;
+        match is_who_pays(sign_in, found.as_ref()) {
+            true => Ok(()),
+            false => Err(NoStart::NotSignedIn),
+        }
+    }
+}
+
 pub type MayGoOn = Box<dyn Fn() -> Work<()> + Send + Sync>;
 
 pub struct Session {
     peer: Peer,
     id: String,
     state: Arc<Mutex<State>>,
+    paid: Paid,
 }
 
 impl Session {
     pub async fn start(
-        name: &str,
+        paid: Paid,
         reader: impl AsyncRead + Unpin + Send + 'static,
         writer: impl AsyncWrite + Unpin + Send + 'static,
         start: &wire::Start,
         may_go_on: MayGoOn,
     ) -> Result<(Self, mpsc::UnboundedReceiver<Output>), NoStart> {
+        let name = paid.adapter.name.clone();
         let (peer, incoming) = rpc::connect_within(LARGEST, |_| Ok(()), reader, writer, None);
         let answer = peer.request(wire::START, params(start)).await?;
         let started: wire::Started = serde_json::from_value(answer).map_err(|error| {
             NoStart::Because(format!("{name}'s adapter answered something odd: {error}"))
         })?;
-        let state = Arc::new(Mutex::new(State::of(started.can)));
+        paid.is_by_its_profile(started.who)?;
+        let has_limits = paid.by.is_some();
+        let state = Arc::new(Mutex::new(State::of(started.can, has_limits)));
         let (outputs, receiver) = mpsc::unbounded_channel();
         let listens = listen(
-            name.to_owned(),
+            name,
             peer.clone(),
             state.clone(),
             incoming,
@@ -296,7 +336,34 @@ impl Session {
         );
         tokio::spawn(listens);
         let id = started.session;
-        Ok((Self { peer, id, state }, receiver))
+        let its = Self {
+            peer,
+            id,
+            state,
+            paid,
+        };
+        Ok((its, receiver))
+    }
+
+    async fn is_still_paid_by_its_profile(&self) -> Result<(), NotSent> {
+        if self.paid.by.is_none() {
+            return Ok(());
+        }
+        let name = &self.paid.adapter.name;
+        let answer = self.peer.request(wire::WHO, json!({}));
+        let answer = timeout(SAYS_WHO_WITHIN, answer).await.map_err(|_| {
+            NotSent::Refused(format!("{name}'s adapter didn't say who's signed in"))
+        })?;
+        let its: wire::IsIn =
+            serde_json::from_value(answer.map_err(not_sent)?).map_err(|error| {
+                NotSent::Refused(format!("{name}'s adapter answered something odd: {error}"))
+            })?;
+        self.paid
+            .is_by_its_profile(its.who)
+            .map_err(|why| match why {
+                NoStart::Because(why) => NotSent::Refused(why),
+                NoStart::NotSignedIn | NoStart::SessionGone => NotSent::NotSignedIn,
+            })
     }
 
     async fn hand_over(&self, method: &str, message: &str, asked: Value) -> Result<(), NotSent> {
@@ -368,7 +435,10 @@ impl LiveAgent for Adapted {
             content: content.to_vec(),
             choice: choice.into(),
         });
-        Box::pin(self.session.hand_over(wire::SAY, handover, asked))
+        Box::pin(async move {
+            self.session.is_still_paid_by_its_profile().await?;
+            self.session.hand_over(wire::SAY, handover, asked).await
+        })
     }
 
     fn steer<'a>(&'a self, handover: &'a str, content: &'a [Block]) -> Reply<'a, (), NotSent> {

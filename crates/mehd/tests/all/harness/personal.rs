@@ -8,7 +8,7 @@ use meh_proto::{event::TurnEnd, profile::Harness};
 use mehd::{
     adapter::{Catalog, Looks},
     desk::skills::shared_skills,
-    harness::on_device,
+    harness::Described,
     home::Home,
     search_path::found_in,
     worker::NewThread,
@@ -138,7 +138,7 @@ async fn reads_only_what_every_device_has(
     let site = &bench.site;
     let theirs = match runs_in {
         RunsIn::TheirFolder => bench.account.clone(),
-        RunsIn::ItsOwn => on_device(harness).settings_folder(),
+        RunsIn::ItsOwn => Described::default().accounts(harness).settings_folder(),
     };
     let has = |[rule, its_skill]: [&str; 2], at: &Path, skills: &[PathBuf]| {
         write(&at.join(rules), rule);

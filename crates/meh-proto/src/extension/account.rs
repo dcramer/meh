@@ -205,7 +205,7 @@ pub(super) fn host_of(url: &str) -> Result<&str, String> {
     is_an_address.then_some(host).ok_or_else(refused)
 }
 
-fn is_public_host(host: &str) -> bool {
+pub(super) fn is_public_host(host: &str) -> bool {
     let labels: Vec<_> = host.split('.').collect();
     let is_label = |label: &&str| {
         let is_fine = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';

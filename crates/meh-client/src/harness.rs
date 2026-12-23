@@ -3,9 +3,10 @@ pub use meh_proto::profile::{Ends, PaidBy, Site};
 use meh_proto::{
     extension::display,
     profile::{Account, Harness},
+    words,
 };
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -92,15 +93,43 @@ pub fn models_by(maker: &str) -> &str {
 }
 
 pub fn shown(state: &State, of: Harness) -> Shown {
-    let is_mehs = Harness::IN_MEH.contains(&of);
-    let as_built = is_mehs.then(|| agent_in(meh_bundle::manifest(of.slug())));
-    let as_built = as_built.unwrap_or_default();
+    shown_with(state, of, state.ways(of).site)
+}
+
+pub fn shown_with(state: &State, of: Harness, site: Option<Site>) -> Shown {
+    let as_built = match Harness::IN_MEH.contains(&of) {
+        true => agent_in(meh_bundle::manifest(of.slug())),
+        false => by_its_site(site.clone()),
+    };
     let mut all = as_built.clone();
     if let Some(kept) = state.extensions.get(of.slug()) {
         says_over(&mut all, agent_in(&kept.manifest));
     }
+    if let Some(site) = site.filter(|_| !Harness::IN_MEH.contains(&of)) {
+        all["own_plan"]["signs_in"] = json!(signs_in_at(&site));
+    }
     let shown = Shown::deserialize(all).or_else(|_| Shown::deserialize(as_built));
     shown.unwrap_or_default()
+}
+
+fn signs_in_at(site: &Site) -> String {
+    let at = words::all(&site.hosts);
+    format!("Sign in to {at} on each device")
+}
+
+fn by_its_site(site: Option<Site>) -> Value {
+    let Some(site) = site else {
+        return json!({});
+    };
+    let name = &site.name;
+    json!({
+        "ways": {PaidBy::Subscription.name(): {"name": name}},
+        "accounts": {"nameless": format!("{name} account")},
+        "own_plan": {
+            "name": format!("{name} account"),
+            "signs_in": signs_in_at(&site),
+        },
+    })
 }
 
 fn agent_in(manifest: &str) -> Value {
@@ -128,7 +157,6 @@ fn says_over(all: &mut Value, newer: Value) {
 mod tests {
     use super::*;
     use meh_proto::extension::{Kept, Package};
-    use serde_json::json;
 
     fn told(id: &str, display: Value) -> State {
         let its = json!({"extensions": {"tools.meh.display": display}}).to_string();
@@ -186,5 +214,45 @@ mod tests {
         assert_eq!(shown(&State::default(), Harness::Codex), as_built);
         let somebodys = told("own:codex", json!({"agent": {"key": {"from": "Me"}}}));
         assert_eq!(shown(&somebodys, Harness::Codex), as_built);
+    }
+
+    #[test]
+    fn an_added_agent_has_words_for_its_site_and_can_say_its_own() {
+        let acme = Harness::added("acme").unwrap();
+        let state = |display: Value| {
+            let agent = json!({"protocol": 2, "command": "node", "signs_in": {
+                "at": {"name": "Acme", "hosts": ["acme.dev"], "code": "shown_there"},
+                "with": ["login"], "out": ["logout"], "one_a_device": true}});
+            let its = json!({"extensions": {
+                "tools.meh": {"api": 9, "agent": agent}, "tools.meh.display": display}});
+            let kept = Kept::without_files(&Package::new(its.to_string(), ""));
+            let mut state = State::default();
+            state.extensions.insert("acme".to_owned(), kept);
+            state
+        };
+        let shown_for = |display: Value| shown(&state(display), acme);
+        let usual = shown_for(json!({}));
+        let offered = crate::paying::plans(&state(json!({})), &[acme]);
+        let offered: Vec<_> = offered.iter().map(|(of, by, _)| (*of, *by)).collect();
+        assert_eq!(offered, [(acme, PaidBy::Subscription)]);
+        assert_eq!(usual.way(PaidBy::Subscription).name, "Acme");
+        assert_eq!(
+            usual.own_plan.signs_in,
+            "Sign in to acme.dev on each device"
+        );
+        let own = shown_for(json!({"agent": {"maker": "Acme Inc",
+            "own_plan": {"name": "Acme Pro", "signs_in": "Nothing to see here"},
+            "ways": {"subscription": {"detail": "Pro or Team"}}}}));
+        let way = own.way(PaidBy::Subscription);
+        assert_eq!(
+            (&*own.maker, &*way.name, &*way.detail),
+            ("Acme Inc", "Acme", "Pro or Team")
+        );
+        assert_eq!(own.own_plan.name, "Acme Pro");
+        assert_eq!(
+            own.own_plan.signs_in, usual.own_plan.signs_in,
+            "meh says itself where it signs in"
+        );
+        assert_eq!(shown(&State::default(), acme), Shown::default());
     }
 }

@@ -407,7 +407,10 @@ impl RunnerSession for FakeSession {
             return Box::pin(async { Ok(()) });
         }
         let wont_listen = self.0.lock().unwrap().wont_listen.clone();
-        if !matches!(wont_listen, Some(NotSent::Refused(_) | NotSent::Stopped)) {
+        if !matches!(
+            wont_listen,
+            Some(NotSent::Refused(_) | NotSent::NotSignedIn | NotSent::Stopped)
+        ) {
             self.reads(Read {
                 session: self.session.clone(),
                 handover: handover.to_owned(),
@@ -2317,6 +2320,34 @@ async fn a_message_nobody_was_signed_in_to_read_waits_for_the_sign_in() {
     assert_eq!(bench.fake.heard(), ["send one+two"]);
     let made = bench.fake.0.lock().unwrap().launches.clone();
     assert_eq!(made, [None, None], "there was no session to carry on");
+}
+
+#[tokio::test]
+async fn a_message_that_another_account_would_pay_for_waits_for_the_sign_in() {
+    for is_the_first in [true, false] {
+        let mut bench = Bench::new();
+        let signs_out = |bench: &Bench, is: bool| {
+            bench.wont_listen(is.then_some(NotSent::NotSignedIn));
+            bench.fake.0.lock().unwrap().signed_out = is;
+        };
+        let thread = if is_the_first {
+            bench.wont_listen(Some(NotSent::NotSignedIn));
+            bench.thread("two").await
+        } else {
+            let thread = bench.idle_thread().await;
+            signs_out(&bench, true);
+            bench.tell(thread, "two").await;
+            thread
+        };
+        let held = bench.until(needs_sign_in).await;
+        signs_out(&bench, false);
+        bench.worker.signed_in(BTreeSet::from([held.profile]));
+        bench.started().await;
+        let heard = bench.fake.heard();
+        let twos: Vec<_> = heard.iter().filter(|it| it.contains("two")).collect();
+        assert_eq!(twos, ["send two"], "{heard:?}");
+        assert_eq!(bench.worker.summary(thread).unwrap().sign_in, None);
+    }
 }
 
 #[tokio::test]

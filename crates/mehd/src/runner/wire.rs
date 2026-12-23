@@ -811,6 +811,7 @@ mod tests {
             sign_in: SignInSpec {
                 home: Some(PathBuf::from("/accounts/a")),
                 settings_from: Some(PathBuf::from("/person")),
+                who: Some(meh_proto::profile::Account::on_device("bedrock")),
                 api_key: Some("sk-1".to_owned()),
                 plan: Some(PlanSpec {
                     name: "chatgpt-1".to_owned(),
@@ -939,6 +940,7 @@ mod tests {
         for err in [
             NotSent::Refused("no".to_owned()),
             NotSent::Never("too big".to_owned()),
+            NotSent::NotSignedIn,
             NotSent::Stopped,
             NotSent::Unsure,
         ] {
@@ -1123,6 +1125,7 @@ mod tests {
                     sign_in: SignInSpec {
                         home: Some(PathBuf::from("/acc")),
                         settings_from: None,
+                        who: None,
                         api_key: Some("k".to_owned()),
                         plan: Some(PlanSpec {
                             name: "p".to_owned(),

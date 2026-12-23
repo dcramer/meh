@@ -4,6 +4,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { createInterface } from 'node:readline';
 
+const NOT_SIGNED_IN = 1;
 const GONE = 2;
 const write = (to, message) => to.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
 const say = (method, params) => write(process.stdout, { method, ...(params ? { params } : {}) });
@@ -52,7 +53,19 @@ const connect = async ({ name, command, args, environment }) => {
   servers.set(name, { its, ask, tools });
 };
 
+const whoIs = () => {
+  if (at.pays?.with !== 'sign_in') return null;
+  const kept = join(at.keeps_in, 'auth.json');
+  return existsSync(kept) ? { signed_in: JSON.parse(readFileSync(kept, 'utf8')) } : null;
+};
+const PLANS = { id: 'acme-1', name: 'Acme 1', efforts: [] };
+const LIMITS = { limits: [{ window: '5-hour', used_percent: 29.5 }] };
+
 const asks = async (messages, tools, { model }, signal) => {
+  if (!at.provider) {
+    const heard = messages.filter(({ role }) => role === 'user').length;
+    return { content: `${whoIs().signed_in.email} paid for ${heard}`, calls: [], usage: { prompt_tokens: 9, completion_tokens: 2 } };
+  }
   const { apis, word } = at.provider;
   const response = await fetch(`${apis.chat_completions}/chat/completions`, {
     method: 'POST',
@@ -133,12 +146,14 @@ const FOR = {
       session = at.session ?? randomUUID();
       file = fileOf(session);
       if (at.session && !existsSync(file)) refuse(GONE, 'no such session');
+      if (!at.provider && !whoIs()) refuse(NOT_SIGNED_IN, 'nobody is signed in');
       mkdirSync(at.keeps_in, { recursive: true });
       if (at.session) saved = linesOf(file);
       await Promise.all(at.servers.map(connect));
       say('rests', { can: true, may_begin: false });
-      return { session, can: { steer: true } };
+      return { session, can: { steer: true }, who: whoIs() };
     },
+    who: () => ({ who: whoIs() }),
     say: (given) => {
       takes(given);
       works(given.choice);
@@ -155,7 +170,9 @@ const FOR = {
   },
   probe: {
     open: (given) => void (at = given),
-    models: () => ({ models: at.provider.models.map(({ id, name, efforts }) => ({ id, name, description: '', efforts, default_effort: null, is_default: false })) }),
+    who: () => ({ who: whoIs() }),
+    limits: () => LIMITS,
+    models: () => ({ models: (at.provider?.models ?? [PLANS]).map(({ id, name, efforts }) => ({ id, name, description: '', efforts, default_effort: null, is_default: false })) }),
     skills: ({ skills }) => ({ skills: skills.map((path) => ({ name: basename(path) })) }),
     ask: async ({ text, choice }) => ({ text: (await asks([{ role: 'user', content: text }], [], choice)).content }),
     what_it_heard: ({ session, messages }) => {

@@ -359,6 +359,16 @@ impl Actor {
             self.look_soon(false);
             return self.agent_was_cut_off(None);
         }
+        if error == NotSent::NotSignedIn {
+            let mut change = wasnt_taken(&handover);
+            change.local = Some(before);
+            self.happened(change);
+            self.leave_agent(Change::default());
+            if !self.has_a_newer_sign_in() {
+                self.start_unheard();
+            }
+            return self.look_soon(false);
+        }
         if error == NotSent::Stopped && fresh.is_none() {
             let mut change = wasnt_taken(&handover);
             change.local = Some(before);

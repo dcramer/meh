@@ -60,6 +60,13 @@ impl Place {
         }
     }
 
+    pub(super) fn as_it_is(of: Harness) -> Self {
+        Self {
+            as_it_is: true,
+            ..Self::new(of, None)
+        }
+    }
+
     pub(super) fn usual(of: Harness, accounts: &Path) -> Self {
         Self::new(of, on_device(of).folder_of_mehs_own(accounts))
     }
@@ -151,14 +158,15 @@ pub type SignsOfSignIns = Vec<(Harness, Option<PathBuf>, SignOfASignIn)>;
 
 impl Desk {
     pub fn signs_of_sign_ins(&self) -> SignsOfSignIns {
-        let places: Vec<_> = {
+        let (places, described) = {
             let held = self.0.held.lock().unwrap();
             let own = held.places.iter().filter(|place| !place.as_it_is);
-            own.map(|place| (place.harness, place.folder.clone()))
-                .collect()
+            let own = own.map(|place| (place.harness, place.folder.clone()));
+            (own.collect::<Vec<_>>(), held.described.clone())
         };
         let signs = places.into_iter().map(|(harness, folder)| {
-            let sign = on_device(harness).sign_of_a_sign_in(folder.as_deref());
+            let sign = described.accounts(harness);
+            let sign = sign.sign_of_a_sign_in(folder.as_deref());
             (harness, folder, sign)
         });
         signs.collect()
@@ -194,7 +202,8 @@ impl Desk {
 
     pub(super) fn may_ask(&self, held: &Held, of: Harness) -> bool {
         let agents = self.0.catalog.agents();
-        agents.is_none_or(|agents| agents.installed.contains(&of))
+        held.described.has(of)
+            && agents.is_none_or(|agents| agents.installed.contains(&of))
             && held.chosen.get(&of) != Some(&false)
             && !held.state.agent_is_off(of)
     }
@@ -260,18 +269,32 @@ impl Desk {
 
     pub(super) fn has_looked_at(
         &self,
+        places: Vec<Place>,
+        asked: BTreeSet<Harness>,
+    ) -> Vec<FoundAccount> {
+        self.brings_memories(&places);
+        self.saw(&mut self.0.held.lock().unwrap(), places, asked)
+    }
+
+    pub(super) fn brings_memories<'a>(&self, places: impl IntoIterator<Item = &'a Place>) {
+        let described = self.0.held.lock().unwrap().described.clone();
+        for place in places {
+            let from = described.accounts(place.harness).settings_folder();
+            log_error(
+                "couldn't bring an agent's memory",
+                self.brings_memory(place, &from),
+            );
+        }
+    }
+
+    pub(super) fn saw(
+        &self,
+        held: &mut Held,
         mut places: Vec<Place>,
         asked: BTreeSet<Harness>,
     ) -> Vec<FoundAccount> {
-        for place in &places {
-            log_error(
-                "couldn't bring an agent's memory",
-                self.brings_memory(place, &on_device(place.harness).settings_folder()),
-            );
-        }
-        let mut held = self.0.held.lock().unwrap();
-        let signed_in = self.how_sign_ins_ended(&mut held, &places);
-        self.takes_sign_ins_for_sandboxes(&mut held);
+        let signed_in = self.how_sign_ins_ended(held, &places);
+        self.takes_sign_ins_for_sandboxes(held);
         held.asked.get_or_insert_default().extend(asked);
         for place in &mut places {
             let same = |held: &&mut Place| held.is_same(place);
@@ -293,7 +316,7 @@ impl Desk {
             "couldn't save accounts",
             self.0.worker.set_setting("places", &held.places),
         );
-        self.match_up(&mut held);
+        self.match_up(held);
         let found = places.into_iter().filter_map(|place| {
             let account = place.account?;
             if place.refused || matches!(account, Account::ApiKey { .. }) {
@@ -334,11 +357,14 @@ impl Desk {
             let is_kept = |place: &Place| {
                 let folder = place.folder.as_deref();
                 place.harness == of
-                    && folder.is_some_and(|own| on_device(of).sign_of_a_sign_in(Some(own)).is_kept)
+                    && folder.is_some_and(|own| {
+                        let its = held.described.accounts(of);
+                        its.sign_of_a_sign_in(Some(own)).is_kept
+                    })
             };
             held.places.iter().any(|its| place(its) || is_kept(its))
                 || held.state.profiles.iter().any(lent)
-                || on_device(of).seems_signed_in()
+                || held.described.accounts(of).seems_signed_in()
         };
         let has_a_profile = |of: Harness| {
             let mut on = held.state.profiles_on();
@@ -346,13 +372,32 @@ impl Desk {
         };
         let used = |of: &Harness| match held.chosen.get(of) {
             Some(is_chosen) if on_device(*of).waits_for_its_first_use() => {
-                *is_chosen && has_a_profile(*of)
+                *is_chosen && (has_a_profile(*of) || self.is_signing_in_to(held, *of))
             }
             Some(is_chosen) => *is_chosen,
             None => !on_device(*of).waits_for_its_first_use() && signed_in(*of),
         };
         let on = |of: &Harness| !held.state.agent_is_off(*of);
         held.state.agents().filter(on).filter(used).collect()
+    }
+
+    pub(super) fn makes_places_for_added_agents(&self, held: &mut Held) {
+        let signs_in = held.described.that_sign_in();
+        let signs_in = signs_in.map(|of| Place::usual(of, &self.0.home.accounts()));
+        let as_it_is = held.described.that_run_as_it_is().map(Place::as_it_is);
+        let places = &held.places;
+        let is_new = |its: &Place| !places.iter().any(|known| known.is_same(its));
+        let new: Vec<_> = signs_in.chain(as_it_is).filter(is_new).collect();
+        if new.is_empty() {
+            return;
+        }
+        for folder in new.iter().filter_map(|its| its.folder.as_ref()) {
+            let made = std::fs::create_dir_all(folder);
+            log_error("couldn't make a folder for an agent's sign-in", made);
+        }
+        held.places.extend(new);
+        let saved = self.0.worker.set_setting("places", &held.places);
+        log_error("couldn't save accounts", saved);
     }
 
     pub fn use_agent(&self, harness: Harness, on: bool) {
@@ -480,7 +525,10 @@ impl Desk {
             });
         }
         let place = places.iter().find(|place| place.is_for(profile))?;
-        Some(place.sign_in(state))
+        Some(SignInSpec {
+            who: Some(profile.account.clone()),
+            ..place.sign_in(state)
+        })
     }
 
     pub(super) fn is_refused(&self, held: &Held, id: ProfileId, profile: &Profile) -> bool {

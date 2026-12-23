@@ -3,7 +3,7 @@ pub mod title;
 
 pub use crate::mcp::Refusal;
 use crate::{
-    harness::on_device,
+    harness::Described,
     install::{self, Program},
     processes::{self, Environment},
     runner::{PlanSpec, ProgramMatch, SignInSpec, StartSession},
@@ -26,10 +26,6 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
-
-pub fn settings_folder(of: Harness, sign_in: &SignInSpec) -> PathBuf {
-    sign_in.folder(&*on_device(of))
-}
 
 pub struct Launch {
     pub thread: ThreadId,
@@ -112,7 +108,7 @@ pub trait Catalog: Send + Sync {
         Box::pin(async { Ok(()) })
     }
     fn hear_newest(&self, _: BTreeMap<String, String>) {}
-    fn adapters_are_made_for(&self, _: BTreeMap<Harness, Version>) {}
+    fn hears_of_agents(&self, _: Described) {}
     fn update(&self, _: Harness) -> Result<(), String> {
         Ok(())
     }

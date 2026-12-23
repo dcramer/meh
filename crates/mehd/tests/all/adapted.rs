@@ -1,3 +1,5 @@
+mod signing_in;
+
 use crate::{
     runner_updates::real_node,
     sandbox::{leads_to, may_make_one},
@@ -41,8 +43,8 @@ use mehd::{
     internet::Internet,
     runner::{
         AdapterSpec, CallContext, CloseOutcome, CloseWhen, DurableOutput, GivenBack, HostCall,
-        InterruptOutcome, ProviderSpec, Runtime, Session, SessionOutput, StartResult, StartSession,
-        client::Runners, everywhere::ItsRoom,
+        InterruptOutcome, ProviderSpec, Runtime, Session, SessionOutput, SignInSpec, StartResult,
+        StartSession, client::Runners, everywhere::ItsRoom,
     },
 };
 use serde_json::{Value, json};
@@ -398,8 +400,12 @@ impl<'a> Place<'a> {
         let internet = Internet::pretend(self.internet, trusting);
         let path = std::env::var("PATH").unwrap();
         let environment = BTreeMap::from([("PATH".to_owned(), path)]);
-        let (adapter, provider) = (self.adapter(), Self::provider());
-        let probing = Probing::begin(&adapter, Some(&provider), program, internet, &environment);
+        let adapter = self.adapter();
+        let sign_in = SignInSpec {
+            provider: Some(Self::provider()),
+            ..SignInSpec::default()
+        };
+        let probing = Probing::begin(&adapter, Some(&sign_in), program, internet, &environment);
         probing.await.unwrap()
     }
 

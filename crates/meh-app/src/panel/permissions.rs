@@ -7,12 +7,12 @@ use crate::{
 };
 use gains::Gain;
 use gpui_kit::*;
-use meh_client::{harness::shown, words};
+use meh_client::{harness::shown_with, words};
 use meh_extensions::Extension;
 use meh_link::{api::extensions::OfferedExtension, shared::State};
 use meh_proto::{
     extension::{API, Account, Agent, Command, Commands, Needs, Provider, Reads, Scopes},
-    profile::{Harness, Ways},
+    profile::{Harness, Site, Ways},
 };
 use serde::Deserialize as _;
 use serde_json::Value;
@@ -143,7 +143,7 @@ impl Wants {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Permission {
     RunsOnDevices,
-    SignsIn(Harness),
+    SignsIn(Harness, Option<Site>),
     UsesKeys,
     SendsKeys { whose: String, host: String },
     SignIn(Account),
@@ -190,7 +190,7 @@ impl Permission {
         if let Some((agent, ways)) = agent {
             let has_a_plan = ways.has_its_own_sign_in();
             all.push(Self::RunsOnDevices);
-            all.extend(has_a_plan.then_some(Self::SignsIn(*agent)));
+            all.extend(has_a_plan.then_some(Self::SignsIn(*agent, ways.site.clone())));
             all.push(Self::UsesKeys);
         }
         let to = |Sells { name, hosts }: &Sells| {
@@ -233,7 +233,10 @@ impl Permission {
                 }
             }
             Self::RunsOnDevices => Says::new("square-terminal", RUNS_A_PROGRAM),
-            Self::SignsIn(agent) => Says::new("log-in", shown(state, *agent).own_plan.signs_in),
+            Self::SignsIn(agent, site) => {
+                let shown = shown_with(state, *agent, site.clone());
+                Says::new("log-in", shown.own_plan.signs_in)
+            }
             Self::UsesKeys => Says::new("key", "Use the keys you choose for it"),
             Self::SendsKeys { whose, host } => {
                 Says::new("key", format!("Send your {whose} key to {host}"))

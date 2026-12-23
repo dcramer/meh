@@ -1,9 +1,12 @@
+mod accounts;
 mod door;
+mod limits;
 mod on_device;
 pub mod probe;
 mod probes;
 pub mod protocol;
 mod session;
+mod who;
 
 use super::{LiveEnv, LiveStart};
 use crate::{
@@ -12,15 +15,17 @@ use crate::{
     process::{Process, pipes},
     processes::Environment,
     rpc,
-    runner::{AdapterSpec, ProviderSpec, StartSession},
+    runner::{AdapterSpec, ProviderSpec, SignInSpec, StartSession},
 };
+pub use accounts::Accounts;
 use door::Door;
 use meh_harness::Program;
+use meh_proto::profile::Account;
 pub use on_device::OnDevice;
 use probe::Probe;
 pub use probes::Probes;
-use protocol::{Open, Provider, Server, Start, VERSION};
-use session::{Adapted, NoStart, Session};
+use protocol::{KEYS_ONLY, Open, Pays, Provider, Server, Start};
+use session::{Adapted, NoStart, Paid, Session};
 use std::{path::Path, process::Stdio};
 use tokio::process::{ChildStdin, ChildStdout, Command};
 
@@ -58,6 +63,23 @@ async fn opens(
         models,
     };
     Ok((door, provider))
+}
+
+fn pays(sign_in: &SignInSpec, adapter: &AdapterSpec) -> Option<Pays> {
+    if sign_in.provider.is_some() || adapter.protocol <= KEYS_ONLY {
+        return None;
+    }
+    Some(match (sign_in.as_it_is, &sign_in.who) {
+        (true, Some(Account::OnDevice { way })) => Pays::AsItIs {
+            way: Some(way.clone()),
+            on_a_plan: sign_in.on_plan,
+        },
+        (true, _) => Pays::AsItIs {
+            way: None,
+            on_a_plan: sign_in.on_plan,
+        },
+        (false, _) => Pays::SignIn,
+    })
 }
 
 struct Runs {
@@ -130,20 +152,26 @@ pub(crate) async fn start(
         &environment,
     )
     .await?;
+    let pays = pays(&spec.sign_in, &adapter);
+    let paid = Paid {
+        by: pays.is_some().then(|| spec.sign_in.clone()),
+        adapter: adapter.clone(),
+    };
     let start = Start {
-        protocol: VERSION,
+        protocol: adapter.protocol.max(KEYS_ONLY),
         program: spec.program.path,
         folder: spec.folder,
         keeps_in: adapter.keeps_in,
         session: spec.resume,
         choice: (&spec.choice).into(),
         provider: its.provider,
+        pays,
         servers: servers(&env.program, &spec.servers, &environment),
         skills: spec.skills,
     };
     let (host, thread) = (env.host.clone(), spec.thread);
     let may_go_on = Box::new(move || host.finished_a_step(thread));
-    let started = Session::start(&adapter.name, its.stdout, its.stdin, &start, may_go_on).await;
+    let started = Session::start(paid, its.stdout, its.stdin, &start, may_go_on).await;
     Ok(match started {
         Ok((session, outputs)) => LiveStart::Started {
             agent: Box::new(Adapted {
@@ -169,20 +197,22 @@ pub struct Probing {
 impl Probing {
     pub async fn begin(
         adapter: &AdapterSpec,
-        provider: Option<&ProviderSpec>,
+        sign_in: Option<&SignInSpec>,
         program: Program,
         internet: Internet,
         environment: &Environment,
     ) -> Result<Self, String> {
         let folder = std::env::temp_dir();
+        let provider = sign_in.and_then(|its| its.provider.as_ref());
         let its = runs(adapter, provider, internet, "probe", &folder, environment).await?;
         let open = Open {
-            protocol: VERSION,
+            protocol: adapter.protocol.max(KEYS_ONLY),
             program: program.path.clone(),
             keeps_in: adapter.keeps_in.clone(),
             provider: its.provider,
+            pays: sign_in.and_then(|its| pays(its, adapter)),
         };
-        let probe = Probe::open(&adapter.name, its.stdout, its.stdin, &open).await?;
+        let probe = Probe::open(adapter, its.stdout, its.stdin, &open).await?;
         Ok(Self {
             probe,
             process: its.process,

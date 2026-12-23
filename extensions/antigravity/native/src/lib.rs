@@ -4,9 +4,9 @@ mod terms;
 mod translator;
 
 use meh_harness::{
-    AlsoTakes, Asks, Inspected, KeyCheck, Known, LiveEnv, LiveHarness, LiveStart, Looks, Native,
-    NotStarted, OnDevice as OnDeviceTrait, Probes as ProbesTrait, Reply, Shop, SignInSpec,
-    SignOfASignIn, Source, StartSession,
+    Accounts as AccountsTrait, AlsoTakes, Asks, Inspected, KeyCheck, Known, LiveEnv, LiveHarness,
+    LiveStart, Looks, Native, NotStarted, OnDevice as OnDeviceTrait, Probes as ProbesTrait, Reply,
+    Shop, SignInSpec, SignOfASignIn, Source, StartSession,
     process::{Process, pipes},
     processes::Environment,
     rpc::{self, Peer, RpcError},
@@ -27,6 +27,7 @@ use translator::SIGN_IN_NEEDED;
 pub const AGENT: Native = Native {
     of: Harness::Antigravity,
     on_device: || Box::new(OnDevice),
+    accounts: || Box::new(Accounts),
     probes: || Arc::new(Probes),
     live: || Box::new(Live),
 };
@@ -46,14 +47,6 @@ impl OnDeviceTrait for OnDevice {
         Source::Google
     }
 
-    fn home_variable(&self) -> Option<&'static str> {
-        None
-    }
-
-    fn settings_folder(&self) -> PathBuf {
-        meh_harness::home_folder().join(FOLDER)
-    }
-
     fn instructions_in_a_project(&self) -> Option<&'static str> {
         Some("GEMINI.md")
     }
@@ -62,14 +55,37 @@ impl OnDeviceTrait for OnDevice {
         Some(accounts.join("antigravity").join(FOLDER))
     }
 
-    fn home_for_a_command(&self, folder: &Path) -> Option<(&'static str, PathBuf)> {
-        let is_kept_by_the_system = cfg!(target_os = "macos");
-        let home = folder.ends_with(FOLDER).then(|| folder.parent())??;
-        (!is_kept_by_the_system).then(|| ("HOME", home.to_owned()))
+    fn clean_settings(&self) -> io::Result<()> {
+        session::remove_hooks(&Accounts.settings_folder())
     }
 
-    fn clean_settings(&self) -> io::Result<()> {
-        session::remove_hooks(&self.settings_folder())
+    fn also_takes(&self) -> Option<AlsoTakes> {
+        Some(AlsoTakes::CloudProject)
+    }
+
+    fn records(&self, search: &Search, folder: &Path, session: &str) -> Vec<PathBuf> {
+        let kinds = ["conversations", "brain"];
+        let kinds = kinds.map(|kind| folder.join("antigravity-cli").join(kind));
+        let all = kinds.iter().flat_map(|kind| search.inside(kind));
+        all.filter(|path| starts_with(path, session)).collect()
+    }
+}
+
+pub struct Accounts;
+
+impl AccountsTrait for Accounts {
+    fn home_variable(&self) -> Option<String> {
+        None
+    }
+
+    fn settings_folder(&self) -> PathBuf {
+        meh_harness::home_folder().join(FOLDER)
+    }
+
+    fn home_for_a_command(&self, folder: &Path) -> Option<(String, PathBuf)> {
+        let is_kept_by_the_system = cfg!(target_os = "macos");
+        let home = folder.ends_with(FOLDER).then(|| folder.parent())??;
+        (!is_kept_by_the_system).then(|| ("HOME".to_owned(), home.to_owned()))
     }
 
     fn sign_in(&self, folder: Option<&Path>) -> Vec<String> {
@@ -81,8 +97,8 @@ impl OnDeviceTrait for OnDevice {
             .collect()
     }
 
-    fn sign_out(&self) -> &'static str {
-        "logout"
+    fn sign_out(&self, _: Option<&Path>) -> Vec<String> {
+        vec!["logout".to_owned()]
     }
 
     fn seems_signed_in(&self) -> bool {
@@ -100,23 +116,12 @@ impl OnDeviceTrait for OnDevice {
         }
     }
 
-    fn also_takes(&self) -> Option<AlsoTakes> {
-        Some(AlsoTakes::CloudProject)
-    }
-
     fn can_run_as_it_is(&self) -> bool {
         false
     }
 
     fn has_one_account_a_device(&self) -> bool {
         true
-    }
-
-    fn records(&self, search: &Search, folder: &Path, session: &str) -> Vec<PathBuf> {
-        let kinds = ["conversations", "brain"];
-        let kinds = kinds.map(|kind| folder.join("antigravity-cli").join(kind));
-        let all = kinds.iter().flat_map(|kind| search.inside(kind));
-        all.filter(|path| starts_with(path, session)).collect()
     }
 }
 
@@ -139,7 +144,7 @@ impl Spare {
         Ok(Self {
             process: Some(Process::of(&program, process)),
             peer,
-            settings: sign_in.folder(&OnDevice),
+            settings: sign_in.folder(&Accounts),
             session: Made::new(),
         })
     }
@@ -152,7 +157,7 @@ impl Spare {
                 process.end().await;
             }
             if let Some(session) = session {
-                sessions::forget(&OnDevice, &settings, &session);
+                sessions::forget(&OnDevice, &Accounts.settings_folder(), &settings, &session);
             }
         }
     }
@@ -221,7 +226,7 @@ impl ProbesTrait for Probes {
             let Some(folder) = limits::folder(sign_in) else {
                 return Ok(None);
             };
-            let home = OnDevice.home_for_a_command(folder);
+            let home = Accounts.home_for_a_command(folder);
             let program = shop.ready(HARNESS)?;
             limits::ask(&program.path, home, shop.path())
                 .await
@@ -250,7 +255,7 @@ impl LiveHarness for Live {
         environment: Environment,
     ) -> Reply<'a, LiveStart> {
         Box::pin(async move {
-            let hooked = session::install_hooks(&spec.sign_in.folder(&OnDevice));
+            let hooked = session::install_hooks(&spec.sign_in.folder(&Accounts));
             hooked.map_err(|e| format!("couldn't add meh's hooks to Antigravity: {e}"))?;
             let meh = Meh {
                 program: &env.program,
@@ -343,7 +348,7 @@ mod tests {
     fn signing_in_goes_to_the_folder_it_runs_in() {
         let folder = OnDevice.folder_of_mehs_own(Path::new("/accounts")).unwrap();
         assert_eq!(
-            OnDevice.sign_in(Some(&folder)),
+            Accounts.sign_in(Some(&folder)),
             [
                 "acp",
                 "--login",
@@ -355,17 +360,17 @@ mod tests {
 
     #[test]
     fn sign_of_a_sign_in_notices_token_or_state_file() {
-        use meh_harness::OnDevice as _;
+        use meh_harness::Accounts as _;
         let folder = meh_testing::Folder::new();
         let cli = folder.join("antigravity-cli");
         std::fs::create_dir_all(&cli).unwrap();
-        assert!(!OnDevice.sign_of_a_sign_in(Some(folder.as_path())).is_kept);
+        assert!(!Accounts.sign_of_a_sign_in(Some(folder.as_path())).is_kept);
         let token = cli.join("antigravity-oauth-token");
         std::fs::write(&token, "token").unwrap();
-        assert!(OnDevice.sign_of_a_sign_in(Some(folder.as_path())).is_kept);
+        assert!(Accounts.sign_of_a_sign_in(Some(folder.as_path())).is_kept);
         std::fs::remove_file(&token).unwrap();
-        assert!(!OnDevice.sign_of_a_sign_in(Some(folder.as_path())).is_kept);
+        assert!(!Accounts.sign_of_a_sign_in(Some(folder.as_path())).is_kept);
         std::fs::write(cli.join("jetski_state.pbtxt"), "state").unwrap();
-        assert!(OnDevice.sign_of_a_sign_in(Some(folder.as_path())).is_kept);
+        assert!(Accounts.sign_of_a_sign_in(Some(folder.as_path())).is_kept);
     }
 }

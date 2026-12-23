@@ -1,6 +1,6 @@
 use super::{Desk, Held, Inner, accounts::Place, sandboxes::signs_in_apart};
 use crate::{
-    habitat::delete, harness::on_device, log_error, now_ms, runner::TerminalSpec, search_path,
+    habitat::delete, install::kept_as, log_error, now_ms, runner::TerminalSpec, search_path,
     words::say,
 };
 use meh_link::{
@@ -12,7 +12,10 @@ use meh_link::{
     habitat::HabitatKind,
     shared::Profile,
 };
-use meh_proto::{id::ProfileId, profile::Harness};
+use meh_proto::{
+    id::ProfileId,
+    profile::Harness,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -41,6 +44,8 @@ pub(super) struct SigningIn {
     at_ms: u64,
     is: Is,
     is_told: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mark: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,7 +74,7 @@ impl SigningIn {
 fn is_named_for(harness: Harness, place: &Place) -> bool {
     let name = place.folder.as_deref().and_then(Path::file_name);
     let name = name.and_then(OsStr::to_str);
-    let made_at = name.and_then(|name| name.strip_prefix(harness.slug())?.strip_prefix('-'));
+    let made_at = name.and_then(|name| name.strip_prefix(&*kept_as(harness))?.strip_prefix('-'));
     made_at.is_some_and(|at| at.parse::<u64>().is_ok())
 }
 
@@ -84,7 +89,10 @@ fn is_wanted(held: &Held, profile: ProfileId, found: &FoundAccount) -> bool {
 
 impl Desk {
     pub(super) fn is_signing_in(&self, harness: Harness) -> bool {
-        let held = self.0.held.lock().unwrap();
+        self.is_signing_in_to(&self.0.held.lock().unwrap(), harness)
+    }
+
+    pub(super) fn is_signing_in_to(&self, held: &Held, harness: Harness) -> bool {
         let mut its = held.signing_in.iter().filter(|its| its.harness == harness);
         its.any(|its| match its.is {
             Is::SignedIn => !its.is_told,
@@ -194,7 +202,9 @@ impl Desk {
             harness,
             profile,
             habitat,
+            mark,
         } = asked;
+        let mark = mark.or_else(|| self.state().mark_of_agent(harness));
         if self.was_open_before_a_restart(id) {
             return Ok(Began::Opened);
         }
@@ -210,12 +220,13 @@ impl Desk {
         if is_new && !for_sandboxes {
             let found = self.look_for_accounts().await;
             let held = self.0.held.lock().unwrap();
+            held.state.still_brings(harness, mark.as_deref())?;
             let mut its = found.into_iter().filter(|its| its.harness == harness);
             if let Some(found) = its.find(|its| is_wanted(&held, profile, its)) {
                 return Ok(Began::SignedIn { found });
             }
         }
-        let folder = self.takes_a_place(id, harness, profile, for_sandboxes)?;
+        let folder = self.takes_a_place(id, harness, profile, for_sandboxes, mark)?;
         let opened = self
             .opens_sign_in(id, harness, folder.as_deref(), for_sandboxes)
             .await;
@@ -246,7 +257,7 @@ impl Desk {
             return Some(own.clone());
         }
         let is_usual = |place: &&Place| place.is_same(&the_usual);
-        if on_device(harness).has_one_account_a_device() {
+        if held.described.accounts(harness).has_one_account_a_device() {
             return held.places.iter().find(is_usual).cloned();
         }
         let is_in_use = |place: &Place| {
@@ -254,7 +265,8 @@ impl Desk {
             all.any(|its| its.is == Is::SignedIn || self.is_going_on(its))
         };
         let is_kept = |place: &Place| {
-            let sign = on_device(harness).sign_of_a_sign_in(place.folder.as_deref());
+            let sign = held.described.accounts(harness);
+            let sign = sign.sign_of_a_sign_in(place.folder.as_deref());
             !place.is_same(&the_usual) && sign.is_kept
         };
         let is_free = |place: &&Place| {
@@ -273,8 +285,10 @@ impl Desk {
         harness: Harness,
         profile: ProfileId,
         for_sandboxes: bool,
+        mark: Option<String>,
     ) -> Result<Option<PathBuf>, String> {
         let mut held = self.0.held.lock().unwrap();
+        held.state.still_brings(harness, mark.as_deref())?;
         self.lets_go_of_sign_ins(&mut held, |its| its.profile == profile);
         let all = held.signing_in.iter();
         if all.filter(|its| self.is_going_on(its)).count() >= MOST_OPEN {
@@ -285,7 +299,7 @@ impl Desk {
         } else if let Some(place) = self.where_to_sign_in(&held, harness, profile) {
             place.folder
         } else {
-            let name = format!("{}-{}", harness.slug(), now_ms());
+            let name = format!("{}-{}", kept_as(harness), now_ms());
             let folder = self.0.home.accounts().join(name);
             std::fs::create_dir_all(&folder).map_err(say)?;
             held.places.push(Place::new(harness, Some(folder.clone())));
@@ -302,6 +316,7 @@ impl Desk {
             at_ms: now_ms(),
             is: Is::Opening,
             is_told: false,
+            mark,
         };
         tokio::spawn(closes_in_the_end(Arc::downgrade(&self.0), id, CLOSES_AFTER));
         held.signing_in.push(its);
@@ -361,6 +376,16 @@ impl Desk {
         }
     }
 
+    fn is_from_the_same(&self, held: &mut Held, id: u64) -> Result<(), String> {
+        let its = held.signing_in.iter().find(|its| its.id == id);
+        let its = its.ok_or(ISNT_OPEN)?;
+        let is_the_same = held.state.still_brings(its.harness, its.mark.as_deref());
+        if is_the_same.is_err() {
+            self.lets_go_of_sign_ins(held, |its| its.id == id);
+        }
+        is_the_same
+    }
+
     pub(super) async fn who_signed_in(&self, id: u64) -> Result<Option<FoundAccount>, String> {
         let terminal = terminal_of_sign_in(id);
         if self.0.runtime.is_terminal_open(&terminal) {
@@ -370,6 +395,7 @@ impl Desk {
             let mut held = self.0.held.lock().unwrap();
             self.takes_sign_ins_for_sandboxes(&mut held);
             self.match_up(&mut held);
+            self.is_from_the_same(&mut held, id)?;
             let mut all = held.signing_in.iter();
             let its = all.find(|its| its.id == id).ok_or(ISNT_OPEN)?;
             let succeeded = self.0.runtime.has_terminal_succeeded(&terminal);
@@ -382,7 +408,10 @@ impl Desk {
                 self.asks_who(&mut place).await.map_err(|error| {
                     format!("couldn't ask {} who signed in: {error}", harness.name())
                 })?;
-                self.has_looked_at(vec![place], BTreeSet::from([harness]))
+                self.brings_memories([&place]);
+                let mut held = self.0.held.lock().unwrap();
+                self.is_from_the_same(&mut held, id)?;
+                self.saw(&mut held, vec![place], BTreeSet::from([harness]))
                     .pop()
             }
             Some(place) => {
@@ -392,6 +421,7 @@ impl Desk {
             None => None,
         };
         let mut held = self.0.held.lock().unwrap();
+        self.is_from_the_same(&mut held, id)?;
         let Held {
             signing_in, state, ..
         } = &mut *held;
@@ -463,6 +493,7 @@ mod tests {
             at_ms: now_ms(),
             is,
             is_told: false,
+            mark: None,
         }]
         .into();
         desk.keeps_sign_ins(&held);
@@ -547,6 +578,7 @@ mod tests {
             harness: CLAUDE,
             profile: id,
             habitat: None,
+            mark: None,
         };
         let begun = again.begin_agent_sign_in(asked).await;
         assert_eq!(begun, Ok(Began::Opened), "it isn't opened twice");

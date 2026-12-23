@@ -44,7 +44,7 @@ use crate::{
     doctor,
     files::CanSee,
     habitat::{self, LivesIn, NewSandbox, sandbox::room::Room},
-    harness::{has_an_adapter, on_device},
+    harness::{Described, has_an_adapter},
     home::Home,
     log_error, machine,
     mcp::{Hidden, Refusal, Token},
@@ -224,6 +224,7 @@ struct Held {
     signing_in: WithLater<Vec<signing_in::SigningIn>>,
     begun: signing_in::Begun,
     refused_in_sandboxes: BTreeSet<ProfileId>,
+    described: Described,
 }
 
 impl Held {
@@ -267,11 +268,10 @@ impl Desk {
         worker.keep_files_in(home.files());
         let mut places: WithLater<Vec<Place>> = worker.setting("places")?;
         places.retain(Place::is_where_it_belongs);
-        let can = |of: &Harness| on_device(*of).can_run_as_it_is();
-        let as_it_is = Harness::IN_MEH.into_iter().filter(can).map(|of| Place {
-            as_it_is: true,
-            ..Place::new(of, None)
-        });
+        let described = Described::default();
+        let can = |of: &Harness| described.accounts(*of).can_run_as_it_is();
+        let as_it_is = Harness::IN_MEH.into_iter().filter(can);
+        let as_it_is = as_it_is.map(Place::as_it_is);
         let usual = Harness::IN_MEH.map(|of| Place::usual(of, &home.accounts()));
         for folder in usual.iter().filter_map(|place| place.folder.as_ref()) {
             std::fs::create_dir_all(folder)?;
@@ -341,6 +341,7 @@ impl Desk {
             signing_in: worker.setting(signing_in::KEPT)?,
             begun: signing_in::Begun::default(),
             refused_in_sandboxes: BTreeSet::new(),
+            described: Described::default(),
         });
         let (reports, _) = broadcast::channel(MOST_REPORTS);
         let watched = Mutex::default();
@@ -1114,8 +1115,9 @@ impl Desk {
         if state.uses_sandboxes_on(own) && !held.state.uses_sandboxes_on(own) {
             self.0.began_to_use_sandboxes.notify_one();
         }
-        let made_for = self.what_adapters_are_made_for(&state);
-        self.catalog().adapters_are_made_for(made_for);
+        held.described = self.described(&state);
+        self.catalog().hears_of_agents(held.described.clone());
+        self.makes_places_for_added_agents(&mut held);
         held.state = state;
         held.has_heard_the_state = true;
         let moved = log_error(

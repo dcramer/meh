@@ -100,6 +100,21 @@ fn paste(asked_for_with: &str) -> Ends {
 }
 
 impl Ways {
+    pub(crate) fn said(
+        site: Option<Site>,
+        there: impl IntoIterator<Item = (String, String, bool)>,
+    ) -> Self {
+        let there = there.into_iter();
+        let there = there.map(|(way, name, is_on_a_plan)| (way, Way { name, is_on_a_plan }));
+        Self {
+            signs_in_with: site.iter().map(|_| PaidBy::Subscription).collect(),
+            has_accounts_on_devices: site.is_some(),
+            set_up_there: there.collect(),
+            site,
+            ..Self::default()
+        }
+    }
+
     pub fn as_built(of: Harness) -> Option<Self> {
         let in_meh = Self {
             has_accounts_on_devices: true,
@@ -130,7 +145,7 @@ impl Ways {
             Harness::Codex => Self {
                 site: Some(Site {
                     name: "ChatGPT".to_owned(),
-                    hosts: all(&["auth.openai.com"]),
+                    hosts: all(&["auth.openai.com", "chatgpt.com"]),
                     ends: Ends::WithACodeToEnterThere,
                     refuses_with: all(&["Error logging in"]),
                 }),
