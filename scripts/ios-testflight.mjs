@@ -5,6 +5,10 @@ import { ownStore } from './app-store.mjs';
 
 const GROUP = 'Beta';
 const LONGEST_NOTES = 4000;
+const NO_NOTES = {
+  nightly: "A nightly. It's newer than a release, and it may break.",
+  production: 'A new version of meh. What it brings is on GitHub.',
+};
 const LOOK_EVERY = 30_000;
 const PROCESSED_WITHIN = 60 * 60_000;
 const ON_ITS_WAY = ['PROCESSING', 'COMPLETE'];
@@ -16,6 +20,20 @@ const SAYS = {
   IN_BETA_REVIEW: 'Apple is reviewing it. Then everybody in the group gets it',
   [BEHIND]: "Apple is still reviewing an earlier build, so outside testers don't get this one. The next one asks again, or run this again for the same commit",
 };
+
+export function forTestFlight(markdown) {
+  const text = markdown
+    .replace(/^#+ /gm, '')
+    .replace(/\*\*/g, '')
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1 ($2)')
+    .replaceAll('`', '')
+    .trim();
+  if (text.length <= LONGEST_NOTES) return text;
+  const rest = '\n\nThe rest is on GitHub.';
+  const room = LONGEST_NOTES - rest.length;
+  const end = text.lastIndexOf('\n', room);
+  return `${text.slice(0, end > 0 ? end : room).trimEnd()}${rest}`;
+}
 
 export async function find(store, app, { version, build }) {
   const asked = new URLSearchParams({ 'filter[app]': app, 'filter[version]': build, 'filter[preReleaseVersion.version]': version, 'filter[preReleaseVersion.platform]': 'IOS', include: 'buildBetaDetail,betaGroups' });
@@ -34,7 +52,7 @@ export async function has(store, about) {
   return data.some((one) => ON_ITS_WAY.includes(one.attributes.state?.state));
 }
 
-export async function offer(store, { version, build, notes, rest = after, now = Date.now }) {
+export async function offer(store, { version, build, notes = '', channel, rest = after, now = Date.now }) {
   const app = await store.app();
   const group = await store.group(app, GROUP);
   const until = now() + PROCESSED_WITHIN;
@@ -50,10 +68,22 @@ export async function offer(store, { version, build, notes, rest = after, now = 
   if (its.processing !== 'VALID') throw new Error(`Apple couldn't use build ${build}: ${its.processing}. It sent an email that says why`);
 
   const said = await store.ask('GET', `/v1/builds/${its.id}/betaBuildLocalizations`);
-  const attributes = { whatsNew: notes.slice(0, LONGEST_NOTES) };
   const english = said.data?.find((one) => one.attributes.locale === 'en-US');
-  if (!english) await store.ask('POST', '/v1/betaBuildLocalizations', { data: { type: 'betaBuildLocalizations', attributes: { ...attributes, locale: 'en-US' }, relationships: { build: { data: { type: 'builds', id: its.id } } } } });
-  else if (english.attributes.whatsNew !== attributes.whatsNew) await store.ask('PATCH', `/v1/betaBuildLocalizations/${english.id}`, { data: { type: 'betaBuildLocalizations', id: english.id, attributes } });
+  const say = (whatsNew) => {
+    if (english) return store.ask('PATCH', `/v1/betaBuildLocalizations/${english.id}`, { data: { type: 'betaBuildLocalizations', id: english.id, attributes: { whatsNew } } });
+    return store.ask('POST', '/v1/betaBuildLocalizations', { data: { type: 'betaBuildLocalizations', attributes: { whatsNew, locale: 'en-US' }, relationships: { build: { data: { type: 'builds', id: its.id } } } } });
+  };
+  const has = english?.attributes.whatsNew;
+  for (const whatsNew of [forTestFlight(notes), has, NO_NOTES[channel]].filter(Boolean)) {
+    if (whatsNew === has) break;
+    try {
+      await say(whatsNew);
+      break;
+    } catch (error) {
+      if (![400, 409, 422].includes(error.status)) throw error;
+      console.log(`Apple didn't take the notes: ${error.message}`);
+    }
+  }
   await store.ask('PATCH', `/v1/buildBetaDetails/${its.detail}`, { data: { type: 'buildBetaDetails', id: its.detail, attributes: { autoNotifyEnabled: true } } });
   if (!its.groups.includes(group)) await store.ask('POST', `/v1/betaGroups/${group}/relationships/builds`, { data: [{ type: 'builds', id: its.id }] });
 
@@ -80,14 +110,15 @@ export async function offer(store, { version, build, notes, rest = after, now = 
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    const [step, version, build, commit] = process.argv.slice(2);
+    const [step, version, build] = process.argv.slice(2);
     const store = ownStore();
     if (step === 'has') {
       console.log((await has(store, { version, build })) ? 'yes' : 'no');
     } else if (step === 'offer') {
       const written = `release-notes/${version}.md`;
-      const notes = process.env.MEH_BUILT_FOR === 'production' && existsSync(written) ? readFileSync(written, 'utf8') : `A nightly, made from ${commit}.`;
-      console.log(`${GROUP} has build ${build}. ${await offer(store, { version, build, notes })}`);
+      const channel = process.env.MEH_BUILT_FOR;
+      const notes = channel === 'production' && existsSync(written) ? readFileSync(written, 'utf8') : process.env.MEH_NOTES;
+      console.log(`${GROUP} has build ${build}. ${await offer(store, { version, build, notes, channel })}`);
     } else {
       throw new Error("don't know what to do: has or offer");
     }

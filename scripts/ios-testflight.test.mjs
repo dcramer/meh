@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { has, offer } from './ios-testflight.mjs';
+import { forTestFlight, has, offer } from './ios-testflight.mjs';
 
-const apple = ({ states, refuses, texts = [], groups = [], uploads = [] }) => {
+const apple = ({ states, refuses, dislikes, texts = [], groups = [], uploads = [] }) => {
   const asked = [];
   const left = [...states];
   const ask = async (method, path, body) => {
@@ -15,12 +15,13 @@ const apple = ({ states, refuses, texts = [], groups = [], uploads = [] }) => {
     if (method === 'GET' && path.startsWith('/v1/apps/a1/buildUploads?')) return { data: uploads.map((state) => ({ attributes: { state: { state } } })) };
     if (method === 'GET') return { data: texts };
     asked.push([`${method} ${path}`, body.data]);
+    if (body.data.attributes?.whatsNew?.match(dislikes ?? /^$/)) throw Object.assign(new Error('App Store Connect (422)'), { status: 422 });
     if (path === '/v1/betaAppReviewSubmissions' && refuses) throw Object.assign(new Error('App Store Connect (422)'), { codes: [refuses] });
     return {};
   };
   return { asked, store: { ask, app: async () => 'a1', group: async (_, name) => `the ${name} group` } };
 };
-const about = { version: '0.1.2', build: '1500', notes: 'A nightly.', rest: async () => {} };
+const about = { version: '0.1.2', build: '1500', notes: 'A nightly.', channel: 'nightly', rest: async () => {} };
 const did = (asked) => asked.map(([what]) => what);
 const NOTIFY = 'PATCH /v1/buildBetaDetails/d1';
 const GIVE = 'POST /v1/betaGroups/the Beta group/relationships/builds';
@@ -47,7 +48,30 @@ test('running it again changes only what differs, and asks for no second review'
   const longer = apple({ states: [['VALID', 'IN_BETA_REVIEW']], texts, groups: ['the Beta group'] });
   assert.match(await offer(longer.store, { ...about, notes: 'x'.repeat(5000) }), /is reviewing it/);
   assert.equal(longer.asked[0][0], 'PATCH /v1/betaBuildLocalizations/t1');
-  assert.equal(longer.asked[0][1].attributes.whatsNew.length, 4000);
+  assert.ok(longer.asked[0][1].attributes.whatsNew.length <= 4000);
+  const without = apple({ states: [['VALID', 'IN_BETA_TESTING']], texts, groups: ['the Beta group'] });
+  await offer(without.store, { ...about, notes: undefined });
+  assert.deepEqual(did(without.asked), [NOTIFY], 'a run by hand has no notes, and keeps those there are');
+});
+
+test('notes that Apple refuses do not keep a build from the testers', async () => {
+  const { asked, store } = apple({ states: [['VALID', 'BETA_APPROVED']], dislikes: /^A nightly\.$/ });
+  assert.match(await offer(store, about), /can install it/);
+  assert.match(asked[1][1].attributes.whatsNew, /it may break/);
+  assert.ok(did(asked).includes(GIVE));
+  const release = apple({ states: [['VALID', 'BETA_APPROVED']], dislikes: /^A nightly/ });
+  await offer(release.store, { ...about, channel: 'production' });
+  assert.match(release.asked[1][1].attributes.whatsNew, /^A new version/);
+  const none = apple({ states: [['VALID', 'BETA_APPROVED']], dislikes: /./ });
+  await offer(none.store, about);
+  assert.ok(did(none.asked).includes(GIVE));
+});
+
+test('TestFlight gets plain text, cut between two lines', () => {
+  assert.equal(forTestFlight('## New\n\n- **Send now** runs `gh`. That\'s [#439](https://x.y/439).\n'), "New\n\n- Send now runs gh. That's #439 (https://x.y/439).");
+  const long = forTestFlight(Array.from({ length: 99 }, (_, at) => `- ${at} ${'x'.repeat(60)}`).join('\n'));
+  assert.ok(long.length <= 4000);
+  assert.match(long, /x{60}\n\nThe rest is on GitHub\.$/);
 });
 
 test('one review at a time is fine, and what reaches nobody is not', async () => {

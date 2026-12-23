@@ -22,6 +22,7 @@ jobs:
     outputs:
       is_new: ${{ steps.look.outputs.is_new }}
       commit: ${{ steps.look.outputs.commit }}
+      since: ${{ steps.look.outputs.since }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -56,6 +57,8 @@ jobs:
     permissions:
       contents: write
     timeout-minutes: 30
+    outputs:
+      phone: ${{ steps.notes.outputs.phone }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -74,14 +77,22 @@ jobs:
           MEH_NIGHTLY_KEY: ${{ secrets.MEH_NIGHTLY_KEY }}
         run: scripts/nightly.sh sign "$RUNNER_TEMP/built" "$RUNNER_TEMP/signed"
       - run: scripts/nightly.sh inspect "$RUNNER_TEMP/signed"
+      - id: notes
+        name: Write what's new
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          SINCE: ${{ needs.look.outputs.since }}
+        run: scripts/nightly.sh notes "$SINCE" "$RUNNER_TEMP/notes.md"
       - name: Publish it, and then offer it
         env:
           GH_TOKEN: ${{ github.token }}
-        run: scripts/nightly.sh publish "$RUNNER_TEMP/signed"
+        run: scripts/nightly.sh publish "$RUNNER_TEMP/signed" "$RUNNER_TEMP/notes.md"
 
   testflight:
     needs: [look, publish]
     uses: ./.github/workflows/testflight.yml
     with:
       ref: ${{ needs.look.outputs.commit }}
+      notes: ${{ needs.publish.outputs.phone }}
     secrets: inherit

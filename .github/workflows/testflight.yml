@@ -6,6 +6,10 @@ on:
       ref:
         type: string
         required: true
+      notes:
+        description: What's new for phones, as plain text. Without it, a nightly's testers get a general line
+        type: string
+        default: ''
   workflow_dispatch:
     inputs:
       ref:
@@ -71,6 +75,7 @@ jobs:
           APPLE_KEY: ${{ secrets.APPLE_KEY }}
           APPLE_KEY_ID: ${{ secrets.APPLE_KEY_ID }}
           APPLE_ISSUER: ${{ secrets.APPLE_ISSUER }}
+          MEH_NOTES: ${{ inputs.notes }}
         run: ./dev ios testflight
       - name: Say what Xcode said
         if: failure()

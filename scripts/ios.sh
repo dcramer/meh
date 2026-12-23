@@ -437,7 +437,6 @@ project, choose this phone and build once, so Xcode makes one"
   testflight)
     [ $# = 0 ] || fail 'testflight takes nothing else'
     version=$(scripts/version.sh)
-    commit=$(git rev-parse HEAD)
     case "$version" in
       *.changed) fail 'commit first. What testers get is built from a commit' ;;
       *-dev.*) MEH_BUILT_FOR=nightly ;;
@@ -497,7 +496,7 @@ PLIST
       [ "$status" = 0 ] || { grep -iE 'error' "$release/upload.log" >&2; fail "the upload failed. All of it is in $release/upload.log"; }
     fi
     echo "Apple has build $apple_build. It processes it first, in about 15 minutes"
-    node scripts/ios-testflight.mjs offer "$MEH_NAME" "$apple_build" "$commit"
+    node scripts/ios-testflight.mjs offer "$MEH_NAME" "$apple_build"
     ;;
   invite)
     app_store

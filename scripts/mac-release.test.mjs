@@ -628,7 +628,7 @@ echo "signed $(basename "$last") $how with $(tr -d '\\n\\t' < "$2")" >> "${logFi
     const calls = await readFile(logFile, 'utf8');
     assert.match(calls, /^xcodegen for \d+\.\d+\.\d+ \(42\)$/m);
     const [, name] = calls.match(/^xcodegen for (\S+) /m);
-    const offered = new RegExp(`^node scripts/ios-testflight\\.mjs offer ${name.replaceAll('.', '\\.')} 42 .* for nightly with IOSKEY1234$`, 'm');
+    const offered = new RegExp(`^node scripts/ios-testflight\\.mjs offer ${name.replaceAll('.', '\\.')} 42 for nightly with IOSKEY1234$`, 'm');
     assert.match(calls, offered);
     assert.match(calls, /xcodebuild archive .* -packageAuthorizationProvider netrc /);
     assert.match(calls, /xcodebuild archive .* CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM=GYRQ5A56S5 AppIdentifierPrefix=GYRQ5A56S5\. /, 'signing it would make a new certificate on every Mac that has none');
@@ -651,7 +651,7 @@ echo "signed $(basename "$last") $how with $(tr -d '\\n\\t' < "$2")" >> "${logFi
     assert.equal(release.status, 0, release.stderr);
     const released = await readFile(logFile, 'utf8');
     assert.match(released, / CURRENT_PROJECT_VERSION=42\.1 /, 'or Apple would take a nightly of the same commit for the release');
-    assert.match(released, /^node scripts\/ios-testflight\.mjs offer \S+ 42\.1 .* for production with IOSKEY1234$/m);
+    assert.match(released, /^node scripts\/ios-testflight\.mjs offer \S+ 42\.1 for production with IOSKEY1234$/m);
 
     const branch = run('sh', [script('ios.sh'), 'testflight'], { ...env, ELSEWHERE: 'yes' });
     assert.equal(branch.status, 1);
