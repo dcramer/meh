@@ -12,6 +12,8 @@ echo "testing $(git log -1 --format='%h %s')"
 [ -z "$(git status --porcelain)" ] || echo "without what isn't committed yet"
 git clone --quiet "file://$repo" "$work/meh"
 mkdir "$work/home"
+git -C "$work/meh" update-ref refs/remotes/origin/main HEAD
+git -C "$work/meh" tag -f "v$(scripts/version.sh --name)" > /dev/null
 
 folder_of() { dirname "$(command -v "$1")"; }
 cd "$work/meh"

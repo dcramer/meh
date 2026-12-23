@@ -10,7 +10,7 @@ use meh_link::{
     client::{Client, Paired},
     keys::DeviceKey,
     problem::{Problem, Reason},
-    release::{BuildNumber, VERSION},
+    release::{BuildNumber, VERSION, Version},
     shared::Where,
 };
 use meh_proto::{
@@ -86,6 +86,12 @@ pub struct Said {
 }
 
 impl Said {
+    pub fn is_updated(&self) -> bool {
+        let own = Version::own().name();
+        let runs_it = format!(", your gateway, runs {own}");
+        self.code == 0 && self.out.contains(&runs_it)
+    }
+
     pub fn json(&self) -> Value {
         serde_json::from_str(&self.out).unwrap_or_else(|_| panic!("{}{}", self.out, self.problem))
     }
