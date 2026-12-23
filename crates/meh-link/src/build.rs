@@ -151,7 +151,7 @@ pub fn hex(hash: Sha256) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::release::tests::Signer;
+    use meh_testing::Signer;
 
     fn build(version: &str, sum: &str, proof: Option<Proof>) -> Build {
         Build {

@@ -935,15 +935,11 @@ async fn finish(command: Command, doing: &str) -> Result<()> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use aws_lc_rs::{
-        digest,
-        rand::SystemRandom,
-        signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair},
-    };
+    use aws_lc_rs::digest;
     use axum::{Json, Router, extract::State, routing::get};
     use base64::{Engine, engine::general_purpose::STANDARD};
     use flate2::{Compression, write::GzEncoder};
-    use meh_testing::pretend;
+    use meh_testing::{Signer, pretend};
     use serde_json::json;
 
     const GOOGLES: &str = "1.5.99";
@@ -951,7 +947,7 @@ pub(crate) mod tests {
     const NEWER: Version = Version::new(0, 201, 0);
 
     pub struct Npm {
-        key: EcdsaKeyPair,
+        key: Signer,
         at: String,
         pub newest: std::sync::Mutex<Version>,
         asked: std::sync::Mutex<Vec<String>>,
@@ -963,12 +959,9 @@ pub(crate) mod tests {
 
     impl Npm {
         pub async fn start() -> Arc<Self> {
-            let random = SystemRandom::new();
-            let kind = &ECDSA_P256_SHA256_ASN1_SIGNING;
-            let key = EcdsaKeyPair::generate_pkcs8(kind, &random).unwrap();
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let npm = Arc::new(Self {
-                key: EcdsaKeyPair::from_pkcs8(kind, key.as_ref()).unwrap(),
+                key: Signer::new(),
                 at: format!("http://{}", listener.local_addr().unwrap()),
                 newest: NEW.into(),
                 asked: std::sync::Mutex::default(),
@@ -990,7 +983,7 @@ pub(crate) mod tests {
         fn registry(&self) -> Registry {
             Registry {
                 at: self.at.clone(),
-                key: STANDARD.encode(self.key.public_key().as_ref()),
+                key: self.key.public(),
             }
         }
 
@@ -1019,13 +1012,13 @@ pub(crate) mod tests {
             let forged = *npm.forged.lock().unwrap();
             let signed = if forged { "something else" } else { &integrity };
             let signed = format!("{name}@{version}:{signed}");
-            let signature = npm.key.sign(&SystemRandom::new(), signed.as_bytes());
+            let signature = npm.key.sign(&signed);
             Json(json!({"name": name, "version": version, "dist": {
                 "tarball": format!("{}/files/codex/{version}", npm.at),
                 "integrity": integrity,
                 "signatures": [{
                     "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U",
-                    "sig": STANDARD.encode(signature.unwrap()),
+                    "sig": STANDARD.encode(signature),
                 }],
             }}))
         }

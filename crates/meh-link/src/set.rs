@@ -188,7 +188,7 @@ impl SetText {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::release::tests::Signer;
+    use meh_testing::Signer;
 
     const OWN: &str = "mehd 0.1.1-dev.1520+abcdef0.changed\nbuild 1520\ncommit abcdef\nfor dev\n\
                        key one\nkey two\naa  mehd-linux-x64  7\nbb  meh-mac-arm64.dmg  8\n";

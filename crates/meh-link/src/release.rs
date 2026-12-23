@@ -211,33 +211,10 @@ async fn download_at_most(most: u64, url: &str, sum: &str, to: &Path) -> Result<
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
-    use aws_lc_rs::{
-        rand::SystemRandom,
-        signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair},
-    };
-    use meh_testing::{on_a_disk_that_stalls, until};
+    use meh_testing::{Signer, on_a_disk_that_stalls, until};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-    pub(crate) struct Signer(EcdsaKeyPair);
-
-    impl Signer {
-        pub(crate) fn new() -> Self {
-            let kind = &ECDSA_P256_SHA256_ASN1_SIGNING;
-            let pair = EcdsaKeyPair::generate_pkcs8(kind, &SystemRandom::new()).unwrap();
-            Self(EcdsaKeyPair::from_pkcs8(kind, pair.as_ref()).unwrap())
-        }
-
-        pub(crate) fn public(&self) -> String {
-            STANDARD.encode(self.0.public_key().as_ref())
-        }
-
-        pub(crate) fn sign(&self, text: &[u8]) -> Vec<u8> {
-            let signature = self.0.sign(&SystemRandom::new(), text).unwrap();
-            signature.as_ref().to_vec()
-        }
-    }
 
     fn sign(text: &[u8]) -> (String, Vec<u8>) {
         let signer = Signer::new();

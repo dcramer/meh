@@ -679,12 +679,8 @@ pub fn can_replace(own: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aws_lc_rs::{
-        rand::SystemRandom,
-        signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair},
-    };
-    use base64::{Engine, engine::general_purpose::STANDARD};
     use meh_link::{build::Proof, pairing::Bytes};
+    use meh_testing::Signer;
     use tokio::time::Instant;
 
     fn version(text: &str) -> Version {
@@ -913,30 +909,11 @@ mod tests {
         }
     }
 
-    struct Signer(EcdsaKeyPair);
-
-    impl Signer {
-        fn new() -> Self {
-            let kind = &ECDSA_P256_SHA256_ASN1_SIGNING;
-            let pair = EcdsaKeyPair::generate_pkcs8(kind, &SystemRandom::new()).unwrap();
-            Self(EcdsaKeyPair::from_pkcs8(kind, pair.as_ref()).unwrap())
-        }
-
-        fn sign(&self, text: &str) -> Vec<u8> {
-            let signature = self.0.sign(&SystemRandom::new(), text.as_bytes());
-            signature.unwrap().as_ref().to_vec()
-        }
-
-        fn notice(&self, at: u64, version: &str) -> String {
-            let said = format!("meh notice {at}\nversion {version}\nbuild 99000\n");
-            format!("{said}signed {}\n", STANDARD.encode(self.sign(&said)))
-        }
-    }
-
     #[tokio::test]
     async fn a_release_takes_the_one_thats_on_offer_from_anyone() {
         let (home, ours, other) = (new_home(), Signer::new(), Signer::new());
-        let keys = Keys::of_releases(STANDARD.encode(ours.0.public_key().as_ref()).leak());
+        let keys = Keys::of_releases(ours.public().leak());
+        let notice = |at, version| ours.notice(at, version, 99_000);
         let updates = Updates::checked_with(keys, &home);
         updates.running.send_replace(Some(running()));
         let program = home.0.join("new");
@@ -957,22 +934,22 @@ mod tests {
             ..build.clone()
         };
 
-        let forged = proven(&other, ours.notice(1, "99.0.0"));
+        let forged = proven(&other, notice(1, "99.0.0"));
         assert!(updates.take_build(&home, forged).is_err());
-        let unheard = proven(&ours, other.notice(1, "99.0.0"));
+        let unheard = proven(&ours, other.notice(1, "99.0.0", 99_000));
         assert!(updates.take_build(&home, unheard).is_err());
-        let good = proven(&ours, ours.notice(1, "99.0.0"));
+        let good = proven(&ours, notice(1, "99.0.0"));
         updates.take_build(&home, good.clone()).unwrap();
         assert_eq!(updates.take_part(0, &bytes).await, Ok(true));
         assert_eq!(updates.version(), Some(version("99.0.0")));
 
-        updates.take_notice(&ours.notice(1, "98.0.0")).unwrap();
+        updates.take_notice(&notice(1, "98.0.0")).unwrap();
         updates.take_build(&home, build.clone()).unwrap();
         let taken = updates.take_part(0, &bytes).await;
         assert_eq!(taken, Ok(true), "it's no release");
         updates.wanted.send_replace(None);
 
-        let withdrawn = proven(&ours, ours.notice(2, "98.0.0"));
+        let withdrawn = proven(&ours, notice(2, "98.0.0"));
         assert!(updates.take_build(&home, withdrawn).is_err());
         assert_eq!(updates.version(), None);
         let replayed = updates.take_build(&home, good).unwrap_err();
@@ -982,17 +959,17 @@ mod tests {
         worker
             .running
             .send_replace(updates.running.borrow().clone());
-        let again = proven(&ours, ours.notice(3, "99.0.0"));
+        let again = proven(&ours, notice(3, "99.0.0"));
         worker.take_build(&home, again.clone()).unwrap();
         assert_eq!(worker.take_part(0, &bytes).await, Ok(true));
-        worker.take_notice(&ours.notice(4, "99.1.0")).unwrap();
+        worker.take_notice(&notice(4, "99.1.0")).unwrap();
         assert_eq!(worker.version(), Some(version("99.0.0")), "it still works");
-        worker.take_notice(&ours.notice(5, "98.0.0")).unwrap();
+        worker.take_notice(&notice(5, "98.0.0")).unwrap();
         assert_eq!(worker.version(), None, "it was waiting to start");
-        worker.take_notice(&ours.notice(6, "99.0.0")).unwrap();
-        let again = proven(&ours, ours.notice(7, "99.0.0"));
+        worker.take_notice(&notice(6, "99.0.0")).unwrap();
+        let again = proven(&ours, notice(7, "99.0.0"));
         worker.take_build(&home, again).unwrap();
-        worker.take_notice(&ours.notice(8, "98.0.0")).unwrap();
+        worker.take_notice(&notice(8, "98.0.0")).unwrap();
         let said = worker.take_part(0, &bytes).await.unwrap_err();
         assert!(said.contains("withdrawn"), "{said}");
     }

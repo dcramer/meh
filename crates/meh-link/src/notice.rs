@@ -168,12 +168,7 @@ impl Notices {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::release::tests::Signer;
-
-    fn signed(signer: &Signer, said: &str) -> String {
-        let signature = STANDARD.encode(signer.sign(said.as_bytes()));
-        format!("{said}signed {signature}\n")
-    }
+    use meh_testing::Signer;
 
     fn notices(keys: String) -> meh_testing::Within<Notices> {
         meh_testing::Folder::new()
@@ -198,15 +193,15 @@ mod tests {
             reports: Ours::BuiltIn,
         };
         for signer in [&first, &spare] {
-            let text = signed(signer, said);
+            let text = signer.seals(said);
             assert_eq!(
                 Notice::read(&text, &keys, Channel::Production).unwrap(),
                 expected(&text)
             );
         }
-        let right = signed(&first, said);
+        let right = first.seals(said);
         for wrong in [
-            signed(&other, said),
+            other.seals(said),
             right.replace("0.4.2", "0.4.1"),
             format!("{right}version 0.4.1\n"),
             said.to_owned(),
@@ -222,11 +217,7 @@ mod tests {
         let signer = Signer::new();
         let reports = |line: &str| {
             let said = format!("meh notice 20\nversion 0.4.2\nbuild 7\n{line}");
-            let read = Notice::read(
-                &signed(&signer, &said),
-                &signer.public(),
-                Channel::Production,
-            );
+            let read = Notice::read(&signer.seals(&said), &signer.public(), Channel::Production);
             read.unwrap().reports
         };
         assert_eq!(reports(""), Ours::BuiltIn);
@@ -242,7 +233,7 @@ mod tests {
     fn a_nightly_has_a_notice_of_its_own_and_a_releases_can_stop_it() {
         let signer = Signer::new();
         let read = |said: &str, of| {
-            let read = Notice::read(&signed(&signer, said), &signer.public(), of);
+            let read = Notice::read(&signer.seals(said), &signer.public(), of);
             read.ok().map(|it| (it.build, it.no_nightlies))
         };
         let nightly = "meh nightly 20\nversion 0.4.3-dev.9+abc\n";
@@ -265,7 +256,7 @@ mod tests {
             "meh notice 20\nversion 0.4.2\n",
             "meh nightly 20\nversion 0.4.2\nbuild 7\n",
         ] {
-            let text = signed(&signer, said);
+            let text = signer.seals(said);
             let read = Notice::read(&text, &signer.public(), Channel::Production);
             assert!(matches!(read, Err(ReleaseError::Unreadable)), "{said}");
         }
@@ -276,12 +267,7 @@ mod tests {
         let signer = Signer::new();
         let notices = notices(signer.public());
         assert_eq!(notices.kept(), None);
-        let says = |at, version| {
-            signed(
-                &signer,
-                &format!("meh notice {at}\nversion {version}\nbuild 7\n"),
-            )
-        };
+        let says = |at, version| signer.notice(at, version, 7);
         let version = |text: &str| notices.take(text).unwrap().version.to_string();
 
         assert_eq!(version(&says(20, "0.4.2")), "0.4.2");
@@ -295,12 +281,7 @@ mod tests {
     fn a_notice_from_far_ahead_doesnt_stop_the_ones_after_it() {
         let (stolen, spare) = (Signer::new(), Signer::new());
         let notices = notices(format!("{} {}", stolen.public(), spare.public()));
-        let says = |signer, at| {
-            signed(
-                signer,
-                &format!("meh notice {at}\nversion 0.4.2\nbuild 7\n"),
-            )
-        };
+        let says = |signer: &Signer, at| signer.notice(at, "0.4.2", 7);
         for at in [u64::MAX, now() + CLOCKS_DIFFER_BY + 600] {
             let ahead = says(&stolen, at);
             assert!(matches!(

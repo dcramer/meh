@@ -1,9 +1,4 @@
 use super::*;
-use aws_lc_rs::{
-    rand::SystemRandom,
-    signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair},
-};
-use base64::{Engine, engine::general_purpose::STANDARD};
 use meh_link::{
     answer::Answer,
     api::{
@@ -23,6 +18,7 @@ use meh_link::{
     set::Keys,
 };
 use meh_proto::thread::Summary;
+use meh_testing::Signer;
 use mehd::update::Updates;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -60,6 +56,10 @@ fn number(version: &str) -> u32 {
         Some((_, number)) => number.split('+').next().unwrap().parse().unwrap(),
         None => version.split('.').nth(1).unwrap().parse().unwrap(),
     }
+}
+
+fn keys(of: &Signer) -> Keys {
+    Keys::of_releases(of.public().leak())
 }
 
 fn list(version: &str, is_for: Channel, all: &[&New]) -> String {
@@ -837,31 +837,6 @@ async fn an_older_worker_gets_parts_it_can_read() {
     assert!(silent.versions().is_empty(), "it can't take one");
 }
 
-struct Signer(EcdsaKeyPair);
-
-impl Signer {
-    fn new() -> Self {
-        let kind = &ECDSA_P256_SHA256_ASN1_SIGNING;
-        let pair = EcdsaKeyPair::generate_pkcs8(kind, &SystemRandom::new()).unwrap();
-        Self(EcdsaKeyPair::from_pkcs8(kind, pair.as_ref()).unwrap())
-    }
-
-    fn keys(&self) -> Keys {
-        Keys::of_releases(STANDARD.encode(self.0.public_key().as_ref()).leak())
-    }
-
-    fn sign(&self, text: &str) -> Vec<u8> {
-        let signature = self.0.sign(&SystemRandom::new(), text.as_bytes());
-        signature.unwrap().as_ref().to_vec()
-    }
-
-    fn notice(&self, at: u64, version: &str) -> String {
-        let build = number(version);
-        let said = format!("meh notice {at}\nversion {version}\nbuild {build}\n");
-        format!("{said}signed {}\n", STANDARD.encode(self.sign(&said)))
-    }
-}
-
 #[derive(Clone, Default)]
 struct Releases {
     files: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
@@ -925,7 +900,7 @@ impl Released {
         let feed = Feed::at(releases.serves().await);
         let mut given = None;
         let group = Handed::with(|home| {
-            let updates = Updates::checked_with(us.keys(), home).reading(feed);
+            let updates = Updates::checked_with(keys(&us), home).reading(feed);
             given.insert(updates).clone()
         });
         let group = group.await;
@@ -965,7 +940,7 @@ impl Released {
     }
 
     fn offers(&self, at: u64, version: &str) {
-        let notice = self.us.notice(at, version);
+        let notice = self.us.notice(at, version, number(version));
         self.updates.take_notice(&notice).unwrap();
         updates::pass_on(&self.group.net.gateway, notice);
     }
@@ -1004,7 +979,7 @@ async fn a_gateway_fetches_a_release_and_hands_it_on_without_any_app() {
 #[tokio::test(flavor = "multi_thread")]
 async fn looking_for_updates_works_while_there_are_no_nightlies() {
     let (us, releases) = (Signer::new(), Releases::default());
-    let notice = us.notice(1, "1.1.0").into();
+    let notice = us.notice(1, "1.1.0", number("1.1.0")).into();
     let its = releases
         .files
         .lock()
@@ -1012,7 +987,7 @@ async fn looking_for_updates_works_while_there_are_no_nightlies() {
         .insert("/notice".into(), notice);
     assert!(its.is_none());
     let folder = meh_testing::Folder::new();
-    let release = us.keys().release;
+    let release = keys(&us).release;
     let keys = Keys {
         release,
         nightly: release,

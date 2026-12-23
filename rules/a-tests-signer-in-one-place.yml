@@ -1,0 +1,10 @@
+id: a-tests-signer-in-one-place
+language: rust
+severity: error
+message: >-
+  What a test signs as meh would, or as npm, comes from one kind of key. Use meh_testing::Signer, whose notice and seals
+  write a notice as it's sent.
+ignores: ['crates/meh-testing/src/signer.rs']
+rule:
+  kind: identifier
+  regex: '^ECDSA_P256_SHA256_ASN1_SIGNING$'
