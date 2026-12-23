@@ -276,7 +276,8 @@ fn devices_for(
         .map(|(device_id, device)| {
             let its = index.device(device_id);
             let online = its.is_online();
-            let signed_in = is_signed_in_on(index, HabitatKind::Worktree, device_id, id);
+            let lacks = index.sign_in_lacks(device_id, id);
+            let signed_in = is_signed_in_on(index, lacks, device_id, id);
             let agent = its.agent(profile.harness);
             let is = agent.map(|agent| agent.is).unwrap_or_default();
             let installing = is.is_on_its_way();
@@ -285,6 +286,7 @@ fn devices_for(
             let detail = match why {
                 _ if !online => devices::in_a_word(its.is).to_owned(),
                 _ if signed_in => "Signed in".to_owned(),
+                _ if lacks == HabitatKind::Sandbox => "Not signed in for sandboxes".to_owned(),
                 _ if installed => "Not signed in".to_owned(),
                 _ if installing => "Installing…".to_owned(),
                 Some(why) => format!("Not installed yet: {why}"),
@@ -318,7 +320,7 @@ fn remove_summary(index: &Index, id: ProfileId, profile: &Profile) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::{api::WorkerInfo, keys::DeviceKey, shared::Device};
+    use meh_link::{api::WorkerInfo, habitat::Sandboxes, keys::DeviceKey, shared::Device};
     use meh_proto::extension::Kept;
     use std::collections::BTreeSet;
 
@@ -383,6 +385,20 @@ mod tests {
         assert_eq!(devices[1]["signed_in"], true);
         assert_eq!(devices[1]["can_sign_in"], false);
         assert_eq!(all[0]["sign_in_on"], devices[0]["id"]);
+
+        let info = index.workers.get_mut(&workstation).unwrap();
+        info.habitats.sandboxes = Some(Sandboxes::Ready);
+        let its = index.state.profiles.get_mut(&profile).unwrap();
+        its.harness = Harness::ClaudeCode;
+        index.state.habitat = HabitatKind::Sandbox;
+        let there = |index: &Index| list(index)[0]["devices"][1].clone();
+        let lacks = there(&index);
+        assert_eq!(lacks["detail"], "Not signed in for sandboxes");
+        assert_eq!(lacks["can_sign_in"], true);
+        let info = index.workers.get_mut(&workstation).unwrap();
+        info.habitats.signed_in_for_sandboxes.insert(profile);
+        assert_eq!(there(&index)["detail"], "Signed in");
+        index.state.habitat = HabitatKind::Worktree;
 
         let signs_in_on = |index: &Index| list(index)[0]["sign_in_on"].clone();
         index.workers.get_mut(&laptop).unwrap().online = false;
