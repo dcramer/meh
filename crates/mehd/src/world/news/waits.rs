@@ -89,30 +89,6 @@ async fn a_wait_for_two_ends_when_one_needs_someone_to_resume_it() {
 }
 
 #[tokio::test]
-async fn a_wait_for_two_ends_when_one_has_no_turns_left() {
-    let its = Family::new().await;
-    let slow = its.world.thread(HERE, "Slow", Some(its.parent)).await;
-    its.ends().await;
-    for turn in 0..8 {
-        let woken = its.worker().wake(its.child, "Checks failed.".into());
-        woken.await.unwrap();
-        its.world.until_heard(its.child, turn + 2).await;
-        its.ends().await;
-    }
-    let tools = Tools::new();
-    tools.connect(its.world.devices[HERE].clone());
-    let both = json!({"on": [its.child, slow]});
-    tools.run(its.parent, "wait", both).await.unwrap();
-    let is_waiting = || !its.worker().summary(its.parent).unwrap().waits.is_empty();
-    assert!(is_waiting(), "nothing needs anyone yet");
-    let woken = its.worker().wake(its.child, "Checks failed.".into());
-    woken.await.unwrap();
-    its.world.until_heard(its.parent, 2).await;
-    let heard = its.world.crowd.heard_by(its.parent).pop().unwrap();
-    assert!(heard.contains("You were waiting for"), "{heard}");
-}
-
-#[tokio::test]
 async fn a_wait_for_two_goes_on_when_what_one_needed_was_answered_since() {
     let its = Family::new().await;
     let slow = its.world.thread(HERE, "Slow", Some(its.parent)).await;

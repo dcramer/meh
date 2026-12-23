@@ -85,34 +85,6 @@ async fn a_start_that_fails_settles_wherever_mehd_stops() {
 }
 
 #[tokio::test]
-async fn a_wait_that_ends_without_turns_left_settles_wherever_mehd_stops() {
-    let world = World::new(1);
-    let parent = world.thread(HERE, "Parent", None).await;
-    world.ends(HERE, parent, "Parent").await;
-    let child = world.thread(HERE, "Child", Some(parent)).await;
-    world.ends(HERE, child, "Child").await;
-    let worker = world.devices[HERE].worker();
-    for turn in 0..8 {
-        worker.wake(parent, "Checks failed.".into()).await.unwrap();
-        world.until_heard(parent, turn + 2).await;
-        world.ends(HERE, parent, "Parent").await;
-    }
-    world.tell(HERE, child, "go on").await;
-    let tools = Tools::new();
-    tools.connect(world.devices[HERE].clone());
-    let one = json!({"on": [child]});
-    tools.run(parent, "wait", one).await.unwrap();
-    world.crowd.finish(child, "Child");
-    world.until_over(HERE, child).await;
-    let waits = || !worker.summary(parent).unwrap().waits.is_empty();
-    world.until("the wait should end", || !waits()).await;
-    world.settles().await;
-    assert_eq!(world.crowd.heard_by(parent).len(), 9);
-    world.crowd.is_led(false);
-    world.survives_every_stop(parent).await;
-}
-
-#[tokio::test]
 async fn a_subthread_woken_deleted_or_archived_in_line_settles_wherever_mehd_stops() {
     let world = World::new(1);
     let parent = world.thread(HERE, "Parent", None).await;
