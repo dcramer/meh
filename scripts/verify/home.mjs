@@ -102,18 +102,18 @@ export class Home {
   async takes(guest, name, looks, shows = []) {
     const end = Date.now() + SECONDS_FOR_A_PICTURE * 1000;
     let seen = [];
+    let wrong = 'the screen never got still';
     for (;;) {
       const isOver = Date.now() > end;
       seen = [this.guests.screen(guest), ...seen].slice(0, LOOKS_OF_A_BLINK + 1);
       const [last, ...before] = seen;
-      if (isOver || before.some((one) => one.is(last, this.stillPart))) {
-        let wrong;
+      if (before.some((one) => one.is(last, this.stillPart))) {
         try {
           const { window, places } = looks();
           const frame = this.guests.screen(guest);
-          const isStill = isOver || seen.some((one) => one.is(frame, this.stillPart));
+          const isStill = seen.some((one) => one.is(frame, this.stillPart));
           seen = [frame, ...seen];
-          wrong = isStill ? whatsNotDrawn(frame, window, places, shows) : 'it still changes';
+          if (isStill) wrong = whatsNotDrawn(frame, window, places, shows);
           if (!wrong) {
             this.keeps(frame, name);
             this.drew(`${this.name}-${name}.png`, { scenario: this.name, step: name, version: this.version, window });
@@ -122,8 +122,8 @@ export class Home {
         } catch (error) {
           wrong = error.message;
         }
-        isSo(!isOver, `the picture ${name} isn't right: ${wrong}`);
       }
+      isSo(!isOver, `the picture ${name} isn't right: ${wrong}`);
       await sleep(300);
     }
   }
