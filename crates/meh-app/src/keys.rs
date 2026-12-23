@@ -1,7 +1,7 @@
 use crate::{
-    ActualSize, Back, CloseWindow, Complete, Confirm, Dismiss, Down, Forward, FullScreen, GoIn,
-    GoOut, Jump, NewThread, NextThread, NextWaiting, OpenSettings, Pick, PreviousThread, Quit,
-    ShowKeys, Talk, ToggleSidebar, ToggleTerminal, Up, ZoomIn, ZoomOut,
+    ActualSize, CloseWindow, Complete, Confirm, Dismiss, Down, FullScreen, GoIn, GoOut, Jump,
+    NewThread, NextThread, NextWaiting, OpenNth, OpenSettings, Pick, PreviousThread, Quit,
+    ShowKeys, Talk, ThreadAbove, ThreadBelow, ToggleSidebar, ToggleTerminal, Up, ZoomIn, ZoomOut,
 };
 #[cfg(target_os = "macos")]
 use crate::{CloseAll, Dictate, Hide, HideOthers, Minimize, MinimizeAll, ShowEmoji};
@@ -49,6 +49,30 @@ const ALSO_ZOOM_IN: [&str; 4] = [
 ];
 const ALSO_ZOOM_OUT: &str = pressed!(main "subtract");
 
+const BELOW_THE_FIRST: [&str; 8] = [
+    pressed!(main "2"),
+    pressed!(main "3"),
+    pressed!(main "4"),
+    pressed!(main "5"),
+    pressed!(main "6"),
+    pressed!(main "7"),
+    pressed!(main "8"),
+    pressed!(main "9"),
+];
+
+fn those_below_the_first() -> Vec<KeyBinding> {
+    let mut all = vec![];
+    for (keys, nth) in BELOW_THE_FIRST.into_iter().zip(2..) {
+        for context in ["Shell", "Shell > Input"] {
+            all.push(KeyBinding::new(keys, OpenNth(nth), Some(context)));
+        }
+        if !IS_MAC {
+            all.push(KeyBinding::new(keys, NoAction, Some("Terminal")));
+        }
+    }
+    all
+}
+
 fn more_ways_to_zoom() -> Vec<KeyBinding> {
     let mut all = vec![];
     for context in ["Shell", "Shell > Input"] {
@@ -75,10 +99,6 @@ fn what_the_system_has() -> Vec<KeyBinding> {
 #[cfg(not(target_os = "macos"))]
 fn what_the_system_has() -> Vec<KeyBinding> {
     let mut all = vec![
-        KeyBinding::new("alt-left", Back, Some("Shell")),
-        KeyBinding::new("alt-right", Forward, Some("Shell")),
-        KeyBinding::new("alt-left", NoAction, Some("Terminal")),
-        KeyBinding::new("alt-right", NoAction, Some("Terminal")),
         KeyBinding::new("ctrl-insert", input::Copy, Some("Root")),
         KeyBinding::new("ctrl-insert", input::Copy, Some("Input")),
         KeyBinding::new("shift-insert", input::Paste, Some("Input")),
@@ -114,6 +134,7 @@ macro_rules! shortcuts {
                     all.push(KeyBinding::new(keys, NoAction, Some("Terminal")));
                 }
             )*
+            all.extend(those_below_the_first());
             all.extend(more_ways_to_zoom());
             all.extend(what_the_system_has());
             for keys in ["tab", "shift-tab", "ctrl-c"] {
@@ -144,11 +165,12 @@ shortcuts! {
     main "shift-n" => NextWaiting, "Next thread that needs you, or is unread";
     ctrl "tab" => NextThread, "Next thread";
     ctrl "shift-tab" => PreviousThread, "Previous thread";
+    main "[" => ThreadAbove, "Thread above, skipping subthreads";
+    main "]" => ThreadBelow, "Thread below, skipping subthreads";
+    main "1" => OpenNth(1), "First thread. 2 to 9 open those below it";
     alone "escape" => Dismiss, "Close whatever's open. Press twice to stop the agent";
     ctrl "`" => ToggleTerminal, "Show or hide the terminal";
     main "b" => ToggleSidebar, "Show or hide the sidebar";
-    main "[" => Back, "Back";
-    main "]" => Forward, "Forward";
     anywhere "+" => ZoomIn, "Zoom in";
     anywhere "-" => ZoomOut, "Zoom out";
     anywhere "0" => ActualSize, "Actual size";
@@ -321,23 +343,43 @@ mod tests {
 
     #[cfg(not(target_os = "macos"))]
     #[test]
-    fn older_keys_to_copy_and_go_back_work_too() {
+    fn older_keys_to_copy_work_too() {
         let typing = ["Root", "Shell", "Input"];
         for (key, does) in [
             ("ctrl-insert", input::Copy.name()),
             ("shift-insert", input::Paste.name()),
             ("shift-delete", input::Cut.name()),
             ("ctrl-shift-z", input::Redo.name()),
-            ("alt-left", "meh::Back"),
-            ("alt-right", "meh::Forward"),
         ] {
             assert_eq!(runs(key, &typing)[0], does, "{key}");
         }
         let terminal = ["Root", "Shell", "Terminal"];
-        for key in ["alt-left", "alt-right", "ctrl-insert", "shift-insert"] {
+        for key in ["ctrl-insert", "shift-insert"] {
             assert_eq!(runs(key, &terminal), [""; 0], "{key}");
         }
         assert_eq!(runs("alt-f4", &typing).len(), usize::from(cfg!(windows)));
+    }
+
+    #[test]
+    fn a_number_opens_the_thread_there_also_from_where_you_type() {
+        let mut keymap = Keymap::default();
+        keymap.add_bindings(bindings());
+        let numbers = [pressed!(main "1")].into_iter().chain(BELOW_THE_FIRST);
+        for (keys, nth) in numbers.zip(1..) {
+            let pressed = [Keystroke::parse(keys).unwrap()];
+            for inside in [&["Shell"][..], &["Shell", "Input"], &["Shell", "Terminal"]] {
+                let stack: Vec<_> = inside
+                    .iter()
+                    .map(|name| KeyContext::parse(name).unwrap())
+                    .collect();
+                let (found, _) = keymap.bindings_for_input(&pressed, &stack);
+                let opens = found
+                    .first()
+                    .is_some_and(|it| it.action().partial_eq(&OpenNth(nth)));
+                let is_the_shells = !IS_MAC && inside.contains(&"Terminal");
+                assert_eq!(opens, !is_the_shells, "{keys} {inside:?}");
+            }
+        }
     }
 
     #[test]

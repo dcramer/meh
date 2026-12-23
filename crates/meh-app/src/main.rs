@@ -78,12 +78,12 @@ actions!(
         Jump,
         OpenSettings,
         ToggleSidebar,
-        Back,
-        Forward,
         Dismiss,
         NextWaiting,
         NextThread,
         PreviousThread,
+        ThreadAbove,
+        ThreadBelow,
         ToggleTerminal,
         ShowKeys,
         ZoomIn,
@@ -115,6 +115,10 @@ actions!(
 #[derive(Clone, PartialEq, Action)]
 #[action(namespace = meh, no_json)]
 pub struct Pick(pub char);
+
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = meh, no_json)]
+pub struct OpenNth(pub usize);
 
 fn parse_mock() -> Option<(hub::MockLaunch, Option<shell::At>)> {
     let args: Vec<String> = std::env::args().skip(1).collect();

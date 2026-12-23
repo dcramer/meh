@@ -733,7 +733,9 @@ test("keys the page has no use for go to the host", async () => {
   assert.equal((await sent()).at(-1), "Tab");
   await tab.run("document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))");
   await press({ key: "ArrowLeft", altKey: true });
-  assert.equal((await sent()).at(-1), "ArrowLeft");
+  assert.equal((await sent()).at(-1), "Tab");
+  for (const key of ["2", "]"]) await press({ key, metaKey: true });
+  assert.deepEqual((await sent()).slice(-2), ["2", "]"]);
 });
 
 test("a key for the window goes to the host from anywhere, and only on a desktop", async () => {

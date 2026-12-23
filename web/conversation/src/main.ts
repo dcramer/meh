@@ -734,8 +734,7 @@ document.addEventListener("keydown", (event) => {
     return;
   }
   if (!typing) {
-    const steps = isDesktop && alt && !ctrl && !meta && !shift && /^Arrow(?:Left|Right)$/.test(key);
-    if (OWN_KEYS.test(key) && !(ctrl && key === "Tab") && !steps) return;
+    if (OWN_KEYS.test(key) && !(ctrl && key === "Tab")) return;
     if (plain && (key === " " || key === "Enter")) return;
     if ((ctrl || meta) && !shift && !alt && /^(?:[ac]|Insert)$/i.test(key)) return;
   }
