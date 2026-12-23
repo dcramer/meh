@@ -15,8 +15,9 @@ usage() {
 mise release verify nightly                   the same with the nightly on offer: use it, and update to it from the last release. Add
                                               app, update, windows, windows-update, mac, mac-x64 or mac-update to run only that
 mise release ready <folder>                   before you publish: do both records say that exactly this draft works?
-mise release offer <folder>                   once it's published, on main as GitHub has it: push the notice that was verified, wait for
-                                              meh.tools to have it, and check the site. If it was stopped, run it again
+mise release offer <folder>                   once it's published, on main as GitHub has it: push the notice that was verified, have
+                                              GitHub give the iPhone app to Beta, wait for meh.tools, and check the site. If it was
+                                              stopped, run it again
 
 The Release and Notice workflows do the rest. Only when GitHub can't run them, do it here:
 mise release mac <folder>                     on a Mac: every mehd and both Mac apps, signed, into an empty folder
@@ -134,6 +135,11 @@ If only a pull request may change main, open one that puts $to/notice at $on_the
     git merge --quiet --ff-only "$commit" || echo "main has it, but this checkout doesn't yet: git pull" >&2
     echo "main offers $version since $commit"
   fi
+  has_phones=yes
+  gh workflow run testflight.yml --ref main -f "ref=v$version" -f to=beta || {
+    has_phones=''
+    echo "GitHub didn't start making the iPhone app of $version for Beta. Run this again later" >&2
+  }
 
   later="Later, check it with: mise release verify $to site"
   echo "waiting for meh.tools, at most $((seconds_for_the_site / 60)) minutes"
@@ -146,6 +152,7 @@ $later"
     sleep "$seconds_between_looks"
   done
   scripts/verify/verify.sh "$to" site "$end" || fail "$version is on offer, but the site isn't right, or too slow to check in time. $later"
+  [ -n "$has_phones" ] || fail "computers have $version and the site is right, but Beta has no iPhone app of it yet. Run this again"
   exit 0
 fi
 

@@ -79,6 +79,7 @@ test('TestFlight gets plain text, cut between two lines', () => {
 test('one review at a time is fine, and what reaches nobody is not', async () => {
   const states = [['VALID', 'READY_FOR_BETA_SUBMISSION']];
   assert.match(await offer(apple({ states, refuses: 'ENTITY_UNPROCESSABLE.ANOTHER_BUILD_IN_REVIEW' }).store, about), /reviewing an earlier build/);
+  await assert.rejects(offer(apple({ states, refuses: 'ENTITY_UNPROCESSABLE.ANOTHER_BUILD_IN_REVIEW' }).store, { ...about, channel: 'stable' }), /reviewing an earlier build/, 'no later build brings a release');
   await assert.rejects(offer(apple({ states, refuses: 'ENTITY_UNPROCESSABLE.BETA_CONTRACT_MISSING' }).store, about), /422/);
   await assert.rejects(offer(apple({ states: [['INVALID']] }).store, about), /couldn't use build 1500: INVALID/);
   for (const state of ['MISSING_EXPORT_COMPLIANCE', 'IN_EXPORT_COMPLIANCE_REVIEW', 'BETA_REJECTED', 'NOT_APPLICABLE']) {

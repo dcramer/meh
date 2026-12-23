@@ -69,10 +69,10 @@ If a GPUI update changed the Windows app's shaders, `scripts/windows.sh` stops a
 
 ### The iPhone app
 
-`gh workflow run testflight.yml -f ref=v0.2.0 -f to=beta`, or `mise ios testflight beta` on a Mac with the tag checked out. Either
-builds it, uploads it, waits until Apple has processed it, and gives it to the testers in `Beta`, with the release notes. Apple reviews the
-first build of a version before outside testers get it. A release's number at Apple ends in `.1`, so it's never taken for a
-nightly of the same commit. The App Store then takes that build.
+`mise release offer` starts `gh workflow run testflight.yml -f ref=v0.2.0 -f to=beta`. On a Mac with the tag checked out,
+`mise ios testflight beta` does the same. It builds it, uploads it, waits until Apple has processed it, and gives it to the
+testers in `Beta`, with the release notes. Apple reviews the first build of a version before outside testers get it. A release's
+number at Apple ends in `.1`, so it's never taken for a nightly of the same commit. The App Store then takes that build.
 
 ## A nightly
 

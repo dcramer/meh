@@ -11,7 +11,8 @@ who does what, what counts as proof, and what goes wrong.
 ## Rules
 
 - **Ask before each of these, every time:** pushing a tag, running the Release, Notice or TestFlight workflow, publishing the draft,
-  uploading to TestFlight. A yes to one isn't a yes to the next. Being asked for a TestFlight build is a yes to one for the team.
+  uploading to TestFlight. A yes to one isn't a yes to the next. Being asked for a TestFlight build is a yes to one for the team,
+  and publishing a release to its own for Beta: say so when you ask them to publish.
 - **Only the person approves signing.** The Release and Notice workflows wait for them on GitHub before they get the release key.
   You're signed in to GitHub as them, so you could approve it too: never do, not with `gh api` or a browser either, and also not if they
   say yes here. Give them the link to the run. Never open, copy or try the key, and never ask for its passphrase.
@@ -90,8 +91,9 @@ Follow the steps in `docs/releasing.md`, with this in addition.
 - Run `mise release offer <folder>` right after, on `main`: `/install` and updates read the version from it. If it names a download that
   the site has no button for, land that on `main` first.
 - Give the person the post again, ready to paste. They post it, never you.
-- Once the site is right, ask about the iPhone app. The log of that run says if the testers have it, or if Apple reviews it
-  first.
+- That also has GitHub give the iPhone app to everybody in Beta. Look at the log of that run: it says if the testers have it, or if
+  Apple reviews it first. If it failed since Apple is still reviewing another build, run `offer` again once that's done. If a new notice
+  had to be signed instead of `offer`, start the workflow [yourself](#only-a-mac-build-or-testflight).
 
 ## A nightly
 

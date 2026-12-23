@@ -107,6 +107,7 @@ export async function offer(store, { version, build, to, notes = '', channel, re
       return SAYS.WAITING_FOR_BETA_REVIEW;
     } catch (error) {
       if (!error.codes?.some((code) => code?.includes('ANOTHER_BUILD_IN_REVIEW'))) throw error;
+      if (channel === 'stable') throw new Error(SAYS[BEHIND]);
       return SAYS[BEHIND];
     }
   }

@@ -263,6 +263,7 @@ test('only what was verified and published goes on the site, and without the key
   await writeFile(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   await refuses(['offer', built], /GitHub didn't take it.*nothing changed here/s);
   assert.deepEqual([mains(), git('rev-parse', 'HEAD'), git('status', '--porcelain')], [before, before, '']);
+  assert.doesNotMatch(readFileSync(join(folder, 'calls'), 'utf8'), /workflow run/, 'phones get nothing that computers are not offered');
   await rm(hook);
 
   const clock = join(folder, 'clock');
@@ -276,6 +277,7 @@ test('only what was verified and published goes on the site, and without the key
   assert.match(tooLate.stderr, /main offers 0\.1\.0, but after 15 minutes meh\.tools still doesn't.*mise release verify .*built site/s);
   assert.equal(readFileSync(clock, 'utf8'), '1885\n', 'one more look could take longer than 15 minutes');
   assert.doesNotMatch(tooLate.calls, /^verify/m);
+  assert.match(tooLate.calls, /^gh workflow run testflight\.yml --ref main -f ref=v0\.1\.0 -f to=beta$/m, 'phones get a release too, also if the site is late');
   const commit = mains();
   assert.equal(git('rev-parse', 'HEAD'), commit);
   assert.equal(git('status', '--porcelain'), '');
@@ -290,6 +292,14 @@ test('only what was verified and published goes on the site, and without the key
   assert.equal(again.status, 0, again.stderr);
   assert.match(again.calls, /^verify .*built site \d+$/m);
   assert.equal(mains(), commit, 'what main has already is not pushed again');
+
+  const gh = readFileSync(join(folder, 'bin/gh'), 'utf8');
+  await writeFile(join(folder, 'bin/gh'), gh.replace('case "$*" in', 'case "$*" in\n    *testflight*) exit 1 ;;'));
+  const noPhones = await release('offer', built);
+  await writeFile(join(folder, 'bin/gh'), gh);
+  assert.equal(noPhones.status, 1);
+  assert.match(noPhones.stderr, /Beta has no iPhone app of it yet\. Run this again/);
+  assert.match(noPhones.calls, /^verify .*built site \d+$/m, 'the site is checked all the same');
 
   git('reset', '-q', '--hard', before);
   const stopped = await release('offer', built);
