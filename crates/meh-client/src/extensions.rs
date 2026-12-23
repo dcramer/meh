@@ -12,13 +12,9 @@ use meh_link::{
 };
 use meh_proto::{
     extension::{ExtensionId, Kept, Needs, Ours, is_own, ours_in},
-    id::{DeviceId, ProjectId, ThreadId},
+    id::{DeviceId, ProjectId},
 };
-use std::{
-    cmp::Reverse,
-    collections::BTreeSet,
-    hash::{DefaultHasher, Hash, Hasher},
-};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 const MOST_NAMED: usize = 3;
 
@@ -154,22 +150,6 @@ pub fn icon_of(state: &State, id: ExtensionId) -> String {
     icon.unwrap_or_else(|| "puzzle".to_owned())
 }
 
-pub fn threads_in(index: &Index, project: ProjectId) -> Vec<ThreadId> {
-    let all = index.threads.iter();
-    let open = all.filter(|(_, its)| its.project == project && its.summary.archived.is_none());
-    let open: BTreeSet<_> = open.map(|(id, _)| *id).collect();
-    let above = |id: &ThreadId| {
-        index.threads[id]
-            .summary
-            .parent
-            .filter(|it| open.contains(it))
-    };
-    let top = |id: ThreadId| std::iter::successors(Some(id), above).last();
-    let mut open: Vec<_> = open.iter().copied().collect();
-    open.sort_by_cached_key(|id| (Reverse(top(*id)), *id));
-    open
-}
-
 pub fn to_recommend(index: &Index, known: &OfferedExtensions) -> Vec<OfferedExtension> {
     let could_run = |offer: &&OfferedExtension| match offer.needs.as_deref() {
         None => true,
@@ -218,7 +198,7 @@ mod tests {
         api::{
             WorkerInfo,
             extensions::{Check, ExtensionThere, ExtensionsThere},
-            threads_below,
+            threads_below, threads_in,
         },
         keys::DeviceKey,
         pairing::DeviceKind,

@@ -90,6 +90,7 @@ pub fn follow(view: &mut View) {
         updates: _,
         usage: _,
         todos: _,
+        views: _,
     } = view.parts();
     agents::follow(view);
     sign_ins(view);

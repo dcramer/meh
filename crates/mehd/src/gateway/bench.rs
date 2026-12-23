@@ -25,7 +25,7 @@ use axum::{Router, extract::Request, response::Response};
 use meh_link::{
     api::{
         HeldMessage, Index, Listed, Notifications, Order, Report, States, There, Threads, What,
-        WorkerInfo, agents::Models, mcp::Links, tools::ConnectorTools,
+        WorkerInfo, agents::Models, extensions::KeepExtension, mcp::Links, tools::ConnectorTools,
     },
     keys::DeviceKey,
     listen::encrypt,
@@ -38,6 +38,7 @@ use meh_link::{
 };
 use meh_proto::{
     event::{Event, EventKind, ModelChoice},
+    extension::Package,
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     profile::{Account, Harness},
     thread::Summary,
@@ -141,6 +142,16 @@ impl Gateway {
     pub(super) fn set(&self, what: impl Setting) -> super::Result<()> {
         self.core()
             .save(While::ItMoves, Keep::ForSure, |step| step.set(&what))
+    }
+
+    pub(super) fn keeps(&self, extension: &str, package: Package) {
+        let extension = extension.to_owned();
+        let keeps = KeepExtension { extension, package };
+        let kept = self.core().save(While::ItMoves, Keep::ForSure, |step| {
+            extensions::put_files(step, &keeps.package)?;
+            step.set(&keeps)
+        });
+        kept.unwrap();
     }
 
     pub(super) fn news(&self) -> (Index, Receiver<Heard>) {
@@ -277,6 +288,7 @@ impl Bench {
             updates,
             usage: _,
             todos,
+            views: _,
         } = &core.parts;
         let states = States::of(&core.index, now_ms());
         assert_eq!(core.index.states.as_ref(), Some(&states), "none is stale");

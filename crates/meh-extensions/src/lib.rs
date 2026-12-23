@@ -733,4 +733,6 @@ pub fn ours() -> &'static [Arc<Extension>] {
 }
 
 #[cfg(test)]
+mod contract;
+#[cfg(test)]
 mod tests;

@@ -1,0 +1,359 @@
+use super::looking::{get_panels, look_at_page, look_at_panel, look_at_settings};
+use crate::gateway::{
+    Gateway, GatewayError, Result,
+    bench::{
+        Adds, Bench, Laptop, Worker,
+        acme::{Acme, package},
+        project, summary,
+    },
+    shared::access::Caller,
+};
+use meh_link::{
+    api::{
+        ForThread, Order, Report, Scope, What, for_thread, order,
+        settings::Change,
+        views::{GetPanels, LookAtPage, LookAtPanel, LookAtSettings, Looked, PageOf, Saw},
+    },
+    keys::DeviceKey,
+    pairing::{DeviceKind, Introduction},
+};
+use meh_proto::{
+    extension::Package,
+    folder::{Found, Look, Seen},
+    id::{DeviceId, ProfileId, ProjectId, ThreadId},
+    pr::PULL_REQUEST_PANEL,
+    ui::{Shown, TERMINAL_PANEL, Tab, View},
+};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
+
+const TOY: &str = "own:toy";
+
+#[derive(Default)]
+struct There {
+    files: BTreeMap<String, String>,
+    acted: Vec<Value>,
+    is_gone: bool,
+    while_it_looks: Option<Box<dyn FnOnce() + Send>>,
+}
+
+struct Desk {
+    _bench: Bench,
+    gateway: Gateway,
+    laptop: Laptop,
+    phone: DeviceId,
+    worker: (DeviceId, u64),
+    thread: ThreadId,
+    there: Arc<Mutex<There>>,
+}
+
+fn toy(ours: &Value, code: &str) -> Package {
+    let mut its = json!({"api": 3, "panel": {"name": "Toy", "icon": "box"}});
+    let more = ours.as_object().unwrap().clone();
+    its.as_object_mut().unwrap().extend(more);
+    let manifest = json!({"name": "toy", "description": "", "extensions": {"tools.meh": its}});
+    let code = format!(
+        "import {{ extension, ui }} from \"meh\";\nlet draws = 0;\nexport default extension({{ {code} }});"
+    );
+    Package::new(manifest.to_string(), code)
+}
+
+fn answers(there: &Mutex<There>, asked: ForThread) -> Value {
+    match asked {
+        ForThread::LookInFolder(for_thread::LookInFolder { look }) => {
+            let does = there.lock().unwrap().while_it_looks.take();
+            does.into_iter().for_each(|does| does());
+            let there = there.lock().unwrap();
+            let found = match look {
+                _ if there.is_gone => Found::Gone,
+                Look::Read { path } => match there.files.get(&path) {
+                    Some(text) => Found::Answer(json!({"text": text})),
+                    None => Found::Failed("no such file".to_owned()),
+                },
+                _ => Found::Failed("not here".to_owned()),
+            };
+            let stamp = json!(found).to_string();
+            json!(Seen { stamp, found })
+        }
+        ForThread::Panels(_) => json!([PULL_REQUEST_PANEL, TERMINAL_PANEL].map(|id| Tab {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            ..Tab::default()
+        })),
+        ForThread::Panel(for_thread::Panel { action, .. }) => {
+            there.lock().unwrap().acted.push(action);
+            let view = View::nothing("Pull request", "");
+            json!(Shown { view, toast: None })
+        }
+        other => panic!("nobody asks a device for {other:?} to look"),
+    }
+}
+
+impl Desk {
+    fn with(package: Package) -> Self {
+        let bench = Bench::new();
+        let gateway = bench.gateway.clone();
+        let Worker {
+            id,
+            link,
+            mut orders,
+        } = Worker::joins(&gateway, 2);
+        let laptop = Laptop::joins(&gateway);
+        let phone = DeviceId::made_at(8);
+        let device = Introduction {
+            id: phone,
+            key: DeviceKey::generate().public(),
+            name: "phone".into(),
+            kind: DeviceKind::Phone,
+        };
+        gateway.set(Adds::Device { device }).unwrap();
+        let its = ProjectId::made_at(1);
+        gateway.set(project(its, "api")).unwrap();
+        let thread = ThreadId::made_at(1);
+        let listed = Report::Thread {
+            thread,
+            project: its,
+            summary: Box::new(summary(ProfileId::made_at(1))),
+        };
+        gateway.report(id, link, vec![listed]).unwrap();
+        let there = Arc::<Mutex<There>>::default();
+        let (its, known) = (gateway.clone(), there.clone());
+        tokio::spawn(async move {
+            while let Some(Order {
+                id: order, what, ..
+            }) = orders.recv().await
+            {
+                if let What::Thread(order::Thread { command, .. }) = what {
+                    let result = Ok(answers(&known, command));
+                    let _ = its.report(id, link, vec![Report::Answer { order, result }]);
+                }
+            }
+        });
+        let desk = Self {
+            _bench: bench,
+            gateway,
+            laptop,
+            phone,
+            worker: (id, link),
+            thread,
+            there,
+        };
+        desk.keeps(package);
+        desk
+    }
+
+    fn keeps(&self, package: Package) {
+        self.gateway.keeps(TOY, package);
+    }
+
+    fn has(&self, path: &str, text: &str) {
+        let files = &mut self.there.lock().unwrap().files;
+        files.insert(path.to_owned(), text.to_owned());
+    }
+
+    fn on_the_laptop(&self) -> Caller {
+        self.gateway
+            .lets_in(self.laptop.id, &[Scope::Read])
+            .unwrap()
+    }
+
+    fn on_the_phone(&self) -> Caller {
+        self.gateway.lets_in(self.phone, &[Scope::Read]).unwrap()
+    }
+
+    async fn looks_by(&self, caller: Caller, panel: &str, at: Value) -> Result<Looked> {
+        let asked = LookAtPanel {
+            thread: self.thread,
+            panel: panel.to_owned(),
+            at: Some(at),
+        };
+        meh_testing::soon(look_at_panel(self.gateway.clone(), caller, asked)).await
+    }
+
+    async fn looks(&self) -> Result<Looked> {
+        self.looks_by(self.on_the_laptop(), TOY, Value::Null).await
+    }
+
+    async fn says(&self) -> String {
+        says(self.looks().await.unwrap())
+    }
+
+    async fn tabs(&self, caller: Caller, only: Option<&str>) -> Vec<String> {
+        let asked = GetPanels {
+            thread: self.thread,
+            only: only.map(str::to_owned),
+        };
+        let panels = meh_testing::soon(get_panels(self.gateway.clone(), caller, asked)).await;
+        let tabs = panels.unwrap().tabs.into_iter();
+        tabs.map(|tab| tab.id).collect()
+    }
+}
+
+fn says(looked: Looked) -> String {
+    match looked.is {
+        Saw::View(view) => view.in_words(),
+        Saw::Failed(why) => format!("failed: {why}"),
+    }
+}
+
+const READS: &str =
+    "async panel(thread, at) { return ui.text((await thread.read(\"a\")).text ?? \"\"); }";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_panel_reads_the_threads_files_and_as_of_is_of_what_it_read() {
+    let desk = Desk::with(toy(
+        &json!({"scopes": {"read": true}}),
+        "async panel(thread) { return ui.text(JSON.stringify(await thread.read(\"a\"))); }",
+    ));
+    desk.has("a", "one");
+    let first = desk.looks().await.unwrap();
+    let again = desk.looks().await.unwrap();
+    assert_eq!(first, again);
+    assert!(says(first.clone()).contains("one"));
+    desk.has("a", "two");
+    let changed = desk.looks().await.unwrap();
+    assert_ne!(changed.as_of, first.as_of);
+    assert_eq!(changed.from, first.from);
+    desk.there.lock().unwrap().is_gone = true;
+    assert_eq!(desk.says().await, View::no_folder().in_words());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_of_one_look_is_left_for_the_next() {
+    let desk = Desk::with(toy(
+        &json!({}),
+        "panel() { draws += 1; return ui.text(`${draws}`); }",
+    ));
+    assert_eq!(
+        (desk.says().await, desk.says().await),
+        ("1".into(), "1".into())
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_breaks_in_it_is_said_and_it_may_do_nothing() {
+    for (code, why) in [
+        ("throw new Error(\"No luck\");", "No luck"),
+        ("for (;;) {}", "too long"),
+        (
+            "await thread.send(\"Hi\"); return ui.text(\"Sent\");",
+            "only a click",
+        ),
+        ("return 5;", "can't show"),
+        ("return { view: \"terminal\", id: \"a\" };", "terminal"),
+    ] {
+        let code = format!("async panel(thread) {{ {code} }}");
+        let desk = Desk::with(toy(&json!({"scopes": {"say": true}}), &code));
+        let said = desk.says().await;
+        assert!(said.starts_with("failed: ") && said.contains(why), "{said}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_is_away_isnt_the_extensions_fault() {
+    let desk = Desk::with(toy(&json!({"scopes": {"read": true}}), READS));
+    desk.gateway.unlink(desk.worker.0, desk.worker.1);
+    let error = desk.looks().await.unwrap_err();
+    assert!(matches!(error, GatewayError::Offline(_)), "{error}");
+    let asked = GetPanels {
+        thread: desk.thread,
+        only: None,
+    };
+    let panels = get_panels(desk.gateway.clone(), desk.on_the_laptop(), asked).await;
+    let panels = panels.unwrap();
+    assert!(panels.is_away && panels.tabs.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_look_by_one_that_was_removed_meanwhile_is_thrown_away() {
+    let desk = Desk::with(toy(&json!({"scopes": {"read": true}}), READS));
+    desk.has("a", "one");
+    let gateway = desk.gateway.clone();
+    let removes = move || {
+        let extension = TOY.to_owned();
+        gateway.set(Change::RemoveExtension { extension }).unwrap();
+    };
+    desk.there.lock().unwrap().while_it_looks = Some(Box::new(removes));
+    let error = desk.looks().await.unwrap_err().to_string();
+    assert!(error.contains("changed meanwhile"), "{error}");
+    let error = desk.looks().await.unwrap_err().to_string();
+    assert!(error.contains("shows nothing here"), "{error}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_look_at_mehs_own_does_nothing_there_and_a_phone_gets_none() {
+    let desk = Desk::with(toy(&json!({}), "panel() { return ui.text(\"Toy\"); }"));
+    let merge = json!({"merge": {"commit": "abc"}});
+    let laptop = || desk.on_the_laptop();
+    let looked = desk.looks_by(laptop(), PULL_REQUEST_PANEL, merge.clone());
+    assert!(says(looked.await.unwrap()).contains("Pull request"));
+    assert_eq!(desk.there.lock().unwrap().acted, [Value::Null]);
+    let terminal = desk.looks_by(laptop(), TERMINAL_PANEL, Value::Null).await;
+    assert!(terminal.is_err());
+    for own in [PULL_REQUEST_PANEL, TERMINAL_PANEL, "preview", "info"] {
+        let looked = desk.looks_by(desk.on_the_phone(), own, merge.clone()).await;
+        assert!(looked.is_err(), "{own}");
+    }
+    assert_eq!(desk.there.lock().unwrap().acted.len(), 1);
+    let toy = desk.looks_by(desk.on_the_phone(), TOY, Value::Null).await;
+    assert_eq!(says(toy.unwrap()), "Toy");
+    assert_eq!(
+        desk.tabs(laptop(), None).await,
+        ["changes", PULL_REQUEST_PANEL, TERMINAL_PANEL, "files", TOY]
+    );
+    assert_eq!(desk.tabs(laptop(), Some(TOY)).await, [TOY]);
+    assert_eq!(
+        desk.tabs(desk.on_the_phone(), None).await,
+        ["changes", "files", TOY]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_and_settings_know_the_account_and_nothing_of_the_one_before() {
+    let (acme, _bench) = Acme::opens().await;
+    let code = "import { extension, ui } from \"meh\";
+        const shows = async ({ account, get }) => {
+            if (!account.signed_in) return ui.text(\"Sign in\");
+            const got = await get(\"https://acme.dev/things\");
+            return ui.text(JSON.stringify(got));
+        };
+        export default extension({ settings: shows, page: shows });";
+    let mut its = package(|its| {
+        its["api"] = json!(3);
+        its["page"] = json!({"name": "Things", "icon": "box", "of": "account"});
+    });
+    its.code = code.into();
+    let mut manifest: Value = serde_json::from_str(&its.manifest).unwrap();
+    manifest["description"] = json!("");
+    its.manifest = manifest.to_string().into();
+    acme.keeps(its);
+    let extension = acme.id;
+    let settings = async || {
+        let asked = LookAtSettings {
+            extension,
+            at: None,
+        };
+        let looked = look_at_settings(acme.gateway.clone(), acme.caller(), asked);
+        meh_testing::soon(looked).await.unwrap()
+    };
+    let page = async || {
+        let asked = LookAtPage {
+            extension: extension.as_str().to_owned(),
+            of: PageOf::Account,
+            at: None,
+        };
+        meh_testing::soon(look_at_page(acme.gateway.clone(), acme.caller(), asked)).await
+    };
+    let before = settings().await;
+    assert_eq!(says(before.clone()), "Sign in");
+    assert!(page().await.is_err());
+    acme.signs_in().await;
+    acme.says("https://acme.dev/things", 200, None, json!([7]));
+    let after = settings().await;
+    assert!(says(after.clone()).contains('7'), "{after:?}");
+    assert!(says(page().await.unwrap()).contains('7'));
+    assert_ne!((after.from, after.as_of), (before.from, before.as_of));
+}

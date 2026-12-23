@@ -1,5 +1,4 @@
 use super::{
-    keeping::put_files,
     offers::{Offer, yours},
     requests::{add_extension, get_offers, get_package},
     *,
@@ -17,7 +16,7 @@ use meh_link::{
     api::{
         News, Report, Scope, What, WorkerInfo,
         extensions::{
-            AddExtension, ExtensionFrom, GetExtensionPackage, GetOfferedExtensions, KeepExtension,
+            AddExtension, ExtensionFrom, GetExtensionPackage, GetOfferedExtensions,
             OfferedExtension, RunsOn, Yours,
         },
         mcp::Links,
@@ -120,14 +119,7 @@ impl Office {
     }
 
     fn has(&self, package: Package) {
-        let extension = TOY.to_owned();
-        let keeps = KeepExtension { extension, package };
-        let mut core = self.bench.gateway.core();
-        core.save(While::ItMoves, Keep::ForSure, |step| {
-            put_files(step, &keeps.package)?;
-            step.set(&keeps)
-        })
-        .unwrap();
+        self.bench.gateway.keeps(TOY, package);
     }
 
     fn turned(&self, on: bool) {

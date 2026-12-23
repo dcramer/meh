@@ -68,6 +68,12 @@ impl State {
         }
     }
 
+    pub fn who_answers(&self, id: &str, inside: Inside) -> Option<String> {
+        let mut all = self.views(&BTreeMap::new()).into_iter();
+        let its = all.find(|its| its.extension == id && its.inside == inside);
+        its.map(|its| its.from)
+    }
+
     pub fn views(&self, drawings: &BTreeMap<String, String>) -> Vec<Place> {
         let on = self.extensions.iter().filter(|(id, _)| self.has_on(id));
         let known = on.filter_map(|(id, kept)| {

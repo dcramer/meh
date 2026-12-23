@@ -12,3 +12,4 @@ pub mod threads;
 pub mod todos;
 pub mod updates;
 pub mod usage;
+pub mod views;

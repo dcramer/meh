@@ -30,6 +30,7 @@ pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> 
         updates: _,
         usage: _,
         todos: _,
+        views: _,
     } = step.parts();
     agents::forget(step, devices, profiles)?;
     github::forget_devices(step, devices);
@@ -69,6 +70,7 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
         updates: _,
         usage: _,
         todos: _,
+        views: _,
     } = step.parts();
     agents::replace_device(step, old, new)?;
     github::forget_devices(step, &[old]);

@@ -18,5 +18,6 @@ pub mod skill_files;
 pub mod start;
 pub mod threads;
 pub mod tidying;
+mod views;
 pub mod wanted_skills;
 pub mod work;

@@ -85,7 +85,10 @@ use meh_proto::{
     thread::{OnItsDevice, Status, Summary, Trail, WaitsForYou},
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet},
+};
 
 pub const DEFAULT_PORT: u16 = 7433;
 pub const ANNOUNCED_AS: &str = "_meh._tcp.local.";
@@ -284,6 +287,22 @@ pub fn family(all: &Threads, thread: ThreadId) -> Vec<ThreadId> {
         thread,
         all.iter().map(|(id, its)| (*id, its.summary.parent)),
     )
+}
+
+pub fn threads_in(index: &Index, project: ProjectId) -> Vec<ThreadId> {
+    let all = index.threads.iter();
+    let open = all.filter(|(_, its)| its.project == project && its.summary.archived.is_none());
+    let open: BTreeSet<_> = open.map(|(id, _)| *id).collect();
+    let above = |id: &ThreadId| {
+        index.threads[id]
+            .summary
+            .parent
+            .filter(|it| open.contains(it))
+    };
+    let top = |id: ThreadId| std::iter::successors(Some(id), above).last();
+    let mut open: Vec<_> = open.iter().copied().collect();
+    open.sort_by_cached_key(|id| (Reverse(top(*id)), *id));
+    open
 }
 
 pub fn threads_below(all: &Threads, thread: ThreadId) -> Vec<ThreadId> {

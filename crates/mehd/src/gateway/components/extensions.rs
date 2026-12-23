@@ -11,6 +11,8 @@ mod updating;
 
 pub use drawings::sums as drawings;
 pub use keeping::fit;
+#[cfg(test)]
+pub use keeping::put_files;
 pub use newer_commands::hold_back as hold_commands_back;
 pub use requests::routes;
 pub use shipped::{App, Apps};
@@ -98,6 +100,11 @@ pub fn only_the_chosen(state: &mut shared::State, index: &Index, worker: DeviceI
             state.off_only_here.insert(id);
         }
     }
+}
+
+pub fn package(view: &View, id: &str) -> Option<Package> {
+    let kept = view.index().state.extensions.get(id)?;
+    view.mine::<State>().packages.get(&kept.mark).cloned()
 }
 
 pub fn with_files(view: &View, mut state: shared::State) -> shared::State {

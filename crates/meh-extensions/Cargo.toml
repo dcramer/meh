@@ -28,3 +28,4 @@ wasmtime = { version = "51", default-features = false, features = ["all-arch", "
 
 [dev-dependencies]
 tokio.workspace = true
+proptest = { version = "1.12", default-features = false, features = ["std"] }

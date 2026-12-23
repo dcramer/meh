@@ -6,7 +6,7 @@ use crate::{
         components::{
             agents::{self, OpenAi},
             connectors, exports, extensions, github, members, notifications, projects, skills,
-            threads, todos, updates, usage,
+            threads, todos, updates, usage, views,
         },
         shared::{account, sign_ins, streams},
     },
@@ -50,6 +50,7 @@ pub fn load(tx: &Tx, usage: usage::Book, home: &Path, from: From) -> Result<Comp
         updates: updates::load(tx, home, newest)?,
         usage,
         todos: todos::load(tx)?,
+        views: views::State::default(),
     })
 }
 
@@ -87,6 +88,7 @@ pub fn show(view: &mut View) {
         updates: _,
         usage: _,
         todos: _,
+        views: _,
     } = view.parts();
     agents::show(view);
     follow::sign_ins(view);

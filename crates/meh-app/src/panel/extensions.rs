@@ -1,12 +1,9 @@
 use crate::shell::Shell;
 use gpui_kit::App;
-use meh_client::{
-    extensions::{Kind, threads_in},
-    link::Link,
-};
+use meh_client::{extensions::Kind, link::Link};
 pub use meh_extensions::Thread as Known;
 use meh_extensions::{Ask, Call, Extension, Project, Say, ThreadInList, ours, those_on};
-use meh_link::api::{threads::LookInFolder, threads_below};
+use meh_link::api::{threads::LookInFolder, threads_below, threads_in};
 use meh_proto::{
     extension::{API, Kept, Package, is_experimental, is_own, name_of, ours_in},
     folder::{Found, Watched},

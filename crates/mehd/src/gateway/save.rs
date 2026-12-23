@@ -9,7 +9,7 @@ use super::{
     },
     components::{
         agents, connectors, exports, extensions, github, members, notifications, projects, skills,
-        threads, todos, updates, usage,
+        threads, todos, updates, usage, views,
     },
     links::Links,
     shared::{
@@ -57,6 +57,7 @@ pub struct Components {
     pub(super) updates: updates::State,
     pub(super) usage: usage::Book,
     pub(super) todos: todos::State,
+    pub(super) views: views::State,
 }
 
 pub trait Part: Sized + 'static {
@@ -221,6 +222,16 @@ impl Part for todos::State {
 
     fn of_mut(all: &mut Components) -> &mut Self {
         &mut all.todos
+    }
+}
+
+impl Part for views::State {
+    fn of(all: &Components) -> &Self {
+        &all.views
+    }
+
+    fn of_mut(all: &mut Components) -> &mut Self {
+        &mut all.views
     }
 }
 

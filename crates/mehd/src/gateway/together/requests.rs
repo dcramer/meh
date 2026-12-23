@@ -1,5 +1,6 @@
 use super::{
     checking, news, notifications as its_notifications, offers, setting_up, threads as its_threads,
+    views,
 };
 use crate::gateway::{
     components::{
@@ -32,6 +33,7 @@ pub fn routes() -> Routes {
         .and(updates::routes())
         .and(usage::routes())
         .and(todos::routes())
+        .and(views::routes())
 }
 
 #[cfg(test)]

@@ -394,6 +394,8 @@ impl Button {
     }
 }
 
+pub const TERMINAL_PANEL: &str = "terminal";
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tab {
     pub id: String,

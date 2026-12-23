@@ -14,7 +14,6 @@ use meh_link::{
     api::{
         Hidden, Scope,
         connectors::{FinishSignIn, SignOut, StartSignIn},
-        extensions::KeepExtension,
         settings::Change,
     },
     shared::Whose,
@@ -168,9 +167,7 @@ impl Acme {
     }
 
     pub fn keeps(&self, package: Package) {
-        let extension = ID.to_owned();
-        let keeps = KeepExtension { extension, package };
-        self.gateway.set(keeps).unwrap();
+        self.gateway.keeps(ID, package);
     }
 
     pub fn turned(&self, on: bool) {

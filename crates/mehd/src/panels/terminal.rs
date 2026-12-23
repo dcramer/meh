@@ -7,14 +7,14 @@ use crate::{
     words::say,
 };
 use meh_link::answer::Failure;
-use meh_proto::ui::{Shown, View};
+use meh_proto::ui::{Shown, TERMINAL_PANEL, View};
 use serde_json::Value;
 
 pub struct Terminal;
 
 impl Panel for Terminal {
     fn id(&self) -> &'static str {
-        "terminal"
+        TERMINAL_PANEL
     }
 
     fn name(&self) -> &'static str {
