@@ -44,4 +44,5 @@ done
 
 defaults write com.apple.dock tilesize -int 32
 ~/screen "wallpaper:$HOME/wallpaper.png"
+sudo rm -f /Library/Preferences/com.apple.windowserver.displays.plist
 sync

@@ -38,6 +38,8 @@ class Mac extends Home {
   async add(guest, offered) {
     const { guests } = this;
     await guests.boot(guest);
+    const [size, needed] = [guests.screen(guest), SCREEN].map(({ width, height }) => `${width}x${height}`);
+    isSo(size === needed, `the screen of ${guest} is ${size}, and the checks need ${needed}`);
     this.isDark(guest, Number(guests.run(guest, `sudo ln -sf /usr/share/zoneinfo/${darkZone().unix} /etc/localtime && date +%H`)));
     guests.run(guest, `mkdir -p ~/releases/${offered} && echo nothing yet > ~/releases/${offered}/install`);
     await guests.serve(guest, offered);
