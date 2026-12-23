@@ -88,6 +88,7 @@ fn extension_with(one_a_device: bool) -> Package {
 
 struct Device {
     folder: meh_testing::Folder,
+    installer: Arc<Installer>,
     agents: Arc<Agents>,
     desk: Desk,
     runners: Arc<Runners>,
@@ -117,9 +118,10 @@ impl Device {
         let tools = Tools::new();
         let host = Arc::new(tools.clone());
         let runners = Runners::new(home.clone(), mehd.clone(), host.clone());
+        let installer = Arc::new(Installer::new(folder.join("agents"), real_node()));
         let programs = Programs {
             openai: String::new(),
-            installer: Arc::new(Installer::new(folder.join("agents"), real_node())),
+            installer: installer.clone(),
         };
         let door = Door::new(&folder.join("run"), mehd);
         let runtime = runners.runtime();
@@ -134,6 +136,7 @@ impl Device {
         let (session, reports) = desk.open(None).await;
         Self {
             folder,
+            installer,
             agents,
             desk,
             runners,
@@ -278,6 +281,26 @@ impl Device {
         self.desk.worker().create(new).await.unwrap()
     }
 
+    async fn finishes(&self, number: u64) -> ThreadId {
+        let mut updates = self.desk.worker().updates();
+        let thread = self.starts(number).await;
+        loop {
+            let update = meh_testing::soon(updates.recv()).await.unwrap();
+            if let Update::Event { event, .. } = update
+                && let EventKind::TurnFinished { end, .. } = event.kind
+            {
+                assert_eq!(end, TurnEnd::Finished);
+                return thread;
+            }
+        }
+    }
+
+    fn was_said(&self, thread: ThreadId, words: &str) -> bool {
+        let events = self.desk.worker().after(thread, 0, 100).unwrap();
+        let says = |kind: &EventKind| serde_json::to_string(kind).unwrap();
+        events.iter().any(|event| says(&event.kind).contains(words))
+    }
+
     async fn until(&self, thread: ThreadId, is: impl Fn(&Summary) -> bool) -> Summary {
         let summary = async || {
             let mut all = self.desk.worker().all().unwrap();
@@ -306,23 +329,8 @@ async fn an_added_agent_signs_in_and_only_that_account_pays() {
     let limits = device.desk.catalog().limits(profile).await.unwrap();
     assert_eq!(limits.unwrap()[0].left_percent(0), Some(70.5));
 
-    let mut updates = device.desk.worker().updates();
-    let thread = device.starts(1).await;
-    let end = loop {
-        let update = meh_testing::soon(updates.recv()).await.unwrap();
-        if let Update::Event { event, .. } = update
-            && let EventKind::TurnFinished { end, .. } = event.kind
-        {
-            break end;
-        }
-    };
-    assert_eq!(end, TurnEnd::Finished);
-    let was_said = |words: &str| {
-        let events = device.desk.worker().after(thread, 0, 100).unwrap();
-        let says = |kind: &EventKind| serde_json::to_string(kind).unwrap();
-        events.iter().any(|event| says(&event.kind).contains(words))
-    };
-    assert!(was_said("dana@acme.dev paid for 1"));
+    let thread = device.finishes(1).await;
+    assert!(device.was_said(thread, "dana@acme.dev paid for 1"));
 
     let accounts = device.folder.join("meh/accounts");
     let folders = std::fs::read_dir(accounts).unwrap();
@@ -339,7 +347,39 @@ async fn an_added_agent_signs_in_and_only_that_account_pays() {
         let waits = device.until(refused, |its| its.sign_in.is_some()).await;
         assert!(waits.sign_in.unwrap().contains("Acme"));
     }
-    assert!(!was_said("sam@client.co"));
+    assert!(!device.was_said(thread, "sam@client.co"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_added_agent_runs_with_what_its_device_is_set_up_with() {
+    let device = Device::new().await;
+    let sessions = device.folder.join("sessions");
+    let set_up_with = |way: &str| {
+        let mut package = its_extension();
+        let mut manifest: serde_json::Value = serde_json::from_str(&package.manifest).unwrap();
+        let agent = &mut manifest["extensions"]["tools.meh"]["agent"];
+        agent["adapter"]["args"] = json!(["${PLUGIN_ROOT}/adapter.mjs", way, sessions]);
+        agent["local"] = json!({"home": ".acme", "accounts": {
+            "ACME_TOKEN": {"name": "Acme Cloud", "on_a_plan": false}}});
+        package.manifest = manifest.to_string().into();
+        package
+    };
+    device.knows_of(&set_up_with("OTHER"), acme(), None).await;
+    device.installer.expect(&[acme()].into());
+    let found = device.desk.look_for_accounts().await;
+    assert_eq!(found, [], "its extension doesn't know that one");
+
+    let cloud = set_up_with("ACME_TOKEN");
+    device.knows_of(&cloud, acme(), None).await;
+    let found = device.desk.look_for_accounts().await;
+    let [found] = &found[..] else {
+        panic!("{found:?}");
+    };
+    assert_eq!(found.account, Account::on_device("ACME_TOKEN"));
+    let its = Some(found.account.clone());
+    device.knows_of(&cloud, acme(), its).await;
+    let thread = device.finishes(1).await;
+    assert!(device.was_said(thread, "ACME_TOKEN paid for 1"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

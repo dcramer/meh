@@ -26,8 +26,10 @@ let saved = [];
 let waiting = null;
 let turn = null;
 const servers = new Map();
+const [, , SET_UP_WITH, ITS_FOLDER] = process.argv;
 
-const fileOf = (id) => join(at.keeps_in, `${id}.jsonl`);
+const keepsIn = () => ITS_FOLDER ?? at.keeps_in;
+const fileOf = (id) => join(keepsIn(), `${id}.jsonl`);
 const linesOf = (path) => readFileSync(path, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
 const save = (message, from) => {
   appendFileSync(file, `${JSON.stringify({ message, from })}\n`);
@@ -54,8 +56,10 @@ const connect = async ({ name, command, args, environment }) => {
 };
 
 const whoIs = () => {
-  if (at.pays?.with !== 'sign_in') return null;
-  const kept = join(at.pays.kept_in ?? at.keeps_in, 'auth.json');
+  const { signed_in, local } = at.pays ?? {};
+  if (local) return SET_UP_WITH ? { local: SET_UP_WITH } : null;
+  if (!signed_in) return null;
+  const kept = join(signed_in.folder ?? at.keeps_in, 'auth.json');
   return existsSync(kept) ? { signed_in: JSON.parse(readFileSync(kept, 'utf8')) } : null;
 };
 const PLANS = { id: 'acme-1', name: 'Acme 1', efforts: [] };
@@ -64,7 +68,8 @@ const LIMITS = { limits: [{ window: '5-hour', used_percent: 29.5 }] };
 const asks = async (messages, tools, { model }, signal) => {
   if (!at.provider) {
     const heard = messages.filter(({ role }) => role === 'user').length;
-    return { content: `${whoIs().signed_in.email} paid for ${heard}`, calls: [], usage: { prompt_tokens: 9, completion_tokens: 2 } };
+    const payer = at.pays.local?.way ?? whoIs().signed_in.email;
+    return { content: `${payer} paid for ${heard}`, calls: [], usage: { prompt_tokens: 9, completion_tokens: 2 } };
   }
   const { apis, word } = at.provider;
   const response = await fetch(`${apis.chat_completions}/chat/completions`, {
@@ -148,7 +153,7 @@ const FOR = {
       file = fileOf(session);
       if (at.session && !existsSync(file)) refuse(GONE, 'no such session');
       if (!at.provider && !whoIs()) refuse(NOT_SIGNED_IN, 'nobody is signed in');
-      mkdirSync(at.keeps_in, { recursive: true });
+      mkdirSync(keepsIn(), { recursive: true });
       if (at.session) saved = linesOf(file);
       await Promise.all(at.servers.map(connect));
       say('rests', { can: true, may_begin: false });

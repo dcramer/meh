@@ -75,19 +75,16 @@ fn pays(sign_in: &SignInSpec, adapter: &AdapterSpec) -> Option<Pays> {
     if sign_in.provider.is_some() || adapter.protocol <= KEYS_ONLY {
         return None;
     }
-    Some(match (sign_in.as_it_is, &sign_in.who) {
-        (true, Some(Account::OnDevice { way })) => Pays::AsItIs {
-            way: Some(way.clone()),
-            on_a_plan: sign_in.on_plan,
-        },
-        (true, _) => Pays::AsItIs {
-            way: None,
-            on_a_plan: sign_in.on_plan,
-        },
-        (false, _) => Pays::SignIn {
-            kept_in: sign_in.kept_in.clone(),
-        },
-    })
+    if !sign_in.as_it_is {
+        let folder = sign_in.kept_in.clone();
+        return Some(Pays::SignedIn { folder });
+    }
+    let way = match &sign_in.who {
+        Some(Account::OnDevice { way }) => Some(way.clone()),
+        _ => None,
+    };
+    let on_a_plan = sign_in.on_plan;
+    Some(Pays::Local { way, on_a_plan })
 }
 
 struct Runs {

@@ -88,13 +88,13 @@ impl fmt::Debug for Provider {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "with", rename_all = "snake_case")]
+#[serde(rename_all = "snake_case")]
 pub enum Pays {
-    SignIn {
+    SignedIn {
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        kept_in: Option<PathBuf>,
+        folder: Option<PathBuf>,
     },
-    AsItIs {
+    Local {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         way: Option<String>,
         on_a_plan: bool,
@@ -105,7 +105,7 @@ pub enum Pays {
 #[serde(rename_all = "snake_case")]
 pub enum Who {
     SignedIn(SignedIn),
-    SetUpWith(String),
+    Local(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

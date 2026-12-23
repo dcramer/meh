@@ -46,7 +46,7 @@ impl Probe {
         let (peer, _) = rpc::connect_within(LARGEST, |_| Ok(()), reader, writer, None);
         let its = Self {
             adapter: adapter.clone(),
-            as_it_is: matches!(open.pays, Some(wire::Pays::AsItIs { .. })),
+            as_it_is: matches!(open.pays, Some(wire::Pays::Local { .. })),
             peer,
         };
         its.asks::<serde_json::Value>(wire::OPEN, open).await?;

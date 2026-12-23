@@ -27,7 +27,7 @@ pub fn read(
     let odd = |why: &str| Err(format!("{}'s adapter {why}", by.name));
     match said {
         None => Ok(None),
-        Some(Who::SetUpWith(way)) if as_it_is => match by.ways.contains(&way) {
+        Some(Who::Local(way)) if as_it_is => match by.ways.contains(&way) {
             true => Ok(Some(Account::OnDevice { way })),
             false => odd("named a way to pay that its extension doesn't know"),
         },
@@ -114,7 +114,7 @@ mod tests {
 
     #[test]
     fn it_answers_for_the_way_it_was_asked_about() {
-        let way = |way: &str| said(json!({"set_up_with": way}));
+        let way = |way: &str| said(json!({"local": way}));
         let known = read(way("ACME_TOKEN"), &adapter(false), true);
         assert_eq!(known, Ok(Some(Account::on_device("ACME_TOKEN"))));
         assert!(read(way("OTHER"), &adapter(false), true).is_err());
