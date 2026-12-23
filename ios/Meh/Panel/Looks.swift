@@ -56,7 +56,7 @@ final class Looks {
     private(set) var gone: String?
     private(set) var clicking: String?
     private var all: [Page: PanelLook] = [:]
-    @ObservationIgnored private var opening: UUID?
+    @ObservationIgnored private var showing: Set<UUID> = []
     @ObservationIgnored private var onScreen: OnScreen?
     @ObservationIgnored private weak var gateway: Gateway?
 
@@ -75,19 +75,20 @@ final class Looks {
         all[Page(panel: panel, at: at)]
     }
 
-    func looks(at now: OnScreen, in opening: UUID, again: Bool = false) {
-        if self.opening != opening || onScreen?.panel != now.panel { forget() }
-        (self.opening, onScreen) = (opening, now)
+    func looks(at now: OnScreen, in pages: UUID, again: Bool = false) {
+        if (onScreen?.thread, onScreen?.panel) != (now.thread, now.panel) { forget() }
+        showing.insert(pages)
+        onScreen = now
         gateway?.tell([
             "ask": "look", "thread": now.thread, "panel": now.panel, "at": now.at, "unfolded": now.unfolded,
             "asked": now.asked ?? NSNull(), "again": again,
         ])
     }
 
-    func looksAway(from opening: UUID) {
-        guard self.opening == opening else { return }
+    func looksAway(from pages: UUID) {
+        guard showing.remove(pages) != nil, showing.isEmpty else { return }
         forget()
-        (self.opening, onScreen) = (nil, nil)
+        onScreen = nil
         gateway?.tell(["ask": "look_away"])
     }
 

@@ -105,6 +105,7 @@ struct Shell: View {
     @Binding var trail: Trail
     @State private var navPath = NavigationPath()
     @State private var panelIsDeep = false
+    @State private var looking = Looking()
     @State private var panelWide = false
     @State private var isLooking = false
     @State private var reserved: EdgeInsets?
@@ -168,6 +169,9 @@ struct Shell: View {
             gateway.panelOpen = nil
             Keyboard.dismiss()
             panelWide = false
+            if case .look(let panel, let at, let asked) = incoming.shows {
+                looking = Looking(panel: panel, at: at, asked: asked)
+            }
             trail.open(incoming)
         }
         .onChange(of: Notifications.shared.wanted, initial: true) { _, wanted in
@@ -255,7 +259,7 @@ struct Shell: View {
             PanelPane(
                 panel: panel, canExpand: layout.arrangement == .columns,
                 coversThread: !seen(in: layout).contains(.place), isWide: $panelWide, isDeep: $panelIsDeep,
-                showMessage: { showMessage(in: layout) }
+                looking: $looking, showMessage: { showMessage(in: layout) }
             ) { trail.back() }
         }
     }

@@ -101,6 +101,7 @@ struct PanelPane: View {
     let coversThread: Bool
     @Binding var isWide: Bool
     @Binding var isDeep: Bool
+    @Binding var looking: Looking
     let showMessage: () -> Void
     let close: () -> Void
     @Environment(\.look) private var look
@@ -120,12 +121,9 @@ struct PanelPane: View {
                 AttachmentPage(name: name, image: image, view: view, thread: panel.thread, buttons: buttons)
                     .id(panel.id)
                     .onAppear { isDeep = false }
-            case .look(let first, let at, let asked):
-                LookPages(
-                    thread: panel.thread, opening: panel.id, first: first, at: at, asked: asked, buttons: buttons,
-                    isDeep: $isDeep, close: close
-                )
-                .id(panel.id)
+            case .look:
+                LookPages(thread: panel.thread, buttons: buttons, isDeep: $isDeep, looking: $looking, close: close)
+                    .id(panel.id)
             }
             if coversThread {
                 VStack(spacing: 0) { ThreadNews() }
@@ -163,109 +161,105 @@ private struct AttachmentPage: View {
     }
 }
 
-private struct LookPages: View {
-    private struct Pushed: Hashable {
+struct Looking: Equatable {
+    struct Pushed: Hashable {
         let depth: Int
         let at: String
     }
 
+    var panel: String
+    var start = ""
+    var stack: [Pushed]
+    var isLinked: Bool
+    var asked: String?
+    var unfolded: [Int: [String]] = [:]
+
+    init(panel: String = "", at: String? = nil, asked: String? = nil) {
+        (self.panel, self.asked) = (panel, asked)
+        stack = at.map { [Pushed(depth: 1, at: $0)] } ?? []
+        isLinked = at != nil
+    }
+}
+
+private struct LookPages: View {
     let thread: String
-    let opening: UUID
     let buttons: PanelButtons
     @Binding var isDeep: Bool
+    @Binding var looking: Looking
     let close: () -> Void
-    @State private var panel: String
-    @State private var start = ""
-    @State private var stack: [Pushed]
-    @State private var isLinked: Bool
-    @State private var asked: String?
-    @State private var unfolded: [Int: [String]] = [:]
+    @State private var pages = UUID()
     @Environment(Gateway.self) private var gateway
 
-    init(
-        thread: String, opening: UUID, first: String, at: String?, asked: String?, buttons: PanelButtons,
-        isDeep: Binding<Bool>, close: @escaping () -> Void
-    ) {
-        self.thread = thread
-        self.opening = opening
-        self.buttons = buttons
-        self.close = close
-        _isDeep = isDeep
-        _panel = State(initialValue: first)
-        _stack = State(initialValue: at.map { [Pushed(depth: 1, at: $0)] } ?? [])
-        _isLinked = State(initialValue: at != nil)
-        _asked = State(initialValue: asked)
-    }
-
     private var onScreen: Looks.OnScreen {
-        let asked = stack.isEmpty ? asked : nil
+        let asked = looking.stack.isEmpty ? looking.asked : nil
         return Looks.OnScreen(
-            thread: thread, panel: panel, at: stack.last?.at ?? start,
-            unfolded: unfolded[stack.count] ?? [asked].compactMap { $0 }, asked: asked)
+            thread: thread, panel: looking.panel, at: looking.stack.last?.at ?? looking.start,
+            unfolded: looking.unfolded[looking.stack.count] ?? [asked].compactMap { $0 }, asked: asked)
     }
 
-    private var shown: PanelLook? { gateway.looks.look(panel, onScreen.at) }
-    private var isUnder: Bool { stack.isEmpty && shown?.up != nil }
+    private var shown: PanelLook? { gateway.looks.look(looking.panel, onScreen.at) }
+    private var isUnder: Bool { looking.stack.isEmpty && shown?.up != nil }
 
     var body: some View {
-        NavigationStack(path: $stack) {
-            page(at: start, depth: 0)
-                .id([panel, start, asked ?? ""])
-                .nativeStackRoot(depth: stack.count)
-                .navigationDestination(for: Pushed.self) { one in
+        NavigationStack(path: $looking.stack) {
+            page(at: looking.start, depth: 0)
+                .id([looking.panel, looking.start, looking.asked ?? ""])
+                .nativeStackRoot(depth: looking.stack.count)
+                .navigationDestination(for: Looking.Pushed.self) { one in
                     page(at: one.at, depth: one.depth).nativePushDestination()
                 }
         }
         .overlay(alignment: .leading) {
             if isUnder { EdgeStrip().goesBack(back).padding(.top, Size.bar) }
         }
-        .onChange(of: onScreen, initial: true) { _, now in gateway.looks.looks(at: now, in: opening) }
-        .onChange(of: stack.isEmpty && !isUnder, initial: true) { _, isAtStart in isDeep = !isAtStart }
-        .onChange(of: stack.count) { _, count in unfolded = unfolded.filter { $0.key <= count } }
+        .onChange(of: onScreen, initial: true) { _, now in gateway.looks.looks(at: now, in: pages) }
+        .onChange(of: looking.stack.isEmpty && !isUnder, initial: true) { _, isAtStart in isDeep = !isAtStart }
+        .onChange(of: looking.stack.count) { _, count in
+            looking.unfolded = looking.unfolded.filter { $0.key <= count }
+        }
         .onChange(of: gateway.looks.gone) { _, gone in
-            if gone == panel { close() }
+            if gone == looking.panel { close() }
         }
-        .onChange(of: shown?.up) { _, up in
-            guard isLinked, let up else { return }
-            isLinked = false
-            start = up
+        .onChange(of: shown?.up, initial: true) { _, up in
+            guard looking.isLinked, let up else { return }
+            (looking.isLinked, looking.start) = (false, up)
         }
-        .onChange(of: shown?.goesOnTo) { _, next in
-            guard stack.isEmpty, let next else { return }
-            asked = nil
+        .onChange(of: shown?.goesOnTo, initial: true) { _, next in
+            guard looking.stack.isEmpty, let next else { return }
+            looking.asked = nil
             var still = Transaction()
             still.disablesAnimations = true
-            withTransaction(still) { stack = [Pushed(depth: 1, at: next)] }
+            withTransaction(still) { looking.stack = [Looking.Pushed(depth: 1, at: next)] }
         }
-        .onDisappear { gateway.looks.looksAway(from: opening) }
+        .onDisappear { gateway.looks.looksAway(from: pages) }
     }
 
     private func page(at: String, depth: Int) -> some View {
         LookPage(
-            thread: thread, panel: panel, at: at, asked: depth == 0 ? asked : nil, isPushed: depth > 0,
-            buttons: buttons, turn: turn, unfolds: { unfolded[depth] = $0 },
-            again: { gateway.looks.looks(at: onScreen, in: opening, again: true) },
+            thread: thread, panel: looking.panel, at: at, asked: depth == 0 ? looking.asked : nil,
+            isPushed: depth > 0, buttons: buttons, turn: turn, unfolds: { looking.unfolded[depth] = $0 },
+            again: { gateway.looks.looks(at: onScreen, in: pages, again: true) },
             push: { push($0, from: depth) }, back: back)
     }
 
     private func turn(to next: String) {
-        guard next != panel else { return }
+        guard next != looking.panel else { return }
         Keyboard.dismiss()
-        (start, asked, unfolded, panel) = ("", nil, [:], next)
+        looking = Looking(panel: next)
     }
 
     private func push(_ next: String, from depth: Int) {
-        guard depth == stack.count else { return }
+        guard depth == looking.stack.count else { return }
         Keyboard.dismiss()
-        if next == shown?.up { back() } else { stack.append(Pushed(depth: depth + 1, at: next)) }
+        if next == shown?.up { back() } else { looking.stack.append(Looking.Pushed(depth: depth + 1, at: next)) }
     }
 
     private func back() {
         Keyboard.dismiss()
-        if !stack.isEmpty {
-            stack.removeLast()
+        if !looking.stack.isEmpty {
+            looking.stack.removeLast()
         } else if let up = shown?.up {
-            (start, unfolded) = (up, [:])
+            (looking.start, looking.unfolded) = (up, [:])
         }
     }
 }

@@ -203,15 +203,22 @@ final class LayoutTests: PhoneTests {
         phone.tap("Changes and Files")
         phone.shown(back, "the changes, closed")
         XCTAssertFalse(threads.exists, "closed, the changes are all there is")
+        let (files, file) = (phone.named("Files"), phone.named("calc.py"))
+        files.tap()
+        phone.shown(file, "the files, closed")
         for (name, angle) in [("open", CGFloat.pi), ("half", CGFloat.pi / 2)] {
             hinge.angle = angle
             phone.shown(back, "the changes, \(name)")
             phone.shown(message, "the thread beside its changes, \(name)")
             XCTAssertFalse(list.exists, "an open Duo shows the last two, \(name)")
+            phone.shown(file, "the files, \(name)")
+            XCTAssertTrue(files.isSelected, "the tab you picked, \(name)")
+            phone.shoot("\(name)-files")
             if angle < CGFloat.pi { clearOfTheCrease(phone, "a thread and its changes") }
         }
         hinge.angle = 0
         phone.shown(back, "the changes, closed again")
+        phone.shown(file, "the files, closed again")
         phone.tap("Back")
         phone.shown(message, "the thread, one step back")
         XCTAssertEqual(message.value as? String, "Half a thought", "what you typed, after its changes")
