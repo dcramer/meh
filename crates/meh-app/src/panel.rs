@@ -257,6 +257,7 @@ impl Shell {
             look.asks_again();
         }
         self.side.following = None;
+        self.show_picture_again(window, cx);
         self.follow_screens(window, cx);
         if self.is_terminal_shown() {
             self.start_terminal(window, cx);

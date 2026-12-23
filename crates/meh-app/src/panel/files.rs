@@ -95,13 +95,34 @@ impl Shell {
                 return;
             }
             match picture {
-                Ok(picture) => drop(shell.side.pictures.insert(key, picture)),
-                Err(why) if shell.side.tabs.at == Some(key) => {
+                Ok(picture) => {
+                    if shell.side.tabs.at.as_ref() == Some(&key) {
+                        shell.side.trouble = None;
+                    }
+                    shell.side.pictures.insert(key, picture);
+                }
+                Err(why) if shell.is_missing(&key) => {
                     shell.side.trouble = Some(sentence(&why));
                 }
                 Err(_) => {}
             }
         });
+    }
+
+    fn is_missing(&self, picture: &Key) -> bool {
+        self.side.tabs.at.as_ref() == Some(picture) && !self.side.pictures.contains_key(picture)
+    }
+
+    pub fn show_picture_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let threads = &self.hub.read(cx).index.threads;
+        let is_there = self
+            .side
+            .thread
+            .is_some_and(|its| threads.contains_key(&its));
+        let is_a_picture = matches!(self.side.tabs.at, Some(Key::Picture(_)));
+        if is_there && is_a_picture {
+            self.fill_tab(window, cx);
+        }
     }
 
     pub(super) fn render_picture(&self, key: &Key, cx: &App) -> AnyElement {

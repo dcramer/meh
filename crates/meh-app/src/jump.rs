@@ -28,12 +28,14 @@ use meh_link::{
     client::ClientError,
     search::Results,
 };
+use meh_proto::id::DeviceId;
 use std::time::Duration;
 
 pub const ALL_BEFORE_YOU_TYPE: Pixels = px(460.);
 const TYPING_RESTS: Duration = Duration::from_millis(120);
 
 pub struct Search {
+    gateway: DeviceId,
     looking: Looking,
     trouble: Option<String>,
     _asking: Vec<Task<()>>,
@@ -47,9 +49,7 @@ impl Search {
 
 impl Shell {
     pub fn search_typed(&mut self, cx: &mut Context<Self>) {
-        let link = self.link(cx);
-        let index = &self.hub.read(cx).index;
-        let Some(Over::List(list)) = &mut self.over else {
+        let Some(Over::List(list)) = &self.over else {
             return;
         };
         let (Kind::Jump, Some(field)) = (&list.kind, &list.field) else {
@@ -60,6 +60,28 @@ impl Shell {
         if known == Some(typed.trim()) {
             return;
         }
+        self.search(cx);
+    }
+
+    pub fn search_again(&mut self, cx: &mut Context<Self>) {
+        let gateway = self.link(cx).map(|link| link.paired().gateway);
+        let asked = self.looking().map(|search| search.gateway);
+        if asked.is_some() && asked == gateway {
+            self.search(cx);
+        }
+    }
+
+    fn search(&mut self, cx: &mut Context<Self>) {
+        let link = self.link(cx);
+        let index = &self.hub.read(cx).index;
+        let Some(Over::List(list)) = &mut self.over else {
+            return;
+        };
+        let (Kind::Jump, Some(field), Some(link)) = (&list.kind, &list.field, link) else {
+            return;
+        };
+        let gateway = link.paired().gateway;
+        let typed = field.read(cx).value();
         let before = list.search.take();
         let read = Typed::read(index, &typed);
         let mut looking = before.map(|search| search.looking).unwrap_or_default();
@@ -67,6 +89,7 @@ impl Shell {
         if read.no_project.is_some() {
             looking.give_up();
             list.search = Some(Search {
+                gateway,
                 looking,
                 trouble: read.no_project,
                 _asking: vec![],
@@ -74,15 +97,16 @@ impl Shell {
             return;
         }
         let (titles, said) = (read.titles(), read.search());
-        let Some(link) = link.filter(|_| titles.is_some() || said.is_some()) else {
+        if titles.is_none() && said.is_none() {
             return;
-        };
+        }
         if said.is_none() {
             looking.give_up();
         }
         let titles = titles.map(|titles| Self::ask_titles(&link, titles, cx));
         let said = said.map(|said| Self::ask_what_was_said(link, said, cx));
         list.search = Some(Search {
+            gateway,
             looking,
             trouble: None,
             _asking: titles.into_iter().chain(said).collect(),

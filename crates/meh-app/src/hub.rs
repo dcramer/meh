@@ -67,6 +67,7 @@ pub enum HubEvent {
     Problem(Problem),
     Open(At, WindowId),
     Moved(String),
+    Back,
     Unsent(ThreadId, Problem),
     NotAnswered(Box<Answer>, Problem),
 }
@@ -605,6 +606,7 @@ impl Hub {
                     self.follow_settings(cx);
                 }
                 if is_back {
+                    cx.emit(HubEvent::Back);
                     self.say_what_rings();
                 }
                 self.updates.follow(&self.board.index);
