@@ -29,9 +29,9 @@ const BETWEEN_MENU_BAR_AND_DOCK = [0, 60, 2048, 1336];
 const mehdOf = (release, chip) => ({ ...release, mehd: sumOf(join(release.folder, `mehd-darwin-${chip}`)) });
 
 class Mac extends Home {
-  constructor({ name, release, releases, client, pictures, check, drew, took, chip = 'arm64' }) {
+  constructor({ name, release, releases, offered, client, pictures, check, drew, took, chip = 'arm64' }) {
     super({ name, release, pictures, check, drew, project: `${HOME}/calc`, itself: 'Mac', guests: new Macs(name) });
-    Object.assign(this, { releases, client, took, chip, disk: `meh-mac-${chip}.dmg`, stillPart: BETWEEN_MENU_BAR_AND_DOCK });
+    Object.assign(this, { releases, offered, client, took, chip, disk: `meh-mac-${chip}.dmg`, stillPart: BETWEEN_MENU_BAR_AND_DOCK });
   }
 
   async add(guest, offered) {
@@ -47,9 +47,9 @@ class Mac extends Home {
     await guests.send(guest, this.client, ['meh-verify'], `${HOME}/.local/bin`);
   }
 
-  async gets(guest, version, files) {
-    const names = ['release.txt', 'release.txt.sig', 'install', 'notice', ...files];
-    await this.guests.send(guest, join(this.releases, version), names, `${HOME}/releases/${version}`);
+  async gets(guest, { name, isNightly }, files) {
+    const names = ['release.txt', 'release.txt.sig', 'notice', ...(isNightly ? [] : ['install']), ...files];
+    await this.guests.send(guest, join(this.releases, name), names, `${HOME}/releases/${name}`);
   }
 
   screen(guest, ...steps) {
@@ -65,8 +65,8 @@ class Mac extends Home {
     return this.guests.run(guest, `for one in ${ASKS_FOR_THE_SYSTEM.join(' ')}; do ~/screen in:$one see || exit; done`);
   }
 
-  hasAppleSignatures(guest, { version }, app) {
-    const from = `${HOME}/releases/${version}`;
+  hasAppleSignatures(guest, { name }, app) {
+    const from = `${HOME}/releases/${name}`;
     this.guests.run(guest, 'cat > ~/mac-verify.sh', { input: readFileSync(join(root, 'scripts/mac-verify.sh')) });
     this.isNotarized(guest, `${from}/${this.disk}`, 'open --context context:primary-signature');
     const its = `${from}/mehd-darwin-${this.chip}`;
@@ -186,8 +186,8 @@ const blocksABadApp = (home) => home.check("Gatekeeper is on, and blocks an app 
 async function installs(home, release) {
   const { guests, disk } = home;
   await home.check('The disk image opens like a download, and Finder copies the app to Applications', async () => {
-    await home.gets('desk', release.version, [`mehd-darwin-${home.chip}`, disk]);
-    guests.run('desk', `cp ~/releases/${release.version}/${disk} ~/Downloads/ && cd ~/Downloads && xattr -w com.apple.quarantine ${FROM_A_BROWSER} ${disk}`);
+    await home.gets('desk', release, [`mehd-darwin-${home.chip}`, disk]);
+    guests.run('desk', `cp ~/releases/${release.name}/${disk} ~/Downloads/ && cd ~/Downloads && xattr -w com.apple.quarantine ${FROM_A_BROWSER} ${disk}`);
     const has = guests.run('desk', `sha256sum ~/Downloads/${disk} | cut -d " " -f 1`);
     isSo(has === sumOf(join(release.folder, disk)), 'another disk image arrived');
     home.opens('desk', `~/Downloads/${disk}`);
@@ -212,7 +212,11 @@ async function installs(home, release) {
 
 const household = async (home, release) => {
   home.version = release.version;
-  await home.add('desk', release.version);
+  await home.add('desk', release.isNightly ? home.offered : release.name);
+  if (release.isNightly) {
+    await home.guests.send('desk', join(home.releases, home.offered), ['notice'], `${HOME}/releases/${home.offered}`);
+    home.offers(release);
+  }
   await isolated(home);
   await blocksABadApp(home);
   await installs(home, release);
@@ -235,10 +239,10 @@ async function command(given) {
   const home = new Mac({ ...given, name: 'mac-command' });
   const release = mehdOf(given.release, 'arm64');
   try {
-    await home.add('desk', release.version);
+    await home.add('desk', release.name);
     await isolated(home);
     await home.check('The install command says where the Mac app is', async () => {
-      await home.gets('desk', release.version, ['mehd-darwin-arm64']);
+      await home.gets('desk', release, ['mehd-darwin-arm64']);
       const { ok, said } = home.guests.try('desk', `${INSTALL} -s -- --app`);
       isSo(!ok && said.includes('on a Mac, get the app from https://meh.tools'), `it said: ${said}`);
     });
@@ -254,14 +258,14 @@ async function update(given) {
   const [release, previous] = [given.release, given.previous].map((one) => mehdOf(one, 'arm64'));
   try {
     const thread = await household(home, previous);
-    await home.check('The new release arrives', () => home.gets('desk', release.version, ['mehd-darwin-arm64', home.disk]));
+    await home.check('The new release arrives', () => home.gets('desk', release, ['mehd-darwin-arm64', home.disk]));
     await refusesAWrongSignature(home, release, previous);
     await theGatewayUpdates(home, release);
     await theAppUpdates(home, release, thread);
     await home.check('Apple signed and notarized the updated app too, as the same team', () => {
       const team = home.hasAppleSignatures('desk', release, '/Applications/meh.app');
       home.isNotarized('desk', '/Applications/meh.app', 'execute');
-      const before = home.teamOf('desk', `~/releases/${previous.version}/${home.disk}`);
+      const before = home.teamOf('desk', `~/releases/${previous.name}/${home.disk}`);
       isSo(team === before, `team ${before} signed the release before, and ${team} this one`);
     });
     await home.check('The thread from before goes on', () => home.answers('desk', thread, 'quick: and what does add do'));

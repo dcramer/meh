@@ -34,9 +34,9 @@ async function household(home, release) {
   await Promise.all([home.add('desk'), home.add('atlas')]);
   await isolated(home, 'desk');
   await isolated(home, 'atlas');
-  await check('The install command installs the app, and its icon opens it', async () => {
-    const said = home.run('desk', `${INSTALL} -s -- --app`);
-    isSo(said.includes('Open meh from your applications'), `it said: ${said}`);
+  if (release.isNightly) home.offers(release);
+  await check(release.isNightly ? 'The app in the download opens' : 'The install command installs the app, and its icon opens it', async () => {
+    home.getsApp('desk', release);
     home.open('desk');
     home.screen('desk', 'wait:Continue');
     await home.picture('desk', '1-welcome', 'Continue');
@@ -71,7 +71,7 @@ export async function app(given) {
 export async function update(given) {
   const { release, previous } = given;
   if (!previous) return given.skip('Updates from the last release', "there's no release before this one");
-  const home = new Linux({ ...given, name: 'update', offered: previous.version });
+  const home = new Linux({ ...given, name: 'update', offered: previous.name });
   const { check } = home;
   try {
     const threads = await household(home, previous);

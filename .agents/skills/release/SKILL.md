@@ -31,7 +31,7 @@ of two builds is newer, not the name.
 | | What it is | How it gets out | iPhone |
 | --- | --- | --- | --- |
 | **Production** | A release, `0.2.0` | The steps below | TestFlight, and later the App Store, with the build of the tag |
-| **Nightly** | `main` as it is, `0.2.0-dev.1500` | GitHub makes and signs it, and nothing tries it in a VM | TestFlight, in the same run |
+| **Nightly** | `main` as it is, `0.2.0-dev.1500` | GitHub makes and signs it. In a VM, only `./dev release verify nightly` tries it | TestFlight, in the same run |
 | **Dev** | Somebody's own build | `./dev install`, only to their own devices. Never part of a release | `./dev ios device` |
 
 A fix lands on `main` first, also for a release: both are only built from there.

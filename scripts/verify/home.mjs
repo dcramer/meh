@@ -49,7 +49,7 @@ export const runs = (index, name, { version, mehd }) => {
   return its?.online && its.release === version && its.sum === mehd && !its.isProving && !its.takesOwn && its;
 };
 
-export const showsApp = ({ apps }, { version }) => Object.values(apps).some((its) => its.online && its.release === version);
+export const showsApp = ({ apps }, { name }) => Object.values(apps).some((its) => its.online && its.release === name);
 
 export const INSTALL = 'curl -fsSL https://meh.tools/install | sh';
 export const REFUSED = [6, 7, 28];
@@ -145,6 +145,19 @@ export class Home {
       isSo(Date.now() < end, `${name} ${why}`);
       await sleep(500);
     }
+  }
+
+  offers({ name, isNightly }) {
+    this.guests.internet(isNightly ? 'nightly' : 'offered', name);
+  }
+
+  async switchesToNightlies() {
+    const { at } = this;
+    this.run('desk', 'meh update --check');
+    await this.closes(at);
+    this.open(at);
+    await this.withoutQuestions(at, () => this.screen(at, 'within:3', 'click:Settings'), 30);
+    this.screen(at, 'click:Devices', 'click:Channel: Production', 'click:Nightly', 'wait:Channel: Nightly');
   }
 
   pair(guest) {
@@ -354,10 +367,11 @@ export async function refusesAWrongSignature(home, release, previous) {
   const { guests } = home;
   await home.check('A release with a wrong signature is refused, and the old one runs on', async () => {
     guests.internet('damaged', 'release.txt.sig');
-    guests.internet('offered', release.version);
+    home.offers(release);
+    if (release.isNightly) await home.switchesToNightlies();
     guests.try('desk', `${PATHS}; meh update`);
     await home.becomes('desk', "it didn't say why it refuses it", ({ work }) => work['builds/']?.trouble?.includes("isn't signed with a key of meh's"));
-    const taken = guests.asked().filter(({ path }) => path.startsWith(`/releases/${release.version}/mehd-`));
+    const taken = guests.asked().filter(({ path }) => path.startsWith(`/releases/${release.name}/mehd-`));
     isSo(!taken.length, `it fetched ${taken.map(({ path }) => path).join(', ')} anyway`);
     for (const guest of home.devices()) isSo(runs(home.index('desk'), guest, previous), `${guest} runs something else`);
   });
@@ -369,7 +383,7 @@ export async function refusesAWrongSignature(home, release, previous) {
     const before = home.runsAs(at);
     await home.withoutQuestions(at, () => isSo(/['"]Try again['"]/.test(home.screen(at, 'see')), "it doesn't say that it couldn't update"), 60);
     await home.picture(at, '5b-refused', 'Try again');
-    const taken = guests.asked().filter(({ path }) => path.startsWith(`/releases/${release.version}/meh-`));
+    const taken = guests.asked().filter(({ path }) => path.startsWith(`/releases/${release.name}/meh-`));
     isSo(!taken.length, `it fetched ${taken.map(({ path }) => path).join(', ')} anyway`);
     isSo(before && home.runsAs(at) === before, 'the app started again');
     guests.internet('damaged', '');

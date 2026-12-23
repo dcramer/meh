@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { INSTALL, PATHS, darkZone, isSo, refusesAWrongSignature, runs, showsAThread, showsApp, theAppUpdates, theGatewayUpdates } from './home.mjs';
+import { PATHS, darkZone, isSo, refusesAWrongSignature, runs, showsAThread, showsApp, theAppUpdates, theGatewayUpdates } from './home.mjs';
 import { Linux, isolated } from './linux.mjs';
 import { sumOf } from './record.mjs';
 
@@ -127,6 +127,7 @@ async function household(home, release) {
   home.version = release.version;
   await home.add('desk');
   await home.addPc('pc');
+  if (release.isNightly) home.offers(release);
   await isolated(home, 'desk');
   await check('The PC reaches the release server, and nothing else', () => {
     home.pcRuns('pc', 'curl.exe --ssl-no-revoke -fsS -m 5 -o NUL https://meh.tools/install; exit $LASTEXITCODE');
@@ -137,13 +138,14 @@ async function household(home, release) {
   });
   await check('The installer puts the release there, and opens it', async () => {
     const to = '$env:USERPROFILE\\Downloads\\' + INSTALLER;
-    home.pcRuns('pc', `curl.exe --ssl-no-revoke -fsS -o "${to}" https://meh.tools/releases/${release.version}/${INSTALLER}; if ($LASTEXITCODE) { exit $LASTEXITCODE }; explorer.exe "${to}"; exit 0`, { seconds: 120 });
+    home.pcRuns('pc', `curl.exe --ssl-no-revoke -fsS -o "${to}" https://meh.tools/releases/${release.name}/${INSTALLER}; if ($LASTEXITCODE) { exit $LASTEXITCODE }; explorer.exe "${to}"; exit 0`, { seconds: 120 });
     home.screen('pc', 'within:120', 'wait:Continue');
     await home.picture('pc', '1-welcome', 'Continue');
     home.isInstalled('pc', release);
   });
   await check('The app connects to a gateway on another computer', async () => {
-    home.run('desk', `${INSTALL}; meh setup gateway`);
+    home.getsMehd('desk', release);
+    home.run('desk', 'meh setup gateway');
     home.pair('desk');
     await home.becomes('desk', "the gateway doesn't run the release's mehd", (index) => runs(index, 'desk', release));
     const link = home.guests.run('desk', `${PATHS}; meh setup code | grep -o "https://[^ ]*"`);
@@ -188,7 +190,7 @@ export async function windows(given) {
 export async function windowsUpdate(given) {
   const { release, previous } = given;
   if (!previous) return given.skip('Updates from the last release', "there's no release before this one");
-  const home = new Windows({ ...given, name: 'windows-update', offered: previous.version });
+  const home = new Windows({ ...given, name: 'windows-update', offered: previous.name });
   try {
     const threads = await household(home, previous);
     await refusesAWrongSignature(home, release, previous);

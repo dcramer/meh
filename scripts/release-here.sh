@@ -12,6 +12,8 @@ usage() {
                                     On a Mac: install, use and update the draft's Mac apps. That puts mac.json in
                                     <folder>.verified, and offer needs it there. Add mac, mac-x64, mac-command or
                                     mac-update to run only that
+./dev release verify nightly        the same with the nightly on offer: use it, and update to it from the last release. Add
+                                    app, update, windows, windows-update, mac, mac-x64 or mac-update to run only that
 ./dev release ready <folder>        before you publish: do both records say that exactly this draft works?
 ./dev release offer <folder>        once it's published, on main as GitHub has it: push the notice that was verified, wait for
                                     meh.tools to have it, and check the site. If it was stopped, run it again

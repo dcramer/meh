@@ -4,13 +4,13 @@ import { basename, join } from 'node:path';
 
 const [releases, state] = process.argv.slice(2);
 const said = (name) => (existsSync(join(state, name)) ? readFileSync(join(state, name), 'utf8').trim() : '');
-const offered = () => said('offered');
 
 const fileOf = (path) => {
-  if (path === '/install') return join(releases, offered(), 'install');
-  if (path === '/releases/notice') return join(releases, offered(), 'notice');
-  const [, version, name] = path.match(/^\/releases\/(\d+\.\d+\.\d+)\/([\w.-]+)$/) ?? [];
-  return version && join(releases, version, name);
+  if (path === '/install') return join(releases, said('offered'), 'install');
+  if (path === '/releases/notice') return join(releases, said('offered'), 'notice');
+  if (path === '/releases/nightly/notice') return said('nightly') && join(releases, said('nightly'), 'notice');
+  const [, release, name] = path.match(/^\/releases\/(\d+\.\d+\.\d+(?:-dev\.\d+)?)\/([\w.-]+)$/) ?? [];
+  return release && join(releases, release, name);
 };
 
 createServer({ key: readFileSync(join(state, 'site.key')), cert: readFileSync(join(state, 'site.pem')) }, (asked, answer) => {

@@ -80,8 +80,8 @@ GitHub makes one every night, on its own schedule in [`nightly.yml`](../.github/
 `gh workflow run nightly.yml` is only for when the person wants one sooner. It does nothing if `main` hasn't moved since the last one. Otherwise it runs a release's checks, builds
 the same files, signs them with the nightly key, inspects them, and publishes a pre-release. Only then does it offer it, by
 replacing `notice` on the branch `nightly-notice`, since a published release can't change. If anything fails before that, people
-keep the last one. Then the iPhone app goes to TestFlight. If only that fails, computers have the nightly and phones don't. The VMs
-don't try a nightly.
+keep the last one. Then the iPhone app goes to TestFlight. If only that fails, computers have the nightly and phones don't. Only
+`./dev release verify nightly` tries one in the VMs. Run it before a release's tag, so a verifier that fell behind the app shows there.
 
 However a run ends early, also by hand, what's missing runs again by itself, 3 times in all. If that isn't enough, GitHub opens the
 issue "Nightlies don't get through", and closes it once one works.

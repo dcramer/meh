@@ -2,15 +2,16 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pretendAgent, tar } from './agent.mjs';
 import { Guests } from './guests.mjs';
-import { Home, REFUSED, WALLPAPER, darkZone, isSo } from './home.mjs';
+import { Home, INSTALL, REFUSED, WALLPAPER, darkZone, isSo } from './home.mjs';
 
 const here = import.meta.dirname;
+const APP = '~/.local/lib/meh';
 const ON_SCREEN = 'export $(systemctl --user show-environment | grep -E "^(DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS)=") GDK_BACKEND=x11';
 
 export class Linux extends Home {
   constructor({ releases, offered, client, memory, ...given }) {
     super({ ...given, project: '/home/someone/calc', itself: 'device', guests: new Guests(`meh-verify-${process.pid}-${given.name}`, releases, offered, { memory }) });
-    this.client = client;
+    Object.assign(this, { client, opensWith: 'gtk-launch meh' });
   }
 
   async add(guest) {
@@ -39,7 +40,23 @@ export class Linux extends Home {
 
   open(guest) {
     this.screen(guest, 'see');
-    this.guests.run(guest, 'systemd-run --user --collect --quiet -p KillMode=process gtk-launch meh');
+    this.guests.run(guest, `systemd-run --user --collect --quiet -p KillMode=process ${this.opensWith}`);
+  }
+
+  getsMehd(guest, { name, isNightly }) {
+    this.run(guest, isNightly
+      ? `mkdir -p ~/.local/bin && cd ~/.local/bin && curl -fsS -o mehd https://meh.tools/releases/${name}/mehd-linux-x64 && chmod 755 mehd && ln -sf mehd meh`
+      : INSTALL);
+  }
+
+  getsApp(guest, { name, isNightly }) {
+    if (isNightly) {
+      this.opensWith = `${APP}/meh-app`;
+      this.run(guest, `set -o pipefail; mkdir -p ${APP} && curl -fsS https://meh.tools/releases/${name}/meh-linux-x64.tar.gz | tar -xz --strip-components=1 -C ${APP}`);
+      return;
+    }
+    const said = this.run(guest, `${INSTALL} -s -- --app`);
+    isSo(said.includes('Open meh from your applications'), `it said: ${said}`);
   }
 
   async reboot(guest) {

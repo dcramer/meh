@@ -47,7 +47,10 @@ for (const name of chosen) {
 }
 write(report, record);
 
-const about = (folder) => ({ version: basename(folder), folder, mehd: sumOf(join(folder, 'mehd-linux-x64')) });
+const about = (folder) => {
+  const its = readFileSync(join(folder, 'release.txt'), 'utf8').match(/^mehd (\S+)\n/)[1];
+  return { version: its, name: basename(folder), isNightly: its.includes('-dev.'), folder, mehd: sumOf(join(folder, 'mehd-linux-x64')) };
+};
 const note = (scenario, result) => {
   record.checks[scenario].splice(-1, 0, result);
   write(report, record);
@@ -84,7 +87,7 @@ const run = async (scenario) => {
   try {
     await known[scenario]({
       releases: resolve(release, '..'),
-      offered: version,
+      offered: values.channel === 'nightly' ? values.last : version,
       client: join(KEPT, 'client'),
       pictures: report,
       check,
@@ -97,7 +100,7 @@ const run = async (scenario) => {
         write(report, record);
       },
       skip: (name, why) => note(scenario, { name, outcome: 'not applicable', why }),
-      release: scenario === 'site' ? { version } : about(release),
+      release: ['inspect', 'site'].includes(scenario) ? { version } : about(release),
       previous: values.previous && about(resolve(values.previous)),
       notice: scenario === 'site' ? join(release, 'notice') : undefined,
       sums,
