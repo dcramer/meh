@@ -185,6 +185,7 @@ pub struct Shell {
     pub spots: Spots,
     pub room: Rc<Cell<Pixels>>,
     away: Rc<Cell<bool>>,
+    pub grip: titlebar::Grip,
     pub at: At,
     was_there: bool,
     back: Vec<At>,
@@ -288,6 +289,7 @@ impl Shell {
             window_bounds: Some(opening.bounds),
             display_id: opening.display,
             titlebar: Some(titlebar),
+            app_owns_titlebar_drag: true,
             window_min_size: Some(size(px(560.), px(420.))),
             app_id: Some("meh".into()),
             window_decorations: Some(WindowDecorations::Server),
@@ -467,6 +469,7 @@ impl Shell {
             _watching: watching,
             _ticking: ticking,
             taking_keys: Task::ready(()),
+            grip: titlebar::Grip::default(),
             escape: Escape::default(),
             talk: None,
             talk_key: TalkKey::default(),
@@ -1937,7 +1940,7 @@ impl Render for Shell {
             }))
             .on_mouse_move(cx.listener(|shell, _, _, cx| shell.is_used(cx)))
             .on_scroll(cx.listener(|shell, _, _, cx| shell.is_used(cx)))
-            .children(titlebar::drag_strip(window))
+            .children(titlebar::drag_strip(&self.grip, window))
             .when(self.is_covered() && !is_first_run, |shell| {
                 shell.child(self.render_setup_top(window, cx))
             })

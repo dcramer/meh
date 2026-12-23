@@ -1282,7 +1282,7 @@ impl Shell {
             .justify_center()
             .items_start()
             .pt(top)
-            .children(titlebar::drag_strip(window).map(Div::occlude))
+            .children(titlebar::drag_strip(&self.grip, window).map(Div::occlude))
             .when(leaves, |shade| {
                 let leave = cx.listener(|shell, _: &MouseDownEvent, window, cx| {
                     shell.close_setup(window, cx)
