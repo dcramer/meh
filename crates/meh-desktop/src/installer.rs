@@ -236,7 +236,7 @@ mod tests {
             threads::SearchThreads,
             updates::{GetBuildPart, GetBuildsToJoin},
         },
-        build::{Build, PART, sum_of},
+        build::{Build, PART},
         client::{ClientError, Paired},
         keys::DeviceKey,
         pairing::Bytes,
@@ -325,17 +325,7 @@ mod tests {
         }
 
         fn carries(&self, version: &str) -> Carried {
-            let path = self.mehd("carried", version);
-            Carried {
-                build: Build {
-                    file: System::OF_THE_MEHD_HERE.mehd().to_owned(),
-                    version: version.into(),
-                    sum: sum_of(&path).unwrap(),
-                    size: 7,
-                    ..Build::default()
-                },
-                path,
-            }
+            crate::pretend::carried(self.mehd("carried", version), version)
         }
 
         fn gateway_sends(&self, changed: impl FnOnce(&mut Vec<u8>)) -> (Brings, Arc<Semaphore>) {

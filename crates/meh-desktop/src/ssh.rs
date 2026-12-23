@@ -653,7 +653,7 @@ fn answer_from(asks: &str, prompt: String, hint: String) -> Option<String> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use meh_link::build::{Build, sum_of};
+    use meh_link::build::Build;
     use std::{os::unix::fs::PermissionsExt as _, path::Path};
     use tokio::sync::mpsc::unbounded_channel;
 
@@ -717,17 +717,7 @@ esac
         }
 
         fn carries(&self, version: &str) -> Carried {
-            let path = self.mehd("carried", version);
-            Carried {
-                build: Build {
-                    file: System::OF_THE_MEHD_HERE.mehd().to_owned(),
-                    version: version.into(),
-                    sum: sum_of(&path).unwrap(),
-                    size: 7,
-                    ..Build::default()
-                },
-                path,
-            }
+            crate::pretend::carried(self.mehd("carried", version), version)
         }
 
         fn has_role(&self, role: &str) {

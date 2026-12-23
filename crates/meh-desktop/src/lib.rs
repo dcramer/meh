@@ -17,9 +17,12 @@ pub mod wsl;
 
 #[cfg(all(test, unix))]
 mod pretend {
+    use crate::carried::Carried;
+    use meh_link::build::{Build, sum_of};
+    use meh_proto::system::System;
     use std::{
         io::Write as _,
-        path::Path,
+        path::{Path, PathBuf},
         process::{Command, Stdio},
     };
 
@@ -36,6 +39,19 @@ mod pretend {
         input.write_all(text.as_bytes()).unwrap();
         drop(input);
         assert!(writing.wait().unwrap().success());
+    }
+
+    pub fn carried(path: PathBuf, version: &str) -> Carried {
+        Carried {
+            build: Build {
+                file: System::OF_THE_MEHD_HERE.mehd().to_owned(),
+                version: version.into(),
+                sum: sum_of(&path).unwrap(),
+                size: 7,
+                ..Build::default()
+            },
+            path,
+        }
     }
 }
 
