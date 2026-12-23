@@ -14,14 +14,21 @@ instructions in `SKILL.md`, and sometimes scripts.
 
 ## Where skills come from
 
-| Source | How to add it | Approval |
-| --- | --- | --- |
-| **Your project** | Commit it to `.agents/skills` | None. Changes show up in new threads |
-| **A GitHub repository** | Add it in **Settings > Skills**, then turn on skills or **All** (includes ones added later) | Off until turned on; updates wait unless you can push there |
-| **A [connector](/docs/mcp/)** | Add it, then turn on its skills in **Settings > Skills** | Off until turned on; updates wait |
+### Your project
 
-`.agents/skills` is the one folder for a project's skills, used by every agent, including Claude Code. meh ignores personal folders
-such as `~/.claude/skills` because your other devices don't have them.
+Commit a skill to `.agents/skills`, the one folder used by every agent, Claude Code included. Nothing needs your approval, and changes
+show up in new threads. meh ignores personal folders such as `~/.claude/skills` because your other devices don't have them.
+
+### A GitHub repository
+
+Add the repository in **Settings > Skills**. Its skills stay off until you turn them on, individually or with **All**, which includes
+skills added later. New versions [wait](#when-a-skill-changes) until you click **Update**. If you can push to the repository, they
+update by themselves.
+
+### A connector
+
+Add the [connector](/docs/mcp/). Its skills stay off until you turn them on in **Settings > Skills**, and new versions wait until you
+click **Update**.
 
 :::caution[A skill's scripts run without asking]
 Read a skill before you turn it on. Its scripts run without asking you and have your rights on that device, unless the thread runs in
@@ -59,7 +66,7 @@ that's on, the agent starts with a placeholder `SKILL.md` instead. It says what 
 ```md wrap title="SKILL.md"
 ---
 name: "debug"
-description: "From the connector Sentry. For finding what causes an error"
+description: "Find what causes an error in Sentry. Use when someone asks why something fails or crashes."
 ---
 
 This skill is from the connector Sentry, and only this stand-in is on disk. Before you do anything else,
@@ -88,7 +95,7 @@ Beside SKILL.md:
 
 ---
 name: debug
-description: For finding what causes an error
+description: Find what causes an error in Sentry. Use when someone asks why something fails or crashes.
 ---
 # Debug an error
 1. Look up the kind of error in reference.md.

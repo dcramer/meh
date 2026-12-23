@@ -1,5 +1,5 @@
 const LONGEST: usize = 240;
-pub const LONGEST_FOR_AGENTS: usize = 1000;
+pub const LONGEST_FOR_AGENTS: usize = 1024;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct About {

@@ -108,7 +108,7 @@ impl Offered {
     }
 
     fn about(&self) -> String {
-        for_agents_at_most(&format!("From {}. {}", self.from(), self.what_for()))
+        for_agents_at_most(self.what_for())
     }
 
     fn shown(&self) -> Skill {
@@ -157,14 +157,6 @@ impl Offered {
             json!({"skill": self.asked_for_as()})
         )
     }
-}
-
-pub(super) fn is_a_stand_in(skill: &Skill) -> bool {
-    let from = skill.about.strip_prefix("From ").unwrap_or_default();
-    skill.name.contains(':')
-        && [CONNECTOR, REPOSITORY]
-            .iter()
-            .any(|it| from.starts_with(it))
 }
 
 pub(super) fn folder_of(serving: &Serving) -> String {
@@ -277,6 +269,20 @@ impl Desk {
         ready
     }
 
+    pub(super) fn names_of_stand_ins(
+        &self,
+        project: ProjectId,
+        thread: Option<ThreadId>,
+    ) -> BTreeSet<String> {
+        let on = self.skills_offered(project);
+        let mut names: BTreeSet<_> = on.iter().map(Offered::called).collect();
+        let began_with = self.0.skills.began_with.lock().unwrap();
+        if let Some(its) = thread.and_then(|thread| began_with.get(&thread)) {
+            names.extend(its.iter().map(|(called, _)| called.clone()));
+        }
+        names
+    }
+
     pub(super) fn begins_with_whats_on(&self, thread: ThreadId, project: ProjectId) {
         let on = self
             .skills_offered(project)
@@ -330,7 +336,8 @@ mod tests {
     use meh_proto::id::ConnectorId;
 
     fn why() -> String {
-        format!("Say \"why\": {}", "long ".repeat(400))
+        let begins = "Say \"why\": it's\nlong. ";
+        format!("{begins}{}", "x".repeat(LONGEST_FOR_AGENTS - begins.len()))
     }
 
     fn of_a_connector() -> Offered {
@@ -387,28 +394,14 @@ mod tests {
 
     #[test]
     fn an_agent_sees_what_a_skill_is_for_and_how_to_get_it_wherever_its_from() {
-        for (its, called, asked_for_as, from) in [
-            (
-                of_a_connector(),
-                "sentry:debug-issue",
-                "sentry:debug-issue",
-                "the connector Sentry",
-            ),
-            (
-                of_a_repository(),
-                "acme-skills:ship",
-                "acme/skills:ship",
-                "the repository acme/skills",
-            ),
+        for (its, called, asked_for_as) in [
+            (of_a_connector(), "sentry:debug-issue", "sentry:debug-issue"),
+            (of_a_repository(), "acme-skills:ship", "acme/skills:ship"),
         ] {
             let folder = meh_testing::Folder::new();
             put_stand_ins(&[&its], &its.label(), &sum_of(b"it"), &folder).unwrap();
             let listed = in_packs(&[folder.join("")]);
             assert_eq!(listed[0].name, called);
-            let about = &listed[0].about;
-            let begins = format!("From {from}. Say \"why\": long");
-            assert!(about.starts_with(&begins), "{about}");
-            assert!(is_a_stand_in(&listed[0]));
             let by_itself = own_names(&[folder.join("")]);
             assert_eq!(by_itself[called], called, "nothing else puts it apart");
             let sheet = folder.join(BY_ITSELF).join(its.name());
@@ -417,19 +410,7 @@ mod tests {
             let mut lines = sheet.lines();
             let said = lines.find_map(|line| line.strip_prefix("description: "));
             let said: String = serde_json::from_str(said.unwrap()).unwrap();
-            let length = said.chars().count();
-            assert!((LONGEST_FOR_AGENTS - 10..=LONGEST_FOR_AGENTS).contains(&length));
+            assert_eq!(said, why(), "an agent chooses by its own words");
         }
-    }
-
-    #[test]
-    fn a_skill_of_the_project_isnt_a_stand_in() {
-        let skill = |name: &str, about: &str| Skill {
-            name: name.into(),
-            about: about.into(),
-            ..Skill::default()
-        };
-        assert!(!is_a_stand_in(&skill("look", "From the connector x")));
-        assert!(!is_a_stand_in(&skill("team:look", "From the top")));
     }
 }

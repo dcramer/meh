@@ -343,6 +343,7 @@ impl Desk {
 
     pub(super) async fn list_skills(&self, of: for_worker::Skills) -> Result<Vec<Skill>, String> {
         let is_only_here = is_only_here(self.copied(of.project).await);
+        let stand_ins = self.names_of_stand_ins(of.project, of.thread);
         let list = async {
             let its_agents = match of.thread {
                 Some(thread) => self.0.worker.skills(thread).await,
@@ -358,7 +359,7 @@ impl Desk {
         let mut names = BTreeSet::new();
         let first = listed
             .into_iter()
-            .filter(|its| !offered::is_a_stand_in(its))
+            .filter(|its| !stand_ins.contains(&its.name))
             .filter(|its| names.insert(its.name.clone()));
         let short = first.map(|its| Skill {
             about: shortened(&its.about),
