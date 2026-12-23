@@ -32,8 +32,9 @@ def shown():
 
 
 def find(name):
-    like = [node for node, _ in shown() if node.name.startswith(name)]
-    return next((node for node in like if node.name == name), like[0] if like else None)
+    start = name.removesuffix("*")
+    is_it = name.__eq__ if start == name else lambda its: its.startswith(start)
+    return next((node for node, _ in shown() if is_it(node.name)), None)
 
 
 def asked(*command):

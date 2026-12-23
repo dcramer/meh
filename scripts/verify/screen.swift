@@ -63,8 +63,8 @@ func shown() -> [Shown] {
 }
 
 func find(_ name: String) -> Shown? {
-    let all = shown()
-    return all.first { $0.names.contains(name) } ?? all.first { $0.names.contains { $0.hasPrefix(name) } }
+    let isIt: (String) -> Bool = name.hasSuffix("*") ? { $0.hasPrefix(name.dropLast()) } : { $0 == name }
+    return shown().first { $0.names.contains(where: isIt) }
 }
 
 func until<T>(_ what: String, _ look: () -> T?) -> T {

@@ -202,7 +202,7 @@ async function installs(home, release) {
   await home.check('Gatekeeper lets the app open, and it draws', async () => {
     home.isNotarized('desk', '/Applications/meh.app', 'execute');
     home.open('desk');
-    const asks = 'wait:“meh” is an app downloaded from the Internet';
+    const asks = 'wait:“meh” is an app downloaded from the Internet*';
     home.dialog('desk', asks);
     await home.pictureOfTheSystem('desk', '0-gatekeeper', () => home.dialog('desk', 'within:2', asks));
     home.dialog('desk', 'click:Open');

@@ -163,7 +163,7 @@ async function household(home, release) {
 const comesBack = (home, release, threads) => home.check('After a reboot the app connects again, and the thread goes on', async () => {
   await home.reboot('pc');
   home.open('pc');
-  home.screen('pc', 'within:60', 'click:Quick', 'wait:Copy message');
+  home.screen('pc', 'within:60', 'click:Quick: *', 'wait:Copy message');
   await home.becomes('desk', "the app didn't connect again", (index) => showsApp(index, release));
   for (const thread of threads) await home.answers('desk', thread, MORE);
   home.screen('pc', `wait:${MORE}`);

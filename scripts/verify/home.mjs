@@ -163,7 +163,7 @@ export class Home {
     await this.closes(at);
     this.open(at);
     await this.withoutQuestions(at, () => this.screen(at, 'within:3', 'click:Settings'), 30);
-    this.screen(at, 'click:Devices', 'click:Channel:', 'click:Nightly', 'wait:Channel: Nightly');
+    this.screen(at, 'click:Devices', 'click:Channel: *', 'click:Nightly', 'wait:Channel: Nightly');
   }
 
   pair(guest) {
@@ -363,7 +363,7 @@ export async function showsAThread(home) {
   await home.check('A thread shows in the app, and is drawn', async () => {
     thread = await home.start('desk', 'desk');
     const said = await home.finishes('desk', thread);
-    home.screen(at, 'click:Quick');
+    home.screen(at, 'click:Quick: *');
     await home.showsThread(at, said, '4-thread');
   });
   return thread;

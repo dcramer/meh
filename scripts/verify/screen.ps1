@@ -29,9 +29,10 @@ function Get-Shown {
 }
 
 function Find-Named($name) {
-  $like = @(Get-Shown | Where-Object { $_.Current.Name.StartsWith($name) })
-  $same = @($like | Where-Object { $_.Current.Name -ceq $name })
-  if ($same) { $same[0] } elseif ($like) { $like[0] }
+  $start = $name -replace '\*$'
+  $found = if ($start -ceq $name) { Get-Shown | Where-Object { $_.Current.Name -ceq $name } }
+  else { Get-Shown | Where-Object { $_.Current.Name.StartsWith($start, 'Ordinal') } }
+  $found | Select-Object -First 1
 }
 
 function Wait-Until($is, $what) {
