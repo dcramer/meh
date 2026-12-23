@@ -28,7 +28,7 @@ fn has_a_use_for(view: &View, worker: DeviceId) -> Lend {
     let links = view.links_as(worker);
     let knows = |extension: &str| {
         let its = index.state.extensions.get(extension);
-        its.is_none_or(|its| its.is_known_to(links.knows_extensions))
+        its.is_none_or(|its| its.can_be_known_to(links.knows_extensions))
     };
     let profiles = index.state.profiles.iter();
     let profiles: Vec<_> = profiles
@@ -62,7 +62,12 @@ fn has_a_use_for(view: &View, worker: DeviceId) -> Lend {
         let is_for_it = knows_providers && its.harness.is_added();
         its.account.provider_key().filter(|_| is_for_it)
     });
-    let offers = provider_keys.map(|key| (provider_key(key), agents::details(view, key)));
+    let offers = provider_keys.map(|key| {
+        (
+            provider_key(key),
+            agents::details(view, key, links.knows_extensions),
+        )
+    });
     let offers = offers.collect();
     let all = keys.chain(theirs);
     let mut lent: BTreeMap<_, _> = all.filter_map(held).collect();
@@ -112,7 +117,7 @@ mod tests {
         pairing::{DeviceKind, Introduction},
     };
     use meh_proto::{
-        extension::SINCE_AGENTS,
+        extension::{API, Kept, SINCE_AGENTS, SINCE_PI_MESSAGES},
         id::{KeyId, ProjectId, ThreadId},
         profile::Harness,
     };
@@ -226,6 +231,49 @@ mod tests {
         };
         assert_eq!(lent_to(SINCE_AGENTS - 1), [""; 0]);
         assert_eq!(lent_to(SINCE_AGENTS), [secret]);
+    }
+
+    #[test]
+    fn a_device_is_lent_the_keys_of_the_providers_it_can_know() {
+        let bench = Bench::new();
+        let gateway = &bench.gateway;
+        let providers = [("openrouter", "sk-or-one-4f2a"), ("radius", "sk-two-4f2a")];
+        for (at, (provider, secret)) in (1..).zip(providers) {
+            let key = KeyId::made_at(at);
+            let profile = Profile {
+                name: provider.to_owned(),
+                harness: Harness::added("pi").unwrap(),
+                account: Account::at_provider(provider, key, secret),
+                group: None,
+            };
+            let its = vec![(ProfileId::made_at(at), profile)];
+            bench
+                .edits(|state| state.add_key(key, its).unwrap())
+                .unwrap();
+            bench.is_given(&SecretId::Provider { key }, secret).unwrap();
+        }
+        let kept = ["pi", "openrouter", "radius"].map(|name| {
+            let its = Kept::without_files(&meh_bundle::package(name));
+            (name.to_owned(), its)
+        });
+        bench.edits(|state| state.extensions.extend(kept)).unwrap();
+        let lent_to = |knows_extensions| {
+            let links = Links {
+                knows_extensions,
+                ..Links::OURS
+            };
+            let _link = gateway.links_as(gateway.id(), links);
+            let lent = gateway.with(|core| has_a_use_for(&core.view(), gateway.id()));
+            let offers: Vec<_> = lent.offers.into_keys().collect();
+            assert!(lent.lent.0.keys().eq(&offers));
+            lent.lent.0.into_values().collect::<BTreeSet<_>>()
+        };
+        let [openrouter, radius] = providers.map(|(_, secret)| secret.to_owned());
+        assert_eq!(
+            lent_to(SINCE_PI_MESSAGES - 1),
+            BTreeSet::from([openrouter.clone()])
+        );
+        assert_eq!(lent_to(API), BTreeSet::from([openrouter, radius]));
     }
 
     #[test]

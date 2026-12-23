@@ -56,13 +56,14 @@ pub fn without_newer(state: &mut shared::State, knows: u32) {
         if kept.is_known_to(knows) {
             return true;
         }
-        if kept.is_an_agent() || kept.provider().is_some() {
-            off.remove(id);
-            runs_on.remove(id);
-            return false;
-        }
+        let is_for_agents = kept.is_an_agent() || kept.provider().is_some();
         match kept.as_known_to(knows) {
             Some(older) => *kept = older,
+            None if is_for_agents => {
+                off.remove(id);
+                runs_on.remove(id);
+                return false;
+            }
             None => drop(off.insert(id.clone())),
         }
         true

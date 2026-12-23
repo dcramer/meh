@@ -18,6 +18,13 @@ const open = new Set();
 
 const wordsOf = ({ content }) => (typeof content === 'string' ? content : (content ?? []).map((part) => part.text ?? `[${part.type}]`).join(''));
 
+const asPiSays = (response, text) => {
+  const usage = { input: 60, output: 10, cacheRead: 40, cacheWrite: 0, totalTokens: 110, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+  const its = { contentIndex: 0 };
+  const events = [{ type: 'start' }, { type: 'text_start', ...its }, { type: 'text_delta', ...its, delta: text }, { type: 'text_end', ...its, content: text }, { type: 'done', reason: 'stop', usage }];
+  response.end(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''));
+};
+
 const answers = async (request, response) => {
   let body = '';
   for await (const part of request) body += part;
@@ -28,6 +35,7 @@ const answers = async (request, response) => {
     return response.end(JSON.stringify({ error: { message: down.message } }));
   }
   response.setHeader('content-type', 'text/event-stream');
+  if (said.context) return asPiSays(response, `heard ${said.context.messages.filter(({ role }) => role === 'user').length}`);
   const send = (delta, finish_reason = null, more = {}) =>
     response.write(`data: ${JSON.stringify({ id: 'c', object: 'chat.completion.chunk', model: said.model, choices: [{ index: 0, delta, finish_reason }], ...more })}\n\n`);
   const usage = { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110, prompt_tokens_details: { cached_tokens: 40 } };
@@ -164,6 +172,36 @@ test('a turn is said whole, and only what is in the repository is read', { skip:
   assert.equal(said.max_tokens, 64_000);
   assert.match(JSON.stringify(said), /IN THE REPOSITORY/);
   assert.doesNotMatch(JSON.stringify(said), /ABOVE THE REPOSITORY/);
+  await adapter.close();
+});
+
+test('a service that speaks as Pi does is asked that way', { skip: !program }, async () => {
+  const model = { id: 'acme/one', name: 'One', apis: ['pi_messages'], efforts: ['low', 'high'], context: 200_000, longest_answer: 64_000, sees_images: true };
+  const { adapter } = await begins({ choice: { ...choice, effort: 'high' }, provider: { id: 'acme', name: 'Acme', word: 'a-word', apis: { pi_messages: address }, models: [model] } });
+  const ended = adapter.says('turn_ended');
+  await adapter.asks('say', { ...say('m1', 'hello'), choice: { ...choice, effort: 'high' } });
+  assert.deepEqual(await ended, { how: 'finished' });
+  const { headers, said, path } = asked.at(-1);
+  assert.equal(path, '/v1/messages');
+  assert.equal(headers.authorization, 'Bearer a-word');
+  assert.equal(said.model, 'acme/one');
+  assert.equal(said.options.reasoning, 'high');
+  assert.match(JSON.stringify(adapter.said), /heard 1/);
+  assert.deepEqual(adapter.said.findLast(({ method }) => method === 'used').params.usage, { input: 60, output: 10, cache_read: 40, cache_write: 0 });
+  await adapter.close();
+});
+
+test('a model that always thinks still does after one that never does', { skip: !program }, async () => {
+  const its = { name: 'One', apis: ['pi_messages'], context: 200_000, sees_images: false };
+  const models = [{ ...its, id: 'acme/plain', efforts: [] }, { ...its, id: 'acme/thinks', efforts: ['low', 'high'], always_thinks: true }];
+  const first = { model: 'acme/plain' };
+  const { adapter } = await begins({ choice: first, provider: { id: 'acme', name: 'Acme', word: 'a-word', apis: { pi_messages: address }, models } });
+  for (const [message, choice] of [['m1', first], ['m2', { model: 'acme/thinks' }]]) {
+    const ended = adapter.says('turn_ended');
+    await adapter.asks('say', { ...say(message, 'hello'), choice });
+    assert.deepEqual(await ended, { how: 'finished' });
+  }
+  assert.deepEqual(asked.slice(-2).map(({ said }) => [said.model, said.options.reasoning]), [['acme/plain', undefined], ['acme/thinks', 'low']]);
   await adapter.close();
 });
 

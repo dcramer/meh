@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     gateway::{
-        bench::{Bench, Laptop, on_the_internet, summary},
+        bench::{Bench, Laptop, Worker, on_the_internet, summary},
         shared::{access::Caller, threads::Turned},
     },
     internet::Internet,
@@ -12,12 +12,12 @@ use axum::{
     response::{IntoResponse as _, Response},
 };
 use meh_link::api::{
-    Listed,
+    Listed, What,
     profiles::{AddProfile, ProfileSource, RemoveProfile},
     provider_keys::{CreditLeft, GetKeysCredit, Price, TurnKeysAgent, TurnKeysModels},
 };
 use meh_proto::{
-    extension::Api,
+    extension::{API, Api, SINCE_PI_MESSAGES},
     id::{DeviceId, ProjectId, ThreadId},
 };
 use meh_testing::{soon, until};
@@ -39,6 +39,7 @@ fn pi() -> Harness {
 #[derive(Clone, Default)]
 struct Pretend {
     is_down: Arc<Mutex<bool>>,
+    lists_nothing: Arc<Mutex<bool>>,
     used: Arc<Mutex<u32>>,
     unsaid: Arc<Mutex<Vec<&'static str>>>,
     holds: Arc<Mutex<Option<oneshot::Receiver<()>>>>,
@@ -63,7 +64,7 @@ fn list() -> Value {
     json!({"data": [
         listed("anthropic/claude-opus-5.6", "Anthropic: Claude Opus 5.6",
             json!({"created": 9, "pricing": {"prompt": "0.000004", "completion": "0.00002"}})),
-        listed("openai/gpt-5.5", "OpenAI: GPT-5.5", json!({"reasoning": null})),
+        listed("openai/gpt-5.5", "OpenAI: GPT-5.5", json!({"reasoning": {"mandatory": true}})),
         listed("openai/gpt-5.5:batch", "OpenAI: Batch", json!({"endpoints": ["/api/v1/batches"]})),
         listed("openai/gpt-image", "OpenAI: Image",
             json!({"architecture": {"output_modalities": ["image"]}})),
@@ -100,6 +101,9 @@ impl Pretend {
                     holds.await.unwrap();
                 }
                 axum::Json(json!({"usage": usage})).into_response()
+            }
+            "openrouter.ai/api/v1/models" if *self.lists_nothing.lock().unwrap() => {
+                Status::BAD_GATEWAY.into_response()
             }
             "openrouter.ai/api/v1/models" => axum::Json(list()).into_response(),
             _ => Status::NOT_FOUND.into_response(),
@@ -312,14 +316,20 @@ async fn its_models_are_off_until_someone_turns_them_on_and_each_agent_gets_its_
     assert_eq!(office.offers(pi()), all);
     let gateway = &office.bench.gateway;
     let key = office.key();
-    let told = gateway.with(|core| super::details(&core.view(), key));
+    let told = gateway.with(|core| super::details(&core.view(), key, API));
     let told: Vec<_> = told
         .iter()
-        .map(|its| (&*its.id, its.efforts.len(), its.longest_answer))
+        .map(|its| {
+            let thinks = (its.efforts.len(), its.always_thinks);
+            (&*its.id, thinks, its.longest_answer)
+        })
         .collect();
     assert_eq!(
         told,
-        [(all[0], 2, Some(128_000)), (all[1], 0, Some(128_000))]
+        [
+            (all[0], (2, false), Some(128_000)),
+            (all[1], (0, true), Some(128_000))
+        ]
     );
 }
 
@@ -397,6 +407,86 @@ async fn a_key_is_replaced_for_all_its_agents_once_the_provider_takes_it() {
     assert!(after.profiles.values().all(|its| its.account == account));
     let secret = office.bench.holds(&SecretId::Provider { key });
     assert_eq!(secret.as_deref(), Some("sk-or-new-9c1d"));
+}
+
+#[tokio::test]
+async fn a_new_key_never_has_the_models_of_the_one_before() {
+    let office = Office::new().await;
+    let id = ProfileId::made_at(1);
+    let gateway = &office.bench.gateway;
+    let has_a_list = || {
+        let key = office.key();
+        gateway.with(|core| core.view().mine::<Agents>().lists.contains_key(&key))
+    };
+    office.adds(id, KEY).await.unwrap();
+    assert!(has_a_list(), "it comes with the key");
+    office.turns_on(&["openai/gpt-5.5"]);
+    assert_eq!(office.offers(pi()), ["openai/gpt-5.5"]);
+
+    *office.pretend.lists_nothing.lock().unwrap() = true;
+    office.adds(id, "sk-or-new-9c1d").await.unwrap();
+    assert!(!has_a_list());
+    assert_eq!(office.offers(pi()), [""; 0]);
+    let again = office.bench.opened_again();
+    let is_gone = again.with(|core| core.view().mine::<Agents>().lists.is_empty());
+    assert!(is_gone, "also after a restart");
+
+    *office.pretend.lists_nothing.lock().unwrap() = false;
+    office.adds(id, "sk-or-newer-77aa").await.unwrap();
+    assert!(has_a_list());
+    assert_eq!(office.offers(pi()), ["openai/gpt-5.5"], "it stays on");
+    office.adds(id, "sk-or-looks-alike-77aa").await.unwrap();
+    assert_eq!(office.offers(pi()), ["openai/gpt-5.5"]);
+}
+
+#[tokio::test]
+async fn a_device_hears_of_the_models_once_a_list_comes_later() {
+    let office = Office::new().await;
+    let gateway = &office.bench.gateway;
+    let mut worker = Worker::joins(gateway, 2);
+    let id = ProfileId::made_at(1);
+    office.adds(id, KEY).await.unwrap();
+    office.turns_on(&["openai/gpt-5.5"]);
+    let hears = |has_some: bool| {
+        move |what: &What| {
+            let What::Lend(lend) = what else {
+                return false;
+            };
+            let mut offers = lend.offers.values();
+            offers.next().is_some_and(|its| its.is_empty() != has_some)
+        }
+    };
+    worker.is_asked(hears(true)).await;
+    *office.pretend.lists_nothing.lock().unwrap() = true;
+    office.adds(id, "sk-or-new-9c1d").await.unwrap();
+    worker.is_asked(hears(false)).await;
+    *office.pretend.lists_nothing.lock().unwrap() = false;
+    assert_eq!(office.models().await.trouble, None);
+    worker.is_asked(hears(true)).await;
+}
+
+#[tokio::test]
+async fn a_device_isnt_told_of_a_kind_of_api_it_doesnt_know() {
+    let office = Office::new().await;
+    office.adds(ProfileId::made_at(1), KEY).await.unwrap();
+    office.turns_on(&["openai/gpt-5.5"]);
+    let (gateway, key) = (&office.bench.gateway, office.key());
+    gateway.with(|core| {
+        core.save(While::ItsTheGateway, Keep::Soon, |step| {
+            step.change(move |state: &mut Agents| {
+                let list = state.lists.get_mut(&key).unwrap();
+                for model in &mut list.models {
+                    model.apis.insert(Api::PiMessages);
+                }
+            });
+            Ok(())
+        })
+        .unwrap();
+        let mut told = |knows| details(&core.view(), key, knows).remove(0).apis;
+        assert!(told(API).contains(&Api::PiMessages));
+        let older = told(SINCE_PI_MESSAGES - 1);
+        assert!(!older.is_empty() && !older.contains(&Api::PiMessages));
+    });
 }
 
 #[tokio::test]
@@ -649,6 +739,107 @@ async fn opencodes_models_are_read_with_the_apis_each_one_has() {
         ("iceman", None, vec![Api::ChatCompletions], true),
     ];
     assert_eq!(said.collect::<Vec<_>>(), expected);
+}
+
+#[tokio::test]
+async fn radius_models_are_read_as_pi_would_read_them() {
+    let office = Office::new().await;
+    let (provider, _) = provider_of(&office.settings(), "radius").unwrap();
+    let one = |id: &str, name: &str, also: Value| {
+        let mut its = json!({
+            "id": id, "name": name, "lab": "Acme", "type": "chat", "enabled": true,
+            "reasoning": true, "input": ["text", "image"], "contextWindow": 1_000_000,
+            "maxTokens": 128_000, "cost": {"input": 0.15, "output": 40},
+        });
+        let also = also.as_object().unwrap().clone();
+        its.as_object_mut().unwrap().extend(also);
+        its
+    };
+    let some = json!({"thinkingLevelMap": {"off": null, "minimal": null, "max": "max"}});
+    let models = json!([
+        one("acme-2", "Acme 2", some),
+        one("acme-1", "Acme 1", json!({"thinkingLevelMap": null})),
+        one(
+            "free/one",
+            "(Free) One (trains on data)",
+            json!({"reasoning": false})
+        ),
+        one(
+            "two",
+            "Two",
+            json!({"dataPolicy": {"maxRetentionDays": null, "usedForTraining": true}})
+        ),
+        one("gone", "Gone", json!({"enabled": false})),
+        one("draws", "Draws", json!({"type": "image"})),
+    ]);
+    let read = super::listed::read(&provider, &json!({"models": models}), 0);
+    let usual = ["minimal", "low", "medium", "high"].map(str::to_owned);
+    let expected = ListedModel {
+        id: "acme-2".to_owned(),
+        name: "Acme 2".to_owned(),
+        made_by: Some("Acme".to_owned()),
+        efforts: ["low", "medium", "high", "max"].map(str::to_owned).into(),
+        always_thinks: true,
+        apis: [Api::PiMessages].into(),
+        price: Some(Price {
+            micros_in: 150_000,
+            micros_out: 40_000_000,
+        }),
+        context: Some(1_000_000),
+        longest_answer: Some(128_000),
+        sees_images: true,
+        ..ListedModel::default()
+    };
+    assert_eq!(read[0], expected);
+    assert_eq!(
+        (&read[1].efforts[..], read[1].always_thinks),
+        (&usual[..], false)
+    );
+    assert!(read[2].efforts.is_empty());
+    let said = read.iter().map(|its| (&*its.name, its.trains));
+    let expected = [
+        ("Acme 2", false),
+        ("Acme 1", false),
+        ("(Free) One", true),
+        ("Two", true),
+    ];
+    assert_eq!(said.collect::<Vec<_>>(), expected);
+}
+
+#[tokio::test]
+async fn a_list_that_came_for_a_replaced_key_isnt_the_new_ones() {
+    let office = Office::new().await;
+    let id = ProfileId::made_at(1);
+    office.adds(id, KEY).await.unwrap();
+    office.models().await;
+    let (gateway, key) = (&office.bench.gateway, office.key());
+    let known = || gateway.with(|core| core.view().mine::<Agents>().lists[&key].clone());
+    let before = known();
+    let late = List {
+        models: vec![],
+        as_of_ms: before.as_of_ms + 1,
+    };
+    let comes_for = |secret: &str| {
+        let kept = gateway.with(|core| {
+            core.save(While::ItsTheGateway, Keep::Soon, |step| {
+                is_listed(step, key, secret, late.clone())
+            })
+        });
+        kept.unwrap();
+    };
+    comes_for("sk-or-another");
+    assert_eq!(known(), before);
+    comes_for(KEY);
+    assert_eq!(known(), late);
+}
+
+#[tokio::test]
+async fn an_app_isnt_told_of_kinds_of_api_it_may_not_know() {
+    let office = Office::new().await;
+    office.adds(ProfileId::made_at(1), KEY).await.unwrap();
+    let models = office.models().await;
+    let mut all = models.families.iter().flat_map(|its| &its.models);
+    assert!(all.all(|its| its.is.apis.is_empty()));
 }
 
 #[tokio::test]

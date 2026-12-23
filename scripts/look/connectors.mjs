@@ -7,11 +7,12 @@ import * as github from './github.mjs';
 import * as icons from './icons.mjs';
 import * as opencodeGo from './opencode-go.mjs';
 import * as openrouter from './openrouter.mjs';
+import * as radius from './radius.mjs';
 import * as sentry from './sentry.mjs';
 import { answers } from './tickets.mjs';
 
 const LIST = resolve(import.meta.dirname, '../../crates/mehd/src/gateway/components/connectors/known.rs');
-const PROVIDERS = [openrouter, opencodeGo];
+const PROVIDERS = [openrouter, opencodeGo, radius];
 const LETS_EVERYBODY_IN = ['mcp.context7.com', 'mcp.deepwiki.com'];
 const SAYS_NO = 'mcp.notion.com';
 const SENTRY = 'mcp.sentry.dev';

@@ -1,14 +1,11 @@
 use super::{
     super::quotas::{forget as forget_quotas, quota_is},
-    Agents, Asking, LONGEST, ask, asking,
+    Agents, Asking, LONGEST, ask, asking, is_its_secret,
 };
 use crate::{
     gateway::{
         Gateway, Keep, Result, Step, View, While,
-        base::{
-            secrets::SecretId,
-            work::{Did, Every, Job, Next},
-        },
+        base::work::{Did, Every, Job, Next},
         shared::{account::refused, threads::Turned},
     },
     now_ms,
@@ -178,9 +175,7 @@ pub(super) async fn look(gateway: Gateway, key: KeyId) -> Did {
 }
 
 fn is_read(step: &mut Step, key: KeyId, secret: &str, readings: &[Reading]) -> Result<()> {
-    let is = step.secrets().get(&SecretId::Provider { key });
-    let is_the_same = is.is_some_and(|is| is.reveal() == secret);
-    if !is_the_same || !has_limits(step.settings(), key) {
+    if !is_its_secret(step, key, secret) || !has_limits(step.settings(), key) {
         return Ok(());
     }
     let its = step.settings().paid_with(key);

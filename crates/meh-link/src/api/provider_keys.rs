@@ -26,6 +26,8 @@ pub struct ListedModel {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_effort: Option<String>,
     #[serde(default)]
+    pub always_thinks: bool,
+    #[serde(default)]
     pub apis: BTreeSet<Api>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub price: Option<Price>,

@@ -1,5 +1,6 @@
 use crate::{processes::Environment, runner::SignInSpec};
 use meh_link::api::agents::EVERY_DEVICE_TAKES;
+use meh_proto::extension::version_in;
 use std::{cmp::Reverse, collections::BTreeSet};
 
 pub const KEY: &str = "ANTHROPIC_AUTH_TOKEN";
@@ -29,12 +30,6 @@ fn newest_of<'a>(family: &str, turned_on: &'a BTreeSet<String>) -> Option<&'a st
     let is_one = |id: &&String| id.split(['-', '/']).any(|part| part == family);
     let its = turned_on.iter().filter(is_one).map(String::as_str);
     its.max_by_key(|id| (version_in(id), Reverse(id.len())))
-}
-
-fn version_in(id: &str) -> Vec<u32> {
-    let numbers = id.split(|c: char| !c.is_ascii_digit());
-    let short = numbers.filter(|number| (1..=3).contains(&number.len()));
-    short.filter_map(|number| number.parse().ok()).collect()
 }
 
 #[cfg(test)]

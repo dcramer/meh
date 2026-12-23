@@ -37,7 +37,7 @@ use meh_link::{
     shared::{Profile, State as Settings},
 };
 use meh_proto::{
-    extension::{Kept, OfferedModel, Place, Provider},
+    extension::{Api, Kept, OfferedModel, Place, Provider},
     id::{KeyId, ProfileId},
     profile::{Account, Harness, Model},
 };
@@ -190,6 +190,8 @@ pub(super) async fn add(
         Result::Ok((guarded(&view)?, provider, name))
     })?;
     takes(&http, &provider, &name, &secret).await?;
+    let list = lists(&http, &provider, &name, &secret).await.ok();
+    let has_a_list = list.is_some();
     let caller = gateway.lets_in(caller.device(), &[Scope::Profiles])?;
     gateway.with(|core| {
         core.act(&caller, Keep::ForSure, |step| {
@@ -198,12 +200,16 @@ pub(super) async fn add(
                 group,
                 called,
                 agents,
+                list,
             };
             is_there(step, asked, &extension, &Secret::new(secret))
         })?;
         let mut view = core.view();
         let its = view.index().state.profiles.get(&id);
         if let Some(key) = its.and_then(|its| its.account.provider_key()) {
+            if !has_a_list {
+                view.work(|work| work.again(&job(key)));
+            }
             limits::asks_again(&mut view, key);
         }
         Ok(id)
@@ -215,6 +221,7 @@ struct Asked {
     group: Option<String>,
     called: Option<String>,
     agents: BTreeSet<Harness>,
+    list: Option<List>,
 }
 
 fn is_there(step: &mut Step, asked: Asked, extension: &str, secret: &Secret) -> Result<ProfileId> {
@@ -236,7 +243,7 @@ fn is_there(step: &mut Step, asked: Asked, extension: &str, secret: &Secret) -> 
         let is_its = its.account.provider() == Some(extension);
         let before = before.filter(|_| is_its);
         let key = before.ok_or_else(|| refused("another profile has that ID"))?;
-        return replaced(step, key, extension, secret).map(|()| id);
+        return replaced(step, key, extension, secret, asked.list).map(|()| id);
     }
     let agents: Vec<_> = settings
         .agents()
@@ -264,11 +271,20 @@ fn is_there(step: &mut Step, asked: Asked, extension: &str, secret: &Secret) -> 
     let value = secret.reveal().to_owned();
     let its = SecretId::Provider { key };
     step.secrets().set(&its, value, Some(Given::ByYou))?;
+    if asked.list.is_some() {
+        now_lists(step, key, asked.list)?;
+    }
     step.log(format!("added profile {name}"));
     Ok(id)
 }
 
-fn replaced(step: &mut Step, key: KeyId, extension: &str, secret: &Secret) -> Result<()> {
+fn replaced(
+    step: &mut Step,
+    key: KeyId,
+    extension: &str,
+    secret: &Secret,
+    list: Option<List>,
+) -> Result<()> {
     let account = Account::at_provider(extension, key, secret.reveal());
     step.edit(|state| {
         state.replace_key(key, &account);
@@ -281,6 +297,7 @@ fn replaced(step: &mut Step, key: KeyId, extension: &str, secret: &Secret) -> Re
     step.change(move |state: &mut Agents| {
         state.credits.remove(&key);
     });
+    now_lists(step, key, list)?;
     limits::is_replaced(step, key)?;
     step.log(format!("replaced the key of {name}"));
     Ok(())
@@ -323,6 +340,19 @@ pub(super) fn follow(view: &mut View) {
     limits::follow(view);
 }
 
+async fn lists(http: &Client, provider: &Provider, name: &str, secret: &str) -> Result<List> {
+    let (status, json) = ask(http, &provider.models, secret).await?;
+    if !status.is_success() {
+        return Err(refused(format!("{name} answered {}", status.as_u16())));
+    }
+    let as_of_ms = now_ms();
+    let models = listed::read(provider, &json, as_of_ms);
+    match models.is_empty() {
+        true => Err(refused(format!("{name} listed no models"))),
+        false => Ok(List { models, as_of_ms }),
+    }
+}
+
 async fn look(gateway: Gateway, key: KeyId) -> Did {
     let Asking {
         http,
@@ -330,40 +360,46 @@ async fn look(gateway: Gateway, key: KeyId) -> Did {
         name,
         secret,
     } = gateway.with(|core| asking(&core.view(), key))?;
-    let (status, json) = ask(&http, &provider.models, &secret).await?;
-    if !status.is_success() {
-        let why = format!("{name} answered {}", status.as_u16());
-        return Err(refused(why).into());
-    }
-    let models = listed::read(&provider, &json, now_ms());
-    if models.is_empty() {
-        return Err(refused(format!("{name} listed no models")).into());
-    }
-    let as_of_ms = now_ms();
-    let list = List { models, as_of_ms };
+    let list = lists(&http, &provider, &name, &secret).await?;
     gateway.with(|core| {
         core.save(While::ItsTheGateway, Keep::Soon, |step| {
-            is_listed(step, key, list)
+            is_listed(step, key, &secret, list)
         })
     })?;
     Ok(Next::Usual)
 }
 
-fn is_listed(step: &mut Step, key: KeyId, list: List) -> Result<()> {
-    if !step.settings().keys.contains_key(&key) {
-        return Ok(());
+fn is_its_secret(step: &mut Step, key: KeyId, secret: &str) -> bool {
+    let is = step.secrets().get(&SecretId::Provider { key });
+    let is_the_same = is.is_some_and(|is| is.reveal() == secret);
+    is_the_same && step.settings().keys.contains_key(&key)
+}
+
+fn is_listed(step: &mut Step, key: KeyId, secret: &str, list: List) -> Result<()> {
+    match is_its_secret(step, key, secret) {
+        true => now_lists(step, key, Some(list)),
+        false => Ok(()),
     }
-    kept::keep(step.tx(), KeptKind::ProviderModels, &key, Some(&list))?;
+}
+
+fn now_lists(step: &mut Step, key: KeyId, list: Option<List>) -> Result<()> {
+    kept::keep(step.tx(), KeptKind::ProviderModels, &key, list.as_ref())?;
     let settings = step.settings();
     let its = settings.paid_with(key);
-    let its = its.map(|(id, its)| (*id, turned_on(settings, Some(&list), key, its)));
+    let its = its.map(|(id, its)| (*id, turned_on(settings, list.as_ref(), key, its)));
     let its: Vec<_> = its.collect();
     for (profile, models) in its {
         if step.index().models.get(&profile) != models.as_ref() {
             step.show(News::Models { profile, models });
         }
     }
-    step.change(move |state: &mut Agents| drop(state.lists.insert(key, list)));
+    step.change(move |state: &mut Agents| {
+        match list {
+            Some(list) => state.lists.insert(key, list),
+            None => state.lists.remove(&key),
+        };
+    });
+    step.is_followed_anyway();
     Ok(())
 }
 
@@ -398,18 +434,23 @@ pub(super) fn offered(index: &Index, lists: &Lists) -> BTreeMap<ProfileId, Optio
     all.collect()
 }
 
-pub fn details(view: &View, key: KeyId) -> Vec<OfferedModel> {
+pub fn details(view: &View, key: KeyId, knows: u32) -> Vec<OfferedModel> {
     let on = view.index().state.keys.get(&key).map(|its| &its.models);
     let list = view.mine::<Agents>().lists.get(&key);
     let Some((on, list)) = on.zip(list) else {
         return vec![];
     };
+    let known = |apis: &BTreeSet<Api>| -> BTreeSet<Api> {
+        let all = apis.iter().copied();
+        all.filter(|api| api.is_known_to(knows)).collect()
+    };
     let models = list.models.iter().filter(|its| on.contains(&its.id));
     let models = models.map(|its| OfferedModel {
         id: its.id.clone(),
         name: its.name.clone(),
-        apis: its.apis.clone(),
+        apis: known(&its.apis),
         efforts: its.efforts.clone(),
+        always_thinks: its.always_thinks,
         context: its.context,
         longest_answer: its.longest_answer,
         sees_images: its.sees_images,
@@ -496,7 +537,10 @@ pub(super) async fn get_models(
             let run_it: BTreeSet<_> = run_it.collect();
             let known_to_older_apps = run_it.iter().copied().filter(|agent| !agent.is_added());
             (!run_it.is_empty()).then(|| KeysModel {
-                is: its.clone(),
+                is: ListedModel {
+                    apis: BTreeSet::new(),
+                    ..its.clone()
+                },
                 agents: known_to_older_apps.collect(),
                 is_older: false,
             })

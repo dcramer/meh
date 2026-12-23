@@ -1009,6 +1009,7 @@ fn all_that_meh_ships_and_every_example_can_be_kept() {
             "own:opencode-go",
             "own:openrouter",
             "own:pi",
+            "own:radius",
             "own:sentry",
             "own:vercel",
         ]

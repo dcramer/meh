@@ -4,13 +4,14 @@ use crate::gateway::shared::sign_ins::{BuiltIn, WithASecret};
 use meh_extensions::IN_THE_APP;
 use meh_proto::{extension::Kept, profile::Harness};
 
-const PUT_IN: [&str; 6] = [
+const PUT_IN: [&str; 7] = [
     "pi",
     "github",
     "sentry",
     "openrouter",
     "vercel",
     "opencode-go",
+    "radius",
 ];
 
 const SENTRYS: &str = "MEH_SENTRY_APP";
@@ -176,7 +177,7 @@ mod tests {
         });
         assert_eq!(
             providers.collect::<Vec<_>>(),
-            ["openrouter", "vercel", "opencode-go"]
+            ["openrouter", "vercel", "opencode-go", "radius"]
         );
     }
 

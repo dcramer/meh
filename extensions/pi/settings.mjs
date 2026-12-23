@@ -2,7 +2,7 @@ import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const WORD = 'MEH_WORD';
-const APIS = { messages: 'anthropic-messages', responses: 'openai-responses', gemini: 'google-generative-ai', chat_completions: 'openai-completions' };
+const APIS = { messages: 'anthropic-messages', responses: 'openai-responses', gemini: 'google-generative-ai', chat_completions: 'openai-completions', pi_messages: 'pi-messages' };
 export const EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
 export const apiOf = (model, provider) => Object.keys(APIS).find((api) => model.apis.includes(api) && provider.apis[api]);
@@ -22,7 +22,10 @@ const asPiWants = (model, api, address) => ({
   api: APIS[api],
   baseUrl: address,
   reasoning: model.efforts.length > 0,
-  thinkingLevelMap: Object.fromEntries(EFFORTS.map((effort) => [effort, model.efforts.includes(effort) ? effort : null])),
+  thinkingLevelMap: {
+    ...(model.always_thinks ? { off: null } : {}),
+    ...Object.fromEntries(EFFORTS.map((effort) => [effort, model.efforts.includes(effort) ? effort : null])),
+  },
   input: model.sees_images ? ['text', 'image'] : ['text'],
   ...(model.context ? { contextWindow: model.context } : {}),
   ...(model.longest_answer ? { maxTokens: model.longest_answer } : {}),

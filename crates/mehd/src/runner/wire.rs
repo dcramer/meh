@@ -974,6 +974,7 @@ mod tests {
             name: "Two".to_owned(),
             apis: BTreeSet::new(),
             efforts: vec![],
+            always_thinks: false,
             context: None,
             longest_answer: None,
             sees_images: false,

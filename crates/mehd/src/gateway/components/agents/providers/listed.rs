@@ -1,3 +1,5 @@
+mod pis;
+
 use super::super::{LONGEST_DESCRIPTION, LONGEST_NAME, MOST_EFFORTS, is_usable, words};
 use jiff::{civil::Date, tz::TimeZone};
 use meh_link::api::provider_keys::{ListedModel, Price};
@@ -10,6 +12,8 @@ const MOST: usize = 2000;
 const FOR_A_CONVERSATION: [&str; 2] = ["chat", "language"];
 const ANSWERS_LATER: &str = "-batch";
 const THINKS_OFF: [&str; 2] = ["none", "instant"];
+const USD: f64 = 1e6;
+const TOKENS: f64 = 1e6;
 
 #[derive(Deserialize)]
 struct Said {
@@ -151,9 +155,14 @@ struct Reasoning {
     supported_efforts: Option<Vec<String>>,
     #[serde(default)]
     default_effort: Option<String>,
+    #[serde(default)]
+    mandatory: Option<bool>,
 }
 
 pub(super) fn read(provider: &Provider, answer: &Value, now_ms: u64) -> Vec<ListedModel> {
+    if let Some(all) = answer.get("models").and_then(Value::as_array) {
+        return pis::read(provider, all);
+    }
     let all = answer.get("data").and_then(Value::as_array);
     let all = all.into_iter().flatten();
     let all = all.filter_map(|its| Said::deserialize(its).ok());
@@ -179,7 +188,11 @@ fn is_a_picture(kind: &str) -> bool {
 fn per_million(usd_a_token: &Value) -> Option<u64> {
     let usd = usd_a_token.as_f64();
     let usd = usd.or_else(|| usd_a_token.as_str()?.parse().ok())?;
-    let micros = (usd * 1e12).round();
+    micros(usd * TOKENS)
+}
+
+fn micros(usd: f64) -> Option<u64> {
+    let micros = (usd * USD).round();
     (0.0..1e15).contains(&micros).then_some(micros as u64)
 }
 
@@ -189,13 +202,14 @@ fn named(api: Api) -> &'static str {
         Api::Responses => "responses",
         Api::ChatCompletions => "chat-completions",
         Api::Gemini => "generate-content",
+        Api::PiMessages => "pi-messages",
     }
 }
 
 fn is_there(api: Api, place: &Place, said: &str) -> bool {
     let said = match api {
         Api::Messages => said.strip_suffix("/v1").unwrap_or(said),
-        Api::Responses | Api::ChatCompletions | Api::Gemini => said,
+        Api::Responses | Api::ChatCompletions | Api::Gemini | Api::PiMessages => said,
     };
     said == place.at()
 }
@@ -247,6 +261,8 @@ impl Said {
             all.as_ref()
                 .is_none_or(|all| all.iter().any(|its| its == what))
         };
+        let reasoning = self.reasoning.as_ref();
+        let always_thinks = reasoning.is_some_and(|its| its.mandatory == Some(true));
         let (efforts, default_effort) = self.efforts();
         let came_ms = self.came_ms();
         let (writes, reads) = match (self.architecture, self.modalities) {
@@ -290,6 +306,7 @@ impl Said {
             made_by,
             default_effort,
             efforts,
+            always_thinks,
             apis,
             price: self.pricing.and_then(|its| its.read()),
             longest_answer: self

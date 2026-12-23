@@ -43,6 +43,10 @@ impl Agent {
         self.speaks.contains(&api)
     }
 
+    pub(super) fn all_it_speaks(&self) -> impl Iterator<Item = Api> {
+        self.speaks.iter().copied()
+    }
+
     pub fn speaks_with(&self, provider: &Provider) -> bool {
         let mut all = self.speaks.iter();
         all.any(|api| provider.apis.contains_key(api))
@@ -67,6 +71,9 @@ impl Agent {
             Some(PROTOCOL) => {}
             Some(newer) => return Err(format!("protocol {newer} needs another meh")),
             None => return Err(format!("protocol says which one it speaks, {PROTOCOL}")),
+        }
+        if self.speaks.is_empty() {
+            return Err("speaks says which kinds of API it can use".to_owned());
         }
         if self.command.is_empty() {
             return Err("command says how its adapter starts".to_owned());

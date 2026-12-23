@@ -31,7 +31,7 @@ pub use command::{Command, Commands, Download, FilledIn, Packed};
 pub use display::is_experimental;
 pub use id::{ExtensionId, NotAnExtension};
 pub use needed::{FoundPrograms, Needed, PROGRAMS, lacking};
-pub use offered::OfferedModel;
+pub use offered::{OfferedModel, version_in};
 pub use program::{Program, Server, Service, in_root};
 pub use provider::{Api, Credit, Limits, Place, Provider};
 
@@ -39,7 +39,7 @@ pub const MANIFEST: &str = "plugin.json";
 pub const CODE: &str = "tools.meh/main.ts";
 pub const TYPES: &str = "tools.meh/meh.d.ts";
 pub const SERVERS: &str = "mcp.json";
-pub const API: u32 = 8;
+pub const API: u32 = 9;
 
 const SINCE_ACCOUNTS: u32 = 2;
 const SINCE_WHO: u32 = 3;
@@ -51,6 +51,7 @@ pub const SINCE_AGENTS: u32 = 5;
 const SINCE_PROGRAMS: u32 = 6;
 const SINCE_ADDED_AGENTS: u32 = 7;
 const SINCE_PLANS_OF_PROVIDERS: u32 = 8;
+pub const SINCE_PI_MESSAGES: u32 = 9;
 const OWN: &str = "own:";
 const LONGEST_NAME: usize = 40;
 const LARGEST_NOTE: usize = 1024;
@@ -406,6 +407,15 @@ impl Ours {
         self.checks || !self.programs.is_empty()
     }
 
+    fn kinds_of_api(&self) -> impl Iterator<Item = Api> {
+        let spoken = self.agent.iter().flat_map(Agent::all_it_speaks);
+        let sold = self
+            .provider
+            .iter()
+            .flat_map(|its| its.apis.keys().copied());
+        spoken.chain(sold)
+    }
+
     fn needs_code(&self) -> bool {
         let has_a_view = self.panel.is_some() || self.page.is_some() || self.settings;
         has_a_view || (self.screens.is_none() && !self.is_named)
@@ -446,6 +456,11 @@ impl Ours {
         if self.api < SINCE_PLANS_OF_PROVIDERS && has_a_plan {
             let what = "a provider with limits or a session";
             return Err(needs_api(what, SINCE_PLANS_OF_PROVIDERS));
+        }
+        if let Some(newer) = self.kinds_of_api().map(Api::since).max()
+            && self.api < newer
+        {
+            return Err(needs_api("one of its kinds of API", newer));
         }
         if self.api < SINCE_PROGRAMS && !self.programs.is_empty() {
             return Err(needs_api("programs", SINCE_PROGRAMS));
@@ -945,14 +960,17 @@ impl Kept {
         ours_in(&self.manifest).is_ok_and(|ours| ours.api <= api)
     }
 
+    pub fn can_be_known_to(&self, api: u32) -> bool {
+        self.is_known_to(api) || self.manifest_for(api).is_some()
+    }
+
     pub fn commands(&self) -> Commands {
         ours_in(&self.manifest)
             .map(|ours| ours.commands)
             .unwrap_or_default()
     }
 
-    #[must_use]
-    pub fn as_known_to(&self, api: u32) -> Option<Self> {
+    fn manifest_for(&self, api: u32) -> Option<String> {
         let ours = ours_in(&self.manifest).ok()?;
         if api < SINCE_AGENTS && (ours.agent.is_some() || ours.provider.is_some()) {
             return None;
@@ -963,6 +981,8 @@ impl Kept {
         if api < SINCE_ADDED_AGENTS && ours.agent.as_ref().is_some_and(Agent::is_added) {
             return None;
         }
+        let is_newer = |kind: &Api| !kind.is_known_to(api);
+        let newer: Vec<_> = ours.kinds_of_api().filter(is_newer).collect();
         let has_a_newer_page = api < SINCE_ACCOUNT_PAGES && ours.page_of_its_account().is_some();
         let mut manifest: Value = serde_json::from_str(&self.manifest).ok()?;
         let ours = manifest["extensions"]["tools.meh"].as_object_mut()?;
@@ -977,9 +997,25 @@ impl Kept {
         if has_a_newer_page {
             ours.remove("page");
         }
+        for kind in newer {
+            let kind = serde_json::to_value(kind).ok()?;
+            if let Some(speaks) = ours.get_mut("agent").map(|its| &mut its["speaks"]) {
+                speaks.as_array_mut()?.retain(|its| *its != kind);
+            }
+            if let Some(apis) = ours.get_mut("provider").map(|its| &mut its["apis"]) {
+                apis.as_object_mut()?.remove(kind.as_str()?);
+            }
+        }
         ours.insert("api".to_owned(), api.into());
+        let manifest = manifest.to_string();
+        let is_known = ours_in(&manifest).is_ok_and(|ours| ours.is_all_known().is_ok());
+        is_known.then_some(manifest)
+    }
+
+    #[must_use]
+    pub fn as_known_to(&self, api: u32) -> Option<Self> {
         let mut kept = Self {
-            manifest: manifest.to_string().into(),
+            manifest: self.manifest_for(api)?.into(),
             ..self.clone()
         };
         let package = kept.package()?;
@@ -1558,6 +1594,53 @@ mod tests {
             assert_eq!(said(SINCE_PLANS_OF_PROVIDERS, plan), Ok(()));
         }
         assert_eq!(said(older, json!({})), Ok(()));
+    }
+
+    #[test]
+    fn an_older_meh_gets_an_agent_without_the_kinds_of_api_it_doesnt_know() {
+        let system = json!({"url": "https://acme.dev/acme.tar.gz", "sha256": "0".repeat(64), "file": "acme"});
+        let agent = json!({"protocol": 1, "command": "node", "version": "1.0.0",
+            "speaks": ["messages", "pi_messages"], "get": {"linux-x64": system}});
+        let at = json!({"at": "https://acme.dev/v1"});
+        let sells = |apis: Value| json!({"apis": apis, "models": at, "check": at});
+        let kept = |api: u32, field: &str, its: Value| {
+            let ours = json!({"api": api, "name": "Acme", field: its});
+            let manifest = json!({"name": "acme", "extensions": {"tools.meh": ours}});
+            let package = Package::new(manifest.to_string(), "");
+            let known = package.is_all_known();
+            let kept = Kept::without_files(&package).with_files_of(&package);
+            (kept, known)
+        };
+        let older = SINCE_PI_MESSAGES - 1;
+        assert!(kept(older, "agent", agent.clone()).1.is_err());
+
+        let (its, known) = kept(SINCE_PI_MESSAGES, "agent", agent.clone());
+        assert_eq!(known, Ok(()));
+        assert!(!its.is_known_to(older) && its.can_be_known_to(older));
+        let for_older = its.as_known_to(older).unwrap();
+        assert!(for_older.is_known_to(older));
+        assert_ne!(for_older.mark, its.mark);
+        let spoken = |kept: &Kept| -> Vec<Api> {
+            let agent = kept.added_agent().unwrap();
+            agent.all_it_speaks().collect()
+        };
+        assert_eq!(spoken(&its), [Api::Messages, Api::PiMessages]);
+        assert_eq!(spoken(&for_older), [Api::Messages]);
+
+        let mut only_newer = agent;
+        only_newer["speaks"] = json!(["pi_messages"]);
+        let (its, known) = kept(SINCE_PI_MESSAGES, "agent", only_newer);
+        assert_eq!(known, Ok(()));
+        assert!(!its.can_be_known_to(older));
+
+        let only_newer = sells(json!({"pi_messages": at}));
+        let (its, known) = kept(SINCE_PI_MESSAGES, "provider", only_newer);
+        assert_eq!(known, Ok(()));
+        assert!(!its.can_be_known_to(older) && its.as_known_to(older).is_none());
+        let both = sells(json!({"pi_messages": at, "messages": at}));
+        let (its, _) = kept(SINCE_PI_MESSAGES, "provider", both);
+        let sold = its.as_known_to(older).unwrap().provider().unwrap().apis;
+        assert_eq!(sold.into_keys().collect::<Vec<_>>(), [Api::Messages]);
     }
 
     #[test]

@@ -15,6 +15,7 @@ pub fn paths_of(api: Api) -> &'static [&'static str] {
         Api::Messages => &["/v1/messages", "/v1/messages/count_tokens"],
         Api::Responses => &["/responses"],
         Api::ChatCompletions => &["/chat/completions"],
+        Api::PiMessages => &["/messages"],
         Api::Gemini => &[],
     }
 }

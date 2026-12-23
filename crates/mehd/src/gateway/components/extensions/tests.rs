@@ -28,7 +28,7 @@ use meh_link::{
     shared::{Destination, GITHUB, setting::CantSet},
 };
 use meh_proto::{
-    extension::{API, Brings, ExtensionId, Kept, ours_in},
+    extension::{API, Brings, ExtensionId, Kept, SINCE_PI_MESSAGES, ours_in},
     id::ProjectId,
     profile::Harness,
 };
@@ -657,7 +657,7 @@ async fn a_device_that_doesnt_know_what_one_is_made_for_hears_that_its_off_but_t
     assert!(gateway.index().state.has_on(TOY), "it's on for the others");
     let from_before: Links = serde_json::from_value(json!({"asks_for_tools": true})).unwrap();
     assert_eq!(from_before, as_one_that);
-    let path = "/link/orders?asks_for_tools=true&knows_extensions=8";
+    let path = "/link/orders?asks_for_tools=true&knows_extensions=9";
     assert_eq!(Links::OURS.path(), path);
 }
 
@@ -1005,6 +1005,26 @@ fn a_device_or_app_from_before_agents_and_providers_never_hears_of_theirs() {
     };
     assert_eq!(hears(4), ([false; 3], false, true));
     assert_eq!(hears(API), ([true; 3], true, true));
+}
+
+#[test]
+fn a_device_from_before_a_kind_of_api_keeps_an_agent_that_speaks_others_too() {
+    let hears = |knows: u32| {
+        let mut state = shared::State::default();
+        for offer in shipped_with("c1") {
+            let kept = Kept::without_files(&offer.package);
+            let kept = kept.with_files_of(&offer.package);
+            state.extensions.insert(offer.id, kept);
+        }
+        without_newer(&mut state, knows);
+        let pi = &state.extensions["pi"];
+        assert!(pi.is_an_agent() && pi.is_known_to(knows) && state.has_on("pi"));
+        assert!(state.has_on("openrouter"));
+        let speaks_it = pi.manifest.contains("pi_messages");
+        (speaks_it, state.extensions.contains_key("radius"))
+    };
+    assert_eq!(hears(SINCE_PI_MESSAGES - 1), (false, false));
+    assert_eq!(hears(API), (true, true));
 }
 
 fn sentry_as(change: impl FnOnce(&mut Value)) -> Vec<Offer> {

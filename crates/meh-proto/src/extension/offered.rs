@@ -9,6 +9,8 @@ pub struct OfferedModel {
     pub apis: BTreeSet<Api>,
     #[serde(default)]
     pub efforts: Vec<String>,
+    #[serde(default)]
+    pub always_thinks: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -17,6 +19,12 @@ pub struct OfferedModel {
     pub sees_images: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub maker: Option<String>,
+}
+
+pub fn version_in(name: &str) -> Vec<u32> {
+    let numbers = name.split(|c: char| !c.is_ascii_digit());
+    let short = numbers.filter(|number| (1..=3).contains(&number.len()));
+    short.filter_map(|number| number.parse().ok()).collect()
 }
 
 impl OfferedModel {

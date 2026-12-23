@@ -48,6 +48,7 @@ fn name(api: Api) -> &'static str {
         Api::Responses => "responses",
         Api::ChatCompletions => "chat_completions",
         Api::Gemini => "gemini",
+        Api::PiMessages => "pi_messages",
     }
 }
 
@@ -58,7 +59,9 @@ fn is_plain_word(word: &str) -> bool {
 
 fn is_for_models(api: Api, path: &str) -> bool {
     match api {
-        Api::Messages | Api::Responses | Api::ChatCompletions => paths_of(api).contains(&path),
+        Api::Messages | Api::Responses | Api::ChatCompletions | Api::PiMessages => {
+            paths_of(api).contains(&path)
+        }
         Api::Gemini => {
             let asked = path.strip_prefix(api.path());
             let asked = asked.and_then(|its| its.strip_prefix('/')?.split_once(':'));
@@ -250,6 +253,7 @@ mod tests {
                 (Api::Messages, at("/api")),
                 (Api::ChatCompletions, at("/api/v1")),
                 (Api::Gemini, at("/google")),
+                (Api::PiMessages, at("/pi/v1")),
             ]),
             ..ProviderSpec::default()
         }
@@ -279,6 +283,7 @@ mod tests {
                 "/gemini/v1beta/models/one:streamGenerateContent?alt=sse",
                 "/google/v1beta/models/one:streamGenerateContent?alt=sse",
             ),
+            ("/pi_messages/messages", "/pi/v1/messages"),
         ] {
             let asked = asks(&door, path).bearer_auth(door.word());
             let answer = asked.header("x-api-key", door.word()).send().await.unwrap();

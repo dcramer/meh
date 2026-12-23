@@ -1,4 +1,5 @@
 use meh_link::api::provider_keys::{Family, KeysModel, ListedModel};
+use meh_proto::extension::version_in;
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet},
@@ -6,6 +7,13 @@ use std::{
 
 const KINDS_SHOWN_FIRST: usize = 8;
 const SHORTEST: usize = 2;
+
+fn how_new(model: &ListedModel) -> (Option<u64>, Vec<u32>) {
+    match model.came_ms {
+        Some(came_ms) => (Some(came_ms), vec![]),
+        None => (None, version_in(&model.name)),
+    }
+}
 
 pub(super) fn of(models: impl Iterator<Item = KeysModel>) -> Vec<Family> {
     let mut all: BTreeMap<String, Family> = BTreeMap::new();
@@ -21,7 +29,7 @@ pub(super) fn of(models: impl Iterator<Item = KeysModel>) -> Vec<Family> {
     for family in &mut all {
         family
             .models
-            .sort_by_key(|its| Reverse(its.is.came_ms.unwrap_or_default()));
+            .sort_by_cached_key(|its| Reverse(how_new(&its.is)));
         let mut kinds = BTreeSet::new();
         for model in &mut family.models {
             let is_newest = kinds.insert(kind_of(&model.is.name));
@@ -88,6 +96,32 @@ mod tests {
             ("GPT-5.4", true),
         ];
         assert_eq!(said, expected);
+    }
+
+    #[test]
+    fn the_newest_is_known_by_its_version_if_nobody_says_when_it_came() {
+        let names = ["Claude Opus 5", "Claude Opus 5.6", "Claude Opus 4.8"];
+        let models = names.map(|name| {
+            let mut its = model(name, 0);
+            its.is.came_ms = None;
+            its
+        });
+        let all = of(models.into_iter());
+        let said = all[0].models.iter();
+        let said: Vec<_> = said.map(|its| (&*its.is.name, its.is_older)).collect();
+        assert_eq!(
+            said,
+            [(names[1], false), (names[0], true), (names[2], true)]
+        );
+    }
+
+    #[test]
+    fn of_two_that_came_at_once_the_one_named_first_is_the_newest() {
+        let names = ["GPT-4o", "GPT-4o (2024-05-13)"];
+        let all = of(names.map(|name| model(name, 7)).into_iter());
+        let said = all[0].models.iter();
+        let said: Vec<_> = said.map(|its| (&*its.is.name, its.is_older)).collect();
+        assert_eq!(said, [(names[0], false), (names[1], true)]);
     }
 
     #[test]

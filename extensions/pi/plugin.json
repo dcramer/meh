@@ -5,11 +5,11 @@
   "homepage": "https://pi.dev/",
   "extensions": {
     "tools.meh": {
-      "api": 7,
+      "api": 9,
       "name": "Pi",
       "icon": "agent-pi",
       "agent": {
-        "speaks": ["messages", "responses", "chat_completions"],
+        "speaks": ["messages", "responses", "chat_completions", "pi_messages"],
         "protocol": 1,
         "command": "node",
         "args": ["${PLUGIN_ROOT}/adapter.mjs"],
