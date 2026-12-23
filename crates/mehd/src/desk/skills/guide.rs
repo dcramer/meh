@@ -63,7 +63,12 @@ impl Desk {
         let is_one = sum.len() == SUM && sum.bytes().all(|byte| byte.is_ascii_hexdigit());
         if is_one && !self.is_folder(project) {
             let _one = self.0.skills.laying.lock().await;
-            let folder = self.0.skills.folder.join(format!("{LAID_OUT}{sum}"));
+            let folder = self
+                .0
+                .skills
+                .home
+                .skills_laid_out()
+                .join(format!("{LAID_OUT}{sum}"));
             if folder.is_dir() {
                 last_used::is_now(&folder).map_err(say)?;
                 let sum = sum.to_owned();

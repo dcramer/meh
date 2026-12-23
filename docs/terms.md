@@ -51,6 +51,10 @@ Each agent gets a stand-in for each, the way its maker documents: Claude Code as
 rest with `skill_load`, from the MCP server `connectors`. That puts the whole skill with the thread's files, since scripts need a
 folder.
 
+A project's own are in `.agents/skills`. Claude Code only reads `.claude/skills`, so `additionalDirectories` gives it a folder with
+links to those it lacks. The runner makes it where the agent runs, so a sandbox only sees its own. The model is told the folder's
+path, so that never changes for a worktree.
+
 **Never put the skill itself where an agent looks for skills,** also not once somebody said yes to it. MCP's skills extension forbids
 that for a connector's. The agent would run what's in it as it loads, and nothing would check it anymore.
 

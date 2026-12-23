@@ -4,6 +4,8 @@ pub mod offered;
 mod served;
 mod uncommitted;
 
+pub use crate::repository::shared_skills;
+
 use self::{offered::OfRepository, uncommitted::UNCOMMITTED};
 use super::{Desk, last_used};
 use crate::{
@@ -38,7 +40,7 @@ const KEEP_UNUSED: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 pub const KNOWN: &str = "skills";
 
 pub struct Skills {
-    folder: PathBuf,
+    home: Home,
     known: Mutex<Known>,
     laying: tokio::sync::Mutex<()>,
     began_with: Mutex<BTreeMap<ThreadId, BTreeSet<(String, String)>>>,
@@ -108,7 +110,7 @@ fn make_a_plugin(folder: &Path, name: &str, about: &str, sum: &str) -> io::Resul
 impl Skills {
     pub fn new(home: &Home, known: Known) -> Self {
         Self {
-            folder: home.0.join("skills/ready"),
+            home: home.clone(),
             known: Mutex::new(known),
             laying: tokio::sync::Mutex::default(),
             began_with: Mutex::default(),
@@ -124,11 +126,12 @@ impl Skills {
         name: &str,
         lay_out: impl AsyncFnOnce(&Path) -> Result<(), String>,
     ) -> Result<PathBuf, String> {
-        let folder = self.folder.join(name);
+        let ready = self.home.skills_laid_out();
+        let folder = ready.join(name);
         let _one = self.laying.lock().await;
         if !folder.exists() {
             let coming = format!("{name}.{:x}.coming", rand::random::<u64>());
-            let coming = self.folder.join(coming);
+            let coming = ready.join(coming);
             lay_out(&coming).await?;
             std::fs::rename(&coming, &folder).map_err(say)?;
         }
@@ -138,17 +141,19 @@ impl Skills {
 
     pub async fn forget_unused(&self) -> io::Result<()> {
         let _one = self.laying.lock().await;
-        let folders = match std::fs::read_dir(&self.folder) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-            folders => folders?,
-        };
-        for folder in folders {
-            let folder = folder?.path();
-            if !last_used::is_within(&folder, KEEP_UNUSED) {
-                std::fs::remove_dir_all(folder)?;
+        let home = self.home.clone();
+        let forget = move || {
+            let _turn = home.lays_out_skills()?;
+            for folder in std::fs::read_dir(home.skills_laid_out())? {
+                let folder = folder?.path();
+                if !last_used::is_within(&folder, KEEP_UNUSED) {
+                    std::fs::remove_dir_all(folder)?;
+                }
             }
-        }
-        Ok(())
+            Ok(())
+        };
+        let forgot = meh_telemetry::blocking(forget).await;
+        forgot.map_err(io::Error::other).flatten()
     }
 }
 
@@ -322,10 +327,14 @@ impl Desk {
         if let Some(agent) = agent.filter(|agent| on_device(*agent).waits_for_its_first_use()) {
             self.used_agent(agent);
         }
-        let (folder, packs) = tokio::join!(self.its_folder(&of), self.packs(of.project));
+        let (folder, mut packs) = tokio::join!(self.its_folder(&of), self.packs(of.project));
+        let folder = folder?;
+        if let Some(agent) = agent {
+            packs.extend(shared_skills(self.home(), agent, &folder).await);
+        }
         let looks = Looks {
             profile: of.profile,
-            folder: folder?,
+            folder,
             packs,
         };
         self.0.catalog.skills(&looks).await

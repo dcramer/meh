@@ -15,9 +15,11 @@ use crate::{
     commands::{self, AskToRun, Run},
     door::{AgentDoor, Door, Owner},
     harness::{LiveAgent, LiveEnv, LiveHarnesses, LiveStart, adapted},
+    home::Home,
     internet::Internet,
     mcp::Refusal,
     now_ms, processes,
+    repository::shared_skills,
     worker::WorkerError,
 };
 use meh_harness::Host;
@@ -199,6 +201,7 @@ impl Drop for PendingDoorGuard<'_> {
 }
 
 pub struct Engine {
+    home: Home,
     runner_id: String,
     version: Version,
     started_at_ms: u64,
@@ -223,12 +226,8 @@ pub struct Engine {
 }
 
 impl Engine {
-    pub fn new(
-        runner_id: String,
-        version: Version,
-        run_dir: PathBuf,
-        door: Arc<Door>,
-    ) -> Arc<Self> {
+    pub fn new(runner_id: String, version: Version, home: Home, door: Arc<Door>) -> Arc<Self> {
+        let run_dir = home.0.join("run");
         let (shutdown_tx, _) = watch::channel(None);
         let screen_prefix = format!("s-{runner_id}-");
         Arc::new_cyclic(|weak: &std::sync::Weak<Self>| {
@@ -293,6 +292,7 @@ impl Engine {
                 },
             );
             Self {
+                home,
                 runner_id,
                 version,
                 started_at_ms: now_ms(),
@@ -1221,6 +1221,8 @@ impl Engine {
             host: Arc::new(EngineHost(self.clone())),
         };
         let mut spec = spec;
+        let shared = shared_skills(&self.home, harness, &spec.folder).await;
+        spec.skills.extend(shared);
         let starting = match spec.adapter.take() {
             Some(adapter) => {
                 adapted::start(&env, Internet::usual(), adapter, spec, environment).await
@@ -1919,7 +1921,7 @@ mod tests {
         fn new() -> Self {
             let folder = meh_testing::Folder::new();
             let door = Door::new(&folder, "mehd".into());
-            let engine = Engine::new("r".into(), Version::own(), folder.join("run"), door);
+            let engine = Engine::new("r".into(), Version::own(), Home(folder.to_path_buf()), door);
             Self {
                 _folder: folder,
                 engine,

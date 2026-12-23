@@ -8,6 +8,7 @@ pub mod guide;
 mod included;
 mod moved;
 mod pushes;
+mod shared_skills;
 mod uncommitted;
 
 use crate::{
@@ -29,6 +30,7 @@ pub use for_agents::{ForAgents, for_agents};
 pub use included::{included, included_for_agents, includes_any};
 pub use moved::{can_move, is_free, move_to, was_moved};
 pub use pushes::{PUSHED, last_push};
+pub use shared_skills::shared_skills;
 pub use uncommitted::uncommitted_skills;
 
 const LINK: &str = "120000";

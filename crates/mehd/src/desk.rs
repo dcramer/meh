@@ -13,7 +13,7 @@ mod hardware;
 mod janitor;
 mod known_folders;
 pub mod landlord;
-mod last_used;
+pub(crate) mod last_used;
 mod left;
 mod limits;
 mod links;

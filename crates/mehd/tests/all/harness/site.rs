@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const LOOK: &str = "---\nname: look\ndescription: Looks\n---\nLook.";
+pub const WHAT_LOOK_SAYS: &str = "Look at it with both eyes";
 
 pub fn with_a_home(test: impl FnOnce(&Path)) {
     let home = meh_testing::Folder::new();
@@ -34,7 +34,8 @@ impl Site {
     }
 
     pub fn has_the_skill_look(&self, skills: &str) {
-        self.write(&format!("repo/{skills}/look/SKILL.md"), LOOK);
+        let look = format!("---\nname: look\ndescription: Looks\n---\n{WHAT_LOOK_SAYS}.");
+        self.write(&format!("repo/{skills}/look/SKILL.md"), look);
     }
 
     pub fn is_a_repository(&self) {

@@ -1,7 +1,7 @@
 import { getSessionInfo, getSessionMessages, query } from '@anthropic-ai/claude-agent-sdk';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -313,6 +313,7 @@ function settingsOver(params) {
 }
 
 const MAY_SET = new Set([
+  'additionalDirectories',
   'allowDangerouslySkipPermissions',
   'cwd',
   'disallowedTools',
@@ -344,8 +345,11 @@ function claudeCode({ prompt, options }) {
   return query({ prompt, options: { ...options, systemPrompt: ITS_OWN_PROMPT, extraArgs: SAYS_WHAT_IT_READS } });
 }
 
+const hasSkillsOfTheProject = (path) => existsSync(join(path, '.claude/skills'));
+
 function open(params) {
   const inbox = new Inbox();
+  const packs = Map.groupBy(params.skills ?? [], hasSkillsOfTheProject);
   const claude = claudeCode({
     prompt: inbox,
     options: {
@@ -362,7 +366,8 @@ function open(params) {
       title: params.title ?? undefined,
       settingSources: sourcesOfSettings(params),
       strictMcpConfig: true,
-      plugins: (params.skills ?? []).map((path) => ({ type: 'local', path, skipMcpDiscovery: true })),
+      additionalDirectories: packs.get(true) ?? [],
+      plugins: (packs.get(false) ?? []).map((path) => ({ type: 'local', path, skipMcpDiscovery: true })),
       permissionMode: 'bypassPermissions',
       allowDangerouslySkipPermissions: true,
       disallowedTools: ['AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode', 'EnterWorktree'],

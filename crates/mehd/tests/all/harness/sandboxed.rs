@@ -3,6 +3,7 @@ use super::{
     mind::Does,
     network::listen,
     shared_key::on_a_shared_key,
+    site::WHAT_LOOK_SAYS,
 };
 use crate::sandbox::{leads_to, may_make_one};
 use meh_link::tls::GatewayCertificate;
@@ -152,6 +153,7 @@ impl Sandboxed {
         }
         bench.openai.account.lock().unwrap().key = REAL.to_owned();
         let repo = bench.site.path("repo");
+        bench.site.has_the_skill_look(".agents/skills");
         let on_github = "https://github.com/acme/api.git";
         git(repo.clone(), &["remote", "add", "origin", on_github]);
         git(
@@ -160,6 +162,8 @@ impl Sandboxed {
         );
         git(repo.clone(), &["config", "user.name", "Ada"]);
         git(repo.clone(), &["config", "user.email", "ada@example.com"]);
+        git(repo.clone(), &["add", "."]);
+        git(repo.clone(), &["commit", "-qm", "Look"]);
         let home = Home(bench.site.path("repo").parent().unwrap().to_owned());
         let store = home.stores().join("acme/api.git");
         let known = ["clone", "--quiet", "--bare", ".", store.to_str().unwrap()];
@@ -312,13 +316,17 @@ async fn works_in_a_sandbox(harness: Harness, pays: Pays) {
     drop(first);
     let next = its.starts().await;
     let mut updates = next.worker.updates();
-    its.bench.say(&next.worker, thread, "Thanks").await;
+    its.bench.say(&next.worker, thread, "$look again").await;
     assert_eq!(ends(&mut updates).await, TurnEnd::Finished);
     let heard = its.all_heard();
     let (paid_with, asked) = heard.last().unwrap();
     assert!(
         asked.contains("It works."),
         "it goes on in the same session"
+    );
+    assert!(
+        asked.contains(WHAT_LOOK_SAYS),
+        "it has the project's: {asked}"
     );
     assert_eq!(paid_with.contains(RENEWED), on_a_plan);
     next.worker.stop().await;

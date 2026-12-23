@@ -196,6 +196,10 @@ impl meh_harness::OnDevice for OnDevice {
         Some(".claude")
     }
 
+    fn skills_in_a_project(&self) -> &'static str {
+        ".claude/skills"
+    }
+
     fn instructions_in_a_project(&self) -> Option<&'static str> {
         Some("CLAUDE.md")
     }

@@ -46,6 +46,15 @@ impl Home {
     pub fn shell(&self) -> PathBuf {
         self.0.join("shell")
     }
+    pub fn skills_laid_out(&self) -> PathBuf {
+        self.0.join("skills/ready")
+    }
+    pub fn lays_out_skills(&self) -> io::Result<File> {
+        std::fs::create_dir_all(self.skills_laid_out())?;
+        let turn = File::create(self.0.join("skills/ready.lock"))?;
+        turn.lock()?;
+        Ok(turn)
+    }
     pub fn accounts(&self) -> PathBuf {
         self.0.join("accounts")
     }

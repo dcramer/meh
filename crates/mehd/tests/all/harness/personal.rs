@@ -7,7 +7,9 @@ use super::{
 use meh_proto::{event::TurnEnd, profile::Harness};
 use mehd::{
     adapter::{Catalog, Looks},
+    desk::skills::shared_skills,
     harness::on_device,
+    home::Home,
     search_path::found_in,
     worker::NewThread,
 };
@@ -63,7 +65,7 @@ fn setup(harness: Harness, as_it_is: bool) -> Option<Vec<Setup>> {
         },
         still,
     };
-    let claude = |rules| Setup {
+    let claude = |rules, skills| Setup {
         runs_in,
         rules,
         also_reads: &[
@@ -73,7 +75,7 @@ fn setup(harness: Harness, as_it_is: bool) -> Option<Vec<Setup>> {
             ".claude/AGENTS.md",
             ".claude/rules/one.md",
         ],
-        skills: ".claude/skills",
+        skills,
         set_up: |site, theirs| {
             let at = site.path("account/settings.json");
             let settings = std::fs::read_to_string(&at).unwrap();
@@ -86,7 +88,10 @@ fn setup(harness: Harness, as_it_is: bool) -> Option<Vec<Setup>> {
         still: &[],
     };
     match harness {
-        Harness::ClaudeCode => Some(vec![claude("CLAUDE.md"), claude("AGENTS.md")]),
+        Harness::ClaudeCode => Some(vec![
+            claude("CLAUDE.md", ".claude/skills"),
+            claude("AGENTS.md", ".agents/skills"),
+        ]),
         Harness::Codex => Some(vec![
             codex(RunsIn::ItsOwn, &[]),
             codex(RunsIn::TheirFolder, &["a-personal-rule"]),
@@ -159,10 +164,12 @@ async fn reads_only_what_every_device_has(
 
     let (agents, worker) = bench.start();
     let mut updates = worker.updates();
+    let home = Home(site.path(""));
+    let shared = shared_skills(&home, harness, &repo).await;
     let looks = Looks {
         profile: bench.profile,
-        folder: site.path("repo"),
-        packs: vec![],
+        folder: repo.clone(),
+        packs: shared.into_iter().collect(),
     };
     let listed = agents.skills(&looks).await.unwrap();
     let listed: Vec<_> = listed.iter().map(|skill| &*skill.name).collect();

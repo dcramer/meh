@@ -237,6 +237,9 @@ pub trait OnDevice: Send + Sync {
     fn folder_in_a_project(&self) -> Option<&'static str> {
         None
     }
+    fn skills_in_a_project(&self) -> &'static str {
+        skills::BY_ITSELF
+    }
     fn instructions_in_a_project(&self) -> Option<&'static str> {
         None
     }

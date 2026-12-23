@@ -196,7 +196,7 @@ where
 {
     let run_dir = make_run_dir(home)?;
     let door = Door::at(agent_socket(&run_dir, &id), program);
-    let engine = Engine::new(id.clone(), version, run_dir.clone(), door.clone());
+    let engine = Engine::new(id.clone(), version, home.clone(), door.clone());
     let listener = match hears {
         Hears::OnTheHost(listener) => listener,
         Hears::InARoom(listener) => {

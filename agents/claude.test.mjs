@@ -332,6 +332,14 @@ test('in a sandbox an account goes to the address meh gave it', async () => {
   assert.equal(settings.env.ANTHROPIC_API_KEY, 'placeholder');
 });
 
+test("the project's shared skills keep their names, as those of another folder", async () => {
+  put('shared/.claude/skills/ship/SKILL.md', 'Ship it');
+  const shared = join(folder, 'shared');
+  const { additionalDirectories, plugins } = await given({}, { skills: ['/skills/acme', shared] });
+  assert.deepEqual(additionalDirectories, [shared]);
+  assert.deepEqual(plugins.map(({ path }) => path), ['/skills/acme']);
+});
+
 test('looking for skills in a repository runs none of its hooks and is as careful with the account', async () => {
   const { skills } = await asked(everyWay, 'skills_in', { as_it_is: true, on_plan: true, folder: '/work/api', skills: ['/skills/acme'], within_ms: 5000 });
   assert.deepEqual(skills.map(({ name }) => name), ['acme-skills:ship'], "not Claude Code's own");
