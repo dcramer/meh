@@ -103,6 +103,9 @@ actions!(
 #[action(namespace = meh, no_json)]
 pub struct Pick(pub char);
 
+#[cfg(target_os = "macos")]
+actions!(meh, [Hide, HideOthers, ShowAll, Minimize]);
+
 fn menus() -> Vec<Menu> {
     let item = |name: &'static str, action: Box<dyn Action>| MenuItem::Action {
         name: name.into(),
@@ -122,6 +125,14 @@ fn menus() -> Vec<Menu> {
     vec![
         Menu::new("meh").items([
             item("Settings…", Box::new(OpenSettings)),
+            MenuItem::Separator,
+            #[cfg(target_os = "macos")]
+            item("Hide meh", Box::new(Hide)),
+            #[cfg(target_os = "macos")]
+            item("Hide others", Box::new(HideOthers)),
+            #[cfg(target_os = "macos")]
+            item("Show all", Box::new(ShowAll)),
+            #[cfg(target_os = "macos")]
             MenuItem::Separator,
             item("Quit meh", Box::new(Quit)),
         ]),
@@ -159,6 +170,8 @@ fn menus() -> Vec<Menu> {
             MenuItem::Separator,
             item("Keyboard shortcuts", Box::new(ShowKeys)),
         ]),
+        #[cfg(target_os = "macos")]
+        Menu::new("Window").items([item("Minimize", Box::new(Minimize))]),
     ]
 }
 
@@ -259,6 +272,17 @@ fn start(
     zoom::start(zoom, prefs.zoom, cx);
     cx.set_reduce_motion(prefs.system_less_motion);
     cx.on_action(|_: &Quit, cx| cx.quit());
+    #[cfg(target_os = "macos")]
+    {
+        cx.on_action(|_: &Hide, cx| cx.hide());
+        cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
+        cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+        cx.on_action(|_: &Minimize, cx| {
+            if let Some(window) = cx.active_window() {
+                let _ = window.update(cx, |_, window, _| window.minimize_window());
+            }
+        });
+    }
     cx.set_menus(menus());
     cx.on_system_notification_response(|response, cx| {
         let tag = notifications::Tag::read(&response.tag);

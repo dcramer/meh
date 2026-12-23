@@ -62,6 +62,12 @@ macro_rules! shortcuts {
 
         pub fn bindings() -> Vec<KeyBinding> {
             let mut all = more_ways_to_zoom();
+            #[cfg(target_os = "macos")]
+            all.extend([
+                KeyBinding::new("cmd-h", crate::Hide, None),
+                KeyBinding::new("cmd-alt-h", crate::HideOthers, None),
+                KeyBinding::new("cmd-m", crate::Minimize, None),
+            ]);
             $(
                 let keys = pressed!($with $key);
                 all.push(KeyBinding::new(keys, $action, Some("Shell")));
@@ -206,6 +212,45 @@ mod tests {
         assert_eq!(runs(close, &["Root", "Shell"]), ["meh::CloseWindow"]);
         assert_eq!(runs(jump, &["Root", "Shell", "Input"])[0], "meh::Jump");
         assert_eq!(runs("escape", &["Root", "Shell"]), ["meh::Dismiss"]);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_window_shortcuts_work_without_a_shell_or_with_typing_focus() {
+        let places: [&[&str]; 5] = [
+            &[],
+            &["Root"],
+            &["Root", "Shell"],
+            &["Root", "Shell", "Input"],
+            &["Root", "Shell", "Terminal"],
+        ];
+        for inside in places {
+            for (keys, action) in [
+                ("cmd-h", "meh::Hide"),
+                ("cmd-alt-h", "meh::HideOthers"),
+                ("cmd-m", "meh::Minimize"),
+            ] {
+                assert_eq!(runs(keys, inside), [action], "{keys} {inside:?}");
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_window_commands_are_in_the_native_menus() {
+        let menus = crate::menus();
+        for (menu, label, action) in [
+            ("meh", "Hide meh", "meh::Hide"),
+            ("meh", "Hide others", "meh::HideOthers"),
+            ("meh", "Show all", "meh::ShowAll"),
+            ("Window", "Minimize", "meh::Minimize"),
+        ] {
+            let menu = menus.iter().find(|item| item.name == menu).unwrap();
+            assert!(menu.items.iter().any(|item| {
+                matches!(item, MenuItem::Action { name, action: does, disabled: false, .. }
+                    if name == label && does.name() == action)
+            }));
+        }
     }
 
     #[test]
