@@ -8,7 +8,7 @@ final class PairingTests: PhoneTests {
         let scanned = phone.invitation.replacingOccurrences(of: "https://", with: "meh://pair/")
         XCUIDevice.shared.system.open(URL(string: scanned)!)
         let open = Phone.system.buttons["Open"]
-        if open.waitForExistence(timeout: 5) { open.tap() }
+        if Phone.mayCome(open) { open.tap() }
         phone.see(phone.named("Jump to anything"), "the sidebar, once paired")
         phone.shoot("paired-by-link")
     }

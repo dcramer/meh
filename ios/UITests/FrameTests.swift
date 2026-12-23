@@ -18,7 +18,7 @@ private final class Outside: @unchecked Sendable {
             }
         }
         listener.start(queue: .global())
-        XCTAssertEqual(ready.wait(timeout: .now() + 10), .success, "nothing listens by \(name)")
+        XCTAssertEqual(ready.wait(timeout: .now() + patience), .success, "nothing listens by \(name)")
         listeners.append(listener)
         return listener.port?.rawValue ?? 0
     }
@@ -60,8 +60,7 @@ final class FrameTests: PhoneTests {
         phone.app.webViews.buttons["Read it on the web"].firstMatch.tap()
         let refuse = phone.see(phone.app.webViews.buttons["Don't open"].firstMatch, "the question before a link opens")
         phone.shoot("app-asks")
-        sleep(1)
-        refuse.tap()
+        phone.rests(refuse, "the question").tap()
         phone.see(phone.page(saying: "It stayed here"), "the app, told no")
         XCTAssertEqual(phone.app.state, .runningForeground)
     }
@@ -82,13 +81,12 @@ final class FrameTests: PhoneTests {
         let top = words.frame.minY
         let middle = phone.named("Conversation").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: -200)))
-        sleep(1)
-        XCTAssertLessThan(words.frame.minY, top - 100, "the opened page didn't scroll")
+        Phone.comes("the opened page didn't scroll") { words.frame.minY < top - 100 }
         close.tap()
         phone.gone(close, "the page, once closed")
 
         phone.named("Conversation").swipeDown(velocity: .slow)
-        sleep(2)
+        phone.rests(opens.firstMatch, "the conversation, scrolled up")
         let cut = opens.firstMatch.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: -100, dy: -80))
         cut.tap()
         phone.shown(close, "the page, tapped where it's cut")
@@ -105,11 +103,11 @@ final class FrameTests: PhoneTests {
         let slider = phone.see(phone.app.webViews.sliders.firstMatch, "the slider")
         phone.see(phone.app.webViews.buttons["Open Calculator on a phone"].firstMatch, "the page after it")
         phone.named("Conversation").swipeDown(velocity: .slow)
-        sleep(2)
+        phone.rests(slider, "the slider")
         let thumb = slider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         thumb.press(forDuration: 0.05, thenDragTo: thumb.withOffset(CGVector(dx: 40, dy: 0)))
         phone.see(phone.page(saying: "Row"), "what the slider added, in a page that still works")
-        sleep(1)
+        phone.rests(slider, "the slider, once dragged")
         phone.shoot("page-dragged-taller")
         XCTAssertTrue(slider.exists, "the page was cut while a finger was on it")
     }
@@ -122,8 +120,8 @@ final class FrameTests: PhoneTests {
         let (left, name) = (month.frame.minX, card.frame.minX)
         let from = month.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: -200, dy: 0)))
-        sleep(1)
-        XCTAssertLessThan(month.frame.minX, left - 100, "the table didn't move")
+        Phone.comes("the table didn't move") { month.frame.minX < left - 100 }
+        phone.rests(month, "the table")
         XCTAssertEqual(card.frame.minX, name, accuracy: 1, "the conversation moved with it")
         XCTAssertLessThanOrEqual(card.frame.maxX, conversation.maxX)
         phone.shoot("page-scrolled-sideways")
@@ -137,15 +135,14 @@ final class FrameTests: PhoneTests {
         phone.named("Message").tap()
         let keyboard = phone.keyboard
         phone.shown(keyboard, "the keyboard")
-        sleep(1)
+        phone.rests(keyboard, "the keyboard")
         let from = phone.named("Conversation").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
         from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 150)))
         phone.gone(keyboard, "the keyboard, once the page is dragged")
-        sleep(1)
+        phone.rests(grow, "the page, without the keyboard")
         let before = grow.frame.minY
         from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 150)))
-        sleep(1)
-        XCTAssertGreaterThan(grow.frame.minY, before + 50, "the conversation didn't scroll")
+        Phone.comes("the conversation didn't scroll") { grow.frame.minY > before + 50 }
         phone.shoot("page-dragged")
     }
 
@@ -158,7 +155,7 @@ final class FrameTests: PhoneTests {
         continueAfterFailure = true
         phone.shoot("hostile")
         XCTAssertTrue(phone.page(saying: "Nothing got out").exists, "the page says what got out, in the picture")
-        sleep(3)
+        Phone.never("something got out") { !outside.all.isEmpty }
         XCTAssertEqual(outside.all, [], "something got out")
         XCTAssertEqual(phone.app.state, .runningForeground, "the page opened another app")
         XCTAssertFalse(phone.page(saying: "forged").exists)

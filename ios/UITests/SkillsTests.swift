@@ -20,7 +20,7 @@ final class SkillsTests: PhoneTests {
 
     private func focus(_ message: XCUIElement) {
         message.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
-        sleep(1)
+        Phone.comes(NSPredicate(format: "hasKeyboardFocus == true"), of: message, "the composer never had the keyboard")
     }
 
     private func needsKeys() throws {

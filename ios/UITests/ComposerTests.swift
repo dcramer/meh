@@ -82,7 +82,7 @@ final class ComposerTests: PhoneTests {
         let firstPressesGetLost = 3
         for _ in 0..<firstPressesGetLost {
             phone.app.typeKey("v", modifierFlags: .command)
-            if arrived.waitForExistence(timeout: 5) { return }
+            if Phone.mayCome(arrived) { return }
         }
     }
 
@@ -105,7 +105,7 @@ final class ComposerTests: PhoneTests {
 
     private func seeOnePicture(in phone: Phone) {
         phone.see(phone.named("Remove photo.jpg"), "the pasted picture in the composer")
-        sleep(1)
+        phone.rests(phone.named("Message box"), "the box with the picture")
         let all = phone.app.buttons.matching(identifier: "Remove photo.jpg")
         XCTAssertEqual(all.count, 1, "the picture is attached once")
         let said = phone.named("Message").value as? String ?? ""
@@ -125,7 +125,7 @@ final class ComposerTests: PhoneTests {
         let message = phone.see(phone.named("Message"), "the composer")
         message.tap()
         message.typeText("Half a thought")
-        phone.letItSave()
+        phone.keeps("Half a thought")
         phone.restart()
         phone.see(phone.named("Jump to anything"), "the sidebar, after the app came back")
         phone.openThread("Explain what calc does")

@@ -12,13 +12,13 @@ final class LayoutTests: PhoneTests {
         if phone.hasColumns {
             phone.shown(sidebar, "the sidebar column")
             phone.swipeSidebarAway()
-            sleep(1)
+            phone.rests(sidebar, "the sidebar, once swiped")
             XCTAssertTrue(sidebar.isHittable, "a swipe leaves the column where it is")
             phone.tap("Hide the sidebar")
             phone.gone(sidebar, "the sidebar, once hidden")
             phone.shoot("sidebar-hidden")
             phone.swipeFromLeftEdge()
-            sleep(1)
+            phone.allRests()
             XCTAssertFalse(sidebar.isHittable, "a swipe from the edge doesn't bring the column back")
             phone.tap("Show the sidebar")
             phone.shown(sidebar, "the sidebar, brought back")
@@ -47,7 +47,7 @@ final class LayoutTests: PhoneTests {
             withVelocity: .fast,
             thenHoldForDuration: 0
         )
-        sleep(1)
+        phone.rests(sidebar, "the sidebar, once scrolled")
         XCTAssertTrue(sidebar.isHittable, "a diagonal vertical scroll leaves the sidebar open")
         XCTAssertGreaterThan(sidebar.frame.maxX, phone.window.maxX - Self.edge, "the sidebar stays in place")
         phone.swipeSidebarAway()
@@ -83,8 +83,8 @@ final class LayoutTests: PhoneTests {
         phone.gone(sidebar, "the sidebar, once settings is open")
         phone.tap("Usage")
         phone.see(phone.named("Back"), "the back button on a pushed screen")
+        phone.rests(phone.named("Back"), "the pushed screen")
         phone.shoot("pushed-usage")
-        sleep(2)
 
         let edge = phone.app.windows.firstMatch
             .coordinate(withNormalizedOffset: .zero)
@@ -95,8 +95,7 @@ final class LayoutTests: PhoneTests {
             withVelocity: .fast,
             thenHoldForDuration: 0
         )
-        sleep(2)
-        XCTAssertFalse(phone.named("Back").exists, "swiping back leaves usage")
+        phone.gone(phone.named("Back"), "usage, once swiped back")
         phone.shown(phone.named("Usage"), "settings after swiping back from usage")
         phone.shown(phone.named("Show the sidebar"), "the sidebar button on settings root")
         XCTAssertFalse(sidebar.isHittable, "swiping back pops the pushed screen instead of opening the sidebar")
@@ -382,7 +381,7 @@ final class LayoutTests: PhoneTests {
     }
 
     private func isBesideTheButtons(_ phone: Phone, _ buttons: [String], _ what: String) {
-        sleep(1)
+        phone.allRests()
         let box = phone.see(phone.named("Message box"), "the message box").frame
         for name in buttons {
             let button = phone.shown(phone.named(name), "\(name), beside \(what)").frame
@@ -391,7 +390,7 @@ final class LayoutTests: PhoneTests {
     }
 
     private func clearOfTheCrease(_ phone: Phone, _ what: String) {
-        sleep(1)
+        phone.allRests()
         let screen = phone.window
         let crease = screen.width > screen.height
             ? CGRect(x: screen.midX - 20, y: 0, width: 40, height: screen.height)

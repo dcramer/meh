@@ -88,9 +88,10 @@ final class ThreadTests: PhoneTests {
         phone.shown(search, "the search").tap()
         phone.shown(phone.keyboard, "the keyboard, once you tap the search")
         search.typeText("stu")
-        sleep(1)
-        let found = phone.app.buttons.allElementsBoundByIndex.filter { $0.isHittable && $0.frame.maxY < search.frame.minY && $0.frame.minX >= back.minX }
-        XCTAssertEqual(found.map(\.identifier), ["studio"], "what the search finds")
+        Phone.comes("the search never found only studio") {
+            let found = phone.app.buttons.allElementsBoundByIndex.filter { $0.isHittable && $0.frame.maxY < search.frame.minY && $0.frame.minX >= back.minX }
+            return found.map(\.identifier) == ["studio"]
+        }
         phone.shoot("all-devices-search")
         phone.pick("studio")
         let picked = NSPredicate(format: "identifier == 'Project' AND label CONTAINS ', studio,'")
@@ -131,7 +132,7 @@ final class ThreadTests: PhoneTests {
         let given = NSPredicate(format: "label CONTAINS 'You gave Claude STRIPE_TEST_KEY'")
         let line = phone.shown(phone.app.webViews.buttons.matching(given).firstMatch, "that you gave it")
         let offer = Phone.system.buttons["Not Now"]
-        XCTAssertFalse(offer.waitForExistence(timeout: 3) || phone.app.buttons["Not Now"].exists, "iOS offers to save the key as a password")
+        XCTAssertFalse(Phone.mayCome(offer) || phone.app.buttons["Not Now"].exists, "iOS offers to save the key as a password")
         phone.shoot("key-given")
         line.tap()
         phone.see(phone.page(saying: "or until this thread is archived"), "until when it's kept")

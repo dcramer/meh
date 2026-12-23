@@ -1,6 +1,8 @@
 import XCTest
 
-private let patience: TimeInterval = 30
+let patience: TimeInterval = 30
+private let foretold: TimeInterval = 5
+private let betweenLooks: TimeInterval = 0.3
 
 @MainActor
 class PhoneTests: XCTestCase {
@@ -22,6 +24,7 @@ final class Phone {
     let app = XCUIApplication()
     let invitation: String
     private let shots: URL?
+    private let drafts: URL
     private static var taken = 0
 
     init(paired: Bool, look: String? = nil, mock: String? = nil, home: String? = nil, owner: String? = nil, types: Bool = true, says: String? = nil, sees first: String = "Jump to anything") {
@@ -32,6 +35,7 @@ final class Phone {
         if invitation.isEmpty { XCTFail("./dev ios uitest sets MEH_INVITATIONS, MEH_HOMES and MEH_SHOTS") }
         let homes = URL(fileURLWithPath: said["MEH_HOMES"] ?? NSTemporaryDirectory())
         let home = homes.appendingPathComponent(home ?? (paired && mock == nil ? "paired" : UUID().uuidString))
+        drafts = home.appendingPathComponent("drafts")
         app.launchArguments = ["-MehHome", home.path]
         if types { app.launchArguments += ["-composes", "typing"] }
         if let says { app.launchArguments += ["-MehSays", says] }
@@ -88,7 +92,7 @@ final class Phone {
         let by = Date(timeIntervalSinceNow: patience)
         while Date() < by {
             if let its = all.allElementsBoundByIndex.first(where: \.isHittable) { return its }
-            Thread.sleep(forTimeInterval: 0.3)
+            Thread.sleep(forTimeInterval: betweenLooks)
         }
         let seen = all.allElementsBoundByIndex.map(\.debugDescription).joined(separator: "\n")
         shoot("no-\(name)")
@@ -137,14 +141,40 @@ final class Phone {
         return element
     }
 
-    private func still(_ element: XCUIElement) -> XCUIElement {
+    static func mayCome(_ element: XCUIElement) -> Bool { element.waitForExistence(timeout: foretold) }
+
+    static func never(_ what: String, file: StaticString = #filePath, line: UInt = #line, when isSo: () -> Bool) {
+        let by = Date(timeIntervalSinceNow: foretold)
+        repeat {
+            if isSo() { return XCTFail(what, file: file, line: line) }
+            Thread.sleep(forTimeInterval: betweenLooks)
+        } while Date() < by
+    }
+
+    static func stands<Look: Equatable>(_ what: String, file: StaticString = #filePath, line: UInt = #line, _ look: () -> Look) {
         let by = Date(timeIntervalSinceNow: patience)
-        var before = CGRect.null
-        while element.frame != before, Date() < by {
-            before = element.frame
-            Thread.sleep(forTimeInterval: 0.5)
-        }
+        var (before, now) = (look(), look())
+        repeat {
+            Thread.sleep(forTimeInterval: betweenLooks)
+            (before, now) = (now, look())
+            if before == now { return }
+        } while Date() < by
+        XCTFail("\(what) never stood still. Last: \(now)", file: file, line: line)
+    }
+
+    @discardableResult
+    func rests(_ element: XCUIElement, _ what: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        see(element, what, file: file, line: line)
+        Self.stands(what, file: file, line: line) { element.frame }
         return element
+    }
+
+    func allRests(file: StaticString = #filePath, line: UInt = #line) {
+        Self.stands("the screen", file: file, line: line) { app.buttons.allElementsBoundByIndex.map(\.frame) }
+    }
+
+    func pictureRests(_ element: XCUIElement, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
+        Self.stands(what, file: file, line: line) { element.screenshot().pngRepresentation }
     }
 
     func openThread(_ title: String) {
@@ -182,12 +212,23 @@ final class Phone {
 
     func clear() {
         let message = named("Message")
-        let count = (message.value as? String ?? "").count
-        message.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: count))
-        letItSave()
+        let before = message.value as? String ?? ""
+        message.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: before.count))
+        Self.comes("the draft was never emptied") { !kept.contains(before) }
     }
 
-    func letItSave() { sleep(1) }
+    private var kept: [String] {
+        let all = (try? FileManager.default.contentsOfDirectory(at: drafts, includingPropertiesForKeys: nil)) ?? []
+        return all.compactMap { file in
+            guard file.pathExtension == "json", let data = try? Data(contentsOf: file) else { return nil }
+            let draft = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            return draft?["text"] as? String
+        }.filter { !$0.isEmpty }
+    }
+
+    func keeps(_ draft: String, file: StaticString = #filePath, line: UInt = #line) {
+        Self.comes("“\(draft)” was never saved", file: file, line: line) { kept.contains(draft) }
+    }
 
     func dragTheConversationDown() {
         let page = see(named("Conversation"), "the conversation")
@@ -199,7 +240,7 @@ final class Phone {
     func openPage(_ words: String = "browser") -> XCUIElement {
         start(words)
         let card = NSPredicate(format: "label BEGINSWITH 'Sign in, Live'")
-        still(shown(app.webViews.buttons.matching(card).firstMatch, "the card of the page")).tap()
+        rests(shown(app.webViews.buttons.matching(card).firstMatch, "the card of the page"), "the card of the page").tap()
         see(named("Add a picture to your message"), "that its picture is there")
         return named("Screen")
     }

@@ -14,10 +14,11 @@ id: phone-tests-wait-in-one-way
 language: swift
 severity: error
 message: >-
-  How long until something counts as never is decided in Phone.swift. Use phone.see, shown, gone or says, and Phone.comes
-  for anything else.
+  A set time is too short on a busy Mac and too long on any other. Phone.swift decides how long until something counts as
+  never. For what should come use see, shown, gone, says, keeps, or Phone.comes for anything else. For what still moves
+  use rests, allRests or pictureRests. For what may come use Phone.mayCome, and for what mustn't Phone.never.
 files: ['ios/UITests/**/*.swift']
 ignores: ['ios/UITests/Phone.swift']
 rule:
   kind: call_expression
-  regex: '^XCTNSPredicateExpectation\('
+  regex: '^(XCTNSPredicateExpectation|XCTWaiter|u?sleep|Thread\.sleep|Task\.sleep)\b|\.waitForExistence\([^()]*\)$|\.waitForNonExistence\([^()]*\)$'

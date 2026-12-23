@@ -30,7 +30,7 @@ final class NotificationTests: PhoneTests {
         phone.see(phone.page(saying: "adds now"), "the answer was taken")
         goHome(from: phone)
         openNotificationCenter()
-        XCTAssertFalse(notification(asks).waitForExistence(timeout: 3), "what was answered isn't in Notification Center")
+        XCTAssertFalse(Phone.mayCome(notification(asks)), "what was answered isn't in Notification Center")
     }
 
     func testAChoiceOnOneAnswersTheQuestion() throws {
@@ -119,7 +119,7 @@ final class NotificationTests: PhoneTests {
 
     private func letItNotify() {
         let allow = home.buttons["Allow"]
-        if allow.waitForExistence(timeout: 5) { allow.tap() }
+        if Phone.mayCome(allow) { allow.tap() }
     }
 
     private func startOneThatAsks(_ words: String, on given: Phone? = nil) -> Phone {
