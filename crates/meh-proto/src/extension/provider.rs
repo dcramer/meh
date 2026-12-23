@@ -222,6 +222,8 @@ impl TryFrom<SaidLimits> for Limits {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "Said")]
 pub struct Provider {
+    pub name: Option<String>,
+    pub icon: Option<String>,
     pub apis: BTreeMap<Api, Place>,
     pub models: Place,
     pub check: Place,
@@ -234,6 +236,10 @@ pub struct Provider {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Said {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    icon: Option<String>,
     apis: BTreeMap<Api, Place>,
     models: Place,
     check: Place,
@@ -252,6 +258,8 @@ impl TryFrom<Said> for Provider {
 
     fn try_from(said: Said) -> Result<Self, String> {
         let Said {
+            name,
+            icon,
             apis,
             models,
             check,
@@ -260,6 +268,10 @@ impl TryFrom<Said> for Provider {
             limits,
             session,
         } = said;
+        let is_blank = |its: &Option<String>| its.as_ref().is_some_and(|its| its.trim().is_empty());
+        if is_blank(&name) || is_blank(&icon) {
+            return Err("provider: its name and icon can be left out, but not empty".to_owned());
+        }
         if apis.is_empty() {
             return Err("provider: apis says where its models are, at least one".to_owned());
         }
@@ -279,6 +291,8 @@ impl TryFrom<Said> for Provider {
             return Err(format!("provider: a session can't be sent as {name}"));
         }
         Ok(Self {
+            name,
+            icon,
             apis,
             models,
             check,
@@ -297,6 +311,10 @@ impl Provider {
         let others = [Some(&self.models), Some(&self.check), credit, limits];
         let all = self.apis.values().chain(others.into_iter().flatten());
         all.map(Place::host).collect()
+    }
+
+    pub fn is_called_its_own(&self) -> bool {
+        self.name.is_some() || self.icon.is_some()
     }
 
     pub fn is_a_plan(&self) -> bool {

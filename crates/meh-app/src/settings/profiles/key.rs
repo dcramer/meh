@@ -10,17 +10,23 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{
-    provider_keys::{self, KeysAgent, how_many_on, turning_agent, turning_provider_on},
+    provider_keys::{
+        self, KeysAgent, ProviderOff, how_many_on, turning_agent, turning_provider_on,
+    },
     words,
 };
 use meh_link::{
     api::{
         Hidden,
         profiles::{AddProfile, ProfileSource},
+        settings::Change,
     },
     shared::Profile,
 };
-use meh_proto::id::{KeyId, ProfileId};
+use meh_proto::{
+    id::{KeyId, ProfileId},
+    profile::Harness,
+};
 
 impl Shell {
     pub(super) fn key_logo(&self, profile: &Profile, cx: &App) -> Svg {
@@ -84,9 +90,14 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let index = &self.hub.read(cx).index;
-        if let Some((why, change)) = turning_provider_on(&index.state, key) {
-            let add_back = ui::button("add-back", "Add back", Weight::Plain, cx)
-                .on_click(cx.listener(move |shell, _, _, cx| shell.change(change.clone(), cx)));
+        if let Some(off) = turning_provider_on(&index.state, key) {
+            let ProviderOff { why, change, agent } = off;
+            let add_back = ui::button("add-back", "Add back", Weight::Plain, cx).on_click(
+                cx.listener(move |shell, _, window, cx| match agent {
+                    Some(agent) => shell.ask_to_add_back(agent, vec![change.clone()], window, cx),
+                    None => shell.change(change.clone(), cx),
+                }),
+            );
             let row = Row::new(why).lead(needs_you(cx));
             return Some(group([row.control(add_back).render(cx)]));
         }
@@ -112,6 +123,22 @@ impl Shell {
         Some(section("Credit", [row.render(cx)]))
     }
 
+    fn ask_to_add_back(
+        &mut self,
+        agent: Harness,
+        changes: Vec<Change>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (asks, what) = provider_keys::asks_to_turn_on(agent);
+        let turns = then(move |shell: &mut Self, _, cx| {
+            for change in changes.clone() {
+                shell.change(change, cx);
+            }
+        });
+        self.confirm(asks, what, "Add back", turns, window, cx);
+    }
+
     fn agent_row(&self, key: KeyId, its: KeysAgent, cx: &mut Context<Self>) -> Stateful<Div> {
         let (agent, on) = (its.agent, its.is_on);
         let id = SharedString::from(format!("may-use-{}", agent.slug()));
@@ -121,13 +148,7 @@ impl Shell {
                 let state = &shell.hub.read(cx).index.state;
                 let changes = turning_agent(state, key, &its, !on);
                 if its.is_turned_off {
-                    let (asks, what) = provider_keys::asks_to_turn_on(agent);
-                    let turns = then(move |shell: &mut Shell, _, cx| {
-                        for change in changes.clone() {
-                            shell.change(change, cx);
-                        }
-                    });
-                    return shell.confirm(asks, what, "Add back", turns, window, cx);
+                    return shell.ask_to_add_back(agent, changes, window, cx);
                 }
                 let asks = provider_keys::asks_to_turn_off(state, key, agent);
                 for change in changes {

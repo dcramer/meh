@@ -90,13 +90,16 @@ fn job(key: KeyId) -> Key {
 }
 
 fn provider_of(settings: &Settings, id: &str) -> Result<(Provider, String)> {
-    let name = settings.extension_name(id);
+    let name = settings.provider_name(id);
     let kept = settings.extensions.get(id);
     let provider = kept.and_then(Kept::provider);
     let provider = provider.ok_or_else(|| refused(format!("{name} has no models")))?;
     match settings.has_on(id) {
         true => Ok((provider, name)),
-        false => Err(refused(format!("{name} was removed"))),
+        false => {
+            let its = settings.extension_name(id);
+            Err(refused(format!("{its} was removed")))
+        }
     }
 }
 
@@ -251,7 +254,7 @@ fn is_there(step: &mut Step, asked: Asked, extension: &str, secret: &Secret) -> 
         .filter(|agent| asked.agents.is_empty() || asked.agents.contains(agent))
         .collect();
     let Some(first) = agents.first() else {
-        let name = settings.extension_name(extension);
+        let name = settings.provider_name(extension);
         return Err(refused(format!("no agent can use {name} yet")));
     };
     let key = KeyId::made_at(step.now_ms());

@@ -118,7 +118,7 @@ fn at_its_provider(state: &State, profile: &Profile) -> Option<ProviderSpec> {
         let apis: BTreeMap<_, _> = its.map(|(api, at)| (*api, at.over_https())).collect();
         return Some(ProviderSpec {
             id: id.to_owned(),
-            name: state.extension_name(id),
+            name: state.provider_name(id),
             api: apis.values().next()?.clone(),
             models: key.map(|key| key.models.clone()).unwrap_or_default(),
             apis,
@@ -130,7 +130,7 @@ fn at_its_provider(state: &State, profile: &Profile) -> Option<ProviderSpec> {
         return None;
     };
     Some(ProviderSpec {
-        name: state.extension_name(id),
+        name: state.provider_name(id),
         api: service.over_https(),
         models: key.map(|key| key.models.clone()).unwrap_or_default(),
         ..ProviderSpec::default()

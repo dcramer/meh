@@ -26,11 +26,26 @@ struct Runs {
     is_on_the_device: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Sells {
+    name: String,
+    hosts: Vec<String>,
+}
+
+impl Sells {
+    fn of(provider: Provider, extension: &str) -> Self {
+        Self {
+            hosts: provider.hosts().into_iter().map(str::to_owned).collect(),
+            name: provider.name.unwrap_or_else(|| extension.to_owned()),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Wants {
     brings: Vec<Gain>,
     agent: Option<Harness>,
-    keys_go_to: Vec<String>,
+    sells: Option<Sells>,
     scopes: Scopes,
     runs: Option<Runs>,
     account: Option<Account>,
@@ -46,7 +61,11 @@ impl From<&Extension> for Wants {
         Self {
             brings: brings.chain(agent.and_then(Gain::plan_of)).collect(),
             agent,
-            keys_go_to: it.is.provider.as_ref().map_or_else(Vec::new, hosts_of),
+            sells: it
+                .is
+                .provider
+                .clone()
+                .map(|its| Sells::of(its, &it.is.shown_as().name)),
             scopes: it.is.scopes.clone(),
             runs: it.program.as_ref().map(|program| Runs {
                 command: program.words(),
@@ -60,10 +79,6 @@ impl From<&Extension> for Wants {
     }
 }
 
-fn hosts_of(provider: &Provider) -> Vec<String> {
-    provider.hosts().into_iter().map(str::to_owned).collect()
-}
-
 impl Wants {
     pub fn of_an_offer(offer: &OfferedExtension) -> Option<Self> {
         let scopes = match &offer.scopes {
@@ -75,9 +90,12 @@ impl Wants {
             Value::Null => None,
             agent => Some(Agent::deserialize(agent).ok()?.harness(&offer.extension)?),
         };
-        let keys_go_to = match &offer.provider {
-            Value::Null => vec![],
-            provider => hosts_of(&Provider::deserialize(provider).ok()?),
+        let sells = match &offer.provider {
+            Value::Null => None,
+            provider => Some(Sells::of(
+                Provider::deserialize(provider).ok()?,
+                &offer.name,
+            )),
         };
         let brings = Gain::all(offer.brings.clone(), needs).into_iter();
         let brings = brings.chain(agent.and_then(Gain::plan_of)).collect();
@@ -99,7 +117,7 @@ impl Wants {
         scopes.map(|scopes| Self {
             brings,
             agent,
-            keys_go_to,
+            sells,
             scopes,
             runs,
             account,
@@ -119,7 +137,7 @@ enum Permission {
     RunsOnDevices,
     SignsIn(&'static str),
     UsesKeys,
-    SendsKeys(String),
+    SendsKeys { whose: String, host: String },
     SignIn(Account),
     Command(String, Command),
     SendsThreads(String),
@@ -137,7 +155,7 @@ impl Permission {
         let Wants {
             brings: _,
             agent,
-            keys_go_to,
+            sells,
             scopes,
             runs,
             account,
@@ -167,7 +185,14 @@ impl Permission {
             all.extend(own_plan.map(|its| Self::SignsIn(its.signs_in)));
             all.push(Self::UsesKeys);
         }
-        all.extend(keys_go_to.iter().cloned().map(Self::SendsKeys));
+        let to = |Sells { name, hosts }: &Sells| {
+            let to = |host: &String| Self::SendsKeys {
+                whose: name.clone(),
+                host: host.clone(),
+            };
+            hosts.iter().map(to).collect::<Vec<_>>()
+        };
+        all.extend(sells.iter().flat_map(to));
         all.extend(account.clone().map(Self::SignIn));
         all.extend(
             commands
@@ -202,7 +227,9 @@ impl From<&Permission> for Says {
             Permission::RunsOnDevices => Self::new("square-terminal", RUNS_A_PROGRAM),
             Permission::SignsIn(how) => Self::new("log-in", *how),
             Permission::UsesKeys => Self::new("key", "Use the keys you choose for it"),
-            Permission::SendsKeys(host) => Self::new("key", format!("Send your key to {host}")),
+            Permission::SendsKeys { whose, host } => {
+                Self::new("key", format!("Send your {whose} key to {host}"))
+            }
             Permission::Command(name, _) => {
                 Self::new("terminal", format!("Give your agents the {name} command"))
                     .which("It can do anything your sign-in can".to_owned())
@@ -411,7 +438,7 @@ mod tests {
         );
         let wants = |hosts| Wants {
             agent: None,
-            keys_go_to: vec![],
+            sells: None,
             brings: vec![],
             scopes: Scopes::default(),
             runs: None,
@@ -429,7 +456,7 @@ mod tests {
     fn said(scopes: &Scopes, runs: Option<Runs>) -> Vec<String> {
         all_of(&Wants {
             agent: None,
-            keys_go_to: vec![],
+            sells: None,
             brings: vec![],
             scopes: scopes.clone(),
             runs,
@@ -449,7 +476,7 @@ mod tests {
     fn where_your_threads_are_sent_is_a_row_of_its_own() {
         let wants = |sends_threads| Wants {
             agent: None,
-            keys_go_to: vec![],
+            sells: None,
             brings: vec![],
             scopes: Scopes::default(),
             runs: None,
@@ -469,7 +496,7 @@ mod tests {
         );
         let writes = Wants {
             agent: None,
-            keys_go_to: vec![],
+            sells: None,
             settings_writes: true,
             ..wants(false)
         };
@@ -494,7 +521,7 @@ mod tests {
     fn a_command_says_that_it_can_do_all_you_can_and_another_version_is_new() {
         let wants = |commands| Wants {
             agent: None,
-            keys_go_to: vec![],
+            sells: None,
             brings: vec![],
             scopes: Scopes::default(),
             runs: None,
@@ -544,7 +571,7 @@ mod tests {
         };
         let all = Permissions::of(Wants {
             agent: None,
-            keys_go_to: vec![],
+            sells: None,
             brings: Gain::all(brings, None),
             scopes,
             runs: runs("node server.mjs"),
@@ -565,7 +592,7 @@ mod tests {
         let rows = |agent: Harness| {
             let its = Permissions::of(Wants {
                 agent: Some(agent),
-                keys_go_to: vec![],
+                sells: None,
                 brings: Gain::plan_of(agent).into_iter().collect(),
                 scopes: Scopes::default(),
                 runs: None,
@@ -591,6 +618,7 @@ mod tests {
             let its = &manifest["extensions"]["tools.meh"];
             let offer = OfferedExtension {
                 extension: name.to_owned(),
+                name: its["name"].as_str().unwrap().to_owned(),
                 agent: its["agent"].clone(),
                 provider: its["provider"].clone(),
                 ..OfferedExtension::default()
@@ -606,8 +634,9 @@ mod tests {
         let program = "Run a program on your devices";
         let keys = "Use the keys you choose for it";
         assert_eq!(rows(&codex.may), [program, "Sign in to chatgpt.com", keys]);
-        assert_eq!(rows(&read("pi").may), [program, keys]);
-        let sends = "Send your key to openrouter.ai";
+        let radius = "Send your Radius key to radius.pi.dev";
+        assert_eq!(rows(&read("pi").may), [program, keys, radius]);
+        let sends = "Send your OpenRouter key to openrouter.ai";
         assert_eq!(rows(&read("openrouter").may), [sends]);
 
         let later = OfferedExtension {
@@ -644,7 +673,7 @@ mod tests {
     fn what_an_update_adds_or_changes_is_marked_in_both() {
         let it = |say: bool, command: &str, screens: bool| Wants {
             agent: None,
-            keys_go_to: vec![],
+            sells: None,
             brings: Gain::all(
                 Brings {
                     screens,

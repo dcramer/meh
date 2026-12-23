@@ -511,8 +511,15 @@ mod tests {
             (&json!("Pi"), &Value::Null)
         );
         let keys = ways_to_pay(&state)["keys"].take();
-        let keys = keys.as_array().unwrap().iter();
-        let whose: Vec<_> = keys.map(|key| key["name"].clone()).collect();
-        assert_eq!(whose, ["Anthropic", "OpenAI", "Gemini"]);
+        let keys = keys.as_array().unwrap();
+        let whose: Vec<_> = keys.iter().map(|key| key["name"].clone()).collect();
+        assert_eq!(whose, ["Anthropic", "OpenAI", "Gemini", "Radius"]);
+        let radius = keys.last().unwrap();
+        assert_eq!(
+            (&radius["id"], &radius["icon"]),
+            (&json!("pi"), &json!("radius"))
+        );
+        assert_eq!(radius["agents"][0]["name"], "Pi");
+        assert_eq!(radius["agents"].as_array().unwrap().len(), 1);
     }
 }

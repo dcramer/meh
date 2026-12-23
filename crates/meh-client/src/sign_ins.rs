@@ -57,7 +57,7 @@ fn whose_key(index: &Index, profile: ProfileId) -> Option<String> {
     let its = index.state.profiles.get(&profile)?;
     match &its.account {
         Account::ApiKey { .. } => Some(about(its.harness).key.as_ref()?.from.to_owned()),
-        account => Some(index.state.extension_name(account.provider()?)),
+        account => Some(index.state.provider_name(account.provider()?)),
     }
 }
 

@@ -161,15 +161,15 @@ async fn an_app_gets_the_drawing_of_every_agent_and_provider() {
     let state = &index.state;
     let shipped = state.extensions.iter();
     let shipped = shipped.filter(|(_, its)| its.is_an_agent() || its.provider().is_some());
-    let shipped: Vec<_> = shipped.map(|(id, _)| id).collect();
-    assert!(shipped.len() > 4);
-    for id in shipped {
-        let icon = state.extensions[id].icon().unwrap();
+    let icons = shipped.flat_map(|(_, its)| [its.icon(), its.provider_icon()]);
+    let icons: BTreeSet<_> = icons.map(Option::unwrap).collect();
+    assert!(icons.len() > 4 && icons.contains("radius"));
+    for icon in icons {
         let sum = index.drawings[&icon].clone();
         let png = remote.app.file(GetDrawing { sum: sum.clone() }).await;
         let png = png.unwrap();
         assert_eq!(png.mime, "image/png");
-        assert_eq!(sum_of(&png.bytes.0), sum, "{id}");
+        assert_eq!(sum_of(&png.bytes.0), sum, "{icon}");
     }
     let Err(ClientError::Refused { code, .. }) =
         remote.app.file(GetDrawing { sum: "abc".into() }).await

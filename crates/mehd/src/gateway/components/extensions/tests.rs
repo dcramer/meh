@@ -1021,7 +1021,7 @@ fn a_device_from_before_a_kind_of_api_keeps_an_agent_that_speaks_others_too() {
         assert!(pi.is_an_agent() && pi.is_known_to(knows) && state.has_on("pi"));
         assert!(state.has_on("openrouter"));
         let speaks_it = pi.manifest.contains("pi_messages");
-        (speaks_it, state.extensions.contains_key("radius"))
+        (speaks_it, pi.provider().is_some())
     };
     assert_eq!(hears(SINCE_PI_MESSAGES - 1), (false, false));
     assert_eq!(hears(API), (true, true));

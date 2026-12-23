@@ -1,13 +1,22 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "pi",
-  "description": "With a key for models from many makers",
+  "description": "With a key from Radius, OpenRouter and others",
   "homepage": "https://pi.dev/",
   "extensions": {
     "tools.meh": {
       "api": 9,
       "name": "Pi",
       "icon": "agent-pi",
+      "provider": {
+        "name": "Radius",
+        "icon": "radius",
+        "apis": {
+          "pi_messages": { "at": "https://radius.pi.dev/v1" }
+        },
+        "models": { "at": "https://radius.pi.dev/v1/config" },
+        "check": { "at": "https://radius.pi.dev/v1/context" }
+      },
       "agent": {
         "speaks": ["messages", "responses", "chat_completions", "pi_messages"],
         "protocol": 1,

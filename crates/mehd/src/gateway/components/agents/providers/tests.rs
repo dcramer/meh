@@ -744,7 +744,8 @@ async fn opencodes_models_are_read_with_the_apis_each_one_has() {
 #[tokio::test]
 async fn radius_models_are_read_as_pi_would_read_them() {
     let office = Office::new().await;
-    let (provider, _) = provider_of(&office.settings(), "radius").unwrap();
+    let (provider, name) = provider_of(&office.settings(), "pi").unwrap();
+    assert_eq!(name, "Radius");
     let one = |id: &str, name: &str, also: Value| {
         let mut its = json!({
             "id": id, "name": name, "lab": "Acme", "type": "chat", "enabled": true,

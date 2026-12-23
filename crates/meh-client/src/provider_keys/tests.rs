@@ -68,10 +68,11 @@ fn a_key_is_listed_once_and_can_always_be_turned_on_again() {
     assert_eq!(providers(&gone), []);
     let still = agents_on(&gone, key);
     assert_eq!(still, [Harness::ClaudeCode, Harness::Codex]);
-    let (why, change) = turning_provider_on(&gone, key).unwrap();
+    let ProviderOff { why, change, agent } = turning_provider_on(&gone, key).unwrap();
+    assert_eq!(agent, None);
     assert_eq!(why, "Acme was removed");
     change.apply(&mut gone, 0).unwrap();
-    assert_eq!(turning_provider_on(&gone, key), None);
+    assert!(turning_provider_on(&gone, key).is_none());
     assert_eq!(ids(&gone).len(), 1);
 }
 
@@ -99,6 +100,32 @@ fn a_provider_says_which_agents_can_use_it_and_if_you_have_one() {
     assert!(its.has_one_already);
     state.remove_profile(id);
     assert!(!providers(&state)[0].has_one_already);
+}
+
+#[test]
+fn a_provider_that_an_agent_brings_goes_by_its_own_name() {
+    let mut state = State::default();
+    let kept = Kept::without_files(&meh_bundle::package("pi"));
+    state.extensions.insert("pi".to_owned(), kept);
+    let pi = Harness::added("pi").unwrap();
+    let its = &providers(&state)[0];
+    assert_eq!((&*its.name, &*its.icon), ("Radius", "radius"));
+    assert_eq!(its.agents, [pi]);
+    let (id, key) = (ProfileId::made_at(1), KeyId::made_at(1));
+    let profile = Profile {
+        name: "Radius".into(),
+        harness: pi,
+        account: Account::at_provider("pi", key, "sk-radius-4f2a"),
+        group: None,
+    };
+    let pays = words::pays_with(&state, &profile);
+    assert_eq!(pays, "Radius, key ending in 4f2a");
+    state.add_key(key, vec![(id, profile)]).unwrap();
+    assert_eq!(with_extension(&state, "pi").len(), 1);
+    state.extensions_off.insert("pi".to_owned());
+    let off = turning_provider_on(&state, key).unwrap();
+    assert_eq!((&*off.why, off.agent), ("Pi was removed", Some(pi)));
+    assert_eq!(providers(&state), []);
 }
 
 #[test]

@@ -1,30 +1,23 @@
 use meh_proto::extension::{CODE, Kept, Package};
 use std::collections::BTreeMap;
 
+const ITS_ICON: &str = "icon.svg";
+
 struct Folder {
     name: &'static str,
     manifest: &'static str,
-    drawing: Option<&'static str>,
+    drawings: &'static [(&'static str, &'static str)],
     files: &'static [(&'static str, &'static str)],
 }
 
 macro_rules! folders {
-    ($($name:literal $(with $drawing:literal)? [$($file:literal),*]),+ $(,)?) => {
+    ($($name:literal $(with $($drawing:literal)+)? [$($file:literal),*]),+ $(,)?) => {
         &[$(Folder {
             name: $name,
             manifest: from!($name, "plugin.json"),
-            drawing: if_any!($(from!($name, $drawing))?),
+            drawings: &[$($(($drawing, from!($name, $drawing))),+)?],
             files: &[$(($file, from!($name, $file))),*],
         }),+]
-    };
-}
-
-macro_rules! if_any {
-    () => {
-        None
-    };
-    ($its:expr) => {
-        Some($its)
     };
 }
 
@@ -48,8 +41,7 @@ const ALL: &[Folder] = folders![
     "ios-simulator" ["mcp.json", "server.mjs"],
     "opencode-go" with "icon.svg" [],
     "openrouter" with "icon.svg" [],
-    "pi" with "icon.svg" ["adapter.mjs", "asked.mjs", "inside.mjs", "lines.mjs", "probe.mjs", "session.mjs", "settings.mjs", "steps.mjs"],
-    "radius" with "icon.svg" [],
+    "pi" with "icon.svg" "radius.svg" ["adapter.mjs", "asked.mjs", "inside.mjs", "lines.mjs", "probe.mjs", "session.mjs", "settings.mjs", "steps.mjs"],
     "sentry" with "icon.svg" ["mcp.json", "tools.meh/main.ts"],
     "vercel" with "icon.svg" [],
 ];
@@ -74,9 +66,13 @@ pub fn package(name: &str) -> Package {
 }
 
 pub fn drawings() -> BTreeMap<String, &'static str> {
-    let drawn = ALL.iter().filter_map(|folder| {
+    let drawn = ALL.iter().flat_map(|folder| {
         let icon = Kept::without_files(&Package::new(folder.manifest, "")).icon();
-        Some((icon?, folder.drawing?))
+        let all = folder.drawings.iter();
+        all.filter_map(move |(file, svg)| match *file {
+            ITS_ICON => Some((icon.clone()?, *svg)),
+            other => Some((other.strip_suffix(".svg")?.to_owned(), *svg)),
+        })
     });
     drawn.collect()
 }
@@ -93,7 +89,6 @@ mod tests {
     use std::{fs, path::Path};
 
     const NOT_PACKED: &str = "test";
-    const DRAWING: &str = "icon.svg";
 
     fn files_in(folder: &Path, within: &str) -> Vec<String> {
         let all = fs::read_dir(folder.join(within)).unwrap();
@@ -121,8 +116,8 @@ mod tests {
         });
         let packed = ALL.iter().map(|its| {
             let files = its.files.iter().map(|(at, _)| (*at).to_owned());
-            let drawing = its.drawing.map(|_| DRAWING.to_owned());
-            let files = files.chain(drawing).chain([MANIFEST.to_owned()]);
+            let drawings = its.drawings.iter().map(|(file, _)| (*file).to_owned());
+            let files = files.chain(drawings).chain([MANIFEST.to_owned()]);
             let mut files: Vec<_> = files.collect();
             files.sort();
             (its.name.to_owned(), files)
@@ -136,10 +131,17 @@ mod tests {
 
     #[test]
     fn a_drawing_goes_by_the_name_of_its_icon_and_isnt_a_file_of_the_package() {
-        let drawn = ALL.iter().filter(|its| its.drawing.is_some());
-        assert_eq!(drawings().len(), drawn.count(), "each has its own icon");
+        let drawings = drawings();
+        let drawn: usize = ALL.iter().map(|its| its.drawings.len()).sum();
+        assert_eq!(drawings.len(), drawn, "each has its own icon");
         for name in names() {
-            assert!(!package(name).files.contains_key(DRAWING), "{name}");
+            let package = package(name);
+            let is_drawing = |file: &String| file.ends_with(".svg");
+            assert!(!package.files.keys().any(is_drawing), "{name}");
+            let kept = Kept::without_files(&package);
+            if let Some(icon) = kept.provider().and_then(|_| kept.provider_icon()) {
+                assert!(drawings.contains_key(&icon), "{name}");
+            }
         }
     }
 

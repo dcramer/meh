@@ -4,14 +4,13 @@ use crate::gateway::shared::sign_ins::{BuiltIn, WithASecret};
 use meh_extensions::IN_THE_APP;
 use meh_proto::{extension::Kept, profile::Harness};
 
-const PUT_IN: [&str; 7] = [
+const PUT_IN: [&str; 6] = [
     "pi",
     "github",
     "sentry",
     "openrouter",
     "vercel",
     "opencode-go",
-    "radius",
 ];
 
 const SENTRYS: &str = "MEH_SENTRY_APP";
@@ -171,14 +170,18 @@ mod tests {
         let providers = all.iter().filter_map(|offer| {
             let provider = kept(offer).provider()?;
             offer.package.is_all_known().unwrap();
-            assert!(offer.package.files.is_empty() && offer.package.code.is_empty());
+            let runs_nothing = offer.package.files.is_empty() && offer.package.code.is_empty();
+            assert!(runs_nothing || kept(offer).is_an_agent());
             assert!(agents.iter().any(|agent| agent.may_use(&provider)));
-            Some(offer.id.clone())
+            Some([offer.id.clone(), kept(offer).provider_name()?])
         });
-        assert_eq!(
-            providers.collect::<Vec<_>>(),
-            ["openrouter", "vercel", "opencode-go", "radius"]
-        );
+        let named = [
+            ["pi", "Radius"],
+            ["openrouter", "OpenRouter"],
+            ["vercel", "Vercel AI Gateway"],
+            ["opencode-go", "OpenCode Go"],
+        ];
+        assert_eq!(providers.collect::<Vec<_>>(), named);
     }
 
     #[test]

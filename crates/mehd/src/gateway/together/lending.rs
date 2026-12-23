@@ -30,11 +30,15 @@ fn has_a_use_for(view: &View, worker: DeviceId) -> Lend {
         let its = index.state.extensions.get(extension);
         its.is_none_or(|its| its.can_be_known_to(links.knows_extensions))
     };
+    let knows_provider = |extension: &str| {
+        let its = index.state.extensions.get(extension);
+        its.is_none_or(|its| its.provider_known_to(links.knows_extensions).is_some())
+    };
     let profiles = index.state.profiles.iter();
     let profiles: Vec<_> = profiles
         .filter(|(id, _)| place::could_run(index, worker, **id))
         .filter(|(_, its)| !its.harness.is_added() || knows(its.harness.slug()))
-        .filter(|(_, its)| its.account.provider().is_none_or(knows))
+        .filter(|(_, its)| its.account.provider().is_none_or(knows_provider))
         .collect();
     let keys = profiles.iter();
     let keys = keys.filter_map(|(id, profile)| key_of(**id, profile));
@@ -237,7 +241,7 @@ mod tests {
     fn a_device_is_lent_the_keys_of_the_providers_it_can_know() {
         let bench = Bench::new();
         let gateway = &bench.gateway;
-        let providers = [("openrouter", "sk-or-one-4f2a"), ("radius", "sk-two-4f2a")];
+        let providers = [("openrouter", "sk-or-one-4f2a"), ("pi", "sk-two-4f2a")];
         for (at, (provider, secret)) in (1..).zip(providers) {
             let key = KeyId::made_at(at);
             let profile = Profile {
@@ -252,7 +256,7 @@ mod tests {
                 .unwrap();
             bench.is_given(&SecretId::Provider { key }, secret).unwrap();
         }
-        let kept = ["pi", "openrouter", "radius"].map(|name| {
+        let kept = ["pi", "openrouter"].map(|name| {
             let its = Kept::without_files(&meh_bundle::package(name));
             (name.to_owned(), its)
         });
@@ -273,7 +277,9 @@ mod tests {
             lent_to(SINCE_PI_MESSAGES - 1),
             BTreeSet::from([openrouter.clone()])
         );
-        assert_eq!(lent_to(API), BTreeSet::from([openrouter, radius]));
+        let both = BTreeSet::from([openrouter, radius]);
+        assert_eq!(lent_to(API), both);
+        assert_eq!(lent_to(API + 1), both, "a newer one knows it all");
     }
 
     #[test]

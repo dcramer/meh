@@ -103,6 +103,12 @@ impl State {
         its.unwrap_or_else(|| meh_proto::extension::name_of(id).to_owned())
     }
 
+    pub fn provider_name(&self, id: &str) -> String {
+        let its = self.extensions.get(id);
+        let its = its.and_then(|kept| kept.provider_name());
+        its.unwrap_or_else(|| self.extension_name(id))
+    }
+
     pub fn paid_with(&self, key: KeyId) -> impl Iterator<Item = (&ProfileId, &Profile)> {
         let all = self.profiles.iter();
         all.filter(move |(_, its)| its.account.provider_key() == Some(key))
@@ -218,7 +224,7 @@ impl State {
         let like = any.ok_or(CantSet::Gone("key"))?;
         let provider = like.account.provider().unwrap_or_default();
         if !self.may_use(agent, provider) {
-            let provider = self.extension_name(provider);
+            let provider = self.provider_name(provider);
             let why = format!("{} can't use {provider}", agent.name());
             return Err(CantSet::because(why));
         }

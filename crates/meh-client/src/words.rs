@@ -86,7 +86,7 @@ pub fn dollars(micros: u64) -> String {
 pub fn pays_with(state: &State, profile: &Profile) -> String {
     match &profile.account {
         Account::Provider { provider, ends, .. } => {
-            format!("{}, key ending in {ends}", state.extension_name(provider))
+            format!("{}, key ending in {ends}", state.provider_name(provider))
         }
         its => account(profile.harness, its),
     }

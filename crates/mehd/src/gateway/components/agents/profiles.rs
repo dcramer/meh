@@ -182,7 +182,7 @@ fn is_taken(state: &State, name: &str) -> bool {
 
 pub(super) fn name_for(state: &State, harness: Harness, account: &Account) -> String {
     let agent = match account.provider() {
-        Some(provider) => state.extension_name(provider),
+        Some(provider) => state.provider_name(provider),
         None => harness.short_name().to_owned(),
     };
     if !is_taken(state, &agent) {

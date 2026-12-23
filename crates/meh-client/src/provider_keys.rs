@@ -51,7 +51,7 @@ pub fn credit_says(state: &State, key: KeyId, left: &Shows<Option<CreditLeft>>) 
         return None;
     }
     let (_, its) = state.paid_with(key).next()?;
-    let provider = state.extension_name(its.account.provider()?);
+    let provider = state.provider_name(its.account.provider()?);
     let known = left.here().map(|its| **its);
     Some(match (known, left.is()) {
         (Some(Some(left)), _) => credit(left),
@@ -152,7 +152,8 @@ pub fn asks_to_turn_off(state: &State, key: KeyId, agent: Harness) -> String {
 
 pub fn asks_to_turn_on(agent: Harness) -> (String, String) {
     let name = agent.name();
-    let what = format!("{name} was removed. This adds it for your other profiles too.");
+    let what =
+        format!("{name} was removed. This adds it for your other profiles too, on every device.");
     (format!("Add {name} back?"), what)
 }
 
@@ -191,7 +192,7 @@ pub fn providers(state: &State) -> Vec<Provider> {
         let mut used = state.profiles.values();
         (!agents.is_empty()).then(|| Provider {
             id: id.clone(),
-            name: state.extension_name(id),
+            name: state.provider_name(id),
             icon: icon_of(its),
             agents,
             has_one_already: used.any(|its| its.account.provider() == Some(id)),
@@ -208,7 +209,7 @@ pub fn provider_icon(state: &State, id: &str) -> String {
 }
 
 fn icon_of(kept: &Kept) -> String {
-    kept.icon().unwrap_or_else(|| "key".to_owned())
+    kept.provider_icon().unwrap_or_else(|| "key".to_owned())
 }
 
 pub fn tells_credit(state: &State, key: KeyId) -> bool {
@@ -390,16 +391,22 @@ pub fn why_its_refused(index: &Index, key: KeyId) -> Option<String> {
     Some(sign_ins::not_signed_in(index, to))
 }
 
-pub fn turning_provider_on(state: &State, key: KeyId) -> Option<(String, Change)> {
+pub struct ProviderOff {
+    pub why: String,
+    pub change: Change,
+    pub agent: Option<Harness>,
+}
+
+pub fn turning_provider_on(state: &State, key: KeyId) -> Option<ProviderOff> {
     let (_, its) = state.paid_with(key).next()?;
     let extension = its.account.provider()?.to_owned();
-    let is_off = state.extensions.contains_key(&extension) && !state.has_on(&extension);
-    let why = format!("{} was removed", state.extension_name(&extension));
-    is_off.then_some((
-        why,
-        Change::TurnExtension {
+    let kept = state.extensions.get(&extension)?;
+    (!state.has_on(&extension)).then(|| ProviderOff {
+        why: format!("{} was removed", state.extension_name(&extension)),
+        agent: kept.agent(&extension),
+        change: Change::TurnExtension {
             extension,
             on: true,
         },
-    ))
+    })
 }

@@ -3,7 +3,7 @@ use crate::{
     profile::Harness,
 };
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use sha2::{Digest as _, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -52,6 +52,7 @@ const SINCE_PROGRAMS: u32 = 6;
 const SINCE_ADDED_AGENTS: u32 = 7;
 const SINCE_PLANS_OF_PROVIDERS: u32 = 8;
 pub const SINCE_PI_MESSAGES: u32 = 9;
+const SINCE_NAMED_PROVIDERS: u32 = 9;
 const OWN: &str = "own:";
 const LONGEST_NAME: usize = 40;
 const LARGEST_NOTE: usize = 1024;
@@ -456,6 +457,11 @@ impl Ours {
         if self.api < SINCE_PLANS_OF_PROVIDERS && has_a_plan {
             let what = "a provider with limits or a session";
             return Err(needs_api(what, SINCE_PLANS_OF_PROVIDERS));
+        }
+        let mut provider = self.provider.iter();
+        if self.api < SINCE_NAMED_PROVIDERS && provider.any(Provider::is_called_its_own) {
+            let what = "a provider with a name or an icon";
+            return Err(needs_api(what, SINCE_NAMED_PROVIDERS));
         }
         if let Some(newer) = self.kinds_of_api().map(Api::since).max()
             && self.api < newer
@@ -917,6 +923,12 @@ impl Kept {
         said.map(str::to_owned)
     }
 
+    fn its_provider_says(&self, what: &str) -> Option<String> {
+        let manifest: Value = serde_json::from_str(&self.manifest).ok()?;
+        let its = manifest["extensions"]["tools.meh"]["provider"][what].as_str()?;
+        (!its.trim().is_empty()).then(|| its.to_owned())
+    }
+
     pub fn name(&self) -> Option<String> {
         self.says("name")
     }
@@ -942,6 +954,21 @@ impl Kept {
 
     pub fn provider(&self) -> Option<Provider> {
         ours_in(&self.manifest).ok()?.provider
+    }
+
+    pub fn provider_known_to(&self, api: u32) -> Option<Provider> {
+        if self.is_known_to(api) {
+            return self.provider();
+        }
+        ours_in(&self.manifest_for(api)?).ok()?.provider
+    }
+
+    pub fn provider_name(&self) -> Option<String> {
+        self.its_provider_says("name").or_else(|| self.name())
+    }
+
+    pub fn provider_icon(&self) -> Option<String> {
+        self.its_provider_says("icon").or_else(|| self.icon())
     }
 
     pub fn is_an_agent(&self) -> bool {
@@ -1004,6 +1031,16 @@ impl Kept {
             }
             if let Some(apis) = ours.get_mut("provider").map(|its| &mut its["apis"]) {
                 apis.as_object_mut()?.remove(kind.as_str()?);
+            }
+        }
+        if let Some(provider) = ours.get_mut("provider").and_then(Value::as_object_mut) {
+            if api < SINCE_NAMED_PROVIDERS {
+                provider.remove("name");
+                provider.remove("icon");
+            }
+            let sells_nothing = provider["apis"].as_object().is_none_or(Map::is_empty);
+            if sells_nothing && ours.contains_key("agent") {
+                ours.remove("provider");
             }
         }
         ours.insert("api".to_owned(), api.into());
@@ -1626,6 +1663,45 @@ mod tests {
         };
         assert_eq!(spoken(&its), [Api::Messages, Api::PiMessages]);
         assert_eq!(spoken(&for_older), [Api::Messages]);
+
+        let both = json!({"api": SINCE_PI_MESSAGES, "name": "Acme", "icon": "acme", "agent": agent.clone(),
+            "provider": {"name": "Acme Cloud", "icon": "cloud", "apis": {"pi_messages": at}, "models": at, "check": at}});
+        let with_both = |ours: &Value| {
+            let manifest = json!({"name": "acme", "extensions": {"tools.meh": ours}});
+            let package = Package::new(manifest.to_string(), "");
+            assert_eq!(package.is_all_known(), Ok(()));
+            Kept::without_files(&package).with_files_of(&package)
+        };
+        let called = |its: &Kept| {
+            [
+                its.name(),
+                its.provider_name(),
+                its.icon(),
+                its.provider_icon(),
+            ]
+            .map(Option::unwrap)
+        };
+        let its = with_both(&both);
+        assert_eq!(called(&its), ["Acme", "Acme Cloud", "acme", "cloud"]);
+        assert!(its.provider_known_to(SINCE_PI_MESSAGES).is_some());
+        assert_eq!(its.provider_known_to(older), None);
+        assert_eq!(its.provider_known_to(API + 1), its.provider());
+        let mut later = both.clone();
+        later["api"] = json!(API + 1);
+        later["provider"]["thinks"] = json!(true);
+        let manifest = json!({"extensions": {"tools.meh": later}}).to_string();
+        let later = Kept::without_files(&Package::new(manifest, ""));
+        assert_eq!(later.provider(), None);
+        assert_eq!(called(&later), called(&its));
+        let for_older = its.as_known_to(older).unwrap();
+        assert!(for_older.is_an_agent() && for_older.provider().is_none());
+
+        let mut also_sells_others = both;
+        also_sells_others["provider"]["apis"]["messages"] = at.clone();
+        let its = with_both(&also_sells_others);
+        let for_older = its.as_known_to(older).unwrap();
+        assert_eq!(for_older.provider(), its.provider_known_to(older));
+        assert_eq!(called(&for_older), ["Acme", "Acme", "acme", "acme"]);
 
         let mut only_newer = agent;
         only_newer["speaks"] = json!(["pi_messages"]);
