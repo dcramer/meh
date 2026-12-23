@@ -3973,17 +3973,15 @@ async fn you_hear_of_failed_checks_once_the_agent_gives_up() {
     remote.idle_after(thread, 2).await;
     looked(&fix).await;
     assert_eq!(alerted(&mut news).await, still_fails);
-    for wakes in 3..=8 {
+    for wakes in 3..=10 {
         fail(&fix).await;
         remote.idle_after(thread, wakes).await;
         looked(&fix).await;
     }
-    fail(&fix).await;
-    let gave_up = alerted(&mut news).await;
-    assert!(
-        gave_up.starts_with("Checks failed: test.") && gave_up.ends_with("it waits for you."),
-        "told twice: {gave_up}"
-    );
+    let asks = worker.ask_user(thread, "Which?".into(), vec![], None);
+    asks.await.unwrap();
+    let next = alerted(&mut news).await;
+    assert!(next.contains("Which?"), "told twice: {next}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

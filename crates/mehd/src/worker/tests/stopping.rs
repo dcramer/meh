@@ -538,3 +538,24 @@ async fn an_agent_stays_off_over_a_restart_without_a_gateway() {
     assert!(bench.worker.agent_is_off(profile));
     assert_eq!(bench.fake.heard(), ["send one"]);
 }
+
+#[tokio::test]
+async fn turning_its_agent_off_drops_what_it_planned() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    let wake_ups = vec![WakeUp {
+        id: "w1".into(),
+        text: "Look at the checks".into(),
+        at_ms: Some(now_ms()),
+    }];
+    bench.fake.say(EventKind::WakeUps { wake_ups });
+    let summary = bench.finish().await;
+    assert_eq!((summary.wake_ups.len(), bench.agents_left()), (1, 1));
+    bench.worker.agents_are_off([summary.profile].into());
+    bench.is_settled().await;
+    let held = bench.worker.local(thread).unwrap().hold.why();
+    assert_eq!(held, Some(WaitsForYou::AgentOff));
+    let summary = bench.worker.summary(thread).unwrap();
+    assert_eq!((summary.wake_ups, bench.agents_left()), (vec![], 0));
+}

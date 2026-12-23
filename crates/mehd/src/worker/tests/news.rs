@@ -86,13 +86,15 @@ async fn news_for_an_agent_that_was_cut_off_outlasts_archiving() {
 }
 
 #[tokio::test]
-async fn a_subthread_woken_without_turns_left_needs_the_person() {
+async fn a_subthread_woken_while_it_waits_for_the_person_needs_them() {
     let mut bench = Bench::new();
     let parent = bench.idle_thread().await;
     let child = bench.child(parent).await;
     bench.started().await;
-    bench.use_up_turns_without_a_person(child).await;
     bench.finish().await;
+    bench
+        .was_held_by_an_older_mehd(child, WaitsForYou::OutOfTurns)
+        .await;
     let told = || {
         let log = bench.worker.after(parent, 0, 1000).unwrap();
         let news = log.into_iter().filter_map(|event| match event.kind {
@@ -555,13 +557,15 @@ async fn news_an_agent_refused_isnt_heard_because_more_happened_while_it_couldnt
 }
 
 #[tokio::test]
-async fn a_subthread_without_turns_left_needs_the_person_only_once() {
+async fn a_subthread_that_waits_for_the_person_needs_them_only_once() {
     let mut bench = Bench::new();
     let parent = bench.idle_thread().await;
     let child = bench.child(parent).await;
     bench.started().await;
-    bench.use_up_turns_without_a_person(child).await;
     bench.finish().await;
+    bench
+        .was_held_by_an_older_mehd(child, WaitsForYou::OutOfTurns)
+        .await;
     for _ in 0..3 {
         let woken = bench.worker.wake(child, "The checks failed.".into());
         woken.await.unwrap();

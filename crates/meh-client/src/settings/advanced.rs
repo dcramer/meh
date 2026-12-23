@@ -11,7 +11,6 @@ use meh_link::{
 const FINISHED_DAYS: [u32; 3] = [1, 3, 7];
 const UNUSED_DAYS: [u32; 3] = [7, 30, 90];
 const ARCHIVED_DAYS: [u32; 4] = [7, 30, 90, 365];
-const TURNS_ALONE: [u32; 4] = [3, 8, 16, 32];
 const SUBTHREADS: [u32; 5] = [2, 4, 6, 12, 24];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -87,7 +86,7 @@ fn said(limit: Limit) -> String {
         Limit::FinishedDays(Some(days))
         | Limit::UnusedDays(Some(days))
         | Limit::ArchivedDays(Some(days)) => words::count(u64::from(days), "day"),
-        Limit::TurnsAlone(most) | Limit::Subthreads(most) => most.to_string(),
+        Limit::Subthreads(most) | Limit::FromAnOlderApp(most) => most.to_string(),
     }
 }
 
@@ -242,19 +241,9 @@ pub fn storage(now: &Advanced) -> [Row; 6] {
     ]
 }
 
-pub fn agents(now: &Advanced) -> [Row; 3] {
-    let turns = among(&TURNS_ALONE, Some(now.turns_alone)).into_iter();
+pub fn agents(now: &Advanced) -> [Row; 2] {
     let subthreads = among(&SUBTHREADS, Some(now.subthreads)).into_iter();
     [
-        Row::among(
-            [
-                "turns-alone",
-                "Turns without you",
-                "How many a thread takes in a row before it waits for you.",
-            ],
-            Limit::TurnsAlone(now.turns_alone),
-            turns.map(Limit::TurnsAlone),
-        ),
         Row::among(
             [
                 "subthreads",
@@ -324,7 +313,6 @@ mod tests {
             "30 days",
             "No limit",
             "200 MB",
-            "8",
             "6",
             "10 GB",
         ];
@@ -336,7 +324,7 @@ mod tests {
             ..Advanced::USUAL
         };
         let numbers = ["2", "4", "6", "9", "12", "24"];
-        assert_eq!(choices(&agents(&own)[1]), numbers);
+        assert_eq!(choices(&agents(&own)[0]), numbers);
     }
 
     #[test]

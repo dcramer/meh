@@ -99,9 +99,10 @@ impl Slots {
         Slot(self.clone())
     }
 
-    pub fn lets_keep(&self) -> bool {
+    pub fn lets_keep(&self, gives_way: bool) -> bool {
         let room = self.0.borrow();
-        !room.is_closed && room.running <= room.most
+        let is_its = !gives_way || room.line.is_empty();
+        is_its && !room.is_closed && room.running <= room.most
     }
 
     pub fn has_come_to(&self, thread: ThreadId) -> bool {
@@ -241,12 +242,12 @@ mod tests {
         let first = slots.take().unwrap();
         let mut waits = Box::pin(slots.line_up(one).comes());
         let extra = slots.count();
-        assert!(!slots.lets_keep());
+        assert!(!slots.lets_keep(false));
         assert!(!slots.close());
         drop(first);
         assert!(now(&mut waits).is_none(), "the extra turn fills the limit");
         assert!(!slots.close());
-        assert!(slots.lets_keep());
+        assert!(slots.lets_keep(false));
         drop(extra);
         assert!(now(&mut waits).is_some());
     }

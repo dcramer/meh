@@ -11,7 +11,6 @@ const FINISHED_DAYS: RangeInclusive<u32> = 1..=365;
 const UNUSED_DAYS: RangeInclusive<u32> = 1..=3650;
 const ARCHIVED_DAYS: RangeInclusive<u32> = 1..=3650;
 const APP_CACHE: RangeInclusive<u64> = 100 * MB..=20 * GB;
-const TURNS_ALONE: RangeInclusive<u32> = 1..=100;
 const SUBTHREADS: RangeInclusive<u32> = 1..=50;
 const PARCEL: RangeInclusive<u64> = MB..=100 * GB;
 
@@ -34,7 +33,8 @@ pub struct Advanced {
     pub archived_days: Option<u32>,
     pub archived_bytes: Option<u64>,
     pub app_cache_bytes: u64,
-    pub turns_alone: u32,
+    #[serde(rename = "turns_alone", skip_deserializing)]
+    pub turns_for_an_older_mehd: u32,
     pub subthreads: u32,
     pub parcel_bytes: u64,
 }
@@ -55,9 +55,10 @@ pub enum Limit {
     ArchivedDays(Option<u32>),
     ArchivedBytes(Option<u64>),
     AppCacheBytes(u64),
-    TurnsAlone(u32),
     Subthreads(u32),
     ParcelBytes(u64),
+    #[serde(rename = "turns_alone")]
+    FromAnOlderApp(u32),
 }
 
 impl Advanced {
@@ -68,7 +69,7 @@ impl Advanced {
         archived_days: Some(30),
         archived_bytes: None,
         app_cache_bytes: 200 * MB,
-        turns_alone: 8,
+        turns_for_an_older_mehd: u32::MAX,
         subthreads: 6,
         parcel_bytes: 10 * GB,
     };
@@ -134,10 +135,6 @@ impl Advanced {
                 within(&APP_CACHE, &bytes, size)?;
                 self.app_cache_bytes = bytes;
             }
-            Limit::TurnsAlone(most) => {
-                within(&TURNS_ALONE, &most, number)?;
-                self.turns_alone = most;
-            }
             Limit::Subthreads(most) => {
                 within(&SUBTHREADS, &most, number)?;
                 self.subthreads = most;
@@ -145,6 +142,9 @@ impl Advanced {
             Limit::ParcelBytes(bytes) => {
                 within(&PARCEL, &bytes, size)?;
                 self.parcel_bytes = bytes;
+            }
+            Limit::FromAnOlderApp(_) => {
+                return Err("Threads have no limit on turns anymore. Update the app.".to_owned());
             }
         }
         Ok(())
@@ -189,11 +189,11 @@ impl Limit {
                 "took the limit off how big archived work can get".to_owned()
             }
             Self::AppCacheBytes(bytes) => format!("limited the app's cache to {}", words(bytes)),
-            Self::TurnsAlone(most) => format!("let threads take {most} turns without you"),
             Self::Subthreads(most) => format!("let a thread run {most} subthreads at once"),
             Self::ParcelBytes(bytes) => {
                 format!("let agents send {} to another device at once", words(bytes))
             }
+            Self::FromAnOlderApp(_) => "asked for a limit that this meh doesn't have".to_owned(),
         }
     }
 }
@@ -212,7 +212,22 @@ mod tests {
         let some = read(json!({ "worktrees": { "bytes": 5 }, "archived_days": 7 }));
         assert_eq!(some.temporary, TemporaryLimit::Bytes(5));
         assert_eq!(some.archived_stays_ms(), Some(7 * DAY_MS));
-        assert_eq!(some.turns_alone, 8);
+        let limited = read(json!({ "turns_alone": 32, "subthreads": 4 }));
+        assert_eq!(limited.subthreads, 4);
+        let turns = json!(limited)["turns_alone"].clone();
+        assert_eq!(turns, json!(u32::MAX), "an older mehd never gets there");
+    }
+
+    #[test]
+    fn an_older_app_hears_that_turns_have_no_limit() {
+        let limit = serde_json::from_value::<Limit>(json!({ "turns_alone": 16 })).unwrap();
+        let mut advanced = Advanced::default();
+        let why = advanced.set(limit).unwrap_err();
+        assert_eq!(
+            why,
+            "Threads have no limit on turns anymore. Update the app."
+        );
+        assert_eq!(advanced, Advanced::default());
     }
 
     #[test]
@@ -225,7 +240,6 @@ mod tests {
             Limit::ArchivedDays(Some(0)),
             Limit::ArchivedBytes(Some(MB)),
             Limit::AppCacheBytes(0),
-            Limit::TurnsAlone(0),
             Limit::Subthreads(0),
             Limit::ParcelBytes(u64::MAX),
         ];

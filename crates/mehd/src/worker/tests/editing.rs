@@ -424,3 +424,19 @@ async fn what_an_agent_heard_before_it_died_is_told_again_in_the_order_it_was_he
         "{heard}"
     );
 }
+
+#[tokio::test]
+async fn your_message_keeps_the_place_when_you_stop_editing_it_in_a_turn_nobody_asked_for() {
+    let mut bench = Bench::with_room_for(1).await;
+    let one = bench.works_with_one_held().await;
+    let two = bench.thread("another").await;
+    bench.line(|room| in_line(room, two)).await;
+    bench.worker.wake(one, "news".into()).await.unwrap();
+    bench.finish().await;
+    bench.started().await;
+    bench.leaves(one, 1).await;
+    assert_eq!(bench.worker.local(one).unwrap().wakes, 1);
+    bench.finish().await;
+    bench.started().await;
+    assert_eq!(bench.fake.heard().pop().unwrap(), "send two");
+}

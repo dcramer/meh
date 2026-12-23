@@ -33,7 +33,6 @@ impl Bench {
         match why {
             YouStoppedIt => self.worker.stop_turn(thread).await.unwrap(),
             AThreadStoppedIt => self.worker.stop_turn_for_a_thread(thread).await.unwrap(),
-            OutOfTurns => self.use_up_turns_without_a_person(thread).await,
             _ => {}
         }
         if matches!(why, YouStoppedIt | AThreadStoppedIt) {
@@ -47,14 +46,8 @@ impl Bench {
                 let archived = self.worker.archive(thread, Archived::ByHand);
                 archived.await.unwrap();
             }
-            Failed | CutOff | NoRoom => {
-                let sql = "UPDATE threads SET local = json_set(local, '$.waits_for_you', ?2)
-                           WHERE id = ?1";
-                let why = serde_json::to_value(why).unwrap();
-                let db = rusqlite::Connection::open(self.dir.join("threads.db")).unwrap();
-                let its = [thread.to_string(), why.as_str().unwrap().to_owned()];
-                assert_eq!(db.execute(sql, its).unwrap(), 1);
-                self.restart();
+            Failed | CutOff | NoRoom | OutOfTurns => {
+                self.was_held_by_an_older_mehd(thread, why).await;
             }
             _ => {}
         }
@@ -206,7 +199,7 @@ async fn stopping_ends_the_background_and_holds_what_was_about_to_start() {
 }
 
 #[tokio::test]
-async fn a_sender_hears_at_once_that_its_first_message_past_the_limit_waits() {
+async fn a_sender_hears_at_once_that_its_message_waits_for_the_person() {
     let mut bench = Bench::new();
     let thread = bench.out_of_turns().await;
     let content = vec![Block::text("two")];
@@ -337,9 +330,8 @@ impl Bench {
     async fn out_of_turns(&mut self) -> ThreadId {
         let thread = self.thread("one").await;
         self.started().await;
-        self.use_up_turns_without_a_person(thread).await;
         self.finish().await;
-        self.is_settled().await;
+        self.was_held_by_an_older_mehd(thread, OutOfTurns).await;
         thread
     }
 
@@ -362,7 +354,7 @@ impl Bench {
 }
 
 #[tokio::test]
-async fn what_an_agent_planned_begins_no_more_turns_than_a_thread_gets_without_you() {
+async fn an_agent_goes_on_by_what_it_planned_for_as_long_as_it_plans() {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;
     bench.started().await;
@@ -375,20 +367,19 @@ async fn what_an_agent_planned_begins_no_more_turns_than_a_thread_gets_without_y
     };
     bench.fake.say(plans());
     bench.finish().await;
-    for turn in 1..=MOST_WAKES {
+    for turn in 1..=20 {
         bench.is_settled().await;
         let held = bench.worker.local(thread).unwrap().hold.why();
         assert_eq!(held, None, "{turn}");
         bench.begins_by_itself().await;
+        assert_eq!(bench.worker.local(thread).unwrap().wakes, turn);
+        bench.fake.say(plans());
         bench.finish().await;
     }
     bench.is_settled().await;
     let summary = bench.worker.summary(thread).unwrap();
-    let held = bench.worker.local(thread).unwrap().hold.why();
-    assert_eq!(held, Some(OutOfTurns));
-    assert!(summary.unread_because.is_some());
-    assert_eq!((summary.wake_ups, bench.agents_left()), (vec![], 0));
-    assert_eq!(bench.how_often_it_heard("send"), 1);
+    assert_eq!((summary.waits_for_you, summary.wake_ups.len()), (None, 1));
+    assert_eq!(bench.agents_left(), 1);
 
     bench.say_as_a_person(thread, "two").await;
     bench.is_settled().await;
@@ -397,7 +388,7 @@ async fn what_an_agent_planned_begins_no_more_turns_than_a_thread_gets_without_y
 }
 
 #[tokio::test]
-async fn a_plan_with_no_time_counts_and_work_that_still_runs_is_never_cut_off_for_it() {
+async fn a_plan_with_no_time_counts_and_work_that_still_runs_doesnt() {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;
     bench.started().await;
@@ -408,26 +399,23 @@ async fn a_plan_with_no_time_counts_and_work_that_still_runs_is_never_cut_off_fo
             at_ms: None,
         }],
     };
-    let builds = |is_running: bool| EventKind::Background {
-        tasks: is_running
-            .then(|| BackgroundTask {
-                id: "b1".into(),
-                subject: "Build it".into(),
-                since_ms: None,
-                is_left: false,
-                helper: None,
-            })
-            .into_iter()
-            .collect(),
+    let builds = EventKind::Background {
+        tasks: vec![BackgroundTask {
+            id: "b1".into(),
+            subject: "Build it".into(),
+            since_ms: None,
+            is_left: false,
+            helper: None,
+        }],
     };
     bench.fake.say(plans);
     bench.finish().await;
-    for turn in 1..=MOST_WAKES {
+    for turn in 1..=3 {
         bench.is_settled().await;
         assert_eq!(bench.worker.local(thread).unwrap().wakes, turn - 1);
         bench.begins_by_itself().await;
-        if turn == MOST_WAKES {
-            bench.fake.say(builds(true));
+        if turn == 3 {
+            bench.fake.say(builds.clone());
         }
         bench.finish().await;
     }
@@ -435,15 +423,8 @@ async fn a_plan_with_no_time_counts_and_work_that_still_runs_is_never_cut_off_fo
     bench.finish().await;
     bench.is_settled().await;
     let local = bench.worker.local(thread).unwrap();
-    assert_eq!((local.wakes, local.hold.why()), (MOST_WAKES, None));
+    assert_eq!((local.wakes, local.hold.why()), (3, None));
     assert_eq!(bench.agents_left(), 1);
-
-    bench.fake.say(builds(false));
-    bench.is_settled().await;
-    let held = async || bench.worker.local(thread).unwrap().hold.why();
-    meh_testing::until(held, |held| *held == Some(OutOfTurns)).await;
-    bench.is_settled().await;
-    assert_eq!(bench.agents_left(), 0);
 }
 
 #[tokio::test]
@@ -508,9 +489,9 @@ async fn a_turn_a_stopped_thread_began_by_itself_gives_up_after_too_many_cut_off
 }
 
 #[tokio::test]
-async fn what_you_say_after_a_stop_goes_when_it_was_out_of_turns() {
+async fn what_you_say_after_a_stop_goes_when_it_was_held_before() {
     let mut bench = Bench::new();
-    let thread = bench.out_of_turns().await;
+    let thread = bench.stopped().await;
     bench.tell(thread, "from a thread").await;
     bench.is_settled().await;
     bench.fake.0.lock().unwrap().wont_stop = true;
@@ -541,28 +522,6 @@ async fn an_archived_thread_that_a_message_brings_back_says_when_it_waits() {
         assert_eq!(bench.times(thread, says_it_waits), 1, "{was_stopped}");
         assert_eq!(bench.how_often_it_heard("it came"), 0);
     }
-}
-
-#[tokio::test]
-async fn a_message_past_the_limit_doesnt_keep_the_last_turn_from_going_on() {
-    let mut bench = Bench::new();
-    let thread = bench.thread("one").await;
-    bench.started().await;
-    for _ in 1..MOST_WAKES {
-        bench.finish().await;
-        bench.tell(thread, "more").await;
-        bench.started().await;
-    }
-    bench.finish().await;
-    bench.fake.0.lock().unwrap().is_slow = true;
-    bench.tell(thread, "the last").await;
-    bench.is_settled().await;
-    bench.tell(thread, "past it").await;
-    bench.is_settled().await;
-    bench.fake.0.lock().unwrap().say = None;
-    bench.is_settled().await;
-    assert_eq!(bench.how_often_it_heard("the last"), 1);
-    assert_eq!(bench.how_often_it_heard("Carry on where you left off"), 1);
 }
 
 #[tokio::test]

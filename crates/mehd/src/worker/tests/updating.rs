@@ -152,8 +152,10 @@ async fn a_thread_that_waits_for_the_person_isnt_archived_by_another() {
     let mut bench = Bench::new();
     let out_of_turns = bench.thread("one").await;
     bench.started().await;
-    bench.use_up_turns_without_a_person(out_of_turns).await;
     bench.finish().await;
+    bench
+        .was_held_by_an_older_mehd(out_of_turns, WaitsForYou::OutOfTurns)
+        .await;
     bench.tell(out_of_turns, "one too many").await;
     bench.is_settled().await;
     let refused = bench.a_thread_archives(out_of_turns).await;

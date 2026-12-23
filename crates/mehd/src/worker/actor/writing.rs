@@ -266,7 +266,7 @@ impl Actor {
                 self.goes_now.clear();
                 let went_well = *end == TurnEnd::Finished;
                 self.native = None;
-                if !goes_on && !self.shared.slots.lets_keep() {
+                if !goes_on && !self.shared.slots.lets_keep(self.gives_way()) {
                     self.slot = None;
                 }
                 self.look_soon(false);
@@ -302,6 +302,11 @@ impl Actor {
             }
             Err(error) => self.report(&error),
         }
+    }
+
+    fn gives_way(&self) -> bool {
+        let is_yours = |item: &meh_thread::Item| item.starts && item.what.is_from_a_person();
+        self.local.wakes > 0 && !self.known_items().iter().any(is_yours)
     }
 
     pub(super) fn report(&self, error: &StoreError) {

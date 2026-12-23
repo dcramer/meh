@@ -74,7 +74,7 @@ const heard = new Map();
 const stopped = new Set();
 const unnamed = new Set();
 const left = new Map();
-const rounds = new Set();
+const rounds = new Map();
 const tells = new Set();
 let made = 0;
 let turns = 0;
@@ -167,7 +167,8 @@ async function turn(run, words, handover) {
       await say('The footer stays below the form now.');
       return end();
     }
-    if (/were waiting for/.test(words) && rounds.has(run)) {
+    if (/were waiting for/.test(words) && rounds.get(run)) {
+      rounds.set(run, rounds.get(run) - 1);
       await tool('wait', { for: 'time', minutes: 0.05 });
       await say("I'll look again soon.");
       return end();
@@ -293,7 +294,7 @@ async function turn(run, words, handover) {
       return end();
     }
     if (what === 'rounds') {
-      rounds.add(run);
+      rounds.set(run, 8);
       await tool('thread_start', { title: 'Check the docs', prompt: 'It tells the thread that asked' });
       await tool('wait', { for: 'time', minutes: 0.05 });
       await say("A subthread is on it. I'll look again soon.");
