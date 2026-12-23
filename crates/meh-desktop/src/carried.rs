@@ -11,6 +11,20 @@ pub struct Carried {
     pub build: Build,
 }
 
+impl Carried {
+    pub fn as_it_is_now(mut self) -> Option<Self> {
+        self.build.sum = sum_of(&self.path).ok()?;
+        self.build.size = self.path.metadata().ok()?.len();
+        Some(self)
+    }
+
+    pub async fn is_whole(&self) -> bool {
+        let there = self.clone();
+        let sum = meh_telemetry::blocking(move || sum_of(&there.path)).await;
+        matches!(sum, Ok(Ok(sum)) if sum == self.build.sum)
+    }
+}
+
 pub fn all() -> Vec<Carried> {
     let version = version();
     let paths = System::ALL.iter().filter_map(|system| find(system.mehd()));

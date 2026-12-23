@@ -3,7 +3,7 @@ use super::{
     confirm,
     out::Out,
     reach::{app_folder, not_set_up, way},
-    service::{is_already_up, owner, start_service, wait_for},
+    service::{is_already_up, owner, say_started, start_service, wait_for},
 };
 use crate::{
     config::{self, Config, JoinError, Role},
@@ -38,7 +38,7 @@ pub async fn run(what: Setup, out: Out) -> Result<()> {
             let listen = Listen::named(&listen).map_err(Problem::usage)?;
             config.become_gateway(&home, listen).map_err(taken)?;
             if config.role != was || !is_already_up(&home).await {
-                start_service(&home, out)?;
+                say_started(&start_service(&home)?, out);
             }
             show_gateway(&home, &config, code, out).await
         }
@@ -54,7 +54,10 @@ pub async fn run(what: Setup, out: Out) -> Result<()> {
                 return Err(no_code());
             }
             let address = match given {
-                Some((addresses, _)) => Some(the_one_that_answers(addresses).await?),
+                Some((addresses, _)) => {
+                    let finding = the_one_that_answers(addresses);
+                    Some(out.during("Looking for your gateway", finding).await?)
+                }
                 None => None,
             };
             if let Some(name) = script {
@@ -173,7 +176,7 @@ fn which_gateway() -> Problem {
 }
 
 async fn show_gateway(home: &Home, config: &Config, code: Option<Code>, out: Out) -> Result<()> {
-    let status = wait_for(home).await?;
+    let status = out.during("Starting your gateway", wait_for(home)).await?;
     let addresses = status["gateway"].as_array().into_iter().flatten();
     let addresses: Vec<_> = addresses.filter_map(Value::as_str).collect();
     if addresses.is_empty() {
@@ -234,10 +237,15 @@ async fn join_as_computer(
         }
         leave_to_join(home, &mut config, leave).await?;
     }
-    join(home, &mut config, &address, code.as_ref()).await?;
-    start_service(home, out)?;
+    let joining = join(home, &mut config, &address, code.as_ref());
+    match code {
+        Some(_) => out.during("Joining your gateway", joining).await?,
+        None => joining.await?,
+    }
+    let started = start_service(home)?;
     let gateway = config.belongs_to().unwrap_or_default();
-    out.say(format!("Joined {gateway} as {}", config.name));
+    out.done(format!("Joined {gateway} as {}", config.name));
+    say_started(&started, out);
     out.data(&json!({"gateway": gateway, "name": config.name, "device": config.device}));
     Ok(())
 }
@@ -249,10 +257,10 @@ async fn bring_back(home: &Home, config: &mut Config, at: String, out: Out) -> R
             paired.is_now_at(at);
         }
         config.save(home)?;
-        start_service(home, out)?;
+        say_started(&start_service(home)?, out);
     }
     let gateway = config.belongs_to().unwrap_or_default();
-    out.say(format!("{} still belongs to {gateway}", config.name));
+    out.done(format!("{} still belongs to {gateway}", config.name));
     out.data(&json!({"gateway": gateway, "name": config.name, "device": config.device}));
     Ok(())
 }

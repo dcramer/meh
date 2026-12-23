@@ -16,8 +16,8 @@ pub async fn start(out: Out) -> Result<()> {
     if Config::load(&home)?.belongs_to().is_none() {
         return Err(not_set_up());
     }
-    start_service(&home, out)?;
-    let status = wait_for(&home).await?;
+    say_started(&start_service(&home)?, out);
+    let status = out.during("Starting mehd", wait_for(&home)).await?;
     out.data(&json!({
         "running": true, "name": status["name"], "release": status["release"],
     }));
@@ -31,27 +31,30 @@ pub fn stop(out: Out) -> Result<()> {
     Ok(())
 }
 
-pub fn start_service(home: &Home, out: Out) -> Result<()> {
-    let user = std::env::var("USER").unwrap_or_else(|_| "you".to_owned());
+pub fn start_service(home: &Home) -> Result<service::Started> {
     home.forget_failure()?;
     let started = service::start(&service::program()?, home);
-    match started.map_err(|error| couldnt_start(&error.to_string()))? {
+    started.map_err(|error| couldnt_start(&error.to_string()))
+}
+
+pub fn say_started(started: &service::Started, out: Out) {
+    let user = std::env::var("USER").unwrap_or_else(|_| "you".to_owned());
+    match started {
         service::Started::Service => {
-            out.say(format!(
-                "Installed as a service for {user}, which starts by itself"
+            out.done(format!(
+                "Runs as a service for {user}, and starts by itself"
             ));
         }
         service::Started::UntilLogout { command } => {
-            out.say(format!("Installed as a service for {user}"));
+            out.done(format!("Runs as a service for {user}"));
             out.say(format!(
                 "It stops when you log out. To keep it running, run: {command}"
             ));
         }
         service::Started::ByItself => {
-            out.say("Started. This system has no systemd, so after a restart run: meh start");
+            out.done("Started. This system has no systemd, so after a restart run: meh start");
         }
     }
-    Ok(())
 }
 
 fn couldnt_start(why: &str) -> Problem {

@@ -119,11 +119,21 @@ async fn joining_again_brings_a_device_back_unless_it_was_removed() {
     };
     let pid = || std::fs::read_to_string(home.join("run/mehd.pid")).unwrap();
 
-    join("");
+    let code = place.done("meh setup code --json").json();
+    let line = format!("meh setup join '{}'", code["link"].as_str().unwrap());
+    let in_a_terminal = [on_worker[0], ("TERM", "xterm-256color")];
+    let said = place.type_in_a_terminal(&line, &in_a_terminal, "");
+    for step in [
+        " Joining your gateway\x1b[K\r\x1b[K",
+        "\x1b[32m✓\x1b[0m Joined atlas as ",
+    ] {
+        assert!(said.contains(step), "{said:?}");
+    }
     is_linked().await;
     let (first, running) = (device(), pid());
     let said = join("");
     assert!(said.contains("still belongs to atlas"), "{said}");
+    assert!(!said.contains(['\x1b', '✓']), "no terminal: {said:?}");
     assert_eq!(pid(), running, "one that's connected isn't interrupted");
 
     for more in ["", " --leave"] {
@@ -534,18 +544,18 @@ async fn only_a_person_at_a_terminal_is_asked() {
     let said = place.run("meh device remove robot");
     assert_eq!(said.code, 2);
     assert!(said.problem.contains("--yes"), "{}", said.problem);
-    let said = place.type_in_a_terminal("meh device remove robot", "n\n");
+    let said = place.type_in_a_terminal("meh device remove robot", &[], "n\n");
     assert!(
         said.contains("Remove robot? It's cut off right away. Continue? [y/N]"),
         "{said}"
     );
     assert!(said.contains("Nothing changed."), "{said}");
     assert!(is_let_in());
-    let said = place.type_in_a_terminal("meh device", "");
+    let said = place.type_in_a_terminal("meh device", &[], "");
     assert!(said.contains("atlas  online  0 running"), "{said}");
     let said = place.done("meh device").out;
     assert!(said.contains("atlas\tonline\t0 running"), "{said}");
-    let said = place.type_in_a_terminal("meh device remove robot", "y\n");
+    let said = place.type_in_a_terminal("meh device remove robot", &[], "y\n");
     assert!(said.contains("Removed robot."), "{said}");
     assert!(!is_let_in());
 }

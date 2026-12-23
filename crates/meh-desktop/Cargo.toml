@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 axum.workspace = true
+futures-core.workspace = true
 mdns-sd.workspace = true
 meh-client.workspace = true
 meh-link.workspace = true
@@ -20,6 +21,7 @@ tracing.workspace = true
 rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true

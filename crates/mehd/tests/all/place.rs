@@ -384,13 +384,16 @@ impl Place {
         meh_testing::until(async move || self.events(thread).await, is_there)
     }
 
-    pub fn type_in_a_terminal(&self, line: &str, answer: &str) -> String {
+    pub fn type_in_a_terminal(&self, line: &str, more: &[(&str, &str)], answer: &str) -> String {
         let words = shlex::split(line).unwrap();
         let mut command = CommandBuilder::new(self.folder.join("bin").join(&words[0]));
         command.args(&words[1..]);
         command.cwd(&self.folder);
         command.env_clear();
         for (name, value) in self.environment() {
+            command.env(name, value);
+        }
+        for (name, value) in more {
             command.env(name, value);
         }
         let terminal = native_pty_system().openpty(PtySize::default()).unwrap();

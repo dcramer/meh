@@ -26,27 +26,35 @@ main() {
     *":$bin:"*) ;;
     *) say "to type meh in a terminal, add $bin to your PATH" ;;
   esac
-  "$bin/meh" setup "$@" < /dev/null
+  "$bin/meh" setup "$@" < /dev/null || exit
+  [ -z "$shows" ] || [ "$1" != join ] || printf '\nBack to the app.\n'
 }
 
 place() {
   has=''
   [ ! -x "$own" ] || has=$("$own" --version 2> /dev/null | sed 's/.* //')
   mkdir -p "$bin" || fail "couldn't make $bin"
-  trap 'rm -f "$own.new"' EXIT
-  trap 'exit 1' INT TERM
-  say "getting mehd for $name on $shown from the app"
-  answer=$(curl -fsSk --pinnedpubkey "$PIN" -G --data-urlencode "has=$has" \
-    -w '%{http_code}' -o "$own.new" "$FROM/mehd-$system-$chip" 2> /dev/null) || answer="failed $answer"
-  case $answer in
-    204) return ;;
-    200) ;;
-    *404) fail "the app doesn't have a mehd for $name on $shown" ;;
-    *) fail "couldn't get mehd from the app. Leave the app on the page with this command, then run it again" ;;
-  esac
+  trap 'stop; rm -f "$own.new" "$own.about"' EXIT
+  trap 'exit 1' HUP INT TERM
+  what="meh for $name on $shown"
+  [ -n "$shows" ] || say "getting mehd for $name on $shown from the app"
+  packed=''
+  ! curl -V | grep -q libz || packed=--compressed
+  follow "$what" "$own.new" "$own.about" mehd-size -fsSk $packed --pinnedpubkey "$PIN" \
+    -G --data-urlencode "has=$has" "$FROM/mehd-$system-$chip" 2> /dev/null
+  came=$?
+  answer=$(sed -n 's/^HTTP[^ ]* \([0-9]*\).*/\1/p' "$own.about" 2> /dev/null | tail -n 1)
+  [ "$came$answer" != 0204 ] || return 0
+  if [ "$answer" = 404 ]; then
+    fail "the app doesn't have a mehd for $name on $shown"
+  elif [ "$came$answer" != 0200 ]; then
+    broke "$what"
+    fail "couldn't get mehd from the app. Leave the app on the page with this command, then run it again"
+  fi
   chmod 755 "$own.new"
   said=$("$own.new" --version 2>&1) || fail "mehd doesn't run here: $said"
   mv -f "$own.new" "$own"
+  got "Downloaded $what"
 }
 
 main "$@"; exit

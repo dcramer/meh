@@ -5,19 +5,34 @@ use std::{
     fmt::Display,
     io::{IsTerminal, Write},
     process::ExitCode,
+    time::Duration,
 };
 
 #[derive(Clone, Copy, Debug)]
 pub struct Out {
     pub json: bool,
     is_terminal: bool,
+    shows_steps: bool,
     is_meh: bool,
 }
+
+const TICK: &str = "\x1b[32m✓\x1b[0m";
+const TURNS: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+const TURN: Duration = Duration::from_millis(100);
 
 fn put(text: impl Display) {
     if writeln!(std::io::stdout(), "{text}").is_err() {
         end_because_the_reader_has_left();
     }
+}
+
+fn draw(text: impl Display) {
+    let mut out = std::io::stdout();
+    let _ = write!(out, "{text}").and_then(|()| out.flush());
+}
+
+fn draws(term: Option<&str>) -> bool {
+    !matches!(term, None | Some("" | "dumb" | "linux"))
 }
 
 fn end_because_the_reader_has_left() -> ! {
@@ -30,6 +45,7 @@ impl Out {
         Self {
             json,
             is_terminal,
+            shows_steps: is_terminal && !json && draws(std::env::var("TERM").ok().as_deref()),
             is_meh,
         }
     }
@@ -38,6 +54,31 @@ impl Out {
         if !self.json {
             put(text);
         }
+    }
+
+    pub fn done(&self, text: impl Display) {
+        match self.shows_steps {
+            true => put(format_args!("{TICK} {text}")),
+            false => self.say(text),
+        }
+    }
+
+    pub async fn during<T>(&self, step: &str, work: impl Future<Output = T>) -> T {
+        if !self.shows_steps {
+            return work.await;
+        }
+        let turns = async {
+            for turn in TURNS.iter().cycle() {
+                draw(format_args!("\r{turn} {step}\x1b[K"));
+                tokio::time::sleep(TURN).await;
+            }
+        };
+        let done = tokio::select! {
+            done = work => done,
+            () = turns => unreachable!("it turns until the work is done"),
+        };
+        draw("\r\x1b[K");
+        done
     }
 
     pub fn data(&self, data: &impl Serialize) {
