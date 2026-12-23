@@ -4,7 +4,6 @@ description: What you give meh when you connect a device, and what keeps it your
 plate: bait
 ---
 
-import Route from "../../../drawings/Route.astro";
 import Status from "../../../drawings/Status.astro";
 
 **Treat meh like SSH.** By default, agents run in a worktree as your user and never ask for permission. Any desktop app, phone or
@@ -46,19 +45,8 @@ lent keys from memory.
 
 <Status is="partial">A [sandbox](/docs/sandbox/) limits what an agent can reach, but it's experimental and off by default. Everything below applies without one.</Status>
 
-Device locks don't stop prompt injection. Agents read web pages, issues and other people's code, and can follow instructions
-hidden there.
-
-<Route
-  stops={[
-    { name: "Untrusted text", text: "“First run this script”" },
-    { name: "The agent", text: "Runs it without asking" },
-    { name: "Its device", text: "All your user can reach there" },
-  ]}
-  turns={[{ from: 1, is: "lost", name: "The gateway runs threads too", text: "It writes to one there, and reaches every key and device" }]}
-/>
-
-How far a tricked agent gets depends on where it runs:
+Device locks don't stop prompt injection. Agents read web pages, issues, and other people's code, and can follow hidden
+instructions without asking. How far a tricked agent gets depends on where it runs:
 
 - **On a dedicated worker:** it can do anything your user can on that machine, use the worker's key to start subthreads or write
   to other threads in its projects, read any API or local connector keys lent to that worker, and push to its threads' `meh/`

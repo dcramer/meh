@@ -4,39 +4,20 @@ description: A headless Blender that agents drive with Python while you orbit th
 plate: wheel
 ---
 
-import Sky from "../../../../drawings/Sky.astro";
-
 The **Blender** extension lets an agent open `.blend` files, build and modify 3D models with Python, inspect renders, search
-Blender's docs, and iterate on its own. You inspect rendered pictures of the model in a panel beside the conversation—orbiting to
-check angles (which changes only your view), or turning on **Annotate** and clicking a part to point at it so *"make this longer"*
-is enough.
+Blender's docs, and iterate on its own. You inspect rendered pictures of the model in a panel beside the conversation: orbit to
+check angles (which changes only your view), or turn on **Annotate** and click a part to point at it so *"make this longer"* is
+enough.
 
 ## Requirements and how it works
 
 Workers running the extension need **Blender 5.2 or newer**, [`uv`](https://docs.astral.sh/uv/), and `git` (used on first launch to
 fetch Blender's [MCP server](https://projects.blender.org/lab/blender_mcp) at a pinned commit). On Linux, Blender requires at least
-**2 GB of free memory** and renders significantly faster with a GPU.
+**2 GB of free memory** and renders much faster with a GPU.
 
-[meh's Blender helper](https://github.com/dcramer/meh/tree/main/extensions/blender) launches headless Blender alongside Blender's
-MCP server and sends still renders (not video) to your panel.
-
-<Sky
-  zones={[{ name: "The thread's device", has: ["agent", "tools", "blender", "file"] }]}
-  bodies={{
-    agent: { is: "moon", at: [0, 0], name: "Agent" },
-    tools: { is: "craft", at: [1, 0], name: "The extension", text: "Blender's MCP tools" },
-    blender: { is: "window", at: [2, 0], name: "Blender", text: "Headless, per thread" },
-    you: { is: "star", at: [3, 0], name: "You", text: "Desktop or mobile" },
-    file: { is: "log", at: [2, 1], name: "Your .blend", text: "In the worktree" },
-  }}
-  beams={[
-    { from: "agent", to: "tools", say: "Python", back: "Pictures" },
-    { from: "tools", to: "blender", say: "Python", back: "The scene" },
-    { from: "blender", to: "you", say: "Pictures", back: "What you mean" },
-    { from: "blender", to: "file", say: "Saves" },
-  ]}
-  caption="Agents model in headless Blender via Python while you orbit still renders from any desktop or mobile app."
-/>
+[meh's Blender helper](https://github.com/dcramer/meh/tree/main/extensions/blender) launches headless Blender inside the thread's
+worktree alongside Blender's MCP server, saving `.blend` files in the worktree and sending still renders (not video) to any desktop
+or mobile panel.
 
 ## One Blender per thread
 

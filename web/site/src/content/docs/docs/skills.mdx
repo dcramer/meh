@@ -4,8 +4,6 @@ description: Add a skill once, and every agent on every device can load it on de
 plate: reading
 ---
 
-import Sky from "../../../drawings/Sky.astro";
-
 A [skill](https://agentskills.io) is a folder with instructions in `SKILL.md` (and optional reference files or scripts) that teaches
 an agent a repeatable workflow, such as how your team reviews or ships code.
 
@@ -61,23 +59,8 @@ from Sentry.
 
 ## How an agent loads a skill
 
-<Sky
-  zones={[{ name: "The thread's device", has: ["agent", "project"] }]}
-  bodies={{
-    github: { is: "far", at: [0, 0], name: "A repository", text: "On GitHub" },
-    service: { is: "far", at: [0, 1], name: "A connector", text: "Such as Sentry" },
-    gateway: { is: "sun", at: [1, 0], name: "Gateway", text: "Keeps a copy" },
-    agent: { is: "moon", at: [2, 0], name: "Agent" },
-    project: { is: "craft", at: [2, 1], name: "Your project", text: "In the worktree" },
-  }}
-  beams={[
-    { from: "github", to: "gateway" },
-    { from: "service", to: "gateway" },
-    { from: "gateway", to: "agent", say: "When needed" },
-    { from: "project", to: "agent" },
-  ]}
-  caption="The gateway caches a copy of each enabled skill so agents on every worker can load it even when GitHub or a connector is down."
-/>
+Your gateway caches a copy of every enabled repository and connector skill, so workers can load it even if GitHub or the
+connector is temporarily down.
 
 Project skills already live inside the thread's worktree, so the agent reads them directly. For each enabled repository or connector
 skill, the agent starts with a small stand-in `SKILL.md` telling it what the skill does and how to fetch the full files:

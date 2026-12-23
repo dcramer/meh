@@ -4,11 +4,9 @@ description: An emulated Android phone or tablet that agents test your app on, r
 plate: clockwork
 ---
 
-import Sky from "../../../../drawings/Sky.astro";
-
-The **Android Emulator** extension lets an agent install, launch, and interact with your Android app—checking layouts and user
+The **Android Emulator** extension lets an agent install, launch, and interact with your Android app, checking layouts and user
 flows itself. The agent reads Android's accessibility hierarchy via `uiautomator` (so unlabeled buttons are hard for agents to find
-too) and can open, run (an `.apk`, installed package name, or URL—localhost URLs automatically get `adb reverse`), inspect, tap,
+too) and can open, run (an `.apk`, installed package name, or URL; localhost URLs get `adb reverse` automatically), inspect, tap,
 type, swipe, press buttons, and close the emulator. You watch live video from any desktop or phone: click to tap, drag to swipe,
 and type with your keyboard.
 
@@ -20,28 +18,9 @@ The extension runs on **Linux and macOS** (Windows is not supported). Each worke
 - A system image matching the machine's CPU architecture (around 2 GB)
 - Hardware acceleration (on Linux, read and write access to `/dev/kvm`)
 
-[The extension](https://github.com/dcramer/meh/tree/main/extensions/android-emulator) communicates with the emulator over its
-token-protected gRPC port and `adb`.
-
-<Sky
-  zones={[{ name: "Linux or Mac with Android SDK", has: ["agent", "tools", "phone", "sdk"] }]}
-  bodies={{
-    agent: { is: "moon", at: [0, 0], name: "Agent" },
-    tools: { is: "craft", at: [1, 0], name: "The extension", text: "Taps, types, reads, films" },
-    phone: { is: "phone", at: [2, 0], name: "Android", text: "Headless emulator" },
-    you: { is: "star", at: [3, 0], name: "You", text: "Desktop or mobile" },
-    sdk: { is: "craft", at: [2, 1], name: "Android SDK", text: "Emulator and adb" },
-  }}
-  beams={[
-    { from: "agent", to: "tools", say: "Tap", back: "Text" },
-    { from: "tools", to: "phone", say: "Touches", back: "Its screen" },
-    { from: "phone", to: "you", say: "Video", back: "Clicks, keys" },
-    { from: "sdk", to: "phone", say: "Your app" },
-  ]}
-  caption="The extension controls a headless Android emulator over gRPC and adb and streams live video to any desktop or phone."
-/>
-
-Streaming works the same way as every other [live screen](/docs/extensions/#live-screens).
+[The extension](https://github.com/dcramer/meh/tree/main/extensions/android-emulator) controls the headless emulator over its
+token-protected gRPC port and `adb`, streaming live video to any desktop or mobile app while you watch. Streaming works the same
+way as every other [live screen](/docs/extensions/#live-screens).
 
 ## From another device
 

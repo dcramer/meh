@@ -4,43 +4,23 @@ description: Sign in once to give agents Sentry's tools and CLI, and optionally 
 plate: sentry
 ---
 
-import Sky from "../../../../drawings/Sky.astro";
-
 Paste a [Sentry](https://sentry.io) issue link into a thread and your agent can inspect the stack trace, breadcrumbs, and logs and
 fix the root cause. The **Sentry** extension is installed by default and stays inactive until you sign in under **Settings >
-Extensions > Sentry** (works with Sentry Cloud on US and EU hosts; self-hosted Sentry isn't supported by this extension—use
-[Your threads in your own tools](/docs/logs/#your-threads-in-your-own-tools) with a DSN instead).
+Extensions > Sentry**. It works with Sentry Cloud on US and EU hosts; for self-hosted Sentry, use
+[Your threads in your own tools](/docs/logs/#your-threads-in-your-own-tools) with a DSN instead.
 
 ## What signing in enables
 
-You sign in once via OAuth on desktop or mobile (your token stays on your gateway and is refreshed automatically). The OAuth grant
-covers reading organizations, issues, and events, and writing projects, teams, events, alerts, and dashboards:
+You sign in once via OAuth on desktop or mobile. Your token stays on your gateway (and refreshes automatically), so neither
+workers nor agents ever receive it. The OAuth grant covers reading organizations, issues, and events, and writing projects, teams,
+events, alerts, and dashboards:
 
-- **MCP tools and skills:** connects agents to [Sentry's remote MCP server](https://mcp.sentry.dev/) and exposes Sentry's skills
-  through the connector (enable individual skills under **Settings > Skills**).
+- **MCP tools and skills:** connects agents to [Sentry's remote MCP server](https://mcp.sentry.dev/) through your gateway and
+  exposes Sentry's skills (enable individual skills under **Settings > Skills**).
 - **`sentry` CLI:** meh downloads a hash-verified copy of Sentry's CLI (Linux and macOS) for agents to run locally, routing
-  authentication through your gateway so the sign-in token never leaves the gateway. (Workers assigned to a
-  [group](/docs/profiles/#keeping-work-and-personal-apart) don't receive the `sentry` command because it uses a single gateway-wide
-  sign-in.)
+  authentication through your gateway. Workers assigned to a [group](/docs/profiles/#keeping-work-and-personal-apart) don't
+  receive the `sentry` command because it uses a single gateway-wide sign-in.
 - **Over time page:** adds an **Over time** usage and activity overview page inside Settings.
-
-<Sky
-  zones={[{ name: "Any of your devices", has: ["agent"] }]}
-  bodies={{
-    you: { is: "star", at: [0, 0], name: "You", text: "Once, via OAuth" },
-    agent: { is: "moon", at: [0, 1], name: "Agent", text: "Never gets the token" },
-    gateway: { is: "sun", at: [1, 0.5], name: "Gateway", text: "Keeps and renews sign-in" },
-    tools: { is: "far", at: [2, 0], name: "Sentry", text: "Issues, traces, logs" },
-    project: { is: "far", at: [2, 1], name: "A project", text: "Receives thread traces" },
-  }}
-  beams={[
-    { from: "you", to: "gateway", say: "Sign in" },
-    { from: "agent", to: "gateway", say: "Asks" },
-    { from: "gateway", to: "tools" },
-    { from: "gateway", to: "project", say: "Each turn" },
-  ]}
-  caption="Both Sentry's remote MCP server and the local sentry CLI authenticate through your gateway so your token never reaches workers."
-/>
 
 ## Your threads as traces
 

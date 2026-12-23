@@ -4,36 +4,17 @@ description: A headless browser that agents control via Playwright and you can w
 plate: telescope
 ---
 
-import Sky from "../../../../drawings/Sky.astro";
-
 The **Browser** extension *(experimental)* lets an agent open and test the site it just changed instead of guessing. The agent
 reads structured accessibility text (far cheaper and more precise than screenshots, taking a screenshot only when visual layout
-matters), while you watch live video in a panel beside the conversation—with Back, Reload, an address bar, mouse, keyboard, copy,
+matters), while you watch live video in a panel beside the conversation with Back, Reload, an address bar, mouse, keyboard, copy,
 and element picking so you can take over at any moment.
 
 ## How it works
 
 The extension uses an existing Chrome, Edge, Brave, or Chromium installation on the worker together with Microsoft's
 [Playwright MCP](https://github.com/microsoft/playwright-mcp) (downloaded on first use; meh supplies Node) and
-[meh's browser helper](https://github.com/dcramer/meh/tree/main/extensions/browser).
-
-<Sky
-  zones={[{ name: "The thread's device", has: ["agent", "tools", "chrome", "server"] }]}
-  bodies={{
-    agent: { is: "moon", at: [0, 0], name: "Agent" },
-    tools: { is: "craft", at: [1, 0], name: "Playwright", text: "Clicks and reads text" },
-    chrome: { is: "window", at: [2, 0], name: "Chrome", text: "Headless, per thread" },
-    you: { is: "star", at: [3, 0], name: "You", text: "Desktop or mobile" },
-    server: { is: "craft", at: [2, 1], name: "Your dev server", text: "localhost:3000" },
-  }}
-  beams={[
-    { from: "agent", to: "tools", say: "Click", back: "Text" },
-    { from: "tools", to: "chrome", say: "Steps", back: "The page" },
-    { from: "chrome", to: "you", say: "Video", back: "Clicks, keys" },
-    { from: "chrome", to: "server" },
-  ]}
-  caption="The browser runs headless beside your dev server and streams live video to any desktop or mobile app while you watch."
-/>
+[meh's browser helper](https://github.com/dcramer/meh/tree/main/extensions/browser). The headless browser runs on the thread's
+device alongside your dev server (such as `localhost:3000`) and streams live video to any desktop or mobile app while you watch.
 
 Streaming works the same way as every other [live screen](/docs/extensions/#live-screens).
 

@@ -1,32 +1,13 @@
 ---
 title: Agents
-description: meh runs Claude Code, Codex, Antigravity, and Pi just as their makers publish them. Here's how, and what meh changes.
+description: meh runs Claude Code, Codex, Antigravity, and Pi as their makers publish them. Here is how they run and what meh changes.
 plate: three
 ---
 
-import Sky from "../../../drawings/Sky.astro";
-
-meh runs real coding agents just as their makers publish them—**Claude Code**, **Codex**, **Antigravity**, and **Pi**
-(experimental)—plus any other agent added through **Settings > Extensions**. Each thread gets its own agent process (Claude Code
-threads share one lightweight helper process). Past the adapter, the rest of meh treats every agent the same.
-
-<Sky
-  zones={[{ name: "The thread's device", has: ["session", "agent", "adapter", "log"] }]}
-  bodies={{
-    agent: { is: "moon", at: [0, 0], name: "Agent", text: "As its maker publishes it" },
-    adapter: { is: "craft", at: [1, 0], name: "Its adapter", text: "One for each agent" },
-    log: { is: "log", at: [2, 0], name: "The log", text: "meh's. What you see" },
-    you: { is: "star", at: [3, 0], name: "You" },
-    session: { is: "log", at: [0, 1], name: "Its session", text: "The agent's own. What it remembers" },
-  }}
-  beams={[
-    { from: "agent", to: "adapter", say: "Its steps", back: "Asks" },
-    { from: "adapter", to: "log", say: "Events" },
-    { from: "log", to: "you" },
-    { from: "agent", to: "session" },
-  ]}
-  caption="The adapters speak the Agent SDK for Claude Code, <code>codex app-server</code> for Codex, <code>agy acp</code> for Antigravity, and <code>pi --mode rpc</code> for Pi."
-/>
+meh runs real coding agents as their makers publish them: **Claude Code**, **Codex**, **Antigravity**, and **Pi** (experimental),
+plus any other agent added through **Settings > Extensions**. Each thread gets its own agent process (Claude Code threads share
+one lightweight helper process), talking through a thin adapter: the Agent SDK for Claude Code, `codex app-server` for Codex,
+`agy acp` for Antigravity, and `pi --mode rpc` for Pi. Past the adapter, the rest of meh treats every agent the same.
 
 meh installs each agent and [keeps it up to date](/docs/updates/#agents) automatically on every worker.
 
