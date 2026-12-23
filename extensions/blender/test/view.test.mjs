@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -12,11 +12,13 @@ const skip = !process.env.PATH.split(delimiter).some((folder) => existsSync(join
 const PATIENCE_MS = 30_000;
 const SERVER = `
 import socket
+from pathlib import Path
 from types import SimpleNamespace
 _state = SimpleNamespace(sock=None)
 
 def start(host, port):
     _state.sock = socket.create_server((host, port))
+    Path(__file__).with_name("port").write_text(str(_state.sock.getsockname()[1]))
 
 def stop():
     _state.sock.close()
@@ -40,8 +42,9 @@ const GROWS = ["Body", "Nose"].map(
 const folder = mkdtempSync(join(tmpdir(), "meh-blender-"));
 const file = join(folder, "a.blend");
 const said = [];
-const port = 20_000 + (process.pid % 30_000);
+const ANY_FREE = 0;
 let blender;
+let port;
 let last = 0;
 
 const until = async (what) => {
@@ -76,7 +79,7 @@ before(async () => {
   writeFileSync(join(folder, "blender_mcp_addon/__init__.py"), "");
   writeFileSync(join(folder, "blender_mcp_addon/mcp_to_blender_server.py"), SERVER);
   const view = join(import.meta.dirname, "..", "view.py");
-  const how = ["--background", "--factory-startup", "--python-exit-code", "1", "--python", view, "--", folder, port];
+  const how = ["--background", "--factory-startup", "--python-exit-code", "1", "--python", view, "--", folder, ANY_FREE];
   blender = spawn("blender", how, { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], env: { ...process.env, TMPDIR: folder } });
   for (const link of blender.stdio.slice(3)) link.on("error", () => {});
   createInterface({ input: blender.stdio[4] }).on("line", (line) => {
@@ -85,6 +88,7 @@ before(async () => {
     if (it.picture && !it.answer) tell({ do: "next" });
   });
   await until(() => said.some((it) => it.ready));
+  port = Number(readFileSync(join(folder, "blender_mcp_addon/port"), "utf8"));
 });
 
 after(() => {
