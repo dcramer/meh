@@ -2,6 +2,9 @@
 
 ## Who does what
 - **The gateway is the system.** It has everything shared, and all communication goes through it.
+- **Nearly everything is to be an extension on the gateway, ours included.** The core runs agents, threads and devices. The rest
+  goes behind a few clean interfaces, such as an agent, a provider, a panel or a page, that every extension uses the same way,
+  whoever made it. If one of ours needs something, add it to the interface, not beside it. Clients never know an extension by name.
 - **A worker runs its threads and keeps their conversations.** Whatever else it knows, it reports to the gateway.
 - **A client only shows what the gateway says, and sends what someone wants.** It never asks a device or works out what another
   client needs too. Design the gateway's API for that first.
