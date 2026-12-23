@@ -375,7 +375,7 @@ screen.on("error", () => {});
 const showsIfItWorks = (works) => MEH_FOR && show(works);
 const choices = (all) => Object.entries(all).map(([id, name]) => ({ id, name }));
 const PRESSES = [
-  { id: "back", name: "Back", icon: "arrow-left" },
+  { id: "back", name: "Back in the emulator", icon: "arrow-left" },
   { id: "home", name: "Home", icon: "house" },
   { id: "rotate", name: "Rotate", icon: "rotate-cw" },
   {
