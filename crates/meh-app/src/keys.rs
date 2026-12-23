@@ -4,7 +4,7 @@ use crate::{
     ShowKeys, Talk, ToggleSidebar, ToggleTerminal, Up, ZoomIn, ZoomOut,
 };
 #[cfg(target_os = "macos")]
-use crate::{Hide, HideOthers, Minimize};
+use crate::{CloseAll, Dictate, Hide, HideOthers, Minimize, MinimizeAll, ShowEmoji};
 #[cfg(not(target_os = "macos"))]
 use gpui_kit::component::input;
 use gpui_kit::*;
@@ -64,7 +64,11 @@ fn what_the_system_has() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-h", Hide, None),
         KeyBinding::new("alt-cmd-h", HideOthers, None),
         KeyBinding::new("cmd-m", Minimize, None),
+        KeyBinding::new("alt-cmd-m", MinimizeAll, None),
+        KeyBinding::new("alt-cmd-w", CloseAll, None),
         KeyBinding::new("fn-f", FullScreen, None),
+        KeyBinding::new("fn-d", Dictate, None),
+        KeyBinding::new("fn-e", ShowEmoji, None),
     ]
 }
 
@@ -307,7 +311,11 @@ mod tests {
             assert_eq!(runs("cmd-h", inside), ["meh::Hide"], "{inside:?}");
             assert_eq!(runs("alt-cmd-h", inside), ["meh::HideOthers"]);
             assert_eq!(runs("cmd-m", inside), ["meh::Minimize"]);
+            assert_eq!(runs("alt-cmd-m", inside), ["meh::MinimizeAll"]);
+            assert_eq!(runs("alt-cmd-w", inside), ["meh::CloseAll"]);
             assert_eq!(runs("fn-f", inside), ["meh::FullScreen"]);
+            assert_eq!(runs("fn-d", inside), ["meh::Dictate"]);
+            assert_eq!(runs("fn-e", inside), ["meh::ShowEmoji"]);
         }
     }
 

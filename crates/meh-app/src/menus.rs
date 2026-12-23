@@ -1,14 +1,18 @@
 use crate::{
-    About, ActualSize, Back, CloseWindow, Forward, Hide, HideOthers, Jump, Minimize, NewThread,
-    NextThread, NextWaiting, OpenSettings, PreviousThread, Quit, ShowAll, ShowKeys, ToggleSidebar,
-    ToggleTerminal, ZoomIn, ZoomOut, ZoomWindow,
+    About, ActualSize, Back, CloseAll, CloseWindow, Forward, Hide, HideOthers, Jump, Minimize,
+    MinimizeAll, NewThread, NextThread, NextWaiting, OpenSettings, PreviousThread, Quit, ShowAll,
+    ShowKeys, ToggleSidebar, ToggleTerminal, ZoomIn, ZoomOut, ZoomWindow,
     shell::{At, come_back},
 };
+#[cfg(target_os = "macos")]
+use crate::{Dictate, ShowEmoji};
 use gpui_kit::{
     component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo},
     *,
 };
 use meh_client::sidebar::Page;
+#[cfg(target_os = "macos")]
+use objc2::{runtime::Sel, sel};
 
 pub fn start(cx: &mut App) {
     cx.on_action(|_: &Quit, cx| cx.quit());
@@ -17,9 +21,36 @@ pub fn start(cx: &mut App) {
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
     cx.on_action(|_: &NewThread, cx| come_back(Some(At::New(None)), cx));
     cx.on_action(|_: &OpenSettings, cx| come_back(Some(At::Settings(Page::General)), cx));
+    cx.on_action(|_: &MinimizeAll, cx| in_every_window(cx, |window| window.minimize_window()));
+    cx.on_action(|_: &CloseAll, cx| in_every_window(cx, Window::remove_window));
     #[cfg(target_os = "macos")]
-    cx.on_action(|_: &About, _| show_about());
+    {
+        cx.on_action(|_: &About, _| show_about());
+        cx.on_action(|_: &Dictate, cx| ask_the_system(sel!(startDictation:), cx));
+        cx.on_action(|_: &ShowEmoji, cx| ask_the_system(sel!(orderFrontCharacterPalette:), cx));
+    }
     cx.set_menus(menus());
+}
+
+fn in_every_window(cx: &mut App, does: impl Fn(&mut Window) + 'static) {
+    cx.defer(move |cx| {
+        for window in cx.windows() {
+            let _ = window.update(cx, |_, window, _| does(window));
+        }
+    });
+}
+
+#[cfg(target_os = "macos")]
+fn ask_the_system(does: Sel, cx: &mut App) {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSApplication;
+    cx.spawn(async move |_| {
+        if let Some(main_thread) = MainThreadMarker::new() {
+            let app = NSApplication::sharedApplication(main_thread);
+            unsafe { app.sendAction_to_from(does, None, None) };
+        }
+    })
+    .detach();
 }
 
 #[cfg(target_os = "macos")]
