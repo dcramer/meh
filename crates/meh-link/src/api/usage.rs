@@ -49,6 +49,8 @@ pub struct Did {
     pub failed: u64,
     pub compacted: u64,
     pub asked: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub was_blocked: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

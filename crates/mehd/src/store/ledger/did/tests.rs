@@ -1,11 +1,11 @@
 use super::count_what_each_did;
 use crate::{
     habitat::{Counted, MadeSince},
-    store::{Store, tests::with_thread},
+    store::{Change, Store, tests::with_thread},
 };
 use meh_link::api::usage::{Did, Made};
 use meh_proto::{
-    event::{EventKind, TurnEnd, Usage},
+    event::{Blocked, EventKind, TurnEnd, Usage},
     id::{DeviceId, MessageId, ThreadId},
 };
 use serde_json::{Value, json};
@@ -71,6 +71,7 @@ const EXPECTED: [Did; 2] = [
         failed: 1,
         compacted: 1,
         asked: 0,
+        was_blocked: None,
     },
     Did {
         messages: 1,
@@ -78,6 +79,7 @@ const EXPECTED: [Did; 2] = [
         failed: 0,
         compacted: 0,
         asked: 0,
+        was_blocked: None,
     },
 ];
 
@@ -104,6 +106,37 @@ fn a_turn_knows_what_it_did_and_old_ones_learn_the_same() {
     count_what_each_did(&tx).unwrap();
     tx.commit().unwrap();
     assert_eq!(did(&store), EXPECTED.map(Some));
+}
+
+#[test]
+fn a_turn_knows_if_it_was_blocked_only_if_its_agent_would_say_so() {
+    let mut store = Store::in_memory().unwrap();
+    let (thread, _) = with_thread(&mut store);
+    let blocked = || EventKind::blocked(Blocked::default());
+    let turns = [
+        (true, vec![blocked(), blocked()]),
+        (true, vec![]),
+        (false, vec![]),
+    ];
+    for (says_when_blocked, happened) in turns {
+        let events = [vec![EventKind::TurnStarted], happened, vec![ends()]].concat();
+        let change = Change {
+            events,
+            says_when_blocked,
+            ..Change::default()
+        };
+        store.commit(thread, 1, &change).unwrap();
+    }
+    let was_blocked = |store: &Store| {
+        let did = did(store).into_iter();
+        did.map(|did| did.unwrap().was_blocked).collect::<Vec<_>>()
+    };
+    assert_eq!(was_blocked(&store), [Some(true), Some(false), None]);
+
+    let tx = store.db.transaction().unwrap();
+    count_what_each_did(&tx).unwrap();
+    tx.commit().unwrap();
+    assert_eq!(was_blocked(&store), [None; 3], "older turns couldn't say");
 }
 
 #[test]

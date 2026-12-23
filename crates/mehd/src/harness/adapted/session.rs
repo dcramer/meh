@@ -57,6 +57,7 @@ fn capabilities(can: Can) -> Capabilities {
         steer: can.steer,
         steers_at_once: can.steers_at_once,
         names_threads: can.names_threads,
+        says_when_blocked: can.says_when_blocked,
     }
 }
 

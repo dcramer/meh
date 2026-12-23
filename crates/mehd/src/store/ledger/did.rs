@@ -36,7 +36,8 @@ const STEPS: &str = concat!(
 
 const SAID: &str = concat!(
     "SELECT coalesce(sum(kind = 'compacted'), 0), coalesce(sum(kind = 'asked'), 0),
-         coalesce(sum(kind = 'user_message' AND device IS NOT NULL AND NOT queued), 0)
+         coalesce(sum(kind = 'user_message' AND device IS NOT NULL AND NOT queued), 0),
+         coalesce(max(kind = 'blocked'), 0)
      FROM (SELECT body ->> '$.kind' AS kind, body ->> '$.device' AS device,
              coalesce(body ->> '$.queued', 0) AS queued FROM ",
     readable!(),
@@ -55,7 +56,12 @@ const WAS_YOURS: &str = "SELECT body ->> '$.device' IS NOT NULL FROM events
          body ->> '$.kind' = 'user_message' AND body ->> '$.id' = ?3, 0)
      ORDER BY seq DESC LIMIT 1";
 
-pub fn count(db: &Connection, thread: &str, last: i64) -> Result<Option<Did>> {
+pub fn count(
+    db: &Connection,
+    thread: &str,
+    last: i64,
+    says_when_blocked: bool,
+) -> Result<Option<Did>> {
     let first: Option<i64> = db
         .prepare_cached(TURN)?
         .query_row(params![thread, last], |row| row.get(0))
@@ -71,8 +77,11 @@ pub fn count(db: &Connection, thread: &str, last: i64) -> Result<Option<Did>> {
     let (steps, failed) = db
         .prepare_cached(STEPS)?
         .query_row(its, |row| Ok((number(row, 0)?, number(row, 1)?)))?;
-    let (compacted, asked, said_at_once) = db.prepare_cached(SAID)?.query_row(its, |row| {
-        Ok((number(row, 0)?, number(row, 1)?, number(row, 2)?))
+    let mut said = db.prepare_cached(SAID)?;
+    let (compacted, asked, said_at_once, was_blocked) = said.query_row(its, |row| {
+        let was_blocked: bool = row.get(3)?;
+        let (compacted, asked) = (number(row, 0)?, number(row, 1)?);
+        Ok((compacted, asked, number(row, 2)?, was_blocked))
     })?;
     let mut delivered = db.prepare_cached(DELIVERED)?;
     let delivered = delivered.query_map(its, |row| row.get::<_, String>(0))?;
@@ -90,6 +99,7 @@ pub fn count(db: &Connection, thread: &str, last: i64) -> Result<Option<Did>> {
         failed,
         compacted,
         asked,
+        was_blocked: says_when_blocked.then_some(was_blocked),
     }))
 }
 
@@ -104,7 +114,7 @@ pub fn count_what_each_did(tx: &Transaction) -> std::result::Result<(), Failure>
     let mut teach =
         tx.prepare("UPDATE used SET turn = json_set(turn, '$.did', json(?2)) WHERE number = ?1")?;
     for (number, thread, seq) in turns {
-        if let Some(did) = count(tx, &thread, seq)? {
+        if let Some(did) = count(tx, &thread, seq, false)? {
             teach.execute(params![number, serde_json::to_string(&did)?])?;
         }
     }

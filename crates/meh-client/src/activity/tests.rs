@@ -129,3 +129,33 @@ fn it_says_whats_not_known_and_shows_no_zeros_for_it() {
     let says = "Commits aren't known for 75% of turns";
     assert_eq!(whats_missing(&found), [says]);
 }
+
+#[test]
+fn it_says_how_many_turns_were_blocked_of_those_its_known_for() {
+    let blocked = |turns_blocked, turns_with_blocks_counted| {
+        let details = Details {
+            turns: 4000,
+            turns_counted: 4000,
+            turns_with_commits_counted: 4000,
+            turns_blocked,
+            turns_with_blocks_counted,
+            ..Details::default()
+        };
+        let found = Activity {
+            details,
+            ..Activity::default()
+        };
+        let mut facts = agent_facts(&found).into_iter();
+        let fact = facts.find(|(name, _)| *name == "Turns blocked by safeguards");
+        (fact.map(|(_, says)| says), whats_missing(&found))
+    };
+    let says = |says: &str| Some(says.to_owned());
+    assert_eq!(blocked(0, 0), (None, vec![]));
+    assert_eq!(blocked(0, 4000), (says("0%"), vec![]));
+    assert_eq!(blocked(1, 4000), (says("under 0.1%"), vec![]));
+    assert_eq!(blocked(12, 4000), (says("0.3%"), vec![]));
+    let unknown = "Blocks by safeguards aren't known for 75% of turns".to_owned();
+    assert_eq!(blocked(3, 1000), (says("0.3%"), vec![unknown]));
+    let unknown = "Blocks by safeguards aren't known for over 99% of turns".to_owned();
+    assert_eq!(blocked(1, 1), (says("100%"), vec![unknown]));
+}

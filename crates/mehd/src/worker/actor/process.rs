@@ -42,6 +42,7 @@ struct Underway {
 pub(super) struct Process {
     state: State,
     has_new_tools: bool,
+    says_when_blocked: bool,
     leaving: Option<watch::Receiver<()>>,
 }
 
@@ -154,6 +155,7 @@ impl Process {
 
     pub(super) fn attach(&mut self, attached: AttachedSession, counted: Tally) {
         self.has_new_tools = false;
+        self.says_when_blocked = attached.capabilities.says_when_blocked;
         self.state = State::Runs(Box::new(Runs {
             run_id: attached.run_id,
             runner_id: attached.runner_id,
@@ -189,7 +191,12 @@ impl Process {
     pub(super) fn set_capabilities(&mut self, capabilities: Capabilities) {
         if let Some(runs) = self.runs_mut() {
             runs.capabilities = capabilities;
+            self.says_when_blocked = capabilities.says_when_blocked;
         }
+    }
+
+    pub(super) fn says_when_blocked(&self) -> bool {
+        self.says_when_blocked
     }
 
     pub(super) fn is_gone(&self) -> bool {
@@ -256,6 +263,7 @@ impl Process {
             ))
         };
         self.has_new_tools = false;
+        self.says_when_blocked = false;
         self.state = State::Starting(Box::pin(starting.in_current_span()));
     }
 
@@ -276,6 +284,7 @@ impl Process {
             capabilities,
             outputs,
         } = started;
+        self.says_when_blocked = capabilities.says_when_blocked;
         self.state = State::Runs(Box::new(Runs {
             run_id,
             runner_id,

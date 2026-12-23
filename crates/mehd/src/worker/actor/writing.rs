@@ -70,6 +70,7 @@ impl Actor {
         }
         let says_it_waits = self.says_it_waits(&change, &local.hold);
         change.events.extend(says_it_waits.into_iter().flatten());
+        change.says_when_blocked = self.process.says_when_blocked();
         change.local = Some(local).filter(|local| self.unsaved.is_some() || *local != self.local);
         change
     }

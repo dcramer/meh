@@ -17,6 +17,7 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     steer: true,
     steers_at_once: true,
     names_threads: true,
+    says_when_blocked: true,
 };
 
 pub const SIGN_IN_NEEDED: i64 = -32000;

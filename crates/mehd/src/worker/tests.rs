@@ -26,8 +26,8 @@ use meh_link::api::Line;
 use meh_proto::{
     content::Data,
     event::{
-        Awaited, BackgroundTask, Checks, PlanItem, PlanStatus, PrState, PrStatus, PullRequest,
-        Sender, Step, StepKind, StepStatus, SubthreadEnd, TurnEnd, WakeUp,
+        Awaited, BackgroundTask, Blocked, Checks, PlanItem, PlanStatus, PrState, PrStatus,
+        PullRequest, Sender, Step, StepKind, StepStatus, SubthreadEnd, TurnEnd, WakeUp,
     },
     extension::Notes,
     profile::Harness,
@@ -89,6 +89,7 @@ struct Script {
     fails_to_stop: bool,
     has_no_accounts: bool,
     names_threads: bool,
+    says_when_blocked: bool,
     titles: Vec<Option<String>>,
     is_busy: bool,
     is_outdated: bool,
@@ -234,6 +235,7 @@ impl Fake {
             steer: script.steerable,
             steers_at_once: script.steers_at_once,
             names_threads: script.names_threads,
+            says_when_blocked: script.says_when_blocked,
         };
         if let Some(say) = &script.say {
             let _ = say.send(SessionOutput::Ephemeral(EphemeralOutput::Capabilities(
@@ -694,6 +696,7 @@ impl Runtime for Fake {
                     steer: script.steerable,
                     steers_at_once: script.steers_at_once,
                     names_threads: script.names_threads,
+                    says_when_blocked: script.says_when_blocked,
                 };
                 (run_id, script.session.clone(), capabilities)
             };
@@ -1815,6 +1818,37 @@ async fn a_name_is_only_asked_for_when_the_agent_gives_none() {
     let thread = bench.thread("two").await;
     bench.started().await;
     assert!(!asks(&mut bench, thread).await, "the agent gives it one");
+}
+
+#[tokio::test]
+async fn a_turn_counts_as_not_blocked_only_with_an_agent_that_would_say_so() {
+    let mut bench = Bench::new();
+    for says_when_blocked in [true, false] {
+        bench.fake.0.lock().unwrap().says_when_blocked = says_when_blocked;
+        bench.thread("one").await;
+        bench.started().await;
+        bench.finish().await;
+    }
+    let turns = bench.worker.used_after(0, 9).unwrap().into_iter();
+    let was_blocked: Vec<_> = turns.map(|turn| turn.did.unwrap().was_blocked).collect();
+    assert_eq!(was_blocked, [Some(false), None]);
+}
+
+#[tokio::test]
+async fn a_blocked_turn_that_ends_as_its_thread_is_archived_still_counts_as_blocked() {
+    let mut bench = Bench::new();
+    bench.fake.0.lock().unwrap().says_when_blocked = true;
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.fake.say(EventKind::blocked(Blocked::default()));
+    bench
+        .until(|kind| matches!(kind, EventKind::Blocked(_)))
+        .await;
+    let archive = bench.worker.archive(thread, Archived::ByHand);
+    archive.await.unwrap();
+    let turns = bench.worker.used_after(0, 9).unwrap().into_iter();
+    let was_blocked: Vec<_> = turns.map(|turn| turn.did.unwrap().was_blocked).collect();
+    assert_eq!(was_blocked, [Some(true)]);
 }
 
 #[tokio::test]

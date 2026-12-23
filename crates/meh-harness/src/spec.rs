@@ -39,6 +39,7 @@ pub struct Capabilities {
     pub steer: bool,
     pub steers_at_once: bool,
     pub names_threads: bool,
+    pub says_when_blocked: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]

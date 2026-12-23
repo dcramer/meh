@@ -298,6 +298,7 @@ pub struct Change {
     pub items: Vec<ItemChange>,
     pub pull_request: Option<ItsPullRequest>,
     pub tool_calls: Vec<SavedToolCall>,
+    pub says_when_blocked: bool,
 }
 
 impl Change {
@@ -327,6 +328,7 @@ impl Change {
         self.local = next.local.or(self.local.take());
         self.pull_request = next.pull_request.or(self.pull_request.take());
         self.tool_calls.extend(next.tool_calls);
+        self.says_when_blocked |= next.says_when_blocked;
     }
 }
 
@@ -899,9 +901,13 @@ fn write(
     let mut summary = read_summary(db, thread)?.ok_or(StoreError::NoThread)?;
     let before = summary.clone();
     summary.note_what_shows();
+    let add = |summary: &mut Summary, kind| {
+        let says_when_blocked = change.says_when_blocked;
+        add(db, output, thread, summary, at_ms, kind, says_when_blocked)
+    };
     let mut events = vec![];
     for kind in &change.events {
-        events.push(add(db, output, thread, &mut summary, at_ms, kind.clone())?);
+        events.push(add(&mut summary, kind.clone())?);
     }
     let local = change.local.as_ref();
     let local = local.map(|local| write_local(db, thread, local));
@@ -924,7 +930,7 @@ fn write(
     inbox::note_whats_coming(db, thread, &mut summary, at_ms)?;
     if inbox::wont_go_on(&summary) {
         let stopped = EventKind::turn_finished(TurnEnd::Interrupted, Usage::default());
-        events.push(add(db, output, thread, &mut summary, at_ms, stopped)?);
+        events.push(add(&mut summary, stopped)?);
     }
     let told = inbox::tell_the_parent(db, thread, &summary, &change.events)?;
     if matches!(told, Some(Told::Here { is_for_you, .. }) if is_for_you) {
@@ -932,7 +938,7 @@ fn write(
             unread: true,
             because: None,
         };
-        events.push(add(db, output, thread, &mut summary, at_ms, unread)?);
+        events.push(add(&mut summary, unread)?);
     }
     if summary != before {
         write_summary(db, thread, &summary)?;
@@ -953,6 +959,7 @@ fn add(
     summary: &mut Summary,
     at_ms: u64,
     kind: EventKind,
+    says_when_blocked: bool,
 ) -> Result<Event> {
     let mut event = Event {
         seq: summary.seq + 1,
@@ -969,7 +976,7 @@ fn add(
     turns::note(db, thread, &event)?;
     things::note(db, thread, &event)?;
     if is_counted && matches!(event.kind, EventKind::TurnFinished { .. }) {
-        ledger::note(db, thread, summary, under_way, &event)?;
+        ledger::note(db, thread, summary, under_way, &event, says_when_blocked)?;
     }
     inbox::follow(db, thread, &event)?;
     Ok(event)
