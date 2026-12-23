@@ -481,7 +481,7 @@ async function turn(run, words, handover) {
       const files = { 'pawn.glb': pawn(), 'pawn-jumping.glb': pawn({ moves: true }) };
       for (const [file, data] of Object.entries(files)) writeFileSync(join(folders.get(run), file), Buffer.from(data, 'base64'));
       await tool('image_show', { files: Object.keys(files) });
-      await say('Drag one to turn it. The second one jumps.');
+      await say('Press one to turn it. The second one jumps.');
       return end();
     }
     if (what === 'huge') {

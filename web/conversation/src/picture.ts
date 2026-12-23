@@ -2,12 +2,12 @@ import { thumbHashToDataURL } from "thumbhash";
 import { address } from "./cards.ts";
 import { el } from "./dom.ts";
 import { ask, blobUrl, isCleared, wasCleared } from "./missing.ts";
-import type { Block, Id, Size } from "./proto.ts";
+import type { Block, MediaIs, Size } from "./proto.ts";
 import { bytes } from "./words.ts";
 
 export type Trouble = "cleared" | "no preview" | "not now";
-export type Apart = { key: string; blob: Id; mark: string | undefined; bytes: number; preview: string; original: string };
-type Drawn = (was: { what: "preview" | "original"; ms: number; wasHere: boolean }) => void;
+export type Apart = { key: string; bytes: number; preview: string; light: string; original: string };
+type Drawn = (was: { what: MediaIs; ms: number; wasHere: boolean }) => void;
 type Came = { src: string } | { trouble: Trouble };
 
 const STATUS: Record<number, Trouble> = { 410: "cleared", 422: "no preview" };
@@ -35,7 +35,8 @@ export function apart(block: Block): Apart | null {
   if (!its || !("blob" in its.data)) return null;
   const { id: blob, bytes } = its.data.blob;
   const original = blobUrl(its.data, its.mark);
-  return { key: its.mark ?? blob, blob, mark: its.mark, bytes, preview: original.replace("/blob/", "/preview/"), original };
+  const version = (name: string) => original.replace("/blob/", `/${name}/`);
+  return { key: its.mark ?? blob, bytes, preview: version("preview"), light: version("light"), original };
 }
 
 export function comesFromHere(block: Block) {
@@ -51,7 +52,7 @@ export function isPictureCleared(block: Block): boolean {
 const seen = new WeakMap<Element, () => void>();
 let watches: IntersectionObserver | undefined;
 
-function whenSeen(node: Element, act: () => void) {
+export function whenSeen(node: Element, act: () => void) {
   const margins = { rootMargin: BEFORE_ITS_SEEN, scrollMargin: BEFORE_ITS_SEEN } as IntersectionObserverInit;
   watches ??= new IntersectionObserver((all) => {
     for (const { isIntersecting, target } of all) {

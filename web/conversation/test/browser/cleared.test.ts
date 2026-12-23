@@ -81,7 +81,7 @@ test("a device that's off never looks as if something was cleared, and you can t
 
   await tab.run(again);
   assert.deepEqual(await all(tab, ".why-not"), Array(4).fill("atlas is offline."), "it's still off");
-  await tab.run(`window.steps = kept; const { open } = XMLHttpRequest.prototype; XMLHttpRequest.prototype.open = function (how, from) { open.call(this, how, String(from).replace("away-", "cleared-")); }`);
+  await tab.run(`window.steps = kept; const { open } = XMLHttpRequest.prototype; XMLHttpRequest.prototype.open = function (how, from) { open.call(this, how, String(from).replace("away-", "cleared-")); }; window.brings = ({ file }) => meh.hear({ tell: "media", file, comes: { is: "cleared" } });`);
   await isOff(tab, false);
   await tab.run(atRest);
   assert.deepEqual(await all(tab, ".why-not"), [], "it's back, so nobody has to ask again");

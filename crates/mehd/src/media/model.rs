@@ -1,6 +1,15 @@
+mod lighter;
+mod numbers;
+mod pose;
+mod space;
+mod still;
+
 use meh_proto::content::Size;
 use serde::Deserialize;
 use std::ops::Range;
+
+pub use lighter::lighter;
+pub use still::still;
 
 const MOST_TRIANGLES: u64 = 2_000_000;
 const MOST_TEXTURE_PIXELS: u64 = 64 * 1024 * 1024;
@@ -33,47 +42,203 @@ const DRAWN: [&str; 19] = [
 #[serde(rename_all = "camelCase", default)]
 struct Model {
     extensions_required: Vec<String>,
+    scene: usize,
+    scenes: Vec<Scene>,
     nodes: Vec<Node>,
+    skins: Vec<Skin>,
+    animations: Vec<Animation>,
     meshes: Vec<Mesh>,
+    materials: Vec<Material>,
+    textures: Vec<Texture>,
     accessors: Vec<Accessor>,
     buffer_views: Vec<View>,
     buffers: Vec<Linked>,
     images: Vec<Linked>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Scene {
+    nodes: Vec<usize>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
 struct Node {
     mesh: Option<usize>,
+    skin: Option<usize>,
+    children: Vec<usize>,
+    matrix: Option<[f32; 16]>,
+    translation: Option<[f32; 3]>,
+    rotation: Option<[f32; 4]>,
+    scale: Option<[f32; 3]>,
+    weights: Option<Vec<f32>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct Skin {
+    inverse_bind_matrices: Option<usize>,
+    joints: Vec<usize>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Animation {
+    channels: Vec<Channel>,
+    samplers: Vec<Sampler>,
+}
+
+#[derive(Deserialize)]
+struct Channel {
+    sampler: usize,
+    target: Target,
+}
+
+#[derive(Deserialize)]
+struct Target {
+    node: Option<usize>,
+    path: String,
+}
+
+#[derive(Deserialize)]
+struct Sampler {
+    output: usize,
+    #[serde(default)]
+    interpolation: String,
 }
 
 #[derive(Deserialize)]
 struct Mesh {
     primitives: Vec<Primitive>,
+    #[serde(default)]
+    weights: Vec<f32>,
 }
 
 #[derive(Deserialize)]
 struct Primitive {
     attributes: Attributes,
     indices: Option<usize>,
+    material: Option<usize>,
+    mode: Option<u32>,
+    #[serde(default)]
+    targets: Vec<Shape>,
+}
+
+#[derive(Deserialize)]
+struct Shape {
+    #[serde(rename = "POSITION")]
+    position: Option<usize>,
 }
 
 #[derive(Deserialize)]
 struct Attributes {
     #[serde(rename = "POSITION")]
     position: Option<usize>,
+    #[serde(rename = "NORMAL")]
+    normal: Option<usize>,
+    #[serde(rename = "TEXCOORD_0")]
+    first_places: Option<usize>,
+    #[serde(rename = "TEXCOORD_1")]
+    second_places: Option<usize>,
+    #[serde(rename = "COLOR_0")]
+    colour: Option<usize>,
+    #[serde(rename = "JOINTS_0")]
+    joints: Option<usize>,
+    #[serde(rename = "WEIGHTS_0")]
+    weights: Option<usize>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct Material {
+    pbr_metallic_roughness: Surface,
+    emissive_factor: [f32; 3],
+    emissive_texture: Option<Covered>,
+    alpha_mode: String,
+    alpha_cutoff: Option<f32>,
+    double_sided: bool,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct Surface {
+    base_color_factor: Option<[f32; 4]>,
+    base_color_texture: Option<Covered>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct Covered {
+    index: usize,
+    tex_coord: usize,
+    extensions: Moves,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Moves {
+    #[serde(rename = "KHR_texture_transform")]
+    moved: Option<Moved>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct Moved {
+    offset: [f32; 2],
+    rotation: f32,
+    scale: Option<[f32; 2]>,
+    tex_coord: Option<usize>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Texture {
+    source: Option<usize>,
+    extensions: Others,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Others {
+    #[serde(rename = "EXT_texture_webp")]
+    webp: Option<Source>,
 }
 
 #[derive(Deserialize)]
+struct Source {
+    source: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Accessor {
+    buffer_view: Option<usize>,
+    #[serde(default)]
+    byte_offset: usize,
+    #[serde(default)]
+    component_type: u32,
+    #[serde(default)]
+    normalized: bool,
     count: u64,
+    #[serde(default, rename = "type")]
+    kind: String,
+    #[serde(default)]
+    min: Vec<f32>,
+    #[serde(default)]
+    max: Vec<f32>,
+    sparse: Option<serde::de::IgnoredAny>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct View {
     #[serde(default)]
+    buffer: usize,
+    #[serde(default)]
     byte_offset: usize,
     byte_length: usize,
+    byte_stride: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -81,6 +246,29 @@ struct View {
 struct Linked {
     uri: Option<String>,
     buffer_view: Option<usize>,
+}
+
+struct Glb<'a> {
+    model: Model,
+    binary: &'a [u8],
+}
+
+impl<'a> Glb<'a> {
+    fn checked(bytes: &'a [u8]) -> Result<Self, String> {
+        check(bytes)?;
+        let (model, binary) = read(bytes).ok_or("is damaged")?;
+        Ok(Self { model, binary })
+    }
+
+    fn view(&self, at: usize) -> Option<&'a [u8]> {
+        let view = self
+            .model
+            .buffer_views
+            .get(at)
+            .filter(|view| view.buffer == 0)?;
+        let end = view.byte_offset.checked_add(view.byte_length)?;
+        self.binary.get(view.byte_offset..end)
+    }
 }
 
 pub fn is_one(bytes: &[u8]) -> bool {
@@ -141,6 +329,13 @@ fn word(bytes: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(four.try_into().ok()?))
 }
 
+impl Mesh {
+    fn shapes(&self) -> usize {
+        let of_each = self.primitives.iter().map(|its| its.targets.len());
+        of_each.max().unwrap_or(0)
+    }
+}
+
 impl Model {
     fn needs_what_isnt_drawn(&self) -> Option<&str> {
         let mut needed = self.extensions_required.iter().map(String::as_str);
@@ -184,7 +379,8 @@ impl Model {
             Size::of_image(binary.get(view.byte_offset..end)?)
         };
         let pixels = |size: Size| u64::from(size.width) * u64::from(size.height);
-        self.images.iter().filter_map(size).map(pixels).sum()
+        let all = self.images.iter().filter_map(size).map(pixels);
+        all.fold(0, u64::saturating_add)
     }
 }
 
@@ -219,6 +415,60 @@ pub mod tests {
             "accessors": [{"count": 24}, {"count": 36}],
             "buffers": [{"byteLength": 840}],
         })
+    }
+
+    #[derive(Default)]
+    pub struct Builds {
+        pub about: Value,
+        binary: Vec<u8>,
+    }
+
+    impl Builds {
+        pub fn new() -> Self {
+            let about = json!({
+                "asset": {"version": "2.0"},
+                "scenes": [{"nodes": [0]}],
+                "nodes": [{"mesh": 0}],
+                "accessors": [],
+                "bufferViews": [],
+            });
+            let binary = vec![];
+            Self { about, binary }
+        }
+
+        pub fn file(&mut self, bytes: &[u8]) -> usize {
+            let start = self.binary.len().next_multiple_of(4);
+            self.binary.resize(start, 0);
+            self.binary.extend_from_slice(bytes);
+            let views = self.about["bufferViews"].as_array_mut().unwrap();
+            let its = json!({"buffer": 0, "byteOffset": start, "byteLength": bytes.len()});
+            views.push(its);
+            views.len() - 1
+        }
+
+        pub fn floats(&mut self, kind: &str, each: usize, all: &[f32]) -> usize {
+            let bytes: Vec<u8> = all.iter().flat_map(|one| one.to_le_bytes()).collect();
+            self.numbers(kind, 5126, all.len() / each, &bytes)
+        }
+
+        pub fn shorts(&mut self, kind: &str, each: usize, all: &[u16]) -> usize {
+            let bytes: Vec<u8> = all.iter().flat_map(|one| one.to_le_bytes()).collect();
+            self.numbers(kind, 5123, all.len() / each, &bytes)
+        }
+
+        fn numbers(&mut self, kind: &str, holds: u32, count: usize, bytes: &[u8]) -> usize {
+            let view = self.file(bytes);
+            let all = self.about["accessors"].as_array_mut().unwrap();
+            let its =
+                json!({"bufferView": view, "componentType": holds, "count": count, "type": kind});
+            all.push(its);
+            all.len() - 1
+        }
+
+        pub fn done(mut self) -> Vec<u8> {
+            self.about["buffers"] = json!([{"byteLength": self.binary.len()}]);
+            glb(&self.about, &self.binary)
+        }
     }
 
     fn cube_with(what: &str, value: Value) -> Vec<u8> {
@@ -279,12 +529,14 @@ pub mod tests {
         };
         let with = |side: u32| {
             let mut about = cube();
-            about["images"] = json!([{"bufferView": 0}, {"bufferView": 0}]);
+            about["images"] = json!(vec![json!({"bufferView": 0}); 4]);
             about["bufferViews"] = json!([{"byteLength": 24}]);
             glb(&about, &png(side))
         };
-        assert_eq!(check(&with(4096)), Ok(()));
-        let said = check(&with(8192)).unwrap_err();
-        assert!(said.contains("larger textures"), "{said}");
+        assert_eq!(check(&with(2048)), Ok(()));
+        for side in [8192, 1 << 31, u32::MAX] {
+            let said = check(&with(side)).unwrap_err();
+            assert!(said.contains("larger textures"), "{said}");
+        }
     }
 }

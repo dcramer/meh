@@ -125,11 +125,11 @@ function received(message: Posted) {
     case "cancelWait":
       push({ kind: "wait_over", id: message.wait, end: "cancelled", note: "You stopped it waiting." });
       break;
-    case "bringPicture":
+    case "bringMedia":
       bring(message);
       break;
-    case "leavePicture":
-      clearInterval(bringing);
+    case "leaveMedia":
+      clearInterval(bringing.get(message.file));
       break;
     case "app":
       page.meh.hear({ tell: "appReply", id: message.id, reply: { result: { content: [{ type: "text", text: "The dev host did nothing." }] } } });
@@ -137,19 +137,20 @@ function received(message: Posted) {
   settles(message);
 }
 
-let bringing: ReturnType<typeof setInterval> | undefined;
+const bringing = new Map<string, ReturnType<typeof setInterval>>();
 
-function bring({ blob, bytes }: Extract<Posted, { call: "bringPicture" }>) {
-  clearInterval(bringing);
-  if (!slow) return page.meh.hear({ tell: "picture", blob, comes: { is: "here" } });
-  const all = Math.round(bytes / 1e6);
+function bring({ file, bytes }: Extract<Posted, { call: "bringMedia" }>) {
+  clearInterval(bringing.get(file));
+  if (!slow) return page.meh.hear({ tell: "media", file, comes: { is: "here" } });
+  const all = Math.round(bytes / 1e6) || 13;
   let part = 0;
-  bringing = setInterval(() => {
+  const comes = setInterval(() => {
     part = Math.min(1, part + 0.02);
     const isHere = part === 1;
-    if (isHere) clearInterval(bringing);
-    page.meh.hear({ tell: "picture", blob, comes: isHere ? { is: "here" } : { is: "coming", part, words: `${Math.floor(part * all)} of ${all} MB` } });
+    if (isHere) clearInterval(comes);
+    page.meh.hear({ tell: "media", file, comes: isHere ? { is: "here" } : { is: "coming", part, words: `${Math.floor(part * all)} of ${all} MB` } });
   }, 100);
+  bringing.set(file, comes);
 }
 
 function settles(message: Posted) {

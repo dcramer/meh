@@ -43,7 +43,7 @@ export async function bundleModel() {
     esbuild.build({ ...OPTIONS, minify: true, entryPoints: [here("src/model/page.ts")], format: "iife" }),
     esbuild.build({ ...OPTIONS, entryPoints: [here("src/model/page.css")] }),
   ]);
-  return `<!doctype html><title>Model</title><style>${style.outputFiles[0].text.trim()}</style><script>${inScript(script.outputFiles[0].text)}</script><script id="model" type="text/plain">`;
+  return `<!doctype html><title>Model</title><style>${style.outputFiles[0].text.trim()}</style><script>${inScript(script.outputFiles[0].text)}</script>`;
 }
 
 const linesIn = (text) => text.split("\n").length - 1;

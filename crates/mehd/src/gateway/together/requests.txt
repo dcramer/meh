@@ -122,7 +122,7 @@ DELETE /v2/threads/{thread}             admin    DeleteThread
 GET    /v2/threads/{thread}             read     GetThread
 POST   /v2/threads/{thread}/archive     operate  ArchiveThread
 GET    /v2/threads/{thread}/blobs/{blob} read     GetBlob
-GET    /v2/threads/{thread}/blobs/{blob}/preview read     GetPreview
+GET    /v2/threads/{thread}/blobs/{blob}/{version} read     GetVersion
 POST   /v2/threads/{thread}/dont-resume operate  DontResume
 GET    /v2/threads/{thread}/events      read     FollowThread
 POST   /v2/threads/{thread}/fetch       admin    FetchFromPort 64 MB

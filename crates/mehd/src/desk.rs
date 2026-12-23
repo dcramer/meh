@@ -318,6 +318,7 @@ impl Desk {
                 hears_once: true,
                 streams_files: true,
                 makes_previews: true,
+                makes_light: true,
                 knows_edits: true,
                 hears_of_others: true,
                 tells_of_each: true,

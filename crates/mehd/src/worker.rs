@@ -18,9 +18,10 @@ use crate::{
         self, Counted, Folder, Habitat, Host, LivesIn, MadeSince, NewSandbox, NewTree, Repo, Repos,
         Worktree, sandbox::Sandbox,
     },
-    log_error, now_ms,
+    log_error,
+    media::{Found, Media},
+    now_ms,
     one_at_a_time::OneAtATime,
-    pictures::{Kept, Pictures},
     repository,
     runner::{Attached, RunId, Runtime, ScriptKind},
     store::{
@@ -30,7 +31,11 @@ use crate::{
     },
 };
 use meh_link::{
-    api::{Asks, Finished, Hidden, TurnPage, threads::SearchThreads, usage::TurnUsed},
+    api::{
+        Asks, Finished, Hidden, TurnPage,
+        threads::{SearchThreads, Version},
+        usage::TurnUsed,
+    },
     load::usual_turns,
     search::Hit,
     shared::{Setup, advanced::Advanced},
@@ -404,7 +409,7 @@ struct Shared {
     files: OnceLock<Files>,
     repos_stay: RwLock<()>,
     trails: trails::Trails,
-    pictures: Arc<Pictures>,
+    media: Arc<Media>,
 }
 
 impl Repos for Shared {
@@ -630,7 +635,7 @@ impl Worker {
         let running = Arc::<Threads>::default();
         let shared = Arc::new(Shared {
             reader: store.reader()?.map(Aside::new),
-            pictures: Pictures::new(store.previews()),
+            media: Media::new(store.previews()),
             store: Aside::new(store),
             slots: Slots::new(limits.turns),
             rests_after: limits.rests_after,
@@ -1075,14 +1080,15 @@ impl Worker {
             .look_up(|reads| reads.used_after(number, limit))?)
     }
 
-    pub async fn preview(&self, thread: ThreadId, blob: BlobId) -> Result<Option<Kept>> {
+    pub async fn version(&self, thread: ThreadId, blob: BlobId, version: Version) -> Result<Found> {
         let store = &self.shared.store;
         if !store.with(|store| store.has_blob(blob, thread))? {
-            return Ok(None);
+            return Ok(Found::Gone);
         }
         let shared = self.shared.clone();
         let read = move || shared.store.with(|store| store.blob(blob, thread));
-        Ok(self.shared.pictures.preview(thread, blob, read).await?)
+        let media = &self.shared.media;
+        Ok(media.version(thread, blob, version, read).await?)
     }
 
     pub fn blob(&self, thread: ThreadId, blob: BlobId) -> Result<Option<(String, Vec<u8>)>> {
@@ -1146,7 +1152,7 @@ impl Worker {
                     self.record(thread, note).await?;
                 }
                 let mut content = new.content;
-                self.shared.pictures.describe(&mut content).await;
+                self.shared.media.describe(&mut content).await;
                 let first = Command::Send {
                     id: new.message,
                     content,
@@ -1207,7 +1213,7 @@ impl Worker {
             ..Local::default()
         };
         let mut content = new.content;
-        self.shared.pictures.describe(&mut content).await;
+        self.shared.media.describe(&mut content).await;
         let said = EventKind::UserMessage {
             id: new.message.unwrap_or_else(|| MessageId::made_at(now_ms())),
             content,
@@ -1220,7 +1226,7 @@ impl Worker {
         let store = &self.shared.store;
         let written = store.with(|store| store.create(thread, project, now_ms(), first, &local))?;
         for event in written.events {
-            self.shared.pictures.were_saved(thread, &event.kind);
+            self.shared.media.were_saved(thread, &event.kind);
             let summary = Box::new(written.summary.clone());
             let _ = self.shared.updates.send(Update::Event {
                 thread,
@@ -1273,7 +1279,7 @@ impl Worker {
             from,
             seen,
         } = said;
-        self.shared.pictures.describe(&mut content).await;
+        self.shared.media.describe(&mut content).await;
         let command = Command::Send {
             id,
             content,
@@ -1675,7 +1681,7 @@ impl Worker {
         mut kind: EventKind,
         tool_call: Option<SavedToolCall>,
     ) -> Result<()> {
-        self.shared.pictures.describe(kind.content_mut()).await;
+        self.shared.media.describe(kind.content_mut()).await;
         self.ask(thread, Command::Record { kind, tool_call }).await
     }
 

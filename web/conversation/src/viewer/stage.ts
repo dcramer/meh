@@ -1,14 +1,12 @@
+import { Arrival } from "../arrival.ts";
 import { type IconName, el, icon, iconButton, name } from "../dom.ts";
 import { nameOf } from "../gallery.ts";
 import type { Picture } from "../items.ts";
 import { type Send, copyButton } from "../markdown-view.ts";
-import { drawCleared, drawNotNow } from "../missing.ts";
-import { bringOriginal, leaveOriginal } from "../original.ts";
+import { drawCleared } from "../missing.ts";
 import { PictureView, tellDrawn } from "../picture.ts";
-import type { Comes } from "../proto.ts";
 import * as words from "../words.ts";
 import { Hands } from "./hands.ts";
-import { Ring } from "./ring.ts";
 import { Strip } from "./strip.ts";
 import { type Point, WHOLE, type Zoom, isWhole, within, zoomed } from "./zoom.ts";
 
@@ -27,9 +25,8 @@ type Does = { shows?(picture: Picture): void; closes?(): void };
 export class Stage {
   readonly strip = new Strip((to) => this.#go(to));
   readonly line = el("p", { class: "viewer-line" });
-  #ring = new Ring();
+  #arrival = new Arrival(this.line);
   #host: HTMLElement;
-  #send: Send;
   #does: Does;
   #pictures: Picture[] = [];
   #at = 0;
@@ -46,9 +43,8 @@ export class Stage {
   readonly zoom = el("div", { class: "viewer-zoom" }, this.#smaller, this.#size, this.#larger);
   #hands: Hands;
 
-  constructor(host: HTMLElement, send: Send, does: Does) {
+  constructor(host: HTMLElement, does: Does) {
     this.#host = host;
-    this.#send = send;
     this.#does = does;
     this.#hands = new Hands(this.el, {
       isWhole: () => isWhole(this.#zoom),
@@ -94,8 +90,7 @@ export class Stage {
     this.strip.fill([]);
     this.#hands.forget();
     this.#pull(0);
-    this.line.replaceChildren();
-    leaveOriginal(this.#send);
+    this.#arrival.stop();
   }
 
   key(key: string): boolean {
@@ -146,48 +141,23 @@ export class Stage {
     this.#track.append(cell);
   }
 
-  #bringOriginal(again = false) {
+  #bringOriginal() {
     const cell = this.#cells.get(this.#at)!;
     const { apart, isOriginal } = cell.view;
-    this.line.replaceChildren();
-    if (!apart || isOriginal) return leaveOriginal(this.#send);
+    if (!apart || isOriginal) return this.#arrival.stop();
     const began = performance.now();
-    let wasHere = true;
-    const isOpen = () => this.#cells.get(this.#at) === cell;
-    bringOriginal(this.#send, apart, again, (comes) => {
-      if (!isOpen()) return;
-      if (comes.is !== "here") {
-        wasHere = false;
-        return this.#says(comes);
-      }
-      void cell.view.becomesOriginal().then((isThere) => {
-        if (!isOpen()) return;
-        if (!isThere) return this.#says({ is: "failed" });
-        this.line.replaceChildren();
-        leaveOriginal(this.#send);
-        tellDrawn({ what: "original", ms: performance.now() - began, wasHere });
-      });
-    });
-  }
-
-  #says(comes: Exclude<Comes, { is: "here" }>) {
-    const again = () => this.#bringOriginal(true);
-    switch (comes.is) {
-      case "coming":
-        this.#ring.shows(comes.part, comes.words);
-        if (this.#ring.el.parentElement !== this.line) this.line.replaceChildren(this.#ring.el);
-        return;
-      case "stalled":
-        return this.line.replaceChildren(`Stalled at ${comes.words}. `, el("button", { class: "link", onclick: again }, "Try again"));
-      case "failed":
-        return this.line.replaceChildren(...drawNotNow(again));
-      case "cleared": {
+    this.#arrival.start({ at: apart.original, bytes: apart.bytes }, {
+      here: async (wasHere) => {
+        const isThere = await cell.view.becomesOriginal();
+        if (isThere) tellDrawn({ what: "original", ms: performance.now() - began, wasHere });
+        return isThere;
+      },
+      cleared: () => {
         const { picture } = this;
-        this.line.replaceChildren();
-        this.#cells.get(this.#at)!.el.replaceChildren(drawCleared(words.pictures([picture], nameOf(picture)), "noPicture"));
+        cell.el.replaceChildren(drawCleared(words.pictures([picture], nameOf(picture)), "noPicture"));
         this.#see(WHOLE, false);
-      }
-    }
+      },
+    });
   }
 
   get #image(): { el: HTMLElement; width: number; height: number } | null {

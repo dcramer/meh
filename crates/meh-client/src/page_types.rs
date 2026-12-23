@@ -574,8 +574,8 @@ fn tells() -> String {
             sending: messages,
             pictures_here: &BTreeSet::from(["text".to_owned()]),
         },
-        Tells::Picture {
-            blob: id(1),
+        Tells::Media {
+            file: "text",
             comes: &Comes::Here,
         },
         Tells::Only {

@@ -7,14 +7,14 @@ use crate::{
 };
 use meh_link::{
     api::{
-        Index, Listed, TurnPage,
-        threads::{GetPreview, ListTurns},
+        ErrorCode, Index, Listed, TurnPage,
+        threads::{GetVersion, ListTurns, Version},
     },
     client::ClientError,
     icons::sum_of,
 };
 use meh_proto::{
-    content::Data,
+    content::{Data, has_preview, is_picture},
     event::Event,
     id::ThreadId,
     outline::Turn,
@@ -26,10 +26,10 @@ use std::{
 };
 use tokio::sync::Semaphore;
 
-mod originals;
+mod downloads;
 
-use originals::Originals;
-pub use originals::{Holds, Mark, Now, Which};
+use downloads::Downloads;
+pub use downloads::{Holds, Mark, Now, Which};
 
 const AT_ONCE: usize = 2;
 const NEWEST_TURNS: usize = 5;
@@ -72,7 +72,14 @@ struct Came {
 
 async fn preview(link: &Link, which: Which) -> Result<Came, ClientError> {
     let Which { thread, blob, .. } = which;
-    let mut coming = link.passed(&GetPreview { thread, blob }).await?;
+    let asked = GetVersion {
+        thread,
+        blob,
+        version: Version::Preview,
+        from: 0,
+        mark: String::new(),
+    };
+    let mut coming = link.passed(&asked).await?;
     let about = coming.about().clone();
     let mut bytes = vec![];
     while (bytes.len() as u64) < about.size {
@@ -88,13 +95,17 @@ async fn preview(link: &Link, which: Which) -> Result<Came, ClientError> {
 fn pictures_in(events: &[Event], thread: ThreadId) -> impl Iterator<Item = Which> {
     let blocks = events.iter().rev().flat_map(|event| event.kind.content());
     blocks.filter_map(move |block| {
-        let (_, Data::Blob { id, .. }, looks) = block.picture()? else {
+        let (mime, Data::Blob { id, .. }, looks) = block.media()? else {
             return None;
         };
+        if !has_preview(mime) {
+            return None;
+        }
         Some(Which {
             thread,
             blob: *id,
             mark: looks.mark.as_deref().and_then(Mark::read),
+            is_light: false,
         })
     })
 }
@@ -284,8 +295,22 @@ impl Stores {
         self.previews.get(key)
     }
 
+    fn whole(&self, which: Which) -> Option<Picture> {
+        let light = || self.pictures.get(&which.key());
+        let original = self.original(which.original());
+        original.or_else(|| which.is_light.then(light).flatten())
+    }
+
     fn original(&self, which: Which) -> Option<Picture> {
         let key = which.key();
+        let from_before_marks = |mark: Mark| {
+            let unmarked = Which {
+                mark: None,
+                ..which
+            };
+            let kept = self.pictures.get(&unmarked.key())?;
+            mark.is_of(&kept.bytes).then_some(kept)
+        };
         let is_whole = |mark: Mark| {
             let preview = self.previews.get(&key)?;
             mark.is_of(&preview.bytes).then_some(preview)
@@ -293,6 +318,7 @@ impl Stores {
         self.pictures
             .get(&key)
             .or_else(|| which.mark.and_then(is_whole))
+            .or_else(|| which.mark.and_then(from_before_marks))
     }
 
     fn keeps(&self, which: Which, came: &Came) {
@@ -307,7 +333,7 @@ impl Stores {
 
 struct Kept {
     local: LocalStore,
-    originals: Originals,
+    downloads: Downloads,
     early: usize,
     round: u64,
     open: Vec<ThreadId>,
@@ -380,30 +406,31 @@ impl Copies {
     pub fn hold(&self, link: &Link, which: Which) -> Holds {
         let kept = self.lock();
         let folder = kept.local.folder_for_parts();
-        kept.originals
+        kept.downloads
             .hold(link, which, Stores::of(&kept.local), folder)
     }
 
     pub fn holds_again(&self, link: &Link, which: Which) -> Holds {
-        self.lock().originals.again(&which.key());
+        self.lock().downloads.again(&which.key());
         self.hold(link, which)
     }
 
-    pub fn original(&self, link: &Link, which: Which) -> Asked<Picture> {
+    pub fn whole(&self, link: &Link, which: Which) -> Asked<Picture> {
         link.run(self.hold(link, which).whole())
     }
 
     fn is_here(&self, which: Which) -> Option<Picture> {
-        let (stores, originals) = {
+        let (stores, downloads) = {
             let kept = self.lock();
-            (Stores::of(&kept.local), kept.originals.clone())
+            (Stores::of(&kept.local), kept.downloads.clone())
         };
         let key = which.key();
-        let here = || originals.here(&key).map(|its| (*its).clone());
+        let here = || downloads.here(&key).map(|its| (*its).clone());
+        let original = || here().or_else(|| stores.pictures.get(&key));
+        let looks_the_same = |its: &Picture| is_picture(&its.mime);
         stores
             .preview(&key)
-            .or_else(here)
-            .or_else(|| stores.pictures.get(&key))
+            .or_else(|| original().filter(looks_the_same))
     }
 
     pub fn preview(&self, link: &Link, which: Which) -> Asked<Picture> {
@@ -424,7 +451,16 @@ impl Copies {
         stores: &Stores,
     ) -> Result<Picture, ClientError> {
         let _turn = self.asks_previews.acquire().await;
-        let came = preview(link, which).await?;
+        let came = preview(link, which).await.map_err(|why| match why {
+            ClientError::Refused {
+                code: ErrorCode::Gone,
+                message,
+            } if stores.whole(which.light()).is_some() => ClientError::Refused {
+                code: ErrorCode::NoPreview,
+                message,
+            },
+            why => why,
+        })?;
         stores.keeps(which, &came);
         Ok(came.picture)
     }
@@ -540,7 +576,7 @@ impl Kept {
     fn on(local: &LocalStore, early: usize) -> Self {
         Self {
             local: local.clone(),
-            originals: Originals::default(),
+            downloads: Downloads::default(),
             early,
             round: 0,
             open: vec![],
@@ -554,7 +590,7 @@ impl Kept {
     }
 
     fn leaves(&mut self) {
-        self.originals = Originals::default();
+        self.downloads = Downloads::default();
         self.round += 1;
         self.asking = 0;
         self.asked.clear();
@@ -845,6 +881,7 @@ mod tests {
             thread: thread(1),
             blob: meh_proto::id::BlobId::made_at(1),
             mark,
+            is_light: false,
         };
         let came = Came {
             picture: Picture {
@@ -874,13 +911,13 @@ mod tests {
     fn a_picture_that_comes_after_its_gateway_was_left_isnt_kept() {
         let copies = Copies::default();
         let stores = Stores::of(&copies.local());
-        let before = copies.lock().originals.clone();
+        let before = copies.lock().downloads.clone();
         copies.local().clear();
         copies.forget();
         let (which, came) = small(None);
         stores.keeps(which, &came);
         assert_eq!(copies.is_here(which), None);
-        assert!(!copies.lock().originals.is_same(&before));
+        assert!(!copies.lock().downloads.is_same(&before));
     }
 
     #[test]

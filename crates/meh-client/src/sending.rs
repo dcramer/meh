@@ -83,7 +83,7 @@ impl Sending {
                 .map(move |block| (block, &message.lifted))
         });
         blocks.filter_map(|(block, lifted)| {
-            let (_, Data::Blob { id, .. }, looks) = block.picture()? else {
+            let (_, Data::Blob { id, .. }, looks) = block.media()? else {
                 return None;
             };
             Some((looks.mark.as_deref()?, lifted.get(id)?))
@@ -101,7 +101,7 @@ fn lift(content: &[Block], now_ms: u64) -> (Vec<Block>, Lifted) {
     let mut content = content.to_vec();
     for block in &mut content {
         let (Block::Image { mime, data, .. }
-        | Block::Audio { mime, data }
+        | Block::Audio { mime, data, .. }
         | Block::Resource { mime, data, .. }) = block
         else {
             continue;
@@ -118,7 +118,7 @@ fn lift(content: &[Block], now_ms: u64) -> (Vec<Block>, Lifted) {
             text: false,
         };
         lifted.insert(id, (mime.clone(), bytes));
-        if let Some((_, _, looks)) = block.picture_mut() {
+        if let Some((_, _, looks)) = block.media_mut() {
             looks.size = looks.size.or(size);
             looks.mark = Some(mark);
         }

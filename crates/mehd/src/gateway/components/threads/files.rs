@@ -8,7 +8,7 @@ use crate::{
             streams::passes,
         },
     },
-    pictures::{Preview, no_preview},
+    media::{Found, Its},
 };
 use axum::{
     body::{Body, Bytes},
@@ -18,7 +18,7 @@ use meh_link::{
     answer::{Failure, FailureKind},
     api::{
         files::{ABOUT, About, GetEnclosed, GetFile, Had, UNKNOWN_KIND, Wanted},
-        threads::{GetBlob, GetPreview},
+        threads::{GetBlob, GetVersion, ThreadsThere, Version},
     },
     icons::sum_of,
 };
@@ -79,60 +79,66 @@ pub async fn get_blob(gateway: Gateway, caller: Caller, asked: GetBlob) -> Resul
     Ok(for_good(its))
 }
 
-pub(super) async fn get_preview(
+pub(super) async fn get_version(
     gateway: Gateway,
     caller: Caller,
-    asked: GetPreview,
+    asked: GetVersion,
 ) -> Result<Sent> {
-    let GetPreview { thread, blob } = asked;
-    if let Some(its) = preview_of_held(&gateway, thread, blob).await? {
-        return Ok(for_good(its));
+    let GetVersion {
+        thread,
+        blob,
+        version,
+        from,
+        mark,
+    } = asked;
+    let had = Had { bytes: from, mark };
+    if let Some(its) = version_of_held(&gateway, thread, blob, version).await? {
+        let (mut about, body) = in_memory(blob, its.mime, its.bytes, &had);
+        about.is_original = its.is_original;
+        return Ok(for_good((about, body)));
     }
-    let device = gateway.with(|core| {
+    let (device, wanted) = gateway.with(|core| {
         let view = core.view();
         let device = where_it_runs(&view, thread)?;
         let info = view.index().workers.get(&device);
-        let makes = info.is_some_and(|info| info.threads.makes_previews);
-        let why = "that device makes no previews yet. Update meh there";
-        let too_old = || Failure::new(FailureKind::TooOld, why);
-        makes
-            .then_some(device)
-            .ok_or_else(|| GatewayError::from(too_old()))
+        let makes = |what: fn(&ThreadsThere) -> bool| info.is_some_and(|info| what(&info.threads));
+        let wanted = match version {
+            Version::Preview if makes(|its| its.makes_previews) => Wanted::Preview { thread, blob },
+            Version::Preview => {
+                let why = "that device makes no previews yet. Update meh there";
+                return Err(GatewayError::from(Failure::new(FailureKind::TooOld, why)));
+            }
+            Version::Light if makes(|its| its.makes_light) => Wanted::Light { thread, blob },
+            Version::Light => Wanted::Attached { thread, blob },
+        };
+        Ok((device, wanted))
     })?;
-    let wanted = Wanted::Preview { thread, blob };
-    let its = passes(&gateway, Some(&caller), device, wanted, Had::default());
-    Ok(for_good(its.await?))
+    let is_attached = matches!(wanted, Wanted::Attached { .. });
+    let (mut about, body) = passes(&gateway, Some(&caller), device, wanted, had).await?;
+    about.is_original |= is_attached;
+    Ok(for_good((about, body)))
 }
 
-async fn preview_of_held(
+async fn version_of_held(
     gateway: &Gateway,
     thread: ThreadId,
     blob: BlobId,
-) -> Result<Option<(About, Body)>> {
-    let pictures = gateway.with(|core| {
+    version: Version,
+) -> Result<Option<Its>> {
+    let media = gateway.with(|core| {
         let view = core.view();
         let is_held = held::has_file(&view, thread, blob)?;
-        Ok::<_, GatewayError>(is_held.then(|| view.mine::<State>().pictures.clone()))
+        Ok::<_, GatewayError>(is_held.then(|| view.mine::<State>().media.clone()))
     })?;
-    let Some(pictures) = pictures else {
+    let Some(media) = media else {
         return Ok(None);
     };
     let its = gateway.clone();
     let read = move || its.with(|core| held::file(&core.view(), thread, blob));
-    let Some(kept) = pictures.preview(thread, blob, read.clone()).await? else {
-        return Ok(None);
-    };
-    let is_it = kept.preview == Some(Preview::Itself);
-    let (mime, bytes) = match kept.preview.ok_or_else(no_preview)? {
-        Preview::Itself => match read()? {
-            Some(its) => its,
-            None => return Ok(None),
-        },
-        Preview::Smaller { mime, bytes } => (mime, bytes),
-    };
-    let (mut about, body) = in_memory(blob, mime, bytes, &Had::default());
-    about.is_original = is_it;
-    Ok(Some((about, body)))
+    match media.version(thread, blob, version, read).await? {
+        Found::Gone => Ok(None),
+        found => Ok(Some(found.here()?)),
+    }
 }
 
 pub(super) async fn get_file(gateway: Gateway, caller: Caller, asked: GetFile) -> Result<Sent> {

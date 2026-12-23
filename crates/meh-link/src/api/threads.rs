@@ -22,7 +22,11 @@ use meh_proto::{
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+    str::FromStr,
+};
 
 const MOST_LEFT: usize = 100;
 const WITH_FILES: usize = 64 * 1024 * 1024;
@@ -75,6 +79,8 @@ pub struct ThreadsThere {
     pub streams_files: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub makes_previews: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub makes_light: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub knows_edits: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -334,13 +340,51 @@ pub struct GetBlob {
 
 endpoint!(GetBlob: GET "/v2/threads/{thread}/blobs/{blob}" (thread, blob), Read => Passed);
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GetPreview {
-    pub thread: ThreadId,
-    pub blob: BlobId,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Version {
+    Preview,
+    Light,
 }
 
-endpoint!(GetPreview: GET "/v2/threads/{thread}/blobs/{blob}/preview" (thread, blob), Read => Passed);
+impl Version {
+    const ALL: [Self; 2] = [Self::Preview, Self::Light];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Preview => "preview",
+            Self::Light => "light",
+        }
+    }
+}
+
+impl fmt::Display for Version {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+impl FromStr for Version {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        let found = Self::ALL.into_iter().find(|its| its.name() == text);
+        found.ok_or_else(|| format!("there's no version “{text}” of a file"))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GetVersion {
+    pub thread: ThreadId,
+    pub blob: BlobId,
+    pub version: Version,
+    #[serde(default)]
+    pub from: u64,
+    #[serde(default)]
+    pub mark: String,
+}
+
+endpoint!(GetVersion: GET "/v2/threads/{thread}/blobs/{blob}/{version}" (thread, blob, version), Read => Passed);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchThreads {

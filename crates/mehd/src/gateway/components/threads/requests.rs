@@ -77,7 +77,7 @@ pub fn routes() -> Routes {
         .on(reading::list_things)
         .on(reading::list_events)
         .sends(files::get_blob)
-        .sends(files::get_preview)
+        .sends(files::get_version)
         .sends(files::get_file)
         .live::<FollowThread, _, _, _>(follow_thread)
         .live::<FollowTerminal, _, _, _>(follow_terminal)

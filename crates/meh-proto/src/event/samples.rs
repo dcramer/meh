@@ -36,6 +36,7 @@ pub fn every_block() -> Vec<Block> {
         Block::Audio {
             mime: text(),
             data: blob,
+            looks: Looks::default(),
         },
         Block::ResourceLink {
             uri: text(),

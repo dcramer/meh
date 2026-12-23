@@ -65,7 +65,7 @@ impl Page {
             },
             this_device: "this device",
             before_a_shown_page: meh_pages::BEFORE_A_SHOWN_PAGE,
-            before_a_model: meh_pages::BEFORE_A_MODEL,
+            model_viewer: meh_pages::MODEL_VIEWER,
             traces: true,
         };
         let (conversation, mut came) = Conversation::new(InWindow(Rc::default()), own, copies);
@@ -254,7 +254,7 @@ fn serve_page(serves: Serves) -> Serve {
                 Cow::Borrowed(meh_pages::CONVERSATION.as_bytes()),
             ));
         }
-        serves.picture(path, |found| {
+        serves.media(path, |found| {
             responder.respond(match found {
                 Ok((mime, bytes)) => blob_answer(&mime, bytes),
                 Err(not_shown) => missing(not_shown.status()),

@@ -12,7 +12,8 @@ await mkdir(folder, { recursive: true });
 
 const unfold = `document.querySelectorAll(".fold .act:enabled").forEach((b) => b.click());`;
 const openAll = `${unfold} ${atRest} document.querySelectorAll(".log .step-line:enabled").forEach((b) => b.click());`;
-const OPENS_ONE = `window.brings = () => {}; document.querySelector(".tile").click(); ${atRest} const { blob } = posted.findLast((said) => said.call === "bringPicture");`;
+const OPENS_ONE = `window.brings = () => {}; document.querySelector(".tile").click(); ${atRest} const { file } = posted.findLast((said) => said.call === "bringMedia");`;
+const COMING_IN_3D = `const ways = [{ is: "coming", part: 0.3, words: "4 of 13 MB" }, { is: "stalled", part: 0.3, words: "4 of 13 MB" }]; window.brings = ({ file }) => meh.hear({ tell: "media", file, comes: ways.shift() }); document.querySelectorAll(".opens-viewer").forEach((b) => b.click())`;
 const OFF = `meh.hear({ tell: "computer", name: "atlas", isOffline: true });`;
 const ON_ATLAS = `meh.hear({ tell: "computer", name: "atlas", isOffline: false });`;
 const TYPED = `${ON_ATLAS} const typed = document.querySelector(".secret input"); typed.value = "not-a-real-key-0000"; typed.dispatchEvent(new Event("input"));`;
@@ -125,6 +126,9 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "shown-page", scene: "shownPages", height: 900 },
   { name: "models", scene: "models", height: 1000 },
   { name: "models-phone", scene: "models", height: 800, platform: "mobile" },
+  { name: "models-live", scene: "models", height: 1000, do: `document.querySelectorAll(".opens-viewer").forEach((b) => b.click())` },
+  { name: "models-coming", scene: "models", height: 1000, do: COMING_IN_3D },
+  { name: "models-coming-phone", scene: "models", height: 800, platform: "mobile", do: COMING_IN_3D },
   { name: "folded", scene: "folded", height: 760 },
   { name: "folded-open", scene: "folded", height: 1000, do: `document.querySelectorAll(".details > button").forEach((b) => b.click())` },
   { name: "failure", scene: "failure", height: 560 },
@@ -168,8 +172,8 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "offline-open", scene: "offline", height: 1000, do: `${OFF} window.steps = {}; ${openAll}` },
   { name: "offline-several", scene: "severalOffline", height: 560, do: OFF },
   { name: "no-preview", scene: "noPreview", height: 560 },
-  { name: "viewer-coming", scene: "noPreview", height: 760, do: `${OPENS_ONE} meh.hear({ tell: "picture", blob, comes: { is: "coming", part: 1 / 3, words: "6 of 18 MB" } })` },
-  { name: "viewer-stalled", scene: "noPreview", height: 760, do: `${OPENS_ONE} meh.hear({ tell: "picture", blob, comes: { is: "stalled", part: 1 / 3, words: "6 of 18 MB" } })` },
+  { name: "viewer-coming", scene: "noPreview", height: 760, do: `${OPENS_ONE} meh.hear({ tell: "media", file, comes: { is: "coming", part: 1 / 3, words: "6 of 18 MB" } })` },
+  { name: "viewer-stalled", scene: "noPreview", height: 760, do: `${OPENS_ONE} meh.hear({ tell: "media", file, comes: { is: "stalled", part: 1 / 3, words: "6 of 18 MB" } })` },
   { name: "viewer", scene: "gallery", height: 760, do: `document.querySelectorAll(".several .tile")[1].click()` },
   { name: "viewer-alone", scene: "gallery", height: 760, do: `document.querySelector(".one .tile").click()` },
   { name: "viewer-many", scene: "gallery", height: 760, do: `[...document.querySelectorAll(".tile")].at(-1).click()` },

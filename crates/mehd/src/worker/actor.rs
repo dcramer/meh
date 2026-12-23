@@ -1235,7 +1235,7 @@ impl Actor {
                 }
                 match output {
                     DurableOutput::Event(mut kind) => {
-                        self.shared.pictures.describe(kind.content_mut()).await;
+                        self.shared.media.describe(kind.content_mut()).await;
                         self.agent_did(kind);
                     }
                     DurableOutput::Session(session) => {

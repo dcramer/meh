@@ -425,8 +425,8 @@ pub async fn sends_or_holds(
 }
 
 pub async fn describes(gateway: &Gateway, content: &mut [Block]) {
-    let pictures = gateway.with(|core| core.view().mine::<threads::State>().pictures.clone());
-    pictures.describe(content).await;
+    let media = gateway.with(|core| core.view().mine::<threads::State>().media.clone());
+    media.describe(content).await;
 }
 
 pub async fn passes(

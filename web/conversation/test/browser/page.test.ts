@@ -516,6 +516,8 @@ const only = (name: string) => (scene: Scene) => {
 };
 
 async function drawn(tab: Tab): Promise<number> {
+  await tab.run(`${atRest} document.querySelector(".opens-viewer").click();`);
+  await tab.until("return document.querySelector('.viewed.live')");
   await tab.untilInFrame("return document.querySelector('canvas')?.clientWidth === innerWidth");
   await tab.run(atRest);
   return tab.inFrame<number>(drawing);

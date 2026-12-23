@@ -1,4 +1,4 @@
-import type { Block, Event, EventKind, Held, Names, PrCard, ScreenRef, SubthreadNow, Summary, Usage } from "../src/proto.ts";
+import type { Data, Block, Event, EventKind, Held, Names, PrCard, ScreenRef, SubthreadNow, Summary, Usage } from "../src/proto.ts";
 import { pawn } from "./model.ts";
 import { HOSTILE_APP, HOSTILE_MARKDOWN } from "./hostile.ts";
 
@@ -77,10 +77,12 @@ const GIVEN = {
   },
 };
 
-export const blobs: Record<string, { mime: string; body: string }> = {
+export const blobs: Record<string, { mime: string; body: string; isBase64?: boolean; preview?: string }> = {
   ...Object.fromEntries(SCREENS.flatMap(([width, height], i) => ["blob-screen", "plain"].map((kind) => [`${kind}-${i}`, { mime: "image/svg+xml", body: screen(i, width, height) }]))),
   "blob-chart": { mime: "image/svg+xml", body: CHART },
   "blob-log": { mime: "text/plain", body: Array.from({ length: 900 }, (_, i) => `[${i}] refresh account=${i % 32} waited=${i % 7}ms`).join("\n") },
+  "blob-pawn": { mime: "model/gltf-binary", body: pawn(), isBase64: true, preview: "pawn.png" },
+  "blob-pawn-jumping": { mime: "model/gltf-binary", body: pawn({ moves: true }), isBase64: true, preview: "pawn.png" },
   "blob-given": { mime: "application/json", body: JSON.stringify(GIVEN) },
 };
 
@@ -834,13 +836,13 @@ export function scenes(now: number): Record<string, Scene> {
     models: scene("Pieces for the chess page", [
       [9, { kind: "user_message", id: "u1", device: DESK, content: text("Make a pawn for the chess page, and one that jumps when it can move.") }],
       [9, { kind: "turn_started" }],
-      [4, { kind: "shown", by: "show", content: [model("pawn.glb", pawn())] }],
-      [3, { kind: "shown", by: "show", content: [model("pawn-jumping.glb", pawn({ moves: true }))] }],
-      [2, { kind: "agent_message", id: "a1", content: text("Both are in `assets/`. Drag one to turn it.") }],
+      [4, { kind: "shown", by: "show", content: [model("pawn.glb", { blob: { id: "blob-pawn", bytes: 44_040 } })] }],
+      [3, { kind: "shown", by: "show", content: [model("pawn-jumping.glb", { blob: { id: "blob-pawn-jumping", bytes: 44_452 } })] }],
+      [2, { kind: "agent_message", id: "a1", content: text("Both are in `assets/`. Press one to turn it.") }],
       [2, { kind: "turn_finished", outcome: "finished", usage }],
     ], now),
     brokenModel: scene("A piece that broke", [
-      [2, { kind: "shown", by: "show", content: [model("pawn.glb", "AAAA")] }],
+      [2, { kind: "shown", by: "show", content: [model("pawn.glb", { base64: "AAAA" })] }],
     ], now),
     gallery: scene("New settings page", [
       [40, { kind: "user_message", id: "m1", device: DESK, content: [...text("Make it look like this one."), shot(1)] }],
@@ -996,7 +998,7 @@ export function scenes(now: number): Record<string, Scene> {
 
 const page = (title: string, html: string) => ({ type: "resource" as const, uri: `meh://shown/${title}`, mime: "text/html", data: { text: html } });
 
-const model = (name: string, base64: string) => ({ type: "resource" as const, uri: `meh://shown/${name}`, mime: "model/gltf-binary", data: { base64 } });
+const model = (name: string, data: Data) => ({ type: "resource" as const, uri: `meh://shown/${name}`, mime: "model/gltf-binary", data });
 
 const WIDGET = `<label>Rows <input type="range" min="1" max="9" value="4" oninput="rows.innerHTML = '<p>Row</p>'.repeat(this.value * 2)"></label><div id="rows"></div>`;
 

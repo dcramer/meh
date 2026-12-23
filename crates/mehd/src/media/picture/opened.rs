@@ -1,7 +1,5 @@
-use super::{
-    CantMake,
-    shrinks::{Colours, Shrinks, Small},
-};
+use super::shrinks::{Colours, Shrinks, Small};
+use crate::media::CantMake;
 use image::{
     ColorType, DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, metadata::Orientation,
 };

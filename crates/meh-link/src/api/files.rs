@@ -22,6 +22,10 @@ pub enum Wanted {
         thread: ThreadId,
         blob: BlobId,
     },
+    Light {
+        thread: ThreadId,
+        blob: BlobId,
+    },
     Enclosed {
         thread: ThreadId,
         parcel: ParcelId,

@@ -9,15 +9,11 @@ use meh_proto::{
 pub struct Frame<'a> {
     pub data: &'a Data,
     pub domains: &'a [String],
-    pub holds: Holds,
+    pub mark: Option<&'a str>,
+    pub is_shown: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Holds {
-    App,
-    ShownPage,
-    Model,
-}
+pub const MODEL_VIEWER: &str = "/model";
 
 pub fn at<'a>(path: &str, open: ThreadId, events: &'a [Event]) -> Option<Frame<'a>> {
     let mut parts = path.trim_start_matches('/').split('/');
@@ -65,20 +61,23 @@ pub fn block(events: &[Event], seq: u64, index: usize) -> Option<&Block> {
 }
 
 fn frame(block: &Block) -> Option<Frame<'_>> {
-    let (data, domains, holds) = match block {
-        Block::App { html, domains, .. } => (html, &domains[..], Holds::App),
-        Block::Resource { mime, data, .. } => match mime.split(';').next()? {
-            "text/html" => (data, &[][..], Holds::ShownPage),
-            MODEL => (data, &[][..], Holds::Model),
-            _ => return None,
-        },
-        _ => return None,
-    };
-    Some(Frame {
-        data,
-        domains,
-        holds,
-    })
+    match block {
+        Block::App { html, domains, .. } => Some(Frame {
+            data: html,
+            domains,
+            mark: None,
+            is_shown: false,
+        }),
+        Block::Resource {
+            mime, data, looks, ..
+        } if mime.split(';').next() == Some("text/html") => Some(Frame {
+            data,
+            domains: &[],
+            mark: looks.mark.as_deref(),
+            is_shown: true,
+        }),
+        _ => None,
+    }
 }
 
 pub fn file_name(block: &Block) -> String {
@@ -165,12 +164,6 @@ mod tests {
                 data: html(),
                 looks: Looks::default(),
             },
-            Block::Resource {
-                uri: "meh://shown/pawn.glb".into(),
-                mime: MODEL.into(),
-                data: Data::Base64(String::new()),
-                looks: Looks::default(),
-            },
             Block::App {
                 server: "board".into(),
                 leads: None,
@@ -192,11 +185,9 @@ mod tests {
         }];
         let (open, other) = (ThreadId::made_at(1), ThreadId::made_at(2));
         let made = at(&format!("/{open}/4/1"), open, &events).unwrap();
-        assert!(made.holds == Holds::ShownPage && made.domains.is_empty());
-        let model = at(&format!("/{open}/4/2"), open, &events).unwrap();
-        assert!(model.holds == Holds::Model && model.domains.is_empty());
-        let app = at(&format!("/{open}/4/3"), open, &events).unwrap();
-        assert_eq!(app.holds, Holds::App);
+        assert!(made.is_shown && made.domains.is_empty());
+        let app = at(&format!("/{open}/4/2"), open, &events).unwrap();
+        assert!(!app.is_shown);
         assert_eq!(app.domains, ["https://api.acme.dev"]);
         for path in [
             format!("/{other}/4/1"),

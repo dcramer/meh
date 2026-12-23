@@ -2,11 +2,12 @@ import { AnimationMixer, Box3, DirectionalLight, NeutralToneMapping, PMREMGenera
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { type GLTF, GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import camera from "./camera.json" with { type: "json" };
 
-const SEES_DEGREES = 28;
-const FROM = new Vector3(0.62, 0.36, 0.7).normalize();
+const SEES_DEGREES = camera.seesDegrees;
+const FROM = new Vector3(...(camera.from as [number, number, number])).normalize();
 const OVER_THE_SHOULDER = new Vector3(0.5, 1, 1);
-const ROOM_AROUND = 1.08;
+const ROOM_AROUND = camera.roomAround;
 const ROOM_IS_LIT = 0.7;
 const SUN_IS_LIT = 1.2;
 const SHARPEST = 2;

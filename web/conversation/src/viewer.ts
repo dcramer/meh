@@ -16,7 +16,7 @@ export class Viewer {
 
   constructor(send: Send, panel: Panel, changed: () => void) {
     this.#panel = panel;
-    this.#stage = new Stage(this.el, send, { shows: (picture) => this.#shows(picture), closes: () => this.close() });
+    this.#stage = new Stage(this.el, { shows: (picture) => this.#shows(picture), closes: () => this.close() });
     this.#changed = changed;
     this.el.tabIndex = -1;
     this.#toPanel = iconButton("panel", "Move to the side panel", () => {
@@ -73,7 +73,7 @@ export class Viewer {
 export function drawWholePicture(placed: Placed, send: Send): HTMLElement {
   const all = el("div", { class: "whole-picture" });
   const picture = { ...placed, key: "", by: "" };
-  const stage = new Stage(all, send, {});
+  const stage = new Stage(all, {});
   all.setAttribute("role", "group");
   all.setAttribute("aria-label", nameOf(picture) || "Image");
   all.append(el("div", { class: "viewer-bar" }, stage.zoom, el("div", { class: "viewer-acts" }, ...copyAndSave(send, stage))), stage.el, stage.line);

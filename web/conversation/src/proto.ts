@@ -19,7 +19,7 @@ export type BackgroundTask = { id: string, subject: string, since_ms?: number, i
 export type Block =
   | { "type": "text", text: string }
   | { "type": "image", mime: string, data: Data, name?: string, size?: Size, thumbhash?: string, mark?: string }
-  | { "type": "audio", mime: string, data: Data }
+  | { "type": "audio", mime: string, data: Data, size?: Size, thumbhash?: string, mark?: string }
   | { "type": "resource_link", uri: string, name: string, mime?: string, bytes?: number }
   | { "type": "resource", uri: string, mime: string, data: Data, size?: Size, thumbhash?: string, mark?: string }
   | { "type": "structured", value: unknown }
@@ -59,9 +59,9 @@ export type Call =
   | { "call": "copy", text: string }
   | { "call": "copyBlock", block: BlockRef }
   | { "call": "saveBlock", block: BlockRef }
-  | { "call": "bringPicture", blob: Id, mark?: string, bytes: number, again: boolean }
-  | { "call": "leavePicture" }
-  | { "call": "pictureDrawn", what: PictureIs, ms: number, wasHere: boolean }
+  | { "call": "bringMedia", file: string, bytes: number, again: boolean }
+  | { "call": "leaveMedia", file: string }
+  | { "call": "mediaDrawn", what: MediaIs, ms: number, wasHere: boolean }
   | { "call": "needEvents", after: number }
   | { "call": "needStep", seq: number }
   | { "call": "needTurn", seq: number }
@@ -170,6 +170,8 @@ export type Live =
 
 export type Look = { isDark: boolean, colours: Record<string, string> };
 
+export type MediaIs = "preview" | "original" | "light";
+
 export type ModelChoice = { model: string, effort?: string };
 
 export type Names = {
@@ -181,8 +183,6 @@ export type Names = {
 export type Offer = { title: string, prompt: string };
 
 export type Opens = "changes" | "thread" | "file" | "page" | "attachment";
-
-export type PictureIs = "preview" | "original";
 
 export type Place = { key: string, offset: number };
 
@@ -348,7 +348,7 @@ export type Tell =
   | { "tell": "reply", text: string }
   | { "tell": "find", seq: number, words: Array<string> }
   | { "tell": "settled", about: About, message: Id | null, ended: Ended }
-  | { "tell": "picture", blob: Id, comes: Comes }
+  | { "tell": "media", file: string, comes: Comes }
   | { "tell": "sendNow" }
   | { "tell": "latest" }
   | { "tell": "copyMessage" }

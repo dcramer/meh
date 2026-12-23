@@ -9,7 +9,7 @@ use meh_link::api::{
 use meh_proto::{
     content::{Block, reworded},
     event::{Event, EventKind},
-    id::{BlobId, EditId, MessageId, QuestionId, SecretRequestId, SuggestionId, ThreadId, WaitId},
+    id::{EditId, MessageId, QuestionId, SecretRequestId, SuggestionId, ThreadId, WaitId},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -61,9 +61,10 @@ pub enum Opens {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
-pub enum PictureIs {
+pub enum MediaIs {
     Preview,
     Original,
+    Light,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -158,17 +159,16 @@ pub enum Said {
     SaveBlock {
         block: BlockRef,
     },
-    BringPicture {
-        blob: BlobId,
-        #[serde(default)]
-        #[cfg_attr(test, ts(optional = nullable))]
-        mark: Option<String>,
+    BringMedia {
+        file: String,
         bytes: u64,
         again: bool,
     },
-    LeavePicture,
-    PictureDrawn {
-        what: PictureIs,
+    LeaveMedia {
+        file: String,
+    },
+    MediaDrawn {
+        what: MediaIs,
         ms: f64,
         was_here: bool,
     },
@@ -292,9 +292,9 @@ impl Said {
             | Self::Copy { .. }
             | Self::CopyBlock { .. }
             | Self::SaveBlock { .. }
-            | Self::BringPicture { .. }
-            | Self::LeavePicture
-            | Self::PictureDrawn { .. }
+            | Self::BringMedia { .. }
+            | Self::LeaveMedia { .. }
+            | Self::MediaDrawn { .. }
             | Self::NeedEvents { .. }
             | Self::NeedStep { .. }
             | Self::NeedTurn { .. }

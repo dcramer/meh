@@ -1,7 +1,6 @@
-mod model;
-
 use crate::{
     desk::{Desk, parcels::Contents},
+    media::model,
     problem::{self, Problem},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -67,10 +66,8 @@ fn image_in(Contents { name, bytes }: Contents) -> problem::Result<Block> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        model::tests::{cube, glb},
-        *,
-    };
+    use super::*;
+    use crate::media::model::tests::{cube, glb};
 
     #[test]
     fn a_model_is_shown_as_a_file_that_older_apps_can_save() {

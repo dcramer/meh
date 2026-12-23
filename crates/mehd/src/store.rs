@@ -22,8 +22,8 @@ use crate::{
     home::Home,
     lifted::{File, is_big, lift, put_back},
     log_error,
+    media::Previews,
     migrate::{Failure, MigrateError, Step, code, migrate, rewrite},
-    pictures::Previews,
     spare::Spare,
 };
 use inbox::{ItemChange, Told};

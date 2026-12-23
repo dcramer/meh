@@ -789,7 +789,7 @@ fn page(to: ToApp, copies: Copies) -> (Conversation<ToApp>, UnboundedReceiver<Ca
         },
         this_device: "this phone",
         before_a_shown_page: meh_pages::BEFORE_A_SHOWN_PAGE,
-        before_a_model: meh_pages::BEFORE_A_MODEL,
+        model_viewer: meh_pages::MODEL_VIEWER,
         traces: false,
     };
     Conversation::new(to, own, copies)
@@ -2842,7 +2842,7 @@ impl Actor {
             self.handed.to_read_once.clone(),
             self.runtime.clone(),
         );
-        page.serves().picture(path, move |found| {
+        page.serves().media(path, move |found| {
             let _here = runtime.enter();
             meh_telemetry::blocking(move || {
                 let served = match found {

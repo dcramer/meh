@@ -1,27 +1,21 @@
 mod kept;
 mod line;
-mod opened;
-mod shrinks;
+pub mod model;
+mod picture;
 
 use crate::lifted::{decoded, is_big};
-use base64::{Engine as _, engine::general_purpose::STANDARD_NO_PAD};
-use image::{
-    ExtendedColorType, ImageEncoder,
-    codecs::{jpeg::JpegEncoder, png::PngEncoder},
-};
 pub use kept::{Kept, Previews};
 use line::{For, Line};
 use meh_link::{
     answer::{Failure, FailureKind},
+    api::threads::Version,
     icons::sum_of,
 };
 use meh_proto::{
-    content::{Block, Data, Size},
+    content::{Block, Data, MODEL, Size, is_picture},
     event::EventKind,
     id::{BlobId, ThreadId},
 };
-use opened::Opened;
-use shrinks::Small;
 use std::{
     collections::VecDeque,
     mem::replace,
@@ -30,17 +24,6 @@ use std::{
 };
 use tokio::time::{Instant, timeout_at};
 
-const ACROSS: u32 = 640;
-const SHORT_SIDE: u32 = 240;
-const LONGEST: u32 = 4096;
-const LARGEST: usize = 200 * 1024;
-const OWN_ACROSS: u32 = 960;
-const OWN_BYTES: usize = 100 * 1024;
-const DRAWING: &str = "image/svg+xml";
-const DRAWING_BYTES: usize = 1024 * 1024;
-const BLUR_ACROSS: u32 = 100;
-const QUALITIES: [u8; 2] = [80, 60];
-const SMALLER: f64 = 0.7;
 const A_MESSAGE_WAITS: Duration = Duration::from_secs(2);
 const MOST_UNSAVED: usize = 32;
 
@@ -66,14 +49,47 @@ pub enum CantMake {
     TooMuchMemory(u64),
     #[error("it isn't a picture that can be opened")]
     Unknown,
+    #[error("the model can't be drawn: {0}")]
+    Model(&'static str),
     #[error(transparent)]
     Png(#[from] png::DecodingError),
     #[error(transparent)]
     Image(#[from] image::ImageError),
 }
 
-pub fn no_preview() -> Failure {
-    Failure::new(FailureKind::NoPreview, "that picture has no preview")
+pub struct Its {
+    pub mime: String,
+    pub bytes: Vec<u8>,
+    pub is_original: bool,
+}
+
+pub enum Found {
+    Gone,
+    NoPreview,
+    Here(Its),
+}
+
+impl Found {
+    pub fn here(self) -> Result<Its, Failure> {
+        match self {
+            Self::Here(its) => Ok(its),
+            Self::Gone => Err(Failure::new(FailureKind::Gone, "that file is gone")),
+            Self::NoPreview => Err(Failure::new(
+                FailureKind::NoPreview,
+                "that file has no preview",
+            )),
+        }
+    }
+
+    pub fn original(read: Option<(String, Vec<u8>)>) -> Self {
+        read.map_or(Self::Gone, |(mime, bytes)| {
+            Self::Here(Its {
+                mime,
+                bytes,
+                is_original: true,
+            })
+        })
+    }
 }
 
 struct Facts {
@@ -82,31 +98,33 @@ struct Facts {
     mark: String,
 }
 
-fn facts(bytes: Vec<u8>) -> Facts {
+fn facts(is_picture: bool, bytes: Vec<u8>) -> Facts {
     Facts {
-        size: Size::of_image(&bytes),
+        size: is_picture.then(|| Size::of_image(&bytes)).flatten(),
         mark: sum_of(&bytes),
         bytes,
     }
 }
 
-pub struct Pictures {
+pub struct Media {
     line: Line,
+    lightens: Line,
     kept: Previews,
     unsaved: Mutex<VecDeque<(String, Kept)>>,
 }
 
-impl Default for Pictures {
+impl Default for Media {
     fn default() -> Self {
         Self {
             line: Line::default(),
+            lightens: Line::default(),
             kept: Previews::none(),
             unsaved: Mutex::default(),
         }
     }
 }
 
-impl Pictures {
+impl Media {
     pub fn new(kept: Previews) -> Arc<Self> {
         Arc::new(Self {
             kept,
@@ -121,26 +139,30 @@ impl Pictures {
     pub async fn describe(self: &Arc<Self>, content: &mut [Block]) {
         let until = Instant::now() + A_MESSAGE_WAITS;
         for block in content {
-            let Some((mime, data, looks)) = block.picture_mut() else {
+            let Some((mime, data, looks)) = block.media_mut() else {
                 continue;
             };
             if !is_big(data) {
-                if looks.size.is_none() {
+                if looks.size.is_none() && is_picture(mime) {
                     looks.size = decoded(data).and_then(|bytes| Size::of_image(&bytes));
                 }
                 continue;
             }
-            let mime = mime.to_owned();
+            let (mime, is_picture) = (mime.to_owned(), is_picture(mime));
             let whole = Arc::new(replace(data, Data::Text(String::new())));
             let its = whole.clone();
-            let read = meh_telemetry::blocking(move || decoded(&its).map(facts)).await;
+            let read = meh_telemetry::blocking(move || {
+                decoded(&its).map(|bytes| facts(is_picture, bytes))
+            })
+            .await;
             *data = Arc::unwrap_or_clone(whole);
             let Ok(Some(Facts { bytes, size, mark })) = read else {
                 continue;
             };
             looks.size = size;
             looks.mark = Some(mark.clone());
-            if looks.thumbhash.is_some() || Instant::now() >= until {
+            let has_blur = looks.thumbhash.is_some() || Kind::of(&mime).is_none();
+            if has_blur || Instant::now() >= until {
                 continue;
             }
             let made = self.clone().made(mime, bytes, mark);
@@ -189,7 +211,52 @@ impl Pictures {
         Kept { blur, preview }
     }
 
-    pub async fn preview<E: Send + 'static>(
+    pub async fn version<E: Send + 'static>(
+        self: &Arc<Self>,
+        thread: ThreadId,
+        blob: BlobId,
+        version: Version,
+        read: impl Fn() -> Result<Option<(String, Vec<u8>)>, E> + Clone + Send + 'static,
+    ) -> Result<Found, E> {
+        if version == Version::Light {
+            return self.light(read).await;
+        }
+        let Some(kept) = self.preview(thread, blob, read.clone()).await? else {
+            return Ok(Found::Gone);
+        };
+        Ok(match kept.preview {
+            None => Found::NoPreview,
+            Some(Preview::Itself) => Found::original(read()?),
+            Some(Preview::Smaller { mime, bytes }) => Found::Here(Its {
+                mime,
+                bytes,
+                is_original: false,
+            }),
+        })
+    }
+
+    async fn light<E: Send + 'static>(
+        &self,
+        read: impl FnOnce() -> Result<Option<(String, Vec<u8>)>, E> + Send + 'static,
+    ) -> Result<Found, E> {
+        let turn = self.lightens.turn(For::WhoAsked).await;
+        let made = meh_telemetry::blocking(move || {
+            let _until_its_made = turn;
+            let its = read()?;
+            let light = its.as_ref().and_then(|(mime, bytes)| lighter(mime, bytes));
+            Ok(match (its, light) {
+                (Some((mime, _)), Some(bytes)) => Found::Here(Its {
+                    mime,
+                    bytes,
+                    is_original: false,
+                }),
+                (its, _) => Found::original(its),
+            })
+        });
+        made.await.expect("making a lighter copy doesn't panic")
+    }
+
+    async fn preview<E: Send + 'static>(
         self: &Arc<Self>,
         thread: ThreadId,
         blob: BlobId,
@@ -225,7 +292,7 @@ impl Pictures {
 
     pub fn were_saved(&self, thread: ThreadId, kind: &EventKind) {
         for block in kind.content() {
-            let Some((_, Data::Blob { id, .. }, looks)) = block.picture() else {
+            let Some((_, Data::Blob { id, .. }, looks)) = block.media() else {
                 continue;
             };
             let Some(mark) = &looks.mark else {
@@ -246,111 +313,38 @@ impl Pictures {
     }
 }
 
-pub fn make(mime: &str, bytes: &[u8]) -> Result<Made, CantMake> {
-    if mime == DRAWING {
-        return match bytes.len() <= DRAWING_BYTES {
-            true => Ok(Made {
-                blur: None,
-                preview: Preview::Itself,
-            }),
-            false => Err(CantMake::Unknown),
-        };
-    }
-    let Opened { small, profile } = opened::open(bytes, fits)?;
-    let is_its_own = bytes.len() <= OWN_BYTES
-        && Size::of_image(bytes).is_some_and(|size| size.width.max(size.height) <= OWN_ACROSS);
-    let blur = Some(blur_of(&small));
-    let preview = match is_its_own {
-        true => Preview::Itself,
-        false => written(small, profile.as_deref())?,
-    };
-    Ok(Made { blur, preview })
+struct Kind {
+    preview: fn(&str, &[u8]) -> Result<Made, CantMake>,
+    lighter: fn(&[u8]) -> Option<Vec<u8>>,
 }
 
-fn fits(size: Size) -> Size {
-    let (long, short) = (size.width.max(size.height), size.width.min(size.height));
-    let [long, short] = [long, short].map(f64::from);
-    let whole = f64::from(ACROSS) / long;
-    let readable = (f64::from(SHORT_SIDE) / short).min(f64::from(LONGEST) / long);
-    scaled(size, whole.max(readable).min(1.))
-}
+const PICTURE: Kind = Kind {
+    preview: picture::make,
+    lighter: |_| None,
+};
 
-fn scaled(size: Size, by: f64) -> Size {
-    let side = |side: u32| ((f64::from(side) * by).round() as u32).max(1);
-    Size {
-        width: side(size.width),
-        height: side(size.height),
-    }
-}
+const IN_3D: Kind = Kind {
+    preview: |_, bytes| picture::made_of(model::still(bytes)?, None),
+    lighter: model::lighter,
+};
 
-fn blur_of(small: &Small) -> String {
-    let longest = small.size.width.max(small.size.height);
-    let by = (f64::from(BLUR_ACROSS) / f64::from(longest)).min(1.);
-    let tiny = small.shrunk(scaled(small.size, by));
-    let (width, height) = (tiny.size.width as usize, tiny.size.height as usize);
-    STANDARD_NO_PAD.encode(thumbhash::rgba_to_thumb_hash(width, height, &tiny.rgba))
-}
-
-fn written(mut small: Small, profile: Option<&[u8]>) -> Result<Preview, CantMake> {
-    loop {
-        let (mime, bytes) = match small.is_see_through() {
-            true => ("image/png", as_png(&small, profile)?),
-            false => ("image/jpeg", as_jpeg(&small, profile)?),
-        };
-        if bytes.len() <= LARGEST {
-            return Ok(Preview::Smaller {
-                mime: mime.to_owned(),
-                bytes,
-            });
-        }
-        small = small.shrunk(scaled(small.size, SMALLER));
-    }
-}
-
-fn as_png(small: &Small, profile: Option<&[u8]>) -> Result<Vec<u8>, CantMake> {
-    let mut bytes = vec![];
-    let encoder = PngEncoder::new(&mut bytes);
-    write(
-        encoder,
-        small,
-        &small.rgba,
-        ExtendedColorType::Rgba8,
-        profile,
-    )?;
-    Ok(bytes)
-}
-
-fn as_jpeg(small: &Small, profile: Option<&[u8]>) -> Result<Vec<u8>, CantMake> {
-    let (pixels, _) = small.rgba.as_chunks::<4>();
-    let rgb: Vec<u8> = pixels
-        .iter()
-        .flat_map(|[r, g, b, _]| [*r, *g, *b])
-        .collect();
-    let mut bytes = vec![];
-    for quality in QUALITIES {
-        bytes.clear();
-        let encoder = JpegEncoder::new_with_quality(&mut bytes, quality);
-        write(encoder, small, &rgb, ExtendedColorType::Rgb8, profile)?;
-        if bytes.len() <= LARGEST {
-            break;
+impl Kind {
+    fn of(mime: &str) -> Option<Self> {
+        match mime {
+            MODEL => Some(IN_3D),
+            _ if is_picture(mime) => Some(PICTURE),
+            _ => None,
         }
     }
-    Ok(bytes)
 }
 
-fn write(
-    mut encoder: impl ImageEncoder,
-    small: &Small,
-    pixels: &[u8],
-    colour: ExtendedColorType,
-    profile: Option<&[u8]>,
-) -> image::ImageResult<()> {
-    if let Some(profile) = profile {
-        encoder
-            .set_icc_profile(profile.to_vec())
-            .map_err(image::ImageError::Unsupported)?;
-    }
-    encoder.write_image(pixels, small.size.width, small.size.height, colour)
+fn lighter(mime: &str, bytes: &[u8]) -> Option<Vec<u8>> {
+    (Kind::of(mime)?.lighter)(bytes)
+}
+
+fn make(mime: &str, bytes: &[u8]) -> Result<Made, CantMake> {
+    let kind = Kind::of(mime).ok_or(CantMake::Unknown)?;
+    (kind.preview)(mime, bytes)
 }
 
 #[cfg(test)]

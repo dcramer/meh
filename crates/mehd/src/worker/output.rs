@@ -99,7 +99,7 @@ impl Worker {
         in_the_background(move || {
             let has = |thread, blob| shared.store.with(|store| store.has_blob(blob, thread));
             shared
-                .pictures
+                .media
                 .tidy(|thread, blob| has(thread, blob).unwrap_or(true));
             Ok(())
         })

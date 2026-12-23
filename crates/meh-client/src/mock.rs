@@ -53,7 +53,7 @@ use meh_link::{
         threads::{
             ActOnSuggestion, AnswerQuestion, ArchiveThread, AsksAThread as _, BeginEdit,
             CancelWait, ChooseModel, DeleteThread, DismissQuestion, DontResume, EditMessage,
-            EventList, GetBlob, GetPreview, GetThread, GiveSecret, InterruptThread, KeepNote,
+            EventList, GetBlob, GetThread, GetVersion, GiveSecret, InterruptThread, KeepNote,
             KeepThread, LeaveEdit, LetTrialRun, ListEvents, ListScreens, ListThings, ListTurns,
             LookInFolder, MarkUnread, MoveMessage, PinThread, ReadThread, ReadTurn, RemoveMessage,
             RenameThread, RestoreThread, SearchThreads, SearchTitles, SendMessage, SendPaused,
@@ -1057,8 +1057,8 @@ impl Fake for Mock {
                 let GetBlob { thread, blob, .. } = parse(body)?;
                 self.handle_picture(thread, blob)
             }
-            GetPreview::NAME => {
-                let GetPreview { thread, blob } = parse(body)?;
+            GetVersion::NAME => {
+                let GetVersion { thread, blob, .. } = parse(body)?;
                 self.handle_picture(thread, blob)
             }
             GetFile::NAME => folder::passes(&parse::<GetFile>(body)?.link).ok_or_else(unavailable),

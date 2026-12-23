@@ -12,7 +12,7 @@ use crate::{
 use meh_proto::{
     content::Block,
     event::{Event, Live, Step},
-    id::{BlobId, MessageId, QuestionId, SecretRequestId, ThreadId},
+    id::{MessageId, QuestionId, SecretRequestId, ThreadId},
     pr::PrCard,
 };
 use serde::Serialize;
@@ -169,8 +169,8 @@ pub enum Tells<'a> {
         message: Option<MessageId>,
         ended: Ended,
     },
-    Picture {
-        blob: BlobId,
+    Media {
+        file: &'a str,
         comes: &'a Comes,
     },
     SendNow,

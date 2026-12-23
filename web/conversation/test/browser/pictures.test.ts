@@ -29,7 +29,7 @@ const KEEPS = "window.brings = () => {};";
 const said = <C extends string>(tab: Tab, call: C) =>
   tab.run<Extract<Posted, { call: C }>[]>(`return posted.filter((said) => said.call === ${JSON.stringify(call)})`);
 const comes = (tab: Tab, comes: Comes) =>
-  tab.run(`const { blob } = posted.findLast((said) => said.call === "bringPicture"); meh.hear({ tell: "picture", blob, comes: ${JSON.stringify(comes)} }); ${frame}`);
+  tab.run(`const { file } = posted.findLast((said) => said.call === "bringMedia"); meh.hear({ tell: "media", file, comes: ${JSON.stringify(comes)} }); ${frame}`);
 const places = (tab: Tab, nodes: string) => tab.run<object[]>(`return [...document.querySelectorAll(${JSON.stringify(nodes)})].map((node) => node.getBoundingClientRect().toJSON())`);
 const line = (tab: Tab) => tab.run<string>("return document.querySelector('.viewer-line').textContent");
 const originals = (tab: Tab) => tab.run<string[]>("return [...document.images].map((image) => image.src).filter((src) => src.includes('/blob/'))");
@@ -68,9 +68,9 @@ test("nobody downloads an original they didn't open", async () => {
   assert.ok(asked.length > 0 && asked.every((from) => from.startsWith("/preview/")), asked.join());
   assert.equal(new Set(asked).size, asked.length, "each is asked for once");
   assert.deepEqual(await originals(tab), []);
-  assert.deepEqual(await said(tab, "bringPicture"), []);
+  assert.deepEqual(await said(tab, "bringMedia"), []);
   await tab.run(`document.querySelector(".several .tile").click(); ${atRest}`);
-  assert.equal((await said(tab, "bringPicture")).length, 1);
+  assert.equal((await said(tab, "bringMedia")).length, 1);
   assert.equal((await originals(tab)).length, 1, "nor those beside it");
 });
 
@@ -93,7 +93,7 @@ test("a preview that's here is shown without a blur", async () => {
   assert.ok(scene.events.length);
   await tab.run(atRest);
   assert.equal(await tab.run("return window.wasBlurred ?? false"), false);
-  const drawn = await said(tab, "pictureDrawn");
+  const drawn = await said(tab, "mediaDrawn");
   assert.ok(drawn.length > 0 && drawn.every(({ wasHere }) => wasHere));
 });
 
@@ -121,7 +121,7 @@ test("an opened picture says how much of it came, and becomes the original in it
   assert.equal(await line(tab), "");
   assert.equal((await originals(tab)).length, 1);
   assert.deepEqual(await places(tab, shape), zoomed, "you're still where you were");
-  assert.equal((await said(tab, "leavePicture")).length, 1);
+  assert.equal((await said(tab, "leaveMedia")).length, 1);
   assert.deepEqual(tab.errors, []);
 });
 
@@ -130,7 +130,7 @@ test("one that stalls or fails can be tried again", async () => {
   await comes(tab, { is: "stalled", part: 1 / 3, words: "6 of 18 MB" });
   assert.equal(await line(tab), "Stalled at 6 of 18 MB. Try again");
   await tab.mouse(".viewer-line .link");
-  const asked = await said(tab, "bringPicture");
+  const asked = await said(tab, "bringMedia");
   assert.deepEqual(asked.map(({ again }) => again), [false, true]);
   await comes(tab, { is: "failed" });
   assert.match(await line(tab), /^Couldn't load this\. Try again$/);
@@ -143,15 +143,15 @@ test("one that stalls or fails can be tried again", async () => {
 test("another picture and closing leave the one that was on its way", async () => {
   const { tab } = await opened();
   await comes(tab, { is: "coming", part: 1 / 3, words: "6 of 18 MB" });
-  const [first] = await said(tab, "bringPicture");
+  const [first] = await said(tab, "bringMedia");
   await tab.key("ArrowRight");
   await tab.run(atRest);
-  const [, second] = await said(tab, "bringPicture");
-  assert.notEqual(second!.blob, first!.blob);
+  const [, second] = await said(tab, "bringMedia");
+  assert.notEqual(second!.file, first!.file);
   assert.equal(await line(tab), "");
-  await tab.run(`meh.hear({ tell: "picture", blob: ${JSON.stringify(first!.blob)}, comes: { is: "coming", part: 0.5, words: "9 of 18 MB" } }); ${frame}`);
+  await tab.run(`meh.hear({ tell: "media", file: ${JSON.stringify(first!.file)}, comes: { is: "coming", part: 0.5, words: "9 of 18 MB" } }); ${frame}`);
   assert.equal(await line(tab), "", "that's about the one before");
   await tab.key("Escape");
   await tab.run(atRest);
-  assert.equal((await said(tab, "leavePicture")).length, 1);
+  assert.deepEqual((await said(tab, "leaveMedia")).map(({ file }) => file), [first!.file, second!.file]);
 });

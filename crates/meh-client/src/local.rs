@@ -450,6 +450,12 @@ impl<C: Collection> Items<C> {
         });
     }
 
+    pub async fn written(&self) {
+        let store = self.store.clone();
+        let flushed = meh_telemetry::blocking(move || store.flush()).await;
+        flushed.expect("waiting for the local store doesn't panic");
+    }
+
     pub fn remove(&self, key: &C::Key) {
         let at = At::of::<C>(key);
         self.store.writes(self.generation, move |tx| at.remove(tx));

@@ -65,8 +65,8 @@ pub use waiting_starts::{
 
 use crate::{
     gateway::{Result, Step, View, base::Tx},
+    media::Media,
     one_at_a_time::OneAtATime,
-    pictures::Pictures,
 };
 use copies::Copies;
 use following::Followed;
@@ -85,7 +85,7 @@ pub struct State {
     followed: Followed,
     terminals: Terminals,
     told_of_others: Told,
-    pub pictures: Arc<Pictures>,
+    pub media: Arc<Media>,
 }
 
 pub fn load(tx: &Tx) -> Result<State> {

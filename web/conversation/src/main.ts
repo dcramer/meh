@@ -1,5 +1,6 @@
 import { Aloud } from "./aloud.ts";
 import { AppFrames } from "./app-frame.ts";
+import { bringsWith, leaveAll, mediaComes } from "./arrival.ts";
 import { Asking } from "./asking.ts";
 import { Asks, WholeSteps } from "./asks.ts";
 import type { Page, Posted } from "./bridge.ts";
@@ -24,7 +25,6 @@ import { SendingView, goesInTray, inTray } from "./sending.ts";
 import { type Does, Tray } from "./tray.ts";
 import { type Queued, type Spot, Turns } from "./turns.ts";
 import { Conversation } from "./view.ts";
-import { leaveOriginal, originalComes } from "./original.ts";
 import { areHere, comesFromHere, tellsWhenDrawn } from "./picture.ts";
 import { Viewer, drawWholePicture } from "./viewer.ts";
 import { Waits } from "./waits.ts";
@@ -83,6 +83,7 @@ const frames = new AppFrames({
   get host() {
     return host;
   },
+  frames: () => host.frames,
   frameUrl: ({ seq, index }: BlockRef) => (thread ? `${host.frames}${thread}/${seq}/${index}` : null),
   callApp: (block, method, params) =>
     new Promise((resolve) => {
@@ -174,7 +175,8 @@ const scroll = new Scroll(box, column, conversation.el, {
   },
   followed: () => showWays(),
 });
-tellsWhenDrawn((was) => send({ call: "pictureDrawn", ...was }));
+bringsWith(send);
+tellsWhenDrawn((was) => send({ call: "mediaDrawn", ...was }));
 redrawsWith((change) => scroll.resize(change));
 let inset = 0;
 function cover(change: () => void) {
@@ -535,6 +537,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     for (const resolve of waiting.values()) resolve({ error: "The thread was closed." });
     waiting.clear();
     frames.clear();
+    leaveAll();
     if (id !== thread) tray.clear();
     menu.close();
     if (viewer.open) viewer.close();
@@ -578,7 +581,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     setThread(id);
     areHere([]);
     frames.clear();
-    leaveOriginal(send);
+    leaveAll();
     document.body.replaceChildren(isPicture(block) ? drawWholePicture({ block, ref: at }, send) : drawWhole(block, at, { send, frames }));
     tellDrawn(began);
   },
@@ -687,8 +690,8 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     }
     tray.settled(told);
   },
-  picture({ blob, comes }) {
-    originalComes(blob, comes);
+  media({ file, comes }) {
+    mediaComes(file, comes);
   },
   sendNow() {
     tray.sendAllNow(false);

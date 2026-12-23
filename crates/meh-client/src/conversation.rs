@@ -4,7 +4,7 @@ use crate::{
     board::{Board, Changed, Ended},
     copies::{Copies, Copy, Mark, Now, OLDER_TURNS, Saves, Which},
     drafts::{Of, Origin, Written, Wrote},
-    frames::{self, Holds},
+    frames,
     holds::{self, Held},
     link::{Asked, Following, Link, Since},
     local::collections::Picture,
@@ -16,14 +16,13 @@ use crate::{
     outbox::is_starting,
     printed::Printed,
     read_link,
-    said::{self, About, BlockRef, Heard, Opens, PictureIs, Place, Said, ScreenRef},
+    said::{self, About, BlockRef, Heard, MediaIs, Opens, Place, Said, ScreenRef},
     saving,
     sending::Sending,
     subthreads,
     tells::{Answering, AppReply, Comes, Host, Tells},
     things::in_events,
 };
-use base64::{Engine as _, prelude::BASE64_STANDARD as STANDARD};
 use meh_link::{
     api::{
         ErrorCode, Index, Listed, StartThread, ThreadNews, TurnPage,
@@ -35,9 +34,9 @@ use meh_link::{
     client::ClientError,
 };
 use meh_proto::{
-    content::{Block, Data, frame::policy},
+    content::{Block, Data, frame::policy, is_picture},
     event::{Event, EventKind, Live, Step},
-    id::{BlobId, DeviceId, EditId, MessageId, QuestionId, SecretRequestId, ThreadId},
+    id::{DeviceId, EditId, MessageId, QuestionId, SecretRequestId, ThreadId},
     outline::Turn,
     pr::{PrCard, PrId},
     thing::Thing,
@@ -46,7 +45,7 @@ use meh_proto::{
 use rand::RngExt as _;
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
@@ -82,6 +81,16 @@ const OLDER_AGAIN_AFTER: [Duration; 4] = [
 const STALLS_AFTER: Duration = Duration::from_secs(5);
 const MOST_SECONDS: f64 = 3600.;
 const TELLS_EVERY: Duration = Duration::from_millis(100);
+const BRINGS_AT_ONCE: usize = 8;
+const PREVIEW: &str = "/preview/";
+const LIGHT: &str = "/light/";
+const ORIGINAL: &str = "/blob/";
+
+fn file_at(path: &str) -> Option<Which> {
+    let light = || Which::read(path.strip_prefix(LIGHT)?).map(Which::light);
+    let original = path.strip_prefix(ORIGINAL).and_then(Which::read);
+    original.or_else(light)
+}
 
 pub trait View {
     fn run(&self, script: &str);
@@ -91,7 +100,7 @@ pub struct Own {
     pub host: Host,
     pub this_device: &'static str,
     pub before_a_shown_page: &'static str,
-    pub before_a_model: &'static str,
+    pub model_viewer: &'static str,
     pub traces: bool,
 }
 
@@ -163,7 +172,7 @@ enum What {
     Older(Box<TurnPage>),
     Step(u64, Option<Step>),
     Turn(u64, Option<Turn>),
-    Picture(BlobId, Comes),
+    Media(String, Comes),
     Only(BlockRef, Result<EventList, ClientError>),
     AppAnswered(u64, Result<Value, ClientError>),
     SecretTold(SecretRequestId, Result<(), ClientError>),
@@ -206,23 +215,7 @@ impl Open {
 pub struct Serves {
     open: Arc<Mutex<Open>>,
     before_a_shown_page: &'static str,
-    before_a_model: &'static str,
-}
-
-enum Wraps {
-    Nothing,
-    Page(&'static str),
-    Model(&'static str),
-}
-
-impl Wraps {
-    fn page(self, data: Vec<u8>) -> Vec<u8> {
-        match self {
-            Self::Nothing => data,
-            Self::Page(before) => [before.as_bytes(), &data].concat(),
-            Self::Model(before) => format!("{before}{}</script>", STANDARD.encode(data)).into(),
-        }
-    }
+    model_viewer: &'static str,
 }
 
 pub struct Framed {
@@ -271,32 +264,30 @@ impl Serves {
         self.open.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub fn picture(
+    pub fn media(
         &self,
         path: &str,
         then: impl FnOnce(Result<(String, Vec<u8>), NotShown>) + Send + 'static,
     ) {
         let not_here = || NotShown::NotNow(NOT_HERE.into());
-        let asked = match path.trim_start_matches('/').split_once('/') {
-            Some(("preview", which)) => Which::read(which).map(|which| (which, true)),
-            Some(("blob", which)) => Which::read(which).map(|which| (which, false)),
-            _ => None,
-        };
-        let Some((which, is_preview)) = asked else {
+        let preview = path.strip_prefix(PREVIEW).and_then(Which::read);
+        let is_preview = preview.is_some();
+        let Some(which) = preview.or_else(|| file_at(path)) else {
             return then(Err(not_here()));
         };
         let asked = {
             let open = self.lock();
             if let Some(unsent) = open.sending.blob(which.blob).cloned() {
                 drop(open);
-                return then(Ok(unsent));
+                let is_there = !is_preview || is_picture(&unsent.0);
+                return then(is_there.then_some(unsent).ok_or(NotShown::NoPreview));
             }
             let is_its = open.thread == Some(which.thread);
             let link = open.link.clone().filter(|_| is_its);
             link.map(|link| {
                 let asked = match is_preview {
                     true => open.copies.preview(&link, which),
-                    false => open.copies.original(&link, which),
+                    false => open.copies.whole(&link, which),
                 };
                 (link, asked)
             })
@@ -316,16 +307,22 @@ impl Serves {
         open_to: impl FnOnce(&[String]),
         then: impl FnOnce(Result<Framed, String>) + Send + 'static,
     ) {
+        if path == frames::MODEL_VIEWER {
+            open_to(&[]);
+            return then(Ok(Framed {
+                policy: policy(&[]),
+                html: self.model_viewer.into(),
+            }));
+        }
         let found = {
             let open = self.lock();
             let from = open.link.clone().zip(open.thread);
             from.and_then(|(link, thread)| {
                 let frame = frames::at(path, thread, open.events())?;
                 open_to(frame.domains);
-                let wraps = match frame.holds {
-                    Holds::App => Wraps::Nothing,
-                    Holds::ShownPage => Wraps::Page(self.before_a_shown_page),
-                    Holds::Model => Wraps::Model(self.before_a_model),
+                let before = match frame.is_shown {
+                    true => self.before_a_shown_page,
+                    false => "",
                 };
                 let data = match frame.data {
                     Data::Text(text) => Ok(text.clone().into_bytes()),
@@ -334,20 +331,21 @@ impl Serves {
                         let which = Which {
                             thread,
                             blob: *id,
-                            mark: None,
+                            mark: frame.mark.and_then(Mark::read),
+                            is_light: false,
                         };
-                        Err(open.copies.original(&link, which))
+                        Err(open.copies.whole(&link, which))
                     }
                 };
-                Some((link, policy(frame.domains), wraps, data))
+                Some((link, policy(frame.domains), before, data))
             })
         };
-        let Some((link, policy, wraps, data)) = found else {
+        let Some((link, policy, before, data)) = found else {
             return then(Err(NOT_HERE.into()));
         };
         let framed = move |data: Vec<u8>| Framed {
             policy,
-            html: wraps.page(data),
+            html: [before.as_bytes(), &data].concat(),
         };
         match data {
             Ok(data) => then(Ok(framed(data))),
@@ -387,7 +385,7 @@ pub struct Conversation<V> {
     following: Option<Following<()>>,
     asked_before: Option<u64>,
     brings_older: Option<Following<()>>,
-    brings_picture: Option<Following<()>>,
+    brings_media: VecDeque<(String, Following<()>)>,
     setup: Option<Setup>,
     workers_here: BTreeSet<DeviceId>,
     inset: (f32, bool),
@@ -414,7 +412,13 @@ pub struct Conversation<V> {
 fn comes(now: &Now, (bytes, of): (u64, u64), is_stalled: bool) -> Option<Comes> {
     let (part, words) = (saving::part(bytes, of), saving::so_far(bytes, of));
     Some(match now {
-        Now::Asked | Now::Comes { .. } if is_stalled => Comes::Stalled { part, words },
+        Now::Asked | Now::Comes { .. } if is_stalled => Comes::Stalled {
+            part,
+            words: match of {
+                0 => crate::words::bytes(bytes),
+                _ => words,
+            },
+        },
         Now::Asked => return None,
         Now::Comes { .. } => Comes::Coming { part, words },
         Now::Here(_) => Comes::Here,
@@ -450,7 +454,7 @@ impl<V: View> Conversation<V> {
         let serves = Serves {
             open: Arc::new(Mutex::new(open)),
             before_a_shown_page: own.before_a_shown_page,
-            before_a_model: own.before_a_model,
+            model_viewer: own.model_viewer,
         };
         let conversation = Self {
             view,
@@ -474,7 +478,7 @@ impl<V: View> Conversation<V> {
             following: None,
             asked_before: None,
             brings_older: None,
-            brings_picture: None,
+            brings_media: VecDeque::new(),
             setup: None,
             workers_here: BTreeSet::new(),
             inset: (0., false),
@@ -998,7 +1002,7 @@ impl<V: View> Conversation<V> {
         (self.following, self.asking, self.answering) = (None, None, None);
         drop(self.stops_opening());
         (self.finds, self.asked_before, self.brings_older) = (None, None, None);
-        self.brings_picture = None;
+        self.brings_media.clear();
         (self.listed, self.away_since_ms, self.told) = (None, None, None);
         self.shown = false;
         self.waiting = Waiting::No;
@@ -1101,9 +1105,9 @@ impl<V: View> Conversation<V> {
                 },
                 Err(error) => self.cant_show = Some(board.why(&error)),
             },
-            What::Picture(blob, comes) => {
-                let comes = &comes;
-                self.tell(&Tells::Picture { blob, comes });
+            What::Media(file, comes) => {
+                let (file, comes) = (&file, &comes);
+                self.tell(&Tells::Media { file, comes });
             }
             What::Settled(about, ended) => self.settled(about, ended),
             What::SecretTold(request, told) => {
@@ -1324,7 +1328,8 @@ impl<V: View> Conversation<V> {
 
     fn is_ready(&mut self) {
         self.ready = true;
-        (self.starting_view, self.brings_picture) = (None, None);
+        self.starting_view = None;
+        self.brings_media.clear();
         (self.closable, self.queues) = (false, false);
         self.sends_when_stopped = false;
         self.begin();
@@ -1443,29 +1448,24 @@ impl<V: View> Conversation<V> {
                 self.bring(asked, move |told| What::SecretTold(request, told));
                 return None;
             }
-            Said::BringPicture {
-                blob,
-                mark,
-                bytes,
-                again,
-            } => {
-                let mark = mark.as_deref().and_then(Mark::read);
-                self.brings_picture(&link, Which { thread, blob, mark }, bytes, again);
+            Said::BringMedia { file, bytes, again } => {
+                self.brings_media(&link, thread, file, bytes, again);
                 return None;
             }
-            Said::LeavePicture => {
-                self.brings_picture = None;
+            Said::LeaveMedia { file } => {
+                self.brings_media.retain(|(its, _)| *its != file);
                 return None;
             }
-            Said::PictureDrawn { what, ms, was_here } => {
+            Said::MediaDrawn { what, ms, was_here } => {
                 let was_here = if was_here { "yes" } else { "no" };
                 let what = match what {
-                    PictureIs::Preview => "preview",
-                    PictureIs::Original => "original",
+                    MediaIs::Preview => "preview",
+                    MediaIs::Original => "original",
+                    MediaIs::Light => "light",
                 };
                 let took = Duration::from_secs_f64((ms / 1000.).clamp(0., MOST_SECONDS));
-                let about = [("meh.picture", what), ("meh.was_here", was_here)];
-                meh_telemetry::timed("meh.ui.picture.duration", took, &about);
+                let about = [("meh.media", what), ("meh.was_here", was_here)];
+                meh_telemetry::timed("meh.ui.media.duration", took, &about);
                 return None;
             }
             Said::Drawn { script } => {
@@ -1524,17 +1524,24 @@ impl<V: View> Conversation<V> {
         })
     }
 
-    fn brings_picture(&mut self, link: &Link, which: Which, size: u64, again: bool) {
+    fn brings_media(&mut self, link: &Link, of: ThreadId, file: String, size: u64, again: bool) {
+        self.brings_media.retain(|(its, _)| *its != file);
+        let which = file_at(&file).filter(|which| which.thread == of);
+        let Some(which) = which else {
+            let (file, comes) = (&file, &Comes::Failed);
+            return self.tell(&Tells::Media { file, comes });
+        };
         if self.lock().sending.blob(which.blob).is_some() {
-            let (blob, comes) = (which.blob, &Comes::Here);
-            return self.tell(&Tells::Picture { blob, comes });
+            let (file, comes) = (&file, &Comes::Here);
+            return self.tell(&Tells::Media { file, comes });
         }
         let mut held = match again {
             true => self.copies.holds_again(link, which),
             false => self.copies.hold(link, which),
         };
         let mail = self.mail();
-        self.brings_picture = Some(link.following(|_| async move {
+        let its = file.clone();
+        let follows = link.following(|_| async move {
             let is_over = |now: &Now| matches!(now, Now::Here(_) | Now::Failed(_));
             let (mut so_far, mut is_stalled) = ((0, size), false);
             loop {
@@ -1545,7 +1552,7 @@ impl<V: View> Conversation<V> {
                 let comes = comes(&now, so_far, is_stalled);
                 let was_told = comes.is_some();
                 if let Some(comes) = comes {
-                    mail.send(What::Picture(which.blob, comes));
+                    mail.send(What::Media(its.clone(), comes));
                 }
                 if is_over(&now) {
                     return std::future::pending().await;
@@ -1559,7 +1566,14 @@ impl<V: View> Conversation<V> {
                     let _ = tokio::time::timeout(TELLS_EVERY, held.now.wait_for(is_over)).await;
                 }
             }
-        }));
+        });
+        self.brings_media.push_back((file, follows));
+        if self.brings_media.len() > BRINGS_AT_ONCE
+            && let Some((file, _)) = self.brings_media.pop_front()
+        {
+            let (file, comes) = (&file, &Comes::Failed);
+            self.tell(&Tells::Media { file, comes });
+        }
     }
 
     fn edit_of(&mut self, said: &Said) -> Option<EditId> {

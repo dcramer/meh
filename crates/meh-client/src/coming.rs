@@ -4,7 +4,7 @@ use meh_link::{
         Endpoint, ErrorCode,
         endpoint::Passed,
         files::{About, GetFile},
-        threads::GetBlob,
+        threads::{GetBlob, GetVersion},
     },
     client::ClientError,
 };
@@ -24,6 +24,12 @@ pub trait InParts: Endpoint<Answer = Passed> {
 }
 
 impl InParts for GetFile {
+    fn goes_on(&mut self, from: u64, mark: &str) {
+        (self.from, self.mark) = (from, mark.to_owned());
+    }
+}
+
+impl InParts for GetVersion {
     fn goes_on(&mut self, from: u64, mark: &str) {
         (self.from, self.mark) = (from, mark.to_owned());
     }

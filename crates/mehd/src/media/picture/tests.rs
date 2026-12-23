@@ -1,11 +1,8 @@
 use super::*;
-use base64::engine::general_purpose::STANDARD;
 use image::{DynamicImage, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage, load_from_memory};
-use meh_proto::content::Looks;
 use std::io::Cursor;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
-fn picture(width: u32, height: u32) -> DynamicImage {
+pub fn picture(width: u32, height: u32) -> DynamicImage {
     let half = width / 2;
     let one = |x, y: u32| match x < half {
         true => Rgb([200, 40, (y % 7) as u8]),
@@ -14,7 +11,7 @@ fn picture(width: u32, height: u32) -> DynamicImage {
     RgbImage::from_fn(width, height, one).into()
 }
 
-fn noise(width: u32, height: u32) -> DynamicImage {
+pub fn noise(width: u32, height: u32) -> DynamicImage {
     let mut last = 7u32;
     let mut next = || {
         last = last.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
@@ -23,7 +20,7 @@ fn noise(width: u32, height: u32) -> DynamicImage {
     RgbaImage::from_fn(width, height, |_, _| Rgba([next(), next(), next(), next()])).into()
 }
 
-fn file(picture: &DynamicImage, format: ImageFormat) -> Vec<u8> {
+pub fn file(picture: &DynamicImage, format: ImageFormat) -> Vec<u8> {
     let mut bytes = Cursor::new(vec![]);
     picture.write_to(&mut bytes, format).unwrap();
     bytes.into_inner()
@@ -207,87 +204,4 @@ fn what_is_too_big_or_broken_says_so_without_being_opened() {
         make("image/png", &long),
         Err(CantMake::TooLong(70_000))
     ));
-}
-
-fn attached(bytes: &[u8]) -> Block {
-    Block::Image {
-        mime: "image/png".into(),
-        data: Data::Base64(STANDARD.encode(bytes)),
-        name: None,
-        looks: Looks::default(),
-    }
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_message_says_how_its_pictures_look() {
-    let [big, small] = [noise(300, 200), picture(30, 20)].map(|it| file(&it, ImageFormat::Png));
-    let sent = [Block::text("Look"), attached(&big), attached(&small)];
-    let mut content = sent.clone();
-    let pictures = Pictures::new(Previews::in_memory());
-    pictures.describe(&mut content).await;
-    let looks = |at: usize| content[at].picture().unwrap().2.clone();
-    let size = |width, height| Some(Size { width, height });
-    let (its, tiny) = (looks(1), looks(2));
-    assert_eq!((its.size, tiny.size), (size(300, 200), size(30, 20)));
-    assert_eq!(its.mark, Some(sum_of(&big)));
-    assert!(its.thumbhash.is_some());
-    assert_eq!(
-        (tiny.mark, tiny.thumbhash),
-        (None, None),
-        "it's there whole"
-    );
-    for (now, before) in content.iter_mut().zip(&sent) {
-        if let Some((_, _, looks)) = now.picture_mut() {
-            *looks = Looks::default();
-        }
-        assert_eq!(now, before);
-    }
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_preview_is_written_only_once_its_message_is() {
-    let big = file(&noise(300, 200), ImageFormat::Png);
-    let mark = sum_of(&big);
-    let mut content = [attached(&big)];
-    let pictures = Pictures::new(Previews::in_memory());
-    pictures.describe(&mut content).await;
-    assert_eq!(pictures.kept.of_mark(&mark), None);
-
-    let files = crate::lifted::lift(&mut content, 1);
-    let said = EventKind::AgentMessage {
-        id: meh_proto::id::MessageId::made_at(1),
-        content: content.to_vec(),
-    };
-    pictures.were_saved(ThreadId::made_at(1), &said);
-    let kept = pictures.kept.of_blob(files[0].id).unwrap();
-    assert!(kept.preview.is_some());
-
-    let late = Kept::default();
-    pictures.waits_for_its_message(mark.clone(), &late);
-    assert_eq!(
-        pictures.kept.of_mark(&mark),
-        Some(late),
-        "it was saved by then"
-    );
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_preview_is_made_once_and_one_that_cant_be_isnt_tried_again() {
-    let pictures = Pictures::new(Previews::in_memory());
-    let (thread, reads) = (ThreadId::made_at(1), Arc::new(AtomicUsize::new(0)));
-    let big = file(&noise(1200, 800), ImageFormat::Png);
-    for (blob, bytes, can_be) in [(1, big, true), (2, vec![7; 20_000], false)] {
-        let blob = BlobId::made_at(blob);
-        reads.store(0, Ordering::Relaxed);
-        for _ in 0..2 {
-            let (bytes, reads) = (bytes.clone(), reads.clone());
-            let read = move || {
-                reads.fetch_add(1, Ordering::Relaxed);
-                Ok::<_, ()>(Some(("image/png".to_owned(), bytes)))
-            };
-            let kept = pictures.preview(thread, blob, read).await.unwrap().unwrap();
-            assert_eq!(kept.preview.is_some(), can_be);
-        }
-        assert_eq!(reads.load(Ordering::Relaxed), 1);
-    }
 }

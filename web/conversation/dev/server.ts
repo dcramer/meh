@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import esbuild from "esbuild";
 import { bundleShown } from "../build.mjs";
-import { isModel, isPage } from "../src/items.ts";
+import { isPage } from "../src/items.ts";
 import { framePolicy } from "../src/frame-policy.ts";
 import { blobs, scenes } from "./scenes.ts";
 
@@ -32,7 +32,7 @@ const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 
 export async function serve({ port = 0 } = {}) {
   const page = await readFile(here("../dist/conversation.html"), "utf8");
-  const [beforeShown, beforeModel] = await Promise.all([bundleShown(), readFile(here("../dist/model.html"), "utf8")]);
+  const [beforeShown, viewer] = await Promise.all([bundleShown(), readFile(here("../dist/model.html"), "utf8")]);
   const host = await esbuild.build({ entryPoints: [here("host.ts")], bundle: true, write: false, format: "esm" });
   const bench = await esbuild.build({ entryPoints: [here("bench.ts")], bundle: true, write: false, format: "esm" });
   let told: (measured: string) => void;
@@ -53,23 +53,24 @@ export async function serve({ port = 0 } = {}) {
       return reply(200, "text/html", "leaked", { "access-control-allow-origin": "*" });
     }
     if (request.headers.host?.startsWith("meh-app.localhost")) {
+      if (url.pathname === "/model") return framed(viewer);
       const [, thread, seq, index] = url.pathname.split("/");
       const event = threads.find((scene) => scene.thread === thread)?.events[Number(seq) - 1];
       const blocks = event && "content" in event ? event.content : event?.kind === "step" ? event.result : [];
       const block = blocks?.[Number(index)];
-      if (block && isModel(block) && "base64" in block.data) return framed(`${beforeModel}${block.data.base64}</script>`);
       const html = block?.type === "app" ? block.html : block && isPage(block) ? block.data : null;
       if (!html || !("text" in html)) return reply(404, "text/plain", "No such frame");
       return framed(block?.type === "resource" ? beforeShown + html.text : html.text, (block?.type === "app" && block.domains) || []);
     }
-    if (/^\/(?:blob|preview)\//.test(url.pathname)) {
+    if (/^\/(?:blob|preview|light)\//.test(url.pathname)) {
       const isPreview = url.pathname.startsWith("/preview/");
       const id = decodeURIComponent(url.pathname.split("/")[3]!);
       if (id.startsWith("cleared-")) return reply(410, "text/plain", "Cleared");
       if (isPreview && id.startsWith("plain-")) return reply(422, "text/plain", "No preview");
       const blob = blobs[id];
+      if (isPreview && blob?.preview) return void readFile(here(blob.preview)).then((body) => reply(200, "image/png", body));
       return blob
-        ? reply(200, blob.mime, blob.body, { "x-content-type-options": "nosniff", "content-security-policy": "sandbox; default-src 'none'" })
+        ? reply(200, blob.mime, blob.isBase64 ? Buffer.from(blob.body, "base64") : blob.body, { "x-content-type-options": "nosniff", "content-security-policy": "sandbox; default-src 'none'" })
         : reply(404, "text/plain", "No such blob");
     }
     switch (url.pathname) {

@@ -742,6 +742,7 @@ fn input(content: &[Block]) -> Vec<Value> {
             Block::Audio {
                 mime,
                 data: Data::Base64(data),
+                ..
             } => json!({"type": "audio", "mimeType": mime, "data": data}),
             Block::ResourceLink { uri, name, .. } => {
                 json!({"type": "resource_link", "uri": uri, "name": name})

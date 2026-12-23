@@ -2,9 +2,6 @@ import { whyNot } from "./computer.ts";
 import { type IconName, el, icon } from "./dom.ts";
 import type { Data, Id } from "./proto.ts";
 
-export type Found = "here" | "cleared" | "not now";
-
-const CLEARED = 410;
 const cleared = new Set<string>();
 const waiting = new Map<HTMLElement, () => void>();
 let thread: Id | null = null;
@@ -23,10 +20,10 @@ export function redrawsWith(how: typeof resize) {
 
 export const redraw = (change: () => void) => resize(change);
 
-const isBlob = (from: string) => from.startsWith("/blob/");
+const fileAt = (from: string) => from.split("/").slice(2, 4).join("/");
 
-export const isCleared = (from: string) => cleared.has(from);
-export const wasCleared = (from: string) => void cleared.add(from);
+export const isCleared = (from: string) => cleared.has(fileAt(from));
+export const wasCleared = (from: string) => void cleared.add(fileAt(from));
 
 export function ask(from: string): Promise<{ status: number; body: Blob | null }> {
   return new Promise((done) => {
@@ -37,24 +34,6 @@ export function ask(from: string): Promise<{ status: number; body: Blob | null }
     asked.onerror = () => done({ status: 0, body: null });
     asked.send();
   });
-}
-
-export async function bring(from: string): Promise<Blob | null> {
-  const { status, body } = await ask(from);
-  if (status === CLEARED) cleared.add(from);
-  return body;
-}
-
-export async function look(from: string, draw: (found: Found) => void) {
-  const found = await find(from);
-  redraw(() => draw(found));
-}
-
-async function find(from: string): Promise<Found> {
-  if (!isBlob(from)) return "not now";
-  if (isCleared(from)) return "cleared";
-  const body = await bring(from);
-  return body ? "here" : isCleared(from) ? "cleared" : "not now";
 }
 
 export function drawCleared(what: string, kind: Extract<IconName, "noPicture" | "noFile">): HTMLElement {

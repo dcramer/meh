@@ -411,6 +411,7 @@ figcaption code { font-size: 12px; }
 .actions { display: flex; align-self: flex-start; align-items: center; gap: 2px; height: 18px; }
 .actions > .icon-button { width: 26px; height: 26px; }
 .actions > .icon-button:last-child { margin-right: -6px; }
+.still:empty { display: none; }
 .still { padding: 12px var(--bleed); color: var(--quiet); font-size: var(--control); white-space: pre-wrap; }
 
 .card .chart { max-height: none; padding: 14px var(--bleed) 4px; }
@@ -451,6 +452,22 @@ figcaption code { font-size: 12px; }
 .frame.cut > .stage { mask-image: linear-gradient(#000 calc(100% - 72px), transparent); }
 .cover { position: absolute; inset: 0; width: 100%; }
 .stage iframe { display: block; width: 100%; height: 100%; border: 0; }
+.viewed .pic { position: absolute; inset: 0; margin: auto; height: 100%; max-width: 100%; aspect-ratio: 1; }
+.viewed .pic img { object-fit: contain; }
+.viewed.live .pic { visibility: hidden; }
+.viewed iframe { position: absolute; inset: 0; opacity: 0; }
+.viewed.live iframe { opacity: 1; }
+.opens-viewer { position: absolute; inset: 0; width: 100%; -webkit-tap-highlight-color: transparent; }
+.opens-viewer > span { position: absolute; left: 8px; bottom: 8px; display: grid; place-content: center; width: 32px; height: 32px; border-radius: 50%; background: var(--raise-3); color: var(--text); }
+.media-line { display: flex; gap: 0.3em; align-self: flex-start; height: 18px; margin-left: auto; min-width: 0; white-space: nowrap; }
+.media-line > :first-child { overflow: hidden; text-overflow: ellipsis; }
+.media-line > .link { flex: none; }
+.media-line .how-far { line-height: 18px; }
+.media-line .how-far svg { width: 14px; height: 14px; }
+figcaption:has(> .media-line) { flex-wrap: nowrap; }
+figcaption:has(> .media-line) .about { flex: 0 1000 auto; min-width: 3em; flex-wrap: nowrap; }
+figcaption:has(> .media-line) .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+figcaption:has(> .media-line) .actions { flex: none; }
 .whole { height: 100%; overflow: auto; }
 .whole > .frame { height: 100%; display: flex; flex-direction: column; }
 .whole > .frame > .stage { flex: 1; min-height: 0; }
@@ -620,6 +637,7 @@ body:has(.tray-sheet:not([hidden])) :is(.scroll, .latest, .asking-line) { opacit
   .glimpses .tile::before { content: ""; position: absolute; inset: -4px -2px; }
   .glimpses .pic { border-radius: inherit; }
   figcaption:has(> .actions) { padding-block: 13px; }
+  .opens-viewer > span { width: 44px; height: 44px; }
   :is(.asks-about, .option) { padding-block: 12px; }
   .asks > .icon-button { width: 44px; height: 44px; margin: -12px -14px -12px 0; }
   .secret .field { height: 44px; margin-left: 8px; }

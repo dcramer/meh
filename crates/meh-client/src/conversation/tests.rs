@@ -13,7 +13,11 @@ use meh_link::{
     api::{ErrorCode, agents::ModelsOf},
     keys::DeviceKey,
 };
-use meh_proto::{event::BackgroundTask, id::ProfileId, thread::Summary};
+use meh_proto::{
+    event::BackgroundTask,
+    id::{BlobId, ProfileId},
+    thread::Summary,
+};
 use meh_testing::Pretend as _;
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -46,7 +50,7 @@ fn bench(threads: Threads) -> Bench {
         },
         this_device: "this device",
         before_a_shown_page: "<base>",
-        before_a_model: "<viewer>",
+        model_viewer: "<viewer>",
         traces: true,
     };
     let (page, came) = Conversation::new(Page::default(), own, Copies::default());
@@ -252,23 +256,21 @@ async fn a_page_is_served_once_its_turn_is_loaded_or_unfolded() {
 }
 
 #[tokio::test]
-async fn a_model_is_served_inside_the_page_that_draws_it() {
+async fn whats_drawn_in_3d_is_drawn_by_a_page_of_our_own() {
     let mut threads = Threads::new();
     let thread = threads.thread("Models", |_| {});
     let mut bench = bench(threads);
     bench.ready();
-    let model = json!({"type": "resource", "uri": "meh://shown/a.glb", "mime": "model/gltf-binary", "data": {"base64": "Z2xURg=="}});
-    let shown = json!({"kind": "shown", "by": "show", "content": [model]});
-    bench.shows(thread, vec![event(1, shown)]);
+    bench.shows(thread, vec![shows_a_page(1)]);
     let served = Arc::new(Mutex::new(None));
     let then = {
         let served = served.clone();
         move |page: Result<Framed, String>| *served.lock().expect("a page") = page.ok()
     };
-    let path = format!("/{thread}/1/0");
-    bench.page.serves().frame(&path, |_| {}, then);
+    let opens = |domains: &[String]| assert!(domains.is_empty());
+    bench.page.serves().frame("/model", opens, then);
     let page = served.lock().expect("a page").take().unwrap();
-    assert_eq!(page.html, b"<viewer>Z2xURg==</script>");
+    assert_eq!(page.html, b"<viewer>");
     assert!(page.policy.contains("connect-src 'none'"));
 }
 
@@ -738,7 +740,7 @@ async fn a_picture_of_another_thread_is_never_asked_of_the_open_one() {
         let served = Arc::new(Mutex::new(None));
         let hears = served.clone();
         let path = format!("/blob/{of}/{}", BlobId::made_at(1));
-        bench.page.serves().picture(&path, move |found| {
+        bench.page.serves().media(&path, move |found| {
             *hears.lock().expect("an answer") = Some(found);
         });
         served.lock().expect("an answer").take()

@@ -50,7 +50,7 @@ impl Default for Room {
 impl Room {
     async fn takes(self, wanted: &Wanted) -> Result<OwnedSemaphorePermit> {
         let its = match wanted {
-            Wanted::Attached { .. } => self.attached,
+            Wanted::Attached { .. } | Wanted::Light { .. } => self.attached,
             Wanted::Preview { .. } => self.previews,
             Wanted::Linked { .. } | Wanted::Enclosed { .. } => self.files,
         };

@@ -1,12 +1,14 @@
+import { Arrival, type File, read } from "./arrival.ts";
 import { el } from "./dom.ts";
 import { isModel } from "./items.ts";
 import { target } from "./markdown.ts";
-import { type Found, blobUrl, bring, drawNotNow, isCleared, look, redraw } from "./missing.ts";
-import type { AppReply, Block, BlockRef, Call, Host, Look } from "./proto.ts";
+import { blobUrl, redraw } from "./missing.ts";
+import { ViewedFrame } from "./viewed-frame.ts";
+import type { AppReply, Block, BlockRef, Call, Data, Host, Look } from "./proto.ts";
 
 const PROTOCOL = "2026-01-26";
 const HEIGHT = { least: 40, first: 240, most: 640, mostShown: 2000 };
-const TALLEST_IN_THREAD = { desktop: 320, mobile: 240 };
+export const TALLEST_IN_THREAD = { desktop: 320, mobile: 240 };
 const HIDES_AT_LEAST = 80;
 const LINGER_MS = 1000;
 const READ_FIRST_MS = 500;
@@ -20,6 +22,7 @@ type Page = Extract<Block, { type: "app" | "resource" }>;
 export interface Around {
   readonly look: Look;
   readonly host: Host;
+  frames(): string | null;
   frameUrl(ref: BlockRef): string | null;
   callApp(ref: BlockRef, method: AppMethod, params: unknown): Promise<AppReply>;
   openLink(url: string): void;
@@ -30,16 +33,25 @@ export interface Shows {
   name: string;
   isWhole?: boolean;
   more?: HTMLButtonElement;
+  line?: HTMLElement;
   cleared(): void;
 }
 
-export type ModelFrame = { look: Look; name: string; isWhole: boolean };
+export interface Frame {
+  readonly el: HTMLElement;
+  owns(source: MessageEventSource | null): boolean;
+  receive(data: unknown): void;
+  seen(visible: boolean): void;
+  fit(): void;
+  stop(): void;
+  changed(): void;
+}
 
 type Message = { id?: unknown; method?: unknown; params?: unknown };
 
 export class AppFrames {
   #around: Around;
-  #frames = new Map<Element, AppFrame>();
+  #frames = new Map<Element, Frame>();
   #seen: IntersectionObserver;
   #sizes: Sizes = { heights: new Map(), unfolded: new Set() };
 
@@ -59,7 +71,7 @@ export class AppFrames {
   }
 
   create(block: Page, ref: BlockRef, shows: Shows): HTMLElement {
-    const frame = new AppFrame(this.#around, block, ref, this.#sizes, shows);
+    const frame: Frame = isModel(block) ? new ViewedFrame(this.#around, block, shows) : new AppFrame(this.#around, block, ref, this.#sizes, shows);
     this.#frames.set(frame.el, frame);
     this.#seen.observe(frame.el);
     return frame.el;
@@ -97,14 +109,14 @@ export class AppFrames {
 
 type Sizes = { heights: Map<string, number>; unfolded: Set<string> };
 
-class AppFrame {
+class AppFrame implements Frame {
   readonly el: HTMLElement;
   #around: Around;
   #app: Extract<Block, { type: "app" }> | null;
   #ref: BlockRef;
-  #from: string | null;
-  #given: string | null;
-  #isModel: boolean;
+  #from: File | null;
+  #given: File | null;
+  #arrival = new Arrival(el("p", { class: "still" }));
   #shows: Shows;
   #stage = el("div", { class: "stage" });
   #cover: HTMLButtonElement;
@@ -121,11 +133,10 @@ class AppFrame {
     this.#sizes = sizes;
     this.#shows = shows;
     this.#app = block.type === "app" ? block : null;
-    this.#isModel = isModel(block);
     this.#ref = ref;
     const data = block.type === "app" ? block.html : block.data;
-    this.#from = "blob" in data ? blobUrl(data) : null;
-    this.#given = this.#app?.given && "blob" in this.#app.given ? blobUrl(this.#app.given) : null;
+    this.#from = fileOf(data, block.type === "resource" ? block.mark : undefined);
+    this.#given = this.#app?.given ? fileOf(this.#app.given) : null;
     this.#cover = el("button", { class: "cover", hidden: true, onclick: () => around.openWhole(ref) });
     this.#cover.tabIndex = -1;
     this.#cover.setAttribute("aria-hidden", "true");
@@ -142,49 +153,50 @@ class AppFrame {
     clearTimeout(this.#leaving);
     this.#isSeen = visible;
     if (visible) this.#start();
-    else if (this.#frame) this.#leaving = setTimeout(() => this.#leave(), LINGER_MS);
+    else this.#leaving = setTimeout(() => this.#leave(), LINGER_MS);
   }
 
   #start() {
     if (this.#frame) return;
     const url = this.#around.frameUrl(this.#ref);
     if (!url) return this.#still("Apps can't run here. Open it on another device.");
-    if (this.#given) void this.#bringGiven(this.#given, url);
+    if (this.#given) this.#bringGiven(this.#given);
     else this.#bringPage(url);
   }
 
   #bringPage(url: string) {
-    if (this.#from) void look(this.#from, (found) => this.#show(url, found));
-    else this.#show(url, "here");
+    if (!this.#from) return this.#show(url);
+    this.#arrival.start(this.#from, { here: () => (redraw(() => this.#show(url)), true), cleared: () => this.#cleared() });
   }
 
-  async #bringGiven(from: string, url: string) {
-    const body = isCleared(from) ? null : await bring(from);
-    const both = (await body?.text().then(JSON.parse).catch(() => null)) as { input: unknown; result: unknown } | null | undefined;
-    if (!both) return redraw(() => this.#show(url, isCleared(from) ? "cleared" : "not now"));
-    if (this.#app) this.#app = { ...this.#app, input: both.input, result: both.result };
-    this.#given = null;
-    redraw(() => this.#bringPage(url));
+  #bringGiven(file: File) {
+    const here = async () => {
+      const body = await read(file.at);
+      const both = (await body?.text().then(JSON.parse).catch(() => null)) as { input: unknown; result: unknown } | null | undefined;
+      if (!both) return false;
+      if (this.#app) this.#app = { ...this.#app, input: both.input, result: both.result };
+      this.#given = null;
+      queueMicrotask(() => this.#isSeen && this.#start());
+      return true;
+    };
+    this.#arrival.start(file, { here, cleared: () => this.#cleared() });
   }
 
-  #show(url: string, found: Found) {
-    if (found === "cleared") return this.#shows.cleared();
-    if (found === "not now") return this.#stage.replaceChildren(el("p", { class: "still" }, ...drawNotNow(() => this.#start())));
+  #cleared() {
+    redraw(() => this.#shows.cleared());
+  }
+
+  #show(url: string) {
     if (this.#frame || !this.#isSeen) return;
-    const frame = el("iframe", { title: this.#app ? `App from ${this.#app.server}` : this.#isModel ? this.#shows.name : "Preview" });
+    const frame = el("iframe", { title: this.#app ? `App from ${this.#app.server}` : "Preview" });
     frame.setAttribute("sandbox", "allow-scripts allow-forms");
     frame.referrerPolicy = "no-referrer";
-    frame.src = this.#app ? url : `${url}#${encodeURIComponent(JSON.stringify(this.#tells))}`;
+    frame.src = this.#app ? url : `${url}#${encodeURIComponent(JSON.stringify(this.#around.look))}`;
     this.#frame = frame;
     this.#ready = false;
     this.#stage.replaceChildren(frame);
     this.fit();
-    if (!this.#app && !this.#isModel && !this.#shows.isWhole && !this.#sizes.heights.has(keyOf(this.#ref))) frame.style.height = `${HEIGHT.first}px`;
-  }
-
-  get #tells(): Look | ModelFrame {
-    const { look } = this.#around;
-    return this.#isModel ? { look, name: this.#shows.name, isWhole: this.#shows.isWhole ?? false } : look;
+    if (!this.#app && !this.#shows.isWhole && !this.#sizes.heights.has(keyOf(this.#ref))) frame.style.height = `${HEIGHT.first}px`;
   }
 
   fit() {
@@ -192,7 +204,7 @@ class AppFrame {
     const { platform, hasPanel } = this.#around.host;
     const key = keyOf(this.#ref);
     const most = TALLEST_IN_THREAD[platform];
-    const tall = this.#isModel ? most : (this.#sizes.heights.get(key) ?? HEIGHT.first);
+    const tall = this.#sizes.heights.get(key) ?? HEIGHT.first;
     const isTall = !this.#app && tall >= most + HIDES_AT_LEAST;
     const isCut = isTall && !this.#sizes.unfolded.has(key);
     this.#stage.style.height = `${isCut ? most : tall}px`;
@@ -209,13 +221,14 @@ class AppFrame {
   }
 
   #leave() {
-    if (!this.#ready) return this.stop();
+    if (!this.#frame || !this.#ready) return this.stop();
     this.#post({ id: "teardown", method: "ui/resource-teardown", params: {} });
     this.#leaving = setTimeout(() => this.stop(), 500);
   }
 
   stop() {
     clearTimeout(this.#leaving);
+    this.#arrival.stop();
     this.#isSeen = false;
     this.#frame = null;
     this.#ready = false;
@@ -227,7 +240,7 @@ class AppFrame {
     const result = this.#app?.result as { content?: { type?: string; text?: string }[] } | null | undefined;
     const text = Array.isArray(result?.content) ? result.content.find((item) => item?.type === "text")?.text : undefined;
     const words = say ?? (typeof text === "string" ? text.slice(0, 600) : "");
-    this.#stage.replaceChildren(el("p", { class: "still" }, words));
+    this.#stage.replaceChildren(el("p", { class: "still" }, words), this.#arrival.line);
   }
 
   changed() {
@@ -258,7 +271,7 @@ class AppFrame {
     if (typeof data !== "object" || data === null) return;
     const { id, method, params } = data as Message;
     if (!this.#app) {
-      if (method === "ui/notifications/size-changed" && !this.#isModel) this.#sized(params, HEIGHT.mostShown);
+      if (method === "ui/notifications/size-changed") this.#sized(params, HEIGHT.mostShown);
       return;
     }
     if (method === undefined) {
@@ -385,6 +398,10 @@ class AppFrame {
       this.#ask.hidden = false;
     });
   }
+}
+
+function fileOf(data: Data, mark?: string): File | null {
+  return "blob" in data ? { at: blobUrl(data, mark), bytes: data.blob.bytes } : null;
 }
 
 const keyOf = ({ seq, index }: BlockRef) => `${seq}/${index}`;

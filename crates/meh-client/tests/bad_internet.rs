@@ -163,6 +163,15 @@ async fn file(State(seen): State<Arc<Seen>>, Query(asked): Query<Value>) -> Resp
     ([(ABOUT, about.in_a_header())], some).into_response()
 }
 
+async fn gone() -> Response {
+    let problem = Problem {
+        error: "it's cleared".into(),
+        code: Some(ErrorCode::Gone),
+        moved: None,
+    };
+    (StatusCode::GONE, Json(problem)).into_response()
+}
+
 async fn work(State(seen): State<Arc<Seen>>) -> Json<bool> {
     seen.work.fetch_add(1, Ordering::Relaxed);
     pretend_it_takes(Duration::from_secs(1)).await;
@@ -230,6 +239,7 @@ impl Gateway {
             .route("/v2/threads/{thread}/pinned", put(pinned))
             .route("/v2/threads/{thread}/file", get(file))
             .route("/v2/threads/{thread}/blobs/{blob}", get(file))
+            .route("/v2/threads/{thread}/blobs/{blob}/{version}", get(gone))
             .route("/v2/builds", post(wants_nothing))
             .route("/v2/updates", post(updates))
             .fallback(unknown)
@@ -746,6 +756,7 @@ async fn sends_a_picture() -> (Gateway, Which) {
         thread: linked.thread,
         blob: BlobId::made_at(1),
         mark: Mark::read(&mark),
+        is_light: false,
     };
     (gateway, which)
 }
@@ -772,6 +783,23 @@ async fn a_picture_two_places_want_comes_once_and_goes_on_where_it_stopped() {
         assert!(again.bytes == bytes);
         let asked = gateway.seen.file.lock().unwrap().asked.len();
         assert_eq!(asked, 3, "it's kept");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn whats_here_isnt_cleared_when_only_its_preview_is_gone() {
+    quickly(async {
+        let (gateway, which) = sends_a_picture().await;
+        let link = gateway.link(&[&gateway.address]);
+        let copies = Copies::on(&LocalStore::memory());
+        let refused = async || match copies.preview(&link, which).await {
+            Err(ClientError::Refused { code, .. }) => code,
+            its => panic!("{:?}", its.map(|its| its.mime)),
+        };
+        assert_eq!(refused().await, ErrorCode::Gone);
+        copies.whole(&link, which).await.unwrap();
+        assert_eq!(refused().await, ErrorCode::NoPreview);
     })
     .await;
 }

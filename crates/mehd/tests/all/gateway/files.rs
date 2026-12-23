@@ -9,7 +9,7 @@ use meh_link::api::{
     ask,
     files::{About, GetFile, Had, UNKNOWN_KIND},
     parcels::{Enclosed, Parcel},
-    threads::{GetBlob, GetPreview, LookInFolder},
+    threads::{GetBlob, GetVersion, LookInFolder, Version},
 };
 use meh_link::{
     api::endpoint::{Endpoint, Passed},
@@ -405,6 +405,16 @@ fn a_photo(width: u32, height: u32) -> Vec<u8> {
     bytes.into_inner()
 }
 
+fn version(thread: ThreadId, blob: BlobId, version: Version) -> GetVersion {
+    GetVersion {
+        thread,
+        blob,
+        version,
+        from: 0,
+        mark: String::new(),
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_picture_in_the_first_message_has_a_blur_and_a_preview() {
     let remote = remote().await;
@@ -425,7 +435,7 @@ async fn a_picture_in_the_first_message_has_a_blur_and_a_preview() {
     settled(worker).await;
     let events = worker.after(thread, 0, 1000).unwrap();
     let picture = events.iter().find_map(|event| {
-        let mut pictures = event.kind.content().iter().filter_map(Block::picture);
+        let mut pictures = event.kind.content().iter().filter_map(Block::media);
         pictures.next()
     });
     let Some((_, Data::Blob { id: blob, .. }, looks)) = picture else {
@@ -439,9 +449,21 @@ async fn a_picture_in_the_first_message_has_a_blur_and_a_preview() {
     assert_eq!((looks.size, looks.mark.as_ref()), (Some(size), Some(&mark)));
     assert!(looks.thumbhash.is_some());
 
-    let (about, preview) = all_of(&remote, &GetPreview { thread, blob }).await;
+    let (about, preview) = all_of(&remote, &version(thread, blob, Version::Preview)).await;
     assert!(!about.is_original && preview.len() * 5 < photo.len());
     assert_eq!(image::load_from_memory(&preview).unwrap().width(), 640);
+
+    let light = GetVersion {
+        from: 1000,
+        mark: mark.clone(),
+        ..version(thread, blob, Version::Light)
+    };
+    let (about, rest) = all_of(&remote, &light).await;
+    assert!(
+        about.is_original && about.from == 1000,
+        "it has no lighter copy"
+    );
+    assert!(rest == photo[1000..]);
 
     let half = GetBlob {
         thread,
@@ -454,7 +476,7 @@ async fn a_picture_in_the_first_message_has_a_blur_and_a_preview() {
     assert!(rest == photo[1000..]);
 
     let blob = BlobId::made_at(1);
-    let refused = soon(remote.app.passed(&GetPreview { thread, blob })).await;
+    let refused = soon(remote.app.passed(&version(thread, blob, Version::Preview))).await;
     let Err(why) = refused else {
         panic!("there's no such picture")
     };

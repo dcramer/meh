@@ -54,7 +54,7 @@ pub fn clip(block: &Block, bytes: Vec<u8>) -> Clip {
 
 pub fn bytes(block: Block, copies: &Copies, link: &Link, thread: ThreadId) -> Asked<Vec<u8>> {
     let mark = block
-        .picture()
+        .media()
         .and_then(|(_, _, looks)| Mark::read(looks.mark.as_deref()?));
     let blob = match data(block) {
         Data::Text(text) => return link.run(async { Ok(text.into_bytes()) }),
@@ -62,8 +62,13 @@ pub fn bytes(block: Block, copies: &Copies, link: &Link, thread: ThreadId) -> As
             return link.run(async move { Ok(decode(&text).unwrap_or_default()) });
         }
         Data::Blob { id: blob, .. } => {
-            let which = Which { thread, blob, mark };
-            copies.original(link, which)
+            let which = Which {
+                thread,
+                blob,
+                mark,
+                is_light: false,
+            };
+            copies.whole(link, which)
         }
     };
     link.run(async move { Ok(blob.await?.bytes) })

@@ -9,7 +9,7 @@ use std::{
 };
 
 const FILE: &str = "previews.db";
-const MADE_BY: i64 = 1;
+const MADE_BY: i64 = 2;
 const WAITS: Duration = Duration::from_millis(500);
 const MOST_BYTES: i64 = 256 * 1024 * 1024;
 const AT_ONCE: i64 = 200;

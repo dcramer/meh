@@ -1,4 +1,4 @@
-import { el } from "../dom.ts";
+import { el } from "./dom.ts";
 
 const SVG = "http://www.w3.org/2000/svg";
 const RADIUS = 10;
@@ -12,7 +12,7 @@ function circle(kind: string): SVGCircleElement {
 }
 
 export class Ring {
-  readonly el = el("span", { class: "how-far", label: "Loading the original" });
+  readonly el = el("span", { class: "how-far", label: "Loading" });
   #part = circle("part");
   #words = el("span");
 

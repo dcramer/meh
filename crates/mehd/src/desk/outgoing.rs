@@ -1,20 +1,17 @@
 use super::{Desk, NO_GATEWAY, links::why_not};
-use crate::{
-    habitat::Taken,
-    pictures::{Preview, no_preview},
-    streamed::of_file,
-    words::say,
-};
+use crate::{habitat::Taken, streamed::of_file, words::say};
 use axum::body::{Body, Bytes};
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{
         files::{About, UNKNOWN_KIND, Wanted},
         order::SendFile,
+        threads::Version,
     },
     build::sum_of,
     icons,
 };
+use meh_proto::id::{BlobId, ThreadId};
 use std::{
     fs::{File, Metadata},
     io,
@@ -104,6 +101,19 @@ impl Desk {
         Ok(about)
     }
 
+    async fn version(
+        &self,
+        thread: ThreadId,
+        blob: BlobId,
+        version: Version,
+    ) -> Result<Outgoing, Failure> {
+        let its = self.worker().version(thread, blob, version).await?.here()?;
+        Ok(Outgoing {
+            is_original: its.is_original,
+            ..Outgoing::in_memory(blob.to_string(), its.mime, its.bytes)
+        })
+    }
+
     async fn outgoing(&self, file: Wanted) -> Result<Outgoing, Failure> {
         match file {
             Wanted::Linked { thread, link } => {
@@ -120,20 +130,8 @@ impl Desk {
                 let (mime, bytes) = self.worker().blob(thread, blob)?.ok_or_else(gone)?;
                 Ok(Outgoing::in_memory(blob.to_string(), mime, bytes))
             }
-            Wanted::Preview { thread, blob } => {
-                let gone = || Failure::new(FailureKind::Gone, "that picture is gone");
-                let kept = self.worker().preview(thread, blob).await?;
-                let kept = kept.ok_or_else(gone)?;
-                let is_it = kept.preview == Some(Preview::Itself);
-                let (mime, bytes) = match kept.preview.ok_or_else(no_preview)? {
-                    Preview::Itself => self.worker().blob(thread, blob)?.ok_or_else(gone)?,
-                    Preview::Smaller { mime, bytes } => (mime, bytes),
-                };
-                Ok(Outgoing {
-                    is_original: is_it,
-                    ..Outgoing::in_memory(blob.to_string(), mime, bytes)
-                })
-            }
+            Wanted::Preview { thread, blob } => self.version(thread, blob, Version::Preview).await,
+            Wanted::Light { thread, blob } => self.version(thread, blob, Version::Light).await,
             Wanted::Enclosed {
                 thread,
                 parcel,

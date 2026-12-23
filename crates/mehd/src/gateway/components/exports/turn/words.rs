@@ -36,7 +36,7 @@ fn part(block: &Block) -> Value {
         Block::Image {
             mime, data, name, ..
         } => file("image", mime, data, name.as_deref()),
-        Block::Audio { mime, data } => file("audio", mime, data, None),
+        Block::Audio { mime, data, .. } => file("audio", mime, data, None),
         Block::Resource {
             uri, mime, data, ..
         } => file("document", mime, data, Some(uri)),

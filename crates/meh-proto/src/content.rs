@@ -19,6 +19,7 @@ pub enum Data {
 }
 
 pub const MODEL: &str = "model/gltf-binary";
+const PICTURES: &str = "image/";
 pub const INLINE_LIMIT: usize = 16 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -165,6 +166,8 @@ pub enum Block {
     Audio {
         mime: String,
         data: Data,
+        #[serde(flatten)]
+        looks: Looks,
     },
     ResourceLink {
         uri: String,
@@ -201,6 +204,14 @@ pub enum Block {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         given: Option<Box<Data>>,
     },
+}
+
+pub fn is_picture(mime: &str) -> bool {
+    mime.starts_with(PICTURES)
+}
+
+pub fn has_preview(mime: &str) -> bool {
+    is_picture(mime) || mime == MODEL
 }
 
 pub fn words(content: &[Block]) -> String {
@@ -256,7 +267,7 @@ impl Block {
     pub fn data_mut(&mut self) -> impl Iterator<Item = (&str, &mut Data)> {
         let both = match self {
             Self::Image { mime, data, .. }
-            | Self::Audio { mime, data }
+            | Self::Audio { mime, data, .. }
             | Self::Resource { mime, data, .. } => [Some((mime.as_str(), data)), None],
             Self::App { html, given, .. } => [
                 Some(("text/html", html)),
@@ -269,26 +280,28 @@ impl Block {
         both.into_iter().flatten()
     }
 
-    pub fn picture_mut(&mut self) -> Option<(&str, &mut Data, &mut Looks)> {
+    pub fn media_mut(&mut self) -> Option<(&str, &mut Data, &mut Looks)> {
         match self {
             Self::Image {
                 mime, data, looks, ..
-            } => Some((mime, data, looks)),
-            Self::Resource {
+            }
+            | Self::Audio { mime, data, looks }
+            | Self::Resource {
                 mime, data, looks, ..
-            } if mime.starts_with("image/") => Some((mime, data, looks)),
+            } => Some((mime, data, looks)),
             _ => None,
         }
     }
 
-    pub fn picture(&self) -> Option<(&str, &Data, &Looks)> {
+    pub fn media(&self) -> Option<(&str, &Data, &Looks)> {
         match self {
             Self::Image {
                 mime, data, looks, ..
-            } => Some((mime, data, looks)),
-            Self::Resource {
+            }
+            | Self::Audio { mime, data, looks }
+            | Self::Resource {
                 mime, data, looks, ..
-            } if mime.starts_with("image/") => Some((mime, data, looks)),
+            } => Some((mime, data, looks)),
             _ => None,
         }
     }
@@ -344,6 +357,7 @@ impl Block {
             "audio" => Self::Audio {
                 mime: mime(item)?,
                 data: Data::Base64(str(item, "data")?),
+                looks: Looks::default(),
             },
             "resource_link" => Self::ResourceLink {
                 uri: str(item, "uri")?,

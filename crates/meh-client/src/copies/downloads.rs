@@ -4,7 +4,15 @@ use crate::{
     link::Link,
     local::collections::Picture,
 };
-use meh_link::{api::threads::GetBlob, client::ClientError, icons::sum_of};
+use meh_link::{
+    api::{
+        ErrorCode,
+        files::About,
+        threads::{GetBlob, GetVersion, Version},
+    },
+    client::ClientError,
+    icons::sum_of,
+};
 use meh_proto::id::{BlobId, ThreadId};
 use std::{
     collections::{HashMap, VecDeque},
@@ -17,12 +25,14 @@ use tokio::{
 };
 
 const LEFT_AT_MOST: usize = 4;
+const LIGHT: &str = "~light";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Which {
     pub thread: ThreadId,
     pub blob: BlobId,
     pub mark: Option<Mark>,
+    pub is_light: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -58,7 +68,25 @@ impl Which {
             Some(mark) => mark.to_string(),
             None => self.blob.to_string(),
         };
+        let name = match self.is_light {
+            true => format!("{name}{LIGHT}"),
+            false => name,
+        };
         (self.thread, name)
+    }
+
+    pub fn original(self) -> Self {
+        Self {
+            is_light: false,
+            ..self
+        }
+    }
+
+    pub fn light(self) -> Self {
+        Self {
+            is_light: true,
+            ..self
+        }
     }
 
     pub fn read(path: &str) -> Option<Self> {
@@ -68,6 +96,7 @@ impl Which {
             thread,
             blob,
             mark: parts.next().and_then(Mark::read),
+            is_light: false,
         })
     }
 }
@@ -107,17 +136,17 @@ struct All {
 }
 
 #[derive(Clone, Default)]
-pub struct Originals(Arc<Mutex<All>>);
+pub struct Downloads(Arc<Mutex<All>>);
 
 pub struct Holds {
     pub now: watch::Receiver<Now>,
     key: Key,
-    originals: Originals,
+    downloads: Downloads,
 }
 
 impl Drop for Holds {
     fn drop(&mut self) {
-        self.originals.lets_go(&self.key);
+        self.downloads.lets_go(&self.key);
     }
 }
 
@@ -135,7 +164,7 @@ impl Holds {
     }
 }
 
-impl Originals {
+impl Downloads {
     fn lock(&self) -> MutexGuard<'_, All> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -167,7 +196,7 @@ impl Originals {
             let (link_of, key) = (link.clone(), key.clone());
             its.works = Some(link.starts(async move {
                 let mut part = part.lock().await;
-                let came = original(&link_of, which, &kept, &key, folder, &mut part, &now).await;
+                let came = whole(&link_of, which, &kept, &key, folder, &mut part, &now).await;
                 if came.is_ok() {
                     *part = None;
                 }
@@ -180,7 +209,7 @@ impl Originals {
         Holds {
             now: its.now.subscribe(),
             key,
-            originals: self.clone(),
+            downloads: self.clone(),
         }
     }
 
@@ -218,7 +247,7 @@ impl Originals {
     }
 }
 
-async fn original(
+async fn whole(
     link: &Link,
     which: Which,
     kept: &Stores,
@@ -227,7 +256,7 @@ async fn original(
     part: &mut Option<Part>,
     now: &watch::Sender<Now>,
 ) -> Result<Arc<Picture>, ClientError> {
-    if let Some(kept) = kept.original(which) {
+    if let Some(kept) = kept.whole(which) {
         return Ok(Arc::new(kept));
     }
     let part = match part {
@@ -241,19 +270,14 @@ async fn original(
     };
     let bytes = part.so_far();
     now.send_replace(Now::Comes { bytes, of: 0 });
-    let asked = GetBlob {
-        thread: which.thread,
-        blob: which.blob,
-        from: 0,
-        mark: String::new(),
-    };
     let mut tell = |bytes, of| {
         now.send_replace(Now::Comes { bytes, of });
     };
-    let about = bring(link, asked, part, &mut tell).await?;
+    let about = asks(link, which, part, &mut tell).await?;
     let bytes = part.bytes().await.map_err(|error| unwritten(&error))?;
+    let sent = which.mark.filter(|_| about.is_original);
     let marks = [
-        which.mark.map(|mark| mark.to_string()),
+        sent.map(|mark| mark.to_string()),
         Some(about.mark).filter(|mark| !mark.is_empty()),
     ];
     let sum = sum_of(&bytes);
@@ -264,6 +288,56 @@ async fn original(
     }
     let mime = about.mime;
     let picture = Picture { mime, bytes };
+    let key = match about.is_original {
+        true => &which.original().key(),
+        false => key,
+    };
     kept.pictures.put(key, picture.clone());
+    kept.pictures.written().await;
     Ok(Arc::new(picture))
+}
+
+async fn asks(
+    link: &Link,
+    which: Which,
+    part: &mut Part,
+    tell: &mut impl FnMut(u64, u64),
+) -> Result<About, ClientError> {
+    let Which { thread, blob, .. } = which;
+    let (from, mark) = (0, String::new());
+    if which.is_light {
+        let light = GetVersion {
+            thread,
+            blob,
+            version: Version::Light,
+            from,
+            mark: mark.clone(),
+        };
+        let came = bring(link, light, part, tell).await;
+        if !matches!(&came, Err(why) if doesnt_know_it(why)) {
+            return came;
+        }
+    }
+    let asked = GetBlob {
+        thread,
+        blob,
+        from,
+        mark,
+    };
+    let about = bring(link, asked, part, tell).await?;
+    Ok(About {
+        is_original: true,
+        ..about
+    })
+}
+
+fn doesnt_know_it(why: &ClientError) -> bool {
+    matches!(
+        why,
+        ClientError::OlderGateway { .. }
+            | ClientError::Refused {
+                code: ErrorCode::UnknownRequest,
+                ..
+            }
+    )
 }

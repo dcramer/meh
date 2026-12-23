@@ -187,7 +187,7 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
             let page = Bundle.main.url(forResource: "conversation", withExtension: "html")
             let body = page.flatMap { try? Data(contentsOf: $0) } ?? Data("No page.".utf8)
             respond(task, status: 200, mime: "text/html; charset=utf-8", body: body, policy: nil)
-        } else if path.hasPrefix("/blob/") || path.hasPrefix("/preview/") {
+        } else if ["/preview/", "/light/", "/blob/"].contains(where: path.hasPrefix) {
             answer(task, asking: ["ask": "served", "path": path, "of": whose]) { found in
                 (found["mime"] as? String).map { ($0, "default-src 'none'; sandbox") }
             }

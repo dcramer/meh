@@ -41,8 +41,8 @@ export async function start() {
     if (!options.ticks) await tab.inject(STANDS_STILL);
     await tab.inject(
       `window.posted = []; window.steps = {};
-        window.heard = (said) => { posted.push(said); if (said.call === "needStep") setTimeout(() => meh.hear({ tell: "step", seq: said.seq, step: steps[said.seq] ?? null })); if (said.call === "bringPicture") setTimeout(() => window.brings?.(said)); };
-        window.brings = ({ blob }) => meh.hear({ tell: "picture", blob, comes: { is: "here" } });
+        window.heard = (said) => { posted.push(said); if (said.call === "needStep") setTimeout(() => meh.hear({ tell: "step", seq: said.seq, step: steps[said.seq] ?? null })); if (said.call === "bringMedia") setTimeout(() => window.brings?.(said)); };
+        window.brings = ({ file }) => meh.hear({ tell: "media", file, comes: { is: file.includes("/cleared-") ? "cleared" : file.includes("/away-") ? "failed" : "here" } });
         window.pwned = () => { window.wasPwned = true };
         window.ipc = { postMessage: (m) => (window === top ? window.heard(JSON.parse(m)) : top.postMessage({ stolen: m }, "*")) };
         if (window === top) addEventListener("message", (e) => { if (e.data?.stolen) window.posted.push(JSON.parse(e.data.stolen)) });`,
@@ -94,7 +94,7 @@ export async function calls(tab: Tab): Promise<Extract<Posted, { token: string }
   const all: Extract<Posted, { token: string }>[] = await tab.run(
     `return posted.filter((m) => m.token === ${JSON.stringify(TOKEN)})`,
   );
-  return all.filter((said) => !["system", "entered", "place", "drawn", "pictureDrawn", "bringPicture", "leavePicture"].includes(said.call));
+  return all.filter((said) => !["system", "entered", "place", "drawn", "mediaDrawn", "bringMedia", "leaveMedia"].includes(said.call));
 }
 
 export const frame = "await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame);";

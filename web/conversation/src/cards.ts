@@ -1,11 +1,12 @@
 import type { AppFrames, Shows } from "./app-frame.ts";
+import { Arrival, read } from "./arrival.ts";
 import { drawChart, readChart } from "./chart.ts";
 import { type IconName, el, icon, iconButton } from "./dom.ts";
 import { whenIdle } from "./idle.ts";
 import { type ShownModel, type ShownPage, isModel, isPage } from "./items.ts";
 import { target } from "./markdown.ts";
-import { blobUrl, bring, drawCleared, drawNotNow, isCleared, look, redraw } from "./missing.ts";
-import { isPictureCleared } from "./picture.ts";
+import { blobUrl, drawCleared, isCleared, redraw } from "./missing.ts";
+import { whenSeen } from "./picture.ts";
 import { MarkdownView, type Send, copyButton, diff } from "./markdown-view.ts";
 import type { Block, BlockRef, Data } from "./proto.ts";
 
@@ -36,7 +37,8 @@ export function drawCard(block: Block, ref: BlockRef, by: Node[], context: CardC
   if (block.type === "resource_link" && opens) return cardThatOpens(opens, about);
   if (isGone(block)) return clearedCard(block);
   const more = el("button", { class: "link", hidden: true, onclick: () => context.keep(card, () => context.frames.unfold(ref)) });
-  const preview = drawPreview(block, ref, context, { name, more, cleared: () => card.replaceWith(clearedCard(block)) });
+  const line = isModel(block) ? el("span", { class: "media-line" }) : undefined;
+  const preview = drawPreview(block, ref, context, { name, more, line, cleared: () => card.replaceWith(clearedCard(block)) });
 
   const actions: HTMLButtonElement[] = isPage(block) ? [more] : [];
   if (opens) actions.push(iconButton(opens.icon, `Open ${name}`, opens.act));
@@ -53,6 +55,7 @@ export function drawCard(block: Block, ref: BlockRef, by: Node[], context: CardC
       "figcaption",
       {},
       about,
+      line,
       el("span", { class: "actions" }, ...actions),
     ),
   );
@@ -62,7 +65,7 @@ export function drawCard(block: Block, ref: BlockRef, by: Node[], context: CardC
 const filesOf = (block: Block): Data[] => (block.type === "app" ? [block.html, ...(block.given ? [block.given] : [])] : "data" in block ? [block.data] : []);
 
 function isGone(block: Block): boolean {
-  return isPictureCleared(block) || filesOf(block).some((data) => "blob" in data && isCleared(blobUrl(data)));
+  return filesOf(block).some((data) => "blob" in data && isCleared(blobUrl(data)));
 }
 
 const isImage = (block: Block) => block.type === "image" || (block.type === "resource" && /^image\//.test(block.mime));
@@ -141,10 +144,16 @@ function drawPreview(block: Block, ref: BlockRef, context: Draws, shows: Shows):
       const audio = el("audio");
       audio.controls = true;
       audio.preload = "metadata";
-      const from = address(block.mime, block.data);
-      audio.onerror = () => void look(from, (found) => found === "cleared" && shows.cleared());
-      audio.src = from;
-      return el("div", { class: "preview" }, audio);
+      const from = address(block.mime, block.data, block.mark);
+      const line = el("p", { class: "still" });
+      const box = el("div", { class: "preview" }, audio, line);
+      if (!("blob" in block.data)) audio.src = from;
+      else {
+        const { bytes } = block.data.blob;
+        const here = () => ((audio.src = from), true);
+        whenSeen(box, () => new Arrival(line).start({ at: from, bytes }, { here, cleared: () => redraw(shows.cleared) }));
+      }
+      return box;
     }
     case "image":
     case "resource_link":
@@ -152,7 +161,7 @@ function drawPreview(block: Block, ref: BlockRef, context: Draws, shows: Shows):
     case "resource":
       if (isInFrame(block)) return context.frames.create(block, ref, shows);
       if (!isText(block)) return null;
-      return later(block.data, (text) => drawText(text, block.mime, block.uri, context.send), shows.cleared);
+      return later(block, (text) => drawText(text, block.mime, block.uri, context.send), shows.cleared);
     case "structured":
       return el("div", { class: "preview" }, drawValue(block.value));
     case "text": {
@@ -165,28 +174,23 @@ function drawPreview(block: Block, ref: BlockRef, context: Draws, shows: Shows):
   }
 }
 
-function later(data: Data, draw: (text: string) => Node, cleared: () => void): HTMLElement {
-  const box = el("div", { class: "preview" });
+function later({ data, mark }: Extract<Block, { type: "resource" }>, draw: (text: string) => Node, cleared: () => void): HTMLElement {
+  const line = el("p", { class: "still" }, "Loading.");
+  const box = el("div", { class: "preview" }, line);
   const drawNow = (text: string) => box.replaceChildren(draw(text));
-  const loading = () => box.replaceChildren(el("p", { class: "still" }, "Loading."));
-  if (!("blob" in data)) {
-    const text = "text" in data ? data.text : decode(data.base64);
-    if (text.length < DRAWN_AT_ONCE) drawNow(text);
-    else {
-      loading();
-      whenIdle(() => drawNow(text));
-    }
-  } else {
-    const from = blobUrl(data);
-    const load = async () => {
-      loading();
-      const text = await (await bring(from))?.text().catch(() => null);
+  if ("blob" in data) {
+    const at = blobUrl(data, mark);
+    const here = async () => {
+      const text = await (await read(at))?.text().catch(() => null);
       if (typeof text === "string") whenIdle(() => drawNow(text));
-      else if (isCleared(from)) redraw(cleared);
-      else box.replaceChildren(el("p", { class: "still" }, ...drawNotNow(() => void load())));
+      return typeof text === "string";
     };
-    void load();
+    whenSeen(box, () => new Arrival(line).start({ at, bytes: data.blob.bytes }, { here, cleared: () => redraw(cleared) }));
+    return box;
   }
+  const text = "text" in data ? data.text : decode(data.base64);
+  if (text.length < DRAWN_AT_ONCE) drawNow(text);
+  else whenIdle(() => drawNow(text));
   return box;
 }
 
@@ -198,8 +202,8 @@ function decode(base64: string): string {
   }
 }
 
-export function address(mime: string, data: Data): string {
-  if ("blob" in data) return blobUrl(data);
+export function address(mime: string, data: Data, mark?: string): string {
+  if ("blob" in data) return blobUrl(data, mark);
   const type = /^[\w.+-]+\/[\w.+-]+$/.test(mime) ? mime : "application/octet-stream";
   return "base64" in data
     ? `data:${type};base64,${data.base64}`
