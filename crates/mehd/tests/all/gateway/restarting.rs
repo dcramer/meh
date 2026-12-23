@@ -1,4 +1,6 @@
 use super::*;
+use meh_link::api::for_worker;
+use std::task::{Context, Waker};
 
 const FIRST: &str = "Fix the header";
 const NEXT: &str = "Now on phones";
@@ -158,4 +160,22 @@ async fn a_message_to_a_device_that_stays_away_waits_on_the_gateway() {
     assert_eq!(by.collect::<Vec<_>>(), [laptop, laptop, phone]);
     let held = async || gateway.index().held_messages.get(&thread).cloned();
     meh_testing::until(held, Option::is_none).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_gateways_own_device_can_be_asked_before_it_has_said_hello() {
+    let net = Net::new().await;
+    let desk = net.desk(net.gateway.id(), "own");
+    let own = desk.own();
+    let here = link::Here::joins(net.gateway.clone(), desk);
+    let command = for_worker::KnownCloneFolders {};
+    let mut asked = Box::pin(
+        net.gateway
+            .ask_worker(own, own, command, Duration::from_secs(20)),
+    );
+    let mut nothing_wakes = Context::from_waker(Waker::noop());
+    let answer = asked.as_mut().poll(&mut nothing_wakes);
+    assert!(answer.is_pending(), "it isn't refused: {answer:?}");
+    tokio::spawn(link::stay_here(here));
+    asked.await.unwrap();
 }

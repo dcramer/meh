@@ -331,7 +331,10 @@ impl Atlas {
                 launcher,
             )
             .unwrap();
-            tokio::spawn(link::stay_here(gateway.clone(), desk.clone()));
+            tokio::spawn(link::stay_here(link::Here::joins(
+                gateway.clone(),
+                desk.clone(),
+            )));
             tokio::spawn(desk.follow());
 
             let key = DeviceKey::load_or_create(&dir.join("app.key")).unwrap();

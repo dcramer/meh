@@ -709,7 +709,10 @@ async fn a_device_that_isnt_chosen_gets_the_view_and_never_the_program() {
     worker.is_asked(hears(true, true)).await;
 
     worker.comes_back(gateway);
-    assert!(worker.wasnt_asked(|what| matches!(what, What::State(_))));
+    Worker::joins(gateway, 3);
+    let hears_nothing = "a change to the settings doesn't tell it before it has said hello";
+    let is_state = |what: &What| matches!(what, What::State(_));
+    assert!(worker.wasnt_asked(is_state), "{hears_nothing}");
     worker.reports(gateway, hello.clone());
     worker.is_asked(hears(true, true)).await;
     worker.comes_back(gateway);

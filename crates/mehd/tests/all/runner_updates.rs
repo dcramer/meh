@@ -2383,7 +2383,10 @@ async fn replayed_connector_and_unsafe_tool_calls_never_run_twice() {
     )
     .unwrap();
     tools.connect(desk.clone());
-    let stay = tokio::spawn(link::stay_here(gateway.clone(), desk.clone()));
+    let stay = tokio::spawn(link::stay_here(link::Here::joins(
+        gateway.clone(),
+        desk.clone(),
+    )));
 
     let calls_log = folder.join("connector-calls.log");
     let mcp_server = folder.join("counter-mcp.mjs");

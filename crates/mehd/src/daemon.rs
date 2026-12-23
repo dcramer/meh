@@ -227,7 +227,8 @@ impl Daemon {
                 },
                 Some(gateway),
             ) => {
-                listen_on(gateway, &listen::entrances(listen, *port), &listening).await?;
+                let here = link::Here::joins(gateway.clone(), desk.clone());
+                listen_on(&here, &listen::entrances(listen, *port), &listening).await?;
                 let itself = with_itself(&home, own, config.name.clone(), &key, *port)?;
                 let itself = Client::new(itself, key.clone())?;
                 tokio::spawn(updates.clone().can_be_replaced(itself));
@@ -242,9 +243,9 @@ impl Daemon {
                 };
                 say_who_can_reach_it(listen, &listen::entrances(listen, *port));
                 let (gateway, listen, port) = (gateway.clone(), listen.clone(), *port);
-                let (here, its_desk) = (gateway.clone(), desk.clone());
+                let stays = here.clone();
                 keep("running the gateway's own threads", move || {
-                    link::stay_here(here.clone(), its_desk.clone())
+                    link::stay_here(stays.clone())
                 });
                 let listening_to = gateway.clone();
                 let still = Arc::new(Mutex::new(Some(gateway.holds_what_cant_go_back())));
@@ -285,17 +286,17 @@ impl Daemon {
                     updates::hand_out(handing.clone())
                 });
                 keep("listening on new networks", move || {
-                    let (gateway, listen) = (gateway.clone(), listen.clone());
+                    let (here, listen) = (here.clone(), listen.clone());
                     let (listening, say) = (listening.clone(), say_who_can_reach_it.clone());
                     async move {
-                        let mut announcing = Announcing::new(gateway.id());
+                        let mut announcing = Announcing::new(here.gateway.id());
                         announcing.keep_at(&listen::entrances(&listen, port));
                         loop {
                             tokio::time::sleep(NETWORK).await;
                             let now = listen::entrances(&listen, port);
                             announcing.keep_at(&now);
                             say(&listen, &now);
-                            let moved = listen_on(&gateway, &now, &listening).await;
+                            let moved = listen_on(&here, &now, &listening).await;
                             log_error("couldn't listen on a new network", moved);
                         }
                     }
@@ -656,10 +657,11 @@ async fn point(gateway: Gateway, home: Home, hosted: Hosted) {
 }
 
 async fn listen_on(
-    gateway: &Gateway,
+    here: &link::Here,
     entrances: &[Entrance],
     listening: &Mutex<BTreeSet<Entrance>>,
 ) -> Result<(), Error> {
+    let gateway = &here.gateway;
     let known: Vec<_> = listening.lock().unwrap().iter().map(|it| it.at).collect();
     for entrance in entrances.iter().filter(|it| !known.contains(&it.at)) {
         let address = entrance.at;

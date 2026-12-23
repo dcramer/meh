@@ -4,7 +4,10 @@ use crate::gateway::{
     components::{agents, connectors, exports, extensions, github, skills, updates},
     shared::{access::is_in, devices::was_before, sign_ins},
 };
-use meh_link::api::{News, WorkerInfo, order};
+use meh_link::{
+    api::{News, WorkerInfo, order},
+    place,
+};
 use meh_proto::id::DeviceId;
 
 pub fn who_is_out(view: &mut View) -> Vec<DeviceId> {
@@ -16,7 +19,13 @@ pub fn who_is_out(view: &mut View) -> Vec<DeviceId> {
 
 pub fn tell_settings(view: &mut View, workers: Vec<DeviceId>) {
     let state = extensions::with_files(view, view.index().state.clone());
+    let hears_it_after_hello = |view: &View, worker| {
+        !view.has_said_hello(worker) && place::is_chosen_by_what_it_says(view.index(), worker)
+    };
     for worker in workers {
+        if hears_it_after_hello(view, worker) {
+            continue;
+        }
         let mut state = Box::new(state.clone());
         let its = view.links_as(worker);
         extensions::without_newer(&mut state, its.knows_extensions);

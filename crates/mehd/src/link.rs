@@ -1,6 +1,6 @@
 use crate::{
     desk::{Desk, Refused, Session},
-    gateway::Gateway,
+    gateway::{Gateway, Orders},
     update::Updates,
     way::Way,
 };
@@ -11,7 +11,10 @@ use meh_link::{
     client::{Client, ClientError, Patience},
 };
 use serde_json::Value;
-use std::time::Duration;
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tokio::{sync::mpsc, task::JoinSet};
 
 const HEARTBEAT: Duration = Duration::from_secs(15);
@@ -43,11 +46,35 @@ async fn follow_orders(session: Session, mut orders: mpsc::Receiver<Order>) {
     }
 }
 
-pub async fn stay_here(gateway: Gateway, desk: Desk) {
-    desk.reach_through(Way::Here(gateway.clone()));
+#[derive(Clone)]
+pub struct Here {
+    pub gateway: Gateway,
+    desk: Desk,
+    joined: Arc<Mutex<Option<(u64, Orders)>>>,
+}
+
+impl Here {
+    pub fn joins(gateway: Gateway, desk: Desk) -> Self {
+        desk.reach_through(Way::Here(gateway.clone()));
+        let joined = gateway.link(gateway.id());
+        Self {
+            gateway,
+            desk,
+            joined: Arc::new(Mutex::new(Some(joined))),
+        }
+    }
+
+    fn link(&self) -> (u64, Orders) {
+        let joined = self.joined.lock().unwrap().take();
+        joined.unwrap_or_else(|| self.gateway.link(self.gateway.id()))
+    }
+}
+
+pub async fn stay_here(here: Here) {
+    let (gateway, desk) = (&here.gateway, &here.desk);
     let mut patience = Patience::of_a_device();
     loop {
-        let (link, orders) = gateway.link(gateway.id());
+        let (link, orders) = here.link();
         patience.connected();
         let (session, mut reports) = desk.open(Some(THREADS_AT_ONCE)).await;
         let mut following = JoinSet::new();

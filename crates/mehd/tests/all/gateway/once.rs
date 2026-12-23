@@ -69,7 +69,10 @@ impl Office {
         let _ = remote.ready().await;
         let gateway = remote.net.gateway.clone();
         let own = remote.net.desk(gateway.id(), "own");
-        let own_link = tokio::spawn(link::stay_here(gateway.clone(), own.clone()));
+        let own_link = tokio::spawn(link::stay_here(link::Here::joins(
+            gateway.clone(),
+            own.clone(),
+        )));
         let its = async || gateway.index().workers.get(&own.own()).cloned();
         meh_testing::until(its, |its| its.as_ref().is_some_and(|its| its.online)).await;
         finds_accounts(&remote.app, own.own()).await;
@@ -140,7 +143,10 @@ impl Office {
             }
         };
         ends(&mut self.own_link).await;
-        self.own_link = tokio::spawn(link::stay_here(gateway.clone(), self.own.clone()));
+        self.own_link = tokio::spawn(link::stay_here(link::Here::joins(
+            gateway.clone(),
+            self.own.clone(),
+        )));
         self.links(gateway, false).await;
         there
     }

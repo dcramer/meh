@@ -816,7 +816,10 @@ impl Net {
 
     fn own_desk(&self) -> Desk {
         let desk = self.desk(self.gateway.id(), "own");
-        tokio::spawn(link::stay_here(self.gateway.clone(), desk.clone()));
+        tokio::spawn(link::stay_here(link::Here::joins(
+            self.gateway.clone(),
+            desk.clone(),
+        )));
         tokio::spawn(desk.clone().follow());
         desk
     }

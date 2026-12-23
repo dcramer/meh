@@ -16,7 +16,7 @@ use meh_link::{
         ForThread, Index, Order, Report, SuggestionAct, There, ThreadCommand, What, WorkerCommand,
         mcp, order,
     },
-    habitat, place,
+    habitat,
 };
 use meh_proto::{
     event::Offer,
@@ -303,9 +303,7 @@ impl Gateway {
             has_said_hello: false,
         };
         core.links.all.insert(worker, link);
-        if !place::is_chosen_by_what_it_says(core.view().index(), worker) {
-            follow::tell_settings(&mut core.view(), vec![worker]);
-        }
+        follow::tell_settings(&mut core.view(), vec![worker]);
         devices::connected(&mut core.view(), worker);
         (id, received)
     }
