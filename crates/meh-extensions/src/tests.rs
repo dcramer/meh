@@ -389,6 +389,17 @@ async fn files_shows_folders_first_and_what_was_edited() {
             ("b.rs", "", json!({"file": "src/b.rs"})),
         ]
     );
+    let without_git = |ask: Ask| async move {
+        match ask {
+            Ask::Look(Look::Changes) => Err("git failed".to_owned()),
+            ask => host(ask).await,
+        }
+    };
+    let at = json!({"file": "src"});
+    let view = it.panel(&thread(), at, without_git).await.unwrap().view;
+    assert!(
+        matches!(view, View::Rows { rows, .. } if rows.iter().all(|row| row.detail.is_empty()))
+    );
     let at = json!({"file": "src/b.rs"});
     let view = it.panel(&thread(), at, host).await.unwrap().view;
     assert_eq!(

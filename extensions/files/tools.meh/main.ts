@@ -19,7 +19,7 @@ export default extension<At>({
     const entries = await thread.list(path);
     if (!entries && path.startsWith("/")) return show(thread, path, at?.line);
     if (!entries) return ui.under(up, await show(thread, path, at?.line));
-    const changed = (await thread.changes()).map((change) => change.path);
+    const changed = (await thread.changes().catch(() => [])).map((change) => change.path);
     const row = ({ name, folder }: Entry): Row<At> => {
       const its = inside(path, name);
       const edited = changed.some((one) => (folder ? one.startsWith(`${its}/`) : one === its));
