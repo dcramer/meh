@@ -3,7 +3,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { createPublicKey, verify } from 'node:crypto';
 import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
-import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, open, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { text } from 'node:stream/consumers';
@@ -23,8 +23,11 @@ const makeKey = (name) => {
 const program = (name, does) => writeFile(join(folder, 'bin', name), `#!/bin/sh\necho "${name} $*" >> '${folder}/calls'\n${does}\n`, { mode: 0o755 });
 const releaseWith = async (secret, asked, more = {}, typed = '') => {
   await writeFile(join(folder, 'calls'), '');
+  await writeFile(join(folder, 'typed'), typed);
+  const types = await open(join(folder, 'typed'));
   const running = spawn(join(repo, 'scripts/release-here.sh'), asked, {
     detached: true,
+    stdio: [types.fd, 'pipe', 'pipe'],
     env: {
       PATH: `${folder}/bin:${process.env.PATH}`,
       HOME: folder,
@@ -37,8 +40,8 @@ const releaseWith = async (secret, asked, more = {}, typed = '') => {
       ...more,
     },
   });
-  running.stdin.on('error', () => {}).end(typed);
   const [stdout, stderr, [status]] = await Promise.all([text(running.stdout), text(running.stderr), once(running, 'close')]);
+  await types.close();
   return { status, stdout, stderr, calls: await readFile(join(folder, 'calls'), 'utf8') };
 };
 const release = (...asked) => releaseWith(key, asked);

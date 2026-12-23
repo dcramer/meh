@@ -45,12 +45,13 @@ echo "$*" >> "$(dirname "$HUB")/calls"
 [ -z "\${DOWN:-}" ] || { echo 'gh: Bad gateway (HTTP 502)' >&2; exit 1; }
 tag=\${3:-}
 locked() { [ -d "$HUB/$tag" ] && [ ! -f "$HUB/$tag/.draft" ]; }
+forget() { sed "/ refs.tags.$1\$/d" "$HUB/../tags" > "$HUB/../tags.new" && mv "$HUB/../tags.new" "$HUB/../tags"; }
 case "$1 $2" in
   'release list') cd "$HUB" && for each in *; do [ "$each" = '*' ] || echo "$each $([ -f "$each/.draft" ] && echo true || echo false)"; done ;;
   'release delete')
     locked && echo "$tag" >> "$HUB/../burned"
     rm -r "$HUB/$tag"
-    case "$*" in *--cleanup-tag*) sed -i "/ refs.tags.$tag\$/d" "$HUB/../tags" ;; esac
+    case "$*" in *--cleanup-tag*) forget "$tag" ;; esac
     ;;
   'release create')
     ! grep -qxF "$tag" "$HUB/../burned" 2> /dev/null || { echo "$tag was used by an immutable release" >&2; exit 1; }
@@ -65,13 +66,13 @@ case "$1 $2" in
   'release view') cd "$HUB/$tag" && sha256sum * | sed 's/^\\([0-9a-f]*\\) [ *]/sha256:\\1 /' ;;
   'api repos/{owner}/{repo}/contents/notice?ref=nightly-notice')
     [ -f "$HUB/../notice" ] || { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }
-    printf '{"content":"%s","sha":"%s"}' "$(base64 -w 60 "$HUB/../notice" | sed 's/$/\\\\n/' | tr -d '\\n')" "$(sha1sum < "$HUB/../notice" | cut -c 1-40)"
+    printf '{"content":"%s","sha":"%s"}' "$(openssl base64 -A -in "$HUB/../notice" | fold -w 60 | sed 's/$/\\\\n/' | tr -d '\\n')" "$(sha1sum < "$HUB/../notice" | cut -c 1-40)"
     ;;
   'api --paginate') cat "$HUB/../tags" ;;
   'api --method')
     case "$3 $4" in
       'POST repos/{owner}/{repo}/git/refs') echo "\${9#sha=} \${7#ref=}" >> "$HUB/../tags"; exit ;;
-      'DELETE repos/{owner}/{repo}/git/refs/tags/'*) sed -i "/ refs.tags.\${4##*/}\$/d" "$HUB/../tags"; exit ;;
+      'DELETE repos/{owner}/{repo}/git/refs/tags/'*) forget "\${4##*/}"; exit ;;
     esac
     [ -z "\${LATE:-}" ] || { echo 'gh: Bad gateway (HTTP 502)' >&2; exit 1; }
     sha=''
