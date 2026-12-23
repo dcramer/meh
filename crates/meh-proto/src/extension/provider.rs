@@ -359,6 +359,7 @@ fn is_a_value(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::extension::{Kept, Package, SINCE_PLANS_OF_PROVIDERS};
     use serde_json::{Value, json};
 
     fn said() -> Value {
@@ -509,5 +510,51 @@ mod tests {
         ] {
             assert!(plan(at, value.clone()).is_err(), "{at} as {value}");
         }
+    }
+
+    #[test]
+    fn only_one_from_meh_brings_a_provider_and_it_runs_nothing() {
+        let brings = |api: u32| {
+            let place = json!({"at": "https://acme.dev/v1/models"});
+            let provider = json!({"apis": {"messages": {"at": "https://acme.dev"}},
+                "models": place, "check": place});
+            let its = json!({"api": api, "name": "Acme", "provider": provider});
+            Package::new(json!({"extensions": {"tools.meh": its}}).to_string(), "")
+        };
+        let acme = brings(5);
+        assert_eq!(acme.is_all_known(), Ok(()));
+        assert!(acme.brings().provider && !acme.brings().agent);
+        let why = acme.can_be_yours().unwrap_err();
+        assert!(
+            why.contains("provider") && why.contains("come with meh"),
+            "{why}"
+        );
+        let why = brings(4).is_all_known().unwrap_err();
+        assert!(why.contains(r#""api": 5"#), "{why}");
+        let kept = Kept::without_files(&acme).with_files_of(&acme);
+        assert!(kept.provider().is_some() && !kept.runs_on_devices());
+        assert_eq!(kept.as_known_to(4), None);
+        assert_eq!(kept.as_known_to(5).unwrap().provider(), kept.provider());
+    }
+
+    #[test]
+    fn a_provider_with_a_plan_needs_the_api_that_knows_plans() {
+        let said = |api: u32, also: Value| {
+            let at = json!({"at": "https://acme.dev/v1"});
+            let mut its = json!({"apis": {"responses": at}, "models": at, "check": at});
+            let also = also.as_object().unwrap().clone();
+            its.as_object_mut().unwrap().extend(also);
+            let ours = json!({"api": api, "name": "Acme", "provider": its});
+            let manifest = json!({"name": "acme", "extensions": {"tools.meh": ours}});
+            Package::new(manifest.to_string(), "").is_all_known()
+        };
+        let limits = json!({"limits": {"at": "https://acme.dev/used",
+            "windows": {"week": "/week"}, "used": "/used", "resets": "/resets"}});
+        let older = SINCE_PLANS_OF_PROVIDERS - 1;
+        for plan in [limits, json!({"session": "x-acme-session"})] {
+            assert!(said(older, plan.clone()).is_err());
+            assert_eq!(said(SINCE_PLANS_OF_PROVIDERS, plan), Ok(()));
+        }
+        assert_eq!(said(older, json!({})), Ok(()));
     }
 }

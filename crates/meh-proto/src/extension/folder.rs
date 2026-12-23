@@ -1,0 +1,95 @@
+use super::{CODE, MANIFEST, Package, SERVERS, Server, ours_in};
+use crate::folder::{Found, Look, Seen, Watched};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, sync::Arc};
+
+fn needs_code(manifest: &str) -> bool {
+    ours_in(manifest).is_ok_and(|ours| ours.needs_code())
+}
+
+pub struct InFolder {
+    pub read: Vec<Watched>,
+    pub files: BTreeMap<String, Arc<str>>,
+    main: Result<(Arc<str>, Arc<str>), String>,
+}
+
+struct Looking<'a, F> {
+    folder: &'a str,
+    look: F,
+    read: Vec<Watched>,
+}
+
+impl<F> Looking<'_, F> {
+    async fn text<E, S>(&mut self, file: &str) -> Result<Result<Arc<str>, String>, E>
+    where
+        F: Fn(Look) -> S,
+        S: Future<Output = Result<Seen, E>>,
+    {
+        let path = format!("{}/{file}", self.folder);
+        let look = Look::Read { path };
+        let Seen { stamp, found } = (self.look)(look.clone()).await?;
+        self.read.push(Watched { look, stamp });
+        Ok(match found {
+            Found::Answer(found) => found["text"]
+                .as_str()
+                .map(Arc::from)
+                .ok_or_else(|| format!("{file} isn't text, or it's too big")),
+            Found::Failed(why) => Err(format!("{file}: {why}")),
+            Found::Gone => Err("its folder is gone".to_owned()),
+        })
+    }
+}
+
+impl InFolder {
+    pub async fn look<E, S>(folder: &str, look: impl Fn(Look) -> S) -> Result<Self, E>
+    where
+        S: Future<Output = Result<Seen, E>>,
+    {
+        let mut looking = Looking {
+            folder,
+            look,
+            read: vec![],
+        };
+        let (manifest, code) = (looking.text(MANIFEST).await?, looking.text(CODE).await?);
+        let mut files = BTreeMap::new();
+        if let Ok(servers) = looking.text(SERVERS).await? {
+            if let Ok(Server::Program(program)) = Server::read(&servers) {
+                for file in program.files() {
+                    if let Ok(found) = looking.text(file).await? {
+                        files.insert(file.to_owned(), found);
+                    }
+                }
+            }
+            files.insert(SERVERS.to_owned(), servers);
+        }
+        let main = manifest.and_then(|manifest| {
+            let code = match code {
+                Err(_) if !needs_code(&manifest) => Arc::default(),
+                code => code?,
+            };
+            Ok((manifest, code))
+        });
+        Ok(Self {
+            read: looking.read,
+            files,
+            main,
+        })
+    }
+
+    pub fn package(self) -> Result<Package, String> {
+        let (manifest, code) = self.main?;
+        Ok(Package {
+            files: self.files,
+            ..Package::new(manifest, code)
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tried {
+    pub read: Vec<Watched>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drew: Option<String>,
+}

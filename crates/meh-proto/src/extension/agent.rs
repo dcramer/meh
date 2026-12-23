@@ -140,3 +140,85 @@ impl Agent {
 pub(crate) fn may_be_an_agents(id: &str) -> bool {
     is_name(super::name_of(id))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::extension::{Kept, Package};
+    use serde_json::{Value, json};
+
+    #[test]
+    fn only_one_from_meh_brings_an_agent_and_only_one_that_meh_has() {
+        let brings = |api: u32, agent: &str| {
+            let its = json!({"api": api, "agent": {"in_meh": agent, "speaks": ["responses"]}});
+            Package::new(json!({"extensions": {"tools.meh": its}}).to_string(), "")
+        };
+        let codex = brings(5, "codex");
+        assert_eq!(codex.is_all_known(), Ok(()));
+        assert!(codex.brings().agent);
+        let why = codex.can_be_yours().unwrap_err();
+        assert!(why.contains("come with meh"), "{why}");
+        let why = brings(4, "codex").is_all_known().unwrap_err();
+        assert!(why.contains(r#""api": 5"#), "{why}");
+        let why = brings(5, "clippy").is_all_known().unwrap_err();
+        assert!(why.contains("no such agent"), "{why}");
+        let kept = Kept::without_files(&codex).with_files_of(&codex);
+        assert_eq!(kept.agent("codex"), Some(Harness::Codex));
+        assert!(kept.runs_on_devices() && !kept.runs_a_program());
+        assert_eq!(kept.as_known_to(4), None);
+        assert_eq!(
+            kept.as_known_to(5).unwrap().agent("codex"),
+            kept.agent("codex")
+        );
+    }
+
+    #[test]
+    fn an_older_meh_doesnt_get_one_that_brings_an_agent_with_an_adapter() {
+        let system = json!({"url": "https://acme.dev/it.tar.gz", "sha256": "0".repeat(64),
+            "file": "acme/acme"});
+        let brings = |api: u32, without: &str| {
+            let mut agent = json!({"speaks": ["messages"], "protocol": 1, "command": "node",
+                "args": ["${PLUGIN_ROOT}/adapter.mjs"], "version": "1.2.0",
+                "get": {"linux-x64": system}});
+            agent.as_object_mut().unwrap().remove(without);
+            let its = json!({"api": api, "name": "Acme", "agent": agent});
+            Package::new(json!({"extensions": {"tools.meh": its}}).to_string(), "")
+        };
+        let acme = brings(7, "");
+        assert_eq!(acme.is_all_known(), Ok(()));
+        assert!(acme.can_be_yours().unwrap_err().contains("come with meh"));
+        assert!(
+            brings(6, "")
+                .is_all_known()
+                .unwrap_err()
+                .contains(r#""api": 7"#)
+        );
+        for needed in ["protocol", "command", "version", "get"] {
+            assert!(
+                brings(7, needed).is_all_known().is_err(),
+                "without {needed}"
+            );
+        }
+        let kept = Kept::without_files(&acme).with_files_of(&acme);
+        assert_eq!(kept.agent("acme"), Harness::added("acme"));
+        assert!(kept.agent_with_an_adapter().is_some() && kept.runs_on_devices());
+        assert_eq!(kept.as_known_to(6), None);
+        assert_eq!(
+            kept.as_known_to(7).unwrap().agent("acme"),
+            kept.agent("acme")
+        );
+    }
+
+    #[test]
+    fn an_agent_runs_a_model_if_it_speaks_its_api_and_takes_its_maker() {
+        let agent = |its: Value| serde_json::from_value::<Agent>(its).unwrap();
+        let picky =
+            agent(json!({"in_meh": "claude", "speaks": ["messages"], "makers": ["anthropic"]}));
+        let any = agent(json!({"in_meh": "codex", "speaks": ["responses", "messages"]}));
+        let both = BTreeSet::from([Api::Messages, Api::ChatCompletions]);
+        let other = BTreeSet::from([Api::ChatCompletions]);
+        assert!(picky.runs(&both, Some("anthropic")) && any.runs(&both, None));
+        assert!(!picky.runs(&both, Some("openai")) && !picky.runs(&both, None));
+        assert!(!picky.runs(&other, Some("anthropic")) && !any.runs(&other, Some("openai")));
+    }
+}

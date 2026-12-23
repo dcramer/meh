@@ -1,0 +1,204 @@
+use super::{
+    MANIFEST, Ours, Program, SERVERS, SINCE_ACCOUNTS, Server, Service, is_name, needs_api, ours_in,
+};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
+use std::{collections::BTreeMap, fmt::Write as _, sync::Arc};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Package {
+    pub manifest: Arc<str>,
+    pub code: Arc<str>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub files: BTreeMap<String, Arc<str>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release: Option<String>,
+}
+
+impl Package {
+    pub const LARGEST: usize = 64 * 1024;
+
+    pub fn new(manifest: impl Into<Arc<str>>, code: impl Into<Arc<str>>) -> Self {
+        Self {
+            manifest: manifest.into(),
+            code: code.into(),
+            files: BTreeMap::new(),
+            release: None,
+        }
+    }
+
+    pub fn name(&self) -> Result<String, String> {
+        #[derive(Deserialize)]
+        struct Manifest {
+            name: String,
+        }
+        let it: Manifest = serde_json::from_str(&self.manifest)
+            .map_err(|error| format!("{MANIFEST} can't be read: {error}"))?;
+        if !is_name(&it.name) {
+            let why = "name can only have lowercase letters, digits and hyphens";
+            return Err(format!("{MANIFEST}: {why}"));
+        }
+        Ok(it.name)
+    }
+
+    pub fn is_all_known(&self) -> Result<(), String> {
+        let ours = self.fits_its_api()?;
+        match ours.account {
+            Some(account) if !account.can_sign_in() => {
+                Err(format!("{MANIFEST}: account: client is empty"))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    pub(super) fn fits_its_api(&self) -> Result<Ours, String> {
+        let ours = ours_in(&self.manifest)?;
+        ours.is_all_known()?;
+        let has_service = self.service()?.is_some();
+        if has_service && ours.api < SINCE_ACCOUNTS {
+            return Err(needs_api("servers at an address", SINCE_ACCOUNTS));
+        }
+        Ok(ours)
+    }
+
+    pub(super) fn uses_its_account(&self) -> Result<bool, String> {
+        let ours = ours_in(&self.manifest)?;
+        let has_a_use = ours.reads_its_account() || !ours.commands.is_empty();
+        Ok(ours.account.is_none() || has_a_use || self.service()?.is_some())
+    }
+
+    pub fn can_be_yours(&self) -> Result<(), String> {
+        self.is_all_known()?;
+        let ours = ours_in(&self.manifest)?;
+        let only_mehs = [
+            (ours.on_device, "on_device"),
+            (ours.agent.is_some(), "agent"),
+            (ours.provider.is_some(), "provider"),
+        ];
+        if let Some((_, field)) = only_mehs.into_iter().find(|(has_it, _)| *has_it) {
+            return Err(format!(
+                "{MANIFEST}: {field} is only for extensions that come with meh"
+            ));
+        }
+        if !self.uses_its_account()? {
+            let why =
+                "nothing uses it, neither settings, a page, a command nor a server at an address";
+            return Err(format!("{MANIFEST}: account: {why}"));
+        }
+        Ok(())
+    }
+
+    pub fn runs_on_the_device(&self) -> bool {
+        ours_in(&self.manifest).is_ok_and(|ours| ours.on_device)
+    }
+
+    pub fn is_same(&self, other: &Self) -> bool {
+        (&self.manifest, &self.code, &self.files) == (&other.manifest, &other.code, &other.files)
+    }
+
+    pub fn fits(&self) -> bool {
+        let files = self.files.iter();
+        let files: usize = files.map(|(path, text)| path.len() + text.len()).sum();
+        self.manifest.len() + self.code.len() + files <= Self::LARGEST
+    }
+
+    pub fn server(&self) -> Result<Option<Server>, String> {
+        let Some(servers) = self.files.get(SERVERS) else {
+            return Ok(None);
+        };
+        let it = Server::read(servers).map_err(|why| format!("{SERVERS}: {why}"))?;
+        if let Server::Program(program) = &it
+            && let Some(file) = program.files().find(|file| !self.files.contains_key(*file))
+        {
+            return Err(format!("{SERVERS}: there's no {file}"));
+        }
+        Ok(Some(it))
+    }
+
+    pub fn program(&self) -> Result<Option<Program>, String> {
+        Ok(self.server()?.and_then(Server::program))
+    }
+
+    pub fn service(&self) -> Result<Option<Service>, String> {
+        Ok(self.server()?.and_then(Server::service))
+    }
+
+    pub fn mark(&self) -> String {
+        let mut all = Sha256::new();
+        let mut part = |text: &str| {
+            all.update((text.len() as u64).to_le_bytes());
+            all.update(text);
+        };
+        if self.files.is_empty() {
+            part(&self.manifest);
+            all.update(&*self.code);
+        } else {
+            let files = self.files.iter();
+            part("");
+            part(&self.manifest);
+            part(&self.code);
+            files.for_each(|(path, text)| {
+                part(path);
+                part(text);
+            });
+        }
+        all.finalize().iter().fold(String::new(), |mut mark, byte| {
+            let _ = write!(mark, "{byte:02x}");
+            mark
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_mark_tells_any_two_apart() {
+        let mark = |manifest: &str, code: &str, files: &[(&str, &str)]| {
+            let files = files.iter();
+            let files = files.map(|(path, text)| ((*path).to_owned(), Arc::from(*text)));
+            let it = Package {
+                files: files.collect(),
+                ..Package::new(manifest, code)
+            };
+            it.mark()
+        };
+        assert_eq!(mark("a", "b", &[]), mark("a", "b", &[]));
+        assert_eq!(
+            mark("a", "b", &[]),
+            "daf8c173dba8deeb7e7971127b494fa3d83e2b356d1a6f0f72624d20b2bd4198"
+        );
+        let all = [
+            mark("a", "bc", &[]),
+            mark("ab", "c", &[]),
+            mark("a", "b", &[]),
+            mark("a", "b", &[("c", "d")]),
+            mark("a", "b", &[("c", "e")]),
+            mark("a", "b", &[("cd", "")]),
+            mark("a", "bc", &[("d", "")]),
+        ];
+        let different: std::collections::BTreeSet<_> = all.iter().collect();
+        assert_eq!(different.len(), all.len());
+    }
+
+    #[test]
+    fn a_program_comes_with_the_files_it_names() {
+        let server = json!({"command": "node", "args": ["${PLUGIN_ROOT}/server.mjs"]});
+        let servers = json!({"mcpServers": {"browser": server}}).to_string();
+        let mut it = Package::new("{}", "");
+        assert_eq!(it.program(), Ok(None));
+        it.files.insert(SERVERS.to_owned(), servers.into());
+        assert_eq!(
+            it.program(),
+            Err("mcp.json: there's no server.mjs".to_owned())
+        );
+        it.files.insert("server.mjs".to_owned(), "1".into());
+        assert_eq!(it.program().unwrap().unwrap().words(), "node server.mjs");
+        assert!(it.fits());
+        let big = "x".repeat(Package::LARGEST);
+        it.files.insert("server.mjs".to_owned(), big.into());
+        assert!(!it.fits());
+    }
+}

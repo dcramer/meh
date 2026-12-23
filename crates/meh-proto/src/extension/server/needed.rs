@@ -1,4 +1,4 @@
-use super::{Fix, LONGEST_LACK, Works, short};
+use super::super::check::{Fix, LONGEST_LACK, Works, short};
 use crate::words::all;
 use serde::Deserialize;
 use std::{collections::BTreeMap, path::PathBuf};

@@ -223,6 +223,7 @@ pub(super) fn is_public_host(host: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::extension::Package;
     use serde_json::{Value, json};
 
     fn said() -> Value {
@@ -393,6 +394,29 @@ mod tests {
             ),
         ] {
             assert!(!with(field, value).unwrap().is_within(&had), "{field}");
+        }
+    }
+
+    #[test]
+    fn what_an_account_says_since_api_3_needs_it() {
+        let account = |also: Value| {
+            let mut account = json!({"authorize": "https://acme.dev/a",
+                "token": "https://acme.dev/t", "client": "1", "hosts": {"acme.dev": "Bearer"}});
+            let also = also.as_object().unwrap().clone();
+            account.as_object_mut().unwrap().extend(also);
+            account
+        };
+        let known = |api: u32, account: &Value| {
+            let its = json!({"api": api, "account": account, "settings": true});
+            let manifest = json!({"extensions": {"tools.meh": its}}).to_string();
+            Package::new(manifest, "").is_all_known()
+        };
+        let who = json!({"who": {"url": "https://acme.dev/user", "at": "/login"}});
+        let basic = json!({"hosts": {"acme.dev": "Basic x-access-token"}});
+        for account in [account(who), account(basic)] {
+            let why = known(2, &account).unwrap_err();
+            assert!(why.contains(r#""api": 3"#), "{why}");
+            assert_eq!(known(3, &account), Ok(()));
         }
     }
 }

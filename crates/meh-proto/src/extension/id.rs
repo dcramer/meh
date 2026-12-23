@@ -1,8 +1,40 @@
-use super::{LONGEST_NAME, OWN, is_name, name_of};
 use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr};
 
+const OWN: &str = "own:";
+const LONGEST_NAME: usize = 40;
+const READY: &str = "ready";
 const LONGEST: usize = OWN.len() + LONGEST_NAME;
+
+pub fn is_name(name: &str) -> bool {
+    let is_fine = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-';
+    (1..=LONGEST_NAME).contains(&name.len()) && name.bytes().all(is_fine)
+}
+
+pub fn own_id(name: &str) -> String {
+    format!("{OWN}{name}")
+}
+
+pub fn is_own(id: &str) -> bool {
+    id.starts_with(OWN)
+}
+
+pub fn name_of(id: &str) -> &str {
+    id.strip_prefix(OWN).unwrap_or(id)
+}
+
+pub fn ready_tag(id: &str) -> String {
+    format!("{}:{READY}", name_of(id))
+}
+
+pub fn tags_which(tag: &str) -> Option<&str> {
+    let (name, tag) = tag.split_once(':')?;
+    (tag == READY).then_some(name)
+}
+
+pub fn is_from_an_extension(tag: &str) -> bool {
+    tag.contains(':')
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(into = "String", try_from = "String")]
