@@ -126,7 +126,8 @@ jobs:
       - run: scripts/release-check.sh
 
   mehd:
-    needs: [commit, check]
+    if: inputs.builds
+    needs: [commit, apple]
     strategy:
       matrix:
         include:
@@ -266,7 +267,7 @@ jobs:
 
   symbols:
     if: vars.MEH_SENTRY_DSN != 'none'
-    needs: [commit, mehd, app]
+    needs: [commit, check, mehd, app]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -286,7 +287,7 @@ jobs:
         run: scripts/upload-symbols.sh symbols --wait=600
 
   built:
-    needs: [commit, mehd, app]
+    needs: [commit, check, mehd, app]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
