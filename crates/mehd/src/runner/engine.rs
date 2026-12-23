@@ -223,6 +223,7 @@ pub struct Engine {
     ends_its_room: AtomicBool,
     attached_changed: Notify,
     goes_once_empty: AtomicBool,
+    is_ending: AtomicBool,
     something_ended: Notify,
     shutdown_tx: watch::Sender<Option<Leaves>>,
 }
@@ -320,6 +321,7 @@ impl Engine {
                 ends_its_room: AtomicBool::new(false),
                 attached_changed: Notify::new(),
                 goes_once_empty: AtomicBool::new(false),
+                is_ending: AtomicBool::new(false),
                 something_ended: Notify::new(),
                 shutdown_tx,
             }
@@ -597,9 +599,14 @@ impl Engine {
                 RunnerReply::Bool { value: may_go }
             }
             RunnerRequest::Shutdown => {
-                self.end_all_sessions().await;
-                self.services.stop_all().await;
-                let _ = self.shutdown_tx.send(Some(Leaves::Nothing));
+                self.is_ending.store(true, Ordering::SeqCst);
+                let engine = self.clone();
+                let ends_even_if_cancelled = tokio::spawn(async move {
+                    engine.end_all_sessions().await;
+                    engine.services.stop_all().await;
+                    let _ = engine.shutdown_tx.send(Some(Leaves::Nothing));
+                });
+                let _ = ends_even_if_cancelled.await;
                 RunnerReply::Ok
             }
             RunnerRequest::StartLocalServer { spec } => {
@@ -750,6 +757,11 @@ impl Engine {
     }
 
     fn attach(&self, conn_id: u64, conn: Connection, req: AttachRequest) -> RunnerReply {
+        if self.is_ending.load(Ordering::SeqCst) {
+            return RunnerReply::Error {
+                message: "this runner is ending".to_owned(),
+            };
+        }
         let previous = {
             let mut attached = self.attached.lock().unwrap();
             attached.replace(AttachedLink {
@@ -2335,6 +2347,27 @@ mod tests {
         let kept = state.unacked.iter().map(|numbered| &numbered.output);
         let expected = DurableOutput::Dropped("unread".into());
         assert_eq!(kept.collect::<Vec<_>>(), [&expected]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_runner_told_to_end_does_also_once_nobody_waits_for_it() {
+        let bench = Bench::new();
+        let _say = bench.runs("run", Agent::NeverAnswers);
+        let mehd = bench.is_attached(|| Value::Null, |_| {});
+        let mut told = bench.engine.shutdown_rx();
+        let asked = bench
+            .engine
+            .handle_request(1, &mehd, RunnerRequest::Shutdown);
+        assert!(timeout(ENDS_WITHIN / 2, asked).await.is_err());
+        let next = AttachRequest {
+            protocol_version: super::super::PROTOCOL_VERSION,
+            mehd_version: Version::own(),
+            says_may_go_on: true,
+        };
+        let taken = bench.engine.attach(2, mehd.clone(), next);
+        assert!(matches!(taken, RunnerReply::Error { .. }), "{taken:?}");
+        let ends = timeout(ENDS_WITHIN * 2, told.wait_for(Option::is_some)).await;
+        assert!(ends.is_ok(), "it keeps running, with nobody left to end it");
     }
 
     #[tokio::test(start_paused = true)]
