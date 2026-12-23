@@ -149,6 +149,10 @@ impl Shown {
         its.map(|(_, body)| body).collect()
     }
 
+    fn clicked(&self) -> Vec<Value> {
+        meh_testing::blocks_until(|| self.asked(CLICK), |clicks| !clicks.is_empty())
+    }
+
     fn asks(&mut self, name: &str, count: usize) -> Vec<Value> {
         let mut asked = self.asked(name);
         while asked.len() < count {
@@ -410,7 +414,7 @@ fn a_click_whose_answer_was_lost_goes_again_and_a_second_tap_doesnt() {
     let is_busy = |on: bool| move |said: &Value| said["heard"] == "clicking" && said["on"] == on;
     its.until(is_busy(true));
     its.click();
-    let first = its.asked(CLICK);
+    let first = its.clicked();
     assert_eq!(first.len(), 1, "the second tap does nothing");
     assert_eq!(first[0]["action"], "go");
     assert_eq!(first[0]["from"], "a");
@@ -518,7 +522,7 @@ fn what_a_button_asks_for_goes_with_it() {
     its.until(|said| said["heard"] == "clicking" && said["on"] == true);
     let about = json!({"text": "New name", "about": 7});
     assert_eq!(
-        its.asked(CLICK)[0]["action"],
+        its.clicked()[0]["action"],
         json!({"does": "rename", "about": about})
     );
 }
@@ -554,7 +558,7 @@ fn a_click_goes_with_what_was_seen_also_once_the_panel_is_renewed() {
     its.has(Some(vec![newer]));
     its.until(does("delete"));
     its.ask(click);
-    let sent = &its.asked(CLICK)[0];
+    let sent = &its.clicked()[0];
     assert_eq!(
         (&sent["from"], &sent["action"]),
         (&json!("a"), &json!("archive"))

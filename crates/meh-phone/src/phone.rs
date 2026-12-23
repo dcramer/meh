@@ -3036,6 +3036,7 @@ impl Actor {
 mod tests {
     use super::*;
     use meh_client::{
+        local::LocalStore,
         outbox,
         pleasantries::{Moment, say},
     };
@@ -3198,7 +3199,8 @@ mod tests {
         }))
         .expect("paired");
         let link = Link::new(paired, key, runtime.handle().clone()).expect("a link");
-        let stores = stores_in(&home).unwrap();
+        let mut stores = stores_in(&home).unwrap();
+        stores.local = LocalStore::memory();
         let copies = Copies::ahead(&stores.local, EARLY);
         let (mut board, happened) = Board::new(stores);
         let news = Some(link.follow());
@@ -4767,7 +4769,8 @@ mod tests {
         let starts_again = |bench: &mut Bench| {
             let paired = bench.actor.board.link.as_ref().unwrap().paired().clone();
             bench.actor.board.finish_keeping();
-            let stores = stores_in(&bench.home).unwrap();
+            let mut stores = stores_in(&bench.home).unwrap();
+            stores.local = bench.actor.board.local().clone();
             bench.actor.board.swap_stores(stores);
             bench.actor.connect(paired);
             viewed(bench)
