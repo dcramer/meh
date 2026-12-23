@@ -103,11 +103,8 @@ impl Shell {
                 }
             }
             Opens::Attachment => {
-                let at = detail
-                    .split_once('/')
-                    .and_then(|(seq, index)| seq.parse().ok().zip(index.parse().ok()));
-                if let Some((seq, index)) = at {
-                    self.open_block(BlockRef { seq, index }, window, cx);
+                if let Some(at) = BlockRef::read(detail) {
+                    self.open_block(at, window, cx);
                 }
             }
         }

@@ -452,8 +452,6 @@ figcaption code { font-size: 12px; }
 .cover { position: absolute; inset: 0; width: 100%; }
 .stage iframe { display: block; width: 100%; height: 100%; border: 0; }
 .whole { height: 100%; overflow: auto; }
-.whole-page { position: fixed; inset: 0; z-index: 3; display: flex; flex-direction: column; padding-bottom: calc(var(--inset) + var(--gap) + var(--asking) + 8px); background: var(--ink); color: var(--text); }
-.whole-page > .whole { flex: 1; min-height: 0; background: var(--raise); }
 .whole > .frame { height: 100%; display: flex; flex-direction: column; }
 .whole > .frame > .stage { flex: 1; min-height: 0; }
 .whole > .preview { padding: 4px 16px 20px; }

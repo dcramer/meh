@@ -4,7 +4,7 @@ import { Asking } from "./asking.ts";
 import { Asks, WholeSteps } from "./asks.ts";
 import type { Page, Posted } from "./bridge.ts";
 import { clock, stopClock } from "./clock.ts";
-import { type Panel, drawWhole, isInFrame } from "./cards.ts";
+import { type Panel, drawWhole } from "./cards.ts";
 import { el, icon, setIcon } from "./dom.ts";
 import { GoingBox } from "./going.ts";
 import { HeldLine } from "./held.ts";
@@ -17,7 +17,7 @@ import { onSystemMotion } from "./motion.ts";
 import { openAround } from "./markdown-view.ts";
 import { setComputer } from "./computer.ts";
 import { redrawsWith, setThread, triesAgain } from "./missing.ts";
-import type { AppReply, Block, BlockRef, Call, Event, Held, Host, Id, Look, Names, Place, PrCard, ScreenRef, Sending, SubthreadNow, Summary, Tell } from "./proto.ts";
+import type { AppReply, BlockRef, Call, Event, Held, Host, Id, Look, Names, Place, PrCard, ScreenRef, Sending, SubthreadNow, Summary, Tell } from "./proto.ts";
 import { lineWith, pointOut } from "./found.ts";
 import { Scroll } from "./scroll.ts";
 import { SendingView, goesInTray, inTray } from "./sending.ts";
@@ -27,7 +27,6 @@ import { Conversation } from "./view.ts";
 import { leaveOriginal, originalComes } from "./original.ts";
 import { areHere, comesFromHere, tellsWhenDrawn } from "./picture.ts";
 import { Viewer, drawWholePicture } from "./viewer.ts";
-import { WholePage } from "./whole-page.ts";
 import { Waits } from "./waits.ts";
 import { type Mood, agentName } from "./words.ts";
 import { wear } from "./wear.ts";
@@ -95,16 +94,10 @@ const frames = new AppFrames({
   openWhole,
 });
 
-function openWhole(block: Block, ref: BlockRef) {
-  if (host.hasPanel) return send({ call: "openPanel", name: "attachment", detail: `${ref.seq}/${ref.index}` });
-  if (isInFrame(block)) wholePage.open(block, ref);
+function openWhole({ seq, index }: BlockRef) {
+  send({ call: "openPanel", name: "attachment", detail: `${seq}/${index}` });
 }
 
-const wholePage = new WholePage(send, frames, () => {
-  tray.el.inert = wholePage.isOpen;
-  showWays();
-  opensOrCloses();
-});
 const panel: Panel = {
   get hasPanel() {
     return host.hasPanel;
@@ -171,7 +164,7 @@ const fade = el("div", { class: "fade" });
 const box = el("div", { class: "scroll" }, el("div", { class: "fade-top" }), column, fade);
 box.tabIndex = -1;
 const root = document.documentElement;
-document.body.append(box, latest, tray.el, wholePage.el, asking.line, menu.el, aloud.el);
+document.body.append(box, latest, tray.el, asking.line, menu.el, aloud.el);
 
 const scroll = new Scroll(box, column, conversation.el, {
   first: () => conversation.first(),
@@ -212,7 +205,6 @@ function keepQuestion(card: HTMLElement) {
 function bringQuestion(part = asking.card?.el) {
   const { card } = asking;
   if (!card || !part) return;
-  wholePage.close();
   conversation.find(card.id);
   scroll.bring(part);
   fill();
@@ -232,12 +224,12 @@ let drawnWay = "";
 function showWays() {
   const card = asking.card?.el;
   if (card) keepQuestion(card);
-  const way = card ? (wholePage.isOpen ? "down" : scroll.wayTo(card)) : null;
+  const way = card ? scroll.wayTo(card) : null;
   asking.point(way);
   const height = way ? `${asking.line.offsetHeight + LINE_GAP_PX}px` : "0px";
   if (`${way} ${height}` !== drawnWay) {
     drawnWay = `${way} ${height}`;
-    for (const node of [fade, latest, wholePage.el]) node.style.setProperty("--asking", height);
+    for (const node of [fade, latest]) node.style.setProperty("--asking", height);
     scroll.resize(() => column.style.setProperty("--asking", way === "up" ? height : "0px"));
   }
   if (scroll.following) seen = turns.news;
@@ -347,7 +339,6 @@ function drawAside() {
 function dismiss(): boolean {
   if (menu.isOpen) menu.close();
   else if (viewer.open) viewer.close();
-  else if (wholePage.isOpen) wholePage.close();
   else if (asking.question?.isWarning) asking.question.dontSend();
   else if (tray.isBusy) tray.cancel();
   else return false;
@@ -355,15 +346,14 @@ function dismiss(): boolean {
 }
 
 function tellClosable() {
-  const on = menu.isOpen || viewer.open || wholePage.isOpen || !!asking.question?.isWarning || tray.isBusy;
+  const on = menu.isOpen || viewer.open || !!asking.question?.isWarning || tray.isBusy;
   if (on === toldClosable) return;
   toldClosable = on;
   send({ call: "closable", on });
 }
 
 function opensOrCloses() {
-  box.inert = wholePage.isOpen || tray.hasSheetOpen;
-  latest.inert = asking.line.inert = tray.hasSheetOpen;
+  box.inert = latest.inert = asking.line.inert = tray.hasSheetOpen;
   tellClosable();
 }
 
@@ -548,7 +538,6 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     if (id !== thread) tray.clear();
     menu.close();
     if (viewer.open) viewer.close();
-    wholePage.close();
     if (id !== thread) {
       opened.clear();
       wholeSteps.clear();
@@ -689,7 +678,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
   },
   choose({ number }) {
     const option = asking.choose(number);
-    if (option && (wholePage.isOpen || scroll.wayTo(option))) bringQuestion(option);
+    if (option && scroll.wayTo(option)) bringQuestion(option);
   },
   settled(told) {
     if (told.about === "stop" && told.ended !== "done") {

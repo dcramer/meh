@@ -16,7 +16,7 @@ let most = PREVIEW;
 
 export interface Panel {
   readonly hasPanel: boolean;
-  openWhole(block: Block, ref: BlockRef): void;
+  openWhole(ref: BlockRef): void;
 }
 
 export interface CardContext extends Panel {
@@ -132,7 +132,7 @@ function openingOf(block: Block, ref: BlockRef, context: CardContext): Opens {
   const to = leadsTo(block);
   if (to && "url" in to) return { icon: "outside", act: () => send({ call: "openLink", url: to.url }) };
   if (to) return { icon: "opens", act: () => send({ call: "openPanel", name: "file", detail: to.path }) };
-  return { icon: block.type === "resource_link" ? "opens" : openingIcon(context), act: () => openWhole(block, ref) };
+  return { icon: block.type === "resource_link" ? "opens" : openingIcon(context), act: () => openWhole(ref) };
 }
 
 function drawPreview(block: Block, ref: BlockRef, context: Draws, shows: Shows): Node | null {

@@ -23,7 +23,7 @@ export interface Around {
   frameUrl(ref: BlockRef): string | null;
   callApp(ref: BlockRef, method: AppMethod, params: unknown): Promise<AppReply>;
   openLink(url: string): void;
-  openWhole(block: Block, ref: BlockRef): void;
+  openWhole(ref: BlockRef): void;
 }
 
 export interface Shows {
@@ -104,7 +104,6 @@ class AppFrame {
   #ref: BlockRef;
   #from: string | null;
   #given: string | null;
-  #block: Page;
   #isModel: boolean;
   #shows: Shows;
   #stage = el("div", { class: "stage" });
@@ -127,11 +126,10 @@ class AppFrame {
     const data = block.type === "app" ? block.html : block.data;
     this.#from = "blob" in data ? blobUrl(data) : null;
     this.#given = this.#app?.given && "blob" in this.#app.given ? blobUrl(this.#app.given) : null;
-    this.#cover = el("button", { class: "cover", hidden: true, onclick: () => around.openWhole(block, ref) });
+    this.#cover = el("button", { class: "cover", hidden: true, onclick: () => around.openWhole(ref) });
     this.#cover.tabIndex = -1;
     this.#cover.setAttribute("aria-hidden", "true");
     this.el = el("div", { class: "frame" }, this.#stage, this.#cover, this.#ask);
-    this.#block = block;
     this.#still();
     this.fit();
   }
@@ -325,7 +323,7 @@ class AppFrame {
       }
       case "ui/request-display-mode": {
         const mode = (params as { mode?: unknown } | undefined)?.mode;
-        if (mode === "fullscreen" && !this.#shows.isWhole && this.#clicked()) this.#around.openWhole(this.#block, this.#ref);
+        if (mode === "fullscreen" && !this.#shows.isWhole && this.#clicked()) this.#around.openWhole(this.#ref);
         return { result: { mode: this.#mode } };
       }
       case "ui/message": {

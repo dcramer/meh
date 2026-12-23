@@ -23,6 +23,16 @@ pub struct BlockRef {
     pub index: usize,
 }
 
+impl BlockRef {
+    pub fn read(said: &str) -> Option<Self> {
+        let (seq, index) = said.split_once('/')?;
+        Some(Self {
+            seq: seq.parse().ok()?,
+            index: index.parse().ok()?,
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ScreenRef {

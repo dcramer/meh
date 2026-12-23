@@ -490,22 +490,17 @@ test("a small page works in the thread, and a tall one is cut until you ask for 
   assert.deepEqual(opened, [["attachment", "7/0"], ["attachment", "7/0"]]);
 });
 
-test("a phone opens a page over the thread, with the question it's about below it", async () => {
+test("a phone cuts a page lower, and opens all of it in the panel", async () => {
   const { tab } = await host.open("asksAboutPage", { width: 390, platform: "mobile" });
   await tab.until(isLaidOut);
   assert.equal(await tab.run("return document.documentElement.scrollWidth"), 390);
   const cut = await tab.run<Lays>(lays);
   assert.deepEqual([cut.stage, cut.more], [240, ""]);
-  await tab.run("document.querySelector('.asks-about').click()");
-  await tab.until("return document.querySelector('.whole-page iframe')");
-  await tab.run(atRest);
-  const isOver = await tab.run("const { top, bottom } = document.querySelector('.whole-page .stage').getBoundingClientRect(); const line = document.querySelector('.asking-line'); return [top < 60, !line.hidden, bottom <= line.getBoundingClientRect().top, document.querySelector('.scroll').inert]");
-  assert.deepEqual(isOver, [true, true, true, true]);
-  await tab.run("document.querySelector('.asking-line').click()");
-  assert.equal(await tab.run("const { top, bottom } = document.querySelector('.question').getBoundingClientRect(); return top >= 0 && bottom <= innerHeight"), true);
-  await tab.run("document.querySelector('.option').click()");
-  assert.equal((await calls(tab)).filter((call) => call.call === "answer").length, 1);
-  assert.deepEqual(await tab.run("return [document.querySelector('.whole-page').hidden, document.querySelector('.scroll').inert, document.querySelectorAll('.whole-page iframe').length]"), [true, false, 0]);
+  for (const opens of [".asks-about", ".cover:not([hidden])", ".card [title^=Open]"]) {
+    await tab.run(`[...document.querySelectorAll(${JSON.stringify(opens)})].at(-1).click()`);
+  }
+  const opened = (await calls(tab)).flatMap((call) => (call.call === "openPanel" ? [[call.name, call.detail]] : []));
+  assert.deepEqual(opened, Array(3).fill(["attachment", "7/0"]));
 });
 
 const KEEPS_WHAT_IT_DREW = `const got = HTMLCanvasElement.prototype.getContext;

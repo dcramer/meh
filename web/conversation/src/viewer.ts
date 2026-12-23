@@ -20,9 +20,9 @@ export class Viewer {
     this.#changed = changed;
     this.el.tabIndex = -1;
     this.#toPanel = iconButton("panel", "Move to the side panel", () => {
-      const { block, ref } = this.#stage.picture;
+      const { ref } = this.#stage.picture;
       this.close();
-      panel.openWhole(block, ref);
+      panel.openWhole(ref);
     });
     const bar = el(
       "div",

@@ -48,7 +48,7 @@ export class QuestionCard {
         "div",
         { class: "asking" },
         el("div", { class: "asks" }, el("span", { class: "needs-you" }), question.el, this.#dismiss),
-        page && el("button", { class: "asks-about", label: `Open ${nameOf(page.block)}`, onclick: () => panel.openWhole(page.block, page.ref) }, el("span", {}, nameOf(page.block)), icon(openingIcon(panel))),
+        page && el("button", { class: "asks-about", label: `Open ${nameOf(page.block)}`, onclick: () => panel.openWhole(page.ref) }, el("span", {}, nameOf(page.block)), icon(openingIcon(panel))),
         this.#options.length > 0 && el("div", { class: "options" }, ...this.#options.map(({ button }) => button)),
       ),
       this.#sent,

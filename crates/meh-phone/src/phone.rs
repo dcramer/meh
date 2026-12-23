@@ -50,6 +50,7 @@ use meh_client::{
     notifications::{self, History},
     now_ms,
     outbox::{Outbox, is_starting},
+    overview::Row,
     query::LiveQuery,
     reach::nobody_answers_at,
     said::{self, BlockRef, Opens, ScreenRef},
@@ -97,7 +98,7 @@ use meh_proto::{
     extension::Notes,
     id::{DeviceId, FileId, KeyId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
     profile::{Account, Harness},
-    thing::At,
+    thing::{At, Thing},
     thread::Needs,
     words,
 };
@@ -2863,12 +2864,32 @@ impl Actor {
         }
     }
 
+    fn opens_shown(&self, thread: ThreadId, said: &str) {
+        let Some(BlockRef { seq, index }) = BlockRef::read(said) else {
+            return;
+        };
+        let (at, event) = (At { seq, index }, self.page.event_at(seq));
+        let block = event.as_ref().and_then(|it| frames::blocks(it).get(index));
+        let row = block.map(|block| Row::thing(&Thing::shown(at, 0, block), str::to_owned));
+        self.tell(json!({
+            "heard": "open_panel",
+            "thread": thread,
+            "thing": at,
+            "title": row.as_ref().map(|row| &row.tab.name),
+            "about": row.as_ref().map(|row| &row.about),
+        }));
+    }
+
     fn wants(&mut self, thread: ThreadId, wants: Wants, of: Option<At>) {
         match wants {
             Wants::Unsent(changed) => self.unsent_changed(changed),
             Wants::Answers { typed, .. } => self.tell_taken(&Of::Thread(thread), &typed),
             Wants::Thread(thread) => self.go(thread),
-            Wants::Link(url) => self.open_link(&url),
+            Wants::Link(url) => {
+                self.open_link(&url);
+                self.is_opened(thread, &Key::Page(url));
+            }
+            Wants::Panel(Opens::Attachment, detail) => self.opens_shown(thread, &detail),
             Wants::Panel(Opens::Changes, detail) => {
                 let asked = (!detail.is_empty()).then(|| json!({CHANGE: detail}));
                 self.opens_panel(thread, CHANGE, None, asked.as_ref());

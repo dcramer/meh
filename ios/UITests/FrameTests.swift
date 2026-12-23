@@ -65,36 +65,35 @@ final class FrameTests: PhoneTests {
         XCTAssertEqual(phone.app.state, .runningForeground)
     }
 
-    func testATallPageOpensAndItsQuestionIsAnsweredBelowIt() {
+    func testATallPageOpensInThePanelAndItsQuestionIsAnsweredInTheConversation() {
         let phone = Phone(paired: true)
         phone.start("mocks")
         let buttons = phone.app.webViews.buttons
         let opens = buttons.matching(identifier: "Open Calculator on a phone")
         let choice = buttons.matching(NSPredicate(format: "label CONTAINS 'The answer below'")).firstMatch
-        let close = buttons["Close"].firstMatch
+        let words = phone.drawing(saying: "The answer goes under the numbers.")
         phone.shown(choice, "the question's choices")
         opens.element(boundBy: opens.count - 1).tap()
-        phone.shown(close, "the page its question opened")
-        phone.gone(choice, "the choices, while the page is open")
-        let words = phone.see(phone.page(saying: "The answer goes under"), "what's on the page")
+        phone.rests(phone.shown(words, "the page its question opened"), "the opened page")
         phone.shoot("page-opened")
         let top = words.frame.minY
-        let middle = phone.named("Conversation").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let middle = phone.app.webViews["Shown"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: -200)))
         Phone.comes("the opened page didn't scroll") { words.frame.minY < top - 100 }
-        close.tap()
-        phone.gone(close, "the page, once closed")
+        phone.tap("Close panel")
+        phone.gone(words, "the page, once closed")
 
         phone.named("Conversation").swipeDown(velocity: .slow)
         phone.rests(opens.firstMatch, "the conversation, scrolled up")
         let cut = opens.firstMatch.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: -100, dy: -80))
         cut.tap()
-        phone.shown(close, "the page, tapped where it's cut")
+        phone.shown(words, "the page, tapped where it's cut")
+        phone.tap("Back")
+        phone.shown(phone.named("Changes"), "the list, behind the page")
+        phone.tap("Close panel")
         buttons.matching(NSPredicate(format: "label CONTAINS 'Which one should I build'")).firstMatch.tap()
-        phone.shown(choice, "the choices, unfolded over the page")
-        phone.shoot("page-asked-about")
-        choice.tap()
-        phone.gone(close, "the page, once its question is answered")
+        phone.shown(choice, "the choices, back in sight").tap()
+        phone.gone(choice, "the question, once it's answered")
     }
 
     func testAPageThatGrowsUnderADraggedSliderIsntCut() {

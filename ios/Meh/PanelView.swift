@@ -82,7 +82,7 @@ struct PanelOpened: Decodable, Equatable, Sendable {
     let thread: String
     let page: PanelPage
 
-    private enum CodingKeys: String, CodingKey { case thread, panel, at, asked }
+    private enum CodingKeys: String, CodingKey { case thread, panel, at, asked, thing, title, about }
 
     init(thread: String, page: PanelPage) {
         (self.thread, self.page) = (thread, page)
@@ -91,6 +91,12 @@ struct PanelOpened: Decodable, Equatable, Sendable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         thread = try c.decode(String.self, forKey: .thread)
+        if let thing = try c.decodeIfPresent(String.self, forKey: .thing) {
+            let title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+            let about = try c.decodeIfPresent(String.self, forKey: .about) ?? ""
+            page = .thing(PanelPage.Thing(at: thing, title: title, about: about))
+            return
+        }
         let panel = try c.decode(String.self, forKey: .panel)
         page = panel == "screen"
             ? .screen(try c.decode(ScreenRef.self, forKey: .at), title: "")
