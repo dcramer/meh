@@ -53,8 +53,24 @@ At the start of a thread, the agent sees each skill's name and description and d
   caption="The gateway keeps a copy of each skill you turn on, so agents on every device can load it even when GitHub or a connector is down."
 />
 
-A project's skills are already in the thread's worktree, so the agent reads them there. For a skill from a repository or connector,
-the agent calls `skill_load`:
+A project's skills are already in the thread's worktree, so the agent reads them there. For each repository or connector skill
+that's on, the agent starts with a placeholder `SKILL.md` instead. It says what the skill is for and how to load the rest:
+
+```md wrap title="SKILL.md"
+---
+name: "debug"
+description: "From the connector Sentry. For finding what causes an error"
+---
+
+This skill is from the connector Sentry, and only this stand-in is on disk. Before you do anything else,
+get it with the tool `skill_load` of the MCP server `connectors`:
+
+{"skill":"sentry:debug"}
+
+Then do what it says. If that fails, say why, and don't guess what the skill would say.
+```
+
+When the agent needs the skill, it calls `skill_load`:
 
 ```text
 skill_load  sentry:debug
