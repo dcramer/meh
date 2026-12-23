@@ -212,6 +212,7 @@ struct AgentChoice: Codable, Identifiable, Equatable, Sendable {
 struct SignInPrompt: Equatable, Sendable {
     let profile: String
     let device: String?
+    let habitat: String?
 }
 
 struct Todo: Codable, Identifiable, Equatable, Sendable {
@@ -722,7 +723,8 @@ final class Gateway {
         case "left": left = said["project"] as? String
         case "sign_in":
             if let profile = said["profile"] as? String {
-                signInSheet = .profile(SignInPrompt(profile: profile, device: said["device"] as? String))
+                let (device, habitat) = (said["device"] as? String, said["habitat"] as? String)
+                signInSheet = .profile(SignInPrompt(profile: profile, device: device, habitat: habitat))
             }
         case "sign_in_page":
             if let url = (said["url"] as? String).flatMap(URL.init(string:)) {

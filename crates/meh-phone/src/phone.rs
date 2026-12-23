@@ -73,11 +73,11 @@ use meh_link::{
         updates::{CheckAgent, UpdateAgent},
     },
     client::{self, ClientError, Paired},
-    habitat::Wanted,
+    habitat::{HabitatKind, Wanted},
     keys::{DeviceKey, replace_private},
     pairing::{Code, DeviceKind, Introduction},
     reporting,
-    shared::{self, Where},
+    shared::{self, Profile, Where},
 };
 use meh_proto::{
     content::Block,
@@ -367,6 +367,8 @@ enum Ask {
         profile: Option<ProfileId>,
         #[serde(default)]
         group: Option<String>,
+        #[serde(default)]
+        habitat: Option<HabitatKind>,
     },
     SendAgentSignInCode {
         code: String,
@@ -1690,38 +1692,45 @@ impl Actor {
         }
         match sign_ins::goes(&self.board.index, to) {
             None => {}
-            Some(Goes::Asks { profile, device }) => self.asks_to_sign_in(profile, device),
+            Some(Goes::Asks { profile, device }) => self.asks_to_sign_in(profile, device, None),
             Some(Goes::ToItsPage(connector)) => self.opens_its_page(connector),
         }
     }
 
-    fn asks_to_sign_in(&self, profile: ProfileId, device: Option<DeviceId>) {
-        let its = self.board.index.state.profiles.get(&profile);
-        let is_set_up_there =
-            its.is_some_and(|its| matches!(its.account, Account::OnDevice { .. }));
-        if let Some(device) = device.filter(|_| is_set_up_there) {
-            return self.looks_on(device, profile);
+    fn asks_to_sign_in(
+        &self,
+        profile: ProfileId,
+        device: Option<DeviceId>,
+        habitat: Option<HabitatKind>,
+    ) {
+        let index = &self.board.index;
+        let its = index.state.profiles.get(&profile);
+        let is_set_up_there = |its: &&Profile| matches!(its.account, Account::OnDevice { .. });
+        if let Some((its, device)) = its.filter(is_set_up_there).zip(device) {
+            return self.looks_on(device, (profile, its));
         }
-        let profile = profiles::listed_as(&self.board.index.state, profile);
-        self.tell(json!({"heard": "sign_in", "profile": profile, "device": device}));
+        self.tell(json!({
+            "heard": "sign_in",
+            "profile": profiles::listed_as(&index.state, profile),
+            "device": device,
+            "habitat": habitat,
+        }));
     }
 
-    fn looks_on(&self, device: DeviceId, profile: ProfileId) {
+    fn looks_on(&self, device: DeviceId, (id, its): (ProfileId, &Profile)) {
         let Some(link) = &self.board.link else {
             return;
         };
         let asked = link.ask(GetAccounts { device });
-        let not_yet = meh_client::sign_ins::not_set_up(&self.board.index, profile, device);
+        let not_yet = meh_client::sign_ins::not_set_up(&self.board.index, its, device);
         let ear = self.ear.clone();
         self.runtime.spawn(async move {
             let why = match asked.await {
-                Ok(found) if meh_client::sign_ins::is_set_up(profile, &found) => None,
+                Ok(found) if meh_client::sign_ins::is_set_up(id, &found) => return,
                 Ok(_) => not_yet,
-                Err(error) => Some(words(&error)),
+                Err(error) => words(&error),
             };
-            if let Some(why) = why {
-                ear(json!({"heard": "trouble", "text": why}).to_string());
-            }
+            ear(json!({"heard": "trouble", "text": why}).to_string());
         });
     }
 
@@ -2349,6 +2358,7 @@ impl Actor {
                 harness,
                 profile,
                 group,
+                habitat,
             } => {
                 let Ok(harness) = harness.parse::<Harness>() else {
                     return self.reply(id, Err("not an agent meh knows".into()));
@@ -2359,7 +2369,9 @@ impl Actor {
                     device,
                     harness,
                     group,
-                    habitat: None,
+                    habitat: habitat.and_then(|kind| {
+                        meh_client::sign_ins::lacks(&self.board.index, kind, device, profile)
+                    }),
                 };
                 self.starts_agent_sign_in(&link.clone(), asked);
                 self.reply(id, Ok(Value::Null));
@@ -2581,8 +2593,10 @@ impl Actor {
             }
             Wants::Panel(..) => self.is_elsewhere("Open that in meh on your computer"),
             Wants::SignIn => {
-                if let Some(listed) = self.board.index.threads.get(&thread) {
-                    self.asks_to_sign_in(listed.summary.profile, Some(listed.worker));
+                let index = &self.board.index;
+                if let Some(listed) = index.threads.get(&thread) {
+                    let (profile, device) = (listed.summary.profile, listed.worker);
+                    self.asks_to_sign_in(profile, Some(device), index.lives_in(thread));
                 }
             }
             Wants::TurnOn => {
@@ -2827,6 +2841,7 @@ impl Actor {
             Ok(signs_in_on) => signs_in_on,
             Err(why) => return self.reply(id, Err(why)),
         };
+        let habitat = signs_in_on.map(|device| index.state.habitat_on(project, device));
         let written = self.board.drafts().written(&Of::New, text, files);
         let Written { content, origin } = match written {
             Ok(written) => written,
@@ -2856,7 +2871,7 @@ impl Actor {
         }
         self.reply(id, Ok(json!(thread)));
         if signs_in_on.is_some() {
-            self.asks_to_sign_in(profile, signs_in_on);
+            self.asks_to_sign_in(profile, signs_in_on, habitat);
         }
     }
 
@@ -2919,6 +2934,7 @@ mod tests {
             Why,
             profiles::{AgentSignIn as Listed, AgentSignInIs},
         },
+        habitat::Sandboxes,
         tls::GatewayCertificate,
     };
     use meh_proto::thread::{Summary, WaitsForYou};
@@ -3812,6 +3828,42 @@ mod tests {
         assert!(reply.expect("a reply")["ok"].is_string(), "{heard:?}");
         assert_eq!(bench.actor.board.index.threads.len(), 1);
 
+        assert_eq!(sheet.expect("the sheet")["habitat"], "worktree");
+
+        let (first, lab) = (DeviceId::made_at(0), DeviceId::made_at(8));
+        bench.actor.board.index.beneath(|index| {
+            index.state.habitat = HabitatKind::Sandbox;
+            index.state.projects.get_mut(&project).expect("api").remote =
+                Some("git@github.com:acme/api.git".into());
+            let (info, device) = (
+                index.workers[&own].clone(),
+                index.state.devices[&own].clone(),
+            );
+            for id in [first, lab] {
+                index.workers.insert(id, info.clone());
+                index.state.devices.insert(id, device.clone());
+            }
+            index.workers.get_mut(&own).expect("atlas").online = false;
+            index.workers.get_mut(&first).expect("first").online = false;
+            for info in index.workers.values_mut() {
+                info.habitats.sandboxes = Some(Sandboxes::Ready);
+            }
+        });
+        bench.ask(json!({"ask": "compose", "project": project}));
+        bench.ask(json!({"ask": "pick", "pick": {"kind": "device"}}));
+        bench.heard();
+        bench.ask(start.clone());
+        let heard = bench.heard();
+        let sheet = heard.iter().find(|said| said["heard"] == "sign_in");
+        let sheet = sheet.expect("the sheet");
+        assert_eq!(sheet["device"], json!(lab), "where it goes");
+        assert_eq!(sheet["habitat"], "sandbox", "and how it runs there");
+        bench.actor.board.index.beneath(|index| {
+            index.state.habitat = HabitatKind::Worktree;
+            index.workers.retain(|id, _| *id == own);
+            index.workers.get_mut(&own).expect("atlas").online = true;
+        });
+
         bench.ask(json!({"ask": "draft", "key": "new", "text": "Fix it"}));
         let on_device = json!({"type": "on_device", "way": "bedrock"});
         signed_out(&mut bench, Some(on_device));
@@ -3822,7 +3874,7 @@ mod tests {
         assert_eq!(reply["error"], "Claude isn't signed in on atlas.");
         assert!(!heard.iter().any(|said| said["heard"] == "sign_in"));
         assert_eq!(bench.typed("new"), Some("Fix it"));
-        assert_eq!(bench.actor.board.index.threads.len(), 1);
+        assert_eq!(bench.actor.board.index.threads.len(), 2);
     }
 
     #[test]

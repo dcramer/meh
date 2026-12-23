@@ -310,12 +310,11 @@ impl Shell {
         let asked = link.ask(GetAccounts { device: worker });
         self.ask_either(asked, window, cx, move |shell, found, _, cx| {
             let why = match found {
-                Ok(found) if sign_ins::is_set_up(id, &found) => None,
-                Ok(_) => sign_ins::not_set_up(&shell.hub.read(cx).index, id, worker),
-                Err(error) => Some(error),
-            };
-            let Some(why) = why else {
-                return shell.done_unseen(format!("{on} can use {}", profile.name), cx);
+                Ok(found) if sign_ins::is_set_up(id, &found) => {
+                    return shell.done_unseen(format!("{on} can use {}", profile.name), cx);
+                }
+                Ok(_) => sign_ins::not_set_up(&shell.hub.read(cx).index, &profile, worker),
+                Err(error) => error,
             };
             shell.failed(format!("{on} can't use {} yet", profile.name), &why, cx);
         });

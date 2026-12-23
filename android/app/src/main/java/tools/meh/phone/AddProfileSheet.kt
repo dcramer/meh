@@ -38,8 +38,8 @@ internal enum class SignInStep { Choose, Installing, Checking, Agent, ChatGpt, K
 internal class ProfileSessions : ViewModel() {
     private val sessions = mutableMapOf<String, SignIn>()
 
-    internal fun session(id: String, gateway: Gateway, existing: JSONObject?, device: String?) =
-        sessions.getOrPut(id) { SignIn(gateway, existing, device, viewModelScope) }
+    internal fun session(id: String, gateway: Gateway, existing: JSONObject?, device: String?, habitat: String?) =
+        sessions.getOrPut(id) { SignIn(gateway, existing, device, habitat, viewModelScope) }
 
     fun close(id: String) {
         sessions.remove(id)?.choose()
@@ -50,6 +50,7 @@ internal class SignIn(
     val gateway: Gateway,
     val existing: JSONObject?,
     initialDevice: String?,
+    private val habitat: String?,
     private val scope: CoroutineScope
 ) {
     private var active: Job? = null
@@ -227,7 +228,7 @@ internal class SignIn(
         try {
             gateway.request(json(
                 "ask" to "start_agent_sign_in", "device" to deviceId, "harness" to harness,
-                "profile" to existing?.str("id"), "group" to group.ifBlank { null }
+                "profile" to existing?.str("id"), "group" to group.ifBlank { null }, "habitat" to habitat
             ))
             step = SignInStep.Agent
             val ended = snapshotFlow { gateway.agentSignIn }.filterNotNull().first { its ->
@@ -250,13 +251,14 @@ fun AddProfileSheet(
     existing: JSONObject? = null,
     initialDevice: String? = null,
     dismiss: () -> Unit,
-    done: (String) -> Unit = {}
+    done: (String) -> Unit = {},
+    habitat: String? = null
 ) {
     val look = LocalLook.current
     val activity = LocalActivity.current as ComponentActivity
     val sessions = remember(activity) { ViewModelProvider(activity)[ProfileSessions::class.java] }
     val id = rememberSaveable(gateway.you, existing?.str("id"), initialDevice) { UUID.randomUUID().toString() }
-    val signIn = remember(id) { sessions.session(id, gateway, existing, initialDevice) }
+    val signIn = remember(id) { sessions.session(id, gateway, existing, initialDevice, habitat) }
     DisposableEffect(id) {
         onDispose {
             if (!activity.isChangingConfigurations && !gateway.lock.covered) {

@@ -185,7 +185,7 @@ struct Shell: View {
                 switch sheet {
                 case .profile(let prompt):
                     if let profile = gateway.profiles.first(where: { $0.id == prompt.profile }) {
-                        AddProfileSheet(existing: profile, initialDevice: prompt.device) { _ in
+                        AddProfileSheet(existing: profile, initialDevice: prompt.device, habitat: prompt.habitat) { _ in
                             gateway.signInSheet = nil
                         }
                     }

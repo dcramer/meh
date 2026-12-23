@@ -1,8 +1,9 @@
 use crate::{connectors, harness::about, words};
 use meh_link::{
     api::{Index, profiles::SignedInAccount, sign_ins::SignInTo},
-    habitat::HabitatKind,
+    habitat::{HabitatKind, is_signed_in_on, suits_device},
     place,
+    shared::Profile,
 };
 use meh_proto::{
     id::{DeviceId, ProfileId},
@@ -94,24 +95,27 @@ pub fn is_set_up(profile: ProfileId, found: &[SignedInAccount]) -> bool {
     found.iter().any(|its| its.profiles.contains(&profile))
 }
 
-pub fn not_set_up(index: &Index, profile: ProfileId, on: DeviceId) -> Option<String> {
-    let its = index.state.profiles.get(&profile)?;
+pub fn not_set_up(index: &Index, its: &Profile, on: DeviceId) -> String {
     let (agent, on) = (its.harness.name(), index.state.device_name(on));
     let way = words::account(its.harness, &its.account);
-    Some(format!(
-        "{agent} on {on} isn't set up for {way}. Do that there, then try again."
-    ))
+    format!("{agent} on {on} isn't set up for {way}. Do that there, then try again.")
+}
+
+pub fn lacks(
+    index: &Index,
+    kind: HabitatKind,
+    device: DeviceId,
+    profile: ProfileId,
+) -> Option<HabitatKind> {
+    suits_device(index, kind, device).ok()?;
+    (!is_signed_in_on(index, kind, device, profile)).then_some(kind)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use meh_link::{
-        api::WorkerInfo,
-        habitat::Sandboxes,
-        keys::DeviceKey,
-        pairing::DeviceKind,
-        shared::{Device, Profile},
+        api::WorkerInfo, habitat::Sandboxes, keys::DeviceKey, pairing::DeviceKind, shared::Device,
     };
     use meh_proto::profile::Harness;
 

@@ -91,7 +91,7 @@ fun Shell(gateway: Gateway) {
     gateway.signIn?.let { signIn ->
         val profile = gateway.state.rows("profiles").find { it.str("id") == signIn.str("profile") }
         if (profile != null) AddProfileSheet(gateway, profile, signIn.str("device").ifEmpty { null },
-            dismiss = { gateway.signIn = null })
+            dismiss = { gateway.signIn = null }, habitat = signIn.str("habitat").ifEmpty { null })
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val phone = maxWidth < 600.dp

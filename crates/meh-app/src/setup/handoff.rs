@@ -7,13 +7,13 @@ use crate::{
     ui::{self, Hangs as _, Weight, busy, field, text},
 };
 use gpui_kit::*;
-use meh_client::agent_sign_in::AgentSignIn;
+use meh_client::{agent_sign_in::AgentSignIn, sign_ins};
 use meh_link::{
     api::{
         Hidden,
         profiles::{AgentSignInIs, EndAgentSignIn, SendAgentSignInCode, SignInToAgent},
     },
-    habitat::{HabitatKind, is_signed_in_on, suits_device},
+    habitat::HabitatKind,
 };
 use meh_proto::{
     id::{DeviceId, ProfileId},
@@ -62,8 +62,7 @@ impl Shell {
             At::New(Some(project)) => index.state.habitat_on(project, device),
             _ => return None,
         };
-        suits_device(index, kind, device).ok()?;
-        (!is_signed_in_on(index, kind, device, profile)).then_some(kind)
+        sign_ins::lacks(index, kind, device, profile)
     }
 
     pub fn hand_off(

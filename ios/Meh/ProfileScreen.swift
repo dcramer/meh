@@ -330,6 +330,7 @@ private enum SignInStep: Equatable {
 struct AddProfileSheet: View {
     let existing: ProfileInfo?
     let initialDevice: String?
+    let habitat: String?
     let onDone: (String) -> Void
 
     @State private var deviceId: String = ""
@@ -355,9 +356,13 @@ struct AddProfileSheet: View {
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
-    init(existing: ProfileInfo? = nil, initialDevice: String? = nil, onDone: @escaping (String) -> Void) {
+    init(
+        existing: ProfileInfo? = nil, initialDevice: String? = nil, habitat: String? = nil,
+        onDone: @escaping (String) -> Void
+    ) {
         self.existing = existing
         self.initialDevice = initialDevice
+        self.habitat = habitat
         self.onDone = onDone
     }
 
@@ -967,6 +972,7 @@ struct AddProfileSheet: View {
             ]
             if let existing { ask["profile"] = existing.id }
             if let group { ask["group"] = group }
+            if let habitat { ask["habitat"] = habitat }
             do {
                 try await gateway.ask(ask)
             } catch {
