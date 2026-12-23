@@ -99,8 +99,7 @@ macro_rules! shortcuts {
         }
 
         pub fn bindings() -> Vec<KeyBinding> {
-            let mut all = more_ways_to_zoom();
-            all.extend(what_the_system_has());
+            let mut all = vec![];
             $(
                 let keys = pressed!($with $key);
                 all.push(KeyBinding::new(keys, $action, Some("Shell")));
@@ -111,6 +110,8 @@ macro_rules! shortcuts {
                     all.push(KeyBinding::new(keys, NoAction, Some("Terminal")));
                 }
             )*
+            all.extend(more_ways_to_zoom());
+            all.extend(what_the_system_has());
             for keys in ["tab", "shift-tab", "ctrl-c"] {
                 all.push(KeyBinding::new(keys, NoAction, Some("Terminal")));
             }
@@ -336,6 +337,17 @@ mod tests {
         for last in ["Shell", "Input", "Terminal"] {
             let runs = runs(FULL_SCREEN, &["Root", "Shell", last]);
             assert_eq!(runs[0], "meh::FullScreen", "{last}");
+        }
+    }
+
+    #[test]
+    fn a_menu_shows_the_keys_that_are_listed() {
+        let mut keymap = Keymap::default();
+        keymap.add_bindings(bindings());
+        for listed in shortcuts() {
+            let shown = keymap.bindings_for_action(listed.action.as_ref()).next();
+            let shown = shown.unwrap().keystrokes()[0].inner().clone();
+            assert_eq!(shown, Keystroke::parse(listed.keys).unwrap());
         }
     }
 
