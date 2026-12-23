@@ -286,7 +286,7 @@ impl Hub {
         }
     }
 
-    fn channel(&self) -> Channel {
+    pub fn channel(&self) -> Channel {
         self.prefs.channel.unwrap_or(Channel::built_for())
     }
 

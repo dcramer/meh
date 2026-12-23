@@ -10,9 +10,15 @@ use meh_client::words;
 use meh_desktop::licenses::{
     BUILT_ON, Credit, DOWNLOADED, INSTALLED, Kind, Licenses, THEMES, TYPE,
 };
+use meh_link::release::Channel;
 use std::sync::LazyLock;
 
-pub const CHANGELOG: &str = "https://github.com/dcramer/meh/releases?q=prerelease%3Afalse";
+pub fn changelog(of: Channel) -> &'static str {
+    match of {
+        Channel::Production => "https://github.com/dcramer/meh/releases?q=prerelease%3Afalse",
+        Channel::Nightly | Channel::Dev => "https://github.com/dcramer/meh/releases",
+    }
+}
 
 pub static LICENSES: LazyLock<Licenses> = LazyLock::new(|| {
     let packed = include_bytes!(concat!(env!("OUT_DIR"), "/licenses.gz"));

@@ -3,7 +3,7 @@ mod your_threads;
 use crate::{
     names,
     rows::{Head, Row, section, segment, segments},
-    settings::about::CHANGELOG,
+    settings::about,
     shell::{At, Shell},
     ui::{self, Weight, sentence},
 };
@@ -282,8 +282,9 @@ impl Shell {
     }
 
     fn render_about(&self, cx: &mut Context<Self>) -> AnyElement {
+        let changes = about::changelog(self.hub.read(cx).channel());
         let changelog = ui::button("changelog", "Changelog", Weight::Plain, cx)
-            .on_click(|_, _, cx| cx.open_url(CHANGELOG));
+            .on_click(move |_, _, cx| cx.open_url(changes));
         let credits = ui::button("credits", "Credits", Weight::Plain, cx)
             .on_click(cx.listener(|shell, _, window, cx| shell.go(At::Credits, window, cx)));
         let (update, button) = self.app_update(cx);
