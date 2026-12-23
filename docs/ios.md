@@ -43,7 +43,7 @@ listened to. `FrameTests` runs [`escape.mjs`](../scripts/look/escape.mjs), which
 
 ## Building and checking it
 
-Use the [`ios` skill](../.agents/skills/ios/SKILL.md) and `./dev ios` (never `xcodebuild`).
+Use the [`ios` skill](../.agents/skills/ios/SKILL.md) and `mise ios` (never `xcodebuild`).
 
 ## Once per Mac, by a person
 

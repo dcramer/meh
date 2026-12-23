@@ -34,7 +34,7 @@ final class Phone {
         let invitations = said["MEH_INVITATIONS"].flatMap(URL.init(string:))
         invitation = invitations.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
         shots = said["MEH_SHOTS"].map { URL(fileURLWithPath: $0) }
-        if invitation.isEmpty { XCTFail("./dev ios uitest sets MEH_INVITATIONS, MEH_HOMES and MEH_SHOTS") }
+        if invitation.isEmpty { XCTFail("mise ios uitest sets MEH_INVITATIONS, MEH_HOMES and MEH_SHOTS") }
         let homes = URL(fileURLWithPath: said["MEH_HOMES"] ?? NSTemporaryDirectory())
         let home = homes.appendingPathComponent(home ?? (paired && mock == nil ? "paired" : UUID().uuidString))
         drafts = home.appendingPathComponent("drafts")

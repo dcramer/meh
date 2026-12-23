@@ -213,7 +213,7 @@ async function buildTests(crates) {
 
 async function linkForAMac(changes) {
   if (!succeeds('zig', 'version') || (process.platform !== 'darwin' && !succeeds('rcodesign', '--version'))) {
-    console.log('skipped building mehd for a Mac, which needs ./dev setup');
+    console.log('skipped building mehd for a Mac, which needs the tools in mise.toml');
     return;
   }
   const dependencies = await run('what mehd uses on a Mac', ['cargo', 'tree', '--locked', '-p', 'mehd', '--target', 'aarch64-apple-darwin', '-e', 'normal,build,features', '--prefix', 'none']);

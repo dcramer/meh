@@ -111,9 +111,9 @@ the same screen size.
 
 | | Desktop | iOS and Android |
 | --- | --- | --- |
-| Colours | [`meh-client`](crates/meh-client/src/look.rs) | The same, which `./dev types` writes |
+| Colours | [`meh-client`](crates/meh-client/src/look.rs) | The same, which `mise types` writes |
 | Type, marks, buttons | [`ui.rs`](crates/meh-app/src/ui.rs) | [`Type.swift`](ios/Meh/Type.swift), [`Kit.swift`](ios/Meh/Kit.swift), [`Type.kt`](android/app/src/main/java/tools/meh/phone/Type.kt), [`Kit.kt`](android/app/src/main/java/tools/meh/phone/Kit.kt) |
-| Corners | [`ui.rs`](crates/meh-app/src/ui.rs) | [`corners.rs`](crates/meh-client/src/corners.rs), which `./dev types` writes |
+| Corners | [`ui.rs`](crates/meh-app/src/ui.rs) | [`corners.rs`](crates/meh-client/src/corners.rs), which `mise types` writes |
 | Icons | Lucide, and [`logos`](crates/meh-app/logos) | The same files, in [`Icons`](ios/Meh/Assets.xcassets/Icons). An extension brings its own as `icon.svg` |
 
 ## Colors

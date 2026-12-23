@@ -21,7 +21,7 @@ your fix too. We hold it to what we hold ours to:
 1. **It fixes the cause, where the decision is made.** Hiding a symptom, trying again or waiting longer isn't a fix. The same
    mistake may be in the other apps too. [docs/architecture.md](docs/architecture.md#who-decides) says who decides what.
 2. **It does one thing.** Leave out what you'd also like to tidy up.
-3. **A test fails without it,** and `./dev test` passes. No checks run on GitHub, so say which system you ran it on.
+3. **A test fails without it,** and `mise test` passes. No checks run on GitHub, so say which system you ran it on.
 4. **Someone else reviewed it,** if it's more than a few lines: a person, or an agent that hasn't seen your reasoning, on another
    model if you have one. The skill [review-change](.agents/skills/review-change/SKILL.md) says how. Fix what they find before you
    open the pull request.
@@ -49,22 +49,23 @@ and agents. These skills have the rest, and an agent that works in this reposito
 
 ## Set up
 
-To run and change meh yourself, install what the [README](README.md#build-it-yourself) lists, clone it and run `./dev setup`.
-`./dev setup --check` only says what's missing.
+To run and change meh yourself, install what the [README](README.md#build-it-yourself) lists, clone it, and run `mise trust` and
+`mise setup` there.
 
 ## Run and test
 
 | | |
 | --- | --- |
-| `./dev run` | Build the app and open it. If you use meh already, it connects to that. On Dev, your devices follow what you run from `main`. With `--mehd` it puts any mehd on your gateway |
-| `./dev install` | Build and install the app here, and put this mehd on all your devices |
-| `./dev look start` | Open a throwaway meh with pretend agents, on a hidden display. `./dev look` says how to use it. Linux and WSL only |
-| `./dev test` | Run all checks and tests. They need no accounts |
-| `./dev trace` | See what your build did, and what was slow or failed |
-| `npm run dev` | In `web/conversation` or `web/site`, work on only that page |
+| `mise run` | Build the app and open it. `mise run -- --help` lists its options. If you use meh already, it connects to that. On Dev, your devices follow what you run from `main`. `mise run -- --mehd` puts any mehd on your gateway |
+| `mise install-meh` | Build and install the app here, and put this mehd on all your devices |
+| `mise look start` | Open a throwaway meh with pretend agents, on a hidden display. `mise look` says how to use it. Linux and WSL only |
+| `mise test` | Run all checks and tests. They need no accounts |
+| `mise test worker::` | Run only the Rust tests with that in their name |
+| `mise trace` | See what your build did, and what was slow or failed |
+| `mise page` or `site` | Work on only the conversation page, or only meh.tools |
 
-`./dev` lists everything else. For the mobile apps, `./dev ios` needs a Mac with Xcode, and `./dev android` the
-Android SDK and NDK.
+`mise tasks` lists everything else, and `--help` after one says what it takes. For the mobile
+apps, `mise ios` needs a Mac with Xcode, and `mise android` the Android SDK and NDK.
 
 If your shell has no `cargo`, `node` or `npm`, or `cargo` says `output file … is not writeable`, put `mise x --` before it.
 
@@ -74,19 +75,19 @@ To try a build without touching the meh you use, give it folders of its own. In 
 
 ```sh
 export MEH_HOME=/tmp/meh-test
-cargo run -p mehd -- --gateway
+mise x -- cargo run -p mehd -- --gateway
 ```
 
 And in another:
 
 ```sh
 export MEH_HOME=/tmp/meh-test MEH_APP_HOME=/tmp/meh-test-app
-cargo run -p meh-app
+mise x -- cargo run -p meh-app
 ```
 
 ### On another device
 
-`./dev send atlas` builds mehd, the part without a window, copies it to `atlas` over SSH and starts it. A new
+`mise send atlas` builds mehd, the part without a window, copies it to `atlas` over SSH and starts it. A new
 device becomes a gateway. With `--join`, it joins the one on this computer.
 
 ## Where things are

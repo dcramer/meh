@@ -87,11 +87,11 @@ Both name a message a moment before they save it, so the last one named is asked
 ## Testing it
 
 The tests in `mehd/tests/all/harness` run the real programs with a pretend model and no account, and read what they send.
-`./dev test` runs them on Linux when an adapter changes. By hand:
+`mise test` runs them on Linux when an adapter changes. By hand:
 
 ```bash
-scripts/agents-for-tests.sh
-cargo nextest run --locked --workspace --run-ignored only -E 'package(mehd) & binary(all) & test(/^harness::/) - test(/real::/)'
+mise x -- scripts/agents-for-tests.sh
+mise x -- cargo nextest run --locked --workspace --run-ignored only -E 'package(mehd) & binary(all) & test(/^harness::/) - test(/real::/)'
 ```
 
 Nothing runs the real Antigravity: `tests/data/antigravity.mjs` stands in for it. `harness::real::` uses the user's accounts

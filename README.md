@@ -22,11 +22,12 @@ This works on macOS, Ubuntu and Debian. On Windows, do it in WSL. First install
 ```sh
 git clone https://github.com/dcramer/meh.git
 cd meh
-./dev setup      # gets everything else it needs
-./dev install    # builds meh and installs it
+mise trust          # lets it read this repository's mise.toml
+mise setup          # gets Rust, Node and everything else it needs
+mise install-meh    # builds meh and installs it
 ```
 
-To update, quit the app, then run `git pull` and `./dev install`.
+To update, quit the app, then run `git pull` and `mise install-meh`.
 
 ## Contributing
 

@@ -8,15 +8,15 @@ description: Open a throwaway copy of the meh desktop app on a hidden display, u
 Tests don't see a screen. Open the app, use it the way someone new would, and read the pictures.
 
 ```sh
-./dev look start                 # as someone new sees it, from the welcome on
-./dev look start --ready         # set up, with a project called calc
-./dev look do click:Message "type:Fix it" key:enter "wait:Fix it in place" shot:asks
-./dev look see                   # what can be clicked now
-./dev trace                      # what the app and mehd did, and how long it took
-./dev look stop
+mise look start                 # as someone new sees it, from the welcome on
+mise look start --ready         # set up, with a project called calc
+mise look do click:Message "type:Fix it" key:enter "wait:Fix it in place" shot:asks
+mise look see                   # what can be clicked now
+mise trace                      # what the app and mehd did, and how long it took
+mise look stop
 ```
 
-- `./dev look` alone lists every option and step.
+- `mise look` alone lists every option and step.
 - `start` builds first, and replaces the one that's open. Run it again after each change.
 - `do` prints the path of each picture. **Read the pictures.** That a step worked doesn't mean it looks right.
 - Click by name, not by position. Each step waits for its name and scrolls to it, so give several to one `do`.
@@ -50,7 +50,7 @@ which you didn't.
 | Tall | `--size 1500x1300` | Is everything stuck at the top, with nothing below? |
 | Small | `--size 700x560` | Is anything cut off or on top of something else? |
 | Light and dark | `--theme meh_light`, `--theme dracula` | Can you read it all? |
-| By day and at night | `TZ=Asia/Tokyo ./dev look start`, or another place where it's that time | Does the sun fit where the moon did? |
+| By day and at night | `TZ=Asia/Tokyo mise look start`, or another place where it's that time | Does the sun fit where the moon did? |
 | Empty, full and long | first thread, several, `long` | Does it still line up? |
 | With a hundred of each | `--ready --many 100` | Can you find one without scrolling? |
 | Running, failed, waiting for you | `slow`, `fail`, any message | Can you tell which is which? |
@@ -58,11 +58,11 @@ which you didn't.
 | By keyboard | `key:tab`, `key:enter`, `key:esc` | Can you see where you are? |
 
 This is the Linux app. Say that the Windows one wasn't checked: there, the first step also lists WSL systems, and the conversation is a
-window of its own over the app, so menus have to be cut out of it. `./dev run windows` opens it on the user's desktop, so ask first.
+window of its own over the app, so menus have to be cut out of it. `mise run -- windows` opens it on the user's desktop, so ask first.
 
 ## When it doesn't work
 
-`./dev trace` lists what happened, and `./dev trace SendMessage` shows one from the click to the last program that ran. It still works
+`mise trace` lists what happened, and `mise trace SendMessage` shows one from the click to the last program that ran. It still works
 after `stop`. Look there before reading code or taking more pictures.
 
 | It says | Do |
@@ -70,4 +70,4 @@ after `stop`. Look there before reading code or taking more pictures.
 | `nothing is called …` | Use a name from the list it gives. If it can be clicked and isn't in the list, give it one with `.named()` from `crates/meh-app/src/names.rs` |
 | nothing, but the picture is of the screen before | `wait:` for something on the new screen before `shot:` |
 | nothing, but a field didn't save when you left it | Use `key:enter`. The hidden display never tells the app that a field lost the keyboard |
-| `run ./dev setup first` | Ask the user to run `./dev setup`. It needs their password |
+| `run this first: mise setup` | Ask the user to run `mise setup`. It needs their password |

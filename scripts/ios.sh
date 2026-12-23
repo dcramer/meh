@@ -16,42 +16,43 @@ fail() { echo "$*" >&2; exit 1; }
 
 usage() {
   cat << 'USAGE'
-./dev ios build                  build the Mac version of the iPhone app
-./dev ios build --phone          only compile the iPhone version, for the simulator, to see that it still does
-./dev ios run                    build it and open it in the background. It holds a run slot until you quit it
-./dev ios sim                    build the iPhone version and open it in this checkout's own simulator. It pairs
-                                 with the gateway from ./dev ios look start, if one is running
-./dev ios sim stop               shut that simulator down
-./dev ios qa                     tap through everything a person does, in that simulator, against a fresh
-                                 throwaway gateway, with a screenshot of every step in target/ios-qa/shots
-./dev ios device                 build it for the iPhone connected to this Mac, install it and open it
-./dev ios testflight             build the iPhone app from a commit of main, upload it to TestFlight, and give it to the
-                                 testers in Beta once Apple has processed it. The nightly job does the same
-./dev ios invite <email ...>     add one or more testers to the external TestFlight group (default: Beta; --list shows who's in it)
-./dev ios uitest [Test ...]      run the XCUITests, which swipe, turn the iPad, fold the Duo and run Apple's
-                                 accessibility audit, against a fresh throwaway gateway. Pass one or more classes
-                                 or methods, such as LayoutTests or ThreadTests/testAThreadIsRenamedPinnedAndArchived
-  --on iphone|ipad|duo           for sim, sim stop, qa and uitest: which simulator. An iPhone 17 Pro, an iPad mini
-                                 or an iPhone Duo. Each is the checkout's own
-./dev ios look start             start a throwaway gateway with pretend agents and threads, for shots.
-                                 It never touches your own meh. ./dev ios look stop ends it
-  --browser                      with the browser extension on. It needs Chrome
-  --simulator                    with the iOS Simulator extension on. Its phone counts as one of the two that may run
-./dev ios shot <screen> <look>   build it, render one screen to target/ios-shots and quit. The screen is
-                                 pair, lock, locked, sidebar, jump, thread, live, changes, files, new, usage, settings, profile, devices,
-                                 device, speech, about, credits, licenses or notifications, the look dark or light. All but pair and locked need ./dev ios look start first
-  --thread words                 the thread whose title has these words, for thread, live, changes and files
-  --typed words                  what's typed in Jump to anything, in a new thread or in licenses
-  --say words                    send these in the thread first, as if typed, then take the shot
-  --name name                    the picture's name, instead of <screen>-<look>
-  --size 890x626                 the window's size in points, instead of an iPhone's. It must fit this screen
-  --mock [scenario]              use in-memory mock data (typical, empty, offline, suspended, error, crowd, long, sign-ins), no gateway needed
+mise ios build                  build the Mac version of the iPhone app
+mise ios build --phone          only compile the iPhone version, for the simulator, to see that it still does
+mise ios run                    build it and open it in the background. It holds a run slot until you quit it
+mise ios sim                    build the iPhone version and open it in this checkout's own simulator. It pairs
+                                with the gateway from mise ios look start, if one is running
+mise ios sim stop               shut that simulator down
+mise ios qa                     tap through everything a person does, in that simulator, against a fresh
+                                throwaway gateway, with a screenshot of every step in target/ios-qa/shots
+mise ios device                 build it for the iPhone connected to this Mac, install it and open it
+mise ios testflight             build the iPhone app from a commit of main, upload it to TestFlight, and give it to the
+                                testers in Beta once Apple has processed it. The nightly job does the same
+mise ios invite <email ...>     add one or more testers to the external TestFlight group (default: Beta; --list shows who's in it)
+mise ios uitest [Test ...]      run the XCUITests, which swipe, turn the iPad, fold the Duo and run Apple's
+                                accessibility audit, against a fresh throwaway gateway. Pass one or more classes
+                                or methods, such as LayoutTests or ThreadTests/testAThreadIsRenamedPinnedAndArchived
+  --on iphone|ipad|duo          for sim, sim stop, qa and uitest: which simulator. An iPhone 17 Pro, an iPad mini
+                                or an iPhone Duo. Each is the checkout's own
+mise ios look start             start a throwaway gateway with pretend agents and threads, for shots.
+                                It never touches your own meh. mise ios look stop ends it
+  --browser                     with the browser extension on. It needs Chrome
+  --simulator                   with the iOS Simulator extension on. Its phone counts as one of the two that may run
+mise ios shot <screen> <look>   build it, render one screen to target/ios-shots and quit. The screen is
+                                pair, lock, locked, sidebar, jump, thread, live, changes, files, new, usage, settings, profile, devices,
+                                device, speech, about, credits, licenses or notifications, the look dark or light. All but pair and locked need mise ios look start first
+  --thread words                the thread whose title has these words, for thread, live, changes and files
+  --typed words                 what's typed in Jump to anything, in a new thread or in licenses
+  --say words                   send these in the thread first, as if typed, then take the shot
+  --name name                   the picture's name, instead of <screen>-<look>
+  --size 890x626                the window's size in points, instead of an iPhone's. It must fit this screen
+  --mock [scenario]             use in-memory mock data (typical, empty, offline, suspended, error, crowd, long, sign-ins), no gateway needed
 USAGE
 }
 
+case "${1:-}" in '' | help | --help | -h) usage; exit ;; esac
 [ "$(uname -s)" = Darwin ] || fail 'the iPhone app is built on a Mac'
 command -v xcodebuild > /dev/null || fail 'this needs Xcode'
-command -v xcodegen > /dev/null || fail 'run ./dev setup first'
+command -v xcodegen > /dev/null || fail 'this needs the tools in mise.toml. Put mise x -- before it'
 
 checkout=$(basename "$repo" | tr -c 'A-Za-z0-9-\n' '-')
 bundle=tools.meh.phone.dev.$checkout
@@ -273,7 +274,7 @@ own_simulator() {
   udid=$(simulator_id)
   [ -n "$udid" ] || udid=$(new_simulator)
   if ! xcrun simctl list devices booted | grep -q "$udid"; then
-    [ "$(booted_simulators)" -lt 2 ] || fail "two meh simulators are running already. ./dev ios sim stop, in another checkout, ends one"
+    [ "$(booted_simulators)" -lt 2 ] || fail "two meh simulators are running already. mise ios sim stop, in another checkout, ends one"
     show_keyboard
     xcrun simctl boot "$udid"
   fi
@@ -385,7 +386,7 @@ case "$command" in
       set -- -MehPair "$(invitation)"
     fi
     xcrun simctl launch --terminate-running-process "$udid" "$bundle" "$@" > /dev/null
-    echo "running in the simulator called $simulator. ./dev ios sim stop shuts it down"
+    echo "running in the simulator called $simulator. mise ios sim stop shuts it down"
     ;;
   qa)
     if [ "${1:-}" = --on ]; then
@@ -511,7 +512,7 @@ PLIST
     count=$#
     while [ "$count" -gt 0 ]; do
       case "$1" in
-        -*) fail "don't know $1. ./dev ios says what there is" ;;
+        -*) fail "don't know $1. mise ios says what there is" ;;
       esac
       set -- "$@" "-only-testing:MehUITests/$1"
       shift
@@ -545,7 +546,7 @@ PLIST
     esac
     ;;
   shot)
-    [ $# -ge 2 ] || fail 'shot takes a screen and a look: ./dev ios shot sidebar dark'
+    [ $# -ge 2 ] || fail 'shot takes a screen and a look: mise ios shot sidebar dark'
     screen=$1 look=$2
     shift 2
     case "$look" in dark | light) ;; *) fail "the look is dark or light, not $look" ;; esac
@@ -567,7 +568,7 @@ PLIST
           continue
           ;;
         --thread | --typed | --say | --name | --size) [ "$count" -ge 2 ] || fail "$1 needs words after it" ;;
-        *) fail "don't know $1. ./dev ios says what there is" ;;
+        *) fail "don't know $1. mise ios says what there is" ;;
       esac
       flag=$1 value=$2
       shift 2
@@ -598,7 +599,7 @@ PLIST
       phone=$look_at/unpaired
       rm -rf "$phone"
     else
-      [ -s "$look_at/invitations" ] || fail 'start a gateway to look at first: ./dev ios look start'
+      [ -s "$look_at/invitations" ] || fail 'start a gateway to look at first: mise ios look start'
       phone=$look_at/phone
     fi
     build
@@ -610,6 +611,5 @@ PLIST
     [ -s "$picture" ] || fail "no shot. The app said: $(grep -vE '^$|ApplePersistenceIgnoreState' "$said" | tail -5)"
     echo "$picture"
     ;;
-  '' | help | --help | -h) usage ;;
   *) usage >&2; exit 1 ;;
 esac

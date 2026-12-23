@@ -4,6 +4,11 @@ set -eu
 cd "$(dirname "$0")/.."
 
 fail() { echo "$*" >&2; exit 1; }
+usage() {
+  echo "mise send atlas          build mehd, put it on that device through SSH and start it. A worker stays one.
+                         Anything else becomes your gateway, and you get a link to paste into the app
+mise send atlas --join   the same, but it joins the gateway on this computer"
+}
 quote() { printf "'%s'" "$(printf %s "$1" | sed "s/'/'\\\\''/g")"; }
 first_steps() {
   cat << 'THERE'
@@ -27,7 +32,8 @@ THERE
 
 host=${1:-}
 case "$host" in
-  '' | -*) fail 'say which device, as you would type it after ssh: ./dev send atlas' ;;
+  '' | help | --help | -h) usage; exit ;;
+  -*) usage >&2; exit 1 ;;
 esac
 shift
 
@@ -35,7 +41,7 @@ link=''
 if [ "${1:-}" = --join ]; then
   [ $# = 1 ] || fail '--join takes nothing else'
   meh=$(command -v meh || echo "$HOME/.local/bin/meh")
-  said=$("$meh" setup code --json) || fail "to join $host to a gateway elsewhere, get a link there with meh setup code, then: ./dev send $host setup join '<link>'"
+  said=$("$meh" setup code --json) || fail "to join $host to a gateway elsewhere, get a link there with meh setup code, then: mise send $host setup join '<link>'"
   link=$(echo "$said" | sed -n 's/^  "link": "\([^"]*\)".*/\1/p')
 fi
 
@@ -50,7 +56,7 @@ trap 'exit 1' INT TERM HUP
 
 there -o ControlMaster=yes -o ServerAliveInterval=15 -fN -- "$host" || fail "couldn't connect to $host"
 about=$(there -- "$host" 'uname -sm; id -u')
-[ "$(echo "$about" | sed -n 2p)" != 0 ] || fail "connect as yourself, not root: ./dev send you@$host"
+[ "$(echo "$about" | sed -n 2p)" != 0 ] || fail "connect as yourself, not root: mise send you@$host"
 
 kind=$(scripts/kind.sh "$(echo "$about" | sed -n 1p)")
 

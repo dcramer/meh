@@ -32,7 +32,7 @@ uses_vms() { is_asked command || is_asked app || is_asked update || uses_windows
 
 mkdir -p "$kept"
 exec 9> "$kept/lock"
-perl -MFcntl=:flock -e 'exit !flock STDIN, LOCK_EX | LOCK_NB' <&9 || fail "another ./dev release verify runs on this computer. Wait for it"
+perl -MFcntl=:flock -e 'exit !flock STDIN, LOCK_EX | LOCK_NB' <&9 || fail "another mise release verify runs on this computer. Wait for it"
 rm -rf "$kept"/run-*
 verify() {
   node scripts/verify/verify.mjs "$@" --version "$version" --commit "$commit" --channel "$channel" --keys "$MEH_RELEASE_KEYS" --nightly-keys "$MEH_NIGHTLY_KEYS" --report "$report"
@@ -85,7 +85,7 @@ if ! is_nightly; then
     echo "Only the files were read. Once there's a draft, run this again to install them"
     exit 0
   fi
-  [ -f "$from/notice" ] || fail "there's no $from/notice. What the Release workflow signed has it, and so does the folder that ./dev release draft signed"
+  [ -f "$from/notice" ] || fail "there's no $from/notice. What the Release workflow signed has it, and so does the folder that scripts/release-here.sh draft signed"
   if [ "$only" = site ]; then
     verify "$from" --only site ${3:+--site-until "$3"}
     exit

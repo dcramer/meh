@@ -2,6 +2,7 @@
 
 set -eu
 cd "$(dirname "$0")/.."
+unset JAVA_HOME
 export ANDROID_HOME=${ANDROID_HOME:-$HOME/Android/Sdk}
 export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
 apk=$PWD/android/app/build/outputs/apk/debug/app-debug.apk
@@ -12,23 +13,23 @@ fail() { echo "$*" >&2; exit 1; }
 
 usage() {
   cat << 'USAGE'
-./dev android build                  build a debug APK for the emulator
-  --abi arm64-v8a                    build for a phone instead
-./dev android lint                   check the debug app
-./dev android shot <screen> <look>   build it, render a screen to target/android-shots and quit.
-                                     Use pair, sidebar, jump, reachability, thread, new, settings, themes, usage,
-                                     profiles, profile, devices, device, notifications, speech, about, credits, licenses,
-                                     live, changes, files, lock, locked, milestone2 or all.
-                                     The look is dark, light or both
-  --mock <scenario>                  typical (default), empty, offline, suspended, error, crowd, long or sign-ins
-  --thread words                     the thread whose title has these words
-  --typed words                      what's typed in a new thread, a thread or a search, but not sent
-  --types words                      the same, while the keyboard is up
-  --says words                       what meh hears of you, while it listens
-  --opens Model/Effort               the menu of a new thread or a thread, and the lists to open in it.
-                                     '' is the menu itself, 'Device/All devices' the full screen
-  --say words                        send these in the thread before the shot
-  --size 890x626                     the screen size in dp, instead of a Pixel 8's
+mise android build                  build a debug APK for the emulator
+  --abi arm64-v8a                   build for a phone instead
+mise android lint                   check the debug app
+mise android shot <screen> <look>   build it, render a screen to target/android-shots and quit.
+                                    Use pair, sidebar, jump, reachability, thread, new, settings, themes, usage,
+                                    profiles, profile, devices, device, notifications, speech, about, credits, licenses,
+                                    live, changes, files, lock, locked, milestone2 or all.
+                                    The look is dark, light or both
+  --mock <scenario>                 typical (default), empty, offline, suspended, error, crowd, long or sign-ins
+  --thread words                    the thread whose title has these words
+  --typed words                     what's typed in a new thread, a thread or a search, but not sent
+  --types words                     the same, while the keyboard is up
+  --says words                      what meh hears of you, while it listens
+  --opens Model/Effort              the menu of a new thread or a thread, and the lists to open in it.
+                                    '' is the menu itself, 'Device/All devices' the full screen
+  --say words                       send these in the thread before the shot
+  --size 890x626                    the screen size in dp, instead of a Pixel 8's
 USAGE
 }
 
@@ -172,7 +173,7 @@ case "$command" in
           echo "$value" | grep -Eq '^[0-9]+x[0-9]+$' || fail 'give a size like 890x626'
           size=$value
           ;;
-        *) fail "don't know $flag. ./dev android says what there is" ;;
+        *) fail "don't know $flag. mise android says what there is" ;;
       esac
     done
     build x86_64

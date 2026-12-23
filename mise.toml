@@ -20,3 +20,113 @@ java = { version = "temurin-17", lazy = true }
 [wrappers.cargo]
 command = "mbx"
 env = { MBX_CARGO_SHIM_MODE = "1" }
+
+[tasks.setup]
+description = "Install what else working on meh takes: system packages, npm packages and the commit hook"
+usage = 'flag "--check" help="Only say what is missing"'
+run = "scripts/bootstrap.sh"
+
+[tasks.default]
+description = "Build the app and open it. Type just mise run, or with options: mise run -- --release"
+usage = '''
+long_about "Build the app and open it. Type just mise run, or with options: mise run -- --release. On Dev, your devices get its mehd too if this is main without changes and newer than theirs. Otherwise they keep the one they have."
+arg "[app]" help="Which app. Without it, this computer's. In WSL that's windows" {
+  choices "windows" "linux" "mac"
+}
+flag "--mehd" help="Give this mehd to your gateway and devices of its kind, to try a change with your own threads. They keep it until you install another"
+flag "--release" help="Build it the way people get it"
+'''
+run = "scripts/app.sh run"
+
+[tasks.build]
+description = "Only build the app"
+usage = '''
+arg "[app]" help="Which app. Without it, this computer's" {
+  choices "windows" "linux" "mac"
+}
+flag "--release" help="Build it the way people get it"
+'''
+run = "scripts/app.sh build"
+
+[tasks.install-meh]
+description = "Build the app and mehd the way people get them, and install them on your devices"
+usage = '''
+long_about "Build the app and mehd the way people get them. The app is installed here, and mehd on all your devices, through your gateway. Running turns carry on. You're on Dev from then on, until you pick another channel in the app."
+arg "[app]" help="Which app, or only mehd. Without it, this computer's app and mehd" {
+  choices "windows" "linux" "mac" "mehd"
+}
+flag "--sign" help="Sign and notarize it, on a Mac"
+'''
+run = "scripts/app.sh install"
+
+[tasks.package]
+description = "Make what people download, in target/packages"
+usage = '''
+arg "[app]" help="Which app. Without it, this computer's" {
+  choices "windows" "linux" "mac"
+}
+flag "--sign" help="Sign and notarize it, on a Mac"
+'''
+run = "scripts/app.sh package"
+
+[tasks.test]
+description = "Check format, lints and types, and run the tests that need no accounts"
+usage = '''
+arg "[name]" help="Only Rust tests with this in their name, such as worker::"
+flag "--staged" help="Leave out tests that what's staged can't affect. It tests this folder, so everything in it has to be staged, and nobody edits it until it's done"
+flag "--clean" help="What a release checks first, for the last commit, as on GitHub's computers"
+'''
+run = "scripts/test.sh"
+
+[tasks.lint]
+description = "Lint all Rust"
+run = "cargo clippy --locked --workspace --all-targets"
+
+[tasks.types]
+description = "Write what the page and the apps around it share, from Rust"
+run = ["scripts/pages.sh --shown", "MEH_WRITE_TYPES=1 cargo test --quiet --locked -p meh-client --lib page_types"]
+
+[tasks.audit-packages]
+description = "Look for known security problems in meh's Rust and npm packages. mise audit only checks the tools"
+run = "scripts/audit.sh"
+
+[tasks.look]
+description = "Use a throwaway copy of the app on a hidden display, with pretend agents. Alone, it says how"
+raw_args = true
+run = "scripts/look.sh"
+
+[tasks.trace]
+description = "See what builds of this folder did lately. With words or an ID, from start to finish"
+raw_args = true
+run = "node scripts/traces.mjs"
+
+[tasks.ios]
+description = "Build, open or take a shot of the iPhone app, on a Mac. Alone, it says how"
+raw_args = true
+run = "scripts/ios.sh"
+
+[tasks.android]
+description = "Build or take a shot of the Android app. Alone, it says how"
+raw_args = true
+run = "scripts/android.sh"
+
+[tasks.page]
+description = "Serve only the conversation page, to work on it"
+dir = "web/conversation"
+run = "npm run dev"
+
+[tasks.site]
+description = "Serve only meh.tools, to work on it"
+dir = "web/site"
+run = "npm run dev"
+
+[tasks.send]
+description = "Build mehd, put it on a device through SSH and start it. Alone, it says how"
+raw_args = true
+run = "scripts/send.sh"
+
+[tasks.release]
+description = "Make a release, verify it and offer it. Alone, it says how"
+hide = true
+raw_args = true
+run = "scripts/release-here.sh"

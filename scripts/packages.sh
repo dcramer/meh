@@ -9,7 +9,7 @@ folders=$(node scripts/packages-to-install.mjs "$@")
 
 exec 9< scripts/packages.sh
 if ! perl -MFcntl=:flock -e 'exit !flock STDIN, LOCK_EX | LOCK_NB' <&9; then
-  echo 'waiting for another ./dev to install npm packages'
+  echo 'waiting for another build to install npm packages'
   perl -MFcntl=:flock -e 'flock STDIN, LOCK_EX or die "cannot lock: $!\n"' <&9
 fi
 folders=$(node scripts/packages-to-install.mjs "$@")

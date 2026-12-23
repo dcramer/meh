@@ -9,57 +9,57 @@ import * as connectors from './connectors.mjs';
 import * as github from './github.mjs';
 import { png } from './png.mjs';
 
-const USAGE = `./dev look start            build meh and open it as someone new would
-  --ready                   already set up, with a project to start threads in
-  --projects web,api        more projects than calc, by the names you give them
-  --many 100                pretend there are 100 more devices, profiles, projects and connectors.
-                            They're only in the app, so nothing runs on them
-  --agents claude,codex     who's signed in: any of them, antigravity too, or none
-  --theme dracula           or meh_light and others. It's meh_dark without this
-  --size 1280x860           the window's size
-  --wsl Ubuntu,Debian       as on Windows, with these systems in WSL. The first is the default
-  --ssh forge,office        devices you can reach with SSH. meh gets installed on them for real.
-                            One whose name starts with mac says it is a Mac
-  --signed-in forge         which of those Claude Code is signed in on too. It has Fable 5.2 there,
-                            and this device doesn't yet
-  --reach anywhere          who can connect to the gateway: itself, network or anywhere. network without this
-  --github                  calc is on a pretend GitHub, which approves a sign-in after 8 seconds
-  --connectors              the popular connectors answer. A sign-in is approved after 8 seconds, but
-                            Notion says no and Neon is down.
-                            Their websites have made-up icons. Supabase's is slow, and Atlassian, Neon
-                            and DeepWiki have none. LOOK_ICONS=folder has your own, as linear.app.png
-                            OpenRouter takes any key that starts with sk-or-. With slow in it, its models
-                            take 8 seconds, and with empty it lists none. LOOK_CREDIT=0 has nothing left
-                            OpenCode Go takes any that starts with sk-, and LOOK_USED=100 has used it up
-  --found linear,github     what Claude Code already has: any of linear, sentry, github, tickets and
-                            long, which has a very long name, or none. docs, repl and sse are in Codex,
-                            and sse is Linear at another address. several gives each project 7 of its own.
-                            board and supabase are in calc's repository, and supabase only has that
-                            name. kept is a Linear with a key for calc only, and odd fills the
-                            repository with misleading and very long ones instead. Without this
-                            it's tickets and board
-  --browser                 npm can fetch packages, for the browser extension
-  --asks                    a build that has somewhere to report to, so setup asks about it
-./dev look do <step>...     use it, then take a picture
-./dev look see              what can be clicked now
-./dev look stop
+const USAGE = `mise look start            build meh and open it as someone new would
+  --ready                  already set up, with a project to start threads in
+  --projects web,api       more projects than calc, by the names you give them
+  --many 100               pretend there are 100 more devices, profiles, projects and connectors.
+                           They're only in the app, so nothing runs on them
+  --agents claude,codex    who's signed in: any of them, antigravity too, or none
+  --theme dracula          or meh_light and others. It's meh_dark without this
+  --size 1280x860          the window's size
+  --wsl Ubuntu,Debian      as on Windows, with these systems in WSL. The first is the default
+  --ssh forge,office       devices you can reach with SSH. meh gets installed on them for real.
+                           One whose name starts with mac says it is a Mac
+  --signed-in forge        which of those Claude Code is signed in on too. It has Fable 5.2 there,
+                           and this device doesn't yet
+  --reach anywhere         who can connect to the gateway: itself, network or anywhere. network without this
+  --github                 calc is on a pretend GitHub, which approves a sign-in after 8 seconds
+  --connectors             the popular connectors answer. A sign-in is approved after 8 seconds, but
+                           Notion says no and Neon is down.
+                           Their websites have made-up icons. Supabase's is slow, and Atlassian, Neon
+                           and DeepWiki have none. LOOK_ICONS=folder has your own, as linear.app.png
+                           OpenRouter takes any key that starts with sk-or-. With slow in it, its models
+                           take 8 seconds, and with empty it lists none. LOOK_CREDIT=0 has nothing left
+                           OpenCode Go takes any that starts with sk-, and LOOK_USED=100 has used it up
+  --found linear,github    what Claude Code already has: any of linear, sentry, github, tickets and
+                           long, which has a very long name, or none. docs, repl and sse are in Codex,
+                           and sse is Linear at another address. several gives each project 7 of its own.
+                           board and supabase are in calc's repository, and supabase only has that
+                           name. kept is a Linear with a key for calc only, and odd fills the
+                           repository with misleading and very long ones instead. Without this
+                           it's tickets and board
+  --browser                npm can fetch packages, for the browser extension
+  --asks                   a build that has somewhere to report to, so setup asks about it
+mise look do <step>...     use it, then take a picture
+mise look see              what can be clicked now
+mise look stop
 
-LOOK_PI=/path/to/pi ./dev look start --connectors    the real Pi, with an OpenRouter key such as sk-or-1.
-LOOK_BESIDE=macbook ./dev look start    another computer, new to meh, which finds the first one's gateway.
-                            Put it before do, see and stop too
+LOOK_PI=/path/to/pi mise look start --connectors    the real Pi, with an OpenRouter key such as sk-or-1.
+LOOK_BESIDE=macbook mise look start    another computer, new to meh, which finds the first one's gateway.
+                           Put it before do, see and stop too
 
 Steps, in order:
-  click:Continue            by name, once it's there. It scrolls to what's further down, and gives up
-                            once nothing new was there for 5 seconds. For what takes longer, wait: first.
-                            Also right: and hover:
+  click:Continue           by name, once it's there. It scrolls to what's further down, and gives up
+                           once nothing new was there for 5 seconds. For what takes longer, wait: first.
+                           Also right: and hover:
   drag:One>Another
-  type:text  key:ctrl+k
-  hold:Hold to talk         keep the mouse down there, or keys with holdkey:ctrl+i. letgo ends it
-  scroll:3                  down, where the mouse is, so hover first. -3 is up
-  wait:Continue             until it's there. gone:Continue until it isn't
-  pause:500                 milliseconds
-  shot:name                 a picture on the way
-  reopen                    close the app and open it again
+  type:text     key:ctrl+k
+  hold:Hold to talk        keep the mouse down there, or keys with holdkey:ctrl+i. letgo ends it
+  scroll:3                 down, where the mouse is, so hover first. -3 is up
+  wait:Continue            until it's there. gone:Continue until it isn't
+  pause:500                milliseconds
+  shot:name                a picture on the way
+  reopen                   close the app and open it again
 Names are what's written there, or what a picture does. The start of one is enough, and
 "Remove#2" is the second of several. "Copy in plan.png" is the one in that tab of the side
 panel. 640,120 works in place of a name.
@@ -415,7 +415,7 @@ async function inside({ app, mehd, size, wsl, many, reach: whoConnects, github: 
       if (all[0] === 'see') return listed(spots(), '\n');
       for (const step of all) {
         const [, kind, what = ''] = step.match(/^([a-z]+)(?::(.*))?$/s) ?? [];
-        if (!Object.hasOwn(steps, kind)) throw new Error(`don't know ${step}. ./dev look says what there is`);
+        if (!Object.hasOwn(steps, kind)) throw new Error(`don't know ${step}. mise look says what there is`);
         const file = await steps[kind](what);
         await settle();
         if (kind === 'shot') said.push(file);
@@ -486,7 +486,7 @@ const ask = (message) =>
 
 async function tell(steps) {
   const said = await ask({ steps });
-  if (said === null) fail('no throwaway meh is open. Open one with ./dev look start');
+  if (said === null) fail('no throwaway meh is open. Open one with mise look start');
   console.log(said);
   if (/^! /m.test(said)) process.exit(1);
 }
@@ -543,7 +543,7 @@ async function start([app, mehd, ...options]) {
     else if (options[at] === '--agents') wanted.agents = value().split(',');
     else if (options[at] === '--theme') wanted.theme = value();
     else if (options[at] === '--size') wanted.size = value().split('x').map(Number);
-    else fail(`don't know ${options[at]}. ./dev look says what there is`);
+    else fail(`don't know ${options[at]}. mise look says what there is`);
   }
   if (!wanted.agents.every((name) => ['claude', 'codex', 'antigravity', 'none'].includes(name))) fail('--agents is claude, codex and antigravity, with commas between them, or none');
   if (wanted.size.length !== 2 || !wanted.size.every((side) => side > 0)) fail('--size is like 1280x860');
@@ -575,7 +575,7 @@ async function start([app, mehd, ...options]) {
   }
   const steps = setup.flatMap((step) => (wanted.wsl?.length > 1 && step === 'click:No, set up this' ? [step, `click:${wanted.wsl[0]}, in WSL`] : step));
   await tell(ready ? [...steps, ...wanted.projects.flatMap(add)] : []);
-  console.log('meh is open. ./dev look see lists what can be clicked');
+  console.log('meh is open. mise look see lists what can be clicked');
 }
 
 if (process.argv[1] === import.meta.filename) {

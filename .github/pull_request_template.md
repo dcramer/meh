@@ -14,7 +14,7 @@ Answer each part in a sentence or two. If an agent fills this in, read it before
 
 ## How you know it works
 
-<!-- The test that fails without this. The system you ran ./dev test on, and if it passed. A screenshot if people see it. -->
+<!-- The test that fails without this. The system you ran mise test on, and if it passed. A screenshot if people see it. -->
 
 ## Who reviewed it
 

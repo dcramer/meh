@@ -25,7 +25,7 @@ is_the_identifier() {
 }
 
 if [ "$(uname -s)" != Darwin ]; then
-  command -v rcodesign > /dev/null || fail 'run ./dev setup first'
+  command -v rcodesign > /dev/null || fail 'this needs the tools in mise.toml. Put mise x -- before it'
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
   trap 'exit 1' INT TERM

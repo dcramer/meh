@@ -1,6 +1,6 @@
 # Motion and small words
 
-`cargo run -p meh-app -- --gallery` shows every piece and line. `--slow` makes the whole app six times slower. For the
+`mise x -- cargo run -p meh-app -- --gallery` shows every piece and line. `--slow` makes the whole app six times slower. For the
 page, `npm run dev` in `web/conversation` has an "arriving" scene.
 
 ## Which piece

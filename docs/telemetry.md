@@ -5,18 +5,18 @@ is what people are promised. **Nothing is sent until they say yes.**
 
 ## While working on meh
 
-Every build that isn't for release traces itself in full to `sentry local`, on this computer only. `./dev look`, `run` and
+Every build that isn't for release traces itself in full to `sentry local`, on this computer only. `mise run`, `look` and
 `test` start that, and write its address to `target/traces-to`. Each folder has its own.
 
 ```
-./dev trace                              the latest, one line each
-./dev trace git fetch                    those with both words, from start to finish, with their logs
-./dev trace --slow                       the slowest last
-./dev trace --log slow to show           what took too long to show
-./dev trace --home meh-moving-2a0100c6   what one device in a test did
+mise trace                              the latest, one line each
+mise trace git fetch                    those with both words, from start to finish, with their logs
+mise trace --slow                       the slowest last
+mise trace --log slow to show           what took too long to show
+mise trace --home meh-moving-2a0100c6   what one device in a test did
 ```
 
-To see what somebody's own Sentry would get, run `npx sentry local --port 8979`, then choose **My own Sentry** in the app
+To see what somebody's own Sentry would get, run `mise x -- sentry local --port 8979`, then choose **My own Sentry** in the app
 with `http://meh@localhost:8979/1` and **Full details**.
 
 ## Adding to it
@@ -61,7 +61,7 @@ One address for everything, which the gateway keeps: meh's Sentry, or the one in
 `MEH_LOG` sets how much is logged. A shell's doesn't reach mehd's service.
 
 **Lines of code in a crash:** [`symbols.sh`](../scripts/symbols.sh) takes them out of each program, and the release uploads
-them with [`upload-symbols.sh`](../scripts/upload-symbols.sh). `./dev ios testflight` uploads its own.
+them with [`upload-symbols.sh`](../scripts/upload-symbols.sh). `mise ios testflight` uploads its own.
 
 ## What's private
 

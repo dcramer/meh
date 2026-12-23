@@ -31,8 +31,8 @@ of two builds is newer, not the name.
 | | What it is | How it gets out | iPhone |
 | --- | --- | --- | --- |
 | **Production** | A release, `0.2.0` | The steps below | TestFlight, and later the App Store, with the build of the tag |
-| **Nightly** | `main` as it is, `0.2.0-dev.1500` | GitHub makes and signs it. In a VM, only `./dev release verify nightly` tries it | TestFlight, in the same run |
-| **Dev** | Somebody's own build | `./dev install`, only to their own devices. Never part of a release | `./dev ios device` |
+| **Nightly** | `main` as it is, `0.2.0-dev.1500` | GitHub makes and signs it. In a VM, only `mise release verify nightly` tries it | TestFlight, in the same run |
+| **Dev** | Somebody's own build | `mise install-meh`, only to their own devices. Never part of a release | `mise ios device` |
 
 A fix lands on `main` first, also for a release: both are only built from there.
 
@@ -42,8 +42,8 @@ Follow the steps in `docs/releasing.md`, with this in addition.
 
 **Before the tag**
 
-- Run `./dev audit` days before. A fix for what it finds needs time, and a full round of checks.
-- See that both computers that verify have what they need, before you build: `./dev setup --check`, `docker info` on Linux,
+- Run `mise audit-packages` days before. A fix for what it finds needs time, and a full round of checks.
+- See that both computers that verify have what they need, before you build: `mise setup --check`, `docker info` on Linux,
   `gh auth status`, free disk, nothing else building, and that they won't fall asleep (`caffeinate` on a Mac). For signing,
   `gh secret list --env release` has to name `MEH_RELEASE_KEY`.
 - Write the notes as [the guide](../../../release-notes/README.md) says, which a nightly's follow too, and like
@@ -57,7 +57,7 @@ Follow the steps in `docs/releasing.md`, with this in addition.
 - **Write a post too,** in the tone of the notes: the two or three things people would switch or update for, without hashtags or emoji.
   It has at most 240 characters, counted with its link, `https://github.com/dcramer/meh/releases/tag/v<version>`. Keep it in no file.
 - Show the person the notes and the post together, before the tag.
-- `./dev test --clean` runs on the commit that gets the tag, with the notes in it. What lands later goes in the next version.
+- `mise test --clean` runs on the commit that gets the tag, with the notes in it. What lands later goes in the next version.
 
 **Build and sign**
 
@@ -87,7 +87,7 @@ Follow the steps in `docs/releasing.md`, with this in addition.
 **Publish and offer**
 
 - They publish it. From then on its files can't change any more.
-- Run `./dev release offer <folder>` right after, on `main`: `/install` and updates read the version from it. If it names a download that
+- Run `mise release offer <folder>` right after, on `main`: `/install` and updates read the version from it. If it names a download that
   the site has no button for, land that on `main` first.
 - Give the person the post again, ready to paste. They post it, never you.
 - Once the site is right, ask about the iPhone app. The log of that run says if the testers have it, or if Apple reviews it
@@ -113,7 +113,7 @@ it by hand on a computer where it can replace nothing.
 ## When a check fails
 
 Read the report and `*-failed-*.png` before you run it again, and never repeat a check until it passes. Run only that part with
-`./dev release verify <folder> app`, `windows` for the Windows app, or `mac` on a Mac, find out if it's meh or the VM, and say which. A
+`mise release verify <folder> app`, `windows` for the Windows app, or `mac` on a Mac, find out if it's meh or the VM, and say which. A
 fault in meh is an issue, and usually stops the release: let the person decide.
 
 To work on the verifier, `mise x -- scripts/verify/practice.sh` makes two small releases for the computer it runs on, signed with keys of its own.
@@ -121,7 +121,7 @@ On a Mac it also has Apple notarize both, so ask first, and use `mac-command,mac
 
 ```sh
 made=~/.cache/meh-dev/practice
-node scripts/verify/verify.mjs $made/releases/0.0.9 --version 0.0.9 --previous $made/releases/0.0.8 \
+mise x -- node scripts/verify/verify.mjs $made/releases/0.0.9 --version 0.0.9 --previous $made/releases/0.0.8 \
   --keys "$(cat $made/keys)" --report /tmp/verified --only command,update,windows,windows-update
 ```
 
@@ -129,9 +129,9 @@ node scripts/verify/verify.mjs $made/releases/0.0.9 --version 0.0.9 --previous $
 
 | | |
 | --- | --- |
-| Signed and notarized Mac app | `./dev package mac --sign` |
+| Signed and notarized Mac app | `mise package mac --sign` |
 | Check one that's built | `scripts/mac-verify.sh --dmg <file>`, or `--binary tools.meh.mehd <file>` |
-| iPhone app to TestFlight | `gh workflow run testflight.yml -f ref=<tag or commit of main>`, or `./dev ios testflight` on a Mac |
+| iPhone app to TestFlight | `gh workflow run testflight.yml -f ref=<tag or commit of main>`, or `mise ios testflight` on a Mac |
 
 For the first time on a Mac, follow [Signing and releasing from a Mac](../../../docs/releasing.md#signing-and-releasing-from-a-mac).
 

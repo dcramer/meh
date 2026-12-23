@@ -45,12 +45,12 @@ if [ "$system" = Darwin ] && [ -n "${MAC_SIGN:-}" ] && [ -z "${MAC_IDENTITY:-}" 
   fail "MAC_SIGN is set, but MAC_IDENTITY isn't"
 fi
 if [ -n "$with_zig" ]; then
-  command -v cargo-zigbuild > /dev/null || fail 'run ./dev setup first'
-  CARGO_ZIGBUILD_ZIG_PATH=$(command -v zig) || fail 'run ./dev setup first'
+  command -v cargo-zigbuild > /dev/null || fail 'this needs the tools in mise.toml. Put mise x -- before it'
+  CARGO_ZIGBUILD_ZIG_PATH=$(command -v zig) || fail 'this needs the tools in mise.toml. Put mise x -- before it'
   export CARGO_ZIGBUILD_ZIG_PATH
 fi
 if [ "$system" != Darwin ]; then
-  command -v rcodesign > /dev/null || fail 'run ./dev setup first'
+  command -v rcodesign > /dev/null || fail 'this needs the tools in mise.toml. Put mise x -- before it'
   sum=$(cat scripts/mac-frameworks/*.tbd | sha256sum | cut -c 1-12)
   SDKROOT=${XDG_CACHE_HOME:-$HOME/.cache}/meh-dev/mac-$sum
   for stub in scripts/mac-frameworks/*.tbd; do

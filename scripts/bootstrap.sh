@@ -3,7 +3,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-check=''
+check=${usage_check:+yes}
 web=yes
 for option in "$@"; do
   case "$option" in
@@ -22,8 +22,6 @@ get() {
   printf '\n> %s\n' "$*"
   "$@"
 }
-
-[ -z "$web" ] || has mise || { echo 'Install mise first, then run this again: https://mise.jdx.dev/installing-mise.html' >&2; exit 1; }
 
 echo 'System'
 case "$(uname -s)" in
@@ -72,24 +70,16 @@ if [ -z "$web" ]; then
     lacks "Rust $rust"
     get rustup toolchain install --no-self-update
   fi
-else
-  echo 'Tools'
-  if mise install --dry-run-code > /dev/null 2>&1; then
-    ok 'what mise.toml lists'
-  else
-    lacks 'what mise.toml lists'
-    get mise install
-  fi
 fi
 
 if [ -n "$web" ]; then
   echo 'Web pages'
   for folder in web/conversation web/site; do
-    if lacking=$(MISE_EXEC_AUTO_INSTALL=0 mise exec -- node scripts/packages-to-install.mjs "$folder" 2> /dev/null) && [ -z "$lacking" ]; then
+    if lacking=$(node scripts/packages-to-install.mjs "$folder") && [ -z "$lacking" ]; then
       ok "$folder"
     else
       lacks "$folder's packages"
-      get mise exec -- scripts/packages.sh "$folder"
+      get scripts/packages.sh "$folder"
     fi
   done
 fi
@@ -106,7 +96,7 @@ fi
 
 echo
 if [ -n "$check" ]; then
-  [ -z "$missing" ] || { echo 'To install what it can, run: ./dev setup'; exit 1; }
+  [ -z "$missing" ] || { echo 'To install what it can, run: mise setup'; exit 1; }
 elif [ -n "$missing" ]; then
   exec "$0" --check "$@"
 fi

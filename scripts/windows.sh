@@ -68,8 +68,8 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-rustup target list --installed | grep -qx "$TARGET" || fail "Rust can't build for Windows yet. Run: ./dev setup"
-command -v x86_64-w64-mingw32-gcc > /dev/null || fail "this needs a C compiler for Windows. Run: ./dev setup"
+rustup target list --installed | grep -qx "$TARGET" || fail "Rust can't build for Windows yet. Run: mise install"
+command -v x86_64-w64-mingw32-gcc > /dev/null || fail "this needs a C compiler for Windows. Run: mise setup"
 [ "$(checksum "$(shaders_source)")" = "$(cat "$SHADERS/source.sha256")" ] ||
   fail "GPUI's shaders have changed. In WSL, run: scripts/windows.sh --shaders"
 

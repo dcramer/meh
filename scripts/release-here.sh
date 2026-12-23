@@ -5,31 +5,32 @@ cd "$(dirname "$0")/.."
 
 fail() { echo "$*" >&2; exit 1; }
 usage() {
-  fail "./dev release verify <folder>       on Linux on x64: inspect what's in the folder. Once there's a draft of it, also install,
-                                    use and update that in throwaway VMs, which can't reach anything. Once it's published,
-                                    also check meh.tools. Add inspect, command, app, update, windows,
-                                    windows-update or site to run only that
-                                    On a Mac: install, use and update the draft's Mac apps. That puts mac.json in
-                                    <folder>.verified, and offer needs it there. Add mac, mac-x64, mac-command or
-                                    mac-update to run only that
-./dev release verify nightly        the same with the nightly on offer: use it, and update to it from the last release. Add
-                                    app, update, windows, windows-update, mac, mac-x64 or mac-update to run only that
-./dev release ready <folder>        before you publish: do both records say that exactly this draft works?
-./dev release offer <folder>        once it's published, on main as GitHub has it: push the notice that was verified, wait for
-                                    meh.tools to have it, and check the site. If it was stopped, run it again
+  echo "mise release verify <folder>                  on Linux on x64: inspect what's in the folder. Once there's a draft of it, also install,
+                                              use and update that in throwaway VMs, which can't reach anything. Once it's published,
+                                              also check meh.tools. Add inspect, command, app, update, windows,
+                                              windows-update or site to run only that
+                                              On a Mac: install, use and update the draft's Mac apps. That puts mac.json in
+                                              <folder>.verified, and offer needs it there. Add mac, mac-x64, mac-command or
+                                              mac-update to run only that
+mise release verify nightly                   the same with the nightly on offer: use it, and update to it from the last release. Add
+                                              app, update, windows, windows-update, mac, mac-x64 or mac-update to run only that
+mise release ready <folder>                   before you publish: do both records say that exactly this draft works?
+mise release offer <folder>                   once it's published, on main as GitHub has it: push the notice that was verified, wait for
+                                              meh.tools to have it, and check the site. If it was stopped, run it again
 
 The Release and Notice workflows do the rest. Only when GitHub can't run them, do it here:
-./dev release mac <folder>          on a Mac: every mehd and both Mac apps, signed, into an empty folder
-./dev release apps <folder>         with Docker: the Linux app, and on x64 the Windows app, from those mehds
-./dev release draft <folder> <key>  sign what's in the folder and make a draft of it on GitHub
-./dev release says                  what the next would sign, and if it could
-./dev release notice <key>          sign what scripts/notice.txt says, for meh.tools
+mise release mac <folder>                     on a Mac: every mehd and both Mac apps, signed, into an empty folder
+mise release apps <folder>                    with Docker: the Linux app, and on x64 the Windows app, from those mehds
+scripts/release-here.sh draft <folder> <key>  sign what's in the folder and make a draft of it on GitHub
+mise release says                             what the next would sign, and if it could
+scripts/release-here.sh notice <key>          sign what scripts/notice.txt says, for meh.tools
 Without <key>, the last two take the key from MEH_RELEASE_KEY, as they do on GitHub"
 }
 
 step=${1:-}
 to=${2:-}
-case "$step-$#" in mac-2 | apps-2 | draft-[23] | verify-[23] | ready-2 | offer-2 | says-1 | notice-[12]) ;; *) usage ;; esac
+case "$step" in '' | help | --help | -h) usage; exit ;; esac
+case "$step-$#" in mac-2 | apps-2 | draft-[23] | verify-[23] | ready-2 | offer-2 | says-1 | notice-[12]) ;; *) usage >&2; exit 1 ;; esac
 
 MEH_BUILT_FOR=production
 export MEH_BUILT_FOR
@@ -39,6 +40,7 @@ trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 
 unlock() {
+  [ "${MISE_TASK_NAME:-}" != release ] || fail "nothing else runs near the key, mise neither. Run: scripts/release-here.sh $step"
   if [ -n "${1:-}" ]; then
     (umask 077 && openssl ec -in "$1" -out "$work/key.pem") || fail "couldn't read the key in $1"
   else
@@ -77,7 +79,7 @@ is_verified() {
   node scripts/verify/may-offer.mjs "$(cd "$to" && pwd).verified" "$1" "$work/notice" "$work/on-github" "$before" "$step"
 }
 if [ "$step" = ready ] || [ "$step" = offer ]; then
-  [ -f "$to/notice" ] || fail "there's no $to/notice. What the Release workflow signed has it, and so does the folder that ./dev release draft signed"
+  [ -f "$to/notice" ] || fail "there's no $to/notice. What the Release workflow signed has it, and so does the folder that scripts/release-here.sh draft signed"
   cp "$to/notice" "$work/notice"
   version=$(sed -n 's/^version //p' "$work/notice")
 fi
@@ -133,7 +135,7 @@ If only a pull request may change main, open one that puts $to/notice at $on_the
     echo "main offers $version since $commit"
   fi
 
-  later="Later, check it with: ./dev release verify $to site"
+  later="Later, check it with: mise release verify $to site"
   echo "waiting for meh.tools, at most $((seconds_for_the_site / 60)) minutes"
   end=$(($(date +%s) + seconds_for_the_site))
   until curl -fsSL --max-time "$seconds_for_a_look" -H 'Cache-Control: no-cache' -o "$work/served" https://meh.tools/releases/notice && cmp -s "$work/notice" "$work/served"; do
@@ -190,7 +192,7 @@ if [ "$step" != draft ]; then
 fi
 
 is_of_this_commit() {
-  [ -f "$to/build" ] || fail "$to has no finished build. The Release workflow makes one, or ./dev release mac"
+  [ -f "$to/build" ] || fail "$to has no finished build. The Release workflow makes one, or mise release mac"
   [ "$(cat "$to/build")" = "$build" ] || fail "$to is of $(cat "$to/build"), but this is $build"
 }
 send_symbols() {
@@ -213,7 +215,7 @@ case "$step" in
     for chip in arm64 x64; do scripts/package.sh "$to/mehd-darwin-$chip" "$to"; done
     echo "$build" > "$to/build"
     send_symbols target/symbols
-    echo "$to is ready for ./dev release apps, on a computer with Docker"
+    echo "$to is ready for mise release apps, on a computer with Docker"
     ;;
   apps)
     is_of_this_commit
@@ -233,7 +235,7 @@ case "$step" in
     [ "$(tag_on_github "$version")" = "$(git rev-parse HEAD)" ] || fail "push the tag first: git push origin v$version"
     for file in mehd-linux-x64 mehd-linux-arm64 mehd-darwin-x64 mehd-darwin-arm64 \
       meh-mac-arm64.dmg meh-mac-x64.dmg meh-windows-x64.exe meh-linux-x64.tar.gz meh-linux-arm64.tar.gz; do
-      [ -f "$to/$file" ] || fail "there's no $to/$file, and people would miss it. ./dev release apps makes the Linux app of the computer it runs on, also on a Mac"
+      [ -f "$to/$file" ] || fail "there's no $to/$file, and people would miss it. mise release apps makes the Linux app of the computer it runs on, also on a Mac"
     done
     grep -qx 'version latest' scripts/notice.txt || fail "scripts/notice.txt holds everybody at another version, so the notice wouldn't offer this one"
     ! gh release view "v$version" > /dev/null 2>&1 || fail "GitHub already has a release or a draft of $version"

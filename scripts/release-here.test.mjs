@@ -273,7 +273,7 @@ test('only what was verified and published goes on the site, and without the key
   await serves(`echo 'meh notice 1' > "$2"`);
   const tooLate = await release('offer', built);
   assert.equal(tooLate.status, 1);
-  assert.match(tooLate.stderr, /main offers 0\.1\.0, but after 15 minutes meh\.tools still doesn't.*\.\/dev release verify .*built site/s);
+  assert.match(tooLate.stderr, /main offers 0\.1\.0, but after 15 minutes meh\.tools still doesn't.*mise release verify .*built site/s);
   assert.equal(readFileSync(clock, 'utf8'), '1885\n', 'one more look could take longer than 15 minutes');
   assert.doesNotMatch(tooLate.calls, /^verify/m);
   const commit = mains();

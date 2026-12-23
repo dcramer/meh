@@ -77,7 +77,7 @@ fn brought(from: &Path) -> Result<Brought> {
     let cant = |why: String| Problem::from(format!("{} can't be used: {why}", from.display()));
     let text = std::fs::read_to_string(&list).map_err(|_| {
         let what = "it needs a folder with a release.txt and the mehds it lists";
-        Problem::usage(what).hint("./dev install mehd")
+        Problem::usage(what).hint("mise install-meh mehd")
     })?;
     let set = Set::read(&text).map_err(|why| cant(why.to_string()))?;
     let own = SetText::own(text.clone());

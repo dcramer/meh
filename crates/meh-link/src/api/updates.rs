@@ -172,7 +172,7 @@ endpoint!(UseChannel: POST "/v2/updates/channel" (), App => ());
 impl Setting for UseChannel {
     fn apply(&self, state: &mut State, _: u64) -> Result<(), CantSet> {
         if self.channel == Channel::Dev {
-            let why = "installing a build of your own is what picks Dev. Run: ./dev install";
+            let why = "installing a build of your own is what picks Dev. Run: mise install-meh";
             return Err(CantSet::because(why));
         }
         state.channel = Some(self.channel);

@@ -28,7 +28,7 @@ mkdirSync(report, { recursive: true });
 const before = read(report);
 const onlySite = chosen.length === 1 && chosen[0] === 'site';
 const sums = onlySite ? before?.sums : sumsIn(release);
-if (!sums) throw new Error('only what was verified can be compared with the site. Run ./dev release verify without site first');
+if (!sums) throw new Error('only what was verified can be compared with the site. Run mise release verify without site first');
 if (!values.unsigned && !onlySite) isAsListed(release, sums);
 const previous = values.last || (values.previous ? basename(resolve(values.previous)) : (onlySite && before.previous) || null);
 const isSame = before?.commit === commit && before.previous === previous && JSON.stringify(before.sums) === JSON.stringify(sums);

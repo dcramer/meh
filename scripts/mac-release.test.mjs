@@ -365,12 +365,11 @@ fi`,
   }
 });
 
-test('dev --sign validates cert and .p8 key before building, and refuses non-mac targets', async () => {
+test('signing a build validates cert and .p8 key before building, and refuses non-mac targets', async () => {
   const folder = await mkdtemp(join(tmpdir(), 'meh-dev-sign-'));
   try {
     const bin = join(folder, 'bin');
-    await writeProgram(join(bin, 'uname'), 'case "$1" in -s) echo Darwin ;; -m) echo arm64 ;; esac');
-    await writeProgram(join(bin, 'mise'), 'shift 2\nexec "$@"');
+    await writeProgram(join(bin, 'uname'), 'case "$1" in -s) echo "${MOCK_SYSTEM:-Darwin}" ;; -m) echo arm64 ;; esac');
     await writeProgram(
       join(bin, 'security'),
       'if [ "$1" = find-identity ]; then printf "%s\\n" "${MOCK_IDENTITIES:-}"; fi',
@@ -378,6 +377,8 @@ test('dev --sign validates cert and .p8 key before building, and refuses non-mac
 
     const env = {
       PATH: `${bin}:/usr/bin:/bin`,
+      usage_app: 'mac',
+      usage_sign: 'true',
       HOME: join(folder, 'home'),
       GIT_CONFIG_NOSYSTEM: '1',
       GIT_CONFIG_GLOBAL: '/dev/null',
@@ -394,15 +395,15 @@ test('dev --sign validates cert and .p8 key before building, and refuses non-mac
       APPLE_KEY_PATH: '',
     };
 
-    const badCommand = run('sh', [resolve(root, 'dev'), 'build', 'mac', '--sign'], env);
-    assert.notEqual(badCommand.status, 0);
-    assert.match(badCommand.stderr, /only \.\/dev package and \.\/dev install take --sign/);
+    const otherApp = run('sh', [script('app.sh'), 'package'], { ...env, usage_app: 'mac', MOCK_SYSTEM: 'Linux' });
+    assert.notEqual(otherApp.status, 0);
+    assert.match(otherApp.stderr, /the Mac app can only be built on a Mac/);
 
-    const noCert = run('sh', [resolve(root, 'dev'), 'package', 'mac', '--sign'], env);
+    const noCert = run('sh', [script('app.sh'), 'package'], env);
     assert.notEqual(noCert.status, 0);
     assert.match(noCert.stderr, /Developer ID Application/);
 
-    const noP8 = run('sh', [resolve(root, 'dev'), 'package', 'mac', '--sign'], {
+    const noP8 = run('sh', [script('app.sh'), 'package'], {
       ...env,
       MOCK_IDENTITIES: '  1) CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC "Developer ID Application: meh (TEAM1)"',
     });

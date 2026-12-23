@@ -1,4 +1,4 @@
-# What's pretend in ./dev look
+# What's pretend in mise look
 
 What you type decides what the pretend agents do. Rows with * need Claude.
 
@@ -25,11 +25,11 @@ What you type decides what the pretend agents do. Rows with * need Claude.
 | `links` * | Links to files: with a line, with a full path, a picture and a 60 MB build outside the worktree, and some that shouldn't open. |
 | `show` * | A table, a drawing and a page, for the side panel's tabs. |
 | `mocks` * | A small page, a tall one, and a question about it. |
-| `connector` * | A connector's app, which calls its tool and asks to open a link. Only with `./dev ios look`. `connector of sentry` calls a tool of the extension's server. |
+| `connector` * | A connector's app, which calls its tool and asks to open a link. Only with `mise ios look`. `connector of sentry` calls a tool of the extension's server. |
 | `wants acme-skills:ship-it` * | An agent that asks for that skill, or for several, and shows what it was told. `tickets:skill://runbook/SKILL.md` is one that `tickets` doesn't list. |
 | `wide` * | A page wider than a phone, with a button that makes it taller. |
 | `escape` * | A page that tries every way out of its frame and says which worked. `escape 8000 9000` sends to those TCP and UDP ports. |
-| `browser` * | A page open in the browser extension, with a form. `browser two` opens another, `browser shut` closes the first, `browser used` clicks around in it for 10 seconds, and `browser brief` closes its own after 15. Needs `--browser`. In `./dev look`, add the extension first. |
+| `browser` * | A page open in the browser extension, with a form. `browser two` opens another, `browser shut` closes the first, `browser used` clicks around in it for 10 seconds, and `browser brief` closes its own after 15. Needs `--browser`. In `mise look`, add the extension first. |
 | `phone` * | A simulated phone on, from the iOS Simulator extension. Needs `--simulator`. |
 | `offer` * | A question if the task gets its own thread. |
 | `secret` * | Claude asks for a key, and says how long the one you gave is. `secret 1` keeps it for a minute. |
@@ -48,7 +48,7 @@ code `wrong` is refused, and Agent Platform only knows the project `acme-1`.
 
 - Settings > General > Habitat > Sandbox runs the agents in real sandboxes, with `--github` because they need a project
   that's there. Claude then wants a second sign-in, where the code `another` signs in someone else.
-  `LOOK_NO_SANDBOXES=1` before `./dev look start` makes a device that can't run any.
+  `LOOK_NO_SANDBOXES=1` before `mise look start` makes a device that can't run any.
 - With `--github`, `acme/skills`, `acme/runbooks` and `dana/dotfiles` can be added under Settings > Skills. The last has no
   skills. One skill of the first changes once you sign in to GitHub. `acme/monorepo` is too big, and `acme/slow` takes
   8 seconds to download.
@@ -62,7 +62,7 @@ code `wrong` is refused, and Agent Platform only knows the project `acme-1`.
 - `LOOK_LACKS=fable,haiku` leaves out some of Claude's models on this device. `LOOK_LACKS=all` is an agent that hasn't listed any.
 - With `--connectors`, each sign-in is another case: a Sentry connector never says who you are, Cloudflare lets you do a lot,
   Atlassian's sign-in expires within minutes, and Supabase can't end one when you sign out. Sentry is under Extensions.
-  `LOOK_SENTRY_APP= ./dev look start --connectors` is a build that can't sign in to it.
+  `LOOK_SENTRY_APP= mise look start --connectors` is a build that can't sign in to it.
   On its page, `acme` has projects, `acme-berlin` has 120 in another region and `acme-new` has none. `acme-closed` wants 2FA
   turned on, `acme-down` fails the first time, `acme-relay` has a DSN elsewhere, which is refused, `acme-refused` takes no
   threads, and `acme-slow` takes 5 seconds. For a new project, `acme` has several teams, `acme-teamless` has none, `acme-refused` doesn't

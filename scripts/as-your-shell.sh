@@ -1,13 +1,13 @@
 #!/bin/sh
 
 set -eu
-[ -n "${MEH_WAS_PATH:-}" ] || exec "$@"
-for name in $MEH_WAS; do
-  eval "was=\${MEH_WAS_$name:-} is=\${$name:-}"
-  case "$name=$was" in "RUSTUP_TOOLCHAIN=$is" | JAVA_HOME=*/mise/installs/*) was='' ;; esac
-  if [ -n "$was" ]; then export "$name=$was"; else unset "$name"; fi
-  unset "MEH_WAS_$name"
-done
-PATH=$MEH_WAS_PATH
-unset MEH_TOOLS MEH_WAS MEH_WAS_PATH __MISE_DIFF __MISE_ORIG_PATH __MISE_SESSION
+[ -n "${__MISE_DIFF:-}" ] || exec "$@"
+before=$(cd / && mise hook-env -s bash)
+if [ -z "${MISE_SHELL:-}" ]; then
+  before=$(printf '%s\n' "$before" | sed '/^export PATH=/q')
+  unset __MISE_DIFF __MISE_ORIG_PATH __MISE_SESSION
+fi
+eval "$before" 2> /dev/null
+for name in $(env | sed -En 's/^(usage_[a-z_]*|MISE_TASK_[A-Z_]*)=.*/\1/p'); do unset "$name"; done
+unset MISE_CONFIG_ROOT MISE_ORIGINAL_CWD MISE_PROJECT_ROOT
 exec "$@"

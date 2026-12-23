@@ -91,7 +91,7 @@ fn a_page_fits_in_with_gpui_and_the_desktop() {
         let mut tool = Command::new("xdotool");
         let done = tool.args(what.split(' ')).env("DISPLAY", &display.1);
         let done = done.status();
-        assert!(done.expect("./dev setup installs xdotool").success());
+        assert!(done.expect("mise setup installs xdotool").success());
     };
     hears(&all);
     does("mousemove 400 300 click 1");
@@ -111,7 +111,7 @@ fn screen_at_192_dpi() -> (Ends, (RustConnection, String)) {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .expect("this needs Xvfb, which ./dev setup installs");
+        .expect("this needs Xvfb, which mise setup installs");
     let mut number = String::new();
     let out = screen.stdout.take().unwrap();
     BufReader::new(out).read_line(&mut number).unwrap();

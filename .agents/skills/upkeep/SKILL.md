@@ -9,7 +9,7 @@ Agents do most of the work here, and compute and attention are the budget. A goo
 
 ## Explore
 
-1. **Count what hurts here before reading what others do:** git history, issues, `./dev trace`, `target/failed`, earlier
+1. **Count what hurts here before reading what others do:** git history, issues, `mise trace`, `target/failed`, earlier
    threads. Count causes, not mentions.
 2. **See what's decided or under way** in open threads, issues and docs. What's on `main` or was turned down isn't a finding.
 3. **Take prior art as a lead.** Much of it is for large teams with pull requests and CI. Say what still holds here.

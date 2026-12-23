@@ -8,7 +8,7 @@ Tags, releases and the Release workflow need the user's yes. What has to stay tr
 GitHub builds, inspects and signs it, and stops before signing until the person has approved that there. Then two computers
 install it in throwaway VMs, and the person publishes it.
 
-1. `./dev test --clean` runs a release's checks on the last commit, in a fresh clone. `./dev audit` looks for known
+1. `mise test --clean` runs a release's checks on the last commit, in a fresh clone. `mise audit-packages` looks for known
    security problems.
 2. If `version` in `Cargo.toml` isn't the one you want, change it and commit it with `Cargo.lock`.
 3. Write `release-notes/<version>.md` and commit it. It's the release's page on GitHub, and what **Changelog** in the app opens:
@@ -21,21 +21,21 @@ install it in throwaway VMs, and the person publishes it.
    draft. Without a tag
    it only checks what's [set up once](#whats-set-up-once), and with `-f builds=true` it tries the builds of `main`.
 7. Check out the tag, and get what was signed on both computers that verify: `gh run download <run> -n signed -D ~/meh-0.2.0`.
-   Then `./dev release verify ~/meh-0.2.0` installs, uses and updates the draft's files in throwaway VMs. Run it on Linux on x64 and
+   Then `mise release verify ~/meh-0.2.0` installs, uses and updates the draft's files in throwaway VMs. Run it on Linux on x64 and
    on a Mac, and copy `mac.json` and the pictures from the Mac's `~/meh-0.2.0.verified` into the other: `offer` needs both. What it
    can't try yet, try by hand on a computer where it can replace nothing: Linux on ARM.
-   `./dev release ready ~/meh-0.2.0` then says if anything is missing.
+   `mise release ready ~/meh-0.2.0` then says if anything is missing.
 8. Publish the draft on GitHub. New downloads get it at once. Never mark it as a pre-release: the links on meh.tools would skip
    it.
-9. On `main`, `./dev release offer ~/meh-0.2.0` pushes the notice that was verified, waits until meh.tools has it, and checks what the
+9. On `main`, `mise release offer ~/meh-0.2.0` pushes the notice that was verified, waits until meh.tools has it, and checks what the
    site serves. Gateways and apps then update.
 
 | Verifies | Needs |
 | --- | --- |
-| **Linux on x64,** also in WSL | Docker that works without `sudo`, `/dev/kvm`, `rustup target add x86_64-unknown-linux-musl`, 24 GB of memory, 45 GB of free space |
+| **Linux on x64,** also in WSL | Docker that works without `sudo`, `/dev/kvm`, 24 GB of memory, 45 GB of free space |
 | **A Mac** with Apple silicon | macOS 14 or newer, `brew install openai/tools/tart`, 80 GB of free space |
 
-Both need the repository, `./dev setup` and `gh auth login`.
+Both need the repository, `mise setup` and `gh auth login`.
 
 ### When GitHub can't build it
 
@@ -47,20 +47,20 @@ Check out the tag on every computer first: `mac`, `apps` and `draft` refuse file
 with `draft`. Cancel that run, so nobody approves it later.
 
 Otherwise build them. That takes a Mac with [what signs for Apple](#signing-and-releasing-from-a-mac), Docker on Linux on x64, and
-Docker on ARM, which can be the same Mac. Run `./dev setup` and `mise x -- sentry auth login` on each.
+Docker on ARM, which can be the same Mac. Run `mise setup` and `mise x -- sentry auth login` on each.
 
 ```bash
-./dev release mac ~/meh-0.2.0                       # on the Mac: every mehd, and both Mac apps
-./dev release apps ~/meh-0.2.0                      # with Docker on ARM: the Linux app for ARM
-./dev release apps ~/meh-0.2.0                      # on Linux on x64: its Linux app, and the Windows app
-./dev release verify ~/meh-0.2.0                    # there too: inspect the files before they're signed
-./dev release draft ~/meh-0.2.0 ~/primary-key.pem   # the person, where their key is: it asks for the passphrase
+mise release mac ~/meh-0.2.0                                  # on the Mac: every mehd, and both Mac apps
+mise release apps ~/meh-0.2.0                                 # with Docker on ARM: the Linux app for ARM
+mise release apps ~/meh-0.2.0                                 # on Linux on x64: its Linux app, and the Windows app
+mise release verify ~/meh-0.2.0                               # there too: inspect the files before they're signed
+scripts/release-here.sh draft ~/meh-0.2.0 ~/primary-key.pem   # the person, where their key is: it asks for the passphrase
 ```
 
 **Copy the whole folder** to the next computer after each step, such as with `scp -r`, and compare every sha256. What `draft` signed
-goes to both computers that verify: it now has `notice` in it. Then go on with `./dev release verify` in step 7.
+goes to both computers that verify: it now has `notice` in it. Then go on with `mise release verify` in step 7.
 
-`./dev release notice ~/primary-key.pem` signs a notice without GitHub. Run that on `main`, not on the tag.
+`scripts/release-here.sh notice ~/primary-key.pem` signs a notice without GitHub. Run that on `main`, not on the tag.
 
 If a GPUI update changed the Windows app's shaders, `scripts/windows.sh` stops and says how to compile them again.
 
@@ -69,7 +69,7 @@ If a GPUI update changed the Windows app's shaders, `scripts/windows.sh` stops a
 
 ### The iPhone app
 
-`gh workflow run testflight.yml -f ref=v0.2.0`, or `./dev ios testflight` on a Mac with the tag checked out. Either builds it,
+`gh workflow run testflight.yml -f ref=v0.2.0`, or `mise ios testflight` on a Mac with the tag checked out. Either builds it,
 uploads it, waits until Apple has processed it, and gives it to the testers in `Beta`, with the release notes. Apple reviews the
 first build of a version before outside testers get it. A release's number at Apple ends in `.1`, so it's never taken for a
 nightly of the same commit. The App Store then takes that build.
@@ -81,7 +81,7 @@ GitHub makes one every night, on its own schedule in [`nightly.yml`](../.github/
 the same files, signs them with the nightly key, inspects them, and publishes a pre-release. Only then does it offer it, by
 replacing `notice` on the branch `nightly-notice`, since a published release can't change. If anything fails before that, people
 keep the last one. Then the iPhone app goes to TestFlight. If only that fails, computers have the nightly and phones don't. Only
-`./dev release verify nightly` tries one in the VMs. Run it before a release's tag, so a verifier that fell behind the app shows there.
+`mise release verify nightly` tries one in the VMs. Run it before a release's tag, so a verifier that fell behind the app shows there.
 
 However a run ends early, also by hand, what's missing runs again by itself, 3 times in all. If that isn't enough, GitHub opens the
 issue "Nightlies don't get through", and closes it once one works.
@@ -156,7 +156,7 @@ every installed meh.
 right away. A device trusts the old key until it has that version, and one that misses two such changes has to be
 installed again.
 
-`./dev` builds take the DSN and both apps from this clone's git settings: `meh.sentryDsn`, `meh.githubApp` and
+Your own builds take the DSN and both apps from this clone's git settings: `meh.sentryDsn`, `meh.githubApp` and
 `meh.sentryApp`. What's missing there comes from GitHub the first time, if `gh` is signed in. A variable in the terminal
 goes first.
 
@@ -212,7 +212,7 @@ sh -eu -c '
 '
 ```
 
-After that, `./dev package mac --sign` and `./dev ios testflight` work directly without loading `~/meh_secrets.env`
+After that, `mise package mac --sign` and `mise ios testflight` work directly without loading `~/meh_secrets.env`
 each time. (On a locked Mac where the login keychain can't be unlocked, pass `MAC_CERTIFICATE` and
 `MAC_CERTIFICATE_PASSWORD` in the environment instead.)
 
@@ -255,22 +255,22 @@ Assuming you have `AuthKey_<key ID>.p8`, its key ID and issuer ID:
 
    Or set `SENTRY_AUTH_TOKEN` in the environment.
 
-3. **For iOS TestFlight (`./dev ios testflight`):**
-   - Install Xcode, and run `./dev setup`.
+3. **For iOS TestFlight (`mise ios testflight`):**
+   - Install Xcode, and run `mise setup`.
    - It needs the `.p8` key. Apple keeps the certificate that signs the app, so there's none on this Mac.
-   - Run `./dev ios testflight` on a commit that's on `main`. Apple takes each build number once.
+   - Run `mise ios testflight` on a commit that's on `main`. Apple takes each build number once.
    - **Inviting external TestFlight testers** (uses the same `.p8` key from `~/meh_secrets.env` / `git config`):
 
      ```sh
-     ./dev ios invite person@example.com [another@example.com ...]
-     ./dev ios invite --list
+     mise ios invite person@example.com [another@example.com ...]
+     mise ios invite --list
      ```
 
      Testers are added to the **`Beta`** external group (`--group <name>` picks another). You can also add testers in
      **App Store Connect > meh.tools > TestFlight > Beta > +**. For Apple Beta App Review, demo mode works without a
      gateway by tapping **Paste a link instead** on the pairing screen and entering `meh://demo`.
 
-4. **For signed and notarized macOS builds (`./dev package mac --sign`):**
+4. **For signed and notarized macOS builds (`mise package mac --sign`):**
    - The `.p8` key handles notarization, but `codesign` still needs a **Developer ID Application** certificate and its
      private key.
    - **If the team already has the `.p12`:** import it into your login keychain (or pass `MAC_CERTIFICATE` as base64
@@ -298,7 +298,7 @@ Assuming you have `AuthKey_<key ID>.p8`, its key ID and issuer ID:
         ```
 
      4. Import `cert.p12` as above and delete `key.pem`, `cert.csr`, `cert.pem` and `developerID_application.cer`.
-   - Run `./dev package mac --sign`. It signs `mehd`, `meh-speech`, `meh.app` and the `.dmg`, notarizes with the `.p8`
+   - Run `mise package mac --sign`. It signs `mehd`, `meh-speech`, `meh.app` and the `.dmg`, notarizes with the `.p8`
      key, staples the `.dmg`, and verifies the signatures, entitlements, libraries, staple and Gatekeeper policy.
 
 ## Before anybody uses it

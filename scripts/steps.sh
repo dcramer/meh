@@ -12,6 +12,6 @@ new=$(printf '%s\n' "$all" | { grep -vxF -e "$kept" || true; })
 [ -z "$new" ] || {
   echo "this changes the database in a way that main doesn't yet, so no later meh could open what it leaves behind:
 $new
-Push that to main first, or try it with ./dev look" >&2
+Push that to main first, or try it with mise look" >&2
   exit 1
 }

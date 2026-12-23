@@ -75,5 +75,5 @@ fn a_port_is_one_tests_alone_and_mehd_can_listen_on_it() {
 fn say_what_happened(home: &Path, log: &Path) {
     let log = std::fs::read_to_string(log).unwrap_or_default();
     let home = home.display();
-    eprintln!("--- what mehd in {home} said:\n{log}--- its traces: ./dev trace --home {home}");
+    eprintln!("--- what mehd in {home} said:\n{log}--- its traces: mise trace --home {home}");
 }

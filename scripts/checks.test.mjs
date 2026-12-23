@@ -32,7 +32,7 @@ test('words build nothing', () => {
 });
 
 test('agents lint with what the checks do, so nothing is linted twice', () => {
-  assert.ok(readFileSync(join(root, 'AGENTS.md'), 'utf8').includes(`| Lint | \`mise x -- ${LINT}\` |`));
+  assert.ok(readFileSync(join(root, 'mise.toml'), 'utf8').includes(`[tasks.lint]\ndescription = "Lint all Rust"\nrun = "${LINT}"\n`));
   assert.ok(!LINT.includes('-D warnings'), 'refuse warnings with CARGO_BUILD_WARNINGS, not -D warnings');
 });
 
@@ -141,7 +141,7 @@ test('the page is tested in a browser and in the app', () => {
 });
 
 test('everything is tested when it could be anything, or nobody says what changed', () => {
-  for (const file of ['Cargo.toml', 'Cargo.lock', '.cargo/config.toml', 'rust-toolchain.toml', 'dev', 'scripts/checks.mjs', 'crates/gone/src/lib.rs', 'something/new']) {
+  for (const file of ['Cargo.toml', 'Cargo.lock', '.cargo/config.toml', 'rust-toolchain.toml', 'mise.toml', 'scripts/checks.mjs', 'crates/gone/src/lib.rs', 'something/new']) {
     assert.deepEqual(tested('README.md', file), [...all, 'browser'], file);
   }
   assert.deepEqual([...changedBy(undefined, crates).crates].sort(), all);

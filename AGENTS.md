@@ -13,20 +13,20 @@
 - **iOS and Android are one product.** Change both in the same commit: design, behavior and features.
 
 ## Commands
-`./dev` lists the rest.
+`mise tasks` lists the rest.
 
 | Task | Command |
 | --- | --- |
-| Test one module | `mise x -- cargo nextest run --locked --workspace -E 'package(mehd) & test(worker::)'` |
-| Lint | `mise x -- cargo clippy --locked --workspace --all-targets` |
-| Build the Android app, or see it on a throwaway emulator | `./dev android` |
-| See what it did, and why it's slow, stuck or flaky | `./dev trace` |
+| Test one module | `mise test worker::` |
+| Lint | `mise lint` |
+| Build the Android app, or see it on a throwaway emulator | `mise android` |
+| See what it did, and why it's slow, stuck or flaky | `mise trace` |
 
-Never test or lint with `-p`: it compiles `mehd` again, for 5 minutes. Use `--workspace`, and choose tests with `-E`.
+Put `mise x --` before any other `cargo`, `node`, `npm` or script, or it may lack our tools and build cache. Never test or lint with `-p`: it compiles `mehd` again, for 5 minutes. Use `--workspace`, and choose tests with `-E`.
 
 ## Ask first
 - New UI, or feedback on UI: show mocks, then build what they pick. A fix that keeps the design needs none.
-- Anything that touches the user's own meh: `~/.meh`, `~/.local/bin/mehd`, port 7433. `./dev install` and `./dev run`
+- Anything that touches the user's own meh: `~/.meh`, `~/.local/bin/mehd`, port 7433. `mise install-meh` and `mise run` alone
   can also update their devices.
 - Tests in `real::` and `real_github::`. They use the user's accounts, and can cost money.
 - Tags, releases, and the Release, Notice and TestFlight workflows.
@@ -39,7 +39,7 @@ Never test or lint with `-p`: it compiles `mehd` again, for 5 minutes. Use `--wo
   a feature, nor any before the person has read it.
 - For more than a small change, and for anything about updates, releases, stored data, sign-ins, keys or the sandbox, follow the
   skill `review-change`. Load it before you build. It also says when to test.
-- Commit other finished slices, only your own files: `./dev test --staged && git commit …`. `type(scope): Subject`, then why. End
+- Commit other finished slices, only your own files: `mise test --staged && git commit …`. `type(scope): Subject`, then why. End
   with `Co-Authored-By: ` and the agent's name and attribution byline.
 - Then push `main` without asking. If it moved, rebase, and lint once if Rust changed. Test again only what you changed to solve
   a conflict. Only if GitHub's ruleset blocks the push, open a pull request and merge it right away:

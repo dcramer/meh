@@ -32,7 +32,7 @@ A new state only needs a scene in [`dev/scenes.ts`](dev/scenes.ts): tests open e
 
 `window.meh.hear(tell)` goes in and `window.ipc.postMessage(json)` comes out. Both are Rust types: `Tells` in
 [`tells.rs`](../../crates/meh-client/src/tells.rs) and `Said` in [`said.rs`](../../crates/meh-client/src/said.rs). Change
-those and run `./dev types`, which writes [`src/proto.ts`](src/proto.ts). `npm run check` fails until the page handles it.
+those and run `mise types`, which writes [`src/proto.ts`](src/proto.ts). `npm run check` fails until the page handles it.
 
 **No app writes or reads these itself.** `Conversation` in
 [`conversation.rs`](../../crates/meh-client/src/conversation.rs) does, for all of them. An app gives it a `View` that runs a

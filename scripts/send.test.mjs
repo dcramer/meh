@@ -200,7 +200,7 @@ for (const [what, asked, more, why] of [
   ["root", ["atlas"], { ID: "0" }, /not root/],
   ["a processor this computer can't build for", ["atlas"], { KIND: "Linux riscv64" }, /no mehd for Linux riscv64/],
   ["a device that does not say what it is", ["atlas"], { KIND: "" }, /no mehd for/],
-  ["an option in place of a device", ["-oProxyCommand=x"], {}, /say which device/],
+  ["an option in place of a device", ["-oProxyCommand=x"], {}, /^mise send atlas .*\nmise send atlas --join /s],
 ]) {
   test(`${what} is refused before anything is copied`, async () => {
     const { ok, said } = await send(asked, more);

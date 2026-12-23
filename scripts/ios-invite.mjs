@@ -61,7 +61,7 @@ function parseArgs(argv) {
     }
   }
   if (!listOnly && emails.length === 0) {
-    throw new Error('pass one or more emails, or --list: ./dev ios invite person@example.com');
+    throw new Error('pass one or more emails, or --list: mise ios invite person@example.com');
   }
   return { groupName, listOnly, emails };
 }

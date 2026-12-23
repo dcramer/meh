@@ -2,8 +2,8 @@
 
 set -eu
 if [ -z "${MEH_TOOLS:-}" ]; then
-  command -v mise > /dev/null || { echo 'run ./dev setup first' >&2; exit 1; }
-  MEH_TOOLS=yes exec mise exec -- "$0" "$@"
+  command -v mise > /dev/null || { echo 'this needs mise. README.md says how to set it up' >&2; exit 1; }
+  MEH_TOOLS=yes exec mise x -- "$0" "$@"
 fi
 scanner=$PWD/web/conversation/node_modules/.bin/ast-grep
 [ -x "$scanner" ] || scripts/packages.sh web/conversation
@@ -14,9 +14,9 @@ trap 'exit 1' INT TERM
 git checkout-index --all --prefix="$staged/"
 unset GIT_INDEX_FILE GIT_DIR GIT_WORK_TREE GIT_PREFIX
 cd "$staged"
-export MISE_TRUSTED_CONFIG_PATHS="$(pwd -P)"
+unset RUSTUP_TOOLCHAIN
 
 failed=''
 "$scanner" scan --no-ignore hidden >&2 || failed="$failed rules"
-cargo fmt --all --check >&2 || failed="$failed format"
+"$(rustup which cargo)" fmt --all --check >&2 || failed="$failed format"
 [ -z "$failed" ] || { echo "not committed. What to fix:$failed" >&2; exit 1; }

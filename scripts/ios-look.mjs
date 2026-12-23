@@ -217,7 +217,7 @@ async function start(mehd, director, ...options) {
   startSecond(mehd);
   await startInvitations();
   if (!phone.includes(`:${port}/`)) fail(`the gateway isn't on port ${port}, so this stops: ${phone}`);
-  console.log(`a gateway with pretend agents is running, on ${phone.split('#')[0]}. ./dev ios look stop ends it`);
+  console.log(`a gateway with pretend agents is running, on ${phone.split('#')[0]}. mise ios look stop ends it`);
 }
 
 if (process.argv[1] === import.meta.filename) {

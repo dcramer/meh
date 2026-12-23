@@ -52,7 +52,7 @@ yours if you have one. Give it:
    rare.
 2. **Fix the rest,** each with a test where it can have one. If that changed the design, the same reviewer looks at that part once
    more. Then stop.
-3. **Now run `./dev test`, once.** `--staged` would leave out what you committed before.
+3. **Now run `mise test`, once.** `--staged` would leave out what you committed before.
 4. **Report** what it found that mattered, and what you turned down and why.
 
 ## Somebody else's pull request
@@ -67,13 +67,13 @@ it's approved.
    git diff origin/main...$theirs
    ```
 2. **Read every changed file before anything runs.** Building it runs their code, as you, beside your keys. Look hardest at what
-   runs by itself or tells others what to do: `dev`, `scripts/`, `.githooks/`, `.github/`, `.cargo/`, `Cargo.toml`, `build.rs`,
+   runs by itself or tells others what to do: `mise.toml`, `scripts/`, `.githooks/`, `.github/`, `.cargo/`, `Cargo.toml`, `build.rs`,
    `package.json`, a lock file, and what agents read. If the fix doesn't need something there, stop and say so.
 3. **Is it something we take?** `CONTRIBUTING.md` says what. If it's a feature, look no further.
 4. **Is it at the right level?** Find the cause in the code yourself. Only then read what they say:
    `gh pr view 12 --json title,body,author,comments,reviews,closingIssuesReferences`.
 5. **If it's in the last row of the table,** get a second reviewer on another model, under the same rules, who only reads.
-6. **Run it** in a worktree of its own, where you never start an agent. See its test fail without the fix, then run `./dev test`:
+6. **Run it** in a worktree of its own, where you never start an agent. See its test fail without the fix, then run `mise test`:
    nothing on GitHub did. **Ask the person first** if it adds or updates a package, or changes what agents read or what runs by
    itself.
 

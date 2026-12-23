@@ -39,8 +39,8 @@ every kind of device, described by one `release.txt`: the one it runs, and the o
 nothing goes to a lower one.
 
 **The gateway's channel says whose builds are taken:** releases, nightlies too, or only your own. An own build gets out only
-with `./dev install`, `./dev run --mehd` or `meh update --from`, and that puts the gateway on Dev. Once it's there, a plain
-`./dev run` brings a newer build too, but only of what's on `main`. An app never brings its build by opening. The mehd it
+with `mise install-meh`, `mise run -- --mehd` or `meh update --from`, and that puts the gateway on Dev. Once it's there, a plain
+`mise run` brings a newer build too, but only of what's on `main`. An app never brings its build by opening. The mehd it
 carries is for setting up a new gateway.
 
 **A new one is on trial** until `Updates::prove` is sure of it. It copies the databases first. Going back puts them back

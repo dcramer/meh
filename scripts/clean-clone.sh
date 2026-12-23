@@ -19,7 +19,7 @@ folder_of() { dirname "$(command -v "$1")"; }
 cd "$work/meh"
 "$repo/scripts/keep-log.sh" clean env -i \
   HOME="$work/home" \
-  PATH="$(folder_of rustup):$(folder_of node):$(folder_of cargo-nextest):$(folder_of cmake):/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+  PATH="$(folder_of cargo-nextest):$(folder_of rustup):$(folder_of node):$(folder_of cmake):/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
   RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" \
   CARGO_TERM_COLOR=always CI=true GIT_CONFIG_NOSYSTEM=1 LANG=C.UTF-8 \
   scripts/release-check.sh < /dev/null

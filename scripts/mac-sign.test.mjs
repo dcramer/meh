@@ -8,7 +8,7 @@ import test from 'node:test';
 const onAMac = process.platform === 'darwin';
 const script = (name) => resolve(import.meta.dirname, name);
 const runs = (program, ...args) => spawnSync(program, args).status === 0;
-const skip = onAMac || (runs('zig', 'version') && runs('rcodesign', '--version')) ? false : 'needs ./dev setup';
+const skip = onAMac || (runs('zig', 'version') && runs('rcodesign', '--version')) ? false : 'needs the tools in mise.toml';
 
 const said = (program, ...args) => {
   const { status, stdout, stderr } = spawnSync(program, args, { encoding: 'utf8' });

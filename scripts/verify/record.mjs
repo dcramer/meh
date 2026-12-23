@@ -8,7 +8,7 @@ export const PARTS = {
     needed: ['inspect', 'command', 'app', 'update', 'windows', 'windows-update'],
     notTried: [
       "Apple's signature and notarization. scripts/package.sh checks them where it builds",
-      'Installing or opening the Mac apps. ./dev release verify does that on a Mac',
+      'Installing or opening the Mac apps. mise release verify does that on a Mac',
       'Installing or opening anything for Linux on ARM',
       "A Windows that's activated, setting up mehd in WSL, and what SmartScreen says to a download",
       'Real agent accounts, microphones and graphics cards',
@@ -60,8 +60,8 @@ export const whatsWrong = (record, needed) => needed.flatMap((scenario) => {
 
 export const whyNotToOffer = (report, { version, previous, onGitHub, notice }) => {
   const [linux, mac] = [PARTS.linux, PARTS.mac].map((part) => read(report, part));
-  if (!linux) return ['nobody verified it: ./dev release verify'];
-  if (!mac) return [`nobody verified its Mac apps: ./dev release verify on a Mac, and copy ${PARTS.mac.file} from there to ${report}`];
+  if (!linux) return ['nobody verified it: mise release verify'];
+  if (!mac) return [`nobody verified its Mac apps: mise release verify on a Mac, and copy ${PARTS.mac.file} from there to ${report}`];
   const verified = { ...onGitHub, notice };
   const names = new Set([linux, mac].flatMap(({ sums }) => Object.keys(sums)).concat(Object.keys(verified)));
   return [['Linux', linux, PARTS.linux], ['the Mac', mac, PARTS.mac]].flatMap(([where, record, { needed }]) => {

@@ -33,7 +33,7 @@ Do these without asking, once you can show the condition:
 | --- | --- |
 | Decide it once, where all the facts are known | Changing one copy and not the other would be a bug |
 | Delete what nothing uses | No stored data, supported version, other language or name in a string needs it |
-| Keep one list, and write other languages' files from it, as `./dev types` does | A new entry has to be in all of them |
+| Keep one list, and write other languages' files from it, as `mise types` does | A new entry has to be in all of them |
 | Name every case in place of a catch-all | It's our own type, and its cases already get different answers |
 | Make steps that belong together one call and one save | Doing only some of them leaves something wrong |
 | Give one thing one name | The code and the screen differ. What's stored or sent keeps its name |

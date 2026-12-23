@@ -24,7 +24,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          says=$(./dev release says)
+          says=$(scripts/release-here.sh says)
           printf 'says<<END_OF_NOTICE\n%s\nEND_OF_NOTICE\n' "$says" >> "$GITHUB_OUTPUT"
           printf '# This gets signed\nEvery meh reads it within 20 minutes once it is on meh.tools, and 0.1.0 within 6 hours.\n~~~\n%s\n~~~\n' "$says" >> "$GITHUB_STEP_SUMMARY"
 
@@ -45,7 +45,7 @@ jobs:
           MEH_RELEASE_KEY: ${{ secrets.MEH_RELEASE_KEY }}
           MEH_APPROVED: ${{ needs.look.outputs.says }}
           GH_TOKEN: ${{ github.token }}
-        run: ./dev release notice
+        run: scripts/release-here.sh notice
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: notice

@@ -847,7 +847,7 @@ fn is_up_to_date(file: &str, content: &str) {
     let has = std::fs::read_to_string(file).unwrap_or_default();
     assert!(
         has == content,
-        "{} is out of date. ./dev types writes it",
+        "{} is out of date. mise types writes it",
         file.trim_start_matches("../")
     );
 }

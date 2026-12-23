@@ -19,5 +19,5 @@ test("the page is the same wherever it's built from and to", async (context) => 
 });
 
 test("what goes before a shown page is up to date", async () => {
-  assert.ok((await readFile(SHOWN, "utf8")) === (await bundleShown()), "crates/meh-pages/shown.html is out of date. ./dev types writes it");
+  assert.ok((await readFile(SHOWN, "utf8")) === (await bundleShown()), "crates/meh-pages/shown.html is out of date. mise types writes it");
 });

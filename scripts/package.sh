@@ -102,7 +102,7 @@ esac
 
 if [ -n "$windows" ]; then
   [ "$name" = mehd-linux-x64 ] || fail "the Windows app needs mehd-linux-x64"
-  command -v makensis > /dev/null || fail "this needs makensis. Run: ./dev setup"
+  command -v makensis > /dev/null || fail "this needs makensis. Run: mise setup"
   scripts/windows.sh --only-build --release
   cp "$target/windows/meh-app.exe" "$work/meh.exe"
   cp "$target/windows/WebView2Loader.dll" "$work/"

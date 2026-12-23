@@ -5,34 +5,34 @@ description: Build, screenshot and verify changes to the meh iPhone and iPad app
 
 # Work on the iPhone app
 
-Use `./dev ios`, never `xcodebuild`: it signs, and shares the cache and the build slots that agents on one Mac have. Alone, it lists
+Use `mise ios`, never `xcodebuild`: it signs, and shares the cache and the build slots that agents on one Mac have. Alone, it lists
 every command, screen and option.
 
-**Run the smallest check that proves the change.** All of `./dev ios uitest` or `./dev ios qa` for a change to one screen wastes the
+**Run the smallest check that proves the change.** All of `mise ios uitest` or `mise ios qa` for a change to one screen wastes the
 Mac that others share.
 
 | What changed | Verify with |
 | --- | --- |
-| Rust in `crates/meh-phone` | `cargo nextest run --locked --workspace -E 'package(meh-phone)'` |
-| How a screen looks or reads | `./dev ios shot` in `dark` and `light`, and wide with `--size 890x626` if the layout adapts |
-| `ios/Platform`, `ios/project.yml`, `#if`, or what's imported from Rust | `./dev ios build` and `./dev ios build --phone`, and the screen it affects |
-| How one feature behaves | Its test: `./dev ios uitest ThreadTests/testAThreadIsRenamedPinnedAndArchived` |
+| Rust in `crates/meh-phone` | `mise x -- cargo nextest run --locked --workspace -E 'package(meh-phone)'` |
+| How a screen looks or reads | `mise ios shot` in `dark` and `light`, and wide with `--size 890x626` if the layout adapts |
+| `ios/Platform`, `ios/project.yml`, `#if`, or what's imported from Rust | `mise ios build` and `mise ios build --phone`, and the screen it affects |
+| How one feature behaves | Its test: `mise ios uitest ThreadTests/testAThreadIsRenamedPinnedAndArchived` |
 | Turning an iPad, folding a Duo | That test in `LayoutTests`, with `--on ipad` or `--on duo` |
-| A new screen, labels, contrast, or how big something to tap is | `./dev ios shot`, then `./dev ios uitest AuditTests` |
-| Navigation, theming, pairing, or the connection in `Gateway.swift` | `./dev ios qa`, and the tests it affects |
-| `web/conversation` | Its own checks, then `./dev ios shot thread` in `dark` and `light`. `FrameTests` only if `PageView.swift` or how a frame is used changed |
-| `ios/UITests/Phone.swift`, or something every suite goes through | All of `./dev ios uitest`. Say why |
+| A new screen, labels, contrast, or how big something to tap is | `mise ios shot`, then `mise ios uitest AuditTests` |
+| Navigation, theming, pairing, or the connection in `Gateway.swift` | `mise ios qa`, and the tests it affects |
+| `web/conversation` | Its own checks, then `mise ios shot thread` in `dark` and `light`. `FrameTests` only if `PageView.swift` or how a frame is used changed |
+| `ios/UITests/Phone.swift`, or something every suite goes through | All of `mise ios uitest`. Say why |
 
-After any change to Swift, `project.yml` or what's imported from Rust, run `./dev ios build --phone` once: the Mac build misses code and
+After any change to Swift, `project.yml` or what's imported from Rust, run `mise ios build --phone` once: the Mac build misses code and
 imports that only iOS has.
 
 ## Take pictures
 
 ```sh
-./dev ios look start
-./dev ios shot thread dark
-./dev ios shot thread light --size 890x626 --name thread-wide
-./dev ios look stop
+mise ios look start
+mise ios shot thread dark
+mise ios shot thread light --size 890x626 --name thread-wide
+mise ios look stop
 ```
 
 This uses the Mac build, which takes seconds. **Read the pictures,** in `target/ios-shots`: a passing build or test doesn't see clipped
@@ -51,10 +51,10 @@ A new test goes in `crates/meh-phone` if it's about logic, state or words. Only 
 
 ## Before you call it done
 
-- Free what others wait for: `./dev ios look stop`, `./dev ios sim stop`, and quit the window of `./dev ios run`. Only two simulators
+- Free what others wait for: `mise ios look stop`, `mise ios sim stop`, and quit the window of `mise ios run`. Only two simulators
   may run on a Mac.
 - Say what you verified and what you didn't, such as a real phone, an iPad or a Duo.
-- `./dev ios device` and `./dev ios testflight` only when asked.
+- `mise ios device` and `mise ios testflight` only when asked.
 
 ## When it fails
 
@@ -66,4 +66,4 @@ Read the log it names before you try again.
 - **On the Duo, no plain key arrives,** its screenshots lie on their side, and `simctl io screenshot` needs `--display`.
 - **Apple's speech engine and Metal aren't in the simulator.** `-MehHears <recording.wav>` in a debug build stands in for a microphone.
 - **Wait for an element,** never for `simctl launch` to return.
-- **On macOS 27,** `./dev ios uitest` needs Xcode 27.
+- **On macOS 27,** `mise ios uitest` needs Xcode 27.

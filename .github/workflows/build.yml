@@ -117,7 +117,12 @@ jobs:
         with:
           node-version-file: .node-version
       - run: scripts/bootstrap.sh --build
-      - run: scripts/tools-on-github.sh cargo-nextest
+      - name: Get what runs the tests
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/nextest.tar.gz" \
+            https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.154/cargo-nextest-0.9.154-x86_64-unknown-linux-gnu.tar.gz
+          echo "4168dffaa1d41dd9490c7027e4f59fe654d0a139cebcc96bf418d42c7c4b0e31  $RUNNER_TEMP/nextest.tar.gz" | sha256sum -c
+          tar -xzf "$RUNNER_TEMP/nextest.tar.gz" -C ~/.cargo/bin
       - run: scripts/release-check.sh
 
   mehd:
@@ -273,7 +278,6 @@ jobs:
         with:
           pattern: symbols-*
           path: symbols
-      - run: scripts/tools-on-github.sh node npm:sentry
       - name: Tell Sentry which line of code each address is
         env:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}

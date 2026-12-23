@@ -3,15 +3,15 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 
-const USAGE = `./dev trace                 the latest traces, one line each
-./dev trace <words or ID>   those with all of these words, from start to finish, with their logs
-  --slow                    the slowest last
-  --failed                  only those where something went wrong
-  --home meh-moving-01M9    only what a mehd with this in its MEH_HOME did
-  --since 10m               or 30s or 2h
-  --most 5                  how many. It's 30 lines, or 3 whole traces
-  --log                     the log, with what belongs to no trace
-  --open                    says where to see it in Sentry's own viewer
+const USAGE = `mise trace                 the latest traces, one line each
+mise trace <words or ID>   those with all of these words, from start to finish, with their logs
+  --slow                   the slowest last
+  --failed                 only those where something went wrong
+  --home meh-moving-01M9   only what a mehd with this in its MEH_HOME did
+  --since 10m              or 30s or 2h
+  --most 5                 how many. It's 30 lines, or 3 whole traces
+  --log                    the log, with what belongs to no trace
+  --open                   says where to see it in Sentry's own viewer
 
 Every build that isn't for release sends here, with messages, commands and paths. It stays on this device,
 in the memory of \`sentry local\`. Routine requests are left out unless you name them.`;
@@ -34,7 +34,7 @@ export function receive(folder = root) {
     fs.rmSync(file, { force: true });
     console.log(`not tracing: ${problem}`);
   };
-  if (spawnSync('sh', ['-c', 'command -v sentry'], { stdio: 'ignore' }).status !== 0) return without("sentry isn't installed. ./dev setup gets it");
+  if (spawnSync('sh', ['-c', 'command -v sentry'], { stdio: 'ignore' }).status !== 0) return without("sentry isn't installed. mise install gets it");
   let started = sentry('daemon', 'status').daemon;
   let problem;
   for (const port of PORTS) {
@@ -146,7 +146,7 @@ export function read(args) {
       const [, count, unit] = value().match(/^(\d+)([smh])$/) ?? [];
       if (!unit) throw new Error('--since is like 30s, 10m or 2h');
       wanted.since = count * SECONDS[unit] * 1000;
-    } else if (option.startsWith('--')) throw new Error(`don't know ${option}. ./dev trace --help says what there is`);
+    } else if (option.startsWith('--')) throw new Error(`don't know ${option}. mise trace --help says what there is`);
     else wanted.words.push(option.toLowerCase());
   }
   return wanted;
@@ -190,13 +190,13 @@ async function received(address) {
 
 async function main(args) {
   if (args[0] === '--receive') return receive();
-  if (args.includes('--help')) return console.log(USAGE);
+  if (args.some((arg) => ['--help', '-h'].includes(arg))) return console.log(USAGE);
   const wanted = read(args);
-  if (!fs.existsSync(addressOf(root))) throw new Error('nothing has been traced here yet. ./dev look, run and test start it');
+  if (!fs.existsSync(addressOf(root))) throw new Error('nothing has been traced here yet. mise run, look and test start it');
   const address = fs.readFileSync(addressOf(root), 'utf8').trim();
   if (wanted.open) return console.log(`https://local.sentry.dev/?url=${encodeURIComponent(address.replace(/\/\/[^@]*@/, '//').replace(/\/[^/]*$/, ''))}`);
   const stream = await received(address).catch((error) => {
-    throw new Error(`couldn't read the traces: ${(error.cause?.code ?? error.message).replace(/^Error: |\.$/g, '')}. If sentry local stopped, they're gone, and ./dev look, run and test start it again`);
+    throw new Error(`couldn't read the traces: ${(error.cause?.code ?? error.message).replace(/^Error: |\.$/g, '')}. If sentry local stopped, they're gone, and mise run, look and test start it again`);
   });
   const { traces, logs } = collect(parse(stream));
   if (wanted.log) {
