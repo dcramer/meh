@@ -80,8 +80,8 @@ final class NotificationTests: PhoneTests {
         if Phone.isPad { XCUIDevice.shared.orientation = .landscapeLeft }
         var phone = Phone(paired: true)
         letItNotify()
-        phone.start("background short: run every test")
-        phone.see(phone.page(saying: "The tests are running"), "that it goes on by itself")
+        phone.tap("New thread")
+        phone.send("background short: run every test")
         phone.tap("Changes and Files")
         if Phone.isPad {
             phone.tap("Expand")
