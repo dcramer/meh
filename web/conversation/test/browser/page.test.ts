@@ -727,8 +727,26 @@ test("keys the page has no use for go to the host", async () => {
   await press({ key: "Tab" });
   await press({ key: "Escape", repeat: true });
   assert.equal((await sent()).length, 4);
+  for (const left of [{ key: " ", altKey: true }, { key: "Insert", ctrlKey: true }]) await press(left);
+  assert.equal((await sent()).length, 4);
   await press({ key: "Tab", ctrlKey: true });
   assert.equal((await sent()).at(-1), "Tab");
+  await tab.run("document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))");
+  await press({ key: "ArrowLeft", altKey: true });
+  assert.equal((await sent()).at(-1), "ArrowLeft");
+});
+
+test("a key for the window goes to the host from anywhere, and only on a desktop", async () => {
+  const press = (on: string, options: object) => `document.querySelector('${on}').dispatchEvent(new KeyboardEvent("keydown", ${JSON.stringify({ bubbles: true, cancelable: true, ...options })}))`;
+  const keys = async ({ tab }: Awaited<ReturnType<typeof host.open>>) => (await calls(tab)).filter((call) => call.call === "key").map((call) => call.key);
+  const desktop = await host.open("gallery", { height: 1700 });
+  await desktop.tab.run("document.querySelector('.tile').click()");
+  for (const options of [{ key: "F11" }, { key: "F4", altKey: true }, { key: "F5" }]) await desktop.tab.run(press("body", options));
+  assert.equal(await desktop.tab.run("return document.querySelector('.viewer').open"), true);
+  assert.deepEqual(await keys(desktop), ["F11", "F4"]);
+  const phone = await host.open("finished", { width: 390, platform: "mobile" });
+  for (const options of [{ key: "ArrowLeft", altKey: true }, { key: "ArrowDown" }]) assert.equal(await phone.tab.run(`return ${press("body", options)}`), true);
+  assert.deepEqual(await keys(phone), []);
 });
 
 test("Esc closes what's open in the page, and the host hears whether something is", async () => {

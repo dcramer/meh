@@ -193,27 +193,21 @@ impl Terminal {
 
     fn key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
-        let modifiers = keystroke.modifiers;
-        let copy_paste = if cfg!(target_os = "macos") {
-            modifiers.platform
-        } else {
-            modifiers.control && modifiers.shift
-        };
-        match keystroke.key.as_str() {
-            "c" if copy_paste => {
+        match clipboard_key(keystroke) {
+            Some(ClipboardKey::Copy) => {
                 if let Some(text) = self.term.selection_to_string() {
                     #[expect(clippy::disallowed_methods, reason = "the text is still selected")]
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                 }
                 return cx.stop_propagation();
             }
-            "v" if copy_paste => {
+            Some(ClipboardKey::Paste) => {
                 if let Some(copied) = cx.read_from_clipboard() {
                     self.paste(&copied, cx);
                 }
                 return cx.stop_propagation();
             }
-            _ => {}
+            None => {}
         }
         if let Some(bytes) = encode(keystroke, *self.term.mode()) {
             cx.stop_propagation();
@@ -339,6 +333,29 @@ fn paste(text: &str, bracketed: bool) -> Vec<u8> {
         format!("\x1b[200~{}\x1b[201~", text.replace('\x1b', "")).into_bytes()
     } else {
         text.into_bytes()
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum ClipboardKey {
+    Copy,
+    Paste,
+}
+
+fn clipboard_key(keystroke: &Keystroke) -> Option<ClipboardKey> {
+    let is_mac = cfg!(target_os = "macos");
+    let held = keystroke.modifiers;
+    let with_letter = if is_mac {
+        held.platform
+    } else {
+        held.control && held.shift
+    };
+    match keystroke.key.as_str() {
+        "c" if with_letter => Some(ClipboardKey::Copy),
+        "v" if with_letter => Some(ClipboardKey::Paste),
+        "insert" if !is_mac && held == Modifiers::control() => Some(ClipboardKey::Copy),
+        "insert" if !is_mac && held == Modifiers::shift() => Some(ClipboardKey::Paste),
+        _ => None,
     }
 }
 
@@ -641,6 +658,30 @@ mod tests {
         }
         assert_eq!(sends("up", TermMode::APP_CURSOR).as_deref(), Some("\x1bOA"));
         assert_eq!(sends("cmd-k", plain), None);
+    }
+
+    #[test]
+    fn it_copies_and_pastes_as_this_system_does() {
+        let is = |key| clipboard_key(&Keystroke::parse(key).unwrap());
+        let (copies, pastes, neither) = if cfg!(target_os = "macos") {
+            (vec!["cmd-c"], vec!["cmd-v"], ["ctrl-c", "shift-insert"])
+        } else {
+            let copies = vec!["ctrl-shift-c", "ctrl-insert"];
+            (
+                copies,
+                vec!["ctrl-shift-v", "shift-insert"],
+                ["ctrl-c", "insert"],
+            )
+        };
+        for key in copies {
+            assert_eq!(is(key), Some(ClipboardKey::Copy), "{key}");
+        }
+        for key in pastes {
+            assert_eq!(is(key), Some(ClipboardKey::Paste), "{key}");
+        }
+        for key in neither {
+            assert_eq!(is(key), None, "{key}");
+        }
     }
 
     #[test]

@@ -1,8 +1,12 @@
 use crate::{
-    ActualSize, Back, CloseWindow, Complete, Confirm, Dismiss, Down, Forward, GoIn, GoOut, Jump,
-    NewThread, NextThread, NextWaiting, OpenSettings, Pick, PreviousThread, Quit, ShowKeys, Talk,
-    ToggleSidebar, ToggleTerminal, Up, ZoomIn, ZoomOut,
+    ActualSize, Back, CloseWindow, Complete, Confirm, Dismiss, Down, Forward, FullScreen, GoIn,
+    GoOut, Jump, NewThread, NextThread, NextWaiting, OpenSettings, Pick, PreviousThread, Quit,
+    ShowKeys, Talk, ToggleSidebar, ToggleTerminal, Up, ZoomIn, ZoomOut,
 };
+#[cfg(target_os = "macos")]
+use crate::{Hide, HideOthers, Minimize};
+#[cfg(not(target_os = "macos"))]
+use gpui_kit::component::input;
 use gpui_kit::*;
 
 pub struct Shortcut {
@@ -12,6 +16,7 @@ pub struct Shortcut {
 }
 
 const IS_MAC: bool = cfg!(target_os = "macos");
+const FULL_SCREEN: &str = if IS_MAC { "ctrl-cmd-f" } else { "f11" };
 const PICKS: &str = "123456789abcdefghijklmnopqrstuvwxyz";
 
 macro_rules! pressed {
@@ -29,6 +34,9 @@ macro_rules! pressed {
         concat!("ctrl-", $key)
     };
     (alone $key:literal) => {
+        $key
+    };
+    (own $key:ident) => {
         $key
     };
 }
@@ -50,8 +58,37 @@ fn more_ways_to_zoom() -> Vec<KeyBinding> {
     all
 }
 
+#[cfg(target_os = "macos")]
+fn what_the_system_has() -> Vec<KeyBinding> {
+    vec![
+        KeyBinding::new("cmd-h", Hide, None),
+        KeyBinding::new("alt-cmd-h", HideOthers, None),
+        KeyBinding::new("cmd-m", Minimize, None),
+    ]
+}
+
+#[cfg(not(target_os = "macos"))]
+fn what_the_system_has() -> Vec<KeyBinding> {
+    let mut all = vec![
+        KeyBinding::new("alt-left", Back, Some("Shell")),
+        KeyBinding::new("alt-right", Forward, Some("Shell")),
+        KeyBinding::new("alt-left", NoAction, Some("Terminal")),
+        KeyBinding::new("alt-right", NoAction, Some("Terminal")),
+        KeyBinding::new("ctrl-insert", input::Copy, Some("Root")),
+        KeyBinding::new("ctrl-insert", input::Copy, Some("Input")),
+        KeyBinding::new("shift-insert", input::Paste, Some("Input")),
+        KeyBinding::new("shift-delete", input::Cut, Some("Input")),
+        KeyBinding::new("ctrl-shift-z", input::Redo, Some("Input")),
+        KeyBinding::new("ctrl-insert", NoAction, Some("Terminal")),
+    ];
+    if cfg!(windows) {
+        all.push(KeyBinding::new("alt-f4", CloseWindow, Some("Shell")));
+    }
+    all
+}
+
 macro_rules! shortcuts {
-    ($($with:ident $key:literal => $action:expr, $name:literal;)*) => {
+    ($($with:ident $key:tt => $action:expr, $name:literal;)*) => {
         pub fn shortcuts() -> Vec<Shortcut> {
             vec![$(Shortcut {
                 name: $name,
@@ -62,6 +99,7 @@ macro_rules! shortcuts {
 
         pub fn bindings() -> Vec<KeyBinding> {
             let mut all = more_ways_to_zoom();
+            all.extend(what_the_system_has());
             $(
                 let keys = pressed!($with $key);
                 all.push(KeyBinding::new(keys, $action, Some("Shell")));
@@ -110,6 +148,7 @@ shortcuts! {
     anywhere "0" => ActualSize, "Actual size";
     main "," => OpenSettings, "Settings";
     main "/" => ShowKeys, "Keyboard shortcuts";
+    own FULL_SCREEN => FullScreen, "Full screen";
     main "w" => CloseWindow, "Close window";
     main "q" => Quit, "Quit";
 }
@@ -120,7 +159,9 @@ pub fn pressed_outside(pressed: &Keystroke) -> Option<Box<dyn Action>> {
     keymap.add_bindings(bindings());
     let shell = KeyContext::parse("Shell").ok()?;
     let (found, _) = keymap.bindings_for_input(std::slice::from_ref(pressed), &[shell]);
-    let found = found.first().filter(|_| pressed.modifiers.control);
+    let found = found
+        .first()
+        .filter(|_| pressed.modifiers.control || pressed.key == FULL_SCREEN);
     found.map(|binding| binding.action().boxed_clone())
 }
 
@@ -181,6 +222,7 @@ mod tests {
         };
         assert_eq!(runs("ctrl-k").unwrap(), Jump.name());
         assert_eq!(runs("ctrl-shift-tab").unwrap(), PreviousThread.name());
+        assert_eq!(runs("f11").unwrap(), FullScreen.name());
         for its_own in ["escape", "ctrl-c", "ctrl-alt-k", "tab", "k"] {
             assert_eq!(runs(its_own), None, "{its_own}");
         }
@@ -248,6 +290,51 @@ mod tests {
         assert_eq!(runs("ctrl-`", &terminal), ["meh::ToggleTerminal"]);
         assert_eq!(runs("ctrl-tab", &terminal), ["meh::NextThread"]);
         assert_eq!(runs("ctrl-shift-tab", &terminal), ["meh::PreviousThread"]);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_mac_app_hides_and_minimizes_from_anywhere() {
+        let places: [&[&str]; 4] = [
+            &["Root"],
+            &["Root", "Shell"],
+            &["Root", "Shell", "Input"],
+            &["Root", "Shell", "Terminal"],
+        ];
+        for inside in places {
+            assert_eq!(runs("cmd-h", inside), ["meh::Hide"], "{inside:?}");
+            assert_eq!(runs("alt-cmd-h", inside), ["meh::HideOthers"]);
+            assert_eq!(runs("cmd-m", inside), ["meh::Minimize"]);
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn older_keys_to_copy_and_go_back_work_too() {
+        let typing = ["Root", "Shell", "Input"];
+        for (key, does) in [
+            ("ctrl-insert", input::Copy.name()),
+            ("shift-insert", input::Paste.name()),
+            ("shift-delete", input::Cut.name()),
+            ("ctrl-shift-z", input::Redo.name()),
+            ("alt-left", "meh::Back"),
+            ("alt-right", "meh::Forward"),
+        ] {
+            assert_eq!(runs(key, &typing)[0], does, "{key}");
+        }
+        let terminal = ["Root", "Shell", "Terminal"];
+        for key in ["alt-left", "alt-right", "ctrl-insert", "shift-insert"] {
+            assert_eq!(runs(key, &terminal), [""; 0], "{key}");
+        }
+        assert_eq!(runs("alt-f4", &typing).len(), usize::from(cfg!(windows)));
+    }
+
+    #[test]
+    fn full_screen_works_from_anywhere() {
+        for last in ["Shell", "Input", "Terminal"] {
+            let runs = runs(FULL_SCREEN, &["Root", "Shell", last]);
+            assert_eq!(runs[0], "meh::FullScreen", "{last}");
+        }
     }
 
     #[test]

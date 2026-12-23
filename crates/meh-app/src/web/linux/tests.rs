@@ -96,8 +96,12 @@ fn a_page_fits_in_with_gpui_and_the_desktop() {
     hears(&all);
     does("mousemove 400 300 click 1");
     hears(&["the page was clicked"]);
-    does("key ctrl+b ctrl+k");
-    hears(&["the page took ctrl-b", "the page left ctrl-k"]);
+    does("key ctrl+b ctrl+k F11");
+    hears(&[
+        "the page took ctrl-b",
+        "the page left ctrl-k",
+        "the page left f11",
+    ]);
     assert!(!told().contains("the page left ctrl-b"));
 }
 

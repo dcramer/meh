@@ -717,19 +717,27 @@ let typing = false;
 document.addEventListener("keydown", ({ key }) => HELD_KEYS.test(key) || root.removeAttribute("data-pointing"), { capture: true });
 
 document.addEventListener("keydown", (event) => {
-  if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
   const { key, ctrlKey: ctrl, metaKey: meta, altKey: alt, shiftKey: shift } = event;
+  const isDesktop = host.platform === "desktop";
+  const isForWindow = isDesktop && !ctrl && !meta && !shift && (alt ? key === "F4" : key === "F11");
+  if (isForWindow) {
+    event.preventDefault();
+    return send({ call: "key", key, ctrl, meta, alt, shift });
+  }
+  if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
   if (HELD_KEYS.test(key) || event.isComposing) return;
   const plain = !ctrl && !meta && !alt;
+  if (alt && !ctrl && !meta && key === " ") return;
   if (key === "Escape" && plain && (event.repeat || dismiss())) return event.preventDefault();
   if (viewer.open) {
     if (plain && viewer.key(key)) event.preventDefault();
     return;
   }
   if (!typing) {
-    if (OWN_KEYS.test(key) && !(ctrl && key === "Tab")) return;
+    const steps = isDesktop && alt && !ctrl && !meta && !shift && /^Arrow(?:Left|Right)$/.test(key);
+    if (OWN_KEYS.test(key) && !(ctrl && key === "Tab") && !steps) return;
     if (plain && (key === " " || key === "Enter")) return;
-    if ((ctrl || meta) && !shift && !alt && /^[ac]$/i.test(key)) return;
+    if ((ctrl || meta) && !shift && !alt && /^(?:[ac]|Insert)$/i.test(key)) return;
   }
   typing = true;
   event.preventDefault();

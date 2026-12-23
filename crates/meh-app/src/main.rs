@@ -26,6 +26,7 @@ mod launching;
 mod linux;
 mod logos;
 mod look;
+mod menus;
 mod middle_click;
 mod motion;
 mod names;
@@ -88,6 +89,13 @@ actions!(
         ZoomOut,
         ActualSize,
         CloseWindow,
+        Minimize,
+        ZoomWindow,
+        FullScreen,
+        About,
+        Hide,
+        HideOthers,
+        ShowAll,
         Quit,
         Up,
         Down,
@@ -102,65 +110,6 @@ actions!(
 #[derive(Clone, PartialEq, Action)]
 #[action(namespace = meh, no_json)]
 pub struct Pick(pub char);
-
-fn menus() -> Vec<Menu> {
-    let item = |name: &'static str, action: Box<dyn Action>| MenuItem::Action {
-        name: name.into(),
-        action,
-        os_action: None,
-        checked: false,
-        disabled: false,
-    };
-    let edit = |name: &'static str, action: Box<dyn Action>, os| MenuItem::Action {
-        name: name.into(),
-        action,
-        os_action: Some(os),
-        checked: false,
-        disabled: false,
-    };
-    use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
-    vec![
-        Menu::new("meh").items([
-            item("Settings…", Box::new(OpenSettings)),
-            MenuItem::Separator,
-            item("Quit meh", Box::new(Quit)),
-        ]),
-        Menu::new("Thread").items([
-            item("New thread", Box::new(NewThread)),
-            item("Jump to anything", Box::new(Jump)),
-            item(
-                "Next thread that needs you, or is unread",
-                Box::new(NextWaiting),
-            ),
-            item("Next thread", Box::new(NextThread)),
-            item("Previous thread", Box::new(PreviousThread)),
-            MenuItem::Separator,
-            item("Close window", Box::new(CloseWindow)),
-        ]),
-        Menu::new("Edit").items([
-            edit("Undo", Box::new(Undo), OsAction::Undo),
-            edit("Redo", Box::new(Redo), OsAction::Redo),
-            MenuItem::Separator,
-            edit("Cut", Box::new(Cut), OsAction::Cut),
-            edit("Copy", Box::new(Copy), OsAction::Copy),
-            edit("Paste", Box::new(Paste), OsAction::Paste),
-            edit("Select all", Box::new(SelectAll), OsAction::SelectAll),
-        ]),
-        Menu::new("View").items([
-            item("Show or hide the sidebar", Box::new(ToggleSidebar)),
-            item("Show or hide the terminal", Box::new(ToggleTerminal)),
-            MenuItem::Separator,
-            item("Zoom in", Box::new(ZoomIn)),
-            item("Zoom out", Box::new(ZoomOut)),
-            item("Actual size", Box::new(ActualSize)),
-            MenuItem::Separator,
-            item("Back", Box::new(Back)),
-            item("Forward", Box::new(Forward)),
-            MenuItem::Separator,
-            item("Keyboard shortcuts", Box::new(ShowKeys)),
-        ]),
-    ]
-}
 
 fn parse_mock() -> Option<(hub::MockLaunch, Option<shell::At>)> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -258,8 +207,7 @@ fn start(
     let prefs = hub.read(cx).prefs.clone();
     zoom::start(zoom, prefs.zoom, cx);
     cx.set_reduce_motion(prefs.system_less_motion);
-    cx.on_action(|_: &Quit, cx| cx.quit());
-    cx.set_menus(menus());
+    menus::start(cx);
     cx.on_system_notification_response(|response, cx| {
         let tag = notifications::Tag::read(&response.tag);
         if let (Some(notifications::Tag::Door(device)), Some(action)) = (tag, &response.action_id) {

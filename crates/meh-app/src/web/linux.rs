@@ -86,6 +86,7 @@ fn keystroke(event: &EventKey) -> Option<Keystroke> {
     let typed = event.keyval();
     let key = match typed.name()?.as_str() {
         "Tab" | "ISO_Left_Tab" => "tab".to_owned(),
+        "F11" => "f11".to_owned(),
         _ => typed.to_unicode()?.to_lowercase().to_string(),
     };
     Some(Keystroke {

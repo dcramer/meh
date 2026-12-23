@@ -3,9 +3,9 @@ mod coming;
 mod place;
 
 use crate::{
-    Back, CloseWindow, Complete, Confirm, Dismiss, Down, Forward, GoIn, GoOut, Jump, NewThread,
-    NextThread, NextWaiting, OpenSettings, Pick, PreviousThread, ShowKeys, Talk as TalkAction,
-    ToggleSidebar, ToggleTerminal, Up,
+    Back, CloseWindow, Complete, Confirm, Dismiss, Down, Forward, FullScreen, GoIn, GoOut, Jump,
+    Minimize, NewThread, NextThread, NextWaiting, OpenSettings, Pick, PreviousThread, ShowKeys,
+    Talk as TalkAction, ToggleSidebar, ToggleTerminal, Up, ZoomWindow,
     activity::View,
     composer::Composer,
     door::LettingIn,
@@ -1114,10 +1114,12 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.point_top(window, cx);
-        self.taking_keys = cx.spawn_in(window, async move |shell, cx| {
-            cx.background_executor().timer(PAUSE).await;
-            let _ = shell.update(cx, |shell, cx| shell.let_go_of_page(cx));
-        });
+        if !matches!(key, "F4" | "F11") {
+            self.taking_keys = cx.spawn_in(window, async move |shell, cx| {
+                cx.background_executor().timer(PAUSE).await;
+                let _ = shell.update(cx, |shell, cx| shell.let_go_of_page(cx));
+            });
+        }
         if key == "Escape" && !modifiers.modified() {
             return self.escape("page", window, cx);
         }
@@ -1861,6 +1863,9 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(|shell, _: &ShowKeys, window, cx| shell.show_keys(window, cx)))
             .on_action(cx.listener(|_, _: &CloseWindow, window, _| window.remove_window()))
+            .on_action(cx.listener(|_, _: &Minimize, window, _| window.minimize_window()))
+            .on_action(cx.listener(|_, _: &ZoomWindow, window, _| window.zoom_window()))
+            .on_action(cx.listener(|_, _: &FullScreen, window, _| window.toggle_fullscreen()))
             .on_action(
                 cx.listener(|shell, _: &Dismiss, window, cx| shell.escape("window", window, cx)),
             )
