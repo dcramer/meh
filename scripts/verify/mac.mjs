@@ -13,7 +13,7 @@ const here = import.meta.dirname;
 const root = resolve(here, '../..');
 const HOME = '/Users/admin';
 const SECONDS_TO_FORGET_AN_APP = 5;
-const SECONDS_TO_SET_UP = 30;
+const SECONDS_TO_SET_UP = { arm64: 30, x64: 120 };
 const SECONDS_TO_SAMPLE = 3;
 const WATCHES_THE_SETUP = `while :; do date +%T; ps -Ao pid,pcpu,time,args | grep -E 'mehd|/meh |^ *[0-9]+ .*meh |oahd|meh-app' | grep -v grep; sleep 1; done`;
 const [NO_ROUTE, NO_NAME] = [REFUSED, [6]];
@@ -106,7 +106,7 @@ class Mac extends Home {
     const began = Date.now();
     guests.run(guest, `nohup /bin/bash -c ${quoted(WATCHES_THE_SETUP)} > ~/setup.log 2>&1 & echo $! > ~/setup.pid`);
     try {
-      this.screen(guest, `click:Set up this ${this.itself}`, `within:${SECONDS_TO_SET_UP}`, "wait:I'll do this later");
+      this.screen(guest, `click:Set up this ${this.itself}`, `within:${SECONDS_TO_SET_UP[this.chip]}`, "wait:I'll do this later");
     } catch (error) {
       guests.try(guest, `for one in $(pgrep -x mehd); do sample "$one" ${SECONDS_TO_SAMPLE} -mayDie; done >> ~/setup.log 2>&1`);
       throw error;
