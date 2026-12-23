@@ -68,6 +68,10 @@ final class Phone {
         app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
     }
 
+    func drawing(saying words: String) -> XCUIElement {
+        app.webViews["Shown"].staticTexts[words].firstMatch
+    }
+
     func text(saying words: String) -> XCUIElement {
         app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
     }

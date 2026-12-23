@@ -243,8 +243,7 @@ final class ThreadTests: PhoneTests {
         phone.tap("Overview")
         phone.shoot("overview")
         phone.tap("How a session is renewed")
-        let drawing = phone.app.webViews.staticTexts["Carry on, signed in"].firstMatch
-        phone.shown(drawing, "the drawing itself, not its HTML")
+        phone.shown(phone.drawing(saying: "Carry on, signed in"), "the drawing itself, not its HTML")
         phone.shoot("drawing")
         phone.back()
         phone.tap("All 21")
@@ -254,7 +253,7 @@ final class ThreadTests: PhoneTests {
         search.typeText("ended")
         phone.gone(phone.named("login-after.png"), "what doesn't match")
         phone.tap("Sessions that ended early")
-        phone.shown(phone.app.webViews.staticTexts["Signed out"].firstMatch, "the table")
+        phone.shown(phone.drawing(saying: "Signed out"), "the table")
         phone.back()
         phone.shown(phone.named("Sessions that ended early"), "what you had found")
         phone.back()

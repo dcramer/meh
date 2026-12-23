@@ -129,6 +129,7 @@ struct LivePane<Buttons: View>: View {
             live.picture.stops()
             if gateway.livePicture === live.picture { gateway.livePicture = nil }
         }
+        .background(look.ink)
         .task {
             live.picture.keys.does = does
             try? await Task.sleep(for: saysItStartsAfter)
