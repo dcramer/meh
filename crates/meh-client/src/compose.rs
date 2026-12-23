@@ -5,6 +5,7 @@ pub use bullets::{Edit, ListMarker, MarkerKind, after_newline, list_markers, new
 use crate::{
     outbox::{To, Unsent},
     provider_keys,
+    words::sentence,
 };
 use meh_link::{
     api::{
@@ -443,6 +444,31 @@ pub fn starts_in(index: &Index, project: ProjectId) -> String {
         true => CHAT.to_owned(),
         false => crate::project_name(index, project),
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refused {
+    NeedsSignIn(DeviceId),
+    Because(String),
+}
+
+pub fn refused(
+    index: &Index,
+    project: ProjectId,
+    profile: ProfileId,
+    model: &str,
+    on: &Where,
+) -> Option<Refused> {
+    let model = Some(model);
+    let why = place::pick(index, project, profile, model, on).err()?;
+    if why.may_be_later() {
+        return None;
+    }
+    let waits = place::pick_or_wait_for_a_sign_in(index, project, profile, model, on);
+    Some(match waits {
+        Ok(device) => Refused::NeedsSignIn(device),
+        Err(_) => Refused::Because(sentence(&why.words)),
+    })
 }
 
 pub fn notice(index: &Index, project: ProjectId, start: &Start) -> Option<String> {

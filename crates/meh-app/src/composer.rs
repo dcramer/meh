@@ -19,7 +19,7 @@ use meh_client::{
     agents::turning_on,
     attached,
     column::Column,
-    compose::{self, Start},
+    compose::{self, Refused, Start},
     drafts::{Attached, Of, Origin, Written},
     limits,
     outbox::is_starting,
@@ -552,14 +552,12 @@ impl Shell {
             return self.cant("Choose a device to run this on.", cx);
         };
         let index = &self.hub.read(cx).index;
-        let model = Some(&*choice.model);
-        let refused = place::pick(index, project, profile, model, &on).err();
-        if let Some(why) = refused.filter(|why| !why.may_be_later()) {
-            let waits = place::pick_or_wait_for_a_sign_in(index, project, profile, model, &on);
-            return match waits {
-                Ok(worker) => self.sign_in_on(worker, profile, window, cx),
-                Err(_) => self.cant(sentence(&why.words), cx),
-            };
+        match compose::refused(index, project, profile, &choice.model, &on) {
+            Some(Refused::NeedsSignIn(worker)) => {
+                return self.sign_in_on(worker, profile, window, cx);
+            }
+            Some(Refused::Because(why)) => return self.cant(why, cx),
+            None => {}
         }
         let Written { content, origin } = match self.written(&Of::New, &text, cx) {
             Ok(written) => written,

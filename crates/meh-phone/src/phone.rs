@@ -26,6 +26,7 @@ use meh_client::{
     attached,
     blocks::{self, Clip},
     board::{Board, Changed, Happened, Notice, Problem, Stores},
+    compose::{self, Refused},
     connectors::ToReview,
     conversation::{Around, Came, Conversation, NotShown, Own, View, Waiting, Wants},
     copies::{Copies, Limits},
@@ -74,7 +75,7 @@ use meh_link::{
     client::{self, ClientError, Paired},
     keys::{DeviceKey, replace_private},
     pairing::{Code, DeviceKind, Introduction},
-    place, reporting,
+    reporting,
     shared::{self, Where},
 };
 use meh_proto::{
@@ -1688,12 +1689,14 @@ impl Actor {
         }
         match sign_ins::goes(&self.board.index, to) {
             None => {}
-            Some(Goes::Asks { profile, device }) => {
-                let profile = profiles::listed_as(&self.board.index.state, profile);
-                self.tell(json!({"heard": "sign_in", "profile": profile, "device": device}));
-            }
+            Some(Goes::Asks { profile, device }) => self.asks_to_sign_in(profile, device),
             Some(Goes::ToItsPage(connector)) => self.opens_its_page(connector),
         }
+    }
+
+    fn asks_to_sign_in(&self, profile: ProfileId, device: Option<DeviceId>) {
+        let profile = profiles::listed_as(&self.board.index.state, profile);
+        self.tell(json!({"heard": "sign_in", "profile": profile, "device": device}));
     }
 
     fn starts_agent_sign_in(&mut self, link: &Link, asked: SignInToAgent) {
@@ -2553,14 +2556,7 @@ impl Actor {
             Wants::Panel(..) => self.is_elsewhere("Open that in meh on your computer"),
             Wants::SignIn => {
                 if let Some(listed) = self.board.index.threads.get(&thread) {
-                    self.tell(json!({
-                        "heard": "sign_in",
-                        "profile": profiles::listed_as(
-                            &self.board.index.state,
-                            listed.summary.profile,
-                        ),
-                        "device": listed.worker,
-                    }));
+                    self.asks_to_sign_in(listed.summary.profile, Some(listed.worker));
                 }
             }
             Wants::TurnOn => {
@@ -2799,9 +2795,13 @@ impl Actor {
             return self.reply(id, Err(why.into()));
         };
         let on = start.on.unwrap_or(Where::Anywhere);
-        let refused = place::pick(index, project, profile, Some(&choice.model), &on).err();
-        if let Some(why) = refused.filter(|why| !why.may_be_later()) {
-            return self.reply(id, Err(sentence(&why.words)));
+        match compose::refused(index, project, profile, &choice.model, &on) {
+            Some(Refused::NeedsSignIn(device)) => {
+                self.asks_to_sign_in(profile, Some(device));
+                return self.reply(id, Ok(Value::Null));
+            }
+            Some(Refused::Because(why)) => return self.reply(id, Err(why)),
+            None => {}
         }
         let written = self.board.drafts().written(&Of::New, text, files);
         let Written { content, origin } = match written {
@@ -3754,6 +3754,41 @@ mod tests {
             bench.ask(ask);
             assert_eq!(bench.heard()[0]["ok"], Value::Null);
         }
+    }
+
+    #[test]
+    fn a_new_thread_where_its_profile_isnt_signed_in_asks_for_that_and_keeps_your_words() {
+        let mut bench = bench();
+        let project = bench.can_start();
+        let own = bench.gateway();
+        bench.ask(json!({"ask": "compose", "project": project}));
+        bench.ask(json!({"ask": "draft", "key": "new", "text": "Fix it"}));
+        let signed_in = |bench: &mut Bench, is_there: bool| {
+            bench.actor.board.index.beneath(|index| {
+                let profile = *index.state.profiles.keys().next().expect("a profile");
+                let its = &mut index.workers.get_mut(&own).expect("atlas").agents;
+                its.profiles = is_there.then_some(profile).into_iter().collect();
+                its.own_sign_ins = Some(BTreeMap::new());
+            });
+        };
+        signed_in(&mut bench, false);
+        bench.heard();
+        let start = json!({"ask": "start", "project": project, "text": "Fix it"});
+        bench.ask(start.clone());
+        let heard = bench.heard();
+        let sheet = heard.iter().find(|said| said["heard"] == "sign_in");
+        assert_eq!(sheet.expect("the sheet")["device"], json!(own));
+        let reply = heard.last().expect("a reply");
+        assert_eq!(
+            (&reply["ok"], &reply["error"]),
+            (&json!(null), &json!(null))
+        );
+        assert_eq!(bench.typed("new"), Some("Fix it"));
+        assert!(bench.actor.board.index.threads.is_empty());
+
+        signed_in(&mut bench, true);
+        bench.ask(start);
+        assert!(bench.heard().last().expect("a reply")["ok"].is_string());
     }
 
     #[test]
