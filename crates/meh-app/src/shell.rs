@@ -996,7 +996,7 @@ impl Shell {
             .position(|thread| self.at == At::Thread(*thread));
         let next = waiting.get(here.map_or(0, |at| (at + 1) % waiting.len()));
         match next {
-            Some(thread) => self.go(At::Thread(*thread), window, cx),
+            Some(thread) => self.open_listed(Some(*thread), window, cx),
             None => self.cant(say(Moment::AllQuiet, meh_client::now_ms()), cx),
         }
     }
