@@ -6,7 +6,7 @@ use mehd::{
     home::is_because_another_runs,
     log::Log,
     moving::{self, moving_out},
-    ports,
+    open_files, ports,
     runner::{
         collector,
         server::{self, Part, RunnerArgs},
@@ -23,6 +23,7 @@ use tokio::signal::unix::{SignalKind, signal};
 const BEFORE_STARTING_AGAIN: Duration = Duration::from_secs(2);
 
 fn main() -> ExitCode {
+    open_files::lets_a_mac_open_enough();
     let begin = cli::begin(std::env::args_os().collect());
     let asked = match begin {
         Begin::Service(asked) => asked,

@@ -9,7 +9,7 @@ use mehd::{
     internet::Internet,
     runner::{everywhere::ItsRoom, starting::Starts},
 };
-use rustix::process::{Pid, Signal, kill_process};
+use rustix::process::{Pid, Resource, Rlimit, Signal, getrlimit, kill_process, setrlimit};
 use std::{
     fs,
     net::{Ipv4Addr, TcpListener, UdpSocket},
@@ -79,6 +79,19 @@ async fn nothing_in_a_running_room_holds_a_port_that_no_program_took() {
     let first = first.trim().parse::<u16>().unwrap();
     TcpListener::bind((Ipv4Addr::UNSPECIFIED, first)).unwrap();
     UdpSocket::bind((Ipv4Addr::UNSPECIFIED, first)).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mehd_can_open_more_files_than_launchd_lets_it() {
+    const OF_LAUNCHD: u64 = 256;
+    if !may_make_one().await {
+        return;
+    }
+    let limit = getrlimit(Resource::Nofile);
+    let current = Some(OF_LAUNCHD);
+    setrlimit(Resource::Nofile, Rlimit { current, ..limit }).unwrap();
+    let said = Sandboxed::new().says("ulimit -n").await;
+    assert!(said.trim().parse::<u64>().unwrap() > OF_LAUNCHD, "{said}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

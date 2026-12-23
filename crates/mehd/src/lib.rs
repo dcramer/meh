@@ -29,6 +29,7 @@ pub mod moving;
 mod names;
 mod notes;
 mod one_at_a_time;
+pub mod open_files;
 mod packs;
 mod panels;
 mod panics;

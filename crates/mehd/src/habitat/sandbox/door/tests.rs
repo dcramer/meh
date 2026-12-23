@@ -3,7 +3,10 @@ mod models;
 mod outside;
 
 use super::*;
-use crate::{harness::model_service::gets_to_its_models, processes::Environment};
+use crate::{
+    harness::model_service::gets_to_its_models, open_files::lets_a_mac_open_enough,
+    processes::Environment,
+};
 use axum::Router;
 use meh_link::{listen::encrypt, tls::GatewayCertificate};
 use meh_proto::profile::{Account, Harness};
@@ -105,6 +108,7 @@ fn with_a_subscription() -> Lodger {
 }
 
 async fn opens(lodger: Lodger, internet: Internet, kept: Kept) -> Opened {
+    lets_a_mac_open_enough();
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let kept = Arc::new(kept);
