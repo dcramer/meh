@@ -49,6 +49,7 @@ fn of(from: SkillsFrom, name: &str, skills: Vec<SourceSkill>) -> SkillSource {
         has_more: false,
         review,
         waits_since_ms: 0,
+        lacks_its_account: false,
     }
 }
 
@@ -114,6 +115,15 @@ fn one_you_just_added_or_removed_shows_so_at_once() {
     assert_eq!(sources(&index).len(), 1);
     index.state.skills.clear();
     assert!(sources(&index).is_empty());
+}
+
+#[test]
+fn a_private_repository_without_its_account_says_so_before_the_next_look() {
+    let ship = skill("ship", SkillIsNow::On, None);
+    let mut its = of(repository(), "Acme/skills", vec![ship]);
+    its.lacks_its_account = true;
+    let its = source(&index(vec![its]), &repository()).unwrap();
+    assert_eq!(its.state(), Some(format!("{NO_ACCOUNT}.")));
 }
 
 #[test]

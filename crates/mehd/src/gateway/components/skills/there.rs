@@ -391,11 +391,14 @@ mod tests {
             has_more: false,
             review: None,
             waits_since_ms: 0,
+            lacks_its_account: false,
         }];
         let found = from_sources(&index, project);
         assert_eq!(found.on, skill("acme-skills:ship"));
         let off: Vec<_> = found.off.iter().map(|its| &*its.name).collect();
         assert_eq!(off, ["acme-skills:test"]);
+        index.skill_sources[0].lacks_its_account = true;
+        assert_eq!(from_sources(&index, project), FromSources::default());
         let elsewhere = from_sources(&index, ProjectId::made_at(2));
         assert_eq!(elsewhere, FromSources::default());
     }

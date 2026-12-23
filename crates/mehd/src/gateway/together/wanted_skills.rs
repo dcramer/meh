@@ -23,6 +23,8 @@ use meh_proto::{
 const LONGEST_ADDRESS: usize = 2000;
 const ENDS_IN: &str = "/SKILL.md";
 const MOST_NAMED: usize = 20;
+const NO_ACCOUNT: &str = "it's from a private repository, and GitHub isn't signed in to an account that can \
+     read it. The person can change that in Settings";
 
 #[derive(Clone, Debug, PartialEq)]
 struct Skill {
@@ -31,6 +33,7 @@ struct Skill {
     from: SkillsFrom,
     which: String,
     is: SkillIsNow,
+    lacks_its_account: bool,
 }
 
 struct Connector {
@@ -93,13 +96,18 @@ impl There {
                 source,
             } = its;
             let known = source.into_iter().flat_map(|source| &source.skills);
-            skills.extend(known.filter(|_| !is_signed_out).map(|its| Skill {
-                name: format!("{label}:{}", its.name),
-                source: label.clone(),
-                from: from.clone(),
-                which: its.id.clone(),
-                is: its.is,
-            }));
+            skills.extend(
+                known
+                    .filter(|_| !is_signed_out || serving.is_none())
+                    .map(|its| Skill {
+                        name: format!("{label}:{}", its.name),
+                        source: label.clone(),
+                        from: from.clone(),
+                        which: its.id.clone(),
+                        is: its.is,
+                        lacks_its_account: is_signed_out,
+                    }),
+            );
             if let (SkillsFrom::Connector(whose), Some(serving)) = (from, serving) {
                 connectors.push(Connector {
                     source: label,
@@ -124,6 +132,7 @@ impl There {
             (Which::Name(name), Some(source)) => self.called(source, name),
             (Which::Name(name), None) => {
                 let its = self.skills.iter();
+                let its = its.filter(|its| !its.lacks_its_account);
                 let its = its.filter(|its| its.name.rsplit(':').next() == Some(name));
                 Found::Is(one_of(its.filter(|its| its.is == SkillIsNow::Off)))
             }
@@ -208,6 +217,7 @@ impl There {
                 from,
                 which: uri.to_owned(),
                 is: SkillIsNow::Off,
+                lacks_its_account: false,
             }),
             false => Found::Is(SkillIs::LookThere {
                 connector: connector.serving.name.clone(),
@@ -235,6 +245,10 @@ fn one_of<'a>(all: impl Iterator<Item = &'a Skill>) -> SkillIs {
 
 impl Skill {
     fn found(&self) -> Found {
+        if self.lacks_its_account {
+            let why = NO_ACCOUNT.to_owned();
+            return Found::Is(SkillIs::OutOfReach { why });
+        }
         let name = self.name.clone();
         match self.is {
             SkillIsNow::On => Found::Is(SkillIs::On),

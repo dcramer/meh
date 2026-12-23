@@ -18,6 +18,7 @@ use meh_link::{
 use std::collections::{BTreeMap, BTreeSet};
 
 const MOST_NAMED: usize = 20;
+const NO_ACCOUNT: &str = "GitHub isn't signed in to an account that can read it";
 const CANT_BE_USED: &str = "Can't be used, since its connector doesn't say what's in it";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -202,7 +203,9 @@ fn shown(index: &Index, is: SkillSource) -> Option<Source> {
                     && look.last_ms.is_none()
                     && look.trouble.is_none(),
                 is_checking: look.since_ms.is_some() && look.is_asked,
-                trouble: look.trouble,
+                trouble: look
+                    .trouble
+                    .or_else(|| is.lacks_its_account.then(|| NO_ACCOUNT.to_owned())),
                 checked_ms: look.last_ms,
                 is,
             })
@@ -245,6 +248,7 @@ fn just_added(index: &Index) -> impl Iterator<Item = SkillSource> {
         has_more: false,
         review: None,
         waits_since_ms: 0,
+        lacks_its_account: false,
     })
 }
 

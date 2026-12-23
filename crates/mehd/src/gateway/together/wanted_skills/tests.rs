@@ -59,6 +59,7 @@ impl Home {
             has_more: false,
             review: None,
             waits_since_ms: 0,
+            lacks_its_account: false,
         });
     }
 
@@ -238,6 +239,27 @@ fn a_program_on_a_device_is_asked_there_first() {
     };
     let from = SkillsFrom::Connector(whose);
     assert_eq!((&*its.name, its.from), ("notes:elsewhere", from));
+}
+
+#[test]
+fn a_private_repository_without_its_account_says_so_whatever_is_on() {
+    let mut home = Home::new();
+    let its = [
+        ("ship", "ship", SkillIsNow::On),
+        ("test", "test", SkillIsNow::Off),
+    ];
+    home.has_repository("acme/skills", None, &[]);
+    home.index.skill_sources.clear();
+    let from = SkillsFrom::Repository("acme/skills".into());
+    home.has_skills(from, its.into_iter());
+    assert_eq!(home.finds("acme-skills:ship"), Found::Is(SkillIs::On));
+    home.index.skill_sources[0].lacks_its_account = true;
+    let why = NO_ACCOUNT.to_owned();
+    let out_of_reach = Found::Is(SkillIs::OutOfReach { why });
+    for asked in ["acme-skills:ship", "acme/skills:test"] {
+        assert_eq!(home.finds(asked), out_of_reach, "{asked}");
+    }
+    assert_eq!(home.finds("test"), NOT_THERE);
 }
 
 #[test]

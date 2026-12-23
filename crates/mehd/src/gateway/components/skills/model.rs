@@ -111,6 +111,13 @@ impl Source {
         is_plain && self.entries.is_empty() && self.listed.as_ref().is_none_or(lists_nothing)
     }
 
+    pub fn lacks_its_account(&self, github: &GitHub) -> bool {
+        self.at.as_ref().is_some_and(|at| {
+            let was_read_with_it = self.listed.is_some() || !at.is_private;
+            !was_read_with_it || at.mark(github).as_ref() != Some(&self.mark)
+        })
+    }
+
     pub fn is_on(&self, id: &str) -> bool {
         self.given(id).is_some()
     }

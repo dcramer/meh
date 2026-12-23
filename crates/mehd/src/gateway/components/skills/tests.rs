@@ -407,9 +407,9 @@ async fn a_private_repositorys_skills_wait_for_the_account_that_can_read_it() {
     let home = Home::new().await;
     home.repository.0.lock().unwrap().is_private = true;
     let gateway = home.gateway();
-    let signs_in = |who: &str| {
+    let signs = |who: Option<&str>| {
         let github = GitHub {
-            who: Some(who.into()),
+            who: who.map(str::to_owned),
             ..gateway.index().github
         };
         gateway.with(|core| {
@@ -419,20 +419,39 @@ async fn a_private_repositorys_skills_wait_for_the_account_that_can_read_it() {
     };
     let worker = Worker::joins(gateway, 2).id;
     home.push('1', &[("ship", "1")]);
-    signs_in("dana");
+    signs(Some("dana"));
     home.looks().await.unwrap();
     home.turns_on("ship").await;
     assert_eq!(given(gateway, worker), ["ship"]);
     let is_open = |is_open: bool| home.repository.0.lock().unwrap().is_gone = !is_open;
     is_open(false);
-    signs_in("sam");
+    signs(Some("sam"));
     let looked = looking::look(gateway.clone(), home.from.to_string()).await;
     assert!(looked.is_err());
     home.comes_on(gateway).await;
     assert_eq!(given(gateway, worker), NOBODY, "dana's copy proves nothing");
+    assert!(home.shown().lacks_its_account);
+    home.sets(Some(false), None).await;
+    assert!(home.shown().lacks_its_account, "sam still hasn't read it");
     is_open(true);
     home.looks().await.unwrap();
     assert_eq!(given(gateway, worker), ["ship"], "it reads the same files");
+    assert!(!home.shown().lacks_its_account);
+
+    let archives = home.archives();
+    signs(None);
+    assert_eq!(given(gateway, worker), NOBODY);
+    assert!(home.shown().lacks_its_account);
+    signs(Some("sam"));
+    assert_eq!(given(gateway, worker), ["ship"]);
+    assert!(!home.shown().lacks_its_account);
+    assert_eq!(home.is("ship"), (SkillIsNow::On, None));
+    let again = home.bench.opened_again();
+    assert!(
+        home.shown_on(&again).lacks_its_account,
+        "it isn't signed in"
+    );
+    assert_eq!(home.archives(), archives, "nothing was forgotten");
 }
 
 #[tokio::test]

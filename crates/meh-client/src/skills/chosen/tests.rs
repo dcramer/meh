@@ -26,6 +26,7 @@ fn index(takes_all: bool, skills: Vec<SourceSkill>) -> Index {
         has_more: false,
         review: None,
         waits_since_ms: 0,
+        lacks_its_account: false,
     };
     Index {
         skill_sources: vec![source],

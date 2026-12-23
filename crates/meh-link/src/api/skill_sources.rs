@@ -22,6 +22,8 @@ pub struct SkillSource {
     pub review: Option<ToReview>,
     #[serde(default)]
     pub waits_since_ms: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lacks_its_account: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

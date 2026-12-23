@@ -117,7 +117,7 @@ fn settle(step: &mut Step, change: impl FnOnce(&mut Sources)) -> Result<()> {
         let now = all.clone();
         step.change(move |state: &mut State| state.sources = now);
     }
-    let shown = shown(step.settings(), &all);
+    let shown = shown(step.settings(), &step.index().github, &all);
     if step.index().skill_sources != shown {
         step.show(News::SkillSources { sources: shown });
     }
@@ -128,7 +128,7 @@ fn change_one(all: &mut Sources, from: &SkillsFrom, change: impl FnOnce(&mut Sou
     change(Arc::make_mut(all.entry(from.clone()).or_default()));
 }
 
-fn shown(settings: &shared::State, all: &Sources) -> Vec<SkillSource> {
+fn shown(settings: &shared::State, github: &GitHub, all: &Sources) -> Vec<SkillSource> {
     let mut wanted: BTreeMap<_, shown::WantedSince> = BTreeMap::new();
     for (from, id, asked) in settings.wanted_skills() {
         let its = wanted.entry(from).or_default();
@@ -138,7 +138,10 @@ fn shown(settings: &shared::State, all: &Sources) -> Vec<SkillSource> {
     let each = all.iter().filter_map(|(from, source)| {
         let name = name(settings, from, source)?;
         let wanted = wanted.get(from).unwrap_or(&none);
-        Some(source.shown(from.clone(), name, wanted))
+        Some(SkillSource {
+            lacks_its_account: source.lacks_its_account(github),
+            ..source.shown(from.clone(), name, wanted)
+        })
     });
     shown::in_order(each.collect())
 }
@@ -160,8 +163,11 @@ pub fn fit(step: &mut Step) -> Result<()> {
 }
 
 pub fn show(view: &mut View) {
-    let sources = shown(&view.index().state, &view.mine::<State>().sources);
-    view.show(News::SkillSources { sources });
+    let index = view.index();
+    let sources = shown(&index.state, &index.github, &view.mine::<State>().sources);
+    if index.skill_sources != sources {
+        view.show(News::SkillSources { sources });
+    }
     follow(view);
 }
 
@@ -172,7 +178,7 @@ pub fn follow(view: &mut View) {
 }
 
 pub fn github_changed(view: &mut View) {
-    follow(view);
+    show(view);
     looking::all_of_github_again(view);
 }
 

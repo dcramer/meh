@@ -730,6 +730,7 @@ fn a_source_of_skills_is_listed_while_it_needs_a_review() {
                 count: 1,
             }),
             waits_since_ms,
+            lacks_its_account: false,
         };
         let sources = vec![source];
         home.shows(News::SkillSources { sources })
@@ -786,6 +787,7 @@ fn a_skill_an_agent_wants_is_listed_until_somebody_answers_and_never_again() {
                 count: 1,
             }),
             waits_since_ms: 0,
+            lacks_its_account: false,
         };
         let sources = vec![source];
         home.shows(News::SkillSources { sources })

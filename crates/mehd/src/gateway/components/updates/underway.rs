@@ -435,6 +435,7 @@ mod tests {
                 has_more: false,
                 review: None,
                 waits_since_ms: 0,
+                lacks_its_account: false,
             }];
         }
 

@@ -69,6 +69,7 @@ impl Source {
             takes_all: self.takes_all,
             waits_since_ms: self.waits_since_ms,
             has_more: self.listed.as_ref().is_some_and(|its| its.has_more),
+            lacks_its_account: false,
             skills,
         }
     }

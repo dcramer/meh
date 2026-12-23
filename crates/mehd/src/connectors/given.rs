@@ -62,11 +62,12 @@ pub fn sources_there(index: &Index, project: ProjectId) -> Vec<SourceThere<'_>> 
     let labels = index.state.skill_sources();
     let repositories = index.state.skills_for(project).map(|repository| {
         let from = SkillsFrom::Repository(repository.to_owned());
+        let source = index.skill_source(&from);
         SourceThere {
             label: labels[repository].clone(),
-            source: index.skill_source(&from),
+            source,
             serving: None,
-            is_signed_out: false,
+            is_signed_out: source.is_some_and(|its| its.lacks_its_account),
             from,
         }
     });
