@@ -1427,28 +1427,16 @@ async fn a_pinned_thread_stays_while_its_finished_subthreads_go() {
     let at_once = Archiving {
         merged_after_ms: Some(0),
         closed_after_ms: Some(0),
-        empty_after_ms: Some(0),
-        ..Archiving::default()
+        unused_after_ms: Some(0),
     };
     let archived = || all.map(|id| remote.desk.worker().summary(id).unwrap().archived);
-    let work = remote
-        .desk
-        .worker()
-        .habitat(below_pinned)
-        .unwrap()
-        .runs_in();
-    let work = work.join("work");
-    std::fs::write(&work, "w").unwrap();
     remote.desk.archive_finished(&at_once).await.unwrap();
-    assert_eq!(archived(), [None; 4], "it has work and no pull request");
-    std::fs::remove_file(work).unwrap();
-    remote.desk.archive_finished(&at_once).await.unwrap();
-    assert_eq!(archived(), [None, Some(Archived::Empty), None, None]);
+    assert_eq!(archived(), [None, Some(Archived::Unused), None, None]);
 
     pin(false).await;
     remote.desk.archive_finished(&at_once).await.unwrap();
-    let empty = Some(Archived::Empty);
-    assert_eq!(archived(), [empty, empty, None, None]);
+    let unused = Some(Archived::Unused);
+    assert_eq!(archived(), [unused, unused, None, None]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

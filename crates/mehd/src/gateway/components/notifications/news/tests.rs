@@ -261,13 +261,13 @@ fn what_you_archived_is_read_and_what_went_along_by_itself_isnt() {
 }
 
 #[test]
-fn a_thread_that_went_with_nothing_in_it_isnt_news() {
+fn a_thread_that_went_unused_isnt_news() {
     let mut bench = Bench::new();
     bench.at(MINUTE).turn(TurnEnd::Finished).hears(read());
     bench
-        .at(25 * 60 * MINUTE)
-        .hears(EventKind::archived(Archived::Empty));
-    assert!(bench.row.is_none(), "you read it a day ago");
+        .at(30 * 24 * 60 * MINUTE)
+        .hears(EventKind::archived(Archived::Unused));
+    assert!(bench.row.is_none(), "you read it a month ago");
 }
 
 #[test]

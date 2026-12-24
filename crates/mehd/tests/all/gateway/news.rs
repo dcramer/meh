@@ -362,8 +362,7 @@ async fn a_thread_stays_until_a_subthread_on_another_device_is_known_to_be_over(
     let at_once = Archiving {
         merged_after_ms: Some(0),
         closed_after_ms: Some(0),
-        empty_after_ms: Some(0),
-        ..Archiving::default()
+        unused_after_ms: Some(0),
     };
     let there = apart.there.clone();
     let tidied = async || {
@@ -383,7 +382,7 @@ async fn a_thread_stays_until_a_subthread_on_another_device_is_known_to_be_over(
 
     apart.links().await;
     let archived = meh_testing::until(tidied, Option::is_some).await;
-    assert_eq!(archived, Some(Archived::Empty));
+    assert_eq!(archived, Some(Archived::Unused));
 }
 
 #[tokio::test(flavor = "multi_thread")]

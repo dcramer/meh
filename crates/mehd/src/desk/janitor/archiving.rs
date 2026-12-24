@@ -31,8 +31,10 @@ fn due(summary: &Summary, kept_ms: u64, rules: &Archiving, now_ms: u64) -> Optio
         Some(PrState::Closed) => waited(rules.closed_after_ms).then_some(Archived::Closed),
         Some(PrState::Open | PrState::Draft) => None,
         None if summary.unread.is_some() => None,
-        None if rules.unused_after_ms.is_some_and(is_unused) => Some(Archived::Unused),
-        None => waited(rules.empty_after_ms).then_some(Archived::Empty),
+        None => rules
+            .unused_after_ms
+            .is_some_and(is_unused)
+            .then_some(Archived::Unused),
     }
 }
 
@@ -112,11 +114,7 @@ impl Desk {
             return Ok(None);
         };
         let why = due(&summary, kept_ms, times, now_ms());
-        let is_kept = match why {
-            Some(Archived::Empty) => !self.nothing_to_keep(thread).await.unwrap_or(false),
-            _ => why.is_none(),
-        };
-        if is_kept || self.has_a_busy_family(thread)? {
+        if why.is_none() || self.has_a_busy_family(thread)? {
             return Ok(None);
         }
         Ok(why)
@@ -249,7 +247,6 @@ pub mod tests {
         assert_eq!(at(Some(PrState::Merged), HOUR), Some(Archived::Merged));
         assert_eq!(at(Some(PrState::Closed), 71 * HOUR), None);
         assert_eq!(at(Some(PrState::Closed), 72 * HOUR), Some(Archived::Closed));
-        assert_eq!(at(None, 24 * HOUR), Some(Archived::Empty));
         assert_eq!(at(Some(PrState::Open), 1000 * HOUR), None);
         let off = Archiving {
             merged_after_ms: None,
@@ -266,7 +263,8 @@ pub mod tests {
         let month = 30 * 24 * HOUR;
         let at = |thread: &Summary, kept_ms, now| {
             let why = due(thread, kept_ms, &Archiving::default(), now);
-            why == Some(Archived::Unused)
+            assert!(matches!(why, None | Some(Archived::Unused)));
+            why.is_some()
         };
         let mut old = thread(None);
         assert!(!at(&old, 0, month - 1) && at(&old, 0, month));
@@ -460,7 +458,6 @@ pub mod tests {
         let at_once = Archiving {
             merged_after_ms: Some(0),
             closed_after_ms: Some(0),
-            empty_after_ms: Some(0),
             unused_after_ms: Some(0),
         };
         desk.worker().stop_turn(thread).await.unwrap();
