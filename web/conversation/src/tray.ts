@@ -171,7 +171,7 @@ export class Tray {
       .map((node) => [...this.#rows.values()].find((row) => row.el === node))
       .filter((row): row is TrayRow => row !== undefined && !row.el.hidden);
     const isEmpty = visible.length === 0;
-    if (!this.el.firstChild) this.el.append(this.#reason.el, ...(this.#isOneLine ? [this.#sheet.line, this.#sheet.away, this.#sheet.el] : [this.#list]));
+    if (!this.el.firstChild) this.el.append(this.#reason.el, el("div", { class: "tray-card" }, ...(this.#isOneLine ? [this.#sheet.line, this.#sheet.away, this.#sheet.el] : [this.#list])));
     if (isEmpty) this.#sheet.close();
     else this.#sheet.show(summaryOf(visible));
     if (this.#isOneLine && visible.some((row) => row.isEditing)) this.#sheet.open();

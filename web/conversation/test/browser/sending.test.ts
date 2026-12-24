@@ -152,10 +152,10 @@ const offline = { name: "maximus", why: "offline", since_ms: null };
 test("above the queue it says why nothing goes out, and says it once", async () => {
   const { tab, scene } = await host.open("finished");
   await absent(tab, scene.thread, offline);
-  assert.match(await seen(tab, ".tray"), /^maximus is offline\s+What you send goes out when it's back\.$/);
+  assert.match(await seen(tab, ".tray"), /^maximus is offline\.\s+What you send goes out when it's back\.$/);
   assert.deepEqual((await calls(tab)).filter(({ call }) => call === "queues"), [], "there's no queue");
   await send(tab, message("a", "Go ahead", { busy: false, waits_for: "maximus" }));
-  assert.match(await seen(tab, ".tray"), /^maximus is offline\s+This goes out when it's back\. You can close the app\.\s+Go ahead$/);
+  assert.match(await seen(tab, ".tray"), /^maximus is offline\.\s+This goes out when it's back\. You can close the app\.\s+Go ahead$/);
   assert.equal(await seen(tab, ".sending"), "", "it isn't in the conversation");
   await absent(tab, scene.thread, null);
   await send(tab);
@@ -169,7 +169,7 @@ test("a message only this device has says so while the gateway is away", async (
   await absent(tab, scene.thread, away);
   assert.equal(await seen(tab, ".tray"), "", "nothing waits for it");
   await send(tab, message("a", "Go ahead", { busy: false, waits_for: "atlas", is_only_here: true }));
-  assert.match(await seen(tab, ".tray"), /^Can't reach atlas\s+Your message is only on this device until you're connected\./);
+  assert.match(await seen(tab, ".tray"), /^Can't reach atlas\.\s+Your message is only on this device until you're connected\./);
 });
 
 test("a message its device doesn't answer for moves to the queue, and back once it does", async () => {
@@ -178,7 +178,7 @@ test("a message its device doesn't answer for moves to the queue, and back once 
   assert.match(await seen(tab, ".sending"), /Go ahead/);
   assert.equal(await seen(tab, ".tray"), "");
   await tab.run("passes(5000)");
-  assert.match(await seen(tab, ".tray"), /^maximus isn't answering\s+Still trying\. Your message is saved\.\s+Go ahead$/);
+  assert.match(await seen(tab, ".tray"), /^maximus isn't answering\.\s+Still trying\. Your message is saved\.\s+Go ahead$/);
   assert.equal(await seen(tab, ".sending"), "");
   await send(tab);
   assert.equal(await seen(tab, ".tray"), "");
@@ -190,7 +190,7 @@ test("what's behind a message its device doesn't answer for moves along, in orde
   const content = [{ type: "image", mime: "image/svg+xml", data: { blob: "blob-screen-1", bytes: 1 } }];
   await send(tab, message("a", "Go ahead", { handed_to: "maximus" }), message("b", "", { content }), message("c", "Then stop"));
   await tab.run("passes(5000)");
-  assert.match(await seen(tab, ".tray"), /isn't answering[^]*Go ahead[^]*1 image[^]*Then stop$/);
+  assert.match(await seen(tab, ".tray"), /isn't answering\.[^]*Go ahead[^]*1 image[^]*Then stop$/);
   assert.equal(await seen(tab, ".sending"), "");
   assert.deepEqual(tab.errors, []);
 });
@@ -199,7 +199,7 @@ test("a message that waits for another device still says so", async () => {
   const { tab, scene } = await host.open("finished");
   await absent(tab, scene.thread, offline);
   await send(tab, message("a", "Go ahead", { busy: false, waits_for: "borealis" }));
-  assert.match(await seen(tab, ".tray"), /^maximus is offline\s+What you send goes out when it's back\.\s+Go ahead\s+Waiting for borealis$/);
+  assert.match(await seen(tab, ".tray"), /^maximus is offline\.\s+What you send goes out when it's back\.\s+Go ahead\s+Waiting for borealis$/);
 });
 
 test("one with a picture may take longer than that", async () => {
@@ -217,5 +217,5 @@ test("on a phone the line stands alone until something waits", async () => {
   assert.equal(await summary(), false);
   await send(tab, message("a", "Go ahead", { busy: false, waits_for: "maximus" }));
   assert.equal(await summary(), true);
-  assert.match(await seen(tab, ".tray"), /^maximus is offline\s+This goes out when it's back\. You can close the app\.\s+1 queued/);
+  assert.match(await seen(tab, ".tray"), /^maximus is offline\.\s+This goes out when it's back\. You can close the app\.\s+1 queued/);
 });

@@ -4,11 +4,11 @@ import type { Reason } from "../words.ts";
 export class ReasonLine {
   readonly el: HTMLElement;
   #mark = el("span", { class: "mark" });
-  #what = el("p");
-  #next = el("p");
+  #what = el("span");
+  #next = document.createTextNode("");
 
   constructor() {
-    this.el = el("div", { class: "tray-reason", hidden: true }, this.#mark, el("div", {}, this.#what, this.#next));
+    this.el = el("div", { class: "tray-reason", hidden: true }, this.#mark, el("p", {}, this.#what, " ", this.#next));
     this.el.setAttribute("aria-live", "polite");
   }
 
@@ -16,7 +16,8 @@ export class ReasonLine {
     this.el.hidden = reason === null;
     if (!reason) return;
     setIcon(this.#mark, reason.isTrying ? "running" : "unplug");
-    if (this.#what.textContent !== reason.what) this.#what.textContent = reason.what;
-    if (this.#next.textContent !== reason.next) this.#next.textContent = reason.next;
+    const what = `${reason.what}.`;
+    if (this.#what.textContent !== what) this.#what.textContent = what;
+    if (this.#next.data !== reason.next) this.#next.data = reason.next;
   }
 }
