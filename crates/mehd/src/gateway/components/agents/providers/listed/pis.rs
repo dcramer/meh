@@ -1,4 +1,4 @@
-use super::{FOR_A_CONVERSATION, LONGEST_NAME, MOST, is_a_picture, is_usable, micros, words};
+use super::{FOR_A_CONVERSATION, LONGEST_NAME, each_once, is_a_picture, is_usable, micros, words};
 use meh_link::api::provider_keys::{ListedModel, Price};
 use meh_proto::extension::{Api, Provider};
 use serde::Deserialize;
@@ -13,6 +13,7 @@ const TRAINS: &str = "(trains on data)";
 #[serde(rename_all = "camelCase")]
 struct Said {
     id: String,
+    #[serde(default)]
     name: String,
     #[serde(rename = "type", default)]
     kind: Option<String>,
@@ -54,10 +55,8 @@ pub(super) fn read(provider: &Provider, all: &[Value]) -> Vec<ListedModel> {
         return vec![];
     }
     let all = all.iter().filter_map(|its| Said::deserialize(its).ok());
-    all.filter(Said::is_for_a_conversation)
-        .map(Said::for_an_agent)
-        .take(MOST)
-        .collect()
+    let all = all.filter(Said::is_for_a_conversation);
+    each_once(all.map(Said::for_an_agent))
 }
 
 impl Said {

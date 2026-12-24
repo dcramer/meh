@@ -2,6 +2,7 @@ use super::{
     SINCE_AGENTS, SINCE_PI_MESSAGES,
     account::{host_of, is_plain},
 };
+use crate::quota::window_minutes;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -198,9 +199,12 @@ impl TryFrom<SaidLimits> for Limits {
             used,
             resets,
         } = said;
-        let is_named = |name: &String| (1..=LONGEST_WINDOW).contains(&name.len()) && is_plain(name);
+        let is_named = |name: &String| {
+            let is_a_time = window_minutes(name).is_some_and(|minutes| minutes > 0);
+            is_a_time && name.len() <= LONGEST_WINDOW && is_plain(name)
+        };
         if !(1..=MOST_WINDOWS).contains(&windows.len()) || !windows.keys().all(is_named) {
-            return Err("provider: limits needs 1 to 4 windows, such as week".to_owned());
+            return Err("provider: limits needs 1 to 4 windows, such as 5-hour or week".to_owned());
         }
         if !windows
             .values()
@@ -513,6 +517,8 @@ mod tests {
             ("/session_header", json!("X-Session")),
             ("/limits/windows", json!({})),
             ("/limits/windows", json!({"week": "usage"})),
+            ("/limits/windows", json!({"5h": "/usage"})),
+            ("/limits/windows", json!({"0-day": "/usage"})),
             ("/limits/url", json!("http://plan.acme.dev/left")),
             ("/limits/used", json!("percent")),
         ] {

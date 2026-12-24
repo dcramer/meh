@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 
 const FRESH_MS: u64 = 60 * 1000;
 const CENTS: f64 = 100.0;
+const LESS_THAN_IT_SAYS: f64 = 1e-8;
 
 type Said = std::result::Result<Option<CreditLeft>, String>;
 
@@ -55,13 +56,13 @@ pub(super) async fn learn(gateway: Gateway, key: KeyId, asking: Asking) -> Resul
         let (mut view, now) = (core.view(), now_ms());
         let is = view.secrets().get(&SecretId::Provider { key });
         if is.is_none_or(|is| is.reveal() != asking.secret) {
-            return;
+            return Err(refused("that key was just replaced or removed. Try again"));
         }
         let its = &mut view.mine_mut::<Agents>().credits;
         its.retain(|_, (as_of_ms, _)| now.abs_diff(*as_of_ms) < FRESH_MS);
         its.insert(key, (now, said));
-    });
-    Ok(())
+        Ok(())
+    })
 }
 
 async fn left(asking: &Asking) -> Result<Option<CreditLeft>> {
@@ -83,7 +84,7 @@ async fn left(asking: &Asking) -> Result<Option<CreditLeft>> {
 
 fn in_cents(said: &Value) -> Option<CreditLeft> {
     let usd = said.as_f64().or_else(|| said.as_str()?.parse().ok())?;
-    let cents = (usd * CENTS).floor();
+    let cents = (usd * CENTS + LESS_THAN_IT_SAYS).floor();
     let is_sane = cents.is_finite() && cents.abs() < 1e15;
     is_sane.then_some(CreditLeft {
         usd_cents: cents as i64,
@@ -103,5 +104,9 @@ mod tests {
         assert_eq!(cents(json!(-0.5)), Some(-50));
         assert_eq!(cents(json!(null)), None);
         assert_eq!(cents(json!("lots")), None);
+        for whole in 0..=100_000 {
+            let usd = format!("{}.{:02}", whole / 100, whole % 100);
+            assert_eq!(cents(json!(usd)), Some(whole), "{usd}");
+        }
     }
 }

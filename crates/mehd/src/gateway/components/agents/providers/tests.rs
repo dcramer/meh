@@ -11,18 +11,22 @@ use axum::{
     http::StatusCode as Status,
     response::{IntoResponse as _, Response},
 };
+use meh_harness::odd;
 use meh_link::api::{
     Listed, What,
     profiles::{AddProfile, ProfileSource, RemoveProfile},
     provider_keys::{CreditLeft, GetKeysCredit, Price, TurnKeysAgent, TurnKeysModels},
 };
 use meh_proto::{
-    extension::{API, Api, SINCE_PI_MESSAGES},
+    extension::{API, Api, SINCE_PI_MESSAGES, ours_in},
     id::{DeviceId, ProjectId, ThreadId},
 };
 use meh_testing::{soon, until};
 use serde_json::json;
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::BTreeSet,
+    sync::{Arc, Mutex},
+};
 use tokio::sync::oneshot;
 
 const PROVIDER: &str = "openrouter";
@@ -523,9 +527,8 @@ async fn whats_left_on_a_replaced_key_is_never_shown_for_the_new_one() {
     let gateway = office.bench.gateway.clone();
     let old = gateway.with(|core| asking(&core.view(), key)).unwrap();
     office.adds(id, "sk-or-new-9c1d").await.unwrap();
-    soon(credit::learn(gateway.clone(), key, old))
-        .await
-        .unwrap();
+    let learned = soon(credit::learn(gateway.clone(), key, old)).await;
+    assert!(learned.unwrap_err().to_string().contains("just replaced"));
     let knows = gateway.with(|core| core.view().mine::<Agents>().credits.contains_key(&key));
     assert!(!knows);
 }
@@ -874,4 +877,55 @@ async fn a_provider_cant_fill_the_gateway_with_long_words() {
     let read = super::listed::read(&provider, &answer, 0);
     assert_eq!(read.len(), 1);
     assert!(serde_json::to_string(&read).unwrap().len() < 2000);
+}
+
+#[test]
+fn whatever_a_provider_lists_each_model_is_there_once_and_has_a_name() {
+    let one = |id: &str| {
+        listed(
+            id,
+            "Acme: One",
+            json!({"pricing": {"prompt": "0.000003", "completion": 1e-5}}),
+        )
+    };
+    let pis = |id: &str| {
+        json!({"id": id, "name": "One", "reasoning": true, "cost": {"input": 3, "output": 15},
+            "thinkingLevelMap": {"off": null, "max": "max"}, "input": ["text", "image"]})
+    };
+    let mut seen = 0;
+    for seed in odd::SEEDS {
+        let mut dice = odd::dice(seed);
+        let (of, mut answer) = match seed % 3 {
+            0 => (
+                "pi",
+                json!({"models": [pis("one"), pis("two"), pis("one")]}),
+            ),
+            1 => (
+                PROVIDER,
+                json!({"data": [one("acme/one"), one("acme/two"), one("acme/one")]}),
+            ),
+            _ => (
+                "vercel",
+                json!({"data": [
+                    {"id": "acme/one", "name": "", "type": "language"}, {"id": "acme/one"}, {"id": "two"},
+                ]}),
+            ),
+        };
+        for _ in 0..seed % 5 {
+            odd::spoil(&mut answer, &mut dice);
+        }
+        let provider = ours_in(meh_bundle::manifest(of)).unwrap().provider.unwrap();
+        let read = super::listed::read(&provider, &answer, 0);
+        let ids: BTreeSet<_> = read.iter().map(|its| &its.id).collect();
+        assert_eq!(ids.len(), read.len(), "seed {seed}");
+        for its in &read {
+            assert!(
+                !its.name.trim().is_empty() && !its.apis.is_empty(),
+                "seed {seed}: {its:?}"
+            );
+            odd::comes_through(its);
+        }
+        seen += read.len();
+    }
+    assert!(seen > 1000, "only {seen} were read");
 }

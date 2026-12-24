@@ -166,10 +166,23 @@ pub(super) fn read(provider: &Provider, answer: &Value, now_ms: u64) -> Vec<List
     let all = answer.get("data").and_then(Value::as_array);
     let all = all.into_iter().flatten();
     let all = all.filter_map(|its| Said::deserialize(its).ok());
-    all.filter(|its| its.is_for_a_conversation(now_ms))
-        .filter_map(|its| its.for_an_agent(provider))
-        .take(MOST)
-        .collect()
+    let all = all
+        .filter(|its| its.is_for_a_conversation(now_ms))
+        .filter_map(|its| its.for_an_agent(provider));
+    each_once(all)
+}
+
+fn each_once(all: impl Iterator<Item = ListedModel>) -> Vec<ListedModel> {
+    let mut known = BTreeSet::new();
+    let all = all.filter(|its| known.insert(its.id.clone()));
+    let named = all.map(|its| match its.name.is_empty() {
+        true => ListedModel {
+            name: words(&its.id, LONGEST_NAME),
+            ..its
+        },
+        false => its,
+    });
+    named.take(MOST).collect()
 }
 
 impl Pricing {
