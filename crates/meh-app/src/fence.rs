@@ -95,6 +95,7 @@ fn browser_args(port: u16) -> String {
         "--webrtc-ip-handling-policy=disable_non_proxied_udp",
         "--host-resolver-rules=\"MAP * ~NOTFOUND , EXCLUDE 127.0.0.1\"",
         &format!("--proxy-server=http://127.0.0.1:{port}"),
+        "--proxy-bypass-list=<-loopback>",
     ]
     .join(" ")
 }
@@ -151,6 +152,7 @@ mod tests {
     fn the_browser_has_no_way_around_it() {
         let args = browser_args(7000);
         assert!(args.contains("--proxy-server=http://127.0.0.1:7000"));
+        assert!(args.contains("--proxy-bypass-list=<-loopback>"));
         assert!(args.contains("disable_non_proxied_udp"));
         assert!(args.contains("MAP * ~NOTFOUND"));
     }
