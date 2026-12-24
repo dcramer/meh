@@ -160,6 +160,26 @@ fn while_it_moves_only_workers_links_and_the_gateway_before_get_in() {
 }
 
 #[test]
+fn an_app_it_doesnt_know_tries_again_until_a_move_is_settled() {
+    let (settings, mut access) = a_gateway();
+    let signs_in = |access: &mut Access| {
+        let says = SignIn {
+            device: DeviceId::made_at(9),
+            challenge: access.challenge(),
+            signature: Bytes(vec![0; 64]),
+            receipt: None,
+        };
+        access.is_who_it_says(&settings.0, &says).unwrap_err()
+    };
+    for moving in [Moving::Taking, Moving::From(DeviceId::made_at(8))] {
+        access.moves(moving);
+        assert!(matches!(signs_in(&mut access), GatewayError::Moving(_)));
+    }
+    access.moves(Moving::No);
+    assert!(matches!(signs_in(&mut access), GatewayError::NotPaired));
+}
+
+#[test]
 fn a_ticket_is_for_one_gateway_and_one_move() {
     let (mut settings, mut access) = a_gateway();
     let app = settings.joins(DeviceKind::App);

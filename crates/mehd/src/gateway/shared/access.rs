@@ -144,7 +144,9 @@ impl Access {
         }
         let key = match (settings.devices.get(&says.device), &self.moving) {
             (Some(device), _) => device.key,
-            (None, Moving::Taking) => return Err(GatewayError::Moving(self.is.name.clone())),
+            (None, Moving::Taking | Moving::From(_)) => {
+                return Err(GatewayError::Moving(self.is.name.clone()));
+            }
             (None, _) => return Err(GatewayError::NotPaired),
         };
         let proof = proof_of_key(self.is.gateway, &says.challenge);
