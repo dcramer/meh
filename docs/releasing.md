@@ -86,8 +86,8 @@ replacing `notice` on the branch `nightly-notice`, since a published release can
 keep the last one. Then the iPhone app goes to TestFlight. If only that fails, computers have the nightly and phones don't. Only
 `mise release verify nightly` tries one in the VMs. Run it before a release's tag, so a verifier that fell behind the app shows there.
 
-However a run ends early, also by hand, what's missing runs again by itself, 3 times in all. If that isn't enough, GitHub opens the
-issue "Nightlies don't get through", and closes it once one works.
+However a run ends early, also by hand, what's missing runs again by itself, 3 times in all, or until the same tests failed twice in
+a row. If that isn't enough, GitHub opens the issue "Nightlies don't get through", and closes it once one works.
 
 **To stop a bad nightly,** add `nightly none` to [`notice.txt`](../scripts/notice.txt), then
 [have it signed, and push it](#changing-something-without-a-release). Gateways read it within 20 minutes, and then install none. Who has it
