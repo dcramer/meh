@@ -5,14 +5,14 @@ mod look;
 mod made;
 mod naming;
 mod off_branch;
+mod pushing;
 mod put_away;
 mod record;
 mod snapshot;
 mod submodules;
 
 use crate::{
-    git::{Result, commit_at, git, git_with, git_within},
-    passage::Passage,
+    git::{Result, commit_at, git, git_within},
     repository::one_at_a_time,
 };
 use naming::{is_taken, new_names};
@@ -36,6 +36,7 @@ pub use chat::{commit_all, start_chat, start_chat_over};
 pub use look::{Look, OnUnsaved, last_worked_in_ms, look};
 pub use made::{Counted, MadeSince, made_since};
 pub use naming::{free_name, is_named_after, name_branch, slug};
+pub use pushing::{Within, is_on_its_own, push, why_not, why_off_its_own};
 pub use put_away::{
     Leaving, comes_back_at, delete, delete_whats_left, discard, forget, put_away, restore,
 };
@@ -124,12 +125,6 @@ pub fn commit_and_branch(tree: &Worktree) -> Option<(String, Option<String>)> {
         .strip_prefix("refs/heads/")
         .map(str::to_owned);
     Some((commit.to_owned(), branch))
-}
-
-pub fn push(tree: &Worktree, passage: Option<&Passage>) -> Result<()> {
-    let to = format!("HEAD:refs/heads/{}", tree.branch);
-    let args = ["push", "--quiet", "--set-upstream", "origin", &to];
-    git_with(&tree.path, args, passage).map(drop)
 }
 
 pub(super) fn own_branch(branch: &str) -> String {

@@ -107,6 +107,7 @@ use meh_proto::{
     readable::WithLater,
 };
 use meh_thread::{HadSeen, TooLate};
+pub use prs::Opened;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{

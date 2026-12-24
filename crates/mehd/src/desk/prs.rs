@@ -35,6 +35,12 @@ pub(super) struct Heard {
     may_be_unsaved: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Opened {
+    Now,
+    Before,
+}
+
 pub(super) type AllHeard = HashMap<(ThreadId, String), Heard>;
 
 struct News<'a> {
@@ -120,13 +126,14 @@ impl Desk {
         title: &str,
         body: &str,
         draft: bool,
-    ) -> Result<PrDetail, Failure> {
+    ) -> Result<(PrDetail, Opened), Failure> {
         self.uses_github()?;
         let habitat = self.worker().habitat(thread).map_err(say)?;
         let pushed = habitat.push(self.way()).await.map_err(say)?;
         if let Some(known) = self.open_pr_from(thread, &pushed.branch) {
             let id = known.id().ok_or("this thread has no pull request")?;
-            return Ok(self.pr_at_most(thread, id, Duration::ZERO).await?.is);
+            let known = self.pr_at_most(thread, id, Duration::ZERO).await?;
+            return Ok((known.is, Opened::Before));
         }
         let from = pushed.origin;
         let from = from.ok_or("this project's origin isn't on GitHub")?;
@@ -140,7 +147,7 @@ impl Desk {
         });
         let opened = self.ask(ask::OpenPr { new }).await?;
         self.take_pr(thread, &opened).await.map_err(say)?;
-        Ok(opened.is)
+        Ok((opened.is, Opened::Now))
     }
 
     pub async fn read_pr(&self, thread: ThreadId, pr: PrId) -> Result<Known<PrDetail>, Failure> {

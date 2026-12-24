@@ -179,3 +179,21 @@ async fn an_expired_sandbox_with_more_commits_keeps_only_its_repository() {
         }
     }
 }
+
+#[tokio::test]
+async fn off_its_own_branch_its_told_what_to_do_before_anything_comes_home() {
+    let project = Project::new();
+    let its = a_sandbox(&project);
+    commit(&its.tree.path, "only-there");
+    let head = git(&its.tree.path, ["rev-parse", "HEAD"]).unwrap();
+    for (does, is_on) in [
+        (["branch", "-m", "side"], "You're on `side`"),
+        (["switch", "--quiet", "--detach"], "You're on no branch"),
+    ] {
+        git(&its.tree.path, does).unwrap();
+        let why = its.push(None).await.err().unwrap().to_string();
+        assert!(why.contains(is_on), "{why}");
+        assert!(why.contains("thread_start"), "{why}");
+    }
+    assert_eq!(branches_with(&project, &head), "");
+}

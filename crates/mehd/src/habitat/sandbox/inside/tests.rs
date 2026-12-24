@@ -56,7 +56,9 @@ fn only_the_commit_that_came_home_is_pushed_and_only_from_its_branch() {
 
     room.does(&["switch", "--quiet", "-c", "side"]);
     let why = push(&room.tree, &home).unwrap_err().to_string();
-    assert!(why.contains("isn't checked out"), "{why}");
+    assert!(why.contains("You're on `side`"), "{why}");
+    assert!(why.contains("thread_start"), "{why}");
+    assert_eq!(room.does(&["rev-parse", &there]), home, "nothing is pushed");
 }
 
 #[test]

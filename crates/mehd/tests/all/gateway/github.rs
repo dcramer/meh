@@ -26,7 +26,7 @@ use meh_proto::{
     known::Known,
     pr::{NewPr, PrCard, PrChange, PrId},
 };
-use mehd::gateway::github;
+use mehd::{desk::Opened, gateway::github};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -487,6 +487,7 @@ impl How {
             let mut pr = fresh(482);
             pr["isDraft"] = input["draft"].clone();
             pr["title"] = input["title"].clone();
+            pr["headRefName"] = input["headRefName"].clone();
             self.prs.insert(482, pr);
             said = json!({"pullRequest": {"number": 482}});
         } else if what == "mergePullRequest" {
@@ -780,8 +781,9 @@ async fn a_pull_request_goes_through_the_gateway_from_start_to_end() {
     git(&there, &format!("update-ref -d 'refs/heads/{}'", branch));
     let seen = catch_what_a_hook_sees(&remote, thread).await;
     sign_in(&github, app, &mut news, &mut index).await;
-    let opened = desk.open_pr(thread, "Fix it", "Why", true).await.unwrap();
+    let (opened, how) = desk.open_pr(thread, "Fix it", "Why", true).await.unwrap();
     assert_eq!((opened.number, opened.state), (482, PrState::Draft));
+    assert_eq!(how, Opened::Now);
     let to_main = std::fs::read_to_string(format!("{}-main", seen.display())).unwrap();
     assert!(to_main.contains("403"), "{to_main}");
     let seen = std::fs::read_to_string(&seen).unwrap();
@@ -811,6 +813,14 @@ async fn a_pull_request_goes_through_the_gateway_from_start_to_end() {
     let is =
         |state: PrState| move |index: &Index| card(index).is_some_and(|its| its.state == state);
     until(&mut news, &mut index, is(PrState::Draft)).await;
+
+    git(&tree, "switch --quiet -c second");
+    let why = desk.open_pr(thread, "Another", "", true).await.unwrap_err();
+    assert!(why.words.contains("Nothing was pushed"), "{why}");
+    assert_eq!(git(&there, &format!("rev-parse '{branch}'")), pushed);
+    git(&tree, &format!("switch --quiet {branch}"));
+    let again = desk.open_pr(thread, "Another", "", true).await.unwrap();
+    assert_eq!((again.0.number, again.1), (482, Opened::Before));
 
     let by_itself = desk
         .change_pr(thread, number(482), PrChange::Ready)

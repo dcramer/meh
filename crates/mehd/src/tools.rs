@@ -11,7 +11,7 @@ use crate::{
     adapter::Work,
     commands::{AskToRun, Run},
     desk::{
-        Desk, On,
+        Desk, On, Opened,
         parcels::{Found, Sending, links},
     },
     log_error,
@@ -591,8 +591,15 @@ impl Tools {
             )),
             "pr_open" => {
                 let Open { title, body, ready } = read(arguments)?;
-                let pr = desk.open_pr(thread, &title, &body, !ready).await?;
-                let reply = format!("Opened #{}: {}", pr.number, pr.url);
+                let (pr, opened) = desk.open_pr(thread, &title, &body, !ready).await?;
+                let (number, url) = (pr.number, &pr.url);
+                let reply = match opened {
+                    Opened::Now => format!("Opened #{number}: {url}"),
+                    Opened::Before => format!(
+                        "Pushed to #{number}, which was already open: {url}\nIts title, \
+                         description and draft state are unchanged."
+                    ),
+                };
                 if let Some(saved) = saved_call(call_id, &reply) {
                     let _ = worker.save_tool_call(thread, saved).await;
                 }

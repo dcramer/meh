@@ -3,7 +3,10 @@ pub mod parts;
 use super::objects::{Packed, exact, pack, unpack};
 use crate::{
     git::{GitError, Result, git},
-    habitat::worktree::{OnUnsaved, Worktree, bring_back, is_saved, own_branch, uncommitted},
+    habitat::worktree::{
+        OnUnsaved, Within, Worktree, bring_back, is_on_its_own, is_saved, own_branch, uncommitted,
+        why_not,
+    },
     private::remove,
 };
 use std::{ffi::OsString, fs, path::Path, time::Duration};
@@ -19,13 +22,10 @@ pub fn pack_branch(tree: &Path, branch: &str, known: &[String]) -> Result<Packed
 
 pub fn push(tree: &Worktree, commit: &str) -> Result<()> {
     let own = own_branch(&tree.branch);
-    let is_on_it = git(&tree.path, ["symbolic-ref", "--quiet", "HEAD"]);
-    if is_on_it.ok().as_ref() != Some(&own) {
-        let why = format!("{} isn't checked out in the sandbox", tree.branch);
-        return Err(GitError::Git(why));
-    }
+    is_on_its_own(tree, Within::ASandbox)?;
     let to = format!("{commit}:{own}");
-    git(&tree.path, ["push", "--quiet", "origin", &to])?;
+    let pushed = git(&tree.path, ["push", "--quiet", "origin", &to]);
+    pushed.map_err(|error| why_not(tree, error))?;
     let follows = [("remote", "origin"), ("merge", &*own)];
     for (name, value) in follows {
         let name = format!("branch.{}.{name}", tree.branch);

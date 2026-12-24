@@ -10,7 +10,7 @@ use crate::{
     habitat::{
         Habitat, Leaving, Look, NewTree, NotTaken, OnUnsaved, Pushed, Question, Reply, Repos,
         Restored, Taken, Wants,
-        worktree::{self, Worktree},
+        worktree::{self, Within, Worktree, why_off_its_own},
     },
     log_error,
     passage::Passage,
@@ -382,6 +382,14 @@ impl Habitat for Sandbox {
 
     fn push(&self, way: Option<Way>) -> Reply<'_, Pushed> {
         Box::pin(async move {
+            let question = Question::CheckedOut;
+            let is: Option<(String, Option<String>)> =
+                self.inside(Inside::Question { question }).await?;
+            let own = &self.tree.branch;
+            let why = is.and_then(|(_, on)| why_off_its_own(own, on.as_deref(), Within::ASandbox));
+            if let Some(why) = why {
+                return Err(agent(why));
+            }
             let commit = self.brings_home().await?;
             let push = Inside::Push {
                 commit: commit.clone(),

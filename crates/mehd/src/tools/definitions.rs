@@ -589,9 +589,9 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "pr_open",
-        about: "Push your branch and open a pull request for it. That's how work lands, unless the \
-                person or the project says otherwise. It pushes with the person's sign-in, and meh \
-                watches it from then on.",
+        about: "Push this thread's own branch and open its pull request, or add to the open one. \
+                That's how work lands, unless the person or the project says otherwise. Uses the \
+                person's sign-in, and meh watches it.",
         arguments: &[
             text("title", "Title").required(),
             text("body", "Description, in Markdown").required(),
