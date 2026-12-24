@@ -61,6 +61,7 @@ export const compared = (report) => {
       const frame = Frame.png(readFileSync(join(report, file)));
       return [frame, frame.within(window)];
     });
+    if (was[0].width !== is[0].width || was[0].height !== is[0].height) return { before, now };
     return { before, now, ...changed(was, is) };
   });
   const seen = new Set(shares.map(({ before }) => before));

@@ -158,6 +158,7 @@ test('only a pushed tag with everything people download becomes a draft', async 
   assert.doesNotMatch(files, /\/(build|notice)( |$)/);
   assert.match(await readFile(join(built, 'notice'), 'utf8'), /^version 0\.1\.0$/m, 'trying an update before publishing needs it');
   assert.match(await readFile(join(built, 'notice'), 'utf8'), /^build \d+$/m);
+  for (const name of ['release.txt', 'release.txt.sig', 'install']) await readFile(join(built, name));
   assert.match(files, /--notes-file release-notes\/0\.1\.0\.md /);
   assert.match(calls, /the key is gone/);
   await program('gh', 'exit 0');

@@ -1,8 +1,6 @@
 import { cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { png } from '../look/png.mjs';
-import { WALLPAPER } from './home.mjs';
 import { IMAGE, Macs, machines, tart } from './macs.mjs';
 
 const here = import.meta.dirname;
@@ -19,9 +17,8 @@ try {
   await macs.send('desk', work, ['node.tar.gz'], '/Users/admin/sent');
   macs.run('desk', 'cat > ~/screen.swift', { input: read('screen.swift') });
   macs.run('desk', 'cat > ~/internet.mjs', { input: read('internet.mjs') });
-  const row = Buffer.concat([Buffer.alloc(1), Buffer.from(WALLPAPER, 'hex')]);
-  macs.run('desk', 'cat > ~/wallpaper.png', { input: png(1, 1, row) });
-  console.log(macs.run('desk', '/bin/bash -s', { input: read('mac-setup.sh'), seconds: SECONDS_TO_SET_UP }));
+  macs.run('desk', 'cat > ~/wallpaper.png', { input: macs.wallpaper() });
+  console.log(macs.run('desk', '/bin/bash -s vm', { input: read('mac-setup.sh'), seconds: SECONDS_TO_SET_UP }));
   await macs.stop();
   if (machines().includes(IMAGE)) tart(['delete', IMAGE]);
   tart(['rename', macs.name, IMAGE]);

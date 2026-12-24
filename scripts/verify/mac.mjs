@@ -6,12 +6,12 @@ import { quoted } from './guests.mjs';
 import {
   Home, INSTALL, REFUSED, darkZone, installsByCommand, isSo, rebooted, refusesAWrongSignature, runs, setsUpByItself, showsAThread, theAppUpdates, theGatewayUpdates,
 } from './home.mjs';
-import { Macs, SCREEN } from './macs.mjs';
-import { sumOf } from './record.mjs';
+import { Macs } from './macs.mjs';
+import { ALONE, sumOf } from './record.mjs';
+import { REPORTS_GO_TO, ThisMac } from './this-mac.mjs';
 
 const here = import.meta.dirname;
 const root = resolve(here, '../..');
-const HOME = '/Users/admin';
 const SECONDS_TO_FORGET_AN_APP = 5;
 const SECONDS_TO_SET_UP = { arm64: 30, x64: 120 };
 const SECONDS_TO_SAMPLE = 3;
@@ -23,22 +23,26 @@ const NOTARIZED = 'source=Notarized Developer ID';
 const SERVICE = 'gui/$(id -u)/tools.meh.mehd';
 const ASKS_FOR_THE_SYSTEM = ['UserNotificationCenter', 'CoreServicesUIAgent', 'SecurityAgent'];
 const BAD = `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>bad</string><key>CFBundleIdentifier</key><string>tools.meh.bad</string><key>CFBundleName</key><string>Bad</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`;
-const COPY_WITH_FINDER = `osascript -e 'with timeout of 60 seconds' -e 'tell application "Finder" to duplicate (POSIX file "/Volumes/meh/meh.app" as alias) to (POSIX file "/Applications" as alias)' -e 'end timeout'`;
-const [MENU_BAR, DOCK] = [60, 140];
-const BETWEEN_MENU_BAR_AND_DOCK = [0, MENU_BAR, SCREEN.width, SCREEN.height - MENU_BAR - DOCK];
+const SECONDS_TO_COPY = 60;
+const copyWithFinder = (seconds) => `osascript -e 'with timeout of ${seconds} seconds' -e 'tell application "Finder" to duplicate (POSIX file "/Volumes/meh/meh.app" as alias) to (POSIX file "/Applications" as alias)' -e 'end timeout'`;
+const [MENU_BAR, DOCK] = [30, 70];
+const SECONDS_TO_LOOK = 30;
+const betweenMenuBarAndDock = ({ width, height, density }) => [0, MENU_BAR * density, width, height - (MENU_BAR + DOCK) * density];
 
 const mehdOf = (release, chip) => ({ ...release, mehd: sumOf(join(release.folder, `mehd-darwin-${chip}`)) });
 
 class Mac extends Home {
-  constructor({ name, release, releases, offered, client, pictures, check, drew, took, chip = 'arm64' }) {
-    super({ name, release, pictures, check, drew, project: `${HOME}/calc`, itself: 'Mac', guests: new Macs(name) });
-    Object.assign(this, { releases, offered, client, took, chip, disk: `meh-mac-${chip}.dmg`, stillPart: BETWEEN_MENU_BAR_AND_DOCK, density: SCREEN.density });
+  constructor({ name, release, releases, offered, client, pictures, check, drew, took, skip, isHere, chip = 'arm64' }) {
+    const guests = isHere ? new ThisMac() : new Macs(name);
+    super({ name, release, pictures, check, drew, project: `${guests.home}/calc`, itself: 'Mac', guests });
+    Object.assign(this, { releases, offered, client, took, skip, isHere, chip, disk: `meh-mac-${chip}.dmg` });
   }
 
   async add(guest, offered) {
     const { guests } = this;
     await guests.boot(guest);
-    const [size, needed] = [guests.screen(guest), SCREEN].map(({ width, height }) => `${width}x${height}`);
+    Object.assign(this, { stillPart: betweenMenuBarAndDock(guests.looks), density: guests.looks.density });
+    const [size, needed] = [guests.screen(guest), guests.looks].map(({ width, height }) => `${width}x${height}`);
     isSo(size === needed, `the screen of ${guest} is ${size}, and the checks need ${needed}`);
     this.isDark(guest, Number(guests.run(guest, `sudo ln -sf /usr/share/zoneinfo/${darkZone().unix} /etc/localtime && date +%H`)));
     guests.run(guest, `mkdir -p ~/releases/${offered} && echo nothing yet > ~/releases/${offered}/install`);
@@ -47,21 +51,28 @@ class Mac extends Home {
     guests.run(guest, 'cat > ~/pretend-agent.sh', { input: sets });
     guests.run(guest, '/bin/sh ~/pretend-agent.sh', { input: brings });
     guests.run(guest, HAS_AGENTS);
-    await guests.send(guest, this.client, ['meh-verify'], `${HOME}/.local/bin`);
+    await guests.send(guest, this.client, ['meh-verify'], `${guests.home}/.local/bin`);
   }
 
   async gets(guest, { name, isNightly }, files) {
     const names = ['release.txt', 'release.txt.sig', 'notice', ...(isNightly ? [] : ['install']), ...files];
-    await this.guests.send(guest, join(this.releases, name), names, `${HOME}/releases/${name}`);
+    await this.guests.send(guest, join(this.releases, name), names, `${this.guests.home}/releases/${name}`);
   }
 
   screen(guest, ...steps) {
-    const seconds = 90 + steps.reduce((sum, step) => sum + Number(step.match(/^within:(\d+)$/)?.[1] ?? 0), 0);
-    return this.guests.run(guest, `~/screen ${steps.map(quoted).join(' ')}`, { seconds });
+    const { patience } = this.guests;
+    const limited = [`within:${SECONDS_TO_LOOK}`, ...steps];
+    const limits = limited.map((step) => step.replace(/^within:(\d+)$/, (_, seconds) => `within:${seconds * patience}`));
+    const seconds = 60 + limited.reduce((sum, step) => sum + Number(step.match(/^within:(\d+)$/)?.[1] ?? 0), 0);
+    return this.guests.run(guest, `~/screen ${limits.map(quoted).join(' ')}`, { seconds });
   }
 
   dialog(guest, ...steps) {
     return this.screen(guest, 'in:CoreServicesUIAgent', ...steps);
+  }
+
+  get seesGatekeeperAsk() {
+    return !(this.isHere && this.chip === 'x64');
   }
 
   whatTheSystemAsks(guest) {
@@ -69,7 +80,7 @@ class Mac extends Home {
   }
 
   hasAppleSignatures(guest, { name }, app) {
-    const from = `${HOME}/releases/${name}`;
+    const from = `${this.guests.home}/releases/${name}`;
     this.guests.run(guest, 'cat > ~/mac-verify.sh', { input: readFileSync(join(root, 'scripts/mac-verify.sh')) });
     this.isNotarized(guest, `${from}/${this.disk}`, 'open --context context:primary-signature');
     const its = `${from}/mehd-darwin-${this.chip}`;
@@ -94,8 +105,8 @@ class Mac extends Home {
     isSo(ok && said.includes(': accepted') && said.includes(NOTARIZED), `it says: ${said}`);
   }
 
-  answersTheSystem(guest) {
-    this.guests.try(guest, '~/screen in:UserNotificationCenter within:5 click:Allow');
+  answersTheSystem(guest, seconds = 5) {
+    this.guests.try(guest, `~/screen in:UserNotificationCenter within:${seconds} click:Allow`);
   }
 
   async bringsAgentsBack(release) {
@@ -112,6 +123,7 @@ class Mac extends Home {
     guests.run(guest, `nohup /bin/bash -c ${quoted(WATCHES_THE_SETUP)} > ~/setup.log 2>&1 & echo $! > ~/setup.pid`);
     try {
       this.screen(guest, `click:Set up this ${this.itself}`, `within:${SECONDS_TO_SET_UP[this.chip]}`, "wait:I'll do this later");
+      if (this.isHere) this.answersTheSystem(guest, 10);
     } catch (error) {
       guests.try(guest, `for one in $(pgrep -x mehd); do sample "$one" ${SECONDS_TO_SAMPLE} -mayDie; done >> ~/setup.log 2>&1`);
       throw error;
@@ -147,7 +159,17 @@ class Mac extends Home {
   }
 }
 
-const isolated = (home) => home.check('The Mac reaches the release server inside it, and nothing else', () => {
+const isolated = (home) => (home.isHere ? sendsNoReports : reachesNothingElse)(home);
+
+const sendsNoReports = (home) => {
+  home.skip(ALONE, "GitHub's computer needs the internet");
+  return home.check('The Mac reaches our release server, and sends no reports', () => {
+    home.run('desk', 'curl -fsS -m 5 -o /dev/null https://meh.tools/install');
+    isSo(!home.guests.try('desk', `curl -sS -m 5 -o /dev/null https://${REPORTS_GO_TO}`).ok, 'it could send reports');
+  });
+};
+
+const reachesNothingElse = (home) => home.check(ALONE, () => {
   home.run('desk', 'curl -fsS -m 5 -o /dev/null https://meh.tools/install');
   const tries = [
     ['curl -sS -m 3 https://1.1.1.1', NO_ROUTE],
@@ -181,6 +203,11 @@ const blocksABadApp = (home) => home.check("Gatekeeper is on, and blocks an app 
   home.opens('desk', '~/bad/Bad.app');
   await guests.until('desk', 'test -e /tmp/bad-ran', 'opening it without a quarantine', 20);
   guests.run('desk', `rm /tmp/bad-ran; xattr -r -w com.apple.quarantine ${FROM_A_BROWSER} ~/bad/Worse.app`);
+  if (!home.seesGatekeeperAsk) {
+    const { ok, said } = guests.try('desk', 'spctl --assess --type execute -vv ~/bad/Worse.app');
+    isSo(!ok && said.includes(': rejected'), `it says: ${said}`);
+    return;
+  }
   home.opens('desk', '~/bad/Worse.app');
   home.dialog('desk', 'wait:“Worse” Not Opened', 'click:Done');
   isSo(!home.isThere('desk', '/tmp/bad-ran'), 'it ran anyway');
@@ -195,17 +222,20 @@ async function installs(home, release) {
     isSo(has === sumOf(join(release.folder, disk)), 'another disk image arrived');
     home.opens('desk', `~/Downloads/${disk}`);
     await guests.until('desk', 'test -d /Volumes/meh/meh.app', 'opening the disk image', 30);
-    guests.run('desk', COPY_WITH_FINDER, { seconds: 70 });
+    guests.run('desk', copyWithFinder(SECONDS_TO_COPY * guests.patience), { seconds: SECONDS_TO_COPY + 10 });
     guests.run('desk', 'xattr -p com.apple.quarantine /Applications/meh.app');
   });
   await home.check('Apple signed and notarized all of it, as one team', () => home.hasAppleSignatures('desk', release, '/Applications/meh.app'));
   await home.check('Gatekeeper lets the app open, and it draws', async () => {
     home.isNotarized('desk', '/Applications/meh.app', 'execute');
+    if (!home.seesGatekeeperAsk) guests.run('desk', 'sudo xattr -d -r com.apple.quarantine /Applications/meh.app; ! xattr -p com.apple.quarantine /Applications/meh.app 2> /dev/null');
     home.open('desk');
-    const asks = 'wait:“meh” is an app downloaded from the Internet*';
-    home.dialog('desk', asks);
-    await home.pictureOfTheSystem('desk', '0-gatekeeper', () => home.dialog('desk', 'within:2', asks));
-    home.dialog('desk', 'click:Open');
+    if (home.seesGatekeeperAsk) {
+      const asks = 'wait:“meh” is an app downloaded from the Internet*';
+      home.dialog('desk', asks);
+      await home.pictureOfTheSystem('desk', '0-gatekeeper', () => home.dialog('desk', 'within:2', asks));
+      home.dialog('desk', 'click:Open');
+    }
     home.screen('desk', 'wait:Continue');
     await home.picture('desk', '1-welcome', 'Continue');
     const chips = guests.run('desk', 'lipo -archs "$(ps -o comm= -p "$(pgrep -x meh-app)")"');
@@ -217,7 +247,7 @@ const household = async (home, release) => {
   home.version = release.version;
   await home.add('desk', release.isNightly ? home.offered : release.name);
   if (release.isNightly) {
-    await home.guests.send('desk', join(home.releases, home.offered), ['notice'], `${HOME}/releases/${home.offered}`);
+    await home.guests.send('desk', join(home.releases, home.offered), ['notice'], `${home.guests.home}/releases/${home.offered}`);
     home.offers(release);
   }
   await isolated(home);

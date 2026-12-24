@@ -44,7 +44,7 @@ Follow the steps in `docs/releasing.md`, with this in addition.
 **Before the tag**
 
 - Run `mise audit-packages` days before. A fix for what it finds needs time, and a full round of checks.
-- See that both computers that verify have what they need, before you build: `mise setup --check`, `docker info` on Linux,
+- See that the computer that verifies has what it needs, before you build: `mise setup --check`, `docker info` on Linux,
   `gh auth status`, free disk, nothing else building, and that Linux won't fall asleep. A Mac stays awake by itself while it verifies. For signing,
   `gh secret list --env release` has to name `MEH_RELEASE_KEY`.
 - Write the notes as [the guide](../../../release-notes/README.md) says, which a nightly's follow too, and like
@@ -74,9 +74,11 @@ Follow the steps in `docs/releasing.md`, with this in addition.
 
 **Verify**
 
-- Start a thread on each of the two computers, and give it only that: the exact commit, the folder, and what it may not touch. Both check
-  out the tag. If the verifier itself needed a fix since, both use the same newer commit of `main`, and the report says so.
-- Run both at the same time. It takes about 10 minutes on the Mac and 20 on Linux, and the first time much longer, to make the VM images.
+- The Release run tries the Mac apps by itself once it's signed. Linux and Windows run here at the same time, on the tag. If the verifier
+  itself needed a fix since, use a newer commit of `main`, and say so in the report. It takes about 20 minutes, and the first time much
+  longer, to make the VM images.
+- Only if GitHub's Macs can't, use a Mac of the person's: start a thread there, and give it only the exact commit, the folder, and what it
+  may not touch. If that Mac is busy, the checks run out of time.
 - Keep the folder that was signed until the release is offered: GitHub deletes its copy after 14 days.
 - **Look through `<folder>.verified/pictures.html`.** It has each screen beside the last release's, what changed most first. The
   scripts know that a button is there and painted, not that it looks right. Compare with [`DESIGN.md`](../../../DESIGN.md) if
@@ -108,7 +110,7 @@ Follow the steps in `docs/releasing.md`, with this in addition.
 
 ## What this can't try
 
-`verify` lists what it didn't try, such as Linux on ARM, a real Intel Mac and `mehd` in WSL. It doesn't mention a Windows computer without
+`results.json` and `mac.json` list under `notTried` what wasn't tried, such as Linux on ARM, `mehd` in WSL and, on GitHub's Macs, a restart. They don't mention a Windows computer without
 WebView2, or updating from anything older than the last release. Put all of it in the report, and never call it tested. Somebody can try
 it by hand on a computer where it can replace nothing.
 

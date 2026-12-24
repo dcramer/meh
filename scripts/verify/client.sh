@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../.."
 kept=${XDG_CACHE_HOME:-$HOME/.cache}/meh-dev/verify/client
 mkdir -p "$kept"
 if [ "$(uname -s)" = Darwin ]; then
-  target=aarch64-apple-darwin
+  target=$([ "$(uname -m)" = arm64 ] && echo aarch64 || echo x86_64)-apple-darwin
   cargo build --locked --package meh-client --bin meh-verify --target "$target"
   cp "${CARGO_TARGET_DIR:-target}/$target/debug/meh-verify" "$kept/"
   exit

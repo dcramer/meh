@@ -37,10 +37,19 @@ func role(_ node: AXUIElement) -> String {
     read(node, kAXRoleAttribute) ?? "?"
 }
 
+func running() -> [pid_t] {
+    var all = [pid_t](repeating: 0, count: 8192)
+    let count = Int(proc_listallpids(&all, Int32(all.count * MemoryLayout<pid_t>.stride)))
+    return all.prefix(max(count, 0)).filter { its in
+        var path = [CChar](repeating: 0, count: 4096)
+        guard proc_pidpath(its, &path, UInt32(path.count)) > 0 else { return false }
+        return URL(fileURLWithPath: String(cString: path)).lastPathComponent == program
+    }
+}
+
 func windows() -> [AXUIElement] {
-    let running = NSWorkspace.shared.runningApplications.filter { $0.executableURL?.lastPathComponent == program }
-    return running.flatMap { app -> [AXUIElement] in
-        read(AXUIElementCreateApplication(app.processIdentifier), kAXWindowsAttribute) ?? []
+    running().flatMap { its -> [AXUIElement] in
+        read(AXUIElementCreateApplication(its), kAXWindowsAttribute) ?? []
     }
 }
 

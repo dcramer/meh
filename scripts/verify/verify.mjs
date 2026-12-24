@@ -15,7 +15,7 @@ const root = resolve(import.meta.dirname, '../..');
 const text = { type: 'string' };
 const { values, positionals } = parseArgs({
   allowPositionals: true,
-  options: { version: text, commit: text, keys: text, report: text, only: text, previous: text, last: text, installer: text, notes: text, 'written-notes': text, channel: { ...text, default: 'stable' }, 'nightly-keys': { ...text, default: '' }, unsigned: { type: 'boolean' }, 'site-until': text },
+  options: { version: text, commit: text, keys: text, report: text, only: text, previous: text, last: text, installer: text, notes: text, 'written-notes': text, channel: { ...text, default: 'stable' }, 'nightly-keys': { ...text, default: '' }, unsigned: { type: 'boolean' }, here: { type: 'boolean', default: false }, 'site-until': text },
 });
 const release = resolve(positionals[0]);
 const { version, commit = '' } = values;
@@ -32,7 +32,7 @@ if (!sums) throw new Error('only what was verified can be compared with the site
 if (!values.unsigned && !onlySite) isAsListed(release, sums);
 const previous = values.last || (values.previous ? basename(resolve(values.previous)) : (onlySite && before.previous) || null);
 const isSame = before?.commit === commit && before.previous === previous && JSON.stringify(before.sums) === JSON.stringify(sums);
-const record = { version, commit, previous, sums, checks: isSame ? before.checks : {}, seconds: (isSame && before.seconds) || {}, pictures: (isSame && before.pictures) || {}, notTried: HERE.notTried };
+const record = { version, commit, previous, sums, checks: isSame ? before.checks : {}, seconds: (isSame && before.seconds) || {}, pictures: (isSame && before.pictures) || {}, notTried: values.here ? HERE.notTriedOnGitHub : HERE.notTried, ...(values.here && { at: 'github' }) };
 const longestFirst = Object.keys(known).sort((one, other) => other.length - one.length);
 for (const old of readdirSync(report)) {
   const its = /\.(png|log)$/.test(old) && longestFirst.find((name) => old.startsWith(`${name}-`));
@@ -90,6 +90,7 @@ const run = async (scenario) => {
       offered: values.channel === 'nightly' ? values.last : version,
       client: join(KEPT, 'client'),
       pictures: report,
+      isHere: values.here,
       check,
       drew: (file, its) => {
         record.pictures[file] = its;
@@ -118,5 +119,5 @@ for (const scenario of chosen) await run(scenario);
 const toSign = values.unsigned ? record.checks.inspect.filter(({ outcome }) => outcome === 'not applicable') : [];
 const wrong = whatsWrong(record, chosen).filter((its) => !toSign.some(({ name }) => its === `inspect: ${name} (not applicable)`));
 const left = values.unsigned || values.channel === 'nightly' ? [] : whatsWrong(record, HERE.needed.filter((name) => !chosen.includes(name)));
-console.log(`\n${wrong.length ? `Not fine:\n${wrong.join('\n')}` : 'Everything that ran is fine.'}\n${left.length ? `\nStill open from before:\n${left.join('\n')}\n` : ''}\n\nNever tried here:\n${HERE.notTried.join('\n')}\n${onlySite ? '' : `\n${triesPage(report)}`}`);
+console.log(`\n${wrong.length ? `Not fine:\n${wrong.join('\n')}` : 'Everything that ran is fine.'}\n${left.length ? `\nStill open from before:\n${left.join('\n')}\n` : ''}\n\nNever tried here:\n${record.notTried.join('\n')}\n${onlySite ? '' : `\n${triesPage(report)}`}`);
 process.exitCode = wrong.length ? 1 : 0;

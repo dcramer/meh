@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+export const ALONE = 'The Mac reaches the release server inside it, and nothing else';
+export const REBOOTED = 'After a reboot they run by themselves, and the threads go on';
 export const PARTS = {
   linux: {
     file: 'results.json',
@@ -23,10 +25,18 @@ export const PARTS = {
       'Any macOS but the one in the VM, whose System Integrity Protection is off',
       'A second device, real agent accounts, microphones and real graphics cards',
     ],
+    notTriedOnGitHub: [
+      'Restarting the Mac, and using meh without the internet. A VM on a Mac does both',
+      "What macOS asks before it opens the Intel app. Its window doesn't always come there, so Gatekeeper is only asked if it accepts the app",
+      'Updating the Intel app. Only the one for Apple silicon is updated',
+      "Any macOS but the one on GitHub's computers, whose System Integrity Protection is off",
+      'A second device, real agent accounts, microphones and real graphics cards',
+    ],
   },
 };
 export const HERE = PARTS[process.platform === 'darwin' ? 'mac' : 'linux'];
 const FINE = ['passed'];
+const CANT_ON_GITHUB = [ALONE, REBOOTED];
 const NEEDS_A_RELEASE_BEFORE = ['update', 'windows-update', 'mac-update'];
 
 export const sumOf = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
@@ -54,14 +64,15 @@ export const forget = (report, scenarios) => {
 export const whatsWrong = (record, needed) => needed.flatMap((scenario) => {
   const checks = record?.checks[scenario] ?? [];
   if (!checks.length) return [`${scenario} never ran`];
-  const isFine = ({ outcome }) => FINE.includes(outcome) || (outcome === 'not applicable' && NEEDS_A_RELEASE_BEFORE.includes(scenario) && !record.previous);
+  if (record.at === 'github' && checks.every(({ outcome }) => outcome === 'not applicable')) return [`${scenario} tried nothing`];
+  const isFine = ({ name, outcome }) => FINE.includes(outcome) || (outcome === 'not applicable' && record.at === 'github' && CANT_ON_GITHUB.includes(name)) || (outcome === 'not applicable' && NEEDS_A_RELEASE_BEFORE.includes(scenario) && !record.previous);
   return checks.filter((check) => !isFine(check)).map(({ name, outcome }) => `${scenario}: ${name} (${outcome})`);
 });
 
 export const whyNotToOffer = (report, { version, previous, onGitHub, notice }) => {
   const [linux, mac] = [PARTS.linux, PARTS.mac].map((part) => read(report, part));
   if (!linux) return ['nobody verified it: mise release verify'];
-  if (!mac) return [`nobody verified its Mac apps: mise release verify on a Mac, and copy ${PARTS.mac.file} from there to ${report}`];
+  if (!mac) return [`nobody verified its Mac apps. The Release run does: gh run download <run> -n verified-macs -D ${report}. Or run mise release verify on a Mac, and copy ${PARTS.mac.file} from there`];
   const verified = { ...onGitHub, notice };
   const names = new Set([linux, mac].flatMap(({ sums }) => Object.keys(sums)).concat(Object.keys(verified)));
   return [['Linux', linux, PARTS.linux], ['the Mac', mac, PARTS.mac]].flatMap(([where, record, { needed }]) => {

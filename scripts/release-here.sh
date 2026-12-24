@@ -249,7 +249,7 @@ case "$step" in
     unlock "${3:-}"
     scripts/release.sh "$work/key.pem" "$work" "$to"/mehd-* "$to"/meh-*
     rm "$work/key.pem"
-    cp "$work/notice" "$to/notice"
+    cp "$work/notice" "$work/install" "$work/$version"/release.txt* "$to/"
     gh release create "v$version" --verify-tag --draft --title "meh $version" --notes-file "$notes" "$work/install" "$work/$version"/*
     ;;
 esac

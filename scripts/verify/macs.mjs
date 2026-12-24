@@ -3,8 +3,10 @@ import { once } from 'node:events';
 import { closeSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { png } from '../look/png.mjs';
 import { Frame } from './frame.mjs';
 import { CERTIFY, KEPT, quoted, running } from './guests.mjs';
+import { WALLPAPER } from './home.mjs';
 
 export const IMAGE = 'meh-verify-mac';
 const CLONE = 'meh-verify-run-';
@@ -60,7 +62,11 @@ export const removeLeftovers = () => {
 
 export class Macs {
   constructor(name, { from = IMAGE } = {}) {
-    Object.assign(this, { name: `${CLONE}${name}`, from });
+    Object.assign(this, { name: `${CLONE}${name}`, from, home: '/Users/admin', looks: SCREEN, patience: 1 });
+  }
+
+  wallpaper() {
+    return png(1, 1, Buffer.concat([Buffer.alloc(1), Buffer.from(WALLPAPER, 'hex')]));
   }
 
   names() {
@@ -123,12 +129,12 @@ export class Macs {
   }
 
   async until(guest, script, what, seconds = 60) {
-    const end = Date.now() + seconds * 1000;
+    const end = Date.now() + seconds * this.patience * 1000;
     for (;;) {
       const { ok, out, said } = this.try(guest, script, { seconds: SECONDS_FOR_A_LOOK });
       if (ok) return out;
       if (this.tart?.exitCode != null) throw new Error(`the VM stopped before ${what}. ${join(KEPT, 'mac.log')} says why`);
-      if (Date.now() > end) throw new Error(`${what} didn't happen on ${guest} within ${seconds} seconds: ${said}`);
+      if (Date.now() > end) throw new Error(`${what} didn't happen on ${guest} within ${seconds * this.patience} seconds: ${said}`);
       await sleep(1000);
     }
   }

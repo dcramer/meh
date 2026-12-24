@@ -1,6 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { REBOOTED } from './record.mjs';
 
 export const WALLPAPER = 'ff00ff';
 const COLOURS_IN_TEXT = 8;
@@ -301,12 +302,12 @@ export class Home {
   }
 }
 
-export const rebooted = (home, guests, release, threads) => home.check('After a reboot they run by themselves, and the threads go on', async () => {
+export const rebooted = (home, guests, release, threads) => (home.isHere ? home.skip(REBOOTED, "a restart ends GitHub's job") : home.check(REBOOTED, async () => {
   await Promise.all(guests.map((guest) => home.reboot(guest)));
   for (const guest of guests) await home.becomes('desk', `${guest} didn't come back`, (index) => runs(index, guest, release), 90);
   await home.bringsAgentsBack(release);
   for (const thread of threads) await home.answers('desk', thread, 'quick: and what does add do');
-});
+}));
 
 export async function installsByCommand(home, release, file) {
   const { check } = home;

@@ -1,0 +1,88 @@
+name: Verify on Macs
+run-name: Verify ${{ inputs.run || github.run_id }} on Macs
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      run:
+        description: The Release run that signed the files, from the end of its link
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { scenario: mac, on: macos-26 }
+          - { scenario: mac-command, on: macos-26 }
+          - { scenario: mac-update, on: macos-26 }
+          - { scenario: mac-x64, on: macos-26-intel }
+    name: ${{ matrix.scenario }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed
+          path: ${{ runner.temp }}/signed
+          run-id: ${{ inputs.run || github.run_id }}
+          github-token: ${{ github.token }}
+      - run: scripts/verify/client.sh
+      - name: Install it, use it and update it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SCENARIO: ${{ matrix.scenario }}
+        run: scripts/verify/on-github.sh "$RUNNER_TEMP/signed" "$SCENARIO" "$RUNNER_TEMP/report"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tried-${{ matrix.scenario }}
+          path: ${{ runner.temp }}/report/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+
+  verified:
+    if: always()
+    needs: mac
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: tried-*
+          path: ${{ runner.temp }}/tried
+      - run: node scripts/verify/gather.mjs "$RUNNER_TEMP/verified" "$RUNNER_TEMP/tried"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-macs
+          path: ${{ runner.temp }}/verified/
+          overwrite: true
+          retention-days: 30

@@ -5,8 +5,8 @@ Tags, releases and the Release workflow need the user's yes. What has to stay tr
 
 ## A release
 
-GitHub builds, inspects and signs it, and stops before signing until the person has approved that there. Then two computers
-install it in throwaway VMs, and the person publishes it.
+GitHub builds, inspects and signs it, and stops before signing until the person has approved that there. Then it tries the Mac apps
+on its own Macs, Linux on x64 tries the rest in throwaway VMs, and the person publishes it.
 
 1. `mise test --clean` runs a release's checks on the last commit, in a fresh clone. `mise audit-packages` looks for known
    security problems.
@@ -18,13 +18,13 @@ install it in throwaway VMs, and the person publishes it.
    it. If the next release turns out to only fix things, step 2 still makes it 0.2.1. Its build number is higher, so nightlies
    update to it too.
 6. `gh workflow run release.yml -f tag=v0.2.0`, always from `main`: it's the only branch that gets the keys. It takes about an
-   hour, and then waits for **Review deployments** on the run's page, which says what gets signed. Approving signs it and makes the
-   draft. Without a tag
+   hour, and then waits for **Review deployments** on the run's page, which says what gets signed. Approving signs it, makes the
+   draft, and tries the Mac apps. Without a tag
    it only checks what's [set up once](#whats-set-up-once), and with `-f builds=true` it tries the builds of `main`.
-7. Check out the tag, and get what was signed on both computers that verify: `gh run download <run> -n signed -D ~/meh-0.2.0`.
-   Then `mise release verify ~/meh-0.2.0` installs, uses and updates the draft's files in throwaway VMs. Run it on Linux on x64 and
-   on a Mac, and copy `mac.json` and the pictures from the Mac's `~/meh-0.2.0.verified` into the other: `offer` needs both. What it
-   can't try yet, try by hand on a computer where it can replace nothing: Linux on ARM.
+7. On Linux on x64, check out the tag and get what was signed: `gh run download <run> -n signed -D ~/meh-0.2.0`. Then
+   `mise release verify ~/meh-0.2.0` installs, uses and updates the draft's files in throwaway VMs. What the same run found on
+   GitHub's Macs goes beside it: `gh run download <run> -n verified-macs -D ~/meh-0.2.0.verified`. `offer` needs both. What nothing
+   tries yet, try by hand on a computer where it can replace nothing: Linux on ARM.
    `mise release ready ~/meh-0.2.0` then says if anything is missing.
 8. Publish the draft on GitHub. New downloads get it at once. Never mark it as a pre-release: the links on meh.tools would skip
    it.
@@ -36,7 +36,9 @@ install it in throwaway VMs, and the person publishes it.
 | **Linux on x64,** also in WSL | Docker that works without `sudo`, `/dev/kvm`, 24 GB of memory, 45 GB of free space |
 | **A Mac** with Apple silicon | macOS 14 or newer, `brew install openai/tools/tart`, 80 GB of free space |
 
-Both need the repository, `mise setup` and `gh auth login`.
+Both need the repository, `mise setup` and `gh auth login`. A Mac of your own is only for when GitHub's can't do it, or to try what
+they can't: a restart, and a Mac without the internet. Get the signed files there too, run the same command, and copy `mac.json` and
+the pictures from its `~/meh-0.2.0.verified`.
 
 ### When GitHub can't build it
 
@@ -59,7 +61,7 @@ scripts/release-here.sh draft ~/meh-0.2.0 ~/primary-key.pem   # the person, wher
 ```
 
 **Copy the whole folder** to the next computer after each step, such as with `scp -r`, and compare every sha256. What `draft` signed
-goes to both computers that verify: it now has `notice` in it. Then go on with `mise release verify` in step 7.
+goes to Linux on x64 and to a Mac, which both verify it: it now has `notice` in it. Then go on with `mise release verify` in step 7.
 
 `scripts/release-here.sh notice ~/primary-key.pem` signs a notice without GitHub. Run that on `main`, not on the tag.
 

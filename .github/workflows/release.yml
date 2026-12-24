@@ -90,3 +90,12 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 14
+
+  macs:
+    needs: [build, draft]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/verify-macs.yml
+    with:
+      ref: ${{ needs.build.outputs.commit }}
