@@ -9,6 +9,7 @@ mod lock;
 mod menu;
 mod models;
 mod naming;
+mod notifications;
 mod older_drafts;
 mod panel;
 mod phone;

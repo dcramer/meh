@@ -8,6 +8,7 @@ use crate::{
     menu::Pick,
     models::Models,
     naming::name_to_pair_with,
+    notifications::{self, Notifications},
     older_drafts::{self, OlderDrafts},
     panel::{
         self, Click, Panel,
@@ -50,7 +51,6 @@ use meh_client::{
     link::{Following, Link, Network, Told, forget_this_app, needs_a_newer_mehd},
     look::{Look, Theme},
     mock::{Mock, Pacing, Scenario},
-    notifications::{self, History},
     now_ms,
     outbox::{Outbox, is_starting},
     overview::Row,
@@ -71,7 +71,7 @@ use meh_link::{
     api::{
         Hidden, InTurn, Input, News, OnScreen, Said, Scope, ScreenRef, StartThread, Whose,
         agents::InstallAgent,
-        notifications::{PushRegistration, RegisterPush, SayHere, SayWhatRings},
+        notifications::{PushRegistration, SayHere},
         profiles::{
             AddProfile, EndAgentSignIn, FinishChatGptSignIn, GetAccounts, GroupProfile,
             ProfileSource, RemoveProfile, RenameProfile, SignInToAgent, StartChatGptSignIn,
@@ -100,7 +100,6 @@ use meh_proto::{
     id::{DeviceId, FileId, KeyId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
     profile::{Account, Harness},
     thing::{At, Thing},
-    thread::Needs,
     words,
 };
 use serde::Deserialize;
@@ -685,8 +684,6 @@ impl Phone {
             standing: Standing::Unpaired,
             last_heard_ms: None,
             drafts_set: 0,
-            may_notify: None,
-            push: None,
             told_outbox: 0,
             has_synced: false,
             news: None,
@@ -697,7 +694,7 @@ impl Phone {
             done,
             outside: BTreeMap::new(),
             dirty: false,
-            history: None,
+            notifications: Notifications::default(),
             in_front: false,
             covered: false,
             left_unread: None,
@@ -878,8 +875,6 @@ struct Actor {
     standing: Standing,
     last_heard_ms: Option<u64>,
     drafts_set: u64,
-    may_notify: Option<bool>,
-    push: Option<Option<PushRegistration>>,
     told_outbox: usize,
     has_synced: bool,
     news: Option<Following<Told>>,
@@ -890,7 +885,7 @@ struct Actor {
     done: UnboundedSender<Done>,
     outside: BTreeMap<QuestionId, u64>,
     dirty: bool,
-    history: Option<History>,
+    notifications: Notifications,
     in_front: bool,
     covered: bool,
     left_unread: Option<ThreadId>,
@@ -1484,12 +1479,9 @@ impl Actor {
         self.sees_panel();
         self.read_open();
         self.board.has_changed();
-        if let Some(history) = &mut self.history {
-            history.follow(&self.board, now_ms());
-            if self.in_front && !self.lock.is_locked(Moment::now()) {
-                history.is_drawn();
-            }
-        }
+        let is_looked_at = self.is_looked_at();
+        self.notifications
+            .follow(&self.board, is_looked_at, now_ms());
         let showing = sidebar::Showing {
             open: self.page.thread(),
             unsent: self.board.not_sent(),
@@ -1500,7 +1492,7 @@ impl Actor {
             &self.board,
             own,
             &showing,
-            self.history.as_ref(),
+            self.notifications.history(),
             self.in_browser,
             self.has_synced,
             &self.last,
@@ -1511,7 +1503,6 @@ impl Actor {
         for said in starting.into_iter().chain(models) {
             self.tell(said);
         }
-        let is_looked_at = self.is_looked_at();
         let usage = self.usage.news(&self.board.index, is_looked_at, now_ms());
         let load = self.load.news(&self.board, is_looked_at, now_ms());
         let key = self.keys.news(&self.board, is_looked_at, now_ms());
@@ -1652,21 +1643,6 @@ impl Actor {
         }
     }
 
-    fn say_what_rings(&self) {
-        if let Some(on) = self.may_notify {
-            self.board.says(SayWhatRings {
-                needs_you: on,
-                finished: on,
-            });
-        }
-    }
-
-    fn send_push_registration(&self) {
-        if let Some(push) = self.push.clone() {
-            self.board.says(RegisterPush { push });
-        }
-    }
-
     fn looks_again(&mut self) {
         self.usage.looks_again();
         self.load.looks_again();
@@ -1719,7 +1695,7 @@ impl Actor {
         (self.signs_in_to, self.in_browser) = (None, None);
         self.agent_sign_in = None;
         self.offers = Offers::default();
-        self.history = None;
+        self.notifications.closes();
         (self.panel, self.large) = (Panel::default(), None);
         self.told_new = None;
         self.savings.forgets();
@@ -1831,41 +1807,12 @@ impl Actor {
                         }
                         self.set_standing(Standing::Online);
                     }
-                    News::Alert {
-                        why, text, threads, ..
-                    } if threads.len() > 1 => {
+                    News::Alert { .. } | News::SignInAlert { .. } => {
                         if self.dirty || self.board.has_changed() {
                             self.flush();
                         }
-                        let title = notifications::many_finished(threads.len());
-                        self.tell(json!({"heard": "alert", "threads": threads, "why": why, "text": text, "title": title, "question": null, "choices": []}));
-                    }
-                    News::Alert {
-                        thread, why, text, ..
-                    } => {
-                        if self.dirty || self.board.has_changed() {
-                            self.flush();
-                        }
-                        let index = &self.board.index;
-                        let title = meh_client::title_and_where(index, *thread);
-                        let listed = index.threads.get(thread);
-                        let needs = listed.and_then(|listed| listed.status.needs);
-                        let asks = listed.filter(|_| needs == Some(Needs::Answer));
-                        let asks = asks.map(|listed| &listed.summary);
-                        let question = asks.and_then(|asks| asks.question);
-                        let choices = asks.map_or(&[][..], |asks| &asks.choices);
-                        self.tell(json!({"heard": "alert", "threads": [thread], "why": why, "text": text, "title": title, "question": question, "choices": choices}));
-                    }
-                    News::SignInAlert { to } => {
-                        if self.dirty || self.board.has_changed() {
-                            self.flush();
-                        }
-                        let row = meh_client::sign_ins::row(&self.board.index, *to);
-                        if let Some(row) = row {
-                            let to = sign_ins::id(*to);
-                            self.tell(
-                                json!({"heard": "sign_in_alert", "to": to, "title": row.words()}),
-                            );
+                        if let Some(said) = notifications::alert(&self.board.index, &news) {
+                            self.tell(said);
                         }
                     }
                     _ => {}
@@ -1879,8 +1826,7 @@ impl Actor {
                     self.follow_diagnostics();
                 }
                 if is_back {
-                    self.say_what_rings();
-                    self.send_push_registration();
+                    self.notifications.is_back(&self.board);
                     self.copies.is_back();
                     self.panel.tries_pictures_again();
                     self.send_answered_early();
@@ -2345,16 +2291,11 @@ impl Actor {
             return self.reply(id, Ok(Value::Null));
         }
         if let Ask::MayNotify { on } = ask {
-            if self.may_notify.replace(on) != Some(on) {
-                self.say_what_rings();
-            }
+            self.notifications.may_ring(&self.board, on);
             return self.reply(id, Ok(Value::Null));
         }
         if let Ask::RegisterPush { push } = ask {
-            if self.push.as_ref() != Some(&push) {
-                self.push = Some(push);
-                self.send_push_registration();
-            }
+            self.notifications.registers(&self.board, push);
             return self.reply(id, Ok(Value::Null));
         }
         if let Ask::FallsAsleep = ask {
@@ -2627,7 +2568,7 @@ impl Actor {
                 self.reply(id, Ok(Value::Null));
             }
             Ask::ReadNotifications { ids } => {
-                self.board.read_notifications(ids, self.history.as_ref());
+                self.notifications.reads(&mut self.board, ids);
                 self.reply(id, Ok(Value::Null));
             }
             Ask::ClearNotifications { ids } => {
@@ -2635,23 +2576,17 @@ impl Actor {
                 self.reply(id, Ok(Value::Null));
             }
             Ask::TurnSecurity { entry } => {
-                let turned = self.history.as_mut().map(|all| all.turns(&entry));
-                if turned.unwrap_or_default() {
-                    let history = self.history.as_ref();
-                    self.board.read_notifications(vec![entry], history);
-                }
+                self.notifications.turns(&mut self.board, entry);
                 self.dirty = true;
                 self.reply(id, Ok(Value::Null));
             }
             Ask::History { on, security } => {
-                self.history = on.then(|| History::of(security));
+                self.notifications.shows(on, security);
                 self.dirty = true;
                 self.reply(id, Ok(Value::Null));
             }
             Ask::OlderHistory => {
-                if let Some(history) = &mut self.history {
-                    history.reach_back();
-                }
+                self.notifications.reaches_back();
                 self.dirty = true;
                 self.reply(id, Ok(Value::Null));
             }
@@ -3734,8 +3669,6 @@ mod tests {
             standing: Standing::Online,
             last_heard_ms: None,
             drafts_set: 0,
-            may_notify: None,
-            push: None,
             told_outbox: 0,
             has_synced: true,
             news,
@@ -3746,7 +3679,7 @@ mod tests {
             done,
             outside: BTreeMap::new(),
             dirty: false,
-            history: None,
+            notifications: Notifications::default(),
             in_front: false,
             covered: false,
             left_unread: None,
@@ -4008,13 +3941,13 @@ mod tests {
             let thread = bench.thread(None);
             bench.show(thread);
             let actor = &mut bench.actor;
-            actor.history = Some(History::default());
+            actor.notifications.shows(true, false);
             actor.outside.insert(QuestionId::made_at(1), 1);
             let paired = paired(&bench);
             leave(&mut bench, paired);
             let actor = &bench.actor;
             assert_eq!(actor.page.thread(), None, "{at}");
-            assert!(actor.history.is_none(), "{at}");
+            assert!(actor.notifications.history().is_none(), "{at}");
             assert!(actor.outside.is_empty(), "{at}");
             assert!(!actor.has_synced, "{at}");
         }
@@ -4939,23 +4872,6 @@ mod tests {
     }
 
     #[test]
-    fn a_page_thats_open_says_so_when_the_gateway_goes_away() {
-        let mut bench = bench();
-        let index = Box::default();
-        bench.actor.told(Told::News(News::All { index }));
-        bench.ask(json!({"ask": "history", "on": true}));
-        bench.actor.flush();
-        bench.heard();
-        bench.actor.told(Told::Offline("nothing answered".into()));
-        assert!(bench.actor.dirty);
-        bench.actor.flush();
-        let heard = bench.heard();
-        let view = heard.iter().find(|said| said["heard"] == "view");
-        let words = view.expect("a view")["history"]["ends_with"].as_str();
-        assert!(words.is_some_and(|words| words.starts_with("Can't reach ")));
-    }
-
-    #[test]
     fn leaving_answers_once_its_reports_are_gone() {
         let trial = trial();
         let said = trial.answer_to(json!({"id": 7, "ask": "leaving"}));
@@ -5299,75 +5215,11 @@ mod tests {
         }
     }
 
-    fn told_it_finished(bench: &mut Bench) {
-        let thread = bench.thread(None);
-        let is = json!({
-            "id": "one", "thread": thread, "at_ms": 1, "came_ms": 1, "what": {"is": "finished"},
-        });
-        let is = serde_json::from_value(is).expect("a notification");
-        bench.actor.board.index.beneath(|index| {
-            let listed = index.threads.get_mut(&thread).expect("it's there");
-            listed.summary.unread = Some(1);
-            index.notifications.unread.insert(thread, is);
-        });
-    }
-
     fn viewed(bench: &mut Bench) -> Value {
         bench.flush();
         let heard = bench.heard();
         let view = heard.into_iter().rfind(|said| said["heard"] == "view");
         view.expect("a view")
-    }
-
-    #[test]
-    fn reading_a_notification_shows_at_once_and_stays_when_the_gateway_is_away() {
-        let mut bench = bench();
-        told_it_finished(&mut bench);
-        assert_eq!(viewed(&mut bench)["unread"][0]["icon"], "circle-check");
-        bench.ask(json!({"ask": "read_notifications", "ids": ["one"]}));
-        assert_eq!(viewed(&mut bench)["unread"], json!([]));
-        bench.happens();
-        bench.flush();
-        assert!(bench.actor.board.index.notifications.unread.is_empty());
-    }
-
-    #[test]
-    fn clearing_every_notification_shows_at_once() {
-        let mut bench = bench();
-        told_it_finished(&mut bench);
-        bench.ask(json!({"ask": "history", "on": true}));
-        let history = &viewed(&mut bench)["history"];
-        assert_eq!(history["days"][0]["lines"][0]["id"], "one");
-        assert_eq!(history["can_clear"], true);
-        bench.ask(json!({"ask": "clear_notifications", "ids": ["one"]}));
-        let view = viewed(&mut bench);
-        assert_eq!(view["unread"], json!([]));
-        assert_eq!(view["history"]["days"], json!([]));
-        assert_eq!(view["history"]["can_clear"], false);
-    }
-
-    #[test]
-    fn a_security_entry_opens_and_is_read_with_one_tap() {
-        let mut bench = bench();
-        let flag = json!({"id": "a", "at_ms": 5, "times": 1, "flag": {
-            "title": "The skill ship was changed", "icon": "files", "did": "Put back",
-            "on": DeviceId::made_at(1),
-        }});
-        let flag: meh_link::api::flags::FlagEntry = serde_json::from_value(flag).unwrap();
-        bench.actor.board.index.beneath(|index| {
-            index.notifications.flags = vec![flag];
-        });
-        let view = viewed(&mut bench);
-        let line = &view["unread"][0];
-        assert_eq!(
-            (&line["icon"], &line["in_short"]),
-            (&json!("file-diff"), &json!("Put back"))
-        );
-        assert_eq!(line["takes_a_click"], true);
-        bench.ask(json!({"ask": "history", "on": true, "security": true}));
-        assert_eq!(viewed(&mut bench)["history"]["is_security"], true);
-        bench.ask(json!({"ask": "turn_security", "entry": "a"}));
-        assert_eq!(viewed(&mut bench)["unread"], json!([]));
     }
 
     #[test]
@@ -5760,101 +5612,6 @@ mod tests {
     }
 
     #[test]
-    fn an_alert_offers_only_the_choices_of_what_its_thread_asks_now() {
-        let mut bench = bench();
-        let question = QuestionId::made_at(1);
-        let thread = bench.thread(Some(question));
-        let mut alerts = |change: fn(&mut Summary)| {
-            bench.actor.board.index.beneath(|index| {
-                let listed = index.threads.get_mut(&thread).expect("it's there");
-                listed.changes(change);
-            });
-            bench.actor.told(Told::News(News::Alert {
-                thread,
-                why: Why::NeedsYou,
-                text: "Which?".into(),
-                threads: vec![],
-            }));
-            let heard = bench.heard().into_iter();
-            let mut alerts = heard.filter(|said| said["heard"] == "alert");
-            let alert = alerts.next().expect("it's heard at once");
-            ["question", "choices"].map(|what| alert[what].clone())
-        };
-        let choices = |it: &mut Summary| it.choices = vec!["Now".into()];
-        let asks = [json!(question), json!(["Now"])];
-        assert_eq!(alerts(choices), asks);
-        let signed_out = |it: &mut Summary| it.sign_in = Some("Sign in".into());
-        assert_eq!(alerts(signed_out), [json!(null), json!([])]);
-        let out_of_turns = |it: &mut Summary| {
-            (it.sign_in, it.question) = (None, None);
-            it.waits_for_you = Some(WaitsForYou::OutOfTurns);
-        };
-        assert_eq!(alerts(out_of_turns), [json!(null), json!([])]);
-    }
-
-    #[test]
-    fn threads_that_finished_together_are_one_alert_about_all_of_them() {
-        let mut bench = bench();
-        let threads = [1, 2].map(ThreadId::made_at);
-        bench.actor.told(Told::News(News::Alert {
-            thread: threads[0],
-            why: Why::Finished,
-            text: "Fix it, Try it".into(),
-            threads: threads.to_vec(),
-        }));
-        let heard = bench.heard();
-        let alert = heard.iter().find(|said| said["heard"] == "alert");
-        let alert = alert.expect("it's heard");
-        assert_eq!(alert["threads"], json!(threads));
-        assert_eq!(alert["title"], "2 threads finished");
-        assert_eq!(alert["text"], "Fix it, Try it");
-    }
-
-    #[test]
-    fn an_alert_flushes_unread_before_ringing() {
-        let mut bench = bench();
-        let question = QuestionId::made_at(1);
-        let thread = bench.thread(Some(question));
-        let note = meh_link::api::notifications::Notification {
-            id: "n1".into(),
-            thread,
-            what: meh_link::api::notifications::Happened::NeedsYou {
-                text: "Which?".into(),
-                sign_in: false,
-            },
-            at_ms: 1,
-            came_ms: 1,
-            read_ms: None,
-        };
-        bench.actor.told(Told::News(News::Notified {
-            thread,
-            notification: Some(Box::new(note)),
-        }));
-        bench.actor.settle();
-        bench.actor.told(Told::News(News::Alert {
-            thread,
-            why: Why::NeedsYou,
-            text: "Which?".into(),
-            threads: vec![],
-        }));
-        let heard = bench.heard();
-        let view_at = heard
-            .iter()
-            .position(|said| {
-                said["heard"] == "view"
-                    && said["unread"]
-                        .as_array()
-                        .is_some_and(|all| all.iter().any(|row| row["thread"] == json!(thread)))
-            })
-            .expect("a view with the unread notification");
-        let alert_at = heard
-            .iter()
-            .position(|said| said["heard"] == "alert")
-            .expect("the alert");
-        assert!(view_at < alert_at, "view must arrive before alert");
-    }
-
-    #[test]
     fn an_answer_from_a_notification_that_failed_is_in_the_composer() {
         let mut bench = bench();
         let question = QuestionId::made_at(1);
@@ -6172,6 +5929,7 @@ mod tests {
         assert!(!file.exists());
     }
 
+    mod notifications;
     mod panel;
 
     fn sources(folder: &Path, kind: &str) -> Vec<String> {
