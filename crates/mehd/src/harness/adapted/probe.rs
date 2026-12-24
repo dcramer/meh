@@ -142,13 +142,14 @@ impl Probe {
 mod tests {
     use super::*;
     use crate::harness::adapted::protocol::KEYS_ONLY;
+    use meh_harness::odd;
     use meh_proto::id::{ProfileId, ThreadId};
     use serde_json::{Value, json};
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
     const ONE: &str = "0b1e6f2c-one-session";
 
-    async fn that_answers(answers: fn(&str) -> Value) -> Probe {
+    async fn that_answers(answers: impl Fn(&str) -> Value + Send + 'static) -> Probe {
         that_keeps_in("/kept".into(), answers).await
     }
 
@@ -193,6 +194,52 @@ mod tests {
             handovers: vec!["m1".to_owned(), "m2".to_owned()],
             last_known: None,
         }
+    }
+
+    #[tokio::test]
+    async fn whatever_it_answers_is_refused_or_can_be_passed_on() {
+        let mut models = 0;
+        for seed in odd::SEEDS {
+            let probe = that_answers(move |method| {
+                let mut said = match method {
+                    "who" => {
+                        json!({"who": {"signed_in": {"email": "dana@acme.dev", "plan": "max"}}})
+                    }
+                    "limits" => {
+                        json!({"limits": [{"window": "week", "used_percent": 12, "resets_at_ms": 9}]})
+                    }
+                    "models" => {
+                        json!({"models": [{"id": "one", "name": "One", "efforts": ["low", "high"]}]})
+                    }
+                    "what_it_heard" => json!({"messages": ["m1", "m3"], "knows_all": true}),
+                    "files" => json!({"records": ["/kept/one"], "leftovers": []}),
+                    _ => return json!({"result": {}}),
+                };
+                if seed > 0 {
+                    odd::spoil(&mut said, &mut odd::dice(seed));
+                }
+                json!({"result": said})
+            });
+            let probe = probe.await;
+            if let Ok(Some(account)) = probe.who().await {
+                odd::comes_through(&account);
+            }
+            if let Ok(Some(limits)) = probe.limits().await {
+                odd::comes_through(&limits);
+            }
+            if let Ok(all) = probe.models().await {
+                odd::comes_through(&all);
+                models += all.len();
+            }
+            let asks = asks();
+            if let Ok(Known::Has { handovers, .. }) = probe.what_it_heard(&asks).await {
+                assert!(handovers.iter().all(|it| asks.handovers.contains(it)));
+            }
+            if let Ok(files) = probe.files(ONE).await {
+                assert!(files.records.is_empty() && files.leftovers.is_empty());
+            }
+        }
+        assert!(models > 300, "only {models} were read");
     }
 
     #[tokio::test]

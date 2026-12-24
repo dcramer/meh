@@ -22,7 +22,7 @@ use meh_proto::{
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -34,6 +34,8 @@ use tokio::{
 
 const LARGEST: u64 = 64 * 1024 * 1024;
 const MOST_STEPS_AT_ONCE: usize = 1_000;
+const MOST_STEPS_KNOWN: usize = 10_000;
+const MOST_QUESTIONS_WAITING: usize = 100;
 const SAYS_WHO_WITHIN: Duration = Duration::from_secs(20);
 
 #[derive(Debug, PartialEq)]
@@ -86,7 +88,11 @@ struct State {
     may_begin: bool,
     replies: HashMap<String, MessageId>,
     steps: BTreeMap<String, Step>,
+    known_as: HashMap<String, String>,
+    finished: HashSet<String>,
     questions: HashMap<QuestionId, String>,
+    waits_for: Option<QuestionId>,
+    asks_later: VecDeque<wire::Question>,
     answered: Vec<String>,
     used: Tally,
     is_over: bool,
@@ -104,7 +110,11 @@ impl State {
             may_begin: false,
             replies: HashMap::new(),
             steps: BTreeMap::new(),
+            known_as: HashMap::new(),
+            finished: HashSet::new(),
             questions: HashMap::new(),
+            waits_for: None,
+            asks_later: VecDeque::new(),
             answered: vec![],
             used: Tally::default(),
             is_over: false,
@@ -133,7 +143,10 @@ impl State {
             Output::Event(EventKind::Step(Step { status, ..step }))
         });
         self.in_turn = false;
+        self.finished.clear();
         self.questions.clear();
+        self.waits_for = None;
+        self.asks_later.clear();
         self.answered.clear();
         self.replies.clear();
         failed.collect()
@@ -145,6 +158,25 @@ impl State {
         let used = its_own_count.unwrap_or(counted);
         outputs.push(Output::Event(EventKind::turn_finished(end, used)));
         outputs
+    }
+
+    fn reads(&mut self, name: &str, method: &str, params: Value) -> Vec<Output> {
+        let waits_for_an_answer = method == wire::ASKS && params["blocks"] != false;
+        let said = rpc::call(json!({ "method": method }), params);
+        let error = match serde_json::from_value(said) {
+            Ok(said) => match self.hears(said) {
+                Ok(outputs) => return outputs,
+                Err(why) => format!("{name}'s adapter {why}"),
+            },
+            Err(error) => format!("{name}'s adapter said something odd: {error}"),
+        };
+        tracing::warn!("{error}");
+        match method {
+            wire::TURN_ENDED if self.in_turn => self.ends(TurnEnd::Failed { error }, None),
+            wire::CUT_OFF => self.is_gone(error),
+            _ if waits_for_an_answer => self.is_gone(error),
+            _ => vec![],
+        }
     }
 
     fn hears(&mut self, said: Said) -> Result<Vec<Output>, String> {
@@ -209,7 +241,10 @@ impl State {
             }
             Said::Blocked(blocked) if self.in_turn => event(EventKind::blocked(blocked)),
             Said::Background { tasks } if self.can.runs_in_the_background => {
-                let tasks = checks::tasks(tasks)?;
+                let mut tasks = checks::tasks(tasks)?;
+                for task in &mut tasks {
+                    task.helper = self.helper(task.helper.take());
+                }
                 event(EventKind::Background { tasks })
             }
             Said::BackgroundSaid(its) if self.can.runs_in_the_background => {
@@ -228,16 +263,16 @@ impl State {
             Said::PlansNothing { is_so } => vec![Output::HasNoPlans(is_so)],
             Said::Asks(asked) if self.in_turn => {
                 let asked = checks::question(asked)?;
-                let id = QuestionId::made_at(now_ms());
-                self.questions.insert(id, asked.question);
-                event(EventKind::Asked {
-                    id,
-                    question: asked.text,
-                    choices: asked.choices,
-                    pick: asked.pick,
-                    blocks: asked.blocks,
-                    offer: None,
-                })
+                match asked.blocks && self.waits_for.is_some() {
+                    true if self.asks_later.len() >= MOST_QUESTIONS_WAITING => {
+                        return Err("asked too many questions at once".to_owned());
+                    }
+                    true => {
+                        self.asks_later.push_back(asked);
+                        vec![]
+                    }
+                    false => vec![self.asks(asked)],
+                }
             }
             Said::Named { title } if self.can.names_threads => vec![Output::Title(title)],
             Said::Session { session } => {
@@ -272,8 +307,48 @@ impl State {
         })
     }
 
+    fn asks(&mut self, asked: wire::Question) -> Output {
+        let id = QuestionId::made_at(now_ms());
+        self.questions.insert(id, asked.question);
+        if asked.blocks {
+            self.waits_for = Some(id);
+        }
+        Output::Event(EventKind::Asked {
+            id,
+            question: asked.text,
+            choices: asked.choices,
+            pick: asked.pick,
+            blocks: asked.blocks,
+            offer: None,
+        })
+    }
+
+    fn asks_the_next(&mut self, answered: QuestionId) -> Option<Output> {
+        self.waits_for.take_if(|it| *it == answered)?;
+        let next = self.asks_later.pop_front()?;
+        Some(self.asks(next))
+    }
+
+    fn helper(&self, given: Option<String>) -> Option<String> {
+        given.map(|it| self.known_as.get(&it).cloned().unwrap_or(it))
+    }
+
+    fn step_id(&mut self, given: &str) -> String {
+        if let Some(step) = self.steps.get(given) {
+            return step.id.clone();
+        }
+        if self.known_as.len() >= MOST_STEPS_KNOWN {
+            let steps = &self.steps;
+            self.known_as.retain(|it, _| steps.contains_key(it));
+        }
+        let id = MessageId::made_at(now_ms()).to_string();
+        self.known_as.insert(given.to_owned(), id.clone());
+        id
+    }
+
     fn step(&mut self, said: wire::Step) -> Vec<Output> {
-        let is_known = self.steps.contains_key(&said.id);
+        let given = said.id;
+        let is_known = self.steps.contains_key(&given);
         let from = said.tool.as_deref().and_then(|tool| tool.split_once('.'));
         if from.is_some_and(|(server, tool)| shows_itself(server, tool)) {
             return vec![];
@@ -284,14 +359,26 @@ impl State {
             }
             _ => said.subject,
         };
+        let is_one_too_many = !is_known && self.steps.len() >= MOST_STEPS_AT_ONCE;
+        let is_over = said.status != StepStatus::Running;
+        if is_one_too_many && !is_over {
+            return vec![];
+        }
+        if is_over && !is_known && self.finished.contains(&given) {
+            return vec![];
+        }
+        if is_over && self.finished.len() < MOST_STEPS_KNOWN {
+            self.finished.insert(given.clone());
+        }
+        let helper = self.helper(said.helper);
         let step = Step {
-            id: said.id,
+            id: self.step_id(&given),
             kind: said.kind,
             subject,
             status: said.status,
             files: said.files,
             result: said.result,
-            helper: said.helper,
+            helper,
             tool: said.tool,
             brief: None,
             about: said.about,
@@ -304,14 +391,13 @@ impl State {
         };
         match (step.status, is_known) {
             (StepStatus::Running, true) => vec![],
-            (StepStatus::Running, false) if self.steps.len() >= MOST_STEPS_AT_ONCE => vec![],
             (StepStatus::Running, false) => {
                 let outputs = vec![begins(StepStatus::Running)];
-                self.steps.insert(step.id.clone(), step);
+                self.steps.insert(given, step);
                 outputs
             }
             (_, true) => {
-                self.steps.remove(&step.id);
+                self.steps.remove(&given);
                 vec![Output::Event(EventKind::Step(step))]
             }
             (_, false) => vec![
@@ -328,7 +414,7 @@ impl State {
             model: used.model,
             usage: used.usage,
             first_chunk_ms: used.first_chunk_ms,
-            helper: used.helper,
+            helper: self.helper(used.helper),
             cut_off: used.cut_off,
         };
         self.used.add(&response.clone().into());
@@ -374,6 +460,7 @@ pub type MayGoOn = Box<dyn Fn() -> Work<()> + Send + Sync>;
 pub struct Session {
     peer: Peer,
     state: Arc<Mutex<State>>,
+    outputs: mpsc::WeakUnboundedSender<Output>,
     paid: Paid,
 }
 
@@ -397,16 +484,14 @@ impl Session {
         let id = id.map_err(|why| NoStart::Because(format!("{name}'s adapter {why}")))?;
         let state = Arc::new(Mutex::new(State::of(id, started.can, has_limits)));
         let (outputs, receiver) = mpsc::unbounded_channel();
-        let listens = listen(
-            name,
-            peer.clone(),
-            state.clone(),
-            incoming,
-            outputs,
-            may_go_on,
-        );
+        let its = Self {
+            peer: peer.clone(),
+            state: state.clone(),
+            outputs: outputs.downgrade(),
+            paid,
+        };
+        let listens = listen(name, peer, state, incoming, outputs, may_go_on);
         tokio::spawn(listens);
-        let its = Self { peer, state, paid };
         Ok((its, receiver))
     }
 
@@ -454,14 +539,8 @@ async fn listen(
     while let Some(message) = incoming.recv().await {
         match message {
             Incoming::Notification { method, params } => {
-                let said = rpc::call(json!({ "method": method }), params);
-                match serde_json::from_value::<Said>(said) {
-                    Ok(said) => match state.lock().unwrap().hears(said) {
-                        Ok(outputs) => tell(outputs),
-                        Err(why) => tracing::warn!("{name}'s adapter {why}"),
-                    },
-                    Err(error) => tracing::warn!("{name}'s adapter said something odd: {error}"),
-                }
+                let mut state = state.lock().unwrap();
+                tell(state.reads(&name, &method, params));
             }
             Incoming::Request { id, method, .. } if method == wire::BETWEEN_STEPS => {
                 let (may_go_on, peer) = (may_go_on(), peer.clone());
@@ -581,6 +660,10 @@ impl LiveAgent for Adapted {
                     return Err(NotSent::Refused(gone.to_owned()));
                 };
                 state.answered.push(message.clone());
+                let next = state.asks_the_next(question);
+                if let Some((next, outputs)) = next.zip(self.session.outputs.upgrade()) {
+                    let _ = outputs.send(next);
+                }
                 its
             };
             let asked = params(&wire::Answer {

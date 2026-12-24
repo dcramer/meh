@@ -21,6 +21,10 @@ pub const ANSWER: &str = "answer";
 pub const MOVE_TO_BACKGROUND: &str = "move_to_background";
 pub const BETWEEN_STEPS: &str = "between_steps";
 
+pub const TURN_ENDED: &str = "turn_ended";
+pub const CUT_OFF: &str = "cut_off";
+pub const ASKS: &str = "asks";
+
 pub const OPEN: &str = "open";
 pub const MODELS: &str = "models";
 pub const ASK: &str = "ask";

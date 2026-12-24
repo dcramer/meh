@@ -2,6 +2,7 @@ use super::*;
 use meh_harness::odd::{self, Heard};
 use meh_proto::profile::Account;
 use serde_json::from_value;
+use std::collections::BTreeSet;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 use tokio::io::{BufReader, DuplexStream, Lines, ReadHalf, WriteHalf, duplex, split};
 
@@ -311,11 +312,31 @@ fn whatever_an_adapter_says_a_turn_stays_whole() {
         state.unheard = ["h1", "h2"].map(str::to_owned).to_vec();
         let mut heard = Heard::default();
         let said = odd::conversation(&usual(), &mut dice);
-        for said in said {
-            if let Ok(said) = from_value::<Said>(said) {
-                for output in state.hears(said).unwrap_or_default() {
-                    heard.hears(output);
+        let mut finished = BTreeSet::new();
+        for mut said in said {
+            let method = said["method"].as_str().unwrap_or_default().to_owned();
+            let ends = ["turn_ended", "cut_off"].contains(&method.as_str());
+            let params = said.get_mut("params").map(Value::take);
+            for output in state.reads("Pi", &method, params.unwrap_or_default()) {
+                if let Output::Event(EventKind::Step(step)) = &output {
+                    assert!(!finished.contains(&step.id), "seed {seed}: {step:?}");
+                    if step.status != StepStatus::Running {
+                        finished.insert(step.id.clone());
+                    }
                 }
+                if let Output::Event(EventKind::Asked { blocks: true, .. }) = &output {
+                    assert_eq!(heard.question, None, "seed {seed}");
+                }
+                heard.hears(output);
+            }
+            assert!(!(ends && heard.in_turn), "seed {seed}");
+            if let Some(question) = heard.question.filter(|_| seed % 3 != 0) {
+                heard.question = None;
+                state.questions.remove(&question).unwrap();
+                state
+                    .asks_the_next(question)
+                    .into_iter()
+                    .for_each(|it| heard.hears(it));
             }
         }
         assert_eq!(heard.in_turn, state.in_turn);
@@ -523,4 +544,114 @@ fn only_a_plan_can_be_used_up() {
         state.hears(paused()).unwrap().len()
     };
     assert_eq!((hears(true), hears(false)), (1, 0));
+}
+
+fn reads(state: &mut State, method: &str, params: Value) -> Vec<Output> {
+    state.reads("Pi", method, params)
+}
+
+#[test]
+fn a_turn_whose_end_or_question_cant_be_read_is_over() {
+    let after = |method: &str, params: Value| {
+        let mut state = State::of("s1".to_owned(), Can::default(), false);
+        reads(&mut state, "turn_began", Value::Null);
+        let outputs = reads(&mut state, method, params);
+        (outputs, state.in_turn)
+    };
+    let (outputs, in_turn) = after("turn_ended", json!({"how": "tired"}));
+    let [Output::Event(EventKind::TurnFinished { end, .. })] = &outputs[..] else {
+        panic!("{outputs:?}");
+    };
+    assert!(matches!(end, TurnEnd::Failed { error } if error.starts_with("Pi's adapter")));
+    assert!(!in_turn);
+    for (method, params) in [
+        ("cut_off", Value::Null),
+        ("asks", json!({"question": "q1"})),
+        (
+            "asks",
+            json!({"question": "q1", "text": "Which?", "pick": 3}),
+        ),
+    ] {
+        let (outputs, in_turn) = after(method, params);
+        assert!(matches!(&outputs[..], [Output::CutOff(why)] if why.starts_with("Pi's adapter")));
+        assert!(!in_turn, "{method}");
+    }
+    for (method, params) in [
+        ("step", json!({"id": 3})),
+        ("asks", json!({"question": "q1", "blocks": false})),
+    ] {
+        assert_eq!(after(method, params), (vec![], true), "{method}");
+    }
+}
+
+#[tokio::test]
+async fn a_second_question_waits_until_the_first_is_answered() {
+    let (session, mut outputs, mut adapter) = a_session().await;
+    adapter.says(json!({"method": "turn_began"})).await;
+    for question in ["q1", "q2"] {
+        let asks = json!({"question": question, "text": question});
+        adapter
+            .says(json!({"method": "asks", "params": asks}))
+            .await;
+    }
+    adapter.says(json!({"method": "thinks"})).await;
+    outputs.recv().await.unwrap();
+    let asked = |output: Option<Output>| match output {
+        Some(Output::Event(EventKind::Asked { id, question, .. })) => (id, question),
+        other => panic!("{other:?}"),
+    };
+    let (first, text) = asked(outputs.recv().await);
+    assert_eq!(text, "q1");
+    assert_eq!(outputs.recv().await, Some(Output::Live(Live::Thinking)));
+    let agent = agent(session);
+    for (id, question) in [(first, "q1"), (QuestionId::made_at(0), "q2")] {
+        let id = match question {
+            "q2" => asked(outputs.recv().await).0,
+            _ => id,
+        };
+        let answered = agent.answer(id, "Yes");
+        let (taken, ()) = tokio::join!(answered, async {
+            let request = adapter.is_asked().await;
+            assert_eq!(request["params"]["question"], question);
+            adapter.answers(&request, json!({})).await;
+        });
+        assert_eq!(taken, Ok(()));
+    }
+}
+
+#[test]
+fn a_step_never_changes_one_from_an_earlier_turn() {
+    let mut state = State::of("s1".to_owned(), Can::default(), false);
+    let mut turn = |helper: &str| {
+        reads(&mut state, "turn_began", Value::Null);
+        let step = |id: &str, helper: Option<&str>| json!({"id": id, "kind": "run", "subject": "ls", "status": "running", "helper": helper});
+        let mut ids = vec![];
+        for said in [step("t1", None), step("t2", Some(helper))] {
+            for output in reads(&mut state, "step", said) {
+                if let Output::Event(EventKind::Step(step)) = output {
+                    ids.push((step.id, step.helper));
+                }
+            }
+        }
+        reads(&mut state, "turn_ended", json!({"how": "finished"}));
+        ids
+    };
+    let (first, second) = (turn("t1"), turn("t1"));
+    assert_ne!(first[0].0, second[0].0);
+    for turn in [&first, &second] {
+        assert_eq!(turn[1].1.as_ref(), Some(&turn[0].0));
+    }
+    assert_eq!(turn("somebody")[1].1.as_deref(), Some("somebody"));
+}
+
+#[test]
+fn a_step_that_ends_twice_is_only_there_once() {
+    let mut state = State::of("s1".to_owned(), Can::default(), false);
+    let ends = json!({"id": "t1", "kind": "run", "subject": "ls", "status": "done"});
+    for _ in 0..2 {
+        reads(&mut state, "turn_began", Value::Null);
+        assert_eq!(reads(&mut state, "step", ends.clone()).len(), 2);
+        assert_eq!(reads(&mut state, "step", ends.clone()), []);
+        reads(&mut state, "turn_ended", json!({"how": "finished"}));
+    }
 }

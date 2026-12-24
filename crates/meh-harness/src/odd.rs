@@ -34,7 +34,7 @@ pub fn conversation(usual: &[Value], dice: &mut StdRng) -> Vec<Value> {
     said.collect()
 }
 
-fn spoil(message: &mut Value, dice: &mut StdRng) {
+pub fn spoil(message: &mut Value, dice: &mut StdRng) {
     let goes_deeper = dice.random_bool(0.85);
     match message {
         Value::Object(all) if goes_deeper && !all.is_empty() => {
@@ -94,7 +94,7 @@ pub fn can_be_passed_on(outputs: &[Output]) {
     }
 }
 
-fn comes_through<T: Serialize + DeserializeOwned + PartialEq + Debug>(said: &T) {
+pub fn comes_through<T: Serialize + DeserializeOwned + PartialEq + Debug>(said: &T) {
     let line = serde_json::to_string(said).unwrap();
     let heard: T = serde_json::from_str(&line).unwrap_or_else(|error| panic!("{error}: {line}"));
     assert_eq!(heard, *said, "{line}");
