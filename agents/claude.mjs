@@ -180,6 +180,7 @@ const KEPT_VARIABLES = [
   'DO_NOT_TRACK',
 ];
 const KEPT_SETTINGS = ['autoMemoryEnabled', 'cleanupPeriodDays', 'proxyAuthHelper'];
+const NEVER = { cleanupPeriodDays: 36500 };
 const HOW_ITS_SET_UP = ['apiKeyHelper', 'awsAuthRefresh', 'awsCredentialExport', 'gcpAuthRefresh', 'modelOverrides'];
 const ONLY_COUNT_IN_ITS_OWN_FILE = ['customHeadersHelper', 'forceLoginGatewayUrl'];
 
@@ -194,6 +195,8 @@ function settingsIn(file) {
 const usualFolder = () => join(homedir(), '.claude');
 const folderOfThePerson = ({ settings_from, config_dir }) =>
   settings_from || config_dir || process.env.CLAUDE_CONFIG_DIR || usualFolder();
+
+const isInMehsFolder = ({ as_it_is, config_dir }) => !as_it_is && !!config_dir;
 
 const settingsOfThePerson = (params) => settingsIn(join(folderOfThePerson(params), 'settings.json'));
 
@@ -297,7 +300,8 @@ function connectionOfThePerson(params) {
 
 function settingsOver(params) {
   const claudeMdExcludes = instructionsOutside(params);
-  const own = { ...keptFromThePerson(params), claudeMdExcludes };
+  const deletes = isInMehsFolder(params) ? NEVER : {};
+  const own = { ...keptFromThePerson(params), ...deletes, claudeMdExcludes };
   if (!keepsToOneAccount(params)) return own;
   return { ...own, apiKeyHelper: '', env: { ...paying(params), ...connectionOfThePerson(params) } };
 }

@@ -17,9 +17,9 @@ Every thread has two records: the agent's own session file (which stores its mem
 [thread log](/docs/threads/) (which powers the UI across devices). Because meh tracks which session belongs to which thread, an
 agent picks up right where it left off after a restart or a week away.
 
-If an agent's session goes missing (for example, Claude Code deletes its own sessions after 30 days by default unless your own
-`cleanupPeriodDays` setting specifies otherwise), the next message starts a fresh session seeded from meh's log with up to 40,000
-characters of what was said and 8,000 characters of what was done. What the agent previously read or printed from commands is not
+If an agent's session goes missing (for example, because you also use Claude Code outside meh in the same folder, where it deletes
+sessions after 30 days by default), the next message starts a fresh session seeded from meh's log with up to 40,000 characters of
+what was said and 8,000 characters of what was done. What the agent previously read or printed from commands is not
 replayed, and the thread notes: *"&lt;agent&gt;'s own record of this thread is gone, so it started over from meh's."*
 
 ## How they differ
@@ -48,7 +48,7 @@ replayed, and the thread notes: *"&lt;agent&gt;'s own record of this thread is g
 
 Repository files such as `CLAUDE.md` and `AGENTS.md` still apply. Personal customizations on one machine (personal skills, plugins,
 hooks, and shell aliases or variables) are excluded so threads behave the same on every worker (the exceptions are Claude Code's
-deny rules and `cleanupPeriodDays`). Put anything you want kept into meh or into the repository.
+deny rules and, in your own folder, `cleanupPeriodDays`). Put anything you want kept into meh or into the repository.
 
 To keep personal settings and sign-ins separate, meh runs agents in its own folder (`~/.meh/accounts`). Only accounts
 [configured outside meh](/docs/profiles/#kinds-of-account) (such as Claude Code on Amazon Bedrock or Codex on a company
