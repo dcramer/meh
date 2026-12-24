@@ -2,7 +2,6 @@ import AVFAudio
 import MehPhone
 import Network
 import Observation
-import Speech
 import UIKit
 
 @MainActor
@@ -144,7 +143,7 @@ final class Speech {
         watch(UIApplication.didReceiveMemoryWarningNotification) { speech, _ in
             speech.does(["does": "tight"])
             if speech.isNeuralLoaded { speech.neural = nil }
-            Task { await SpeechModels.endRetention() }
+            Task { await AppleModel.endRetention() }
         }
         watch(AVAudioSession.mediaServicesWereResetNotification) { speech, _ in speech.stop() }
         watch(AVAudioSession.interruptionNotification) { speech, type in
@@ -409,8 +408,8 @@ final class Speech {
         }
         let level: @Sendable (Double) -> Void = { level in tell(["level": level]) }
         let talk: any Listening
-        if used == .apple, let apple {
-            talk = AppleTalk(apple, level: level)
+        if used == .apple, let listening = apple?.listen(level: level) {
+            talk = listening
         } else if used == .nemotronNeural {
             keepNeural(wanted: true)
             guard let neural else { return nil }

@@ -110,7 +110,7 @@ struct CreditsScreen: View {
             Section(name: "Lettering")
             AFew(all: all.lettering) { face in
                 Words(face.name, face.isSlab ? .slab(26) : Lettered(font: .sans(28, .semibold)))
-                    .lineHeight(.exact(points: 36))
+                    .exactLineHeight(36)
                     .offset(y: face.isSlab ? 2 : 0)
                 Words(face.by, .maker, isQuiet: true).padding(.top, 4)
             }

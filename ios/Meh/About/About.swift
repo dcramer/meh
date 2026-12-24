@@ -78,3 +78,16 @@ struct AboutScreen: View {
         .background(look.ink)
     }
 }
+
+extension View {
+    @ViewBuilder
+    func exactLineHeight(_ points: CGFloat, font: UIFont? = nil) -> some View {
+        if #available(iOS 26.0, *) {
+            lineHeight(.exact(points: points))
+        } else if let font {
+            lineSpacing(max(0, points - font.lineHeight))
+        } else {
+            frame(minHeight: points)
+        }
+    }
+}
