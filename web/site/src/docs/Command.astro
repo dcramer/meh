@@ -20,67 +20,49 @@ function defaultUsage() {
   return [parts.join(" ")];
 }
 
-function flagLabel(flag) {
-  const base = flag.short ? `${flag.short}, ${flag.long}` : flag.long;
-  return flag.value_name ? `${base} <${flag.value_name}>` : base;
+function flagName(flag) {
+  return flag.short ? `${flag.short}, ${flag.long}` : flag.long;
 }
 
 const lines = usage ?? defaultUsage();
-const hasParams = cmd.args.length > 0 || cmd.flags.length > 0;
+const hasArgs = cmd.args.length > 0;
+const hasFlags = cmd.flags.length > 0;
+const hasParams = hasArgs || hasFlags;
+const paramHeading = hasArgs && hasFlags ? "Arguments & flags" : hasArgs ? "Arguments" : "Flags";
 ---
 
-<div class="cli-cmd">
-  {scope && <p class="cli-scope">{scope}</p>}
-  <p set:html={summary ?? cmd.about} />
+<div class="ref-entry">
+  {scope && <p class="ref-scope">{scope}</p>}
+  <p class="ref-summary" set:html={summary ?? cmd.about} />
   {lines.length > 0 && (
-    <div class="cli-usage not-content">
-      {lines.map((line) => <code>{line}</code>)}
-    </div>
+    <pre class="ref-usage not-content">{lines.map((line, i) => (<>{i > 0 && "\n"}<code class="ref-usage-line">{line}</code></>))}</pre>
   )}
   {hasParams && (
-    <dl class="cli-flags not-content">
-      {cmd.args.map((arg) => (
-        <div>
-          <dt>
-            <code>&lt;{arg.name}&gt;</code>{!arg.required && <>{" "}<span>(optional)</span></>}
-          </dt>
-          <dd>{arg.help || `The ${arg.name} name.`}</dd>
-        </div>
-      ))}
-      {cmd.flags.map((flag) => (
-        <div>
-          <dt>
-            <code>{flagLabel(flag)}</code>{flag.default && <>{" "}<span>(default: {flag.default})</span></>}
-          </dt>
-          <dd>{flag.help}</dd>
-        </div>
-      ))}
-    </dl>
+    <div class="ref-group not-content">
+      <p class="ref-group-label">{paramHeading}</p>
+      <dl class="ref-params">
+        {cmd.args.map((arg) => (
+          <div>
+            <dt>
+              <code>&lt;{arg.name}&gt;</code>
+              {!arg.required && <>{" "}<span class="sr-only">(</span><span class="ref-badge ref-badge-muted">optional</span><span class="sr-only">)</span></>}
+            </dt>
+            <dd>{arg.help || `The ${arg.name} name.`}</dd>
+          </div>
+        ))}
+        {cmd.flags.map((flag) => (
+          <div>
+            <dt>
+              <code>{flagName(flag)}</code>
+              {flag.value_name && <>{" "}<code class="ref-type">&lt;{flag.value_name}&gt;</code></>}
+              {flag.default && <>{" "}<span class="sr-only">(</span><span class="ref-badge ref-badge-muted">default: {flag.default}</span><span class="sr-only">)</span></>}
+            </dt>
+            <dd>{flag.help}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
   )}
-  {after && <p class="cli-after" set:html={after} />}
-  {sample && <pre class="cli-sample not-content"><code>{sample}</code></pre>}
+  {after && <p class="ref-after" set:html={after} />}
+  {sample && <pre class="ref-sample not-content"><code>{sample}</code></pre>}
 </div>
-
-<style>
-  .cli-cmd { margin-top: 0.375rem; }
-  .cli-scope { margin: 0 0 0.375rem; font-size: 0.9375rem; line-height: 1.5; color: var(--sl-color-gray-3); }
-  .cli-cmd > p { margin: 0; }
-  .cli-after { margin-top: 0.875rem !important; }
-  .cli-usage { margin-top: 0.875rem; padding: 10px 14px; border-radius: 8px; background: var(--part); }
-  .cli-usage code { display: block; padding: 0 0 0 2ch; background: none; text-indent: -2ch; font: 400 0.9375rem/1.7 var(--sl-font-mono); color: var(--sl-color-white); overflow-wrap: break-word; }
-  .cli-flags { margin: 0.875rem 0 0; padding-inline: 14px; font-size: 0.9375rem; line-height: 1.55; }
-  .cli-flags > div { display: grid; grid-template-columns: 14rem minmax(0, 1fr); gap: 0 1rem; margin: 0; padding: 0; }
-  .cli-flags > div + div { margin-top: 0.625rem; }
-  .cli-flags :is(dt, dd) { margin: 0; padding: 0; }
-  .cli-flags dt { font-weight: 400; }
-  .cli-flags dt code { padding: 0; background: none; font: 600 0.9375rem/1.55 var(--sl-font-mono); color: var(--sl-color-white); }
-  .cli-flags dt span { display: block; font-size: 0.875rem; color: var(--sl-color-gray-3); }
-  .cli-sample { margin: 0.875rem 0 0; padding: 12px 14px; border: 0; border-radius: 8px; background: var(--part); white-space: pre-wrap; overflow-wrap: break-word; }
-  .cli-sample code { padding: 0; background: none; font: 400 0.9375rem/1.6 var(--sl-font-mono); color: var(--sl-color-gray-2); }
-  @media (max-width: 44rem) {
-    .cli-flags { padding-inline: 0; }
-    .cli-flags > div { grid-template-columns: minmax(0, 1fr); }
-    .cli-flags dt span { display: inline; margin-left: 0.5rem; }
-    .cli-flags > div + div { margin-top: 0.875rem; }
-  }
-</style>

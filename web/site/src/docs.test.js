@@ -162,10 +162,32 @@ test("built HTML turns into clean Markdown for agents, without losing drawings o
   assert.match(index, /- \[Skills\]\(https:\/\/meh\.tools\/docs\/skills\.md\): Add a skill once\./);
 
   const list = htmlToMarkdown(
-    `<main><div class="content-panel"><div class="sl-markdown-content"><p>Choose <strong>Start thread</strong>, <strong>Do it here</strong>, or <strong>Dismiss</strong>.</p><p><b>Heading</b><span>Body text</span></p></div></div></main>`,
+    `<main><div class="content-panel"><div class="sl-markdown-content"><nav class="jump-bar"><a href="#a">Jump</a></nav><p>Choose <strong>Start thread</strong>, <strong>Do it here</strong>, or <strong>Dismiss</strong>.</p><p><b>Heading</b><span>Body text</span></p></div></div></main>`,
   );
+  assert.doesNotMatch(list, /Jump/);
   assert.match(list, /Choose \*\*Start thread\*\*, \*\*Do it here\*\*, or \*\*Dismiss\*\*\./);
   assert.match(list, /\*\*Heading\*\* Body text/);
+
+  const cliMd = read("../dist/docs/command.md");
+  assert.match(cliMd, /^# meh CLI\n/);
+  assert.doesNotMatch(cliMd, /\[Find what's wrong\]\(#find-whats-wrong\)/);
+  assert.match(cliMd, /- \*\*`-n, --lines` `<lines>` \(default: 50\):\*\* How many lines/);
+  assert.match(cliMd, /- \*\*`--code` `<code>`:\*\*/);
+  assert.match(cliMd, /- \*\*`<device>` \(optional\):\*\*/);
+  assert.match(cliMd, /- \*\*`1` `failed`:\*\* Command failed/);
+
+  const toolsMd = read("../dist/docs/agent-tools.md");
+  assert.match(toolsMd, /- \*\*`message` \(string, required\):\*\*/);
+  assert.match(toolsMd, /`\{ content: string, status: pending \| in_progress \| completed \}\[\]`/);
+  assert.match(toolsMd, /`first_task`, `continuation`, `new_task`/);
+
+  for (const slug of ["command", "agent-tools"]) {
+    const html = read(`../dist/docs/${slug}/index.html`);
+    const ids = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => id));
+    const chips = [...html.matchAll(/class="jump-chip"[^>]*href="#([^"]+)"/g)].map(([, id]) => id);
+    assert.ok(chips.length > 0, `${slug}: expected jump-chip links`);
+    assert.deepEqual(chips.filter((id) => !ids.has(id)), [], `${slug}: broken jump-chip target`);
+  }
 
   const [, body] = page("extensions/building").match(/^---[\s\S]*?\n---\n([\s\S]*)$/);
   const text = read("../dist/docs/extensions/building.md");

@@ -4,46 +4,49 @@ import data from "./tools.json";
 const { name, note } = Astro.props;
 const tool = data.tools.find((t) => t.name === name);
 if (!tool) throw new Error(`Unknown agent tool “${name}” in Tool.astro`);
-
-function kindLabel(arg) {
-  if (arg.values?.length) return arg.values.join(" | ");
-  if (arg.shape) return arg.shape;
-  return arg.kind;
-}
 ---
 
-<div class="tool-ref">
-  <p>{tool.about}</p>
+<div class="ref-entry">
+  <p class="ref-summary">{tool.about}</p>
   {tool.arguments.length > 0 && (
-    <dl class="tool-args not-content">
-      {tool.arguments.map((arg) => (
-        <div>
-          <dt>
-            <code>{arg.name}</code>{" "}<span>({kindLabel(arg)}{arg.required ? ", required" : ""})</span>
-          </dt>
-          <dd>{arg.about}</dd>
-        </div>
-      ))}
-    </dl>
+    <div class="ref-group not-content">
+      <p class="ref-group-label">Parameters</p>
+      <dl class="ref-params">
+        {tool.arguments.map((arg) => (
+          <div>
+            <dt>
+              <code>{arg.name}</code>
+              {" "}
+              <span class="sr-only">(</span><span class="ref-type">{arg.kind}</span>
+              {arg.required && <><span class="sr-only">, </span><span class="ref-badge ref-badge-req">required</span></>}
+              <span class="sr-only">)</span>
+            </dt>
+            <dd>
+              {arg.shape && (
+                <>
+                  <p class="ref-shape"><code>{arg.shape}</code></p>
+                  {" "}
+                </>
+              )}
+              {arg.values?.length > 0 && (
+                <>
+                  <div class="ref-enum">
+                    {arg.values.map((val, i) => (
+                      <>
+                        {i > 0 && <span class="sr-only">, </span>}
+                        <code>{val}</code>
+                      </>
+                    ))}
+                  </div>
+                  {" "}
+                </>
+              )}
+              <p class="ref-desc">{arg.about}</p>
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </div>
   )}
-  {note && <p class="tool-note" set:html={note} />}
+  {note && <p class="ref-after" set:html={note} />}
 </div>
-
-<style>
-  .tool-ref { margin-top: 0.375rem; }
-  .tool-ref > p { margin: 0; }
-  .tool-note { margin-top: 0.875rem !important; font-size: 0.9375rem; color: var(--sl-color-gray-2); }
-  .tool-args { margin: 0.875rem 0 0; padding-inline: 14px; font-size: 0.9375rem; line-height: 1.55; }
-  .tool-args > div { display: grid; grid-template-columns: 14rem minmax(0, 1fr); gap: 0 1rem; margin: 0; padding: 0; }
-  .tool-args > div + div { margin-top: 0.625rem; }
-  .tool-args :is(dt, dd) { margin: 0; padding: 0; }
-  .tool-args dt { font-weight: 400; }
-  .tool-args dt code { padding: 0; background: none; font: 600 0.9375rem/1.55 var(--sl-font-mono); color: var(--sl-color-white); }
-  .tool-args dt span { display: block; font-size: 0.875rem; color: var(--sl-color-gray-3); }
-  @media (max-width: 44rem) {
-    .tool-args { padding-inline: 0; }
-    .tool-args > div { grid-template-columns: minmax(0, 1fr); }
-    .tool-args dt span { display: inline; margin-left: 0.5rem; }
-    .tool-args > div + div { margin-top: 0.875rem; }
-  }
-</style>

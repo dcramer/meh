@@ -1,0 +1,9 @@
+---
+const { items, label = "Sections" } = Astro.props;
+---
+
+<nav class="jump-bar not-content" aria-label={label}>
+  {items.map(({ label: text, href }) => (
+    <a class="jump-chip" href={href}>{text}</a>
+  ))}
+</nav>

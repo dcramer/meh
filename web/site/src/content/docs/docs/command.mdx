@@ -1,17 +1,25 @@
 ---
-title: The meh command
+title: meh CLI
 description: Set a device up, and find out what's wrong when your apps can't say.
 ---
 
 import Command from "../../../docs/Command.astro";
-import CommandIndex from "../../../docs/CommandIndex.astro";
 import ExitCodes from "../../../docs/ExitCodes.astro";
+import SectionJump from "../../../docs/SectionJump.astro";
 
-You use meh in [the app](/docs/desktop/). `meh` is for setting a device up, and for when something is wrong and your apps can't
-help. It comes with [mehd](/docs/mehd/), so it's on every device that runs meh. Agents have [tools](/docs/agent-tools/) instead,
-and scripts have [the API](/docs/api/).
+You use meh in [the app](/docs/desktop/). The `meh` CLI is for setting a device up, and for when something is wrong and your apps
+can't help. It comes with [mehd](/docs/mehd/), so it's on every device that runs meh. Agents have [tools](/docs/agent-tools/)
+instead, and scripts have [the API](/docs/api/).
 
-<CommandIndex />
+<SectionJump
+  items={[
+    { label: "Find what's wrong", href: "#find-whats-wrong" },
+    { label: "Start and update", href: "#start-and-update" },
+    { label: "Your devices", href: "#your-devices" },
+    { label: "Setting up", href: "#setting-up" },
+    { label: "In a script", href: "#in-a-script" },
+  ]}
+/>
 
 In the usage lines below, fill in what's in `<...>`, leave out what's in `[...]`, and `|` means one or the other. Every command
 accepts `--json` and `--help` (or `meh help <command>`).

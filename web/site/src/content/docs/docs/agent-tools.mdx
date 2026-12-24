@@ -4,13 +4,24 @@ description: The built-in MCP tools every agent gets to talk to you, wait on eve
 ---
 
 import Plate from "../../../drawings/Plate.astro";
+import SectionJump from "../../../docs/SectionJump.astro";
 import Tool from "../../../docs/Tool.astro";
-import ToolIndex from "../../../docs/ToolIndex.astro";
 
 Every agent gets the same built-in tools over meh's MCP server (`meh`). These tools are for agents; people use the app and
-[the `meh` command](/docs/command/). Tool descriptions and parameters below are generated directly from `mehd`.
+[the meh CLI](/docs/command/). Tool descriptions and parameters below are generated directly from `mehd`.
 
-<ToolIndex />
+<SectionJump
+  label="Tool categories"
+  items={[
+    { label: "Talking to you", href: "#talking-to-you" },
+    { label: "Waiting and planning", href: "#waiting-and-planning" },
+    { label: "Panels and previews", href: "#panels-and-previews" },
+    { label: "Pull requests", href: "#pull-requests" },
+    { label: "Handing work on", href: "#handing-work-on" },
+    { label: "Skills and discovery", href: "#skills-and-discovery" },
+    { label: "Guardrails", href: "#guardrails" },
+  ]}
+/>
 
 ## Talking to you
 

@@ -28,7 +28,7 @@ function rawText(node) {
   return children(node).map(rawText).join("");
 }
 
-const SKIP = new Set(["script", "style", "template", "svg", "canvas", "button", "link", "noscript"]);
+const SKIP = new Set(["script", "style", "template", "svg", "canvas", "button", "link", "noscript", "nav"]);
 
 function isSkipped(node) {
   if (!node?.tagName) return false;

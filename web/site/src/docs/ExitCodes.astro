@@ -15,12 +15,15 @@ const missing = cli.exits.filter(({ name }) => !(name in describe));
 if (missing.length) throw new Error(`Exit codes missing description: ${missing.map((e) => e.name).join(", ")}`);
 ---
 
-<table>
-  <thead><tr><th>Code</th><th>JSON <code>exit</code></th><th>Meaning</th></tr></thead>
-  <tbody>
-    <tr><td><code>0</code></td><td></td><td>Done</td></tr>
-    {cli.exits.map(({ code, name }) => (
-      <tr><td><code>{code}</code></td><td><code>{name}</code></td><td>{describe[name]}</td></tr>
-    ))}
-  </tbody>
-</table>
+<dl class="exit-list not-content">
+  <div>
+    <dt><code class="exit-code">0</code></dt>
+    <dd>Done</dd>
+  </div>
+  {cli.exits.map(({ code, name }) => (
+    <div>
+      <dt><code class="exit-code">{code}</code>{" "}<code class="exit-key">{name}</code></dt>
+      <dd>{describe[name]}</dd>
+    </div>
+  ))}
+</dl>
