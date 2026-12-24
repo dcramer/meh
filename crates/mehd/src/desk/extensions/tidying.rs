@@ -214,10 +214,7 @@ fn left_in(data: &Path, home: &Path, ids: &HashMap<String, String>) -> Owners {
     owners
 }
 
-pub(in crate::desk) fn keep_only(
-    folder: &Path,
-    stays: impl Fn(&str, &str) -> bool,
-) -> io::Result<()> {
+fn keep_only(folder: &Path, stays: impl Fn(&str, &str) -> bool) -> io::Result<()> {
     let _only_one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
     for (outer, folder) in within(folder)? {
         let (stay, go): (Vec<_>, Vec<_>) = within(&folder)?

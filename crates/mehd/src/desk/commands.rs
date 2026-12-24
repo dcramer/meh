@@ -2,7 +2,7 @@ mod unpacking;
 
 use super::{
     Desk,
-    extensions::{fits_here, folder_of, keep_only, within},
+    extensions::{fits_here, folder_of, within},
     last_used,
 };
 use crate::{
@@ -11,9 +11,12 @@ use crate::{
         door::{self, Leads, Opened},
         shell, stand_in,
     },
-    install::{Installer, program_named_in, takes_its_place},
+    install::{
+        InstallError, Installer,
+        folders::{InUse, Turns, comes_whole},
+        program_named_in,
+    },
     log_error,
-    private::{bring_folder_to_disk, bring_to_disk},
     processes::Environment,
     search_path,
     words::say,
@@ -48,27 +51,12 @@ const CHANGED: &str = "that changed in meh meanwhile. Run it again";
 const NOT_FOUND_YET: &str = "meh couldn't find out so far which one to get, and keeps trying";
 const KEEP_UNUSED: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
-type Running = Arc<Mutex<BTreeMap<PathBuf, usize>>>;
-
 #[derive(Default)]
 pub struct Commands {
-    getting: Arc<Getting>,
-    running: Running,
+    turns: Arc<Turns<PathBuf>>,
+    in_use: Arc<InUse>,
     laying: Mutex<()>,
     installer: OnceLock<Arc<Installer>>,
-}
-
-#[derive(Default)]
-struct Getting {
-    any: tokio::sync::RwLock<()>,
-    each: Mutex<BTreeMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>,
-}
-
-impl Getting {
-    fn one(&self, root: &Path) -> Arc<tokio::sync::Mutex<()>> {
-        let mut each = self.each.lock().unwrap();
-        each.entry(root.to_owned()).or_default().clone()
-    }
 }
 
 struct Brought {
@@ -96,10 +84,9 @@ impl From {
 }
 
 struct Runs {
-    root: PathBuf,
     program: PathBuf,
     folder: PathBuf,
-    running: Running,
+    in_use: Option<[Arc<()>; 2]>,
 }
 
 fn only_yours() -> fs::DirBuilder {
@@ -109,20 +96,15 @@ fn only_yours() -> fs::DirBuilder {
 }
 
 impl Runs {
-    fn begins(root: PathBuf, program: PathBuf, runs: &Path, running: &Running) -> io::Result<Self> {
+    fn begins(root: &Path, program: PathBuf, runs: &Path, in_use: &InUse) -> io::Result<Self> {
         let folder = runs.join(format!("{:08x}", rand::random::<u32>()));
+        let in_use = [root, &folder].map(|its| in_use.holds(its));
         fs::create_dir_all(runs)?;
         only_yours().create(&folder)?;
-        let mut all = running.lock().unwrap();
-        for folder in [&root, &folder] {
-            *all.entry(folder.clone()).or_default() += 1;
-        }
-        drop(all);
         let its = Self {
-            root,
             program,
             folder,
-            running: running.clone(),
+            in_use: Some(in_use),
         };
         only_yours().create(its.files())?;
         Ok(its)
@@ -139,21 +121,13 @@ impl Runs {
 
 impl Drop for Runs {
     fn drop(&mut self) {
-        let (root, its) = (self.root.clone(), self.folder.clone());
-        let running = self.running.clone();
+        let (its, in_use) = (self.folder.clone(), self.in_use.take());
         meh_telemetry::blocking(move || {
             log_error(
                 "couldn't remove a command's files",
                 fs::remove_dir_all(&its),
             );
-            let mut all = running.lock().unwrap();
-            for folder in [&root, &its] {
-                let runs = all.entry(folder.clone()).or_default();
-                *runs = runs.saturating_sub(1);
-                if *runs == 0 {
-                    all.remove(folder);
-                }
-            }
+            drop(in_use);
         });
     }
 }
@@ -210,16 +184,6 @@ fn named(name: &str, command: &Command, from: &From) -> String {
     }
 }
 
-fn unpacks(download: &Download, name: &str, coming: PathBuf) -> io::Result<PathBuf> {
-    let Some(how) = download.packed() else {
-        return Ok(coming);
-    };
-    let unpacked = coming.with_extension("unpacked");
-    unpacking::takes_out(how, name, &coming, &unpacked)?;
-    fs::remove_file(coming)?;
-    Ok(unpacked)
-}
-
 fn writes(folder: &Path, files: BTreeMap<String, String>) -> io::Result<()> {
     let mut its = fs::OpenOptions::new();
     its.write(true).create_new(true).mode(0o600);
@@ -233,71 +197,63 @@ fn writes(folder: &Path, files: BTreeMap<String, String>) -> io::Result<()> {
     Ok(())
 }
 
-fn keeps(coming: &Path, program: &Path) -> io::Result<()> {
-    fs::set_permissions(coming, fs::Permissions::from_mode(0o755))?;
-    bring_to_disk(coming)?;
-    fs::rename(coming, program)?;
-    bring_folder_to_disk(program)
+async fn downloads(from: &Download, name: &str, folder: &Path) -> Result<(), InstallError> {
+    let (coming, program) = (folder.join(".coming"), folder.join(name));
+    download(&from.url, &from.sha256, &coming).await?;
+    let (from, name) = (from.clone(), name.to_owned());
+    let kept = meh_telemetry::blocking(move || {
+        match from.packed() {
+            None => fs::rename(coming, &program)?,
+            Some(how) => {
+                unpacking::takes_out(how, &name, &coming, &program)?;
+                fs::remove_file(coming)?;
+            }
+        }
+        fs::set_permissions(program, fs::Permissions::from_mode(0o755))
+    });
+    Ok(kept.await.map_err(io::Error::other)??)
 }
 
-async fn downloads(from: Download, name: &str, root: &Path) -> Result<PathBuf, String> {
-    let program = root.join(name);
-    fs::create_dir_all(root).map_err(say)?;
-    last_used::is_now(root).map_err(say)?;
-    if fs::symlink_metadata(&program).is_ok_and(|its| its.is_file()) {
-        return Ok(program);
-    }
-    let coming = root.join(format!(".{name}.coming"));
-    let got = download(&from.url, &from.sha256, &coming).await;
-    let got = match got.map_err(|why| why.to_string()) {
-        Ok(()) => {
-            let (name, to) = (name.to_owned(), program.clone());
-            let kept = meh_telemetry::blocking(move || keeps(&unpacks(&from, &name, coming)?, &to));
-            kept.await.map_err(say)?.map_err(say)
+impl From {
+    fn program_in(&self, name: &str, root: &Path) -> Option<PathBuf> {
+        match self {
+            Self::Npm(_) => program_named_in(root),
+            Self::Address(_) => {
+                let program = root.join(name);
+                let its = fs::symlink_metadata(&program);
+                its.is_ok_and(|its| its.is_file()).then_some(program)
+            }
         }
-        Err(why) => Err(why),
-    };
-    if got.is_err() {
-        let _ = fs::remove_dir_all(root);
     }
-    got.map(|()| program)
-}
 
-async fn installs(
-    installer: Option<&Arc<Installer>>,
-    npm: &AtNpm,
-    version: &str,
-    root: &Path,
-) -> Result<PathBuf, String> {
-    if let Some(program) = program_named_in(root) {
-        last_used::is_now(root).map_err(say)?;
-        if let Some(installer) = installer {
-            installer
-                .renews_node_of_a_command(root)
-                .await
-                .map_err(say)?;
+    async fn brings(
+        &self,
+        name: &str,
+        version: &str,
+        installer: Option<&Arc<Installer>>,
+        root: &Path,
+    ) -> Result<PathBuf, InstallError> {
+        if let Some(program) = self.program_in(name, root) {
+            last_used::is_now(root)?;
+            if let Some(installer) = installer.filter(|_| matches!(self, Self::Npm(_))) {
+                installer.renews_node_of_a_command(root).await?;
+            }
+            return Ok(program);
         }
-        return Ok(program);
+        comes_whole(root, async |folder| {
+            match (self, installer) {
+                (Self::Address(from), _) => downloads(from, name, folder).await?,
+                (Self::Npm(npm), Some(installer)) => {
+                    installer.installs_a_command(npm, version, folder).await?;
+                }
+                (Self::Npm(_), None) => return Err(InstallError::NotHere),
+            }
+            Ok(last_used::is_now(folder)?)
+        })
+        .await?;
+        let program = self.program_in(name, root);
+        program.ok_or_else(|| InstallError::Broken(format!("{name} {version}")))
     }
-    let installer = installer.ok_or("this meh can't install programs")?;
-    let coming = root.with_added_extension("coming");
-    match fs::remove_dir_all(&coming) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(say(error)),
-        _ => {}
-    }
-    fs::create_dir_all(&coming).map_err(say)?;
-    let installed = installer.installs_a_command(npm, version, &coming).await;
-    let installed = async {
-        installed.map_err(say)?;
-        last_used::is_now(&coming).map_err(say)?;
-        takes_its_place(&coming, root).await.map_err(say)?;
-        program_named_in(root).ok_or_else(|| "its program is missing".to_owned())
-    };
-    let installed = installed.await;
-    if installed.is_err() {
-        let _ = fs::remove_dir_all(&coming);
-    }
-    installed
 }
 
 impl Commands {
@@ -312,20 +268,17 @@ impl Commands {
         let from = from.as_ref();
         let from = from.ok_or_else(|| format!("{name} isn't there yet: {NOT_FOUND_YET}"))?;
         let root = root.join(named(name, command, from));
-        let (getting, running) = (self.getting.clone(), self.running.clone());
+        let (turns, in_use) = (self.turns.clone(), self.in_use.clone());
         let installer = self.installer.get().cloned();
         let (version, from) = (command.version().to_owned(), from.clone());
         let (name, runs) = (name.to_owned(), runs.to_owned());
         let gets = tokio::spawn(async move {
-            let _nothing_goes = getting.any.read().await;
-            let one = getting.one(&root);
-            let _one = one.lock().await;
-            let got = match from {
-                From::Address(from) => downloads(from, &name, &root).await,
-                From::Npm(npm) => installs(installer.as_ref(), &npm, &version, &root).await,
-            };
+            let _turn = turns.one(root.clone()).await;
+            let got = from
+                .brings(&name, &version, installer.as_ref(), &root)
+                .await;
             let program = got.map_err(|why| format!("couldn't get {name} {version}: {why}"))?;
-            Runs::begins(root, program, &runs, &running).map_err(say)
+            Runs::begins(&root, program, &runs, &in_use).map_err(say)
         });
         gets.await.map_err(say)?
     }
@@ -336,20 +289,23 @@ impl Commands {
         runs: &Path,
         wanted: &BTreeSet<(String, String)>,
     ) -> io::Result<()> {
-        let Ok(_nothing_comes) = self.getting.any.try_write() else {
+        let Some(nothing_comes) = self.turns.nobodys() else {
             return Ok(());
         };
-        self.getting.each.lock().unwrap().clear();
-        let running = self.running.lock().unwrap().clone();
-        keep_only(all, |folder, its| {
-            let root = all.join(folder).join(its);
-            let is_wanted = wanted.contains(&(folder.to_owned(), its.to_owned()));
-            running.contains_key(&root) || is_wanted && last_used::is_within(&root, KEEP_UNUSED)
-        })?;
-        for (_, left) in within(runs)? {
-            if !running.contains_key(&left) {
-                fs::remove_dir_all(left)?;
+        self.turns.forgets(&nothing_comes);
+        for (extension, its) in within(all)? {
+            for (name, root) in within(&its)? {
+                let is_wanted = wanted.contains(&(extension.clone(), name));
+                if !(is_wanted && last_used::is_within(&root, KEEP_UNUSED)) {
+                    self.in_use.removes(&root)?;
+                }
             }
+            if within(&its)?.is_empty() {
+                fs::remove_dir(its)?;
+            }
+        }
+        for (_, left) in within(runs)? {
+            self.in_use.removes(&left)?;
         }
         Ok(())
     }
@@ -731,13 +687,15 @@ mod tests {
 
         let its = from_npm("1.2.0");
         let its = root.join(named("acme", &its.command, its.from.as_ref().unwrap()));
-        let interrupted = its.with_added_extension("coming");
+        let interrupted =
+            its.with_file_name(format!(".partial-{}", its.file_name().unwrap().display()));
         fs::create_dir_all(interrupted.join("node_modules")).unwrap();
         fs::create_dir_all(&its).unwrap();
         fs::write(its.join("program"), "").unwrap();
         let (one, two) = tokio::join!(ready(&commands, "1.2.0"), ready(&commands, "1.2.0"));
         let (one, two) = (one.unwrap(), two.unwrap());
-        assert_eq!((&one.program, &one.root), (&two.program, &its));
+        assert_eq!(one.program, two.program);
+        assert!(one.program.starts_with(&its));
         assert_eq!(says(&one).await, "acme 1.2.0 with helper 1.0.0\n");
         assert_eq!(left(), 1, "nothing is left of what was interrupted");
 
@@ -781,10 +739,8 @@ mod tests {
         }
         let removes = commands.remove_unused(&all.join("acme"), &runs, &BTreeSet::new());
         removes.unwrap();
-        assert!(
-            root.join(named("slow", &slow.command, slow.from.as_ref().unwrap()))
-                .exists()
-        );
+        let its = named("slow", &slow.command, slow.from.as_ref().unwrap());
+        assert!(root.join(format!(".partial-{its}")).exists());
     }
 
     #[tokio::test]
@@ -822,7 +778,7 @@ mod tests {
         assert_ne!(named(&from_its(Some("acme_1-bin/acme"))), named(&from.from));
         let said = std::process::Command::new(&one.program).output();
         assert_eq!(said.unwrap().stdout, b"acme\n");
-        let left = fs::read_dir(&one.root).unwrap();
+        let left = fs::read_dir(one.program.parent().unwrap()).unwrap();
         let left: BTreeSet<_> = left.map(|it| it.unwrap().file_name()).collect();
         assert!(
             !left
@@ -877,10 +833,10 @@ mod tests {
         }
         last_used::was_long_ago(&roots[2]);
         let runs = Runs::begins(
-            roots[3].clone(),
+            &roots[3],
             roots[3].join("acme"),
             &its_runs,
-            &commands.running,
+            &commands.in_use,
         )
         .unwrap();
         let wanted = ["new", "unused"].map(|name| ("acme.1".to_owned(), name.to_owned()));
@@ -892,9 +848,11 @@ mod tests {
             [true, false, false, true]
         );
         drop(runs);
-        let is_over = async || commands.running.lock().unwrap().is_empty();
-        meh_testing::until(is_over, |over| *over).await;
-        removes(&BTreeSet::new());
-        assert_eq!(fs::read_dir(&all).unwrap().count(), 0);
+        let left = async || {
+            let removes = commands.remove_unused(&all, &its_runs, &BTreeSet::new());
+            removes.unwrap();
+            fs::read_dir(&all).unwrap().count()
+        };
+        meh_testing::until(left, |left| *left == 0).await;
     }
 }

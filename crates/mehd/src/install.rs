@@ -1,4 +1,5 @@
 pub(crate) mod agent_versions;
+pub(crate) mod folders;
 mod google;
 pub(crate) mod npm;
 pub(crate) mod published;
@@ -11,11 +12,12 @@ use crate::{
     home::Home,
     log_error,
     patience::answer_within,
-    private::{bring_all_to_disk, replaces},
+    private::replaces,
     runner::ProgramMatch,
     search_path,
     update::trial,
 };
+use folders::{InUse, NothingComes, Turns, comes_whole, is_coming};
 use google::{Downloads, GoogleError};
 pub use meh_harness::Program;
 use meh_harness::Setup;
@@ -38,20 +40,16 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     io,
     path::{Path, PathBuf},
-    sync::{Arc, OnceLock, Weak},
+    sync::{Arc, OnceLock},
     time::Duration,
 };
 use tokio::{
     process::Command,
-    sync::{
-        Mutex, MutexGuard, Notify, OwnedMutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard,
-        watch,
-    },
+    sync::{Mutex, MutexGuard, Notify, watch},
 };
 
 const UNPACKS_WITHIN: Duration = Duration::from_mins(10);
 const PROGRAM: &str = "program";
-const PARTIAL: &str = "partial-";
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 const NODE: &str = include_str!("../../../.node-version").trim_ascii();
@@ -83,6 +81,8 @@ pub enum InstallError {
     Unreadable,
     #[error("that isn't the program its extension says")]
     AnotherOne,
+    #[error("this meh can't install programs")]
+    NotHere,
     #[error("{0}")]
     Failed(String),
     #[error(transparent)]
@@ -292,14 +292,13 @@ pub struct Installer {
     npm: Registry,
     asks: OnceLock<Asks>,
     now: watch::Sender<Agents>,
-    in_use: std::sync::Mutex<BTreeMap<String, Weak<()>>>,
+    in_use: Arc<InUse>,
     most: std::sync::Mutex<BTreeMap<Harness, Version>>,
     said: std::sync::Mutex<BTreeMap<Harness, Installed>>,
     updating: std::sync::Mutex<BTreeMap<Harness, Updating>>,
     has_news: Notify,
     sidecar_turn: Mutex<()>,
-    turns: std::sync::Mutex<BTreeMap<Harness, Arc<Mutex<()>>>>,
-    clearing: RwLock<()>,
+    turns: Turns<Harness>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -323,19 +322,17 @@ impl Installer {
             npm: Registry::default(),
             asks: OnceLock::new(),
             now: watch::Sender::default(),
-            in_use: std::sync::Mutex::default(),
+            in_use: Arc::default(),
             most: std::sync::Mutex::default(),
             said: std::sync::Mutex::default(),
             updating: std::sync::Mutex::default(),
             has_news: Notify::new(),
             sidecar_turn: Mutex::default(),
-            turns: Harness::IN_MEH
-                .map(|of| (of, Arc::default()))
-                .into_iter()
-                .collect::<BTreeMap<_, _>>()
-                .into(),
-            clearing: RwLock::default(),
+            turns: Turns::default(),
         };
+        for of in Harness::IN_MEH {
+            installer.turns.expects(of);
+        }
         installer.settle();
         installer
     }
@@ -392,15 +389,6 @@ impl Installer {
         self.sidecar_folder().join(sidecar::PROGRAM)
     }
 
-    async fn turn(&self, of: Harness) -> (OwnedMutexGuard<()>, RwLockReadGuard<'_, ()>) {
-        let its = self.turns.lock().unwrap().entry(of).or_default().clone();
-        (its.lock_owned().await, self.clearing.read().await)
-    }
-
-    fn known(&self) -> Vec<Harness> {
-        self.turns.lock().unwrap().keys().copied().collect()
-    }
-
     fn folders(&self, prefix: &str) -> Vec<(Version, String)> {
         let entries = std::fs::read_dir(&self.all).into_iter().flatten().flatten();
         let names = entries.map(|entry| entry.file_name().to_string_lossy().into_owned());
@@ -425,15 +413,12 @@ impl Installer {
 
     fn copy(&self, of: Harness) -> Option<Program> {
         let (version, name) = self.newest_copy(of)?;
-        let path = program_in(of, &self.all.join(&name))?;
-        let mut in_use = self.in_use.lock().unwrap();
-        let held = in_use.get(&name).and_then(Weak::upgrade);
-        let held = held.unwrap_or_default();
-        in_use.insert(name, Arc::downgrade(&held));
+        let folder = self.all.join(name);
+        let in_use = self.in_use.holds(&folder);
         Some(Program {
-            path,
+            path: program_in(of, &folder)?,
             version: Some(version),
-            in_use: held,
+            in_use,
         })
     }
 
@@ -488,6 +473,7 @@ impl Installer {
 
     fn settle(&self) {
         let ready = self
+            .turns
             .known()
             .into_iter()
             .filter_map(|of| Some((of, self.ready(of)?)));
@@ -505,6 +491,7 @@ impl Installer {
         });
         let versions: BTreeMap<_, _> = versions.collect();
         let outdated = self
+            .turns
             .known()
             .into_iter()
             .filter(|of| self.too_old(*of).is_some());
@@ -564,7 +551,7 @@ impl Installer {
     }
 
     pub fn hear_newest(&self, newest: &BTreeMap<Harness, Version>) {
-        let all = self.known().into_iter().chain(newest.keys().copied());
+        let all = self.turns.known().into_iter().chain(newest.keys().copied());
         for of in all.collect::<BTreeSet<_>>() {
             self.note(of, |its| its.newest = newest.get(&of).copied());
         }
@@ -611,15 +598,8 @@ impl Installer {
     }
 
     pub fn expect(&self, wanted: &BTreeSet<Harness>) {
-        let is_news = {
-            let mut turns = self.turns.lock().unwrap();
-            let before = turns.len();
-            for of in wanted {
-                turns.entry(*of).or_default();
-            }
-            turns.len() != before
-        };
-        if is_news {
+        let news = wanted.iter().filter(|of| self.turns.expects(**of));
+        if news.count() > 0 {
             self.settle();
         }
         self.now.send_if_modified(|now| {
@@ -636,7 +616,7 @@ impl Installer {
             None if self.given => Err(self.what_the_folder_lacks(of)),
             None => {
                 self.expect(&[of].into());
-                let _turn = self.turn(of).await;
+                let _turn = self.turns.one(of).await;
                 self.bring(of).await
             }
         };
@@ -799,7 +779,7 @@ impl Installer {
         version: &str,
         folder: &Path,
     ) -> Result<()> {
-        let _nothing_goes = self.clearing.read().await;
+        let _nothing_goes = self.turns.any().await;
         let version = version.parse().map_err(|()| InstallError::Unreadable)?;
         let (package, comes) = how_it_comes(npm)?;
         let file = self.npm.file(&package, version).await?;
@@ -814,7 +794,7 @@ impl Installer {
             return Ok(());
         }
         if npm::lacks_its_node(folder) {
-            let _nothing_goes = self.clearing.read().await;
+            let _nothing_goes = self.turns.any().await;
             return npm::renews_node_in(folder, self.need_node().await?).await;
         }
         if self.node.is_file() {
@@ -840,7 +820,7 @@ impl Installer {
     async fn install_node(&self) -> Result<()> {
         if let Some(all) = goes_in(&self.node).filter(|_| !self.node.is_file()) {
             let fill = async |folder: &Path| unpack_node(folder).await;
-            put_in(all, &node_name(), fill).await?;
+            comes_whole(&all.join(node_name()), fill).await?;
         }
         match self.given {
             true => Ok(()),
@@ -850,8 +830,7 @@ impl Installer {
 
     async fn renews_node_beside_agents(&self) -> Result<()> {
         for copy in std::fs::read_dir(&self.all)?.flatten() {
-            let is_coming = copy.file_name().to_string_lossy().starts_with(PARTIAL);
-            if !is_coming {
+            if !is_coming(&copy.path()) {
                 let renewed = npm::renews_node_in(&copy.path(), &self.node).await;
                 log_error("couldn't renew the Node of an agent", renewed);
             }
@@ -873,7 +852,7 @@ impl Installer {
     }
 
     async fn put(&self, name: &str, fill: impl AsyncFnOnce(&Path) -> Result<()>) -> Result<()> {
-        put_in(&self.all, name, fill).await
+        comes_whole(&self.all.join(name), fill).await
     }
 
     pub async fn update(
@@ -882,7 +861,7 @@ impl Installer {
         is_automatic: bool,
         is_idle: impl Fn() -> bool,
     ) -> Result<()> {
-        let _turn = self.turn(of).await;
+        let _turn = self.turns.one(of).await;
         let has = self.newest_copy(of).map(|(version, _)| version);
         let Some(has) = has.filter(|has| !self.given && *has >= self.oldest(of)) else {
             return Ok(());
@@ -940,9 +919,9 @@ impl Installer {
             .await
     }
 
-    fn nobody_is_installing(&self) -> Option<Turns<'_>> {
+    fn nobody_is_installing(&self) -> Option<(MutexGuard<'_, ()>, NothingComes)> {
         let sidecar = self.sidecar_turn.try_lock().ok()?;
-        Some((sidecar, self.clearing.try_write().ok()?))
+        Some((sidecar, self.turns.nobodys()?))
     }
 
     pub async fn keep_only(
@@ -978,18 +957,15 @@ impl Installer {
                 names.extend([sidecar::name(), node_name()]);
             }
         }
-        {
-            let mut in_use = self.in_use.lock().unwrap();
-            in_use.retain(|_, held| held.strong_count() > 0);
-            names.extend(in_use.keys().cloned());
-        }
         let Ok(entries) = std::fs::read_dir(&self.all) else {
             return;
         };
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
             if !names.contains(&name) {
-                let _ = tokio::fs::remove_dir_all(entry.path()).await;
+                let in_use = self.in_use.clone();
+                let removed = meh_telemetry::blocking(move || in_use.removes(&entry.path()));
+                let _ = removed.await;
             }
         }
         self.settle();
@@ -1000,26 +976,6 @@ fn goes_in(node: &Path) -> Option<&Path> {
     let its = node.ancestors().nth(2)?;
     let is_mehs = its.file_name()? == &*node_name();
     is_mehs.then(|| its.parent())?
-}
-
-async fn put_in(all: &Path, name: &str, fill: impl AsyncFnOnce(&Path) -> Result<()>) -> Result<()> {
-    let partial = all.join(format!("{PARTIAL}{name}"));
-    let _ = tokio::fs::remove_dir_all(&partial).await;
-    tokio::fs::create_dir_all(&partial).await?;
-    if let Err(error) = fill(&partial).await {
-        let _ = tokio::fs::remove_dir_all(&partial).await;
-        return Err(error);
-    }
-    takes_its_place(&partial, &all.join(name)).await
-}
-
-pub async fn takes_its_place(coming: &Path, there: &Path) -> Result<()> {
-    let (coming, there) = (coming.to_owned(), there.to_owned());
-    let moved = meh_telemetry::blocking(move || {
-        bring_all_to_disk(&coming)?;
-        replaces(&coming, &there)
-    });
-    Ok(moved.await.map_err(std::io::Error::other)??)
 }
 
 #[derive(Debug, PartialEq)]
@@ -1063,8 +1019,6 @@ fn how_it_comes(npm: &AtNpm) -> Result<(NpmPackage, Comes)> {
     };
     Ok((package, comes))
 }
-
-type Turns<'a> = (MutexGuard<'a, ()>, RwLockWriteGuard<'a, ()>);
 
 fn given(folder: &Path, of: Harness) -> Option<Program> {
     let Some(its) = on_device(of).among_packages() else {
@@ -2159,7 +2113,7 @@ pub(crate) mod tests {
             "claude-2.1.347",
             "claude-ee0c02644cb4",
             "codex-0.177.4",
-            "partial-codex-0.178.0",
+            ".partial-codex-0.178.0",
             &sidecar,
             &node,
         ];

@@ -68,11 +68,15 @@ pub fn bring_all_to_disk(folder: &Path) -> io::Result<()> {
     Ok(rustix::fs::fsync(fs::File::open(folder)?)?)
 }
 
-pub fn replaces(coming: &Path, there: &Path) -> io::Result<()> {
-    match fs::remove_dir_all(there) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-        _ => {}
+pub fn remove_if_there(folder: &Path) -> io::Result<()> {
+    match fs::remove_dir_all(folder) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
     }
+}
+
+pub fn replaces(coming: &Path, there: &Path) -> io::Result<()> {
+    remove_if_there(there)?;
     fs::rename(coming, there)?;
     bring_folder_to_disk(there)
 }
