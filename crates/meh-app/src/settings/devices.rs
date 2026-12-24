@@ -857,10 +857,11 @@ impl Shell {
             return;
         };
         let (rename, name) = (device.name.clone(), device.name.clone());
-        let is_gateway = hub
-            .link
-            .as_ref()
-            .is_some_and(|link| link.paired().gateway == id);
+        let gateway = hub.link.as_ref().map(|link| link.paired().gateway);
+        let is_gateway = gateway == Some(id);
+        let could_be_it = gateway
+            .and_then(|gateway| devices::could_be_gateway(&hub.index, gateway))
+            .is_some_and(|could| could.iter().any(|(other, _)| *other == id));
         let own = id == hub.device;
         let mut lines = vec![Line::new("Rename", move |shell, window, cx| {
             shell.ask_for(
@@ -881,7 +882,7 @@ impl Shell {
                 "Use another gateway…",
                 move |shell, window, cx| shell.use_another_gateway(window, cx),
             ));
-        } else if hub.index.device(id).is_online() {
+        } else if could_be_it {
             let name = name.clone();
             lines.push(Line::new(
                 "Make it the gateway…",
