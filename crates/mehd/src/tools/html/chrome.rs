@@ -433,7 +433,7 @@ mod tests {
         let Some(drawn) = drawn(html).await else {
             return;
         };
-        assert_eq!((drawn.width, drawn.content_width), (700, 900));
+        assert_eq!((drawn.width, drawn.content_width), (700, 12 + 900));
         assert!(drawn.height >= 3000, "{}", drawn.height);
         assert_eq!(drawn.pictures.len(), 3);
         let first = STANDARD.decode(&drawn.pictures[0]).unwrap();
@@ -465,17 +465,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn it_wears_the_colours_and_is_as_tall_as_its_content() {
-        let html = "<style>body { margin: 0 } p { margin: 0; width: 50%; height: 90px; background: var(--news) }\
+    async fn it_wears_the_colours_and_keeps_its_margin_when_the_page_resets_its_own() {
+        let html = "<style>* { margin: 0; padding: 0 } p { width: 50%; height: 90px; background: var(--news) }\
                     </style><p></p>";
         let Some(drawn) = drawn(html).await else {
             return;
         };
-        assert_eq!((drawn.height, drawn.said.len()), (90, 0));
+        assert_eq!((drawn.height, drawn.said.len()), (90 + 2 * 12, 0));
         let picture = STANDARD.decode(&drawn.pictures[0]).unwrap();
         let picture = image::load_from_memory(&picture).unwrap().to_rgb8();
-        for (at, name) in [(10, "news"), (600, "raise")] {
-            let [red, green, blue] = picture.get_pixel(at, 10).0;
+        for (at, name) in [(11, "raise"), (12, "news"), (600, "raise")] {
+            let [red, green, blue] = picture.get_pixel(at, 20).0;
             let drawn = format!("#{red:02x}{green:02x}{blue:02x}");
             assert_eq!(LOOK["dark"]["colours"][name], drawn, "{name}");
         }
