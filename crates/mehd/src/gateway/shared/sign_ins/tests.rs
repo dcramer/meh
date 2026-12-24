@@ -562,6 +562,37 @@ async fn stopping_saves_what_it_has_though_another_takes_too_long() {
 }
 
 #[tokio::test]
+async fn an_update_also_waits_for_a_sign_in_that_began_meanwhile() {
+    let office = Office::new().await;
+    let _works = office.works();
+    let service = &office.service;
+    service.may_answer.forget_permits(usize::MAX);
+    let codes = async || service.seen.lock().unwrap().codes;
+    let first = office.finishes(&office.starts().await);
+    meh_testing::until(codes, |codes| *codes == 1).await;
+    let gateway = office.bench.gateway.clone();
+    let waits = async move { gateway.finishes_sign_ins(Duration::from_secs(60)).await };
+    let mut waits = Box::pin(waits);
+    tokio::select! {
+        biased;
+        () = &mut waits => panic!("one still runs"),
+        () = std::future::ready(()) => {}
+    }
+    let second = office.finishes(&office.starts().await);
+    meh_testing::until(codes, |codes| *codes == 2).await;
+    service.may_answer.add_permits(1);
+    meh_testing::soon(first).await.unwrap().unwrap();
+    tokio::select! {
+        biased;
+        () = &mut waits => panic!("one still runs"),
+        () = std::future::ready(()) => {}
+    }
+    service.may_answer.add_permits(1000);
+    meh_testing::soon(waits).await;
+    meh_testing::soon(second).await.unwrap().unwrap();
+}
+
+#[tokio::test]
 async fn one_that_was_renewed_but_not_saved_is_ended_once_you_sign_in_again() {
     let office = Office::new().await;
     office.holds(office.service.session(0, now_ms() + 60_000, true));

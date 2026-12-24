@@ -93,6 +93,7 @@ impl Failed {
             rolled_back: self.did,
             failed_ms: Some(self.at_ms),
             again_ms,
+            never_ran: self.never_ran,
         }
     }
 }
@@ -279,13 +280,15 @@ impl Trial {
         }
     }
 
-    pub fn pass(&self, home: &Home) {
+    pub fn pass(&self, home: &Home) -> io::Result<()> {
+        let trial = folder(home).join(TRIAL);
+        private::remove(&trial)?;
+        let safe = private::bring_folder_to_disk(&trial);
+        log_error("couldn't bring a folder to disk", safe);
         tracing::info!("{} works, so {} isn't needed", self.to, self.from);
-        let ended = end(home);
         let _ = fs::remove_file(folder(home).join("failed.json"));
-        if log_error("couldn't save that an update works", ended).is_some() {
-            forget_old(home);
-        }
+        forget_old(home);
+        Ok(())
     }
 
     pub fn give_up(&self, home: &Home, own: &Path, did: &str) -> io::Result<()> {
@@ -975,7 +978,7 @@ pub mod tests {
         tidy(&home);
         assert_eq!(all_kept(&home).len(), before_it.len() + 1, "on trial");
 
-        trial.pass(&home);
+        trial.pass(&home).unwrap();
         let mut newest = [
             "before-0.0.2/gateway.db".to_owned(),
             "before-0.0.2/secrets.json".to_owned(),
@@ -1123,13 +1126,13 @@ pub mod tests {
         assert!(!before(&home, &own).exists(), "it isn't what to go back to");
         let kept = all_kept(&home);
         assert_eq!(kept.len(), 1, "keys go right away: {kept:?}");
-        trial.pass(&home);
+        trial.pass(&home).unwrap();
         assert_eq!(all_kept(&home), kept, "nothing newer was made");
 
         let (_, trial) = on_trial(&home);
         back_up(&db, &store).unwrap();
         assert_eq!(all_kept(&home).len(), 2);
-        trial.pass(&home);
+        trial.pass(&home).unwrap();
         assert_eq!(all_kept(&home), [format!("before-{own}/threads.db")]);
     }
 
@@ -1147,7 +1150,7 @@ pub mod tests {
         back_up(&db, &store).unwrap();
         let date = |file: &Path| file.metadata().unwrap().modified().unwrap();
         assert!(date(&kept(&home.0, THREADS)) > date(&earlier));
-        trial.pass(&home);
+        trial.pass(&home).unwrap();
         assert_eq!(all_kept(&home).len(), 2, "until the clock is right");
 
         fs::remove_file(kept(&home.0, THREADS)).unwrap();
@@ -1188,7 +1191,7 @@ pub mod tests {
         fs::write(&own, "the old one").unwrap();
         begin(&home, &own, Version::own(), "its sum").unwrap();
         let passed = Trial::resume(&home).unwrap();
-        passed.pass(&home);
+        passed.pass(&home).unwrap();
         begin(&home, &own, "99.0.0".parse().unwrap(), "its sum").unwrap();
         passed.was_stopped(&home);
         let next: Trial = load(&folder(&home).join(TRIAL)).unwrap();
@@ -1274,7 +1277,7 @@ pub mod tests {
         }
         assert!(Trial::resume(&home).unwrap().is_hopeless().is_some());
         let works = Trial::resume(&home).unwrap();
-        works.pass(&home);
+        works.pass(&home).unwrap();
         works.was_stopped(&home);
         assert_eq!(Trial::resume(&home), None);
 

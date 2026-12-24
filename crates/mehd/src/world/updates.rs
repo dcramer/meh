@@ -52,6 +52,7 @@ async fn turns_start_again_when_a_new_version_cant_be_put_in_place() {
     );
     let told = told.await.unwrap();
     assert_eq!((&told.rolled_back, told.again_ms), (&None, None));
+    assert!(told.never_ran);
     assert_eq!(std::fs::read_to_string(&own).unwrap(), "the old one");
     let thread = world.thread(HERE, "Still works", None).await;
     world.ends(HERE, thread, "Still works").await;

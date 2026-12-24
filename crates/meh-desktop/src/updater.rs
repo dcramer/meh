@@ -371,15 +371,20 @@ fn is_same_team(now: Option<String>, next: Option<String>) -> bool {
 }
 
 fn swap_bundle(from: &Path, to: &Path) -> io::Result<()> {
-    let old = to.with_file_name(".meh-old.app");
-    let _ = std::fs::remove_dir_all(&old);
-    std::fs::rename(to, &old)?;
-    if let Err(error) = std::fs::rename(from, to) {
-        std::fs::rename(&old, to)?;
-        return Err(error);
-    }
-    let _ = std::fs::remove_dir_all(old);
+    trade_places(from, to)?;
+    let _ = std::fs::remove_dir_all(from);
     Ok(())
+}
+
+#[cfg(unix)]
+fn trade_places(one: &Path, other: &Path) -> io::Result<()> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    Ok(renameat_with(CWD, one, CWD, other, RenameFlags::EXCHANGE)?)
+}
+
+#[cfg(windows)]
+fn trade_places(_: &Path, _: &Path) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
 }
 
 #[cfg(all(test, unix))]

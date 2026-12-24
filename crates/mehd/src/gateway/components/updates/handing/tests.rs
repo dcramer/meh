@@ -1,6 +1,6 @@
 use super::*;
 use meh_link::{
-    api::UpdateThere,
+    api::{UpdateThere, updates::Act},
     build::{Running, hex},
     pairing::Bytes,
     release::BuildNumber,
@@ -391,6 +391,50 @@ fn what_went_back_on_the_gateway_goes_nowhere_until_its_installed_again() {
 }
 
 #[test]
+fn an_own_build_that_had_no_room_comes_again_each_time_someone_asks() {
+    let mut group = Group::new("2.0.0-dev.7");
+    let gateway = group.gateway;
+    group.coming = Some(own("2.0.0-dev.8", &[LINUX]));
+    for _ in 0..2 {
+        group.hands(gateway, Ended::Took);
+        let had_no_room = NewVersion {
+            rolled_back: None,
+            problem: Some("Update failed: the disk is full".into()),
+            never_ran: true,
+            ..group.went_back(gateway, "2.0.0-dev.8")
+        };
+        group.tells(gateway, Some(had_no_room.clone()));
+        assert!(!has_ended(
+            Some(&had_no_room),
+            group.coming.as_ref().unwrap(),
+            LINUX
+        ));
+        group.now += 48 * HOUR;
+        assert_eq!(group.next(), None, "it would only fail again");
+        let state = group.fleet().states()[&gateway].clone();
+        assert_eq!(state.can, Some(Act::TryAgain));
+        assert!(state.is.needs_a_look(), "it doesn't try by itself");
+
+        assert_eq!(group.fleet().ask(gateway), hand("2.0.0-dev.8", None));
+        group.asks_for(gateway, "2.0.0-dev.8");
+        group.tells(gateway, Some(had_no_room));
+        assert_eq!(group.next(), Some((gateway, "2.0.0-dev.8".into())));
+    }
+}
+
+#[test]
+fn a_device_asks_for_the_newest_also_while_it_has_an_older_one() {
+    let mut group = Group::new("2.0.0-dev.8");
+    let worker = group.worker(LINUX, "2.0.0-dev.7");
+    group.running = Some(own("2.0.0-dev.8", &[LINUX]));
+    group.hands(worker, Ended::Took);
+    assert_eq!(group.fleet().ask(worker), Ok(Asking::Start));
+    group.coming = Some(own("2.0.0-dev.9", &[LINUX]));
+    let after = Some(group.gateway);
+    assert_eq!(group.fleet().ask(worker), hand("2.0.0-dev.9", after));
+}
+
+#[test]
 fn a_release_that_went_back_comes_again_a_day_later_or_when_someone_asks() {
     let mut group = Group::on_releases("1.1.0");
     let worker = group.worker(LINUX, "1.0.0");
@@ -432,6 +476,7 @@ fn a_device_that_had_no_room_keeps_what_it_has_and_tries_again_itself() {
     group.tells(worker, Some(had_no_room));
     group.now += 23 * HOUR;
     assert_eq!(group.next(), None);
+    assert_eq!(group.fleet().ask(worker), Ok(Asking::Start), "it's there");
     group.now += HOUR;
     group.tells(worker, None);
     assert_eq!(group.next(), Some((worker, "1.1.0".into())), "it lost it");

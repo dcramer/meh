@@ -515,6 +515,9 @@ async fn only_an_app_or_the_gateway_itself_installs_a_build_and_only_a_whole_one
     };
     let refused = group.app.ask(half).await.unwrap_err();
     assert!(refused.to_string().contains("in its list"), "{refused}");
+    let no_mehd = self::new("meh-mac-arm64.dmg", NEW, 1000);
+    let why = self::refused(&group.app, &[&new, &no_mehd]).await;
+    assert!(why.contains("in its list"), "{why}");
 
     let bad = New {
         build: new.build.clone(),

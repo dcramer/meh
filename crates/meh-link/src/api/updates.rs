@@ -72,6 +72,8 @@ pub struct NewVersion {
     pub failed_ms: Option<u64>,
     #[serde(default)]
     pub again_ms: Option<u64>,
+    #[serde(default)]
+    pub never_ran: bool,
 }
 
 impl NewVersion {
@@ -79,9 +81,12 @@ impl NewVersion {
         self.rolled_back.is_some() || self.problem.is_some()
     }
 
+    pub fn has_stopped(&self) -> bool {
+        self.rolled_back.is_some() || (self.problem.is_some() && self.again_ms.is_none())
+    }
+
     pub fn went_back(&self) -> bool {
-        let was_never_tried = self.again_ms.is_some();
-        self.rolled_back.is_some() || (self.problem.is_some() && !was_never_tried)
+        self.has_stopped() && !self.never_ran
     }
 
     pub fn is_given_up(&self) -> bool {
@@ -94,7 +99,7 @@ impl NewVersion {
     }
 
     pub fn brings(&self, build: &Build) -> bool {
-        !self.went_back() && self.is(build)
+        !self.has_stopped() && self.is(build)
     }
 
     fn is(&self, build: &Build) -> bool {

@@ -359,7 +359,8 @@ pub async fn offer(gateway: Gateway, caller: Caller, offer: OfferBuilds) -> Resu
     let older = "that meh is older than your gateway, so it can't give it a build. Update it first";
     let text = text.ok_or_else(|| say(older))?;
     let set = Set::read(&text).map_err(say)?;
-    let offered = |build: &Build| set.has(build) && is_whole(build);
+    let is_a_mehd = |build: &Build| System::that_runs(&build.file).is_some();
+    let offered = |build: &Build| is_a_mehd(build) && set.has(build) && is_whole(build);
     let is_brought = |file: &str| builds.iter().any(|build| build.file == file);
     if !builds.iter().all(offered) || !set.mehds().all(is_brought) {
         return Err(say("its files aren't the ones in its list. Build it again"));

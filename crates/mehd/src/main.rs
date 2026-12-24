@@ -166,6 +166,15 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         () = moving::start_again() => Next::Again,
         did = daemon.proven(trial.as_ref()) => Next::GoBack(did),
     };
+    let next = match next {
+        Next::Update(version) => tokio::select! {
+            biased;
+            _ = terminate.recv() => Next::Stop,
+            _ = interrupt.recv() => Next::Stop,
+            () = daemon.finishes_sign_ins() => Next::Update(version),
+        },
+        next => next,
+    };
     tracing::info!("stopping");
     meh_telemetry::happened(match &next {
         Next::Update(_) => "update mehd",

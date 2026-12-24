@@ -51,6 +51,7 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 
 const NETWORK: Duration = Duration::from_secs(20);
 const SIGN_INS: Duration = Duration::from_secs(10);
+const SIGN_INS_BEFORE_AN_UPDATE: Duration = Duration::from_secs(60);
 const LAST_ANSWERS: Duration = Duration::from_secs(1);
 const ACCOUNTS: Duration = Retries::LAST;
 const GLANCE: Duration = Duration::from_secs(5);
@@ -447,6 +448,12 @@ impl Daemon {
             self.desk.is_broken() || gateway.is_some_and(Gateway::is_broken)
         })
         .await;
+    }
+
+    pub async fn finishes_sign_ins(&self) {
+        if let Some(gateway) = &self.gateway {
+            gateway.finishes_sign_ins(SIGN_INS_BEFORE_AN_UPDATE).await;
+        }
     }
 
     pub async fn stop_once_signed_in(&self, detach: bool) -> impl Sized + use<> {

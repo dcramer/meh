@@ -467,6 +467,12 @@ impl<G: Clone + 'static> Work<G> {
         }
     }
 
+    pub fn one_running(&self, kinds: &[Kind]) -> Option<Asking> {
+        let mut all = self.slots.iter().filter(|(key, _)| kinds.contains(&key.of));
+        let run = all.find_map(|(_, slot)| slot.run.as_ref())?;
+        Some(Asking(run.ends.subscribe()))
+    }
+
     pub fn hold(&mut self, kinds: &[Kind]) -> Still {
         let holds = kinds
             .iter()

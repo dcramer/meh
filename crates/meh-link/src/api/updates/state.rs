@@ -210,7 +210,7 @@ impl Updating {
             (None, false) => Failing::NotInstalled,
         };
         let tries_again = match how {
-            Failing::NotInstalled => true,
+            Failing::NotInstalled => new.again_ms.is_some(),
             _ => is_automatic && !new.is_given_up(),
         };
         Self::Failed {

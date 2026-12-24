@@ -339,7 +339,7 @@ fn what_waited_for_an_update_to_work_is_forgotten_then() {
             trial::tidy(&house.home);
         } else {
             let trial = trial::Trial::resume(&house.home).unwrap();
-            trial.pass(&house.home);
+            trial.pass(&house.home).unwrap();
         }
         assert!(!kept.join(FILE).exists() && !kept.join("gateway.db").exists());
         assert!(!house.file("updates/forget-the-gateway").exists());

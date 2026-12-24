@@ -584,7 +584,13 @@ impl Updates {
                 return "couldn't reach the gateway".to_owned();
             }
             tokio::time::sleep(trial::STAYS_UP).await;
-            trial.pass(home);
+            let mut is_told = false;
+            while let Err(error) = trial.pass(home) {
+                if !std::mem::replace(&mut is_told, true) {
+                    meh_telemetry::report!(error, "couldn't save that an update works");
+                }
+                tokio::time::sleep(ASK_AGAIN).await;
+            }
         }
         let _ = std::fs::remove_file(takes_own(&home.0));
         self.proven.send_replace(true);

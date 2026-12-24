@@ -699,7 +699,7 @@ impl OnTrial {
 
     fn works(self) -> Kept {
         let trial = trial::Trial::resume(&self.home).unwrap();
-        trial.pass(&self.home);
+        trial.pass(&self.home).unwrap();
         self.old
     }
 }

@@ -74,7 +74,7 @@ impl Handed {
         self.tries.remove(&running.sum);
         self.asked
             .take_if(|asked| read(asked) == read(&info.update.release));
-        let Some(new) = info.update.next.as_ref().filter(|new| new.went_back()) else {
+        let Some(new) = info.update.next.as_ref().filter(|new| new.has_stopped()) else {
             return;
         };
         let its = self.tries.entry(new.sum.clone()).or_default();
@@ -537,6 +537,10 @@ impl<'a> Fleet<'a> {
             })
         };
         let fits = |held: &Held| self.fits(info, held).is_ok();
+        let has = |held: &Held| {
+            let build = self.fits(info, held);
+            build.is_ok_and(|build| self.has_it(id, &build))
+        };
         let coming = self.coming.filter(|held| self.allows(held));
         let running = self.running.filter(|held| self.allows(held));
         let running = running.filter(|held| self.is_what_the_gateway_runs(held));
@@ -553,6 +557,7 @@ impl<'a> Fleet<'a> {
                 return Err(it.why.clone());
             }
             return match coming_fits.or_else(its_list_comes) {
+                Some(_) if coming.is_some_and(has) => Ok(Asking::Start),
                 Some(version) => hands(version, None),
                 None => Ok(Asking::Start),
             };
@@ -560,7 +565,7 @@ impl<'a> Fleet<'a> {
         if let Some(version) = coming_fits.or_else(its_list_comes) {
             return hands(version, Some(self.gateway));
         }
-        match running.filter(|held| fits(held)) {
+        match running.filter(|held| fits(held) && !has(held)) {
             Some(held) => hands(held.set.version, None),
             None => Ok(Asking::Start),
         }

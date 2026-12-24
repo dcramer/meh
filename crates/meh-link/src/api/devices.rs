@@ -275,7 +275,8 @@ mod tests {
             "disk_bytes": 9,
             "update": {
                 "version": "0.42.0", "problem": null,
-                "sum": "abc", "rolled_back": null, "failed_ms": null, "again_ms": null
+                "sum": "abc", "rolled_back": null, "failed_ms": null, "again_ms": null,
+                "never_ran": false
             },
             "line": null,
             "is_restarting": false,

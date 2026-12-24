@@ -24,6 +24,8 @@ use meh_link::{
 use meh_proto::id::DeviceId;
 use std::{path::Path, sync::MutexGuard, time::Duration};
 
+const SIGN_INS: [Kind; 3] = [Kind::SignIns, Kind::FinishedSignIns, Kind::EndingSignIns];
+
 impl Gateway {
     pub fn may_move(&self, app: DeviceId, to: DeviceId) -> Result<(String, String)> {
         let mut core = self.core();
@@ -222,8 +224,18 @@ impl Gateway {
     }
 
     fn begins_nothing(&self) -> Still {
-        let finish = [Kind::SignIns, Kind::FinishedSignIns, Kind::EndingSignIns];
-        self.core().view().work(|work| work.hold_still(&finish))
+        self.core().view().work(|work| work.hold_still(&SIGN_INS))
+    }
+
+    pub async fn finishes_sign_ins(&self, limit: Duration) {
+        let one_running = || self.core().view().work(|work| work.one_running(&SIGN_INS));
+        let all_end = async {
+            while let Some(running) = one_running() {
+                let _ = running.ends().await;
+            }
+        };
+        let finished = tokio::time::timeout(limit, all_end).await;
+        log_error("sign-ins took too long to finish", finished);
     }
 
     pub async fn stops_within(&self, limit: Duration) -> Still {
