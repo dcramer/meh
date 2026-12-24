@@ -2,7 +2,7 @@ mod packages;
 
 pub use packages::{Npm, renews_node_in};
 
-use super::published::Rule;
+use super::{NODE, published::Rule};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use flate2::read::GzDecoder;
 use meh_link::{
@@ -46,7 +46,7 @@ impl Lists {
         let list = self.0.get(&of.name)?;
         let name = of.at(&version.to_string());
         let its = list.versions.get(&name);
-        its.filter(|its| !its.is_deprecated())?;
+        its.filter(|its| !its.is_deprecated() && its.runs_on(NODE))?;
         let published = list.time.get(&name).and_then(Value::as_str);
         rule.takes(&version.to_string(), shipped, published)
     }
@@ -70,10 +70,37 @@ struct Whole {
     time: BTreeMap<String, Value>,
 }
 
+fn as_cargo_says_it(range: &str) -> String {
+    if let Some((from, to)) = range.split_once(" - ") {
+        return format!(">={}, <={}", from.trim(), to.trim());
+    }
+    let is_a_number = |c: char| c.is_ascii_digit();
+    let mut said = String::new();
+    for word in range.split_whitespace() {
+        let begins =
+            said.is_empty() || said.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '*');
+        if begins && !said.is_empty() {
+            said.push(',');
+        }
+        let at = word.find(is_a_number).unwrap_or(word.len());
+        let (how, version) = word.split_at(at);
+        let how = how.trim_end_matches('v');
+        let is_exact = begins && how.is_empty() && !version.contains(['x', 'X', '*']);
+        if is_exact && !version.is_empty() {
+            said.push('=');
+        }
+        said.push_str(how);
+        said.push_str(version);
+    }
+    said
+}
+
 #[derive(Debug, Deserialize)]
 struct OneOfThem {
     #[serde(default)]
     deprecated: Value,
+    #[serde(default)]
+    engines: Value,
 }
 
 impl OneOfThem {
@@ -82,6 +109,17 @@ impl OneOfThem {
             Value::String(why) => !why.is_empty(),
             its => *its == true,
         }
+    }
+
+    fn runs_on(&self, node: &str) -> bool {
+        let Ok(node) = semver::Version::parse(node) else {
+            return true;
+        };
+        let wanted = self.engines["node"].as_str().unwrap_or_default();
+        wanted.split("||").any(|all| {
+            let range = semver::VersionReq::parse(&as_cargo_says_it(all));
+            range.map_or(true, |range| range.matches(&node))
+        })
     }
 }
 
@@ -264,5 +302,50 @@ impl Registry {
             signature,
             program: None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_version_that_needs_another_node_isnt_taken() {
+        let runs = |engines: Value| {
+            let its = json!({"engines": engines});
+            let its: OneOfThem = serde_json::from_value(its).unwrap();
+            its.runs_on("24.24.0")
+        };
+        for fits in [
+            json!(null),
+            json!([]),
+            json!({}),
+            json!({"node": "*"}),
+            json!({"node": ">=22.19.0"}),
+            json!({"node": ">= 22 < 25"}),
+            json!({"node": "^20.19.0 || >=22.12"}),
+            json!({"node": "24.x"}),
+            json!({"node": "24"}),
+            json!({"node": ">=v22.19.0"}),
+            json!({"node": "20.0.0 - 24.99.0"}),
+            json!({"node": "24.24.0"}),
+            json!({"node": "whatever you have"}),
+        ] {
+            assert!(runs(fits.clone()), "{fits}");
+        }
+        for another in [
+            "26",
+            ">=26.0.0",
+            ">= v26",
+            "^22 || ^26",
+            ">=20 <24",
+            "24.20",
+            "24.20.0",
+            "20.0.0 - 22.0.0",
+            "22.x",
+        ] {
+            assert!(!runs(json!({"node": another})), "{another}");
+        }
     }
 }

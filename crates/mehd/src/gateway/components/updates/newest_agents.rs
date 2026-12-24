@@ -832,9 +832,9 @@ mod tests {
     async fn one_from_an_extension_follows_its_package_on_npm() {
         let (bench, pi) = (Bench::new().await, Harness::added("pi").unwrap());
         let whole = json!({"name": "@acme/pi-linux-x64",
-            "versions": {"1.10.0": {}, "1.11.0": {"deprecated": ""}, "1.11.5": {}, "1.12.0": {"deprecated": "it's broken"},
+            "versions": {"1.10.0": {}, "1.11.0": {"deprecated": ""}, "1.11.5": {}, "1.12.0": {"deprecated": "it's broken"}, "1.12.5": {"engines": {"node": ">=99"}},
                 "1.13.0-beta.1": {}, "1.14.0": {}, "2.0.0": {}},
-            "time": {"unpublished": {"versions": []}, "1.10.0": LONG_AGO, "1.11.0": LONG_AGO, "1.11.5": LONG_AGO, "1.12.0": LONG_AGO,
+            "time": {"unpublished": {"versions": []}, "1.10.0": LONG_AGO, "1.11.0": LONG_AGO, "1.11.5": LONG_AGO, "1.12.0": LONG_AGO, "1.12.5": LONG_AGO,
                 "1.13.0-beta.1": LONG_AGO, "1.14.0": "2999-01-01T00:00:00Z", "2.0.0": LONG_AGO}});
         let mut for_a_mac = whole.clone();
         for_a_mac["name"] = json!("@acme/pi-darwin-arm64");
