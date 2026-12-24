@@ -5,13 +5,13 @@ use meh_link::{
     names::{self, CONNECTS_WITHIN, Names},
     pretend, tls,
 };
-use reqwest::{Client, ClientBuilder, Response, redirect::Policy};
+use reqwest::{Client, ClientBuilder, Proxy, Response, redirect::Policy};
 use std::{ffi::OsString, fmt, net::SocketAddr, time::Duration};
 use tokio::net::TcpStream;
 use url::{Host, Url};
 
 const STAYS_CONNECTED: Duration = Duration::from_secs(30);
-const PROXIES: [&str; 4] = ["https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"];
+const PROXIES: [&str; 4] = ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"];
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Unreached {
@@ -66,20 +66,29 @@ impl Default for Internet {
     }
 }
 
-fn is_behind_a_proxy(env: impl Fn(&str) -> Option<OsString>) -> bool {
-    let is_set = |name| env(name).is_some_and(|proxy| !proxy.is_empty());
-    PROXIES.into_iter().any(is_set)
+#[derive(Clone)]
+enum Leads {
+    By(Names),
+    Through(OsString),
 }
 
-fn names_here() -> Option<Names> {
-    let is_behind = || is_behind_a_proxy(|name| std::env::var_os(name));
-    (pretend::internet().is_some() || !is_behind()).then(Names::here)
+fn the_proxy(env: impl Fn(&str) -> Option<OsString>) -> Option<OsString> {
+    let mut all = PROXIES.into_iter().filter_map(env);
+    all.find(|proxy| !proxy.is_empty())
+}
+
+impl Leads {
+    fn here() -> Self {
+        let proxy = the_proxy(|name| std::env::var_os(name));
+        let proxy = proxy.filter(|_| pretend::internet().is_none());
+        proxy.map_or_else(|| Self::By(Names::here()), Self::Through)
+    }
 }
 
 pub async fn only_leads_out(name: &str) -> bool {
-    match names_here() {
-        Some(names) => names.only_leads_out(name).await,
-        None => false,
+    match Leads::here() {
+        Leads::By(names) => names.only_leads_out(name).await,
+        Leads::Through(_) => false,
     }
 }
 
@@ -103,14 +112,14 @@ impl Internet {
     }
 
     fn made<const N: usize>(how: [fn(ClientBuilder) -> ClientBuilder; N]) -> [Self; N] {
-        let names = names_here();
-        let trusted = names.as_ref().map(|_| tls::trusted_here());
+        let leads = Leads::here();
+        let trusted = matches!(leads, Leads::By(_)).then(tls::trusted_here);
         how.map(|how| {
             let builder = match &trusted {
                 Some(trusted) => tls::trusting_only(trusted),
                 None => tls::internet(),
             };
-            Self::with(how(builder), names.clone())
+            Self::with(how(builder), leads.clone())
         })
     }
 
@@ -130,16 +139,19 @@ impl Internet {
     }
 
     pub fn pretend(at: SocketAddr, builder: ClientBuilder) -> Self {
-        Self::with(builder, Some(Names::pretend(at)))
+        Self::with(builder, Leads::By(Names::pretend(at)))
     }
 
-    fn with(builder: ClientBuilder, names: Option<Names>) -> Self {
-        let builder = as_meh_asks(builder).https_only(true);
-        let builder = match &names {
-            Some(names) => builder.dns_resolver(names.clone()).no_proxy(),
-            None => builder,
+    fn with(builder: ClientBuilder, leads: Leads) -> Self {
+        let builder = as_meh_asks(builder).https_only(true).no_proxy();
+        let (builder, names) = match leads {
+            Leads::By(names) => (Ok(builder.dns_resolver(names.clone())), Some(names)),
+            Leads::Through(proxy) => {
+                let proxy = Proxy::all(&*proxy.to_string_lossy());
+                (proxy.map(|proxy| builder.proxy(proxy)), None)
+            }
         };
-        let client = builder.build();
+        let client = builder.and_then(ClientBuilder::build);
         if let Err(error) = &client {
             meh_telemetry::report!(error, "couldn't get ready to ask the internet");
         }

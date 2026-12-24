@@ -1,6 +1,10 @@
 use super::*;
 use meh_link::names::LookUp;
-use std::sync::Arc;
+use std::{process::Stdio, sync::Arc};
+use tokio::{
+    io::{AsyncBufReadExt, BufReader},
+    net::TcpListener,
+};
 
 impl Internet {
     pub fn led_by(
@@ -13,7 +17,7 @@ impl Internet {
             let found = found.collect();
             Box::pin(async move { Ok(found) })
         });
-        Self::with(builder, Some(Names::of(look_up, |_| false, pretend)))
+        Self::with(builder, Leads::By(Names::of(look_up, |_| false, pretend)))
     }
 }
 
@@ -45,7 +49,7 @@ fn the_real_one_keeps_away_from_home_and_checks_certificates_itself() {
         assert!(left_to_the_system.is_err(), "it has no certificates");
     }
     let internet = Internet::usual();
-    assert!(internet.client.is_some(), "it starts without any");
+    assert!(internet.client().is_some(), "it starts without any");
     let names = internet.names.expect("it looks names up itself");
     assert!(!names.lets(([127, 0, 0, 1], 443).into()));
 }
@@ -66,13 +70,61 @@ fn only_the_usual_port_of_a_name_will_do() {
 
 #[test]
 fn a_proxy_looks_names_up_for_us() {
-    let behind =
-        |set: &str, to: &str| is_behind_a_proxy(|name| (name == set).then(|| OsString::from(to)));
+    let behind = |set: &str, to: &str| {
+        let env = |name: &str| (name == set).then(|| OsString::from(to));
+        the_proxy(env).is_some()
+    };
     for name in PROXIES {
         assert!(behind(name, "http://127.0.0.1:9"), "{name}");
         assert!(!behind(name, ""), "{name}");
     }
     assert!(!behind("http_proxy", "http://127.0.0.1:9"));
-    let internet = Internet::with(tls::internet(), None);
-    assert!(internet.client().is_some() && !internet.looks_names_up_itself());
+    let through = |proxy: &str| Internet::with(tls::internet(), Leads::Through(proxy.into()));
+    for fine in ["http://127.0.0.1:9", "127.0.0.1:9", "proxy.acme.dev:3128"] {
+        let internet = through(fine);
+        assert!(internet.client().is_some() && !internet.looks_names_up_itself());
+    }
+    assert!(through("http://").client().is_none(), "never without it");
+}
+
+#[tokio::test]
+async fn behind_a_proxy_nothing_goes_around_it() {
+    const BEHIND: &str = "MEH_TEST_IS_BEHIND_A_PROXY";
+    if std::env::var_os(BEHIND).is_some() {
+        let internet = Internet::usual();
+        let asks = internet.client().unwrap().get("https://localhost/");
+        assert!(asks.send().await.is_err());
+        return;
+    }
+    let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = format!("http://{}", proxy.local_addr().unwrap());
+    let mut again = tokio::process::Command::new(std::env::current_exe().unwrap());
+    again
+        .args([
+            "--exact",
+            "internet::tests::behind_a_proxy_nothing_goes_around_it",
+        ])
+        .env_remove("MEH_PRETEND_INTERNET")
+        .env(BEHIND, "yes")
+        .env("NO_PROXY", "localhost")
+        .env("no_proxy", "localhost");
+    for name in PROXIES {
+        again.env(name, &at);
+    }
+    let asked = async {
+        let (stream, _) = proxy.accept().await.unwrap();
+        let mut first = String::new();
+        BufReader::new(stream).read_line(&mut first).await.unwrap();
+        first
+    };
+    let mut again = again.stdout(Stdio::null()).spawn().unwrap();
+    let asked = meh_testing::soon(async {
+        tokio::select! {
+            asked = asked => asked,
+            ended = again.wait() => panic!("it went around it: {ended:?}"),
+        }
+    });
+    assert_eq!(asked.await, "CONNECT localhost:443 HTTP/1.1\r\n");
+    let ended = meh_testing::soon(again.wait()).await;
+    assert!(ended.unwrap().success());
 }
