@@ -216,7 +216,7 @@ impl Drop for Computer {
             self.stop();
         }
         if std::thread::panicking() {
-            crate::say_what_happened(&self.home, &self.home.join("test.log"));
+            crate::say_what_happened(&self.home, &[self.home.join("test.log")]);
         }
     }
 }

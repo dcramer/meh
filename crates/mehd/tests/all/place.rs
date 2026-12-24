@@ -579,7 +579,11 @@ impl Drop for Place {
         self.stop_runners();
         if std::thread::panicking() {
             let home = self.folder.join("home/.meh");
-            crate::say_what_happened(&home, &self.folder.join("mehd.log"));
+            let mut logs = vec![self.folder.join("mehd.log"), home.join("mehd.log")];
+            let others = std::fs::read_dir(&*self.folder).into_iter().flatten();
+            let others = others.flatten().map(|other| other.path().join("mehd.log"));
+            logs.extend(others.filter(|log| log.exists()));
+            crate::say_what_happened(&home, &logs);
         }
     }
 }

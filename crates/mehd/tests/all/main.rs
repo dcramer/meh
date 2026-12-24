@@ -72,8 +72,14 @@ fn a_port_is_one_tests_alone_and_mehd_can_listen_on_it() {
     assert!(mehd.is_ok(), "{mehd:?}");
 }
 
-fn say_what_happened(home: &Path, log: &Path) {
-    let log = std::fs::read_to_string(log).unwrap_or_default();
+fn say_what_happened(home: &Path, logs: &[PathBuf]) {
     let home = home.display();
-    eprintln!("--- what mehd in {home} said:\n{log}--- its traces: mise trace --home {home}");
+    for log in logs {
+        let said = std::fs::read_to_string(log).unwrap_or_default();
+        eprintln!(
+            "--- what mehd in {home} said, in {}:\n{said}",
+            log.display()
+        );
+    }
+    eprintln!("--- its traces: mise trace --home {home}");
 }
