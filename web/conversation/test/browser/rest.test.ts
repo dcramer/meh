@@ -34,3 +34,19 @@ test("the page comes to rest only once what it asked for is there", async () => 
   assert.equal(await tab.run(`const image = new Image(); image.src = "/blob/one/cleared-two"; document.body.append(image); let isOver = false; image.onerror = () => isOver = true; ${atRest} return isOver`), true);
   assert.equal(await tab.run(`const image = new Image(); image.src = "/blob/one/cleared-three"; let isOver = false; image.decode().catch(() => isOver = true); ${atRest} return isOver`), true, "an image that isn't on the page yet");
 });
+
+test("the page comes to rest only once it has heard that its animations are over", async () => {
+  const { tab } = await host.open("noPreview");
+  await tab.run(atRest);
+  assert.equal(await tab.run(`let heard = 0;
+    const { waitingFor } = window;
+    window.waitingFor = () => {
+      for (const late = performance.now() + 20; performance.now() < late;);
+      return waitingFor();
+    };
+    for (let ms = 30; ms < 130; ms += 4) {
+      document.body.animate([{ opacity: 0 }, { opacity: 1 }], ms).finished.then(() => heard++);
+      ${atRest}
+    }
+    return heard`), 25, "also when it looks a frame late");
+});

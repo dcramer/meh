@@ -128,7 +128,20 @@ function watch(longestSoon: number, isStuck: number) {
     for (const frame of frames()) all += loaded.has(frame) ? await stepsIn(frame) : 0;
     return all + steps;
   };
-  const isMoving = (animation: Animation) => animation.playState === "running" && animation.effect?.getComputedTiming().endTime !== Infinity;
+  const moving = new Set<Animation>();
+  const ends = (animation: Animation) => animation.playState === "running" && animation.effect?.getComputedTiming().endTime !== Infinity;
+  const isMoving = () => {
+    for (const animation of document.getAnimations()) {
+      if (moving.has(animation) || !ends(animation)) continue;
+      moving.add(animation);
+      const isOver = () => {
+        steps++;
+        moving.delete(animation);
+      };
+      animation.finished.then(isOver, isOver);
+    }
+    return [...moving].some(({ playState }) => playState === "running" || playState === "finished");
+  };
   const isInView = (image: HTMLImageElement) => {
     const { width, height, top, bottom } = image.getBoundingClientRect();
     return width > 0 && height > 0 && bottom > 0 && top < innerHeight;
@@ -142,7 +155,7 @@ function watch(longestSoon: number, isStuck: number) {
     }
     return true;
   };
-  const isBusy = () => window.waitingFor().some(({ ms }) => ms <= longestSoon) || document.getAnimations().some(isMoving) || [...document.images].filter(isLoading).length > 0 || frames().some((frame) => !loaded.has(frame));
+  const isBusy = () => window.waitingFor().some(({ ms }) => ms <= longestSoon) || isMoving() || [...document.images].filter(isLoading).length > 0 || frames().some((frame) => !loaded.has(frame));
 
   window.waitingFor = () => [...waiting.values()];
   window.atRest = () => new Promise((resolve, reject) => {
@@ -151,7 +164,8 @@ function watch(longestSoon: number, isStuck: number) {
     const settle = async () => {
       for (let before = -1; ;) {
         const now = await everyStep();
-        if (now === before && !isBusy()) return;
+        const waits = isBusy();
+        if (now === before && !waits) return;
         before = now;
         await drawn();
       }
