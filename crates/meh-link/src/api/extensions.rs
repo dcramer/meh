@@ -346,7 +346,12 @@ impl Setting for KeepExtension {
         }
         let mut kept = Kept::without_files(&self.package);
         (kept.installation, kept.on_since_ms) = (installation, on_since_ms);
+        let is_on = state.has_on(&self.extension);
+        let was_off_in_groups = is_on && state.starts_off_in_groups(&self.extension);
         state.keep_extension(&self.extension, kept);
+        if was_off_in_groups {
+            state.stays_off_in_groups(&self.extension);
+        }
         Ok(())
     }
 

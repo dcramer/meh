@@ -656,10 +656,21 @@ impl State {
     }
 
     fn where_it_starts(&self, extension: &str) -> &'static UsedIn {
-        let its = self.about(extension);
-        match its.is_some_and(|its| its.starts_off_in_groups()) {
+        match self.starts_off_in_groups(extension) {
             true => const { &UsedIn::OUTSIDE_GROUPS },
             false => const { &UsedIn::EVERYWHERE },
+        }
+    }
+
+    pub(crate) fn starts_off_in_groups(&self, extension: &str) -> bool {
+        let its = self.about(extension);
+        its.is_some_and(|its| its.starts_off_in_groups())
+    }
+
+    pub(crate) fn stays_off_in_groups(&mut self, extension: &str) {
+        if !self.starts_off_in_groups(extension) {
+            let chosen = self.extensions_used_in.entry(extension.to_owned());
+            chosen.or_insert(UsedIn::OUTSIDE_GROUPS);
         }
     }
 

@@ -24,7 +24,7 @@ use meh_link::{
             OfferedExtension, RunsOn, WriteToAccount, Written, Yours,
         },
         mcp::Links,
-        settings::Change,
+        settings::{Change, Grouped},
         work::{Key, Kind},
     },
     release::Version,
@@ -344,6 +344,64 @@ async fn an_update_that_wants_nothing_more_comes_by_itself_and_changes_no_choice
     assert_eq!(state.projects[&id].choices[TOY], json!("this"));
     assert_eq!(its.packages(), [newer.mark()]);
     assert!(!its.is_due(), "nothing's left to do");
+}
+
+fn with_tools_and_a_command(version: &str) -> Package {
+    with_a_command(reaching("https://mcp.toy.dev/mcp", "all"), version)
+}
+
+fn with_only_a_command(version: &str) -> Package {
+    let mut package = with_tools_and_a_command(version);
+    package.files.remove("mcp.json");
+    package
+}
+
+#[tokio::test]
+async fn an_update_that_adds_tools_turns_nothing_on_in_a_group() {
+    let (at_work, outside) = (ProjectId::made_at(1), ProjectId::made_at(2));
+    let before = with_only_a_command("1.0.0");
+    let newer = with_tools_and_a_command("1.0.1");
+    for (before, is_added_again, is_on_at_work) in [
+        (before.clone(), false, false),
+        (before, true, true),
+        (with_tools_and_a_command("1.0.0"), false, true),
+    ] {
+        let its = Office::offering(before.clone());
+        for id in [at_work, outside] {
+            its.bench.gateway.set(project(id, "api")).unwrap();
+        }
+        let group = Some("Work".to_owned());
+        let of = Grouped::Project(at_work);
+        its.bench.gateway.set(Change::Group { of, group }).unwrap();
+        its.has(from(OLD, before));
+        its.offers(newer.clone());
+        if is_added_again {
+            its.turned(false);
+            its.adds(&newer.mark()).await.unwrap();
+        } else {
+            its.updates(&newer.mark()).await.unwrap();
+        }
+        assert_eq!(its.mark(), newer.mark());
+        for gateway in [&its.bench.gateway, &its.bench.opened_again()] {
+            let state = gateway.index().state;
+            assert!(state.uses(outside, TOY));
+            assert_eq!(state.uses(at_work, TOY), is_on_at_work);
+        }
+    }
+}
+
+#[tokio::test]
+async fn one_that_got_tools_while_it_was_off_starts_as_a_new_one() {
+    let its = Office::offering(with_only_a_command("1.0.0"));
+    let (id, group) = (ProjectId::made_at(1), Some("Work".to_owned()));
+    let of = Grouped::Project(id);
+    its.bench.gateway.set(project(id, "api")).unwrap();
+    its.bench.gateway.set(Change::Group { of, group }).unwrap();
+    its.has(with_only_a_command("1.0.0"));
+    its.turned(false);
+    its.has(with_tools_and_a_command("1.0.1"));
+    its.turned(true);
+    assert!(its.bench.gateway.index().state.uses(id, TOY));
 }
 
 #[tokio::test]

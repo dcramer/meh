@@ -123,8 +123,8 @@ fn add_offered(step: &mut Step, offer: &Offer, yours: Yours) -> Result<()> {
             on: true,
         }),
         Yours::Nothing => {
-            turn_on(step, extension)?;
-            keep_offered(step, offer)
+            keep_offered(step, offer)?;
+            turn_on(step, extension)
         }
         Yours::Older { .. } => keep_offered(step, offer),
         Yours::Current => Ok(()),
@@ -149,8 +149,8 @@ pub fn keep_tried(step: &mut Step, package: Package, agrees_to: Option<&str>) ->
     if agrees_to.is_some_and(|to| to != agreed_to(step.settings(), &extension, &mark)) {
         return Ok(Agreed::ToAnother);
     }
-    turn_on(step, &extension)?;
     let release = None;
-    keep(step, extension, Package { release, ..package })?;
+    keep(step, extension.clone(), Package { release, ..package })?;
+    turn_on(step, &extension)?;
     Ok(Agreed::Yes)
 }
