@@ -1,9 +1,8 @@
-use super::{Command, Download, Installed};
+use super::{Command, Download};
 use std::collections::BTreeMap;
 
 const GITHUB: &str = "https://github.com/";
 const DOWNLOADS: &str = "/releases/download/";
-const NPM: &str = "https://registry.npmjs.org/";
 
 fn without<'a>(version: &str, text: &'a str) -> Option<&'a str> {
     (!text.contains(version)).then_some(text)
@@ -50,58 +49,8 @@ impl<'a> Tag<'a> {
     }
 }
 
-pub struct NpmPackage<'a> {
-    pub name: &'a str,
-    before: &'a str,
-    after: &'a str,
-}
-
-impl<'a> NpmPackage<'a> {
-    pub fn of(version: &str, its: &'a Download) -> Option<Self> {
-        let (name, file) = its.url.strip_prefix(NPM)?.split_once("/-/")?;
-        let short = name.rsplit('/').next()?;
-        let its = file.strip_prefix(short)?.strip_prefix('-')?;
-        let (before, after) = around(version, its.strip_suffix(".tgz")?)?;
-        Some(Self {
-            name: without(version, name)?,
-            before,
-            after,
-        })
-    }
-
-    pub fn at(&self, version: &str) -> String {
-        format!("{}{version}{}", self.before, self.after)
-    }
-
-    pub fn version_in<'v>(&self, its: &'v str) -> Option<&'v str> {
-        its.strip_prefix(self.before)?.strip_suffix(self.after)
-    }
-}
-
-pub enum Published<'a> {
-    AtGitHub(Tag<'a>),
-    AtNpm(Vec<NpmPackage<'a>>),
-}
-
-impl<'a> Published<'a> {
-    fn of(version: &str, get: &'a BTreeMap<String, Download>) -> Option<Self> {
-        let at_npm = || {
-            let all = get.values().map(|its| NpmPackage::of(version, its));
-            let all: Option<Vec<_>> = all.collect();
-            all.filter(|all| !all.is_empty()).map(Self::AtNpm)
-        };
-        Tag::of(version, get).map(Self::AtGitHub).or_else(at_npm)
-    }
-}
-
 impl Command {
-    pub fn published(&self) -> Option<Published<'_>> {
-        Published::of(self.version(), self.downloads())
-    }
-}
-
-impl Installed {
-    pub fn published(&self) -> Option<Published<'_>> {
-        Published::of(&self.version, &self.get)
+    pub fn tag(&self) -> Option<Tag<'_>> {
+        Tag::of(self.version(), self.downloads())
     }
 }

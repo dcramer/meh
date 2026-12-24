@@ -13,6 +13,7 @@ mod folder;
 mod id;
 mod kept;
 mod notes;
+mod npm;
 mod offered;
 mod package;
 mod page;
@@ -39,13 +40,14 @@ pub use id::{
 };
 pub use kept::Kept;
 pub use notes::{Notes, fits, has_room, may_note};
+pub use npm::{AtNpm, NpmPackage};
 pub use offered::{OfferedModel, version_in};
 pub use package::Package;
 pub use page::{Page, PageOf};
 pub use panel::Panel;
 pub use program::{Program, Runs, Server, Service, in_root};
 pub use provider::{Api, Credit, Limits, Place, Provider};
-pub use published::{NpmPackage, Published, Tag};
+pub use published::Tag;
 pub use scopes::{Reads, Scopes, scopes_in};
 pub use server::{AroundServer, FoundPrograms, Needed, Needs, PROGRAMS, RunsOn, lacking};
 pub use settings::{Exports, Settings};
@@ -58,7 +60,7 @@ pub const MANIFEST: &str = "plugin.json";
 pub const CODE: &str = "tools.meh/main.ts";
 pub const TYPES: &str = "tools.meh/meh.d.ts";
 pub const SERVERS: &str = "mcp.json";
-pub const API: u32 = 12;
+pub const API: u32 = 13;
 const FOR_A_NEWER_MEH: &str = "it's made for a newer meh";
 
 const SINCE_ACCOUNTS: u32 = 2;
@@ -76,7 +78,8 @@ const SINCE_NAMED_PROVIDERS: u32 = 9;
 const SINCE_ACCOUNTS_OF_AGENTS: u32 = 9;
 const SINCE_PLANS_IN_SANDBOXES: u32 = 10;
 const SINCE_FILES: u32 = 10;
-const SINCE_PROGRAMS_OF_OURS: u32 = 12;
+const SINCE_PROGRAMS_OF_OURS: u32 = 13;
+pub const SINCE_NPM: u32 = 13;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ours {
@@ -346,6 +349,7 @@ impl Ours {
                 "program of an agent that's in meh,",
                 SINCE_PROGRAMS_OF_OURS,
             ),
+            (agent(Agent::comes_from_npm), "npm", SINCE_NPM),
             (
                 agent(Agent::has_an_adapter),
                 "an agent with an adapter",

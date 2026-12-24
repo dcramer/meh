@@ -1,10 +1,12 @@
-use super::{NODE, Result, finish, hex};
-use crate::{harness::on_device, search_path};
+use super::{
+    NODE, Result, hex,
+    npm::{Npm, Registry},
+};
+use crate::harness::on_device;
 use meh_proto::profile::Harness;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::path::Path;
-use tokio::process::Command;
 
 const PACKAGE: &str = include_str!("../../../../agents/package.json");
 const LOCK: &str = include_str!("../../../../agents/package-lock.json");
@@ -52,28 +54,14 @@ pub async fn install(folder: &Path, node: &Path) -> Result<()> {
     ] {
         tokio::fs::write(folder.join(name), text).await?;
     }
-    let bin = node.parent().unwrap_or(node);
-    let npm = bin.join("../lib/node_modules/npm/bin/npm-cli.js");
-    let path = search_path::latest().map(|(_, path)| path);
-    let path = path.or_else(|| std::env::var("PATH").ok());
-    let path = path.unwrap_or_default();
-    let mut command = Command::new(node);
-    command
-        .arg(npm)
-        .args([
-            "ci",
-            "--ignore-scripts",
-            "--no-audit",
-            "--no-fund",
-            "--omit=dev",
-            "--omit=optional",
-        ])
-        .arg("--cache")
-        .arg(folder.join("cache"))
-        .current_dir(folder)
-        .env("PATH", format!("{}:{path}", bin.display()));
-    finish(command, "installing its packages").await?;
-    Ok(tokio::fs::remove_dir_all(folder.join("cache")).await?)
+    let npm = Npm {
+        node,
+        folder,
+        registry: &Registry::default(),
+    };
+    npm.runs(&["ci", "--omit=optional"], "installing its packages")
+        .await?;
+    npm.forgets_what_it_fetched().await
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 use super::{
     API, Account, Agent, Api, Commands, Ours, Package, Provider, Runs, SINCE_ACCOUNT_PAGES,
-    SINCE_ACCOUNTS, SINCE_COMMANDS, SINCE_FILES, SINCE_NAMED_PROVIDERS, SINCE_PROGRAMS_OF_OURS,
-    SINCE_WRITES, Service, ours_in,
+    SINCE_ACCOUNTS, SINCE_COMMANDS, SINCE_FILES, SINCE_NAMED_PROVIDERS, SINCE_NPM,
+    SINCE_PROGRAMS_OF_OURS, SINCE_WRITES, Service, ours_in,
     spelling::{
         Manifest, ONE_SHAPE, Spelled, as_an_older_engine_loads_it, as_written, first_that_says,
         its_provider_says,
@@ -89,6 +89,13 @@ fn leaves_out_what_is_newer(said: &mut Spelled, api: u32) -> Option<()> {
     }
     if api < SINCE_PROGRAMS_OF_OURS && ours.agent.as_ref().is_some_and(is_in_meh) {
         leaves_out("agent", "program");
+    }
+    let program = ours.agent.as_ref().and_then(Agent::program_before_npm);
+    if api < SINCE_NPM
+        && let Some(program) = program
+        && let Some(its) = all.get_mut("agent").and_then(|its| its.get_mut("program"))
+    {
+        *its = program;
     }
     if api < SINCE_ACCOUNT_PAGES && ours.page_of_its_account().is_some() {
         all.remove("page");

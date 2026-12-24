@@ -39,7 +39,7 @@ use std::{cell::Cell, collections::BTreeMap, path::Path};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-pub const STEPS: [Step; 50] = [
+pub const STEPS: [Step; 51] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -148,6 +148,7 @@ pub const STEPS: [Step; 50] = [
          DELETE FROM kept WHERE kind = 'mismatch';",
     ),
     Step::Sql(settings::CLIENTS_WITH_SWITCHES),
+    Step::Saves(&["Extension: from_npm"]),
 ];
 
 fn name_this_install(tx: &rusqlite::Transaction) -> std::result::Result<(), migrate::Failure> {

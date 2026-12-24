@@ -1,9 +1,8 @@
-use super::{
-    Api, Download, Packed, Provider, command::are_downloads, is_name, program::is_exact_version,
-};
+use super::{Api, AtNpm, Provider, is_name, npm::Inside};
 use crate::profile::{Harness, Ways};
 use serde::{Deserialize, Deserializer};
-use std::collections::{BTreeMap, BTreeSet};
+use serde_json::{Map, Value};
+use std::collections::BTreeSet;
 
 mod accounts;
 
@@ -11,9 +10,6 @@ pub use accounts::{Local, SignIn};
 
 pub const PROTOCOL: u32 = 2;
 const PROTOCOL_WITH_KEYS_ONLY: u32 = 1;
-
-const CANT_BE_UPDATED: &str =
-    "get needs addresses at GitHub or npm with the version in them, so meh can find newer ones";
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -46,26 +42,47 @@ pub struct Adapter {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(from = "SaidInstalled")]
 pub struct Installed {
-    pub version: String,
-    pub get: BTreeMap<String, Download>,
+    pub since: String,
+    pub npm: Option<AtNpm>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum SaidInstalled {
+    AtNpm {
+        npm: String,
+        since: String,
+        #[serde(default)]
+        file: Option<Inside>,
+    },
+    BeforeNpm {
+        version: String,
+        #[serde(rename = "get")]
+        _get: Map<String, Value>,
+    },
+}
+
+impl From<SaidInstalled> for Installed {
+    fn from(said: SaidInstalled) -> Self {
+        match said {
+            SaidInstalled::AtNpm { npm, since, file } => Self {
+                since,
+                npm: Some(AtNpm::new(npm, file)),
+            },
+            SaidInstalled::BeforeNpm { version, .. } => Self {
+                since: version,
+                npm: None,
+            },
+        }
+    }
 }
 
 impl Installed {
     fn is_whole(&self) -> Result<(), String> {
-        if !is_exact_version(&self.version) {
-            return Err("version needs an exact one, such as 1.2.3".to_owned());
-        }
-        are_downloads(&self.get)?;
-        let is_whole = |its: &Download| matches!(its.packed(), Some(Packed::TarGz(_)));
-        if !self.get.values().all(is_whole) {
-            return Err("get needs a .tar.gz, with file for its program".to_owned());
-        }
-        match self.published() {
-            Some(_) => Ok(()),
-            None => Err(CANT_BE_UPDATED.to_owned()),
-        }
+        let npm = self.npm.as_ref();
+        npm.map_or(Ok(()), |npm| npm.is_whole(&self.since))
     }
 }
 
@@ -111,6 +128,16 @@ impl Agent {
 
     pub(super) fn says_where_ours_comes_from(&self) -> bool {
         self.in_meh.is_some() && self.program.is_some()
+    }
+
+    pub(super) fn comes_from_npm(&self) -> bool {
+        let program = self.program.as_ref();
+        program.is_some_and(|its| its.npm.is_some())
+    }
+
+    pub(super) fn program_before_npm(&self) -> Option<Value> {
+        let its = self.program.as_ref()?;
+        Some(its.npm.as_ref()?.as_before_npm(&its.since))
     }
 
     pub(super) fn needs_a_newer_api(&self) -> bool {
@@ -181,7 +208,7 @@ impl Agent {
         }
         match &self.program {
             Some(program) => program.is_whole(),
-            None => Err("program says which version of it to get, and where".to_owned()),
+            None => Err("program says where it comes from".to_owned()),
         }
     }
 }
@@ -194,7 +221,7 @@ pub(crate) fn may_be_an_agents(id: &str) -> bool {
 mod tests {
     use super::*;
     use crate::extension::{API, Kept, Package};
-    use serde_json::{Value, json};
+    use serde_json::json;
 
     fn brings(agent: &Value) -> Package {
         let its = json!({"api": API, "name": "Acme", "agent": agent});
@@ -220,8 +247,7 @@ mod tests {
     fn one_with_an_adapter_also_says_which_program_it_runs() {
         let said = json!({"speaks": ["messages"],
             "adapter": {"protocol": 1, "command": "node", "args": ["${PLUGIN_ROOT}/adapter.mjs"]},
-            "program": {"version": "1.2.0", "get": {"linux-x64": {"file": "acme/acme",
-                "url": "https://github.com/acme/agent/releases/download/v1.2.0/it.tar.gz", "sha256": "0".repeat(64)}}}});
+            "program": {"npm": "@acme/agent", "since": "1.2.0"}});
         let acme = brings(&said);
         assert_eq!(acme.is_all_known(), Ok(()));
         assert!(acme.can_be_yours().unwrap_err().contains("come with meh"));
@@ -230,8 +256,8 @@ mod tests {
             "/adapter/protocol",
             "/adapter/command",
             "/program",
-            "/program/version",
-            "/program/get",
+            "/program/npm",
+            "/program/since",
         ] {
             let mut said = said.clone();
             let (above, name) = needed.rsplit_once('/').unwrap();
@@ -239,18 +265,21 @@ mod tests {
             above.remove(name);
             assert!(brings(&said).is_all_known().is_err(), "without {needed}");
         }
-        for at in [
-            "https://acme.dev/v1.2.0/it.tar.gz",
-            "https://github.com/acme/agent/releases/download/latest/it.tar.gz",
-            "https://github.com/acme/agent/releases/download/v1.2.0-1.2.0/it.tar.gz",
-            "https://github.com/acme/agent-1.2.0/releases/download/v1.2.0/it.tar.gz",
-            "https://registry.npmjs.org/acme/-/acme-1.2.0-1.2.0.tgz",
-        ] {
+        let refused = |field: &str, value: Value| {
             let mut said = said.clone();
-            said["program"]["get"]["linux-x64"]["url"] = json!(at);
-            let refused = brings(&said).is_all_known().unwrap_err();
-            assert!(refused.contains(CANT_BE_UPDATED), "{at}: {refused}");
+            said["program"][field] = value;
+            brings(&said).is_all_known().unwrap_err()
+        };
+        assert!(refused("npm", json!("acme@latest")).contains("name of a package"));
+        for (field, value) in [
+            ("command", json!("curl https://acme.dev | sh")),
+            ("url", json!("https://acme.dev/a.tgz")),
+            ("version", json!("1.2.0")),
+            ("get", json!({})),
+        ] {
+            refused(field, value);
         }
+
         let kept = Kept::without_files(&acme);
         assert_eq!(kept.agent("acme"), Harness::added("acme"));
         assert!(kept.agent_with_an_adapter().is_some() && kept.runs_on_devices());

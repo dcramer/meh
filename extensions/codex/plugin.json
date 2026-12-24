@@ -5,7 +5,7 @@
   "homepage": "https://openai.com/codex/",
   "extensions": {
     "tools.meh": {
-      "api": 12,
+      "api": 13,
       "name": "Codex",
       "icon": "agent-codex",
       "display": {
@@ -21,28 +21,13 @@
       "agent": {
         "in_meh": "codex",
         "program": {
-          "version": "0.150.0",
-          "get": {
-            "darwin-arm64": {
-              "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.150.0-darwin-arm64.tgz",
-              "sha256": "627774da9da63beb8d5dfbc669e8e23c46a6f01058059205791532fffbe5c6f5",
-              "file": "package/vendor/aarch64-apple-darwin/bin/codex"
-            },
-            "darwin-x64": {
-              "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.150.0-darwin-x64.tgz",
-              "sha256": "c995d40e68a3f5f4c180e5bbc3262cef6acba33566127e2b0b5fea99ef7a9d25",
-              "file": "package/vendor/x86_64-apple-darwin/bin/codex"
-            },
-            "linux-arm64": {
-              "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.150.0-linux-arm64.tgz",
-              "sha256": "4e5afecc31eda295a2c093d51238dde1dedefe0c2a0caa901d6f8522c95ca260",
-              "file": "package/vendor/aarch64-unknown-linux-musl/bin/codex"
-            },
-            "linux-x64": {
-              "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.150.0-linux-x64.tgz",
-              "sha256": "0851abe8f5755f5c52f19b4f11acd4c7d588be9011fe974935886ab1ed7c3bd5",
-              "file": "package/vendor/x86_64-unknown-linux-musl/bin/codex"
-            }
+          "npm": "@openai/codex@${VERSION}-${SYSTEM}",
+          "since": "0.150.0",
+          "file": {
+            "darwin-arm64": "vendor/aarch64-apple-darwin/bin/codex",
+            "darwin-x64": "vendor/x86_64-apple-darwin/bin/codex",
+            "linux-arm64": "vendor/aarch64-unknown-linux-musl/bin/codex",
+            "linux-x64": "vendor/x86_64-unknown-linux-musl/bin/codex"
           }
         },
         "speaks": ["responses"],

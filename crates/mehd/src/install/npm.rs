@@ -1,3 +1,7 @@
+mod packages;
+
+pub use packages::{Npm, renews_node_in};
+
 use super::published::Rule;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use flate2::read::GzDecoder;
@@ -18,8 +22,10 @@ const REGISTRY: &str = "https://registry.npmjs.org";
 const LARGEST: usize = 32 * 1024 * 1024;
 const LARGEST_UNPACKED: u64 = 512 * 1024 * 1024;
 const LONGEST: Duration = Duration::from_secs(60);
-const KEY_NAME: &str = "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U";
+pub const KEY_NAME: &str = "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U";
 const KEY: &str = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEY6Ya7W++7aUPzvMTrezH6Ycx3c+HOKYCcNGybJZSCJq/fd7Qa8uuAKtdIkUQtQiEKERhAmE5lMMJhP8OkDOa2g==";
+pub const RETIRED_NAME: &str = "SHA256:jl3bwswu80PjjokCgh0o2w5c2U4LhQAE57gj9cz1kzA";
+const RETIRED: &str = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE1Olb3zMAFFxXKHiIkQO5cJ3Yhl5i6UPp+IhuteBJbuHcA5UogKo0EWtlWwW6KSaKoTNEYL7JlCQiVnkhBktUgg==";
 
 #[derive(Debug, thiserror::Error)]
 pub enum NpmError {
@@ -37,7 +43,7 @@ pub struct Lists(BTreeMap<String, Whole>);
 
 impl Lists {
     fn has(&self, of: &NpmPackage, version: Version, shipped: &str, rule: Rule) -> Option<Version> {
-        let list = self.0.get(of.name)?;
+        let list = self.0.get(&of.name)?;
         let name = of.at(&version.to_string());
         let its = list.versions.get(&name);
         its.filter(|its| !its.is_deprecated())?;
@@ -47,7 +53,7 @@ impl Lists {
 
     pub fn newest(&self, packages: &[NpmPackage], shipped: &str, rule: Rule) -> Option<Version> {
         let first = packages.first()?;
-        let all = self.0.get(first.name)?.versions.keys();
+        let all = self.0.get(&first.name)?.versions.keys();
         let all = all.filter_map(|name| first.version_in(name)?.parse().ok());
         let is_everywhere = |version: &Version| {
             let mut all = packages.iter();
@@ -106,9 +112,9 @@ struct Sum<'a> {
 }
 
 impl Dist {
-    fn sum(&self) -> Sum<'_> {
+    fn sum(&self, key: &str) -> Sum<'_> {
         let mut signatures = self.signatures.iter();
-        let its = signatures.find(|its| its.keyid == KEY_NAME);
+        let its = signatures.find(|its| its.keyid == key);
         Sum {
             integrity: &self.integrity,
             signature: its.map(|its| its.sig.as_str()),
@@ -120,6 +126,7 @@ impl Dist {
 pub struct Registry {
     pub at: String,
     pub key: String,
+    pub retired: String,
 }
 
 impl Default for Registry {
@@ -127,27 +134,47 @@ impl Default for Registry {
         Self {
             at: REGISTRY.to_owned(),
             key: KEY.to_owned(),
+            retired: RETIRED.to_owned(),
         }
     }
 }
 
 impl Registry {
-    async fn listing(&self, name: &str, version: &str) -> Result<Listing, NpmError> {
+    async fn said(&self, name: &str, version: &str) -> Result<Listing, NpmError> {
         let path = name.replace('/', "%2f");
         let text = fetch(&format!("{}/{path}/{version}", self.at)).await?;
         let listing = serde_json::from_slice::<Listing>(&text);
-        let listing = listing
+        listing
             .ok()
             .filter(|listing| listing.name == name)
-            .ok_or_else(|| NpmError::Unreadable(name.to_owned()))?;
-        self.vouches(name, &listing.version, &listing.dist.sum())?;
+            .ok_or_else(|| NpmError::Unreadable(name.to_owned()))
+    }
+
+    async fn listing(&self, name: &str, version: &str) -> Result<Listing, NpmError> {
+        let listing = self.said(name, version).await?;
+        let sum = listing.dist.sum(KEY_NAME);
+        self.vouches(&self.key, name, &listing.version, &sum)?;
         Ok(listing)
     }
 
-    fn vouches(&self, name: &str, version: &str, sum: &Sum) -> Result<(), NpmError> {
+    async fn listing_of_any_age(&self, name: &str, version: &str) -> Result<Listing, NpmError> {
+        let listing = self.said(name, version).await?;
+        let now = self.vouches(&self.key, name, version, &listing.dist.sum(KEY_NAME));
+        now.or_else(|_| {
+            self.vouches(
+                &self.retired,
+                name,
+                version,
+                &listing.dist.sum(RETIRED_NAME),
+            )
+        })?;
+        Ok(listing)
+    }
+
+    fn vouches(&self, key: &str, name: &str, version: &str, sum: &Sum) -> Result<(), NpmError> {
         let signed = format!("{name}@{version}:{}", sum.integrity);
         let bytes = sum.signature.and_then(|its| STANDARD.decode(its).ok());
-        let is_npms = is_signed(signed.as_bytes(), &bytes.unwrap_or_default(), &self.key);
+        let is_npms = is_signed(signed.as_bytes(), &bytes.unwrap_or_default(), key);
         let is_hashed = sum.integrity.starts_with("sha512-");
         (is_npms && is_hashed)
             .then_some(())
@@ -164,11 +191,11 @@ impl Registry {
             integrity: &file.sum,
             signature: file.signature.as_deref(),
         };
-        self.vouches(of.name, &of.at(&version.to_string()), &sum)
+        self.vouches(&self.key, &of.name, &of.at(&version.to_string()), &sum)
     }
 
-    pub async fn newest(&self, all: &[NpmPackage<'_>]) -> Result<Option<Version>, NpmError> {
-        let names: BTreeSet<_> = all.iter().map(|of| of.name).collect();
+    pub async fn newest(&self, all: &[NpmPackage]) -> Result<Option<Version>, NpmError> {
+        let names: BTreeSet<_> = all.iter().map(|of| &*of.name).collect();
         let mut newest = None;
         for name in names {
             let listing = self.listing(name, "latest").await?;
@@ -213,34 +240,29 @@ impl Registry {
             .ok_or_else(unreadable)
     }
 
-    pub async fn lists(&self, all: &[NpmPackage<'_>]) -> Result<Lists, NpmError> {
+    pub async fn lists(&self, all: &[NpmPackage]) -> Result<Lists, NpmError> {
         let mut lists = BTreeMap::new();
         for of in all {
-            if !lists.contains_key(of.name) {
-                lists.insert(of.name.to_owned(), self.whole(of.name).await?);
+            if !lists.contains_key(&of.name) {
+                lists.insert(of.name.clone(), self.whole(&of.name).await?);
             }
         }
         Ok(Lists(lists))
     }
 
-    pub async fn file(
-        &self,
-        of: &NpmPackage<'_>,
-        version: Version,
-        program: Option<String>,
-    ) -> Result<AgentFile, NpmError> {
+    pub async fn file(&self, of: &NpmPackage, version: Version) -> Result<AgentFile, NpmError> {
         let its = of.at(&version.to_string());
-        let listing = self.listing(of.name, &its).await?;
+        let listing = self.listing(&of.name, &its).await?;
         if listing.version != its {
-            return Err(NpmError::Unreadable(of.name.to_owned()));
+            return Err(NpmError::Unreadable(of.name.clone()));
         }
-        let signature = listing.dist.sum().signature.map(str::to_owned);
+        let signature = listing.dist.sum(KEY_NAME).signature.map(str::to_owned);
         Ok(AgentFile {
             version: version.to_string(),
             url: listing.dist.tarball,
             sum: listing.dist.integrity,
             signature,
-            program,
+            program: None,
         })
     }
 }

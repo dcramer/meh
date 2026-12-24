@@ -5,7 +5,7 @@
   "homepage": "https://claude.com/product/claude-code",
   "extensions": {
     "tools.meh": {
-      "api": 12,
+      "api": 13,
       "name": "Claude Code",
       "icon": "agent-claude",
       "display": {
@@ -20,31 +20,7 @@
       },
       "agent": {
         "in_meh": "claude",
-        "program": {
-          "version": "2.1.334",
-          "get": {
-            "darwin-arm64": {
-              "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-darwin-arm64/-/claude-code-darwin-arm64-2.1.334.tgz",
-              "sha256": "1d3fdd519f9f5dd2cf9badfbaa0ba01db7642dbd1b4ae293147f19ce4d818550",
-              "file": "package/claude"
-            },
-            "darwin-x64": {
-              "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-darwin-x64/-/claude-code-darwin-x64-2.1.334.tgz",
-              "sha256": "eb85c618451c8a4fe2772302b3fcbddcb77e2235bfe2ea0cecfef29bc2f2e7a7",
-              "file": "package/claude"
-            },
-            "linux-arm64": {
-              "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-arm64/-/claude-code-linux-arm64-2.1.334.tgz",
-              "sha256": "578fea6fba47c09d3ad563a7347d11855c3b9f7c6f89c487267b554f4696db54",
-              "file": "package/claude"
-            },
-            "linux-x64": {
-              "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.334.tgz",
-              "sha256": "7c9da03e96071b6ae1e235cd284e38ac88560270ad0edc3aeaf53eeb2e124511",
-              "file": "package/claude"
-            }
-          }
-        },
+        "program": { "npm": "@anthropic-ai/claude-code-${SYSTEM}", "since": "2.1.334", "file": "claude" },
         "speaks": ["messages"],
         "makers": ["anthropic"],
         "sign_in": {

@@ -16,7 +16,7 @@ use meh_link::{
     release::Version,
     shared::{self, NewerCommand},
 };
-use meh_proto::extension::{Command, ExtensionId, Published, Tag, is_own, ours_in};
+use meh_proto::extension::{Command, ExtensionId, is_own, ours_in};
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Duration,
@@ -27,13 +27,6 @@ const EVERY: Every = Every {
     closed: Some(Duration::from_secs(6 * 60 * 60)),
 };
 const LONGEST_LOOK: Duration = Duration::from_secs(2 * 60);
-
-fn tag_of(command: &Command) -> Option<Tag<'_>> {
-    match command.published()? {
-        Published::AtGitHub(tag) => Some(tag),
-        Published::AtNpm(_) => None,
-    }
-}
 
 fn key(command: &str) -> Key {
     Key::new(Kind::NewerCommands, command)
@@ -48,7 +41,7 @@ fn followed(state: &shared::State) -> BTreeMap<String, Command> {
             continue;
         };
         let its = ours.commands.into_iter().filter(|(name, command)| {
-            state.whose_command(name) == Some(extension) && tag_of(command).is_some()
+            state.whose_command(name) == Some(extension) && command.tag().is_some()
         });
         all.extend(its);
     }
@@ -98,7 +91,7 @@ async fn look(gateway: Gateway, name: String) -> Did {
     let Some(command) = command else {
         return Ok(Next::Usual);
     };
-    let Some(tag) = tag_of(&command) else {
+    let Some(tag) = command.tag() else {
         return Ok(Next::Usual);
     };
     let releases = github.releases(tag.repository).await?;

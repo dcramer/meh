@@ -57,7 +57,7 @@ fn finds_at_most(
     releases: &[Value],
     most: Option<Version>,
 ) -> Result<Option<NewerCommand>, String> {
-    let tag = tag_of(command).unwrap();
+    let tag = command.tag().unwrap();
     let rule = Rule {
         most,
         known: None,
@@ -152,7 +152,7 @@ fn a_new_one_that_was_taken_stays_but_opens_the_door_for_no_other() {
             now_ms: published_ms(),
         };
         let releases: Vec<_> = versions.iter().map(|its| release(&gh, its)).collect();
-        let its = newest(&gh, &tag_of(&gh).unwrap(), &releases, rule);
+        let its = newest(&gh, &gh.tag().unwrap(), &releases, rule);
         its.unwrap().map(|its| its.version)
     };
     let taken = finds("2.901.0", &["2.900.0", "2.901.0", "2.902.0"]);

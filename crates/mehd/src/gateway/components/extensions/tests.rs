@@ -684,7 +684,7 @@ async fn an_older_device_and_app_keep_all_that_ours_bring() {
         let of_an_account = (ours.settings_write(), ours.exports_threads());
         let adapted = ours.agent.filter(|its| its.adapter.is_some());
         let installed = adapted.and_then(|its| its.program);
-        let installed = installed.map(|its| (its.version, its.get));
+        let installed = installed.map(|its| its.since);
         (drawn, of_an_account, ours.commands, installed)
     };
     for api in [
@@ -791,7 +791,7 @@ async fn a_device_that_doesnt_know_what_one_is_made_for_hears_that_its_off_but_t
     assert!(gateway.index().state.has_on(TOY), "it's on for the others");
     let from_before: Links = serde_json::from_value(json!({"asks_for_tools": true})).unwrap();
     assert_eq!(from_before, as_one_that);
-    let path = "/link/orders?asks_for_tools=true&knows_extensions=12&knows_mixed_choices=true&asks_for_views=true";
+    let path = "/link/orders?asks_for_tools=true&knows_extensions=13&knows_mixed_choices=true&asks_for_views=true";
     assert_eq!(Links::OURS.path(), path);
 }
 

@@ -66,8 +66,7 @@ fn its_extension() -> Package {
 fn extension_with(one_a_device: bool) -> Package {
     let mut agent = json!({
         "adapter": {"protocol": 2, "command": "node", "args": ["${PLUGIN_ROOT}/adapter.mjs"]},
-        "program": {"version": "1.2.0", "get": {"linux-x64": {
-            "url": "https://github.com/acme/agent/releases/download/v1.2.0/it.tar.gz", "sha256": "0".repeat(64), "file": "acme/acme"}}},
+        "program": {"npm": "@acme/agent", "since": "1.2.0"},
         "sign_in": {
             "at": {"name": "Acme", "hosts": ["acme.dev"],
                 "code": {"paste_when_asked": "Paste the code"}},
@@ -78,7 +77,7 @@ fn extension_with(one_a_device: bool) -> Package {
     if !one_a_device {
         agent["sign_in"]["sandbox_file"] = json!("auth.json");
     }
-    let its = json!({"api": 11, "name": "Acme", "agent": agent});
+    let its = json!({"api": 13, "name": "Acme", "agent": agent});
     let manifest = json!({"name": ACME, "extensions": {"tools.meh": its}});
     let mut package = Package::new(manifest.to_string(), "");
     let adapter = include_str!("agent.mjs").into();

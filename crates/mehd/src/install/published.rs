@@ -3,7 +3,7 @@ use meh_link::{
     shared::{NewerCommand, is_newer_than},
 };
 use meh_proto::{
-    extension::{Command, Download, Installed, Tag},
+    extension::{Command, Download, Tag},
     words::read_time,
 };
 use serde_json::Value;
@@ -12,31 +12,7 @@ use std::{collections::BTreeMap, time::Duration};
 const OLD_ENOUGH: Duration = Duration::from_secs(60 * 60);
 const PACKED: &str = ".gz";
 
-#[derive(Clone, Copy)]
-pub struct Shipped<'a> {
-    version: &'a str,
-    get: &'a BTreeMap<String, Download>,
-}
-
-impl<'a> From<&'a Command> for Shipped<'a> {
-    fn from(its: &'a Command) -> Self {
-        Self {
-            version: its.version(),
-            get: its.downloads(),
-        }
-    }
-}
-
-impl<'a> From<&'a Installed> for Shipped<'a> {
-    fn from(its: &'a Installed) -> Self {
-        Self {
-            version: &its.version,
-            get: &its.get,
-        }
-    }
-}
-
-pub fn at_version(its: &Download, shipped: &str, version: &str) -> Download {
+fn at_version(its: &Download, shipped: &str, version: &str) -> Download {
     let now = |text: &str| text.replace(shipped, version);
     Download {
         url: now(&its.url),
@@ -75,13 +51,13 @@ fn sums(release: &Value) -> BTreeMap<&str, &str> {
 }
 
 fn downloads(
-    shipped: Shipped,
+    shipped: &Command,
     version: &str,
     release: &Value,
 ) -> Option<BTreeMap<String, Download>> {
     let sums = sums(release);
-    let all = shipped.get.iter().map(|(system, its)| {
-        let whole = at_version(its, shipped.version, version);
+    let all = shipped.downloads().iter().map(|(system, its)| {
+        let whole = at_version(its, shipped.version(), version);
         let packed = format!("{}{PACKED}", whole.url);
         let is_smaller = its.packed().is_none() && sums.contains_key(&*packed);
         let url = if is_smaller { packed } else { whole.url };
@@ -92,13 +68,12 @@ fn downloads(
     all.collect()
 }
 
-pub fn newest<'a>(
-    shipped: impl Into<Shipped<'a>>,
+pub fn newest(
+    shipped: &Command,
     tag: &Tag,
     releases: &[Value],
     rule: Rule,
 ) -> Result<Option<NewerCommand>, String> {
-    let shipped = shipped.into();
     let its = releases.iter().filter_map(|release| {
         let first = release["assets"].as_array()?.first()?;
         let url = first["browser_download_url"].as_str()?;
@@ -111,7 +86,7 @@ pub fn newest<'a>(
     let newer = its.into_iter().filter_map(|(version, release)| {
         let is_finished = release["draft"] == false && release["prerelease"] == false;
         let published = release["published_at"].as_str().filter(|_| is_finished);
-        let its = rule.takes(version, shipped.version, published)?;
+        let its = rule.takes(version, shipped.version(), published)?;
         let get = downloads(shipped, version, release)?;
         let version = version.to_owned();
         Some((its, NewerCommand { version, get }))

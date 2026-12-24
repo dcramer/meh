@@ -139,8 +139,8 @@ esac
 
 function whereCodexIs() {
   const manifest = JSON.parse(fs.readFileSync(join(here, '../../extensions/codex/plugin.json'), 'utf8'));
-  const { get } = manifest.extensions['tools.meh'].agent.program;
-  return get[`${process.platform}-${process.arch}`].file.replace('package/', '');
+  const { file } = manifest.extensions['tools.meh'].agent.program;
+  return file[`${process.platform}-${process.arch}`];
 }
 
 function furnish({ agents, theme, wsl, ssh, signedIn, projects, found, connectors: hasConnectors, github: isOnGitHub, size: [width, height] }) {

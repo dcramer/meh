@@ -6,13 +6,7 @@ use crate::{
         shared::{access::Caller, api::asks},
     },
     harness::has_an_adapter,
-    install::{
-        Sources, knows_system,
-        npm::Lists,
-        oldest, on_offer,
-        published::{Rule, newest as newest_at_github},
-        takes_npms_latest,
-    },
+    install::{Sources, knows_system, oldest, on_offer, published::Rule, takes_npms_latest},
     now_ms,
 };
 use meh_link::{
@@ -27,11 +21,11 @@ use meh_link::{
     shared,
 };
 use meh_proto::{
-    extension::{Download, Installed, Published},
+    extension::{AtNpm, Installed, SINCE_NPM},
     id::DeviceId,
     profile::Harness,
+    system::System,
 };
-use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Duration,
@@ -52,35 +46,26 @@ struct Looked {
     is: Version,
     elsewhere: BTreeMap<String, Version>,
     at_ms: u64,
-    added: Option<Added>,
-}
-
-#[derive(Clone)]
-struct Added {
-    says: Installed,
-    newer: BTreeMap<String, Download>,
-}
-
-impl Added {
-    fn looked_up(says: Installed) -> Option<Looked> {
-        let is = says.version.parse().ok()?;
-        let newer = BTreeMap::new();
-        Some(Self { says, newer }.is(is, 0))
-    }
-
-    fn is(self, is: Version, at_ms: u64) -> Looked {
-        Looked {
-            is,
-            elsewhere: BTreeMap::new(),
-            at_ms,
-            added: Some(self),
-        }
-    }
+    said: Option<Installed>,
 }
 
 impl Looked {
+    fn of(said: Installed, is: Version, at_ms: u64) -> Self {
+        Self {
+            is,
+            elsewhere: BTreeMap::new(),
+            at_ms,
+            said: Some(said),
+        }
+    }
+
+    fn not_yet(said: Installed) -> Option<Self> {
+        let is = said.since.parse().ok()?;
+        Some(Self::of(said, is, 0))
+    }
+
     fn is_said_by(&self, says: &Installed) -> bool {
-        self.added.as_ref().is_some_and(|its| its.says == *says)
+        self.said.as_ref() == Some(says)
     }
 }
 
@@ -108,7 +93,7 @@ impl NewestAgents {
     fn of(&self, of: Harness) -> NewestAgent {
         let known = self.known.get(&of);
         let most = self.most.get(&of).copied();
-        let is_added = known.is_some_and(|its| its.added.is_some());
+        let is_added = known.is_some_and(|its| its.said.is_some());
         let offered = |is: Version| match on_offer(of, is, most, oldest(of)) {
             _ if is_added => is.to_string(),
             Ok(version) => version.to_string(),
@@ -124,6 +109,13 @@ impl NewestAgents {
             as_of_ms: known.map(|known| known.at_ms).unwrap_or_default(),
             trouble: self.trouble.get(&of).cloned(),
         }
+    }
+
+    fn needs_npm(&self, reported_as: &str) -> bool {
+        self.known.iter().any(|(of, its)| {
+            let npm = its.said.as_ref().and_then(|its| its.npm.as_ref());
+            of.reported_as() == reported_as && npm.is_some_and(|npm| !npm.is_made_for_a_system())
+        })
     }
 
     fn all(&self) -> BTreeMap<String, NewestAgent> {
@@ -177,7 +169,7 @@ fn know_those_from_extensions(view: &mut View, used: &BTreeSet<Harness>) -> Vec<
     let mut said_anew = vec![];
     for (of, says) in says {
         if !known.contains_key(&of)
-            && let Some(looked) = Added::looked_up(says)
+            && let Some(looked) = Looked::not_yet(says)
         {
             known.insert(of, looked);
             said_anew.push(of);
@@ -194,7 +186,7 @@ fn is_followed(state: &shared::State, of: Harness) -> bool {
         return true;
     }
     let says = said_by_its_extension(state, of);
-    says.is_some_and(|says| says.published().is_some())
+    says.is_some_and(|says| says.npm.is_some())
 }
 
 pub fn follow(view: &mut View) {
@@ -221,54 +213,6 @@ pub fn follow(view: &mut View) {
     });
 }
 
-enum Releases {
-    AtGitHub(Vec<Value>),
-    AtNpm(Lists),
-}
-
-impl Releases {
-    async fn of(gateway: &Gateway, says: &Installed) -> std::result::Result<Option<Self>, String> {
-        let (sources, github) = gateway.with(|core| {
-            let view = core.view();
-            let sources = view.mine::<State>().agents.sources.clone();
-            (sources, view.github().clone())
-        });
-        Ok(match says.published() {
-            Some(Published::AtGitHub(tag)) => {
-                let all = github.releases(tag.repository).await;
-                Some(Self::AtGitHub(all.map_err(|error| error.to_string())?))
-            }
-            Some(Published::AtNpm(packages)) => {
-                let all = sources.npm.lists(&packages).await;
-                Some(Self::AtNpm(all.map_err(|error| error.to_string())?))
-            }
-            None => None,
-        })
-    }
-
-    fn newest(&self, says: Installed, rule: Rule) -> std::result::Result<Option<Looked>, String> {
-        let newest = match (self, says.published()) {
-            (Self::AtGitHub(all), Some(Published::AtGitHub(tag))) => {
-                let newest = newest_at_github(&says, &tag, all, rule)?;
-                newest.and_then(|its| Some((its.version.parse().ok()?, its.get)))
-            }
-            (Self::AtNpm(all), Some(Published::AtNpm(packages))) => {
-                let newest = all.newest(&packages, &says.version, rule);
-                newest.map(|is| (is, BTreeMap::new()))
-            }
-            _ => None,
-        };
-        let Some((is, newer)) = newest else {
-            let said = Added::looked_up(says);
-            return Ok(said.map(|its| Looked {
-                at_ms: rule.now_ms,
-                ..its
-            }));
-        };
-        Ok(Some(Added { says, newer }.is(is, rule.now_ms)))
-    }
-}
-
 fn to_follow(state: &shared::State, of: Harness) -> Option<Installed> {
     said_by_its_extension(state, of).filter(|_| is_followed(state, of))
 }
@@ -278,7 +222,9 @@ async fn look_for_added(gateway: Gateway, of: Harness) -> Did {
     let Some(says) = says else {
         return Ok(Next::Usual);
     };
-    let releases = Releases::of(&gateway, &says).await;
+    let sources = gateway.with(|core| core.view().mine::<State>().agents.sources.clone());
+    let packages = says.npm.as_ref().map(AtNpm::packages).unwrap_or_default();
+    let lists = sources.npm.lists(&packages).await;
     gateway.with(|core| {
         let mut view = core.view();
         let is_asked_for = view.work(|work| work.is_asked_for(&key(of)));
@@ -293,9 +239,13 @@ async fn look_for_added(gateway: Gateway, of: Harness) -> Did {
             is_asked_for,
             now_ms: now_ms(),
         };
-        let looked = releases.and_then(|its| match its {
-            Some(its) => its.newest(says, rule),
-            None => Ok(None),
+        let looked = lists.map_err(|error| error.to_string());
+        let looked = looked.map(|all| match all.newest(&packages, &says.since, rule) {
+            Some(is) => Some(Looked::of(says, is, rule.now_ms)),
+            None => Looked::not_yet(says).map(|its| Looked {
+                at_ms: rule.now_ms,
+                ..its
+            }),
         });
         let did = match looked {
             Ok(looked) => {
@@ -345,7 +295,7 @@ async fn look(gateway: Gateway, of: Harness) -> Did {
                     is,
                     elsewhere: all,
                     at_ms,
-                    added: None,
+                    said: None,
                 };
                 agents.known.insert(of, looked);
                 agents.trouble.remove(&of);
@@ -384,13 +334,13 @@ pub fn hold_back(view: &mut View, most: BTreeMap<Harness, Version>) {
     let agents = &mut view.mine_mut::<State>().agents;
     let mut to_look_for = vec![];
     for (of, its) in &mut agents.known {
-        let Some(added) = &its.added else {
+        let Some(said) = &its.said else {
             continue;
         };
         if most.get(of).is_some_and(|most| its.is > *most)
-            && let Some(said) = Added::looked_up(added.says.clone())
+            && let Some(shipped) = Looked::not_yet(said.clone())
         {
-            *its = said;
+            *its = shipped;
         }
         if most.get(of) != agents.most.get(of) {
             to_look_for.push(key(*of));
@@ -404,7 +354,11 @@ pub fn hold_back(view: &mut View, most: BTreeMap<Harness, Version>) {
 pub fn tell(view: &mut View, worker: DeviceId) {
     let index = view.index();
     let info = index.workers.get(&worker).cloned().unwrap_or_default();
-    let newest = versions(&index.newest_agents, &info);
+    let mut newest = versions(&index.newest_agents, &info);
+    if view.links_as(worker).knows_extensions < SINCE_NPM {
+        let agents = &view.mine::<State>().agents;
+        newest.retain(|of, _| !agents.needs_npm(of));
+    }
     view.send(worker, order::NewestAgents { newest });
 }
 
@@ -417,7 +371,7 @@ pub async fn check(gateway: &Gateway, of: Harness) -> NewestAgent {
         let known = view.mine::<State>().agents.known.get(&of);
         let oldest = now.saturating_sub(JUST_NOW.as_millis() as u64);
         let is_new = |its: &&Looked| its.at_ms > oldest && its.at_ms <= now;
-        if known.filter(is_new).is_some_and(|its| its.added.is_none()) {
+        if known.filter(is_new).is_some_and(|its| its.said.is_none()) {
             return None;
         }
         let is_used = used(&view).contains(&of);
@@ -458,24 +412,17 @@ async fn find_added(
     let says = says.ok_or_else(|| NOT_KNOWN.to_owned())?;
     let system = &*asked.system;
     let lacks = || format!("{} has none for {system}", of.name());
-    let looked = looked.filter(|its| its.is_said_by(&says));
-    let newer = looked.filter(|its| its.is.to_string() != says.version);
-    let as_a_file = |version: &str, its: &Download| AgentFile {
-        version: version.to_owned(),
-        url: its.url.clone(),
-        sum: its.sha256.clone(),
-        signature: None,
-        program: its.file.clone(),
-    };
-    let said = says.get.get(system).ok_or_else(lacks)?;
-    let Some(newer) = newer else {
-        return Ok(as_a_file(&says.version, said));
-    };
-    let at_github = newer.added.as_ref().and_then(|its| its.newer.get(system));
-    if let Some(its) = at_github {
-        return Ok(as_a_file(&newer.is.to_string(), its));
-    }
-    let file = sources.file_at_npm(&says, newer.is, system).await;
+    let on = System::named(system);
+    let has_one = says
+        .npm
+        .as_ref()
+        .zip(on)
+        .and_then(|(npm, on)| npm.package(on));
+    has_one.ok_or_else(lacks)?;
+    let looked = looked.filter(|its| its.is_said_by(&says)).map(|its| its.is);
+    let is = looked.or_else(|| says.since.parse().ok());
+    let is = is.ok_or_else(|| NOT_KNOWN.to_owned())?;
+    let file = sources.file_at_npm(&says, is, system).await;
     file.map_err(|error| error.to_string())
 }
 
@@ -549,17 +496,18 @@ mod tests {
         internet::Internet,
     };
     use meh_link::{
-        api::{AgentVersion, AgentsThere, Order, Scope, What, WorkerCommand},
+        api::{AgentVersion, AgentsThere, Order, Scope, What, WorkerCommand, mcp::Links},
         build::Running,
         keys::DeviceKey,
         pairing::{DeviceKind, Introduction},
     };
     use meh_proto::system::System;
-    use serde_json::json;
+    use serde_json::{Value, json};
     use std::sync::Arc;
     use tokio::sync::mpsc;
 
     const CODEX: Harness = Harness::Codex;
+    const PI: &str = "@earendil-works/pi-coding-agent";
 
     struct Bench {
         _folder: meh_testing::Folder,
@@ -601,9 +549,16 @@ mod tests {
                 .with(|core| core.view().mine::<State>().agents.of(of))
         }
 
-        fn pi_has(&self, releases: Value) {
-            let mut lists = self.npm.lists.lock().unwrap();
-            lists.insert("earendil-works/pi".to_owned(), releases);
+        fn pi_has(&self, versions: &[(&str, &str)]) {
+            let of = |its: Value| {
+                versions
+                    .iter()
+                    .map(move |(version, _)| (*version, its.clone()))
+            };
+            let versions_there: BTreeMap<_, _> = of(json!({})).collect();
+            let time: BTreeMap<_, _> = versions.iter().copied().collect();
+            let list = json!({"name": PI, "versions": versions_there, "time": time});
+            self.npm.lists.lock().unwrap().insert(PI.to_owned(), list);
         }
 
         fn pi_is_got(&self, change: impl FnOnce(&mut Value)) {
@@ -762,60 +717,31 @@ mod tests {
         };
         let found = asks(pi, "darwin-arm64").await.unwrap();
         let its = its.program.unwrap();
-        let said = &its.get["darwin-arm64"];
-        assert_eq!(
-            (found.version, found.program),
-            (its.version, said.file.clone())
-        );
-        assert_eq!(
-            (found.url, found.sum),
-            (said.url.clone(), said.sha256.clone())
-        );
+        assert_eq!(found.version, its.since);
+        assert!(found.signature.is_some(), "npm signed it");
         let gone = asks(Harness::added("gone").unwrap(), "linux-x64").await;
         assert_eq!(gone.unwrap_err(), NOT_KNOWN);
-        assert!(bench.npm.asked().is_empty());
+        assert_eq!(bench.npm.asked(), [its.since], "and nothing else");
     }
 
     const LONG_AGO: &str = "2025-01-01T00:00:00Z";
+    const NOT_YET: &str = "2999-01-01T00:00:00Z";
     const LINUX: &str = "linux-x64";
 
-    fn at_version(program: &Value, version: &str) -> Value {
-        let shipped = program["version"].as_str().unwrap();
-        let its = program.to_string().replace(shipped, version);
-        serde_json::from_str(&its).unwrap()
-    }
-
-    fn pi_release(version: &str, published: &str) -> Value {
-        let manifest: Value = serde_json::from_str(meh_bundle::manifest("pi")).unwrap();
-        let said = &manifest["extensions"]["tools.meh"]["agent"]["program"];
-        let shipped = said["version"].as_str().unwrap();
-        let all = said["get"].as_object().unwrap().values();
-        let assets = all.map(|its| {
-            let url = its["url"].as_str().unwrap().replace(shipped, version);
-            json!({"browser_download_url": url, "digest": format!("sha256:{version}")})
-        });
-        json!({"draft": false, "prerelease": false, "published_at": published,
-            "assets": assets.collect::<Vec<_>>()})
-    }
-
     #[tokio::test]
-    async fn one_from_an_extension_follows_githubs_releases() {
+    async fn one_from_an_extension_takes_what_isnt_held_back() {
         let (bench, pi) = (Bench::new().await, Harness::added("pi").unwrap());
-        let all = [
+        bench.pi_has(&[
             ("1.98.0", LONG_AGO),
             ("1.99.0", LONG_AGO),
-            ("1.99.1", "2999-01-01T00:00:00Z"),
-        ];
-        let all = all.map(|(version, published)| pi_release(version, published));
-        bench.pi_has(json!(all));
+            ("1.99.1", NOT_YET),
+        ]);
         let _worker = bench.worker_with(pi, 2, "1.10.0");
         let mut shipped = String::new();
-        bench.pi_is_got(|its| shipped = its["version"].as_str().unwrap().to_owned());
+        bench.pi_is_got(|its| shipped = its["since"].as_str().unwrap().to_owned());
         assert_eq!(bench.pi_for(LINUX).await.unwrap().version, shipped);
         assert_eq!(bench.looks_for(pi).await.version, "1.99.0");
-        let file = bench.pi_for(LINUX).await.unwrap();
-        assert_eq!((&*file.version, &*file.sum), ("1.99.0", "1.99.0"));
-        assert!(file.url.contains("/v1.99.0/"), "{}", file.url);
+        assert_eq!(bench.pi_for(LINUX).await.unwrap().version, "1.99.0");
 
         let held = [(pi, Version::new(1, 98, 5))];
         hold_agents_back(&bench.gateway, held.into());
@@ -825,23 +751,39 @@ mod tests {
         hold_agents_back(&bench.gateway, BTreeMap::new());
         assert_eq!(bench.looks_for(pi).await.version, "1.99.0");
 
-        bench.pi_is_got(|its| *its = at_version(its, "1.98.5"));
+        bench.pi_is_got(|its| its["since"] = json!("1.98.5"));
         let file = bench.pi_for(LINUX).await.unwrap();
         assert_eq!(file.version, "1.98.5", "a newer extension begins anew");
     }
 
     #[tokio::test]
+    async fn a_device_that_cant_install_from_npm_yet_only_hears_of_the_others() {
+        let (bench, pi) = (Bench::new().await, Harness::added("pi").unwrap());
+        bench.pi_has(&[("1.99.0", LONG_AGO)]);
+        let _worker = bench.worker_with(pi, 2, "1.10.0");
+        bench.pi_is_got(|_| {});
+        assert_eq!(bench.looks_for(pi).await.version, "1.99.0");
+        let device = *bench.gateway.index().workers.keys().next().unwrap();
+        let hears = |knows_extensions: u32| {
+            let as_one_that = Links {
+                knows_extensions,
+                ..Links::OURS
+            };
+            let (_, mut orders) = bench.gateway.links_as(device, as_one_that);
+            told(&mut orders)
+        };
+        assert!(hears(SINCE_NPM - 1).iter().all(|its| its != "1.99.0"));
+        assert!(hears(SINCE_NPM).contains(&"1.99.0".to_owned()));
+    }
+
+    #[tokio::test]
     async fn asking_takes_the_newest_at_once_and_keeps_it() {
         let (bench, pi) = (Bench::new().await, Harness::added("pi").unwrap());
-        let just_now = "2999-01-01T00:00:00Z";
-        let mut a_try = pi_release("1.99.5", just_now);
-        a_try["prerelease"] = json!(true);
-        let all = [
-            pi_release("1.98.0", LONG_AGO),
-            pi_release("1.99.1", just_now),
-            a_try,
-        ];
-        bench.pi_has(json!(all));
+        bench.pi_has(&[
+            ("1.98.0", LONG_AGO),
+            ("1.99.1", NOT_YET),
+            ("1.99.5-beta.1", NOT_YET),
+        ]);
         let _worker = bench.worker_with(pi, 2, "1.10.0");
         bench.pi_is_got(|_| {});
         assert_eq!(bench.looks_for(pi).await.version, "1.98.0");
@@ -867,8 +809,8 @@ mod tests {
             |its: &Option<NewestAgent>| its.as_ref().is_some_and(|its| its.trouble.is_some());
         meh_testing::until(async || shown(), has_trouble).await;
 
-        bench.pi_has(json!([pi_release("1.99.0", LONG_AGO)]));
-        bench.pi_is_got(|its| *its = at_version(its, "1.98.5"));
+        bench.pi_has(&[("1.99.0", LONG_AGO)]);
+        bench.pi_is_got(|its| its["since"] = json!("1.98.5"));
         let is_newest = |its: &Option<NewestAgent>| {
             let its = its.as_ref();
             its.is_some_and(|its| its.version == "1.99.0" && its.trouble.is_none())
@@ -889,30 +831,30 @@ mod tests {
     #[tokio::test]
     async fn one_from_an_extension_follows_its_package_on_npm() {
         let (bench, pi) = (Bench::new().await, Harness::added("pi").unwrap());
-        let whole = json!({"name": "@acme/pi",
+        let whole = json!({"name": "@acme/pi-linux-x64",
             "versions": {"1.10.0": {}, "1.11.0": {"deprecated": ""}, "1.11.5": {}, "1.12.0": {"deprecated": "it's broken"},
                 "1.13.0-beta.1": {}, "1.14.0": {}, "2.0.0": {}},
             "time": {"unpublished": {"versions": []}, "1.10.0": LONG_AGO, "1.11.0": LONG_AGO, "1.11.5": LONG_AGO, "1.12.0": LONG_AGO,
                 "1.13.0-beta.1": LONG_AGO, "1.14.0": "2999-01-01T00:00:00Z", "2.0.0": LONG_AGO}});
         let mut for_a_mac = whole.clone();
-        for_a_mac["name"] = json!("@acme/pi-mac");
+        for_a_mac["name"] = json!("@acme/pi-darwin-arm64");
         for_a_mac["versions"]
             .as_object_mut()
             .unwrap()
             .remove("1.11.5");
-        let lists = [("@acme/pi", whole), ("@acme/pi-mac", for_a_mac)];
+        let lists = [
+            ("@acme/pi-linux-x64", whole),
+            ("@acme/pi-darwin-arm64", for_a_mac),
+        ];
         let lists = lists.map(|(name, list)| (name.to_owned(), list));
         bench.npm.lists.lock().unwrap().extend(lists);
         let _worker = bench.worker_with(pi, 2, "1.10.0");
         bench.pi_is_got(|its| {
-            *its = json!({"version": "1.10.0", "get": {LINUX: {"sha256": "0".repeat(64),
-                "url": "https://registry.npmjs.org/@acme/pi/-/pi-1.10.0.tgz",
-                "file": "package/pi-1.10.0/pi"}, "darwin-arm64": {"sha256": "0".repeat(64),
-                "url": "https://registry.npmjs.org/@acme/pi-mac/-/pi-mac-1.10.0.tgz",
-                "file": "package/pi"}}});
+            *its = json!({"npm": "@acme/pi-${SYSTEM}", "since": "1.10.0",
+                "file": {LINUX: "pi", "darwin-arm64": "pi"}});
         });
         let first = bench.pi_for(LINUX).await.unwrap();
-        assert_eq!((&*first.version, first.signature), ("1.10.0", None));
+        assert_eq!(first.version, "1.10.0");
         assert_eq!(
             bench.looks_for(pi).await.version,
             "1.11.0",
@@ -920,7 +862,6 @@ mod tests {
         );
         let file = bench.pi_for(LINUX).await.unwrap();
         assert_eq!(file.version, "1.11.0");
-        assert_eq!(file.program.as_deref(), Some("package/pi-1.11.0/pi"));
         assert!(file.signature.is_some());
         let lacks = bench.pi_for("darwin-x64").await.unwrap_err();
         assert_eq!(lacks, "Pi has none for darwin-x64");
