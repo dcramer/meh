@@ -903,16 +903,16 @@ impl Shell {
         let left = self.room_left(cx);
         let others = matches!(self.at, At::New(Some(project))
             if compose::another_has_room(&hub.index, project, &self.composer.start, now));
-        let out = left
-            .as_ref()
-            .and_then(|(name, room)| limits::notice(name, room, others, now));
-        let offers = out.is_some() && others;
-        let notice = out.or_else(|| match self.at {
+        let offers = others && left.as_ref().is_some_and(|(_, room)| room.is_out());
+        let start = &self.composer.start;
+        let notice = match self.at {
             At::New(project) => project
-                .and_then(|project| compose::notice(&hub.index, project, &self.composer.start))
+                .and_then(|project| compose::notice(&hub.index, project, start, now))
                 .or_else(|| self.why_no_agent_is_ready(cx)),
-            _ => None,
-        });
+            _ => left
+                .as_ref()
+                .and_then(|(name, room)| limits::notice(name, room, false, now)),
+        };
         self.can_join = notice.is_none();
         let joined = self.can_join && self.has_a_queue(cx);
         let number = self.number_typed(cx);

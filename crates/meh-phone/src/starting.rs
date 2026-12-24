@@ -86,19 +86,8 @@ impl Starting {
             "project": project,
             "title": self.title(index, project, &lists),
             "lists": with_a_choice(lists),
-            "notice": self.out_of_usage(index, project)
-                .or_else(|| compose::notice(index, project, &self.start)),
+            "notice": compose::notice(index, project, &self.start, now_ms()),
         })
-    }
-
-    fn out_of_usage(&self, index: &Index, project: ProjectId) -> Option<String> {
-        let (now, id) = (now_ms(), self.start.profile?);
-        let model = self.start.choice(index, project).map(|its| its.model);
-        let its = index.profile(id, now);
-        let room = its.room_with(model.as_deref().unwrap_or_default());
-        let name = &index.state.profiles.get(&id)?.name;
-        let others = compose::another_has_room(index, project, &self.start, now);
-        limits::notice(name, room, others, now)
     }
 
     fn title(&self, index: &Index, project: ProjectId, lists: &[List]) -> Value {

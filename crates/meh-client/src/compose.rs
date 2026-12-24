@@ -470,7 +470,7 @@ pub fn signs_in_on(
     }
 }
 
-pub fn notice(index: &Index, project: ProjectId, start: &Start) -> Option<String> {
+pub fn notice(index: &Index, project: ProjectId, start: &Start, now: u64) -> Option<String> {
     let on = start.on.as_ref()?;
     let project_name = crate::project_name(index, project);
     let worker = start.worker(index, project);
@@ -485,7 +485,9 @@ pub fn notice(index: &Index, project: ProjectId, start: &Start) -> Option<String
             .filter(|id| place::can_start(index, *id, project).is_ok())
             .filter(|_| refused.is_none() || is_only_missing_a_sign_in(index, project, profile, on))
             .and_then(|id| about_its_agent(index, id, profile, refused.is_some()));
-        if let Some(said) = about_its_agent.or(refused.map(|why| format!("{why}."))) {
+        let refused = refused.map(|why| format!("{why}."));
+        let is_out = || out_of_usage(index, project, start, now);
+        if let Some(said) = about_its_agent.or(refused).or_else(is_out) {
             return Some(said);
         }
     }
@@ -643,6 +645,16 @@ pub fn candidates(
     (candidates, hidden)
 }
 
+fn out_of_usage(index: &Index, project: ProjectId, start: &Start, now: u64) -> Option<String> {
+    let id = start.profile?;
+    let model = start.choice(index, project).map(|its| its.model);
+    let its = index.profile(id, now);
+    let room = its.room_with(model.as_deref().unwrap_or_default());
+    let name = &index.state.profiles.get(&id)?.name;
+    let others = another_has_room(index, project, start, now);
+    crate::limits::notice(name, room, others, now)
+}
+
 pub fn another_has_room(index: &Index, project: ProjectId, start: &Start, now: u64) -> bool {
     let (all, _) = candidates(index, project, start.on.as_ref(), now);
     all.iter().any(|other| {
@@ -690,6 +702,10 @@ mod tests {
     use std::collections::BTreeSet;
 
     const NOW: u64 = 1_797_300_000_000;
+
+    fn notice(index: &Index, project: ProjectId, start: &Start) -> Option<String> {
+        super::notice(index, project, start, NOW)
+    }
 
     #[test]
     fn what_came_back_while_you_typed_stays_above_it() {
@@ -1630,6 +1646,46 @@ mod tests {
             !candidates[0].signed_in,
             "nobody has signed in on that device"
         );
+    }
+
+    #[test]
+    fn what_stops_a_thread_is_said_before_that_its_profile_is_out() {
+        let mut bench = Bench::new();
+        let id = add_profile(&mut bench, 1, "Work");
+        let reading = Reading {
+            name: None,
+            limit: "claude".into(),
+            window: "5-hour".into(),
+            used_percent: 100.0,
+            resets_at_ms: Some(NOW + 1000),
+            as_of_ms: NOW,
+        };
+        bench.index.quotas.insert(id, vec![reading]);
+        let info = WorkerInfo {
+            online: true,
+            projects: ProjectsThere {
+                has: [bench.project].into(),
+                ..ProjectsThere::default()
+            },
+            agents: AgentsThere {
+                installed: vec!["Claude Code".into()],
+                ..AgentsThere::default()
+            },
+            ..WorkerInfo::default()
+        };
+        let atlas = add_computer(&mut bench, "atlas", info);
+        let start = Start {
+            on: Some(Where::Computer { id: atlas }),
+            profile: Some(id),
+            ..Start::default()
+        };
+        let said = |bench: &Bench| notice(&bench.index, bench.project, &start).unwrap();
+        let stops = said(&bench);
+        assert!(stops.contains("signed in"), "{stops}");
+        let info = bench.index.workers.get_mut(&atlas).unwrap();
+        info.agents.profiles.insert(id);
+        let out = said(&bench);
+        assert!(out.starts_with("Work is out of usage until "), "{out}");
     }
 
     #[test]
