@@ -42,6 +42,9 @@ pub fn put_away(
             return Ok(None);
         }
         or_go(on_unsaved, keep_where_it_ended(repo, tree))?;
+        if !is_there(tree)? {
+            or_go(on_unsaved, give_branches(repo, tree))?;
+        }
         take_out(repo, tree).map(Some)
     })
 }
@@ -79,10 +82,21 @@ pub fn is_saved(
         return is_all_saved;
     }
     if is_there(tree)? {
-        or_go(on_unsaved, off_branch::give_branches(tree))?;
+        or_go(on_unsaved, give_branches(repo, tree))?;
         or_go(on_unsaved, snapshot::save_some(repo, tree, is_chat))?;
     }
     Ok(true)
+}
+
+fn give_branches(repo: &Path, tree: &Worktree) -> Result<()> {
+    match submodules::folder_of(&tree.path) {
+        Ok(_) => off_branch::give_branches(repo, tree, |args| git(&tree.path, args)),
+        Err(GitError::Git(_)) => match Record::of(repo, tree)? {
+            Some(record) => off_branch::give_branches(repo, tree, |args| record.ask(args)),
+            None => Ok(()),
+        },
+        Err(error) => Err(error),
+    }
 }
 
 fn keep_where_it_ended(repo: &Path, tree: &Worktree) -> Result<()> {
@@ -179,9 +193,17 @@ pub fn forget(repo: &Path, tree: &Worktree) -> Result<()> {
 }
 
 pub fn discard(repo: &Path, tree: &Worktree) -> Result<()> {
-    let _ = forget(repo, tree);
-    if tree.path.exists() {
-        one_at_a_time(repo, || take_out(repo, tree))?.delete_or_leave();
+    let leaving = one_at_a_time(repo, || {
+        if repo.exists()
+            && let Err(error) = give_branches(repo, tree)
+        {
+            tracing::warn!("exception.message" = %error, "a worktree is deleted with commits that may be on no branch");
+        }
+        let _ = forget(repo, tree);
+        tree.path.exists().then(|| take_out(repo, tree)).transpose()
+    })?;
+    if let Some(leaving) = leaving {
+        leaving.delete_or_leave();
     }
     Ok(())
 }
@@ -414,7 +436,46 @@ mod tests {
         assert_eq!(head(&detached), only_there);
         fs::remove_dir_all(&detached.path).unwrap();
         assert!(repo.puts_away(&detached, OnUnsaved::GoAnyway));
-        assert_eq!(commit_at(&main, &kept(&detached.branch)), Some(only_there));
+        let has_it = ["branch", "--contains", &only_there];
+        assert_eq!(
+            commit_at(&main, &kept(&detached.branch)).as_ref(),
+            Some(&only_there)
+        );
+        forget(&main, &detached).unwrap();
+        assert!(!git(&main, has_it).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_deleted_worktree_leaves_its_commits_on_a_branch() {
+        let repo = Repo::new();
+        type Goes = fn(&Repo, &Worktree);
+        let goes: [(&str, Goes); 3] = [
+            ("Deleted", |repo, tree| discard(&repo.repo(), tree).unwrap()),
+            ("Gone before", |repo, tree| {
+                fs::remove_dir_all(&tree.path).unwrap();
+                discard(&repo.repo(), tree).unwrap();
+            }),
+            ("Given up", |repo, tree| {
+                fs::remove_dir_all(&tree.path).unwrap();
+                assert!(repo.puts_away(tree, OnUnsaved::GoAnyway));
+            }),
+        ];
+        for (title, goes) in goes {
+            for comes_back in [false, true] {
+                let tree = repo.thread(title);
+                git(&tree.path, ["checkout", "--quiet", "--detach"]).unwrap();
+                commit(&tree.path, "on-no-branch");
+                let only_there = git(&tree.path, ["rev-parse", "HEAD"]).unwrap();
+                if comes_back {
+                    git(&tree.path, ["checkout", "--quiet", &tree.branch]).unwrap();
+                }
+                goes(&repo, &tree);
+                assert!(!tree.path.exists());
+                let has_it = ["branch", "--contains", &only_there];
+                let has_it = git(&repo.repo(), has_it).unwrap();
+                assert!(!has_it.is_empty(), "{title}, {comes_back}");
+            }
+        }
     }
 
     #[test]

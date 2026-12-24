@@ -35,6 +35,10 @@ impl Record {
         Ok(since.as_millis() as u64)
     }
 
+    pub fn ask(&self, args: &[&str]) -> Result<String> {
+        submodules::ask_in(&self.0, args.iter().copied())
+    }
+
     pub fn head(&self) -> Result<String> {
         submodules::ask_in(&self.0, ["rev-parse", "--verify", "HEAD"])
     }

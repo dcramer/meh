@@ -3,6 +3,7 @@ use crate::{
     git::{Result, commit_at, git},
     repository::DEVICES,
 };
+use std::path::Path;
 
 const MOST_NEW_BRANCHES: usize = 20;
 
@@ -15,19 +16,22 @@ pub fn has_commits(base: &str, ask: impl Fn(&[&str]) -> Result<String>) -> Resul
     are_on_no_branch(&commits, base, ask)
 }
 
-pub fn give_branches(tree: &Worktree) -> Result<()> {
-    let ask = |args: &[&str]| git(&tree.path, args);
-    let log = where_head_was(ask)?;
+pub fn give_branches(
+    repo: &Path,
+    tree: &Worktree,
+    ask: impl Fn(&[&str]) -> Result<String>,
+) -> Result<()> {
+    let log = where_head_was(&ask)?;
     let head = ask(&["rev-parse", "--verify", "HEAD"])?;
     let commits = [head.as_str()].into_iter().chain(left_by_a_checkout(&log));
-    let is_free = |name: &String| commit_at(&tree.path, &own_branch(name)).is_none();
+    let is_free = |name: &String| commit_at(repo, &own_branch(name)).is_none();
     let names = (1..).map(|at| format!("{}-detached-{at}", tree.branch));
     let mut names = names.filter(is_free).take(MOST_NEW_BRANCHES);
     for commit in commits {
-        if are_on_no_branch(&[commit], &tree.base, ask)?
+        if are_on_no_branch(&[commit], &tree.base, &ask)?
             && let Some(name) = names.next()
         {
-            ask(&["branch", "--no-track", &name, commit])?;
+            git(repo, ["branch", "--no-track", &name, commit])?;
         }
     }
     Ok(())
