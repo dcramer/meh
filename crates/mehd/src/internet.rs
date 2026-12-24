@@ -1,13 +1,20 @@
 #[cfg(test)]
 mod tests;
 
+use axum::http::Uri;
+use hyper_util::client::proxy::matcher::Matcher;
 use meh_link::{
     keyed::{Follows, Sender},
     names::{self, CONNECTS_WITHIN, Names},
     pretend, tls,
 };
 use reqwest::{Client, ClientBuilder, Proxy, Response};
-use std::{ffi::OsString, fmt, net::SocketAddr, time::Duration};
+use std::{
+    ffi::{OsStr, OsString},
+    fmt,
+    net::SocketAddr,
+    time::Duration,
+};
 use tokio::net::TcpStream;
 use url::{Host, Url};
 
@@ -76,6 +83,34 @@ enum Leads {
 fn the_proxy(env: impl Fn(&str) -> Option<OsString>) -> Option<OsString> {
     let mut all = PROXIES.into_iter().filter_map(env);
     all.find(|proxy| !proxy.is_empty())
+}
+
+#[derive(Debug, thiserror::Error)]
+enum NotReady {
+    #[error("the proxy this computer names isn't one meh can use")]
+    AnotherKindOfProxy,
+    #[error("{0}")]
+    Failed(reqwest::Error),
+}
+
+impl From<reqwest::Error> for NotReady {
+    fn from(error: reqwest::Error) -> Self {
+        Self::Failed(error.without_url())
+    }
+}
+
+fn through(proxy: &OsStr) -> Result<Proxy, NotReady> {
+    let another_kind = || NotReady::AnotherKindOfProxy;
+    let proxy = proxy.to_str().ok_or_else(another_kind)?;
+    let at = match proxy.contains("://") {
+        true => Url::parse(proxy),
+        false => Url::parse(&format!("http://{proxy}")),
+    };
+    let at = at.map_err(|_| another_kind())?;
+    let matches = Matcher::builder().all(at.to_string()).build();
+    let is_used = matches.intercept(&Uri::from_static("https://meh.tools"));
+    is_used.ok_or_else(another_kind)?;
+    Ok(Proxy::all(at)?)
 }
 
 impl Leads {
@@ -147,11 +182,11 @@ impl Internet {
         let (builder, names) = match leads {
             Leads::By(names) => (Ok(builder.dns_resolver(names.clone())), Some(names)),
             Leads::Through(proxy) => {
-                let proxy = Proxy::all(&*proxy.to_string_lossy());
+                let proxy = through(&proxy);
                 (proxy.map(|proxy| builder.proxy(proxy)), None)
             }
         };
-        let sender = builder.and_then(|builder| Sender::made(builder, Follows::Never));
+        let sender = builder.and_then(|builder| Ok(Sender::made(builder, Follows::Never)?));
         if let Err(error) = &sender {
             meh_telemetry::report!(error, "couldn't get ready to ask the internet");
         }

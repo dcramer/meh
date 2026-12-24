@@ -80,11 +80,28 @@ fn a_proxy_looks_names_up_for_us() {
     }
     assert!(!behind("http_proxy", "http://127.0.0.1:9"));
     let through = |proxy: &str| Internet::with(tls::internet(), Leads::Through(proxy.into()));
-    for fine in ["http://127.0.0.1:9", "127.0.0.1:9", "proxy.acme.dev:3128"] {
+    for fine in [
+        "http://127.0.0.1:9",
+        "127.0.0.1:9",
+        "proxy.acme.dev:3128",
+        "https://you:secret@proxy.acme.dev",
+        "socks5h://you:secret@127.0.0.1",
+        "SOCKS5://127.0.0.1:1080",
+    ] {
         let internet = through(fine);
         assert!(internet.client().is_some() && !internet.looks_names_up_itself());
     }
-    assert!(through("http://").client().is_none(), "never without it");
+    for not_one in [
+        "http://",
+        "socks://127.0.0.1:1080",
+        "ftp://you:secret@127.0.0.1",
+        "file:///etc",
+        " ",
+    ] {
+        assert!(through(not_one).client().is_none(), "{not_one}");
+    }
+    let why = super::through(OsStr::new("file://you:secret@proxy/a")).unwrap_err();
+    assert!(!why.to_string().contains("secret"), "{why}");
 }
 
 #[tokio::test]
