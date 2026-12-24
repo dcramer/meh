@@ -2,8 +2,8 @@ pub mod letting_go;
 pub mod moving;
 mod packing;
 
-pub use packing::Printed;
 use packing::{Packed, pack, unpack};
+pub use packing::{Printed, Stays, that_stayed};
 
 use super::{Failure, File};
 use crate::{

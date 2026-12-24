@@ -39,7 +39,7 @@ use meh_proto::{
     thread::{ApplyError, Summary},
 };
 use meh_thread::{Edits, HadSeen, Hold, Interrupt, ItsPullRequest, Question, TooLate, Withdraws};
-use output::{Output, Printed, letting_go::LettingGo, moving};
+use output::{Output, Printed, Stays, letting_go::LettingGo, moving, that_stayed};
 pub use output::{STEPS as OUTPUT_STEPS, moving::MadeSmall};
 pub use reads::{Reader, Reads};
 use rusqlite::{
@@ -111,7 +111,7 @@ type Result<T> = std::result::Result<T, StoreError>;
 
 const WAITS: Duration = Duration::from_secs(5);
 
-pub const STEPS: [Step; 46] = [
+pub const STEPS: [Step; 47] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -189,6 +189,14 @@ pub const STEPS: [Step; 46] = [
     code!(ledger::count_what_each_did),
     Step::Saves(&["Extension: one_shape"]),
     Step::Saves(&["Extension: from_npm"]),
+    Step::Sql(
+        "CREATE TABLE commands (
+             thread TEXT NOT NULL REFERENCES threads (id) ON DELETE CASCADE,
+             seq INTEGER NOT NULL,
+             packed BLOB NOT NULL,
+             PRIMARY KEY (thread, seq)
+         ) STRICT;",
+    ),
 ];
 
 const LISTS_ALL_IT_JUST_HEARD: &str = "
@@ -607,9 +615,25 @@ impl Store {
             return Ok(Some(printed.back_in(event)));
         }
         if let EventKind::Step(step) = &mut event.kind {
-            step.is_gone();
+            match self.command(thread, event.seq)? {
+                Some(Stays {
+                    command,
+                    is_all: true,
+                }) => (step.subject, step.brief) = (command, None),
+                stays => step.is_gone(stays.map(|its| its.command)),
+            }
         }
         Ok(Some(event))
+    }
+
+    fn command(&self, thread: ThreadId, seq: u64) -> Result<Option<Stays>> {
+        let mut query = self
+            .db
+            .prepare_cached("SELECT packed FROM commands WHERE thread = ?1 AND seq = ?2")?;
+        let its = params![thread.to_string(), seq.cast_signed()];
+        let packed = query.query_row(its, |row| row.get::<_, Vec<u8>>(0));
+        let stays = packed.optional()?.map(|packed| that_stayed(&packed));
+        stays.transpose().map_err(StoreError::Output)
     }
 
     fn gives_again(&self, thread: ThreadId, event: &mut Event) -> Result<()> {

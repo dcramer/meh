@@ -133,11 +133,15 @@ struct Reads {
 
 impl Kept {
     fn old() -> Self {
+        Self::after(STEPS.len())
+    }
+
+    fn after(steps: usize) -> Self {
         let folder = meh_testing::Folder::new();
         let mut db = Connection::open(folder.join(THREADS)).unwrap();
         db.pragma_update(None, "journal_mode", "WAL").unwrap();
         db.pragma_update(None, "foreign_keys", true).unwrap();
-        migrate(&mut db, None, &STEPS).unwrap();
+        migrate(&mut db, None, &STEPS[..steps]).unwrap();
         let mut store = Store::of(db, None);
         let thread = with_old_thread(&store);
         let mut seq = 1;

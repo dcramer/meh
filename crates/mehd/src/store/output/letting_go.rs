@@ -1,4 +1,4 @@
-use super::{Output, Result as Outcome};
+use super::{Output, Result as Outcome, packing::what_stays};
 use crate::{
     log_error,
     store::{Result, Store, StoreError, read_summary},
@@ -8,7 +8,7 @@ use meh_proto::{
     thread::Summary,
 };
 use meh_thread::{Due, makes_room, may_let_go, may_make_room};
-use rusqlite::{CachedStatement, params};
+use rusqlite::{CachedStatement, OptionalExtension, TransactionBehavior, params};
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Instant,
@@ -112,6 +112,23 @@ impl Output {
             part.files.push(id);
         }
         Ok(part)
+    }
+
+    fn commands_of(&self, thread: ThreadId, steps: &[u64]) -> Outcome<Vec<(u64, Vec<u8>)>> {
+        let mut printed = self
+            .db()?
+            .prepare_cached("SELECT packed FROM printed WHERE thread = ?1 AND seq = ?2")?;
+        let mut commands = vec![];
+        for seq in steps {
+            let its = params![thread.to_string(), seq.cast_signed()];
+            let packed = printed.query_row(its, |row| row.get::<_, Vec<u8>>(0));
+            let Some(packed) = packed.optional()? else {
+                continue;
+            };
+            let stays = log_error("couldn't read a command to keep it", what_stays(&packed));
+            commands.extend(stays.flatten().map(|command| (*seq, command)));
+        }
+        Ok(commands)
     }
 
     pub fn forget_some(&self, thread: ThreadId, part: &Part) -> Outcome<()> {
@@ -230,6 +247,8 @@ impl Store {
             stays.map_err(StoreError::Output)?;
             part.files.retain(|id| !words.contains(id));
         }
+        let commands = self.output.commands_of(thread, &part.steps);
+        self.keep_commands(thread, &commands.map_err(StoreError::Output)?)?;
         self.output
             .forget_some(thread, &part)
             .map_err(StoreError::Output)?;
@@ -245,6 +264,22 @@ impl Store {
                  AND its.key = 'id' AND its.type = 'text'",
         )?;
         ids(&mut query, thread)
+    }
+
+    fn keep_commands(&mut self, thread: ThreadId, commands: &[(u64, Vec<u8>)]) -> Result<()> {
+        if commands.is_empty() {
+            return Ok(());
+        }
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for (seq, packed) in commands {
+            tx.prepare_cached(
+                "INSERT OR REPLACE INTO commands (thread, seq, packed) VALUES (?1, ?2, ?3)",
+            )?
+            .execute(params![thread.to_string(), seq.cast_signed(), packed])?;
+        }
+        Ok(tx.commit()?)
     }
 
     fn files_said(&self, thread: ThreadId) -> Result<BTreeSet<BlobId>> {

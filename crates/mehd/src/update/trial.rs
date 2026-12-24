@@ -672,6 +672,7 @@ fn forget_old(home: &Home) {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use crate::migrate::migrate;
 
     pub fn kept(home: &Path, name: &str) -> PathBuf {
         before(&Home(home.to_owned()), &Version::own().to_string()).join(name)
@@ -806,13 +807,14 @@ pub mod tests {
         for ((name, before), (_, after)) in manifests(old).into_iter().zip(manifests(new)) {
             let home = home();
             let path = home.0.join(name);
-            opens(name, &path);
-            let db = Connection::open(&path).unwrap();
+            let steps = match name {
+                GATEWAY => &crate::gateway::STEPS[..],
+                _ => &crate::store::STEPS[..],
+            };
+            let mut db = Connection::open(&path).unwrap();
+            db.pragma_update(None, "journal_mode", "WAL").unwrap();
+            migrate(&mut db, None, &steps[..steps.len() - 1]).unwrap();
             db.execute_batch(&before).unwrap();
-            let steps: i64 = db
-                .pragma_query_value(None, "user_version", |row| row.get(0))
-                .unwrap();
-            db.pragma_update(None, "user_version", steps - 1).unwrap();
             drop(db);
             let was = everything_in(&path);
 

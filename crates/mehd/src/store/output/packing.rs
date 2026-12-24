@@ -21,6 +21,14 @@ pub struct Printed {
     result: Vec<Option<Block>>,
 }
 
+const HAS_A_COMMAND: &[u8] = br#"{"subject":"#;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Stays {
+    pub command: String,
+    pub is_all: bool,
+}
+
 pub fn step(event: &Event) -> Option<&Step> {
     match &event.kind {
         EventKind::Step(step) => Some(step),
@@ -108,6 +116,30 @@ pub fn pack(printed: &Printed) -> Result<Vec<u8>> {
 }
 
 pub fn unpack(packed: &[u8]) -> Result<Printed> {
+    Ok(serde_json::from_slice(&inflate(packed)?)?)
+}
+
+pub fn what_stays(printed: &[u8]) -> Result<Option<Vec<u8>>> {
+    let mut start = vec![];
+    let most = HAS_A_COMMAND.len() as u64;
+    let mut reads = DeflateDecoder::new(printed).take(most);
+    reads.read_to_end(&mut start)?;
+    if start != HAS_A_COMMAND {
+        return Ok(None);
+    }
+    let Printed { subject, result } = unpack(printed)?;
+    let is_all = !result.iter().flatten().any(shows);
+    let stays = subject.map(|command| Stays { command, is_all });
+    stays
+        .map(|stays| deflate(&serde_json::to_vec(&stays)?))
+        .transpose()
+}
+
+fn shows(block: &Block) -> bool {
+    !matches!(block, Block::Text { text } if text.trim().is_empty())
+}
+
+pub fn that_stayed(packed: &[u8]) -> Result<Stays> {
     Ok(serde_json::from_slice(&inflate(packed)?)?)
 }
 

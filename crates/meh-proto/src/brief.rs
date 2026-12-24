@@ -45,9 +45,13 @@ pub fn in_brief(events: Vec<Event>) -> Vec<Event> {
 }
 
 impl Step {
-    pub fn is_gone(&mut self) {
+    pub fn is_gone(&mut self, command: Option<String>) {
         let shortest_cut = MOST_OF_A_COMMAND + 1 - char::MAX.len_utf8();
-        let is_cut = self.kind == StepKind::Run && self.subject.len() >= shortest_cut;
+        let is_long = self.kind == StepKind::Run && self.subject.len() >= shortest_cut;
+        let is_cut = is_long && command.is_none();
+        if let Some(command) = command {
+            self.subject = command;
+        }
         if let Some(brief) = &mut self.brief {
             (brief.is_gone, brief.is_cut) = (true, is_cut);
         }
@@ -256,11 +260,15 @@ mod tests {
         for (command, is_cut) in [(&*short.subject, true), ("cargo build", false)] {
             let result = vec![Block::text("a line")];
             let mut gone = step(run(command, StepStatus::Done, result).brief());
-            gone.is_gone();
-            assert_eq!(
-                gone.brief.map(|its| (its.is_gone, its.is_cut)),
-                Some((true, is_cut))
-            );
+            let (mut kept, about) = (gone.clone(), |step: &Step| {
+                step.brief.map(|its| (its.is_gone, its.is_cut))
+            });
+            gone.is_gone(None);
+            assert_eq!(about(&gone), Some((true, is_cut)));
+            assert_eq!(gone.subject, command);
+            kept.is_gone(Some(long.clone()));
+            assert_eq!(about(&kept), Some((true, false)));
+            assert_eq!(kept.subject, long, "its command stayed");
         }
         let whole = run("ls", StepStatus::Done, vec![]);
         assert_eq!(whole.clone().brief(), whole);

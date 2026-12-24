@@ -64,6 +64,27 @@ fn lets_go(store: &mut Store, now_ms: u64) -> usize {
     pieces
 }
 
+fn is_as_it_was_but_for_its_output(now: &Event, whole: &Event) -> bool {
+    let command = |event| packing::step(event).map(|step| step.subject.clone());
+    let is_cut = |step: &EventStep| step.brief.is_some_and(|brief| brief.is_cut);
+    match packing::step(whole) {
+        Some(step) if step.result.iter().any(prints) => {
+            is_gone(now)
+                && !packing::step(now).is_some_and(is_cut)
+                && command(now) == command(whole)
+        }
+        _ => now == whole,
+    }
+}
+
+fn prints(block: &Block) -> bool {
+    match block {
+        Block::Text { text } => !text.trim().is_empty(),
+        Block::Structured { .. } => true,
+        _ => false,
+    }
+}
+
 fn finds(store: &Store, words: &str) -> bool {
     let search = SearchThreads {
         words: words.into(),
@@ -98,8 +119,7 @@ fn after_a_month_output_goes_and_the_conversation_stays() {
     assert_eq!(turns, before.turns);
     for whole in &before.whole {
         let now = store.opened(old.thread, whole.seq - 1).unwrap().unwrap();
-        assert_eq!(is_gone(&now), has_output(whole));
-        assert_eq!(now == *whole, !has_output(whole));
+        assert!(is_as_it_was_but_for_its_output(&now, whole), "{now:?}");
         for file in blobs(whole) {
             assert_eq!(store.blob(file, old.thread).unwrap(), None);
         }
@@ -152,7 +172,7 @@ fn of_old_threads_only_one_archived_for_longer_than_a_month_loses_anything() {
     assert_eq!(store.reads().after(goes, 0, 1000).unwrap(), its.short);
     for whole in &its.whole {
         let now = store.opened(goes, whole.seq - 1).unwrap().unwrap();
-        assert_eq!(is_gone(&now), has_output(whole));
+        assert!(is_as_it_was_but_for_its_output(&now, whole), "{now:?}");
     }
 }
 
@@ -268,10 +288,12 @@ fn what_someone_pasted_or_attached_stays_and_the_picture_they_sent_goes() {
     assert!(is_whole(&store, said[0]) && is_whole(&store, blobs(&answer)[0]));
     assert_eq!(store.blob(said[1], old.thread).unwrap(), None);
     assert_eq!(lets_go(&mut store, GOES), 0, "that's all");
+    assert_eq!(count(&store.db, "commands"), 3);
 
     store.delete(old.thread, GOES).unwrap();
     while store.forget_some_of_deleted().unwrap() {}
     assert_eq!(kept(&store), (0, 0), "deleting takes those too");
+    assert_eq!(count(&store.db, "commands"), 0, "and the commands");
 }
 
 fn an_app_that_shows(rows: &str) -> Vec<Block> {
@@ -386,10 +408,18 @@ fn wherever_letting_go_stops_nothing_else_is_lost_and_it_goes_on() {
         );
         for whole in &before.whole {
             let now = store.opened(old.thread, whole.seq - 1).unwrap().unwrap();
-            assert!(now == *whole || is_gone(&now), "{at}: {now:?}");
+            let is_well = now == *whole || is_as_it_was_but_for_its_output(&now, whole);
+            assert!(is_well, "{at}: {now:?}");
         }
         lets_go(&mut store, GOES);
         assert_eq!(kept(&store), (0, 0), "{at}");
+        for whole in &before.whole {
+            let now = store.opened(old.thread, whole.seq - 1).unwrap().unwrap();
+            assert!(
+                is_as_it_was_but_for_its_output(&now, whole),
+                "{at}: {now:?}"
+            );
+        }
         assert!(finds(&store, START), "{at}");
     }
 }
@@ -471,4 +501,80 @@ fn past_the_size_you_set_a_thread_goes_whole_even_if_its_cut_off_halfway() {
     assert_eq!(lets_go(&mut store, NOW), 1, "what began is finished");
     assert_eq!(kept(&store), (0, 0));
     assert!(finds(&store, START), "the conversation stays");
+}
+
+#[test]
+fn a_restored_thread_has_its_old_commands_and_loses_nothing_new() {
+    let (old, mut store) = archived();
+    let before = old.reads(&mut store);
+    lets_go(&mut store, GOES);
+    store.append(old.thread, GOES, EventKind::Restored).unwrap();
+    let (new, _) = store.append(old.thread, GOES, a_long_command()).unwrap();
+    drop(store);
+    let mut store = old.open();
+    let opened = |store: &Store, seq: u64| store.opened(old.thread, seq - 1).unwrap().unwrap();
+    assert_eq!(opened(&store, new.seq), new);
+
+    store.append(old.thread, GOES, archive()).unwrap();
+    lets_go(&mut store, 2 * GOES);
+    for whole in before.whole.iter().chain([&new]) {
+        let now = opened(&store, whole.seq);
+        assert!(is_as_it_was_but_for_its_output(&now, whole), "{now:?}");
+    }
+}
+
+#[test]
+fn a_long_command_that_only_printed_blanks_still_printed_nothing() {
+    let (old, mut store) = archived();
+    let blanks = ran(
+        &"x".repeat(LONG),
+        StepStatus::Done,
+        vec![Block::text(" \n")],
+    );
+    let (blanks, _) = store.append(old.thread, ARCHIVED, blanks).unwrap();
+    store.append(old.thread, ARCHIVED, archive()).unwrap();
+    lets_go(&mut store, GOES);
+    let now = store.opened(old.thread, blanks.seq - 1).unwrap().unwrap();
+    let (now, whole) = (packing::step(&now), packing::step(&blanks));
+    assert_eq!(now.unwrap().brief, None);
+    assert_eq!(now.unwrap().subject, whole.unwrap().subject);
+}
+
+#[test]
+fn output_that_cant_be_read_goes_and_holds_up_nothing() {
+    let (old, mut store) = archived();
+    let output = store.output.db().unwrap();
+    let damaged = "UPDATE printed SET packed = x'00'";
+    assert_eq!(output.execute(damaged, []).unwrap(), 9);
+    lets_go(&mut store, GOES);
+    assert_eq!(kept(&store), (0, 0));
+    assert_eq!(count(&store.db, "commands"), 0);
+    assert_eq!(store.reads().after(old.thread, 0, 1000).unwrap().len(), 19);
+}
+
+#[test]
+fn commands_that_cant_be_kept_yet_stay_where_they_are() {
+    let (old, mut store) = archived();
+    let before = old.reads(&mut store);
+    store.db.pragma_update(None, "query_only", true).unwrap();
+    assert!(store.let_go_of_some(old.thread, GOES).is_err());
+    store.db.pragma_update(None, "query_only", false).unwrap();
+    assert_eq!(old.reads(&mut store), before);
+    assert_eq!(lets_go(&mut store, GOES), 1);
+}
+
+#[test]
+fn a_thread_from_before_commands_stayed_keeps_them_too() {
+    const BEFORE: usize = 46;
+    let old = Kept::after(BEFORE);
+    let mut store = old.open();
+    let before = old.reads(&mut store);
+    moves_all(&mut store);
+    store.append(old.thread, ARCHIVED, archive()).unwrap();
+    lets_go(&mut store, GOES);
+    assert_eq!(kept(&store), (0, 0));
+    for whole in &before.whole {
+        let now = store.opened(old.thread, whole.seq - 1).unwrap().unwrap();
+        assert!(is_as_it_was_but_for_its_output(&now, whole), "{now:?}");
+    }
 }
