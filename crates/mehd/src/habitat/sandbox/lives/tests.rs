@@ -115,3 +115,67 @@ async fn a_sandbox_that_came_back_may_have_new_commits() {
     its.discard().await.unwrap();
     assert_eq!(branches_with(&project, &head), its.tree.branch);
 }
+
+async fn is_put_away_with(project: &Project, more: &[&[&str]]) -> (Sandbox, String) {
+    let its = a_sandbox(project);
+    commit(&its.tree.path, "made-there");
+    let head = git(&its.tree.path, ["rev-parse", "HEAD"]).unwrap();
+    for asked in more {
+        git(&its.tree.path, *asked).unwrap();
+    }
+    std::fs::write(its.tree.path.join("notes"), "not committed").unwrap();
+    std::fs::write(its.lodging.room.agent().join("session.jsonl"), "said").unwrap();
+    let leaving = its.put_away(OnUnsaved::SaveSome).await.unwrap().unwrap();
+    leaving.delete().unwrap();
+    (its, head)
+}
+
+#[tokio::test]
+async fn an_expired_sandbox_goes_whole_once_the_repository_has_all_its_commits() {
+    let project = Project::new();
+    let (its, head) = is_put_away_with(&project, &[&["branch", "same-commits"]]).await;
+    its.forget().await.unwrap();
+    assert!(its.lodging.room.is_made(), "its agent can still go on");
+    for _ in 0..2 {
+        its.expire().await.unwrap();
+        assert!(!its.lodging.room.is_made());
+    }
+    assert_eq!(branches_with(&project, &head), its.tree.branch);
+    its.discard().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_expired_sandboxs_commits_that_cant_come_home_get_a_branch_of_their_own() {
+    let project = Project::new();
+    let (its, head) = is_put_away_with_commits_that_cant_come_home(&project).await;
+    its.expire().await.unwrap();
+    assert!(!its.lodging.room.is_made());
+    let own = format!("{}-sandbox-1", its.tree.branch);
+    assert_eq!(branches_with(&project, &head), own);
+}
+
+#[tokio::test]
+async fn an_expired_sandbox_with_more_commits_keeps_only_its_repository() {
+    let on_its_own = &["checkout", "--quiet", "--orphan", "topic"][..];
+    let detached = &["checkout", "--quiet", "--detach"][..];
+    let commits = &["commit", "--quiet", "--allow-empty", "--message", "More"][..];
+    let tagged = &["tag", "kept"][..];
+    let back = &["checkout", "--quiet", "-"][..];
+    let all = [
+        &[on_its_own, commits][..],
+        &[detached, commits],
+        &[detached, commits, tagged, back],
+    ];
+    for more in all {
+        let project = Project::new();
+        let (its, _) = is_put_away_with(&project, more).await;
+        let room = &its.lodging.room;
+        std::fs::write(room.inside().join("next-port"), "4000").unwrap();
+        for _ in 0..2 {
+            its.expire().await.unwrap();
+            assert!(room.git().exists() && !room.home().exists(), "{more:?}");
+            let left = std::fs::read_dir(room.folder()).unwrap().count();
+            assert_eq!(left, 1, "{more:?}");
+        }
+    }
+}

@@ -83,7 +83,7 @@ pub async fn tells_each<T>(
 }
 
 fn leaves_nothing_to_do(why: &GatewayError) -> bool {
-    let is_too_late = matches!(why, GatewayError::Worker(why) if matches!(why.kind, FailureKind::Taken | FailureKind::NoMessage));
+    let is_too_late = matches!(why, GatewayError::Worker(why) if matches!(why.kind, FailureKind::Taken | FailureKind::NoMessage | FailureKind::Expired));
     is_too_late || has_no_such_thread(why)
 }
 

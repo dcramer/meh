@@ -151,6 +151,7 @@ export type EventKind =
   | { "kind": "trying", folder?: string, agreed?: string }
   | { "kind": "noted", by: string, note?: unknown }
   | { "kind": "restored" }
+  | { "kind": "expired" }
   | { "kind": "skipped" } & Skipped
   | { "kind": "unknown" };
 

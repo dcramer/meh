@@ -14,7 +14,7 @@ use crate::{
         shared::{
             access::Caller,
             account::refused,
-            api::{may_go_on, where_it_runs},
+            api::{isnt_expired, may_go_on, where_it_runs},
         },
     },
     now_ms,
@@ -121,6 +121,7 @@ fn wants(view: &View, caller: &Caller, (thread, by): (ThreadId, &str), say: Say)
             Does::Starts(starting.into(), message, written(caller.device(), text, 0)?)
         }
         Say::Keep { keep: note } => {
+            isnt_expired(view, thread)?;
             may_note(&its.summary.notes, by, &note).map_err(Failure::from)?;
             let by = by.to_owned();
             Does::Notes(Changed {

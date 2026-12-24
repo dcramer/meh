@@ -6,7 +6,9 @@ use super::{
 use crate::{
     log_error,
     spare::has_room,
-    store::{APART, File, OUTPUT_APART, Result, Store, StoreError, WAITS, exists},
+    store::{
+        APART, File, OUTPUT_APART, Result, Store, StoreError, WAITS, exists, tidying::has_expired,
+    },
     update::trial,
 };
 use meh_proto::{
@@ -211,9 +213,23 @@ impl Store {
                 thread,
                 down_to,
                 steps,
-            } => self.move_events(since, *thread, *down_to, steps),
-            Moves::Files(files) => self.move_files(files),
+            } => {
+                self.move_events(since, *thread, *down_to, steps)?;
+                self.may_let_go_at_once(*thread)
+            }
+            Moves::Files(files) => {
+                self.move_files(files)?;
+                let mut threads = files.iter().map(|(thread, _)| *thread);
+                threads.try_for_each(|thread| self.may_let_go_at_once(thread))
+            }
         }
+    }
+
+    fn may_let_go_at_once(&mut self, thread: ThreadId) -> Result<()> {
+        if has_expired(&self.db, thread)? {
+            self.letting_go.looks_again();
+        }
+        Ok(())
     }
 
     fn move_events(
@@ -358,7 +374,7 @@ impl Store {
             return Ok(false);
         };
         if !exists(&self.db, thread)? {
-            let part = self.output.some_of(thread, None);
+            let part = self.output.all_of(thread);
             let forgotten = part.and_then(|part| {
                 let has_some = !part.is_nothing();
                 self.output.forget_some(thread, &part).map(|()| has_some)

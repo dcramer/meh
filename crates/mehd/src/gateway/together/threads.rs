@@ -4,6 +4,7 @@ mod changing;
 mod clicked;
 mod deleting;
 mod delivering;
+mod expiring;
 mod marking;
 mod reported;
 mod searching;
@@ -22,6 +23,7 @@ pub use changing::{
 pub use clicked::does_whats_clicked;
 pub use deleting::delete_thread;
 pub use delivering::starts_what_waits;
+pub use expiring::expire_threads;
 pub use marking::{Unheard, hear, read, read_thread, see_in_panel};
 pub use reported::{
     folders_are, follow_their_pull_requests, happened, has_folders, is_gone, left_a_trail, says,
@@ -70,6 +72,7 @@ pub fn routes() -> Routes {
         .on(archive_thread)
         .on(restore_thread)
         .on(delete_thread)
+        .on(expire_threads)
         .live::<SearchThreads, _, _, _>(search_threads)
 }
 

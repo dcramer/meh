@@ -12,7 +12,7 @@ use crate::{
         components::threads::{self, Written},
         shared::{
             access::Caller,
-            api::{agent_is_on, may_go_on},
+            api::{agent_is_on, isnt_expired, may_go_on},
         },
     },
     lifted::lift,
@@ -74,6 +74,9 @@ fn places(
     let known = match listed {
         Some(listed) => Some(listed.worker),
         None => {
+            if let Some(parent) = start.parent {
+                isnt_expired(&view, parent)?;
+            }
             let starts = &view.mine::<threads::State>().starts;
             let above = start.parent.filter(|id| !index.threads.contains_key(id));
             above.map_or(Ok(None), |above| starts.placed_on(above))?;

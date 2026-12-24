@@ -62,7 +62,7 @@ use crate::{
     service,
     store::{StoreError, ends_a_turn},
     tools,
-    update::Updates,
+    update::{Updates, trial},
     way::Way,
     words::say,
     worker::{NewThread, Said, Update, Worker, WorkerError},
@@ -1389,6 +1389,15 @@ impl Desk {
                 self.0.proxy.forget(self, thread);
                 Ok(())
             }
+            ThreadCommand::Expire { archived_at_ms } => {
+                if trial::is_on(self.home()) {
+                    let why = "this device is being updated. Try again in a few minutes";
+                    return Err(Failure::new(FailureKind::NotYet, why));
+                }
+                worker.expire(thread, archived_at_ms).await?;
+                self.0.proxy.forget(self, thread);
+                Ok(())
+            }
             ThreadCommand::Restore => worker.restore(thread).await,
             ThreadCommand::Keep => self.keep(thread),
             ThreadCommand::LetRun { mark } => {
@@ -2223,6 +2232,7 @@ impl From<WorkerError> for Failure {
         let kind = match &error {
             WorkerError::Store(StoreError::NoThread) => FailureKind::NoThread,
             WorkerError::Deleted => FailureKind::Gone,
+            WorkerError::Expired => FailureKind::Expired,
             WorkerError::NoMessage => FailureKind::NoMessage,
             WorkerError::Taken => FailureKind::Taken,
             WorkerError::TooLate(TooLate::Archived) => FailureKind::Archived,

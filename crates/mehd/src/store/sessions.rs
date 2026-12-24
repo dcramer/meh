@@ -32,6 +32,7 @@ const LEFT: &str = "SELECT its.profile, its.thread, its.id FROM sessions its
      WHERE NOT EXISTS (
          SELECT 1 FROM sessions other JOIN threads ON threads.id = other.thread
          WHERE other.id = its.id
+         AND other.thread NOT IN (SELECT id FROM threads WHERE expired_at_ms IS NOT NULL)
      ) ORDER BY its.thread, its.id";
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -165,6 +166,22 @@ mod tests {
         assert_eq!(left(&store), []);
         store.delete(both[1], 7).unwrap();
         assert_eq!(left(&store).len(), 2);
+    }
+
+    #[test]
+    fn an_expired_threads_sessions_are_left_too_unless_another_thread_has_them() {
+        let mut store = Store::in_memory().unwrap();
+        let (expired, open) = (with_thread(&mut store).0, with_thread(&mut store).0);
+        for (thread, session) in [(expired, "own"), (expired, "shared"), (open, "shared")] {
+            is_in(&mut store, thread, session, LivesIn::Host);
+        }
+        assert_eq!(left(&store), []);
+        store
+            .append(expired, 7, meh_proto::event::EventKind::Expired)
+            .unwrap();
+        let left = left(&store);
+        let its: Vec<_> = left.iter().map(|its| (its.thread, &*its.session)).collect();
+        assert_eq!(its, [(expired, "own")]);
     }
 
     #[test]

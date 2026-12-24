@@ -59,6 +59,8 @@ fn each_question_is_answered_with_only_the_threads_it_is_about() {
     let to_forget = bench.thread(4, Some(30), &chat("/four", removed(false)));
     let forgotten = bench.thread(5, Some(30), &chat("/five", removed(true)));
     let no_folder = bench.thread(6, None, &removed(false));
+    let expired = bench.thread(7, Some(40), &removed(false));
+    bench.store.append(expired, 41, EventKind::Expired).unwrap();
     let reads = bench.store.reads();
     assert_eq!(reads.open().unwrap(), [open, no_folder].into());
     assert_eq!(reads.open_without_a_folder().unwrap(), [no_folder].into());
@@ -76,7 +78,8 @@ fn each_question_is_answered_with_only_the_threads_it_is_about() {
         let due = reads.to_forget(by).unwrap().into_iter();
         due.map(|(id, _)| id).collect::<Vec<_>>()
     };
-    assert_eq!((due(29), due(30)), (vec![], vec![to_forget]));
+    assert_eq!((due(None), due(Some(29))), (vec![expired], vec![expired]));
+    assert_eq!(due(Some(30)), [expired, to_forget]);
     let mut repos = reads.repos_of_chats().unwrap();
     repos.sort();
     assert_eq!(repos, ["/four", "/one", "/three"].map(PathBuf::from));
@@ -85,7 +88,7 @@ fn each_question_is_answered_with_only_the_threads_it_is_about() {
     let these: Vec<_> = these.map(|(id, _, local)| (id, local.removed)).collect();
     assert_eq!(these.len(), 2);
     assert!(these.contains(&(later, false)) && these.contains(&(forgotten, true)));
-    assert_eq!(reads.worktrees().unwrap().len(), 6);
+    assert_eq!(reads.worktrees().unwrap().len(), 7);
 }
 
 #[test]
@@ -101,6 +104,7 @@ fn nothing_looked_for_every_minute_reads_all_threads() {
         (WITH_A_FOLDER, "threads_with_a_folder"),
         (&*PUT_AWAY.replace("?1", "9"), "threads_to_forget"),
         (&*TO_FORGET.replace("?1", "9"), "threads_to_forget"),
+        (EXPIRED_TO_FORGET, "threads_expired_to_forget"),
     ] {
         let plan = format!("EXPLAIN QUERY PLAN {query}");
         let plan: String = store.db.query_row(&plan, [], |row| row.get(3)).unwrap();

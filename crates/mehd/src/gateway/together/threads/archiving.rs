@@ -9,7 +9,7 @@ use crate::{
         },
         shared::{
             access::Caller,
-            api::{tells, where_it_runs},
+            api::{isnt_expired, tells, where_it_runs},
             threads::Turned,
         },
     },
@@ -167,6 +167,9 @@ fn wants(core: &mut Core, during: While, all: Vec<(ThreadId, Wanted)>) -> Result
     if all.is_empty() {
         return Ok(());
     }
+    for (thread, _) in all.iter().filter(|(_, wanted)| wanted.archived.is_none()) {
+        isnt_expired(&core.view(), *thread)?;
+    }
     let turned = core.save(during, Keep::ForSure, |step| {
         let mut turned = vec![];
         for (thread, wanted) in all {
@@ -272,10 +275,13 @@ pub async fn restore_thread(gateway: Gateway, caller: Caller, asked: RestoreThre
     let (device, along) = gateway.with(|core| {
         let view = core.view();
         let device = where_it_runs(&view, thread)?;
+        isnt_expired(&view, thread)?;
         let threads = &view.index().threads;
         let below = family(threads, thread).into_iter();
         let below = below.map(|id| (id, &threads[&id]));
-        let along = below.filter(|(_, its)| its.summary.archived == Some(Archived::WithParent));
+        let along = below.filter(|(_, its)| {
+            its.summary.archived == Some(Archived::WithParent) && !its.summary.has_expired()
+        });
         let along: Vec<_> = along.map(|(id, its)| (id, its.worker)).collect();
         Result::Ok((device, along))
     })?;

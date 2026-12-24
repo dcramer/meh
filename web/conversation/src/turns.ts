@@ -1,6 +1,7 @@
 import type { BackgroundTask, Block, Event, EventKind, FileChange, Id, Live, PrCard, PullRequest, ScreenRef, Sender, Sending, Step, SubthreadNow, Wait } from "./proto.ts";
 import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Going, type Result, type Turn, isFile, isGoing, isNews, isPage, isPicture, isRunning, isUnseen, lastWords, needsFix, standsAlone, withItsOwn } from "./items.ts";
 import { introduction } from "./words.ts";
+import { date } from "./time.ts";
 
 export type Unsent = Pick<Sending, "goes_back" | "busy" | "waits" | "not_sent">;
 
@@ -466,6 +467,9 @@ export class Turns {
         break;
       case "restored":
         this.#say({ key, is: "note", text: "Restored from the archive." }, at, this.#between(seq));
+        break;
+      case "expired":
+        this.#say({ key, is: "note", text: `Expired on ${date(at)}. Only the conversation was kept.` }, at, this.#between(seq));
         break;
       case "skipped":
         this.#skip(event, at);

@@ -134,6 +134,7 @@ impl From<Failure> for Problem {
             | FailureKind::MovedOn
             | FailureKind::NoMessage
             | FailureKind::Taken
+            | FailureKind::Expired
             | FailureKind::Other => Exit::Failed,
         };
         Self::new(exit, words)

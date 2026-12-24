@@ -126,6 +126,8 @@ pub struct Summary {
     pub archived: Option<Archived>,
     #[serde(default)]
     pub archived_at_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expired_at_ms: Option<u64>,
     #[serde(default)]
     pub restored: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -230,6 +232,7 @@ impl Summary {
             pinned: false,
             archived: None,
             archived_at_ms: None,
+            expired_at_ms: None,
             restored: false,
             due: false,
             goes_on: false,
@@ -430,6 +433,7 @@ impl Summary {
                 self.restore();
                 self.restored = true;
             }
+            EventKind::Expired => self.expired_at_ms = Some(event.at_ms),
             EventKind::UserMessage { device, queued, .. } => {
                 self.restore();
                 if device.is_some() {
@@ -448,6 +452,7 @@ impl Summary {
             EventKind::Pinned { .. }
             | EventKind::Unread { .. }
             | EventKind::Archived { .. }
+            | EventKind::Expired
             | EventKind::Trying { .. }
             | EventKind::Noted { .. } => true,
             EventKind::PrChanged { note, .. } => note.is_empty(),
@@ -505,7 +510,22 @@ impl Summary {
         (self.paused_until_ms, self.cut_off) = (None, None);
     }
 
+    #[must_use]
+    pub fn has_expired(&self) -> bool {
+        self.expired_at_ms.is_some()
+    }
+
+    pub fn stays_expired(&mut self, before: &Self) {
+        if before.has_expired() {
+            let older = std::mem::replace(self, before.clone());
+            (self.seq, self.title, self.pinned) = (older.seq, older.title, older.pinned);
+        }
+    }
+
     fn restore(&mut self) {
+        if self.has_expired() {
+            return;
+        }
         self.archived = None;
         self.archived_at_ms = None;
     }

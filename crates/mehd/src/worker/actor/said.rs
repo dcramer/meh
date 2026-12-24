@@ -53,6 +53,7 @@ pub(super) fn is_for_an_agent_to_say(kind: &EventKind) -> bool {
         | EventKind::Trying { .. }
         | EventKind::Noted { .. }
         | EventKind::Restored
+        | EventKind::Expired
         | EventKind::CheckedOut(_)
         | EventKind::Skipped(_) => false,
     }

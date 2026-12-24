@@ -1,4 +1,7 @@
-use crate::gateway::{Gateway, GatewayError, Result, View, shared::access::Caller};
+use crate::{
+    gateway::{Gateway, GatewayError, Result, View, shared::access::Caller},
+    worker::WorkerError,
+};
 use meh_link::{
     answer::{Failure, Request as Asks, read},
     api::{
@@ -227,6 +230,14 @@ pub fn agent_is_on(view: &View, on: Option<DeviceId>, profile: ProfileId) -> Res
     why.map_or(Ok(()), |why| Err(Failure::from(why).into()))
 }
 
+pub fn isnt_expired(view: &View, thread: ThreadId) -> Result<()> {
+    let its = view.index().threads.get(&thread);
+    match its.is_some_and(|its| its.summary.has_expired()) {
+        true => Err(Failure::from(WorkerError::Expired).into()),
+        false => Ok(()),
+    }
+}
+
 pub fn may_go_on(view: &View, thread: ThreadId) -> Result<()> {
     let index = view.index();
     if let Some(Starting { start, on, .. }) = index.starting.get(&thread) {
@@ -236,6 +247,7 @@ pub fn may_go_on(view: &View, thread: ThreadId) -> Result<()> {
         };
         return agent_is_on(view, on.or(only), start.profile);
     }
+    isnt_expired(view, thread)?;
     let its = index.threads.get(&thread);
     its.map_or(Ok(()), |its| {
         agent_is_on(view, Some(its.worker), its.summary.profile)

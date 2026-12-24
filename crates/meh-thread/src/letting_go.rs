@@ -6,6 +6,9 @@ use std::{
 
 #[must_use]
 pub fn may_let_go(summary: &Summary, stays_ms: Option<u64>, now_ms: u64) -> bool {
+    if summary.has_expired() {
+        return true;
+    }
     let archived_at_ms = summary.archived.and(summary.archived_at_ms);
     let since_ms = archived_at_ms.map(|at| at.max(summary.last_active_ms));
     let is_over = |(at, stays)| now_ms.saturating_sub(at) >= stays;
@@ -25,7 +28,7 @@ pub fn makes_room<'a>(
     now_ms: u64,
 ) -> Vec<ThreadId> {
     let mut threads: Vec<_> = threads.into_iter().collect();
-    threads.retain(|(_, summary, _)| summary.archived.is_some());
+    threads.retain(|(_, summary, _)| summary.archived.is_some() && !summary.has_expired());
     let mut all_bytes: u64 = threads.iter().map(|(_, _, bytes)| bytes).sum();
     threads.retain(|(_, summary, bytes)| *bytes > 0 && may_make_room(summary, now_ms));
     threads.sort_by_key(|(thread, summary, _)| {
@@ -53,15 +56,20 @@ impl Due {
         now_ms: u64,
         at: Instant,
     ) -> Vec<ThreadId> {
-        let due = threads
-            .into_iter()
-            .filter(|(_, summary)| may_let_go(summary, stays_ms, now_ms));
-        let since = due.map(|(thread, _)| (thread, *self.0.get(&thread).unwrap_or(&at)));
-        self.0 = since.collect();
+        let (mut may, mut due) = (vec![], HashMap::new());
+        for (thread, summary) in threads {
+            if summary.has_expired() {
+                may.push(thread);
+            } else if may_let_go(summary, stays_ms, now_ms) {
+                due.insert(thread, *self.0.get(&thread).unwrap_or(&at));
+            }
+        }
+        self.0 = due;
         let for_long = |since: &Instant| at.saturating_duration_since(*since) >= Self::STAYS_FOR;
-        let mut may: Vec<_> = self.0.iter().filter(|(_, since)| for_long(since)).collect();
+        let due = self.0.iter().filter(|(_, since)| for_long(since));
+        may.extend(due.map(|(thread, _)| *thread));
         may.sort_unstable();
-        may.into_iter().map(|(thread, _)| *thread).collect()
+        may
     }
 }
 
@@ -117,6 +125,17 @@ mod tests {
     }
 
     #[test]
+    fn what_expired_makes_nothing_else_go() {
+        let (older, newer) = (after([archived(DAY)]), after([archived(2 * DAY)]));
+        let expired = after([archived(2 * DAY), (2 * DAY, EventKind::Expired)]);
+        let [first, second] = [1, 2].map(ThreadId::made_at);
+        let goes =
+            |newer: &Summary| makes_room([(first, &older, 60), (second, newer, 60)], 100, 9 * DAY);
+        assert_eq!(goes(&newer), [first]);
+        assert_eq!(goes(&expired), []);
+    }
+
+    #[test]
     fn it_goes_when_you_chose_or_stays_forever() {
         let summary = after([archived(DAY)]);
         assert!(!may_let_go(&summary, Some(7 * DAY), 8 * DAY - 1));
@@ -166,6 +185,19 @@ mod tests {
         assert_eq!(looks(31, 120), [], "it starts over");
         assert_eq!(looks(31, 180), [thread]);
         assert_eq!(looks(31, 181), [thread]);
+    }
+
+    #[test]
+    fn what_an_expired_one_had_goes_at_once_whatever_the_setting() {
+        let (thread, summary) = (
+            ThreadId::made_at(1),
+            after([archived(DAY), (DAY, EventKind::Expired)]),
+        );
+        for stays_ms in [MONTH, None] {
+            assert!(may_let_go(&summary, stays_ms, DAY));
+            let goes = Due::default().look([(thread, &summary)], stays_ms, DAY, Instant::now());
+            assert_eq!(goes, [thread]);
+        }
     }
 
     #[test]

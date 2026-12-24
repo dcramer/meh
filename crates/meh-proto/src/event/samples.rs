@@ -451,6 +451,7 @@ pub fn every_kind() -> Vec<EventKind> {
             }),
         },
         EventKind::Restored,
+        EventKind::Expired,
         EventKind::Trying {
             folder: Some(text()),
             agreed: Some(text()),
@@ -527,8 +528,9 @@ pub fn every_kind() -> Vec<EventKind> {
             EventKind::SecretDeclined { .. } => 50,
             EventKind::SecretWithdrawn { .. } => 51,
             EventKind::Blocked(_) => 52,
+            EventKind::Expired => 53,
         });
     }
-    assert_eq!(seen.len(), 53, "a kind is missing from the list");
+    assert_eq!(seen.len(), 54, "a kind is missing from the list");
     kinds
 }

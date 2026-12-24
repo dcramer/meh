@@ -116,7 +116,7 @@ type Result<T> = std::result::Result<T, StoreError>;
 
 const WAITS: Duration = Duration::from_secs(5);
 
-pub const STEPS: [Step; 49] = [
+pub const STEPS: [Step; 50] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -204,6 +204,7 @@ pub const STEPS: [Step; 49] = [
     ),
     Step::Sql(sessions::STEP),
     Step::Sql(sessions::OUTLIVE_THEIR_THREAD),
+    Step::Sql(tidying::EXPIRED),
 ];
 
 const LISTS_ALL_IT_JUST_HEARD: &str = "
@@ -555,6 +556,9 @@ impl Store {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let written = write(&tx, &self.output, thread, at_ms, change)?;
         tx.commit()?;
+        if change.events.contains(&EventKind::Expired) {
+            self.letting_go.looks_again();
+        }
         Ok(written)
     }
 

@@ -60,6 +60,9 @@ pub trait Habitat: Send + Sync {
     fn put_away(&self, on_unsaved: OnUnsaved) -> Reply<'_, Option<Leaving>>;
     fn restore(&self) -> Reply<'_, Restored>;
     fn forget(&self) -> Reply<'_, ()>;
+    fn expire(&self) -> Reply<'_, ()> {
+        self.forget()
+    }
     fn discard(&self) -> Reply<'_, ()>;
 }
 

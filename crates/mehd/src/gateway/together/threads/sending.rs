@@ -9,7 +9,8 @@ use crate::{
         shared::{
             access::Caller,
             api::{
-                LINKS_AGAIN_WITHIN, Reached, comes_back, may_go_on, tells, where_it_runs, words,
+                LINKS_AGAIN_WITHIN, Reached, comes_back, isnt_expired, may_go_on, tells,
+                where_it_runs, words,
             },
             devices::is_up_to_date,
         },
@@ -448,6 +449,7 @@ where
     let (device, hears_it_once) = gateway.with(|core| {
         let view = core.view();
         let device = where_it_runs(&view, thread)?;
+        isnt_expired(&view, thread)?;
         Result::Ok((device, hears_once(&view, device)))
     })?;
     if !hears_it_once {

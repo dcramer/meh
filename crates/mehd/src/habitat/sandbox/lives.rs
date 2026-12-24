@@ -12,6 +12,7 @@ use crate::{
         Restored, Taken, Wants,
         worktree::{self, Worktree},
     },
+    log_error,
     passage::Passage,
     private::remove,
     repository::{self, ForAgents, Toward, for_agents, included, included_for_agents},
@@ -177,6 +178,19 @@ impl Sandbox {
         Err(agent(format!(
             "{branch} keeps changing while its commits are brought over"
         )))
+    }
+
+    async fn forgets_unsaved(&self) -> Outcome<bool> {
+        self.in_repo(|repo, its| worktree::forget(repo, &its.tree))
+            .await?;
+        let git = self.lodging.room.git();
+        if !git.exists() {
+            return Ok(true);
+        }
+        let has_nothing_else: Option<bool> = self.inside(Inside::Forget { git }).await?;
+        let ended = self.runtime.end_room(self.thread).await;
+        ended.map_err(WorkerError::Agent)?;
+        Ok(has_nothing_else.unwrap_or_default())
     }
 
     async fn brings_home_whats_left(&self) -> Outcome<()> {
@@ -490,16 +504,28 @@ impl Habitat for Sandbox {
     }
 
     fn forget(&self) -> Reply<'_, ()> {
+        Box::pin(async move { self.forgets_unsaved().await.map(drop) })
+    }
+
+    fn expire(&self) -> Reply<'_, ()> {
         Box::pin(async move {
-            self.in_repo(|repo, its| worktree::forget(repo, &its.tree))
-                .await?;
-            let git = self.lodging.room.git();
-            if !git.exists() {
-                return Ok(());
-            }
-            let () = self.inside(Inside::Forget { git }).await?;
+            let has_nothing_else = self.forgets_unsaved().await?;
+            let comes_home = log_error(
+                "only a sandbox's own repository has its last commits",
+                self.brings_home_whats_left().await,
+            );
             let ended = self.runtime.end_room(self.thread).await;
-            ended.map_err(WorkerError::Agent)
+            ended.map_err(WorkerError::Agent)?;
+            let goes_whole = has_nothing_else && comes_home.is_some();
+            self.in_repo(move |_, its| {
+                let room = &its.lodging.room;
+                let gone = match goes_whole {
+                    true => room.remove(),
+                    false => room.keeps_only_its_repository(),
+                };
+                gone.map_err(agent)
+            })
+            .await
         })
     }
 

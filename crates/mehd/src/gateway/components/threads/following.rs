@@ -133,7 +133,7 @@ impl Following {
         loop {
             let (span, from) = (catching_up(asked_by.take().as_deref()), self.asked.after);
             let caught_up = self.catches_up(&listener).instrument(span.clone()).await;
-            span.record("meh.events", self.asked.after - from);
+            span.record("meh.events", self.asked.after.saturating_sub(from));
             let state = match caught_up {
                 Ok(()) => ThreadNews::CaughtUp,
                 Err(error) if error.is_off() => {

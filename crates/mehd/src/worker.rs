@@ -104,6 +104,10 @@ pub enum WorkerError {
     Gone,
     #[error("this thread was deleted")]
     Deleted,
+    #[error("this thread has expired, so it can only be read")]
+    Expired,
+    #[error("this thread isn't archived anymore, or was archived again")]
+    ArchivedAgain,
     #[error("ask one question at a time: the last one hasn't been answered yet")]
     AlreadyAsking,
     #[error("the agent has already taken that message")]
@@ -344,6 +348,9 @@ enum Command {
     Unread(Option<String>),
     Archive(Archived),
     ArchiveAsThread(Sender),
+    Expire {
+        archived_at_ms: u64,
+    },
     Restore(oneshot::Sender<Result<()>>),
     Clean {
         cleanup: Option<String>,
@@ -358,6 +365,29 @@ enum Command {
     Quit,
     Detach,
     Settle,
+}
+
+impl Command {
+    fn if_expired(&self) -> Option<Result<()>> {
+        match self {
+            Self::Pin(_)
+            | Self::Read(_)
+            | Self::Rename(_)
+            | Self::Archive(_)
+            | Self::ArchiveAsThread(_)
+            | Self::Expire { .. }
+            | Self::Clean { .. }
+            | Self::Forget { .. }
+            | Self::LetGo(_)
+            | Self::Delete
+            | Self::Quit
+            | Self::Detach
+            | Self::Settle
+            | Self::WaitSaved { .. } => None,
+            Self::Know(_) | Self::ToolDone | Self::Ready | Self::Renew => Some(Ok(())),
+            _ => Some(Err(WorkerError::Expired)),
+        }
+    }
 }
 
 type Ask = (Command, oneshot::Sender<Result<()>>);
@@ -1688,6 +1718,9 @@ impl Worker {
 
     pub async fn forget_notes(&self, is_gone: impl Fn(&str) -> bool) -> Result<()> {
         for (thread, (_, summary)) in self.all()? {
+            if summary.has_expired() {
+                continue;
+            }
             for by in summary.notes.into_keys().filter(|by| is_gone(by)) {
                 let note = serde_json::Value::Null;
                 let forget = Command::Record {
@@ -1740,6 +1773,10 @@ impl Worker {
         self.ask(thread, Command::ArchiveAsThread(from)).await
     }
 
+    pub async fn expire(&self, thread: ThreadId, archived_at_ms: u64) -> Result<()> {
+        self.ask(thread, Command::Expire { archived_at_ms }).await
+    }
+
     pub async fn restore(&self, thread: ThreadId) -> Result<()> {
         let (done, result) = oneshot::channel();
         self.ask(thread, Command::Restore(done)).await?;
@@ -1760,7 +1797,9 @@ impl Worker {
         };
         self.ask(thread, clean).await?;
         let cleanup = result.await.map_err(|_| WorkerError::Gone)??;
-        if let Cleanup::RemovedInPart(why) = &cleanup {
+        if let Cleanup::RemovedInPart(why) = &cleanup
+            && !self.summary(thread)?.has_expired()
+        {
             let text = format!(
                 "Some files of this thread's worktree couldn't be deleted. meh tries again every hour.\n{why}"
             );

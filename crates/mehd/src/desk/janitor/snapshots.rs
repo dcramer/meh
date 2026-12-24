@@ -1,15 +1,19 @@
-use crate::{desk::Desk, now_ms, worker::WorkerError};
+use super::Tried;
+use crate::{desk::Desk, log_error, now_ms, worker::WorkerError};
+use meh_proto::id::ThreadId;
 use meh_thread::Due;
 use std::{collections::BTreeSet, time::Instant};
 
 impl Desk {
-    pub(super) async fn forget_snapshots(&self, due: &mut Due) -> Result<(), WorkerError> {
+    pub(super) async fn forget_snapshots(
+        &self,
+        due: &mut Due,
+        tried: &mut Tried<ThreadId>,
+    ) -> Result<(), WorkerError> {
         let (now, worker) = (now_ms(), self.worker());
         let stays_ms = worker.advanced().archived_stays_ms();
-        let old = match stays_ms {
-            Some(stays) => worker.look_up(|reads| reads.to_forget(now.saturating_sub(stays)))?,
-            None => vec![],
-        };
+        let by = stays_ms.map(|stays| now.saturating_sub(stays));
+        let old = worker.look_up(|reads| reads.to_forget(by))?;
         let old = old.iter().map(|(thread, summary)| (*thread, summary));
         let due = due.look(old, stays_ms, now, Instant::now());
         let made_room = worker.threads_that_make_room()?;
@@ -21,10 +25,16 @@ impl Desk {
             .into_iter()
             .chain(made_room.map(|(thread, ..)| thread))
             .collect();
-        let mut went = Ok(());
         for thread in goes {
-            went = went.and(worker.forget_folder(thread, now_ms()).await);
+            if tried.is_too_soon(&thread, Instant::now()) {
+                continue;
+            }
+            let gone = worker.forget_folder(thread, now_ms()).await;
+            match log_error("couldn't delete a thread's snapshot", gone) {
+                Some(()) => tried.went_well(&thread),
+                None => tried.in_vain(thread, Instant::now()),
+            }
         }
-        went
+        Ok(())
     }
 }

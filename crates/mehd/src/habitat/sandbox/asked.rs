@@ -14,7 +14,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Asked {
@@ -105,22 +105,40 @@ impl Asked {
             }
             Inside::Save { on_unsaved } => json!(save(&tree, on_unsaved)?),
             Inside::Restore { git } => json!(inside::restore(&git, &tree)?),
-            Inside::Forget { git } => json!(inside::forget(&git, &tree)?),
+            Inside::Forget { git } => {
+                inside::forget(&git, &tree)?;
+                json!(leaves_nothing_else(&git, &tree))
+            }
         })
     }
 }
 
 fn save(tree: &Worktree, on_unsaved: OnUnsaved) -> Result<Saved, WorkerError> {
-    let is_saved = inside::save(tree, on_unsaved)?;
-    let ask = ["for-each-ref", "--format=%(refname)", "refs/heads"];
-    let own = worktree::own_branch(&tree.branch);
-    let also = [uncommitted(&tree.branch), "refs/stash".to_owned()];
-    let all = git(
-        &tree.path,
-        ask.into_iter().chain(also.iter().map(String::as_str)),
-    )?;
     Ok(Saved {
-        is_saved,
-        leaves_nothing_else: all.lines().all(|name| name == own),
+        is_saved: inside::save(tree, on_unsaved)?,
+        leaves_nothing_else: leaves_nothing_else(&tree.path, tree),
     })
+}
+
+fn leaves_nothing_else(git_in: &Path, tree: &Worktree) -> bool {
+    let (own, unsaved) = (
+        worktree::own_branch(&tree.branch),
+        uncommitted(&tree.branch),
+    );
+    let ask = ["for-each-ref", "--format=%(refname)"];
+    let has = |refs: &[&str]| git(git_in, ask.iter().chain(refs));
+    let more = has(&["refs/heads", &unsaved, "refs/stash"]).and_then(|all| {
+        let (known, others): (Vec<_>, Vec<_>) = all.lines().partition(|name| *name == own);
+        let of = ["rev-list", "--max-count=1", "HEAD", "--tags"]
+            .into_iter()
+            .chain(others);
+        git(git_in, of.chain(["--not", "--remotes"]).chain(known))
+    });
+    more.is_ok_and(|more| more.is_empty()) && !has_submodules(git_in)
+}
+
+fn has_submodules(git_in: &Path) -> bool {
+    let modules = git(git_in, ["rev-parse", "--git-path", "modules"]);
+    let is_there = modules.map(|its| git_in.join(its).try_exists().unwrap_or(true));
+    is_there.unwrap_or(true)
 }

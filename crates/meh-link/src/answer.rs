@@ -19,6 +19,7 @@ pub enum FailureKind {
     Taken,
     NotYet,
     NoPreview,
+    Expired,
     #[default]
     #[serde(other)]
     Other,

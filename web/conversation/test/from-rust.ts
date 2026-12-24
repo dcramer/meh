@@ -86,13 +86,14 @@ export const events: Event[] = [
   {"seq":83,"at_ms":1,"kind":"archived","why":"by_thread","by":{"thread":"00000000000000000000000001","title":"text"}},
   {"seq":84,"at_ms":1,"kind":"archived","why":"by_thread"},
   {"seq":85,"at_ms":1,"kind":"restored"},
-  {"seq":86,"at_ms":1,"kind":"trying","folder":"text","agreed":"text"},
-  {"seq":87,"at_ms":1,"kind":"trying"},
-  {"seq":88,"at_ms":1,"kind":"noted","by":"text","note":{"number":12}},
-  {"seq":89,"at_ms":1,"kind":"noted","by":"text"},
-  {"seq":90,"at_ms":1,"kind":"skipped","last":1,"steps":1,"failed":1,"files":[{"path":"text","added":1,"removed":2}]},
-  {"seq":91,"at_ms":1,"kind":"skipped","last":1,"steps":0,"failed":0},
-  {"seq":92,"at_ms":1,"kind":"unknown"},
+  {"seq":86,"at_ms":1,"kind":"expired"},
+  {"seq":87,"at_ms":1,"kind":"trying","folder":"text","agreed":"text"},
+  {"seq":88,"at_ms":1,"kind":"trying"},
+  {"seq":89,"at_ms":1,"kind":"noted","by":"text","note":{"number":12}},
+  {"seq":90,"at_ms":1,"kind":"noted","by":"text"},
+  {"seq":91,"at_ms":1,"kind":"skipped","last":1,"steps":1,"failed":1,"files":[{"path":"text","added":1,"removed":2}]},
+  {"seq":92,"at_ms":1,"kind":"skipped","last":1,"steps":0,"failed":0},
+  {"seq":93,"at_ms":1,"kind":"unknown"},
 ];
 
 export const told: Event[] = [

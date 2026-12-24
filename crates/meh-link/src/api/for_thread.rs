@@ -113,6 +113,9 @@ pub enum ThreadCommand {
     ArchiveAsThread {
         from: Sender,
     },
+    Expire {
+        archived_at_ms: u64,
+    },
     Restore,
     Keep,
     LetRun {
@@ -221,6 +224,7 @@ impl ThreadCommand {
             Self::Pin { pinned: true } => "pinned",
             Self::Pin { pinned: false } => "unpinned",
             Self::Archive | Self::ArchiveAsThread { .. } => "archived",
+            Self::Expire { .. } => "expired",
             Self::Restore => "restored",
             Self::Keep => "kept",
             Self::LetRun { .. } => "agreed to run what's being tried in",

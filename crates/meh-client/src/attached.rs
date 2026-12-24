@@ -1,10 +1,10 @@
 use crate::{blocks::decode, words};
 use base64::prelude::*;
+pub use meh_proto::content::PASTED;
 use meh_proto::content::{Block, Data, Looks};
 
 const MOST_BYTES: u64 = 20 * 1024 * 1024;
 const LONGEST_NAME: usize = 40;
-pub const PASTED: &str = "pasted.txt";
 
 pub fn bytes(block: &Block) -> Option<(String, Vec<u8>)> {
     let data = match block {

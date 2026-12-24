@@ -57,6 +57,9 @@ fn said(index: &Index, listing: &Listing, thread: ThreadId, listed: Listed) -> S
         None => listed,
     };
     let mut listed = listed.on(thread, info);
+    if let Some(known) = known.filter(|_| !listed.summary.has_expired()) {
+        listed.changes(|summary| summary.stays_expired(&known.summary));
+    }
     if let Some(pr) = its_pull_request(index, &listed) {
         listed.changes(|summary| summary.pr = Some(pr));
     }

@@ -101,7 +101,7 @@ impl GatewayError {
             Self::TooSlow(_) | Self::CutOff(_) => ErrorCode::TooSlow,
             Self::Worker(failure) => match failure.kind {
                 FailureKind::NoThread => ErrorCode::NoThread,
-                FailureKind::Gone => ErrorCode::Gone,
+                FailureKind::Gone | FailureKind::Expired => ErrorCode::Gone,
                 FailureKind::Unreachable => ErrorCode::Offline,
                 FailureKind::TimedOut => ErrorCode::TooSlow,
                 FailureKind::TooOld => ErrorCode::DeviceTooOld,

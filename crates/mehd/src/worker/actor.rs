@@ -1,6 +1,7 @@
 pub(super) mod asking;
 pub(super) mod cut_off;
 mod deciding;
+mod expiring;
 pub(super) mod folder;
 pub(super) mod handing;
 pub(super) mod inbox;
@@ -400,6 +401,10 @@ impl Actor {
                         let _ = reply.send(Ok(()));
                         return;
                     }
+                    if let Some(answer) = command.if_expired().filter(|_| self.summary.has_expired()) {
+                        let _ = reply.send(answer);
+                        continue;
+                    }
                     if matches!(command, Command::Send { .. } | Command::Restore(_) | Command::Delete | Command::Quit) {
                         self.stop_cleaning().await;
                     }
@@ -733,6 +738,7 @@ impl Actor {
             }
             Command::Archive(why) => self.archive(why, None).await?,
             Command::ArchiveAsThread(from) => self.archive_as_thread(from).await?,
+            Command::Expire { archived_at_ms } => self.expire(archived_at_ms).await?,
             Command::Restore(done) => self.restore(done),
             Command::Clean {
                 cleanup,

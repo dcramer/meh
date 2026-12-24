@@ -16,6 +16,7 @@ use crate::{
 };
 pub use measuring::{Owners, Part};
 use meh_link::shared::Archiving;
+use meh_proto::id::ThreadId;
 use meh_thread::Due;
 use std::{
     collections::HashMap,
@@ -26,7 +27,7 @@ pub use tried::Tried;
 const EVERY: Duration = Duration::from_secs(60);
 const MEASURES_EVERY: Duration = Duration::from_secs(60 * 60);
 const DELETES_AGAIN_EVERY: Duration = Duration::from_secs(60 * 60);
-const FORGETS_EVERY: Duration = Duration::from_secs(60 * 60);
+const DROPS_EVERY: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Chore {
@@ -76,7 +77,7 @@ impl Chore {
         match self {
             Self::MeasureFolders => MEASURES_EVERY,
             Self::DeleteWhatsLeft => DELETES_AGAIN_EVERY,
-            Self::DropMergedBranches | Self::ForgetSnapshots => FORGETS_EVERY,
+            Self::DropMergedBranches => DROPS_EVERY,
             _ => EVERY,
         }
     }
@@ -113,6 +114,7 @@ struct Janitor {
     chores: &'static [Chore],
     began: HashMap<Chore, Instant>,
     due: Due,
+    snapshots: Tried<ThreadId>,
     worktrees: Tried<worktrees::Attempt>,
     extensions: Tried<Leftover>,
     sessions: Tried<Left>,
@@ -126,6 +128,7 @@ impl Janitor {
             chores,
             began: wait.map(|chore| (*chore, now)).collect(),
             due: Due::default(),
+            snapshots: Tried::default(),
             worktrees: Tried::default(),
             extensions: Tried::default(),
             sessions: Tried::default(),
@@ -168,7 +171,10 @@ impl Janitor {
             Chore::CleanWorktrees => desk.clean_worktrees(&mut self.worktrees, now_ms()).await,
             Chore::DeleteWhatsLeft => desk.delete_whats_left().await,
             Chore::DropMergedBranches => desk.drop_merged_branches().await,
-            Chore::ForgetSnapshots => desk.forget_snapshots(&mut self.due).await,
+            Chore::ForgetSnapshots => {
+                desk.forget_snapshots(&mut self.due, &mut self.snapshots)
+                    .await
+            }
             Chore::ForgetSessions => desk.forget_sessions(&mut self.sessions).await,
             Chore::NoteWhatCameBack => desk.note_what_came_back(),
             Chore::CleanChats => desk.clean_chats().await,

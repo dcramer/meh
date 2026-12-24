@@ -166,6 +166,27 @@ impl Room {
         delete(&self.0)
     }
 
+    pub fn keeps_only_its_repository(&self) -> io::Result<()> {
+        let (inside, git) = (self.inside(), self.git());
+        for folder in [&self.0, &inside] {
+            let all = match fs::read_dir(folder) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+                all => all?,
+            };
+            for one in all {
+                let one = one?.path();
+                if one == inside || one == git {
+                    continue;
+                }
+                match one.is_dir() && !one.is_symlink() {
+                    true => delete(&one)?,
+                    false => remove(&one)?,
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn make(&self) -> io::Result<()> {
         let own = [
             self.0.clone(),

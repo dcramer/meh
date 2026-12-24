@@ -120,7 +120,7 @@ impl Desk {
     pub async fn take_news(&self, finished: Finished) -> Result<(), Failure> {
         let worker = self.worker();
         let project = worker.project(finished.parent)?;
-        if worker.has_news(&finished)? {
+        if worker.summary(finished.parent)?.has_expired() || worker.has_news(&finished)? {
             return Ok(());
         }
         let listed = self.known_in(project, finished.thread).await?;

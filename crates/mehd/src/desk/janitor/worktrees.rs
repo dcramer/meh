@@ -20,6 +20,7 @@ use std::time::Instant;
 pub struct Attempt {
     thread: ThreadId,
     is_archived: bool,
+    has_expired: bool,
 }
 
 struct Folder {
@@ -70,9 +71,11 @@ impl Desk {
             let is_due = goes.is_due(now_ms);
             let is_archived = folder.is_archived();
             let is_put_away = is_archived && is_due;
+            let has_expired = folder.summary.has_expired();
             let attempt = Attempt {
                 thread,
                 is_archived,
+                has_expired,
             };
             let is_used = !is_put_away && self.is_used(thread);
             if is_used || tried.is_too_soon(&attempt, Instant::now()) {

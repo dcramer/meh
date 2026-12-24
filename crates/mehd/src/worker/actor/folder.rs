@@ -72,7 +72,10 @@ impl Actor {
     pub(super) async fn forget_folder(&mut self, now_ms: u64) -> Result<()> {
         let is_saved = self.local.removed && !self.local.forgotten && !self.local.is_wanted_back;
         if is_saved && self.unpacking.is_none() && self.may_let_go(now_ms)? {
-            self.habitat().forget().await?;
+            match self.summary.has_expired() {
+                true => self.habitat().expire().await?,
+                false => self.habitat().forget().await?,
+            }
             let mut local = self.next_local();
             local.forgotten = true;
             self.commit(Change {
@@ -193,6 +196,7 @@ impl Actor {
                 && now_ms().saturating_sub(*at_ms) < CLEAN_AGAIN_MS
                 && archived_at_ms.is_none_or(|since_ms| *at_ms >= since_ms)
         });
+        let just_failed = just_failed && !self.summary.has_expired();
         if just_failed || self.is_used(on_unsaved) || is_coming_back || self.cleaning.is_some() {
             return Ok(Some(Cleanup::Kept));
         }
@@ -232,7 +236,8 @@ impl Actor {
             }
             return;
         };
-        let goes_without_it = self.gives_up() && !self.is_used(cleaning.on_unsaved);
+        let is_over = self.summary.has_expired() || self.gives_up();
+        let goes_without_it = is_over && !self.is_used(cleaning.on_unsaved);
         let mut local = self.next_local();
         let before = local.cleanup_failed.take();
         let is_archived = self.summary.archived.is_some();

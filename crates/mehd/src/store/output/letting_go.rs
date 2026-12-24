@@ -4,6 +4,7 @@ use crate::{
     store::{Result, Store, StoreError, read_summary},
 };
 use meh_proto::{
+    content::PASTED,
     id::{BlobId, ThreadId},
     thread::Summary,
 };
@@ -18,6 +19,7 @@ use std::{
 };
 
 const WITH_ITS_MESSAGE: i64 = -1;
+const FOR_GOOD: i64 = -2;
 const MAKES_ROOM: &str = "makes_room";
 
 const MOST_STEPS: usize = 200;
@@ -37,6 +39,19 @@ pub struct Part {
     steps: Vec<u64>,
     files: Vec<BlobId>,
     may_be_words: Vec<BlobId>,
+}
+
+impl LettingGo {
+    pub fn looks_again(&mut self) {
+        (self.looked, self.threads) = (None, vec![]);
+    }
+}
+
+fn stays_until(summary: &Summary) -> i64 {
+    match summary.has_expired() {
+        true => FOR_GOOD,
+        false => WITH_ITS_MESSAGE,
+    }
 }
 
 impl Part {
@@ -66,20 +81,24 @@ pub fn sizes_in(home: &Path) -> Outcome<BTreeMap<ThreadId, u64>> {
     let db = Connection::open_with_flags(home.join(FILE), as_it_is)?;
     db.busy_timeout(WAITS)?;
     db.pragma_update(None, "query_only", true)?;
-    sizes(&db, WITH_ITS_MESSAGE - 1)
+    sizes(&db, FOR_GOOD - 1)
 }
 
 impl Output {
-    pub fn has_any(&self, thread: ThreadId) -> Outcome<bool> {
+    pub fn has_any(&self, thread: ThreadId, above: i64) -> Outcome<bool> {
         let mut query = self.db()?.prepare_cached(
             "SELECT EXISTS (SELECT 1 FROM printed WHERE thread = ?1)
                  OR EXISTS (SELECT 1 FROM files WHERE thread = ?1 AND seq > ?2)",
         )?;
-        let its = params![thread.to_string(), WITH_ITS_MESSAGE];
+        let its = params![thread.to_string(), above];
         Ok(query.query_row(its, |row| row.get(0))?)
     }
 
-    pub fn some_of(&self, thread: ThreadId, but: Option<&BTreeSet<BlobId>>) -> Outcome<Part> {
+    pub fn all_of(&self, thread: ThreadId) -> Outcome<Part> {
+        self.some_of(thread, FOR_GOOD - 1, &BTreeSet::new())
+    }
+
+    fn some_of(&self, thread: ThreadId, above: i64, but: &BTreeSet<BlobId>) -> Outcome<Part> {
         let (db, thread) = (self.db()?, thread.to_string());
         let mut room = MOST_BYTES;
         let mut fits = |size: i64| {
@@ -100,17 +119,16 @@ impl Output {
         }
         let mut files = db.prepare_cached(
             "SELECT id, length(bytes), mime FROM files
-             WHERE thread = ?1 AND seq >= ?2 ORDER BY seq, rowid",
+             WHERE thread = ?1 AND seq > ?2 ORDER BY seq, rowid",
         )?;
-        let from = WITH_ITS_MESSAGE + i64::from(but.is_some());
-        let mut rows = files.query(params![thread, from])?;
+        let mut rows = files.query(params![thread, above])?;
         while part.files.len() < MOST_FILES
             && let Some(row) = rows.next()?
         {
             let Ok(id) = row.get::<_, String>(0)?.parse() else {
                 continue;
             };
-            if but.is_some_and(|but| but.contains(&id)) {
+            if but.contains(&id) {
                 continue;
             }
             if !fits(row.get(1)?) {
@@ -157,16 +175,12 @@ impl Output {
         })
     }
 
-    fn stays_with_its_message(&self, thread: ThreadId, files: &BTreeSet<BlobId>) -> Outcome<()> {
+    fn stays(&self, thread: ThreadId, files: &BTreeSet<BlobId>, until: i64) -> Outcome<()> {
         self.change(|tx| {
             let mut stays =
                 tx.prepare_cached("UPDATE files SET seq = ?3 WHERE thread = ?1 AND id = ?2")?;
             for id in files {
-                stays.execute(params![
-                    thread.to_string(),
-                    id.to_string(),
-                    WITH_ITS_MESSAGE
-                ])?;
+                stays.execute(params![thread.to_string(), id.to_string(), until])?;
             }
             Ok(())
         })
@@ -191,7 +205,9 @@ impl Store {
             due.retain(|thread| !makes_room.contains(thread));
             due.splice(0..0, makes_room.into_iter().rev());
             due.retain(|thread| {
-                let any = self.output.has_any(*thread);
+                let its = threads.get(thread);
+                let until = its.map_or(WITH_ITS_MESSAGE, |(_, summary)| stays_until(summary));
+                let any = self.output.has_any(*thread, until);
                 log_error("couldn't look for what a thread printed", any) == Some(true)
             });
             self.letting_go.looked = Some(at);
@@ -248,15 +264,19 @@ impl Store {
             return Ok(false);
         }
         let not_heard = self.files_not_heard(thread)?;
-        let part = self.output.some_of(thread, Some(&not_heard));
+        let until = stays_until(&summary);
+        let part = self.output.some_of(thread, until, &not_heard);
         let mut part = part.map_err(StoreError::Output)?;
         if part.is_nothing() {
             return Ok(false);
         }
         if !part.may_be_words.is_empty() {
-            let mut words = self.files_said(thread)?;
+            let mut words = match summary.has_expired() {
+                true => self.words_pasted(thread)?,
+                false => self.files_said(thread)?,
+            };
             words.retain(|id| part.may_be_words.contains(id));
-            let stays = self.output.stays_with_its_message(thread, &words);
+            let stays = self.output.stays(thread, &words, until);
             stays.map_err(StoreError::Output)?;
             part.files.retain(|id| !words.contains(id));
         }
@@ -293,6 +313,20 @@ impl Store {
             .execute(params![thread.to_string(), seq.cast_signed(), packed])?;
         }
         Ok(tx.commit()?)
+    }
+
+    fn words_pasted(&self, thread: ThreadId) -> Result<BTreeSet<BlobId>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT its.value ->> '$.data.blob.id'
+             FROM events, json_each(events.body, '$.content') AS its
+             WHERE events.thread = ?1
+                 AND events.body ->> '$.kind' IN ('user_message', 'message_edited')
+                 AND its.value ->> '$.uri' = ?2 AND its.value ->> '$.data.blob.text' = 1",
+        )?;
+        let its = [thread.to_string(), format!("file:///{PASTED}")];
+        let ids = query.query_map(its, |row| row.get::<_, String>(0))?;
+        let ids = ids.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(ids.iter().filter_map(|id| id.parse().ok()).collect())
     }
 
     fn files_said(&self, thread: ThreadId) -> Result<BTreeSet<BlobId>> {

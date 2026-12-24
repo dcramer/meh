@@ -834,6 +834,23 @@ asks_a_thread!(
     ThreadCommand: |_| ThreadCommand::Restore
 );
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExpireThreads {
+    pub archived_at_ms: BTreeMap<ThreadId, u64>,
+}
+
+impl ExpireThreads {
+    pub const MOST_THREADS: usize = 200;
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotExpired {
+    #[serde(default)]
+    pub why: BTreeMap<ThreadId, String>,
+}
+
+endpoint!(ExpireThreads: POST "/v2/expired-threads" (), Admin => NotExpired);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeleteThread {
     pub thread: ThreadId,

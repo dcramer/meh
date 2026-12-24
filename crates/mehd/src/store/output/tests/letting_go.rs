@@ -298,6 +298,74 @@ fn what_someone_pasted_or_attached_stays_and_the_picture_they_sent_goes() {
     assert_eq!(count(&store.db, "commands"), 0, "and the commands");
 }
 
+#[test]
+fn an_expired_thread_keeps_what_was_pasted_and_no_file_that_was_attached() {
+    let (old, mut store) = archived();
+    let words = "what they pasted\n".repeat(3000);
+    let text = |name: &str| Block::Resource {
+        uri: format!("file:///{name}"),
+        mime: "text/plain".into(),
+        data: Data::Text(words.clone()),
+        looks: Looks::default(),
+        card: None,
+    };
+    let content = vec![text("pasted.txt"), text("rows.csv"), picture(&[4; 40_000])];
+    let (said, _) = store.append(old.thread, 9, a_message(content)).unwrap();
+    let answer = EventKind::AgentMessage {
+        id: MessageId::made_at(4),
+        content: vec![text("pasted.txt")],
+    };
+    store.append(old.thread, 9, answer).unwrap();
+    store
+        .db
+        .execute("UPDATE inbox SET body = NULL", [])
+        .unwrap();
+    store.append(old.thread, ARCHIVED, archive()).unwrap();
+    moves_all(&mut store);
+    lets_go(&mut store, GOES);
+    assert_eq!(kept(&store), (0, 3), "text stays until it expires");
+
+    store.append(old.thread, GOES, EventKind::Expired).unwrap();
+    let next = store.next_to_let_go(GOES, Instant::now()).unwrap();
+    assert_eq!(next, Some(old.thread), "without waiting for the hour");
+    lets_go(&mut store, GOES);
+    assert_eq!(kept(&store), (0, 1));
+    let pasted = store.blob(blobs(&said)[0], old.thread).unwrap();
+    assert_eq!(pasted.unwrap().1, words.as_bytes());
+    assert_eq!(lets_go(&mut store, GOES), 0, "that's all");
+    store.has_let_go(old.thread);
+    let later = Instant::now() + Due::STAYS_FOR * 2;
+    assert_eq!(store.next_to_let_go(GOES, later).unwrap(), None);
+
+    store.delete(old.thread, GOES).unwrap();
+    while store.forget_some_of_deleted().unwrap() {}
+    assert_eq!(kept(&store), (0, 0), "deleting takes that too");
+}
+
+#[test]
+fn an_attachment_that_is_kept_apart_after_its_thread_expired_goes_without_waiting() {
+    let (old, mut store) = archived();
+    store
+        .append(old.thread, 9, a_message(vec![picture(&[4; 40_000])]))
+        .unwrap();
+    store.append(old.thread, ARCHIVED, archive()).unwrap();
+    store.append(old.thread, GOES, EventKind::Expired).unwrap();
+    let now = Instant::now();
+    while let Some(thread) = store.next_to_let_go(GOES, now).unwrap() {
+        while store.let_go_of_some(thread, GOES).unwrap() {}
+        store.has_let_go(thread);
+    }
+    assert_eq!(count(&store.db, "blobs"), 1, "it wasn't heard yet");
+    store
+        .db
+        .execute("UPDATE inbox SET body = NULL", [])
+        .unwrap();
+    moves_all(&mut store);
+    assert_eq!(store.next_to_let_go(GOES, now).unwrap(), Some(old.thread));
+    lets_go(&mut store, GOES);
+    assert_eq!((count(&store.db, "blobs"), kept(&store)), (0, (0, 0)));
+}
+
 fn an_app_that_shows(rows: &str) -> Vec<Block> {
     vec![Block::App {
         server: "board".into(),

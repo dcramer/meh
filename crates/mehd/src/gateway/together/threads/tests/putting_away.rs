@@ -2,13 +2,15 @@ use super::{super::follow_their_pull_requests, *};
 use crate::gateway::{
     Core,
     together::{
-        threads::{archive_thread, restore_thread, searches},
+        threads::{
+            archive_thread, expire_threads, mark_unread, restore_thread, searches, start_thread,
+        },
         tidying::tidies,
     },
 };
 use meh_link::api::{
     News, PutAway,
-    threads::{ArchiveThread, RestoreThread, SearchThreads},
+    threads::{ArchiveThread, ExpireThreads, MarkUnread, NotExpired, RestoreThread, SearchThreads},
     work::{Key, Kind},
 };
 use meh_link::search::Results;
@@ -579,4 +581,128 @@ async fn a_trail_goes_once_apps_no_longer_list_its_thread() {
     home.near.answers(&home.gateway, order, &Trail::default());
     soon(read).await.unwrap().unwrap();
     assert_eq!(kept(), 1, "it's restored, and someone read it");
+}
+
+impl Home {
+    fn expires(
+        &self,
+        archived_at_ms: u64,
+    ) -> impl Future<Output = Result<NotExpired>> + Send + use<> {
+        let archived_at_ms = [(self.start.id, archived_at_ms)].into();
+        let asked = ExpireThreads { archived_at_ms };
+        expire_threads(self.gateway.clone(), self.someone(), asked)
+    }
+
+    fn was_archived(&self, expired_at_ms: Option<u64>) -> Summary {
+        let mut its = self.its();
+        its.archived = Some(Archived::ByHand);
+        its.archived_at_ms = Some(20);
+        its.expired_at_ms = expired_at_ms;
+        its
+    }
+}
+
+#[tokio::test]
+async fn a_thread_expires_as_it_was_seen_unless_something_waits_for_it() {
+    let mut home = Home::new();
+    home.lists();
+    let thread = home.start.id;
+    home.says(&home.near, thread, home.was_archived(None));
+    let expires = tokio::spawn(home.expires(20));
+    let asks = is_told(ThreadCommand::Expire { archived_at_ms: 20 });
+    let order = home.near.is_asked(asks).await;
+    let again = || Err(Failure::from("it was archived again"));
+    let refused = Report::Answer {
+        order,
+        result: again(),
+    };
+    home.near.reports(&home.gateway, refused);
+    let why = soon(expires).await.unwrap().unwrap().why;
+    assert_eq!(why[&thread], "it was archived again");
+
+    home.is_off();
+    let why = home.expires(20).await.unwrap().why;
+    assert_eq!(why.len(), 1, "its device is off");
+    home.restores(thread).await.unwrap();
+    assert!(home.is_waiting_to_hear(thread));
+    let why = home.expires(20).await.unwrap().why;
+    assert!(why[&thread].contains("still waits"), "{why:?}");
+
+    let gone = ThreadId::made_at(99);
+    let archived_at_ms = (0..=200).map(|n| (ThreadId::made_at(n), n)).collect();
+    let asked = ExpireThreads { archived_at_ms };
+    let too_many = expire_threads(home.gateway.clone(), home.someone(), asked);
+    assert!(too_many.await.is_err());
+    let archived_at_ms = [(gone, 1)].into();
+    let asked = ExpireThreads { archived_at_ms };
+    let why = expire_threads(home.gateway.clone(), home.someone(), asked);
+    assert_eq!(why.await.unwrap().why.len(), 1);
+}
+
+#[tokio::test]
+async fn the_gateway_lets_nothing_go_on_in_an_expired_thread_also_while_its_device_is_off() {
+    let home = Home::new();
+    home.lists();
+    let thread = home.start.id;
+    home.says(&home.near, thread, home.was_archived(Some(30)));
+    for is_off in [false, true] {
+        if is_off {
+            home.is_off();
+        }
+        assert_eq!(kind(home.writes(None).await), FailureKind::Expired);
+        assert_eq!(kind(home.writes(Some(1)).await), FailureKind::Expired);
+        let unread = MarkUnread { thread };
+        let unread = mark_unread(home.gateway.clone(), home.someone(), unread);
+        assert_eq!(kind(unread.await), FailureKind::Expired);
+        assert_eq!(kind(home.restores(thread).await), FailureKind::Expired);
+        let edits = EditMessage {
+            thread,
+            message: MessageId::made_at(3),
+            content: vec![Block::text("Instead")],
+            edit: None,
+        };
+        let edits = edit_message(home.gateway.clone(), home.someone(), edits);
+        assert_eq!(kind(edits.await), FailureKind::Expired);
+        let why = home.expires(20).await.unwrap().why;
+        assert!(why.is_empty(), "it has already: {why:?}");
+    }
+    let below = StartThread {
+        id: child(),
+        parent: Some(thread),
+        ..home.start.clone()
+    };
+    let by_an_agent = starts(&home.gateway, None, below.clone(), None, None);
+    assert_eq!(kind(by_an_agent.await.map(drop)), FailureKind::Expired);
+    let below = start_thread(home.gateway.clone(), home.someone(), below);
+    assert_eq!(kind(below.await), FailureKind::Expired);
+    assert!(!home.is_waiting_to_hear(thread));
+    assert!(home.listed().summary.has_expired());
+}
+
+#[tokio::test]
+async fn an_expired_thread_stays_so_whatever_an_older_copy_says() {
+    let mut home = Home::new();
+    home.lists();
+    let thread = home.start.id;
+    let expired = home.was_archived(Some(30));
+    home.says(&home.near, thread, expired.clone());
+    let mut runs = home.its();
+    let (seq, at_ms, kind) = (2, 1, EventKind::TurnStarted);
+    runs.apply(&Event { seq, at_ms, kind }).unwrap();
+    for older in [home.its(), runs, home.was_archived(None)] {
+        home.comes_back_with(&[(thread, older.clone())]);
+        let now = home.listed().summary;
+        assert_eq!(now.expired_at_ms, Some(30));
+        let mut shown = expired.clone();
+        shown.seq = older.seq;
+        assert_eq!(now, shown, "what it does there is nothing to show");
+        assert_eq!(
+            (now.archived, now.archived_at_ms),
+            (Some(Archived::ByHand), Some(20))
+        );
+        home.says(&home.near, thread, older);
+        assert!(home.listed().summary.has_expired());
+    }
+    home.restarts();
+    assert!(home.listed().summary.has_expired());
 }

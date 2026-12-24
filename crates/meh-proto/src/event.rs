@@ -865,6 +865,7 @@ pub enum EventKind {
         note: serde_json::Value,
     },
     Restored,
+    Expired,
     Skipped(Skipped),
     #[serde(other)]
     Unknown,

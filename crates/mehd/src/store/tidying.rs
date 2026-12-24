@@ -4,7 +4,7 @@ use meh_proto::{
     id::{ProjectId, ThreadId},
     thread::Summary,
 };
-use rusqlite::{Params, Row, params};
+use rusqlite::{Connection, Params, Row, params};
 use serde::de::DeserializeOwned;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -13,6 +13,7 @@ use std::{
 
 pub const STEP: &str = include_str!("tidying.sql");
 pub const FAMILIES: &str = include_str!("tidying/families.sql");
+pub const EXPIRED: &str = include_str!("tidying/expired.sql");
 
 const OPEN: &str = "SELECT id FROM threads WHERE archived_at_ms IS NULL";
 const OPEN_WITHOUT_A_FOLDER: &str =
@@ -29,7 +30,10 @@ const WITH_A_FOLDER: &str = "SELECT id, project, summary, local
      FROM threads INDEXED BY threads_with_a_folder WHERE removed IS NOT 1 ORDER BY id";
 const TO_FORGET: &str = "SELECT id, summary FROM threads
      WHERE archived_at_ms IS NOT NULL AND removed IS 1 AND forgotten IS NOT 1
-     AND archived_at_ms <= ?1 ORDER BY id";
+     AND archived_at_ms <= ?1 AND expired_at_ms IS NULL ORDER BY id";
+const EXPIRED_TO_FORGET: &str = "SELECT id, summary FROM threads
+     INDEXED BY threads_expired_to_forget
+     WHERE expired_at_ms IS NOT NULL AND removed IS 1 AND forgotten IS NOT 1 ORDER BY id";
 const PUT_AWAY: &str = "SELECT id, local, summary ->> '$.pr' IS NOT NULL FROM threads
      WHERE archived_at_ms IS NOT NULL AND removed IS 1 AND forgotten IS NOT 1
      AND archived_at_ms <= ?1";
@@ -72,6 +76,13 @@ fn project(row: &Row, at: usize) -> Result<ProjectId> {
 fn id(row: &Row) -> Result<ThreadId> {
     let id: String = row.get(0)?;
     id.parse().map_err(|_| StoreError::NoThread)
+}
+
+pub fn has_expired(db: &Connection, thread: ThreadId) -> Result<bool> {
+    let expired = "SELECT EXISTS (SELECT 1 FROM threads WHERE id = ?1
+         AND iif(json_valid(summary), summary ->> '$.expired_at_ms', NULL) IS NOT NULL)";
+    let mut query = db.prepare_cached(expired)?;
+    Ok(query.query_row([thread.to_string()], |row| row.get(0))?)
 }
 
 impl Reads<'_> {
@@ -146,9 +157,14 @@ impl Reads<'_> {
         })
     }
 
-    pub fn to_forget(&self, archived_by_ms: u64) -> Result<Vec<(ThreadId, Summary)>> {
-        let by = i64::try_from(archived_by_ms).unwrap_or(i64::MAX);
-        self.each(TO_FORGET, [by], |row| Ok((id(row)?, json(row, 1)?)))
+    pub fn to_forget(&self, archived_by_ms: Option<u64>) -> Result<Vec<(ThreadId, Summary)>> {
+        let read = |row: &Row| Ok((id(row)?, json(row, 1)?));
+        let mut all = self.each(EXPIRED_TO_FORGET, [], read)?;
+        if let Some(by) = archived_by_ms {
+            let by = i64::try_from(by).unwrap_or(i64::MAX);
+            all.extend(self.each(TO_FORGET, [by], read)?);
+        }
+        Ok(all)
     }
 
     pub fn put_away_by(&self, archived_by_ms: u64) -> Result<Vec<PutAway>> {

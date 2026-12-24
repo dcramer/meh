@@ -29,7 +29,8 @@ impl Panel for Terminal {
         Box::pin(async move {
             let Context { desk, thread, .. } = context;
             let local = desk.worker().local(thread).map_err(say)?;
-            if local.removed {
+            let has_expired = desk.worker().summary(thread).map_err(say)?.has_expired();
+            if local.removed || has_expired {
                 return Ok(show(View::no_folder()));
             }
             let id = terminal_of(thread);

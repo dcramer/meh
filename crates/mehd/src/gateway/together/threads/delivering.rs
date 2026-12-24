@@ -103,6 +103,7 @@ pub(super) fn for_good(error: &GatewayError) -> Option<NotSent> {
         | FailureKind::NoModel
         | FailureKind::NoMessage
         | FailureKind::NoPreview
+        | FailureKind::Expired
         | FailureKind::Other => match failure.words.trim() {
             "" => NotSent::Refused("Couldn't send this message".into()),
             words => NotSent::Refused(words.into()),

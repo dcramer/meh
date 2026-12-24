@@ -4,7 +4,7 @@ mod queue;
 
 pub use queue::{Known, follow};
 
-use super::{Local, Result, Store, StoreError, news, read_local, read_summary};
+use super::{Local, Result, Store, StoreError, news, read_local, read_summary, tidying};
 use meh_link::api::Finished;
 use meh_proto::{
     content::Block,
@@ -145,6 +145,7 @@ pub enum ItemChange {
     },
     Withdraw(Vec<String>),
     WithdrawAll(&'static str),
+    WithdrawWhatsLeft,
     Hand {
         ids: Vec<String>,
         handover: String,
@@ -397,6 +398,9 @@ fn withdraw_all(db: &Connection, thread: &str, series: &str) -> Result<()> {
 }
 
 fn put(db: &Connection, thread: ThreadId, item: &NewItem, event: Option<u64>) -> Result<bool> {
+    if tidying::has_expired(db, thread)? {
+        return Ok(false);
+    }
     let id = id_of(db, &thread.to_string(), &item.id, event)?;
     let added = db.execute(
         "INSERT OR IGNORE INTO inbox (thread, id, place, body, state, starts, doubtful, event)
@@ -440,6 +444,14 @@ pub fn change(db: &Connection, thread: ThreadId, change: &ItemChange, lines: &[u
              WHERE thread = ?1 AND id = ?2 AND state = 'waiting'",
         )?,
         ItemChange::WithdrawAll(series) => withdraw_all(db, &own, series)?,
+        ItemChange::WithdrawWhatsLeft => {
+            db.execute(
+                "UPDATE inbox SET body = NULL,
+                     state = iif(state IN ('waiting', 'held', 'handed'), 'withdrawn', state)
+                 WHERE thread = ?1",
+                [&own],
+            )?;
+        }
         ItemChange::Hand { ids, handover } => {
             for id in ids {
                 db.execute(

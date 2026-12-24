@@ -33,7 +33,8 @@ pub fn when_it_goes(
     finished_stays_ms: Option<u64>,
 ) -> Goes {
     if let Some(archived_at_ms) = summary.archived.and(summary.archived_at_ms) {
-        let at_ms = Some(archived_at_ms.saturating_add(STAYS_ARCHIVED_MS));
+        let after_a_while = archived_at_ms.saturating_add(STAYS_ARCHIVED_MS);
+        let at_ms = summary.expired_at_ms.or(Some(after_a_while));
         return Goes {
             at_ms,
             for_room_at_ms: at_ms,
@@ -111,6 +112,13 @@ mod tests {
             archived.pinned = true;
             assert_eq!(goes(&archived, None), its_time, "a pin changes nothing");
         }
+    }
+
+    #[test]
+    fn an_expired_ones_goes_at_once() {
+        let mut expired = archived_at(DAY);
+        expired.expired_at_ms = Some(DAY + 1);
+        assert_eq!(goes(&expired, None), (Some(DAY + 1), Some(DAY + 1)));
     }
 
     #[test]

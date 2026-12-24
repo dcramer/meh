@@ -11,7 +11,7 @@ pub use live::{AsItComes, Goes, Listener, Sent, Software, event, once, stream};
 pub use relay::ToThread;
 pub use relay::{
     DeviceRelay, LINKS_AGAIN_WITHIN, Reached, Relay, ThreadRelay, Words, agent_is_on, asks,
-    asks_about, comes_back, may_go_on, relayed, tells, where_it_runs, words,
+    asks_about, comes_back, isnt_expired, may_go_on, relayed, tells, where_it_runs, words,
 };
 use room::Place;
 pub use room::{Room, if_theres_room};

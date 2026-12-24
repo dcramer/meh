@@ -16,6 +16,12 @@ export function fully(ms: number): string {
   return whole.format(ms);
 }
 
+export function date(ms: number, now = Date.now()): string {
+  const day = new Date(ms);
+  const year = day.getFullYear() === new Date(now).getFullYear() ? {} : { year: "numeric" as const };
+  return day.toLocaleDateString("en-GB", { day: "numeric", month: "long", ...year });
+}
+
 export function clockOn(ms: number, now: number): string {
   const days = Math.round((midnight(ms) - midnight(now)) / DAY);
   if (days === 0) return clock(ms);

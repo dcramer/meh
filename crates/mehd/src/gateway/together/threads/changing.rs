@@ -9,7 +9,7 @@ use crate::{
         },
         shared::{
             access::Caller,
-            api::{tells, where_it_runs},
+            api::{isnt_expired, tells, where_it_runs},
         },
     },
     now_ms,
@@ -95,6 +95,7 @@ pub async fn mark_unread(gateway: Gateway, caller: Caller, asked: MarkUnread) ->
     let is_done = gateway.with(|core| {
         let view = core.view();
         let device = where_it_runs(&view, thread)?;
+        isnt_expired(&view, thread)?;
         let is_archived = view.index().threads[&thread].summary.archived.is_some();
         if !is_archived && !view.is_linked(device) {
             return Ok(false);
@@ -159,6 +160,12 @@ async fn changes(
     let changed = Changed { to, at_ms };
     let device = gateway.with(|core| {
         let device = where_it_runs(&core.view(), thread)?;
+        if !matches!(
+            changed.to,
+            ThreadCommand::Rename { .. } | ThreadCommand::Pin { .. }
+        ) {
+            isnt_expired(&core.view(), thread)?;
+        }
         if threads::waits_with(&core.view(), thread, &changed) {
             waits(core, thread, changed.clone())?;
         }
