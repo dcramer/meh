@@ -1,11 +1,11 @@
 use crate::{
+    ask::{Ask, Asked, Does, WhileLocked},
     folded::{self, Folded},
     handed::{AllHanded, Handed},
     keys::{self, Keys},
     last::{self, Last},
     load::DeviceLoad,
     lock::{self, Choice, Lock, Moment},
-    menu::Pick,
     models::Models,
     naming::name_to_pair_with,
     notifications::{self, Notifications},
@@ -13,21 +13,21 @@ use crate::{
     panel::{
         self, Click, Panel,
         large::{Large, Opens as OpensThing},
-        overview::{Around as AroundList, Listing, SLOW, is_only_for_a_computer},
+        overview::{Around as AroundList, SLOW, is_only_for_a_computer},
     },
-    profiles::{self, adding},
+    profiles,
     savings::{self, Savings},
     screens::{
         Eye, Screens, Which,
         glass::{Does as OnGlass, Glass, Wants as FromGlass},
         locked,
     },
-    sign_ins::{self, BackFromChatGpt, Goes, ISNT_OPEN, SignIns, ToAnAgent},
+    sign_ins::{self, Goes, ISNT_OPEN, SignIns},
     skills,
     speech::Speech,
     starting::Starting,
     todos,
-    usage::{ShownBy, Usage},
+    usage::Usage,
     view,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -70,7 +70,7 @@ use meh_link::{
     api::{
         InTurn, Input, News, OnScreen, Said, Scope, ScreenRef, StartThread, Whose,
         agents::InstallAgent,
-        notifications::{PushRegistration, SayHere},
+        notifications::SayHere,
         profiles::{AddProfile, GetAccounts, GroupProfile, RemoveProfile, RenameProfile},
         screen::FollowScreen,
         settings::Change,
@@ -91,13 +91,11 @@ use meh_link::{
 };
 use meh_proto::{
     content::Block,
-    event::ModelChoice,
     extension::Notes,
-    id::{DeviceId, FileId, KeyId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
+    id::{DeviceId, FileId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
     thing::{At, Thing},
     words,
 };
-use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -126,408 +124,6 @@ pub struct Phone {
     glass: Arc<Mutex<Glass>>,
     speech: Speech,
     _network: Network,
-}
-
-#[derive(Debug, Deserialize)]
-struct Asked {
-    #[serde(default)]
-    id: Option<u64>,
-    #[serde(flatten)]
-    ask: Ask,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(tag = "ask", rename_all = "snake_case")]
-enum Ask {
-    Pair {
-        link: String,
-        #[serde(default)]
-        code: String,
-        name: String,
-        model: String,
-    },
-    Mock {
-        #[serde(default)]
-        scenario: Option<String>,
-        #[serde(default)]
-        instant: bool,
-    },
-    Forget,
-    InFront,
-    InBack,
-    MayNotify {
-        on: bool,
-    },
-    RegisterPush {
-        #[serde(default)]
-        push: Option<PushRegistration>,
-    },
-    FallsAsleep,
-    LookAgain,
-    SeeNotifications,
-    ReadNotifications {
-        ids: Vec<String>,
-    },
-    ClearNotifications {
-        ids: Vec<String>,
-    },
-    History {
-        on: bool,
-        #[serde(default)]
-        security: bool,
-    },
-    TurnSecurity {
-        entry: String,
-    },
-    OlderHistory,
-    Zone {
-        name: String,
-        #[serde(default)]
-        is_24_hour: Option<bool>,
-    },
-    Covered {
-        on: bool,
-    },
-    Leaving,
-    Lock,
-    Unlock,
-    ChooseLock {
-        on: bool,
-    },
-    Theme {
-        theme: Theme,
-        dark: bool,
-    },
-    Open {
-        thread: ThreadId,
-    },
-    Close,
-    Chose {
-        #[serde(default)]
-        thread: Option<ThreadId>,
-    },
-    Fold {
-        thread: ThreadId,
-    },
-    PageSaid {
-        said: Value,
-        #[serde(default)]
-        of: Option<At>,
-    },
-    CopyMessage,
-    Dismiss,
-    OpenLink {
-        url: String,
-    },
-    Say {
-        thread: ThreadId,
-        text: String,
-        #[serde(default)]
-        files: Vec<FileId>,
-    },
-    Compose {
-        project: ProjectId,
-    },
-    Pick {
-        pick: Pick,
-    },
-    FindChoices {
-        list: String,
-        typed: String,
-    },
-    Start {
-        project: ProjectId,
-        text: String,
-        #[serde(default)]
-        files: Vec<FileId>,
-    },
-    Tell {
-        thread: ThreadId,
-        command: Does,
-    },
-    Answer {
-        thread: ThreadId,
-        #[serde(default)]
-        question: Option<QuestionId>,
-        text: String,
-    },
-    Served {
-        path: String,
-        #[serde(default)]
-        of: Option<At>,
-    },
-    Frame {
-        path: String,
-        #[serde(default)]
-        of: Option<At>,
-    },
-    Jump {
-        typed: String,
-    },
-    Draft {
-        key: String,
-        text: String,
-        set: u64,
-    },
-    Attach {
-        key: String,
-        name: String,
-        path: PathBuf,
-        set: u64,
-    },
-    Detach {
-        key: String,
-        file: FileId,
-    },
-    Skills {
-        #[serde(default)]
-        thread: Option<ThreadId>,
-        #[serde(default)]
-        project: Option<ProjectId>,
-        text: String,
-        cursor: usize,
-    },
-    ReviewSkill {
-        skill: skills::ToReview,
-    },
-    TurnSkillOn {
-        skill: skills::ToReview,
-        sum: String,
-    },
-    LeaveSkillOff {
-        skill: skills::ToReview,
-    },
-    Usage {
-        by: ShownBy,
-        on: bool,
-    },
-    DeviceLoad {
-        #[serde(default)]
-        device: Option<DeviceId>,
-    },
-    RenameProfile {
-        profile: ProfileId,
-        name: String,
-    },
-    GroupProfile {
-        profile: ProfileId,
-        #[serde(default)]
-        group: Option<String>,
-    },
-    RemoveProfile {
-        profile: ProfileId,
-    },
-    GetAccounts {
-        device: DeviceId,
-    },
-    InstallAgent {
-        device: DeviceId,
-        harness: String,
-    },
-    CheckAgent {
-        harness: String,
-    },
-    UpdateAgent {
-        harness: String,
-    },
-    AddFoundProfile(adding::Found),
-    AddKeyProfile(adding::WithAKey),
-    AddProviderProfile(adding::AtAProvider),
-    LookAtKey {
-        #[serde(default)]
-        key: Option<KeyId>,
-    },
-    TurnKeyAgent(keys::Turn),
-    TurnKeyModels {
-        key: KeyId,
-        models: BTreeSet<String>,
-        on: bool,
-    },
-    AddCloudProfile(adding::InACloud),
-    StartAgentSignIn(ToAnAgent),
-    SendAgentSignInCode {
-        code: String,
-    },
-    EndAgentSignIn,
-    StartChatGptSignIn {
-        #[serde(default)]
-        profile: Option<ProfileId>,
-    },
-    FinishChatGptSignIn(BackFromChatGpt),
-    SignIn {
-        to: String,
-    },
-    StopSignIn,
-    PutOff {
-        key: String,
-    },
-    Look(panel::OnScreen),
-    LookAway,
-    List(Listing),
-    ListAway,
-    OpenThing(OpensThing),
-    CloseThing,
-    OpenPage {
-        thread: ThreadId,
-        url: String,
-    },
-    Click(Click),
-    Picture {
-        thread: ThreadId,
-        path: String,
-    },
-    SaveFile {
-        thread: ThreadId,
-        path: String,
-    },
-    SaveThing(OpensThing),
-    StopSaving {
-        saving: u64,
-    },
-    Watch {
-        watching: u64,
-        thread: ThreadId,
-        screen: ScreenRef,
-        takes_video: bool,
-    },
-    Unwatch {
-        watching: u64,
-    },
-    UseScreen {
-        thread: ThreadId,
-        screen: ScreenRef,
-        inputs: Vec<Input>,
-    },
-    WhatIs {
-        thread: ThreadId,
-        screen: ScreenRef,
-        x: f32,
-        y: f32,
-    },
-    WriteNote {
-        thread: ThreadId,
-        text: String,
-    },
-    SendNote {
-        thread: ThreadId,
-        text: String,
-    },
-}
-
-enum WhileLocked {
-    Works,
-    Waits,
-    IsRefused,
-}
-
-impl Ask {
-    fn while_locked(&self) -> WhileLocked {
-        match self {
-            Self::Lock
-            | Self::Unlock
-            | Self::InFront
-            | Self::InBack
-            | Self::MayNotify { .. }
-            | Self::RegisterPush { .. }
-            | Self::FallsAsleep
-            | Self::LookAgain
-            | Self::Leaving
-            | Self::Covered { .. }
-            | Self::Chose { .. }
-            | Self::Theme { .. }
-            | Self::Zone { .. }
-            | Self::Draft { .. }
-            | Self::WriteNote { .. }
-            | Self::Attach { .. }
-            | Self::Detach { .. }
-            | Self::Look(_)
-            | Self::LookAway
-            | Self::List(_)
-            | Self::ListAway
-            | Self::CloseThing
-            | Self::StopSaving { .. }
-            | Self::Unwatch { .. } => WhileLocked::Works,
-            Self::PageSaid { said, .. } if said::decides(said) => WhileLocked::IsRefused,
-            Self::PageSaid { .. }
-            | Self::Served { .. }
-            | Self::Frame { .. }
-            | Self::Open { .. }
-            | Self::OpenLink { .. }
-            | Self::OpenPage { .. }
-            | Self::OpenThing(_)
-            | Self::Close
-            | Self::Fold { .. }
-            | Self::Picture { .. }
-            | Self::SaveFile { .. }
-            | Self::SaveThing(_)
-            | Self::Compose { .. }
-            | Self::FindChoices { .. }
-            | Self::Jump { .. }
-            | Self::Skills { .. }
-            | Self::ReviewSkill { .. }
-            | Self::Usage { .. }
-            | Self::DeviceLoad { .. }
-            | Self::LookAtKey { .. }
-            | Self::History { .. }
-            | Self::OlderHistory
-            | Self::TurnSecurity { .. }
-            | Self::GetAccounts { .. }
-            | Self::StartAgentSignIn(_)
-            | Self::EndAgentSignIn
-            | Self::StartChatGptSignIn { .. }
-            | Self::FinishChatGptSignIn(_)
-            | Self::SignIn { .. }
-            | Self::StopSignIn => WhileLocked::Waits,
-            Self::Pair { .. }
-            | Self::Mock { .. }
-            | Self::Forget
-            | Self::ChooseLock { .. }
-            | Self::Say { .. }
-            | Self::Start { .. }
-            | Self::Answer { .. }
-            | Self::Tell { .. }
-            | Self::Pick { .. }
-            | Self::SeeNotifications
-            | Self::ReadNotifications { .. }
-            | Self::PutOff { .. }
-            | Self::Click(_)
-            | Self::ClearNotifications { .. }
-            | Self::CopyMessage
-            | Self::Dismiss
-            | Self::Watch { .. }
-            | Self::UseScreen { .. }
-            | Self::WhatIs { .. }
-            | Self::SendNote { .. }
-            | Self::TurnSkillOn { .. }
-            | Self::LeaveSkillOff { .. }
-            | Self::RenameProfile { .. }
-            | Self::GroupProfile { .. }
-            | Self::RemoveProfile { .. }
-            | Self::InstallAgent { .. }
-            | Self::CheckAgent { .. }
-            | Self::UpdateAgent { .. }
-            | Self::AddFoundProfile(_)
-            | Self::AddKeyProfile(_)
-            | Self::AddCloudProfile(_)
-            | Self::AddProviderProfile(_)
-            | Self::TurnKeyAgent(_)
-            | Self::TurnKeyModels { .. }
-            | Self::SendAgentSignInCode { .. } => WhileLocked::IsRefused,
-        }
-    }
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(tag = "do", rename_all = "snake_case")]
-enum Does {
-    Stop,
-    Pin { pinned: bool },
-    Choose { choice: ModelChoice },
-    Rename { title: String },
-    Read,
-    Unread,
-    Archive,
-    Restore,
 }
 
 const LEFT: &str = "This phone left its gateway";
@@ -5459,45 +5055,4 @@ mod tests {
     mod notifications;
     mod panel;
     mod sign_ins;
-
-    fn sources(folder: &Path, kind: &str) -> Vec<String> {
-        let entries = std::fs::read_dir(folder).expect("a folder").flatten();
-        let read = |path: std::path::PathBuf| match path.is_dir() {
-            true => sources(&path, kind),
-            false if path.extension().is_some_and(|its| its == kind) => {
-                vec![std::fs::read_to_string(path).expect("a source")]
-            }
-            false => vec![],
-        };
-        entries.flat_map(|entry| read(entry.path())).collect()
-    }
-
-    fn asked_in(source: &str) -> BTreeSet<String> {
-        let starts = ["\"ask\":", "\"ask\" to", "ask("];
-        let after = starts.iter().flat_map(|start| source.split(start).skip(1));
-        let name = |after: &str| {
-            let (name, _) = after.trim_start().strip_prefix('"')?.split_once('"')?;
-            Some(name.to_owned())
-        };
-        after
-            .filter_map(name)
-            .filter(|name| name != "ask")
-            .collect()
-    }
-
-    #[test]
-    fn both_apps_only_ask_what_there_is() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        for (folder, kind) in [("ios/Meh", "swift"), ("android/app/src/main", "kt")] {
-            let sources = sources(&root.join(folder), kind);
-            let asked: BTreeSet<_> = sources.iter().flat_map(|its| asked_in(its)).collect();
-            assert!(asked.len() > 40, "{folder} asks {asked:?}");
-            for name in asked {
-                let read = serde_json::from_value::<Ask>(json!({"ask": name}));
-                let why = read.err().map(|error| error.to_string());
-                let is_known = why.is_none_or(|why| !why.contains("unknown variant"));
-                assert!(is_known, "{folder} asks for {name}, which nothing answers");
-            }
-        }
-    }
 }
