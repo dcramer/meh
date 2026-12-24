@@ -7,7 +7,7 @@ use crate::{
         View,
         base::{
             secrets::SecretId,
-            work::{Failed, Then},
+            work::{Failed, Next, Then},
         },
         shared::sign_ins,
     },
@@ -47,7 +47,7 @@ impl From<Trouble> for Failed {
             Trouble::ForNow { why, until_ms } => {
                 (why, until_ms.map_or(Then::LessOften, Then::NotBefore))
             }
-            Trouble::WithThis(why) => (why, Then::AsUsual),
+            Trouble::WithThis(why) => (why, Then::Next(Next::Usual)),
         };
         Self {
             why: why.into(),

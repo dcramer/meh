@@ -221,7 +221,11 @@ impl Home {
         let looked = looking::look(gateway.clone(), self.from.to_string()).await;
         self.comes_on(gateway).await;
         looked.map_err(|failed| {
-            assert_eq!(failed.then, Then::AsUsual, "it isn't tried sooner");
+            assert_eq!(
+                failed.then,
+                Then::Next(Next::Usual),
+                "it isn't tried sooner"
+            );
             failed.why.words
         })
     }

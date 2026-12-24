@@ -196,13 +196,18 @@ impl Office {
     }
 
     async fn sends_what(&mut self, turn: Turn, waits: bool) -> Result<Next, Failed> {
+        let sending = tokio::spawn(send(self.bench.gateway.clone()));
+        self.is_read(turn, waits).await;
+        meh_testing::soon(sending).await.unwrap()
+    }
+
+    async fn is_read(&mut self, turn: Turn, waits: bool) {
         let gateway = self.bench.gateway.clone();
-        let sending = tokio::spawn(send(gateway.clone()));
         let order = self.worker.is_asked(|it| matches!(it, What::Turn(_)));
         let order = order.await;
         self.worker.answers(&gateway, order, &Some(turn));
         if waits {
-            return meh_testing::soon(sending).await.unwrap();
+            return;
         }
         let read = self.worker.is_asked(|it| match it {
             What::Read(read) => !read.brief && read.after == 0,
@@ -210,7 +215,6 @@ impl Office {
         });
         let order = read.await;
         self.worker.answers(&gateway, order, &self.turn);
-        meh_testing::soon(sending).await.unwrap()
     }
 }
 
@@ -389,6 +393,34 @@ async fn a_device_thats_off_keeps_its_turns_until_its_back_and_a_deleted_thread_
     let database = rusqlite::Connection::open(office.bench.database()).unwrap();
     database.execute("DELETE FROM threads", []).unwrap();
     assert_eq!(office.waiting(), 0);
+}
+
+#[tokio::test]
+async fn one_thats_refused_never_leaves_another_behind() {
+    let (receiver, at) = Receiver::starts().await;
+    let mut office = Office::opens();
+    office.sets(collector(&at, None), None).unwrap();
+    office.ends(a_turn());
+    let another = TurnUsed { seq: 8, ..a_turn() };
+    office.ends(another);
+    assert_eq!(office.waiting(), 2);
+    receiver.says(Some((StatusCode::BAD_REQUEST, "no")));
+    let gateway = office.bench.gateway.clone();
+    let sending = tokio::spawn(send(gateway.clone()));
+    let turn = Turn {
+        first: 1,
+        last: 4,
+        events: vec![],
+        checked_out: None,
+    };
+    office.is_read(turn, false).await;
+    let asked = office.worker.is_asked(|it| matches!(it, What::Turn(_)));
+    asked.await;
+    gateway.unlink(office.worker.id, office.worker.link);
+    let failed = meh_testing::soon(sending).await.unwrap().unwrap_err();
+    assert!(failed.why.words.contains("refused a turn"), "{failed:?}");
+    assert!(matches!(failed.then, Then::Next(Next::At(_))), "{failed:?}");
+    assert_eq!(office.waiting(), 1);
 }
 
 #[tokio::test]

@@ -102,8 +102,7 @@ pub enum Next {
 pub enum Then {
     LessOften,
     NotBefore(u64),
-    AsUsual,
-    Never,
+    Next(Next),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -150,6 +149,7 @@ struct Run {
     is_by_hand: bool,
     is_asked: bool,
     is_a_job: bool,
+    has_more: bool,
     ends: Ends,
     stops: Option<AbortHandle>,
 }
@@ -222,34 +222,42 @@ impl<G> Slot<G> {
         })
     }
 
+    fn is_put_off(&self) -> bool {
+        self.failures > 0 && self.at_ms.is_some()
+    }
+
     fn is_empty(&self) -> bool {
         self.wanted.is_none() && self.once.is_none() && self.run.is_none()
     }
 
     fn rest_after(&mut self, did: Did, is_by_hand: bool, longest: Duration, now_ms: u64) {
         self.last_ms = Some(now_ms);
-        let (at_ms, why) = match did {
-            Ok(Next::At(at)) => (Some(at), None),
-            Ok(Next::Usual | Next::Never) => (None, None),
+        let (next, why) = match did {
+            Ok(next) => (next, None),
             Err(Failed { why, then }) => {
-                let why = Some(why.words);
                 let not_before = match then {
-                    Then::LessOften => 0,
-                    Then::NotBefore(at) => at.min(now_ms + ms(PUT_OFF_AT_MOST)),
-                    Then::AsUsual | Then::Never => {
-                        (self.trouble, self.failures, self.at_ms) = (why, 0, None);
+                    Then::Next(next) => Err(next),
+                    Then::LessOften => Ok(0),
+                    Then::NotBefore(at) => Ok(at.min(now_ms + ms(PUT_OFF_AT_MOST))),
+                };
+                match not_before {
+                    Err(next) => (next, Some(why.words)),
+                    Ok(not_before) => {
+                        let planned = self.at_ms.filter(|_| is_by_hand);
+                        let at = planned.unwrap_or_else(|| {
+                            let times = 2_u32.saturating_pow(self.failures);
+                            self.failures = self.failures.saturating_add(1);
+                            now_ms + ms(AFTER_A_FAILURE.saturating_mul(times).min(longest))
+                        });
+                        (self.trouble, self.at_ms) = (Some(why.words), Some(at.max(not_before)));
                         return;
                     }
-                };
-                let planned = self.at_ms.filter(|_| is_by_hand);
-                let at = planned.unwrap_or_else(|| {
-                    let times = 2_u32.saturating_pow(self.failures);
-                    self.failures = self.failures.saturating_add(1);
-                    now_ms + ms(AFTER_A_FAILURE.saturating_mul(times).min(longest))
-                });
-                (self.trouble, self.at_ms) = (why, Some(at.max(not_before)));
-                return;
+                }
             }
+        };
+        let at_ms = match next {
+            Next::At(at) => Some(at),
+            Next::Usual | Next::Never => None,
         };
         (self.trouble, self.failures, self.at_ms) = (why, 0, at_ms);
     }
@@ -393,6 +401,17 @@ impl<G: Clone + 'static> Work<G> {
             slot.is_due = true;
             (slot.at_ms, slot.failures) = (None, 0);
             self.news_of(key.clone());
+        }
+    }
+
+    pub fn there_is_more(&mut self, key: &Key) {
+        let Some(slot) = self.slots.get_mut(key) else {
+            return;
+        };
+        if let Some(run) = &mut slot.run {
+            run.has_more = true;
+        } else if !slot.is_put_off() {
+            self.again(key);
         }
     }
 
@@ -641,10 +660,13 @@ impl<G: Clone + 'static> Work<G> {
             End::Did(did) => {
                 let isnt_again = match &did {
                     Ok(next) => *next == Next::Never,
-                    Err(failed) => failed.then == Then::Never,
+                    Err(failed) => failed.then == Then::Next(Next::Never),
                 };
-                let is_over = isnt_again && !slot.is_due && slot.asked.is_none();
+                let has_more = run.has_more && !(isnt_again && did.is_err());
+                let goes_on = slot.is_due || has_more || slot.asked.is_some();
+                let is_over = isnt_again && !goes_on;
                 slot.rest_after(did, run.is_by_hand, longest_wait(key.of), now_ms);
+                slot.is_due |= has_more && !slot.is_put_off();
                 if is_over {
                     slot.wanted = None;
                 }
@@ -689,6 +711,7 @@ impl<G> Slot<G> {
             is_by_hand: asked.is_some() && !is_due,
             is_asked: asked.is_some(),
             is_a_job: self.wanted.is_some(),
+            has_more: false,
             ends: asked.map_or_else(|| watch::Sender::new(None), |asked| asked.ends),
             stops: None,
         });

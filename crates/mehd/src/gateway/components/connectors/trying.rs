@@ -187,7 +187,7 @@ async fn tries(gateway: Gateway, which: String) -> Did {
         Ok(()) => Ok(Next::Never),
         Err(error) => Err(Failed {
             why: error.into(),
-            then: Then::Never,
+            then: Then::Next(Next::Never),
         }),
     }
 }

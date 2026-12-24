@@ -71,10 +71,7 @@ pub fn follow(view: &mut View) {
 }
 
 pub fn there_is_more(view: &mut View) {
-    let doing = view.index().work.get(&key());
-    if doing.is_none_or(|doing| doing.trouble.is_none()) {
-        view.work(|work| work.again(&key()));
-    }
+    view.work(|work| work.there_is_more(&key()));
 }
 
 fn user_id(view: &View) -> Option<String> {

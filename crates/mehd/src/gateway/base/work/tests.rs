@@ -307,7 +307,7 @@ fn a_run_may_say_when_the_next_is_or_that_there_is_none() {
     assert_eq!(office.begins(), ["a"]);
     let failed = Failed {
         why: "too big".into(),
-        then: Then::AsUsual,
+        then: Then::Next(Next::Usual),
     };
     office.ends("a", Err(failed));
     let doing = office.doing("a");
@@ -526,6 +526,46 @@ fn a_service_that_says_when_can_only_put_it_off() {
 }
 
 #[test]
+fn more_to_do_waits_with_the_rest_after_a_failure() {
+    let mut office = Office::new();
+    let asked = Job {
+        every: Every::ONLY_WHEN_ASKED,
+        ..job("a", None)
+    };
+    office.work.want(asked, counts);
+    office.work.there_is_more(&key("nobody wants it"));
+    let failed = |then| {
+        let why = "no".into();
+        Err(Failed { why, then })
+    };
+    let later = START + HOUR;
+    for (did, goes_on) in [
+        (Ok(Next::Usual), true),
+        (failed(Then::Next(Next::Usual)), true),
+        (failed(Then::Next(Next::At(later))), true),
+        (failed(Then::LessOften), false),
+        (failed(Then::NotBefore(later)), false),
+    ] {
+        office.work.again(&key("a"));
+        assert_eq!(office.begins(), ["a"]);
+        office.work.there_is_more(&key("a"));
+        office.ends("a", did.clone());
+        assert_eq!(office.begins().len(), usize::from(goes_on), "{did:?}");
+        if goes_on {
+            office.ends("a", did.clone());
+        }
+        office.work.there_is_more(&key("a"));
+        assert_eq!(office.begins().len(), usize::from(goes_on), "{did:?}");
+        if goes_on {
+            office.ends("a", did);
+        }
+    }
+    assert_eq!(office.doing("a").again_ms, Some(later));
+    office.work.again(&key("a"));
+    assert_eq!(office.begins(), ["a"], "somebody chose something else");
+}
+
+#[test]
 fn whats_new_while_it_runs_isnt_lost_when_it_puts_itself_off() {
     let mut office = Office::new();
     office.wants("a", None);
@@ -621,7 +661,7 @@ fn one_that_failed_for_good_goes() {
     assert_eq!(office.begins(), ["a"]);
     let failed = Failed {
         why: "no".into(),
-        then: Then::Never,
+        then: Then::Next(Next::Never),
     };
     office.ends("a", Err(failed));
     assert!(office.work.slots.is_empty());
@@ -632,6 +672,7 @@ enum Happens {
     TimePasses(u64),
     ItEnds { is_put_off_by: Option<u64> },
     IsWantedAgain,
+    HasMore,
     IsAskedFor,
     IsNeeded,
     AnotherIsAskedFor,
@@ -644,6 +685,7 @@ fn happens() -> impl Strategy<Value = Happens> {
         4 => (0..20 * MINUTE).prop_map(Happens::TimePasses),
         6 => ends,
         2 => Just(Happens::IsWantedAgain),
+        2 => Just(Happens::HasMore),
         1 => Just(Happens::IsAskedFor),
         2 => Just(Happens::IsNeeded),
         1 => Just(Happens::AnotherIsAskedFor),
@@ -683,6 +725,7 @@ proptest! {
                 }
                 Happens::ItEnds { .. } => {}
                 Happens::IsWantedAgain => wants(&mut office, &its, None),
+                Happens::HasMore => office.work.there_is_more(&its),
                 Happens::IsAskedFor => {
                     drop(office.work.now(&its, now_ms));
                     is_asked |= !runs;

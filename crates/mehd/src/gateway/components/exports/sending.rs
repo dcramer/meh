@@ -8,7 +8,7 @@ use super::{
 use crate::{
     gateway::{
         Gateway, Keep, View, While,
-        base::work::{Did, Failed, Next},
+        base::work::{Did, Failed, Next, Then},
         shared::{api::Reached, streams::passes},
     },
     now_ms,
@@ -131,11 +131,17 @@ pub(super) async fn send(gateway: Gateway) -> Did {
             })
         })?;
     }
-    match (refused, silent.is_empty()) {
-        (Some(refused), _) => Err(Failed::from(refused)),
-        _ if has_more_soon => Ok(Next::At(now_ms() + LOOKS_AGAIN_AFTER_MS)),
-        (None, false) => Ok(Next::At(now_ms() + ASKS_AGAIN_AFTER_MS)),
-        (None, true) => Ok(Next::Usual),
+    let next = match silent.is_empty() {
+        _ if has_more_soon => Next::At(now_ms() + LOOKS_AGAIN_AFTER_MS),
+        false => Next::At(now_ms() + ASKS_AGAIN_AFTER_MS),
+        true => Next::Usual,
+    };
+    match refused {
+        None => Ok(next),
+        Some(refused) => Err(Failed {
+            then: Then::Next(next),
+            ..refused.into()
+        }),
     }
 }
 

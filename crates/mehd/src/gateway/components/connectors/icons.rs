@@ -218,7 +218,7 @@ async fn looks(gateway: Gateway, site: String) -> Did {
             });
             saved.map_err(|error| Failed {
                 why: error.into(),
-                then: Then::Never,
+                then: Then::Next(Next::Never),
             })?;
         }
         Err(Trouble::Limited(_)) => gateway.with(|core| {
