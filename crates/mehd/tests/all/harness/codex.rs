@@ -16,6 +16,8 @@ use std::{collections::BTreeMap, process::Command};
 const GETS_EVERY_TOOL_ON_A_PLAN: &str = "gpt-5.5";
 const ASKS: &str = "Go /ship, then $look";
 const GO: &str = "Go $acme-skills:ship, then $look";
+const GET_HELP: &str = "Get help";
+const HELPS: &str = "Look around";
 const RUNS: [&str; 2] = ["echo port $PORT", "git status --short"];
 
 #[tokio::test(flavor = "multi_thread")]
@@ -69,6 +71,17 @@ async fn try_with(plan: bool) {
             }),
             Box::new(|_| Does::uses("mcp__meh__user_notify", json!({"message": "from a tool"}))),
             Box::new(|_| Does::Says("Nothing more to do.".to_owned())),
+        ],
+    );
+    bench.mind().plans(
+        GET_HELP,
+        vec![
+            Box::new(|_| Does::uses("multi_agent_v1__spawn_agent", json!({"message": HELPS}))),
+            Box::new(|asked| match helper_in(asked) {
+                Some(id) => Does::uses("multi_agent_v1__wait_agent", json!({"targets": [id]})),
+                None => Does::Says("No helper started.".to_owned()),
+            }),
+            Box::new(|_| Does::Says("It helped.".to_owned())),
         ],
     );
     let (agents, worker) = bench.start();
@@ -173,6 +186,20 @@ async fn try_with(plan: bool) {
             "{name} looks up a connector's tools"
         );
         assert_allowed(&asked);
+        if plan {
+            bench.say(&worker, thread, GET_HELP).await;
+            assert_eq!(ends(&mut updates).await, TurnEnd::Finished, "{name}");
+            bench.say(&worker, thread, "Go on").await;
+            assert_eq!(ends(&mut updates).await, TurnEnd::Finished, "{name}");
+            let heard = bench.openai.heard().into_iter();
+            let asked: Vec<_> = heard.map(|asked| asked.request).collect();
+            let by_the_helper = |asked: &&Value| {
+                let input = asked["input"].to_string();
+                input.contains(HELPS) && !input.contains(GET_HELP)
+            };
+            assert_eq!(asked.iter().filter(by_the_helper).count(), 1, "{name}");
+            assert_allowed(&asked);
+        }
         worker.delete(thread).await.unwrap();
     }
     if plan {
@@ -235,9 +262,28 @@ fn assert_left_alone(asked: &Value, catalogue: &Value) {
     }
 }
 
+fn helper_in(asked: &str) -> Option<String> {
+    let (_, after) = asked.rsplit_once(r#"\"agent_id\":\""#)?;
+    let (id, _) = after.split_once('\\')?;
+    Some(id.to_owned())
+}
+
 fn assert_allowed(asked: &[Value]) {
     for asked in asked {
         let input = asked["input"].as_array().unwrap().iter();
+        for item in input.clone() {
+            let kind = item["type"].as_str().unwrap();
+            let fine = [
+                "additional_tools",
+                "message",
+                "reasoning",
+                "function_call",
+                "function_call_output",
+                "custom_tool_call",
+                "custom_tool_call_output",
+            ];
+            assert!(fine.contains(&kind), "{}: {item}", asked["model"]);
+        }
         let later = input.filter(|item| item["type"] == "additional_tools");
         for tools in later.chain([asked]) {
             for tool in tools["tools"].as_array().into_iter().flatten() {

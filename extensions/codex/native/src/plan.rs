@@ -180,7 +180,15 @@ fn keep_to_what_a_plan_takes(listed: &mut Value) {
         if !looks_tools_up_in_its_own_code(model) {
             model["supports_search_tool"] = json!(false);
         }
+        if has_helpers_that_message_each_other(model) {
+            model["multi_agent_version"] = json!("v1");
+        }
     }
+}
+
+fn has_helpers_that_message_each_other(model: &Value) -> bool {
+    let version = model["multi_agent_version"].as_str();
+    version.is_some_and(|version| !["v1", "disabled"].contains(&version))
 }
 
 fn looks_tools_up_in_its_own_code(model: &Value) -> bool {
@@ -243,5 +251,17 @@ mod tests {
             .map(|model| model["slug"].as_str().unwrap())
             .collect();
         assert_eq!(looks_up, ["in-code"]);
+    }
+
+    #[test]
+    fn no_model_gets_helpers_whose_messages_a_plan_refuses() {
+        let versions = json!(["v3", "v2", "v1", "disabled", null]);
+        let versions = versions.as_array().unwrap().iter();
+        let models = versions.map(|version| json!({"multi_agent_version": version}));
+        let mut listed = json!({"models": models.collect::<Vec<_>>()});
+        keep_to_what_a_plan_takes(&mut listed);
+        let models = listed["models"].as_array().unwrap().iter();
+        let kept: Vec<_> = models.map(|model| &model["multi_agent_version"]).collect();
+        assert_eq!(json!(kept), json!(["v1", "v1", "v1", "disabled", null]));
     }
 }
