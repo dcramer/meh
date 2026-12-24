@@ -1,5 +1,4 @@
 use crate::{
-    arrived::{self, Arrived},
     folded::{self, Folded},
     handed::{AllHanded, Handed},
     keys::{self, Keys},
@@ -12,7 +11,7 @@ use crate::{
     panel::{
         self, Click, Panel,
         large::{Large, Opens as OpensThing},
-        overview::{Around as AroundList, Listing, SLOW},
+        overview::{Around as AroundList, Listing, SLOW, is_only_for_a_computer},
     },
     profiles,
     savings::{self, Savings},
@@ -53,7 +52,7 @@ use meh_client::{
     overview::Row,
     query::LiveQuery,
     reach::nobody_answers_at,
-    said::{self, BlockRef, Opens, ScreenRef},
+    said::{self, BlockRef, Opens},
     saving::Went,
     search::{Looking, Typed},
     sidebar,
@@ -67,7 +66,7 @@ use meh_client::{
 };
 use meh_link::{
     api::{
-        Hidden, InTurn, Input, News, OnScreen, Said, Scope, StartThread, Whose,
+        Hidden, InTurn, Input, News, OnScreen, Said, Scope, ScreenRef, StartThread, Whose,
         agents::InstallAgent,
         devices::GetLoad,
         notifications::{PushRegistration, RegisterPush, SayHere, SayWhatRings},
@@ -631,7 +630,9 @@ impl Phone {
         let network = Network::start()?;
         let (asks, heard) = unbounded_channel();
         let (done, finished) = unbounded_channel();
-        let _ = std::fs::remove_file(home.join("sidebar.json"));
+        for old in ["sidebar.json", "arrived.json"] {
+            let _ = std::fs::remove_file(home.join(old));
+        }
         let stores = stores_in(&home)?;
         let copies = Copies::ahead(&stores.local, EARLY);
         let savings = Savings::new(&home);
@@ -645,7 +646,6 @@ impl Phone {
             fence: fence.clone(),
             lock: Lock::load(lock::file(&home)),
             folded: Folded::load(folded::file(&home)),
-            arrived: Arrived::load(arrived::file(&home)),
             told_new: None,
             large: None,
             told_lock: None,
@@ -831,7 +831,6 @@ struct Actor {
     fence: Arc<Mutex<Fence>>,
     lock: Lock,
     folded: Folded,
-    arrived: Arrived,
     told_new: Option<Value>,
     large: Option<Large<ToApp>>,
     told_lock: Option<Value>,
@@ -1263,11 +1262,8 @@ impl Actor {
     }
 
     fn has_open(&mut self, thread: ThreadId, open: Vec<OnScreen>) {
-        let refs = open.iter().map(|it| ScreenRef {
-            by: it.by.clone(),
-            id: it.id.clone(),
-        });
-        self.page.has_open(thread, refs.collect());
+        let refs = open.iter().map(OnScreen::which).collect();
+        self.page.has_open(thread, refs);
         self.screens.glass().has_open(thread, &open);
         self.tell(json!({"heard": "glass"}));
         self.dirty = true;
@@ -1354,7 +1350,7 @@ impl Actor {
             self.tell_standing();
         }
         let Some(own) = self.own() else { return };
-        self.follows_whats_new();
+        self.sees_panel();
         self.read_open();
         self.board.has_changed();
         if let Some(history) = &mut self.history {
@@ -1405,32 +1401,39 @@ impl Actor {
         }
     }
 
-    fn follows_whats_new(&mut self) {
-        let Some(thread) = self.page.thread() else {
+    fn sees_panel(&mut self) {
+        if !self.is_looked_at() {
             return;
-        };
-        if let Some(listed) = self.board.index.threads.get(&thread) {
-            self.arrived.opens(thread, &listed.summary, now_ms());
         }
-        let newest = self.panel.newest();
-        if let Some(newest) = newest.filter(|_| self.panel.lists() == Some(thread)) {
-            self.arrived.shows(thread, &newest.items);
-        }
-        if let Some(looked) = self.arrived.looked(thread) {
-            self.arrived.shows(thread, &self.page.shown_after(looked));
-        }
-        if let Some(open) = self.screens.on(thread) {
-            self.arrived.has_open(thread, open);
-        }
-        for (_, by, id) in self.screens.watched(thread) {
+        let large = self.large.as_ref().map(|large| {
+            let At { seq, index } = large.its.thing;
+            (large.its.thread, Key::Block { seq, index })
+        });
+        let watched = self.screens.all_watched().map(|(thread, by, id)| {
             let (by, id) = (by.clone(), id.clone());
-            self.arrived.is_opened(thread, &Key::Screen { by, id });
+            (*thread, Key::Screen { by, id })
+        });
+        for (thread, key) in watched.chain(large).collect::<Vec<_>>() {
+            self.sees(thread, &key);
         }
+    }
+
+    fn sees(&mut self, thread: ThreadId, key: &Key) {
+        self.dirty |= self.board.see(thread, key, None);
     }
 
     fn tell_whats_new(&mut self) {
         let thread = self.page.thread();
-        let on = thread.is_some_and(|thread| !self.arrived.new_in(thread).is_empty());
+        let threads = &self.board.index.threads;
+        let listed = thread.and_then(|thread| threads.get(&thread));
+        let is_shut_out = matches!(self.standing, Standing::Removed(_) | Standing::Suspended);
+        let on = listed
+            .filter(|_| !is_shut_out)
+            .and_then(|its| its.whats_new.as_ref())
+            .is_some_and(|new| {
+                let is_new = new.things().iter().any(|its| !is_only_for_a_computer(its));
+                is_new || !new.screens().is_empty()
+            });
         let said = json!({"heard": "something_new", "thread": thread, "on": on});
         if self.told_new.as_ref() != Some(&said) {
             self.tell(said.clone());
@@ -1467,21 +1470,9 @@ impl Actor {
         if let Some(large) = &mut self.large {
             large.page.set_up(&self.board, around(self.look));
         }
-        let At { seq, index } = thing;
-        self.is_opened(thread, &Key::Block { seq, index });
+        self.sees_panel();
         self.draws_once_its_slow();
         self.dirty = true;
-    }
-
-    fn is_opened(&mut self, thread: ThreadId, key: &Key) {
-        self.follows_whats_new();
-        self.arrived.is_opened(thread, key);
-        self.dirty = true;
-    }
-
-    fn forgets_whats_new(&mut self) {
-        self.arrived.forget();
-        self.told_new = None;
     }
 
     fn why_no_panels(&self) -> Option<String> {
@@ -1506,7 +1497,6 @@ impl Actor {
             why_none: why_none.as_deref(),
             screens,
             why_no_screens,
-            arrived: &self.arrived,
         };
         for said in self.panel.news(&around) {
             self.tell(said);
@@ -1635,7 +1625,6 @@ impl Actor {
         self.leaves_its_gateway();
         self.lock = Lock::memory();
         self.folded = Folded::default();
-        self.arrived = Arrived::default();
         self.board.swap_stores(Stores::memory());
         self.copies.moves_to(self.board.local());
         let link = mock.link(self.runtime.clone());
@@ -1658,7 +1647,6 @@ impl Actor {
         self.copies.moves_to(self.board.local());
         self.lock = Lock::load(lock::file(&self.home));
         self.folded = Folded::load(folded::file(&self.home));
-        self.arrived = Arrived::load(arrived::file(&self.home));
         self.tell_drafts();
         self.set_standing(Standing::Unpaired);
         self.resume();
@@ -1754,16 +1742,8 @@ impl Actor {
                     _ => {}
                 }
                 let learns = matches!(news, News::All { .. } | News::State { .. });
-                let may_have_less = matches!(
-                    news,
-                    News::All { .. } | News::ThreadGone { .. } | News::NotOnTheList { .. }
-                );
                 let is_back = matches!(news, News::All { .. });
                 self.board.hears(news);
-                if may_have_less {
-                    let threads = &self.board.index.threads;
-                    self.arrived.keeps_only(|its| threads.contains_key(&its));
-                }
                 self.follow_agent_sign_in();
                 self.keep_up_with_skills();
                 if learns {
@@ -1799,7 +1779,7 @@ impl Actor {
                 self.copies.forget();
                 self.handed.forgets();
                 (self.panel, self.large) = (Panel::default(), None);
-                self.forgets_whats_new();
+                self.told_new = None;
                 self.tell_drafts();
                 self.set_standing(Standing::Removed(why));
             }
@@ -1808,7 +1788,7 @@ impl Actor {
                 self.board.forgets_what_it_knew();
                 self.copies.forget();
                 self.handed.forgets();
-                self.forgets_whats_new();
+                self.told_new = None;
                 self.set_standing(Standing::Suspended);
             }
             Told::TooOld => self.set_standing(Standing::TooOld),
@@ -1864,7 +1844,6 @@ impl Actor {
                     self.tell_drafts();
                 }
                 self.leaves_its_gateway();
-                self.arrived.forget();
                 self.connect(paired.clone());
                 self.reply(id, Ok(json!({"gateway": paired.gateway_name})));
             }
@@ -1944,7 +1923,6 @@ impl Actor {
                 self.board.forgets();
                 self.lock.forget();
                 self.folded.forget();
-                self.arrived.forget();
                 self.tell_drafts();
                 let _ = std::fs::remove_file(paired_file(&self.home));
                 let _ = std::fs::remove_file(key_file(&self.home));
@@ -2738,7 +2716,7 @@ impl Actor {
             }
             Ask::OpenPage { thread, url } => {
                 self.open_link(&url);
-                self.is_opened(thread, &Key::Page(url));
+                self.sees(thread, &Key::Page(url));
                 self.reply(id, Ok(Value::Null));
             }
             Ask::Click(click) => self.clicks(id, click),
@@ -2779,11 +2757,6 @@ impl Actor {
                 screen: ScreenRef { by, id: its },
                 takes_video,
             } => {
-                let key = Key::Screen {
-                    by: by.clone(),
-                    id: its.clone(),
-                };
-                self.is_opened(thread, &key);
                 let eye = self.eye.clone();
                 let screen = FollowScreen {
                     thread,
@@ -2799,6 +2772,7 @@ impl Actor {
                 let redraws = move || ear(json!({"heard": "glass"}).to_string());
                 self.screens
                     .watch(&self.runtime, &live, watching, screen, eye, redraws);
+                self.sees_panel();
                 self.reply(id, Ok(Value::Null));
             }
             Ask::Unwatch { watching } => {
@@ -2951,7 +2925,7 @@ impl Actor {
             Wants::Thread(thread) => self.go(thread),
             Wants::Link(url) => {
                 self.open_link(&url);
-                self.is_opened(thread, &Key::Page(url));
+                self.sees(thread, &Key::Page(url));
             }
             Wants::Panel(Opens::Attachment, detail) => self.opens_shown(thread, &detail),
             Wants::Panel(Opens::Changes, detail) => {
@@ -3390,7 +3364,10 @@ mod tests {
     }
 
     fn trial() -> Trial {
-        let home = meh_testing::Folder::new();
+        trial_in(meh_testing::Folder::new())
+    }
+
+    fn trial_in(home: meh_testing::Folder) -> Trial {
         let (ear, heard) = channel();
         let ear = std::sync::Mutex::new(ear);
         let phone = Phone::start(
@@ -3440,6 +3417,15 @@ mod tests {
         let said = trial.hear("standing");
         assert_eq!(said["standing"], "unpaired");
         assert_eq!(said["gateway"], Value::Null);
+    }
+
+    #[test]
+    fn what_an_older_app_kept_of_whats_new_goes() {
+        let home = meh_testing::Folder::new();
+        let older = home.join("arrived.json");
+        std::fs::write(&older, "{}").expect("it's written");
+        let _trial = trial_in(home);
+        assert!(!older.exists());
     }
 
     #[test]
@@ -3553,7 +3539,6 @@ mod tests {
             fence: Arc::new(Mutex::new(Fence::raise())),
             lock: Lock::load(lock::file(&home)),
             folded: Folded::load(folded::file(&home)),
-            arrived: Arrived::load(arrived::file(&home)),
             told_new: None,
             large: None,
             told_lock: None,

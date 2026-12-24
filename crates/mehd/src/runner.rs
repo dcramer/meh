@@ -30,7 +30,7 @@ use crate::{
     worker::WorkerError,
 };
 use meh_link::{
-    api::{InTurn, Input, Open, Said, Takes},
+    api::{InTurn, Input, Open, Said, ScreenRef, Takes},
     habitat::WhyNot,
     pairing::Bytes,
     release::Version,
@@ -49,7 +49,7 @@ use std::{
     path::PathBuf,
     pin::Pin,
 };
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc, watch};
 
 #[derive(Clone, Debug, Default)]
 pub struct CallContext {
@@ -353,6 +353,12 @@ pub trait Runtime: Send + Sync {
 
     fn see_screens(&self, _thread: ThreadId, _after: u64) -> Reply<'_, Open> {
         Box::pin(async { Ok(Open::default()) })
+    }
+    fn all_screens(&self) -> BTreeMap<ThreadId, BTreeSet<ScreenRef>> {
+        BTreeMap::new()
+    }
+    fn screens_change(&self) -> Option<watch::Receiver<()>> {
+        None
     }
     fn has_screen(&self, _thread: ThreadId, _by: &str, _id: &str) -> bool {
         false

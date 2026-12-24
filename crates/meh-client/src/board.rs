@@ -20,6 +20,7 @@ use crate::{
     queue::{self, By, Queue, Waiting, Went, is_an_older_gateways},
     said::Said,
     settings::Wanted,
+    tabs::Key,
     tells::Answering,
     to_thread::ToThread,
 };
@@ -33,6 +34,8 @@ use meh_link::{
         threads::{AnswerQuestion, GetThread, ReadThread, ThreadsFound},
         todos,
         todos::PutOff,
+        views::BeingTried,
+        whats_new::SeeInPanel,
     },
     client::ClientError,
     place::shown_to_live_in,
@@ -580,6 +583,16 @@ impl Board {
         let upto = listed.summary.unread.unwrap_or(listed.summary.seq);
         self.tell(ReadThread { thread, upto });
         true
+    }
+
+    pub fn see(&mut self, thread: ThreadId, key: &Key, tried: Option<&BeingTried>) -> bool {
+        let listed = self.index.threads.get(&thread);
+        let new = listed.and_then(|its| key.new_in(its, tried));
+        let is_new = new.is_some();
+        if let Some(what) = new {
+            self.tell(SeeInPanel { thread, what });
+        }
+        is_new
     }
 
     pub fn try_again(&mut self, change: Change) {
@@ -1383,7 +1396,7 @@ pub(crate) mod tests {
     use base64::{Engine as _, prelude::BASE64_STANDARD};
     use meh_link::{
         api::{
-            HeldAnswer,
+            HeldAnswer, ScreenRef, There,
             threads::{DeleteThread, PinThread},
         },
         client::Paired,
@@ -1563,6 +1576,45 @@ pub(crate) mod tests {
         assert_eq!(board.index.threads[&thread].summary.unread, None);
         its_back(&mut board);
         assert!(board.read(thread), "it can go again");
+    }
+
+    #[tokio::test]
+    async fn whats_seen_while_its_offline_waits_and_nobody_hears_if_its_thread_went() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("a", |_| {});
+        let screen = ScreenRef {
+            by: "browser".into(),
+            id: "a".into(),
+        };
+        let has_open = There {
+            screens: vec![screen.clone()],
+            ..There::default()
+        };
+        let listed = bench.index.threads.remove(&thread).unwrap();
+        let listed = listed.with(has_open, false);
+        bench.index.threads.insert(thread, listed);
+        let (mut board, _happened) = board(bench);
+        its_back(&mut board);
+        board.is_cut_off();
+        let ScreenRef { by, id } = screen;
+        let key = Key::Screen { by, id };
+        let is_new = |board: &Board| {
+            let listed = &board.index.threads[&thread];
+            key.new_in(listed, None).is_some()
+        };
+        assert!(is_new(&board) && board.see(thread, &key, None));
+        assert!(!is_new(&board) && !board.see(thread, &key, None));
+        assert_eq!(board.queue.threads().count(), 1);
+        its_back(&mut board);
+        assert!(!is_new(&board), "it's still on its way");
+        assert_eq!(board.change_went(1, refused()), []);
+        assert!(!is_new(&board));
+        its_back(&mut board);
+        assert!(is_new(&board), "the gateway says so");
+        assert!(board.see(thread, &key, None));
+        board.hears(News::ThreadGone { thread });
+        assert_eq!(board.change_went(2, refused()), []);
+        assert!(!board.see(thread, &key, None));
     }
 
     #[tokio::test]

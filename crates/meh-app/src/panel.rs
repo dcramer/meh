@@ -291,6 +291,7 @@ impl Shell {
         self.follow_screens(window, cx);
         self.follow_panels(window, cx);
         self.follow_look(window, cx);
+        self.see_panel(window, cx);
     }
 
     fn follow_usage(&mut self, cx: &App) {
@@ -327,7 +328,8 @@ impl Shell {
         self.side.newest.are_drawn();
         self.side.panels.are_drawn();
         let look = look(cx);
-        let news = self.side.tabs.news().map(|tab| {
+        let mut newest = self.side.tabs.open.iter().rev();
+        let news = newest.find(|tab| self.has_news(&tab.key, cx)).map(|tab| {
             let key = tab.key.clone();
             ui::button("shown", tab.name.clone(), Weight::Quiet, cx)
                 .occlude()

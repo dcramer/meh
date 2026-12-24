@@ -85,11 +85,9 @@ impl Desk {
         };
         let looked = meh_telemetry::blocking(look).await;
         let looked = log_error("couldn't look for pushes", looked).unwrap_or_default();
-        self.set_folders(|folders| {
-            for (thread, pushed) in looked {
-                folders.entry(thread).or_default().pushed = pushed;
-            }
-        });
+        for (thread, pushed) in looked {
+            self.knows_there(thread, pushed, |there| &mut there.pushed);
+        }
     }
 
     pub async fn hears_of_a_push(self, thread: ThreadId) {
@@ -179,10 +177,9 @@ mod tests {
             .archive(thread, Archived::ByHand)
             .await
             .unwrap();
-        desk.set_folders(|all| {
-            let commit = "a".repeat(40);
-            all.entry(thread).or_default().pushed = Some(Pushed { commit, turn: 1 });
-        });
+        let commit = "a".repeat(40);
+        let pushed = Some(Pushed { commit, turn: 1 });
+        desk.knows_there(thread, pushed, |there| &mut there.pushed);
         desk.look_everywhere_for_pushes().await;
         assert_eq!(desk.folder_of(thread).pushed, None);
     }

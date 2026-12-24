@@ -113,7 +113,7 @@ impl Shell {
         let mark = if glance.is_some_and(|glance| glance.failed && pr.is_none()) {
             Some(look.failed)
         } else {
-            tab.news.then_some(look.news)
+            self.has_news(&tab.key, cx).then_some(look.news)
         };
         let mark = mark.map(|colour| {
             ui::dot(colour)
@@ -152,7 +152,7 @@ impl Shell {
                 .child(ui::icon("x").size(px(12.)).text_color(ink))
                 .on_click(cx.listener(move |shell, _, window, cx| {
                     cx.stop_propagation();
-                    shell.shut_tab(&key, window, cx);
+                    shell.close_tab(&key, window, cx);
                 }));
             let shut = if has_words {
                 shut.right(px(4.))
@@ -205,7 +205,7 @@ impl Shell {
             .on_click(cx.listener(move |shell, _, window, cx| shell.pick_tab(&picked, window, cx)))
             .on_mouse_down(
                 MouseButton::Middle,
-                cx.listener(move |shell, _, window, cx| shell.shut_tab(&shuts, window, cx)),
+                cx.listener(move |shell, _, window, cx| shell.close_tab(&shuts, window, cx)),
             )
             .into_any_element()
     }

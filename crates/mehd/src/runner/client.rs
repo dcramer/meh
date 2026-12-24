@@ -23,7 +23,7 @@ use crate::{
 };
 use axum::body::Bytes as Raw;
 use meh_link::{
-    api::{InTurn, Input, OnScreen, Open, Said, Takes},
+    api::{InTurn, Input, OnScreen, Open, Said, ScreenRef, Takes},
     pairing::Bytes,
     release::Version,
 };
@@ -124,6 +124,10 @@ impl ScreensNews {
         let next = self.last.fetch_add(1, Ordering::Relaxed) + 1;
         self.at.lock().unwrap().insert(thread, next);
         self.said.send_replace(());
+    }
+
+    pub fn change(&self) -> watch::Receiver<()> {
+        self.said.subscribe()
     }
 
     pub async fn after(&self, thread: ThreadId, after: u64) -> u64 {
@@ -2077,6 +2081,19 @@ impl Runtime for Arc<Runners> {
             let all = self.screens_of(thread);
             Ok(Open { at, all })
         })
+    }
+
+    fn all_screens(&self) -> BTreeMap<ThreadId, BTreeSet<ScreenRef>> {
+        let state = self.state.lock().unwrap();
+        let all = state.screens.iter().map(|(thread, cache)| {
+            let open = cache.by_runner.values().flat_map(|open| &open.all);
+            (*thread, open.map(OnScreen::which).collect())
+        });
+        all.collect()
+    }
+
+    fn screens_change(&self) -> Option<watch::Receiver<()>> {
+        Some(self.screens_news.change())
     }
 
     fn has_screen(&self, thread: ThreadId, by: &str, id: &str) -> bool {

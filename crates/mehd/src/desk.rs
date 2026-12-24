@@ -415,6 +415,8 @@ impl Desk {
         };
         let desk = Self(Arc::new(inner));
         desk.knows_every_branch();
+        desk.knows_whats_newest();
+        desk.knows_every_screen();
         desk.takes_up_sign_ins();
         Ok(desk)
     }

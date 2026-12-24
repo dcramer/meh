@@ -359,6 +359,7 @@ async fn while_the_device_is_away_only_the_tabs_of_whats_removed_go() {
         tabs: tabs.to_vec(),
         tried: Some(BeingTried {
             extension: "own:tried".into(),
+            since: 1,
             is: None,
             program: None,
             problem: None,

@@ -12,7 +12,7 @@ use crate::{
     ports::takes_connections,
 };
 use meh_link::{
-    api::{InTurn, Input, OnScreen, Open, Said, Takes},
+    api::{InTurn, Input, OnScreen, Open, Said, ScreenRef, Takes},
     habitat::WhyNot,
     pairing::Bytes,
     release::Version,
@@ -25,7 +25,7 @@ use std::{
     sync::{Arc, Mutex, Weak},
 };
 use tokio::{
-    sync::{broadcast, mpsc},
+    sync::{broadcast, mpsc, watch},
     task::JoinSet,
 };
 
@@ -624,6 +624,26 @@ impl Runtime for Arc<Everywhere> {
             let all = self.screens_of(thread)?;
             Ok(Open { at, all })
         })
+    }
+
+    fn all_screens(&self) -> BTreeMap<ThreadId, BTreeSet<ScreenRef>> {
+        let mut all = self.on_host.runtime().all_screens();
+        all.retain(|thread, _| self.runners_of(*thread).is_ok());
+        for (thread, its) in self.in_rooms() {
+            let now = self.runners_of(thread);
+            if !now.is_ok_and(|now| Arc::ptr_eq(&now, &its)) {
+                continue;
+            }
+            let open = its.runtime().all_screens().remove(&thread);
+            let mut open = open.unwrap_or_default();
+            open.retain(|screen| serves_from_a_room(&its, &self.on_host, thread, &screen.by));
+            all.entry(thread).or_default().extend(open);
+        }
+        all
+    }
+
+    fn screens_change(&self) -> Option<watch::Receiver<()>> {
+        Some(self.on_host.screens_news().change())
     }
 
     fn has_screen(&self, thread: ThreadId, by: &str, id: &str) -> bool {

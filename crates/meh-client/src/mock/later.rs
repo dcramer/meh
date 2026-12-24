@@ -143,6 +143,9 @@ fn index_with_everything() -> Index {
         "way_in": {"type": "nothing"}, "can": [{"type": "sign_in"}], "leads_to": {"type": "host", "is": "x.dev"},
     });
     let device = json!({"since_ms": 1, "why": "copied_key"});
+    let screen = json!({"by": "browser", "id": "preview"});
+    let thing =
+        json!({"at": "3.0", "at_ms": 1, "kind": "page", "title": "Docs", "url": "https://x.dev"});
     let mut all = serde_json::to_value(&index).unwrap();
     let agent = serde_json::to_value(Harness::IN_MEH[0]).unwrap();
     let agent = agent.as_str().unwrap();
@@ -159,7 +162,9 @@ fn index_with_everything() -> Index {
                     "held": {"by": "limit", "most": 1, "ahead": 2}, "is_stale": true,
                     "left": [{"id": "1", "name": "Vite"}],
                     "branch": "meh/It", "pushed": {"commit": "A1", "turn": 1},
+                    "screens": [screen],
                 },
+                "whats_new": {"upto": 3, "things": [thing], "screens": [screen], "tried": 1},
                 "status": {"is": "needs_you", "does": "asks"},
             }},
             "workers": {&worker: {
@@ -303,7 +308,7 @@ fn index_with_everything() -> Index {
         }
     );
     let there = &threads[&thread.parse::<ThreadId>().unwrap()].there;
-    are_full!(there, There { is_stale, left, branch, pushed; but held });
+    are_full!(there, There { is_stale, left, branch, pushed, screens; but held, newest });
     read
 }
 

@@ -9,13 +9,33 @@ use crate::{
     store::Store,
     worker::Worker,
 };
+use meh_link::api::ScreenRef;
 use meh_proto::{
     id::{DeviceId, ProfileId, ThreadId},
     profile::Harness,
 };
-use std::{path::Path, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    sync::{Arc, Mutex},
+};
+use tokio::sync::watch;
 
-struct NoAgents;
+#[derive(Default)]
+pub struct NoAgents {
+    open: Mutex<BTreeMap<ThreadId, BTreeSet<ScreenRef>>>,
+    said: watch::Sender<()>,
+}
+
+impl NoAgents {
+    pub fn has_open(&self, thread: ThreadId, all: impl IntoIterator<Item = ScreenRef>) {
+        self.open
+            .lock()
+            .unwrap()
+            .insert(thread, all.into_iter().collect());
+        self.said.send_replace(());
+    }
+}
 
 impl Catalog for NoAgents {
     fn prepare(&self, _: Launch) -> Reply<'_, Prepared, NotStarted> {
@@ -47,34 +67,41 @@ impl Runtime for NoAgents {
     fn uses(&self) -> Reply<'_, Uses> {
         Box::pin(async { Ok(Uses::default()) })
     }
+
+    fn all_screens(&self) -> BTreeMap<ThreadId, BTreeSet<ScreenRef>> {
+        self.open.lock().unwrap().clone()
+    }
+
+    fn screens_change(&self) -> Option<watch::Receiver<()>> {
+        Some(self.said.subscribe())
+    }
 }
 
 pub fn worker() -> Worker {
-    let none = Arc::new(NoAgents);
+    let none = Arc::new(NoAgents::default());
     Worker::start(Store::in_memory().unwrap(), none.clone(), none).unwrap()
 }
 
 pub fn desk(folder: &Path) -> Desk {
-    desk_with(folder, Arc::new(NoAgents))
+    desk_with(folder, Arc::new(NoAgents::default()))
 }
 
 pub fn desk_with(folder: &Path, catalog: Arc<dyn Catalog>) -> Desk {
+    desk_on(folder, catalog, Arc::new(NoAgents::default()))
+}
+
+pub fn desk_on(folder: &Path, catalog: Arc<dyn Catalog>, runtime: Arc<NoAgents>) -> Desk {
     let (home, user) = (Home(folder.join("home")), folder.join("user"));
     std::fs::create_dir_all(&user).unwrap();
-    Desk::new(
-        DeviceId::made_at(1),
-        home,
-        user,
-        worker(),
-        catalog,
-        Arc::new(NoAgents),
-    )
-    .unwrap()
+    Desk::new(DeviceId::made_at(1), home, user, worker(), catalog, runtime).unwrap()
 }
 
 pub fn after_a_restart(before: &Desk) -> Desk {
-    let none = Arc::new(NoAgents);
+    after_a_restart_on(before, Arc::new(NoAgents::default()))
+}
+
+pub fn after_a_restart_on(before: &Desk, runtime: Arc<NoAgents>) -> Desk {
     let (home, worker) = (before.home().clone(), before.worker().clone());
     let user = home.0.with_file_name("user");
-    Desk::new(before.own(), home, user, worker, none.clone(), none).unwrap()
+    Desk::new(before.own(), home, user, worker, runtime.clone(), runtime).unwrap()
 }

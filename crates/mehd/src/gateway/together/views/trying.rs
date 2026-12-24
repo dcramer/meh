@@ -302,6 +302,7 @@ pub async fn rehearse(gateway: &Gateway, caller: &Caller, its: &Found) -> Result
             .and_then(Kept::icon_of_screens)
             .unwrap_or_default(),
         extension,
+        since: its.trial.since,
         is: kept,
         program: it.and_then(|it| it.program).map(|its| its.words()),
         problem: drew.as_ref().err().cloned(),

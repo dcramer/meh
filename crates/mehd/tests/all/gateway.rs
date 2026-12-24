@@ -1935,7 +1935,7 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     tools.connect(here.clone());
     let use_tool = |name: &'static str, arguments: Value| {
         let tools = tools.clone();
-        async move { soon(tools.run(parent, name, arguments)).await }
+        Box::pin(async move { soon(tools.run(parent, name, arguments)).await })
     };
     let one = async || {
         let listed = use_tool("device_list", json!({"tag": "Big"})).await;

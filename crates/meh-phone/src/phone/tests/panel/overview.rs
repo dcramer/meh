@@ -1,8 +1,8 @@
 use super::*;
-use meh_link::api::threads::ThingPage;
+use meh_link::api::{There, threads::ThingPage};
 use meh_proto::{
     content::{Data, Looks},
-    event::Event,
+    event::{Event, EventKind},
     thing::Thing,
     ui::Glance,
 };
@@ -83,7 +83,25 @@ impl Shown {
         self.ask(list);
     }
 
+    fn is_told(&mut self, change: impl FnOnce(&mut There)) {
+        let index = &self.bench.actor.board.index;
+        let listed = index.threads[&self.thread].clone();
+        let mut there = listed.there.clone();
+        change(&mut there);
+        let listed = Box::new(listed.with(there, false));
+        let thread = self.thread;
+        let news = News::Thread { thread, listed };
+        self.bench.actor.told(Told::News(news));
+        self.draws();
+    }
+
+    fn shows(&mut self, events: &[Event]) {
+        let newest = page_of(events).items;
+        self.is_told(|there| there.newest = newest);
+    }
+
     fn on_screen(&mut self, all: &[OnScreen]) {
+        self.is_told(|there| there.screens = all.iter().map(OnScreen::which).collect());
         self.bench.actor.has_open(self.thread, all.to_vec());
         self.draws();
     }
@@ -107,6 +125,7 @@ impl Shown {
     }
 
     fn is_shown_in_the_conversation(&mut self, event: Event) {
+        self.shows(std::slice::from_ref(&event));
         let thread = self.thread;
         let index = &self.bench.actor.board.index;
         let mut summary = index.threads[&thread].summary.clone();
@@ -117,7 +136,6 @@ impl Shown {
         self.bench.actor.copies.keep(thread, copy);
         let actor = &mut self.bench.actor;
         actor.page.open(&actor.board, thread, None);
-        self.draws();
     }
 }
 
@@ -266,11 +284,6 @@ fn a_thread_that_went_empties_no_list() {
     let gone = News::ThreadGone { thread };
     its.bench.actor.told(Told::News(gone));
     its.hears_no_more("overview");
-    assert_eq!(
-        its.bench.actor.arrived.looked(thread),
-        None,
-        "nor is it kept"
-    );
 }
 
 #[test]
@@ -481,23 +494,67 @@ fn what_you_open_from_the_conversation_is_a_page_of_the_panel_and_no_news() {
 }
 
 #[test]
-fn whats_opened_before_anything_was_drawn_is_no_news_either() {
+fn a_screen_is_no_news_while_you_look_at_it() {
     let mut its = listing();
-    let thread = its.thread;
-    its.bench.actor.arrived = crate::arrived::Arrived::default();
-    its.bench.actor.has_open(thread, vec![screen("Sign in")]);
-    let actor = &mut its.bench.actor;
-    let key = Key::Screen {
-        by: "browser".into(),
-        id: "Sign in".into(),
+    let watch = json!({
+        "ask": "watch", "watching": 7, "thread": its.thread,
+        "screen": {"by": "browser", "id": "Sign in"}, "takes_video": false,
+    });
+    its.ask(watch.clone());
+    its.on_screen(&[screen("Sign in")]);
+    let new = |its: &Shown| {
+        let listed = &its.bench.actor.board.index.threads[&its.thread];
+        let new = listed.whats_new.as_ref().expect("it's told");
+        let all = new.screens().iter().map(|its| its.id.clone());
+        all.collect::<Vec<_>>()
     };
-    actor.screens.follow(Some(thread).zip(actor.board.live()));
-    actor.has_open(thread, vec![screen("Sign in"), screen("Docs")]);
-    actor.is_opened(thread, &key);
-    its.draws();
-    let names = its.bench.actor.arrived.new_in(thread).iter();
-    let names: Vec<_> = names.map(|tab| tab.name.as_str()).collect();
-    assert_eq!(names, ["Docs"]);
+    assert_eq!(new(&its), [""; 0], "it came while you looked");
+    its.ask(json!({"ask": "in_back"}));
+    its.on_screen(&[]);
+    its.on_screen(&[screen("Sign in"), screen("Docs")]);
+    assert_eq!(new(&its), ["Sign in", "Docs"]);
+    its.ask(json!({"ask": "in_front"}));
+    its.ask(watch);
+    assert_eq!(new(&its), ["Docs"]);
+}
+
+#[test]
+fn the_dot_is_there_before_the_panel_loads_and_not_for_what_a_phone_cant_open() {
+    let mut its = listing();
+    its.news(false);
+    its.shows(&[link_at(2, "http://localhost:5173/")]);
+    let index = &its.bench.actor.board.index;
+    let mut listed = Box::new(index.threads[&its.thread].clone());
+    let kind = EventKind::Trying {
+        folder: Some("own".to_owned()),
+        agreed: None,
+    };
+    listed.happens(vec![kind], 1);
+    assert!(listed.new_trial().is_some());
+    let thread = its.thread;
+    let news = News::Thread { thread, listed };
+    its.bench.actor.told(Told::News(news));
+    its.hears_no_more("something_new");
+    its.shows(&[drawn_at(3)]);
+    its.news(true);
+    for name in [PANELS, THINGS, SCREENS, EVENTS] {
+        assert_eq!(its.asked(name), [] as [Value; 0], "{name}");
+    }
+
+    for (url, is_local) in [
+        ("https://localhost:5173/", true),
+        ("http://LOCALHOST:5173/", true),
+        ("HTTP://localhost", true),
+        ("https://127.0.0.1/", true),
+        ("http://0.0.0.0:80/", true),
+        ("https://[::1]:8443/a", true),
+        ("https://localhost.evil.dev/", false),
+        ("https://acme.dev/?to=localhost", false),
+        ("localhost", false),
+    ] {
+        let page = &page_of(&[link_at(1, url)]).items[0];
+        assert_eq!(is_only_for_a_computer(page), is_local, "{url}");
+    }
 }
 
 #[test]
@@ -655,7 +712,10 @@ fn a_gateway_that_shut_this_phone_out_leaves_nothing_of_whats_new() {
         its.is_shown_in_the_conversation(drawn_at(2));
         its.news(true);
         its.bench.actor.told(shuts_out);
-        assert!(its.bench.actor.arrived.new_in(its.thread).is_empty());
         assert_eq!(its.bench.actor.told_new, None);
+        its.heard.clear();
+        its.draws();
+        let on = |said: &Value| said["heard"] == "something_new" && said["on"] == true;
+        assert!(!its.heard.iter().any(on), "{:?}", its.heard);
     }
 }

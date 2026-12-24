@@ -15,13 +15,13 @@ use meh_client::{
     files::Linked,
     overview::icon_or_puzzle,
     query::Fresh,
-    said::{BlockRef, ScreenRef},
+    said::BlockRef,
     tabs::{Key, Tab, Tabs, local_port, read_url},
     views::{needs_a_newer_gateway, place},
 };
 use meh_link::{
     api::{
-        Index, OnScreen,
+        Index, OnScreen, ScreenRef,
         views::{Inside, Panels},
     },
     habitat::HabitatKind,
@@ -223,7 +223,6 @@ impl Shell {
 
     pub(super) fn show_side(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.keep(cx, |kept| kept.panel_open = true);
-        self.side.tabs.seen();
         self.keep_tabs(cx);
         self.follow_usage(cx);
         self.follow_panels(window, cx);
@@ -241,7 +240,37 @@ impl Shell {
             self.start_terminal(window, cx);
         }
         self.follow_look(window, cx);
+        self.see_panel(window, cx);
         cx.notify();
+    }
+
+    pub(super) fn has_news(&self, key: &Key, cx: &App) -> bool {
+        let threads = &self.hub.read(cx).index.threads;
+        let listed = self.side.thread.and_then(|thread| threads.get(&thread));
+        listed.is_some_and(|listed| key.new_in(listed, self.tried(cx)).is_some())
+    }
+
+    fn see_tab(&self, key: &Key, cx: &mut Context<Self>) {
+        if let Some(thread) = self.side.thread {
+            let tried = self.tried(cx).cloned();
+            self.hub
+                .update(cx, |hub, cx| hub.see(thread, key, tried.as_ref(), cx));
+        }
+    }
+
+    pub fn see_panel(&self, window: &Window, cx: &mut Context<Self>) {
+        let is_on_screen = self.is_side_open() && self.thread_on_screen() == self.side.thread;
+        if let Some(at) = &self.side.tabs.at
+            && is_on_screen
+            && window.is_window_active()
+        {
+            self.see_tab(at, cx);
+        }
+    }
+
+    pub(super) fn close_tab(&mut self, key: &Key, window: &mut Window, cx: &mut Context<Self>) {
+        self.see_tab(key, cx);
+        self.shut_tab(key, window, cx);
     }
 
     pub(super) fn fill_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {

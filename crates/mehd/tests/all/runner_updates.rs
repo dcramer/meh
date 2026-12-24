@@ -3038,10 +3038,15 @@ async fn who_watches_a_screen_slowly_skips_ahead_and_holds_nobody_up() {
     let films = async |picture: &str, is_whole: bool| {
         calls("film", json!({"frames": [[picture, is_whole]]})).await;
     };
+    let mut changing = runtime.screens_change().unwrap();
     calls("show", json!({"picture": "a", "title": "a", "video": true})).await;
     calls("show", json!({"id": "later", "picture": "c", "title": "c"})).await;
     let is_there = async || runtime.has_screen(thread, "toy", "later");
     meh_testing::until(is_there, |is_there| *is_there).await;
+    meh_testing::soon(changing.changed()).await.unwrap();
+    let open = runtime.all_screens().remove(&thread).unwrap();
+    let ids: Vec<_> = open.iter().map(|its| its.id.as_str()).collect();
+    assert_eq!(ids, ["a", "later"]);
     let changes = async {
         calls("heard", json!({"what": "watch"})).await;
         calls("show", json!({"picture": "b", "title": "a", "video": true})).await;

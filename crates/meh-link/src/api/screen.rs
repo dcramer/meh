@@ -32,6 +32,22 @@ pub struct OnScreen {
     pub takes_turns: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+pub struct ScreenRef {
+    pub by: String,
+    pub id: String,
+}
+
+impl OnScreen {
+    pub fn which(&self) -> ScreenRef {
+        ScreenRef {
+            by: self.by.clone(),
+            id: self.id.clone(),
+        }
+    }
+}
+
 pub const ICON_OF_SCREENS: &str = "app-window";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]

@@ -42,8 +42,8 @@ pub use held::{
     next_to_pause, remove, seen_by_now, send_paused, was_refused, with_held,
 };
 pub use listing::{
-    Left, Listing, Said, device_is, folders_are, folders_on, forget, is_listed, is_read, join,
-    left, owed_reads, owes_no_read, threads_of, whats_new, when_device_is, who_took_over,
+    Left, Listing, Said, device_is, folders_are, folders_on, forget, is_listed, is_read, is_seen,
+    join, left, owed_reads, owes_no_read, threads_of, whats_new, when_device_is, who_took_over,
     with_news_of_their_pull_request,
 };
 pub use owed::{has_no_such_thread, hears_it, runs, tells_each, wakes};

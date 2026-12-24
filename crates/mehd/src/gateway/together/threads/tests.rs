@@ -10,6 +10,7 @@ mod starting_later;
 mod turned_off;
 mod waited_for;
 mod waiting;
+mod whats_new;
 
 use super::{
     Sent, begin_edit, delete_thread, edit_message, leave_edit, mark_unread, read_thread,

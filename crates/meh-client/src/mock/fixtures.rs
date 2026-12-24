@@ -1,11 +1,12 @@
-use super::keys;
+use super::{keys, screen};
 use crate::{
     crowd::{self, Crowd},
     now_ms,
+    things::in_events,
 };
 use meh_link::{
     api::{
-        ConnectorSignIn, GitHub, Index, Listed, Notification, States, WorkerInfo,
+        ConnectorSignIn, GitHub, Index, Listed, Notification, OnScreen, States, WorkerInfo,
         activity::{Activity, Amounts, Details, GetActivity, MOST_ROWS, Part},
         agents::{AgentFailure, AgentVersion, AgentsThere, ModelsOf, Offered},
         flags::{Evidence, Flag, FlagEntry, Icon},
@@ -13,6 +14,7 @@ use meh_link::{
         notifications::{FinishedUpdate, Happened, Updated},
         projects::ProjectsThere,
         sign_ins::SignInTo,
+        threads::{NEWEST, There},
         todos::{Todo, What},
         updates::{Of, Stage, Underway, UpdateState, Updating},
         usage::{UsageKept, Used},
@@ -35,6 +37,7 @@ use meh_proto::{
     pr::{PrCard, PrId, Size as PrSize},
     profile::{Account, Harness, Model},
     quota::Reading,
+    thing::Thing,
     thread::Summary,
 };
 use std::{
@@ -141,7 +144,28 @@ impl ThreadLog {
     }
 
     pub fn listed(&self) -> Listed {
-        Listed::new(self.worker, self.project, self.summary.clone())
+        let mut listed = Listed::new(self.worker, self.project, self.summary.clone());
+        listed.whats_new = None;
+        let mut listed = listed.with(self.there(), false);
+        listed.has_nothing_new_yet();
+        listed
+    }
+
+    pub fn listed_after(&self, before: Listed) -> Listed {
+        let mut listed = Listed::new(self.worker, self.project, self.summary.clone());
+        (listed.there, listed.whats_new) = (before.there, before.whats_new);
+        listed.with(self.there(), false)
+    }
+
+    fn there(&self) -> There {
+        let shown = in_events(&self.events).into_iter();
+        let newest = shown.filter(Thing::is_opened_for_you).take(NEWEST);
+        let screens = screen::open(self).all;
+        There {
+            newest: newest.collect(),
+            screens: screens.iter().map(OnScreen::which).collect(),
+            ..There::default()
+        }
     }
 }
 

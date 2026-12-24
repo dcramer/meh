@@ -1,7 +1,7 @@
 use crate::{queue::Lane, settings::Wanted, to_thread::ToThread};
 use meh_link::{
     api::{
-        Index, Listed, States, SuggestionAct, There, family,
+        Index, Listed, States, SuggestionAct, family,
         members::Question,
         notifications::{ClearNotifications, Notifications, ReadNotifications, SeeNotifications},
         read_with,
@@ -70,7 +70,8 @@ impl Change {
     pub fn is_quiet(&self) -> bool {
         matches!(
             self,
-            Self::Thread(ToThread::ReadThread(_)) | Self::SeeNotifications(_)
+            Self::Thread(ToThread::ReadThread(_) | ToThread::SeeInPanel(_))
+                | Self::SeeNotifications(_)
         )
     }
 
@@ -294,7 +295,10 @@ impl Real {
                 }
                 is_there
             }
-            ToThread::KeepThread(_) => self.changes(index, thread, |there| there.is_stale = false),
+            ToThread::KeepThread(_) => {
+                self.changes(index, thread, |its| its.there.is_stale = false)
+            }
+            ToThread::SeeInPanel(asked) => self.changes(index, thread, |its| its.sees(&asked.what)),
             ToThread::ReadThread(asked) => self.read(index, thread, asked.upto, at_ms),
             ToThread::ArchiveThread(_) => {
                 let mut changed = self.happens(index, thread, at_ms, |listed| {
@@ -328,13 +332,13 @@ impl Real {
         &mut self,
         index: &mut Index,
         thread: ThreadId,
-        change: impl FnOnce(&mut There),
+        change: impl FnOnce(&mut Listed),
     ) -> bool {
         let Some(listed) = index.threads.get_mut(&thread) else {
             return false;
         };
         let was = listed.clone();
-        change(&mut listed.there);
+        change(listed);
         let has_changed = *listed != was;
         if has_changed {
             self.threads.entry(thread).or_insert(Some(was));
@@ -487,6 +491,7 @@ fn means(told: &ToThread, summary: &Summary) -> Option<EventKind> {
         | ToThread::ReadThread(_)
         | ToThread::RestoreThread(_)
         | ToThread::KeepThread(_)
+        | ToThread::SeeInPanel(_)
         | ToThread::DeleteThread(_)
         | ToThread::EditMessage(_)
         | ToThread::RemoveMessage(_)
@@ -531,6 +536,7 @@ impl Change {
             ToThread::PinThread(PinThread { pinned: true, .. }) => format!("pin {it}"),
             ToThread::PinThread(PinThread { pinned: false, .. }) => format!("unpin {it}"),
             ToThread::ReadThread(_) => format!("mark {it} as read"),
+            ToThread::SeeInPanel(_) => "mark that as seen".into(),
             ToThread::MarkUnread(_) => format!("mark {it} as unread"),
             ToThread::ChooseModel(_) => format!("change the model of {it}"),
             ToThread::KeepThread(_) => format!("keep {it}"),

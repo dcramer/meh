@@ -91,9 +91,12 @@ impl Screens {
         self.failed = Some(sentence(&error.to_string()));
     }
 
+    pub fn all_watched(&self) -> impl Iterator<Item = &Which> {
+        self.watched.values().map(|its| &its.which)
+    }
+
     pub fn watched(&self, thread: ThreadId) -> impl Iterator<Item = &Which> {
-        let all = self.watched.values().map(|its| &its.which);
-        all.filter(move |(of, ..)| *of == thread)
+        self.all_watched().filter(move |(of, ..)| *of == thread)
     }
 
     pub async fn news(&mut self) -> (ThreadId, Heard) {

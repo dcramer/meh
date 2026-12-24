@@ -378,6 +378,7 @@ impl Shell {
                 }
                 shell.see_if_its_front(window, cx);
                 shell.read_open(window, cx);
+                shell.see_panel(window, cx);
             }),
             cx.observe_window_appearance(window, |shell, _, cx| {
                 crate::look::apply(shell.hub.read(cx).theme(), cx);
@@ -710,7 +711,7 @@ impl Shell {
         }
     }
 
-    fn thread_on_screen(&self) -> Option<ThreadId> {
+    pub fn thread_on_screen(&self) -> Option<ThreadId> {
         let is_hidden = self.shows_trouble || self.is_covered();
         self.at.thread().filter(|_| !is_hidden)
     }

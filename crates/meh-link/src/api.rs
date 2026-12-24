@@ -40,6 +40,7 @@ pub mod tools;
 pub mod updates;
 pub mod usage;
 pub mod views;
+pub mod whats_new;
 pub mod work;
 
 pub use agents::{AgentFailure, AgentVersion, AgentsThere, NextAgent, OwnSignIn};
@@ -57,12 +58,13 @@ pub use projects::ProjectsThere;
 pub use scope::Scope;
 pub use screen::{
     AgentIsAt, Area, Button, Choice, Frame, Held, ICON_OF_SCREENS, InTurn, Input, MouseButton,
-    MouseIs, OnScreen, Open, Picture, Pointed, Said, Shows, Takes,
+    MouseIs, OnScreen, Open, Picture, Pointed, Said, ScreenRef, Shows, Takes,
 };
 pub use skill_sources::OffSkill;
 pub use states::States;
 pub use threads::{HeldAnswer, HeldMessage, Left, Line, NotSent, Pushed, There, ThreadsThere};
 pub use updates::{AskedUpdate, NewVersion, UpdateThere};
+pub use whats_new::{InPanel, WhatsNew};
 
 use crate::{
     answer::{Answer, sent},
@@ -330,6 +332,8 @@ pub struct Listed {
     pub there: There,
     #[serde(default, skip_serializing_if = "Status::is_plain")]
     pub status: Status,
+    #[serde(default)]
+    pub whats_new: Option<WhatsNew>,
 }
 
 impl Listed {
@@ -340,6 +344,7 @@ impl Listed {
             summary: summary.in_short(),
             there: There::default(),
             status: Status::default(),
+            whats_new: Some(WhatsNew::default()),
         }
         .with(There::default(), false)
     }
@@ -352,7 +357,7 @@ impl Listed {
     }
 
     pub fn with(mut self, there: There, is_away: bool) -> Self {
-        self.there = there.in_short();
+        self.hears(there);
         self.says_how_it_is(is_away);
         self
     }

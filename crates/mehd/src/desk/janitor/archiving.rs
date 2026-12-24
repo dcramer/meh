@@ -1,8 +1,4 @@
-use crate::{
-    desk::{Desk, folders},
-    now_ms,
-    worker::WorkerError,
-};
+use crate::{desk::Desk, now_ms, worker::WorkerError};
 use meh_link::{
     answer::Failure,
     api::{Threads, family, root},
@@ -164,17 +160,13 @@ impl Desk {
                 found.insert(thread, true);
             }
         }
-        self.set_folders(|all| folders::are_only(all, found, |there| &mut there.is_stale));
+        self.knows_all_there(found, |there| &mut there.is_stale);
         Ok(())
     }
 
     pub fn keep(&self, thread: ThreadId) -> Result<(), WorkerError> {
         self.worker().keep(thread, now_ms())?;
-        self.set_folders(|folders| {
-            if let Some(its) = folders.get_mut(&thread) {
-                its.is_stale = false;
-            }
-        });
+        self.knows_there(thread, false, |there| &mut there.is_stale);
         Ok(())
     }
 

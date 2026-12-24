@@ -167,6 +167,8 @@ pub struct Panels {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BeingTried {
     pub extension: String,
+    #[serde(default)]
+    pub since: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub is: Option<Kept>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

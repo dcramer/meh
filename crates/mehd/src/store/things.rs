@@ -1,11 +1,14 @@
 use super::{Failure, Reads, Result, StoreError, exists};
-use meh_link::api::threads::ThingPage;
+use meh_link::api::threads::{NEWEST, ThingPage};
 use meh_proto::{
     event::Event,
     id::ThreadId,
     thing::{At, Kind, Thing, Used},
 };
 use rusqlite::{Connection, Row, ToSql, Transaction, params};
+use std::collections::BTreeMap;
+
+const LONGEST_ADDRESS: i64 = 4096;
 
 pub const TABLE: &str = "CREATE TABLE things (
          thread TEXT NOT NULL REFERENCES threads (id) ON DELETE CASCADE,
@@ -25,6 +28,15 @@ pub const TABLE: &str = "CREATE TABLE things (
      CREATE INDEX things_by_screen ON things (thread, used_by) WHERE used_by IS NOT NULL;";
 
 const ITS: &str = "SELECT seq, place, at_ms, kind, title, url, used_by, used_id, about FROM things";
+
+const NEWEST_SHOWN: &str =
+    "SELECT things.seq, things.place, at_ms, kind, title, url, used_by, used_id, about, threads.id
+     FROM threads CROSS JOIN things ON things.thread = threads.id
+     WHERE archived_at_ms IS NULL AND (things.seq, things.place) IN (
+         SELECT seq, place FROM things
+         WHERE thread = threads.id AND used_by IS NULL AND kind IN ('page', 'drawing')
+         AND (url IS NULL OR length(url) <= ?1)
+         ORDER BY seq DESC, place DESC LIMIT ?2)";
 
 pub fn note(db: &Connection, thread: ThreadId, event: &Event) -> Result<()> {
     for thing in Thing::all_in(event) {
@@ -130,6 +142,27 @@ pub fn list_whats_there(tx: &Transaction) -> std::result::Result<(), Failure> {
 }
 
 impl Reads<'_> {
+    pub fn newest_shown(&self, thread: ThreadId) -> Result<Vec<Thing>> {
+        let its = format!("{NEWEST_SHOWN} AND threads.id = ?3 ORDER BY seq DESC, place DESC");
+        let limits: [&dyn ToSql; 3] = [&LONGEST_ADDRESS, &(NEWEST as i64), &thread.to_string()];
+        let mut query = self.db.prepare_cached(&its)?;
+        let its = query.query_map(&limits[..], read)?;
+        Ok(its.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn newest_shown_in_each(&self) -> Result<BTreeMap<ThreadId, Vec<Thing>>> {
+        let its = format!("{NEWEST_SHOWN} ORDER BY seq DESC, place DESC");
+        let mut query = self.db.prepare_cached(&its)?;
+        let mut rows = query.query([LONGEST_ADDRESS, NEWEST as i64])?;
+        let mut all = BTreeMap::<_, Vec<_>>::new();
+        while let Some(row) = rows.next()? {
+            let thread = row.get::<_, String>(9)?.parse();
+            let thread = thread.map_err(|_| StoreError::NoThread)?;
+            all.entry(thread).or_default().push(read(row)?);
+        }
+        Ok(all)
+    }
+
     pub fn things(
         &self,
         thread: ThreadId,
@@ -225,6 +258,41 @@ mod tests {
         );
         let gone = store.reads().things(ThreadId::made_at(9), "", None, 2);
         assert!(matches!(gone, Err(StoreError::NoThread)));
+    }
+
+    #[test]
+    fn whats_newest_is_a_few_pages_and_drawings_of_a_thread_thats_open() {
+        let mut store = Store::in_memory().unwrap();
+        let (thread, _) = with_thread(&mut store);
+        let page = |url: String| Block::ResourceLink {
+            uri: url,
+            name: String::new(),
+            mime: None,
+            bytes: None,
+        };
+        let shows = |content| EventKind::Shown {
+            content,
+            by: "show".into(),
+        };
+        let all = (1..=7).map(|at| page(format!("https://acme.dev/{at}")));
+        store.append(thread, 1, shows(all.collect())).unwrap();
+        store.append(thread, 2, pictures(&["a", "b"])).unwrap();
+        let long = page(format!(
+            "https://acme.dev/{}",
+            "a".repeat(LONGEST_ADDRESS as usize)
+        ));
+        store.append(thread, 3, shows(vec![long])).unwrap();
+        let newest = store.reads().newest_shown(thread).unwrap();
+        let urls: Vec<_> = newest.iter().filter_map(|its| its.url.as_deref()).collect();
+        let last = [7, 6, 5, 4, 3].map(|at| format!("https://acme.dev/{at}"));
+        assert_eq!(urls, last);
+        let each = store.reads().newest_shown_in_each().unwrap();
+        assert_eq!(each, [(thread, newest)].into());
+
+        let archived = EventKind::archived(meh_proto::event::Archived::ByHand);
+        store.append(thread, 4, archived).unwrap();
+        assert_eq!(store.reads().newest_shown(thread).unwrap(), []);
+        assert!(store.reads().newest_shown_in_each().unwrap().is_empty());
     }
 
     #[test]

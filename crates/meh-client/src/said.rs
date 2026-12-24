@@ -1,6 +1,6 @@
 use crate::to_thread::ToThread;
 use meh_link::api::{
-    HeldMessage, Hidden, SuggestionAct,
+    HeldMessage, Hidden, ScreenRef, SuggestionAct,
     threads::{
         ActOnSuggestion, BeginEdit, CancelWait, DismissQuestion, DontResume, EditMessage,
         InterruptThread, LeaveEdit, MoveMessage, RemoveMessage, SendPaused, StopTask,
@@ -31,13 +31,6 @@ impl BlockRef {
             index: index.parse().ok()?,
         })
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-pub struct ScreenRef {
-    pub by: String,
-    pub id: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

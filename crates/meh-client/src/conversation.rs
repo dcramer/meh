@@ -16,16 +16,15 @@ use crate::{
     outbox::is_starting,
     printed::Printed,
     read_link,
-    said::{self, About, BlockRef, Heard, MediaIs, Opens, Place, Said, ScreenRef},
+    said::{self, About, BlockRef, Heard, MediaIs, Opens, Place, Said},
     saving,
     sending::Sending,
     subthreads,
     tells::{Answering, AppReply, Comes, Host, Tells},
-    things::in_events,
 };
 use meh_link::{
     api::{
-        ErrorCode, Index, Listed, StartThread, ThreadNews, TurnPage,
+        ErrorCode, Index, Listed, ScreenRef, StartThread, ThreadNews, TurnPage,
         threads::{
             AnswerQuestion, CallInlineApp, EventList, GiveSecret, ListEvents, ListTurns, ReadTurn,
             StopThread,
@@ -43,7 +42,6 @@ use meh_proto::{
     id::{DeviceId, EditId, MessageId, QuestionId, SecretRequestId, ThreadId},
     outline::Turn,
     pr::{PrCard, PrId},
-    thing::Thing,
     thread::Does,
 };
 use rand::RngExt as _;
@@ -945,14 +943,6 @@ impl<V: View> Conversation<V> {
 
     pub fn cant_show(&self) -> Option<&str> {
         self.cant_show.as_deref()
-    }
-
-    pub fn shown_after(&self, seq: u64) -> Vec<Thing> {
-        self.read(|copy| {
-            let new = copy.events.partition_point(|event| event.seq <= seq);
-            in_events(&copy.events[new..])
-        })
-        .unwrap_or_default()
     }
 
     pub fn event_at(&self, seq: u64) -> Option<Event> {

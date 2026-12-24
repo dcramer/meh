@@ -30,7 +30,8 @@ use crate::{
 use fixtures::{Seed, ThreadLog};
 use meh_link::{
     api::{
-        Endpoint, ErrorCode, Index, News, PutAway, StartThread, ThreadNews, Threads, TurnPage, Why,
+        Endpoint, ErrorCode, Index, Listed, News, PutAway, StartThread, ThreadNews, Threads,
+        TurnPage, Why,
         activity::GetActivity,
         connectors::{FinishSignIn, SignInStarted, StartSignIn},
         devices::{GetIndex, GetLoad},
@@ -64,6 +65,7 @@ use meh_link::{
         todos::{PutOff, What},
         usage::{GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
         views::{ClickInPanel, Clicked, Did, GetPanels, LookAtPanel, WaitForViews},
+        whats_new::SeeInPanel,
     },
     client::{ClientError, Paired},
     find::{titles, with_those_above},
@@ -393,9 +395,10 @@ impl Mock {
         let mut world = self.lock();
         let at_ms = self.advance_clock(&mut world);
         let (event, listed) = {
+            let before = world.index.threads.get(&thread)?.clone();
             let log = world.threads.get_mut(&thread)?;
             let event = log.push(at_ms, kind);
-            (event, log.listed())
+            (event, log.listed_after(before))
         };
         world.index.threads.insert(thread, listed.clone());
         world.broadcast_thread(
@@ -924,6 +927,11 @@ impl Mock {
                 }
                 reply(&())
             }
+            SeeInPanel::NAME => {
+                let asked: SeeInPanel = parse(body)?;
+                self.changes_listed(thread, |listed| listed.sees(&asked.what));
+                reply(&())
+            }
             ArchiveThread::NAME => {
                 let why = Archived::ByHand;
                 self.append_event(thread, EventKind::archived(why));
@@ -969,6 +977,16 @@ impl Mock {
             message: "blob not found".into(),
         })?;
         Ok(folder::whole(mime, bytes))
+    }
+
+    fn changes_listed(&self, thread: ThreadId, change: impl FnOnce(&mut Listed)) {
+        let mut world = self.lock();
+        let Some(listed) = world.index.threads.get_mut(&thread) else {
+            return;
+        };
+        change(listed);
+        let listed = Box::new(listed.clone());
+        world.broadcast(Told::News(News::Thread { thread, listed }));
     }
 
     fn isnt_unread(&self, thread: ThreadId) {

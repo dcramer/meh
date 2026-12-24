@@ -12,7 +12,7 @@ use crate::gateway::{
     },
     shared::access::is_in,
 };
-use meh_link::api::{Index, Listed, News, There, WorkerInfo};
+use meh_link::api::{InPanel, Index, Listed, News, There, WorkerInfo};
 use meh_proto::{
     event::PullRequest,
     id::{DeviceId, ThreadId},
@@ -39,9 +39,24 @@ pub struct Said {
 fn said(index: &Index, listing: &Listing, thread: ThreadId, listed: Listed) -> Said {
     let info = index.workers.get(&listed.worker);
     let known = index.threads.get(&thread);
-    let known = known.filter(|known| known.worker == listed.worker);
-    let there = known.map_or_else(|| listed.there.clone(), |known| known.there.clone());
-    let mut listed = Listed { there, ..listed }.on(thread, info);
+    let (seq, whats_new) = (
+        listed.summary.seq,
+        known.and_then(|its| its.whats_new.clone()),
+    );
+    let listed = match known {
+        Some(known) if known.worker == listed.worker => Listed {
+            there: known.there.clone(),
+            whats_new,
+            ..listed
+        },
+        Some(_) => Listed {
+            whats_new,
+            ..listed
+        }
+        .is_taken_over(seq),
+        None => listed,
+    };
+    let mut listed = listed.on(thread, info);
     if let Some(pr) = its_pull_request(index, &listed) {
         listed.changes(|summary| summary.pr = Some(pr));
     }
@@ -179,6 +194,7 @@ pub fn join(index: &mut Index) {
         threads, workers, ..
     } = index;
     for (thread, listed) in threads {
+        listed.has_nothing_new_yet();
         *listed = listed.clone().on(*thread, workers.get(&listed.worker));
     }
 }
@@ -192,6 +208,17 @@ pub fn is_read(step: &mut Step, thread: ThreadId, upto: u64) -> Result<()> {
         state.listing.read.insert(thread, upto);
     });
     isnt_unread_anymore(step, thread)?;
+    put(step, thread, listed)
+}
+
+pub fn is_seen(step: &mut Step, thread: ThreadId, what: &InPanel) -> Result<()> {
+    let was = step.index().threads.get(&thread);
+    let was = was.ok_or(GatewayError::NoThread)?;
+    let mut listed = was.clone();
+    listed.sees(what);
+    if listed == *was {
+        return Ok(());
+    }
     put(step, thread, listed)
 }
 
@@ -307,11 +334,17 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
         let was = index.threads[&thread].clone();
         let mut copies = step.mine::<State>().listing.copies.of(thread);
         let copy = copies.find(|copy| copy.worker == new);
+        let (mut there, mut seq) = (was.there.clone(), was.summary.seq);
+        there.screens.clear();
+        if let Some(copy) = copy {
+            (there, seq) = (copy.there.clone(), copy.summary.seq);
+        }
         let listed = Listed {
             worker: new,
-            there: copy.map_or(was.there, |copy| copy.there.clone()),
+            there,
             ..was
-        };
+        }
+        .is_taken_over(seq);
         put(step, thread, listed.on(thread, info))?;
         step.change(move |state: &mut State| {
             let copy = state.listing.copies.isnt_there(thread, new);

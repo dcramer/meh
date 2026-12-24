@@ -22,7 +22,7 @@ pub use changing::{
 pub use clicked::does_whats_clicked;
 pub use deleting::delete_thread;
 pub use delivering::starts_what_waits;
-pub use marking::{Unheard, hear, read, read_thread};
+pub use marking::{Unheard, hear, read, read_thread, see_in_panel};
 pub use reported::{
     folders_are, follow_their_pull_requests, happened, has_folders, is_gone, left_a_trail, says,
     says_hello,
@@ -58,6 +58,7 @@ pub fn routes() -> Routes {
         .on(remove_message)
         .on(use_panel)
         .on(read_thread)
+        .on(see_in_panel)
         .on(pin_thread)
         .on(cancel_wait)
         .on(dismiss_question)

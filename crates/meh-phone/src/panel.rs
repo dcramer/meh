@@ -10,10 +10,7 @@ use meh_client::{
     views::{Clicks, needs_a_newer_gateway, place},
     words::sentence,
 };
-use meh_link::api::{
-    threads::ThingPage,
-    views::{ClickInPanel, Inside, LookAtPanel, Looked, Place, Saw},
-};
+use meh_link::api::views::{ClickInPanel, Inside, LookAtPanel, Looked, Place, Saw};
 use meh_proto::{
     id::ThreadId,
     ui::{Asks, Search, View},
@@ -244,10 +241,6 @@ impl Panel {
 
     pub fn lists(&self) -> Option<ThreadId> {
         self.overview.of()
-    }
-
-    pub fn newest(&self) -> Option<Arc<ThingPage>> {
-        self.overview.newest()
     }
 
     pub fn follows(&mut self, board: &Board, is_looked_at: bool) {

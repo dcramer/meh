@@ -1,6 +1,6 @@
 use super::{
     Endpoint, Fetch, Fetched, ForThread, Hidden, InTurn, Input, Listed, Open, PutAway, Said,
-    StartThread, SuggestionAct, ThreadCommand, ThreadNews, Threads, TurnPage,
+    ScreenRef, StartThread, SuggestionAct, ThreadCommand, ThreadNews, Threads, TurnPage,
     endpoint::{Live, Means, Passed, endpoint},
     for_thread,
 };
@@ -28,7 +28,9 @@ use std::{
     str::FromStr,
 };
 
+pub const NEWEST: usize = 5;
 const MOST_LEFT: usize = 100;
+pub const MOST_SCREENS: usize = 100;
 const WITH_FILES: usize = 64 * 1024 * 1024;
 const LONG: usize = 1024 * 1024;
 const A_SECRET: usize = 64 * 1024;
@@ -138,11 +140,17 @@ pub struct There {
     pub branch: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pushed: Option<Pushed>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub newest: Vec<Thing>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub screens: Vec<ScreenRef>,
 }
 
 impl There {
     pub fn in_short(mut self) -> Self {
         self.left.truncate(MOST_LEFT);
+        self.newest.truncate(NEWEST);
+        self.screens.truncate(MOST_SCREENS);
         self
     }
 

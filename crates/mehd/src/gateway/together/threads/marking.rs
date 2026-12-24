@@ -3,7 +3,7 @@ use crate::gateway::{
     components::{notifications, threads},
     shared::access::Caller,
 };
-use meh_link::api::{ThreadCommand, order, read_with, threads::ReadThread};
+use meh_link::api::{ThreadCommand, order, read_with, threads::ReadThread, whats_new::SeeInPanel};
 use meh_proto::id::{DeviceId, ThreadId};
 
 pub struct Unheard {
@@ -55,6 +55,15 @@ pub fn hears_what_it_missed(view: &mut View, device: DeviceId) {
     });
     let unheard = unheard.collect();
     hear(view, unheard);
+}
+
+pub async fn see_in_panel(gateway: Gateway, _: Caller, asked: SeeInPanel) -> Result<()> {
+    let SeeInPanel { thread, what } = asked;
+    gateway.with(|core| {
+        core.save(While::ItsTheGateway, Keep::Soon, |step| {
+            threads::is_seen(step, thread, &what)
+        })
+    })
 }
 
 pub async fn read_thread(gateway: Gateway, _: Caller, asked: ReadThread) -> Result<()> {

@@ -21,6 +21,7 @@ use meh_client::{
     reach::Reach,
     settings::Wanted,
     sign_ins,
+    tabs::Key,
     to_thread::ToThread,
 };
 use meh_desktop::{
@@ -39,6 +40,7 @@ use meh_link::{
         sign_ins::SignInTo,
         threads::AnswerQuestion,
         todos::What,
+        views::BeingTried,
     },
     client::Paired,
     concern::Concern,
@@ -954,6 +956,18 @@ impl Hub {
 
     pub fn read(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
         if self.board.read(thread) {
+            cx.notify();
+        }
+    }
+
+    pub fn see(
+        &mut self,
+        thread: ThreadId,
+        key: &Key,
+        tried: Option<&BeingTried>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.board.see(thread, key, tried) {
             cx.notify();
         }
     }

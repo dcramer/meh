@@ -385,6 +385,11 @@ async fn only_an_app_is_offered_to_let_a_program_run() {
     desk.tries(&package);
     let tried = desk.is_tried().await;
     assert!(tried.lets_run.is_none(), "it has no program");
+    let trying = desk.gateway.index().threads[&desk.thread]
+        .summary
+        .trying
+        .clone();
+    assert_eq!(Some(tried.since), trying.map(|its| its.since));
     assert!(tried.keep.is_some());
     let servers = json!({"mcpServers": {"toy": {"command": "node", "args": ["a.mjs"]}}});
     desk.has(&format!("{FOLDER}/mcp.json"), &servers.to_string());

@@ -11,10 +11,11 @@ use crate::{
     outbox::{Item, Row},
     printed::{Printed, Says, tests::every as every_printed},
     pull_request::{Drawn, Together, Tone, icon, tests::every as every_pull_request, tone},
-    said::{About, BlockRef, Place, Said, ScreenRef},
+    said::{About, BlockRef, Place, Said},
     sidebar, subthreads,
     tells::{Answering, AppReply, Comes, Host, Platform, Tells},
 };
+use meh_link::api::ScreenRef;
 use meh_proto::{
     content::{Block, Data, Looks},
     event::{

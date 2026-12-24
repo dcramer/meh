@@ -5,15 +5,17 @@ use super::{
 use crate::gateway::{
     GatewayError, Keep, While,
     base::secrets::SecretId,
-    bench::{Worker, summary},
+    bench::{Worker, at_once, summary},
     components::{agents::have_some_leftover, threads},
     shared::{access::is_for, api::listens},
+    together::threads::see_in_panel,
 };
 use axum::http::HeaderMap;
 use meh_link::{
     api::{
-        News, Report, Scope, ThreadCommand, What, order,
+        InPanel, News, Report, Scope, ScreenRef, ThreadCommand, What, order,
         threads::{FollowThread, There},
+        whats_new::SeeInPanel,
     },
     concern::Concern,
     shared::{Profile, Project, State},
@@ -115,6 +117,45 @@ async fn threads_stay_while_the_new_one_is_off_and_after_a_restart() {
     home.new.comes_back(&again);
     home.new.reports(&again, has("tower", &OURS));
     assert_eq!(on(&again, home.new.id), all(&OURS));
+}
+
+#[tokio::test]
+async fn only_what_the_new_one_has_on_screen_is_new() {
+    let mut home = Home::whose_new_one_has(&OURS[..1]);
+    let gateway = home.gateway().clone();
+    let screens = vec![ScreenRef {
+        by: "browser".into(),
+        id: "a".into(),
+    }];
+    let there = There {
+        screens: screens.clone(),
+        ..There::default()
+    };
+    let says = |by: &Worker, thread: ThreadId| {
+        let there = there.clone();
+        by.reports(&gateway, Report::There { thread, there });
+    };
+    home.old.comes_back(&gateway);
+    for thread in &OURS[..2] {
+        says(&home.old, *thread);
+        let seen = InPanel::Screen(screens[0].clone());
+        let seen = SeeInPanel {
+            thread: *thread,
+            what: seen,
+        };
+        let by = gateway.lets_in(home.laptop, &[Scope::Admin]).unwrap();
+        at_once(see_in_panel(gateway.clone(), by, seen)).unwrap();
+    }
+    says(&home.new, OURS[0]);
+    gateway.unlink(home.old.id, home.old.link);
+    home.replaces().unwrap();
+    let new = OURS[..2].iter().map(|thread| {
+        let listed = &home.listed()[thread];
+        let new = listed.whats_new.as_ref().unwrap().screens().to_vec();
+        (listed.there.screens.clone(), new)
+    });
+    let its_own = (screens.clone(), screens);
+    assert_eq!(new.collect::<Vec<_>>(), [its_own, (vec![], vec![])]);
 }
 
 #[tokio::test]

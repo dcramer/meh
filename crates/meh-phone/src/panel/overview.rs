@@ -1,5 +1,4 @@
 use super::drawn;
-use crate::arrived::{Arrived, is_only_for_a_computer};
 use meh_client::{
     board::Board,
     now_ms,
@@ -9,20 +8,25 @@ use meh_client::{
     },
     pleasantries::{Moment, say},
     query::{Fresh, LiveQueries, Shows},
-    tabs::{Key, not_on},
+    tabs::{Key, Tab, not_on},
     things::ThingsIn,
     views::{needs_a_newer_gateway, places},
     words::{age, sentence},
 };
 use meh_link::api::{
-    Index, OnScreen,
+    Index, OnScreen, WhatsNew,
     threads::ThingPage,
     views::{GetPanels, Inside},
 };
-use meh_proto::{id::ThreadId, thing::At, ui::Glance};
+use meh_proto::{
+    id::ThreadId,
+    thing::{At, Kind, Thing},
+    ui::Glance,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
+use url::{Host, Url};
 
 pub const SLOW: Duration = Duration::from_millis(400);
 
@@ -60,7 +64,6 @@ pub struct Around<'a> {
     pub why_none: Option<&'a str>,
     pub screens: Option<&'a [OnScreen]>,
     pub why_no_screens: Option<&'a str>,
-    pub arrived: &'a Arrived,
 }
 
 impl Listing {
@@ -79,8 +82,22 @@ impl Listing {
     }
 }
 
+pub fn is_only_for_a_computer(thing: &Thing) -> bool {
+    thing.kind == Kind::Page && thing.url.as_deref().is_some_and(is_local)
+}
+
+fn is_local(url: &str) -> bool {
+    let url = Url::parse(url).ok();
+    match url.as_ref().and_then(Url::host) {
+        Some(Host::Domain(name)) => name.trim_end_matches('.') == "localhost",
+        Some(Host::Ipv4(ip)) => ip.is_loopback() || ip.is_unspecified(),
+        Some(Host::Ipv6(ip)) => ip.is_loopback() || ip.is_unspecified(),
+        None => false,
+    }
+}
+
 fn for_a_phone(page: &ThingPage) -> ThingPage {
-    let is_shown = |thing: &&meh_proto::thing::Thing| !is_only_for_a_computer(thing);
+    let is_shown = |thing: &&Thing| !is_only_for_a_computer(thing);
     let items: Vec<_> = page.items.iter().filter(is_shown).cloned().collect();
     let left_out = page.items.len() - items.len();
     ThingPage {
@@ -179,26 +196,16 @@ impl Overview {
         self.held = held;
     }
 
-    pub fn newest(&self) -> Option<std::sync::Arc<ThingPage>> {
-        let newest = &self.held.as_ref()?.newest;
-        self.newest.without_drawing(newest).here().cloned()
-    }
-
     pub fn news(&mut self, around: &Around) -> Option<Value> {
         let on = self.on.as_ref().filter(|_| !self.is_away)?;
         let threads = &around.board.index.threads;
-        if !threads.contains_key(&on.thread) {
-            return None;
-        }
+        let listed = threads.get(&on.thread)?;
         if let Some(screens) = around.screens {
             self.had = Some((on.thread, screens.to_vec()));
         }
         let had = self.had.as_ref().filter(|(of, _)| *of == on.thread);
         let had = had.map(|(_, screens)| screens.as_slice());
-        let is_new = |key: &Key| {
-            let mut new = around.arrived.new_in(on.thread).iter();
-            new.any(|tab| tab.key == *key)
-        };
+        let is_new = |key: &Key| key.new_in(listed, None).is_some();
         let has_none = around.why_no_screens.is_some() || around.board.as_of().is_some();
         let screens = had.or(has_none.then_some(&[]));
         let all = self.held.as_ref().and_then(|held| held.all.clone());
@@ -252,9 +259,13 @@ impl Overview {
         let why = why.or(why_not.filter(|_| is_here));
         let nothing = (is_nothing && is_all_quiet).then(|| NOTHING_YET.to_owned());
         let shown_keys: Vec<_> = made.things.iter().map(|row| row.tab.key.clone()).collect();
-        let news = around.arrived.new_in(on.thread).iter();
-        let mut older = news.filter(|tab| !matches!(tab.key, Key::Screen { .. }));
-        let has_older_news = older.any(|tab| !shown_keys.contains(&tab.key));
+        let new = index
+            .threads
+            .get(&on.thread)
+            .and_then(|its| its.whats_new.as_ref());
+        let new = new.map_or(&[][..], WhatsNew::things).iter();
+        let mut new = new.filter(|its| !is_only_for_a_computer(its));
+        let has_older_news = new.any(|its| !shown_keys.contains(&Tab::thing(its).key));
         json!({
             "heard": "overview",
             "thread": on.thread,

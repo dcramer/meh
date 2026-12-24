@@ -343,3 +343,50 @@ async fn a_replaced_key_is_the_same_one_and_still_works() {
         assert!(!index.profile(id, now_ms()).needs_sign_in);
     }
 }
+
+#[tokio::test]
+async fn it_says_whats_new_until_one_app_opened_it() {
+    let mock = Mock::new(Scenario::Typical, Pacing::Instant);
+    let link = mock.link(Handle::current());
+    let mut following = link.follow();
+    let (mut board, _happened) = Board::new(Stores::memory());
+    board.connects(link);
+    let Told::News(first) = soon(following.news.recv()).await.unwrap() else {
+        panic!("expected online news");
+    };
+    board.hears(first);
+    let is_new = |board: &Board, thread| {
+        let new = board.index.threads[&thread].whats_new.as_ref().unwrap();
+        !new.things().is_empty()
+    };
+    let threads = mock.threads();
+    assert!(threads.iter().all(|thread| !is_new(&board, *thread)));
+    let block = Block::ResourceLink {
+        uri: "https://acme.dev".into(),
+        name: String::new(),
+        mime: None,
+        bytes: None,
+    };
+    let (thread, content) = (threads[0], vec![block]);
+    let by = "show".into();
+    mock.append_event(thread, EventKind::Shown { content, by });
+    let mut other = mock.link(Handle::current()).follow();
+    let mut hears = async |board: &mut Board, is_it: bool| {
+        while is_new(board, thread) != is_it {
+            if let Told::News(news) = soon(following.news.recv()).await.unwrap() {
+                board.hears(news);
+            }
+        }
+    };
+    hears(&mut board, true).await;
+    let key = crate::tabs::Key::Page("https://acme.dev/".into());
+    assert!(board.see(thread, &key, None));
+    loop {
+        let Told::News(News::Thread { listed, .. }) = soon(other.news.recv()).await.unwrap() else {
+            continue;
+        };
+        if listed.whats_new.unwrap().things().is_empty() {
+            break;
+        }
+    }
+}

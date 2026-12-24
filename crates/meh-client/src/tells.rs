@@ -6,9 +6,10 @@ use crate::{
     on_page::OnPage,
     outbox::Item,
     printed::Printed,
-    said::{About, BlockRef, Place, ScreenRef},
+    said::{About, BlockRef, Place},
     subthreads,
 };
+use meh_link::api::ScreenRef;
 use meh_proto::{
     content::Block,
     event::{Event, Live, Step},

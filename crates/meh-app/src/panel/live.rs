@@ -1,7 +1,6 @@
 use crate::{names, over::Line, shell::Shell, ui};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_client::said::ScreenRef;
 use meh_link::api::{Button, ICON_OF_SCREENS, OnScreen};
 use meh_screens::sight::is_below;
 
@@ -49,11 +48,7 @@ impl Shell {
         });
         self.side.on_screen = all.collect();
         if let Some(thread) = self.side.thread {
-            let open = self.side.on_screen.iter().map(|it| ScreenRef {
-                by: it.by.clone(),
-                id: it.id.clone(),
-            });
-            let open = open.collect();
+            let open = self.side.on_screen.iter().map(OnScreen::which).collect();
             self.page.update(cx, |page, _| page.has_open(thread, open));
         }
         for closed in self.side.tabs.shows(&self.side.on_screen) {

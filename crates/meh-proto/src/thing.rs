@@ -176,6 +176,10 @@ impl Thing {
         }
     }
 
+    pub fn is_opened_for_you(&self) -> bool {
+        self.used.is_none() && matches!(self.kind, Kind::Page | Kind::Drawing)
+    }
+
     pub fn has(&self, words: &str) -> bool {
         let about = self.used.as_ref().map(|used| used.about.as_str());
         let its = [

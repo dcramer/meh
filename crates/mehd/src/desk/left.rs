@@ -1,4 +1,4 @@
-use super::{Desk, folders::are_only};
+use super::Desk;
 use crate::{log_error, processes, worker::Update};
 use meh_proto::event::EventKind;
 use std::time::Duration;
@@ -53,6 +53,6 @@ impl Desk {
             let its = self.worker().summary(*thread);
             its.is_ok_and(|its| its.archived.is_none())
         });
-        self.set_folders(|folders| are_only(folders, left, |there| &mut there.left));
+        self.knows_all_there(left, |there| &mut there.left);
     }
 }
