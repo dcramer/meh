@@ -7,7 +7,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use flate2::read::GzDecoder;
 use meh_link::{
     api::agents::AgentFile,
-    release::{FetchError, Version, fetch, is_signed},
+    release::{FetchError, Version, downloads, fetch, is_signed},
 };
 use meh_proto::extension::NpmPackage;
 use serde::Deserialize;
@@ -247,10 +247,11 @@ impl Registry {
     async fn whole(&self, name: &str) -> Result<Whole, NpmError> {
         let unreachable = |_| NpmError::Unreachable(name.to_owned());
         let unreadable = || NpmError::Unreadable(name.to_owned());
-        let http = meh_link::tls::internet().timeout(LONGEST).build();
+        let url = format!("{}/{}", self.at, name.replace('/', "%2f"));
+        let http = downloads(&url).timeout(LONGEST).build();
         let asked = http
             .map_err(unreachable)?
-            .get(format!("{}/{}", self.at, name.replace('/', "%2f")))
+            .get(url)
             .header("accept-encoding", "gzip");
         let reply = asked.send().await.and_then(|its| its.error_for_status());
         let mut reply = reply.map_err(unreachable)?;

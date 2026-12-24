@@ -1,14 +1,19 @@
-use crate::set::{LARGEST_LIST, Set};
+use crate::{
+    pretend,
+    set::{LARGEST_LIST, Set},
+};
 use aws_lc_rs::{
     digest,
     signature::{ECDSA_P256_SHA256_ASN1, UnparsedPublicKey},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
+use reqwest::ClientBuilder;
 use std::{
     io::{self, Write as _},
     path::{Path, PathBuf},
     time::Duration,
 };
+use url::Url;
 
 pub use crate::set::Keys;
 pub use meh_version::{
@@ -18,6 +23,8 @@ pub use meh_version::{
 const RELEASES: &str = "https://meh.tools/releases";
 pub const LOOK: Duration = Duration::from_secs(15 * 60);
 pub const MAY_BE_BEHIND: Duration = Duration::from_secs(14 * 24 * 60 * 60);
+const CONNECTS_WITHIN: Duration = Duration::from_secs(10);
+const GOES_ON_WITHIN: Duration = Duration::from_secs(60);
 const LARGEST_DOWNLOAD: u64 = 1024 * 1024 * 1024;
 pub const STAYS_UP: Duration = Duration::from_secs(10);
 
@@ -82,9 +89,14 @@ impl Feed {
         Self(address)
     }
 
+    fn http(&self) -> ClientBuilder {
+        let is_plain = Url::parse(&self.0).is_ok_and(|its| its.scheme() == "http");
+        only_encrypted(!is_plain)
+    }
+
     pub async fn open(&self, version: Version, name: &str) -> Result<Coming, FetchError> {
         let from = format!("{}/{version}/{name}", self.0);
-        let response = get(&from).await.map_err(failed(&from))?;
+        let response = get(self.http(), &from).await.map_err(failed(&from))?;
         Ok(Coming(response, from))
     }
 
@@ -93,7 +105,7 @@ impl Feed {
             Channel::Nightly => "nightly/notice",
             Channel::Stable | Channel::Dev => "notice",
         };
-        let notice = fetch(&format!("{}/{at}", self.0)).await?;
+        let notice = fetch_with(self.http(), &format!("{}/{at}", self.0)).await?;
         String::from_utf8(notice).map_err(|_| ReleaseError::Unreadable)
     }
 
@@ -110,13 +122,14 @@ impl Feed {
             return Err(ReleaseError::Unreadable);
         }
         let from = format!("{}/{version}/{name}", self.0);
-        Ok(download(&from, &release.listed(name)?.sum, to).await?)
+        let sum = &release.listed(name)?.sum;
+        Ok(download_with(self.http(), LARGEST_DOWNLOAD, &from, sum, to).await?)
     }
 
     pub async fn signed(&self, version: Version) -> Result<(Vec<u8>, Vec<u8>), ReleaseError> {
         let at = format!("{}/{version}", self.0);
-        let text = fetch(&format!("{at}/release.txt")).await?;
-        let signature = fetch(&format!("{at}/release.txt.sig")).await?;
+        let text = fetch_with(self.http(), &format!("{at}/release.txt")).await?;
+        let signature = fetch_with(self.http(), &format!("{at}/release.txt.sig")).await?;
         Ok((text, signature))
     }
 }
@@ -134,15 +147,26 @@ pub(crate) fn failed(url: &str) -> impl Fn(reqwest::Error) -> FetchError {
     }
 }
 
-async fn get(url: &str) -> reqwest::Result<reqwest::Response> {
-    let http = crate::tls::internet()
-        .read_timeout(Duration::from_secs(60))
-        .build()?;
-    http.get(url).send().await?.error_for_status()
+fn only_encrypted(is_it: bool) -> ClientBuilder {
+    let http = crate::tls::internet().https_only(is_it);
+    http.connect_timeout(CONNECTS_WITHIN)
+        .read_timeout(GOES_ON_WITHIN)
+}
+
+pub fn downloads(url: &str) -> ClientBuilder {
+    only_encrypted(!pretend::is_here(url))
+}
+
+async fn get(http: ClientBuilder, url: &str) -> reqwest::Result<reqwest::Response> {
+    http.build()?.get(url).send().await?.error_for_status()
 }
 
 pub async fn fetch(url: &str) -> Result<Vec<u8>, FetchError> {
-    let mut response = get(url).await.map_err(failed(url))?;
+    fetch_with(downloads(url), url).await
+}
+
+async fn fetch_with(http: ClientBuilder, url: &str) -> Result<Vec<u8>, FetchError> {
+    let mut response = get(http, url).await.map_err(failed(url))?;
     let mut bytes = vec![];
     while let Some(chunk) = response.chunk().await.map_err(failed(url))? {
         bytes.extend_from_slice(&chunk);
@@ -170,11 +194,17 @@ impl Drop for Begun {
 }
 
 pub async fn download(url: &str, sum: &str, to: &Path) -> Result<(), FetchError> {
-    download_at_most(LARGEST_DOWNLOAD, url, sum, to).await
+    download_with(downloads(url), LARGEST_DOWNLOAD, url, sum, to).await
 }
 
-async fn download_at_most(most: u64, url: &str, sum: &str, to: &Path) -> Result<(), FetchError> {
-    let mut response = get(url).await.map_err(failed(url))?;
+async fn download_with(
+    http: ClientBuilder,
+    most: u64,
+    url: &str,
+    sum: &str,
+    to: &Path,
+) -> Result<(), FetchError> {
+    let mut response = get(http, url).await.map_err(failed(url))?;
     match std::fs::remove_file(to) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
         _ => {}
@@ -214,6 +244,10 @@ async fn download_at_most(most: u64, url: &str, sum: &str, to: &Path) -> Result<
 mod tests {
     use super::*;
     use meh_testing::{Signer, on_a_disk_that_stalls, until};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     fn sign(text: &[u8]) -> (String, Vec<u8>) {
@@ -288,10 +322,12 @@ mod tests {
         let refused = download(&url, &right.replace('2', "3"), &to).await;
         assert!(matches!(refused, Err(FetchError::Checksum(_))));
         assert!(!to.exists());
-        let refused = download_at_most(4, &url, right, &to).await;
+        let refused = download_with(downloads(&url), 4, &url, right, &to).await;
         assert!(matches!(refused, Err(FetchError::TooBig(_))));
         assert!(!to.exists());
-        download_at_most(5, &url, right, &to).await.unwrap();
+        download_with(downloads(&url), 5, &url, right, &to)
+            .await
+            .unwrap();
         std::fs::remove_file(&to).unwrap();
         let elsewhere = folder.join("elsewhere");
         std::fs::write(&elsewhere, "mine").unwrap();
@@ -299,6 +335,38 @@ mod tests {
         download(&url, right, &to).await.unwrap();
         assert!(!to.is_symlink());
         assert_eq!(std::fs::read(&elsewhere).unwrap(), b"mine");
+    }
+
+    #[tokio::test]
+    async fn what_isnt_encrypted_is_never_asked_for() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = listener.local_addr().unwrap();
+        let (url, says) = (format!("http://{at}/file"), Arc::<AtomicUsize>::default());
+        let asked = says.clone();
+        tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let _ = socket.read(&mut [0; 1024]).await;
+                says.fetch_add(1, Ordering::SeqCst);
+                let reply = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi";
+                socket.write_all(reply).await.unwrap();
+            }
+        });
+        let refused = fetch_with(only_encrypted(true), &url).await;
+        assert!(matches!(refused, Err(FetchError::Download { .. })));
+        assert_eq!(asked.load(Ordering::SeqCst), 0);
+        assert_eq!(fetch(&url).await.unwrap(), b"hi", "a test's own server");
+        let mirror = Feed(format!("http://{at}"));
+        assert_eq!(mirror.notice(Channel::Stable).await.unwrap(), "hi");
+        let stays = Feed(format!("HTTPS://{at}")).http();
+        let refused = fetch_with(stays, &url).await;
+        assert!(matches!(refused, Err(FetchError::Download { .. })));
+        assert!(!pretend::is_here("http://acme.dev/file"));
+        assert!(!pretend::is_here("https://127.0.0.1/file"));
+        for elsewhere in ["http://acme.dev/file", "http://192.168.1.9/file"] {
+            let refused = fetch(elsewhere).await.unwrap_err().to_string();
+            assert!(refused.contains("not allowed"), "{refused}");
+        }
     }
 
     #[test]

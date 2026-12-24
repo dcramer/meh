@@ -6,6 +6,7 @@ use crate::{
 use meh_link::{
     api::Hidden,
     keyed::{Follows, Sender},
+    release::downloads,
     shared::{GITHUB, GITHUB_IS_OFF, Whose},
 };
 use meh_proto::extension::ExtensionId;
@@ -144,7 +145,7 @@ fn unreachable<E>(_: E) -> Trouble {
 
 impl GitHub {
     pub fn new(places: Places) -> Self {
-        let http = meh_link::tls::internet()
+        let http = downloads(&places.api)
             .timeout(Duration::from_secs(30))
             .user_agent("meh");
         let http = Sender::made(http, Follows::AnywhereWithoutTheKey);

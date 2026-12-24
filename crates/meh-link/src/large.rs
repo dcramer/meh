@@ -4,7 +4,6 @@ use reqwest::{StatusCode, header::RANGE};
 use std::{
     io::{self, Read as _, Seek as _, Write as _},
     path::{Path, PathBuf},
-    time::Duration,
 };
 
 pub struct Large<'a> {
@@ -60,9 +59,7 @@ impl Large<'_> {
     }
 
     async fn ask(&self, from: u64) -> reqwest::Result<reqwest::Response> {
-        let http = crate::tls::internet()
-            .read_timeout(Duration::from_secs(60))
-            .build()?;
+        let http = crate::release::downloads(self.url).build()?;
         let mut asks = http.get(self.url);
         if from > 0 {
             asks = asks.header(RANGE, format!("bytes={from}-"));

@@ -1,5 +1,6 @@
-use crate::{load::Load, release::Version};
+use crate::{load::Load, release::Version, shared::is_this_device};
 use std::{net::SocketAddr, time::Duration};
+use url::Url;
 
 pub fn load() -> Option<Load> {
     let load = std::env::var("MEH_PRETEND_LOAD").ok()?;
@@ -46,6 +47,12 @@ pub fn internet() -> Option<SocketAddr> {
     let at = std::env::var("MEH_PRETEND_INTERNET").ok()?;
     let at = cfg!(debug_assertions).then(|| at.parse())?;
     Some(at.expect("MEH_PRETEND_INTERNET is an address"))
+}
+
+pub fn is_here(url: &str) -> bool {
+    let url = Url::parse(url).ok();
+    let is_local = url.is_some_and(|url| url.scheme() == "http" && is_this_device(&url));
+    cfg!(debug_assertions) && is_local
 }
 
 pub fn nearby() -> Option<Vec<String>> {
