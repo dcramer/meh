@@ -8,7 +8,7 @@ use meh_proto::{
     thread::Summary,
 };
 use meh_thread::{Due, makes_room, may_let_go, may_make_room};
-use rusqlite::{CachedStatement, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{CachedStatement, Connection, OptionalExtension, TransactionBehavior, params};
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Instant,
@@ -291,6 +291,16 @@ impl Store {
         )?;
         ids(&mut query, thread)
     }
+}
+
+pub fn makes_no_room(db: &Connection, thread: ThreadId) -> Result<()> {
+    db.prepare_cached(
+        "UPDATE settings SET value = (
+             SELECT json_group_array(value) FROM json_each(settings.value) WHERE value <> ?2
+         ) WHERE key = ?1",
+    )?
+    .execute(params![MAKES_ROOM, thread.to_string()])?;
+    Ok(())
 }
 
 fn ids(query: &mut CachedStatement, thread: ThreadId) -> Result<BTreeSet<BlobId>> {

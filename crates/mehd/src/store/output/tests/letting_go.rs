@@ -564,6 +564,31 @@ fn commands_that_cant_be_kept_yet_stay_where_they_are() {
 }
 
 #[test]
+fn a_thread_that_was_to_make_room_starts_over_once_its_restored() {
+    const NOW: u64 = ARCHIVED + DAY;
+    let (old, mut store) = archived();
+    let limits = |store: &Store, archived_bytes| {
+        let advanced = Advanced {
+            archived_bytes,
+            ..Advanced::USUAL
+        };
+        store.set_advanced(&advanced).unwrap();
+    };
+    limits(&store, Some(1));
+    assert_eq!(looks(&mut store, NOW), Some(old.thread));
+    limits(&store, None);
+    store.append(old.thread, NOW, EventKind::Restored).unwrap();
+    assert!(store.threads_that_make_room().unwrap().is_empty());
+    store.append(old.thread, NOW, archive()).unwrap();
+    assert!(!store.let_go_of_some(old.thread, NOW + DAY).unwrap());
+    drop(store);
+    let mut store = old.open();
+    moves_all(&mut store);
+    assert_eq!(lets_go(&mut store, NOW + DAY), 0);
+    assert!(is_all_there(&mut store, old.thread));
+}
+
+#[test]
 fn a_thread_from_before_commands_stayed_keeps_them_too() {
     const BEFORE: usize = 46;
     let old = Kept::after(BEFORE);
