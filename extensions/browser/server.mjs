@@ -892,9 +892,9 @@ eachLine(tools.stdout, async (line) => {
   process.stdout.write(`${line}\n`);
 });
 
-const end = () => {
-  chrome?.its.kill();
+const end = async () => {
   tools.kill();
+  await closeChrome();
   process.exit();
 };
 tools.once("error", (error) => {
