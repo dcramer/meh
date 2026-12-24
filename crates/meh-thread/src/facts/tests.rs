@@ -1,5 +1,5 @@
 use super::*;
-use crate::{FIND_OUT_WHY, News, Other, RESOLVE, Seen as SeenThread};
+use crate::{Fixing, News, Other, Problem, Seen as SeenThread};
 use meh_proto::{
     event::{PrState, Usage, Wait, WaitEnd},
     id::{ProfileId, QuestionId, ThreadId, WaitId},
@@ -8,6 +8,8 @@ use meh_proto::{
     watched::{Ended, Watched},
 };
 use serde_json::{Value, json};
+
+mod settling;
 
 const BEGAN: u64 = 1_000;
 const SOON: u64 = 2_000;
@@ -107,6 +109,7 @@ fn wait(what: Awaited) -> Wait {
 
 fn its(known: PrDetail) -> ItsPullRequest {
     ItsPullRequest {
+        fixing: Fixing::told(Problem::of(&known)),
         known,
         failure_told: None,
     }
@@ -115,6 +118,7 @@ fn its(known: PrDetail) -> ItsPullRequest {
 fn unheard(news: &str, is_a_review: bool, is_a_result: bool) -> Unheard {
     Unheard {
         id: Some("pr:1".into()),
+        ends_a_wait: false,
         is: News::ItsPullRequest(vec![PrNews {
             pr: None,
             news: news.into(),
@@ -123,6 +127,7 @@ fn unheard(news: &str, is_a_review: bool, is_a_result: bool) -> Unheard {
             was_dropped: false,
             is_a_review,
             is_a_result,
+            is_a_try: false,
         }]),
     }
 }
@@ -163,6 +168,7 @@ fn decided(
         Fact::PullRequests(vec![Seen {
             outdated: is_outdated.then(|| pr.head.clone()),
             pr,
+            at_ms: Some(now_ms),
             looked: has_looked.then(|| Looked {
                 at_ms: now_ms,
                 waits: waits.iter().map(|wait| wait.id).collect(),
@@ -187,6 +193,8 @@ fn decided_with(
         waits: &waits,
         its: vec![its(known.clone())],
         approvals: &[],
+        fixes_itself: true,
+        tries: &Tries::new(),
         unheard: unheard.to_vec(),
         now_ms,
     };
@@ -197,6 +205,7 @@ fn saw(pr: PrDetail, looked: Option<Looked>) -> Seen {
     Seen {
         pr: Box::new(pr),
         outdated: None,
+        at_ms: Some(SOON),
         looked,
     }
 }
@@ -230,7 +239,7 @@ fn a_wait_for_its_pull_request_ends_with_all_that_wasnt_heard_of_it() {
     let nothing = &[][..];
     for (case, waits, unheard, known, then, told) in [
         ("they pass", check, nothing, running(), hears(passed()), Some(PASSED)),
-        ("they fail", check, nothing, running(), hears(failed()), Some(FAILS)),
+        ("they begin to fail", check, nothing, running(), hears(failed()), None),
         ("they had failed", check, nothing, failed(), Looked, Some(FAILS)),
         ("nobody looked since it began", check, nothing, failed(), Nothing, None),
         ("what was known comes again", check, nothing, failed(), hears(failed()), None),
@@ -296,11 +305,11 @@ fn what_no_wait_tells_is_news_of_its_own() {
     use Awaited::Time;
     let asks = |pr| reviewed("changes_requested", pr);
     for (waits, now, is_news, fails, asks_you) in [
-        (vec![], asks(failed()), true, true, true),
-        (vec![Time], asks(failed()), true, true, true),
-        (vec![CHECKS], asks(failed()), false, false, true),
+        (vec![], asks(failed()), true, false, true),
+        (vec![Time], asks(failed()), true, false, true),
+        (vec![CHECKS], asks(failed()), true, false, true),
         (vec![REVIEW], asks(failed()), false, false, false),
-        (vec![REVIEW], failed(), true, true, false),
+        (vec![REVIEW], failed(), false, false, false),
         (vec![], passed(), true, false, false),
         (vec![], merged(), true, false, false),
         (vec![], checks(&[CheckState::Running, CheckState::Running]), false, false, false),
@@ -329,34 +338,6 @@ fn checks_of_a_commit_before_the_push_are_no_news() {
         assert_eq!(told, news.map(|news| (news.to_owned(), false)), "{now:?}");
         assert_eq!(decided.its[0].known, now);
     }
-}
-
-#[test]
-fn conflicts_and_a_drop_from_the_queue_wake_the_agent_and_say_what_to_do() {
-    let at = |head: &str, pr: PrDetail| PrDetail {
-        head: head.into(),
-        ..pr
-    };
-    let wakes = |known: &PrDetail, now: PrDetail| {
-        let news = decided(&[], &[], known, hears(now), SOON).news;
-        let news = news.into_iter().next()?.news;
-        news.is_for_the_agent().then(|| news.words())
-    };
-    let conflicts = format!("#1 has conflicts with its base branch. {RESOLVE}");
-    let still = conflicting(passed());
-    assert_eq!(wakes(&passed(), still.clone()), Some(conflicts.clone()));
-    assert_eq!(wakes(&still, reviewed("approved", still.clone())), None);
-    assert_eq!(
-        wakes(&still, at("b2", still.clone())),
-        Some(format!("The check passed on #1. {conflicts}"))
-    );
-    assert_eq!(wakes(&still, passed()), None);
-    let out = format!("#1 dropped out of the merge queue: its checks failed there. {FIND_OUT_WHY}");
-    assert_eq!(wakes(&passed(), dropped()), Some(out));
-
-    let before_the_push = hears_outdated(conflicting(passed()));
-    let decided = decided(&[], &[], &running(), before_the_push, SOON);
-    assert_eq!(decided.news, []);
 }
 
 #[test]
@@ -428,26 +409,12 @@ fn decided_of_two(waits: Vec<Wait>, seen: Vec<Seen>) -> Decided {
         waits: &waits,
         its: vec![its(one), its(two)],
         approvals: &[],
+        fixes_itself: true,
+        tries: &Tries::new(),
         unheard: vec![],
         now_ms: SOON,
     };
     decides(known, Some(&Fact::PullRequests(seen)))
-}
-
-#[test]
-fn several_that_fail_at_once_are_each_told_and_known() {
-    let seen = vec![saw(failed(), None), saw(second(failed()), None)];
-    let decided = decided_of_two(vec![], seen);
-    let told: Vec<_> = decided
-        .news
-        .iter()
-        .map(|it| it.news.news.as_str())
-        .collect();
-    assert_eq!(told, ["Checks failed on #1: 0.", "Checks failed on #2: 0."]);
-    let shown: Vec<_> = decided.news.iter().map(|it| it.shown_by).collect();
-    assert_eq!(shown, [0, 1], "each beside its own line");
-    let known: Vec<_> = decided.its.iter().map(|its| its.known.number).collect();
-    assert_eq!(known, [1, 2]);
 }
 
 #[test]
@@ -465,20 +432,6 @@ fn a_wait_for_one_pull_request_isnt_ended_by_another() {
         let decided = decided_of_two(waits, vec![seen.clone()]);
         assert_eq!(decided.over.len(), usize::from(ends), "{case}");
         assert_eq!(decided.news.is_empty(), ends, "{case}");
-    }
-}
-
-#[test]
-fn one_thats_already_broken_when_its_found_wakes_the_agent() {
-    for (pr, wakes) in [
-        (failed(), true),
-        (conflicting(passed()), true),
-        (running(), false),
-        (passed(), false),
-    ] {
-        let decided = decided(&[], &[], &running(), hears(second(pr.clone())), SOON);
-        let is_told = decided.news.iter().any(|it| it.news.is_for_the_agent());
-        assert_eq!(is_told, wakes, "{pr:?}");
     }
 }
 
@@ -518,17 +471,20 @@ fn checks_still_fail_only_when_nothing_more_can_come() {
             hold,
             waits: &[],
             its: vec![ItsPullRequest {
-                known: known.clone(),
                 failure_told: told.map(str::to_owned),
+                ..its(known.clone())
             }],
-            approvals: &[],
-                unheard: vec![],
+approvals: &[],
+            fixes_itself: true,
+            tries: &Tries::new(),
+            unheard: vec![],
             now_ms: SOON,
         };
         let looked = Looked { at_ms: SOON, waits: vec![] };
         let fact = Fact::PullRequests(vec![Seen {
             pr: Box::new(known),
             outdated: outdated.map(str::to_owned),
+            at_ms: Some(SOON),
             looked: Some(looked),
         }]);
         let decided = decides(its_thread, Some(&fact));
@@ -633,6 +589,7 @@ fn told_of(
 fn news(at: u64, line: Option<u64>, needs_you: bool, was_stopped: bool) -> Unheard {
     Unheard {
         id: Some(format!("over:{at}")),
+        ends_a_wait: false,
         is: News::Another {
             thread: thread(at),
             line,

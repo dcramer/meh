@@ -53,7 +53,13 @@ impl Actor {
     }
 
     pub(super) fn waiting(&self) -> Waiting {
-        self.shared.store.with(|store| store.waiting(self.thread))
+        let mut waiting = self.shared.store.with(|store| store.waiting(self.thread))?;
+        if !self.shared.fixes_itself() {
+            for item in &mut waiting {
+                item.starts &= !item.unheard().is_some_and(|it| it.is_a_try());
+            }
+        }
+        Ok(waiting)
     }
 
     pub(super) fn known_items(&self) -> Vec<meh_thread::Item> {

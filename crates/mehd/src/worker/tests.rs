@@ -756,6 +756,7 @@ impl Worker {
             was_dropped: false,
             is_a_review: false,
             is_a_result: false,
+            is_a_try: false,
         });
         let id = Id::Is(format!("pr:{}", MessageId::made_at(now_ms())));
         let item = NewItem { id, body, starts };

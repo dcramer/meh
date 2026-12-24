@@ -64,6 +64,7 @@ impl Actor {
         if change.events.iter().any(archives) {
             local.unshown = None;
             local.unshown_secret = None;
+            self.tells_nothing_more_of_its_pull_requests(&mut change);
         }
         if local.hold.is_stopping() {
             self.goes_on_stopping(&change, &mut local);
@@ -73,6 +74,25 @@ impl Actor {
         change.says_when_blocked = self.process.says_when_blocked();
         change.local = Some(local).filter(|local| self.unsaved.is_some() || *local != self.local);
         change
+    }
+
+    fn tells_nothing_more_of_its_pull_requests(&self, change: &mut Change) {
+        let (thread, store) = (self.thread, &self.shared.store);
+        let its = store.with(|store| store.pull_requests(thread));
+        let its = its.unwrap_or_else(|error| {
+            meh_telemetry::report!(error, "gen_ai.conversation.id" = %thread, "couldn't read a thread's pull requests");
+            vec![]
+        });
+        for mut its in its {
+            let mut newer = change.pull_requests.iter_mut();
+            match newer.find(|newer| newer.known.is_the_same_as(&its.known)) {
+                Some(newer) => newer.is_told_of_it(),
+                None => {
+                    its.is_told_of_it();
+                    change.pull_requests.push(its);
+                }
+            }
+        }
     }
 
     pub(super) fn log(&mut self, kind: EventKind) -> Result<()> {

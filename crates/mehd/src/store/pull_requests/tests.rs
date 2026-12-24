@@ -85,8 +85,11 @@ fn whats_known_of_a_pull_request_is_taken_over() {
 mod taken_over {
     use super::*;
     use crate::store::{Store, pull_requests::know, tests::with_old_thread};
-    use meh_proto::pr::PrDetail;
-    use meh_thread::ItsPullRequest;
+    use meh_proto::{
+        id::ThreadId,
+        pr::{Mergeable, PrDetail},
+    };
+    use meh_thread::{Fixing, ItsPullRequest, Problem};
 
     const URL: &str = "https://github.com/acme/api/pull/482";
 
@@ -143,6 +146,7 @@ mod taken_over {
         let known_of = |pr: PrDetail| ItsPullRequest {
             known: pr,
             failure_told: None,
+            fixing: Fixing::default(),
         };
         let named = |number, url: &str| PrDetail {
             node: format!("N{number}"),
@@ -156,6 +160,86 @@ mod taken_over {
             know(&store.db, thread, &known_of(pr)).unwrap();
         }
         assert_eq!(its(), [second, renamed].map(known_of), "it moved");
+    }
+
+    #[test]
+    fn what_was_wrong_before_auto_fix_was_a_choice_counts_as_told() {
+        const BEFORE: usize = 51;
+        let failing: PrDetail = serde_json::from_str(PR).unwrap();
+        let failing = PrDetail {
+            mergeable: Mergeable::Conflicts,
+            ..failing
+        };
+        let mut db = Connection::open_in_memory().unwrap();
+        migrate(&mut db, None, &STEPS[..BEFORE]).unwrap();
+        let id = ThreadId::made_at(1);
+        thread(&db, &id.to_string(), "{}");
+        let add = "INSERT INTO pull_requests (thread, url, number, known, failure_told)
+                   VALUES (?1, ?2, 482, ?3, 'abc')";
+        let known = serde_json::to_string(&failing).unwrap();
+        db.execute(add, (id.to_string(), URL, known)).unwrap();
+        migrate(&mut db, None, &STEPS).unwrap();
+        let store = Store::of(db, None);
+        let told = ItsPullRequest {
+            fixing: Fixing::told(Problem::of(&failing)),
+            known: failing,
+            failure_told: Some("abc".into()),
+        };
+        assert!(Problem::of(&told.known).is_any());
+        let its = || store.pull_requests(id).unwrap();
+        assert_eq!(its(), std::slice::from_ref(&told));
+        let breaks = "UPDATE pull_requests SET fixing = 'not json'";
+        store.db.execute(breaks, []).unwrap();
+        assert_eq!(its(), [told]);
+    }
+
+    #[test]
+    fn a_fix_that_an_older_mehd_was_about_to_start_is_told_anew() {
+        const BEFORE: usize = 51;
+        let mut db = Connection::open_in_memory().unwrap();
+        migrate(&mut db, None, &STEPS[..BEFORE]).unwrap();
+        let fix = r#"{"is":"pull_request","news":"Checks failed","fails":true}"#;
+        let message = r#"{"is":"setup","error":"x"}"#;
+        for (id, bodies) in [
+            ("fix", vec![fix]),
+            ("both", vec![fix, message]),
+            ("message", vec![message]),
+            ("cant-be-read", vec!["not json"]),
+        ] {
+            thread(&db, id, r#"{"due":true}"#);
+            for (place, body) in bodies.into_iter().enumerate() {
+                let add = "INSERT INTO inbox (thread, id, place, body, state, starts, doubtful)
+                           VALUES (?1, 'i' || ?2, ?2, ?3, 'waiting', 1, 0)";
+                db.execute(add, (id, place as i64, body)).unwrap();
+            }
+        }
+        for id in ["fix", "message"] {
+            let add = "INSERT INTO pull_requests (thread, url, number, known)
+                       VALUES (?1, ?2, 482, ?3)";
+            db.execute(add, (id, URL, PR)).unwrap();
+        }
+        migrate(&mut db, None, &STEPS).unwrap();
+        let fixing = "SELECT thread FROM pull_requests WHERE fixing = '{}'";
+        let anew: String = db.query_row(fixing, [], |row| row.get(0)).unwrap();
+        assert_eq!(anew, "fix");
+        assert_eq!(
+            serde_json::from_str::<Fixing>("{}").unwrap(),
+            Fixing::default()
+        );
+        let all = "SELECT threads.id, summary ->> '$.due', group_concat(state, ' ')
+                   FROM threads JOIN inbox ON thread = threads.id GROUP BY threads.id";
+        let mut query = db.prepare(all).unwrap();
+        let row = |row: &rusqlite::Row<'_>| Ok((row.get(0)?, row.get(1)?, row.get(2)?));
+        let rows = query.query_map([], row).unwrap();
+        let rows: Vec<(String, bool, String)> = rows.map(Result::unwrap).collect();
+        let its = |id: &str, due, state: &str| (id.to_owned(), due, state.to_owned());
+        let expected = [
+            its("both", true, "withdrawn waiting"),
+            its("cant-be-read", true, "waiting"),
+            its("fix", false, "withdrawn"),
+            its("message", true, "waiting"),
+        ];
+        assert_eq!(rows, expected);
     }
 
     #[test]

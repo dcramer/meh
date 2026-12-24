@@ -12,6 +12,7 @@ use tokio::task::AbortHandle;
 
 struct Apart {
     net: Net,
+    app: Client,
     here: Desk,
     there: Desk,
     project: ProjectId,
@@ -22,7 +23,7 @@ struct Apart {
 impl Apart {
     async fn new() -> Self {
         let net = Net::new().await;
-        net.join("laptop", DeviceKind::App).await;
+        let app = net.join("laptop", DeviceKind::App).await;
         let client = net.join("gpu-01", DeviceKind::Computer).await;
         let there = net.desk(client.paired().device, "gpu-01");
         let here = net.own_desk();
@@ -33,6 +34,7 @@ impl Apart {
         net.repository();
         Self {
             net,
+            app,
             here,
             there,
             project: ProjectId::made_at(1),
@@ -288,6 +290,7 @@ async fn a_wait_for_a_thread_elsewhere_outlasts_a_new_gateway() {
 async fn a_thread_woken_in_line_is_about_to_start_for_other_devices_too() {
     let mut apart = Apart::new().await;
     apart.links().await;
+    turns_auto_fix_on(&apart.app, &apart.there).await;
     let thread = apart.starts(&apart.there, "Woken", None).await;
     let worker = apart.there.worker();
     let known = async || {
@@ -298,11 +301,11 @@ async fn a_thread_woken_in_line_is_about_to_start_for_other_devices_too() {
     meh_testing::until(known, |its| its.as_ref().is_some_and(is_over)).await;
     worker.settled().await;
     assert!(worker.hold_turns());
-    for state in [CheckState::Passed, CheckState::Failed] {
-        let desk = &apart.there;
-        desk.take_pr(thread, &just_now(&pull_request(state)))
-            .await
-            .unwrap();
+    let passed = just_now(&pull_request(CheckState::Passed));
+    apart.there.take_pr(thread, &passed).await.unwrap();
+    for minutes in [4, 8] {
+        let failed = pull_request(CheckState::Failed);
+        looks_after(minutes, &apart.there, thread, &failed).await;
     }
     worker.settled().await;
     assert!(worker.summary(thread).unwrap().goes_on_by_itself());

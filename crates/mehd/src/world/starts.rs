@@ -1,7 +1,7 @@
 use super::{
     HERE, World,
     news::are_over,
-    pull_requests::{failed, opened},
+    pull_requests::{opened, passed},
     turn_ends,
 };
 use crate::{
@@ -112,6 +112,7 @@ async fn what_starts_a_turn_makes_it_due_with_the_same_event() {
         Fact::PullRequests(vec![SeenPr {
             pr: Box::new(pr),
             outdated: None,
+            at_ms: Some(1),
             looked: None,
         }])
     };
@@ -121,7 +122,7 @@ async fn what_starts_a_turn_makes_it_due_with_the_same_event() {
     for what in [Awaited::Checks { pr: None }, Awaited::Threads { threads }] {
         let id = WaitId::made_at(now_ms());
         let fact = match what {
-            Awaited::Checks { pr: None } => pull_request(failed(opened())),
+            Awaited::Checks { pr: None } => pull_request(passed(opened())),
             _ => are_over(&[id], &[(far, 5)]),
         };
         let wait = Wait {

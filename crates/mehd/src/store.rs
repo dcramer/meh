@@ -40,7 +40,7 @@ use meh_proto::{
     thread::{ApplyError, Summary},
 };
 use meh_thread::{
-    Approval, Edits, HadSeen, Hold, Interrupt, ItsPullRequest, Question, TooLate, Withdraws,
+    Approval, Edits, HadSeen, Hold, Interrupt, ItsPullRequest, Question, TooLate, Tries, Withdraws,
 };
 use output::{Output, Printed, Stays, letting_go::LettingGo, moving, that_stayed};
 pub use output::{STEPS as OUTPUT_STEPS, moving::MadeSmall};
@@ -114,7 +114,7 @@ type Result<T> = std::result::Result<T, StoreError>;
 
 const WAITS: Duration = Duration::from_secs(5);
 
-pub const STEPS: [Step; 51] = [
+pub const STEPS: [Step; 52] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -204,6 +204,7 @@ pub const STEPS: [Step; 51] = [
     Step::Sql(sessions::OUTLIVE_THEIR_THREAD),
     Step::Sql(tidying::EXPIRED),
     Step::Sql(pull_requests::SEVERAL),
+    Step::Sql(pull_requests::FIXING),
 ];
 
 const LISTS_ALL_IT_JUST_HEARD: &str = "
@@ -276,6 +277,8 @@ pub struct Local {
     pub names_its_branch: bool,
     #[serde(default)]
     pub wakes: u32,
+    #[serde(default, skip_serializing_if = "Tries::is_empty")]
+    pub tries: Tries,
     #[serde(default)]
     pub new_task_is_settled: bool,
     #[serde(default)]
@@ -303,6 +306,11 @@ pub struct Local {
 }
 
 impl Local {
+    pub fn is_free_again(&mut self) {
+        self.wakes = 0;
+        self.tries.clear();
+    }
+
     pub fn leave_session(&mut self) {
         (self.session, self.is_new_session) = (None, false);
         self.just_heard.clear();

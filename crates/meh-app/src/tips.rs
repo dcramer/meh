@@ -18,7 +18,7 @@ const TIPS: &[&str] = &[
     "Got an old Linux box? If you can SSH to it, it can run threads. Add it in Settings > Devices.",
     "Not sure how to build it? Ask for three threads that each try a way, and keep the best one.",
     "Need a GPU? Say so. An agent can start a thread on any device that's tagged `gpu`.",
-    "If checks fail on an agent's pull request, meh wakes the agent to fix them.",
+    "Turn on auto-fix in Settings > Extensions > GitHub, and agents fix failed checks by themselves.",
     "Run threads on a device that stays on, and you can close your laptop. They won't notice.",
     "A thread can wait for another one. Tell it what to do once that's finished.",
     "Don't mind where it runs? Choose Anywhere instead of a device, and meh picks a free one.",

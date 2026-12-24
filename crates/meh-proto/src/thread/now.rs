@@ -194,7 +194,12 @@ impl Summary {
 
     pub fn is_unread(&self) -> bool {
         let is_news = self.unread.is_some() && self.archived.is_none();
-        is_news && matches!(self.mark(), Mark::Idle | Mark::Done | Mark::Failed)
+        is_news
+            && match self.mark() {
+                Mark::Idle | Mark::Done | Mark::Failed => true,
+                Mark::Waiting => self.unread_because.is_some(),
+                Mark::NeedsYou | Mark::Running | Mark::Paused => false,
+            }
     }
 }
 

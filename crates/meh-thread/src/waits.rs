@@ -1,8 +1,10 @@
-use crate::{Approval, Fact, PrNews, approval::needs_another};
+use crate::{
+    Approval, Fact, PrNews, SeenPr, approval::needs_another,
+    pull_request::has_ended_without_failures,
+};
 use meh_proto::{
     event::{Awaited, Checks, EventKind, Wait, WaitEnd},
     id::{ThreadId, WaitId},
-    pr::PrDetail,
     thread::{Mark, Summary, WaitsForYou},
     words,
 };
@@ -62,10 +64,20 @@ impl Seen {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unheard {
     pub id: Option<String>,
+    pub ends_a_wait: bool,
     pub is: News,
 }
 
 impl Unheard {
+    pub fn is_a_try(&self) -> bool {
+        match &self.is {
+            News::ItsPullRequest(news) => {
+                !self.ends_a_wait && news.iter().any(|news| news.is_a_try)
+            }
+            News::Another { .. } => false,
+        }
+    }
+
     pub(crate) fn of_its_own(&self, is_it: impl Fn(&PrNews) -> bool) -> Option<Vec<PrNews>> {
         match &self.is {
             News::ItsPullRequest(news) if news.iter().all(is_it) => Some(news.clone()),
@@ -115,6 +127,23 @@ impl Over {
             takes_in: vec![],
             news: vec![],
         }
+    }
+
+    pub(crate) fn says(wait: &Wait, news: PrNews) -> Self {
+        let (note, words) = (news.news.clone(), news.words());
+        Self {
+            news: vec![news],
+            ..Self::happened(vec![wait.clone()], note, &words)
+        }
+    }
+
+    pub(crate) fn also_says(&mut self, news: PrNews) {
+        if self.news.iter().any(PrNews::is_for_the_agent) {
+            return;
+        }
+        self.note = format!("{} {}", self.note, news.news);
+        self.detail = format!("{}\n{}", self.detail, news.words());
+        self.news.push(news);
     }
 
     pub(crate) fn tells(&self, is_it: fn(&Awaited) -> bool) -> bool {
@@ -232,10 +261,10 @@ fn its_time_is_up(wait: &Wait, now_ms: u64) -> Option<Over> {
 pub(crate) fn over_for_its<'a>(
     waits: impl Iterator<Item = &'a Wait>,
     unheard: Vec<(Option<String>, Vec<PrNews>)>,
-    pr: &PrDetail,
-    is_current: bool,
-    looked: Option<&Looked>,
+    seen: &SeenPr,
+    is_settled: bool,
 ) -> Option<Over> {
+    let (pr, is_current) = (&*seen.pr, seen.says_checks_are_current());
     let (ids, news): (Vec<_>, Vec<_>) = unheard.into_iter().unzip();
     let mut news = news.concat();
     let is_reviewed = news.iter().any(|news| news.is_a_review);
@@ -245,16 +274,22 @@ pub(crate) fn over_for_its<'a>(
     let checks = pr.checks_state();
     let has_none = is_current && pr.is_open() && checks == Checks::None;
     let cannot_run = has_none && pr.has_conflicts();
-    let has_results = is_current && matches!(checks, Checks::Passing | Checks::Failing);
+    let is_new_trouble = seen.at_ms.is_some() && !is_settled;
+    let has_failed = pr.has_failed() && is_settled;
+    let has_results = is_current && (has_failed || has_ended_without_failures(pr));
     let is_over = |wait: &&Wait| {
-        let looked = looked.filter(|looked| looked.waits.contains(&wait.id));
+        let looked = seen
+            .looked
+            .as_ref()
+            .filter(|looked| looked.waits.contains(&wait.id));
         let was_looked_for = looked.is_some();
         let is_new = was_looked_for || has_a_result;
         let has_ended = is_new && !pr.is_open();
         let never_come = looked.is_some_and(|it| has_waited(wait.id.created_ms(), it.at_ms));
         match wait.what {
             Awaited::Checks { .. } => {
-                has_ended || (is_new && (has_results || cannot_run)) || (has_none && never_come)
+                let is_stuck = cannot_run && (is_new || is_new_trouble);
+                has_ended || (is_new && has_results) || is_stuck || (has_none && never_come)
             }
             Awaited::Review { .. } => has_ended || is_reviewed,
             Awaited::Threads { .. } | Awaited::Build { .. } | Awaited::Time | Awaited::Unknown => {

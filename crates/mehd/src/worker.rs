@@ -158,6 +158,7 @@ impl From<tokio::task::JoinError> for WorkerError {
 type Result<T> = std::result::Result<T, WorkerError>;
 
 const MOST_TURNS: &str = "most_turns";
+const FIXES_ITSELF: &str = "fixes_pull_requests";
 const AGENTS_OFF: &str = "agents_off";
 
 #[derive(Clone, Debug)]
@@ -419,6 +420,7 @@ struct Shared {
     slots: Slots,
     rests_after: Duration,
     advanced: Mutex<Advanced>,
+    fixes_itself: AtomicBool,
     name: Mutex<String>,
     catalog: Arc<dyn Catalog>,
     runtime: Arc<dyn Runtime>,
@@ -489,6 +491,10 @@ impl Shared {
             Some(reader) => reader.with(|reader| work(reader.reads())),
             None => self.store.with(|store| work(store.reads())),
         }
+    }
+
+    fn fixes_itself(&self) -> bool {
+        self.fixes_itself.load(Ordering::Relaxed)
     }
 
     fn advanced(&self) -> Advanced {
@@ -663,6 +669,7 @@ impl Worker {
         let threads = store.reads().all()?;
         let advanced = store.advanced()?;
         let agents_off = store.setting(AGENTS_OFF)?;
+        let fixes_itself = store.setting(FIXES_ITSELF)?;
         let running = Arc::<Threads>::default();
         let shared = Arc::new(Shared {
             reader: store.reader()?.map(Aside::new),
@@ -671,6 +678,7 @@ impl Worker {
             slots: Slots::new(limits.turns),
             rests_after: limits.rests_after,
             advanced: Mutex::new(advanced),
+            fixes_itself: AtomicBool::new(fixes_itself),
             name: Mutex::new("this device".to_owned()),
             catalog,
             runtime: runtime.clone(),
@@ -777,6 +785,14 @@ impl Worker {
 
     pub fn advanced(&self) -> Advanced {
         self.shared.advanced()
+    }
+
+    pub fn set_fixes_itself(&self, fixes_itself: bool) -> Result<()> {
+        let before = &self.shared.fixes_itself;
+        if before.swap(fixes_itself, Ordering::Relaxed) != fixes_itself {
+            self.set_setting(FIXES_ITSELF, &fixes_itself)?;
+        }
+        Ok(())
     }
 
     pub fn set_advanced(&self, advanced: Advanced) -> Result<()> {

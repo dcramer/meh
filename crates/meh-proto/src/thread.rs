@@ -904,6 +904,25 @@ mod tests {
     }
 
     #[test]
+    fn whats_told_to_you_shows_while_it_waits_but_not_that_a_turn_ended() {
+        let mut log = Log::new();
+        log.push(EventKind::TurnStarted);
+        log.push(EventKind::Waiting(Wait {
+            id: WaitId::made_at(1),
+            what: Awaited::Review { pr: None },
+            text: "a review".into(),
+            until_ms: u64::MAX,
+        }));
+        log.push(finished(TurnEnd::Finished));
+        assert_eq!((log.0.mark(), log.0.is_unread()), (Mark::Waiting, false));
+        log.push(EventKind::Unread {
+            unread: true,
+            because: Some("Checks failed on #1: lint.".into()),
+        });
+        assert_eq!((log.0.mark(), log.0.is_unread()), (Mark::Waiting, true));
+    }
+
+    #[test]
     fn what_ends_is_unread_until_someone_reads_it() {
         let message = |device| EventKind::UserMessage {
             id: MessageId::made_at(1),

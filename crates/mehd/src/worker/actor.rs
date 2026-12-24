@@ -857,7 +857,8 @@ impl Actor {
     }
 
     fn hears_a_person(&self, local: &mut Local) -> bool {
-        (local.wakes, local.new_task_is_settled) = (0, false);
+        local.is_free_again();
+        local.new_task_is_settled = false;
         local.hold.hears(true);
         self.summary.sign_in.is_some() || self.summary.goes_on_when_told()
     }
@@ -984,8 +985,11 @@ impl Actor {
         if !runs_elsewhere {
             local.hold.hears(from_a_person);
         }
+        if from_a_person {
+            local.tries.clear();
+        }
         if from_a_person && !runs_elsewhere && !is_native {
-            local.wakes = 0;
+            local.is_free_again();
             local.new_task_is_settled |= offer.is_some();
         }
         let waits_its_turn = !is_native && !runs_elsewhere;
@@ -1071,7 +1075,7 @@ impl Actor {
         };
         let mut local = self.next_local();
         local.hold.hears(true);
-        local.wakes = 0;
+        local.is_free_again();
         let what = What::Answer {
             from_a_person: true,
         };

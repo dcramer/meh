@@ -28,6 +28,9 @@ const WITH_PR: &str = "SELECT id, summary FROM threads WHERE pr_number = ?1
          SELECT threads.id FROM threads INDEXED BY threads_with_earlier_prs, json_each(earlier_prs)
          WHERE earlier_prs IS NOT NULL AND value ->> '$.number' = ?1
      )";
+const ABOUT_TO_FIX: &str = "SELECT DISTINCT thread FROM inbox
+     WHERE state = 'waiting' AND starts = 1
+     AND iif(json_valid(body), body ->> '$.is' = 'pull_request', 0)";
 const BRANCHES: &str = "SELECT id, coalesce(local ->> '$.worktree.branch', '') FROM threads";
 const OF_CHATS: &str =
     "SELECT id, local FROM threads WHERE is_chat IS NOT 0 AND forgotten IS NOT 1";
@@ -145,6 +148,10 @@ impl Reads<'_> {
         self.each(WITH_PR, [number.cast_signed()], |row| {
             Ok((id(row)?, json(row, 1)?))
         })
+    }
+
+    pub fn about_to_fix(&self) -> Result<Vec<ThreadId>> {
+        self.each(ABOUT_TO_FIX, [], id)
     }
 
     pub fn repos_of_chats(&self) -> Result<Vec<PathBuf>> {

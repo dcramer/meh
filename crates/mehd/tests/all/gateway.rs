@@ -1,5 +1,5 @@
 use crate::{
-    asks::{self, Asks, change, checks_out, finds_accounts, sets_key},
+    asks::{self, Asks, change, checks_out, finds_accounts, sets_key, turns_auto_fix_on},
     kept::{files_with, keeps},
 };
 use meh_link::{
@@ -68,6 +68,7 @@ use mehd::{
 };
 use serde_json::{Value, json};
 use std::{
+    cell::Cell,
     collections::BTreeMap,
     os::unix::process::CommandExt as _,
     path::PathBuf,
@@ -3786,6 +3787,16 @@ fn just_now(pr: &PrDetail) -> Known<PrDetail> {
     }
 }
 
+async fn looks_after(minutes: u64, desk: &Desk, thread: ThreadId, pr: &PrDetail) {
+    let pr = Known {
+        as_of_ms: ages::now_ms() + minutes * 60_000,
+        ..just_now(pr)
+    };
+    let looked_for = [(thread, vec![])].into();
+    let pr = Box::new(pr);
+    desk.take_prs(&[HeardPr { pr, looked_for }]).await.unwrap();
+}
+
 fn pull_request(test: CheckState) -> PrDetail {
     PrDetail {
         node: String::new(),
@@ -3925,8 +3936,18 @@ async fn you_hear_of_failed_checks_once_the_agent_gives_up() {
     let remote = remote().await;
     remote.net.works();
     let (mut news, _) = remote.ready().await;
+    turns_auto_fix_on(&remote.app, &remote.desk).await;
     let thread = remote.idle_with_a_pull_request().await;
     let (desk, worker) = (&remote.desk, remote.desk.worker());
+    let looks = Cell::new(0);
+    let look = async |commit: &str, checks| {
+        looks.set(looks.get() + 1);
+        let pr = PrDetail {
+            head: commit.to_owned(),
+            ..pull_request(checks)
+        };
+        looks_after(4 * looks.get(), desk, thread, &pr).await;
+    };
     let still_fails = "Checks still fail on #482: test.";
     let folder = worker.habitat(thread).unwrap().runs_in();
     let push = || {
@@ -3935,41 +3956,27 @@ async fn you_hear_of_failed_checks_once_the_agent_gives_up() {
         git(&folder, "rev-parse HEAD")
     };
     let fail = async |commit: &str| {
-        for state in [CheckState::Running, CheckState::Failed] {
-            let pr = PrDetail {
-                head: commit.to_owned(),
-                ..pull_request(state)
-            };
-            desk.take_pr(thread, &just_now(&pr)).await.unwrap();
+        for state in [CheckState::Running, CheckState::Failed, CheckState::Failed] {
+            look(commit, state).await;
         }
-    };
-
-    let looked = async |commit: &str| {
-        let pr = PrDetail {
-            head: commit.to_owned(),
-            ..pull_request(CheckState::Failed)
-        };
-        let looked_for = [(thread, vec![])].into();
-        let pr = Box::new(just_now(&pr));
-        desk.take_prs(&[HeardPr { pr, looked_for }]).await.unwrap();
     };
 
     let first = push();
     fail(&first).await;
     remote.idle_after(thread, 1).await;
-    looked(&first).await;
+    look(&first, CheckState::Failed).await;
     assert_eq!(alerted(&mut news).await, still_fails);
 
     let fix = push();
     fail(&first).await;
     fail(&fix).await;
     remote.idle_after(thread, 2).await;
-    looked(&fix).await;
+    look(&fix, CheckState::Failed).await;
     assert_eq!(alerted(&mut news).await, still_fails);
-    for wakes in 3..=10 {
+    for _ in 0..3 {
         fail(&fix).await;
-        remote.idle_after(thread, wakes).await;
-        looked(&fix).await;
+        remote.idle_after(thread, 2).await;
+        look(&fix, CheckState::Failed).await;
     }
     let asks = worker.ask_user(thread, "Which?".into(), vec![], None);
     asks.await.unwrap();
@@ -4016,6 +4023,7 @@ async fn a_thread_follows_its_pull_request_even_without_news() {
 async fn a_newer_commit_that_fails_wakes_the_agent_again() {
     let remote = remote().await;
     remote.ready().await;
+    turns_auto_fix_on(&remote.app, &remote.desk).await;
     let thread = remote.idle_with_a_pull_request().await;
     let failed_at = |commit: &str| PrDetail {
         head: commit.repeat(40),
@@ -4023,18 +4031,16 @@ async fn a_newer_commit_that_fails_wakes_the_agent_again() {
     };
     for (commit, wakes) in [("b", 1), ("c", 2)] {
         let pr = failed_at(commit);
-        remote.desk.take_pr(thread, &just_now(&pr)).await.unwrap();
-        remote.idle_after(thread, wakes).await;
+        looks_after(10 * wakes, &remote.desk, thread, &pr).await;
+        remote.idle_after(thread, wakes as u32 - 1).await;
+        looks_after(10 * wakes + 4, &remote.desk, thread, &pr).await;
+        remote.idle_after(thread, wakes as u32).await;
         let seen_again = PrDetail {
             mergeable: Mergeable::Blocked,
             ..pr
         };
-        remote
-            .desk
-            .take_pr(thread, &just_now(&seen_again))
-            .await
-            .unwrap();
-        remote.idle_after(thread, wakes).await;
+        looks_after(10 * wakes + 8, &remote.desk, thread, &seen_again).await;
+        remote.idle_after(thread, wakes as u32).await;
     }
     let log = remote.desk.worker().after(thread, 0, 100).unwrap();
     let is_news = |kind: &EventKind| matches!(kind, EventKind::PrChanged { note, .. } if note == "Checks failed on #482: test.");

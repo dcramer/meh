@@ -19,7 +19,7 @@ use meh_proto::{
     pr::{NewPr, PrChange, PrDetail, PrId},
     thread::Summary,
 };
-use meh_thread::{Fact, Looked, SeenPr, is_known};
+use meh_thread::{Fact, Looked, SeenPr, is_known, was_set_back};
 use std::{
     collections::{BTreeMap, HashMap},
     path::Path,
@@ -242,8 +242,10 @@ impl Desk {
         for News { pr, looked_for } in news {
             let known = its.iter().find(|its| its.known.is_the_same_as(&pr.is));
             let last = heard.entry(key(thread, &pr.is)).or_default();
-            let is_newer = pr.as_of_ms >= last.as_of_ms;
-            last.as_of_ms = last.as_of_ms.max(pr.as_of_ms);
+            let is_newer = pr.as_of_ms >= last.as_of_ms || was_set_back(pr.as_of_ms, last.as_of_ms);
+            if is_newer {
+                last.as_of_ms = pr.as_of_ms;
+            }
             let is_news = !is_known(&pr.is, known, &summary);
             let is_to_tell = is_news || last.may_be_unsaved || !summary.waits.is_empty();
             let now = if is_newer && is_to_tell {
@@ -261,6 +263,7 @@ impl Desk {
             seen.push(SeenPr {
                 pr: Box::new(now.clone()),
                 outdated,
+                at_ms: Some(pr.as_of_ms),
                 looked,
             });
         }
@@ -307,6 +310,28 @@ mod tests {
         };
         let told = desk.take_pr(thread, &looked(3, renamed)).await;
         assert!(matches!(told, Err(WorkerError::Gone)), "{told:?}");
+    }
+
+    #[tokio::test]
+    async fn a_look_that_comes_late_is_left_out_but_not_what_comes_once_a_clock_was_set_back() {
+        let folder = meh_testing::Folder::new();
+        let desk = crate::no_agents::desk(&folder);
+        let thread = crate::desk::tests::with_a_thread(&desk, &folder).await;
+        let minute = 60_000;
+        for (as_of_ms, state, is) in [
+            (100 * minute, PrState::Open, PrState::Open),
+            (99 * minute, PrState::Closed, PrState::Open),
+            (10 * minute, PrState::Closed, PrState::Closed),
+            (11 * minute, PrState::Open, PrState::Open),
+        ] {
+            let looked = Known {
+                is: PrDetail { state, ..opened() },
+                as_of_ms,
+                trouble: None,
+            };
+            desk.take_pr(thread, &looked).await.unwrap();
+            assert_eq!(desk.known_prs(thread)[0].state, is, "{as_of_ms}");
+        }
     }
 
     #[tokio::test]

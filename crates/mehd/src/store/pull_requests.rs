@@ -1,11 +1,12 @@
 use super::{Result, Store};
 use meh_proto::id::ThreadId;
-use meh_thread::ItsPullRequest;
+use meh_thread::{Fixing, ItsPullRequest, Problem};
 use rusqlite::{Connection, params};
 
 pub const STEP: &str = include_str!("pull_requests.sql");
 pub const EARLIER: &str = include_str!("pull_requests/earlier.sql");
 pub const SEVERAL: &str = include_str!("pull_requests/several.sql");
+pub const FIXING: &str = include_str!("pull_requests/fixing.sql");
 
 const FORGET: &str = "DELETE FROM pull_requests WHERE thread = ?1 AND url = ?2";
 
@@ -17,39 +18,67 @@ pub fn know(db: &Connection, thread: ThreadId, its: &ItsPullRequest) -> Result<(
          AND iif(json_valid(known), known ->> '$.node' = ?3, 0)",
         params![thread, pr.url, pr.node],
     )?;
-    let known = serde_json::to_string(pr)?;
+    let (known, fixing) = (
+        serde_json::to_string(pr)?,
+        serde_json::to_string(&its.fixing)?,
+    );
     db.execute(
-        "INSERT INTO pull_requests (thread, url, number, known, failure_told)
-         VALUES (?1, ?2, ?3, ?4, ?5)
+        "INSERT INTO pull_requests (thread, url, number, known, failure_told, fixing)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
          ON CONFLICT (thread, url) DO UPDATE SET
-             known = excluded.known, failure_told = excluded.failure_told",
+             known = excluded.known, failure_told = excluded.failure_told,
+             fixing = excluded.fixing",
         params![
             thread,
             pr.url,
             pr.number.cast_signed(),
             known,
-            its.failure_told
+            its.failure_told,
+            fixing
         ],
     )?;
     Ok(())
 }
 
+struct Row {
+    url: String,
+    known: String,
+    failure_told: Option<String>,
+    fixing: Option<String>,
+}
+
+impl Row {
+    fn read(self) -> Result<ItsPullRequest> {
+        let known = serde_json::from_str(&self.known)?;
+        let fixing = self.fixing.and_then(|its| serde_json::from_str(&its).ok());
+        let fixing = fixing.unwrap_or_else(|| Fixing::told(Problem::of(&known)));
+        Ok(ItsPullRequest {
+            known,
+            failure_told: self.failure_told,
+            fixing,
+        })
+    }
+}
+
 impl Store {
     pub fn pull_requests(&self, thread: ThreadId) -> Result<Vec<ItsPullRequest>> {
         let mut query = self.db.prepare_cached(
-            "SELECT url, known, failure_told FROM pull_requests WHERE thread = ?1 ORDER BY number",
+            "SELECT url, known, failure_told, fixing FROM pull_requests
+             WHERE thread = ?1 ORDER BY number",
         )?;
         let rows = query.query_map([thread.to_string()], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            Ok(Row {
+                url: row.get(0)?,
+                known: row.get(1)?,
+                failure_told: row.get(2)?,
+                fixing: row.get(3)?,
+            })
         })?;
-        let rows: Vec<(String, String, Option<String>)> = rows.collect::<rusqlite::Result<_>>()?;
         let mut all = vec![];
-        for (url, known, failure_told) in rows {
-            match serde_json::from_str(&known) {
-                Ok(known) => all.push(ItsPullRequest {
-                    known,
-                    failure_told,
-                }),
+        for row in rows.collect::<rusqlite::Result<Vec<_>>>()? {
+            let url = row.url.clone();
+            match row.read() {
+                Ok(its) => all.push(its),
                 Err(error) => {
                     meh_telemetry::report!(error, "gen_ai.conversation.id" = %thread, "couldn't read a thread's pull request");
                     self.db.execute(FORGET, [thread.to_string(), url])?;

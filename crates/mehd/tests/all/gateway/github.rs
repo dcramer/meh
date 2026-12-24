@@ -1129,8 +1129,13 @@ async fn a_worker_that_was_away_hears_what_it_missed_once() {
         let after_what_it_missed = PinThread { thread, pinned };
         remote.app.ask(after_what_it_missed).await.unwrap();
         assert_eq!(summary().pinned, pinned);
-        remote.idle_after(thread, 1).await;
+        remote.idle_after(thread, 0).await;
         assert_eq!(summary().pr.unwrap().checks, Checks::Failing);
+        let log = remote.desk.worker().after(thread, 0, 1000).unwrap();
+        let fails = log.iter().filter(|event| {
+            matches!(&event.kind, EventKind::PrChanged { pr, .. } if pr.checks == Checks::Failing)
+        });
+        assert_eq!(fails.count(), 1);
         linked.abort();
         until(&mut news, &mut index, away).await;
     }
@@ -1357,7 +1362,7 @@ async fn a_pull_request_goes_through_the_merge_queue_where_there_is_one() {
     github.change(482, json!({"mergeStateStatus": "UNSTABLE"}));
     remote.gateway_looks().await;
     until(&mut news, &mut index, is(PrStatus::Dropped)).await;
-    remote.idle_after(thread, 1).await;
+    remote.idle_after(thread, 0).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

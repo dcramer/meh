@@ -190,8 +190,11 @@ fn to_merge(pr: &PrDetail) -> Option<Button> {
     let merges = PrChange::Merge {
         seen: Some(seen(pr)?),
     };
-    let has_failed = pr.status() == PrStatus::ChecksFail;
-    let but = if has_failed { "A check failed. " } else { "" };
+    let but = match pr.status() {
+        PrStatus::ChecksFail if pr.has_failed() => "A check failed. ",
+        PrStatus::ChecksFail => "Checks were cancelled. ",
+        _ => "",
+    };
     let (label, question) = match pr.merging.has_queue {
         true => (
             "Add to merge queue",
@@ -283,7 +286,11 @@ fn fix_it(pr: &PrDetail) -> String {
                 format!("- {}{how}: {url}", check.name)
             });
             let list = list.collect::<Vec<_>>().join("\n");
-            format!("These checks failed on #{number}:\n{list}\n\nFind out why. {ONLY_ITS_OWN}")
+            let how = match pr.has_failed() {
+                true => "failed",
+                false => "were cancelled",
+            };
+            format!("These checks {how} on #{number}:\n{list}\n\nFind out why. {ONLY_ITS_OWN}")
         }
     }
 }
@@ -537,7 +544,10 @@ fn about_the_checks(pr: &PrDetail) -> Gate {
         (cancelled, ..) if pr.failed_checks().is_empty() => {
             (Standing::Failed, format!("{cancelled} of {all} cancelled"))
         }
-        (failed, ..) => (Standing::Failed, format!("{failed} of {all} failed")),
+        _ => {
+            let failed = pr.failed_checks().len();
+            (Standing::Failed, format!("{failed} of {all} failed"))
+        }
     };
     let rest_says = match (passed.len(), skipped.len()) {
         (_, 0) => passes,
@@ -1025,11 +1035,15 @@ mod tests {
         assert_eq!(seen.more, "windows failed");
         pr.checks.push(check("macos", CheckState::Failed));
         assert_eq!(glance(&pr).more, "2 checks failed");
+        pr.checks[2].was_cancelled = true;
+        assert_eq!(glance(&pr).more, "windows failed");
+        assert_eq!(about_the_checks(&pr).says, "1 of 3 failed");
         for check in &mut pr.checks {
             check.was_cancelled = check.state == CheckState::Failed;
         }
         assert_eq!(glance(&pr).more, "Checks were cancelled");
         assert_eq!(about_the_checks(&pr).says, "2 of 3 cancelled");
+        assert!(fix_it(&pr).starts_with("These checks were cancelled on #1:"));
         pr.state = PrState::Merged;
         assert_eq!(glance(&pr), Glance::new("#1", "Merged"));
     }

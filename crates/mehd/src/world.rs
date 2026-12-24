@@ -21,15 +21,17 @@ use crate::{
 use meh_link::{
     answer::{Failure, FailureKind, written},
     api::{Ask, HeardPr, Report, ask},
-    shared::Setup,
+    shared::{AUTO_FIX, GITHUB, Setup, State},
 };
 use meh_proto::{
     content::Block,
     event::{EventKind, ModelChoice, SubthreadEnd, TurnEnd, Usage},
+    extension::Kept,
     id::{DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId, WaitId},
     known::Known as KnownAt,
     pr::PrDetail,
     profile::Harness,
+    thread::Summary,
 };
 use meh_testing::soon_or_say;
 use meh_thread::has_to_be_looked_for;
@@ -310,7 +312,7 @@ impl GitHub {
 
     fn look_at(&self, number: u64) -> Option<KnownAt<PrDetail>> {
         let mut there = self.0.lock().unwrap();
-        there.1 += 1;
+        there.1 += LOOKS_EVERY_MS;
         let is = there.0.iter().find(|pr| pr.number == number)?.clone();
         Some(KnownAt {
             is,
@@ -325,6 +327,23 @@ impl GitHub {
     }
 }
 
+const LOOKS_EVERY_MS: u64 = 4 * 60_000;
+
+fn fixes_pull_requests(before: State) -> State {
+    let kept = Kept::without_files(&meh_bundle::package(GITHUB));
+    let options = [AUTO_FIX.to_owned()].into();
+    State {
+        extensions: [(GITHUB.to_owned(), kept)].into(),
+        options_on: [(GITHUB.parse().unwrap(), options)].into(),
+        ..before
+    }
+}
+
+fn has_settled(desk: &Desk, thread: ThreadId) -> bool {
+    let its = desk.worker().pull_requests(thread).unwrap_or_default();
+    its.iter().all(|its| !its.fixing.is_unsettled())
+}
+
 async fn be_its_gateway(desk: Desk, github: GitHub) {
     let all = github.now();
     if all.is_empty() {
@@ -336,26 +355,36 @@ async fn be_its_gateway(desk: Desk, github: GitHub) {
     desk.take_prs(&all).await.unwrap();
     let mut looks_for = BTreeMap::new();
     while let Some(report) = reports.recv().await {
-        let reported = match &report {
+        let reported: Vec<_> = match &report {
             Report::Hello { threads, .. } => {
                 let threads = threads.iter();
-                threads.map(|(id, (_, its))| (*id, its)).collect()
+                threads.map(|(id, (_, its))| (*id, its.clone())).collect()
             }
             Report::Thread {
                 thread, summary, ..
-            } => vec![(*thread, &**summary)],
+            } => vec![(*thread, (**summary).clone())],
             _ => vec![],
         };
-        for (thread, summary) in reported {
-            for pr in summary.pull_requests() {
-                let waits = has_to_be_looked_for(summary, pr);
-                let before = looks_for.insert((thread, pr.number), waits.clone());
-                let Some(waits) = waits.filter(|waits| before != Some(Some(waits.clone()))) else {
-                    continue;
-                };
-                let looked_for = BTreeMap::from([(thread, waits)]);
-                let told = github.told(pr.number, looked_for).unwrap();
-                desk.take_prs(&[told]).await.unwrap();
+        for (thread, then) in reported {
+            let looks = |summary: &Summary| -> Vec<_> {
+                let its = summary.pull_requests();
+                let its = its.map(|pr| (pr.number, has_to_be_looked_for(summary, pr), pr.status));
+                its.collect()
+            };
+            let then = looks(&then);
+            let is_new = looks_for.insert(thread, then.clone()) != Some(then);
+            if !is_new && has_settled(&desk, thread) {
+                continue;
+            }
+            let Ok(now) = desk.worker().summary(thread) else {
+                continue;
+            };
+            let told = looks(&now).into_iter().filter_map(|(number, waits, _)| {
+                github.told(number, BTreeMap::from([(thread, waits?)]))
+            });
+            let told: Vec<_> = told.collect();
+            if !told.is_empty() {
+                desk.take_prs(&told).await.unwrap();
             }
         }
         let Report::Ask { ask, what } = report else {
@@ -383,6 +412,7 @@ struct World {
     project: ProjectId,
     crowd: Crowd,
     github: GitHub,
+    fixes_itself: bool,
     devices: Vec<Desk>,
     stops: Arc<Mutex<Vec<Stop>>>,
     running: JoinSet<()>,
@@ -436,6 +466,7 @@ impl World {
             project: ProjectId::made_at(1),
             crowd: Crowd::led(),
             github: GitHub::default(),
+            fixes_itself: true,
             devices: vec![],
             stops: Arc::default(),
             running: JoinSet::new(),
@@ -454,6 +485,7 @@ impl World {
             project: self.project,
             crowd,
             github: self.github.clone(),
+            fixes_itself: self.fixes_itself,
             devices: vec![],
             stops: Arc::default(),
             running: JoinSet::new(),
@@ -501,6 +533,9 @@ impl World {
             let from = desk.clone();
             self.running
                 .spawn(carry_letters(from, self.devices.clone()));
+            if self.fixes_itself && !self.github.now().is_empty() {
+                desk.set_state(fixes_pull_requests(desk.state()));
+            }
             self.running
                 .spawn(be_its_gateway(desk.clone(), self.github.clone()));
         }

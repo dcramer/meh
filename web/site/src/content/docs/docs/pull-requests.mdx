@@ -31,9 +31,12 @@ Your [gateway](/docs/gateway/) polls GitHub from one place and shares the status
 
 ## What wakes the agent
 
-meh automatically wakes the agent on **failed checks**, **merge conflicts**, **merge-queue eviction**, or anything the agent
-explicitly asked to [wait for](/docs/agent-tools/#waiting), including a review (if the agent was waiting for that review, it wakes
-automatically instead of notifying you).
+The agent wakes for anything it explicitly asked to [wait for](/docs/agent-tools/#waiting), such as checks or a review.
+Otherwise, meh notifies you of **failed checks**, **merge conflicts**, and **merge-queue eviction**, and the agent hears about
+them with your next message.
+
+To have agents fix these by themselves, turn on **Auto-fix pull requests** under **Settings > Extensions > GitHub**. meh waits
+until the checks settle, then wakes the agent once with everything that failed. After 3 tries on a pull request, it's your turn.
 
 Reviews and comments don't wake the agent automatically unless it was waiting for one; it sees them on your next message. You also
 get a [notification](/docs/desktop/#notifications) when a reviewer requests changes.

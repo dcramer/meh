@@ -461,16 +461,37 @@ impl PrDetail {
     pub fn has_new_results_since(&self, old: &Self) -> bool {
         let (before, now) = (old.checks_state(), self.checks_state());
         let has_results = matches!(now, Checks::Passing | Checks::Failing);
-        before != now || (has_results && self.is_a_newer_commit_than(old))
+        before != now
+            || (self.was_only_cancelled() && !old.was_only_cancelled())
+            || (has_results && self.is_a_newer_commit_than(old))
     }
 
-    pub fn has_new_conflicts_since(&self, old: &Self) -> bool {
-        self.has_conflicts() && (!old.has_conflicts() || self.is_a_newer_commit_than(old))
+    pub fn is_dropped(&self) -> bool {
+        self.is_open() && self.merging.dropped.is_some() && self.merging.queued.is_none()
     }
 
-    pub fn was_dropped_since(&self, old: &Self) -> bool {
-        let is_new = old.merging.dropped != self.merging.dropped || old.merging.queued.is_some();
-        self.is_open() && self.merging.dropped.is_some() && is_new
+    pub fn says_whats_wrong(&self) -> Vec<String> {
+        let all = [
+            (self.has_failed(), Self::says_what_failed as fn(&Self) -> _),
+            (self.has_conflicts(), Self::says_it_conflicts),
+            (self.is_dropped(), Self::says_it_dropped),
+        ];
+        let wrong = all.into_iter().filter(|(is_wrong, _)| *is_wrong);
+        wrong.map(|(_, says)| says(self)).collect()
+    }
+
+    pub fn has_failed(&self) -> bool {
+        self.is_open() && !self.failed_checks().is_empty()
+    }
+
+    fn was_only_cancelled(&self) -> bool {
+        let is_red = self.checks_state() == Checks::Failing;
+        is_red && self.failed_checks().is_empty() && !self.some_still_run()
+    }
+
+    pub fn some_still_run(&self) -> bool {
+        let mut checks = self.checks.iter();
+        checks.any(|check| check.state == CheckState::Running)
     }
 
     fn is_a_newer_commit_than(&self, old: &Self) -> bool {
@@ -483,8 +504,8 @@ impl PrDetail {
         if !self.is_open() {
             return None;
         }
-        if self.was_dropped_since(old) {
-            return Some(self.says_it_dropped());
+        if self.is_dropped() && !old.is_dropped() {
+            return None;
         }
         match (&before.queued, &now.queued) {
             (None, Some(_)) => return Some(format!("#{number} is in the merge queue.")),
@@ -560,16 +581,15 @@ impl PrDetail {
                 .filter(|check| check.state == CheckState::Passed)
                 .count();
             match self.checks_state() {
-                Checks::Failing => news.push(self.says_what_failed()),
+                Checks::Failing if self.was_only_cancelled() => {
+                    news.push(self.says_what_failed());
+                }
                 Checks::Passing => {
                     let passed = all_passed(passed);
                     news.push(format!("{} on #{number}.", passed.trim_end_matches('.')));
                 }
-                Checks::Pending | Checks::None => {}
+                Checks::Failing | Checks::Pending | Checks::None => {}
             }
-        }
-        if self.has_new_conflicts_since(old) {
-            news.push(self.says_it_conflicts());
         }
         news.extend(self.news_of_merging(old));
         news
@@ -696,7 +716,7 @@ mod tests {
             check("build", CheckState::Failed),
             check("test", CheckState::Running),
         ];
-        assert_eq!(new.news(Some(&pr())), ["Checks failed on #482: build."]);
+        assert_eq!(new.says_whats_wrong(), ["Checks failed on #482: build."]);
         assert_eq!(new.short().checks, Checks::Failing);
         new.checks = vec![check("lint", CheckState::Skipped)];
         assert_eq!(new.short().checks, Checks::None);
@@ -712,9 +732,13 @@ mod tests {
         new.checks = vec![cancelled("build")];
         let news = new.news(Some(&pr()));
         assert_eq!(news, ["Checks were cancelled on #482: build."]);
+        assert_eq!(new.says_whats_wrong(), [""; 0]);
+        let mut before = new.clone();
+        before.checks.push(check("test", CheckState::Running));
+        assert_eq!(before.news(Some(&pr())), [""; 0], "not yet");
+        assert_eq!(new.news(Some(&before)), news);
         new.checks.push(check("test", CheckState::Failed));
-        let news = new.news(Some(&pr()));
-        assert_eq!(news, ["Checks failed on #482: test."]);
+        assert_eq!(new.says_whats_wrong(), ["Checks failed on #482: test."]);
     }
 
     #[test]
@@ -724,21 +748,15 @@ mod tests {
             head: head.into(),
             ..pr()
         };
-        let (failed, passed) = (CheckState::Failed, CheckState::Passed);
-        let old = at("a", failed);
-        assert_eq!(
-            at("b", failed).news(Some(&old)),
-            ["Checks failed on #482: lint."]
-        );
-        assert_eq!(at("a", failed).news(Some(&old)), [""; 0]);
+        let passed = CheckState::Passed;
         let new = at("b", passed);
         assert_eq!(
             new.news(Some(&at("a", passed))),
             ["The check passed on #482."]
         );
         assert_eq!(new.news(Some(&new)), [""; 0]);
-        let before_heads_were_kept = at("", failed);
-        assert_eq!(at("b", failed).news(Some(&before_heads_were_kept)), [""; 0]);
+        let before_heads_were_kept = at("", passed);
+        assert_eq!(new.news(Some(&before_heads_were_kept)), [""; 0]);
     }
 
     #[test]
@@ -882,15 +900,22 @@ mod tests {
                 plain.clone(),
                 "#482 was taken out of the merge queue.",
             ),
-            (
-                &with(waits),
-                with(dropped),
-                "#482 dropped out of the merge queue: its checks failed there.",
-            ),
-            (&plain, with(conflicts), "#482 has conflicts with main."),
         ] {
             assert_eq!(now.news(Some(before)), [news]);
             assert_eq!(now.news(Some(&now)), [""; 0], "{news}");
+        }
+        for (wrong, says) in [
+            (
+                with(dropped),
+                "#482 dropped out of the merge queue: its checks failed there.",
+            ),
+            (with(conflicts), "#482 has conflicts with main."),
+        ] {
+            assert_eq!(
+                wrong.news(Some(&with(waits))).len(),
+                usize::from(!wrong.is_dropped())
+            );
+            assert_eq!(wrong.says_whats_wrong(), [says]);
         }
         let moved_up = with(|it| it.merging.queued = queued(1));
         assert_eq!(moved_up.news(Some(&with(waits))), [""; 0]);

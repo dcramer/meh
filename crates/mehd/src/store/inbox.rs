@@ -145,6 +145,7 @@ pub enum ItemChange {
         id: String,
         by: usize,
     },
+    OnlyGoAlong(Vec<String>),
     Withdraw(Vec<String>),
     WithdrawAll(&'static str),
     WithdrawWhatsLeft,
@@ -440,6 +441,11 @@ pub fn change(db: &Connection, thread: ThreadId, change: &ItemChange, lines: &[u
                 params![own, id, line],
             )?;
         }
+        ItemChange::OnlyGoAlong(ids) => each(
+            ids,
+            "UPDATE inbox SET starts = 0, body = json_set(body, '$.is_a_try', json('false'))
+             WHERE thread = ?1 AND id = ?2 AND state = 'waiting'",
+        )?,
         ItemChange::Withdraw(ids) => each(
             ids,
             "UPDATE inbox SET state = 'withdrawn', body = NULL

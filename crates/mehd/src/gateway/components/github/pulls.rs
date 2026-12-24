@@ -29,7 +29,7 @@ use meh_proto::{
     pr::{NewPr, PrChange, PrDetail, PrId},
     thread::Summary,
 };
-use meh_thread::{has_to_be_looked_for, waits_for_its_pull_request};
+use meh_thread::{has_to_be_looked_at_soon, waits_for_its_pull_request};
 use std::{collections::BTreeSet, time::Duration};
 
 pub use finding::note_panel;
@@ -76,12 +76,12 @@ fn begins_to_wait(
     now: &Summary,
     (id, pr): (&PrId, &PullRequest),
 ) -> bool {
-    let Some(waits) = has_to_be_looked_for(now, pr) else {
+    let Some(waits) = has_to_be_looked_at_soon(now, pr) else {
         return false;
     };
     let its = |before: &'_ Summary| {
         let (_, pr) = prs_of(before).find(|(its, _)| its == id)?;
-        has_to_be_looked_for(before, pr)
+        has_to_be_looked_at_soon(before, pr)
     };
     let is_new = |before: Vec<WaitId>| {
         let gives_up = waits.is_empty() && !before.is_empty();

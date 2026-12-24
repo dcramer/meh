@@ -2,7 +2,7 @@ use super::{Actor, words::news_of};
 use crate::{
     now_ms,
     store::{
-        Change, Local, SavedToolCall,
+        Change, SavedToolCall,
         inbox::{Body, Id, Item, ItemChange, NewItem},
     },
     worker::{Result, WorkerError, outdated},
@@ -19,7 +19,7 @@ use meh_thread::{
 impl Actor {
     pub(super) fn waiting_items(&self) -> Vec<Item> {
         let thread = self.thread;
-        match self.shared.store.with(|store| store.waiting(thread)) {
+        match self.waiting() {
             Ok(items) => items,
             Err(error) => {
                 meh_telemetry::report!(error, "gen_ai.conversation.id" = %thread, "couldn't read what a thread has to hear");
@@ -74,6 +74,7 @@ impl Actor {
         change.tool_calls.extend(tool_call);
         let mut asks_you = None;
         if fact.is_some() || !waits.is_empty() {
+            let tries = self.next_local().tries;
             let store = &self.shared.store;
             let known = Known {
                 summary: &self.summary,
@@ -81,15 +82,19 @@ impl Actor {
                 waits,
                 its: store.with(|store| store.pull_requests(self.thread))?,
                 approvals: &self.local.approvals_told,
+                fixes_itself: self.shared.fixes_itself(),
+                tries: &tries,
                 unheard: still_waiting.iter().filter_map(Item::unheard).collect(),
                 now_ms: now_ms(),
             };
             let decided = decides(known, fact);
             asks_you.clone_from(&decided.asks_you);
-            change.local = decided.approvals.clone().map(|approvals_told| Local {
-                approvals_told,
-                ..self.next_local()
-            });
+            if decided.tries.is_some() || decided.approvals.is_some() {
+                let mut local = self.next_local();
+                local.tries = decided.tries.clone().unwrap_or(local.tries);
+                local.approvals_told = decided.approvals.clone().unwrap_or(local.approvals_told);
+                change.local = Some(local);
+            }
             change.and(changes(decided));
         }
         let says_it_waits = self.says_it_waits(&change, &self.local.hold);
@@ -175,6 +180,7 @@ impl Actor {
                 seen.push(SeenPr {
                     pr: Box::new(its.known),
                     outdated,
+                    at_ms: None,
                     looked,
                 });
             }
@@ -201,9 +207,13 @@ impl Actor {
 
 impl Item {
     pub(in crate::worker) fn unheard(&self) -> Option<Unheard> {
+        let mut ends_a_wait = false;
         let is = match &self.body {
             Body::PullRequest(news) => News::ItsPullRequest(vec![news.clone()]),
-            Body::WaitOver { news, .. } if !news.is_empty() => News::ItsPullRequest(news.clone()),
+            Body::WaitOver { news, .. } if !news.is_empty() => {
+                ends_a_wait = true;
+                News::ItsPullRequest(news.clone())
+            }
             Body::Over { finished, .. } => News::Another {
                 thread: finished.thread,
                 line: finished.line,
@@ -224,8 +234,11 @@ impl Item {
             | Body::Note { .. }
             | Body::Past { .. } => return None,
         };
-        let id = Some(self.id.clone());
-        Some(Unheard { id, is })
+        Some(Unheard {
+            id: Some(self.id.clone()),
+            ends_a_wait,
+            is,
+        })
     }
 }
 
@@ -239,13 +252,20 @@ fn changes(decided: Decided) -> Change {
         pull_requests: decided.its,
         ..Change::default()
     };
+    if !decided.only_go_along.is_empty() {
+        let its = ItemChange::OnlyGoAlong(decided.only_go_along);
+        change.items.push(its);
+    }
+    if !decided.withdraws.is_empty() {
+        change.items.push(ItemChange::Withdraw(decided.withdraws));
+    }
     let news = decided.news.into_iter();
     change
         .items
         .extend(news.map(|ToldOfPr { news, shown_by }| ItemChange::Put {
             item: NewItem {
                 id: Id::OfItsLine("pr"),
-                starts: news.is_for_the_agent(),
+                starts: news.is_a_try,
                 body: Body::PullRequest(news),
             },
             shown_by: Some(shown_by),

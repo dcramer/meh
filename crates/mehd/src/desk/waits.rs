@@ -289,6 +289,13 @@ impl Desk {
         self.worker().know(thread, fact).await
     }
 
+    async fn start_no_fixes(&self) -> Result<(), WorkerError> {
+        for thread in self.worker().look_up(|reads| reads.about_to_fix())? {
+            self.worker().know(thread, Fact::AutoFixIsOff).await?;
+        }
+        Ok(())
+    }
+
     async fn bring_facts(&self) -> Result<bool, WorkerError> {
         let told: Vec<_> = self.0.others.borrow().keys().copied().collect();
         let open = self.worker().look_up(|reads| reads.open_threads())?;
@@ -320,13 +327,22 @@ impl Desk {
         let mut updates = self.worker().updates();
         let mut github_is_off = self.0.github_is_off.subscribe();
         let mut others = self.0.others.subscribe();
+        let mut fixes_itself = self.0.fixes_itself.subscribe();
+        let mut may_fix = true;
         loop {
             let brought = self.bring_facts().await;
-            let looks_again = log_error("couldn't bring facts to threads", brought).unwrap_or(true);
+            let mut looks_again =
+                log_error("couldn't bring facts to threads", brought).unwrap_or(true);
+            if may_fix && *self.0.fixes_itself.borrow() == Some(false) {
+                let told = self.start_no_fixes().await;
+                may_fix = log_error("couldn't tell threads that auto-fix is off", told).is_none();
+                looks_again |= may_fix;
+            }
             tokio::select! {
                 more = changed(&mut updates) => if !more { return },
                 Ok(()) = github_is_off.changed() => {}
                 Ok(()) = others.changed() => {}
+                Ok(()) = fixes_itself.changed() => may_fix = true,
                 () = tokio::time::sleep(LOOK), if looks_again => {}
             }
         }

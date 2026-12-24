@@ -155,6 +155,7 @@ struct Inner {
     measured: watch::Sender<load::Measured>,
     measures_from: Mutex<Option<Instant>>,
     github_is_off: watch::Sender<bool>,
+    fixes_itself: watch::Sender<Option<bool>>,
     others: watch::Sender<BTreeMap<ThreadId, order::Others>>,
     reports: broadcast::Sender<Report>,
     watched: Mutex<Vec<Weak<Mutex<HashSet<ThreadId>>>>>,
@@ -396,6 +397,7 @@ impl Desk {
             measured: watch::Sender::default(),
             measures_from: Mutex::default(),
             github_is_off: watch::Sender::default(),
+            fixes_itself: watch::Sender::default(),
             others: watch::Sender::default(),
             reports,
             watched,
@@ -1111,7 +1113,7 @@ impl Desk {
         log_error("couldn't look at the hardware", looked.await)?
     }
 
-    fn set_state(&self, state: State) {
+    pub(crate) fn set_state(&self, state: State) {
         let mut held = self.0.held.lock().unwrap();
         if let Some(own) = state.devices.get(&self.0.own) {
             self.0.worker.set_name(own.name.clone());
@@ -1141,6 +1143,10 @@ impl Desk {
         self.follow_skills(&state);
         self.0.here.forget_whats_off(&state);
         let github_is_off = state.github_is_off();
+        let fixes_itself = state.fixes_pull_requests();
+        let set = self.0.worker.set_fixes_itself(fixes_itself);
+        log_error("couldn't save if pull requests are fixed", set);
+        let fixes_itself = Some(fixes_itself);
         let own = self.own();
         if state.uses_sandboxes_on(own) && !held.state.uses_sandboxes_on(own) {
             self.0.began_to_use_sandboxes.notify_one();
@@ -1161,6 +1167,9 @@ impl Desk {
         self.0
             .github_is_off
             .send_if_modified(|is_off| std::mem::replace(is_off, github_is_off) != github_is_off);
+        self.0
+            .fixes_itself
+            .send_if_modified(|its| std::mem::replace(its, fixes_itself) != fixes_itself);
         let missing: Vec<_> = held
             .state
             .projects
