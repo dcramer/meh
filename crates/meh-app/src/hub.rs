@@ -21,6 +21,7 @@ use meh_client::{
     on_page::OutOfReach,
     reach::Reach,
     settings::Wanted,
+    sidebar::is_archived,
     sign_ins,
     tabs::Key,
     to_thread::ToThread,
@@ -853,7 +854,19 @@ impl Hub {
             self.board.says(SayHere {
                 thread: Some(thread),
             });
-            self.remember(cx, |prefs| prefs.used_ms = Some(meh_client::now_ms()));
+            let is_over = is_archived(&self.board.index, thread);
+            self.remember(cx, |prefs| {
+                prefs.used_ms = Some(meh_client::now_ms());
+                if prefs.thread == Some(thread) {
+                    prefs.was_over = is_over;
+                }
+            });
+        }
+        let last = self.prefs.thread;
+        let listed = last.and_then(|last| self.board.index.threads.get(&last));
+        let is_open = listed.is_some_and(|listed| listed.summary.archived.is_none());
+        if self.prefs.was_over && is_open {
+            self.remember(cx, |prefs| prefs.was_over = false);
         }
         let due = self.you.says_in(now).map(|wait| now + wait);
         let is_known = |due| self.saying_here.as_ref().is_some_and(|(at, _)| *at <= due);

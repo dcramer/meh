@@ -52,6 +52,7 @@ pub struct Prefs {
     pub finishes_quietly: bool,
     pub window: Window,
     pub thread: Option<ThreadId>,
+    pub was_over: bool,
     pub used_ms: Option<u64>,
     pub places: BTreeMap<ThreadId, Place>,
     pub tabs: BTreeMap<ThreadId, Tabs>,

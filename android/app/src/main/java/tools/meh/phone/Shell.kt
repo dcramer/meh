@@ -47,7 +47,8 @@ fun Shell(gateway: Gateway) {
         val next = gateway.wentOn ?: return@LaunchedEffect
         gateway.wentOn = null
         val isElsewhere = gateway.goTo != null || gateway.panel != null || gateway.notifications.openList
-        if (!isElsewhere && trail.thread.orEmpty() == next.str("from")) trail.open(next.str("thread"))
+        if (isElsewhere || trail.thread.orEmpty() != next.str("from")) return@LaunchedEffect
+        if (next.isNull("thread")) gateway.left = next.str("project") else trail.open(next.str("thread"))
     }
     LaunchedEffect(gateway.goTo, gateway.startOver, gateway.left, gateway.panel, gateway.notifications.openList) {
         if (gateway.notifications.openList) {

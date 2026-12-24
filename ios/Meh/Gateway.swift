@@ -253,12 +253,13 @@ struct AgentSignInState: Codable, Equatable, Sendable {
 }
 
 struct LastOpen: Codable, Equatable, Sendable {
-    let thread: String
+    let thread: String?
     let covered: Bool
 }
 
 struct WentOn: Equatable, Sendable {
-    let thread: String
+    let thread: String?
+    let project: String?
     let from: String?
 }
 
@@ -779,7 +780,9 @@ final class Gateway {
             if let path = said["path"] as? String { exports.save(URL(fileURLWithPath: path)) }
         case "go": goTo = said["thread"] as? String
         case "went_on":
-            if let thread = said["thread"] as? String { wentOn = WentOn(thread: thread, from: said["from"] as? String) }
+            wentOn = WentOn(
+                thread: said["thread"] as? String, project: said["project"] as? String, from: said["from"] as? String
+            )
         case "found":
             let groups = said["groups"] as? [[String: Any]] ?? []
             found = HeardFound(typed: said["typed"] as? String ?? "", groups: Sidebar.read(groups))

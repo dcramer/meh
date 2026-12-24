@@ -36,8 +36,8 @@ use coming::{By, Coming, returning_to};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::acts::{Act, Ended, NotDone};
-use meh_client::here::Returning;
 use meh_client::live::Live;
+use meh_client::returning::{Returning, to_reopen};
 use meh_client::{
     agents::turning_on,
     asks::how_to_resume,
@@ -689,16 +689,16 @@ impl Shell {
                 None => {}
             }
             if self.at == At::Nothing && self.coming.is_none() {
-                self.new_thread(window, cx);
+                self.starts_with_a_new_thread(window, cx);
             }
         }
-        self.follows_you(window, cx);
+        self.finds_your_place(window, cx);
         if let At::Thread(thread) = self.at
             && self.hub.read(cx).status == Status::Online
             && !self.hub.read(cx).index.threads.contains_key(&thread)
         {
             self.at = At::Nothing;
-            self.new_thread(window, cx);
+            self.starts_with_a_new_thread(window, cx);
         }
         self.leave_if_removed_elsewhere(window, cx);
         if let Some(setup) = &mut self.setup {
@@ -890,10 +890,14 @@ impl Shell {
         self.leave_over(window, cx);
         self.see_if_its_front(window, cx);
         self.hub.update(cx, |hub, cx| {
-            hub.remember(cx, |prefs| match at {
-                At::Thread(thread) => prefs.thread = Some(thread),
-                At::New(Some(project)) => prefs.last_project = Some(project),
-                _ => {}
+            let index = &hub.board.index;
+            let thread = to_reopen(index, at.thread(), hub.prefs.thread);
+            let was_over = thread.is_some_and(|thread| sidebar::is_archived(index, thread));
+            hub.remember(cx, |prefs| {
+                (prefs.thread, prefs.was_over) = (thread, was_over);
+                if let At::New(Some(project)) = at {
+                    prefs.last_project = Some(project);
+                }
             });
         });
         let place = match at {
@@ -929,8 +933,13 @@ impl Shell {
     }
 
     pub fn new_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.chooses(At::New(None), cx);
+        self.starts_with_a_new_thread(window, cx);
+    }
+
+    fn starts_with_a_new_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.at, At::New(_)) {
-            return self.go(self.at, window, cx);
+            return self.moves_to(self.at, window, cx);
         }
         let hub = self.hub.read(cx);
         let projects = &hub.index.state.projects;
@@ -943,7 +952,7 @@ impl Shell {
             projects.keys().copied(),
             hub.prefs.last_project,
         );
-        self.go(At::New(project), window, cx);
+        self.moves_to(At::New(project), window, cx);
     }
 
     pub fn new_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {

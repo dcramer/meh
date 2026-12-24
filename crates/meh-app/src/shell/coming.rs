@@ -3,7 +3,7 @@ use crate::hub::Status;
 use gpui_kit::*;
 use meh_client::{
     board::Brought,
-    here::{Left, Returning},
+    returning::{Left, Place, Returning},
 };
 use meh_desktop::prefs::Prefs;
 use meh_proto::id::ThreadId;
@@ -26,6 +26,7 @@ pub(super) fn returning_to(prefs: &Prefs) -> Option<Returning> {
     let left = Left {
         at_ms: used_ms,
         used_ms,
+        was_over: prefs.was_over,
     };
     Returning::after(left, meh_client::now_ms())
 }
@@ -38,7 +39,7 @@ impl Shell {
         }
     }
 
-    pub(super) fn follows_you(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn finds_your_place(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let coming = self.coming.as_ref().map(|coming| coming.thread);
         let open = self.at.thread().or(coming);
         let Some(returning) = self.returning.as_mut().filter(|_| self.wanted.is_none()) else {
@@ -50,8 +51,10 @@ impl Shell {
         }
         let now = Instant::now();
         let to = Returning::goes_to(&mut self.returning, &hub.board, hub.device, open, now);
-        if let Some(thread) = to {
-            self.moves_to(At::Thread(thread), window, cx);
+        match to {
+            Some(Place::Thread(thread)) => self.moves_to(At::Thread(thread), window, cx),
+            Some(Place::New(project)) => self.moves_to(At::New(Some(project)), window, cx),
+            None => {}
         }
     }
 

@@ -140,7 +140,8 @@ struct Root: View {
             guard let next = gateway.wentOn else { return }
             gateway.wentOn = nil
             let isElsewhere = Notifications.shared.wanted != nil || gateway.panelOpen != nil
-            if !isElsewhere, trail.place.thread == next.from { trail.go(to: .thread(next.thread)) }
+            guard !isElsewhere, trail.place.thread == next.from else { return }
+            if let thread = next.thread { trail.go(to: .thread(thread)) } else { gateway.left = next.project }
         }
         .onChange(of: gateway.startOver) {
             if let project = gateway.startOver {
@@ -187,7 +188,7 @@ struct Root: View {
         let rows = gateway.sections.flatMap(\.rows)
         let named = shot?.thread.flatMap { wanted in rows.first { $0.title.localizedCaseInsensitiveContains(wanted) } }
         let last = shot == nil ? gateway.last : nil
-        let first = named?.thread ?? last?.thread ?? gateway.needsYou.first ?? rows.first?.thread
+        let first = named?.thread ?? (last == nil ? gateway.needsYou.first ?? rows.first?.thread : last?.thread)
         switch shot?.screen {
         case .new: trail.place = .newThread
         case .usage: trail.place = .usage
@@ -204,7 +205,7 @@ struct Root: View {
         case .profile: trail.place = gateway.profiles.first.map { .profile($0.id) } ?? .settings
         case .notifications: trail.place = .notifications
         default:
-            trail.place = first.map(Place.thread) ?? .nothing
+            trail.place = first.map(Place.thread) ?? (last == nil ? .nothing : .newThread)
             if last?.covered == false { trail.stay() }
         }
     }

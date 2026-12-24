@@ -23,8 +23,13 @@ pub(super) fn show(view: &mut View) {
 
 pub(super) fn is_news(view: &View, device: DeviceId, thread: ThreadId) -> bool {
     let index = view.index();
-    let was = index.last_here.map(|last| (last.device, last.thread));
-    index.threads.contains_key(&thread) && was != Some((device, thread))
+    let Some(listed) = index.threads.get(&thread) else {
+        return false;
+    };
+    let over_ms = listed.summary.archived.and(listed.summary.archived_at_ms);
+    let was = index.last_here;
+    let was = was.filter(|last| (last.device, last.thread) == (device, thread));
+    was.is_none_or(|last| over_ms.is_some_and(|at_ms| at_ms >= last.at_ms))
 }
 
 pub(super) fn keep(step: &mut Step, last_here: Option<LastHere>) -> Result<()> {

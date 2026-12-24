@@ -1,7 +1,10 @@
 use super::*;
-use meh_link::api::notifications::{
-    ClearNotifications, Happened, ListNotifications, Notification, NotificationPage,
-    ReadNotifications, SayHere, SeeNotifications,
+use meh_link::api::{
+    LastHere,
+    notifications::{
+        ClearNotifications, Happened, ListNotifications, Notification, NotificationPage,
+        ReadNotifications, SayHere, SeeNotifications,
+    },
 };
 
 const MINUTE: u64 = 60 * 1000;
@@ -456,6 +459,21 @@ async fn the_gateway_keeps_which_thread_you_used_last_and_where() {
     assert!(last().unwrap().at_ms >= first.at_ms);
 
     let thread = threads[1];
+    let before = last().unwrap().at_ms;
+    remote.app.ask(ArchiveThread { thread }).await.unwrap();
+    let is_archived = |index: &Index| index.threads[&thread].summary.archived.is_some();
+    until(&mut news, &mut index, is_archived).await;
+    let archived_ms = index.threads[&thread].summary.archived_at_ms.unwrap();
+    assert!(archived_ms >= before);
+    let says_it_again = async || {
+        phone.ask(says(thread)).await.unwrap();
+        last().unwrap()
+    };
+    let is_after = |last: &LastHere| last.at_ms > archived_ms;
+    let again = meh_testing::until(says_it_again, is_after).await;
+    phone.ask(says(thread)).await.unwrap();
+    assert_eq!(last(), Some(again), "nothing changed");
+
     remote.app.ask(DeleteThread { thread }).await.unwrap();
     assert_eq!(last(), None, "it was deleted");
 }

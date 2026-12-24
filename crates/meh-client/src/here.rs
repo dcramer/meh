@@ -1,13 +1,8 @@
-use crate::{board::Board, drafts::Of};
-use meh_link::api::Index;
-use meh_proto::id::{DeviceId, ThreadId};
+use meh_proto::id::ThreadId;
 use std::time::{Duration, Instant};
 
 const STAYS: Duration = Duration::from_secs(10);
 const SAID_FOR: Duration = Duration::from_secs(60);
-const AWAY_MS: u64 = 30 * 60 * 1000;
-
-const WAITS: Duration = Duration::from_secs(1);
 
 struct Open {
     thread: ThreadId,
@@ -85,73 +80,9 @@ impl Here {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Left {
-    pub at_ms: u64,
-    pub used_ms: u64,
-}
-
-pub fn is_a_while_ago(at_ms: u64, now_ms: u64) -> bool {
-    now_ms.saturating_sub(at_ms) >= AWAY_MS
-}
-
-fn went_on(index: &Index, own: DeviceId, left: Left) -> Option<ThreadId> {
-    let last = index.last_here.as_ref()?;
-    let is_since = last.device != own && last.at_ms > left.used_ms;
-    let listed = index.threads.get(&last.thread)?;
-    (is_since && listed.summary.archived.is_none()).then_some(last.thread)
-}
-
-pub struct Returning {
-    left: Left,
-    is_fresh: bool,
-    since: Option<Instant>,
-}
-
-impl Returning {
-    pub fn after(left: Left, now_ms: u64) -> Option<Self> {
-        is_a_while_ago(left.at_ms, now_ms).then_some(Self {
-            left,
-            is_fresh: false,
-            since: None,
-        })
-    }
-
-    pub fn has_a_fresh_list(&mut self) {
-        self.is_fresh = true;
-    }
-
-    pub fn goes_to(
-        this: &mut Option<Self>,
-        board: &Board,
-        own: DeviceId,
-        open: Option<ThreadId>,
-        now: Instant,
-    ) -> Option<ThreadId> {
-        let returning = this.as_mut()?;
-        let since = *returning.since.get_or_insert(now);
-        let writes = open.map_or(Of::New, Of::Thread);
-        let drafts = board.drafts();
-        let has_draft = !drafts.text(&writes).is_empty() || !drafts.attached(&writes).is_empty();
-        let stays = has_draft || now.duration_since(since) >= WAITS;
-        if !stays && !returning.is_fresh {
-            return None;
-        }
-        let left = this.take()?.left;
-        let went = went_on(&board.index, own, left).filter(|_| !stays);
-        went.filter(|thread| open != Some(*thread))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{board::Stores, sidebar::tests::Bench};
-    use meh_link::api::LastHere;
-    use meh_proto::event::Archived;
-
-    const MINUTE: u64 = 60 * 1000;
-    const NOW: u64 = 1_000 * MINUTE;
 
     fn seconds(count: u64) -> Duration {
         Duration::from_secs(count)
@@ -204,81 +135,5 @@ mod tests {
         here.shows(None, later);
         here.shows(Some(own), later);
         assert_eq!(here.says_in(later), Some(STAYS), "you came back to open it");
-    }
-
-    #[test]
-    fn an_app_follows_you_only_to_what_you_used_on_another_device_since() {
-        let mut bench = Bench::new();
-        let thread = bench.thread("Fix the login", |_| {});
-        let [own, other] = [7, 8].map(DeviceId::made_at);
-        let left = Left {
-            at_ms: NOW - 40 * MINUTE,
-            used_ms: NOW - 60 * MINUTE,
-        };
-        let went = |bench: &Bench| went_on(&bench.index, own, left);
-        assert_eq!(went(&bench), None, "nobody said");
-        let mut last = LastHere {
-            thread,
-            device: other,
-            at_ms: NOW - 50 * MINUTE,
-        };
-        bench.index.last_here = Some(last);
-        assert_eq!(went(&bench), Some(thread));
-        last.at_ms = NOW - 70 * MINUTE;
-        bench.index.last_here = Some(last);
-        assert_eq!(went(&bench), None, "you used this one since");
-        (last.at_ms, last.device) = (NOW - 50 * MINUTE, own);
-        bench.index.last_here = Some(last);
-        assert_eq!(went(&bench), None, "it was here");
-        last.device = other;
-        bench.index.last_here = Some(last);
-        let listed = bench.index.threads.get_mut(&thread).unwrap();
-        listed.summary.archived = Some(Archived::ByHand);
-        assert_eq!(went(&bench), None, "it's archived");
-        bench.index.threads.clear();
-        assert_eq!(went(&bench), None, "it's gone");
-    }
-
-    #[test]
-    fn an_app_follows_you_once_and_only_right_after_a_long_while() {
-        let left = |minutes| Left {
-            at_ms: NOW - minutes * MINUTE,
-            used_ms: 1,
-        };
-        assert!(Returning::after(left(29), NOW).is_none());
-        let mut bench = Bench::new();
-        let thread = bench.thread("Fix the login", |_| {});
-        let [own, other] = [7, 8].map(DeviceId::made_at);
-        bench.index.last_here = Some(LastHere {
-            thread,
-            device: other,
-            at_ms: NOW,
-        });
-        let (mut board, _happened) = Board::new(Stores::memory());
-        let index = bench.index.clone();
-        board.index.beneath(|its| *its = index);
-        let start = Instant::now();
-        let goes = |returning: &mut Option<Returning>, open, after| {
-            Returning::goes_to(returning, &board, own, open, start + after)
-        };
-        let returns = || Returning::after(left(30), NOW);
-
-        let mut slow = returns();
-        assert_eq!(goes(&mut slow, None, Duration::ZERO), None, "an old list");
-        slow.as_mut().unwrap().has_a_fresh_list();
-        assert_eq!(goes(&mut slow, None, seconds(1)), None, "too late");
-        assert!(slow.is_none());
-
-        let mut quick = returns();
-        assert_eq!(goes(&mut quick, None, Duration::ZERO), None);
-        quick.as_mut().unwrap().has_a_fresh_list();
-        let soon = Duration::from_millis(900);
-        assert_eq!(goes(&mut quick, None, soon), Some(thread));
-        assert_eq!(goes(&mut quick, None, soon), None, "once");
-
-        let mut there = returns();
-        there.as_mut().unwrap().has_a_fresh_list();
-        assert_eq!(goes(&mut there, Some(thread), soon), None, "it's open");
-        assert!(there.is_none());
     }
 }

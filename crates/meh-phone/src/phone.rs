@@ -44,7 +44,7 @@ use meh_client::{
     fence::Fence,
     files::{self, Linked, Opened},
     frames,
-    here::{Here, Returning, is_a_while_ago},
+    here::Here,
     link::{Following, Link, Network, Told, forget_this_app, needs_a_newer_mehd},
     look::{Look, Theme},
     mock::{Mock, Pacing, Scenario},
@@ -54,6 +54,7 @@ use meh_client::{
     overview::Row,
     query::LiveQuery,
     reach::nobody_answers_at,
+    returning::{Place, Returning, is_a_while_ago},
     said::{self, BlockRef, Opens},
     saving::Went,
     search::{Looking, Typed},
@@ -1424,22 +1425,25 @@ impl Actor {
         }
         (self.chose_ms, self.returning) = (None, None);
         if self.mock.is_none() {
-            let open = self.page.thread();
-            self.last.leaves(open, self.covered, now_ms());
+            let (index, open) = (&self.board.index, self.page.thread());
+            self.last.leaves(index, open, self.covered, now_ms());
         }
     }
 
-    fn follows_you(&mut self) {
+    fn finds_your_place(&mut self) {
         let is_ready = self.is_looked_at() && self.is_placed;
         let Some(own) = self.own().filter(|_| is_ready) else {
             return;
         };
         let (from, now) = (self.page.thread(), Instant::now());
         let to = Returning::goes_to(&mut self.returning, &self.board, own, from, now);
-        if let Some(thread) = to {
-            self.brings = Some(thread);
-            self.tell(json!({"heard": "went_on", "thread": thread, "from": from}));
-        }
+        let Some(to) = to else { return };
+        let (thread, project) = match to {
+            Place::Thread(thread) => (Some(thread), None),
+            Place::New(project) => (None, Some(project)),
+        };
+        self.brings = thread;
+        self.tell(json!({"heard": "went_on", "thread": thread, "project": project, "from": from}));
     }
 
     fn flush(&mut self) {
@@ -1470,7 +1474,7 @@ impl Actor {
             self.history.as_ref(),
             self.in_browser,
             self.has_synced,
-            self.last.thread(),
+            &self.last,
         );
         self.tell(view);
         let starting = self.starting.news(&self.board.index);
@@ -1498,7 +1502,7 @@ impl Actor {
         if let Some(large) = &mut self.large {
             large.page.set_up(&self.board, around(self.look));
         }
-        self.follows_you();
+        self.finds_your_place();
     }
 
     fn sees_panel(&mut self) {
@@ -4438,7 +4442,7 @@ mod tests {
         assert_eq!(bench.actor.last.left(), None);
         bench.actor.exit_mock(None);
         assert_eq!(bench.actor.last.left(), left);
-        assert_eq!(bench.actor.last.thread(), Some((own, false)));
+        assert_eq!(bench.actor.last.thread(), Some(own));
     }
 
     #[test]
@@ -4461,7 +4465,35 @@ mod tests {
             .board
             .index
             .beneath(|index| index.threads.clear());
-        assert_eq!(last(&mut bench), Value::Null, "it's gone");
+        let is_gone = json!({"thread": null, "covered": false});
+        assert_eq!(last(&mut bench), is_gone, "a new thread, then");
+        bench.actor.last.forget();
+        assert_eq!(last(&mut bench), Value::Null, "you were never here");
+    }
+
+    #[test]
+    fn a_phone_opens_a_new_thread_once_the_one_it_had_was_archived() {
+        let (mut bench, own, _) = with_two_threads();
+        bench
+            .actor
+            .told(Told::News(News::LastHere { last_here: None }));
+        was_away(&mut bench, 31);
+        let project = bench.actor.board.index.threads[&own].project;
+        let index = &mut bench.actor.board.index;
+        index.beneath(|index| {
+            let shared = meh_link::shared::Project::default();
+            index.state.projects.insert(project, shared);
+            let summary = &mut index.threads.get_mut(&own).unwrap().summary;
+            summary.archived = Some(meh_proto::event::Archived::Merged);
+        });
+        bench.ask(json!({"ask": "in_front"}));
+        reconnects(&mut bench);
+        bench.flush();
+        let went = json!({"heard": "went_on", "thread": null, "project": project, "from": own});
+        assert!(bench.heard().contains(&went));
+        bench.ask(json!({"ask": "close"}));
+        bench.ask(json!({"ask": "in_back"}));
+        assert_eq!(bench.actor.last.thread(), None, "it doesn't open it again");
     }
 
     #[test]

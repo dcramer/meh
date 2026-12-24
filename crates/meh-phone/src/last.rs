@@ -1,12 +1,17 @@
-use meh_client::here::Left;
-use meh_link::keys::replace_private;
+use meh_client::{
+    returning::{Left, to_reopen},
+    sidebar::is_archived,
+};
+use meh_link::{api::Index, keys::replace_private};
 use meh_proto::id::ThreadId;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 struct Kept {
     thread: Option<ThreadId>,
+    was_over: bool,
     is_covered: bool,
     left_ms: Option<u64>,
     used_ms: u64,
@@ -33,22 +38,30 @@ impl Last {
     }
 
     pub fn left(&self) -> Option<Left> {
-        let at_ms = self.kept.left_ms?;
-        let used_ms = self.kept.used_ms;
-        Some(Left { at_ms, used_ms })
+        Some(Left {
+            at_ms: self.kept.left_ms?,
+            used_ms: self.kept.used_ms,
+            was_over: self.kept.was_over,
+        })
     }
 
-    pub fn thread(&self) -> Option<(ThreadId, bool)> {
-        Some((self.kept.thread?, self.kept.is_covered))
+    pub fn thread(&self) -> Option<ThreadId> {
+        self.kept.thread
+    }
+
+    pub fn is_covered(&self) -> bool {
+        self.kept.is_covered
     }
 
     pub fn is_used(&mut self, now_ms: u64) {
         self.kept.used_ms = now_ms;
     }
 
-    pub fn leaves(&mut self, thread: Option<ThreadId>, is_covered: bool, now_ms: u64) {
+    pub fn leaves(&mut self, index: &Index, open: Option<ThreadId>, is_covered: bool, now_ms: u64) {
+        let thread = to_reopen(index, open, self.kept.thread);
         self.kept = Kept {
-            thread: thread.or(self.kept.thread),
+            thread,
+            was_over: thread.is_some_and(|thread| is_archived(index, thread)),
             is_covered,
             left_ms: Some(now_ms),
             used_ms: self.kept.used_ms,
