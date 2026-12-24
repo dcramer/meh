@@ -7,14 +7,19 @@ use crate::{
     words::say,
     worker::WorkerError,
 };
-use meh_link::{answer::Failure, api::ask, shared::GITHUB_IS_OFF};
+use meh_link::{
+    answer::Failure,
+    api::{HeardPr, ask},
+    shared::GITHUB_IS_OFF,
+};
 use meh_proto::{
+    event::PullRequest,
     id::{ThreadId, WaitId},
     known::Known,
     pr::{NewPr, PrChange, PrDetail, PrId},
     thread::Summary,
 };
-use meh_thread::{Fact, is_known};
+use meh_thread::{Fact, Looked, SeenPr, is_known};
 use std::{
     collections::{BTreeMap, HashMap},
     path::Path,
@@ -30,14 +35,51 @@ pub(super) struct Heard {
     may_be_unsaved: bool,
 }
 
-fn pr_of(summary: &Summary) -> Option<PrId> {
-    PrId::of_url(&summary.pr.as_ref()?.url)
+pub(super) type AllHeard = HashMap<(ThreadId, String), Heard>;
+
+struct News<'a> {
+    pr: &'a Known<PrDetail>,
+    looked_for: Option<&'a Vec<WaitId>>,
+}
+
+fn key(thread: ThreadId, pr: &PrDetail) -> (ThreadId, String) {
+    let id = if pr.node.is_empty() {
+        &pr.url
+    } else {
+        &pr.node
+    };
+    (thread, id.clone())
 }
 
 impl Desk {
-    pub fn known_pr(&self, thread: ThreadId) -> Option<PrDetail> {
-        let its = self.worker().pull_request(thread).ok().flatten();
-        its.map(|its| its.known)
+    pub fn known_prs(&self, thread: ThreadId) -> Vec<PrDetail> {
+        let its = self.worker().pull_requests(thread).unwrap_or_default();
+        its.into_iter().map(|its| its.known).collect()
+    }
+
+    pub fn known_pr(&self, thread: ThreadId, pr: &PullRequest) -> Option<PrDetail> {
+        let mut its = self.known_prs(thread).into_iter();
+        its.find(|its| its.short().is_the_same_as(pr))
+    }
+
+    pub async fn pr_at_hand(&self, thread: ThreadId) -> Result<Option<PullRequest>, Failure> {
+        let summary = self.worker().summary(thread).map_err(say)?;
+        if let Some(only) = summary.works_on() {
+            return Ok(Some(only.clone()));
+        }
+        let branch = self.checked_out_branch(thread).await;
+        let its = branch.and_then(|branch| self.open_pr_from(thread, &branch));
+        Ok(its.map(|its| its.short()).or(summary.pr))
+    }
+
+    pub(super) async fn checked_out_branch(&self, thread: ThreadId) -> Option<String> {
+        let habitat = self.worker().habitat(thread).ok()?;
+        habitat.checked_out().await.ok().flatten()?.1
+    }
+
+    pub(super) fn open_pr_from(&self, thread: ThreadId, branch: &str) -> Option<PrDetail> {
+        let mut its = self.known_prs(thread).into_iter();
+        its.find(|pr| pr.is_open() && pr.branch == branch)
     }
 
     pub fn repository_of(&self, thread: ThreadId) -> Option<String> {
@@ -81,11 +123,10 @@ impl Desk {
     ) -> Result<PrDetail, Failure> {
         self.uses_github()?;
         let habitat = self.worker().habitat(thread).map_err(say)?;
-        let known = self.known_pr(thread).filter(PrDetail::is_open);
         let pushed = habitat.push(self.way()).await.map_err(say)?;
-        if known.is_some() {
-            let pr = self.pr_at_most(thread, Duration::ZERO).await?;
-            return Ok(pr.ok_or("this thread has no pull request")?.is);
+        if let Some(known) = self.open_pr_from(thread, &pushed.branch) {
+            let id = known.id().ok_or("this thread has no pull request")?;
+            return Ok(self.pr_at_most(thread, id, Duration::ZERO).await?.is);
         }
         let from = pushed.origin;
         let from = from.ok_or("this project's origin isn't on GitHub")?;
@@ -102,135 +143,122 @@ impl Desk {
         Ok(opened.is)
     }
 
-    pub async fn read_pr(&self, thread: ThreadId) -> Result<Option<Known<PrDetail>>, Failure> {
-        self.pr_at_most(thread, RECENT).await
+    pub async fn read_pr(&self, thread: ThreadId, pr: PrId) -> Result<Known<PrDetail>, Failure> {
+        self.pr_at_most(thread, pr, RECENT).await
     }
 
     pub async fn pr_at_most(
         &self,
         thread: ThreadId,
+        pr: PrId,
         old: Duration,
-    ) -> Result<Option<Known<PrDetail>>, Failure> {
+    ) -> Result<Known<PrDetail>, Failure> {
         self.uses_github()?;
-        let Some(pr) = pr_of(&self.worker().summary(thread).map_err(say)?) else {
-            return Ok(None);
-        };
         let at_most_ms = old.as_millis() as u64;
         let known = self.ask(ask::Pr { pr, at_most_ms }).await?;
         self.take_pr(thread, &known).await.map_err(say)?;
-        Ok(Some(known))
+        Ok(known)
     }
 
-    pub async fn change_pr(&self, thread: ThreadId, change: PrChange) -> Result<PrDetail, Failure> {
+    pub async fn change_pr(
+        &self,
+        thread: ThreadId,
+        pr: PrId,
+        change: PrChange,
+    ) -> Result<PrDetail, Failure> {
         self.uses_github()?;
-        let pr = pr_of(&self.worker().summary(thread).map_err(say)?);
-        let pr = pr.ok_or("this thread has no pull request")?;
         let known = self.ask(ask::ChangePr { pr, change }).await?;
         self.take_pr(thread, &known).await.map_err(say)?;
         Ok(known.is)
     }
 
-    pub async fn take_prs(
-        &self,
-        pr: &Known<PrDetail>,
-        looked_for: &BTreeMap<ThreadId, Vec<WaitId>>,
-    ) -> Result<(), WorkerError> {
-        let number = pr.is.number;
-        let its = self.worker().look_up(|reads| reads.with_pr(number))?;
+    pub async fn take_prs(&self, each: &[HeardPr]) -> Result<(), WorkerError> {
         let mut told = Ok(());
-        for (thread, summary) in its {
-            let took = self.takes_its(thread, &summary, pr, looked_for.get(&thread));
-            told = told.and(took.await);
+        let mut of_each = BTreeMap::<ThreadId, Vec<News<'_>>>::new();
+        for HeardPr { pr, looked_for } in each {
+            let number = pr.is.number;
+            for (thread, summary) in self.worker().look_up(|reads| reads.with_pr(number))? {
+                if self.is_its_own(thread, &summary, &pr.is)? {
+                    let looked_for = looked_for.get(&thread);
+                    let news = News { pr, looked_for };
+                    of_each.entry(thread).or_default().push(news);
+                }
+            }
+        }
+        for (thread, news) in of_each {
+            let mut heard = self.0.heard_prs.lock().await;
+            told = told.and(self.hears(&mut heard, thread, &news).await);
         }
         told
     }
 
-    async fn takes_its(
+    fn is_its_own(
         &self,
         thread: ThreadId,
         summary: &Summary,
-        pr: &Known<PrDetail>,
-        looked_for: Option<&Vec<WaitId>>,
-    ) -> Result<(), WorkerError> {
-        let id = PrId::of_url(&pr.is.url);
-        let known = self.worker().pull_request(thread)?;
-        let is_known = known.is_some_and(|its| its.known.is_the_same_as(&pr.is));
-        if !is_known && (id.is_none() || pr_of(summary) != id) {
-            return Ok(());
-        }
-        self.take_pr(thread, pr).await?;
-        match looked_for {
-            Some(waits) => {
-                let waits = waits.clone();
-                self.tell_that_it_looked(thread, waits, pr.as_of_ms).await
-            }
-            None => Ok(()),
-        }
+        pr: &PrDetail,
+    ) -> Result<bool, WorkerError> {
+        let known = self.worker().pull_requests(thread)?;
+        let id = pr.id();
+        Ok(known.iter().any(|its| its.known.is_the_same_as(pr))
+            || (id.is_some() && summary.pull_requests().any(|its| its.id() == id)))
     }
 
     pub async fn take_pr(&self, thread: ThreadId, pr: &Known<PrDetail>) -> Result<(), WorkerError> {
         let mut heard = self.0.heard_prs.lock().await;
-        self.hears(&mut heard, thread, pr).await
-    }
-
-    pub async fn take_found(
-        &self,
-        thread: ThreadId,
-        pr: &Known<PrDetail>,
-    ) -> Result<(), WorkerError> {
-        let mut heard = self.0.heard_prs.lock().await;
-        let its = self.known_pr(thread).filter(PrDetail::is_open);
-        if its.is_some_and(|its| !its.is_the_same_as(&pr.is)) {
-            return Ok(());
-        }
-        self.hears(&mut heard, thread, pr).await
+        let news = News {
+            pr,
+            looked_for: None,
+        };
+        self.hears(&mut heard, thread, &[news]).await
     }
 
     async fn hears(
         &self,
-        heard: &mut HashMap<ThreadId, Heard>,
+        heard: &mut AllHeard,
         thread: ThreadId,
-        pr: &Known<PrDetail>,
+        news: &[News<'_>],
     ) -> Result<(), WorkerError> {
-        let last = heard.entry(thread).or_default();
-        if pr.as_of_ms < last.as_of_ms {
+        let its = self.worker().pull_requests(thread)?;
+        let summary = self.worker().summary(thread)?;
+        let mut seen = vec![];
+        for News { pr, looked_for } in news {
+            let known = its.iter().find(|its| its.known.is_the_same_as(&pr.is));
+            let last = heard.entry(key(thread, &pr.is)).or_default();
+            let is_newer = pr.as_of_ms >= last.as_of_ms;
+            last.as_of_ms = last.as_of_ms.max(pr.as_of_ms);
+            let is_news = !is_known(&pr.is, known, &summary);
+            let is_to_tell = is_news || last.may_be_unsaved || !summary.waits.is_empty();
+            let now = if is_newer && is_to_tell {
+                &pr.is
+            } else if let (Some(_), Some(known)) = (looked_for, known) {
+                &known.known
+            } else {
+                continue;
+            };
+            let outdated = self.worker().outdated(thread, now).await?;
+            let looked = looked_for.map(|waits| Looked {
+                at_ms: pr.as_of_ms,
+                waits: waits.clone(),
+            });
+            seen.push(SeenPr {
+                pr: Box::new(now.clone()),
+                outdated,
+                looked,
+            });
+        }
+        if seen.is_empty() {
             return Ok(());
         }
-        last.as_of_ms = pr.as_of_ms;
-        let (its, summary) = (
-            self.worker().pull_request(thread)?,
-            self.worker().summary(thread)?,
-        );
-        let is_news = !is_known(&pr.is, its.as_ref(), &summary);
-        if !is_news && !last.may_be_unsaved && summary.waits.is_empty() {
-            return Ok(());
+        let keys: Vec<_> = seen.iter().map(|seen| key(thread, &seen.pr)).collect();
+        for key in &keys {
+            heard.entry(key.clone()).or_default().may_be_unsaved = true;
         }
-        let outdated = self.worker().outdated(thread, &pr.is).await?;
-        let pr = Box::new(pr.is.clone());
-        let fact = Fact::PullRequest { pr, outdated };
-        last.may_be_unsaved = true;
-        self.worker().know(thread, fact).await?;
-        last.may_be_unsaved = false;
+        self.worker().know(thread, Fact::PullRequests(seen)).await?;
+        for key in keys {
+            heard.entry(key).or_default().may_be_unsaved = false;
+        }
         Ok(())
-    }
-
-    async fn tell_that_it_looked(
-        &self,
-        thread: ThreadId,
-        waits: Vec<WaitId>,
-        at_ms: u64,
-    ) -> Result<(), WorkerError> {
-        let _one_at_a_time = self.0.heard_prs.lock().await;
-        let Some(its) = self.worker().pull_request(thread)? else {
-            return Ok(());
-        };
-        let outdated = self.worker().outdated(thread, &its.known).await?;
-        let looked = Fact::Looked {
-            at_ms,
-            waits,
-            outdated,
-        };
-        self.worker().know(thread, looked).await
     }
 }
 
@@ -265,6 +293,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn newer_news_of_several_never_leaves_older_news_of_one_behind_it() {
+        let folder = meh_testing::Folder::new();
+        let desk = crate::no_agents::desk(&folder);
+        let thread = crate::desk::tests::with_a_thread(&desk, &folder).await;
+        let of = |number, as_of_ms, state| Known {
+            is: PrDetail {
+                number,
+                url: format!("https://github.com/acme/api/pull/{number}"),
+                state,
+                ..opened()
+            },
+            as_of_ms,
+            trouble: None,
+        };
+        for number in [1, 2] {
+            let pr = of(number, 1, PrState::Open);
+            desk.take_pr(thread, &pr).await.unwrap();
+        }
+        let is_locked = Arc::new(AtomicBool::new(true));
+        desk.worker().writes_find_it_locked(is_locked.clone());
+        for number in [1, 2] {
+            let pr = of(number, 2, PrState::Closed);
+            desk.take_pr(thread, &pr).await.unwrap_err();
+        }
+        let both = [1, 2].map(|number| HeardPr {
+            pr: Box::new(of(number, 3, PrState::Open)),
+            looked_for: BTreeMap::new(),
+        });
+        desk.take_prs(&both).await.unwrap();
+        is_locked.store(false, Ordering::SeqCst);
+        desk.worker().writes_again().await;
+        let is_open = |pr: &PrDetail| pr.state == PrState::Open;
+        assert!(desk.known_prs(thread).iter().all(is_open));
+        let summary = desk.worker().summary(thread).unwrap();
+        assert_eq!(summary.open_pull_requests().count(), 2);
+    }
+
+    #[tokio::test]
     async fn what_a_thread_couldnt_save_doesnt_come_back_over_what_is_newer() {
         let folder = meh_testing::Folder::new();
         let desk = crate::no_agents::desk(&folder);
@@ -274,7 +340,7 @@ mod tests {
             as_of_ms,
             trouble: None,
         };
-        let state = || desk.known_pr(thread).unwrap().state;
+        let state = || desk.known_prs(thread)[0].state;
         let takes = async |its| desk.take_pr(thread, &its).await;
         takes(looked(1, PrState::Open)).await.unwrap();
 

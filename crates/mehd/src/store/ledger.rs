@@ -67,7 +67,7 @@ pub fn note(
     write(
         db,
         &TurnUsed {
-            pull_request: summary.pr.as_ref().map(|pr| pr.number),
+            pull_request: summary.works_on().map(|pr| pr.number),
             did: did::count(db, &id, event.seq.cast_signed(), says_when_blocked)?,
             ..turn
         },

@@ -14,7 +14,9 @@ use meh_proto::{
         BlobId, DeviceId, EditId, MessageId, ProjectId, QuestionId, SecretRequestId, SuggestionId,
         ThreadId, WaitId,
     },
+    known::Known,
     outline::Turn,
+    pr::PrDetail,
     readable::in_an_app,
     thing::{At, Thing},
     thread::{Summary, Trail},
@@ -30,6 +32,7 @@ use std::{
 
 pub const NEWEST: usize = 5;
 const MOST_LEFT: usize = 100;
+pub const MOST_ALSO_PUSHED: usize = 8;
 pub const MOST_SCREENS: usize = 100;
 const WITH_FILES: usize = 64 * 1024 * 1024;
 const LONG: usize = 1024 * 1024;
@@ -87,6 +90,8 @@ pub struct ThreadsThere {
     pub knows_edits: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub hears_of_others: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub follows_several_prs: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,6 +126,20 @@ impl InOne {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HeardPr {
+    pub pr: Box<Known<PrDetail>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub looked_for: BTreeMap<ThreadId, Vec<WaitId>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlsoPushed {
+    pub branch: String,
+    #[serde(flatten)]
+    pub is: Pushed,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "by", rename_all = "snake_case")]
 pub enum Held {
@@ -141,6 +160,8 @@ pub struct There {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pushed: Option<Pushed>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub also_pushed: Vec<AlsoPushed>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub newest: Vec<Thing>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub screens: Vec<ScreenRef>,
@@ -149,6 +170,7 @@ pub struct There {
 impl There {
     pub fn in_short(mut self) -> Self {
         self.left.truncate(MOST_LEFT);
+        self.also_pushed.truncate(MOST_ALSO_PUSHED);
         self.newest.truncate(NEWEST);
         self.screens.truncate(MOST_SCREENS);
         self
@@ -982,7 +1004,7 @@ asks_a_thread!(
     UsePanel: POST "/v2/threads/{thread}/panels/{panel}" (thread, panel), Admin => Shown,
     for_thread::Panel: |it| {
         let (panel, action) = (it.panel, it.action);
-        for_thread::Panel { panel, action }
+        for_thread::Panel { panel, action, at: Value::Null }
     },
     at most LONG
 );

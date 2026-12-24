@@ -22,7 +22,12 @@ const OPEN_THREADS: &str =
     "SELECT id, project, summary, kept_ms FROM threads WHERE archived_at_ms IS NULL";
 const JUST_BELOW: &str = "SELECT id, archived_at_ms IS NULL FROM threads
      WHERE parent IN (SELECT value FROM json_each(?1)) ORDER BY id";
-const WITH_PR: &str = "SELECT id, summary FROM threads WHERE pr_number = ?1";
+const WITH_PR: &str = "SELECT id, summary FROM threads WHERE pr_number = ?1
+     OR id IN (SELECT thread FROM pull_requests WHERE number = ?1)
+     OR id IN (
+         SELECT threads.id FROM threads INDEXED BY threads_with_earlier_prs, json_each(earlier_prs)
+         WHERE earlier_prs IS NOT NULL AND value ->> '$.number' = ?1
+     )";
 const BRANCHES: &str = "SELECT id, coalesce(local ->> '$.worktree.branch', '') FROM threads";
 const OF_CHATS: &str =
     "SELECT id, local FROM threads WHERE is_chat IS NOT 0 AND forgotten IS NOT 1";

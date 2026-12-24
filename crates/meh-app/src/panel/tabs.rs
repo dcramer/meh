@@ -14,6 +14,7 @@ use meh_client::{
     drafts::Of,
     files::Linked,
     overview::icon_or_puzzle,
+    pull_request::Drawn,
     query::Fresh,
     said::BlockRef,
     tabs::{Key, Tab, Tabs, local_port, read_url},
@@ -26,8 +27,12 @@ use meh_link::{
     },
     habitat::HabitatKind,
 };
-use meh_proto::{extension::is_own, pr::PULL_REQUEST_PANEL, ui::Tab as Plugin};
-use serde_json::Value;
+use meh_proto::{
+    extension::is_own,
+    pr::{PULL_REQUEST_PANEL, PrId},
+    ui::Tab as Plugin,
+};
+use serde_json::{Value, json};
 use std::rc::{Rc, Weak};
 
 impl Side {
@@ -84,7 +89,7 @@ impl Shell {
         self.show_side(window, cx);
     }
 
-    pub fn open_pull_request(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open_pull_requests(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let index = &self.hub.read(cx).index;
         let listed = self.side.thread.and_then(|it| index.threads.get(&it));
         let pr = listed.and_then(|listed| listed.summary.pr.as_ref());
@@ -92,6 +97,49 @@ impl Shell {
             Some(pr) => self.open_link(&pr.url.clone(), window, cx),
             None => self.open_tool(PULL_REQUEST_PANEL, Value::Null, window, cx),
         }
+    }
+
+    pub fn open_pull_request(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let index = &self.hub.read(cx).index;
+        let listed = self.side.thread.and_then(|it| index.threads.get(&it));
+        let leads = listed.and_then(|listed| listed.summary.pr.as_ref());
+        let has_several = listed.is_some_and(|it| it.summary.pull_requests().nth(1).is_some());
+        let is_leading = leads.is_some_and(|pr| pr.url == url);
+        let id = PrId::of_url(url).filter(|_| self.has_each_pull_request(cx));
+        match id {
+            Some(id) if has_several => {
+                self.open_tool(PULL_REQUEST_PANEL, json!({ "pr": id }), window, cx);
+            }
+            _ if is_leading => self.open_pull_requests(window, cx),
+            _ => self.open_link(url, window, cx),
+        }
+    }
+
+    pub(super) fn open_pull_request_apart(
+        &mut self,
+        pr: &Drawn,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = PrId::of_url(&pr.url).filter(|_| self.has_each_pull_request(cx));
+        match id {
+            Some(id) => self.open_tab(Tab::pull_request(id, &pr.title), window, cx),
+            None => self.open_link(&pr.url, window, cx),
+        }
+    }
+
+    pub fn has_each_pull_request(&self, cx: &App) -> bool {
+        let index = &self.hub.read(cx).index;
+        let listed = self.side.thread.and_then(|it| index.threads.get(&it));
+        let worker = listed.and_then(|listed| index.workers.get(&listed.worker));
+        !index.state.github_is_off() && worker.is_some_and(|it| it.threads.follows_several_prs)
+    }
+
+    pub(super) fn how_many_pull_requests(&self, cx: &App) -> Option<usize> {
+        let is_here = self.side.tool().as_deref() == Some(PULL_REQUEST_PANEL);
+        let index = &self.hub.read(cx).index;
+        let listed = index.threads.get(&self.side.thread.filter(|_| is_here)?)?;
+        Some(listed.summary.pull_requests().count())
     }
 
     fn not_heard_of_yet(&self, id: &str, cx: &App) -> Plugin {
@@ -175,7 +223,8 @@ impl Shell {
 
     pub(super) fn pick_tab(&mut self, key: &Key, window: &mut Window, cx: &mut Context<Self>) {
         let is_here = self.side.tabs.at.as_ref() == Some(key);
-        if is_here && self.side.looking.is_null() {
+        let is_at_its_start = self.side.looking.is_null() || self.side.own_pull_request().is_some();
+        if is_here && is_at_its_start {
             return;
         }
         if is_here {
@@ -230,7 +279,9 @@ impl Shell {
     }
 
     pub(super) fn show_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(tool) = self.side.tool().filter(|_| self.side.view.is_none())
+        if let Some(own) = self.side.own_pull_request() {
+            self.side.looking = own;
+        } else if let Some(tool) = self.side.tool().filter(|_| self.side.view.is_none())
             && let Some(looking) = self.side.left.remove(&tool)
         {
             self.side.looking = looking;
@@ -284,7 +335,7 @@ impl Shell {
             return;
         };
         match &at {
-            Key::Tool(_) => return,
+            Key::Tool(_) | Key::PullRequest(_) => return,
             Key::Things => return self.fill_all_things(window, cx),
             Key::Screen { .. } if self.side.screen.is_some() => return,
             Key::Screen { by, id } => {
@@ -392,12 +443,12 @@ impl Shell {
             let is_all = self.side.panels.all().all(|its| its.of().only.is_none());
             is_all && now.is() == Fresh::Now && !there.is_away
         });
-        let open = self.side.tabs.open.iter().filter_map(|tab| match &tab.key {
-            Key::Tool(id) => Some(id.as_str()),
-            _ => None,
+        let open = self.side.tabs.open.iter().map(|tab| &tab.key);
+        let gone = open.filter(|key| {
+            let tool = key.tool();
+            tool.is_some_and(|id| is_gone(&hub.index, &tried, tabs.map(|it| &**it), id))
         });
-        let gone = open.filter(|id| is_gone(&hub.index, &tried, tabs.map(|it| &**it), id));
-        let gone: Vec<_> = gone.map(|id| Key::Tool(id.to_owned())).collect();
+        let gone: Vec<_> = gone.cloned().collect();
         for key in gone {
             self.shut_tab(&key, window, cx);
         }

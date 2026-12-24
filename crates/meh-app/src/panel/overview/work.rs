@@ -20,6 +20,7 @@ use meh_proto::{
     thread::State,
     ui::{Button, Does},
 };
+use serde::Deserialize as _;
 use serde_json::{Value, json};
 
 const INFO: &str = "info";
@@ -42,6 +43,17 @@ impl Up {
             opens: None,
             task: None,
         }
+    }
+}
+
+fn is_about(next: &Button, pr: &Drawn, leading: Option<&str>) -> bool {
+    let named = match &next.does {
+        Does::Action(action) => action.get("pr").map(PrId::deserialize),
+        Does::Link(_) => None,
+    };
+    match named {
+        Some(named) => named.ok() == PrId::of_url(&pr.url),
+        None => leading == Some(pr.url.as_str()),
     }
 }
 
@@ -222,10 +234,13 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let look = look(cx);
-        let pr = self.render_pull_request(cx);
+        let prs = self.side.thread.and_then(|it| self.pull_requests(it, cx));
+        let next = self.side.plugin(PULL_REQUEST_PANEL);
+        let mut next = next.and_then(|plugin| plugin.next.clone());
+        let prs = prs.map(|all| self.render_pull_requests(&all, &mut next, cx));
         let changed = changes.and_then(|id| self.side.plugin(id));
         let changed = changed.filter(|plugin| plugin.glance.is_some());
-        if pr.is_none() && changed.is_none() {
+        if prs.is_none() && changed.is_none() {
             return None;
         }
         let changed = changed.map(|plugin| {
@@ -242,67 +257,94 @@ impl Shell {
                     shell.open_tool(&id, Value::Null, window, cx);
                 }))
         });
-        let next = self.side.plugin(PULL_REQUEST_PANEL);
-        let next = next.and_then(|plugin| plugin.next.clone()).map(|next| {
-            let weight = if next.primary {
-                Weight::Main
-            } else {
-                Weight::Plain
-            };
-            let label = next.label.clone();
-            let next = self.render_does(PULL_REQUEST_PANEL, label, next, weight, cx);
+        let next = next.filter(|_| prs.is_none());
+        let next = next.map(|next| {
+            let next = self.render_next(next, cx);
             div().flex().pl(px(36.)).pt(px(6.)).pb(px(8.)).child(next)
         });
+        let between = (prs.is_some() && changed.is_some())
+            .then(|| div().h(px(1.)).mx(px(7.)).my(px(6.)).bg(look.line));
         let card = div()
             .flex()
             .flex_col()
             .p(px(6.))
             .rounded(px(8.))
             .bg(look.raise)
-            .children(pr)
-            .children(self.render_earlier_pull_requests(cx))
+            .children(prs.into_iter().flatten())
+            .children(between)
             .children(changed)
             .children(next);
         Some(card.into_any_element())
     }
 
-    fn render_earlier_pull_requests(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let look = look(cx);
-        let index = &self.hub.read(cx).index;
-        let listed = self.side.thread.and_then(|it| index.threads.get(&it));
-        let all = listed.and_then(|listed| Together::of(&listed.summary));
-        let now = listed.and_then(|listed| Some(listed.summary.pr.as_ref()?.number));
-        let all = all.into_iter().flat_map(|all| all.each);
-        let earlier = all.filter(|pr| Some(pr.number) != now).map(|pr| {
-            let id = SharedString::from(format!("pull-request-{}", pr.number));
-            line(id, pr.says, cx)
-                .items_center()
-                .h(px(32.))
-                .child(ui::pr(pr.icon, pr.tone, &look))
-                .child(name(format!("#{}", pr.number)))
-                .child(quietly(pr.status, &look))
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.open_link(&pr.url, window, cx);
-                }))
-                .into_any_element()
-        });
-        earlier.collect()
+    fn render_next(&self, next: Button, cx: &mut Context<Self>) -> AnyElement {
+        let weight = match next.primary {
+            true => Weight::Main,
+            false => Weight::Plain,
+        };
+        let label = next.label.clone();
+        self.render_does(PULL_REQUEST_PANEL, label, next, weight, cx)
     }
 
-    fn render_pull_request(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_pull_requests(
+        &self,
+        all: &Together,
+        next: &mut Option<Button>,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let look = look(cx);
-        let index = &self.hub.read(cx).index;
-        let pr = index.threads.get(&self.side.thread?)?.summary.pr.clone()?;
-        let card = PrId::of_url(&pr.url).and_then(|id| index.prs.get(&id));
-        let title = card.map(|card| card.title.clone());
-        let title = title.unwrap_or_else(|| format!("Pull request #{}", pr.number));
+        let threads = &self.hub.read(cx).index.threads;
+        let listed = self.side.thread.and_then(|thread| threads.get(&thread));
+        let leading = listed.and_then(|listed| listed.summary.pr.as_ref());
+        let leading = leading.map(|pr| pr.url.clone());
+        let (first, more) = all.at_a_glance();
+        let rows = first.iter().enumerate().map(|(at, pr)| match at {
+            0 => self.render_leading(
+                pr,
+                next.take_if(|next| is_about(next, pr, leading.as_deref())),
+                cx,
+            ),
+            _ => {
+                let row = self.render_pull_request_row(pr, cx);
+                let url = pr.url.clone();
+                let open = cx.listener(move |shell, _, window, cx| {
+                    shell.open_pull_request(&url, window, cx);
+                });
+                row.on_click(open).into_any_element()
+            }
+        });
+        let mut rows: Vec<_> = rows.collect();
+        rows.extend(more.map(|more| {
+            line("more-pull-requests", more.clone(), cx)
+                .items_center()
+                .h(px(32.))
+                .child(div().flex_none().size(px(16.)))
+                .child(quietly(more, &look))
+                .child(
+                    ui::icon("chevron-right")
+                        .size(px(12.))
+                        .text_color(look.faint),
+                )
+                .on_click(cx.listener(|shell, _, window, cx| shell.open_pull_requests(window, cx)))
+                .into_any_element()
+        }));
+        rows
+    }
+
+    fn render_leading(
+        &self,
+        pr: &Drawn,
+        next: Option<Button>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let look = look(cx);
         let glance = self.side.plugin(PULL_REQUEST_PANEL);
         let glance = glance.and_then(|plugin| plugin.glance.clone());
-        let glance = glance.unwrap_or_default();
-        let drawn = Drawn::from(&pr);
-        let about = match glance.more {
-            more if !more.is_empty() => format!("#{} · {more}", pr.number),
-            _ => format!("#{}", pr.number),
+        let its_number = format!("#{}", pr.number);
+        let glance = glance.filter(|glance| glance.says == its_number);
+        let about = match glance.map(|glance| glance.more) {
+            Some(more) if !more.is_empty() => format!("{its_number} · {more}"),
+            _ => its_number,
         };
         let url = pr.url.clone();
         let on_github = ui::icon_button(
@@ -316,7 +358,9 @@ impl Shell {
             cx.stop_propagation();
             shell.open_link(&url, window, cx);
         }));
-        let row = line("pull-request", format!("{title}, {}", drawn.says), cx)
+        let next = next.map(|next| div().flex().pt(px(8.)).child(self.render_next(next, cx)));
+        let (url, apart) = (pr.url.clone(), pr.clone());
+        line("pull-request", format!("{}, {}", pr.title, pr.says), cx)
             .items_start()
             .py(px(7.))
             .child(
@@ -324,8 +368,8 @@ impl Shell {
                     .id("how-it-is")
                     .flex_none()
                     .mt(px(2.))
-                    .tooltip(ui::tip(drawn.says.clone(), &self.holes))
-                    .child(ui::pr(drawn.icon, drawn.tone, &look)),
+                    .tooltip(ui::tip(pr.says.clone(), &self.holes))
+                    .child(ui::pr(pr.icon, pr.tone, &look)),
             )
             .child(
                 div()
@@ -335,13 +379,61 @@ impl Shell {
                         div()
                             .truncate()
                             .font_weight(FontWeight::MEDIUM)
-                            .child(title),
+                            .child(pr.title.clone()),
                     )
-                    .child(div().truncate().text_color(look.quiet).child(about)),
+                    .child(div().truncate().text_color(look.quiet).child(about))
+                    .children(next),
             )
             .child(on_github)
-            .on_click(cx.listener(|shell, _, window, cx| shell.open_pull_request(window, cx)));
-        Some(row.into_any_element())
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                shell.open_pull_request(&url, window, cx);
+            }))
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(move |shell, _, window, cx| {
+                    shell.open_pull_request_apart(&apart, window, cx);
+                }),
+            )
+            .into_any_element()
+    }
+
+    pub(in crate::panel) fn render_pull_request_row(
+        &self,
+        pr: &Drawn,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let look = look(cx);
+        let id = |of: &str| SharedString::from(format!("{of}-{}", pr.url));
+        let apart = pr.clone();
+        line(id("pull-request"), format!("{}, {}", pr.title, pr.says), cx)
+            .items_center()
+            .h(px(32.))
+            .child(
+                div()
+                    .id(id("how-it-is"))
+                    .flex_none()
+                    .tooltip(ui::tip(pr.says.clone(), &self.holes))
+                    .child(ui::pr(pr.icon, pr.tone, &look)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(pr.title.clone()),
+            )
+            .child(
+                note(format!("#{}", pr.number), &look)
+                    .text_color(look.quiet)
+                    .font_features(ui::even_digits()),
+            )
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(move |shell, _, window, cx| {
+                    shell.open_pull_request_apart(&apart, window, cx);
+                }),
+            )
     }
 
     fn render_does(

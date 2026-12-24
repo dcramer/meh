@@ -64,15 +64,23 @@ pub struct Unheard {
 }
 
 impl Unheard {
-    pub(crate) fn just_now(news: PrNews) -> Self {
-        let is = News::ItsPullRequest(news);
-        Self { id: None, is }
+    pub(crate) fn of_its_own(&self, is_it: impl Fn(&PrNews) -> bool) -> Option<Vec<PrNews>> {
+        match &self.is {
+            News::ItsPullRequest(news) if news.iter().all(is_it) => Some(news.clone()),
+            News::ItsPullRequest(_) | News::Another { .. } => None,
+        }
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Looked {
+    pub at_ms: u64,
+    pub waits: Vec<WaitId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum News {
-    ItsPullRequest(PrNews),
+    ItsPullRequest(Vec<PrNews>),
     Another {
         thread: ThreadId,
         line: Option<u64>,
@@ -90,6 +98,7 @@ pub struct Over {
     pub detail: String,
     pub covers: BTreeMap<ThreadId, Seen>,
     pub takes_in: Vec<String>,
+    pub news: Vec<PrNews>,
 }
 
 impl Over {
@@ -102,11 +111,12 @@ impl Over {
             note,
             covers: BTreeMap::new(),
             takes_in: vec![],
+            news: vec![],
         }
     }
 
-    pub(crate) fn tells(&self, what: &Awaited) -> bool {
-        self.end == WaitEnd::Happened && self.waits.iter().any(|wait| wait.what == *what)
+    pub(crate) fn tells(&self, is_it: fn(&Awaited) -> bool) -> bool {
+        self.end == WaitEnd::Happened && self.waits.iter().any(|wait| is_it(&wait.what))
     }
 }
 
@@ -131,34 +141,24 @@ pub fn look_again_at(waits: &[Wait]) -> Option<u64> {
 }
 
 pub(crate) fn over(
-    waits: &[Wait],
+    waits: &[&Wait],
     mut unheard: Vec<Unheard>,
-    known: Option<&PrDetail>,
-    is_current: bool,
     fact: Option<&Fact>,
     now_ms: u64,
 ) -> Vec<Over> {
-    let (looked_ms, looked_for) = match fact {
-        Some(Fact::Looked { at_ms, waits, .. }) => (*at_ms, waits.as_slice()),
-        _ => (0, &[][..]),
-    };
     let others = |wait: &Wait| match fact {
         Some(Fact::Others { waits, are }) if waits.contains(&wait.id) => Some(are),
         _ => None,
     };
-    let its = its_pull_request(waits, &unheard, known, is_current, looked_for, looked_ms);
-    let is_told = |wait: &Wait| its.iter().any(|over| over.waits.contains(wait));
     let all = unheard.clone();
-    let rest = waits.iter().filter(|wait| !is_told(wait));
-    let rest = rest.filter_map(|wait| {
+    let ends = waits.iter().filter_map(|wait| {
         others(wait)
             .and_then(|others| about(wait, others, &all, &mut unheard))
             .or_else(|| has_been_built(wait, fact?))
             .or_else(|| cant_be_seen(wait, fact?))
             .or_else(|| its_time_is_up(wait, now_ms))
     });
-    let rest: Vec<_> = rest.collect();
-    its.into_iter().chain(rest).collect()
+    ends.collect()
 }
 
 fn has_waited(since_ms: u64, looked_ms: u64) -> bool {
@@ -218,20 +218,15 @@ fn its_time_is_up(wait: &Wait, now_ms: u64) -> Option<Over> {
     })
 }
 
-fn its_pull_request(
-    waits: &[Wait],
-    unheard: &[Unheard],
-    known: Option<&PrDetail>,
+pub(crate) fn over_for_its<'a>(
+    waits: impl Iterator<Item = &'a Wait>,
+    unheard: Vec<(Option<String>, Vec<PrNews>)>,
+    pr: &PrDetail,
     is_current: bool,
-    looked_for: &[WaitId],
-    looked_ms: u64,
+    looked: Option<&Looked>,
 ) -> Option<Over> {
-    let pr = known?;
-    let its = unheard.iter().filter_map(|item| match &item.is {
-        News::ItsPullRequest(news) => Some((item.id.clone(), news.clone())),
-        News::Another { .. } => None,
-    });
-    let (ids, mut news): (Vec<_>, Vec<_>) = its.unzip();
+    let (ids, news): (Vec<_>, Vec<_>) = unheard.into_iter().unzip();
+    let mut news = news.concat();
     let is_reviewed = news.iter().any(|news| news.is_a_review);
     let has_a_result = news
         .iter()
@@ -241,37 +236,42 @@ fn its_pull_request(
     let cannot_run = has_none && pr.has_conflicts();
     let has_results = is_current && matches!(checks, Checks::Passing | Checks::Failing);
     let is_over = |wait: &&Wait| {
-        let was_looked_for = looked_for.contains(&wait.id);
+        let looked = looked.filter(|looked| looked.waits.contains(&wait.id));
+        let was_looked_for = looked.is_some();
         let is_new = was_looked_for || has_a_result;
         let has_ended = is_new && !pr.is_open();
-        let never_come = was_looked_for && has_waited(wait.id.created_ms(), looked_ms);
+        let never_come = looked.is_some_and(|it| has_waited(wait.id.created_ms(), it.at_ms));
         match wait.what {
-            Awaited::Checks => {
+            Awaited::Checks { .. } => {
                 has_ended || (is_new && (has_results || cannot_run)) || (has_none && never_come)
             }
-            Awaited::Review => has_ended || is_reviewed,
+            Awaited::Review { .. } => has_ended || is_reviewed,
             Awaited::Threads { .. } | Awaited::Build { .. } | Awaited::Time | Awaited::Unknown => {
                 false
             }
         }
     };
-    let ended: Vec<_> = waits.iter().filter(is_over).cloned().collect();
+    let ended: Vec<_> = waits.filter(is_over).cloned().collect();
     if ended.is_empty() {
         return None;
     }
-    let is_for_a_result = !is_reviewed || ended.iter().any(|wait| wait.what == Awaited::Checks);
+    let is_for_checks = |wait: &Wait| matches!(wait.what, Awaited::Checks { .. });
+    let is_for_a_result = !is_reviewed || ended.iter().any(is_for_checks);
     let is_told = match has_none {
         true => news.iter().any(|news| news.conflicts),
         false => has_a_result,
     };
-    if is_for_a_result && !is_told {
-        news.push(PrNews::result_of(pr));
+    let result = PrNews::result_of(pr);
+    if is_for_a_result && !is_told && news.iter().all(|told| told.news != result.news) {
+        news.push(result);
     }
     let notes: Vec<_> = news.iter().map(|news| news.news.as_str()).collect();
     let words: Vec<_> = news.iter().map(PrNews::words).collect();
+    let over = Over::happened(ended, notes.join(" "), &words.join("\n"));
     Some(Over {
         takes_in: ids.into_iter().flatten().collect(),
-        ..Over::happened(ended, notes.join(" "), &words.join("\n"))
+        news,
+        ..over
     })
 }
 

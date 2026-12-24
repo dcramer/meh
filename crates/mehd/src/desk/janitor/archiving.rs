@@ -22,7 +22,7 @@ fn due(summary: &Summary, kept_ms: u64, rules: &Archiving, now_ms: u64) -> Optio
     let waited = |rule: Option<u64>| rule.is_some_and(|after| idle >= after);
     let since_kept = now_ms.saturating_sub(kept_ms);
     let is_unused = |after| idle.min(since_kept) >= after;
-    match summary.pr.as_ref().map(|pr| pr.state) {
+    match summary.stays_for().map(|pr| pr.state) {
         Some(PrState::Merged) => waited(rules.merged_after_ms).then_some(Archived::Merged),
         Some(PrState::Closed) => waited(rules.closed_after_ms).then_some(Archived::Closed),
         Some(PrState::Open | PrState::Draft) => None,
@@ -54,7 +54,8 @@ fn keeps_its_family(summary: &Summary) -> bool {
     let now = summary.now();
     let wakes_up = matches!(now.doing, Doing::Later(Later::WakeUp { .. }));
     let is_kept = summary.pinned && summary.archived.is_none();
-    is_kept || now.is_running() || wakes_up || summary.goes_on_by_itself()
+    let has_open = summary.archived.is_none() && summary.open_pull_requests().next().is_some();
+    is_kept || has_open || now.is_running() || wakes_up || summary.goes_on_by_itself()
 }
 
 fn has_family_to_stay_for(all: &Threads, thread: ThreadId) -> bool {
@@ -195,7 +196,7 @@ pub mod tests {
     pub fn a_wait() -> Wait {
         Wait {
             id: WaitId::made_at(1),
-            what: Awaited::Checks,
+            what: Awaited::Checks { pr: None },
             text: "checks".into(),
             until_ms: 1,
         }
@@ -221,6 +222,8 @@ pub mod tests {
         })
         .unwrap();
         summary.pr = pr.map(|state| PullRequest {
+            node: String::new(),
+            title: String::new(),
             number: 1,
             url: "u".into(),
             state,
@@ -240,6 +243,19 @@ pub mod tests {
         assert_eq!(at(Some(PrState::Closed), 71 * HOUR), None);
         assert_eq!(at(Some(PrState::Closed), 72 * HOUR), Some(Archived::Closed));
         assert_eq!(at(Some(PrState::Open), 1000 * HOUR), None);
+        let several = |states: &[PrState]| {
+            let mut its = thread(None);
+            let all = states.iter().zip(1..).map(|(state, number)| PullRequest {
+                number,
+                ..thread(Some(*state)).pr.unwrap()
+            });
+            its.has_pull_requests(all.collect());
+            due(&its, 0, &rules, 72 * HOUR)
+        };
+        let (open, merged, closed) = (PrState::Open, PrState::Merged, PrState::Closed);
+        assert_eq!(several(&[merged, closed]), Some(Archived::Closed));
+        assert_eq!(several(&[closed, merged]), Some(Archived::Merged));
+        assert_eq!(several(&[open, merged]), None);
         let off = Archiving {
             merged_after_ms: None,
             ..rules

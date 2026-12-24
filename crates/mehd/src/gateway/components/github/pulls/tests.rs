@@ -188,13 +188,17 @@ fn only_a_look_that_worked_says_what_it_looked_for() {
 
 #[test]
 fn a_thread_that_begins_to_wait_or_gives_up_wants_a_look() {
-    let begins = |before: &Summary, now: &Summary| begins_to_wait(Some(before), now);
+    let begins_at_all = |before: Option<&Summary>, now: &Summary| {
+        let mut its = prs_of(now);
+        its.any(|(id, pr)| begins_to_wait(before, now, (&id, pr)))
+    };
+    let begins = |before: &Summary, now: &Summary| begins_at_all(Some(before), now);
     let rests = with(1, None);
-    let waits = with(1, Some(Awaited::Checks));
-    assert!(begins(&rests, &waits) && begins_to_wait(None, &waits));
+    let waits = with(1, Some(Awaited::Checks { pr: None }));
+    assert!(begins(&rests, &waits) && begins_at_all(None, &waits));
     assert!(!begins(&waits, &waits) && !begins(&waits, &rests));
     assert!(
-        begins(&with(2, Some(Awaited::Checks)), &waits),
+        begins(&with(2, Some(Awaited::Checks { pr: None })), &waits),
         "it's another one"
     );
 

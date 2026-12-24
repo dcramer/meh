@@ -8,8 +8,8 @@ export type Archived = "by_hand" | "merged" | "closed" | "empty" | "unused" | "w
 
 export type Awaited =
   | { "what": "threads", threads: Array<Id> }
-  | { "what": "checks" }
-  | { "what": "review" }
+  | { "what": "checks", pr?: string }
+  | { "what": "review", pr?: string }
   | { "what": "build", of: Watched }
   | { "what": "time" }
   | { "what": "unknown" };
@@ -241,17 +241,35 @@ export type Printed = { line: string | null, last_ms: number | null, silent_from
 export type ProfileName = { agent: string, name: string, has_key: boolean };
 
 export type PullRequest = {
+  node?: string;
   number: number;
   url: string;
+  title?: string;
   state: PrState;
   checks: Checks;
   changes_requested: boolean;
   status: PrStatus;
 };
 
-export type PullRequestDrawn = { number: number, url: string, icon: string, tone: Tone, status: string, says: string };
+export type PullRequestDrawn = {
+  number: number;
+  title: string;
+  is_open: boolean;
+  url: string;
+  icon: string;
+  tone: Tone;
+  status: string;
+  says: string;
+};
 
-export type PullRequestsDrawn = { icon: string, tone: Tone, words: string, says: string, each: Array<PullRequestDrawn> };
+export type PullRequestsDrawn = {
+  icon: string;
+  tone: Tone;
+  words: string;
+  says: string;
+  each: Array<PullRequestDrawn>;
+  is_many: boolean;
+};
 
 export type Response = {
   began_ms: number;

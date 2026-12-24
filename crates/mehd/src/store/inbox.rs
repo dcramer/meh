@@ -38,6 +38,8 @@ pub enum Body {
         detail: String,
         #[serde(default)]
         covers: BTreeMap<ThreadId, Seen>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        news: Vec<PrNews>,
     },
     WaitCancelled {
         text: String,

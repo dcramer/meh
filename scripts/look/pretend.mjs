@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -17,6 +18,18 @@ export function fix(folder) {
   const file = join(folder, 'calc.py');
   const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : 'def add(a, b):\n    return a - b\n';
   fs.writeFileSync(file, text.replace('a - b', 'a + b'));
+}
+
+export function pushMore(folder, all) {
+  const git = (...args) => execFileSync('git', ['-C', folder, '-c', 'user.name=dana', '-c', 'user.email=dana@example.com', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  const its = git('branch', '--show-current');
+  const more = Array.from({ length: all - 1 }, (_, at) => `more-${at + 2}`);
+  for (const branch of more) {
+    git('switch', '--quiet', '--create', branch, its);
+    git('commit', '--quiet', '--allow-empty', '--message', `Work on ${branch}`);
+  }
+  git('push', '--quiet', 'origin', ...more);
+  git('switch', '--quiet', its);
 }
 
 export function skills(folder, packs = []) {

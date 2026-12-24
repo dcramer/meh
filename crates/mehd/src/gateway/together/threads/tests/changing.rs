@@ -68,7 +68,7 @@ impl Home {
         let waiting = [1, 2].map(|at| {
             EventKind::Waiting(Wait {
                 id: wait(at),
-                what: Awaited::Checks,
+                what: Awaited::Checks { pr: None },
                 text: "checks on #482".into(),
                 until_ms: 1,
             })

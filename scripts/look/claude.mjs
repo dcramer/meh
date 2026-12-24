@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pawn } from '../../web/conversation/dev/model.ts';
 import { escape, wide } from './escape.mjs';
-import { fix, heardIn, kind, links, long, picture, saveHeard, skills, sleep, title } from './pretend.mjs';
+import { fix, heardIn, kind, links, long, picture, pushMore, saveHeard, skills, sleep, title } from './pretend.mjs';
 import { known, works_on } from './storefront.mjs';
 
 const signs = join(import.meta.dirname, '../../target/ios-uitest/homes');
@@ -260,7 +260,9 @@ async function turn(run, words, handover) {
       fix(folders.get(run));
       await step('Edit', { file_path: 'calc.py', old_string: 'a - b', new_string: 'a + b' }, 'The file calc.py has been updated.', 300);
       const said = await tool('pr_open', { title: 'Make add add', body: `It took one number away from the other. Asked for: ${words}`, draft: /\bdraft\b/i.test(words) });
-      await say(!said || said.isError ? "I couldn't open a pull request." : "I've opened a pull request.");
+      const [, all] = /\bpull (\d+)/i.exec(words) ?? [];
+      if (all) pushMore(folders.get(run), Number(all));
+      await say(!said || said.isError ? "I couldn't open a pull request." : all ? `I've opened ${all} pull requests.` : "I've opened a pull request.");
       return end();
     }
     if (what === 'split') {

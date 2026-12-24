@@ -125,6 +125,7 @@ function isTalk(item: Item): boolean {
   }
 }
 
+export const isDone = ({ state }: Pick<PullRequest, "state">): boolean => state === "merged" || state === "closed";
 export const needsFix = (pr: Pick<PullRequest, "status">): boolean => PR[pr.status].tone === "failed";
 
 export interface Stretch {

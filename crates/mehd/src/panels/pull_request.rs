@@ -7,15 +7,16 @@ use meh_link::{
 };
 use meh_proto::{
     content::Block,
-    event::{PrState, PrStatus},
+    event::{PrState, PrStatus, PullRequest as PullRequestIs},
     known::Known,
     pr::{
         Check, CheckState, Comment, Dropped, Mergeable, PULL_REQUEST_PANEL, PrChange, PrDetail,
-        Review, Verdict,
+        PrId, Review, Verdict,
     },
+    thread::Summary,
     ui::{
-        Button, CheckRow, EXTENSION_PAGE, Gate, Glance, PullRequestView, Said, Shown, Standing,
-        Tab, View,
+        Button, CheckRow, EXTENSION_PAGE, Gate, Glance, PrGroup, PrRow, PullRequestView, Said,
+        Shown, Standing, Tab, View,
     },
 };
 use meh_thread::{FIND_OUT_WHY, ONLY_ITS_OWN, RESOLVE};
@@ -24,7 +25,24 @@ use serde_json::{Value, json};
 
 pub struct PullRequest;
 
+const SEVERAL: &str = "Pull requests";
+const WHICH: &str = "this thread has several pull requests now. Look again, then choose one";
 const OPEN: &str = "Commit what's left, then open a pull request with meh's pr_open tool.";
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct At {
+    pr: Option<PrId>,
+    all: bool,
+}
+
+#[derive(Deserialize)]
+struct Asked {
+    #[serde(default)]
+    pr: Option<PrId>,
+    #[serde(flatten)]
+    what: Action,
+}
 
 #[derive(Deserialize)]
 #[serde(untagged)]
@@ -61,19 +79,24 @@ impl Panel for PullRequest {
         {
             return None;
         }
-        let pr = context.desk.known_pr(context.thread);
-        let is_running = context
-            .desk
-            .worker()
-            .summary(context.thread)
-            .is_ok_and(|summary| summary.now().is_running());
+        let summary = context.desk.worker().summary(context.thread).ok();
+        let leading = summary.as_ref().and_then(|summary| summary.pr.as_ref());
+        let pr = leading.and_then(|pr| context.desk.known_pr(context.thread, pr));
+        let is_running = summary.as_ref().is_some_and(|it| it.now().is_running());
+        let mut all = summary.iter().flat_map(|it| it.pull_requests());
+        let has_several = all.nth(1).is_some();
         let next = match &pr {
             _ if not_signed_in(&context.desk.state()).is_some() => None,
             Some(pr) => next(pr, is_running),
+            None if leading.is_some() => None,
             None => (!is_running && context.desk.repository_of(context.thread).is_some())
                 .then(|| Button::new("Open a pull request", json!(Tell::Open))),
         };
         Some(Tab {
+            name: match has_several {
+                true => SEVERAL.to_owned(),
+                false => tab.name,
+            },
             glance: pr.as_ref().map(glance),
             next,
             ..tab
@@ -93,10 +116,16 @@ impl Panel for PullRequest {
                     "That worked, but this can't be shown now",
                     whole_sentence(&why.words),
                 ))),
-                view => view.map(show),
+                shown => shown,
             }
         })
     }
+}
+
+fn does(pr: &PrDetail, what: impl Serialize) -> Value {
+    let mut action = json!(what);
+    action["pr"] = json!(pr.id());
+    action
 }
 
 fn glance(pr: &PrDetail) -> Glance {
@@ -119,8 +148,8 @@ fn next(pr: &PrDetail, is_running: bool) -> Option<Button> {
 fn steps(pr: &PrDetail) -> Vec<Button> {
     let may_merge = pr.state == PrState::Open && pr.mergeable == Mergeable::Yes;
     let merge = || may_merge.then(|| to_merge(pr)).flatten();
-    let ready = || (pr.state == PrState::Draft).then(to_get_ready);
-    let fix = || Some(Button::new("Ask the agent to fix", json!(Tell::FixIt)).primary());
+    let ready = || (pr.state == PrState::Draft).then(|| to_get_ready(pr));
+    let fix = || Some(Button::new("Ask the agent to fix", does(pr, Tell::FixIt)).primary());
     let later = || {
         pr.merging
             .can_wait
@@ -137,11 +166,11 @@ fn steps(pr: &PrDetail) -> Vec<Button> {
             [later().or_else(merge), None]
         }
         PrStatus::Open => [to_merge(pr), None],
-        PrStatus::MergesItself => [Some(to_not_merge("Turn off auto-merge")), None],
-        PrStatus::Queued => [Some(to_not_merge("Take out of the queue")), None],
+        PrStatus::MergesItself => [Some(to_not_merge(pr, "Turn off auto-merge")), None],
+        PrStatus::Queued => [Some(to_not_merge(pr, "Take out of the queue")), None],
         PrStatus::Ready => [to_merge(pr).map(Button::primary), None],
         PrStatus::Behind => {
-            let update = Button::new("Update branch", json!(PrChange::UpdateBranch));
+            let update = Button::new("Update branch", does(pr, PrChange::UpdateBranch));
             [Some(update.primary()), None]
         }
         PrStatus::Merged | PrStatus::Closed => [None, None],
@@ -149,8 +178,8 @@ fn steps(pr: &PrDetail) -> Vec<Button> {
     steps.into_iter().flatten().collect()
 }
 
-fn to_get_ready() -> Button {
-    Button::new("Mark ready for review", json!(PrChange::Ready))
+fn to_get_ready(pr: &PrDetail) -> Button {
+    Button::new("Mark ready for review", does(pr, PrChange::Ready))
 }
 
 fn seen(pr: &PrDetail) -> Option<String> {
@@ -176,7 +205,7 @@ fn to_merge(pr: &PrDetail) -> Option<Button> {
             format!("{but}Merge #{} into {}?", pr.number, pr.goes_into()),
         ),
     };
-    Some(Button::new(label, json!(merges)).confirm(question))
+    Some(Button::new(label, does(pr, merges)).confirm(question))
 }
 
 fn to_merge_when_ready(pr: &PrDetail) -> Option<Button> {
@@ -185,30 +214,45 @@ fn to_merge_when_ready(pr: &PrDetail) -> Option<Button> {
     };
     let into = pr.goes_into();
     let question = format!("Merge #{} into {into} once GitHub allows it?", pr.number);
-    Some(Button::new("Merge when ready", json!(merges)).confirm(question))
+    Some(Button::new("Merge when ready", does(pr, merges)).confirm(question))
 }
 
-fn to_not_merge(label: &str) -> Button {
-    Button::new(label, json!(PrChange::DontMerge))
+fn to_not_merge(pr: &PrDetail, label: &str) -> Button {
+    Button::new(label, does(pr, PrChange::DontMerge))
 }
 
-async fn perform(context: &Context<'_>, action: Action) -> Result<(), Failure> {
+async fn perform(context: &Context<'_>, asked: Asked) -> Result<(), Failure> {
     let Context {
         desk,
         thread,
         device,
+        ..
     } = *context;
-    let known = || {
-        let pr = desk.known_pr(thread);
-        pr.ok_or("this thread has no pull request")
+    let which = || {
+        let summary = desk.worker().summary(thread).map_err(say)?;
+        let mut its = summary.pull_requests();
+        let pr = match (&asked.pr, its.next(), its.next()) {
+            (Some(id), ..) => summary.pull_request(id),
+            (None, one, None) => one,
+            (None, ..) => return Err(Failure::from(WHICH)),
+        };
+        let pr = pr.ok_or("this thread has no such pull request")?;
+        let id = pr.id().ok_or("this thread has no such pull request")?;
+        Ok((id, desk.known_pr(thread, pr)))
     };
-    let text = match action {
-        Action::Change(change) => return desk.change_pr(thread, change).await.map(drop),
+    let known = || {
+        let (_, known) = which()?;
+        known.ok_or_else(|| Failure::from("this thread has no pull request"))
+    };
+    let text = match asked.what {
+        Action::Change(change) => {
+            return desk.change_pr(thread, which()?.0, change).await.map(drop);
+        }
         Action::Tell(Tell::Open) => OPEN.to_owned(),
-        Action::Tell(Tell::Fix { comment }) => {
+        Action::Tell(Tell::Fix { ref comment }) => {
             let pr = known()?;
-            let found = pr.comments.iter().find(|its| its.id == comment);
-            fix(found.ok_or("that comment is gone")?)
+            let found = pr.comments.iter().find(|its| its.id == *comment);
+            fix(&pr, found.ok_or("that comment is gone")?)
         }
         Action::Tell(Tell::FixIt) => fix_it(&known()?),
     };
@@ -239,7 +283,7 @@ fn fix_it(pr: &PrDetail) -> String {
     }
 }
 
-fn fix(comment: &Comment) -> String {
+fn fix(pr: &PrDetail, comment: &Comment) -> String {
     let place = match (&comment.path, comment.line) {
         (Some(path), Some(line)) => format!(" on {path}, line {line}"),
         (Some(path), None) => format!(" on {path}"),
@@ -251,7 +295,8 @@ fn fix(comment: &Comment) -> String {
         .map(|line| format!("> {line}"))
         .collect::<Vec<_>>();
     format!(
-        "Please fix this review comment from {}{place}, then push:\n\n{}",
+        "Please fix this review comment on #{} from {}{place}, then push:\n\n{}",
+        pr.number,
         comment.author,
         quoted.join("\n")
     )
@@ -286,30 +331,97 @@ fn not_signed_in(settings: &State) -> Option<View> {
     })
 }
 
-async fn overview(context: &Context<'_>) -> Result<View, Failure> {
-    let Context { desk, thread, .. } = *context;
+async fn overview(context: &Context<'_>) -> Result<Shown, Failure> {
+    let Context {
+        desk, thread, at, ..
+    } = context;
     desk.uses_github()?;
     if let Some(view) = not_signed_in(&desk.state()) {
-        return Ok(view);
+        return Ok(show(view));
     }
-    let Some(Known {
-        is: pr, trouble, ..
-    }) = desk.read_pr(thread).await?
-    else {
-        return Ok(View::nothing(
-            "No pull request yet",
-            "Once the agent opens one, it shows up here.",
-        ));
+    let summary = desk.worker().summary(*thread).map_err(say)?;
+    let all: Vec<_> = summary.pull_requests().collect();
+    let looks_at = At::deserialize(at).unwrap_or_default();
+    let chosen = looks_at.pr.and_then(|id| summary.pull_request(&id));
+    let pr = match (chosen, all.as_slice()) {
+        (_, []) => {
+            return Ok(show(View::nothing(
+                "No pull request yet",
+                "Once the agent opens one, it shows up here.",
+            )));
+        }
+        (Some(pr), _) => pr,
+        (None, [_, _, ..]) if looks_at.all => {
+            return Ok(show(listed(&all, &desk.known_prs(*thread))));
+        }
+        (None, [leading, ..]) => leading,
     };
-    let summary = desk.worker().summary(thread).map_err(say)?;
-    let stays = summary.pinned || summary.restored || summary.archived.is_some();
-    let goes = !stays && desk.goes_by_itself(thread).await?;
-    let rules = goes.then(Archiving::default);
+    let id = pr.id().ok_or("this thread has no such pull request")?;
+    let Known {
+        is: pr, trouble, ..
+    } = desk.read_pr(*thread, id).await?;
+    let summary = desk.worker().summary(*thread).map_err(say)?;
+    let stays = summary.pinned
+        || summary.restored
+        || summary.archived.is_some()
+        || summary.open_pull_requests().next().is_some();
+    let goes = !stays && desk.goes_by_itself(*thread).await?;
+    let after_ms = goes.then(|| archives_after(&summary)).flatten();
     let view = PullRequestView {
         trouble,
-        ..pull_request(&pr, rules.as_ref())
+        ..pull_request(&pr, after_ms)
     };
-    Ok(View::PullRequest(Box::new(view)))
+    Ok(show(View::PullRequest(Box::new(view))))
+}
+
+fn archives_after(summary: &Summary) -> Option<u64> {
+    let rules = Archiving::default();
+    match summary.stays_for()?.state {
+        PrState::Merged => rules.merged_after_ms,
+        PrState::Closed => rules.closed_after_ms,
+        PrState::Open | PrState::Draft => None,
+    }
+}
+
+fn listed(all: &[&PullRequestIs], known: &[PrDetail]) -> View {
+    type Some<'a> = Vec<&'a PullRequestIs>;
+    let (open, done): (Some<'_>, Some<'_>) = all.iter().copied().partition(|pr| pr.is_open());
+    let count = |state: PrState| done.iter().filter(|pr| pr.state == state).count();
+    let merged = (count(PrState::Merged), "merged");
+    let closed = (count(PrState::Closed), "closed");
+    let how = [merged, closed].into_iter().filter(|(count, _)| *count > 0);
+    let how: Vec<_> = how.map(|(count, how)| format!("{count} {how}")).collect();
+    let title_of = |pr: &PullRequestIs| {
+        let mut known = known.iter();
+        let known = known.find(|known| known.short().is_the_same_as(pr));
+        known.map_or_else(|| pr.title.clone(), |known| known.title.clone())
+    };
+    let rows = |some: Some<'_>| {
+        let row = |pr: &PullRequestIs| PrRow {
+            is: PullRequestIs {
+                title: title_of(pr),
+                ..pr.clone()
+            },
+            open: json!({ "pr": pr.id() }),
+        };
+        some.into_iter().map(row).collect()
+    };
+    let groups = [
+        PrGroup {
+            name: "Open".to_owned(),
+            is_folded: false,
+            rows: rows(open.clone()),
+        },
+        PrGroup {
+            name: how.join(", "),
+            is_folded: !open.is_empty(),
+            rows: rows(done),
+        },
+    ];
+    let groups = groups.into_iter().filter(|group| !group.rows.is_empty());
+    View::PullRequests {
+        groups: groups.collect(),
+    }
 }
 
 fn archives(after_ms: Option<u64>) -> Option<String> {
@@ -373,22 +485,16 @@ fn note(pr: &PrDetail) -> String {
     note.unwrap_or_default()
 }
 
-fn gates(pr: &PrDetail, rules: Option<&Archiving>) -> Vec<Gate> {
+fn gates(pr: &PrDetail, after_ms: Option<u64>) -> Vec<Gate> {
     let into = pr.goes_into();
-    let ended = |name: &str, stands, after_ms: Option<u64>, or: String| {
+    let ended = |name: &str, stands, or: String| {
         let checks = (!pr.checks.is_empty()).then(|| about_the_checks(pr));
         let how = Gate::new(name, stands, archives(after_ms).unwrap_or(or));
         [Some(how), checks].into_iter().flatten().collect()
     };
     match pr.state {
-        PrState::Merged => {
-            let after = rules.and_then(|it| it.merged_after_ms);
-            ended("Merged", Standing::Passed, after, format!("Into {into}"))
-        }
-        PrState::Closed => {
-            let after = rules.and_then(|it| it.closed_after_ms);
-            ended("Closed", Standing::Nothing, after, "Not merged".into())
-        }
+        PrState::Merged => ended("Merged", Standing::Passed, format!("Into {into}")),
+        PrState::Closed => ended("Closed", Standing::Nothing, "Not merged".into()),
         PrState::Open | PrState::Draft => {
             vec![
                 about_the_checks(pr),
@@ -500,13 +606,13 @@ fn said_in_review(review: &Review) -> Option<Said> {
     })
 }
 
-fn said(comment: &Comment) -> Said {
+fn said(pr: &PrDetail, comment: &Comment) -> Said {
     let about = match (&comment.path, comment.line) {
         (Some(path), Some(line)) => format!("{path}:{line}"),
         (Some(path), None) => path.clone(),
         (None, _) => String::new(),
     };
-    let does = Tell::Fix {
+    let fix = Tell::Fix {
         comment: comment.id.clone(),
     };
     Said {
@@ -514,19 +620,20 @@ fn said(comment: &Comment) -> Said {
         author: comment.author.clone(),
         about,
         body: comment.body.clone(),
-        fix: Some(Button::new("Fix", json!(does))),
+        fix: Some(Button::new("Fix", does(pr, fix))),
     }
 }
 
-fn pull_request(pr: &PrDetail, rules: Option<&Archiving>) -> PullRequestView {
+fn pull_request(pr: &PrDetail, after_ms: Option<u64>) -> PullRequestView {
     let mut buttons = steps(pr);
     if let Some(seen) = seen(pr).filter(|_| pr.state == PrState::Open && !pr.yours) {
         let approves = PrChange::Approve { seen: Some(seen) };
-        buttons.push(Button::new("Approve", json!(approves)));
+        buttons.push(Button::new("Approve", does(pr, approves)));
     }
     let comments = || {
         let reviews = pr.reviews.iter().filter_map(said_in_review);
-        let comments = pr.comments.iter().filter(|it| !it.resolved).map(said);
+        let comments = pr.comments.iter().filter(|it| !it.resolved);
+        let comments = comments.map(|comment| said(pr, comment));
         reviews.chain(comments).collect()
     };
     let to_comment = PrChange::Comment {
@@ -537,11 +644,11 @@ fn pull_request(pr: &PrDetail, rules: Option<&Archiving>) -> PullRequestView {
         title: pr.title.clone(),
         size: pr.size,
         trouble: None,
-        gates: gates(pr, rules),
+        gates: gates(pr, after_ms),
         buttons,
         note: note(pr),
         comments: pr.is_open().then(comments).unwrap_or_default(),
-        to_comment: pr.is_open().then(|| json!(to_comment)),
+        to_comment: pr.is_open().then(|| does(pr, to_comment)),
     }
 }
 
@@ -630,24 +737,24 @@ mod tests {
     #[test]
     fn once_its_over_theres_only_when_the_thread_goes_and_its_checks() {
         let rules = Archiving::default();
-        let shown = |state, rules| {
-            let shown = pull_request(&with(|it| it.state = state), rules);
+        let shown = |state, after_ms| {
+            let shown = pull_request(&with(|it| it.state = state), after_ms);
             assert!(shown.buttons.is_empty() && shown.comments.is_empty());
             assert_eq!(shown.to_comment, None);
             says(&shown.gates)
         };
         let checks = (Standing::Passed, "Checks: 1 passed".to_owned());
-        for (state, rules, stands, first) in [
+        for (state, after_ms, stands, first) in [
             (
                 PrState::Merged,
-                Some(&rules),
+                rules.merged_after_ms,
                 Standing::Passed,
                 "Merged: Archives 1 hour after",
             ),
             (PrState::Merged, None, Standing::Passed, "Merged: Into main"),
             (
                 PrState::Closed,
-                Some(&rules),
+                rules.closed_after_ms,
                 Standing::Nothing,
                 "Closed: Archives 3 days after",
             ),
@@ -659,7 +766,7 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                shown(state, rules),
+                shown(state, after_ms),
                 [(stands, first.to_owned()), checks.clone()]
             );
         }
@@ -931,8 +1038,8 @@ mod tests {
             line: Some(52),
             resolved: false,
         };
-        let expected = "Please fix this review comment from jo on src/refresh.rs, line 52, then \
+        let expected = "Please fix this review comment on #1 from jo on src/refresh.rs, line 52, then \
                         push:\n\n> Bound it?\n> Nothing removes entries.";
-        assert_eq!(fix(&comment), expected);
+        assert_eq!(fix(&open(), &comment), expected);
     }
 }

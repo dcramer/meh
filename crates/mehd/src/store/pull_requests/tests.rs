@@ -84,25 +84,118 @@ fn whats_known_of_a_pull_request_is_taken_over() {
 
 mod taken_over {
     use super::*;
-    use crate::store::{Store, tests::with_old_thread};
+    use crate::store::{Store, pull_requests::know, tests::with_old_thread};
     use meh_proto::pr::PrDetail;
+    use meh_thread::ItsPullRequest;
+
+    const URL: &str = "https://github.com/acme/api/pull/482";
 
     #[test]
-    fn what_cant_be_read_is_left_out() {
-        let known: PrDetail = serde_json::from_str(PR).unwrap();
-        for (body, expected, left) in [(PR, Some(known), 1), ("not json", None, 0)] {
-            let store = Store::in_memory().unwrap();
-            let thread = with_old_thread(&store);
+    fn a_thread_is_found_by_each_it_had_also_without_details() {
+        let store = Store::in_memory().unwrap();
+        let thread = with_old_thread(&store);
+        let pr = |number: u64| {
+            serde_json::json!({
+                "number": number, "url": format!("https://github.com/acme/api/pull/{number}"),
+                "state": "open", "checks": "none", "changes_requested": false,
+            })
+        };
+        let had = "UPDATE threads SET summary = json_set(
+                       summary, '$.pr', json(?1), '$.earlier_prs', json(?2))";
+        let earlier = serde_json::json!([pr(5), pr(7)]);
+        let its = [pr(9).to_string(), earlier.to_string()];
+        store.db.execute(had, its).unwrap();
+        for (at, odd) in ["not json", r#"{"earlier_prs":"not json"}"#]
+            .iter()
+            .enumerate()
+        {
             let add =
-                "INSERT INTO pull_requests (thread, known, before_review) VALUES (?1, ?2, ?3)";
-            let row = [&thread.to_string(), body, EARLIER];
-            store.db.execute(add, row).unwrap();
-            let its = store.pull_request(thread).unwrap();
-            assert_eq!(its.map(|its| its.known), expected);
-            let count = "SELECT count(*) FROM pull_requests";
-            let count: i64 = store.db.query_row(count, [], |row| row.get(0)).unwrap();
-            assert_eq!(count, left);
+                "INSERT INTO threads (id, project, summary, local) VALUES (?1, 'p', ?2, '{}')";
+            store.db.execute(add, (format!("odd-{at}"), odd)).unwrap();
         }
+        let found = |number| {
+            let all = store.reads().with_pr(number).unwrap();
+            all.into_iter().map(|(id, _)| id).collect::<Vec<_>>()
+        };
+        for number in [5, 7, 9] {
+            assert_eq!(found(number), [thread], "#{number}");
+        }
+        assert_eq!(found(8), []);
+    }
+
+    #[test]
+    fn only_what_cant_be_read_is_left_out() {
+        let known: PrDetail = serde_json::from_str(PR).unwrap();
+        let store = Store::in_memory().unwrap();
+        let thread = with_old_thread(&store);
+        let add = "INSERT INTO pull_requests (thread, url, number, known) VALUES (?1, ?2, ?3, ?4)";
+        for (url, number, body) in [("u", 1, "not json"), (URL, 482, PR)] {
+            let row = (thread.to_string(), url, number, body);
+            store.db.execute(add, row).unwrap();
+        }
+        let its = || store.pull_requests(thread).unwrap();
+        let read: Vec<_> = its().into_iter().map(|its| its.known).collect();
+        assert_eq!(read, std::slice::from_ref(&known));
+        let count = "SELECT count(*) FROM pull_requests";
+        let count: i64 = store.db.query_row(count, [], |row| row.get(0)).unwrap();
+        assert_eq!(count, 1);
+
+        let known_of = |pr: PrDetail| ItsPullRequest {
+            known: pr,
+            failure_told: None,
+        };
+        let named = |number, url: &str| PrDetail {
+            node: format!("N{number}"),
+            number,
+            url: url.to_owned(),
+            ..known.clone()
+        };
+        let renamed = named(482, "https://github.com/acme/backend/pull/482");
+        let second = named(7, "https://github.com/acme/api/pull/7");
+        for pr in [named(482, URL), second.clone(), renamed.clone()] {
+            know(&store.db, thread, &known_of(pr)).unwrap();
+        }
+        assert_eq!(its(), [second, renamed].map(known_of), "it moved");
+    }
+
+    #[test]
+    fn whats_known_of_one_is_kept_once_there_can_be_several() {
+        const BEFORE: usize = 50;
+        let mut db = Connection::open_in_memory().unwrap();
+        migrate(&mut db, None, &STEPS[..BEFORE]).unwrap();
+        let odd = r#"{"url":"https://github.com/acme/api/pull/7","number":"7"}"#;
+        for (id, known, told) in [
+            ("told", PR, Some("abc")),
+            ("quiet", PR, None),
+            ("empty", "{}", None),
+            ("odd", odd, None),
+            ("cant-be-read", "not json", Some("abc")),
+        ] {
+            thread(&db, id, "{}");
+            let add = "INSERT INTO pull_requests (thread, known, before_review, failure_told)
+                       VALUES (?1, ?2, ?2, ?3)";
+            db.execute(add, (id, known, told)).unwrap();
+        }
+        migrate(&mut db, None, &STEPS).unwrap();
+        let its = || {
+            let all = "SELECT thread, url, number, known, failure_told FROM pull_requests";
+            let mut query = db.prepare(all).unwrap();
+            let row = |row: &rusqlite::Row<'_>| {
+                let known: String = row.get(3)?;
+                assert_eq!(known, PR);
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(4)?))
+            };
+            let rows = query.query_map([], row).unwrap();
+            rows.collect::<Result<Vec<(String, String, i64, Option<String>)>, _>>()
+                .unwrap()
+        };
+        let one = |id: &str, told: Option<&str>| {
+            (id.to_owned(), URL.to_owned(), 482, told.map(str::to_owned))
+        };
+        assert_eq!(its(), [one("quiet", None), one("told", Some("abc"))]);
+        db.execute("DELETE FROM threads WHERE id = 'told'", [])
+            .unwrap();
+        assert_eq!(its(), [one("quiet", None)]);
     }
 }
 

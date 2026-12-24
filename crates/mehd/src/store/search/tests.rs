@@ -183,6 +183,8 @@ fn commands_files_questions_and_pull_requests_are_found_but_not_what_was_printed
     let hits = bench.store.reads().search(&search).unwrap();
     assert_eq!(hits[0].best.by, By::Thread);
     let pr = PullRequest {
+        node: String::new(),
+        title: String::new(),
         number: 491,
         url: "https://github.com/acme/api/pull/491".into(),
         state: PrState::Open,

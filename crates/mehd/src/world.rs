@@ -20,13 +20,13 @@ use crate::{
 };
 use meh_link::{
     answer::{Failure, FailureKind, written},
-    api::{Ask, Report, ask},
+    api::{Ask, HeardPr, Report, ask},
     shared::Setup,
 };
 use meh_proto::{
     content::Block,
     event::{EventKind, ModelChoice, SubthreadEnd, TurnEnd, Usage},
-    id::{DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
+    id::{DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId, WaitId},
     known::Known as KnownAt,
     pr::PrDetail,
     profile::Harness,
@@ -282,18 +282,20 @@ impl Runtime for Crowd {
 }
 
 #[derive(Clone, Default)]
-struct GitHub(Arc<Mutex<(Option<PrDetail>, u64)>>);
+struct GitHub(Arc<Mutex<(Vec<PrDetail>, u64)>>);
 
 impl GitHub {
     fn has(pr: PrDetail) -> Self {
-        Self(Arc::new(Mutex::new((Some(pr), 0))))
+        Self(Arc::new(Mutex::new((vec![pr], 0))))
     }
 
     fn change(&self, pr: &PrDetail) {
-        self.0.lock().unwrap().0 = Some(pr.clone());
+        let mut there = self.0.lock().unwrap();
+        there.0.retain(|its| its.number != pr.number);
+        there.0.push(pr.clone());
     }
 
-    fn now(&self) -> Option<PrDetail> {
+    fn now(&self) -> Vec<PrDetail> {
         self.0.lock().unwrap().0.clone()
     }
 
@@ -302,20 +304,36 @@ impl GitHub {
     }
 
     fn look(&self) -> Option<KnownAt<PrDetail>> {
+        let newest = self.now().last()?.number;
+        self.look_at(newest)
+    }
+
+    fn look_at(&self, number: u64) -> Option<KnownAt<PrDetail>> {
         let mut there = self.0.lock().unwrap();
         there.1 += 1;
+        let is = there.0.iter().find(|pr| pr.number == number)?.clone();
         Some(KnownAt {
-            is: there.0.clone()?,
+            is,
             as_of_ms: there.1,
             trouble: None,
         })
     }
+
+    fn told(&self, number: u64, looked_for: BTreeMap<ThreadId, Vec<WaitId>>) -> Option<HeardPr> {
+        let pr = Box::new(self.look_at(number)?);
+        Some(HeardPr { pr, looked_for })
+    }
 }
 
 async fn be_its_gateway(desk: Desk, github: GitHub) {
-    let Some(pr) = github.look() else { return };
+    let all = github.now();
+    if all.is_empty() {
+        return;
+    }
     let (_session, mut reports) = desk.open(None).await;
-    desk.take_prs(&pr, &BTreeMap::new()).await.unwrap();
+    let all = all.iter().map(|pr| github.told(pr.number, BTreeMap::new()));
+    let all: Vec<_> = all.flatten().collect();
+    desk.take_prs(&all).await.unwrap();
     let mut looks_for = BTreeMap::new();
     while let Some(report) = reports.recv().await {
         let reported = match &report {
@@ -329,20 +347,22 @@ async fn be_its_gateway(desk: Desk, github: GitHub) {
             _ => vec![],
         };
         for (thread, summary) in reported {
-            let waits = has_to_be_looked_for(summary);
-            let before = looks_for.insert(thread, waits.clone());
-            let Some(waits) = waits.filter(|waits| before != Some(Some(waits.clone()))) else {
-                continue;
-            };
-            let pr = github.look().unwrap();
-            let looked_for = BTreeMap::from([(thread, waits)]);
-            desk.take_prs(&pr, &looked_for).await.unwrap();
+            for pr in summary.pull_requests() {
+                let waits = has_to_be_looked_for(summary, pr);
+                let before = looks_for.insert((thread, pr.number), waits.clone());
+                let Some(waits) = waits.filter(|waits| before != Some(Some(waits.clone()))) else {
+                    continue;
+                };
+                let looked_for = BTreeMap::from([(thread, waits)]);
+                let told = github.told(pr.number, looked_for).unwrap();
+                desk.take_prs(&[told]).await.unwrap();
+            }
         }
         let Report::Ask { ask, what } = report else {
             continue;
         };
         let answer = match what {
-            Ask::Pr(_) => written::<ask::Pr>(github.look().unwrap()),
+            Ask::Pr(its) => written::<ask::Pr>(github.look_at(its.pr.number()).unwrap()),
             _ => Err(Failure::new(FailureKind::Unreachable, "not in this test")),
         };
         desk.answered(ask, Some(answer));

@@ -875,6 +875,22 @@ test("a change that isn't news updates the pull request and adds no line", () =>
   assert.equal(canAct(turnsOf(...before, silent({ status: "changes_requested" }))), true);
 });
 
+test("news of one pull request leaves what another needs", () => {
+  const edit = step("1", "edit", "a", { files: [{ path: "a", added: 2, removed: 1 }] });
+  const second = (change: object, note = ""): EventKind => ({ kind: "pr_changed", pr: { ...pr, number: 2, url: "https://github.com/acme/api/pull/2", ...change }, note });
+  const before = [you("a"), started, edit, said("m"), finished, news("Checks failed on #1.")];
+  const canAct = (...events: EventKind[]) => turnsOf(...before, ...events).all.flatMap((turn) => turn.items).flatMap((item) => (item.is === "pr" && item.canAct ? [item.pr.number] : []));
+  assert.deepEqual(canAct(second({ status: "checks_run" })), [1]);
+  assert.deepEqual(canAct(second({ status: "ready" }, "The check passed on #2.")), [1, 2]);
+  assert.deepEqual(canAct(second({}, "Checks failed on #2.")), [1, 2]);
+  assert.deepEqual(canAct(second({}, "Checks failed on #2."), started), []);
+  const shownAfter = (...events: EventKind[]) => turnsOf(...before, ...events).all[0]!.pr?.number;
+  assert.equal(shownAfter(second({ status: "checks_run" })), 1);
+  assert.equal(shownAfter(second({ state: "merged" }, "#2 was merged.")), 1);
+  assert.equal(shownAfter({ ...news("#1 was merged."), pr: { ...pr, state: "merged" } } as EventKind, second({}, "Opened pull request #2.")), 2);
+  assert.equal(turnsOf(...before, second({ state: "merged" }, "#2 was merged."), started, edit, finished).last!.pr?.number, 1);
+});
+
 test("a wait that's over starts its own turn", () => {
   const wait: EventKind = { kind: "waiting", id: "w", for: { what: "checks" }, text: "checks on #1", until_ms: 0 } as EventKind;
   const before: EventKind[] = [you("a"), started, said("m"), wait, finished];

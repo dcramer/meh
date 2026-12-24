@@ -178,6 +178,8 @@ pub fn every_kind() -> Vec<EventKind> {
         about: Some("Test the cart".into()),
     };
     let pr = PullRequest {
+        node: String::new(),
+        title: String::new(),
         number: 1,
         url: text(),
         state: PrState::Open,

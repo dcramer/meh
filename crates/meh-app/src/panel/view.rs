@@ -178,7 +178,9 @@ impl Shell {
                 }))
                 .into_any_element(),
             View::Page { .. } => ui::quiet("Nothing is running.", cx).into_any_element(),
-            View::Terminal { .. } | View::PullRequest(_) => div().into_any_element(),
+            View::Terminal { .. } | View::PullRequest(_) | View::PullRequests { .. } => {
+                div().into_any_element()
+            }
             View::File { path } => self.render_file(path, cx),
             View::Unknown => ui::quiet("Update meh to see this.", cx).into_any_element(),
         }
@@ -249,7 +251,7 @@ impl Shell {
         parts
     }
 
-    fn find_field(
+    pub(super) fn find_field(
         &mut self,
         key: &str,
         placeholder: &str,

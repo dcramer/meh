@@ -144,6 +144,11 @@ struct Open {
     ready: bool,
 }
 
+#[derive(Deserialize)]
+struct Of {
+    number: Option<u64>,
+}
+
 pub fn state(status: &Status) -> &'static str {
     match status.needs {
         Some(Needs::SignIn) => return "held until the person signs in again",
@@ -594,9 +599,20 @@ impl Tools {
                 Ok(reply)
             }
             "pr_status" => {
-                let pr = desk.read_pr(thread).await?;
+                let of: Of = read(arguments)?;
                 let none = || Problem::from("this thread has no pull request").hint("pr_open");
-                let pr = pr.ok_or_else(none)?;
+                let summary = worker.summary(thread).map_err(say)?;
+                let pr = match of.number {
+                    Some(number) => {
+                        let mut its = summary.pull_requests();
+                        let not_its = format!("#{number} isn't one of this thread's");
+                        let its = its.find(|pr| pr.number == number).cloned();
+                        Some(its.ok_or(not_its)?)
+                    }
+                    None => desk.pr_at_hand(thread).await?,
+                };
+                let id = pr.and_then(|pr| pr.id()).ok_or_else(none)?;
+                let pr = desk.read_pr(thread, id).await?;
                 Ok(serde_json::to_string_pretty(&pr).map_err(say)?)
             }
             _ => Err(Problem::usage(format!("meh has no tool called {name}"))),

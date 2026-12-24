@@ -99,6 +99,8 @@ const SAID = [
   ['src/add.js', 9, `<!-- a bot -->\n### Three things\n\n${['It never stops', 'It never says why', 'It never starts'].map((it) => `- ${it}. ${'And that goes on for a while. '.repeat(4)}`).join('\n')}\n\n\`\`\`js\nadd(1, 2)\n\`\`\``],
 ];
 
+const MORE = ['Round what add gives', 'Test numbers below zero', 'Say in the docs what add takes, and what it gives back when one of them is missing', 'Drop the old parser', 'Speed up the tests'];
+
 export async function serve() {
   const prs = new Map();
 
@@ -109,6 +111,10 @@ export async function serve() {
     return { __typename: 'CheckRun', name, status: isDone ? 'COMPLETED' : 'IN_PROGRESS', conclusion: isDone ? conclusion : null, detailsUrl: `https://github.com/${repository}/actions/runs/${name.length}`, startedAt: at(0), completedAt: isDone ? at(takes) : null };
   };
   const isQueued = ({ queued, is }) => Boolean(queued) && !(is('drops') && Date.now() - queued > 10_000);
+  const goesOn = (pr) => {
+    if (pr.ends && seconds(pr) > 25) pr.state = pr.ends;
+    return pr;
+  };
   const read = ({ number, title, isDraft, state, branch, comments, ...rest }) => {
     const nodes = [check(rest, 'lint', 5), check(rest, 'test', 15, rest.is('red') ? 'FAILURE' : 'SUCCESS'), ...(rest.is('many') ? MANY.map((name, at) => check(rest, name, at + 1, at ? 'SUCCESS' : 'SKIPPED')) : [])];
     return {
@@ -133,6 +139,12 @@ export async function serve() {
     createPullRequest({ title, body, draft, headRefName }) {
       const number = 482 + prs.size;
       prs.set(number, { number, title, isDraft: draft, state: 'OPEN', branch: headRefName, comments: [], opened: Date.now(), is: (word) => new RegExp(`\\b${word}\\b`, 'i').test(body) });
+      const [, all] = /\bpull (\d+)/i.exec(body) ?? [];
+      for (let at = 2; at <= Number(all ?? 0); at += 1) {
+        const more = number + at - 1;
+        const isDone = at > 5;
+        prs.set(more, { number: more, title: MORE[at % MORE.length], isDraft: at === 5, state: 'OPEN', branch: `more-${at}`, comments: [], opened: Date.now(), is: (word) => at === 3 && word === 'red', ...(isDone && { ends: at % 7 ? 'MERGED' : 'CLOSED' }) });
+      }
       return { pullRequest: { number } };
     },
     markPullRequestReadyForReview: (_, pr) => void (pr.isDraft = false),
@@ -163,9 +175,13 @@ export async function serve() {
     const each = [...query.matchAll(/(p\d+): repository.*?pullRequest\(number: (\d+)\)/gs)].map(([, at, number]) => {
       const pr = prs.get(Number(number));
       if (!pr) errors.push({ path: [at], message: `Could not resolve to a PullRequest with the number of ${number}.` });
-      return [at, pr ? { viewerDefaultMergeMethod: 'SQUASH', pullRequest: read(pr) } : null];
+      return [at, pr ? { viewerDefaultMergeMethod: 'SQUASH', pullRequest: read(goesOn(pr)) } : null];
     });
-    return { data: Object.fromEntries(each), errors };
+    const found = [...query.matchAll(/(b\d+): repository.*?headRefName: "([^"]+)"/gs)].map(([, at, branch]) => {
+      const nodes = [...prs.values()].filter((pr) => pr.branch === branch && pr.state === 'OPEN');
+      return [at, { id: 'R_1', parent: null, pullRequests: { nodes: nodes.map((pr) => ({ url: `https://github.com/${repository}/pull/${pr.number}`, createdAt: new Date(pr.opened).toISOString(), headRepository: { id: 'R_1' } })) } }];
+    });
+    return { data: Object.fromEntries([...each, ...found]), errors };
   }
 
   const server = createServer(async (request, response) => {

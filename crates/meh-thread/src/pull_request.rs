@@ -1,8 +1,8 @@
-use crate::{Decided, Hold};
+use crate::Hold;
 use meh_proto::{
-    event::{Awaited, Checks, EventKind, PrState, PrStatus},
+    event::{Awaited, Checks, EventKind, PrState, PrStatus, PullRequest},
     id::WaitId,
-    pr::{Mergeable, PrDetail},
+    pr::{Mergeable, PrDetail, PrId},
     thread::{Doing, Summary},
 };
 use serde::{Deserialize, Serialize};
@@ -22,6 +22,9 @@ pub struct ItsPullRequest {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct PrNews {
+    #[serde(default)]
+    #[cfg_attr(feature = "typescript", ts(type = "string | null"))]
+    pub pr: Option<PrId>,
     pub news: String,
     pub fails: bool,
     #[serde(default)]
@@ -59,6 +62,7 @@ impl PrNews {
         let has_results = matches!(pr.checks_state(), Checks::Passing | Checks::Failing);
         let is_new = pr.has_new_results_since(known) || (fails(pr) && !fails(known));
         (!news.is_empty()).then(|| Self {
+            pr: pr.id(),
             is_a_review: news != besides_reviews.news(Some(known)).join(" "),
             is_a_result: (has_results && is_new) || (known.is_open() && !pr.is_open()),
             fails: fails(pr) && is_new,
@@ -77,6 +81,7 @@ impl PrNews {
             before.state = PrState::Open;
         }
         Self::between(&before, pr).unwrap_or_else(|| Self {
+            pr: pr.id(),
             news: format!("#{} has no checks.", pr.number),
             fails: false,
             conflicts: false,
@@ -91,9 +96,28 @@ fn fails(pr: &PrDetail) -> bool {
     pr.is_open() && pr.checks_state() == Checks::Failing
 }
 
+fn shows(summary: &Summary, pr: &PrDetail) -> bool {
+    let short = pr.short();
+    summary.pull_requests().any(|its| {
+        let mut its = its.clone();
+        if !its.title.is_empty() {
+            its.title.clone_from(&short.title);
+        }
+        its == short
+    })
+}
+
 #[must_use]
 pub fn is_known(pr: &PrDetail, its: Option<&ItsPullRequest>, summary: &Summary) -> bool {
-    summary.pr.as_ref() == Some(&pr.short()) && its.is_some_and(|its| its.known == *pr)
+    shows(summary, pr) && its.is_some_and(|its| its.known == *pr)
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Heard {
+    pub events: Vec<EventKind>,
+    pub its: Option<ItsPullRequest>,
+    pub news: Option<PrNews>,
+    pub asks_you: Option<String>,
 }
 
 pub(crate) fn hears(
@@ -101,35 +125,42 @@ pub(crate) fn hears(
     is_current: bool,
     its: Option<ItsPullRequest>,
     summary: &Summary,
-) -> Decided {
+) -> Heard {
     if is_known(pr, its.as_ref(), summary) {
-        return Decided::default();
+        return Heard::default();
     }
-    let its = its.filter(|its| its.known.is_the_same_as(pr));
     let known = its.as_ref().map(|its| &its.known);
-    let shows_it = summary.pr.as_ref() == Some(&pr.short());
     let mut notes = pr.news(known);
-    if notes.is_empty() && !shows_it {
+    if notes.is_empty() && !shows(summary, pr) {
         notes.push(String::new());
     }
     let events = notes.into_iter().map(|note| {
         let pr = pr.short();
         EventKind::PrChanged { pr, note }
     });
-    let news = known.and_then(|known| {
-        let mut known = known.clone();
-        if !is_current {
-            known.checks.clone_from(&pr.checks);
-            known.head.clone_from(&pr.head);
-            known.mergeable = pr.mergeable;
-            known.merging.clone_from(&pr.merging);
+    let news = match known {
+        Some(known) => {
+            let mut known = known.clone();
+            if !is_current {
+                known.checks.clone_from(&pr.checks);
+                known.head.clone_from(&pr.head);
+                known.mergeable = pr.mergeable;
+                known.merging.clone_from(&pr.merging);
+            }
+            PrNews::between(&known, pr)
         }
-        PrNews::between(&known, pr)
-    });
+        None => {
+            let was_there = summary
+                .pull_requests()
+                .any(|it| it.is_the_same_as(&pr.short()));
+            let is_broken = is_current && (fails(pr) || pr.has_conflicts());
+            (is_broken && !was_there).then(|| PrNews::result_of(pr))
+        }
+    };
     let asks_you = known.is_some_and(|known| pr.asks_for_changes_since(known))
         && pr.is_open()
         && summary.archived.is_none();
-    Decided {
+    Heard {
         events: events.collect(),
         asks_you: news.as_ref().filter(|_| asks_you).map(|it| it.news.clone()),
         news,
@@ -137,22 +168,29 @@ pub(crate) fn hears(
             known: pr.clone(),
             failure_told: its.and_then(|its| its.failure_told),
         }),
-        ..Decided::default()
     }
 }
 
-pub(crate) fn gives_up(its: Option<ItsPullRequest>, summary: &Summary, hold: &Hold) -> Decided {
-    let gave_up = its.filter(|its| its.has_been_given_up(summary, hold));
-    let Some(ItsPullRequest { known, .. }) = gave_up else {
-        return Decided::default();
-    };
-    Decided {
-        asks_you: Some(what_is_left(&known)),
-        its: Some(ItsPullRequest {
-            failure_told: Some(known.head.clone()),
-            known,
-        }),
-        ..Decided::default()
+impl Heard {
+    pub(crate) fn gives_up(
+        &mut self,
+        its: Option<&ItsPullRequest>,
+        summary: &Summary,
+        hold: &Hold,
+    ) {
+        if self.news.as_ref().is_some_and(PrNews::is_for_the_agent) {
+            return;
+        }
+        let its = self.its.as_ref().or(its);
+        if let Some(gave_up) = its.filter(|its| its.has_been_given_up(summary, hold)) {
+            let known = gave_up.known.clone();
+            let left = what_is_left(&known);
+            self.asks_you.get_or_insert(left);
+            self.its = Some(ItsPullRequest {
+                failure_told: Some(known.head.clone()),
+                known,
+            });
+        }
     }
 }
 
@@ -168,24 +206,38 @@ fn what_is_left(pr: &PrDetail) -> String {
     }
 }
 
-pub fn waits_for_its_pull_request(summary: &Summary) -> Vec<WaitId> {
+pub(crate) fn is_about(id: &PrId, pr: &PullRequest, summary: &Summary) -> bool {
+    match summary.pull_request(id) {
+        Some(its) => its.is_the_same_as(pr),
+        None => pr.id().as_ref() == Some(id),
+    }
+}
+
+pub(crate) fn waits_for(what: &Awaited, pr: &PullRequest, summary: &Summary) -> bool {
+    match what {
+        Awaited::Checks { pr: of } | Awaited::Review { pr: of } => {
+            of.as_ref().is_none_or(|of| is_about(of, pr, summary))
+        }
+        Awaited::Threads { .. } | Awaited::Build { .. } | Awaited::Time | Awaited::Unknown => false,
+    }
+}
+
+pub fn waits_for_its_pull_request(summary: &Summary, pr: &PullRequest) -> Vec<WaitId> {
     let waits = summary.waits.iter();
-    let waits = waits.filter(|wait| matches!(wait.what, Awaited::Checks | Awaited::Review));
+    let waits = waits.filter(|wait| waits_for(&wait.what, pr, summary));
     waits.map(|wait| wait.id).collect()
 }
 
-pub fn has_to_be_looked_for(summary: &Summary) -> Option<Vec<WaitId>> {
-    let waits = waits_for_its_pull_request(summary);
-    let is_open = summary.archived.is_none() && summary.pr.is_some();
-    let wants_to_know = is_open && (!waits.is_empty() || gave_up(summary));
+pub fn has_to_be_looked_for(summary: &Summary, pr: &PullRequest) -> Option<Vec<WaitId>> {
+    let waits = waits_for_its_pull_request(summary, pr);
+    let gave_up = pr.status.is_for_the_agent() && is_at_rest(summary);
+    let wants_to_know = summary.archived.is_none() && (!waits.is_empty() || gave_up);
     wants_to_know.then_some(waits)
 }
 
-fn gave_up(summary: &Summary) -> bool {
+fn is_at_rest(summary: &Summary) -> bool {
     let now = summary.now();
-    let pr = summary.pr.as_ref();
-    let is_left = pr.is_some_and(|pr| pr.status.is_for_the_agent());
-    now.doing == Doing::Over && !now.failed && is_left
+    now.doing == Doing::Over && !now.failed
 }
 
 impl ItsPullRequest {
@@ -194,6 +246,6 @@ impl ItsPullRequest {
         self.known.status().is_for_the_agent()
             && !is_told
             && hold.why().is_none()
-            && gave_up(summary)
+            && is_at_rest(summary)
     }
 }

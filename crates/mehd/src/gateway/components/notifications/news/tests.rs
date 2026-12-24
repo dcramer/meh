@@ -107,6 +107,8 @@ fn asked(id: QuestionId) -> EventKind {
 fn merged() -> EventKind {
     EventKind::PrChanged {
         pr: PullRequest {
+            node: String::new(),
+            title: String::new(),
             number: 65,
             url: String::new(),
             state: PrState::Merged,
@@ -218,6 +220,31 @@ fn a_thread_has_one_unread_notification_and_newer_news_takes_its_place() {
     assert_eq!(bench.what(), &archived);
     assert!(bench.row().rang, "that's no reason to ring");
     assert!(bench.read.is_empty(), "archiving isn't reading");
+}
+
+#[test]
+fn a_thread_that_goes_because_its_newest_was_closed_says_which_that_was() {
+    let mut bench = Bench::new();
+    let EventKind::PrChanged { pr, note } = merged() else {
+        unreachable!()
+    };
+    let closed = PullRequest {
+        number: 70,
+        url: "https://github.com/acme/api/pull/70".into(),
+        state: PrState::Closed,
+        status: PrStatus::Closed,
+        ..pr
+    };
+    bench
+        .at(MINUTE)
+        .hears(merged())
+        .hears(EventKind::PrChanged { pr: closed, note })
+        .hears(EventKind::archived(Archived::Closed));
+    let archived = Happened::Archived {
+        why: Archived::Closed,
+        pr: Some(70),
+    };
+    assert_eq!(bench.what(), &archived);
 }
 
 #[test]

@@ -13,7 +13,7 @@ mod waits;
 mod worktree;
 
 pub use edits::Edits;
-pub use facts::{Decided, Fact, Known, decides};
+pub use facts::{Decided, Fact, Known, Seen as SeenPr, Told as ToldOfPr, decides};
 pub use for_nobody::{NOBODY_ASKED, NOTHING_FOR_YOU, had_nothing_for_you};
 pub use hold::{Hold, now_waits_for_you, waits_for_you};
 pub use interrupt::Interrupt;
@@ -30,6 +30,6 @@ pub use pull_request::{
 pub use question::{Question, Withdraws};
 pub use stays_open::{StaysOpen, stays_open};
 pub use waits::{
-    MOST_WAITS, News, Other, Others, Over, Seen, Unheard, begins, look_again_at, would_end,
+    Looked, MOST_WAITS, News, Other, Others, Over, Seen, Unheard, begins, look_again_at, would_end,
 };
 pub use worktree::{Goes, STAYS_ARCHIVED_MS, is_finished, when_it_goes};

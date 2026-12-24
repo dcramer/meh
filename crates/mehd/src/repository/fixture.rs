@@ -57,7 +57,7 @@ impl Repo {
     pub fn drops_branch(&self, tree: &Worktree, merged_at: &str) -> bool {
         let its = PutAwayTree {
             tree: tree.clone(),
-            merged_at: Some(merged_at.to_owned()),
+            merged_at: vec![merged_at.to_owned()],
         };
         drop_merged(&self.repo(), &[its]).unwrap() == 1
     }

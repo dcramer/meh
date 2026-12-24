@@ -168,11 +168,30 @@ fn asks_for_newest(branch: &Branch) -> String {
     within(owner, name, &format!("id {open} parent {{ {open} }}"))
 }
 
+fn rest_failed<K: Clone + Ord, T>(
+    found: &mut Each<T, K>,
+    rest: &[K],
+    trouble: Trouble,
+) -> Result<()> {
+    if found.is_empty() {
+        return Err(trouble);
+    }
+    let failed = rest.iter().map(|id| (id.clone(), Err(trouble.clone())));
+    found.extend(failed);
+    Ok(())
+}
+
 pub async fn find(github: &GitHub, branches: &[Branch]) -> Result<Each<Option<PrId>, Branch>> {
     let mut found = Each::new();
-    for some in branches.chunks(FOUND_AT_ONCE) {
+    for (at, some) in branches.chunks(FOUND_AT_ONCE).enumerate() {
         let each: Vec<_> = some.iter().map(|its| (its, asks_for_newest(its))).collect();
-        let said = of_each(github, 'b', &each).await?.into_iter();
+        let said = match of_each(github, 'b', &each).await {
+            Ok(said) => said.into_iter(),
+            Err(trouble) => {
+                rest_failed(&mut found, &branches[at * FOUND_AT_ONCE..], trouble)?;
+                break;
+            }
+        };
         found.extend(said.map(|(branch, said)| (branch, said.and_then(|its| newest_from(&its)))));
     }
     Ok(found)
@@ -359,10 +378,16 @@ async fn read_some(github: &GitHub, ids: &[PrId]) -> Result<Each<PrDetail>> {
 
 pub async fn peek(github: &GitHub, ids: &[PrId]) -> Result<Each<String>> {
     let mut found = BTreeMap::new();
-    for some in ids.chunks(PEEKED_AT_ONCE) {
+    for (at, some) in ids.chunks(PEEKED_AT_ONCE).enumerate() {
         let each = some.iter().map(|id| (id, asks_for_a_pr(id, PEEKED)));
         let each: Vec<_> = each.collect();
-        let some = of_each(github, 'p', &each).await?;
+        let some = match of_each(github, 'p', &each).await {
+            Ok(some) => some,
+            Err(trouble) => {
+                rest_failed(&mut found, &ids[at * PEEKED_AT_ONCE..], trouble)?;
+                break;
+            }
+        };
         let mark = |pr: Value| hex(Sha256::new_with_prefix(pr.to_string()));
         found.extend(some.into_iter().map(|(id, said)| {
             let pr = said.and_then(|said| pr_in(&id, said));
@@ -374,8 +399,14 @@ pub async fn peek(github: &GitHub, ids: &[PrId]) -> Result<Each<String>> {
 
 pub async fn read(github: &GitHub, ids: &[PrId]) -> Result<Each<PrDetail>> {
     let mut found = BTreeMap::new();
-    for some in ids.chunks(READ_AT_ONCE) {
-        found.extend(read_some(github, some).await?);
+    for (at, some) in ids.chunks(READ_AT_ONCE).enumerate() {
+        match read_some(github, some).await {
+            Ok(some) => found.extend(some),
+            Err(trouble) => {
+                rest_failed(&mut found, &ids[at * READ_AT_ONCE..], trouble)?;
+                break;
+            }
+        }
     }
     Ok(found)
 }

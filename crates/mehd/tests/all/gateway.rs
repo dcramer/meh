@@ -5,8 +5,8 @@ use crate::{
 use meh_link::{
     answer::FailureKind,
     api::{
-        AgentVersion, Drew, ErrorCode, FoundAccount, Hidden, InTurn, Index, Input, Moved, News,
-        Open, Said, StartThread, SuggestionAct, Takes, ThreadCommand, ThreadNews, Why,
+        AgentVersion, Drew, ErrorCode, FoundAccount, HeardPr, Hidden, InTurn, Index, Input, Moved,
+        News, Open, Said, StartThread, SuggestionAct, Takes, ThreadCommand, ThreadNews, Why,
         WorkerCommand, WorkerInfo, connectors,
         connectors::{TryConnector, WayIn},
         devices::{FollowNews, GetIndex, UseCloneFolder},
@@ -3871,7 +3871,13 @@ async fn an_agent_hears_that_its_device_cant_reach_the_gateway() {
     let (_, _) = remote.ready().await;
     let thread = remote.idle_with_a_pull_request().await;
     remote.link.abort();
-    let refused = soon(remote.desk.read_pr(thread)).await.unwrap_err();
+    let refused = soon(
+        remote
+            .desk
+            .read_pr(thread, pull_request(CheckState::Passed).id().unwrap()),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(refused.kind, FailureKind::Unreachable);
     let refused = Problem::from(refused);
     assert_eq!(refused.text, "meh can't reach its gateway right now");
@@ -3892,7 +3898,7 @@ async fn you_hear_of_requested_changes_unless_the_agent_waits_for_a_review() {
 
     let wait = Wait {
         id: WaitId::made_at(1),
-        what: Awaited::Review,
+        what: Awaited::Review { pr: None },
         text: "a review of #482".into(),
         until_ms: u64::MAX,
     };
@@ -3943,7 +3949,8 @@ async fn you_hear_of_failed_checks_once_the_agent_gives_up() {
             ..pull_request(CheckState::Failed)
         };
         let looked_for = [(thread, vec![])].into();
-        desk.take_prs(&just_now(&pr), &looked_for).await.unwrap();
+        let pr = Box::new(just_now(&pr));
+        desk.take_prs(&[HeardPr { pr, looked_for }]).await.unwrap();
     };
 
     let first = push();
@@ -4029,7 +4036,7 @@ async fn a_newer_commit_that_fails_wakes_the_agent_again() {
         remote.idle_after(thread, wakes).await;
     }
     let log = remote.desk.worker().after(thread, 0, 100).unwrap();
-    let is_news = |kind: &EventKind| matches!(kind, EventKind::PrChanged { note, .. } if note == "Checks failed: test.");
+    let is_news = |kind: &EventKind| matches!(kind, EventKind::PrChanged { note, .. } if note == "Checks failed on #482: test.");
     assert_eq!(log.iter().filter(|event| is_news(&event.kind)).count(), 2);
 }
 

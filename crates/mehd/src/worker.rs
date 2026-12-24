@@ -1496,8 +1496,11 @@ impl Worker {
         Ok(store.with(|store| store.how_it_ended(thread, &id))?)
     }
 
-    pub fn pull_request(&self, thread: ThreadId) -> Result<Option<ItsPullRequest>> {
-        Ok(self.shared.store.with(|store| store.pull_request(thread))?)
+    pub fn pull_requests(&self, thread: ThreadId) -> Result<Vec<ItsPullRequest>> {
+        Ok(self
+            .shared
+            .store
+            .with(|store| store.pull_requests(thread))?)
     }
 
     pub(crate) async fn outdated(&self, thread: ThreadId, pr: &PrDetail) -> Result<Option<String>> {

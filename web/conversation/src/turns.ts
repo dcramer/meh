@@ -1,5 +1,5 @@
 import type { BackgroundTask, Block, Event, EventKind, FileChange, Id, Live, PrCard, PullRequest, ScreenRef, Sender, Sending, Step, SubthreadNow, Wait } from "./proto.ts";
-import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Going, type Result, type Turn, isFile, isGoing, isNews, isPage, isPicture, isRunning, isUnseen, lastWords, needsFix, standsAlone, withItsOwn } from "./items.ts";
+import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Going, type Result, type Turn, isDone, isFile, isGoing, isNews, isPage, isPicture, isRunning, isUnseen, lastWords, needsFix, standsAlone, withItsOwn } from "./items.ts";
 import { introduction } from "./words.ts";
 import { date } from "./time.ts";
 
@@ -82,7 +82,7 @@ export class Turns {
   #suggestions = new Map<Id, Of<"suggestions">>();
   #offers = new Set<Id>();
   #pause: Of<"pause"> | null = null;
-  #news: Of<"pr"> | null = null;
+  #news = new Map<string, Of<"pr">>();
   #stopped: Of<"stopped"> | null = null;
   #yourTurn: Of<"yourTurn"> | null = null;
   #waits = new Map<Id, Wait>();
@@ -446,13 +446,15 @@ export class Turns {
         this.#resume(at);
         break;
       case "pr_changed": {
-        if (event.note || !needsFix(event.pr)) this.#newsIsSeen();
-        this.#pr = event.pr;
+        const { url } = event.pr;
+        const isIts = (pr: PullRequest | null, isNewer: boolean) => !pr || pr.url === url || (!!event.note && (isNewer || isDone(pr)));
+        if (event.note || !needsFix(event.pr)) this.#newsIsSeen(url);
+        if (isIts(this.#pr, !isDone(event.pr))) this.#pr = event.pr;
         const turn = event.note ? this.#between(seq) : this.last;
-        if (event.note && turn) this.#news = this.#say({ key, is: "pr", pr: event.pr, note: event.note, seq, canAct: true }, at, turn);
+        if (event.note && turn) this.#news.set(url, this.#say({ key, is: "pr", pr: event.pr, note: event.note, seq, canAct: true }, at, turn));
         const isUnderWay = turn?.state === "running" || turn?.state === "paused";
         const about = isUnderWay ? turn : this.#worked;
-        if (about && (isUnderWay || about.pr || about.files.size)) {
+        if (about && isIts(about.pr, isUnderWay && !isDone(event.pr)) && (isUnderWay || about.pr || about.files.size)) {
           this.#givePr(about, event.pr);
         }
         break;
@@ -629,7 +631,7 @@ export class Turns {
   }
 
   #start(at: number, seq: number) {
-    this.#newsIsSeen();
+    for (const url of this.#news.keys()) this.#newsIsSeen(url);
     this.#goesOn();
     const last = this.last;
     if (last?.state === "running") return;
@@ -948,10 +950,12 @@ export class Turns {
     this.#touch(turn);
   }
 
-  #newsIsSeen() {
-    if (!this.#news?.item.canAct) return;
-    this.#news.item.canAct = false;
-    this.#touch(this.#news.turn, this.#news.item);
+  #newsIsSeen(url: string) {
+    const news = this.#news.get(url);
+    if (!news) return;
+    this.#news.delete(url);
+    news.item.canAct = false;
+    this.#touch(news.turn, news.item);
   }
 
   #goesOn() {

@@ -56,8 +56,9 @@ impl<'a> From<&'a str> for On<'a> {
 
 type For = (Awaited, String);
 
-fn checks_on(number: u64) -> For {
-    (Awaited::Checks, format!("checks on #{number}"))
+fn checks_on(pr: &PullRequest) -> For {
+    let what = Awaited::Checks { pr: pr.id() };
+    (what, format!("checks on #{}", pr.number))
 }
 
 fn in_a_line(why: &str) -> Option<String> {
@@ -111,7 +112,7 @@ impl Desk {
                     continue;
                 }
                 On::Checks => self.on_checks(thread).await?,
-                On::Review => self.on_a_review(thread)?,
+                On::Review => self.on_a_review(thread).await?,
                 On::Link(link) => self.on_a_link(thread, link)?,
             });
         }
@@ -164,42 +165,48 @@ impl Desk {
         Ok((Awaited::Threads { threads: ids }, quoted(&titles)))
     }
 
-    fn its_pr(&self, thread: ThreadId) -> Result<Option<PullRequest>, Failure> {
+    async fn on_a_review(&self, thread: ThreadId) -> Result<For, Failure> {
         self.uses_github()?;
-        Ok(self.worker().summary(thread).map_err(say)?.pr)
-    }
-
-    fn on_a_review(&self, thread: ThreadId) -> Result<For, Failure> {
-        let pr = self.its_pr(thread)?;
-        let number = pr.ok_or("this thread has no pull request")?.number;
-        Ok((Awaited::Review, format!("a review of #{number}")))
+        let pr = self.pr_at_hand(thread).await?;
+        let pr = pr.ok_or("this thread has no pull request")?;
+        let what = Awaited::Review { pr: pr.id() };
+        Ok((what, format!("a review of #{}", pr.number)))
     }
 
     async fn on_checks(&self, thread: ThreadId) -> Result<For, Failure> {
-        let pr = self.its_pr(thread)?;
-        if let Some(pr) = pr.as_ref().filter(|pr| pr.state.is_open()) {
-            return Ok(checks_on(pr.number));
+        self.uses_github()?;
+        let pr = self.pr_at_hand(thread).await?;
+        if let Some(pr) = pr.as_ref().filter(|pr| pr.is_open())
+            && !self.works_beside(thread).await
+        {
+            return Ok(checks_on(pr));
         }
         let desk = self.clone();
         let push = meh_telemetry::blocking(move || desk.last_push(thread)).await;
         let push = push.map_err(say)?.map_err(say)?;
         match (push, pr) {
             (Some(of), _) => self.on_a_build(thread, of),
-            (None, Some(pr)) => Ok(checks_on(pr.number)),
+            (None, Some(pr)) => Ok(checks_on(&pr)),
             (None, None) => {
                 Err("this thread has no pull request, and hasn't pushed a commit".into())
             }
         }
     }
 
+    async fn works_beside(&self, thread: ThreadId) -> bool {
+        let branch = self.checked_out_branch(thread).await;
+        branch.is_some_and(|branch| self.open_pr_from(thread, &branch).is_none())
+    }
+
     fn on_a_link(&self, thread: ThreadId, link: &str) -> Result<For, Failure> {
-        let pr = self.its_pr(thread)?;
+        self.uses_github()?;
+        let summary = self.worker().summary(thread).map_err(say)?;
         let of = Watched::of_url(link).ok_or_else(|| {
             format!("{link} isn't a link to a run, a whole commit or a pull request on GitHub")
         })?;
-        let is_its = |pr: &PullRequest| Watched::of_url(&pr.url).as_ref() == Some(&of);
-        if let Some(own) = pr.filter(is_its) {
-            return Ok(checks_on(own.number));
+        let is_its = |pr: &&PullRequest| Watched::of_url(&pr.url).as_ref() == Some(&of);
+        if let Some(own) = summary.pull_requests().find(is_its) {
+            return Ok(checks_on(own));
         }
         self.on_a_build(thread, of)
     }

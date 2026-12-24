@@ -169,6 +169,8 @@ pub mod tests {
 
     fn with_pr(mut thread: Named, number: u64) -> Named {
         let pr = PullRequest {
+            node: String::new(),
+            title: String::new(),
             number,
             url: String::new(),
             state: PrState::Open,
@@ -177,7 +179,7 @@ pub mod tests {
             status: PrStatus::of(PrState::Open, Checks::None, false),
         };
         let earlier = thread.listed.summary.pr.replace(pr);
-        thread.listed.summary.earlier_prs.extend(earlier);
+        thread.listed.summary.other_prs.extend(earlier);
         thread
     }
 

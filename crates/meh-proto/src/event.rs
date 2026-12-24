@@ -6,11 +6,13 @@ use crate::{
         ThreadId, WaitId,
     },
     outline::Skipped,
+    pr::PrId,
     tally::Tally,
     watched::Watched,
     words,
 };
 use serde::{Deserialize, Serialize};
+use std::cmp::Ordering;
 
 pub const SETUP_STEP: &str = "setup";
 
@@ -382,8 +384,16 @@ pub enum Awaited {
     Threads {
         threads: Vec<ThreadId>,
     },
-    Checks,
-    Review,
+    Checks {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "typescript", ts(type = "string | null"))]
+        pr: Option<PrId>,
+    },
+    Review {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "typescript", ts(type = "string | null"))]
+        pr: Option<PrId>,
+    },
     Build {
         of: Watched,
     },
@@ -424,7 +434,10 @@ impl EventKind {
 
 impl Awaited {
     pub fn is_on_github(&self) -> bool {
-        matches!(self, Self::Checks | Self::Review | Self::Build { .. })
+        matches!(
+            self,
+            Self::Checks { .. } | Self::Review { .. } | Self::Build { .. }
+        )
     }
 
     pub fn is_same_as(&self, other: &Self) -> bool {
@@ -436,7 +449,9 @@ impl Awaited {
                 threads.iter().all(|thread| others.contains(thread))
                     && others.iter().all(|thread| threads.contains(thread))
             }
-            Self::Checks | Self::Review | Self::Build { .. } | Self::Time => self == other,
+            Self::Checks { .. } | Self::Review { .. } | Self::Build { .. } | Self::Time => {
+                self == other
+            }
             Self::Unknown => false,
         }
     }
@@ -588,8 +603,12 @@ impl PrStatus {
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(from = "KeptPullRequest")]
 pub struct PullRequest {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub node: String,
     pub number: u64,
     pub url: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
     pub state: PrState,
     pub checks: Checks,
     pub changes_requested: bool,
@@ -598,8 +617,12 @@ pub struct PullRequest {
 
 #[derive(Deserialize)]
 struct KeptPullRequest {
+    #[serde(default)]
+    node: String,
     number: u64,
     url: String,
+    #[serde(default)]
+    title: String,
     state: PrState,
     checks: Checks,
     changes_requested: bool,
@@ -610,8 +633,10 @@ struct KeptPullRequest {
 impl From<KeptPullRequest> for PullRequest {
     fn from(kept: KeptPullRequest) -> Self {
         let KeptPullRequest {
+            node,
             number,
             url,
+            title,
             state,
             checks,
             changes_requested,
@@ -619,13 +644,44 @@ impl From<KeptPullRequest> for PullRequest {
         } = kept;
         let status = PrStatus::deserialize(status);
         Self {
+            node,
             number,
             url,
+            title,
             state,
             checks,
             changes_requested,
             status: status.unwrap_or_else(|_| PrStatus::of(state, checks, changes_requested)),
         }
+    }
+}
+
+impl PullRequest {
+    pub fn id(&self) -> Option<PrId> {
+        PrId::of_url(&self.url)
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.state.is_open()
+    }
+
+    pub fn is_the_same_as(&self, other: &Self) -> bool {
+        match self.node.is_empty() || other.node.is_empty() {
+            true => self.number == other.number,
+            false => self.node == other.node,
+        }
+    }
+
+    pub fn by_urgency(&self, other: &Self) -> Ordering {
+        let rank = |pr: &Self| match pr.state {
+            _ if pr.status.needs_a_fix() => 0,
+            PrState::Open | PrState::Draft => 1,
+            PrState::Merged => 2,
+            PrState::Closed => 3,
+        };
+        let by_rank = rank(self).cmp(&rank(other));
+        let by_age = other.number.cmp(&self.number);
+        by_rank.then(by_age).then_with(|| self.url.cmp(&other.url))
     }
 }
 

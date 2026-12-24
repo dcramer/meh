@@ -1,7 +1,7 @@
 mod in_words;
 mod pull_request;
 
-pub use self::pull_request::{CheckRow, Gate, PullRequestView, Said, Standing};
+pub use self::pull_request::{CheckRow, Gate, PrGroup, PrRow, PullRequestView, Said, Standing};
 
 use crate::{id::ThreadId, pr::PULL_REQUEST_PANEL};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -103,6 +103,9 @@ pub enum View {
         rows: Vec<Vec<String>>,
     },
     PullRequest(Box<PullRequestView>),
+    PullRequests {
+        groups: Vec<PrGroup>,
+    },
     Terminal {
         terminal: String,
     },
@@ -299,7 +302,10 @@ impl View {
 
     pub fn is_only_for_meh(&self) -> bool {
         match self {
-            Self::Page { .. } | Self::Terminal { .. } | Self::PullRequest(_) => true,
+            Self::Page { .. }
+            | Self::Terminal { .. }
+            | Self::PullRequest(_)
+            | Self::PullRequests { .. } => true,
             Self::Column { children } => children.iter().any(Self::is_only_for_meh),
             _ => false,
         }

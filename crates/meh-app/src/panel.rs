@@ -75,7 +75,7 @@ use meh_proto::{
     id::ThreadId,
     ui::{Around, TERMINAL_PANEL as TERMINAL, View},
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     cell::Cell,
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -175,7 +175,7 @@ impl Side {
         let shown = self.view.as_ref()?;
         Some(Seen {
             from: shown.from.clone(),
-            at: Some(self.shown_at.clone()).filter(|at| !at.is_null()),
+            at: looks::place_in(&self.tool()?, &self.shown_at),
         })
     }
 
@@ -184,16 +184,25 @@ impl Side {
         matches!(now, Some(Shows::Before { .. }))
     }
 
+    fn own_pull_request(&self) -> Option<Value> {
+        match &self.tabs.at {
+            Some(Key::PullRequest(id)) => Some(json!({ "pr": id })),
+            _ => None,
+        }
+    }
+
     fn leads_back(&self) -> bool {
         let search = self.around.search.as_ref();
         let is_found = search.is_some_and(|its| !its.typed.is_empty()) && self.around.up.is_none();
         let is_lost = self.trouble.is_some() || !is_found;
-        !self.looking.is_null() && self.around.trail.is_empty() && is_lost
+        let has_a_start = self.own_pull_request().is_none();
+        has_a_start && !self.looking.is_null() && self.around.trail.is_empty() && is_lost
     }
 
     fn leave(&mut self) {
         let looking = std::mem::take(&mut self.looking);
-        if let Some(tool) = self.tool().filter(|_| !looking.is_null()) {
+        let is_kept = !looking.is_null() && self.own_pull_request().is_none();
+        if let Some(tool) = self.tool().filter(|_| is_kept) {
             self.left.insert(tool, looking);
         }
         self.look = None;
@@ -227,7 +236,7 @@ impl Shell {
             return;
         }
         let kept = |thread| self.hub.read(cx).prefs.tabs.get(&thread).cloned();
-        let tabs = thread.and_then(kept).unwrap_or_default();
+        let tabs = thread.and_then(kept).unwrap_or_default().restored();
         self.side.go_to(thread, tabs);
         if thread.is_some() {
             self.follow_screens(window, cx);
@@ -416,7 +425,9 @@ impl Shell {
             .children(lone.then(|| self.render_sidebar_toggle(cx)))
             .child(self.render_strip(across - f32::from(end - px(10.)), cx));
         let back = self.side.leads_back().then(|| {
-            ui::button("tool-back", "Back", Weight::Quiet, cx)
+            let all = self.how_many_pull_requests(cx);
+            let back = all.map_or_else(|| "Back".to_owned(), |all| format!("All {all}"));
+            ui::button("tool-back", back, Weight::Quiet, cx)
                 .flex_row_reverse()
                 .justify_end()
                 .hangs_left()
@@ -465,6 +476,9 @@ impl Shell {
             _ if let Some(Key::Screen { by, id }) = &at => self.render_screen(by, id, cx),
             (Some(View::Terminal { .. }), _) => self.render_terminal(cx),
             (Some(View::PullRequest(its)), _) => self.render_pull_request_view(its, window, cx),
+            (Some(View::PullRequests { groups }), _) => {
+                self.render_pull_requests_view(groups, window, cx)
+            }
             (Some(View::File { path }), _) => self.render_file_alone(path, cx),
             (Some(view @ View::Graph { .. }), _) => div()
                 .size_full()

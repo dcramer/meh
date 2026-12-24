@@ -50,6 +50,8 @@ fn a_task() -> Vec<BackgroundTask> {
 
 fn a_pull_request(state: PrState, checks: Checks) -> PullRequest {
     PullRequest {
+        node: String::new(),
+        title: String::new(),
         number: 482,
         url: String::new(),
         state,

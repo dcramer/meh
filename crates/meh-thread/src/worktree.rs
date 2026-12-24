@@ -146,7 +146,7 @@ mod tests {
     fn one_that_isnt_done_stays_however_long_its_quiet() {
         let wait = Wait {
             id: WaitId::made_at(1),
-            what: Awaited::Checks,
+            what: Awaited::Checks { pr: None },
             text: "checks".into(),
             until_ms: 1,
         };

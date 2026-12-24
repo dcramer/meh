@@ -19,6 +19,7 @@ use crate::{
     extension::Notes,
     gist,
     id::{ProfileId, QuestionId, SecretRequestId, ThreadId},
+    pr::PrId,
     readable::in_an_app,
 };
 use serde::{Deserialize, Serialize};
@@ -114,10 +115,11 @@ pub struct Summary {
     pub pr: Option<PullRequest>,
     #[serde(
         default,
+        rename = "earlier_prs",
         deserialize_with = "in_an_app::those_known",
         skip_serializing_if = "Vec::is_empty"
     )]
-    pub earlier_prs: Vec<PullRequest>,
+    pub other_prs: Vec<PullRequest>,
     pub usage: Usage,
     pub last_active_ms: u64,
     #[serde(default)]
@@ -226,7 +228,7 @@ impl Summary {
             cut_off: None,
             failed: false,
             pr: None,
-            earlier_prs: vec![],
+            other_prs: vec![],
             usage: Usage::default(),
             last_active_ms: event.at_ms,
             pinned: false,
@@ -384,8 +386,10 @@ impl Summary {
                 self.usage.add(&usage.all);
             }
             EventKind::PrChanged { pr, .. } => {
-                self.goes_on_with(pr);
-                self.restored = false;
+                let was = self.pull_requests().find(|its| its.is_the_same_as(pr));
+                let is_as_it_was = was.is_some_and(|was| was.state == pr.state);
+                self.restored &= is_as_it_was;
+                self.has(pr);
             }
             EventKind::Pinned { pinned } => self.pinned = *pinned,
             EventKind::Unread {
@@ -464,14 +468,52 @@ impl Summary {
         Ok(())
     }
 
-    fn goes_on_with(&mut self, pr: &PullRequest) {
-        let before = self.pr.replace(pr.clone());
-        self.earlier_prs.extend(before);
-        self.earlier_prs.retain(|its| its.number != pr.number);
+    fn has(&mut self, pr: &PullRequest) {
+        let others = self.pull_requests().filter(|its| !its.is_the_same_as(pr));
+        let all = others.cloned().chain([pr.clone()]).collect();
+        self.has_pull_requests(all);
+    }
+
+    pub fn has_pull_requests(&mut self, mut all: Vec<PullRequest>) {
+        all.sort_by(|one, other| other.by_urgency(one));
+        self.pr = all.pop();
+        self.other_prs = all;
     }
 
     pub fn pull_requests(&self) -> impl Iterator<Item = &PullRequest> {
-        self.pr.iter().chain(self.earlier_prs.iter().rev())
+        self.pr.iter().chain(self.other_prs.iter().rev())
+    }
+
+    pub fn pull_request(&self, id: &PrId) -> Option<&PullRequest> {
+        let is_it = |pr: &&PullRequest| pr.id().as_ref() == Some(id);
+        let had_its_number = |pr: &&PullRequest| pr.number == id.number();
+        self.pull_requests()
+            .find(is_it)
+            .or_else(|| self.pull_requests().find(had_its_number))
+    }
+
+    pub fn works_on(&self) -> Option<&PullRequest> {
+        let mut open = self.open_pull_requests();
+        match (open.next(), open.next()) {
+            (Some(one), None) => Some(one),
+            (Some(_), Some(_)) => None,
+            (None, _) => self.pr.as_ref(),
+        }
+    }
+
+    pub fn open_pull_requests(&self) -> impl Iterator<Item = &PullRequest> {
+        self.pull_requests().filter(|pr| pr.is_open())
+    }
+
+    pub fn stays_for(&self) -> Option<&PullRequest> {
+        let newest = self.pull_requests().max_by_key(|pr| pr.number);
+        self.open_pull_requests().next().or(newest)
+    }
+
+    pub fn has_news_of_its_pull_requests(&mut self, now: impl Fn(&PullRequest) -> PullRequest) {
+        for pr in self.pr.iter_mut().chain(&mut self.other_prs) {
+            *pr = now(pr);
+        }
     }
 
     fn runs_behind(&mut self, tasks: &[BackgroundTask], now: u64) {
@@ -651,6 +693,8 @@ mod tests {
 
     fn pr(state: PrState, checks: Checks, changes_requested: bool) -> EventKind {
         let pr = PullRequest {
+            node: String::new(),
+            title: String::new(),
             number: 482,
             url: String::new(),
             state,
@@ -686,9 +730,10 @@ mod tests {
         log.push(of(2, PrState::Closed));
         log.push(of(3, PrState::Draft));
         let (open, closed) = ((3, PrState::Draft), (2, PrState::Closed));
-        assert_eq!(its(&log), [open, closed, (1, PrState::Merged)]);
+        let merged = (1, PrState::Merged);
+        assert_eq!(its(&log), [open, merged, closed]);
         log.push(of(2, PrState::Open));
-        assert_eq!(its(&log), [(2, PrState::Open), open, (1, PrState::Merged)]);
+        assert_eq!(its(&log), [open, (2, PrState::Open), merged]);
         log.push(EventKind::Restored);
         assert_eq!(its(&log).len(), 3);
     }
@@ -1216,7 +1261,7 @@ mod tests {
         let mut log = Log::new();
         let wait = |at| Wait {
             id: WaitId::made_at(at),
-            what: Awaited::Checks,
+            what: Awaited::Checks { pr: None },
             text: "checks on #482".into(),
             until_ms: 99,
         };
@@ -1316,7 +1361,7 @@ mod tests {
         let mut log = Log::new();
         log.push(EventKind::Waiting(Wait {
             id: WaitId::made_at(1),
-            what: Awaited::Checks,
+            what: Awaited::Checks { pr: None },
             text: "checks".into(),
             until_ms: 9,
         }));
@@ -1383,7 +1428,7 @@ mod tests {
         };
         let waiting = EventKind::Waiting(Wait {
             id: wait,
-            what: Awaited::Review,
+            what: Awaited::Review { pr: None },
             text: "a review".into(),
             until_ms: 99,
         });

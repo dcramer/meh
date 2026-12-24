@@ -58,6 +58,7 @@ impl Beside {
                     desk,
                     thread,
                     device: None,
+                    at: Value::Null,
                 };
                 let read = panel.ok_or("it isn't there any more")?.read(context);
                 read.await.map(Reading::from).map_err(|why| why.words)

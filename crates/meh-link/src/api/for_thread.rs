@@ -244,7 +244,7 @@ requests! {
     )]
     pub enum ForThread {
         Panels {} => Vec<Tab>;
-        Panel { panel: String, action: Value } => Shown;
+        Panel { panel: String, action: Value, #[serde(default, skip_serializing_if = "Value::is_null")] at: Value } => Shown;
         App { seq: u64, index: usize, method: String, params: Value } => Value;
         Fetch { fetch: super::Fetch } => Fetched;
         LookInFolder { look: Look } => Seen;
@@ -273,7 +273,7 @@ impl ForThread {
     pub fn describe(&self) -> Option<String> {
         match self {
             Self::ThreadCommand(command) => command.describe().map(str::to_owned),
-            Self::Panel(Panel { panel, action }) if !action.is_null() => {
+            Self::Panel(Panel { panel, action, .. }) if !action.is_null() => {
                 Some(format!("used {panel} in"))
             }
             Self::App(_) => Some("used an inline app in".to_owned()),

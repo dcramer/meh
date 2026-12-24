@@ -12,7 +12,9 @@ use meh_proto::{
     event::{Awaited, EventKind, SubthreadEnd, Wait},
     id::WaitId,
 };
-use meh_thread::{Decided, Fact, Known, News, Over, Unheard, begins, decides};
+use meh_thread::{
+    Decided, Fact, Known, Looked, News, Over, SeenPr, ToldOfPr, Unheard, begins, decides,
+};
 
 impl Actor {
     pub(super) fn waiting_items(&self) -> Vec<Item> {
@@ -33,10 +35,8 @@ impl Actor {
     }
 
     pub(super) fn keeps_in_mind(&mut self, fact: Fact) {
-        match self.facts.iter_mut().find(|older| fact.replaces(older)) {
-            Some(older) => *older = fact,
-            None => self.facts.push_back(fact),
-        }
+        self.facts.retain(|older| !fact.replaces(older));
+        self.facts.push_back(fact);
     }
 
     pub(super) fn show_whats_new(&mut self) -> Result<()> {
@@ -79,7 +79,7 @@ impl Actor {
                 summary: &self.summary,
                 hold: &self.local.hold,
                 waits,
-                its: store.with(|store| store.pull_request(self.thread))?,
+                its: store.with(|store| store.pull_requests(self.thread))?,
                 unheard: still_waiting.iter().filter_map(Item::unheard).collect(),
                 now_ms: now_ms(),
             };
@@ -150,28 +150,31 @@ impl Actor {
         new: Vec<Wait>,
         tool_call: Option<SavedToolCall>,
     ) -> Result<()> {
-        let is_for_checks = new.iter().any(|wait| wait.what == Awaited::Checks);
+        let is_for_checks = |wait: &Wait| matches!(wait.what, Awaited::Checks { .. });
+        let is_for_checks = new.iter().any(is_for_checks);
         let (mut waits, mut events) = (self.summary.waits.clone(), vec![]);
         for wait in new {
             let (now, began) = begins(&waits, wait).ok_or(WorkerError::TooManyWaits)?;
             waits = now;
             events.extend(began);
         }
-        let its = self
-            .shared
-            .store
-            .with(|store| store.pull_request(self.thread))?;
-        let fact = match its.filter(|_| is_for_checks) {
-            Some(its) => {
+        let mut seen = vec![];
+        if is_for_checks {
+            let store = &self.shared.store;
+            for its in store.with(|store| store.pull_requests(self.thread))? {
                 let outdated = outdated(self.local.repo.clone(), &its.known).await?;
-                Some(Fact::Looked {
+                let looked = Some(Looked {
                     at_ms: 0,
                     waits: vec![],
+                });
+                seen.push(SeenPr {
+                    pr: Box::new(its.known),
                     outdated,
-                })
+                    looked,
+                });
             }
-            None => None,
-        };
+        }
+        let fact = (!seen.is_empty()).then_some(Fact::PullRequests(seen));
         self.decide(&waits, events, fact.as_ref(), tool_call)
     }
 
@@ -194,7 +197,8 @@ impl Actor {
 impl Item {
     pub(in crate::worker) fn unheard(&self) -> Option<Unheard> {
         let is = match &self.body {
-            Body::PullRequest(news) => News::ItsPullRequest(news.clone()),
+            Body::PullRequest(news) => News::ItsPullRequest(vec![news.clone()]),
+            Body::WaitOver { news, .. } if !news.is_empty() => News::ItsPullRequest(news.clone()),
             Body::Over { finished, .. } => News::Another {
                 thread: finished.thread,
                 line: finished.line,
@@ -227,18 +231,19 @@ fn may_pass(error: &WorkerError) -> bool {
 fn changes(decided: Decided) -> Change {
     let mut change = Change {
         events: decided.events,
-        pull_request: decided.its,
+        pull_requests: decided.its,
         ..Change::default()
     };
+    let news = decided.news.into_iter();
     change
         .items
-        .extend(decided.news.map(|news| ItemChange::Put {
+        .extend(news.map(|ToldOfPr { news, shown_by }| ItemChange::Put {
             item: NewItem {
                 id: Id::OfItsLine("pr"),
                 starts: news.is_for_the_agent(),
                 body: Body::PullRequest(news),
             },
-            shown_by: Some(0),
+            shown_by: Some(shown_by),
         }));
     for over in decided.over {
         change.and(ends(over));
@@ -256,6 +261,7 @@ fn ends(over: Over) -> Change {
             note: over.note.clone(),
             detail: over.detail,
             covers: over.covers,
+            news: over.news,
         },
         starts: true,
     };

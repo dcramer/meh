@@ -749,6 +749,7 @@ impl Worker {
         starts: bool,
     ) -> Result<()> {
         let body = Body::PullRequest(PrNews {
+            pr: None,
             news,
             fails: false,
             conflicts: false,
@@ -2040,12 +2041,24 @@ async fn waiting_again_for_the_same_takes_the_place_of_the_wait_before() {
     let cases = [
         (threads(&[one, two]), threads(&[two, one]), true),
         (threads(&[one]), threads(&[one]), true),
-        (Awaited::Checks, Awaited::Checks, true),
-        (Awaited::Review, Awaited::Review, true),
+        (
+            Awaited::Checks { pr: None },
+            Awaited::Checks { pr: None },
+            true,
+        ),
+        (
+            Awaited::Review { pr: None },
+            Awaited::Review { pr: None },
+            true,
+        ),
         (threads(&[one]), threads(&[one, two]), false),
-        (Awaited::Checks, Awaited::Review, false),
+        (
+            Awaited::Checks { pr: None },
+            Awaited::Review { pr: None },
+            false,
+        ),
         (Awaited::Time, Awaited::Time, true),
-        (Awaited::Time, Awaited::Checks, false),
+        (Awaited::Time, Awaited::Checks { pr: None }, false),
     ];
     for (first, again, is_replaced) in cases {
         let first = Wait {
@@ -3453,6 +3466,8 @@ async fn a_new_session_knows_the_others_and_what_is_still_open() {
     };
     let finished_as = |title, summary| ended(title, summary, SubthreadEnd::Finished);
     let pr = PullRequest {
+        node: String::new(),
+        title: String::new(),
         number: 7,
         url: "https://github.com/acme/api/pull/7".into(),
         state: PrState::Open,

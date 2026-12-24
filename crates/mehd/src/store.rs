@@ -116,7 +116,7 @@ type Result<T> = std::result::Result<T, StoreError>;
 
 const WAITS: Duration = Duration::from_secs(5);
 
-pub const STEPS: [Step; 50] = [
+pub const STEPS: [Step; 51] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -205,6 +205,7 @@ pub const STEPS: [Step; 50] = [
     Step::Sql(sessions::STEP),
     Step::Sql(sessions::OUTLIVE_THEIR_THREAD),
     Step::Sql(tidying::EXPIRED),
+    Step::Sql(pull_requests::SEVERAL),
 ];
 
 const LISTS_ALL_IT_JUST_HEARD: &str = "
@@ -314,7 +315,7 @@ pub struct Change {
     pub events: Vec<EventKind>,
     pub local: Option<Local>,
     pub items: Vec<ItemChange>,
-    pub pull_request: Option<ItsPullRequest>,
+    pub pull_requests: Vec<ItsPullRequest>,
     pub tool_calls: Vec<SavedToolCall>,
     pub says_when_blocked: bool,
 }
@@ -324,7 +325,7 @@ impl Change {
         self.events.is_empty()
             && self.items.is_empty()
             && self.local.is_none()
-            && self.pull_request.is_none()
+            && self.pull_requests.is_empty()
             && self.tool_calls.is_empty()
     }
 
@@ -344,7 +345,7 @@ impl Change {
                 other => other,
             }));
         self.local = next.local.or(self.local.take());
-        self.pull_request = next.pull_request.or(self.pull_request.take());
+        self.pull_requests.extend(next.pull_requests);
         self.tool_calls.extend(next.tool_calls);
         self.says_when_blocked |= next.says_when_blocked;
     }
@@ -973,7 +974,7 @@ fn write(
     for item in &change.items {
         inbox::change(db, thread, item, &lines)?;
     }
-    if let Some(its) = &change.pull_request {
+    for its in &change.pull_requests {
         pull_requests::know(db, thread, its)?;
     }
     for call in &change.tool_calls {

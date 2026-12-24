@@ -17,6 +17,7 @@ pub struct Context<'a> {
     pub desk: &'a Desk,
     pub thread: ThreadId,
     pub device: Option<DeviceId>,
+    pub at: Value,
 }
 
 pub trait Panel: Sync {
@@ -46,6 +47,7 @@ pub async fn tabs(desk: &Desk, thread: ThreadId) -> Vec<Tab> {
             desk: &desk,
             thread,
             device: None,
+            at: Value::Null,
         };
         let tab = |panel: &&dyn Panel| {
             let tab = Tab {
@@ -63,10 +65,10 @@ pub async fn tabs(desk: &Desk, thread: ThreadId) -> Vec<Tab> {
 
 pub async fn act(
     desk: &Desk,
-    thread: ThreadId,
-    device: Option<DeviceId>,
+    (thread, device): (ThreadId, Option<DeviceId>),
     id: &str,
     action: Value,
+    at: Value,
 ) -> Result<Shown, Failure> {
     let panel = ALL.iter().find(|panel| panel.id() == id);
     panel
@@ -76,6 +78,7 @@ pub async fn act(
                 desk,
                 thread,
                 device,
+                at,
             },
             action,
         )

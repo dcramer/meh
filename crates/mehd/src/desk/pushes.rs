@@ -4,11 +4,10 @@ use crate::{
     store::ends_a_turn,
     worker::{Update, WorkerError},
 };
-use meh_link::api::Pushed;
+use meh_link::api::{AlsoPushed, MOST_ALSO_PUSHED, Pushed};
 use meh_proto::{
     event::{Awaited, EventKind, StepStatus},
     id::ThreadId,
-    pr::PrDetail,
     remote::github_repository,
     watched::{Built, Watched},
 };
@@ -20,6 +19,8 @@ use std::{
 use tokio::{sync::broadcast::error::RecvError, time::Instant};
 
 const TOGETHER: Duration = Duration::from_secs(15);
+
+type AllPushed = (Option<Pushed>, Vec<AlsoPushed>);
 
 enum When {
     Now,
@@ -72,7 +73,9 @@ impl Desk {
     async fn look_everywhere_for_pushes(&self) {
         let open = self.worker().look_up(|reads| reads.open());
         if let Some(mut threads) = log_error("couldn't list threads", open) {
-            threads.extend(self.folders_that(|there| there.pushed.is_some()));
+            threads.extend(
+                self.folders_that(|there| there.pushed.is_some() || !there.also_pushed.is_empty()),
+            );
             self.look_for_pushes(threads.into_iter().collect()).await;
         }
     }
@@ -80,13 +83,14 @@ impl Desk {
     pub async fn look_for_pushes(&self, threads: Vec<ThreadId>) {
         let desk = self.clone();
         let look = move || {
-            let look = |thread| (thread, desk.pushed(thread).ok().flatten());
+            let look = |thread| (thread, desk.pushed(thread).unwrap_or_default());
             threads.into_iter().map(look).collect::<BTreeMap<_, _>>()
         };
         let looked = meh_telemetry::blocking(look).await;
         let looked = log_error("couldn't look for pushes", looked).unwrap_or_default();
-        for (thread, pushed) in looked {
+        for (thread, (pushed, also)) in looked {
             self.knows_there(thread, pushed, |there| &mut there.pushed);
+            self.knows_there(thread, also, |there| &mut there.also_pushed);
         }
     }
 
@@ -100,22 +104,42 @@ impl Desk {
         self.look_for_pushes(vec![thread]).await;
     }
 
-    fn pushed(&self, thread: ThreadId) -> Result<Option<Pushed>, WorkerError> {
+    fn pushed(&self, thread: ThreadId) -> Result<AllPushed, WorkerError> {
         let worker = self.worker();
-        let has_one = self
-            .known_pr(thread)
-            .as_ref()
-            .is_some_and(PrDetail::is_open);
-        if has_one || worker.summary(thread)?.archived.is_some() {
-            return Ok(None);
-        }
         let local = worker.local(thread)?;
-        if local.is_chat || local.worktree.branch.is_empty() {
-            return Ok(None);
+        let own = &local.worktree.branch;
+        if worker.summary(thread)?.archived.is_some() || local.is_chat || own.is_empty() {
+            return Ok(AllPushed::default());
         }
         let turn = worker.last_turn_ended_at(thread)?;
-        let commit = repository::pushed(&local.repo, &local.worktree.branch);
-        Ok(commit.map(|commit| Pushed { commit, turn }))
+        let known = self.known_prs(thread);
+        let has_open = |branch: &str| {
+            let mut its = known.iter();
+            its.any(|pr| pr.is_open() && pr.branch == branch)
+        };
+        let pushed = (!has_open(own))
+            .then(|| repository::pushed(&local.repo, own))
+            .flatten();
+        let pushed = pushed.map(|commit| Pushed { commit, turn });
+        if worker.is_sandboxed(thread)? {
+            return Ok((pushed, vec![]));
+        }
+        let is_told = |commit: &str| known.iter().any(|pr| pr.head == commit);
+        let tree = worker.habitat(thread)?.runs_in();
+        let mut all = repository::pushed_branches(&local.repo, &tree);
+        all.retain(|(branch, _)| branch != own && !has_open(branch));
+        if !all.is_empty() {
+            let mut others = worker.look_up(|reads| reads.branches())?;
+            others.remove(&thread);
+            all.retain(|(branch, _)| !others.values().any(|its| its == branch));
+        }
+        all.sort_by_key(|(_, commit)| is_told(commit));
+        let also = all.into_iter().take(MOST_ALSO_PUSHED);
+        let also = also.map(|(branch, commit)| AlsoPushed {
+            branch,
+            is: Pushed { commit, turn },
+        });
+        Ok((pushed, also.collect()))
     }
 
     pub fn last_push(&self, thread: ThreadId) -> Result<Option<Watched>, WorkerError> {
@@ -124,10 +148,10 @@ impl Desk {
         if local.is_chat {
             return Ok(None);
         }
-        let pr = self.known_pr(thread);
+        let known = self.known_prs(thread);
         let (tree, branch) = (worker.habitat(thread)?.runs_in(), &local.worktree.branch);
         let push = repository::last_push(&local.repo, &tree, branch);
-        let push = push.filter(|push| pr.is_none_or(|pr| pr.head != *push));
+        let push = push.filter(|push| !known.iter().any(|pr| pr.head == *push));
         let origin = repository::remote_called(&local.repo, "origin");
         let origin = origin.as_deref().and_then(github_repository);
         let push = push.zip(origin);
@@ -162,9 +186,10 @@ mod tests {
         shared::{Device, Project},
     };
     use meh_proto::{
-        event::Archived,
+        event::{Archived, PrState},
         id::ProjectId,
-        pr::{Check, CheckState},
+        known::Known,
+        pr::{Check, CheckState, PrDetail},
     };
     use serde_json::json;
 
@@ -182,6 +207,48 @@ mod tests {
         desk.knows_there(thread, pushed, |there| &mut there.pushed);
         desk.look_everywhere_for_pushes().await;
         assert_eq!(desk.folder_of(thread).pushed, None);
+    }
+
+    #[tokio::test]
+    async fn a_branch_is_told_again_once_its_pull_request_is_over_but_never_another_threads() {
+        let folder = meh_testing::Folder::new();
+        let desk = crate::no_agents::desk(&folder);
+        let thread = crate::desk::tests::with_a_thread(&desk, &folder).await;
+        let other = crate::desk::tests::with_a_thread(&desk, &folder).await;
+        let worker = desk.worker();
+        let its = |thread| worker.local(thread).unwrap().worktree;
+        let tree = its(thread).folder().to_owned();
+        give_identity(&tree);
+        commit(&tree, "one.txt");
+        for branch in ["second", its(other).branch.as_str()] {
+            let there = format!("refs/remotes/origin/{branch}");
+            let pushes = ["update-ref", "-m", repository::PUSHED, &there, "HEAD"];
+            git(&tree, pushes).unwrap();
+        }
+        let head = git(&tree, ["rev-parse", "HEAD"]).unwrap();
+        let tells = || {
+            let (_, also) = desk.pushed(thread).unwrap();
+            also.into_iter().map(|its| its.branch).collect::<Vec<_>>()
+        };
+        assert_eq!(tells(), ["second"]);
+        for (at, state, told) in [
+            (1, PrState::Open, vec![]),
+            (2, PrState::Closed, vec!["second"]),
+        ] {
+            let pr = PrDetail {
+                branch: "second".into(),
+                head: head.trim().to_owned(),
+                state,
+                ..crate::world::pull_requests::opened()
+            };
+            let pr = Known {
+                is: pr,
+                as_of_ms: at,
+                trouble: None,
+            };
+            desk.take_pr(thread, &pr).await.unwrap();
+            assert_eq!(tells(), told, "{state:?}");
+        }
     }
 
     #[tokio::test]

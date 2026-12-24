@@ -16,7 +16,6 @@ use meh_link::api::{InPanel, Index, Listed, News, There, WorkerInfo};
 use meh_proto::{
     event::PullRequest,
     id::{DeviceId, ThreadId},
-    pr::PrId,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -60,9 +59,7 @@ fn said(index: &Index, listing: &Listing, thread: ThreadId, listed: Listed) -> S
     if let Some(known) = known.filter(|_| !listed.summary.has_expired()) {
         listed.changes(|summary| summary.stays_expired(&known.summary));
     }
-    if let Some(pr) = its_pull_request(index, &listed) {
-        listed.changes(|summary| summary.pr = Some(pr));
-    }
+    has_news_of_its_pull_requests(index, &mut listed);
     let unread = listed.summary.unread;
     let read = listing.read.get(&thread);
     let is_owed = read.is_some_and(|read| unread.is_some_and(|unread| unread <= *read));
@@ -88,20 +85,28 @@ fn said(index: &Index, listing: &Listing, thread: ThreadId, listed: Listed) -> S
     }
 }
 
-fn its_pull_request(index: &Index, listed: &Listed) -> Option<PullRequest> {
-    let said = listed.summary.pr.as_ref()?;
-    let card = index.prs.get(&PrId::of_url(&said.url)?)?;
-    let known = card.is_now(said);
-    (known != *said).then_some(known)
+fn has_news_of_its_pull_requests(index: &Index, listed: &mut Listed) -> bool {
+    let now = |said: &PullRequest| {
+        let card = said.id().and_then(|id| index.prs.get(&id));
+        card.map_or_else(|| said.clone(), |card| card.is_now(said))
+    };
+    if listed.summary.pull_requests().all(|pr| now(pr) == *pr) {
+        return false;
+    }
+    let worker = index.workers.get(&listed.worker);
+    let follows_several = worker.is_some_and(|its| its.threads.follows_several_prs);
+    listed.changes(|summary| match follows_several {
+        true => summary.has_pull_requests(summary.pull_requests().map(now).collect()),
+        false => summary.has_news_of_its_pull_requests(now),
+    });
+    true
 }
 
 pub fn with_news_of_their_pull_request(view: &View) -> Vec<Said> {
     let index = view.index();
     let news = index.threads.iter().filter_map(|(thread, listed)| {
-        let pr = its_pull_request(index, listed)?;
         let mut listed = listed.clone();
-        listed.changes(|summary| summary.pr = Some(pr));
-        Some(Said {
+        has_news_of_its_pull_requests(index, &mut listed).then_some(Said {
             thread: *thread,
             listed,
             knows_its_read: false,
@@ -184,7 +189,11 @@ pub fn folders_are(step: &mut Step, worker: DeviceId, its: Vec<(ThreadId, There)
         let now = was.clone().with(there, was.status.is_away);
         let now = now.on(thread, index.workers.get(&worker));
         if now != *was {
-            let of = |its: &Listed| (its.there.branch.clone(), its.there.pushed.clone());
+            let of = |its: &Listed| {
+                let there = &its.there;
+                let also = there.also_pushed.clone();
+                (there.branch.clone(), there.pushed.clone(), also)
+            };
             is_pushed |= of(was) != of(&now);
             put(step, thread, now)?;
         }

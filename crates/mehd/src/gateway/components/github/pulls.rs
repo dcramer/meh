@@ -23,6 +23,7 @@ use crate::{
 };
 use meh_link::api::work::{Key, Kind};
 use meh_proto::{
+    event::PullRequest,
     id::{DeviceId, WaitId},
     known::Known,
     pr::{NewPr, PrChange, PrDetail, PrId},
@@ -57,29 +58,36 @@ pub(super) fn show(view: &mut View) {
     }
 }
 
-pub(super) fn pr_of(summary: &Summary) -> Option<PrId> {
-    PrId::of_url(&summary.pr.as_ref()?.url)
+pub(super) fn prs_of(summary: &Summary) -> impl Iterator<Item = (PrId, &PullRequest)> {
+    let all = summary.pull_requests();
+    all.filter_map(|pr| Some((pr.id()?, pr)))
 }
 
-fn is_waited_for(summary: &Summary) -> bool {
-    !waits_for_its_pull_request(summary).is_empty()
+fn followed(summary: &Summary) -> impl Iterator<Item = (PrId, &PullRequest)> {
+    prs_of(summary).filter(|(_, pr)| pr.is_open() || is_waited_for(summary, pr))
 }
 
-fn is_open(summary: &Summary) -> bool {
-    let pr = summary.pr.as_ref();
-    pr.is_some_and(|pr| pr.state.is_open())
+fn is_waited_for(summary: &Summary, pr: &PullRequest) -> bool {
+    !waits_for_its_pull_request(summary, pr).is_empty()
 }
 
-fn begins_to_wait(before: Option<&Summary>, now: &Summary) -> bool {
-    let Some(waits) = has_to_be_looked_for(now) else {
+fn begins_to_wait(
+    before: Option<&Summary>,
+    now: &Summary,
+    (id, pr): (&PrId, &PullRequest),
+) -> bool {
+    let Some(waits) = has_to_be_looked_for(now, pr) else {
         return false;
     };
-    let before = before.filter(|before| pr_of(before) == pr_of(now));
+    let its = |before: &'_ Summary| {
+        let (_, pr) = prs_of(before).find(|(its, _)| its == id)?;
+        has_to_be_looked_for(before, pr)
+    };
     let is_new = |before: Vec<WaitId>| {
         let gives_up = waits.is_empty() && !before.is_empty();
         gives_up || waits.iter().any(|wait| !before.contains(wait))
     };
-    before.and_then(has_to_be_looked_for).is_none_or(is_new)
+    before.and_then(its).is_none_or(is_new)
 }
 
 pub fn threads_changed<'a>(
@@ -101,19 +109,22 @@ fn has_to_plan_for(
     now: Option<&Summary>,
 ) -> bool {
     let matters = |summary: &Summary| {
-        let id = pr_of(summary)?;
         let is_archived = summary.archived.is_some();
-        Some((id, is_open(summary), is_archived, is_waited_for(summary)))
+        let its = prs_of(summary);
+        let its = its.map(|(id, pr)| (id, pr.is_open(), is_archived, is_waited_for(summary, pr)));
+        its.collect::<Vec<_>>()
     };
-    let begins = now.filter(|now| begins_to_wait(before, now));
-    let looks_soon = begins.and_then(pr_of);
+    let begins = now
+        .into_iter()
+        .flat_map(|now| prs_of(now).filter(|(id, pr)| begins_to_wait(before, now, (id, pr))));
+    let looks_soon: Vec<_> = begins.map(|(id, _)| id).collect();
     let active_ms = |summary: Option<&Summary>| summary.map_or(0, |its| its.last_active_ms);
     let was_quiet = looking::was_quiet(active_ms(before), active_ms(now));
-    let has_to_look = looks_soon.is_some();
+    let has_to_look = !looks_soon.is_empty();
     soon.extend(looks_soon);
     has_to_look
         || was_quiet
-        || before.and_then(matters) != now.and_then(matters)
+        || before.map(matters).unwrap_or_default() != now.map(matters).unwrap_or_default()
         || builds::has_changed(before, now)
 }
 

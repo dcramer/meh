@@ -1,19 +1,20 @@
-use super::{AROUND, typed::Typed, view::markdown};
+use super::{AROUND, overview::BESIDE_A_ROW, typed::Typed, view::markdown};
 use crate::{
     look::{Look, look},
-    names::Named as _,
+    names::{self, Named as _},
     shell::Shell,
     ui::{self, Ring as _},
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_client::{pull_request::Drawn, words};
+use meh_client::{find::is_many, pull_request::Drawn, words};
 use meh_proto::{
     pr::Size as PrSize,
-    ui::{CheckRow, Gate, PullRequestView, Said, Standing},
+    ui::{CheckRow, Gate, PrGroup, PullRequestView, Said, Standing},
 };
 
+const FIND: &str = "Find a pull request";
 const MARK: f32 = 14.;
 const NAME: f32 = 56.;
 const LINES_OF_ONE: usize = 8;
@@ -117,6 +118,82 @@ impl Shell {
             .into_any_element()
     }
 
+    pub(super) fn render_pull_requests_view(
+        &mut self,
+        groups: &[PrGroup],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let look = look(cx);
+        let count = groups.iter().map(|group| group.rows.len()).sum();
+        let field = is_many(count).then(|| self.find_field("pull-requests", FIND, window, cx));
+        let words = field.as_ref().map(|field| field.read(cx).value());
+        let words = words.unwrap_or_default();
+        let is_finding = !words.trim().is_empty();
+        let mut found = 0;
+        let mut parts = vec![];
+        for (at, group) in groups.iter().enumerate() {
+            let rows = group
+                .rows
+                .iter()
+                .map(|row| (Drawn::from(&row.is), &row.open));
+            let rows: Vec<_> = rows.filter(|(pr, _)| pr.is_called(&words)).collect();
+            if rows.is_empty() {
+                continue;
+            }
+            found += rows.len();
+            let key = format!("pull-requests-{at}");
+            let is_open = is_finding || self.is_unfolded(&key, !group.is_folded);
+            let head = row(key.clone())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(group.name.clone()),
+                )
+                .text_size(px(12.))
+                .text_color(look.quiet)
+                .children((!is_finding).then(|| arrow(is_open, &look)));
+            let head = match is_finding {
+                true => head,
+                false => clickable(head, group.name.clone(), &look)
+                    .aria_expanded(is_open)
+                    .on_click(self.unfolds(key, cx)),
+            };
+            let rows = rows.into_iter().filter(|_| is_open).map(|(pr, open)| {
+                let open = open.clone();
+                let row = self.render_pull_request_row(&pr, cx);
+                row.on_click(cx.listener(move |shell, _, window, cx| {
+                    shell.show_tool(open.clone(), window, cx);
+                }))
+            });
+            let rows: Vec<_> = rows.collect();
+            parts.push(div().flex().flex_col().child(head).children(rows));
+        }
+        let field = field.map(|field| {
+            let input = ui::input(&field).cleanable().aria_label(FIND);
+            names::field(FIND.to_owned(), input)
+        });
+        div()
+            .id("tool")
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.side.scroll)
+            .vertical_scrollbar(&self.side.scroll)
+            .px(px(AROUND - BESIDE_A_ROW))
+            .pb(px(20.))
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .children(field.map(|field| div().px(px(BESIDE_A_ROW)).child(field)))
+            .children(parts)
+            .when(found == 0, |list| {
+                list.child(ui::quiet("Nothing matches.", cx).px(px(BESIDE_A_ROW)))
+            })
+            .into_any_element()
+    }
+
     fn render_what_it_is(&self, its: &PullRequestView, cx: &mut Context<Self>) -> Div {
         let look = look(cx);
         let drawn = Drawn::from(&its.is);
@@ -131,6 +208,17 @@ impl Shell {
         .mt(px(-3.))
         .mr(px(-6.))
         .on_click(cx.listener(move |shell, _, window, cx| shell.open_link(&url, window, cx)));
+        let can_go_apart = self.side.own_pull_request().is_none()
+            && self.has_each_pull_request(cx)
+            && self.how_many_pull_requests(cx).is_some_and(|all| all > 1);
+        let apart = drawn.clone();
+        let apart = can_go_apart.then(|| {
+            ui::icon_button("apart", "panel-top", "Open in its own tab", &self.holes, cx)
+                .mt(px(-3.))
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    shell.open_pull_request_apart(&apart, window, cx);
+                }))
+        });
         let about = div()
             .flex()
             .items_center()
@@ -160,7 +248,7 @@ impl Shell {
                     .child(ui::pr(drawn.icon, drawn.tone, &look)),
             )
             .child(div().flex_1().min_w_0().child(title).child(about))
-            .child(on_github)
+            .child(div().flex().flex_none().children(apart).child(on_github))
     }
 
     fn render_size(&self, size: PrSize, cx: &mut Context<Self>) -> Stateful<Div> {

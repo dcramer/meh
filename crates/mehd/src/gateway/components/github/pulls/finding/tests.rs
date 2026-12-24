@@ -3,7 +3,10 @@ use crate::gateway::{
     bench::{Bench, Worker, summary},
     components::github::tests::{HOUR, Open, Pretend, has_a_project, is_signed_in, with},
 };
-use meh_link::api::{Report, What, WorkerInfo, threads::There};
+use meh_link::api::{
+    Report, What, WorkerInfo,
+    threads::{AlsoPushed, There},
+};
 use meh_proto::{
     event::{Archived, PrState},
     id::{ProfileId, ProjectId},
@@ -75,12 +78,16 @@ impl Desk {
     }
 
     fn has(&self, summary: &Summary, pushed: &[(ThreadId, &str, Pushed)]) {
-        let its = pushed.iter();
-        let its = its.map(|(id, ..)| (*id, (self.project, summary.clone())));
+        self.is_there(summary, Self::there(pushed));
+    }
+
+    fn is_there(&self, summary: &Summary, there: BTreeMap<ThreadId, There>) {
+        let its = there.keys();
+        let its = its.map(|id| (*id, (self.project, summary.clone())));
         let hello = Report::Hello {
             info: Self::info(),
-            there: Self::there(pushed),
             threads: its.collect(),
+            there,
             projects: BTreeMap::new(),
             profiles: Default::default(),
             parts: 0,
@@ -136,14 +143,9 @@ impl Desk {
     }
 
     fn opens_the_panel(&self) {
-        let its = UsePanel {
-            thread: thread(1),
-            panel: PULL_REQUEST_PANEL.into(),
-            action: Value::Null,
-        };
         self.bench
             .gateway
-            .with(|core| note_panel(&mut core.view(), &its));
+            .with(|core| note_panel(&mut core.view(), thread(1), PULL_REQUEST_PANEL));
     }
 }
 
@@ -164,7 +166,9 @@ async fn it_asks_once_for_each_push_and_each_turn_that_ends() {
     desk.pushes(&[one(at("c", 9)), two.clone()]);
     desk.hears_of(thread(1), "acme/api#7").await;
     desk.asks(3).await;
-    desk.has(&with(7, None), &[one(at("d", 12))]);
+    let mut nothing_new = Desk::there(&[one(at("d", 12))]);
+    nothing_new.get_mut(&thread(1)).unwrap().pushed = None;
+    desk.is_there(&with(7, None), nothing_new);
     desk.long_ago();
     desk.asks(3).await;
     desk.hears_nothing();
@@ -221,6 +225,27 @@ async fn its_the_newest_open_one_from_exactly_that_repository_and_branch() {
     let mut desk = of(vec![only_a_forks], false).await;
     desk.asks(1).await;
     desk.hears_nothing();
+}
+
+#[tokio::test]
+async fn one_from_another_branch_is_found_also_while_the_first_is_open() {
+    let mut desk = Desk::new().await;
+    let second = Open {
+        branch: "second",
+        ..Open::usual(8)
+    };
+    desk.github
+        .set(|seen| seen.open = vec![Open::usual(7), second]);
+    let mut there = Desk::there(&[(thread(1), "meh/fix-it", at("a", 1))]);
+    let its = there.get_mut(&thread(1)).unwrap();
+    its.pushed = None;
+    its.also_pushed = vec![AlsoPushed {
+        branch: "second".to_owned(),
+        is: at("b", 1),
+    }];
+    desk.is_there(&with(7, None), there);
+    desk.hears_of(thread(1), "acme/api#8").await;
+    desk.asks(1).await;
 }
 
 #[tokio::test]
@@ -336,9 +361,10 @@ fn a_panel_thats_open_and_a_github_thats_away_arent_asked_about_all_the_time() {
         },
         pushed: at("a", 1),
     };
-    let all: All = [(thread(1), sought.clone())].into();
+    let from = (thread(1), "meh/fix-it".to_owned());
+    let all: All = [(from.clone(), sought.clone())].into();
     let mut finding = Finding::default();
-    let due = |finding: &Finding, now| finding.due_ms(thread(1), &sought, now);
+    let due = |finding: &Finding, now| finding.due_ms(&from, &sought, now);
     assert_eq!(due(&finding, 0), Some(0));
     let mut now = 1_000 * SECOND;
     for minutes in [1, 2, 4, 8, 16, 32, 60, 60] {
@@ -350,7 +376,7 @@ fn a_panel_thats_open_and_a_github_thats_away_arent_asked_about_all_the_time() {
     }
     finding.opened.insert(thread(1));
     finding.begins(all.clone(), now);
-    finding.is_answered(thread(1), &sought);
+    finding.is_answered(&from, &sought);
     assert_eq!(due(&finding, now), None, "opening it was answered too");
     finding.opened.insert(thread(1));
     assert_eq!(due(&finding, now), Some(now + 30 * SECOND));

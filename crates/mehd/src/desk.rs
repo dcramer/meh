@@ -79,7 +79,7 @@ use known_folders::KnownFolders;
 use meh_link::{
     answer::{Answer, Failure, FailureKind, answer, answer_now, fine},
     api::{
-        CloneFolders, Commits, ConnectorUse, ConnectorsThere, ErrorCode, FoundRepository,
+        CloneFolders, Commits, ConnectorUse, ConnectorsThere, ErrorCode, FoundRepository, HeardPr,
         KnownProject, Lent, Order, ProjectsThere, PutAway, Report, SeenFolder, StartThread,
         TerminalAction, TerminalChunk, ThreadCommand, ThreadsThere, UpdateThere, What,
         WorkerCommand, WorkerInfo,
@@ -159,7 +159,7 @@ struct Inner {
     watched: Mutex<Vec<Weak<Mutex<HashSet<ThreadId>>>>>,
     gateways: Mutex<Vec<mpsc::WeakSender<Report>>>,
     asked: Mutex<Asked>,
-    heard_prs: tokio::sync::Mutex<HashMap<ThreadId, prs::Heard>>,
+    heard_prs: tokio::sync::Mutex<prs::AllHeard>,
     agents: Notify,
     began_to_use_sandboxes: Notify,
     has_checked: Notify,
@@ -328,6 +328,7 @@ impl Desk {
                 makes_light: true,
                 knows_edits: true,
                 hears_of_others: true,
+                follows_several_prs: true,
                 tells_of_each: true,
                 ..ThreadsThere::default()
             },
@@ -1215,8 +1216,8 @@ impl Desk {
                 answer(panels, async |_| fine(panels::tabs(self, thread).await)).await
             }
             ForThread::Panel(panel) => {
-                answer(panel, async |for_thread::Panel { panel, action }| {
-                    panels::act(self, thread, device, &panel, action).await
+                answer(panel, async |for_thread::Panel { panel, action, at }| {
+                    panels::act(self, (thread, device), &panel, action, at).await
                 })
                 .await
             }
@@ -2141,11 +2142,12 @@ impl Session {
             What::TakeOver(take) => answer(take, |its| moving::take_over(desk, its)).await,
             What::Moved(moved) => answer_now(moved, |_| fine(())),
             What::Pr(pr) => {
-                answer(pr, async |its| {
-                    desk.take_prs(&its.pr, &its.looked_for).await
+                answer(pr, async |order::Pr { pr, looked_for }| {
+                    desk.take_prs(&[HeardPr { pr, looked_for }]).await
                 })
                 .await
             }
+            What::Prs(prs) => answer(prs, async |its| desk.take_prs(&its.each).await).await,
             What::Checked(checked) => {
                 answer(checked, async |its| {
                     desk.hears_of_a_build(its.at_ms, its.is).await.map_err(say)
@@ -2159,10 +2161,7 @@ impl Session {
                 fine(())
             }),
             What::FoundPr(found) => {
-                answer(found, async |its| {
-                    desk.take_found(its.thread, &its.pr).await
-                })
-                .await
+                answer(found, async |its| desk.take_pr(its.thread, &its.pr).await).await
             }
             What::Start(start) => pin!(answer(start, |its| desk.starts(its, device))).await,
             What::StartInSandbox(asked) => {

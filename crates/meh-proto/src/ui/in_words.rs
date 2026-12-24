@@ -1,4 +1,7 @@
-use super::{Button, CheckRow, Gate, GraphBox, Icon, PullRequestView, Row, Said, Standing, View};
+use super::{
+    Button, CheckRow, Gate, GraphBox, Icon, PrGroup, PullRequestView, Row, Said, Standing, View,
+};
+use crate::event::PullRequest;
 
 const DEEPEST: u32 = 20;
 
@@ -63,6 +66,7 @@ impl View {
                 lines(all.map(|cells| cells.join(" | ")))
             }
             Self::PullRequest(view) => pull_request(view),
+            Self::PullRequests { groups } => lines(groups.iter().map(prs)),
             Self::Terminal { .. } => "A terminal".to_owned(),
             Self::Page { url } => match url {
                 Some(url) => format!("A web page at {url}"),
@@ -84,6 +88,21 @@ impl View {
 fn lines(all: impl IntoIterator<Item = String>) -> String {
     let all: Vec<_> = all.into_iter().filter(|it| !it.is_empty()).collect();
     all.join("\n")
+}
+
+fn prs(group: &PrGroup) -> String {
+    let rows = group.rows.iter().map(|row| {
+        let PullRequest {
+            number,
+            title,
+            status,
+            url,
+            ..
+        } = &row.is;
+        format!("- #{number} {title}: {}, {url}", status.words())
+    });
+    let head = format!("\n## {}", group.name);
+    lines([head].into_iter().chain(rows))
 }
 
 fn beside(first: &str, more: &[String]) -> String {

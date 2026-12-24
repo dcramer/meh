@@ -168,6 +168,8 @@ pub fn respond_to_prompt(mock: Mock, thread: ThreadId, prompt: String) {
                 thread,
                 EventKind::PrChanged {
                     pr: PullRequest {
+                        node: String::new(),
+                        title: "Apply requested changes".into(),
                         number,
                         url,
                         state: PrState::Open,

@@ -607,7 +607,11 @@ pub const TOOLS: &[Tool] = &[
         name: "pr_status",
         about: "Read your own pull request's checks, reviews and comments, as meh has them for \
                 everybody. For all else on GitHub, use gh if you have it.",
-        arguments: &[],
+        arguments: &[argument(
+            "number",
+            Kind::Number,
+            "Which of yours, if you have several. Defaults to the one from the branch you're on",
+        )],
         before: &[],
     },
 ];

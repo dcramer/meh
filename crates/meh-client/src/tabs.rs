@@ -4,6 +4,7 @@ use meh_link::api::{
 };
 use meh_proto::{
     content::Block,
+    pr::{PULL_REQUEST_PANEL, PrId},
     thing::{At, Kind, Thing},
 };
 use serde::{Deserialize, Serialize};
@@ -17,9 +18,18 @@ pub enum Key {
     Picture(String),
     Screen { by: String, id: String },
     Things,
+    PullRequest(PrId),
 }
 
 impl Key {
+    pub fn tool(&self) -> Option<&str> {
+        match self {
+            Self::Tool(id) => Some(id),
+            Self::PullRequest(_) => Some(PULL_REQUEST_PANEL),
+            _ => None,
+        }
+    }
+
     pub fn new_in(&self, listed: &Listed, tried: Option<&BeingTried>) -> Option<InPanel> {
         let new = listed.whats_new.as_ref()?;
         let thing = |is_it: &dyn Fn(&Thing) -> bool| {
@@ -48,7 +58,7 @@ impl Key {
                 let its = InPanel::Trial { since };
                 listed.new_trial().filter(|new| *new == its)
             }
-            Self::Picture(_) | Self::Things => None,
+            Self::Picture(_) | Self::Things | Self::PullRequest(_) => None,
         }
     }
 }
@@ -78,6 +88,11 @@ impl Tab {
             id: its.id.clone(),
         };
         Self::new(key, &its.title, &its.icon)
+    }
+
+    pub fn pull_request(id: PrId, title: &str) -> Self {
+        let name = format!("#{} {title}", id.number());
+        Self::new(Key::PullRequest(id), name, "git-pull-request")
     }
 
     pub fn page(url: &str) -> Self {
@@ -150,6 +165,16 @@ pub struct Tabs {
     looked: u64,
     tried: u64,
     met: Vec<Key>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pull_requests: Vec<KeptPullRequest>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct KeptPullRequest {
+    id: PrId,
+    name: String,
+    place: usize,
+    is_here: bool,
 }
 
 impl Tabs {
@@ -222,7 +247,34 @@ impl Tabs {
         let mut kept = self.clone();
         kept.open.retain(|tab| tab.key != Key::Things);
         kept.at.take_if(|at| *at == Key::Things);
+        let own = kept.open.iter().enumerate().filter_map(|(place, tab)| {
+            let Key::PullRequest(id) = &tab.key else {
+                return None;
+            };
+            Some(KeptPullRequest {
+                id: id.clone(),
+                name: tab.name.clone(),
+                place,
+                is_here: kept.at.as_ref() == Some(&tab.key),
+            })
+        });
+        kept.pull_requests = own.collect();
+        let is_own = |key: &Key| matches!(key, Key::PullRequest(_));
+        kept.open.retain(|tab| !is_own(&tab.key));
+        kept.at.take_if(|at| is_own(at));
         kept
+    }
+
+    pub fn restored(mut self) -> Self {
+        for its in std::mem::take(&mut self.pull_requests) {
+            let mut tab = Tab::pull_request(its.id, "");
+            tab.name = its.name;
+            if its.is_here {
+                self.at = Some(tab.key.clone());
+            }
+            self.open.insert(its.place.min(self.open.len()), tab);
+        }
+        self
     }
 
     pub fn tries(&mut self, tab: Tab, since: u64) {
@@ -323,6 +375,23 @@ mod tests {
         ] {
             assert_eq!(read_url(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn a_pull_request_in_its_own_tab_is_kept_where_an_older_app_can_read_the_rest() {
+        let pr = |number| Tab::pull_request(PrId::new("acme/api", number).unwrap(), "Retry");
+        let mut tabs = Tabs::default();
+        for tab in [pr(482), Tab::page("http://localhost/"), pr(480)] {
+            tabs.open(tab);
+        }
+        tabs.at = Some(pr(482).key);
+        let kept = tabs.kept();
+        assert_eq!(kept.open, [Tab::page("http://localhost/")]);
+        assert_eq!(kept.at, None);
+        let json = serde_json::to_string(&kept).unwrap();
+        let again: Tabs = serde_json::from_str(&json).unwrap();
+        assert_eq!(again, kept);
+        assert_eq!(again.restored(), tabs);
     }
 
     fn event(seq: u64, block: Block) -> Event {

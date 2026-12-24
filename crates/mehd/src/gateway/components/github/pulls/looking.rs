@@ -1,7 +1,8 @@
 use super::{
     super::{LONGEST_LOOK, Look, NO_ANSWER, State, asking},
+    followed,
     held::{Answer, LookedFor, Pulls},
-    is_open, is_waited_for, pr_of,
+    is_waited_for, prs_of,
     telling::{shows, tells},
 };
 use crate::{
@@ -23,6 +24,7 @@ use meh_link::api::{
     work::{Key, Kind},
 };
 use meh_proto::{
+    event::PullRequest,
     known::Known,
     pr::{PrDetail, PrId},
     thread::Summary,
@@ -52,15 +54,20 @@ pub fn key() -> Key {
     Key::new(Kind::PullRequests, "")
 }
 
-fn every(summary: &Summary, quiet: Duration, is_seen: bool, pace: Pace) -> Option<Duration> {
-    let is_over = !is_open(summary) && !is_waited_for(summary);
-    if is_over || pace == Pace::Stopped {
+fn every(
+    summary: &Summary,
+    pr: &PullRequest,
+    quiet: Duration,
+    is_seen: bool,
+    pace: Pace,
+) -> Option<Duration> {
+    if pace == Pace::Stopped {
         return None;
     }
     if summary.archived.is_some() {
         return Some(PUT_AWAY);
     }
-    let is_soon = pace == Pace::Usual && (is_seen || is_waited_for(summary));
+    let is_soon = pace == Pace::Usual && (is_seen || is_waited_for(summary, pr));
     let (least, most) = if is_soon {
         (SOON, SLOW)
     } else {
@@ -94,13 +101,14 @@ fn how_often(
     now_ms: u64,
 ) -> HowOften {
     let mut all = HowOften::new();
-    for summary in threads {
-        let Some(id) = pr_of(summary) else {
-            continue;
-        };
+    let all_followed = threads.iter().flat_map(|summary| {
+        let its = followed(summary);
+        its.map(move |(id, pr)| (*summary, id, pr))
+    });
+    for (summary, id, pr) in all_followed {
         let since_ms = summary.last_active_ms.max(pulls.changed_ms(&id));
         let quiet = Duration::from_millis(now_ms.saturating_sub(since_ms));
-        let Some(every) = every(summary, quiet, is_seen, pace) else {
+        let Some(every) = every(summary, pr, quiet, is_seen, pace) else {
             continue;
         };
         let is_soon = pace == Pace::Usual && pulls.soon.contains(&id);
@@ -112,20 +120,21 @@ fn how_often(
 }
 
 fn theirs(threads: &[&Summary]) -> BTreeSet<PrId> {
-    threads
-        .iter()
-        .filter_map(|summary| pr_of(summary))
-        .collect()
+    let used = |summary: &&Summary| {
+        let leading = summary.pr.as_ref().and_then(PullRequest::id);
+        let open: Vec<_> = followed(summary).map(|(id, _)| id).collect();
+        open.into_iter().chain(leading)
+    };
+    threads.iter().flat_map(used).collect()
 }
 
 fn looked_for(index: &Index, ids: &[PrId]) -> BTreeMap<PrId, LookedFor> {
     let mut all = BTreeMap::<_, LookedFor>::new();
     for (thread, listed) in &index.threads {
-        let Some(waits) = has_to_be_looked_for(&listed.summary) else {
-            continue;
-        };
-        if let Some(id) = pr_of(&listed.summary).filter(|id| ids.contains(id)) {
-            all.entry(id).or_default().insert(*thread, waits);
+        for (id, pr) in prs_of(&listed.summary).filter(|(id, _)| ids.contains(id)) {
+            if let Some(waits) = has_to_be_looked_for(&listed.summary, pr) {
+                all.entry(id).or_default().insert(*thread, waits);
+            }
         }
     }
     all
@@ -362,9 +371,7 @@ fn takes(
         for (id, held) in took.news {
             shows(&mut view, id, Some(&held));
         }
-        for id in &took.to_tell {
-            tells(&mut view, id);
-        }
+        tells(&mut view, &took.to_tell);
         took.to_read
     })
 }
@@ -387,6 +394,8 @@ mod tests {
     fn with(number: u64, state: PrState) -> Summary {
         let mut summary = summary(ProfileId::made_at(1));
         summary.pr = Some(PullRequest {
+            node: String::new(),
+            title: String::new(),
             number,
             url: format!("https://github.com/acme/api/pull/{number}"),
             state,
@@ -414,11 +423,17 @@ mod tests {
         let open = with(1, PrState::Open);
         let mut archived = open.clone();
         archived.archived = Some(Archived::ByHand);
-        let waited_for = waits(open.clone(), Awaited::Checks);
+        let waited_for = waits(open.clone(), Awaited::Checks { pr: None });
         let paces = [Pace::Usual, Pace::Slow, Pace::Stopped];
         let of = |summary: &Summary| {
             let quiet = Duration::ZERO;
-            let of = |is_seen| paces.map(|pace| every(summary, quiet, is_seen, pace));
+            let its = followed(summary).next();
+            let of = |is_seen| {
+                paces.map(|pace| {
+                    let (_, pr) = its.as_ref()?;
+                    every(summary, pr, quiet, is_seen, pace)
+                })
+            };
             [true, false].map(of).concat()
         };
         let (soon, slow) = (Some(SOON), Some(SLOW));
@@ -431,7 +446,7 @@ mod tests {
         );
         for over in [PrState::Merged, PrState::Closed] {
             assert_eq!(of(&with(1, over)), [None; 6]);
-            let waited_for = waits(with(1, over), Awaited::Checks);
+            let waited_for = waits(with(1, over), Awaited::Checks { pr: None });
             assert_eq!(of(&waited_for), [soon, slow, None, soon, slow, None]);
         }
     }
@@ -442,7 +457,8 @@ mod tests {
         let open = with(1, PrState::Open);
         let after = |minutes: u64, is_seen| {
             let quiet = Duration::from_secs(minutes * MINUTE);
-            let every = every(&open, quiet, is_seen, Pace::Usual).unwrap();
+            let pr = open.pr.as_ref().unwrap();
+            let every = every(&open, pr, quiet, is_seen, Pace::Usual).unwrap();
             every.as_secs() / MINUTE
         };
         assert_eq!(
@@ -472,7 +488,7 @@ mod tests {
 
     #[test]
     fn a_new_wait_is_looked_for_at_once_unless_github_is_asked_too_much() {
-        let summary = waits(with(1, PrState::Open), Awaited::Checks);
+        let summary = waits(with(1, PrState::Open), Awaited::Checks { pr: None });
         let listed = Listed::new(DeviceId::made_at(1), ProjectId::made_at(1), summary);
         let mut index = Index::default();
         index.threads.insert(ThreadId::made_at(1), listed);
@@ -488,7 +504,7 @@ mod tests {
     fn several_threads_of_one_are_looked_at_as_the_soonest_needs() {
         let mut index = Index::default();
         let all = [
-            waits(with(1, PrState::Open), Awaited::Review),
+            waits(with(1, PrState::Open), Awaited::Review { pr: None }),
             with(1, PrState::Open),
             with(2, PrState::Draft),
             with(3, PrState::Merged),
@@ -500,6 +516,26 @@ mod tests {
         let all = how_often(&all_of(&index), &Pulls::default(), false, Pace::Usual, 1);
         assert_eq!(all, [(id(1), SOON), (id(2), SLOW)].into());
         assert_eq!(theirs(&all_of(&index)), [1, 2, 3].map(id).into());
+    }
+
+    #[test]
+    fn each_open_one_of_a_thread_is_looked_at_and_only_the_one_waited_for_soon() {
+        let mut summary = with(1, PrState::Open);
+        let others = [
+            (2, PrState::Open),
+            (3, PrState::Merged),
+            (4, PrState::Draft),
+        ];
+        let others = others.map(|(number, state)| with(number, state).pr.unwrap());
+        let all = summary.pr.take().into_iter().chain(others);
+        summary.has_pull_requests(all.collect());
+        let summary = waits(summary, Awaited::Checks { pr: Some(id(2)) });
+        let listed = Listed::new(DeviceId::made_at(1), ProjectId::made_at(1), summary);
+        let mut index = Index::default();
+        index.threads.insert(ThreadId::made_at(1), listed);
+        let all = how_often(&all_of(&index), &Pulls::default(), false, Pace::Usual, 1);
+        assert_eq!(all, [(id(1), SLOW), (id(2), SOON), (id(4), SLOW)].into());
+        assert_eq!(theirs(&all_of(&index)), [1, 2, 4].map(id).into());
     }
 
     #[test]

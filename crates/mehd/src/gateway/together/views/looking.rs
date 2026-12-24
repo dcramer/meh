@@ -5,7 +5,10 @@ use super::{
 };
 use crate::gateway::{
     Gateway, Result,
-    components::views::{self, Now, RestsOn, Turn, Turns},
+    components::{
+        github::note_panel,
+        views::{self, Now, RestsOn, Turn, Turns},
+    },
     shared::{
         access::Caller,
         account::refused,
@@ -26,7 +29,6 @@ use meh_link::{
 use meh_proto::{
     extension::is_own,
     folder::Watched,
-    id::ThreadId,
     ui::{Around, Glance, TERMINAL_PANEL, Tab, View},
 };
 use serde::Serialize;
@@ -269,20 +271,20 @@ pub fn is_mehs_own(gateway: &Gateway, caller: &Caller, panel: &str) -> Result<bo
 async fn looks_at_mehs(
     gateway: &Gateway,
     caller: &Caller,
-    thread: ThreadId,
-    panel: String,
+    LookAtPanel { thread, panel, at }: LookAtPanel,
 ) -> Result<Looked> {
     if panel == TERMINAL_PANEL {
         return Err(refused("looking at a terminal would start one"));
     }
-    let action = Value::Null;
     let asked = for_thread::Panel {
         panel: panel.clone(),
-        action,
+        action: Value::Null,
+        at: at.unwrap_or_default(),
     };
     let what = order::Thread::new(thread, asked);
     let (device, now) = gateway.with(|core| {
-        let view = core.view();
+        let mut view = core.view();
+        note_panel(&mut view, thread, &panel);
         Result::Ok((where_it_runs(&view, thread)?, now_of_mehs(&view, thread)?))
     })?;
     let told = tells(gateway, caller, device, what.into(), LONGEST).await?;
@@ -304,7 +306,7 @@ async fn looks_at_mehs(
 pub async fn look_at_panel(gateway: Gateway, caller: Caller, asked: LookAtPanel) -> Result<Looked> {
     let LookAtPanel { thread, panel, at } = asked.clone();
     if is_mehs_own(&gateway, &caller, &panel)? {
-        return looks_at_mehs(&gateway, &caller, thread, panel).await;
+        return looks_at_mehs(&gateway, &caller, asked).await;
     }
     looks(gateway, caller, asked, panel, Of::Thread(thread), at).await
 }

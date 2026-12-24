@@ -25,6 +25,8 @@ fn idle() -> Summary {
 
 fn has_pr(it: &mut Summary, state: PrState, checks: Checks) {
     it.pr = Some(PullRequest {
+        node: String::new(),
+        title: String::new(),
         number: 1,
         url: String::new(),
         state,

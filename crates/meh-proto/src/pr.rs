@@ -276,6 +276,7 @@ pub struct PrCard {
 impl PrCard {
     pub fn is_now(&self, said: &PullRequest) -> PullRequest {
         PullRequest {
+            title: self.title.clone(),
             state: self.state,
             status: self.status.unwrap_or(said.status),
             ..said.clone()
@@ -395,10 +396,16 @@ impl PrDetail {
         format!("#{} dropped out of the merge queue{why}.", self.number)
     }
 
+    pub fn id(&self) -> Option<PrId> {
+        PrId::of_url(&self.url)
+    }
+
     pub fn short(&self) -> PullRequest {
         PullRequest {
+            node: self.node.clone(),
             number: self.number,
             url: self.url.clone(),
+            title: self.title.clone(),
             state: self.state,
             checks: self.checks_state(),
             changes_requested: self.changes_requested,
@@ -518,7 +525,10 @@ impl PrDetail {
         for comment in self.comments.iter().filter(known) {
             let on = comment.path.as_deref().map_or_else(
                 || format!("#{number}"),
-                |path| path.rsplit('/').next().unwrap_or(path).to_owned(),
+                |path| {
+                    let file = path.rsplit('/').next().unwrap_or(path);
+                    format!("{file} in #{number}")
+                },
             );
             news.push(format!("{} left a comment on {on}.", comment.author));
         }
@@ -530,12 +540,13 @@ impl PrDetail {
                 .count();
             match self.checks_state() {
                 Checks::Failing => {
-                    news.push(format!(
-                        "Checks failed: {}.",
-                        self.failed_checks().join(", ")
-                    ));
+                    let failed = self.failed_checks().join(", ");
+                    news.push(format!("Checks failed on #{number}: {failed}."));
                 }
-                Checks::Passing => news.push(all_passed(passed)),
+                Checks::Passing => {
+                    let passed = all_passed(passed);
+                    news.push(format!("{} on #{number}.", passed.trim_end_matches('.')));
+                }
                 Checks::Pending | Checks::None => {}
             }
         }
@@ -653,8 +664,8 @@ mod tests {
         });
         let expected = [
             "maria approved #482.",
-            "jo left a comment on refresh.rs.",
-            "Both checks passed.",
+            "jo left a comment on refresh.rs in #482.",
+            "Both checks passed on #482.",
         ];
         assert_eq!(new.news(Some(&old)), expected);
     }
@@ -666,7 +677,7 @@ mod tests {
             check("build", CheckState::Failed),
             check("test", CheckState::Running),
         ];
-        assert_eq!(new.news(Some(&pr())), ["Checks failed: build."]);
+        assert_eq!(new.news(Some(&pr())), ["Checks failed on #482: build."]);
         assert_eq!(new.short().checks, Checks::Failing);
         new.checks = vec![check("lint", CheckState::Skipped)];
         assert_eq!(new.short().checks, Checks::None);
@@ -681,10 +692,16 @@ mod tests {
         };
         let (failed, passed) = (CheckState::Failed, CheckState::Passed);
         let old = at("a", failed);
-        assert_eq!(at("b", failed).news(Some(&old)), ["Checks failed: lint."]);
+        assert_eq!(
+            at("b", failed).news(Some(&old)),
+            ["Checks failed on #482: lint."]
+        );
         assert_eq!(at("a", failed).news(Some(&old)), [""; 0]);
         let new = at("b", passed);
-        assert_eq!(new.news(Some(&at("a", passed))), ["The check passed."]);
+        assert_eq!(
+            new.news(Some(&at("a", passed))),
+            ["The check passed on #482."]
+        );
         assert_eq!(new.news(Some(&new)), [""; 0]);
         let before_heads_were_kept = at("", failed);
         assert_eq!(at("b", failed).news(Some(&before_heads_were_kept)), [""; 0]);

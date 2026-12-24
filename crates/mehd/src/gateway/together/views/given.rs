@@ -293,10 +293,10 @@ pub fn where_a_trial_shows(view: &View, thread: ThreadId, manifest: &str) -> Of 
 pub fn now_of_mehs(view: &View, thread: ThreadId) -> Result<Now> {
     where_it_runs(view, thread)?;
     let index = view.index();
-    let said = index.threads[&thread].summary.pr.as_ref();
-    let card = said.and_then(|pr| index.prs.values().find(|card| card.url == pr.url));
+    let its = index.threads[&thread].summary.pull_requests();
+    let cards = its.map(|pr| index.prs.values().find(|card| card.url == pr.url));
     Ok(Now {
-        given: mark_of(&card),
+        given: mark_of(&cards.collect::<Vec<_>>()),
         seq: Some(seq(view, thread)),
     })
 }

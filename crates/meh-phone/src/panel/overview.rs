@@ -386,7 +386,7 @@ fn rows(all: &[Row], is_new: impl Fn(&Key) -> bool) -> Vec<Value> {
             Key::Screen { by, id } => json!({"screen": {"by": by, "id": id}}),
             Key::Page(url) => json!({"url": url}),
             Key::Block { seq, index } => json!({"thing": At { seq: *seq, index: *index }}),
-            Key::Tool(_) | Key::Picture(_) | Key::Things => Value::Null,
+            Key::Tool(_) | Key::Picture(_) | Key::Things | Key::PullRequest(_) => Value::Null,
         };
         json!({
             "id": serde_json::to_string(&tab.key).unwrap_or_default(),

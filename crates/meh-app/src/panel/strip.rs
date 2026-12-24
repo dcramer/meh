@@ -6,11 +6,14 @@ use crate::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_client::tabs::{Key, Tab};
-use meh_proto::pr::PULL_REQUEST_PANEL;
+use meh_client::{
+    pull_request::Tone,
+    tabs::{Key, Tab},
+};
+use meh_proto::pr::{PULL_REQUEST_PANEL, PrId};
 use std::cell::Cell;
 
-const WIDEST: f32 = 136.;
+const WIDEST: f32 = 148.;
 const ONLY_AN_ICON: f32 = 34.;
 const ROOM_FOR_WORDS: f32 = 88.;
 const BETWEEN: f32 = 2.;
@@ -97,19 +100,31 @@ impl Shell {
             .into_any_element()
     }
 
+    fn pull_request_in(&self, key: &Key, cx: &App) -> Option<(&'static str, Tone)> {
+        let all = self.pull_requests(self.side.thread?, cx)?;
+        match key {
+            Key::Tool(id) if id == PULL_REQUEST_PANEL => Some((all.icon, all.tone)),
+            Key::PullRequest(id) => {
+                let mut each = all.each.into_iter();
+                let its = each.find(|pr| PrId::of_url(&pr.url).as_ref() == Some(id))?;
+                Some((its.icon, its.tone))
+            }
+            _ => None,
+        }
+    }
+
     fn render_tab(&self, tab: &Tab, width: f32, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
         let on = self.side.tabs.at.as_ref() == Some(&tab.key);
         let has_words = width >= ROOM_FOR_WORDS;
         let id = SharedString::from(format!("tab-{:?}", tab.key));
-        let pr = match &tab.key {
-            Key::Tool(id) if id == PULL_REQUEST_PANEL => self.pull_request(self.side.thread, cx),
+        let pr = self.pull_request_in(&tab.key, cx);
+        let plugin = match &tab.key {
+            Key::Tool(id) => self.side.plugin(id),
             _ => None,
         };
-        let glance = match &tab.key {
-            Key::Tool(id) => self.side.plugin(id).and_then(|it| it.glance.as_ref()),
-            _ => None,
-        };
+        let called = plugin.map_or(&tab.name, |plugin| &plugin.name);
+        let glance = plugin.and_then(|it| it.glance.as_ref());
         let mark = if glance.is_some_and(|glance| glance.failed && pr.is_none()) {
             Some(look.failed)
         } else {
@@ -128,12 +143,12 @@ impl Shell {
             .relative()
             .flex_none()
             .child(match &pr {
-                Some(pr) => ui::pr(pr.icon, pr.tone, &look).size(px(14.)),
+                Some((icon, tone)) => ui::pr(icon, *tone, &look).size(px(14.)),
                 None => ui::icon(&tab.icon).size(px(14.)).text_color(ink),
             })
             .children(mark);
         let shut = {
-            let (key, name) = (tab.key.clone(), format!("Close {}", tab.name));
+            let (key, name) = (tab.key.clone(), format!("Close {called}"));
             let shut = div()
                 .id(SharedString::from(format!("shut-{id}")))
                 .role(Role::Button)
@@ -171,7 +186,7 @@ impl Shell {
             .id(id.clone())
             .group(id)
             .role(Role::Button)
-            .named(tab.name.clone())
+            .named(called.clone())
             .tab_index(0)
             .relative()
             .flex()
@@ -187,7 +202,7 @@ impl Shell {
             .cursor_pointer()
             .lit(on.then_some(look.raise_3), look.raise_2)
             .ring(look.focus)
-            .tooltip(ui::tip(tab.name.clone(), &self.holes))
+            .tooltip(ui::tip(called.clone(), &self.holes))
             .child(icon)
             .when(!has_words, |line| line.justify_center())
             .when(has_words, |line| {
@@ -197,7 +212,7 @@ impl Shell {
                         .min_w_0()
                         .truncate()
                         .when(on, |name| name.pr(px(14.)))
-                        .child(tab.name.clone()),
+                        .child(called.clone()),
                 )
             })
             .when(can_shut, |line| line.child(shut))

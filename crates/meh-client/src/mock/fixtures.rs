@@ -749,6 +749,8 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
         now.saturating_sub(2 * HOUR + 35 * MINUTE),
         EventKind::PrChanged {
             pr: PullRequest {
+                node: String::new(),
+                title: "Retry a failed checkout".to_owned(),
                 number: 482,
                 url: pr_url.clone(),
                 state: PrState::Open,
@@ -943,9 +945,10 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
             },
         ),
     );
-    for (number, state, checks, status, note) in [
+    for (number, title, state, checks, status, note) in [
         (
             311,
+            "Convert lengths and weights",
             PrState::Merged,
             Checks::Passing,
             PrStatus::Merged,
@@ -953,6 +956,7 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
         ),
         (
             318,
+            "Convert temperatures",
             PrState::Open,
             Checks::Failing,
             PrStatus::ChecksFail,
@@ -963,6 +967,8 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
             now.saturating_sub(4 * HOUR + 18 * MINUTE),
             EventKind::PrChanged {
                 pr: PullRequest {
+                    node: String::new(),
+                    title: title.into(),
                     number,
                     url: format!("https://github.com/acme/calc/pull/{number}"),
                     state,

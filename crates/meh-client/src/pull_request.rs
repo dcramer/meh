@@ -1,9 +1,11 @@
-use crate::words;
+use crate::{find::is_many, words};
 use meh_proto::{
     event::{PrState, PrStatus, PullRequest},
     thread::Summary,
 };
 use serde::Serialize;
+
+const AT_A_GLANCE: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -20,6 +22,8 @@ pub enum Tone {
 #[cfg_attr(test, derive(ts_rs::TS), ts(rename = "PullRequestDrawn"))]
 pub struct Drawn {
     pub number: u64,
+    pub title: String,
+    pub is_open: bool,
     pub url: String,
     pub icon: &'static str,
     pub tone: Tone,
@@ -35,6 +39,7 @@ pub struct Together {
     pub words: String,
     pub says: String,
     pub each: Vec<Drawn>,
+    pub is_many: bool,
 }
 
 impl Together {
@@ -54,11 +59,12 @@ impl Together {
             words: format!("#{}", pr.number),
             says: pr.says.clone(),
             each: vec![pr],
+            is_many: false,
         }
     }
 
     fn several(mut all: Vec<&PullRequest>) -> Self {
-        all.sort_by_key(|pr| (!pr.status.needs_a_fix(), !pr.state.is_open()));
+        all.sort_by(|one, other| one.by_urgency(other));
         let count = |is_it: fn(&PullRequest) -> bool| all.iter().filter(|pr| is_it(pr)).count();
         let broken = count(|pr| pr.status.needs_a_fix());
         let (open, merged) = (
@@ -82,6 +88,7 @@ impl Together {
             tone: tone(looks_like),
             words: all.len().to_string(),
             says: format!("{}, {how}", words::count(all.len() as u64, "pull request")),
+            is_many: is_many(all.len()),
             each: all.into_iter().map(Drawn::from).collect(),
         }
     }
@@ -89,12 +96,38 @@ impl Together {
     pub fn has_several(&self) -> bool {
         self.each.len() > 1
     }
+
+    pub fn at_a_glance(&self) -> (&[Drawn], Option<String>) {
+        let few = self.each.len().min(AT_A_GLANCE);
+        let (first, rest) = self.each.split_at(few);
+        let open = rest.iter().filter(|pr| pr.is_open).count();
+        let more = match (rest.len(), open) {
+            (0, _) => return (first, None),
+            (more, 0) => format!("{more} more"),
+            (more, open) if open == more => format!("{more} more, open"),
+            (more, open) => format!("{more} more, {open} of them open"),
+        };
+        (first, Some(more))
+    }
+}
+
+impl Drawn {
+    pub fn is_called(&self, words: &str) -> bool {
+        let name = format!("#{} {}", self.number, self.title).to_lowercase();
+        let words = words.to_lowercase();
+        words.split_whitespace().all(|word| name.contains(word))
+    }
 }
 
 impl From<&PullRequest> for Drawn {
     fn from(pr: &PullRequest) -> Self {
         Self {
             number: pr.number,
+            title: match pr.title.as_str() {
+                "" => format!("Pull request #{}", pr.number),
+                title => title.to_owned(),
+            },
+            is_open: pr.is_open(),
             url: pr.url.clone(),
             icon: icon_of(pr),
             tone: tone(pr.status),
@@ -173,6 +206,8 @@ pub(crate) mod tests {
 
     pub(crate) fn every() -> Vec<PullRequest> {
         let is = |status| PullRequest {
+            node: String::new(),
+            title: String::new(),
             number: 482,
             url: "https://example.com/482".into(),
             state: match status {
@@ -230,7 +265,7 @@ pub(crate) mod tests {
                     ..its.unwrap()
                 };
                 let earlier = summary.pr.replace(pr);
-                summary.earlier_prs.extend(earlier);
+                summary.other_prs.extend(earlier);
             }
             Together::of(&summary)
         };
@@ -290,7 +325,19 @@ pub(crate) mod tests {
         }
         let its = together(&[Merged, ChecksFail, Closed, Ready]).unwrap();
         let numbers: Vec<_> = its.each.iter().map(|pr| pr.number).collect();
-        assert_eq!(numbers, [2, 4, 3, 1]);
+        assert_eq!(numbers, [2, 4, 1, 3]);
+        let more = |statuses: &[PrStatus]| {
+            let its = together(statuses).unwrap();
+            let (first, more) = its.at_a_glance();
+            (first.len(), more)
+        };
+        let says = |words: &str| Some(words.to_owned());
+        assert_eq!(more(&[Ready]), (1, None));
+        assert_eq!(more(&[Ready, Merged, Closed]), (3, None));
+        assert_eq!(more(&[Ready; 4]), (3, says("1 more, open")));
+        assert_eq!(more(&[Merged; 5]), (3, says("2 more")));
+        let many = [[Ready; 5], [Merged; 5]].concat();
+        assert_eq!(more(&many), (3, says("7 more, 2 of them open")));
     }
 
     #[test]

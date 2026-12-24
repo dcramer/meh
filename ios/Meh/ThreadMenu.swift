@@ -75,7 +75,17 @@ private struct ThreadChoices: View, Equatable {
             Divider()
         }
         if let pulls = shows.pulls {
-            PullRequestChoices(pr: pulls)
+            if pulls.isMany {
+                Menu {
+                    PullRequestChoices(pr: pulls)
+                } label: {
+                    Text(pulls.says)
+                    Image(pulls.icon)
+                }
+                .named("Pull requests")
+            } else {
+                PullRequestChoices(pr: pulls)
+            }
             Divider()
         }
         if shows.canStop {
@@ -146,11 +156,11 @@ struct PullRequestChoices: View {
     var body: some View {
         ForEach(pr.each, id: \.url) { one in
             Button { gateway.open(one) } label: {
-                Text("#\(String(one.number))")
-                Text(one.status)
+                Text(one.title)
+                Text("#\(String(one.number)) · \(one.status)")
                 Image(one.icon)
             }
-            .named(one.says)
+            .named("\(one.title), \(one.says)")
         }
     }
 }

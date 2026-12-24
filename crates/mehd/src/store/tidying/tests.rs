@@ -100,6 +100,7 @@ fn nothing_looked_for_every_minute_reads_all_threads() {
         (OPEN_THREADS, "threads_open"),
         (&*JUST_BELOW.replace("?1", "'[]'"), "threads_by_parent"),
         (&*WITH_PR.replace("?1", "9"), "threads_by_pr"),
+        (&*WITH_PR.replace("?1", "9"), "pull_requests_by_number"),
         (OF_CHATS, "threads_of_chats"),
         (WITH_A_FOLDER, "threads_with_a_folder"),
         (&*PUT_AWAY.replace("?1", "9"), "threads_to_forget"),
@@ -107,7 +108,12 @@ fn nothing_looked_for_every_minute_reads_all_threads() {
         (EXPIRED_TO_FORGET, "threads_expired_to_forget"),
     ] {
         let plan = format!("EXPLAIN QUERY PLAN {query}");
-        let plan: String = store.db.query_row(&plan, [], |row| row.get(3)).unwrap();
+        let mut plan = store.db.prepare(&plan).unwrap();
+        let steps = plan.query_map([], |row| row.get::<_, String>(3)).unwrap();
+        let plan = steps
+            .map(|step| step.unwrap())
+            .collect::<Vec<_>>()
+            .join("\n");
         assert!(plan.contains(index), "{plan}");
     }
 }

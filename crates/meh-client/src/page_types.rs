@@ -222,7 +222,7 @@ fn on_page() -> Vec<OnPage> {
     }];
     has_pr.waits = vec![Wait {
         id: id(1),
-        what: Awaited::Checks,
+        what: Awaited::Checks { pr: None },
         text: "text".into(),
         until_ms: 1,
     }];
@@ -244,12 +244,14 @@ fn on_page() -> Vec<OnPage> {
 fn several_pull_requests() -> Option<Together> {
     let mut summary = sidebar::tests::summary("text");
     summary.pr = asked_for_changes();
-    summary.earlier_prs = every_pull_request().into_iter().take(1).collect();
+    summary.other_prs = every_pull_request().into_iter().take(1).collect();
     Together::of(&summary)
 }
 
 fn asked_for_changes() -> Option<PullRequest> {
     Some(PullRequest {
+        node: String::new(),
+        title: String::new(),
         number: 1,
         url: "https://example.com/1".into(),
         state: PrState::Open,
@@ -265,9 +267,7 @@ fn pulls() -> String {
         format!("  {sample},\n")
     });
     let lines = lines.collect::<String>();
-    let drawn =
-        "{ number: number, url: string, icon: string, tone: Tone, status: string, says: string }";
-    format!("\nexport const pulls: [PullRequest, {drawn}][] = [\n{lines}];\n")
+    format!("\nexport const pulls: [PullRequest, PullRequestDrawn][] = [\n{lines}];\n")
 }
 
 fn prints() -> String {
@@ -674,7 +674,7 @@ fn tells() -> String {
 fn samples() -> String {
     let told: Vec<_> = told().into_iter().flatten().map(Event::brief).collect();
     [
-        "import type { Event, Held, Host, Live, PrCard, Printed, PullRequest, SubthreadNow, Summary, Tell, Tone } from \"../src/proto.ts\";\n"
+        "import type { Event, Held, Host, Live, PrCard, Printed, PullRequest, PullRequestDrawn, SubthreadNow, Summary, Tell } from \"../src/proto.ts\";\n"
             .to_owned(),
         listed("events", &events()),
         listed("told", &told),

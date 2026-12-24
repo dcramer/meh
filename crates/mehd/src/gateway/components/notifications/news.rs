@@ -46,7 +46,7 @@ fn newest(thread: ThreadId, listed: &Listed) -> Option<Newest> {
     if let Some(why) = summary.archived {
         let is_news = matches!(why, Archived::Merged | Archived::Closed);
         let at = summary.archived_at_ms.filter(|_| is_news)?;
-        let pr = summary.pr.as_ref().map(|pr| pr.number);
+        let pr = summary.stays_for().map(|pr| pr.number);
         return is(format!("archived-{at}"), at, Happened::Archived { why, pr });
     }
     let status = &listed.status;

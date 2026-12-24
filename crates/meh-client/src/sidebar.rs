@@ -779,6 +779,8 @@ pub(crate) mod tests {
     fn pr(number: u64) -> PullRequest {
         let (state, checks) = (PrState::Open, Checks::Passing);
         PullRequest {
+            node: String::new(),
+            title: String::new(),
             number,
             url: String::new(),
             state,
@@ -1438,7 +1440,7 @@ pub(crate) mod tests {
             row(&bench.index, &Showing::default(), thread).detail
         };
         assert_eq!(says(Awaited::Time), words::clock(9));
-        assert_eq!(says(Awaited::Checks), "");
+        assert_eq!(says(Awaited::Checks { pr: None }), "");
         assert_eq!(says(Awaited::Threads { threads: vec![] }), "");
     }
 
@@ -1466,8 +1468,8 @@ pub(crate) mod tests {
         let its = (Some(239), "#239".to_owned());
         assert_eq!(shown(&|_| {}), its);
         assert_eq!(shown(&|s| s.pretend("running", true)), its);
-        assert_eq!(shown(&waits(Awaited::Checks)), its);
-        assert_eq!(shown(&waits(Awaited::Review)), its);
+        assert_eq!(shown(&waits(Awaited::Checks { pr: None })), its);
+        assert_eq!(shown(&waits(Awaited::Review { pr: None })), its);
         assert_eq!(shown(&waits(Awaited::Threads { threads: vec![] })), its);
         let tries_again = |s: &mut Summary| {
             s.pretend("paused_until_ms", 9);
@@ -1476,7 +1478,7 @@ pub(crate) mod tests {
         };
         assert_eq!(shown(&tries_again), its);
         assert_eq!(shown(&waits(Awaited::Time)), (Some(239), words::clock(9)));
-        let had_another = |s: &mut Summary| s.earlier_prs = vec![pr(7)];
+        let had_another = |s: &mut Summary| s.other_prs = vec![pr(7)];
         assert_eq!(shown(&had_another), (Some(239), "2".to_owned()));
     }
 

@@ -162,6 +162,7 @@ fn index_with_everything() -> Index {
                     "held": {"by": "limit", "most": 1, "ahead": 2}, "is_stale": true,
                     "left": [{"id": "1", "name": "Vite"}],
                     "branch": "meh/It", "pushed": {"commit": "A1", "turn": 1},
+                    "also_pushed": [{"branch": "Two", "commit": "B2", "turn": 1}],
                     "screens": [screen],
                 },
                 "whats_new": {"upto": 3, "things": [thing], "screens": [screen], "tried": 1},
@@ -312,7 +313,7 @@ fn index_with_everything() -> Index {
         }
     );
     let there = &threads[&thread.parse::<ThreadId>().unwrap()].there;
-    are_full!(there, There { is_stale, left, branch, pushed, screens; but held, newest });
+    are_full!(there, There { is_stale, left, branch, pushed, also_pushed, screens; but held, newest });
     read
 }
 

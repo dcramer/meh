@@ -48,6 +48,7 @@ struct SidebarSection: Codable, Identifiable, Equatable, Sendable {
 
 struct PullRequest: Codable, Hashable, Sendable {
     let number: Int
+    let title: String
     let url: String
     let icon: String
     let tone: Tone
@@ -61,6 +62,7 @@ struct PullRequests: Codable, Hashable, Sendable {
     let words: String
     let says: String
     let each: [PullRequest]
+    let isMany: Bool
 }
 
 extension Gateway {

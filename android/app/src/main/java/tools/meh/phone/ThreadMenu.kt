@@ -35,14 +35,23 @@ fun ThreadMenu(
     var archiving by remember(thread) { mutableStateOf<JSONObject?>(null) }
 
     Menu(expanded, dismiss, 220.dp) {
-        val pulls = info.obj("pr")?.rows("each").orEmpty()
-        if (pulls.size > 1) {
-            pulls.forEach { pr ->
-                MenuChoice("#${pr.str("number")}", pr.str("status"), icon = { PullRequestIcon(pr) }) {
-                    dismiss()
-                    gateway.ask("open_link", "url" to pr.str("url"))
+        val pr = info.obj("pr")
+        val pulls = pr?.rows("each").orEmpty()
+        var showsPulls by remember(thread, expanded) { mutableStateOf(false) }
+        if (pr != null && pulls.size > 1) {
+            if (pr.bool("is_many") && !showsPulls) {
+                MenuChoice(pr.str("says"), icon = { PullRequestIcon(pr) }) { showsPulls = true }
+            } else {
+                if (showsPulls) MenuChoice("Back", icon = { Icon("chevron-left", 16.dp) }) { showsPulls = false }
+                pulls.forEach { one ->
+                    val about = "#${one.str("number")} · ${one.str("status")}"
+                    MenuChoice(one.str("title"), about, icon = { PullRequestIcon(one) }) {
+                        dismiss()
+                        gateway.ask("open_link", "url" to one.str("url"))
+                    }
                 }
             }
+            if (showsPulls) return@Menu
             Spacer(Modifier.fillMaxWidth().height(1.dp).background(LocalLook.current.line))
         }
         if (info.bool("stoppable")) {

@@ -9,7 +9,7 @@ const MAIN: &str = "refs/remotes/origin/HEAD";
 
 pub struct PutAwayTree {
     pub tree: Worktree,
-    pub merged_at: Option<String>,
+    pub merged_at: Vec<String>,
 }
 
 struct End {
@@ -28,7 +28,7 @@ pub fn drop_merged(repo: &Path, put_away: &[PutAwayTree]) -> Result<usize> {
             let branch = ends.get(&own_branch(&its.tree.branch));
             let ended = ends.get(&kept(&its.tree.branch));
             branch.zip(ended).is_some_and(|(branch, ended)| {
-                let is_merged = branch.is_in_main || its.merged_at.as_ref() == Some(&branch.commit);
+                let is_merged = branch.is_in_main || its.merged_at.contains(&branch.commit);
                 is_merged && branch.commit == ended.commit && !branch.is_checked_out
             })
         };
@@ -82,7 +82,7 @@ mod tests {
     fn put_away(tree: &Worktree) -> PutAwayTree {
         PutAwayTree {
             tree: tree.clone(),
-            merged_at: None,
+            merged_at: vec![],
         }
     }
 

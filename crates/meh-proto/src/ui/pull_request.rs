@@ -26,6 +26,20 @@ pub struct PullRequestView {
     pub to_comment: Option<Value>,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PrGroup {
+    pub name: String,
+    #[serde(default)]
+    pub is_folded: bool,
+    pub rows: Vec<PrRow>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PrRow {
+    pub is: PullRequest,
+    pub open: Value,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Standing {

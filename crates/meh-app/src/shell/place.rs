@@ -7,10 +7,7 @@ use crate::{
     ui::{self, Ring as _},
 };
 use gpui_kit::*;
-use meh_client::{
-    find::is_many,
-    pull_request::{Drawn, Together},
-};
+use meh_client::pull_request::Together;
 use meh_link::habitat::HabitatKind;
 use meh_proto::id::ThreadId;
 
@@ -19,13 +16,7 @@ const ICON: f32 = 12.;
 const PULL_REQUESTS: &str = "pull-request-of";
 
 impl Shell {
-    pub fn pull_request(&self, thread: Option<ThreadId>, cx: &App) -> Option<Drawn> {
-        let threads = &self.hub.read(cx).index.threads;
-        let pr = threads.get(&thread?)?.summary.pr.as_ref();
-        pr.map(Drawn::from)
-    }
-
-    fn pull_requests(&self, thread: ThreadId, cx: &App) -> Option<Together> {
+    pub fn pull_requests(&self, thread: ThreadId, cx: &App) -> Option<Together> {
         let index = &self.hub.read(cx).index;
         Together::of(&index.threads.get(&thread)?.summary)
     }
@@ -34,26 +25,23 @@ impl Shell {
         let Some(all) = self.pull_requests(thread, cx).filter(Together::has_several) else {
             return vec![];
         };
-        let its_panel_has = self
-            .pull_request(Some(thread), cx)
-            .filter(|_| self.at == At::Thread(thread))
-            .map(|pr| pr.number);
+        let is_here = self.at == At::Thread(thread);
         let lines = all.each.into_iter().map(|pr| {
-            let Drawn { number, url, .. } = pr;
+            let url = pr.url;
             let open = move |shell: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                match its_panel_has == Some(number) {
-                    true => shell.open_pull_request(window, cx),
+                match is_here {
+                    true => shell.open_pull_request(&url, window, cx),
                     false => shell.open_link(&url, window, cx),
                 }
             };
             Line {
                 pr: Some((pr.icon, pr.tone)),
-                right: pr.status,
-                ..Line::new(format!("#{number}"), open)
+                right: format!("#{}", pr.number),
+                ..Line::new(pr.title, open)
             }
         });
         let lines: Vec<_> = lines.collect();
-        match is_many(lines.len()) {
+        match all.is_many {
             true => vec![Line::opens("Pull requests", lines)],
             false => lines,
         }
@@ -125,12 +113,12 @@ impl Shell {
         let pr = pr.map(|(part, has_several)| {
             self.lead(part, cx)
                 .on_click(cx.listener(move |shell, _, window, cx| {
-                    if has_several {
+                    if has_several && !shell.has_each_pull_request(cx) {
                         let at = shell.spots.menu_from_the_left(PULL_REQUESTS);
                         let lines = shell.pull_request_lines(thread, cx);
                         shell.show_menu_of(PULL_REQUESTS, at, lines, window, cx);
                     } else {
-                        shell.open_pull_request(window, cx);
+                        shell.open_pull_requests(window, cx);
                     }
                 }))
         });

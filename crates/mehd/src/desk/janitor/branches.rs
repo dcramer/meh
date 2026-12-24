@@ -13,11 +13,12 @@ impl Desk {
         let by_ms = now_ms().saturating_sub(STAYS_ARCHIVED_MS);
         let mut repos = BTreeMap::<_, Vec<_>>::new();
         for its in self.worker().look_up(|reads| reads.put_away_by(by_ms))? {
-            let merged = its.has_pr.then(|| self.known_pr(its.thread)).flatten();
-            let merged = merged.filter(|pr| pr.state == PrState::Merged);
+            let known = its.has_pr.then(|| self.known_prs(its.thread));
+            let mut merged = known.unwrap_or_default();
+            merged.retain(|pr| pr.state == PrState::Merged);
             repos.entry(its.repo).or_default().push(PutAwayTree {
                 tree: its.tree,
-                merged_at: merged.map(|pr| pr.head),
+                merged_at: merged.into_iter().map(|pr| pr.head).collect(),
             });
         }
         let mut went = Ok(());

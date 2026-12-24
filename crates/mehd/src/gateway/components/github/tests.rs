@@ -446,6 +446,8 @@ fn id(number: u64) -> PrId {
 pub(super) fn with(number: u64, waits_for: Option<Awaited>) -> Summary {
     let mut summary = summary(ProfileId::made_at(1));
     summary.pr = Some(PullRequest {
+        node: String::new(),
+        title: String::new(),
         number,
         url: format!("https://github.com/acme/api/pull/{number}"),
         state: PrState::Open,
@@ -477,11 +479,15 @@ pub(super) fn has_a_project_at(bench: &Bench, repository: &str) -> ProjectId {
 }
 
 fn lists(bench: &Bench, worker: &Worker, all: Vec<(ThreadId, Summary)>) {
+    lists_as(bench, worker, WorkerInfo::default(), all);
+}
+
+fn lists_as(bench: &Bench, worker: &Worker, info: WorkerInfo, all: Vec<(ThreadId, Summary)>) {
     let api = ProjectId::made_at(1);
     let threads = all.into_iter();
     let threads = threads.map(|(id, summary)| (id, (api, summary)));
     let hello = Report::Hello {
-        info: WorkerInfo::default(),
+        info,
         threads: threads.collect(),
         projects: BTreeMap::new(),
         profiles: Default::default(),
@@ -527,7 +533,11 @@ async fn one_look_is_for_all_threads_and_each_device_hears_what_changed_once() {
     let [mut one, mut two] = [2, 3].map(|at| Worker::joins(&bench.gateway, at));
     let [a, b, c] = [1, 2, 3].map(ThreadId::made_at);
     lists(&bench, &one, vec![(a, with(1, None)), (b, with(1, None))]);
-    lists(&bench, &two, vec![(c, with(2, Some(Awaited::Checks)))]);
+    lists(
+        &bench,
+        &two,
+        vec![(c, with(2, Some(Awaited::Checks { pr: None })))],
+    );
     assert_eq!(github.asked(), Vec::<Vec<u64>>::new(), "nobody signed in");
     is_signed_in(&bench, now_ms() + 8 * HOUR);
     for number in [1, 2] {
@@ -558,6 +568,53 @@ async fn one_look_is_for_all_threads_and_each_device_hears_what_changed_once() {
         "once is enough"
     );
     assert_eq!(github.asked(), [[1, 2], [1, 2], [1, 2]]);
+}
+
+#[tokio::test]
+async fn whats_seen_of_several_comes_as_one_order_or_one_each_for_an_older_device() {
+    let github = Pretend::starts().await;
+    github.set(|seen| seen.title = "it was so".into());
+    let bench = github.bench();
+    has_a_project(&bench);
+    let [mut new, mut older] = [2, 3].map(|at| Worker::joins(&bench.gateway, at));
+    let mut both = with(1, None);
+    both.has_pull_requests([1, 2].map(|at| with(at, None).pr.unwrap()).into());
+    let mut knows_several = WorkerInfo::default();
+    knows_several.threads.follows_several_prs = true;
+    let thread = ThreadId::made_at(1);
+    lists_as(&bench, &new, knows_several, vec![(thread, both.clone())]);
+    let olders = ThreadId::made_at(2);
+    let mut as_it_says = both;
+    std::mem::swap(
+        as_it_says.pr.as_mut().unwrap(),
+        &mut as_it_says.other_prs[0],
+    );
+    lists(&bench, &older, vec![(olders, as_it_says)]);
+    is_signed_in(&bench, now_ms() + 8 * HOUR);
+    let ids = |what: &What| match what {
+        What::Prs(prs) => prs.each.iter().map(|its| its.pr.is.number).collect(),
+        What::Pr(its) => vec![its.pr.is.number],
+        _ => vec![],
+    };
+    new.is_asked(|what| ids(what) == [1, 2]).await;
+    for number in [1, 2] {
+        older.is_asked(|what| ids(what) == [number]).await;
+    }
+    for (thread, leading) in [(thread, 2), (olders, 1)] {
+        let titles = async || {
+            let listed = bench.gateway.index().threads[&thread].clone();
+            let its = listed.summary.pull_requests();
+            its.map(|pr| (pr.number, pr.title.clone()))
+                .collect::<Vec<_>>()
+        };
+        let is_known = |its: &Vec<(u64, String)>| its.iter().all(|(_, title)| title == "it was so");
+        meh_testing::until(titles, is_known).await;
+        assert_eq!(
+            titles().await[0].0,
+            leading,
+            "an older device shows its own"
+        );
+    }
 }
 
 #[tokio::test]
@@ -615,7 +672,7 @@ async fn a_quiet_thread_that_does_something_is_looked_at_soon() {
     has_a_project(&bench);
     let worker = Worker::joins(&bench.gateway, 2);
     let thread = ThreadId::made_at(1);
-    let quiet = with(1, Some(Awaited::Review));
+    let quiet = with(1, Some(Awaited::Review { pr: None }));
     lists(&bench, &worker, vec![(thread, quiet.clone())]);
     is_signed_in(&bench, now_ms() + 8 * HOUR);
     is_shown(&bench, 1, "it was so").await;
@@ -642,7 +699,10 @@ async fn whats_waited_for_is_looked_at_right_after_a_restart() {
     let mut bench = github.bench();
     has_a_project(&bench);
     let worker = Worker::joins(&bench.gateway, 2);
-    let thread = (ThreadId::made_at(1), with(1, Some(Awaited::Review)));
+    let thread = (
+        ThreadId::made_at(1),
+        with(1, Some(Awaited::Review { pr: None })),
+    );
     lists(&bench, &worker, vec![thread]);
     is_signed_in(&bench, now_ms() + 8 * HOUR);
     is_shown(&bench, 1, "it was so").await;

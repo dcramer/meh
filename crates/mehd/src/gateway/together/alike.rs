@@ -39,7 +39,7 @@ const CUT_OFF: Change = |it| {
 const WAITS: Change = |it| {
     it.waits = vec![Wait {
         id: WaitId::made_at(1),
-        what: Awaited::Checks,
+        what: Awaited::Checks { pr: None },
         text: "checks".into(),
         until_ms: 1,
     }];
@@ -63,6 +63,8 @@ const ARCHIVED: Change = |it| it.archived = Some(Archived::ByHand);
 
 fn has_pr(it: &mut Summary, state: PrState, checks: Checks) {
     it.pr = Some(PullRequest {
+        node: String::new(),
+        title: String::new(),
         number: 482,
         url: String::new(),
         state,

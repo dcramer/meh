@@ -812,7 +812,10 @@ async fn a_pull_request_goes_through_the_gateway_from_start_to_end() {
         |state: PrState| move |index: &Index| card(index).is_some_and(|its| its.state == state);
     until(&mut news, &mut index, is(PrState::Draft)).await;
 
-    let by_itself = desk.change_pr(thread, PrChange::Ready).await.unwrap_err();
+    let by_itself = desk
+        .change_pr(thread, number(482), PrChange::Ready)
+        .await
+        .unwrap_err();
     assert!(by_itself.words.contains("only you can"), "{by_itself}");
     remote.clicks(thread, json!({"do": "ready"})).await.unwrap();
     until(&mut news, &mut index, is(PrState::Open)).await;
@@ -1015,11 +1018,15 @@ async fn everybody_shares_one_copy_of_a_pull_request() {
         let of = GetPullRequest::of(&number(482));
         app.ask(GetPullRequest { at_most, ..of }).await
     };
-    let (first, second, third) = tokio::join!(ask(60), desk.read_pr(one), desk.read_pr(two));
+    let (first, second, third) = tokio::join!(
+        ask(60),
+        desk.read_pr(one, number(482)),
+        desk.read_pr(two, number(482))
+    );
     let first = first.unwrap();
     assert_eq!(first.trouble, None);
-    assert_eq!(second.unwrap().unwrap(), first);
-    assert_eq!(third.unwrap().unwrap(), first);
+    assert_eq!(second.unwrap(), first);
+    assert_eq!(third.unwrap(), first);
     assert_eq!(github.asked(), (1, 1), "three asked, one answer");
     ask(0).await.unwrap();
     assert_eq!(github.asked(), (2, 1), "nothing changed, so it only peeked");
@@ -1335,7 +1342,7 @@ async fn a_worker_only_sees_and_changes_pull_requests_of_its_projects() {
     sign_in(&github, &remote.app, &mut news, &mut index).await;
     github.change(482, checked(Some("SUCCESS")));
     let thread = remote.idle_with_a_pull_request().await;
-    let look = || remote.desk.pr_at_most(thread, Duration::ZERO);
+    let look = || remote.desk.pr_at_most(thread, number(482), Duration::ZERO);
 
     let no_project = "acme/api isn't one of this device's projects";
     let why = look().await.unwrap_err().words;

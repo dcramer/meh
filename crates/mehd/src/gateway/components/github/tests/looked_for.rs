@@ -1,6 +1,5 @@
 use super::*;
 use meh_link::api::order;
-use pulls::pr_of;
 
 const FIRST_LOOKED_MS: u64 = 40_000;
 
@@ -12,7 +11,7 @@ struct Waiting {
 }
 
 fn waits(at: u64) -> Summary {
-    let mut summary = with(1, Some(Awaited::Checks));
+    let mut summary = with(1, Some(Awaited::Checks { pr: None }));
     summary.waits[0].id = wait(at);
     summary
 }
@@ -120,7 +119,7 @@ async fn a_device_that_was_away_hears_what_was_looked_for_meanwhile() {
 async fn a_device_that_asks_again_and_again_gets_what_was_just_looked_at() {
     let its = Waiting::for_nothing_yet().await;
     let (gateway, worker) = (&its.bench.gateway, its.worker.id);
-    let id = pr_of(&with(1, None)).unwrap();
+    let id = id(1);
     for _ in 0..3 {
         let known = that_a_device_asks_for(gateway, worker, &id, Duration::ZERO).await;
         assert_eq!(known.unwrap().is.title, "it was so");

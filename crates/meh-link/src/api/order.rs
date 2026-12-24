@@ -93,6 +93,7 @@ requests! {
             #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
             looked_for: BTreeMap<ThreadId, Vec<WaitId>>,
         } => ();
+        Prs { each: Vec<super::HeardPr> } => ();
         Checked { at_ms: u64, is: Box<Built> } => ();
         Others {
             thread: ThreadId,

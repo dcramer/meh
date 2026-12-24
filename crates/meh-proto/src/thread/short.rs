@@ -43,8 +43,11 @@ impl Summary {
         for task in &mut self.background {
             shorten(&mut task.subject, LONGEST_TEXT);
         }
-        let older = self.earlier_prs.len().saturating_sub(MOST);
-        self.earlier_prs.drain(..older);
+        let older = self.other_prs.len().saturating_sub(MOST);
+        self.other_prs.drain(..older);
+        for pr in self.pr.iter_mut().chain(&mut self.other_prs) {
+            shorten(&mut pr.title, LONGEST_TITLE);
+        }
         self
     }
 }

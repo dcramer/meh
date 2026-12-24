@@ -5,12 +5,14 @@ use meh_client::{
     link::needs_a_newer_mehd,
     opening::Opening,
     query::Shows,
-    tabs::Key,
     views::{CHANGE, needs_a_newer_gateway, what_opens},
 };
 use meh_link::api::views::{GetPanels, LookAtPanel, Looked, Panels, Saw};
-use meh_proto::ui::{Around, Tab as Plugin, View};
-use serde_json::Value;
+use meh_proto::{
+    pr::PULL_REQUEST_PANEL,
+    ui::{Around, Tab as Plugin, View},
+};
+use serde_json::{Value, json};
 use std::sync::Arc;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -27,6 +29,13 @@ pub(super) fn seen(looked: &Looked) -> Option<&View> {
     }
 }
 
+pub(super) fn place_in(panel: &str, looking: &Value) -> Option<Value> {
+    match looking.is_null() {
+        true => (panel == PULL_REQUEST_PANEL).then(|| json!({ "all": true })),
+        false => Some(looking.clone()),
+    }
+}
+
 impl Side {
     pub(super) fn plugin(&self, id: &str) -> Option<&Plugin> {
         self.there.tabs.iter().find(|plugin| plugin.id == id)
@@ -34,8 +43,7 @@ impl Side {
 
     pub(super) fn tool(&self) -> Option<String> {
         match &self.tabs.at {
-            Some(Key::Tool(id)) => Some(id.clone()),
-            Some(_) => None,
+            Some(key) => key.tool().map(str::to_owned),
             None => {
                 let below = self.there.tabs.iter().find(|plugin| plugin.below);
                 below.map(|plugin| plugin.id.clone())
@@ -183,11 +191,10 @@ impl Shell {
         let panel = self.side.tool().filter(|panel| panel != TERMINAL)?;
         let is_there = self.is_side_open() && self.has_started(cx);
         let can = is_there && !needs_a_newer_gateway(&self.hub.read(cx).index);
-        let looking = Some(self.side.looking.clone());
         Some(LookAtPanel {
             thread: self.side.thread.filter(|_| can)?,
+            at: place_in(&panel, &self.side.looking),
             panel,
-            at: looking.filter(|at| !at.is_null()),
         })
     }
 
@@ -218,8 +225,7 @@ impl Shell {
 
     fn what_the_gateway_needs(&self, cx: &App) -> Option<String> {
         let is_here = match &self.side.tabs.at {
-            Some(Key::Tool(id)) => id != TERMINAL,
-            Some(_) => false,
+            Some(key) => key.tool().is_some_and(|id| id != TERMINAL),
             None => true,
         };
         let is_here = is_here && self.is_side_open() && self.has_started(cx);

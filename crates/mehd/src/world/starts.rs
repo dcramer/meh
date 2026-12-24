@@ -15,7 +15,7 @@ use meh_proto::{
     id::{DeviceId, MessageId, ThreadId, WaitId},
 };
 use meh_testing::soon;
-use meh_thread::Fact;
+use meh_thread::{Fact, SeenPr};
 use tokio::sync::broadcast::Receiver;
 
 async fn is_due_with(
@@ -108,17 +108,20 @@ async fn what_starts_a_turn_makes_it_due_with_the_same_event() {
     let thread = world.thread(HERE, "One", None).await;
     let mut updates = worker.updates();
 
-    let pull_request = |pr| Fact::PullRequest {
-        pr: Box::new(pr),
-        outdated: None,
+    let pull_request = |pr| {
+        Fact::PullRequests(vec![SeenPr {
+            pr: Box::new(pr),
+            outdated: None,
+            looked: None,
+        }])
     };
     worker.know(thread, pull_request(opened())).await.unwrap();
     let far = ThreadId::made_at(7);
     let threads = vec![far];
-    for what in [Awaited::Checks, Awaited::Threads { threads }] {
+    for what in [Awaited::Checks { pr: None }, Awaited::Threads { threads }] {
         let id = WaitId::made_at(now_ms());
         let fact = match what {
-            Awaited::Checks => pull_request(failed(opened())),
+            Awaited::Checks { pr: None } => pull_request(failed(opened())),
             _ => are_over(&[id], &[(far, 5)]),
         };
         let wait = Wait {

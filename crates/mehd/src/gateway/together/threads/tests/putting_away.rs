@@ -528,6 +528,8 @@ async fn news_of_a_pull_request_isnt_taken_for_what_its_device_says() {
     let mut its = home.its();
     its.unread = Some(5);
     its.pr = Some(PullRequest {
+        node: String::new(),
+        title: String::new(),
         number: 7,
         url: PR.into(),
         state: PrState::Open,

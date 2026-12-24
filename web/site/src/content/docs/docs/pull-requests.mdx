@@ -6,13 +6,13 @@ plate: pulley
 
 import Sky from "../../../drawings/Sky.astro";
 
-A thread has at most one open pull request. Agents open pull requests as drafts by default (unless they mark them ready), and
-clicking **Open a pull request** in the panel asks the agent to open one. If a pull request is already open for the thread, the
-agent's pull-request tool (`pr_open`) pushes new commits and returns that pull request; meh also detects any pull request you open
-manually on GitHub from the thread's branch.
+A thread can have several open pull requests, and meh follows each of them. Agents open pull requests as drafts by default (unless
+they mark them ready), and clicking **Open a pull request** in the panel asks the agent to open one. If a pull request is already
+open from the thread's branch, the agent's pull-request tool (`pr_open`) pushes new commits and returns that pull request; meh also
+detects any pull request opened another way from the thread's branch, or from another branch its agent pushed.
 
-Once merged or closed, the [janitor](/docs/janitor/#when-a-thread-is-archived) archives the thread automatically (unless it's
-pinned, restored, or has active subthreads).
+Once all are merged or closed, the [janitor](/docs/janitor/#when-a-thread-is-archived) archives the thread automatically (unless
+it's pinned, restored, or has active subthreads).
 
 ## Signing in
 

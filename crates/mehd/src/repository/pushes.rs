@@ -1,5 +1,8 @@
 use crate::git::git;
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 pub const PUSHED: &str = "update by push";
 const MAKES_A_COMMIT: [&str; 7] = [
@@ -44,23 +47,67 @@ fn made_it(how: &str) -> bool {
     MAKES_A_COMMIT.iter().any(is) && !how.contains("(start)")
 }
 
-pub fn last_push(repo: &Path, tree: &Path, own: &str) -> Option<String> {
+struct Made(BTreeMap<String, u64>);
+
+impl Made {
+    fn in_its(tree: &Path) -> Self {
+        let mut had = BTreeMap::new();
+        for entry in log(tree, "HEAD") {
+            if made_it(&entry.how) {
+                had.insert(entry.commit, entry.at_ms);
+            }
+        }
+        Self(had)
+    }
+
+    fn was_before(&self, push: &Entry) -> bool {
+        let made = self.0.get(&push.commit);
+        made.is_some_and(|at| *at <= push.at_ms)
+    }
+}
+
+fn pushes(repo: &Path) -> Vec<Entry> {
     let mut pushes = log(repo, "--remotes=origin");
     pushes.retain(|entry| entry.how == PUSHED);
+    pushes
+}
+
+pub fn last_push(repo: &Path, tree: &Path, own: &str) -> Option<String> {
+    let pushes = pushes(repo);
     if pushes.is_empty() {
         return None;
     }
-    let mut had = BTreeMap::new();
-    for entry in log(tree, "HEAD") {
-        if made_it(&entry.how) {
-            had.insert(entry.commit, entry.at_ms);
-        }
+    let made = Made::in_its(tree);
+    let is_its = |push: &Entry| push.branch == own || made.was_before(push);
+    Some(pushes.into_iter().find(is_its)?.commit)
+}
+
+pub fn pushed_branches(repo: &Path, tree: &Path) -> Vec<(String, String)> {
+    let mut pushes = pushes(repo);
+    if pushes.is_empty() {
+        return vec![];
     }
-    let own = pushes.into_iter().find(|push| {
-        let had_it = had.get(&push.commit).is_some_and(|at| *at <= push.at_ms);
-        push.branch == own || had_it
-    })?;
-    Some(own.commit)
+    let made = Made::in_its(tree);
+    let main = main_branch(repo);
+    let is_main = |branch: &str| match &main {
+        Some(main) => branch == main,
+        None => matches!(branch, "main" | "master"),
+    };
+    pushes.retain(|push| !is_main(&push.branch) && made.was_before(push));
+    let mut seen = BTreeSet::new();
+    pushes.retain(|push| seen.insert(push.branch.clone()));
+    let its = pushes.into_iter().map(|push| (push.branch, push.commit));
+    its.collect()
+}
+
+fn main_branch(repo: &Path) -> Option<String> {
+    let named = git(
+        repo,
+        ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
+    )
+    .ok()?;
+    let name = named.trim().strip_prefix("refs/remotes/origin/")?;
+    Some(name.to_owned())
 }
 
 #[cfg(test)]
@@ -71,7 +118,7 @@ mod tests {
         repository::fixture::{Repo, commit},
     };
 
-    fn pushes(tree: &Path, to: &str) {
+    fn push(tree: &Path, to: &str) {
         git(tree, ["push", "--quiet", "origin", &format!("HEAD:{to}")]).unwrap();
     }
 
@@ -90,7 +137,7 @@ mod tests {
         assert_eq!(pushed_by(&one), None, "it began at what was pushed");
         commit(one.folder(), "one.txt");
         assert_eq!(pushed_by(&one), None, "it isn't pushed");
-        pushes(one.folder(), "refs/heads/main");
+        push(one.folder(), "refs/heads/main");
         let pushed = pushed_by(&one).unwrap();
         assert_eq!(pushed, head(one.folder()));
         assert_eq!(pushed_by(&other), None);

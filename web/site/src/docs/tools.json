@@ -590,7 +590,14 @@
     {
       "name": "pr_status",
       "about": "Read your own pull request's checks, reviews and comments, as meh has them for everybody. For all else on GitHub, use gh if you have it.",
-      "arguments": []
+      "arguments": [
+        {
+          "name": "number",
+          "kind": "integer",
+          "required": false,
+          "about": "Which of yours, if you have several. Defaults to the one from the branch you're on"
+        }
+      ]
     }
   ]
 }

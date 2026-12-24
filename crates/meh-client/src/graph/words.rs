@@ -104,8 +104,8 @@ pub fn waits_for(index: &Index, listed: &Listed) -> Option<String> {
                 let titles: Vec<_> = titles.collect();
                 (!titles.is_empty()).then(|| words::some(&titles, 3))
             }
-            Awaited::Checks => Some("its checks".to_owned()),
-            Awaited::Review => Some("a review".to_owned()),
+            Awaited::Checks { .. } => Some("its checks".to_owned()),
+            Awaited::Review { .. } => Some("a review".to_owned()),
             Awaited::Build { .. } | Awaited::Time => wait.reason().map(str::to_owned),
             Awaited::Unknown => None,
         });

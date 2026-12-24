@@ -1,4 +1,4 @@
-use super::{State, pulls::pr_of};
+use super::{State, pulls::prs_of};
 use crate::{gateway::View, now_ms};
 use meh_link::api::threads::UsePanel;
 use meh_proto::{
@@ -39,7 +39,15 @@ impl Clicks {
 
 pub fn note_click(view: &mut View, worker: DeviceId, its: &UsePanel) {
     let listed = view.index().threads.get(&its.thread);
-    let pr = listed.and_then(|listed| pr_of(&listed.summary));
+    let named = its.action.get("pr").map(PrId::deserialize);
+    let pr = listed.and_then(|listed| match named {
+        Some(named) => {
+            let named = named.ok()?;
+            let mut its = prs_of(&listed.summary);
+            its.find(|(id, _)| *id == named).map(|(id, _)| id)
+        }
+        None => listed.summary.pr.as_ref()?.id(),
+    });
     let is_its_panel = its.panel == PULL_REQUEST_PANEL;
     let change = is_its_panel.then(|| PrChange::deserialize(&its.action).ok());
     if let (Some(pr), Some(change)) = (pr, change.flatten()) {

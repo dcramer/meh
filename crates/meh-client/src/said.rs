@@ -569,6 +569,8 @@ mod tests {
     #[test]
     fn asking_to_fix_a_pull_request_says_what_changed_there() {
         let pr = PullRequest {
+            node: String::new(),
+            title: String::new(),
             number: 12,
             url: "https://example.com/12".into(),
             state: PrState::Open,

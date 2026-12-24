@@ -386,13 +386,19 @@ impl Actor {
         }
         let entries = record.entries.iter().map(Entry::text);
         let plan = record.plan.map(|plan| format!("Your plan:\n{plan}"));
-        let pr = self.summary.pr.as_ref();
-        let pr = pr.map(|pr| format!("Your pull request: {}", pr.url));
+        let unfinished: Vec<_> = self.summary.open_pull_requests().collect();
+        let prs = match unfinished.as_slice() {
+            [] | [_] => self.summary.pr.iter().collect(),
+            _ => unfinished,
+        };
+        let prs = prs
+            .into_iter()
+            .map(|pr| format!("Your pull request: {}", pr.url));
         let waits = self.summary.waits.iter().map(|wait| {
             let what = &wait.text;
             format!("You're still waiting for {what}. meh tells you, so don't wait again.")
         });
-        let all = [about].into_iter().chain(entries).chain(plan).chain(pr);
+        let all = [about].into_iter().chain(entries).chain(plan).chain(prs);
         let all = all.chain(open).chain(waits);
         all.collect::<Vec<_>>().join("\n\n")
     }
