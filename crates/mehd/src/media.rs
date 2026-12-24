@@ -107,7 +107,11 @@ impl Media {
     }
 
     pub async fn describe(self: &Arc<Self>, content: &mut [Block]) {
-        let until = Instant::now() + A_MESSAGE_WAITS;
+        self.describe_until(Instant::now() + A_MESSAGE_WAITS, content)
+            .await;
+    }
+
+    async fn describe_until(self: &Arc<Self>, until: Instant, content: &mut [Block]) {
         for block in content {
             for part in block.media_mut() {
                 self.describe_one(part, until).await;

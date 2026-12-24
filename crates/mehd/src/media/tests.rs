@@ -15,13 +15,18 @@ fn attached(bytes: &[u8]) -> Block {
     }
 }
 
+async fn describe(media: &Arc<Media>, content: &mut [Block]) {
+    let however_long_it_takes = Instant::now() + Duration::from_secs(60 * 60);
+    meh_testing::soon(media.describe_until(however_long_it_takes, content)).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_message_says_how_its_pictures_look() {
     let [big, small] = [noise(300, 200), picture(30, 20)].map(|it| file(&it, ImageFormat::Png));
     let sent = [Block::text("Look"), attached(&big), attached(&small)];
     let mut content = sent.clone();
     let media = Media::new(Previews::in_memory());
-    media.describe(&mut content).await;
+    describe(&media, &mut content).await;
     let looks = |at: usize| content[at].shown().unwrap().2.clone();
     let size = |width, height| Some(Size { width, height });
     let (its, tiny) = (looks(1), looks(2));
@@ -47,7 +52,7 @@ async fn a_preview_is_written_only_once_its_message_is() {
     let mark = sum_of(&big);
     let mut content = [attached(&big)];
     let media = Media::new(Previews::in_memory());
-    media.describe(&mut content).await;
+    describe(&media, &mut content).await;
     assert_eq!(media.kept.of_mark(&mark), None);
 
     let files = crate::lifted::lift(&mut content, 1);
@@ -121,7 +126,7 @@ async fn a_model_has_a_still_as_a_picture_has_and_a_file_only_its_mark() {
         resource("text/plain", text.as_bytes()),
     ];
     let media = Media::new(Previews::in_memory());
-    media.describe(&mut content).await;
+    describe(&media, &mut content).await;
     let [its, words] = content.each_ref().map(|block| block.shown().unwrap().2);
     assert_eq!(its.mark, Some(sum_of(&model)));
     assert!(its.thumbhash.is_some() && its.size.is_none());
@@ -189,7 +194,7 @@ async fn only_what_a_card_shows_first_has_a_blur() {
     }
     let mut content = [app(card.preview.clone()), app(None), model];
     let media = Media::new(Previews::in_memory());
-    media.describe(&mut content).await;
+    describe(&media, &mut content).await;
     let blurs = content.each_mut().map(|block| {
         let all = block.media_mut().into_iter();
         all.map(|part| {
@@ -209,6 +214,6 @@ async fn a_new_message_never_waits_for_a_lighter_copy() {
     let media = Media::new(Previews::in_memory());
     let _busy = media.lightens.turn(For::WhoAsked).await;
     let mut content = [attached(&file(&noise(300, 200), ImageFormat::Png))];
-    media.describe(&mut content).await;
+    describe(&media, &mut content).await;
     assert!(content[0].shown().unwrap().2.thumbhash.is_some());
 }
