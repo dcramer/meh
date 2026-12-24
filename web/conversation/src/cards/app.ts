@@ -1,11 +1,13 @@
 import { type File, read } from "../arrival.ts";
+import { asDataUrl } from "../picture.ts";
 import { el } from "../dom.ts";
 import { target } from "../markdown.ts";
-import type { Block } from "../proto.ts";
+import type { Block, Data, MediaIs } from "../proto.ts";
 import type { Component, Its } from "./component.ts";
-import { type Need, type Preview, TALLEST_IN_THREAD, Framed, fileOf } from "./framed.ts";
+import { type Need, type Preview, TALLEST_IN_THREAD, Framed, fileOf, previewIn } from "./framed.ts";
 import { type AppMethod, keyOf } from "./frames.ts";
-import { DRAWN, PROTOCOL } from "./says.ts";
+import { isWords } from "./kinds.ts";
+import { CARD, DRAWN, PROTOCOL } from "./says.ts";
 
 const HEIGHT = { least: 40, first: 240, most: 640 };
 const READ_FIRST_MS = 500;
@@ -16,26 +18,31 @@ const NOT_SUPPORTED = -32601;
 type Message = { id?: unknown; method?: unknown; params?: unknown };
 type Reply = { result: unknown; moves?: Transferable[] } | { error: string; code?: number };
 
+type Shown = { uri: string; mime: string; data: Data; at: File | null };
+
 export interface Speaks {
   title: string;
   address: string | null;
   isOurs: boolean;
   needs: Need[];
-  file: { uri: string; mime: string; from: File | string } | null;
+  file: Shown | null;
   given: { input: unknown; result: unknown };
 }
 
 export class AppFrame extends Framed {
   protected title: string;
+  protected readonly what: MediaIs;
   #speaks: Speaks;
   #preview: Preview | null;
   #ask = el("div", { class: "ask-app", hidden: true });
   #calls = 0;
   #isReady = false;
+  #knowsCards = false;
 
   constructor(its: Its, speaks: Speaks, preview: Preview | null = null) {
-    super(its, { saysItsDrawn: speaks.isOurs, preview });
+    super(its, { isViewed: speaks.isOurs || !!preview, preview });
     this.title = speaks.title;
+    this.what = speaks.isOurs ? "light" : "original";
     this.#speaks = speaks;
     this.#preview = preview;
     this.el.append(this.#ask);
@@ -51,7 +58,7 @@ export class AppFrame extends Framed {
 
   protected needs(): Need[] {
     const { needs, file } = this.#speaks;
-    return file && typeof file.from !== "string" ? [...needs, { file: file.from }] : needs;
+    return file?.at ? [...needs, { file: file.at }] : needs;
   }
 
   protected words(): string {
@@ -70,10 +77,11 @@ export class AppFrame extends Framed {
     return this.#isReady;
   }
 
-  protected override fails() {
+  protected override fails(...how: Parameters<Framed["fails"]>) {
     this.#isReady = false;
+    this.#knowsCards = false;
     this.#settle?.(false);
-    super.fails();
+    super.fails(...how);
   }
 
   changed() {
@@ -125,23 +133,25 @@ export class AppFrame extends Framed {
 
   #notified(method: string, params: unknown) {
     if (method === "ui/notifications/size-changed") this.#sized(params);
-    if (method === DRAWN) this.drawn();
+    if (method === DRAWN && this.#knowsCards) this.drawn();
     if (method === "ui/notifications/initialized" && !this.#isReady) {
       this.#isReady = true;
       const { input, result } = this.#speaks.given;
       this.post({ method: "ui/notifications/tool-input", params: { arguments: input ?? {} } });
       this.post({ method: "ui/notifications/tool-result", params: result ?? { content: [] } });
+      if (!this.#knowsCards) this.drawn();
     }
   }
 
   async #request(method: string, params: unknown): Promise<Reply> {
     const failed = { result: { isError: true } };
     const { file } = this.#speaks;
-    if (file && method === "resources/read" && file.uri === (params as { uri?: unknown } | undefined)?.uri) return this.#read(file);
+    if (file && method === "resources/read" && file.uri === (params as { uri?: unknown } | undefined)?.uri) return this.#counted(() => this.#read(file));
     if (this.#speaks.isOurs && method !== "ui/initialize" && method !== "ping") return notSupported(method);
     switch (method) {
       case "ui/initialize":
         this.hasAnswered = true;
+        this.#knowsCards = saysItKnowsCards(params);
         return {
           result: {
             protocolVersion: PROTOCOL,
@@ -189,17 +199,34 @@ export class AppFrame extends Framed {
     }
   }
 
-  async #read({ uri, mime, from }: NonNullable<Speaks["file"]>): Promise<Reply> {
-    const blob = typeof from === "string" ? Uint8Array.from(atob(from), (char) => char.charCodeAt(0)).buffer : await (await read(from.at))?.arrayBuffer();
-    if (!blob) {
-      this.fails();
+  async #read({ uri, mime, data, at }: Shown): Promise<Reply> {
+    const body = at && (await read(at.at));
+    if (at && !body) {
+      if (this.isAwaited) this.fails();
       return { error: "That file isn't here." };
     }
-    return { result: { contents: [{ uri, mimeType: mime, blob }] }, moves: [blob] };
+    const answers = (its: { text: string } | { blob: string | ArrayBuffer }, moves: Transferable[] = []): Reply => ({
+      result: { contents: [{ uri, mimeType: mime, ...its }] },
+      moves,
+    });
+    if (isWords(data)) return answers({ text: body ? await body.text() : "text" in data ? data.text : "" });
+    const inline = "base64" in data ? data.base64 : "";
+    if (!this.#knowsCards) return answers({ blob: body ? ((await asDataUrl(body)) ?? "").replace(/^[^,]*,/, "") : inline });
+    const blob = body ? await body.arrayBuffer() : Uint8Array.from(atob(inline), (char) => char.charCodeAt(0)).buffer;
+    return answers({ blob }, [blob]);
+  }
+
+  async #counted(does: () => Promise<Reply>): Promise<Reply> {
+    if (this.#calls >= MOST_CALLS) return { error: "Too many calls at once." };
+    this.#calls++;
+    try {
+      return await does();
+    } finally {
+      this.#calls--;
+    }
   }
 
   async #forward(method: AppMethod, params: unknown): Promise<Reply> {
-    if (this.#calls >= MOST_CALLS) return { error: "Too many calls at once." };
     let size: number;
     try {
       size = JSON.stringify(params ?? null).length;
@@ -207,12 +234,7 @@ export class AppFrame extends Framed {
       return { error: "That isn't JSON." };
     }
     if (size > MOST_BYTES) return { error: "That's too large to send." };
-    this.#calls++;
-    try {
-      return await this.#around.callApp(this.its.ref, method, params ?? null);
-    } finally {
-      this.#calls--;
-    }
+    return this.#counted(() => this.#around.callApp(this.its.ref, method, params ?? null));
   }
 
   #clicked(): boolean {
@@ -255,16 +277,22 @@ function messageText(params: unknown): string {
     .slice(0, 10_000);
 }
 
+function saysItKnowsCards(params: unknown): boolean {
+  const { appCapabilities } = (params ?? {}) as { appCapabilities?: { experimental?: Record<string, unknown> } };
+  return !!appCapabilities?.experimental?.[CARD];
+}
+
 type App = Extract<Block, { type: "app" }>;
 
 function speaksFor(block: App, { frames, ref }: Its): Speaks {
+  const drawn = block.card?.drawn;
   const [page, given] = [fileOf(block.html), block.given ? fileOf(block.given) : null];
   const speaks: Speaks = {
-    title: `App from ${block.server}`,
+    title: block.card?.name ?? `App from ${block.server}`,
     address: frames.around.frameUrl(ref),
     isOurs: false,
     needs: [],
-    file: null,
+    file: drawn ? { uri: drawn.uri, mime: drawn.mime, data: drawn.data, at: fileOf(drawn.data, drawn.mark) } : null,
     given: { input: block.input, result: block.result },
   };
   const takes = async (body: Blob) => {
@@ -279,6 +307,10 @@ function speaksFor(block: App, { frames, ref }: Its): Speaks {
 }
 
 export const app: Component<App> = {
+  has: ({ card }) => (card?.preview ? "line" : undefined),
   opensAnywhere: true,
-  draws: (block, its) => its.frames.show(new AppFrame(its, speaksFor(block, its))),
+  draws(block, its) {
+    const of = previewIn(block);
+    return its.frames.show(new AppFrame(its, speaksFor(block, its), of && { of, isTheFile: false, opens: "Interact", icon: "interact" }));
+  },
 };

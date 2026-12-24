@@ -433,6 +433,7 @@ async function turn(run, words, handover) {
         await server(run, 'blender', 'execute_blender_code', { code });
       }
       await server(run, 'blender', 'blender_look', {});
+      await server(run, 'blender', 'blender_show', {});
       await say('The rocket stands. Turn it around, or click a part to talk about it.');
       return end();
     }

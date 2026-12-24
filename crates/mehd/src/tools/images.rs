@@ -3,21 +3,12 @@ use crate::{
     problem::{self, Problem},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use image::ImageFormat;
-use meh_cards::{check, is_one};
+use meh_cards::{check, is_one, picture_type, said::LARGEST_FILE};
 use meh_proto::{
     content::{Block, Data, Looks, MODEL},
     id::ThreadId,
 };
 use serde::Deserialize;
-
-const MOST_BYTES: u64 = 20 * 1024 * 1024;
-const SHOWN: [ImageFormat; 4] = [
-    ImageFormat::Png,
-    ImageFormat::Jpeg,
-    ImageFormat::WebP,
-    ImageFormat::Gif,
-];
 
 #[derive(Deserialize)]
 pub struct Show {
@@ -30,7 +21,9 @@ pub async fn shown(desk: &Desk, thread: ThreadId, show: &Show) -> problem::Resul
     }
     let mut all = vec![];
     for file in &show.files {
-        all.push(block_of(desk.read_file(thread, file, MOST_BYTES).await?)?);
+        all.push(block_of(
+            desk.read_file(thread, file, LARGEST_FILE as u64).await?,
+        )?);
     }
     Ok(all)
 }
@@ -49,15 +42,14 @@ fn model_in(Contents { name, bytes }: Contents) -> problem::Result<Block> {
         mime: MODEL.to_owned(),
         data: Data::Base64(STANDARD.encode(bytes)),
         looks: Looks::default(),
+        card: None,
     })
 }
 
 fn image_in(Contents { name, bytes }: Contents) -> problem::Result<Block> {
-    let format = image::guess_format(&bytes).ok();
-    let format = format.filter(|format| SHOWN.contains(format));
     let not_one = || Problem::usage(format!("{name} isn't a PNG, JPEG, WebP, GIF or .glb"));
     Ok(Block::Image {
-        mime: format.ok_or_else(not_one)?.to_mime_type().to_owned(),
+        mime: picture_type(&bytes).ok_or_else(not_one)?.to_owned(),
         data: Data::Base64(STANDARD.encode(bytes)),
         name: Some(name.clone()),
         looks: Looks::default(),

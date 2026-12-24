@@ -1721,9 +1721,20 @@ impl<V: View> Conversation<V> {
         frames::block(self.lock().events(), at.seq, at.index).cloned()
     }
 
-    pub fn bytes(&self, at: BlockRef) -> Option<(Block, Asked<Vec<u8>>)> {
-        let (block, link, thread) = (self.block(at)?, self.link()?, self.thread()?);
-        let asked = blocks::bytes(block.clone(), &self.copies, &link, thread);
+    pub fn copies_block(&self, at: BlockRef) -> Option<(Block, Asked<Vec<u8>>)> {
+        let block = self.block(at)?;
+        let asked = self.bytes(blocks::copied(&block))?;
         Some((block, asked))
+    }
+
+    pub fn saves_block(&self, at: BlockRef) -> Option<(String, Asked<Vec<u8>>)> {
+        let block = self.block(at)?;
+        let asked = self.bytes(blocks::saved(&block)?)?;
+        Some((frames::file_name(&block), asked))
+    }
+
+    fn bytes(&self, whole: blocks::Whole) -> Option<Asked<Vec<u8>>> {
+        let (link, thread) = (self.link()?, self.thread()?);
+        Some(blocks::bytes(whole, &self.copies, &link, thread))
     }
 }

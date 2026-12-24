@@ -1591,6 +1591,7 @@ pub mod tests {
             mime: "application/x-log".into(),
             data,
             looks: Looks::default(),
+            card: None,
         };
         let sent = vec![log(Data::Text("a line\n".repeat(4000)))];
         let shown = EventKind::Shown {
@@ -1602,6 +1603,41 @@ pub mod tests {
             unreachable!()
         };
         assert!(serde_json::to_string(&content).unwrap().len() < 300);
+        store.whole(thread, &mut content).unwrap();
+        assert_eq!(content, sent);
+    }
+
+    #[test]
+    fn every_file_of_a_card_is_kept_apart_and_comes_back() {
+        let mut store = Store::in_memory().unwrap();
+        let (thread, _) = with_thread(&mut store);
+        let file = |text: &str| meh_proto::content::File {
+            mime: "text/csv".into(),
+            data: Data::Text(text.repeat(9000)),
+            looks: Looks::default(),
+        };
+        let meh_proto::content::File { mime, data, looks } = file("a,b\n");
+        let card = meh_proto::content::Card {
+            name: "Rows".into(),
+            preview: Some(file("c,d\n")),
+            drawn: None,
+            original: Some(file("e,f\n")),
+        };
+        let sent = vec![Block::Resource {
+            uri: "a://b".into(),
+            mime,
+            data,
+            looks,
+            card: Some(card.into()),
+        }];
+        let shown = EventKind::Shown {
+            content: sent.clone(),
+            by: "rows".into(),
+        };
+        let (event, _) = store.append(thread, 2, shown).unwrap();
+        let mut content = event.kind.content().to_vec();
+        assert_eq!(crate::lifted::blobs(&content).len(), 3);
+        assert!(serde_json::to_string(&content).unwrap().len() < 900);
         store.whole(thread, &mut content).unwrap();
         assert_eq!(content, sent);
     }

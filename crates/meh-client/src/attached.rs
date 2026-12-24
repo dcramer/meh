@@ -93,6 +93,7 @@ pub fn block(name: &str, bytes: Vec<u8>) -> Block {
         mime: mime.into(),
         data,
         looks: Looks::default(),
+        card: None,
     }
 }
 

@@ -5,7 +5,7 @@ use crate::{
 use base64::{Engine as _, prelude::BASE64_STANDARD_NO_PAD};
 use meh_proto::{
     cards::Kind,
-    content::{Block, Data},
+    content::{Block, Data, Looks},
     id::ThreadId,
 };
 
@@ -17,15 +17,38 @@ pub fn decode(text: &str) -> Option<Vec<u8>> {
     BASE64_STANDARD_NO_PAD.decode(text).ok()
 }
 
-fn data(block: Block) -> Data {
-    match block {
-        Block::Image { data, .. } | Block::Audio { data, .. } | Block::Resource { data, .. } => {
-            data
+pub struct Whole {
+    data: Data,
+    mark: Option<Mark>,
+}
+
+impl Whole {
+    fn of((_, data, looks): (&str, &Data, &Looks)) -> Self {
+        Self {
+            data: data.clone(),
+            mark: looks.mark.as_deref().and_then(Mark::read),
         }
-        Block::App { html, .. } => html,
-        Block::Text { text } => Data::Text(text),
+    }
+}
+
+pub fn copied(block: &Block) -> Whole {
+    let data = match block {
+        Block::Image { data, looks, .. }
+        | Block::Audio { data, looks, .. }
+        | Block::Resource { data, looks, .. } => return Whole::of(("", data, looks)),
+        Block::App { html, .. } => html.clone(),
+        Block::Text { text } => Data::Text(text.clone()),
         Block::Structured { value } => Data::Text(format!("{value:#}")),
-        Block::ResourceLink { uri, .. } => Data::Text(uri),
+        Block::ResourceLink { uri, .. } => Data::Text(uri.clone()),
+    };
+    Whole { data, mark: None }
+}
+
+pub fn saved(block: &Block) -> Option<Whole> {
+    match (block.saved(), block) {
+        (Some(file), _) => Some(Whole::of(file)),
+        (None, Block::App { .. } | Block::ResourceLink { .. }) => None,
+        (None, _) => Some(copied(block)),
     }
 }
 
@@ -53,11 +76,9 @@ pub fn clip(block: &Block, bytes: Vec<u8>) -> Clip {
     }
 }
 
-pub fn bytes(block: Block, copies: &Copies, link: &Link, thread: ThreadId) -> Asked<Vec<u8>> {
-    let mark = block
-        .media()
-        .and_then(|(_, _, looks)| Mark::read(looks.mark.as_deref()?));
-    let blob = match data(block) {
+pub fn bytes(whole: Whole, copies: &Copies, link: &Link, thread: ThreadId) -> Asked<Vec<u8>> {
+    let Whole { data, mark } = whole;
+    let blob = match data {
         Data::Text(text) => return link.run(async { Ok(text.into_bytes()) }),
         Data::Base64(text) => {
             return link.run(async move { Ok(decode(&text).unwrap_or_default()) });

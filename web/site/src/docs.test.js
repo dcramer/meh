@@ -172,9 +172,10 @@ test("built HTML turns into clean Markdown for agents, without losing drawings o
   const isCode = (_, at) => at % 2 === 1;
   const code = (of) => of.split(/^(```[\s\S]*?^```)$/m).filter(isCode);
   assert.deepEqual(code(text), code(body));
-  const words = text.split(/^```[\s\S]*?^```$/m).join("");
+  const outside = (of) => of.split(/^```[\s\S]*?^```$/m).join("");
+  const words = outside(text);
   assert.doesNotMatch(words, /^<|^import |\]\(\//m);
-  const said = [...body.matchAll(/ (?:text|say|caption)(?:: |=)"([^"<]+)"/g)].map(([, words_]) => words_);
+  const said = [...outside(body).matchAll(/ (?:text|say|caption)(?:: |=)"([^"<]+)"/g)].map(([, words_]) => words_);
   assert.ok(said.length > 30, `only found ${said}`);
   assert.deepEqual(said.filter((it) => !words.includes(it)), []);
   assert.ok(existsSync(new URL("../dist/llms.txt", import.meta.url)));

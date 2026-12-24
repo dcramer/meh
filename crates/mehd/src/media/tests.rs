@@ -1,7 +1,7 @@
 use super::*;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use image::ImageFormat;
-use meh_proto::content::{Looks, MODEL};
+use meh_proto::content::{Card, Drawn, File, Looks, MODEL};
 use meh_testing::media::{Builds, file, noise, picture};
 use serde_json::json;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -22,7 +22,7 @@ async fn a_message_says_how_its_pictures_look() {
     let mut content = sent.clone();
     let media = Media::new(Previews::in_memory());
     media.describe(&mut content).await;
-    let looks = |at: usize| content[at].media().unwrap().2.clone();
+    let looks = |at: usize| content[at].shown().unwrap().2.clone();
     let size = |width, height| Some(Size { width, height });
     let (its, tiny) = (looks(1), looks(2));
     assert_eq!((its.size, tiny.size), (size(300, 200), size(30, 20)));
@@ -34,8 +34,8 @@ async fn a_message_says_how_its_pictures_look() {
         "it's there whole"
     );
     for (now, before) in content.iter_mut().zip(&sent) {
-        if let Some((_, _, looks)) = now.media_mut() {
-            *looks = Looks::default();
+        for part in now.media_mut() {
+            *part.looks = Looks::default();
         }
         assert_eq!(now, before);
     }
@@ -107,6 +107,7 @@ fn resource(mime: &str, bytes: &[u8]) -> Block {
         mime: mime.into(),
         data: Data::Base64(STANDARD.encode(bytes)),
         looks: Looks::default(),
+        card: None,
     }
 }
 
@@ -121,7 +122,7 @@ async fn a_model_has_a_still_as_a_picture_has_and_a_file_only_its_mark() {
     ];
     let media = Media::new(Previews::in_memory());
     media.describe(&mut content).await;
-    let [its, words] = content.each_ref().map(|block| block.media().unwrap().2);
+    let [its, words] = content.each_ref().map(|block| block.shown().unwrap().2);
     assert_eq!(its.mark, Some(sum_of(&model)));
     assert!(its.thumbhash.is_some() && its.size.is_none());
     assert_eq!(words.mark, Some(sum_of(text.as_bytes())));
@@ -147,10 +148,67 @@ async fn a_model_has_a_still_as_a_picture_has_and_a_file_only_its_mark() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn only_what_a_card_shows_first_has_a_blur() {
+    let picture = file(&noise(300, 200), ImageFormat::Png);
+    let model = a_model(&picture);
+    let its = |mime: &str, bytes: &[u8]| File {
+        mime: mime.into(),
+        data: Data::Base64(STANDARD.encode(bytes)),
+        looks: Looks::default(),
+    };
+    let card = Card {
+        name: "fox.blend".into(),
+        preview: Some(its("image/png", &picture)),
+        drawn: Some(Drawn {
+            uri: "a://b".into(),
+            file: its(MODEL, &model),
+        }),
+        original: Some(its("image/png", &picture)),
+    };
+    let app = |preview: Option<File>| Block::App {
+        server: "blender".into(),
+        leads: None,
+        uri: "ui://a".into(),
+        html: Data::Text(String::new()),
+        domains: vec![],
+        hosts: None,
+        input: json!({}),
+        result: json!({}),
+        given: None,
+        card: Some(Box::new(Card {
+            preview,
+            ..card.clone()
+        })),
+    };
+    let mut model = resource(MODEL, &model);
+    if let Block::Resource { card: its, .. } = &mut model {
+        *its = Some(Box::new(Card {
+            drawn: None,
+            ..card.clone()
+        }));
+    }
+    let mut content = [app(card.preview.clone()), app(None), model];
+    let media = Media::new(Previews::in_memory());
+    media.describe(&mut content).await;
+    let blurs = content.each_mut().map(|block| {
+        let all = block.media_mut().into_iter();
+        all.map(|part| {
+            assert!(part.looks.mark.is_some());
+            part.looks.thumbhash.is_some()
+        })
+        .collect::<Vec<_>>()
+    });
+    let [with_preview, without, model] = &blurs;
+    assert_eq!(with_preview, &[true, false, false]);
+    assert_eq!(without, &[false, false]);
+    assert_eq!(model, &[false, true, false]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_new_message_never_waits_for_a_lighter_copy() {
     let media = Media::new(Previews::in_memory());
     let _busy = media.lightens.turn(For::WhoAsked).await;
     let mut content = [attached(&file(&noise(300, 200), ImageFormat::Png))];
     media.describe(&mut content).await;
-    assert!(content[0].media().unwrap().2.thumbhash.is_some());
+    assert!(content[0].shown().unwrap().2.thumbhash.is_some());
 }

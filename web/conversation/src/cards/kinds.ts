@@ -24,7 +24,7 @@ export function kindOfFile(mime: string, uri: string, isWords: boolean): Kind {
   return kindBy(({ endings }) => (endings as string[]).includes(ending)) ?? "code";
 }
 
-const isWords = (data: Data) => "text" in data || ("blob" in data && !!data.blob.text);
+export const isWords = (data: Data) => "text" in data || ("blob" in data && !!data.blob.text);
 
 export const kindOf = (block: Block): Kind => (block.type === "resource" ? kindOfFile(block.mime, block.uri, isWords(block.data)) : OF_A_BLOCK[block.type]);
 

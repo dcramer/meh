@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { createServer, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -36,6 +36,11 @@ const pretendBlender = (...args) => {
     look: ({ side = "around" }) =>
       side === "camera" ? { error: "the scene has no camera" } : { picture: `a picture from ${side}`, ...(side === "person" && { place: PLACE }) },
     fresh: () => ({ note: "it changed on disk" }),
+    show: ({ to }) => {
+      writeFileSync(join(to, "model.glb"), "a model");
+      writeFileSync(join(to, "copy.blend"), existsSync("long") ? "a longer copy" : "a copy");
+      return {};
+    },
     close: () => (about.unsaved ? { error: "it has changes" } : {}),
   };
   const watches = {
@@ -123,8 +128,8 @@ const tests = () => {
     const connected = new Promise((done) => listening.once("connection", done));
     server = spawn(process.execPath, command, { cwd: work, env: environment, stdio: ["pipe", "pipe", "inherit"] });
     createInterface({ input: server.stdout }).on("line", (line) => {
-      const { id, result } = JSON.parse(line);
-      answers.get(id)(result);
+      const { id, result, error } = JSON.parse(line);
+      answers.get(id)(result ?? error);
     });
     screen = await connected;
     listening.close();
@@ -207,6 +212,38 @@ const tests = () => {
     assert.ok((await call("blender_close")).isError);
     assert.deepEqual(await call("blender_close", { drop: true }), { said: ["It's closed."], isError: false });
     await until(() => !onScreen());
+  });
+
+  test("a model is shown with its file, and without one that's too large", async () => {
+    await call("blender_open", { file: "rocket.blend" });
+    assert.ok((await call("blender_show")).said[0].includes("image_show"), "an older meh");
+    const greets = (largestFile) => ask("initialize", { protocolVersion: "2025-06-18", capabilities: { extensions: { "tools.meh/card": { largestFile } } } });
+    assert.match((await greets(10)).instructions, /with blender_show\.$/);
+    assert.equal((await ask("tools/list", {})).tools.length, 11);
+    const shown = async () => {
+      const { content, _meta } = await ask("tools/call", { name: "blender_show", arguments: {} });
+      assert.equal(content[0].text, "Shown rocket.blend.");
+      return _meta["tools.meh/card"];
+    };
+    const reads = async (uri) => {
+      const { contents, message } = await ask("resources/read", { uri });
+      return contents ? [contents[0].mimeType, atob(contents[0].blob)] : message;
+    };
+    const [{ name, file, original }, beside] = await Promise.all([shown(), shown()]);
+    assert.equal(name, "rocket.blend");
+    assert.deepEqual(await reads(file), ["model/gltf-binary", "a model"]);
+    assert.deepEqual(await reads(original), ["application/x-blender", "a copy"]);
+    assert.deepEqual(await reads(beside.original), ["application/x-blender", "a copy"]);
+    assert.match(await reads(file), /Show it again/);
+    assert.deepEqual(readdirSync(join(folder, "data/tmp")), []);
+    writeFileSync(join(work, "long"), "");
+    const next = await shown();
+    assert.equal(next.original, undefined);
+    assert.deepEqual(await reads(next.file), ["model/gltf-binary", "a model"]);
+    await greets(6);
+    const tooLarge = await call("blender_show");
+    assert.ok(tooLarge.isError && tooLarge.said[0].includes("at most"));
+    assert.ok(!(await call("blender_close")).isError);
   });
 
   test("after a crash the file is opened again, and the agent hears so", async () => {

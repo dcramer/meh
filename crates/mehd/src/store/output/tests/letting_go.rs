@@ -242,6 +242,7 @@ fn what_someone_pasted_or_attached_stays_and_the_picture_they_sent_goes() {
         mime: "text/plain".into(),
         data,
         looks: Looks::default(),
+        card: None,
     };
     let content = vec![pasted(Data::Text(words.clone())), picture(&[4; 40_000])];
     let (said, _) = store.append(old.thread, 9, a_message(content)).unwrap();
@@ -284,6 +285,7 @@ fn an_app_that_shows(rows: &str) -> Vec<Block> {
         input: serde_json::json!({"sort": "name"}),
         result: serde_json::json!({"rows": rows}),
         given: None,
+        card: None,
     }]
 }
 

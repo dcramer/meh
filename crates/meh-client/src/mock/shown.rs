@@ -28,6 +28,7 @@ fn resource(name: &str, mime: &str, text: &str) -> Block {
         mime: mime.to_owned(),
         data: Data::Text(text.to_owned()),
         looks: Looks::default(),
+        card: None,
     }
 }
 

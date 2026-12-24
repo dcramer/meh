@@ -69,7 +69,7 @@ impl Kind {
         Self::of_file(mime, "", false)
     }
 
-    fn of_file(mime: &str, uri: &str, is_words: bool) -> Self {
+    pub fn of_file(mime: &str, uri: &str, is_words: bool) -> Self {
         let mime = plain(mime);
         match by(|its| its.types.iter().any(|its| fits(&mime, its))) {
             None if !is_words => Self::File,

@@ -1,5 +1,6 @@
 use super::overview::SLOW;
 use meh_client::{
+    blocks,
     board::Board,
     conversation::{Came, Conversation, View},
     said::BlockRef,
@@ -80,8 +81,7 @@ impl<V: View> Large<V> {
 
 fn saves(block: &Block) -> bool {
     let has_its_own = Kind::of(block) == Kind::Picture;
-    let has_bytes = !matches!(block, Block::ResourceLink { .. });
-    has_bytes && !has_its_own
+    !has_its_own && blocks::saved(block).is_some()
 }
 
 impl Opens {

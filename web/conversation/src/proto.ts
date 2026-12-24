@@ -21,9 +21,9 @@ export type Block =
   | { "type": "image", mime: string, data: Data, name?: string, size?: Size, thumbhash?: string, mark?: string }
   | { "type": "audio", mime: string, data: Data, size?: Size, thumbhash?: string, mark?: string }
   | { "type": "resource_link", uri: string, name: string, mime?: string, bytes?: number }
-  | { "type": "resource", uri: string, mime: string, data: Data, size?: Size, thumbhash?: string, mark?: string }
+  | { "type": "resource", uri: string, mime: string, data: Data, card?: Card, size?: Size, thumbhash?: string, mark?: string }
   | { "type": "structured", value: unknown }
-  | { "type": "app", server: string, leads?: string, uri: string, html: Data, domains: Array<string>, hosts?: Hosts, input: unknown, result: unknown, given?: Data };
+  | { "type": "app", server: string, leads?: string, uri: string, html: Data, domains: Array<string>, hosts?: Hosts, input: unknown, result: unknown, given?: Data, card?: Card };
 
 export type BlockRef = { seq: number, index: number };
 
@@ -76,6 +76,8 @@ export type Call =
   | { "call": "entered" }
   | { "call": "app", id: number, block: BlockRef, method: "tools/call" | "resources/read" | "ui/message" | "ui/update-model-context", params: unknown };
 
+export type Card = { name: string, preview?: File, drawn?: Drawn, original?: File };
+
 export type CheckedOut = { at: number, commit: string, branch?: string, repository?: string };
 
 export type Checks = "none" | "pending" | "passing" | "failing";
@@ -90,6 +92,8 @@ export type Comes =
 export type CutOff = "meh" | "agent" | "unknown";
 
 export type Data = { "text": string } | { "base64": string } | { "blob": { id: Id, bytes: number, text?: boolean } };
+
+export type Drawn = { uri: string, mime: string, data: Data, size?: Size, thumbhash?: string, mark?: string };
 
 export type Ended = "done" | "taken" | "refused";
 
@@ -149,6 +153,8 @@ export type EventKind =
   | { "kind": "restored" }
   | { "kind": "skipped" } & Skipped
   | { "kind": "unknown" };
+
+export type File = { mime: string, data: Data, size?: Size, thumbhash?: string, mark?: string };
 
 export type FileChange = { path: string, added: number, removed: number };
 

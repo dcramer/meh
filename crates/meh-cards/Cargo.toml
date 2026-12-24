@@ -21,3 +21,4 @@ thumbhash.workspace = true
 
 [dev-dependencies]
 meh-testing.workspace = true
+proptest = { version = "1.12", default-features = false, features = ["std"] }

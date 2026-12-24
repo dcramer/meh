@@ -357,6 +357,7 @@ async fn an_agent_gets_the_path_of_an_attached_pdf() {
         mime: "application/pdf".into(),
         data: Data::Base64("JVBERv8=".into()),
         looks: Looks::default(),
+        card: None,
     };
     let start = StartThread {
         content: vec![pdf.clone(), Block::text("Read this")],
@@ -435,7 +436,7 @@ async fn a_picture_in_the_first_message_has_a_blur_and_a_preview() {
     settled(worker).await;
     let events = worker.after(thread, 0, 1000).unwrap();
     let picture = events.iter().find_map(|event| {
-        let mut pictures = event.kind.content().iter().filter_map(Block::media);
+        let mut pictures = event.kind.content().iter().filter_map(Block::shown);
         pictures.next()
     });
     let Some((_, Data::Blob { id: blob, .. }, looks)) = picture else {

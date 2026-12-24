@@ -12,7 +12,7 @@ use meh_link::{
 };
 use meh_proto::{
     cards::Kind,
-    content::{Block, Data, Size},
+    content::{Block, Data, Medium, Size},
     event::EventKind,
     id::{BlobId, ThreadId},
 };
@@ -109,36 +109,42 @@ impl Media {
     pub async fn describe(self: &Arc<Self>, content: &mut [Block]) {
         let until = Instant::now() + A_MESSAGE_WAITS;
         for block in content {
-            let Some((mime, data, looks)) = block.media_mut() else {
-                continue;
-            };
-            if !is_big(data) {
-                if looks.size.is_none() && Kind::of_type(mime) == Kind::Picture {
-                    looks.size = decoded(data).and_then(|bytes| Size::of_image(&bytes));
-                }
-                continue;
+            for part in block.media_mut() {
+                self.describe_one(part, until).await;
             }
-            let (mime, is_picture) = (mime.to_owned(), Kind::of_type(mime) == Kind::Picture);
-            let whole = Arc::new(replace(data, Data::Text(String::new())));
-            let its = whole.clone();
-            let read = meh_telemetry::blocking(move || {
-                decoded(&its).map(|bytes| facts(is_picture, bytes))
-            })
-            .await;
-            *data = Arc::unwrap_or_clone(whole);
-            let Ok(Some(Facts { bytes, size, mark })) = read else {
-                continue;
-            };
-            looks.size = size;
-            looks.mark = Some(mark.clone());
-            let has_blur = looks.thumbhash.is_some() || !Kind::of_type(&mime).has_preview();
-            if has_blur || Instant::now() >= until {
-                continue;
+        }
+    }
+
+    async fn describe_one(self: &Arc<Self>, part: Medium<'_>, until: Instant) {
+        let Medium {
+            mime, data, looks, ..
+        } = part;
+        if !is_big(data) {
+            if looks.size.is_none() && Kind::of_type(mime) == Kind::Picture {
+                looks.size = decoded(data).and_then(|bytes| Size::of_image(&bytes));
             }
-            let made = self.clone().made(mime, bytes, mark);
-            if let Ok(Ok(kept)) = timeout_at(until, tokio::spawn(made)).await {
-                looks.thumbhash = kept.blur;
-            }
+            return;
+        }
+        let is_picture = Kind::of_type(mime) == Kind::Picture;
+        let whole = Arc::new(replace(data, Data::Text(String::new())));
+        let its = whole.clone();
+        let read =
+            meh_telemetry::blocking(move || decoded(&its).map(|bytes| facts(is_picture, bytes)))
+                .await;
+        *data = Arc::unwrap_or_clone(whole);
+        let Ok(Some(Facts { bytes, size, mark })) = read else {
+            return;
+        };
+        looks.size = size;
+        looks.mark = Some(mark.clone());
+        let needs_blur =
+            part.is_shown && looks.thumbhash.is_none() && Kind::of_type(mime).has_preview();
+        if !needs_blur || Instant::now() >= until {
+            return;
+        }
+        let made = self.clone().made(mime.to_owned(), bytes, mark);
+        if let Ok(Ok(kept)) = timeout_at(until, tokio::spawn(made)).await {
+            looks.thumbhash = kept.blur;
         }
     }
 
@@ -262,7 +268,7 @@ impl Media {
 
     pub fn were_saved(&self, thread: ThreadId, kind: &EventKind) {
         for block in kind.content() {
-            let Some((_, Data::Blob { id, .. }, looks)) = block.media() else {
+            let Some((_, Data::Blob { id, .. }, looks)) = block.shown() else {
                 continue;
             };
             let Some(mark) = &looks.mark else {

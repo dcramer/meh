@@ -15,6 +15,7 @@ use crate::{
     search_path,
     store::SavedToolCall,
 };
+use card::{NotShown, Shows};
 use checks::Checks;
 use meh_link::{
     answer::Failure,
@@ -24,7 +25,7 @@ use meh_link::{
     shared::McpServer,
 };
 use meh_proto::{
-    content::{Block, Data, frame::Hosts},
+    content::{Block, frame::Hosts},
     event::EventKind,
     id::{DeviceId, ThreadId},
 };
@@ -50,6 +51,7 @@ mod agents_side;
 mod as_objects;
 mod before;
 mod beside;
+mod card;
 mod checks;
 mod instructions;
 pub mod names;
@@ -831,42 +833,43 @@ impl Proxy {
             .dispatch(&server, desk, thread, call.at, &tool, params.clone())
             .await;
         let mut result = as_objects::result(result?, &tool);
-        let page = page_of(&tool).filter(|_| result["isError"] != true);
-        let mut saved_with_show = false;
-        if let Some(uri) = page {
-            let app = ShownApp {
-                call,
-                server: &server,
-                uri,
-            };
-            match show(desk, thread, app, &params, &mut result).await {
-                Ok(saved) => saved_with_show = saved,
-                Err(error) => {
-                    if let Some(mark) = call.mark {
-                        mark(&mut result);
-                    }
-                    let error = seen::on_one_line(&error);
-                    let text = format!("Couldn't show {}'s app: {error}", call.at.name);
-                    let _ = desk.worker().record(thread, EventKind::note(text)).await;
-                }
-            }
-        } else if let Some(mark) = call.mark {
+        let worked = result["isError"] != true;
+        let shows = Shows::of(&tool, &result).filter(|_| worked);
+        let whole = shows.is_some().then(|| result.clone());
+        card::is_for_the_agent(&mut result, shows.is_some());
+        if let Some(mark) = call.mark {
             mark(&mut result);
         }
-        if !saved_with_show
-            && result["isError"] != true
-            && let Some(id) = call.id
-        {
-            let _ = desk
-                .worker()
-                .save_tool_call(
-                    thread,
-                    SavedToolCall {
-                        id: id.to_owned(),
-                        answer: result.clone(),
-                    },
-                )
-                .await;
+        if worked {
+            saves_answer(desk, thread, call.id, &result).await;
+        }
+        let (Some(shows), Some(whole)) = (shows, whole) else {
+            return Ok(result);
+        };
+        let from = card::From {
+            desk,
+            thread,
+            at: call.at,
+            server: &server,
+        };
+        match from.shown(shows, &params, whole).await {
+            Ok((shown, note)) => {
+                if let Some(note) = &note {
+                    card::tells(&mut result, note);
+                }
+                let saved = call.id.filter(|_| note.is_some()).map(|id| SavedToolCall {
+                    id: id.to_owned(),
+                    answer: result.clone(),
+                });
+                if let Err(error) = desk.worker().record_tool(thread, shown, saved).await {
+                    couldnt_show(desk, thread, call.at, &error.to_string()).await;
+                }
+            }
+            Err(NotShown::Page(error)) => couldnt_show(desk, thread, call.at, &error).await,
+            Err(NotShown::Card(why)) => {
+                card::tells(&mut result, &format!("Its card wasn't shown: {why}."));
+                saves_answer(desk, thread, call.id, &result).await;
+            }
         }
         Ok(result)
     }
@@ -979,59 +982,24 @@ struct ToolCall<'a> {
     mark: Option<&'a (dyn Fn(&mut Value) + Sync)>,
 }
 
-struct ShownApp<'a> {
-    call: ToolCall<'a>,
-    server: &'a Server,
-    uri: &'a str,
+async fn saves_answer(desk: &Desk, thread: ThreadId, id: Option<&str>, answer: &Value) {
+    let Some(id) = id else {
+        return;
+    };
+    let call = SavedToolCall {
+        id: id.to_owned(),
+        answer: answer.clone(),
+    };
+    let _ = desk.worker().save_tool_call(thread, call).await;
 }
 
-async fn show(
-    desk: &Desk,
-    thread: ThreadId,
-    app: ShownApp<'_>,
-    params: &Value,
-    result: &mut Value,
-) -> Result<bool, String> {
-    let ShownApp { call, server, uri } = app;
-    let at = call.at;
-    let Page { html, hosts } = server.page(desk, thread, at, uri).await?;
-    let (uri, input, raw_result) = (uri.to_owned(), params["arguments"].clone(), result.clone());
-    let app = Block::App {
-        server: at.name.clone(),
-        leads: at.leads.clone(),
-        uri,
-        html: Data::Text(html),
-        domains: hosts.all(),
-        hosts: Some(hosts),
-        input,
-        result: raw_result,
-        given: None,
-    };
-    let shown = EventKind::Shown {
-        content: vec![app],
-        by: at.name.clone(),
-    };
-    if result["content"]
-        .as_array()
-        .is_some_and(|all| !all.is_empty())
-        && let Some(all) = result.as_object_mut()
-    {
-        all.remove("structuredContent");
-        all.remove("_meta");
-    }
-    if let Some(mark) = call.mark {
-        mark(result);
-    }
-    let tool_call = call.id.map(|id| SavedToolCall {
-        id: id.to_owned(),
-        answer: result.clone(),
-    });
-    let saved = tool_call.is_some();
-    desk.worker()
-        .record_tool(thread, shown, tool_call)
-        .await
-        .map_err(|error| error.to_string())?;
-    Ok(saved)
+async fn couldnt_show(desk: &Desk, thread: ThreadId, at: &At, why: &str) {
+    let text = format!(
+        "Couldn't show {}'s app: {}",
+        at.name,
+        seen::on_one_line(why)
+    );
+    let _ = desk.worker().record(thread, EventKind::note(text)).await;
 }
 
 fn unsupported(method: &str) -> Refusal {
@@ -1262,18 +1230,23 @@ impl Server {
         at: &At,
         uri: &str,
     ) -> Result<Page, String> {
-        let mut pages = self.pages.lock().await;
-        if let Some(page) = pages.get(uri) {
-            return Ok(page.clone());
+        let known = self.pages.lock().await.get(uri).cloned();
+        if let Some(page) = known {
+            return Ok(page);
         }
+        let page = read_page(&self.reads(desk, thread, at, uri).await?)?;
+        let mut pages = self.pages.lock().await;
+        pages.insert(uri.to_owned(), page.clone());
+        Ok(page)
+    }
+
+    async fn reads(&self, desk: &Desk, thread: ThreadId, at: &At, uri: &str) -> Answer {
         let asked = json!({"uri": uri});
         let asked = self
             .reach
             .request(desk, thread, at, "resources/read", asked);
         let answer = asked.await;
-        let page = read_page(&self.heard(desk, answer)?)?;
-        pages.insert(uri.to_owned(), page.clone());
-        Ok(page)
+        self.heard(desk, answer)
     }
 }
 

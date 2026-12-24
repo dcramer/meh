@@ -352,6 +352,7 @@ mod tests {
                 mime,
                 data,
                 looks: Looks::default(),
+                card: None,
             },
         )
     }

@@ -4,7 +4,7 @@ import type { Posted } from "../../src/bridge.ts";
 import type { Scene } from "../../dev/scenes.ts";
 import type { Block, Comes } from "../../src/proto.ts";
 import type { Tab } from "./chrome.ts";
-import { frame, hostForTests } from "./host.ts";
+import { HURRIES, frame, hostForTests } from "./host.ts";
 import { atRest } from "./rest.ts";
 
 const host = hostForTests();
@@ -114,10 +114,10 @@ test("a viewer that doesn't answer can be tried again", async () => {
     const { get, set } = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "src");
     Object.defineProperty(HTMLIFrameElement.prototype, "src", { get, set(from) { set.call(this, "about:blank") } });
   }`;
-  const { tab } = await host.open("models", { before: NOTES + breaks, height: 1200 });
+  const { tab } = await host.open("models", { before: NOTES + breaks + HURRIES, height: 1200 });
   await tab.run(`${atRest} ${PRESS}`);
   await tab.until("return document.querySelector('.media-line .link')");
-  assert.match(await line(tab), /Try again$/);
+  assert.equal(await line(tab), "No answer. Try again");
   assert.equal(await tab.run("return document.querySelectorAll('.viewed iframe').length"), 0);
   assert.equal((await said(tab, "leaveMedia")).length, 1, "it holds up nothing else");
 });

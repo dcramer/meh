@@ -156,6 +156,60 @@ pub struct Looks {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+pub struct File {
+    pub mime: String,
+    pub data: Data,
+    #[serde(flatten)]
+    pub looks: Looks,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+pub struct Drawn {
+    pub uri: String,
+    #[serde(flatten)]
+    pub file: File,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+pub struct Card {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub preview: Option<File>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub drawn: Option<Drawn>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub original: Option<File>,
+}
+
+pub struct Medium<'a> {
+    pub mime: &'a str,
+    pub data: &'a mut Data,
+    pub looks: &'a mut Looks,
+    pub is_shown: bool,
+}
+
+impl File {
+    fn parts(&self) -> (&str, &Data, &Looks) {
+        (&self.mime, &self.data, &self.looks)
+    }
+}
+
+impl Card {
+    fn files_mut(&mut self) -> impl Iterator<Item = &mut File> {
+        let drawn = self.drawn.as_mut().map(|drawn| &mut drawn.file);
+        [self.preview.as_mut(), drawn, self.original.as_mut()]
+            .into_iter()
+            .flatten()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Block {
     Text {
@@ -190,6 +244,9 @@ pub enum Block {
         data: Data,
         #[serde(flatten)]
         looks: Looks,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "typescript", ts(optional))]
+        card: Option<Box<Card>>,
     },
     Structured {
         #[cfg_attr(feature = "typescript", ts(type = "unknown"))]
@@ -212,6 +269,9 @@ pub enum Block {
         result: Value,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         given: Option<Box<Data>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "typescript", ts(optional))]
+        card: Option<Box<Card>>,
     },
 }
 
@@ -241,6 +301,9 @@ impl Block {
                 .trim_end_matches('/');
             decode(path.rsplit('/').next().unwrap_or(path))
         };
+        if let Some(card) = self.card() {
+            return card.name.clone();
+        }
         match self {
             Block::Image { name, .. } => name.clone().unwrap_or_else(|| "Image".into()),
             Block::Audio { .. } => "Audio".into(),
@@ -265,36 +328,85 @@ impl Block {
         }
     }
 
-    pub fn data_mut(&mut self) -> impl Iterator<Item = (&str, &mut Data)> {
-        let both = match self {
-            Self::Image { mime, data, .. }
-            | Self::Audio { mime, data, .. }
-            | Self::Resource { mime, data, .. } => [Some((mime.as_str(), data)), None],
-            Self::App { html, given, .. } => [
-                Some(("text/html", html)),
-                given
-                    .as_deref_mut()
-                    .map(|given| ("application/json", given)),
-            ],
-            Self::Text { .. } | Self::ResourceLink { .. } | Self::Structured { .. } => [None, None],
-        };
-        both.into_iter().flatten()
-    }
-
-    pub fn media_mut(&mut self) -> Option<(&str, &mut Data, &mut Looks)> {
+    pub fn card(&self) -> Option<&Card> {
         match self {
-            Self::Image {
-                mime, data, looks, ..
-            }
-            | Self::Audio { mime, data, looks }
-            | Self::Resource {
-                mime, data, looks, ..
-            } => Some((mime, data, looks)),
+            Self::Resource { card, .. } | Self::App { card, .. } => card.as_deref(),
             _ => None,
         }
     }
 
-    pub fn media(&self) -> Option<(&str, &Data, &Looks)> {
+    pub fn data_mut(&mut self) -> Vec<(&str, &mut Data)> {
+        let (own, card) = match self {
+            Self::Image { mime, data, .. } | Self::Audio { mime, data, .. } => {
+                (vec![(mime.as_str(), data)], None)
+            }
+            Self::Resource {
+                mime, data, card, ..
+            } => (vec![(mime.as_str(), data)], card.as_deref_mut()),
+            Self::App {
+                html, given, card, ..
+            } => {
+                let given = given.as_deref_mut();
+                let given = given.map(|given| ("application/json", given));
+                let own = [Some(("text/html", html)), given];
+                (own.into_iter().flatten().collect(), card.as_deref_mut())
+            }
+            Self::Text { .. } | Self::ResourceLink { .. } | Self::Structured { .. } => {
+                (vec![], None)
+            }
+        };
+        let its = card.into_iter().flat_map(Card::files_mut);
+        let its = its.map(|file| (file.mime.as_str(), &mut file.data));
+        own.into_iter().chain(its).collect()
+    }
+
+    pub fn media_mut(&mut self) -> Vec<Medium<'_>> {
+        let has_preview = self.card().is_some_and(|card| card.preview.is_some());
+        let (own, card) = match self {
+            Self::Image {
+                mime, data, looks, ..
+            }
+            | Self::Audio { mime, data, looks } => (Some((mime, data, looks)), None),
+            Self::Resource {
+                mime,
+                data,
+                looks,
+                card,
+                ..
+            } => (Some((mime, data, looks)), card.as_deref_mut()),
+            Self::App { card, .. } => (None, card.as_deref_mut()),
+            Self::Text { .. } | Self::ResourceLink { .. } | Self::Structured { .. } => (None, None),
+        };
+        let own = own.map(|(mime, data, looks)| Medium {
+            mime,
+            data,
+            looks,
+            is_shown: !has_preview,
+        });
+        let its = card.into_iter().flat_map(Card::files_mut);
+        let its = its.enumerate().map(|(at, file)| Medium {
+            mime: &file.mime,
+            data: &mut file.data,
+            looks: &mut file.looks,
+            is_shown: has_preview && at == 0,
+        });
+        own.into_iter().chain(its).collect()
+    }
+
+    pub fn shown(&self) -> Option<(&str, &Data, &Looks)> {
+        let preview = self.card().and_then(|card| card.preview.as_ref());
+        preview.map(File::parts).or_else(|| self.own())
+    }
+
+    pub fn saved(&self) -> Option<(&str, &Data, &Looks)> {
+        let card = self.card();
+        let original = card.and_then(|card| card.original.as_ref());
+        let drawn = card.and_then(|card| card.drawn.as_ref());
+        let given = original.or(drawn.map(|drawn| &drawn.file));
+        given.map(File::parts).or_else(|| self.own())
+    }
+
+    fn own(&self) -> Option<(&str, &Data, &Looks)> {
         match self {
             Self::Image {
                 mime, data, looks, ..
@@ -377,6 +489,7 @@ impl Block {
                     mime,
                     data,
                     looks: Looks::default(),
+                    card: None,
                 }
             }
             _ => return None,
@@ -477,6 +590,7 @@ mod tests {
             mime: "text/plain".into(),
             data: Data::Text(String::new()),
             looks: Looks::default(),
+            card: None,
         };
         assert_eq!(resource("file:///work/sales.csv").name(), "sales.csv");
         assert_eq!(
@@ -495,6 +609,7 @@ mod tests {
             input: serde_json::Value::Null,
             result: serde_json::Value::Null,
             given: None,
+            card: None,
         };
         assert_eq!(app.name(), "Task list");
     }

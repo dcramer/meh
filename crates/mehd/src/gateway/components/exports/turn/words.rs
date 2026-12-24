@@ -1,10 +1,11 @@
 use meh_proto::{
     cards::Kind,
-    content::{Block, Data},
+    content::{Block, Card, Data},
     event::{EventKind, Step, StepKind},
     id::ThreadId,
 };
 use serde_json::{Value, json};
+use std::iter;
 
 pub(super) fn message(role: &str, parts: &Value) -> Value {
     json!({"role": role, "parts": parts})
@@ -19,7 +20,11 @@ pub(super) fn tool_call(id: &str, name: &str, arguments: &Value) -> Value {
 }
 
 pub(super) fn parts(content: &[Block]) -> Value {
-    content.iter().map(part).collect()
+    let all = content.iter().flat_map(|block| {
+        let its = block.card().into_iter().flat_map(files);
+        iter::once(part(block)).chain(its)
+    });
+    all.collect()
 }
 
 fn text(text: &str) -> Value {
@@ -48,6 +53,19 @@ fn part(block: &Block) -> Value {
             json!({"type": "app", "uri": uri, "result": result})
         }
     }
+}
+
+fn files(card: &Card) -> impl Iterator<Item = Value> {
+    let drawn = card.drawn.as_ref().map(|drawn| &drawn.file);
+    let all = [card.preview.as_ref(), drawn, card.original.as_ref()];
+    all.into_iter().flatten().map(|its| {
+        let modality = match Kind::of_type(&its.mime) {
+            Kind::Picture => "image",
+            Kind::Sound => "audio",
+            _ => "document",
+        };
+        file(modality, &its.mime, &its.data, Some(&card.name))
+    })
 }
 
 fn file(modality: &str, mime: &str, data: &Data, name: Option<&str>) -> Value {
@@ -111,13 +129,17 @@ fn only_text(content: &[Block]) -> Option<String> {
     (!text.is_empty()).then(|| text.join("\n"))
 }
 
-pub(super) fn meh_tool(kind: &EventKind) -> Option<(&'static str, Value, Option<ThreadId>)> {
+pub(super) fn meh_tool(kind: &EventKind) -> Option<(&str, Value, Option<ThreadId>)> {
     Some(match kind {
         EventKind::Replied { content, .. } => {
             ("user_reply", json!({"content": parts(content)}), None)
         }
-        EventKind::Shown { content, .. } => {
-            let tool = match content.first().map(Kind::of) {
+        EventKind::Shown { content, by } => {
+            let first = content.first();
+            let is_a_tools =
+                |block: &Block| matches!(block, Block::App { .. }) || block.card().is_some();
+            let tool = match first.map(Kind::of) {
+                _ if first.is_some_and(is_a_tools) => by,
                 Some(Kind::Picture | Kind::Model) => "image_show",
                 Some(Kind::Link) => "page_open",
                 _ => "html_show",

@@ -87,13 +87,13 @@ async function previewOf({ key, preview, original }: Apart): Promise<Came> {
     if (trouble === "cleared") wasCleared(original);
     return { trouble };
   }
-  const src = await asText(body);
+  const src = await asDataUrl(body);
   if (!src) return { trouble: "not now" };
   if (load === loads) here.add(key);
   return { src };
 }
 
-function asText(blob: Blob): Promise<string | null> {
+export function asDataUrl(blob: Blob): Promise<string | null> {
   return new Promise((done) => {
     const reader = new FileReader();
     reader.onload = () => done(reader.result as string);

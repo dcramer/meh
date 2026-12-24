@@ -83,7 +83,7 @@ impl Sending {
                 .map(move |block| (block, &message.lifted))
         });
         blocks.filter_map(|(block, lifted)| {
-            let (_, Data::Blob { id, .. }, looks) = block.media()? else {
+            let (_, Data::Blob { id, .. }, looks) = block.shown()? else {
                 return None;
             };
             Some((looks.mark.as_deref()?, lifted.get(id)?))
@@ -99,29 +99,23 @@ impl Sending {
 fn lift(content: &[Block], now_ms: u64) -> (Vec<Block>, Lifted) {
     let mut lifted = BTreeMap::new();
     let mut content = content.to_vec();
-    for block in &mut content {
-        let (Block::Image { mime, data, .. }
-        | Block::Audio { mime, data, .. }
-        | Block::Resource { mime, data, .. }) = block
-        else {
+    for part in content.iter_mut().flat_map(Block::media_mut) {
+        let Data::Base64(text) = part.data else {
             continue;
         };
-        let Data::Base64(text) = data else { continue };
         let Some(bytes) = decode(text) else {
             continue;
         };
         let id = BlobId::made_at(now_ms);
         let (size, mark) = (Size::of_image(&bytes), sum_of(&bytes));
-        *data = Data::Blob {
+        *part.data = Data::Blob {
             id,
             bytes: bytes.len() as u64,
             text: false,
         };
-        lifted.insert(id, (mime.clone(), bytes));
-        if let Some((_, _, looks)) = block.media_mut() {
-            looks.size = looks.size.or(size);
-            looks.mark = Some(mark);
-        }
+        lifted.insert(id, (part.mime.to_owned(), bytes));
+        part.looks.size = part.looks.size.or(size);
+        part.looks.mark = Some(mark);
     }
     (content, lifted)
 }

@@ -19,6 +19,11 @@ if [ "$speaks" = blabs ]; then
   tools=$tools',{"name":"chart","description":"Draws as '$NOTES_KEY'","inputSchema":{"type":"object"},"_meta":{"ui":{"resourceUri":"ui://chart"}}}'
 fi
 
+if [ "$speaks" = draws ]; then
+  tools='{"name":"draw","inputSchema":{"type":"object"}},{"name":"board","inputSchema":{"type":"object"},"_meta":{"ui":{"resourceUri":"ui://chart"}}},{"name":"torn","inputSchema":{"type":"object"},"_meta":{"ui":{"resourceUri":"ui://gone"}}}'
+fi
+gif='"mimeType":"image/gif","blob":"R0lGODlhAQABAA=="'
+
 notes='Tidy them.'
 if [ "$speaks" = skilled ]; then
   can='{"tools":{},"resources":{},"extensions":{"io.modelcontextprotocol/skills":{}}}'
@@ -104,6 +109,15 @@ while IFS= read -r line; do
       listening=$id
       say notifications/subscriptions/acknowledged '"_meta":{"io.modelcontextprotocol/subscriptionId":'"$id"'},"notifications":{"toolsListChanged":true}'
       ;;
+    draws-*'"tools/call"'*)
+      card=$(printf '%s' "$line" | sed 's/.*"card":\({[^}]*}\).*/\1/')
+      answer '"content":[{"type":"text","text":"drew it"}],"structuredContent":{"a":1},"_meta":{"tools.meh/card":'"$card"',"b":2}'
+      ;;
+    draws-*'"file://hangs"'*) ;;
+    draws-*'"file://gone"'* | draws-*'"ui://gone"'*) refuse '{"code":-32002,"message":"no such file"}' ;;
+    draws-*'"file://still"'*) answer '"contents":[{"uri":"a",'"$gif"'}]' ;;
+    draws-*'"file://page"'*) answer '"contents":[{"uri":"a","mimeType":"text/html","text":"<p>hi"}]' ;;
+    draws-*'"file://'*) answer '"contents":[{"uri":"a","mimeType":"text/csv","text":"a,b"}]' ;;
     *'"tools/list"'*) answer '"tools":['"$tools"'],"ttlMs":0,"cacheScope":"private"' ;;
     *'"name":"slow"'*) ;;
     *'"name":"ask"'*) answer '"resultType":"input_required","inputRequests":{"who":{"method":"elicitation/create","params":{}}}' ;;

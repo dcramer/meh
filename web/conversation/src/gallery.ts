@@ -1,3 +1,4 @@
+import { nameOf as nameOfCard } from "./cards/card.ts";
 import { el, icon, patch } from "./dom.ts";
 import { type ItemView, type ViewContext, drawParts, row } from "./item-view.ts";
 import type { Item, ItemOf, Picture } from "./items.ts";
@@ -184,6 +185,5 @@ export function src({ block }: Picture): string {
 }
 
 export function nameOf({ block }: Picture): string {
-  if (block.type === "image") return block.name ?? "";
-  return block.type === "resource" ? (block.uri.split(/[?#]/)[0]!.split("/").pop() ?? "") : "";
+  return block.type === "image" ? (block.name ?? "") : nameOfCard(block);
 }

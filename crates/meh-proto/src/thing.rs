@@ -224,6 +224,7 @@ mod tests {
             mime: "text/html".into(),
             data: Data::Text(String::new()),
             looks: Looks::default(),
+            card: None,
         };
         Thing::shown(at(seq), 0, &block)
     }

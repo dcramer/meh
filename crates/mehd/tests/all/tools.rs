@@ -218,6 +218,7 @@ async fn an_agent_checks_its_page_alone_and_then_shows_it() {
         mime: "text/html".to_owned(),
         data: Data::Text(page.to_owned()),
         looks: Looks::default(),
+        card: None,
     };
     assert_eq!(pages().await, [dot.clone(), dot]);
 }

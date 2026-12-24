@@ -4,7 +4,7 @@ pub mod shrinks;
 use super::{CantMake, Made, Preview};
 use base64::{Engine as _, engine::general_purpose::STANDARD_NO_PAD};
 use image::{
-    ExtendedColorType, ImageEncoder,
+    ExtendedColorType, ImageEncoder, ImageFormat,
     codecs::{jpeg::JpegEncoder, png::PngEncoder},
 };
 use meh_proto::{cards::plain, content::Size};
@@ -22,6 +22,18 @@ const DRAWING_BYTES: usize = 1024 * 1024;
 const BLUR_ACROSS: u32 = 100;
 const QUALITIES: [u8; 2] = [80, 60];
 const SMALLER: f64 = 0.7;
+
+const SHOWN: [ImageFormat; 4] = [
+    ImageFormat::Png,
+    ImageFormat::Jpeg,
+    ImageFormat::WebP,
+    ImageFormat::Gif,
+];
+
+pub fn picture_type(bytes: &[u8]) -> Option<&'static str> {
+    let format = image::guess_format(bytes).ok()?;
+    SHOWN.contains(&format).then(|| format.to_mime_type())
+}
 
 pub fn make(mime: &str, bytes: &[u8]) -> Result<Made, CantMake> {
     if plain(mime) == DRAWING {

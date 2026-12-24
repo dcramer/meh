@@ -8,11 +8,12 @@ const HIDES_AT_LEAST = 80;
 
 class HtmlFrame extends Framed {
   protected title = "Preview";
+  protected readonly what = "original";
   #needs: Need[];
   #cover: HTMLButtonElement;
 
   constructor(block: Files, its: Its) {
-    super(its, { saysItsDrawn: false, preview: null });
+    super(its, { isViewed: false, preview: null });
     const file = fileOf(block.data, block.mark);
     this.#needs = file ? [{ file }] : [];
     this.#cover = el("button", { class: "cover", hidden: true, onclick: () => its.frames.around.openWhole(its.ref) });
@@ -76,7 +77,7 @@ class HtmlFrame extends Framed {
 }
 
 export const html: Component<Files> = {
-  has: "more",
+  has: () => "more",
   opensAnywhere: true,
   draws: (block, its) => its.frames.show(new HtmlFrame(block, its)),
 };

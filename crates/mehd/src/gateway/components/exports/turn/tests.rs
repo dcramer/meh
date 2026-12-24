@@ -903,3 +903,35 @@ fn every_span_says_whose_and_which_projects_it_is_and_each_chat_how_hard_it_thou
         }
     }
 }
+
+#[test]
+fn what_a_tool_showed_is_named_after_its_server_and_lists_its_files() {
+    let file = |mime: &str| json!({"mime": mime, "data": {"text": "its"}});
+    let content = json!([{
+        "type": "resource", "uri": "a://rows", "mime": "text/csv", "data": {"text": "a,b"},
+        "card": {"name": "Rows.xlsx", "original": file("application/x-rows")},
+    }, {
+        "type": "app", "server": "Board", "uri": "ui://board", "html": {"text": "<p>"},
+        "input": {}, "result": {}, "domains": [],
+        "card": {"name": "Hub", "preview": file("image/png")},
+    }]);
+    let shown = |content: Value| EventKind::Shown {
+        content: serde_json::from_value(content).unwrap(),
+        by: "Board".into(),
+    };
+    let kind = shown(content);
+    let (name, said, _) = words::meh_tool(&kind).unwrap();
+    assert_eq!(name, "Board");
+    let its = |modality: &str, mime: &str, name: &str| json!({"type": "file", "modality": modality, "mime_type": mime, "file_id": name});
+    let expected = json!([
+        {"type": "text", "content": "a,b"},
+        its("document", "application/x-rows", "Rows.xlsx"),
+        {"type": "app", "uri": "ui://board", "result": {}},
+        its("image", "image/png", "Hub"),
+    ]);
+    assert_eq!(said["content"], expected);
+    let page =
+        json!([{"type": "resource", "uri": "a", "mime": "text/html", "data": {"text": "a"}}]);
+    let kind = shown(page);
+    assert_eq!(words::meh_tool(&kind).unwrap().0, "html_show");
+}

@@ -1,8 +1,8 @@
 use crate::files::safe;
 use meh_proto::{
-    cards::Kind,
+    cards::{Kind, plain},
     content::{
-        Block, Data, MODEL,
+        Block, Card, Data, Drawn, MODEL,
         frame::{Hosts, is_domain},
     },
     event::{Event, EventKind},
@@ -90,8 +90,8 @@ fn frame(block: &Block) -> Option<Frame<'_>> {
     }
 }
 
-pub fn file_name(block: &Block) -> String {
-    let ending = |mime: &str| match mime.split(';').next().unwrap_or_default() {
+fn usual_ending(mime: &str) -> Option<&'static str> {
+    Some(match plain(mime).as_str() {
         "image/png" => "png",
         "image/jpeg" => "jpg",
         "image/gif" => "gif",
@@ -105,38 +105,77 @@ pub fn file_name(block: &Block) -> String {
         "audio/wav" => "wav",
         MODEL => "glb",
         "audio/mpeg" => "mp3",
-        _ => "txt",
+        _ => return None,
+    })
+}
+
+fn ending(mime: &str) -> &'static str {
+    usual_ending(mime).unwrap_or("txt")
+}
+
+fn last(uri: &str) -> Option<&str> {
+    let path = uri.split(['?', '#']).next()?;
+    let name = path.rsplit('/').next();
+    name.filter(|name| name.contains('.'))
+}
+
+fn without_its_ending(name: &str) -> Option<(&str, &str)> {
+    name.rsplit_once('.').filter(|(stem, end)| {
+        let can_be_one = end.starts_with(|c: char| c.is_ascii_alphabetic());
+        !stem.is_empty() && can_be_one && !end.contains(char::is_whitespace)
+    })
+}
+
+fn name_of_card(card: &Card, uri: &str, mime: &str) -> String {
+    let name = &card.name;
+    if card.original.is_some() {
+        return name.clone();
+    }
+    let in_its_address = || Some(last(uri).and_then(without_its_ending)?.1);
+    let its = usual_ending(mime).or_else(in_its_address);
+    let its = its.or_else(|| mime.starts_with("text/").then_some("txt"));
+    let Some(its) = its else {
+        return name.clone();
     };
-    let last = |uri: &str| {
-        uri.rsplit('/')
-            .next()
-            .filter(|name| name.contains('.'))
-            .map(str::to_owned)
-    };
-    let safe = |name: String| safe(&name);
-    match block {
+    let stem = without_its_ending(name).map_or(&**name, |(stem, _)| stem);
+    format!("{stem}.{its}")
+}
+
+pub fn file_name(block: &Block) -> String {
+    let card = block.card();
+    let name = match block {
+        Block::Resource {
+            uri,
+            mime,
+            card: Some(card),
+            ..
+        } => name_of_card(card, uri, mime),
+        Block::App { server, .. } => match card.map(|card| (card, card.drawn.as_ref())) {
+            Some((card, Some(Drawn { uri, file }))) => name_of_card(card, uri, &file.mime),
+            Some((card, None)) => card.name.clone(),
+            None => format!("{server}.html"),
+        },
         Block::Image {
             name: Some(name), ..
-        } if name.contains('.') => safe(name.clone()),
-        Block::Image { mime, name, .. } => safe(format!(
-            "{}.{}",
-            name.as_deref().unwrap_or("image"),
-            ending(mime)
-        )),
-        Block::Audio { mime, .. } => format!("audio.{}", ending(mime)),
-        Block::Resource { uri, mime, .. } => {
-            safe(last(uri).unwrap_or_else(|| format!("{}.{}", block.name(), ending(mime))))
+        } if name.contains('.') => name.clone(),
+        Block::Image { mime, name, .. } => {
+            format!("{}.{}", name.as_deref().unwrap_or("image"), ending(mime))
         }
-        Block::App { server, .. } => safe(format!("{server}.html")),
+        Block::Audio { mime, .. } => format!("audio.{}", ending(mime)),
+        Block::Resource { uri, mime, .. } => last(uri).map_or_else(
+            || format!("{}.{}", block.name(), ending(mime)),
+            str::to_owned,
+        ),
         Block::Structured { .. } => "data.json".into(),
         Block::Text { .. } | Block::ResourceLink { .. } => "text.txt".into(),
-    }
+    };
+    safe(&name)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_proto::content::Looks;
+    use meh_proto::content::{File, Looks};
     use meh_proto::id::MessageId;
 
     #[test]
@@ -173,6 +212,7 @@ mod tests {
                 mime: "text/html".into(),
                 data: html(),
                 looks: Looks::default(),
+                card: None,
             },
             Block::App {
                 server: "board".into(),
@@ -184,6 +224,7 @@ mod tests {
                 input: serde_json::Value::Null,
                 result: serde_json::Value::Null,
                 given: None,
+                card: None,
             },
         ];
         let events = [Event {
@@ -233,12 +274,63 @@ mod tests {
             mime: "text/html".into(),
             data: Data::Text(String::new()),
             looks: Looks::default(),
+            card: None,
         };
         assert_eq!(
             file_name(&page("meh://shown/A wide table")),
             "A wide table.html"
         );
         assert_eq!(file_name(&page("file:///work/plan.html")), "plan.html");
+    }
+
+    #[test]
+    fn a_cards_name_goes_with_what_is_saved() {
+        let saves = |name: &str, uri: &str, mime: &str, has_original: bool| {
+            let file = || File {
+                mime: mime.into(),
+                data: Data::Text(String::new()),
+                looks: Looks::default(),
+            };
+            let block = Block::Resource {
+                uri: uri.into(),
+                mime: mime.into(),
+                data: Data::Text(String::new()),
+                looks: Looks::default(),
+                card: Some(Box::new(Card {
+                    name: name.into(),
+                    preview: None,
+                    drawn: None,
+                    original: has_original.then(file),
+                })),
+            };
+            file_name(&block)
+        };
+        assert_eq!(
+            saves("fox.blend", "blender://1/a.glb", MODEL, true),
+            "fox.blend"
+        );
+        assert_eq!(
+            saves("fox.blend", "blender://1/a.glb", MODEL, false),
+            "fox.glb"
+        );
+        assert_eq!(saves("fox.blend", "blender://1/a", MODEL, false), "fox.glb");
+        assert_eq!(
+            saves("Sales v1.2", "a://1", "text/csv", false),
+            "Sales v1.2.csv"
+        );
+        assert_eq!(
+            saves("Sales", "a://1/x.tsv", "text/plain", false),
+            "Sales.tsv"
+        );
+        assert_eq!(saves("../.bashrc", "a://1/x", MODEL, true), "-.bashrc");
+        for (name, uri, mime, expected) in [
+            ("fox.blend", "a://1/fox.blend", MODEL, "fox.glb"),
+            ("Layers", "a://1/x.svgz?v=2.exe", "a/b", "Layers.svgz"),
+            ("Notes", "a://1/x", "text/plain", "Notes.txt"),
+            ("hub.kicad_pcb", "a://1/x.", "a/b", "hub.kicad_pcb"),
+        ] {
+            assert_eq!(saves(name, uri, mime, false), expected);
+        }
     }
 
     #[test]

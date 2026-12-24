@@ -402,7 +402,7 @@ class View:
         self.is_watched = False
         self.wants_next = False
         self.is_news = True
-        self.is_drawing = self.is_slow = False
+        self.is_drawing = self.is_slow = self.is_copying = False
         self.may_sharpen = False
         self.may_draw_at = 0
         self.dragged = None
@@ -716,6 +716,17 @@ class View:
             scene.frame_set(was)
         return {"picture": jpeg(sheet(drawn) if len(drawn) > 1 else drawn[0])}
 
+    def asked_show(self, to):
+        if not shapes():
+            raise ValueError("the scene has nothing in it to show")
+        bpy.ops.export_scene.gltf(filepath=os.path.join(to, "model.glb"), export_format="GLB", export_apply=True, use_visible=True)
+        self.is_copying = True
+        try:
+            bpy.ops.wm.save_as_mainfile(filepath=os.path.join(to, "copy.blend"), copy=True, compress=True, check_existing=False)
+        finally:
+            self.is_copying = False
+        return {}
+
     def asked_close(self):
         self.keeps_changes()
         self.is_over = True
@@ -756,7 +767,8 @@ def loaded(*_):
 
 @persistent
 def saved(*_):
-    view.is_saved()
+    if not view.is_copying:
+        view.is_saved()
 
 
 bpy.app.handlers.depsgraph_update_post.append(changed)

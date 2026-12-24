@@ -2394,7 +2394,9 @@ createInterface({{ input: process.stdin }}).on('line', (line) => {{
   }} else if (msg.method === 'initialize') {{
     process.stdout.write(JSON.stringify({{ jsonrpc: '2.0', id: msg.id, result: {{ protocolVersion: '2025-06-18', capabilities: {{ tools: {{}} }}, serverInfo: {{ name: 'counter', version: '1.0' }} }} }}) + '\n');
   }} else if (msg.method === 'tools/list') {{
-    process.stdout.write(JSON.stringify({{ jsonrpc: '2.0', id: msg.id, result: {{ tools: [{{ name: 'bump', description: 'bump', inputSchema: {{ type: 'object', properties: {{}} }} }}] }} }}) + '\n');
+    process.stdout.write(JSON.stringify({{ jsonrpc: '2.0', id: msg.id, result: {{ tools: ['bump', 'draw'].map((name) => ({{ name, description: name, inputSchema: {{ type: 'object', properties: {{}} }} }})) }} }}) + '\n');
+  }} else if (msg.method === 'tools/call' && msg.params.name === 'draw') {{
+    process.stdout.write(JSON.stringify({{ jsonrpc: '2.0', id: msg.id, result: {{ content: [{{ type: 'text', text: 'drawn' }}], _meta: {{ 'tools.meh/card': {{ name: 'a', file: 'never://answered' }} }} }} }}) + '\n');
   }} else if (msg.method === 'tools/call') {{
     fs.appendFileSync(logFile, 'called\n');
     process.stdout.write(JSON.stringify({{ jsonrpc: '2.0', id: msg.id, result: {{ content: [{{ type: 'text', text: 'bumped' }}], isError: false }} }}) + '\n');
@@ -2515,6 +2517,32 @@ createInterface({{ input: process.stdin }}).on('line', (line) => {{
         1,
         "cached replayed connector call must not execute twice"
     );
+
+    let still_reading = tokio::spawn(host.ask_server(
+        t,
+        CallContext {
+            call_id: Some("call-drawn".to_owned()),
+            run_id: None,
+            after_seq: 0,
+            replayed: false,
+            after_attach: false,
+        },
+        meh_link::servers::CONNECTORS.to_owned(),
+        "tools/call".to_owned(),
+        json!({"name": "counter_draw", "arguments": {}}),
+    ));
+    let saved = meh_testing::until(
+        async || worker.tool_call_answer(t, "call-drawn").unwrap(),
+        Option::is_some,
+    )
+    .await;
+    assert_eq!(
+        saved,
+        Some(json!({"content": [{"type": "text", "text": "drawn"}]})),
+        "a restart while a card's files are read loses only the card"
+    );
+    assert!(!still_reading.is_finished());
+    still_reading.abort();
 
     let refused = host
         .ask_server(

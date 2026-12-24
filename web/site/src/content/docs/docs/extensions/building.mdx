@@ -24,6 +24,7 @@ One extension can add several of these:
     { is: "planet", name: "A page", text: "About a whole project, or what you have at a service", needs: "main.ts", href: "#pages" },
     { is: "craft", name: "Tools for agents", text: "From a program, or from a service", needs: "mcp.json", href: "#tools-for-agents" },
     { is: "phone", name: "A live screen", text: "Of what a program has open. You can click in it", needs: "mcp.json", href: "#live-screens" },
+    { is: "log", name: "A card in the conversation", text: "Of something a tool made, to look at and try there", needs: "mcp.json", href: "#cards" },
     { is: "far", name: "Settings", text: "To choose something at a service", needs: "main.ts + account", href: "#settings" },
     { is: "log", name: "A command", text: "For agents, signed in to a service", needs: "account", href: "#commands" },
   ]}
@@ -630,6 +631,183 @@ What your program gets, where `screen` is the `id` of the one it's about, and `d
 
 `held` has `alt`, `ctrl`, `meta` and `shift`. [The browser](https://github.com/dcramer/meh/tree/main/extensions/browser)
 is a whole example.
+
+## Cards<a id="a-card" />
+
+A tool can show what it made as a card in the conversation, such as a table, a 3D model or a circuit board. A 3D model or a page of your own
+can show a preview first, and pressing the card loads the real thing. Everything else is drawn right away. A card also opens in the side
+panel or full screen.
+
+meh handles loading, progress, **Try again** and **Save**, and keeps the card's files with the thread. The card still opens after your
+server has ended, the extension is removed or the thread is archived.
+
+To show a card, return a `tools.meh/card` object inside the `_meta` of the tool's result:
+
+```json
+{
+  "content": [{ "type": "text", "text": "Drew the board, on 2 layers" }],
+  "_meta": {
+    "tools.meh/card": {
+      "name": "hub.kicad_pcb",
+      "preview": "board://still.png",
+      "file": "board://layers.json",
+      "original": "board://hub.kicad_pcb"
+    }
+  }
+}
+```
+
+The agent gets `content` and never sees `_meta`. The `preview`, `file` and `original` fields are resource URIs on your MCP server. As
+soon as the tool finishes, meh fetches those resources with `resources/read`, so your server has to handle `resources/read`.
+
+| Field | What it is | Largest |
+| --- | --- | --- |
+| `name` | The card's name, and the filename **Save** uses. This is the only field that's always required | 200 characters |
+| `file` | The resource the card draws. Required unless the tool brings [a page of its own](#a-page-of-your-own) | 20 MB. Text that meh draws: 2 MB |
+| `preview` | A PNG, JPEG, WebP or GIF shown until the real thing is drawn. Used for [a page of your own](#a-page-of-your-own) or a 3D model, and ignored for anything else. If you leave `preview` out for a 3D model, meh makes one | 2 MB |
+| `original` | The file people get from **Save**, if that isn't `file` | 20 MB |
+
+If `file` or `preview` is missing on your server, too large, of the wrong type or too slow, meh doesn't show a card and adds the reason
+to the tool result the agent gets. If only `original` can't be used, the card still appears, and **Save** gives `file`. meh spends at
+most a minute in total on reading the card's files and its page.
+
+### Files that meh draws
+
+If meh knows how to draw your file's `mimeType`, you don't need a page of your own. Just return `name` and `file`. The card looks the
+same as when an agent shows a file of that type.
+
+| `mimeType` | What it's drawn as |
+| --- | --- |
+| `model/gltf-binary` | A 3D model, from a self-contained `.glb` file |
+| `image/png`, `image/jpeg`, `image/webp`, `image/gif` | A picture |
+| `text/csv`, `text/tab-separated-values` | A table |
+| `text/markdown` | Formatted text |
+| `text/x-diff` | A diff |
+| `audio/mpeg` and other audio types | An audio player |
+| `application/json` | A table if it's a list of records, and otherwise plain text |
+| Any other text | Plain text, line by line |
+
+In your `resources/read` response, send text in the `text` field and anything else as base64 in the `blob` field. A `blob` works for text
+too. For a page of your own, use `blob` for text over 2 MB: one response can be at most 32 MB, and escaping text for JSON can make it
+much longer.
+
+### A page of your own
+
+To draw any other kind of file, or one of these in your own way, bring your own HTML page. The page is an
+[MCP App](https://github.com/modelcontextprotocol/ext-apps): the tool names the page's resource URI in `_meta.ui.resourceUri` (in
+`tools/list`), and meh runs the page in a sandboxed frame. The page can only reach the hosts that its resource lists in
+`_meta.ui.csp`, and nothing in meh or on the local network.
+
+Here is a complete server with one tool and the page it shows. The command in `mcp.json` names both files, because only the files it
+names are installed with the extension:
+
+```json
+"board": { "command": "node", "args": ["${PLUGIN_ROOT}/server.mjs", "${PLUGIN_ROOT}/view.html"] }
+```
+
+`server.mjs` reads the card's files from the thread's worktree:
+
+```js
+import { readFile } from "node:fs/promises";
+import { basename, extname } from "node:path";
+import { createInterface } from "node:readline";
+
+const PAGE = "ui://board/view.html";
+const TYPES = { ".html": "text/html;profile=mcp-app", ".png": "image/png", ".json": "application/json" };
+
+const methods = {
+  initialize: ({ protocolVersion }) => ({
+    protocolVersion,
+    capabilities: { tools: {}, resources: {} },
+    serverInfo: { name: "board", version: "1.0.0" },
+  }),
+  "tools/list": () => ({
+    tools: [{
+      name: "show_board",
+      description: "Show the person the circuit board",
+      inputSchema: { type: "object" },
+      _meta: { ui: { resourceUri: PAGE } },
+    }],
+  }),
+  "tools/call": () => ({
+    content: [{ type: "text", text: "Shown." }],
+    _meta: {
+      "tools.meh/card": {
+        name: "hub.kicad_pcb",
+        preview: "board://still.png",
+        file: "board://layers.json",
+        original: "board://hub.kicad_pcb",
+      },
+    },
+  }),
+  "resources/read": async ({ uri }) => {
+    const bytes = await readFile(uri === PAGE ? process.argv[2] : basename(uri));
+    const mimeType = TYPES[extname(uri)] ?? "application/octet-stream";
+    return { contents: [{ uri, mimeType, blob: bytes.toString("base64") }] };
+  },
+};
+
+const answer = async (method, params) => {
+  if (!methods[method]) return { error: { code: -32601, message: `There's no ${method}` } };
+  try {
+    return { result: await methods[method](params) };
+  } catch (error) {
+    return { error: { code: -32000, message: error.message } };
+  }
+};
+
+createInterface({ input: process.stdin }).on("line", async (line) => {
+  const { id, method, params } = JSON.parse(line);
+  if (id === undefined) return;
+  console.log(JSON.stringify({ jsonrpc: "2.0", id, ...(await answer(method, params)) }));
+});
+```
+
+`view.html` fetches the file, draws it, and tells meh when it's ready:
+
+```html
+<!doctype html>
+<main></main>
+<script>
+  const CARD = "tools.meh/card";
+  const waiting = [];
+  const tell = (message) => parent.postMessage({ jsonrpc: "2.0", ...message }, "*");
+  const ask = (method, params) => new Promise((done) => tell({ id: waiting.push(done) - 1, method, params }));
+
+  addEventListener("message", async ({ data: { id, method, params, result } }) => {
+    if (!method) return waiting[id](result);
+    if (method === "ui/resource-teardown") tell({ id, result: {} });
+    if (method !== "ui/notifications/tool-result") return;
+    const { contents: [file] } = await ask("resources/read", { uri: params._meta[CARD].file });
+    const layers = JSON.parse(new TextDecoder().decode(file.blob));
+    document.querySelector("main").textContent = `Layers: ${layers.join(", ")}`;
+    tell({ method: "tools.meh/shown" });
+  });
+
+  ask("ui/initialize", {
+    protocolVersion: "2026-01-26",
+    appInfo: { name: "board", version: "1.0.0" },
+    appCapabilities: { experimental: { [CARD]: {} } },
+  }).then(() => tell({ method: "ui/notifications/initialized" }));
+</script>
+```
+
+When a page declares `tools.meh/card` in `appCapabilities.experimental` (as `view.html` does above), it promises to send
+`tools.meh/shown` once it has finished drawing, and meh keeps the preview up until then. With that capability, the page's
+`resources/read` call also gets `blob` as an `ArrayBuffer`, which saves memory on a phone. An MCP App without `tools.meh/card` works
+too: meh replaces the preview as soon as the page sends `ui/notifications/initialized`, and the page gets `blob` in base64.
+
+If the card has a preview, the page starts only when somebody presses the card. The page then has 10 seconds to send `ui/initialize`
+and a minute in total to finish drawing. If it takes longer, meh stops the page and says "No answer. Try again" below the preview.
+Without a preview, the page starts by itself and has no time limit.
+
+### Older versions of meh
+
+An older version of meh ignores `tools.meh/card`. The agent still gets `content`, and if the tool has a page, meh shows the page.
+
+A version that supports cards announces `"tools.meh/card": { "largestFile": 20971520 }` in `capabilities.extensions` during
+`initialize`, where `largestFile` is the largest file size in bytes it accepts. Don't name a file that's larger. As base64, a file grows
+by a third, and a response over 32 MB ends the connection to your server.
 
 ## Account<a id="an-account" />
 

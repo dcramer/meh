@@ -96,7 +96,7 @@ async fn preview(link: &Link, which: Which) -> Result<Came, ClientError> {
 fn pictures_in(events: &[Event], thread: ThreadId) -> impl Iterator<Item = Which> {
     let blocks = events.iter().rev().flat_map(|event| event.kind.content());
     blocks.filter_map(move |block| {
-        let (mime, Data::Blob { id, .. }, looks) = block.media()? else {
+        let (mime, Data::Blob { id, .. }, looks) = block.shown()? else {
             return None;
         };
         if !Kind::of_type(mime).has_preview() {

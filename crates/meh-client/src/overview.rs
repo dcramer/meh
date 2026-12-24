@@ -121,6 +121,7 @@ mod tests {
             mime: "text/html".to_owned(),
             data: Data::Text(String::new()),
             looks: Looks::default(),
+            card: None,
         };
         Thing::shown(At { seq, index: 0 }, seq * 60_000, &block)
     }

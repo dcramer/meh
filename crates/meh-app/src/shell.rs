@@ -45,10 +45,10 @@ use meh_client::{
     compose, connectors,
     conversation::{Around, Waiting, Wants},
     extensions,
-    link::Link,
+    link::{Asked, Link},
     notes,
     pleasantries::{Moment, say},
-    said::{self, BlockRef},
+    said,
     sidebar::{self, Page, Showing, Way},
     skills,
     tabs::local_port,
@@ -1069,10 +1069,12 @@ impl Shell {
                 cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
             }
             Wants::CopyBlock(block) => {
-                self.with_block(page, *block, window, cx, Self::copy_block);
+                let asked = page.read(cx).copies_block(*block);
+                self.gets_block(asked, window, cx, Self::copy_block);
             }
             Wants::SaveBlock(block) => {
-                self.with_block(page, *block, window, cx, Self::save_block);
+                let asked = page.read(cx).saves_block(*block);
+                self.gets_block(asked, window, cx, Self::save_block);
             }
             Wants::Place(place) => {
                 let place = place.clone();
@@ -1184,15 +1186,14 @@ impl Shell {
         }
     }
 
-    fn with_block(
+    fn gets_block<T: 'static>(
         &mut self,
-        page: &Entity<page::Page>,
-        at: BlockRef,
+        asked: Option<(T, Asked<Vec<u8>>)>,
         window: &mut Window,
         cx: &mut Context<Self>,
-        then: fn(&mut Self, Block, Vec<u8>, &mut Window, &mut Context<Self>),
+        then: fn(&mut Self, T, Vec<u8>, &mut Window, &mut Context<Self>),
     ) {
-        let Some((block, asked)) = page.read(cx).bytes(at) else {
+        let Some((its, asked)) = asked else {
             return;
         };
         self.ask_either(
@@ -1200,7 +1201,7 @@ impl Shell {
             window,
             cx,
             move |shell, bytes, window, cx| match bytes {
-                Ok(bytes) => then(shell, block, bytes, window, cx),
+                Ok(bytes) => then(shell, its, bytes, window, cx),
                 Err(why) => shell.failed("Couldn't get that", &why, cx),
             },
         );

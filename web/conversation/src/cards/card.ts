@@ -41,7 +41,7 @@ type Draws = Pick<CardContext, "send" | "frames">;
 type App = Extract<Block, { type: "app" }>;
 
 export function drawCard(block: Block, ref: BlockRef, by: Node[], context: CardContext, openItself?: () => void): HTMLElement {
-  if (block.type === "app") return appCard(block, ref, context);
+  if (block.type === "app" && !block.card) return appCard(block, ref, context);
   const { send, frames } = context;
   const name = nameOf(block);
   const about = el("span", { class: "about" }, el("span", { class: "name" }, name), by.length > 0 && el("span", { class: "by" }, ...by));
@@ -50,12 +50,13 @@ export function drawCard(block: Block, ref: BlockRef, by: Node[], context: CardC
   if (isLink && opens) return cardThatOpens(opens, about);
   if (isGone(block)) return clearedCard(block);
   const { has, draws } = COMPONENTS[kindOf(block)];
-  const more = has === "more" ? el("button", { class: "link", hidden: true, onclick: () => context.keep(card, () => frames.unfold(ref)) }) : undefined;
-  const line = has === "line" ? el("span", { class: "media-line" }) : undefined;
+  const [hasLine, hasMore] = [has?.(block) === "line", has?.(block) === "more"];
+  const more = hasMore ? el("button", { class: "link", hidden: true, onclick: () => context.keep(card, () => frames.unfold(ref)) }) : undefined;
+  const line = hasLine ? el("span", { class: "media-line" }) : undefined;
   const preview = draws(block, { ref, name, isWhole: false, most: IN_THREAD, send, frames, line, more, cleared: () => card.replaceWith(clearedCard(block)) });
   const card = el(
     "figure",
-    { class: `card ${block.type}`, label: name },
+    { class: "card", label: name },
     preview,
     el(
       "figcaption",
@@ -68,7 +69,7 @@ export function drawCard(block: Block, ref: BlockRef, by: Node[], context: CardC
         more,
         opens && iconButton(opens.icon, `Open ${name}`, opens.act),
         isCopied(block) && copyButton(() => send({ call: "copyBlock", block: ref }), `Copy ${name}`),
-        !isLink && iconButton("save", `Save ${name}`, () => send({ call: "saveBlock", block: ref })),
+        isSaved(block) && iconButton("save", `Save ${name}`, () => send({ call: "saveBlock", block: ref })),
       ),
     ),
   );
@@ -109,7 +110,12 @@ export function drawWhole(block: Block, ref: BlockRef, { send, frames }: Draws):
   return all;
 }
 
-const filesOf = (block: Block): Data[] => (block.type === "app" ? [block.html, ...(block.given ? [block.given] : [])] : "data" in block ? [block.data] : []);
+const isSaved = (block: Block) => (block.type === "app" ? !!(block.card?.original ?? block.card?.drawn) : block.type !== "resource_link");
+
+function filesOf(block: Block): Data[] {
+  if (block.type !== "app") return "data" in block ? [block.data] : [];
+  return [block.html, block.given, block.card?.drawn?.data].filter((data) => data !== undefined);
+}
 
 function isGone(block: Block): boolean {
   return filesOf(block).some((data) => "blob" in data && isCleared(blobUrl(data)));
@@ -140,6 +146,7 @@ function openingOf(block: Block, ref: BlockRef, context: CardContext): Opens {
 }
 
 export function nameOf(block: Block): string {
+  if ("card" in block && block.card) return block.card.name;
   switch (block.type) {
     case "image":
       return block.name ?? "Image";

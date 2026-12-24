@@ -26,6 +26,7 @@ fn drawn_at(seq: u64) -> Event {
         mime: "text/html".to_owned(),
         data: Data::Text(format!("<p>{seq}</p>")),
         looks: Looks::default(),
+        card: None,
     };
     event(seq, block)
 }

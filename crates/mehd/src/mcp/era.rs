@@ -3,6 +3,7 @@ use super::{
     skills::SKILLS,
 };
 use crate::rpc;
+use meh_cards::said::{CARD, LARGEST_FILE};
 use reqwest::header::{HeaderMap, HeaderValue};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -224,7 +225,11 @@ fn is_only_said_by_newer_servers(code: i64) -> bool {
 }
 
 fn capabilities() -> Value {
-    json!({"extensions": {APPS: {"mimeTypes": [PAGE]}, SKILLS: {}}})
+    json!({"extensions": {
+        APPS: {"mimeTypes": [PAGE]},
+        CARD: {"largestFile": LARGEST_FILE},
+        SKILLS: {},
+    }})
 }
 
 fn who_we_are() -> Value {

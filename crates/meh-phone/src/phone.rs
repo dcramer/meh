@@ -2998,7 +2998,7 @@ impl Actor {
 
     fn copy_block(&self, of: Option<At>, at: BlockRef) {
         let page = self.page_of(of);
-        let Some((block, asked)) = page.and_then(|page| page.bytes(at)) else {
+        let Some((block, asked)) = page.and_then(|page| page.copies_block(at)) else {
             return;
         };
         let (ear, handed) = (self.ear.clone(), self.handed.to_read_once.clone());
@@ -3016,12 +3016,11 @@ impl Actor {
 
     fn save_block(&mut self, of: Option<At>, at: BlockRef) {
         let page = self.page_of(of);
-        let Some((block, asked)) = page.and_then(|page| page.bytes(at)) else {
+        let Some((name, asked)) = page.and_then(|page| page.saves_block(at)) else {
             return;
         };
         let (folder, done) = (self.savings.a_folder(), self.done.clone());
         self.runtime.spawn(async move {
-            let name = frames::file_name(&block);
             let kept = match asked.await {
                 Ok(bytes) => savings::keeps(folder, &name, &bytes).map_err(|it| it.to_string()),
                 Err(error) => Err(words(&error)),

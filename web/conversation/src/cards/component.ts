@@ -21,7 +21,7 @@ export interface Its {
 }
 
 export interface Component<B extends Block = Block> {
-  has?: "line" | "more";
+  has?(block: B): "line" | "more" | undefined;
   opensAnywhere?: true;
   draws(block: B, its: Its): Node | null;
   whole?(block: B, its: Its): HTMLElement;

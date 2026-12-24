@@ -1064,8 +1064,7 @@ pub(super) fn big() -> Block {
 
 pub(super) fn big_as_kept() -> Block {
     let mut picture = big();
-    let (_, _, looks) = picture.media_mut().unwrap();
-    looks.mark = Some(sum_of("hih".repeat(5000).as_bytes()));
+    picture.media_mut()[0].looks.mark = Some(sum_of("hih".repeat(5000).as_bytes()));
     picture
 }
 

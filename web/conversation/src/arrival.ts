@@ -74,6 +74,8 @@ export function read(at: string): Promise<Blob | null> {
   return mine;
 }
 
+const canTryAgain = (what: string, again: () => void) => [el("span", {}, what), " ", el("button", { class: "link", onclick: again }, "Try again")];
+
 export class Arrival {
   readonly line: HTMLElement;
   #ring = new Ring();
@@ -97,6 +99,11 @@ export class Arrival {
     this.line.replaceChildren();
   }
 
+  says(what: string, again: () => void) {
+    this.stop();
+    this.line.replaceChildren(...canTryAgain(what, again));
+  }
+
   #begin(file: File, does: Does, again: boolean) {
     this.#leave?.();
     const run = ++this.#run;
@@ -110,22 +117,22 @@ export class Arrival {
         if (isThere) return this.stop();
         this.#leave?.();
         this.#leave = null;
-        return this.#says({ is: isCleared(file.at) ? "cleared" : "failed" }, tryAgain, does);
+        return this.#shows({ is: isCleared(file.at) ? "cleared" : "failed" }, tryAgain, does);
       }
       wasHere = false;
-      this.#says(comes, tryAgain, does);
+      this.#shows(comes, tryAgain, does);
     };
     this.#leave = bring(file, again, (comes) => void heard(comes));
   }
 
-  #says(comes: Exclude<Comes, { is: "here" }>, tryAgain: () => void, does: Does) {
+  #shows(comes: Exclude<Comes, { is: "here" }>, tryAgain: () => void, does: Does) {
     switch (comes.is) {
       case "coming":
         this.#ring.shows(comes.part, comes.words);
         if (this.#ring.el.parentElement !== this.line) this.line.replaceChildren(this.#ring.el);
         return;
       case "stalled":
-        return this.line.replaceChildren(el("span", {}, `Stalled at ${comes.words}.`), " ", el("button", { class: "link", onclick: tryAgain }, "Try again"));
+        return this.line.replaceChildren(...canTryAgain(`Stalled at ${comes.words}.`, tryAgain));
       case "failed":
         return this.line.replaceChildren(...drawNotNow(tryAgain));
       case "cleared":

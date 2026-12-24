@@ -13,7 +13,7 @@ use meh_client::{
     saving::{self, To, Went},
 };
 use meh_link::client::ClientError;
-use meh_proto::{content::Block, id::ThreadId};
+use meh_proto::id::ThreadId;
 use std::{future::Future, path::PathBuf, rc::Rc};
 
 const WIDTH: f32 = 300.;
@@ -154,12 +154,11 @@ impl Shell {
 
     pub fn save_block(
         &mut self,
-        block: Block,
+        name: String,
         bytes: Vec<u8>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let name = meh_client::frames::file_name(&block);
         let asked = where_to(&name, cx);
         cx.spawn_in(window, async move |shell, cx| {
             let Some(to) = asked.await else { return };

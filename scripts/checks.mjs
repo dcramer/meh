@@ -34,7 +34,7 @@ const ALSO_READ_BY = [
   { files: /^crates\/meh-proto\/src\/cards\.json$/, crates: [APP, PAGES], browser: true },
   { files: /^web\/site\/public\/oauth\//, crates: ['mehd'] },
   { files: /^web\/site\/src\/content\/docs\/docs\/api\.mdx$/, crates: ['mehd'] },
-  { files: /^web\/site\/src\/content\/docs\/docs\/extensions\/building\.mdx$/, crates: ['meh-extensions'] },
+  { files: /^web\/site\/src\/content\/docs\/docs\/extensions\/building\.mdx$/, crates: ['meh-extensions', 'mehd'], browser: true },
   { files: /^web\/site\/src\/content\/docs\/docs\/agent-tools\.mdx$/, crates: ['mehd'] },
   { files: /^web\/site\/src\/docs\/commands\.json$/, crates: ['mehd'] },
   { files: /^web\/site\/src\/docs\/tools\.json$/, crates: ['mehd'] },

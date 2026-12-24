@@ -322,7 +322,10 @@ async fn every_request_to_a_newer_program_says_who_asks() {
         assert_eq!(meta[format!("{META}/clientInfo")]["name"], "meh");
         assert_eq!(
             meta[format!("{META}/clientCapabilities")],
-            json!({"extensions": {APPS: {"mimeTypes": [PAGE]}, SKILLS: {}}})
+            json!({"extensions": {
+                APPS: {"mimeTypes": [PAGE]}, SKILLS: {},
+                "tools.meh/card": {"largestFile": 20 * 1024 * 1024},
+            }})
         );
     }
 }

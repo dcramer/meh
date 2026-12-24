@@ -2761,6 +2761,7 @@ async fn only_what_is_too_long_for_an_agent_is_left_out_and_you_hear_which() {
         mime: "text/plain".into(),
         data: Data::Text("y".repeat(300)),
         looks: Looks::default(),
+        card: None,
     };
     let content = vec![Block::text("Why?"), log];
     let person = Some(DeviceId::made_at(1));

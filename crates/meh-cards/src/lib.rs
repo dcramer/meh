@@ -1,8 +1,10 @@
 mod model;
 mod picture;
+pub mod said;
 
 use meh_proto::cards::Kind;
 pub use model::{check, is_one};
+pub use picture::picture_type;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Made {

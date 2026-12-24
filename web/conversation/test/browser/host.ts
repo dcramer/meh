@@ -21,6 +21,12 @@ const STANDS_STILL = `{
   };
 }`;
 
+export const HURRIES = `{
+  window.hurries = true;
+  const real = window.setTimeout;
+  window.setTimeout = (act, ms, ...more) => real(act, window.hurries && ms >= 10_000 ? 50 : ms, ...more);
+}`;
+
 const REFUSES_AS_ANDROID_DOES = `if (window === top) {
   const real = window.fetch;
   window.fetch = (from, ...given) => new URL(from, location.href).origin === location.origin ? Promise.reject(new TypeError("Android's web view can't fetch what's in the app")) : real(from, ...given);

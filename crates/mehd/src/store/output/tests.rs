@@ -107,6 +107,7 @@ fn every_kind_of_output() -> Vec<EventKind> {
                 mime: "text/plain".into(),
                 data: Data::Text("a line\n".repeat(4000)),
                 looks: Looks::default(),
+                card: None,
             }],
             by: "show".into(),
         },

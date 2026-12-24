@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     brief::Tests,
-    content::{Data, Looks, Size, frame::Hosts},
+    content::{Card, Data, Drawn, File, Looks, Size, frame::Hosts},
     id::BlobId,
 };
 use serde_json::json;
@@ -17,6 +17,27 @@ pub fn every_block() -> Vec<Block> {
         id: id::<BlobId>(1),
         bytes: 1,
         text: true,
+    };
+    let file = || File {
+        mime: text(),
+        data: Data::Text(text()),
+        looks: Looks {
+            size: Some(Size {
+                width: 1,
+                height: 1,
+            }),
+            thumbhash: Some(text()),
+            mark: Some(text()),
+        },
+    };
+    let card = || Card {
+        name: text(),
+        preview: Some(file()),
+        drawn: Some(Drawn {
+            uri: text(),
+            file: file(),
+        }),
+        original: Some(file()),
     };
     let blocks = vec![
         Block::text("hi"),
@@ -49,6 +70,7 @@ pub fn every_block() -> Vec<Block> {
             mime: text(),
             data: Data::Text(text()),
             looks: Looks::default(),
+            card: Some(card().into()),
         },
         Block::Structured {
             value: json!({ "a": 1 }),
@@ -66,6 +88,7 @@ pub fn every_block() -> Vec<Block> {
             input: json!({ "a": 1 }),
             result: json!([1]),
             given: Some(Data::Text(text()).into()),
+            card: Some(card().into()),
         },
     ];
     let mut seen = std::collections::BTreeSet::new();

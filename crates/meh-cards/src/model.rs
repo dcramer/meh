@@ -306,7 +306,8 @@ pub fn check(bytes: &[u8]) -> Result<(), String> {
 }
 
 fn read(bytes: &[u8]) -> Option<(Model, &[u8])> {
-    let is_right = word(bytes, 4)? == VERSION && word(bytes, 8)? as usize == bytes.len();
+    let is_right =
+        is_one(bytes) && word(bytes, 4)? == VERSION && word(bytes, 8)? as usize == bytes.len();
     if !is_right {
         return None;
     }

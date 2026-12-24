@@ -6,6 +6,7 @@ use meh_proto::{
     event::{Event, EventKind},
     id::{ConnectorId, ThreadId},
 };
+use meh_testing::media;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -548,4 +549,142 @@ async fn a_command_without_its_key_isnt_started_and_the_thread_says_why() {
     place.start_and_be_heard("Other").await;
     let found = Agent::start(&place).ask("tools/call", find);
     assert!(found["result"].is_object(), "{found}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tools_card_is_kept_with_all_its_files_and_the_agent_only_gets_the_words() {
+    let place = Place::with_a_thread_and("draws").await;
+    let mut agent = Agent::start(&place);
+    agent.probe_then_greet();
+    let mut draws = |tool: &str, card: Value| {
+        let call = json!({"name": format!("notes_{tool}"), "arguments": {"card": card}});
+        let drew = agent.ask("tools/call", call)["result"].take();
+        let is_plain = drew.get("_meta").is_none() && drew.get("structuredContent").is_none();
+        assert!(is_plain, "{drew}");
+        let said = drew["content"].as_array().unwrap().iter();
+        let said = said.map(|it| it["text"].as_str().unwrap().to_owned());
+        said.collect::<Vec<_>>()
+    };
+    let table = json!({"name": "Rows.xlsx", "file": "file://rows", "preview": "file://gone",
+        "original": "file://rows.xlsx"});
+    assert_eq!(draws("draw", table), ["drew it"]);
+    let board = json!({"name": "Board", "file": "file://layers", "preview": "file://still",
+        "original": "file://gone"});
+    let without = "Its card has no original: its original couldn't be read: no such file.";
+    assert_eq!(draws("board", board), ["drew it", without]);
+    for (tool, card, why) in [
+        (
+            "draw",
+            json!({"name": "a"}),
+            "it has no file, and its tool names no page",
+        ),
+        ("draw", json!({"file": "file://rows"}), "it has no name"),
+        (
+            "torn",
+            json!({"name": "a"}),
+            "its page couldn't be read: no such file",
+        ),
+        (
+            "draw",
+            json!({"name": "a", "file": "file://page"}),
+            "its file is HTML. Name a page for it in the tool, as MCP Apps does",
+        ),
+        (
+            "board",
+            json!({"name": "a", "preview": "file://rows"}),
+            "its preview isn't a PNG, JPEG, WebP or GIF",
+        ),
+        (
+            "board",
+            json!({"name": "a", "file": "file://gone"}),
+            "its file couldn't be read: no such file",
+        ),
+    ] {
+        assert_eq!(
+            draws(tool, card),
+            [
+                "drew it".to_owned(),
+                format!("Its card wasn't shown: {why}.")
+            ]
+        );
+    }
+
+    let (&thread, _) = place.index().await.threads.iter().next().unwrap();
+    let log = place.events(thread).await.into_iter();
+    let shown = log.filter_map(|event| match event.kind {
+        EventKind::Shown { content, by } => Some((serde_json::to_value(content).unwrap(), by)),
+        _ => None,
+    });
+    let [(table, by), (board, _)] = &shown.collect::<Vec<_>>()[..] else {
+        panic!("only two were shown");
+    };
+    assert_eq!(by, "Notes");
+    let rows = json!({"mime": "text/csv", "data": {"text": "a,b"}});
+    let expected = json!([{
+        "type": "resource", "uri": "file://rows", "mime": "text/csv", "data": {"text": "a,b"},
+        "card": {"name": "Rows.xlsx", "original": rows},
+    }]);
+    assert_eq!(*table, expected);
+    assert_eq!(board[0]["html"]["text"], "<p>A chart</p>");
+    assert_eq!(
+        board[0]["result"]["_meta"]["tools.meh/card"]["file"],
+        "file://layers"
+    );
+    let card = &board[0]["card"];
+    assert_eq!(card["drawn"]["uri"], "file://layers");
+    assert_eq!(card["preview"]["mime"], "image/gif");
+    assert_eq!(card["preview"]["size"], json!({"width": 1, "height": 1}));
+    assert_eq!(card.get("original"), None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_guides_program_shows_its_card() {
+    let guide = include_str!("../../../../web/site/src/content/docs/docs/extensions/building.mdx");
+    let still = media::file(&media::picture(4, 2), image::ImageFormat::Png);
+    let node = crate::runner_updates::real_node();
+    let place = Place::with_a_thread_and_server(|place| {
+        let folder = place.folder.join("board");
+        std::fs::create_dir(&folder).unwrap();
+        for (name, language) in [("server.mjs", "js"), ("view.html", "html")] {
+            let (_, code) = guide.split_once(&format!("```{language}\n")).unwrap();
+            let (code, _) = code.split_once("```").unwrap();
+            std::fs::write(folder.join(name), code).unwrap();
+        }
+        for (name, bytes) in [
+            ("still.png", still),
+            ("layers.json", br#"["Front", "Back"]"#.to_vec()),
+            ("hub.kicad_pcb", b"(kicad_pcb)".to_vec()),
+        ] {
+            std::fs::write(folder.join(name), bytes).unwrap();
+        }
+        let run = format!(
+            "cd {} && exec {} server.mjs view.html",
+            folder.display(),
+            node.display()
+        );
+        McpServer::Command {
+            command: "sh".into(),
+            args: vec!["-c".into(), run],
+            secrets: vec![],
+        }
+    })
+    .await;
+    let mut agent = Agent::start(&place);
+    agent.probe_then_greet();
+    let call = json!({"name": "notes_show_board", "arguments": {}});
+    let drew = agent.ask("tools/call", call);
+    let said = json!([{"type": "text", "text": "Shown."}]);
+    assert_eq!(drew["result"]["content"], said, "{drew}");
+    let page = place.a_page_that_was_shown().await.shows;
+    assert!(
+        page["html"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("tools.meh/shown")
+    );
+    let card = &page["card"];
+    assert_eq!(card["name"], "hub.kicad_pcb");
+    assert_eq!(card["preview"]["size"], json!({"width": 4, "height": 2}));
+    assert_eq!(card["drawn"]["uri"], "board://layers.json");
+    assert_eq!(card["original"]["data"]["base64"], "KGtpY2FkX3BjYik=");
 }

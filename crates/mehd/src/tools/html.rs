@@ -74,6 +74,7 @@ pub async fn shown(desk: &Desk, thread: ThreadId, show: Show) -> problem::Result
         mime: "text/html".to_owned(),
         data: Data::Text(show.page.read(desk, thread).await?),
         looks: Looks::default(),
+        card: None,
     })
 }
 

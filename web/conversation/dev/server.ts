@@ -34,6 +34,8 @@ const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 export async function serve({ port = 0 } = {}) {
   const page = await readFile(here("../dist/conversation.html"), "utf8");
   const [beforeShown, viewer] = await Promise.all([bundleShown(), readFile(here("../dist/model.html"), "utf8")]);
+  const guide = await readFile(here("../../site/src/content/docs/docs/extensions/building.mdx"), "utf8");
+  const fromTheGuide = guide.split("```html\n")[1]!.split("```")[0]!;
   const host = await esbuild.build({ entryPoints: [here("host.ts")], bundle: true, write: false, format: "esm" });
   const bench = await esbuild.build({ entryPoints: [here("bench.ts")], bundle: true, write: false, format: "esm" });
   let told: (measured: string) => void;
@@ -55,6 +57,7 @@ export async function serve({ port = 0 } = {}) {
     }
     if (request.headers.host?.startsWith("meh-app.localhost")) {
       if (url.pathname === "/model") return framed(viewer);
+      if (url.pathname === "/guide") return framed(fromTheGuide);
       const [, thread, seq, index] = url.pathname.split("/");
       const event = threads.find((scene) => scene.thread === thread)?.events[Number(seq) - 1];
       const blocks = event && "content" in event ? event.content : event?.kind === "step" ? event.result : [];

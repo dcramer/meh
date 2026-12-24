@@ -1,4 +1,5 @@
-import type { Data, Block, Event, EventKind, Held, Names, PrCard, ScreenRef, SubthreadNow, Summary, Usage } from "../src/proto.ts";
+import type { Data, Block, Card, Event, EventKind, Held, Names, PrCard, ScreenRef, SubthreadNow, Summary, Usage } from "../src/proto.ts";
+import { boardPage, boardStill, layers } from "./board.ts";
 import { pawn } from "./model.ts";
 import { HOSTILE_APP, HOSTILE_MARKDOWN } from "./hostile.ts";
 
@@ -83,6 +84,8 @@ export const blobs: Record<string, { mime: string; body: string; isBase64?: bool
   "blob-log": { mime: "text/plain", body: Array.from({ length: 900 }, (_, i) => `[${i}] refresh account=${i % 32} waited=${i % 7}ms`).join("\n") },
   "blob-pawn": { mime: "model/gltf-binary", body: pawn(), isBase64: true, preview: "pawn.png" },
   "blob-pawn-jumping": { mime: "model/gltf-binary", body: pawn({ moves: true }), isBase64: true, preview: "pawn.png" },
+  "blob-board": { mime: "image/svg+xml", body: boardStill },
+  "blob-layers": { mime: "application/octet-stream", body: layers },
   "blob-given": { mime: "application/json", body: JSON.stringify(GIVEN) },
 };
 
@@ -842,6 +845,25 @@ export function scenes(now: number): Record<string, Scene> {
       [2, { kind: "agent_message", id: "a1", content: text("Both are in `assets/`. Press one to turn it.") }],
       [2, { kind: "turn_finished", outcome: "finished", usage }],
     ], now),
+    board: scene("Sensor hub board", [
+      [9, { kind: "user_message", id: "u1", device: DESK, content: text("Route the sensor hub on two layers and show me.") }],
+      [9, { kind: "turn_started" }],
+      [4, { kind: "shown", by: "kicad", content: [board("sensor-hub.kicad_pcb", { knowsCards: true, preview: BOARD_STILL })] }],
+      [3, { kind: "shown", by: "kicad", content: [{
+        type: "resource",
+        uri: "board://7/parts.csv",
+        mime: "text/csv",
+        data: { text: "Part,Count,Price\nRP2350,1,0.80\nPin header,22,0.04\nUSB-C,1,0.31\n" },
+        card: { name: "Parts for the hub", original: { mime: "application/octet-stream", data: { blob: { id: "blob-layers", bytes: 5_000 } } } },
+      }] }],
+      [2, { kind: "agent_message", id: "a1", content: text("It's routed on two layers, with no errors in the design check. The ground plane is on the back.") }],
+      [2, { kind: "turn_finished", outcome: "finished", usage }],
+    ], now),
+    boards: scene("Three ways to show a board", [
+      [4, { kind: "shown", by: "kicad", content: [board("standard.kicad_pcb", { knowsCards: false, preview: BOARD_STILL })] }],
+      [3, { kind: "shown", by: "kicad", content: [board("no-preview.kicad_pcb", { knowsCards: true })] }],
+      [2, { kind: "shown", by: "blender", content: [{ ...model("pawn.glb", { base64: pawn() }), card: { name: "pawn.blend", preview: { mime: "image/svg+xml", data: { base64: btoa(boardStill) } } } }] }],
+    ], now),
     brokenModel: scene("A piece that broke", [
       [2, { kind: "shown", by: "show", content: [model("pawn.glb", { base64: "AAAA" })] }],
     ], now),
@@ -999,6 +1021,21 @@ export function scenes(now: number): Record<string, Scene> {
 
 const page = (title: string, html: string) => ({ type: "resource" as const, uri: `meh://shown/${title}`, mime: "text/html", data: { text: html } });
 
+const BOARD_STILL: Card["preview"] = { mime: "image/svg+xml", data: { blob: { id: "blob-board", bytes: 9_000 } }, size: { width: 1040, height: 600 } };
+const board = (name: string, { knowsCards, preview }: { knowsCards: boolean; preview?: Card["preview"] }): Block => {
+  const file = "board://7/layers.json";
+  const data: Data = { blob: { id: "blob-layers", bytes: layers.length } };
+  return {
+    type: "app",
+    server: "kicad",
+    uri: "ui://kicad/board.html",
+    html: { text: boardPage(knowsCards) },
+    domains: [],
+    input: {},
+    result: { content: [{ type: "text", text: "Drew the board" }], _meta: { "tools.meh/card": { name, file } } },
+    card: { name, preview, drawn: { uri: file, mime: "application/octet-stream", data }, original: { mime: "application/x-kicad", data } },
+  };
+};
 const model = (name: string, data: Data) => ({ type: "resource" as const, uri: `meh://shown/${name}`, mime: "model/gltf-binary", data });
 
 const WIDGET = `<label>Rows <input type="range" min="1" max="9" value="4" oninput="rows.innerHTML = '<p>Row</p>'.repeat(this.value * 2)"></label><div id="rows"></div>`;

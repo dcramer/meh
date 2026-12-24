@@ -1,5 +1,5 @@
 import { execFile, spawn } from "node:child_process";
-import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { freemem } from "node:os";
 import { basename, delimiter, join, resolve } from "node:path";
@@ -11,6 +11,8 @@ const STARTS_WITHIN_MS = 60_000;
 const ANSWERS_WITHIN_MS = 10_000;
 const DRAWS_WITHIN_MS = 60_000;
 const LOOKS_FOR_A_CARD_MS = 30_000;
+const KEPT_FOR_MS = 2 * 60_000;
+const MOST_KEPT = 8;
 const LEAST_FREE = 2 * 1024 ** 3;
 const TOOLS = {
   url: "https://projects.blender.org/lab/blender_mcp",
@@ -18,6 +20,7 @@ const TOOLS = {
   packagesUntil: "2026-12-15T00:00:00Z",
 };
 const ID = "blender";
+const CARD = "tools.meh/card";
 const { PLUGIN_DATA: data = "", MEH_CACHE: cache = "", MEH_SCREEN, MEH_FOR } = process.env;
 const VIEW = process.argv[2];
 
@@ -179,7 +182,7 @@ const requests = (about) => ({
   icon: "message-square",
   choices: [
     { id: "render", name: "Render it from here", say: `Render ${basename(about.file)} from where I'm looking, and show me the picture.` },
-    { id: "model", name: "Show the model here", say: `Export ${basename(about.file)} as a .glb and show it to me here.` },
+    { id: "model", name: "Show the model here", say: `Show me ${basename(about.file)} here, so I can turn it myself.` },
   ],
 });
 
@@ -190,6 +193,7 @@ let used = 0;
 let isWatched = false;
 let shown = "[]";
 let calls = 0;
+let largestFile = 0;
 let lastUsed = Date.now();
 
 const tell = () => {
@@ -337,6 +341,31 @@ const seenFrom = ({ at, turn, sees }) => {
   const [place, rotation] = [at.map((it) => it.toFixed(3)), turn.map((it) => it.toFixed(1))].map((all) => all.join(", "));
   return `The camera is at (${place}), rotated (${rotation})° in XYZ order, with a ${sees}° horizontal field of view.`;
 };
+const kept = new Map();
+const keeps = (files) => {
+  for (const [uri, file] of files) {
+    kept.set(uri, file);
+    setTimeout(() => kept.delete(uri), KEPT_FOR_MS).unref();
+  }
+  for (const uri of [...kept.keys()].slice(0, -MOST_KEPT)) kept.delete(uri);
+};
+const inMB = (bytes) => Math.ceil(bytes / 1024 ** 2);
+let shows = 0;
+const cardOf = (folder, name) => {
+  const model = readFileSync(join(folder, "model.glb"));
+  if (model.length > largestFile) {
+    throw new Error(`As a .glb it's ${inMB(model.length)} MB, and at most ${inMB(largestFile)} MB can be shown. Make its textures smaller, or decimate a copy.`);
+  }
+  shows += 1;
+  const at = `blender://shown/${shows}`;
+  const files = [[`${at}/model.glb`, { mimeType: "model/gltf-binary", blob: model.toString("base64") }]];
+  const copy = join(folder, "copy.blend");
+  if (statSync(copy).size <= largestFile) files.push([`${at}/copy.blend`, { mimeType: "application/x-blender", blob: readFileSync(copy).toString("base64") }]);
+  keeps(files);
+  const [[file], [original] = []] = files;
+  return { name, file, original };
+};
+
 const ours = {
   blender_open: {
     ...its("Open a .blend file, or make one if it's not there yet. Do this before anything else", { file: text }, ["file"]),
@@ -360,6 +389,20 @@ const ours = {
     does: async ({ side, around, shading, frames }) => {
       const { picture, place } = await asksBlender({ do: "look", side, around, shading, frames }, DRAWS_WITHIN_MS);
       return withNotes({ content: [{ type: "image", data: picture, mimeType: "image/jpeg" }] }, [place && seenFrom(place)]);
+    },
+  },
+  blender_show: {
+    ...its("Show the person the model in the conversation, to turn themselves and save. It shows what's visible, also if it isn't saved yet"),
+    does: async () => {
+      if (!largestFile) throw new Error("This meh can't show it. Export a .glb and use image_show.");
+      const folder = mkdtempSync(join(data, "tmp", "show-"));
+      try {
+        await asksBlender({ do: "show", to: folder }, DRAWS_WITHIN_MS);
+        const name = basename(file);
+        return { ...says(`Shown ${name}.`), _meta: { [CARD]: cardOf(folder, name) } };
+      } finally {
+        rmSync(folder, { recursive: true, force: true });
+      }
     },
   },
   blender_close: {
@@ -394,17 +437,19 @@ const inBooks = {
   search_manual_docs: its("Search Blender's manual. All words have to match", ...SEARCH),
 };
 const all = { ...ours, ...inBlender, ...inBooks };
+const NEEDS_A_FILE = ["blender_look", "blender_show"];
+const canBeUsed = ([name]) => name !== "blender_show" || largestFile > 0;
 
-const INSTRUCTIONS = `Use this instead of running blender yourself: the person watches it live, and can turn their view and point at things. It's your own, without a window.
+const instructions = () => `Use this instead of running blender yourself: the person watches it live, and can turn their view and point at things. It's your own, without a window.
 Open a file with blender_open, change it with execute_blender_code, and check each step with blender_look.
 Work in small scripts, so the person sees it grow. Save when something is worth keeping: nothing saves by itself.
 Set the mode, the selection and the active object yourself before an operator needs them.
 For a real render, use bpy.ops.render.render(write_still=True) with few samples first, since Blender does nothing else meanwhile.
-To let the person turn a model themselves, export a .glb and show it with image_show.`;
+To let the person turn the model themselves, ${largestFile ? "show it with blender_show" : "export a .glb and show it with image_show"}.`;
 
 const uses = async (name, about) => {
   if (Object.hasOwn(ours, name)) {
-    const again = name === "blender_look" ? await isOpen() : undefined;
+    const again = NEEDS_A_FILE.includes(name) ? await isOpen() : undefined;
     return withNotes(await ours[name].does(about), [again]);
   }
   const called = { method: "tools/call", params: { name, arguments: about } };
@@ -432,16 +477,25 @@ const inTurn = (does) => {
 };
 
 const methods = {
-  initialize: ({ protocolVersion }) => ({
-    protocolVersion,
-    capabilities: { tools: {} },
-    serverInfo: { name: "blender", version: "1.0.0" },
-    instructions: INSTRUCTIONS,
-  }),
+  initialize: ({ protocolVersion, capabilities }) => {
+    largestFile = capabilities?.extensions?.[CARD]?.largestFile ?? 0;
+    return {
+      protocolVersion,
+      capabilities: { tools: {}, resources: {} },
+      serverInfo: { name: "blender", version: "1.0.0" },
+      instructions: instructions(),
+    };
+  },
   ping: () => ({}),
   "tools/list": () => ({
-    tools: Object.entries(all).map(([name, { description, inputSchema }]) => ({ name, description, inputSchema })),
+    tools: Object.entries(all).filter(canBeUsed).map(([name, { description, inputSchema }]) => ({ name, description, inputSchema })),
   }),
+  "resources/read": ({ uri }) => {
+    const file = kept.get(uri);
+    if (!file) throw new Error("That was only kept until it was read. Show it again.");
+    kept.delete(uri);
+    return { contents: [{ uri, ...file }] };
+  },
   "tools/call": async ({ name, arguments: about = {} }) => {
     calls += 1;
     try {
@@ -457,6 +511,15 @@ const methods = {
       }
     }
   },
+};
+
+const answers = async (method, params) => {
+  if (!methods[method]) return { error: { code: -32601, message: `There's no ${method}` } };
+  try {
+    return { result: await methods[method](params) };
+  } catch ({ message }) {
+    return { error: { code: -32002, message } };
+  }
 };
 
 const end = () => {
@@ -477,9 +540,7 @@ createInterface({ input: process.stdin })
   .on("line", async (told) => {
     const { id, method, params = {} } = JSON.parse(told);
     if (id === undefined) return;
-    const answer = methods[method]
-      ? { result: await methods[method](params) }
-      : { error: { code: -32601, message: `There's no ${method}` } };
+    const answer = await answers(method, params);
     process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, ...answer })}\n`);
   })
   .on("close", end);

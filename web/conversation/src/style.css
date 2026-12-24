@@ -452,7 +452,7 @@ figcaption code { font-size: 12px; }
 .frame.cut > .stage { mask-image: linear-gradient(#000 calc(100% - 72px), transparent); }
 .cover { position: absolute; inset: 0; width: 100%; }
 .stage iframe { display: block; width: 100%; height: 100%; border: 0; }
-.viewed .pic { position: absolute; inset: 0; margin: auto; height: 100%; max-width: 100%; aspect-ratio: 1; }
+.viewed .pic { position: absolute; inset: 0; margin: auto; height: 100%; max-width: 100%; aspect-ratio: var(--ratio, 1); }
 .viewed .pic img { object-fit: contain; }
 .viewed.live .pic { visibility: hidden; }
 .viewed iframe { position: absolute; inset: 0; opacity: 0; }
@@ -465,7 +465,9 @@ figcaption code { font-size: 12px; }
 .media-line .how-far { line-height: 18px; }
 .media-line .how-far svg { width: 14px; height: 14px; }
 figcaption:has(> .media-line) { flex-wrap: nowrap; }
-figcaption:has(> .media-line) .about { flex: 0 1000 auto; min-width: 3em; flex-wrap: nowrap; }
+figcaption:has(> .media-line) .by { white-space: nowrap; }
+figcaption:has(> .media-line:not(:empty)) .by { display: none; }
+figcaption:has(> .media-line) .about { flex: 0 100000 auto; min-width: 3em; flex-wrap: nowrap; }
 figcaption:has(> .media-line) .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 figcaption:has(> .media-line) .actions { flex: none; }
 .whole { height: 100%; overflow: auto; }

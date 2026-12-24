@@ -182,6 +182,7 @@ mod tests {
             mime: "text/html".to_owned(),
             data: Data::Text(String::new()),
             looks: Looks::default(),
+            card: None,
         };
         Thing::shown(meh_proto::thing::At { seq, index: 0 }, 0, &block)
     }

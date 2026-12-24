@@ -355,6 +355,7 @@ mod tests {
             mime: "application/octet-stream".into(),
             data,
             looks: Looks::default(),
+            card: None,
         };
         let bytes = b"%PDF\xff";
         let pdf = attached("100% done.pdf", Data::Base64(BASE64_STANDARD.encode(bytes)));

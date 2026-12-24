@@ -204,6 +204,12 @@ test("a double-click comes closer to a part, and beside it shows all again", { s
 test("what isn't saved is never dropped, and reading changes nothing", { skip }, async () => {
   assert.match((await ask("open", { file: join(folder, "b.blend") })).error, /aren't saved/);
   assert.match((await ask("close")).error, /aren't saved/);
+  assert.deepEqual(await ask("show", { to: folder }), {});
+  const [model, copy] = ["model.glb", "copy.blend"].map((name) => join(folder, name));
+  assert.equal(readFileSync(model).toString("latin1", 0, 4), "glTF");
+  assert.ok(statSync(copy).size > 1000);
+  assert.deepEqual([about().file, about().unsaved], [file, true], "a copy isn't saving it");
+  assert.match((await ask("close")).error, /aren't saved/);
   await runs("bpy.ops.wm.save_mainfile()");
   await until(() => !about().unsaved);
   await runs("len(bpy.data.objects)", false);
