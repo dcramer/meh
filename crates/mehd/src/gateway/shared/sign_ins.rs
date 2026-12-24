@@ -278,7 +278,11 @@ pub fn token(settings: &shared::State, secrets: &Secrets, whose: Whose) -> Optio
 
 pub fn can_come_back(view: &View, whose: Whose) -> bool {
     let held = held(view.secrets(), whose);
-    held.is_some_and(|(_, session)| !session.is_over() || session.can_be_renewed())
+    held.is_some_and(|(held, session)| {
+        let may_be_renewed =
+            || session.can_be_renewed() && !hearing::was_refused(view, whose, &held);
+        !session.is_over() || may_be_renewed()
+    })
 }
 
 pub fn lasts(view: &View, whose: Whose) -> bool {

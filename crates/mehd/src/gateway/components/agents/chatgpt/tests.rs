@@ -628,23 +628,19 @@ async fn a_renewal_never_takes_the_place_of_a_newer_sign_in() {
 }
 
 #[tokio::test]
-async fn a_newer_sign_in_that_ends_sooner_is_renewed_in_time() {
+async fn signing_in_again_never_waits_for_when_the_last_one_ended() {
     let office = Office::new().await;
     let ends_ms = now_ms() + 240 * HOUR;
-    office.uses(&office.openai.session("oaiapp_one", 0, ends_ms));
-    let works = office.works();
+    let id = office.uses(&office.openai.session("oaiapp_one", 0, ends_ms));
+    let _works = office.works();
     let gateway = &office.bench.gateway;
     renew_now(gateway).await;
-    works.abort();
-    let begins = |at_ms: u64| {
-        let begun = gateway.with(|core| core.view().work(|work| work.begin(gateway, at_ms)));
-        let its = renewing::key("oaiapp_one");
-        begun.iter().any(|begun| begun.key == its)
-    };
-    let soon = now_ms() + 2 * HOUR;
-    assert!(!begins(soon), "there's nothing to renew for days");
-    office.uses(&office.openai.session("oaiapp_one", 1, soon));
-    assert!(begins(soon));
+    assert_eq!(office.openai.renewals(), [""; 0]);
+    office.openai.set(|seen| seen.expires_in = Some(60));
+    let back = office.starts(Some(id), "").await;
+    let finishes = office.finishes(&back, id, None);
+    assert_eq!(meh_testing::soon(finishes).await.unwrap().unwrap(), id);
+    meh_testing::until(async || office.openai.renewals(), |all| all.len() == 1).await;
 }
 
 #[tokio::test]

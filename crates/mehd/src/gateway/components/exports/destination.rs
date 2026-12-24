@@ -7,7 +7,7 @@ use crate::{
         View,
         base::{
             secrets::SecretId,
-            work::{Failed, Next},
+            work::{Failed, Then},
         },
         shared::sign_ins,
     },
@@ -43,13 +43,15 @@ pub(super) enum Trouble {
 
 impl From<Trouble> for Failed {
     fn from(trouble: Trouble) -> Self {
-        let (why, next) = match trouble {
-            Trouble::ForNow { why, until_ms } => (why, until_ms.map(Next::At)),
-            Trouble::WithThis(why) => (why, Some(Next::Usual)),
+        let (why, then) = match trouble {
+            Trouble::ForNow { why, until_ms } => {
+                (why, until_ms.map_or(Then::LessOften, Then::NotBefore))
+            }
+            Trouble::WithThis(why) => (why, Then::AsUsual),
         };
         Self {
             why: why.into(),
-            next,
+            then,
         }
     }
 }

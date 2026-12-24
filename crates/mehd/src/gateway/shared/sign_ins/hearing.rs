@@ -1,6 +1,6 @@
 use super::{State, are_shown, held, renewing, service::Session};
 use crate::{
-    gateway::{Gateway, Step, View},
+    gateway::{Gateway, Step, View, base::secrets::Secret},
     now_ms,
     secrets::{Hears, mark_of},
 };
@@ -17,6 +17,8 @@ pub(super) struct Known {
     renewed_ms: Option<u64>,
     let_in: Option<Heard>,
     is_turned_away: bool,
+    didnt_help: bool,
+    wasnt_renewed: Option<String>,
 }
 
 fn is_within(since: Option<u64>, limit_ms: u64, now: u64) -> bool {
@@ -120,12 +122,13 @@ pub fn heard(gateway: &Gateway, whose: Whose, said: &Heard) {
 }
 
 pub fn is_heard(view: &mut View, whose: Whose, said: &Heard) -> bool {
-    let held = held(view.secrets(), whose).map(|(_, session)| session);
-    let Some(session) = held.filter(|session| is_for(&said.mark, session)) else {
+    let held = held(view.secrets(), whose);
+    let Some((held, session)) = held.filter(|(_, session)| is_for(&said.mark, session)) else {
         return false;
     };
+    let can_be_renewed = session.can_be_renewed() && !was_refused(view, whose, &held);
     let known = view.mine_mut::<State>().heard.entry(whose).or_default();
-    let then = known.hears(said, session.can_be_renewed(), now_ms());
+    let then = known.hears(said, can_be_renewed, now_ms());
     if then == Then::IsRenewed {
         renewing::renews_soon(view, whose);
     }
@@ -139,13 +142,50 @@ pub(super) fn didnt_help(gateway: &Gateway, whose: Whose, access: Option<&str>) 
         let known = view.mine_mut::<State>().heard.get_mut(&whose);
         let known = known.filter(|known| mark.is_some() && known.to_renew == mark);
         known.is_some_and(|known| {
-            known.to_renew = None;
+            (known.to_renew, known.didnt_help) = (None, true);
             !std::mem::replace(&mut known.is_turned_away, true)
         })
     });
     if is_news {
         are_shown(gateway);
     }
+}
+
+fn is_held(view: &View, whose: Whose, was: &Secret) -> bool {
+    held(view.secrets(), whose).is_some_and(|(held, _)| held == *was)
+}
+
+pub(super) fn is_renewed(step: &mut Step, whose: Whose) {
+    step.change(move |state: &mut State| {
+        if let Some(known) = state.heard.get_mut(&whose) {
+            let helps_now = known.didnt_help || known.wasnt_renewed.is_some();
+            known.is_turned_away &= !helps_now;
+            (known.didnt_help, known.wasnt_renewed) = (false, None);
+        }
+    });
+}
+
+pub(super) fn wasnt_renewed(gateway: &Gateway, whose: Whose, was: &Secret) {
+    let mark = Some(mark_of(was.reveal()));
+    let is_news = gateway.with(|core| {
+        let mut view = core.view();
+        if !is_held(&view, whose, was) {
+            return false;
+        }
+        let known = view.mine_mut::<State>().heard.entry(whose).or_default();
+        let is_news = known.wasnt_renewed != mark;
+        known.wasnt_renewed = mark;
+        is_news
+    });
+    if is_news {
+        are_shown(gateway);
+    }
+}
+
+pub(super) fn was_refused(view: &View, whose: Whose, held: &Secret) -> bool {
+    let known = view.mine::<State>().heard.get(&whose);
+    let mark = known.and_then(|known| known.wasnt_renewed.as_ref());
+    mark.is_some_and(|mark| *mark == mark_of(held.reveal()))
 }
 
 pub(super) fn starts_over(step: &mut Step, whose: Whose) {

@@ -156,4 +156,88 @@ async fn nobody_waits_for_a_renewal_thats_held_on_trial() {
     assert_eq!(office.renewals(), Vec::<String>::new());
     drop(on_trial);
     meh_testing::until(async || office.renewals(), |all| all == &["refresh-3"]).await;
+
+    let office = Office::new().await;
+    office.holds(office.service.session(4, now_ms() - 1, true));
+    let on_trial = office.bench.gateway.holds_what_cant_go_back();
+    let _works = office.works();
+    office.until_renewed().await;
+    assert_eq!(office.renewals(), Vec::<String>::new(), "it's over already");
+    drop(on_trial);
+    meh_testing::until(async || office.renewals(), |all| all == &["refresh-4"]).await;
+}
+
+#[tokio::test]
+async fn one_thats_refused_isnt_asked_for_sooner_and_is_fine_once_its_renewed() {
+    let office = Office::new().await;
+    let grants = |grants| office.service.seen.lock().unwrap().grants = grants;
+    grants(Grants::Refuses("unknown_to_meh"));
+    office.holds(office.service.session(3, now_ms() + 60_000, true));
+    let _works = office.works();
+    meh_testing::until(async || office.renewals(), |all| !all.is_empty()).await;
+    meh_testing::comes_to_rest().await;
+    let before = office.renewals().len();
+    office.hears(3, REFUSED);
+    assert!(office.asks_for_a_sign_in());
+    office.until_renewed().await;
+    assert_eq!(office.renewals().len(), before);
+
+    grants(Grants::Another);
+    let database = office.bench.refuse("INSERT ON secrets");
+    let gateway = &office.bench.gateway;
+    meh_testing::soon(renew_now(gateway)).await;
+    assert_eq!(office.lent().as_deref(), Some("access-3"));
+    assert!(office.asks_for_a_sign_in(), "the new one isn't saved yet");
+    allow(&database);
+    keep_unsaved(gateway).unwrap();
+    assert_ne!(office.lent().as_deref(), Some("access-3"));
+    assert!(!office.asks_for_a_sign_in());
+}
+
+#[tokio::test]
+async fn what_becomes_of_the_sign_in_before_says_nothing_about_this_one() {
+    let office = Office::new().await;
+    let (gateway, whose) = (&office.bench.gateway, connector().into());
+    let [before, now] = [3, 4].map(|number| office.service.session(number, now_ms() - 1, true));
+    office.holds(now.clone());
+    let [before, now] = [before, now].map(Secret::new);
+    let refused = || {
+        let mut core = gateway.core();
+        hearing::was_refused(&core.view(), whose, &now)
+    };
+    hearing::wasnt_renewed(gateway, whose, &before);
+    assert!(!refused());
+    hearing::wasnt_renewed(gateway, whose, &now);
+    assert!(refused());
+    hearing::wasnt_renewed(gateway, whose, &before);
+    assert!(refused());
+}
+
+#[tokio::test]
+async fn one_whose_renewal_is_refused_says_so_once_its_over_and_is_asked_for_less_and_less() {
+    let office = Office::new().await;
+    let grants = |grants| office.service.seen.lock().unwrap().grants = grants;
+    grants(Grants::Refuses("unknown_to_meh"));
+    office.holds(office.service.session(3, now_ms() + 60_000, true));
+    let _works = office.works();
+    meh_testing::until(async || office.renewals(), |all| !all.is_empty()).await;
+    meh_testing::comes_to_rest().await;
+    assert_eq!(office.lent().as_deref(), Some("access-3"));
+    assert!(!office.asks_for_a_sign_in(), "it still works for a minute");
+
+    office.holds(office.service.session(4, now_ms() - 1, true));
+    let over = |way: &WayIn| matches!(way, WayIn::Expired { .. });
+    assert!(!over(&office.way_in()), "that's another one");
+    meh_testing::soon(renew_now(&office.bench.gateway)).await;
+    meh_testing::until(async || office.way_in(), over).await;
+    let before = office.renewals().len();
+    for _ in 0..5 {
+        office.until_renewed().await;
+    }
+    assert_eq!(office.renewals().len(), before);
+
+    grants(Grants::Another);
+    meh_testing::soon(renew_now(&office.bench.gateway)).await;
+    assert!(matches!(office.way_in(), WayIn::SignedIn { .. }));
+    assert!(!office.asks_for_a_sign_in());
 }

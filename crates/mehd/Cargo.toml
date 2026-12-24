@@ -74,6 +74,7 @@ flate2.workspace = true
 rcgen.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 meh-telemetry = { workspace = true, features = ["test"] }
+proptest = { version = "1.12", default-features = false, features = ["std"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc.workspace = true

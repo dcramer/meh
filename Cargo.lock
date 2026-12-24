@@ -6127,6 +6127,7 @@ dependencies = [
  "meh-thread",
  "percent-encoding",
  "portable-pty",
+ "proptest",
  "prost",
  "rand 0.10.5",
  "rcgen",

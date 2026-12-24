@@ -9,7 +9,7 @@ use crate::gateway::{
     GatewayError,
     base::{
         secrets::SecretId,
-        work::{Failed, Next},
+        work::{Failed, Next, Then},
     },
     bench::{Bench, Worker, at_once, project, summary},
     together::for_agents::turns_ended,
@@ -343,7 +343,7 @@ async fn a_turn_that_couldnt_be_sent_waits_and_one_thats_refused_doesnt() {
     office.ends(a_turn());
     receiver.says(Some((StatusCode::TOO_MANY_REQUESTS, "60")));
     let failed = office.sends().await.unwrap_err();
-    assert!(matches!(failed.next, Some(Next::At(_))), "{failed:?}");
+    assert!(matches!(failed.then, Then::NotBefore(_)), "{failed:?}");
     for (says, why, waits) in [
         (StatusCode::UNAUTHORIZED, "didn't accept the key", 1),
         (StatusCode::NOT_FOUND, "takes no traces", 1),
@@ -354,7 +354,7 @@ async fn a_turn_that_couldnt_be_sent_waits_and_one_thats_refused_doesnt() {
         let failed = office.sends().await.unwrap_err();
         assert!(failed.why.words.contains(why), "{failed:?}");
         assert_eq!(office.waiting(), waits, "{says}");
-        assert_eq!(failed.next.is_none(), waits == 1);
+        assert_eq!((failed.then == Then::LessOften), waits == 1);
     }
     let took = receiver.took();
     let is_sent_with =

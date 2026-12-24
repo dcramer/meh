@@ -2,7 +2,7 @@ use super::{archive, model::mark};
 use crate::packs::listed::{Listed, Version};
 use crate::{
     gateway::{
-        base::work::{Failed, Next},
+        base::work::{Failed, Then},
         shared::{
             coming::Coming,
             github::GitHub,
@@ -63,7 +63,7 @@ impl From<Unusable> for Failed {
             Unusable::ForNow(trouble) | Unusable::CantSee(trouble) => trouble.into(),
             Unusable::HasNone(why) | Unusable::AsLongAsItsThis(why) => Self {
                 why: why.into(),
-                next: Some(Next::Usual),
+                then: Then::AsUsual,
             },
         }
     }

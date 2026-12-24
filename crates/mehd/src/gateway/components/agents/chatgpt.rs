@@ -281,8 +281,13 @@ fn is_the_same(
             let id = secret(&account);
             step.secrets().set(&id, session.kept(), given)?;
             step.log(format!("signed in to {name} again"));
-            step.change(move |state: &mut State| drop(state.chatgpt.unsaved.remove(&account)));
-            Ok(profile)
+            let its = account.clone();
+            step.change(move |state: &mut State| drop(state.chatgpt.unsaved.remove(&its)));
+            Ok(account)
+        })
+        .map(|account| {
+            renewing::has_a_new_one(&mut core.view(), &account);
+            profile
         })
     })
 }
@@ -335,6 +340,7 @@ async fn is_new(
             super::models_found(step, back.device, id, harness, found.models)?;
             Ok(id)
         })
+        .inspect(|_| renewing::has_a_new_one(&mut core.view(), &session.id))
     })
 }
 

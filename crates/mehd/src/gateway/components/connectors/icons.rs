@@ -15,7 +15,7 @@ use crate::{
         base::{
             Tx,
             kept::{self, KeptKind},
-            work::{Did, Every, Failed, Job, Next},
+            work::{Did, Every, Failed, Job, Next, Then},
         },
         shared::{access::Caller, trouble::Trouble},
     },
@@ -218,7 +218,7 @@ async fn looks(gateway: Gateway, site: String) -> Did {
             });
             saved.map_err(|error| Failed {
                 why: error.into(),
-                next: Some(Next::Never),
+                then: Then::Never,
             })?;
         }
         Err(Trouble::Limited(_)) => gateway.with(|core| {

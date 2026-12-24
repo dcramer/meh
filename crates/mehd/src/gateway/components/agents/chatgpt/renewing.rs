@@ -4,7 +4,7 @@ use crate::{
         Gateway, Keep, Result, Step, View, While,
         base::{
             secrets::{Secret, Secrets},
-            work::{Did, Every, Failed, Job, Next},
+            work::{Did, Every, Job, Next},
         },
     },
     now_ms,
@@ -14,10 +14,13 @@ use meh_link::{
     answer::Failure,
     api::work::{Key, Kind},
 };
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 const LONGEST: Duration = Duration::from_secs(2 * 60);
-const TRIES_AGAIN_AFTER: Duration = Duration::from_secs(60);
+const SAVES_AGAIN_AFTER: Duration = Duration::from_secs(60);
 const HOURLY: Option<Duration> = Some(Duration::from_secs(60 * 60));
 const EVERY: Every = Every {
     open: HOURLY,
@@ -40,10 +43,6 @@ struct Renewing {
 
 pub(super) fn key(account: &str) -> Key {
     Key::new(Kind::SignIns, format!("chatgpt/{account}"))
-}
-
-fn soon(now: u64) -> Next {
-    Next::At(now + TRIES_AGAIN_AFTER.as_millis() as u64)
 }
 
 pub(super) fn held(state: &State, secrets: &Secrets, account: &str) -> Option<(Secret, Session)> {
@@ -69,19 +68,17 @@ pub fn token_to_lend(state: &State, secrets: &Secrets, name: &str) -> Option<Str
 
 pub(super) fn want(view: &mut View) {
     let (now, state) = (now_ms(), view.mine::<State>());
-    let with_its_time = |account: String| {
-        let held = held(state, view.secrets(), &account);
-        Some((account, held?.1.next_ms(now)?))
+    let has_a_future = |account: &String| {
+        let held = held(state, view.secrets(), account);
+        held.is_some_and(|(_, session)| session.next_ms(now).is_some())
     };
-    let unsaved = state.chatgpt.unsaved.keys();
-    let mut accounts: BTreeMap<_, _> = unsaved.map(|its| (its.clone(), u64::MAX)).collect();
-    accounts.extend(view.secrets().chatgpts().filter_map(with_its_time));
+    let with_a_future = view.secrets().chatgpts().filter(has_a_future);
+    let unsaved = state.chatgpt.unsaved.keys().cloned();
+    let accounts: BTreeSet<_> = unsaved.chain(with_a_future).collect();
     view.work(|work| {
-        for (account, next_ms) in accounts {
-            let key = key(&account);
-            work.no_later_than(&key, next_ms);
+        for account in accounts {
             let job = Job {
-                key,
+                key: key(&account),
                 every: EVERY,
                 last_ms: None,
                 limit: LONGEST,
@@ -92,6 +89,10 @@ pub(super) fn want(view: &mut View) {
     });
 }
 
+pub(super) fn has_a_new_one(view: &mut View, account: &str) {
+    view.work(|work| work.again(&key(account)));
+}
+
 async fn looks_after(gateway: Gateway, which: String) -> Did {
     let Some(account) = which.strip_prefix("chatgpt/") else {
         return Ok(Next::Never);
@@ -99,16 +100,9 @@ async fn looks_after(gateway: Gateway, which: String) -> Did {
     let saved = save(&gateway, account);
     match gateway.with(|core| due(&core.view(), account)) {
         Some(its) => renews(&gateway, account, its).await?,
-        None => saved.map_err(tries_again)?,
+        None => saved?,
     }
     Ok(gateway.with(|core| next(&core.view(), account)))
-}
-
-fn tries_again(error: impl Into<Failure>) -> Failed {
-    Failed {
-        why: error.into(),
-        next: Some(soon(now_ms())),
-    }
 }
 
 fn next(view: &View, account: &str) -> Next {
@@ -128,11 +122,7 @@ fn due(view: &View, account: &str) -> Option<Renewing> {
     })
 }
 
-async fn renews(
-    gateway: &Gateway,
-    account: &str,
-    its: Renewing,
-) -> std::result::Result<(), Failed> {
+async fn renews(gateway: &Gateway, account: &str, its: Renewing) -> Result<()> {
     let Renewing {
         was,
         mut session,
@@ -143,7 +133,7 @@ async fn renews(
         Err(Error::Over) => session.end(),
         Err(error) => {
             tracing::warn!("exception.message" = %error, "couldn't renew a ChatGPT sign-in");
-            return Err(tries_again(error.to_string()));
+            return Err(Failure::from(error.to_string()).into());
         }
     }
     let is = Secret::new(session.kept());
@@ -152,7 +142,7 @@ async fn renews(
         let unsaved = &mut view.mine_mut::<State>().chatgpt.unsaved;
         unsaved.insert(account.to_owned(), Unsaved { was, is });
     });
-    save(gateway, account).map_err(tries_again)
+    save(gateway, account)
 }
 
 fn keeps(step: &mut Step, account: &str, Unsaved { was, is }: &Unsaved) {
@@ -180,6 +170,9 @@ fn save(gateway: &Gateway, account: &str) -> Result<()> {
         });
         if let Err(error) = &saved {
             meh_telemetry::report!(error, "couldn't save a ChatGPT sign-in");
+            let now = now_ms();
+            let soon = now + SAVES_AGAIN_AFTER.as_millis() as u64;
+            core.view().work(|work| work.at(&key(account), soon, now));
         }
         saved
     })

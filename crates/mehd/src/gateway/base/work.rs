@@ -20,7 +20,10 @@ use tokio::{
 const MOST_AT_ONCE: usize = 8;
 const AFTER_A_FAILURE: Duration = Duration::from_secs(60);
 const AT_MOST_AFTER_FAILURES: Duration = Duration::from_secs(60 * 60);
+const AT_MOST_FOR_A_SIGN_IN: Duration = Duration::from_secs(10 * 60);
 const LONGEST_REST: Duration = Duration::from_secs(60);
+const PUT_OFF_AT_MOST: Duration = Duration::from_secs(24 * 60 * 60);
+const MOST_IN_A_MINUTE: u32 = 600;
 const STOPPED: &str = "the gateway stopped looking at that";
 
 fn most(of: Kind) -> Option<usize> {
@@ -59,6 +62,13 @@ fn most(of: Kind) -> Option<usize> {
     }
 }
 
+fn longest_wait(of: Kind) -> Duration {
+    match of {
+        Kind::SignIns => AT_MOST_FOR_A_SIGN_IN,
+        _ => AT_MOST_AFTER_FAILURES,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Every {
     pub open: Option<Duration>,
@@ -88,15 +98,26 @@ pub enum Next {
     Never,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Then {
+    LessOften,
+    NotBefore(u64),
+    AsUsual,
+    Never,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Failed {
     pub why: Failure,
-    pub next: Option<Next>,
+    pub then: Then,
 }
 
 impl From<Failure> for Failed {
     fn from(why: Failure) -> Self {
-        Self { why, next: None }
+        Self {
+            why,
+            then: Then::LessOften,
+        }
     }
 }
 
@@ -205,28 +226,32 @@ impl<G> Slot<G> {
         self.wanted.is_none() && self.once.is_none() && self.run.is_none()
     }
 
-    fn rest_after(&mut self, did: Did, is_by_hand: bool, now_ms: u64) {
+    fn rest_after(&mut self, did: Did, is_by_hand: bool, longest: Duration, now_ms: u64) {
         self.last_ms = Some(now_ms);
-        let (next, why) = match did {
-            Ok(next) => (Some(next), None),
-            Err(Failed { why, next }) => (next, Some(why.words)),
-        };
-        self.trouble = why;
-        match next {
-            Some(next) => {
-                self.failures = 0;
-                self.at_ms = match next {
-                    Next::At(at) => Some(at),
-                    Next::Usual | Next::Never => None,
+        let (at_ms, why) = match did {
+            Ok(Next::At(at)) => (Some(at), None),
+            Ok(Next::Usual | Next::Never) => (None, None),
+            Err(Failed { why, then }) => {
+                let why = Some(why.words);
+                let not_before = match then {
+                    Then::LessOften => 0,
+                    Then::NotBefore(at) => at.min(now_ms + ms(PUT_OFF_AT_MOST)),
+                    Then::AsUsual | Then::Never => {
+                        (self.trouble, self.failures, self.at_ms) = (why, 0, None);
+                        return;
+                    }
                 };
+                let planned = self.at_ms.filter(|_| is_by_hand);
+                let at = planned.unwrap_or_else(|| {
+                    let times = 2_u32.saturating_pow(self.failures);
+                    self.failures = self.failures.saturating_add(1);
+                    now_ms + ms(AFTER_A_FAILURE.saturating_mul(times).min(longest))
+                });
+                (self.trouble, self.at_ms) = (why, Some(at.max(not_before)));
+                return;
             }
-            None if is_by_hand && self.at_ms.is_some() => {}
-            None => {
-                let wait = AFTER_A_FAILURE.saturating_mul(2_u32.saturating_pow(self.failures));
-                self.failures += 1;
-                self.at_ms = Some(now_ms + ms(wait.min(AT_MOST_AFTER_FAILURES)));
-            }
-        }
+        };
+        (self.trouble, self.failures, self.at_ms) = (why, 0, at_ms);
     }
 }
 
@@ -270,8 +295,44 @@ impl Drop for Still {
     }
 }
 
+#[derive(Default)]
+struct ThisMinute {
+    since_ms: u64,
+    begun: BTreeMap<Key, u32>,
+}
+
+impl ThisMinute {
+    fn is_at(&mut self, now_ms: u64) {
+        let ends_ms = self.since_ms + ms(LONGEST_REST);
+        if !(self.since_ms..ends_ms).contains(&now_ms) {
+            (self.since_ms, self.begun) = (now_ms, BTreeMap::new());
+        }
+    }
+
+    fn holds_back_until(&self) -> Option<u64> {
+        let mut all = self.begun.values();
+        let is_held = all.any(|times| *times > MOST_IN_A_MINUTE);
+        is_held.then(|| self.since_ms + ms(LONGEST_REST))
+    }
+
+    fn may_begin(&mut self, key: &Key) -> bool {
+        let times = self.begun.entry(key.clone()).or_default();
+        if *times == MOST_IN_A_MINUTE {
+            let what = format!("{:?}", key.of);
+            meh_telemetry::report!(GoesRound, work.kind = what, "background work goes round");
+        }
+        *times = times.saturating_add(1);
+        *times <= MOST_IN_A_MINUTE
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("it began too often without being asked")]
+struct GoesRound;
+
 pub struct Work<G> {
     slots: BTreeMap<Key, Slot<G>>,
+    this_minute: ThisMinute,
     is_open: bool,
     held: Arc<()>,
     held_kinds: BTreeMap<Kind, Arc<()>>,
@@ -283,6 +344,7 @@ impl<G> Default for Work<G> {
     fn default() -> Self {
         Self {
             slots: BTreeMap::new(),
+            this_minute: ThisMinute::default(),
             is_open: false,
             held: Arc::default(),
             held_kinds: BTreeMap::new(),
@@ -337,15 +399,7 @@ impl<G: Clone + 'static> Work<G> {
     pub fn at(&mut self, key: &Key, at_ms: u64, now_ms: u64) {
         if let Some(slot) = self.slots.get_mut(key).filter(|it| it.wanted.is_some()) {
             (slot.at_ms, slot.last_ms) = (Some(at_ms), slot.last_ms.or(Some(now_ms)));
-            (slot.is_due, slot.failures) = (false, 0);
-            self.news_of(key.clone());
-        }
-    }
-
-    pub fn no_later_than(&mut self, key: &Key, at_ms: u64) {
-        let is_later = |its: &&mut Slot<G>| its.at_ms.is_some_and(|its| its > at_ms);
-        if let Some(slot) = self.slots.get_mut(key).filter(is_later) {
-            slot.at_ms = Some(at_ms);
+            (slot.is_due, slot.failures) = (slot.is_due && slot.run.is_some(), 0);
             self.news_of(key.clone());
         }
     }
@@ -421,12 +475,27 @@ impl<G: Clone + 'static> Work<G> {
 
     pub fn now_if_due(&mut self, key: &Key, now_ms: u64) -> Option<Asking> {
         let slot = self.slots.get(key)?;
-        let is_held = Arc::strong_count(&self.held) > 1 || self.is_held(key.of);
+        let is_held = self.is_held(key.of);
         let is_due = slot
             .due_ms(self.is_open, now_ms)
             .is_some_and(|at| at <= now_ms);
         let begins = slot.run.is_some() || slot.asked.is_some() || (is_due && !is_held);
         begins.then(|| self.now(key, now_ms))
+    }
+
+    pub fn now_unless_it_just_failed(
+        &mut self,
+        key: &Key,
+        rest: Duration,
+        now_ms: u64,
+    ) -> Option<Asking> {
+        let slot = self.slots.get(key)?;
+        let failed_ms = slot.last_ms.filter(|_| slot.trouble.is_some());
+        let mut rests = failed_ms.into_iter().map(|at| at..at + ms(rest));
+        match self.is_held(key.of) || rests.any(|rests| rests.contains(&now_ms)) {
+            true => self.now_if_due(key, now_ms),
+            false => Some(self.now(key, now_ms)),
+        }
     }
 
     #[must_use = "it goes on by itself, and ends() waits for it"]
@@ -485,8 +554,8 @@ impl<G: Clone + 'static> Work<G> {
     }
 
     fn is_held(&self, of: Kind) -> bool {
-        let held = self.held_kinds.get(&of);
-        held.is_some_and(|held| Arc::strong_count(held) > 1)
+        let held = self.held_kinds.get(&of).into_iter().chain([&self.held]);
+        held.into_iter().any(|held| Arc::strong_count(held) > 1)
     }
 
     pub fn wakes(&self) -> Arc<Notify> {
@@ -497,6 +566,7 @@ impl<G: Clone + 'static> Work<G> {
         if Arc::strong_count(&self.held) > 1 {
             return vec![];
         }
+        self.this_minute.is_at(now_ms);
         let mut running: BTreeMap<Kind, usize> = BTreeMap::new();
         let mut due = vec![];
         for (key, slot) in &self.slots {
@@ -528,6 +598,9 @@ impl<G: Clone + 'static> Work<G> {
                 if taken(&key.of) >= most || all >= MOST_AT_ONCE {
                     continue;
                 }
+            }
+            if slot.asked.is_none() && !self.this_minute.may_begin(&key) {
+                continue;
             }
             let (limit, runs) = match (slot.once.take(), &slot.wanted) {
                 (Some(once), _) => once,
@@ -568,10 +641,10 @@ impl<G: Clone + 'static> Work<G> {
             End::Did(did) => {
                 let isnt_again = match &did {
                     Ok(next) => *next == Next::Never,
-                    Err(failed) => failed.next == Some(Next::Never),
+                    Err(failed) => failed.then == Then::Never,
                 };
                 let is_over = isnt_again && !slot.is_due && slot.asked.is_none();
-                slot.rest_after(did, run.is_by_hand, now_ms);
+                slot.rest_after(did, run.is_by_hand, longest_wait(key.of), now_ms);
                 if is_over {
                     slot.wanted = None;
                 }
@@ -587,6 +660,7 @@ impl<G: Clone + 'static> Work<G> {
     pub fn rests(&self, now_ms: u64) -> Option<Duration> {
         let idle = self.slots.values().filter(|slot| slot.run.is_none());
         let due = idle.filter_map(|slot| slot.due_ms(self.is_open, now_ms));
+        let due = due.chain(self.this_minute.holds_back_until());
         let next = due.filter(|at| *at > now_ms).min()?;
         Some(Duration::from_millis(next - now_ms).min(LONGEST_REST))
     }

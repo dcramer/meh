@@ -8,19 +8,17 @@ use crate::{
         Gateway, Result, View,
         base::{
             secrets::Secret,
-            work::{Did, Failed, Job, Next},
+            work::{Did, Job, Next},
         },
     },
     now_ms,
 };
+use meh_link::api::work::{Key, Kind};
 use meh_link::shared::Whose;
-use meh_link::{
-    answer::Failure,
-    api::work::{Key, Kind},
-};
 use std::time::Duration;
 
-const TRIES_AGAIN_AFTER: Duration = Duration::from_secs(60);
+const SAVES_AGAIN_AFTER: Duration = Duration::from_secs(60);
+const RESTS_AT_LEAST: Duration = Duration::from_secs(10);
 
 enum Does {
     Rests(Next),
@@ -54,7 +52,7 @@ fn job(whose: Whose) -> Job {
 
 pub(super) fn saves_soon(view: &mut View, whose: Whose) {
     let now = now_ms();
-    let soon = now + TRIES_AGAIN_AFTER.as_millis() as u64;
+    let soon = now + SAVES_AGAIN_AFTER.as_millis() as u64;
     view.work(|work| {
         work.want(job(whose), looks_after);
         work.at(&key(whose), soon, now);
@@ -91,15 +89,7 @@ async fn looks_after(gateway: Gateway, which: String) -> Did {
         Does::Saves => save(&gateway, whose, None)?,
         Does::Renews(its) => {
             let Renewing { was, session } = *its;
-            let is_over = session.is_over();
-            let renewed = renews(&gateway, whose, was, session).await;
-            renewed.map_err(|error| {
-                let soon = now_ms() + TRIES_AGAIN_AFTER.as_millis() as u64;
-                Failed {
-                    why: Failure::from(error),
-                    next: (!is_over).then_some(Next::At(soon)),
-                }
-            })?;
+            renews(&gateway, whose, was, session).await?;
         }
     }
     let now = now_ms();
@@ -146,6 +136,7 @@ pub(super) async fn renews(
         (mine.services.clone(), mine.exchanges.begins(whose))
     });
     let before = session.access().map(str::to_owned);
+    let wanted_it = session.needs_renewing();
     match services.renew(whose, &mut session).await {
         Ok(()) if session.access() == before.as_deref() => {
             hearing::didnt_help(gateway, whose, before.as_deref());
@@ -155,6 +146,9 @@ pub(super) async fn renews(
         Err(error) => {
             if !error.passes() {
                 hearing::didnt_help(gateway, whose, before.as_deref());
+            }
+            if wanted_it && matches!(error, Error::Refused(_)) {
+                hearing::wasnt_renewed(gateway, whose, &was);
             }
             tracing::warn!("exception.message" = %error, "couldn't renew a sign-in");
             got_nothing(gateway, exchange, &error);
@@ -180,17 +174,20 @@ pub(super) fn renews_soon(view: &mut View, whose: Whose) {
 pub async fn until_renewed(gateway: &Gateway, whose: Whose) {
     let asking = gateway.with(|core| {
         let mut view = core.view();
-        let (_, session) = held(view.secrets(), whose)?;
-        let key = key(whose);
-        if session.is_over() && session.needs_renewing() {
-            return Some(view.work(|work| {
-                work.want(job(whose), looks_after);
-                work.now(&key, now_ms())
-            }));
+        let (was, session) = held(view.secrets(), whose)?;
+        let (key, now) = (key(whose), now_ms());
+        if !(session.is_over() && session.needs_renewing()) {
+            let is_wanted = is_to_renew(&view, whose, &session);
+            return is_wanted.then(|| view.work(|work| work.now_if_due(&key, now)))?;
         }
-        let is_due = is_to_renew(&view, whose, &session);
-        view.work(|work| is_due.then(|| work.now_if_due(&key, now_ms())))
-            .flatten()
+        let was_refused = hearing::was_refused(&view, whose, &was);
+        view.work(|work| {
+            work.want(job(whose), looks_after);
+            match was_refused {
+                true => work.now_if_due(&key, now),
+                false => work.now_unless_it_just_failed(&key, RESTS_AT_LEAST, now),
+            }
+        })
     });
     if let Some(asked) = asking {
         let _ = asked.ends().await;

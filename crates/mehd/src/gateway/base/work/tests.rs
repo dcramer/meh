@@ -1,5 +1,6 @@
 use super::*;
 use meh_testing::soon;
+use proptest::{collection::vec, option, prelude::*};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use tokio::task::JoinHandle;
 
@@ -306,7 +307,7 @@ fn a_run_may_say_when_the_next_is_or_that_there_is_none() {
     assert_eq!(office.begins(), ["a"]);
     let failed = Failed {
         why: "too big".into(),
-        next: Some(Next::Usual),
+        then: Then::AsUsual,
     };
     office.ends("a", Err(failed));
     let doing = office.doing("a");
@@ -498,16 +499,119 @@ fn one_can_be_put_off_to_a_time_before_it_ever_ran() {
 }
 
 #[test]
-fn one_can_be_brought_forward_and_never_put_off_that_way() {
+fn a_service_that_says_when_can_only_put_it_off() {
     let mut office = Office::new();
     office.wants("a", None);
-    office.work.no_later_than(&key("a"), START + 9 * MINUTE);
-    assert_eq!(office.begins(), ["a"], "it's due at once, as before");
-    office.ends("a", Ok(Next::At(START + 20 * MINUTE)));
-    office.work.no_later_than(&key("a"), START + 5 * MINUTE);
-    office.work.no_later_than(&key("a"), START + 30 * MINUTE);
-    office.now_ms = START + 5 * MINUTE;
+    let not_before = |at_ms| {
+        Err(Failed {
+            why: "slow down".into(),
+            then: Then::NotBefore(at_ms),
+        })
+    };
+    for minutes in [1, 2, 4] {
+        assert_eq!(office.begins(), ["a"]);
+        office.ends("a", not_before(office.now_ms));
+        office.now_ms += minutes * MINUTE;
+        assert_eq!(office.doing("a").again_ms, Some(office.now_ms));
+    }
     assert_eq!(office.begins(), ["a"]);
+    let later = office.now_ms + 9 * HOUR;
+    office.ends("a", not_before(later));
+    assert_eq!(office.doing("a").again_ms, Some(later));
+    office.now_ms = later;
+    assert_eq!(office.begins(), ["a"]);
+    office.ends("a", not_before(u64::MAX));
+    let tomorrow = later + 24 * HOUR;
+    assert_eq!(office.doing("a").again_ms, Some(tomorrow), "no longer");
+}
+
+#[test]
+fn whats_new_while_it_runs_isnt_lost_when_it_puts_itself_off() {
+    let mut office = Office::new();
+    office.wants("a", None);
+    assert_eq!(office.begins(), ["a"]);
+    office.work.again(&key("a"));
+    office.work.at(&key("a"), START + MINUTE, START);
+    office.ends("a", failed());
+    assert_eq!(office.begins(), ["a"]);
+    office.work.at(&key("a"), START + MINUTE, START);
+    office.ends("a", failed());
+    assert!(office.begins().is_empty());
+}
+
+#[test]
+fn a_sign_in_that_fails_is_tried_again_sooner_than_the_rest() {
+    let mut office = Office::new();
+    let its = Key::new(Kind::SignIns, "a");
+    let wants = Job {
+        key: its.clone(),
+        ..job("a", None)
+    };
+    office.work.want(wants, counts);
+    for minutes in [1, 2, 4, 8, 10, 10] {
+        assert_eq!(office.begins(), ["a"]);
+        office.work.ended(&its, End::Did(failed()), office.now_ms);
+        office.now_ms += minutes * MINUTE;
+        assert_eq!(office.work.slots[&its].at_ms, Some(office.now_ms));
+    }
+}
+
+#[test]
+fn whoever_needs_it_now_only_waits_after_it_just_failed() {
+    let mut office = Office::new();
+    let rest = Duration::from_secs(10);
+    let needs = |office: &mut Office| {
+        let now_ms = office.now_ms;
+        let asking = office
+            .work
+            .now_unless_it_just_failed(&key("a"), rest, now_ms);
+        asking.is_some()
+    };
+    assert!(!needs(&mut office), "nobody looks after it");
+    office.wants("a", None);
+    assert!(needs(&mut office) && needs(&mut office), "both wait for it");
+    office.begins();
+    office.ends("a", failed());
+    office.now_ms += 9_999;
+    assert!(!needs(&mut office));
+    office.now_ms += 1;
+    assert!(needs(&mut office));
+    office.begins();
+    office.ends("a", failed());
+    assert_eq!(office.doing("a").again_ms, Some(START + MINUTE));
+
+    office.now_ms += 10_000;
+    let on_trial = office.work.hold(&[Kind::Skills]);
+    assert!(!needs(&mut office), "it's held");
+    drop(on_trial);
+    let moves = office.work.hold_still(&[]);
+    assert!(!needs(&mut office), "all of it is");
+    drop(moves);
+    assert!(needs(&mut office));
+}
+
+#[test]
+fn one_that_goes_round_is_held_back_for_the_rest_of_the_minute() {
+    let mut office = Office::new();
+    let mut times = 0;
+    office.wants("fine", Some(START));
+    for _ in 0..2 * MOST_IN_A_MINUTE {
+        office.wants("round", None);
+        for which in office.begins() {
+            assert_eq!(which, "round");
+            office.ends("round", Ok(Next::Never));
+            times += 1;
+        }
+    }
+    assert_eq!(times, MOST_IN_A_MINUTE);
+    assert_eq!(office.waits(), Some(MINUTE));
+    drop(office.work.now(&key("round"), office.now_ms));
+    assert_eq!(office.begins(), ["round"], "somebody asked for it");
+    office.ends("round", Ok(Next::Never));
+    office.wants("round", None);
+    assert!(office.begins().is_empty());
+    office.now_ms += MINUTE;
+    assert_eq!(office.begins(), ["round"]);
 }
 
 #[test]
@@ -517,8 +621,95 @@ fn one_that_failed_for_good_goes() {
     assert_eq!(office.begins(), ["a"]);
     let failed = Failed {
         why: "no".into(),
-        next: Some(Next::Never),
+        then: Then::Never,
     };
     office.ends("a", Err(failed));
     assert!(office.work.slots.is_empty());
+}
+
+#[derive(Clone, Debug)]
+enum Happens {
+    TimePasses(u64),
+    ItEnds { is_put_off_by: Option<u64> },
+    IsWantedAgain,
+    IsAskedFor,
+    IsNeeded,
+    AnotherIsAskedFor,
+}
+
+fn happens() -> impl Strategy<Value = Happens> {
+    let put_off = option::of(0..3 * HOUR);
+    let ends = put_off.prop_map(|is_put_off_by| Happens::ItEnds { is_put_off_by });
+    prop_oneof![
+        4 => (0..20 * MINUTE).prop_map(Happens::TimePasses),
+        6 => ends,
+        2 => Just(Happens::IsWantedAgain),
+        1 => Just(Happens::IsAskedFor),
+        2 => Just(Happens::IsNeeded),
+        1 => Just(Happens::AnotherIsAskedFor),
+    ]
+}
+
+proptest! {
+    #[test]
+    fn nothing_makes_a_failing_one_run_by_itself_more_often(
+        all in vec(happens(), 1..300),
+        of in prop_oneof![Just(Kind::Skills), Just(Kind::SignIns)],
+    ) {
+        let mut office = Office::new();
+        let [its, another] = ["a", "b"].map(|which| Key::new(of, which));
+        let wants = |office: &mut Office, key: &Key, last_ms| {
+            let job = Job { key: key.clone(), ..job("", last_ms) };
+            office.work.want(job, counts);
+        };
+        wants(&mut office, &its, None);
+        wants(&mut office, &another, Some(START));
+        let (mut by_itself, mut not_before) = (0, 0);
+        let (mut runs, mut is_asked) = (false, false);
+        for it in all {
+            let now_ms = office.now_ms;
+            match it {
+                Happens::TimePasses(ms) => office.now_ms += ms,
+                Happens::ItEnds { is_put_off_by } if runs => {
+                    let mut failed = Failed::from(Failure::from("no"));
+                    let until = is_put_off_by.map(|ms| now_ms + ms);
+                    failed.then = until.map_or(Then::LessOften, Then::NotBefore);
+                    office.work.ended(&its, End::Did(Err(failed)), now_ms);
+                    if !is_asked {
+                        not_before = now_ms + MINUTE;
+                    }
+                    not_before = not_before.max(until.unwrap_or_default());
+                    (runs, is_asked) = (false, false);
+                }
+                Happens::ItEnds { .. } => {}
+                Happens::IsWantedAgain => wants(&mut office, &its, None),
+                Happens::IsAskedFor => {
+                    drop(office.work.now(&its, now_ms));
+                    is_asked |= !runs;
+                }
+                Happens::IsNeeded => {
+                    let rest = Duration::from_secs(10);
+                    let asking = office.work.now_unless_it_just_failed(&its, rest, now_ms);
+                    is_asked |= !runs && asking.is_some();
+                }
+                Happens::AnotherIsAskedFor => drop(office.work.now(&another, now_ms)),
+            }
+            let now_ms = office.now_ms;
+            for which in office.begins() {
+                if which == "b" {
+                    office.work.ended(&another, End::Did(failed()), now_ms);
+                    continue;
+                }
+                prop_assert!(!std::mem::replace(&mut runs, true), "it runs twice at once");
+                if !is_asked {
+                    prop_assert!(now_ms >= not_before, "it ran again too soon");
+                    by_itself += 1;
+                }
+            }
+        }
+        let minutes = (office.now_ms - START) / MINUTE;
+        let longest = ms(longest_wait(of)) / MINUTE;
+        let most = 1 + u64::from((minutes + 1).ilog2()) + minutes / longest;
+        prop_assert!(by_itself <= most, "{by_itself} times in {minutes} minutes");
+    }
 }

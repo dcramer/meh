@@ -6,7 +6,7 @@ use super::{
 use crate::{
     gateway::{
         Gateway, GatewayError, Result, View,
-        base::work::{Asking, Did, Every, Failed, Job, Next},
+        base::work::{Asking, Did, Every, Failed, Job, Next, Then},
         shared::{access::Caller, sign_ins},
     },
     now_ms,
@@ -187,7 +187,7 @@ async fn tries(gateway: Gateway, which: String) -> Did {
         Ok(()) => Ok(Next::Never),
         Err(error) => Err(Failed {
             why: error.into(),
-            next: Some(Next::Never),
+            then: Then::Never,
         }),
     }
 }

@@ -6,7 +6,7 @@ use super::{
 use crate::{
     gateway::{
         Gateway, Keep, While,
-        base::work::Next,
+        base::work::{Next, Then},
         bench::{Adds, Bench, Worker, at_once, project},
         shared::access::Caller,
     },
@@ -221,7 +221,7 @@ impl Home {
         let looked = looking::look(gateway.clone(), self.from.to_string()).await;
         self.comes_on(gateway).await;
         looked.map_err(|failed| {
-            assert_eq!(failed.next, Some(Next::Usual), "it isn't tried sooner");
+            assert_eq!(failed.then, Then::AsUsual, "it isn't tried sooner");
             failed.why.words
         })
     }
