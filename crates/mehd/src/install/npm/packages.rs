@@ -154,6 +154,10 @@ fn npms_reason(said: &str) -> Option<&str> {
     })
 }
 
+pub fn lacks_its_node(folder: &Path) -> bool {
+    folder.join(WHICH_NODE).exists() && !folder.join(NODE).is_file()
+}
+
 pub async fn has_node_in(folder: &Path, node: &Path) -> bool {
     let Ok(has) = tokio::fs::read(folder.join(WHICH_NODE)).await else {
         return true;

@@ -1,6 +1,6 @@
 mod packages;
 
-pub use packages::{Npm, has_node_in, renews_node_in};
+pub use packages::{Npm, has_node_in, lacks_its_node, renews_node_in};
 
 use super::{NODE, published::Rule};
 use base64::{Engine, engine::general_purpose::STANDARD};

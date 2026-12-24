@@ -587,7 +587,7 @@ async fn keep_agents(desk: Desk, installer: Arc<Installer>) {
         }
         for of in used.iter().copied() {
             let is_automatic = !desk.state().no_updates;
-            let is_idle = !desk.has_a_turn(of);
+            let is_idle = || !desk.has_a_turn(of);
             let updated = installer.update(of, is_automatic, is_idle).await;
             log_error("couldn't update an agent", updated);
         }

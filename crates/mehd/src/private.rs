@@ -55,6 +55,28 @@ pub fn bring_to_disk(file: &Path) -> io::Result<()> {
     fs::File::options().write(true).open(file)?.sync_all()
 }
 
+pub fn bring_all_to_disk(folder: &Path) -> io::Result<()> {
+    for its in fs::read_dir(folder)? {
+        let its = its?;
+        let kind = its.file_type()?;
+        if kind.is_dir() {
+            bring_all_to_disk(&its.path())?;
+        } else if kind.is_file() {
+            rustix::fs::fsync(fs::File::open(its.path())?)?;
+        }
+    }
+    Ok(rustix::fs::fsync(fs::File::open(folder)?)?)
+}
+
+pub fn replaces(coming: &Path, there: &Path) -> io::Result<()> {
+    match fs::remove_dir_all(there) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    fs::rename(coming, there)?;
+    bring_folder_to_disk(there)
+}
+
 pub fn bring_folder_to_disk(file: &Path) -> io::Result<()> {
     let folder = file
         .parent()

@@ -11,7 +11,7 @@ use crate::{
         door::{self, Leads, Opened},
         shell, stand_in,
     },
-    install::{Installer, program_named_in},
+    install::{Installer, program_named_in, takes_its_place},
     log_error,
     private::{bring_folder_to_disk, bring_to_disk},
     processes::Environment,
@@ -272,26 +272,28 @@ async fn installs(
     if let Some(program) = program_named_in(root) {
         last_used::is_now(root).map_err(say)?;
         if let Some(installer) = installer {
-            let renewed = installer.renews_node_of_a_command(root).await;
-            log_error("couldn't renew the Node of a command", renewed);
+            installer
+                .renews_node_of_a_command(root)
+                .await
+                .map_err(say)?;
         }
         return Ok(program);
     }
     let installer = installer.ok_or("this meh can't install programs")?;
     let coming = root.with_added_extension("coming");
-    for folder in [root, &coming] {
-        match fs::remove_dir_all(folder) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(say(error)),
-            _ => {}
-        }
+    match fs::remove_dir_all(&coming) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(say(error)),
+        _ => {}
     }
     fs::create_dir_all(&coming).map_err(say)?;
     let installed = installer.installs_a_command(npm, version, &coming).await;
-    let installed = installed.map_err(say).and_then(|()| {
+    let installed = async {
+        installed.map_err(say)?;
         last_used::is_now(&coming).map_err(say)?;
-        fs::rename(&coming, root).map_err(say)?;
+        takes_its_place(&coming, root).await.map_err(say)?;
         program_named_in(root).ok_or_else(|| "its program is missing".to_owned())
-    });
+    };
+    let installed = installed.await;
     if installed.is_err() {
         let _ = fs::remove_dir_all(&coming);
     }

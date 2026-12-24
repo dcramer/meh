@@ -11,6 +11,7 @@ use crate::{
     home::Home,
     log_error,
     patience::answer_within,
+    private::{bring_all_to_disk, replaces},
     runner::ProgramMatch,
     search_path,
     update::trial,
@@ -138,7 +139,8 @@ fn program_in(of: Harness, folder: &Path) -> Option<PathBuf> {
     match on_device(of).source() {
         Source::Google { .. } => google::program(folder),
         Source::ItsExtension => {
-            program_named_in(folder).or_else(|| program_in_a_package(of, folder))
+            let named = program_named_in(folder).filter(|_| !npm::lacks_its_node(folder));
+            named.or_else(|| program_in_a_package(of, folder))
         }
     }
 }
@@ -416,7 +418,9 @@ impl Installer {
     }
 
     fn waiting(&self, of: Harness) -> Vec<(Version, String)> {
-        self.folders(&format!("next-{}-", kept_as(of)))
+        let mut all = self.folders(&format!("next-{}-", kept_as(of)));
+        all.retain(|(_, name)| program_in(of, &self.all.join(name)).is_some());
+        all
     }
 
     fn copy(&self, of: Harness) -> Option<Program> {
@@ -689,9 +693,27 @@ impl Installer {
         let Some((version, next)) = waiting else {
             return Ok(false);
         };
-        let copy = self.all.join(copy_name(of, version));
-        tokio::fs::rename(self.all.join(next), copy).await?;
+        self.takes_over(of, version, &next).await?;
         Ok(true)
+    }
+
+    async fn takes_over(&self, of: Harness, version: Version, next: &str) -> Result<()> {
+        let (next, copy) = (self.all.join(next), copy_name(of, version));
+        let copy = self.all.join(copy);
+        for (its, name) in self.folders(&format!("{}-", kept_as(of))) {
+            let folder = self.all.join(name);
+            if its > version && program_in(of, &folder).is_none() {
+                tokio::fs::remove_dir_all(folder).await?;
+            }
+        }
+        match program_in(of, &copy) {
+            Some(_) => Ok(tokio::fs::remove_dir_all(next).await?),
+            None => Ok(replaces(&next, &copy)?),
+        }
+    }
+
+    fn is_waiting(&self, of: Harness, version: Version) -> bool {
+        self.waiting(of).iter().any(|(its, _)| *its == version)
     }
 
     async fn fetch(
@@ -791,8 +813,14 @@ impl Installer {
         if npm::has_node_in(folder, &self.node).await {
             return Ok(());
         }
+        if npm::lacks_its_node(folder) {
+            let _nothing_goes = self.clearing.read().await;
+            return npm::renews_node_in(folder, self.need_node().await?).await;
+        }
         if self.node.is_file() {
-            return npm::renews_node_in(folder, &self.node).await;
+            let renewed = npm::renews_node_in(folder, &self.node).await;
+            log_error("couldn't renew the Node of a command", renewed);
+            return Ok(());
         }
         let its = self.clone();
         tokio::spawn(async move {
@@ -848,7 +876,12 @@ impl Installer {
         put_in(&self.all, name, fill).await
     }
 
-    pub async fn update(&self, of: Harness, is_automatic: bool, is_idle: bool) -> Result<()> {
+    pub async fn update(
+        &self,
+        of: Harness,
+        is_automatic: bool,
+        is_idle: impl Fn() -> bool,
+    ) -> Result<()> {
         let _turn = self.turn(of).await;
         let has = self.newest_copy(of).map(|(version, _)| version);
         let Some(has) = has.filter(|has| !self.given && *has >= self.oldest(of)) else {
@@ -866,11 +899,10 @@ impl Installer {
             if self.most(of).is_some_and(|most| version > most) {
                 continue;
             }
-            let next = self.all.join(next);
-            let since = std::fs::metadata(&next).and_then(|about| about.modified());
+            let since = std::fs::metadata(self.all.join(&next)).and_then(|about| about.modified());
             let waited = since.ok().and_then(|since| since.elapsed().ok());
-            if is_idle || is_asked || waited.is_some_and(|waited| waited >= DAY) {
-                tokio::fs::rename(next, self.all.join(copy_name(of, version))).await?;
+            if is_idle() || is_asked || waited.is_some_and(|waited| waited >= DAY) {
+                self.takes_over(of, version, &next).await?;
             }
         }
         self.settle();
@@ -884,7 +916,7 @@ impl Installer {
     }
 
     async fn fetch_next(&self, of: Harness, has: Version, newest: Version) -> Result<()> {
-        if self.all.join(next_name(of, newest)).is_dir() {
+        if self.is_waiting(of, newest) {
             return Ok(());
         }
         self.note(of, |its| {
@@ -901,11 +933,11 @@ impl Installer {
 
     async fn fetch_newer(&self, of: Harness, has: Version) -> Result<()> {
         let (version, file) = self.ask(of).await?;
-        let next = next_name(of, version);
-        if version <= has || self.all.join(&next).is_dir() {
+        if version <= has || self.is_waiting(of, version) {
             return Ok(());
         }
-        self.fetch(of, version, &file, &next).await
+        self.fetch(of, version, &file, &next_name(of, version))
+            .await
     }
 
     fn nobody_is_installing(&self) -> Option<Turns<'_>> {
@@ -978,7 +1010,16 @@ async fn put_in(all: &Path, name: &str, fill: impl AsyncFnOnce(&Path) -> Result<
         let _ = tokio::fs::remove_dir_all(&partial).await;
         return Err(error);
     }
-    Ok(tokio::fs::rename(&partial, all.join(name)).await?)
+    takes_its_place(&partial, &all.join(name)).await
+}
+
+pub async fn takes_its_place(coming: &Path, there: &Path) -> Result<()> {
+    let (coming, there) = (coming.to_owned(), there.to_owned());
+    let moved = meh_telemetry::blocking(move || {
+        bring_all_to_disk(&coming)?;
+        replaces(&coming, &there)
+    });
+    Ok(moved.await.map_err(std::io::Error::other)??)
 }
 
 #[derive(Debug, PartialEq)]
@@ -1734,15 +1775,15 @@ pub(crate) mod tests {
         let installer = &bench.installer;
         let running = bench.need().await;
         *bench.npm.newest.lock().unwrap() = NEWER;
-        installer.update(CODEX, true, true).await.unwrap();
+        installer.update(CODEX, true, || true).await.unwrap();
         assert_eq!(bench.folders(), ["codex-0.200.0"], "nobody told it");
 
         bench.hears(CODEX, NEWER);
-        installer.update(CODEX, false, true).await.unwrap();
+        installer.update(CODEX, false, || true).await.unwrap();
         assert_eq!(bench.folders(), ["codex-0.200.0"], "updates are off");
         assert_eq!(bench.next(), None);
 
-        installer.update(CODEX, true, false).await.unwrap();
+        installer.update(CODEX, true, || false).await.unwrap();
         assert_eq!(bench.folders(), ["codex-0.200.0", "next-codex-0.201.0"]);
         assert_eq!(bench.need().await.version, Some(NEW));
         assert!(installer.waits_to_change_over(CODEX));
@@ -1753,7 +1794,7 @@ pub(crate) mod tests {
         installer.keep_only(&[CODEX].into(), false, &[]).await;
         assert_eq!(bench.folders().len(), 2, "both stay");
 
-        installer.update(CODEX, true, true).await.unwrap();
+        installer.update(CODEX, true, || true).await.unwrap();
         assert_eq!(bench.folders(), ["codex-0.200.0", "codex-0.201.0"]);
         assert_eq!(bench.need().await.version, Some(NEWER));
         assert_eq!(bench.next(), None);
@@ -1766,6 +1807,50 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn a_damaged_one_is_replaced() {
+        let bench = Bench::new().await;
+        let installer = &bench.installer;
+        let breaks = |name: &str| {
+            let folder = bench.installer.all.join(name);
+            let _ = std::fs::remove_dir_all(&folder);
+            std::fs::create_dir_all(folder.join("left")).unwrap();
+            std::fs::write(folder.join(PROGRAM), "gone").unwrap();
+        };
+        let has = |name: &str| program_in(CODEX, &bench.installer.all.join(name)).is_some();
+        breaks("codex-0.200.0");
+        breaks("next-codex-0.200.0");
+        assert_eq!(bench.need().await.version, Some(NEW));
+        assert!(has("codex-0.200.0"));
+
+        bench.hears(CODEX, NEWER);
+        *bench.npm.newest.lock().unwrap() = NEWER;
+        breaks("next-codex-0.201.0");
+        installer.update(CODEX, true, || false).await.unwrap();
+        assert!(has("next-codex-0.201.0"));
+        assert_eq!(bench.need().await.version, Some(NEW));
+
+        installer.update(CODEX, true, || true).await.unwrap();
+        breaks("codex-0.201.0");
+        assert_eq!(bench.need().await.version, Some(NEWER));
+        assert!(has("codex-0.201.0"));
+
+        breaks("codex-0.201.0");
+        installer.take_at_most([(CODEX, NEW)].into());
+        *bench.npm.newest.lock().unwrap() = NEW;
+        assert_eq!(bench.need().await.version, Some(NEW), "a notice holds it");
+    }
+
+    #[tokio::test]
+    async fn one_that_began_a_turn_while_the_new_one_came_isnt_changed_over() {
+        let bench = Bench::new().await;
+        drop(bench.need().await);
+        bench.hears(CODEX, NEWER);
+        let came = || !bench.installer.waits_to_change_over(CODEX);
+        bench.installer.update(CODEX, true, came).await.unwrap();
+        assert_eq!(bench.need().await.version, Some(NEW));
+    }
+
+    #[tokio::test]
     async fn one_you_ask_for_changes_over_while_others_run_and_with_updates_off() {
         let bench = Bench::new().await;
         let installer = &bench.installer;
@@ -1773,13 +1858,13 @@ pub(crate) mod tests {
         bench.hears(CODEX, NEWER);
         installer.ask_for_newest(CODEX).unwrap();
         installer.has_news().await;
-        installer.update(CODEX, false, false).await.unwrap();
+        installer.update(CODEX, false, || false).await.unwrap();
         assert_eq!(bench.folders(), ["codex-0.200.0", "codex-0.201.0"]);
         assert_eq!(bench.need().await.version, Some(NEWER));
         assert_eq!(running.version, Some(NEW));
 
         bench.hears(CODEX, Version::new(0, 202, 0));
-        installer.update(CODEX, false, false).await.unwrap();
+        installer.update(CODEX, false, || false).await.unwrap();
         assert_eq!(bench.need().await.version, Some(NEWER), "it was asked once");
     }
 
@@ -1811,21 +1896,21 @@ pub(crate) mod tests {
         hold(NEW);
         assert_eq!(bench.need().await.version, Some(NEW));
         bench.hears(CODEX, NEWER);
-        installer.update(CODEX, true, true).await.unwrap();
+        installer.update(CODEX, true, || true).await.unwrap();
         assert_eq!(bench.folders(), ["codex-0.200.0"]);
 
         bench.hold(BTreeMap::new());
-        installer.update(CODEX, true, false).await.unwrap();
+        installer.update(CODEX, true, || false).await.unwrap();
         assert!(bench.next().is_some());
         hold(NEW);
         assert_eq!(bench.next(), None, "it's held at once");
         assert!(!installer.waits_to_change_over(CODEX));
-        installer.update(CODEX, true, true).await.unwrap();
+        installer.update(CODEX, true, || true).await.unwrap();
         assert_eq!(bench.folders(), ["codex-0.200.0", "next-codex-0.201.0"]);
         assert_eq!(bench.next(), None);
 
         hold(Version::new(0, 1, 0));
-        installer.update(CODEX, true, true).await.unwrap();
+        installer.update(CODEX, true, || true).await.unwrap();
         assert_eq!(bench.need().await.version, Some(NEWER));
     }
 
@@ -1857,7 +1942,7 @@ pub(crate) mod tests {
         drop(bench.installer.need(of).await.unwrap());
         let newer = [(of, Version::new(1, 6, 0))].into();
         bench.installer.hear_newest(&newer);
-        bench.installer.update(of, true, true).await.unwrap();
+        bench.installer.update(of, true, || true).await.unwrap();
         assert_eq!(
             bench.folders(),
             ["antigravity-1.5.99"],
@@ -1867,7 +1952,7 @@ pub(crate) mod tests {
         bench.hold(most);
         bench.installer.hear_newest(&BTreeMap::new());
         let asked = bench.npm.asked.lock().unwrap().len();
-        bench.installer.update(of, true, true).await.unwrap();
+        bench.installer.update(of, true, || true).await.unwrap();
         assert_eq!(bench.npm.asked.lock().unwrap().len(), asked);
         assert_eq!(bench.folders(), ["antigravity-1.5.99"]);
     }
@@ -1925,7 +2010,7 @@ pub(crate) mod tests {
         drop(bench.need().await);
         bench.hears(CODEX, NEWER);
         *bench.npm.says.lock().unwrap() = Some(NEW);
-        let broken = bench.installer.update(CODEX, true, true).await;
+        let broken = bench.installer.update(CODEX, true, || true).await;
         assert_eq!(
             broken.unwrap_err().to_string(),
             "Codex 0.201.0 doesn't start on this device"
@@ -2079,7 +2164,8 @@ pub(crate) mod tests {
             &node,
         ];
         for name in old {
-            std::fs::create_dir_all(bench.installer.all.join(name)).unwrap();
+            let folder = bench.installer.all.join(name);
+            std::fs::create_dir_all(folder).unwrap();
         }
         bench
             .installer
