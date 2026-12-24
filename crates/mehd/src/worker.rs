@@ -1638,6 +1638,11 @@ impl Worker {
         self.accounts_came();
     }
 
+    #[cfg(test)]
+    pub fn has_heard_of_accounts(&self) -> bool {
+        self.shared.knows_accounts.load(Ordering::SeqCst)
+    }
+
     fn accounts_came(&self) {
         let waiting = std::mem::take(&mut *self.shared.without_account.lock().unwrap());
         self.tell(waiting, || Command::Ready);

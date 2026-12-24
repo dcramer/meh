@@ -488,6 +488,12 @@ impl Desk {
         held.has_heard_the_state.then(|| held.state.clone())
     }
 
+    fn lets_threads_start(&self) {
+        if !self.info().is_getting_ready {
+            self.0.worker.knows_accounts();
+        }
+    }
+
     pub fn report(&self, report: Report) {
         let _ = self.0.reports.send(report);
     }
@@ -2100,6 +2106,7 @@ impl Session {
             What::State(state) => {
                 answer(state, async |its| {
                     desk.set_state(*its.state);
+                    desk.lets_threads_start();
                     log_error(
                         "couldn't forget what removed extensions noted",
                         desk.forget_notes_of_removed().await,
@@ -2122,7 +2129,7 @@ impl Session {
             What::Lend(lend) => answer_now(lend, |its| {
                 desk.set_lent(its);
                 desk.describe_what_was_saved();
-                worker.knows_accounts();
+                desk.lets_threads_start();
                 fine(())
             }),
             What::TryChatGpt(trial) => {
@@ -2288,7 +2295,10 @@ fn asked(order: &Order) -> Span {
 mod tests {
     use super::*;
     use crate::{mcp::Listed, no_agents, secrets::connector_secret};
-    use meh_link::shared::{Connector, McpServer, UsedIn};
+    use meh_link::{
+        api::order::Lend,
+        shared::{Connector, McpServer, UsedIn},
+    };
     use meh_proto::{
         content::Block,
         event::ModelChoice,
@@ -2565,5 +2575,32 @@ mod tests {
         let described = connectors.described(&serving).unwrap();
         assert_eq!(described.tools[0].about, "As •••");
         assert!(!started.exists());
+    }
+
+    #[tokio::test]
+    async fn threads_start_only_once_both_the_keys_and_the_profiles_are_here() {
+        let state = || order::State {
+            state: Box::default(),
+        };
+        let both: [[What; 2]; 2] = [
+            [Lend::nothing().into(), state().into()],
+            [state().into(), Lend::nothing().into()],
+        ];
+        for orders in both {
+            let folder = meh_testing::Folder::new();
+            let desk = no_agents::desk(&folder);
+            let (session, _reports) = desk.open(None).await;
+            for (id, what) in (1..).zip(orders) {
+                assert!(!desk.worker().has_heard_of_accounts());
+                let order = Order {
+                    id,
+                    device: None,
+                    traceparent: None,
+                    what,
+                };
+                session.take(order).await;
+            }
+            assert!(desk.worker().has_heard_of_accounts());
+        }
     }
 }
