@@ -1,4 +1,4 @@
-use super::pace::{Drawn, Pace, STALLS_AFTER};
+use super::pace::{Drawn, Heavier, Pace, STALLS_AFTER};
 use meh_link::api::Drew;
 use std::{
     collections::HashMap,
@@ -19,6 +19,7 @@ pub struct Viewers {
     all: Mutex<HashMap<u64, Arc<Viewer>>>,
     unpaced: Mutex<usize>,
     told: Mutex<Option<u64>>,
+    steps: Heavier,
     tells: Tells,
 }
 
@@ -33,11 +34,15 @@ pub struct Viewing {
 }
 
 impl Viewers {
-    pub fn new(tells: impl Fn(Option<u64>) -> bool + Send + Sync + 'static) -> Self {
+    pub fn new(
+        steps: Heavier,
+        tells: impl Fn(Option<u64>) -> bool + Send + Sync + 'static,
+    ) -> Self {
         Self {
             all: Mutex::default(),
             unpaced: Mutex::default(),
             told: Mutex::default(),
+            steps,
             tells: Box::new(tells),
         }
     }
@@ -50,7 +55,7 @@ impl Viewers {
                     return None;
                 }
                 let viewer = Arc::new(Viewer {
-                    pace: Mutex::new(Pace::new(Instant::now())),
+                    pace: Mutex::new(Pace::new(Instant::now(), self.steps)),
                     drew: Notify::new(),
                 });
                 all.insert(watch, viewer.clone());
@@ -85,6 +90,9 @@ impl Viewers {
     }
 
     fn tells_what_fits(&self) {
+        if self.is_left_alone() {
+            return;
+        }
         let mut told = self.told.lock().unwrap();
         let fits = self.fits();
         let is_the_same = match (*told, fits) {
@@ -94,6 +102,10 @@ impl Viewers {
         if !is_the_same && (self.tells)(fits) {
             *told = fits;
         }
+    }
+
+    fn is_left_alone(&self) -> bool {
+        *self.unpaced.lock().unwrap() == 0 && self.all.lock().unwrap().is_empty()
     }
 
     fn fits(&self) -> Option<u64> {
@@ -123,6 +135,23 @@ impl Viewing {
     pub fn has_room(&self, bytes: usize) -> bool {
         let its = self.its.as_ref();
         its.is_none_or(|(_, viewer)| viewer.pace().has_room(bytes))
+    }
+
+    pub fn is_clear(&self) -> bool {
+        let its = self.its.as_ref();
+        its.is_none_or(|(_, viewer)| viewer.pace().is_clear())
+    }
+
+    pub fn waits_since(&self, number: u64) -> Duration {
+        let its = self.its.as_ref();
+        its.map_or(Duration::ZERO, |(_, viewer)| {
+            viewer.pace().waits_since(number, Instant::now())
+        })
+    }
+
+    pub fn is_out(&self, number: u64) -> bool {
+        let its = self.its.as_ref();
+        its.is_some_and(|(_, viewer)| viewer.pace().is_out(number))
     }
 
     pub fn sends(&self, number: u64, bytes: usize) {
@@ -200,7 +229,7 @@ mod tests {
             pause();
             let told: Arc<Mutex<Vec<_>>> = Arc::default();
             let hears = told.clone();
-            let viewers = Viewers::new(move |fits| {
+            let viewers = Viewers::new(Heavier::PICTURES, move |fits| {
                 hears.lock().unwrap().push(fits);
                 true
             });
@@ -253,8 +282,9 @@ mod tests {
         drop(unpaced);
         assert_eq!(its.last(), Some(less));
         drop(slow);
-        assert_eq!(its.last(), None, "nobody is left");
+        assert_eq!(its.last(), Some(less), "nobody is left to say more");
         assert!(its.viewers.joins(Some(1)).is_some(), "its name is free");
+        assert_eq!(its.last(), None, "somebody else may be quicker");
     }
 
     #[tokio::test]

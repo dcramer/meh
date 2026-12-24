@@ -8,6 +8,7 @@ import { homedir, totalmem } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
+import { films } from "./film.mjs";
 
 const IDLE_MS = 10 * 60 * 1000;
 const ANSWERS_WITHIN_MS = 50_000;
@@ -22,7 +23,6 @@ const READS_WITHIN_MS = 4_000;
 const DRAWS_WITHIN_MS = 15_000;
 const COPIES_WITHIN_MS = 250;
 const FINGER_RESTS_AFTER_MS = 120;
-const FRAME_IS_OVER_AFTER_MS = 20;
 const MEMORY_FOR_EACH = 4 * 1024 ** 3;
 const DISK_TO_LEAVE = 10 * 1000 ** 3;
 const MOST_LINES = 150;
@@ -756,78 +756,21 @@ const watchesPictures = (its) => {
   stream.answer.then(again, again);
 };
 
-const START_CODE = Buffer.from([0, 0, 0, 1]);
-const splitNals = () => {
-  let waiting = Buffer.alloc(0);
-  return {
-    goesOnFrom: (more) => waiting.length > 0 || more.indexOf(START_CODE) === 0,
-    more: (more) => {
-      waiting = Buffer.concat([waiting, more]);
-      const out = [];
-      for (;;) {
-        const next = waiting.indexOf(START_CODE, START_CODE.length);
-        if (next < 0) return out;
-        out.push(waiting.subarray(0, next));
-        waiting = waiting.subarray(next);
-      }
-    },
-    rest: () => {
-      const last = waiting;
-      waiting = Buffer.alloc(0);
-      return last;
-    },
-  };
-};
-
-const even = (n) => Math.max(16, Math.floor(n / 2) * 2);
-
 const watchesVideo = (its) => {
-  const before = its.streams.video;
-  const w = even(its.width * 1.5);
-  const h = even(its.height * 1.5);
-  const proc = spawn(its.adb, ["-s", its.serial, "exec-out", "screenrecord", "--output-format=h264", "--size", `${w}x${h}`, "--bit-rate", "2000000", "-"], {
-    stdio: ["ignore", "pipe", "ignore"],
+  its.streams.video?.stop();
+  its.streams.video = films(its, {
+    fits: its.fits,
+    shows: (isWhole, frame) => {
+      if (phone !== its) return;
+      show({ screen: its.id, video: frame.toString("base64"), whole: isWhole, width: its.width, height: its.height });
+    },
   });
-  its.streams.video = proc;
-  before?.kill();
-  const nals = splitNals();
-  let sps;
-  let pps;
-  let over;
-  const isCurrent = () => phone === its && its.streams.video === proc;
-  const shows = (nal) => {
-    const kind = nal[4] & 31;
-    if (kind === 7) sps = nal;
-    else if (kind === 8) pps = nal;
-    else if (kind === 5) {
-      const frame = sps && pps ? Buffer.concat([sps, pps, nal]) : nal;
-      proc.hasBegun = true;
-      show({ screen: its.id, video: frame.toString("base64"), whole: true, width: its.width, height: its.height });
-    } else if (kind === 1 && proc.hasBegun) {
-      show({ screen: its.id, video: nal.toString("base64"), whole: false, width: its.width, height: its.height });
-    }
-  };
-  proc.stdout.on("data", (more) => {
-    clearTimeout(over);
-    if (!isCurrent()) return;
-    if (!nals.goesOnFrom(more)) return watchesVideo(its);
-    nals.more(more).forEach(shows);
-    over = setTimeout(() => isCurrent() && shows(nals.rest()), FRAME_IS_OVER_AFTER_MS);
-  });
-  const again = async () => {
-    if (its.streams.video !== proc) return;
-    its.streams.video = undefined;
-    await pause(500);
-    if (phone === its && its.watched.has("video") && !its.streams.video) watchesVideo(its);
-  };
-  proc.once("exit", again).once("error", again);
 };
 
 const looksAway = (its, kind) => {
   const stream = its.streams[kind];
   its.streams[kind] = undefined;
-  if (kind === "pictures") stream?.stop();
-  else stream?.kill();
+  stream?.stop();
 };
 
 createInterface({ input: screen }).on("line", (told) => {
@@ -851,7 +794,11 @@ createInterface({ input: screen }).on("line", (told) => {
       }
     }
   } else if (what === "whole") {
-    if (phone.watched.has("video")) watchesVideo(phone);
+    phone.streams.video?.startsWhole();
+  } else if (what === "fits") {
+    if (!about.video) return;
+    phone.fits = about.bits;
+    phone.streams.video?.fits(about.bits);
   } else if (what === "point") {
     quietly(points(phone, about));
   } else if (what === "press") {

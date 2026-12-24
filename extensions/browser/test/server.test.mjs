@@ -108,7 +108,7 @@ const tests = () => {
     const listening = createServer();
     await new Promise((done) => listening.listen(join(folder, "screen"), done));
     const connected = new Promise((done) => listening.once("connection", done));
-    server = spawn(process.execPath, [join(import.meta.dirname, "..", "server.mjs"), process.execPath, import.meta.filename, "tools"], {
+    server = spawn(process.execPath, [join(import.meta.dirname, "..", "server.mjs"), "film.mjs", process.execPath, import.meta.filename, "tools"], {
       env: { ...process.env, npm_config_registry: "http://127.0.0.1:1/", NODE_TEST_CONTEXT: "", PLUGIN_DATA: folder, MEH_SCREEN: join(folder, "screen"), MEH_PROGRAMS: programs() },
       stdio: ["pipe", "pipe", "inherit"],
     });
@@ -339,6 +339,23 @@ const tests = () => {
     const asked = said.length;
     use({ do: "whole" });
     await until(() => film(asked).some((it) => it.whole), Boolean);
+
+    const { width, height } = first;
+    const sizes = new Set([first.video.length]);
+    for (const fits of [{ bits: 500_000 }, {}]) {
+      const from = said.length;
+      use({ do: "fits", video: true, ...fits });
+      const smaller = await until(() => film(from).find((it) => it.whole), Boolean);
+      assert.deepEqual([smaller.width, smaller.height], [width, height]);
+      sizes.add(smaller.video.length);
+    }
+    use({ do: "fits", video: true, bits: 500_000 });
+    const lighter = said.length;
+    await until(() => film(lighter).filter((it) => it.whole).length, (count) => count === 2);
+    assert.ok(film(lighter).findLast((it) => it.whole).video.length > film(lighter).find((it) => it.whole).video.length, "a still page is sharp again");
+    use({ do: "fits", video: true });
+    const [usual, light] = sizes;
+    assert.ok(light < usual, `${light} of ${usual}`);
 
     const both = said.length;
     use({ do: "watch" });

@@ -434,7 +434,7 @@ An `mcp.json` beside `plugin.json` brings one MCP server. Agents have its tools 
     "browser": {
       "type": "stdio",
       "command": "node",
-      "args": ["${PLUGIN_ROOT}/server.mjs", "npx", "-y", "@playwright/mcp@0.0.88"]
+      "args": ["${PLUGIN_ROOT}/server.mjs", "${PLUGIN_ROOT}/film.mjs", "npx", "-y", "@playwright/mcp@0.0.88"]
     }
   }
 }
@@ -623,7 +623,7 @@ you don't know, since newer versions of meh can send more:
 | `watch`, `unwatch` | Somebody looks at it, or nobody does anymore. Send pictures only in between. With `"video": true` it's about video. Both can be watched at once |
 | `whole` | Somebody began to watch the video, or missed some of it. Send a `whole` frame now, even if nothing changed |
 | `next` | There's room for another picture, so send the next once something is different. That keeps a slow connection from falling behind |
-| `fits` | The connection of whoever watches is slow: about `bits` of pictures a second get through, counted before base64. Send smaller pictures while something moves, and a full one once it's still. Without `bits`, anything fits again. After `watch`, anything fits until you hear otherwise |
+| `fits` | The connection of whoever watches is slow: about `bits` of pictures a second get through, counted before base64. Send smaller pictures while something moves, and a full one once it's still. With `"video": true` it's about video: lower its bitrate, and below what that can do, its size. Without `bits`, anything fits again. It stays true after `unwatch` and `watch`, until you hear otherwise |
 | `mouse` | `is`, which is `down`, `up` or `moved`, with `x`, `y`, `button`, `clicks` and `held` |
 | `point` | Somebody wants to know what's at `x` and `y`. It comes only to a screen that `looks` or `points`. `clicks` is 2 for a double-click, which comes after a `point` for its first click. Say what's there with `pointed`, and its `ask`. With `over`, the mouse only rests there. With `boxed`, the app draws around it by itself, so leave your picture as it is |
 | `wheel` | `x`, `y`, `dx`, `dy` and `held` |

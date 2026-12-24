@@ -1,6 +1,7 @@
 use super::{
     hands::Hands,
     next,
+    pace::Heavier,
     program::{About, Does, Ours, ToProgram},
     turns::Turns,
     viewers::{Viewers, Viewing},
@@ -37,6 +38,7 @@ const FRAMES_BEHIND: usize = 8;
 const ANSWERS_BEHIND: usize = 32;
 const WHOLE_WITHIN: Duration = Duration::from_secs(3);
 const KEPT_FOR_LETTING_GO: usize = 16;
+const TOO_LATE: Duration = Duration::from_secs(1);
 const TOO_BUSY: &str = "it's too busy to take that";
 
 #[derive(Clone, Default)]
@@ -136,20 +138,22 @@ struct Watchers {
 impl Screen {
     pub fn new(about: &About, to: mpsc::Sender<ToProgram>) -> Self {
         let id: Arc<str> = about.id.as_str().into();
-        let (screen, program) = (id.clone(), to.clone());
-        let tells = move |bits| {
-            if program.capacity() <= KEPT_FOR_LETTING_GO {
-                return false;
+        let tells = |video| {
+            let (screen, program) = (id.clone(), to.clone());
+            move |bits| {
+                if program.capacity() <= KEPT_FOR_LETTING_GO {
+                    return false;
+                }
+                let told = program.try_send(ToProgram {
+                    screen: screen.clone(),
+                    ask: None,
+                    does: Does::Ours(Ours::Fits { video, bits }),
+                });
+                told.is_ok()
             }
-            let does = Does::Ours(Ours::Fits { bits });
-            let screen = screen.clone();
-            let told = program.try_send(ToProgram {
-                screen,
-                ask: None,
-                does,
-            });
-            told.is_ok()
         };
+        let see_pictures = Viewers::new(Heavier::PICTURES, tells(false));
+        let see_video = Viewers::new(Heavier::VIDEO, tells(true));
         Self {
             id,
             gives_video: about.video.into(),
@@ -166,8 +170,8 @@ impl Screen {
             looks: Mutex::default(),
             hands: Mutex::default(),
             turns: Turns::default(),
-            see_pictures: Arc::new(Viewers::new(tells)),
-            see_video: Arc::new(Viewers::new(|_| true)),
+            see_pictures: Arc::new(see_pictures),
+            see_video: Arc::new(see_video),
         }
     }
 
@@ -264,6 +268,12 @@ impl Screen {
         if comes_by.is_none_or(|by| by <= now) {
             *comes_by = Some(now + WHOLE_WITHIN);
             self.tell(Ours::Whole);
+        }
+    }
+
+    fn asks_for_whole_once_clear(&self, viewing: &Viewing) {
+        if viewing.is_clear() {
+            self.asks_for_whole();
         }
     }
 
@@ -371,31 +381,40 @@ impl Screen {
         if watching.joined {
             self.asks_for_whole();
         }
-        let mut waits_for_whole = true;
+        let mut last_whole = None;
         loop {
             let next = async {
                 tokio::select! {
-                    line = agent.moves() => Err(line),
-                    next = moments.recv() => Ok(next),
+                    line = agent.moves() => Films::Agent(line),
+                    next = moments.recv() => Films::Moment(next),
+                    () = viewing.drew(), if last_whole.is_none() => Films::Drew,
                 }
             };
             let line = match timeout(SIGN_OF_LIFE, next).await {
-                Ok(Err(line)) => line,
-                Ok(Ok(Ok(moment))) if waits_for_whole && !moment.is_whole => {
-                    self.asks_for_whole();
-                    continue;
-                }
-                Ok(Ok(Ok(moment))) => {
-                    waits_for_whole = false;
+                Ok(Films::Agent(line)) => line,
+                Ok(Films::Moment(Ok(moment))) => {
+                    let is_late = |whole| viewing.waits_since(whole) > TOO_LATE;
+                    last_whole = last_whole.filter(|whole| !is_late(*whole));
+                    if last_whole.is_none() && !(moment.is_whole && viewing.is_clear()) {
+                        self.asks_for_whole_once_clear(viewing);
+                        continue;
+                    }
+                    if moment.is_whole && !last_whole.is_some_and(|it| viewing.is_out(it)) {
+                        last_whole = Some(moment.number);
+                    }
                     viewing.sends(moment.number, moment.line.len());
                     moment.line
                 }
-                Ok(Ok(Err(broadcast::error::RecvError::Lagged(_)))) => {
-                    waits_for_whole = true;
-                    self.asks_for_whole();
+                Ok(Films::Moment(Err(broadcast::error::RecvError::Lagged(_)))) => {
+                    last_whole = None;
+                    self.asks_for_whole_once_clear(viewing);
                     continue;
                 }
-                Ok(Ok(Err(broadcast::error::RecvError::Closed))) => return,
+                Ok(Films::Moment(Err(broadcast::error::RecvError::Closed))) => return,
+                Ok(Films::Drew) => {
+                    self.asks_for_whole_once_clear(viewing);
+                    continue;
+                }
                 Err(_) => Raw::from_static(SIGN.as_bytes()),
             };
             if out.send(line).await.is_err() {
@@ -469,6 +488,12 @@ impl Screen {
             }
         }
     }
+}
+
+enum Films {
+    Agent(Raw),
+    Moment(Result<Moment, broadcast::error::RecvError>),
+    Drew,
 }
 
 enum Next {
@@ -577,6 +602,9 @@ mod tests {
         watch: None,
     };
 
+    const WHOLE: usize = 100_000;
+    const PART: usize = 10_000;
+
     struct Filmed {
         screen: Arc<Screen>,
         told: mpsc::Receiver<ToProgram>,
@@ -599,16 +627,26 @@ mod tests {
             });
         }
 
-        async fn was_told(&mut self) -> Vec<String> {
+        fn films(&self, is_whole: bool) -> u64 {
+            let number = next();
+            self.screen.films(Moment {
+                is_whole,
+                number,
+                line: vec![b' '; if is_whole { WHOLE } else { PART }].into(),
+            });
+            number
+        }
+
+        async fn hears(&mut self) -> Vec<serde_json::Value> {
             meh_testing::comes_to_rest().await;
             let told = std::iter::from_fn(|| self.told.try_recv().ok());
-            told.map(|it| {
-                serde_json::to_value(it).unwrap()["do"]
-                    .as_str()
-                    .unwrap()
-                    .to_owned()
-            })
-            .collect()
+            told.map(|it| serde_json::to_value(it).unwrap()).collect()
+        }
+
+        async fn was_told(&mut self) -> Vec<String> {
+            let told = self.hears().await.into_iter();
+            told.map(|it| it["do"].as_str().unwrap().to_owned())
+                .collect()
         }
     }
 
@@ -730,6 +768,60 @@ mod tests {
             while lines.recv().await.unwrap() != "again" {}
         }
         assert!(filmed.was_told().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn video_that_waits_too_long_goes_on_with_a_whole_picture() {
+        let mut filmed = Filmed::new();
+        let (mut lines, _sending) = filmed.follows(paced(1, true));
+        assert_eq!(filmed.was_told().await, ["watch"]);
+        assert!(has(&mut lines).await.is_empty());
+        let whole = filmed.films(true);
+        assert_eq!(lines.recv().await.unwrap().len(), WHOLE);
+        meh_testing::lives_through(Duration::from_secs(1)).await;
+        assert!(filmed.screen.drew(drew(1, whole)));
+
+        let mut last = whole;
+        for _ in 0..40 {
+            let number = filmed.films(false);
+            meh_testing::lives_through(Duration::from_millis(100)).await;
+            if lines.try_recv().is_ok() {
+                last = number;
+            }
+        }
+        let sent = last - whole;
+        assert!((10..=12).contains(&sent), "{sent} in a second");
+        assert!(filmed.was_told().await.is_empty(), "it wouldn't fit yet");
+
+        meh_testing::lives_through(Duration::from_secs(3)).await;
+        assert!(filmed.screen.drew(drew(1, last)));
+        let told = filmed.hears().await;
+        assert!(told.iter().any(|it| it["do"] == "whole"), "{told:?}");
+        let fits = told.iter().find(|it| it["do"] == "fits").unwrap();
+        assert_eq!(fits["video"], true);
+        assert!(fits["bits"].is_u64());
+
+        filmed.films(false);
+        filmed.films(true);
+        assert_eq!(lines.recv().await.unwrap().len(), WHOLE);
+    }
+
+    #[tokio::test]
+    async fn whole_pictures_wait_no_longer_than_others() {
+        let mut filmed = Filmed::new();
+        let (mut lines, _sending) = filmed.follows(paced(1, true));
+        assert_eq!(filmed.was_told().await, ["watch"]);
+        assert!(has(&mut lines).await.is_empty());
+        let mut sent = 0;
+        for at in 0..30 {
+            let whole = filmed.films(true);
+            meh_testing::lives_through(Duration::from_millis(100)).await;
+            sent += usize::from(lines.try_recv().is_ok());
+            if at == 0 {
+                assert!(filmed.screen.drew(drew(1, whole)));
+            }
+        }
+        assert!((10..=14).contains(&sent), "{sent} in a second");
     }
 
     #[tokio::test]

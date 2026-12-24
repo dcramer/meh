@@ -285,9 +285,10 @@ const pretendIdb = (...args) => {
         }
         const starts = method === "video_stream" && decode(its)[1];
         if (starts && !decode(starts)[3]) {
-          notes({ film: "on" });
-          for (const part of [FILM.tall, ...(isWide() ? [FILM.wide] : []), FILM.more]) says(bytes(2, bytes(2, part)));
+          notes({ film: "on", bits: decode(starts)[6] });
           stream.isFilm = true;
+          if (existsSync(join(FOLDER, "no-film"))) return;
+          for (const part of [FILM.tall, ...(isWide() ? [FILM.wide] : []), FILM.more]) says(bytes(2, bytes(2, part)));
         } else if (starts) {
           notes({ video: "on", fps: decode(starts)[2] });
           const [one, two] = isWide() ? [jpeg(TALL), jpeg(WIDE)] : [jpeg("one"), jpeg("two")];
@@ -735,6 +736,43 @@ const tests = () => {
     tell({ do: "whole" });
     await new Promise((done) => setTimeout(done, 50));
     assert.equal(film().length, 11);
+  });
+
+  test("a lighter video takes over once it has a whole picture", async () => {
+    const [saidSo, noted] = [said.length, log().length];
+    const film = () => said.slice(saidSo).filter(({ video }) => video);
+    const streams = () => log().slice(noted).filter(({ film }) => film).map(({ film, bits }) => (film === "on" ? (bits ?? "any") : film));
+    const none = join(folder, "no-film");
+    tell({ do: "watch", video: true });
+    await until(() => film().length === 2);
+    writeFileSync(none, "");
+    tell({ do: "fits", bits: 100 });
+    tell({ do: "fits", video: true, bits: 1_200_000 });
+    await until(() => streams().length === 2);
+    assert.deepEqual(streams(), ["any", 1_000_000], "the old one goes on");
+    tell({ do: "fits", video: true });
+    await until(() => streams().length === 3);
+    assert.deepEqual(streams(), ["any", 1_000_000, "off"]);
+    const isAsked = streams().length;
+    tell({ do: "fits", video: true, bits: 1_200_000 });
+    tell({ do: "whole" });
+    await until(() => streams().length === isAsked + 1);
+    rmSync(none);
+    tell({ do: "fits", video: true });
+    await until(() => film().length === 4 && streams().length === isAsked + 4);
+    assert.equal(film()[2].whole, true, "it was asked for");
+    tell({ do: "fits", video: true, bits: 1_200_000 });
+    await until(() => film().length === 6 && streams().length === isAsked + 6);
+    assert.deepEqual(streams().slice(-2), [1_000_000, "off"]);
+    assert.equal(film()[4].whole, true);
+    tell({ do: "unwatch", video: true });
+    await until(() => streams().length === isAsked + 7);
+    tell({ do: "watch", video: true });
+    await until(() => film().length === 8);
+    assert.equal(streams().at(-1), 1_000_000, "what fits is known until it's told again");
+    tell({ do: "fits", video: true });
+    await until(() => film().length === 10);
+    tell({ do: "unwatch", video: true });
   });
 
   test("places follow a screen that turns", async () => {

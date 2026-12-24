@@ -28,17 +28,17 @@ macro_rules! from {
 }
 
 const ALL: &[Folder] = folders![
-    "android-emulator" ["mcp.json", "server.mjs"],
+    "android-emulator" ["film.mjs", "mcp.json", "server.mjs"],
     "antigravity" with "icon.svg" [],
     "blender" ["mcp.json", "server.mjs", "view.py"],
-    "browser" ["mcp.json", "server.mjs"],
+    "browser" ["film.mjs", "mcp.json", "server.mjs"],
     "changes" ["tools.meh/main.ts"],
     "claude" with "icon.svg" [],
     "codex" with "icon.svg" [],
     "files" ["tools.meh/main.ts"],
     "github" with "icon.svg" [],
     "graph" ["tools.meh/main.ts"],
-    "ios-simulator" ["mcp.json", "server.mjs"],
+    "ios-simulator" ["film.mjs", "idb.mjs", "mcp.json", "server.mjs"],
     "opencode-go" with "icon.svg" [],
     "openrouter" with "icon.svg" [],
     "pi" with "icon.svg" "radius.svg" ["adapter.mjs", "asked.mjs", "inside.mjs", "lines.mjs", "probe.mjs", "session.mjs", "settings.mjs", "steps.mjs"],
@@ -103,6 +103,15 @@ mod tests {
             }
         });
         all.collect()
+    }
+
+    #[test]
+    fn a_device_gets_every_file_of_a_program() {
+        for name in names() {
+            let its = package(name);
+            let all: Vec<_> = its.files.keys().map(String::as_str).collect();
+            assert_eq!(its.unpacked().unwrap(), all, "name each in {name}/mcp.json");
+        }
     }
 
     #[test]

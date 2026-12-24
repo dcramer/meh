@@ -562,7 +562,6 @@ class View:
 
     def on_watch(self, **_):
         self.is_watched = self.wants_next = self.is_news = True
-        self.fits = math.inf
 
     def on_unwatch(self, **_):
         self.settle()

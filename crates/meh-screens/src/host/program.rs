@@ -171,6 +171,8 @@ pub enum Ours {
     Next,
     Whole,
     Fits {
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        video: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         bits: Option<u64>,
     },

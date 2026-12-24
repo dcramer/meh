@@ -181,6 +181,7 @@ async fn on_slow_lines(made: (&str, Value)) {
         ("10 Mbit/s, 60 ms", Some(line(10., 30))),
         ("5 Mbit/s, 80 ms", Some(line(5., 40))),
         ("2 Mbit/s, 120 ms", Some(line(2., 60))),
+        ("1 Mbit/s, 120 ms", Some(line(1., 60))),
     ];
     let mut all = vec![];
     for (name, line) in lines {

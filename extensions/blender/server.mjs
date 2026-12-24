@@ -535,7 +535,6 @@ createInterface({ input: screen }).on("line", (line) => {
   const { screen: _, ask: asked, ...what } = JSON.parse(line);
   lastUsed = Date.now();
   if (what.do === "watch" || what.do === "unwatch") isWatched = what.do === "watch";
-  if (what.do === "watch") fits = undefined;
   if (what.do === "fits") fits = what;
   blender?.send({ ...what, asked });
 });

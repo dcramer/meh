@@ -4,7 +4,7 @@
     "ios-simulator": {
       "type": "stdio",
       "command": "node",
-      "args": ["${PLUGIN_ROOT}/server.mjs"]
+      "args": ["${PLUGIN_ROOT}/server.mjs", "${PLUGIN_ROOT}/film.mjs", "${PLUGIN_ROOT}/idb.mjs"]
     }
   }
 }

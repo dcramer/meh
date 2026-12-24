@@ -25,6 +25,7 @@ const open = new Map();
 let waiting = () => {};
 let draws;
 let wantsWhole = true;
+let fits = Infinity;
 let filming;
 const drawsNext = () => {
   const [began, { id = "a", bytes, takes }] = [Date.now(), draws];
@@ -40,6 +41,7 @@ createInterface({ input: screen }).on("line", (line) => {
   if (said.do === "point" && said.over) send({ screen: said.screen, ask: said.ask, pointed: "Nose", box: { x: 1, y: 2, width: 30, height: 40 } });
   else if (said.do === "point") send({ screen: said.screen, pointed: said.x ? "Nose\nA cone" : "" });
   if (said.do === "whole") wantsWhole = true;
+  if (said.do === "fits" && said.video) fits = said.bits ?? Infinity;
   if (draws && (said.do === "next" || said.do === "watch")) drawsNext();
   waiting();
 });
@@ -71,7 +73,7 @@ const tools = {
   records: ({ id = "a", bytes, whole, each }) => {
     clearInterval(filming);
     filming = setInterval(() => {
-      const video = Buffer.concat([PNG, Buffer.from(`${Date.now()}\n`), Buffer.alloc(wantsWhole ? whole : bytes)]).toString("base64");
+      const video = Buffer.concat([PNG, Buffer.from(`${Date.now()}\n`), Buffer.alloc(wantsWhole ? whole : Math.min(bytes, (fits / 8 / 1000) * each))]).toString("base64");
       send({ screen: id, video, whole: wantsWhole, width: 1280, height: 800 });
       wantsWhole = false;
     }, each);

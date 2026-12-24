@@ -138,7 +138,7 @@ fn goes(way: &Way, mut rule: Rule, until: f64) -> (Went, Rule) {
 }
 
 fn finds(way: &Way, until: f64) -> (Went, Box<Pace>) {
-    let pace = Box::new(Pace::new(Instant::now()));
+    let pace = Box::new(Pace::new(Instant::now(), Heavier::PICTURES));
     match goes(way, Rule::Found(pace), until) {
         (went, Rule::Found(pace)) => (went, pace),
         (_, Rule::Fixed(..)) => unreachable!(),
@@ -245,7 +245,7 @@ fn what_fits_is_known_once_pictures_queue_and_not_before() {
 #[test]
 fn time_with_nothing_to_send_isnt_a_slow_connection() {
     let now = Instant::now();
-    let mut pace = Pace::new(now);
+    let mut pace = Pace::new(now, Heavier::PICTURES);
     let mut sent = 0;
     let mut goes = |from: f64, last_takes: f64| {
         let draws = |pace: &mut Pace, number, at| {
@@ -275,7 +275,7 @@ fn time_with_nothing_to_send_isnt_a_slow_connection() {
 #[test]
 fn only_what_is_out_can_be_drawn() {
     let now = Instant::now();
-    let mut pace = Pace::new(now);
+    let mut pace = Pace::new(now, Heavier::PICTURES);
     let ago = Duration::ZERO;
     assert!(!pace.drew(&Drawn { number: 1, ago }, now));
     pace.sent(5, 1000, now);
@@ -302,12 +302,119 @@ fn only_what_is_out_can_be_drawn() {
 #[test]
 fn a_large_picture_has_longer_until_its_given_up() {
     let now = Instant::now();
-    let mut pace = Pace::new(now);
+    let mut pace = Pace::new(now, Heavier::PICTURES);
     assert_eq!(pace.stalls_at(), None);
     pace.sent(1, 1000, now);
     let small = pace.stalls_at().unwrap() - now;
     assert!(small >= STALLS_AFTER && small < STALLS_AFTER * 2);
-    let mut pace = Pace::new(now);
+    let mut pace = Pace::new(now, Heavier::PICTURES);
     pace.sent(1, 7_000_000, now);
     assert!(pace.stalls_at().unwrap() - now > Duration::from_secs(60));
+}
+
+fn films(mbit: impl Fn(f64) -> f64, one_way: f64, wants: f64, until: f64) -> Vec<(f64, f64, f64)> {
+    const EACH: f64 = 1000. / 30.;
+    const WHOLE_KB: f64 = 40.;
+    let mut whole = None;
+    let start = Instant::now();
+    let mut pace = Pace::new(start, Heavier::VIDEO);
+    let (mut free, mut number, mut told_by) = (0_f64, 0, 0.);
+    let mut comes: VecDeque<(f64, u64)> = VecDeque::new();
+    let mut tells: Option<(f64, u64, f64)> = None;
+    let mut went = vec![];
+    let mut now = 0.;
+    while now < until {
+        loop {
+            if let Some((at, number, ago)) = tells.filter(|it| it.0 <= now) {
+                tells = None;
+                told_by = at + one_way;
+                let ago = ms(ago);
+                assert!(pace.drew(&Drawn { number, ago }, start + ms(at)));
+            }
+            if tells.is_some() {
+                break;
+            }
+            let Some(first) = comes.front().map(|it| it.0.max(told_by)) else {
+                break;
+            };
+            if first > now {
+                break;
+            }
+            while let Some((at, number)) = comes.pop_front_if(|it| it.0 <= first) {
+                tells = Some((first + one_way, number, first - at));
+            }
+        }
+        whole = whole
+            .filter(|whole| pace.waits_since(*whole, start + ms(now)) <= Duration::from_secs(1));
+        if whole.is_none() && !pace.is_clear() {
+            now += EACH;
+            continue;
+        }
+        number += 1;
+        let bits = pace.fits().map_or(wants, |fits| (fits * 6.).min(wants));
+        let uneven = 1. + 0.4 * (number as f64 * 1.7).sin();
+        let bytes = match whole.replace(whole.unwrap_or(number)) {
+            None => on_the_wire(WHOLE_KB),
+            Some(_) => on_the_wire(bits / 8. / 1024. / 30. * uneven),
+        };
+        pace.sent(number, bytes, start + ms(now));
+        free = free.max(now) + bytes as f64 / (mbit(now) * MBIT) * 1000.;
+        comes.push_back((free + one_way, number));
+        went.push((now, free + one_way - now, bits));
+        now += EACH;
+    }
+    went
+}
+
+fn usual(went: &[(f64, f64, f64)], from: f64, to: f64) -> (f64, f64) {
+    let its = went.iter().filter(|it| (from..to).contains(&it.0));
+    let (mut late, mut bits): (Vec<_>, Vec<_>) = its.map(|it| (it.1, it.2)).unzip();
+    late.sort_by(f64::total_cmp);
+    bits.sort_by(f64::total_cmp);
+    (late[late.len() * 9 / 10], bits[bits.len() / 2] / 1e6)
+}
+
+#[test]
+fn a_burst_after_a_tiny_frame_isnt_late_before_its_time() {
+    let start = Instant::now();
+    let mut pace = Pace::new(start, Heavier::VIDEO);
+    let ago = Duration::ZERO;
+    pace.sent(1, 500, start);
+    assert!(pace.drew(&Drawn { number: 1, ago }, start + ms(50.)));
+    pace.sent(2, 40_000, start + ms(1000.));
+    let waits = |at| pace.waits_since(1, start + ms(at));
+    assert!(waits(1010.) <= ms(10.));
+    assert!(waits(4000.) > ms(1000.));
+}
+
+#[test]
+fn a_film_gets_lighter_until_it_keeps_up() {
+    for (mbit, one_way) in [(5., 40.), (2., 60.), (1., 60.)] {
+        let went = films(|_| mbit, one_way, 6e6, 60000.);
+        let (late, bits) = usual(&went, 5000., 60000.);
+        assert!(late < one_way + 400., "{mbit}: {late} ms");
+        assert!(bits > mbit * 0.75 * 0.4, "{mbit}: {bits} Mbit/s");
+    }
+}
+
+#[test]
+fn a_film_that_keeps_up_isnt_made_lighter() {
+    let went = films(|_| 100., 15., 6e6, 30000.);
+    assert!(went.iter().all(|it| it.2 == 6e6));
+}
+
+#[test]
+fn a_film_gets_better_again_with_its_connection() {
+    let mbit = |at| {
+        if (10000. ..20000.).contains(&at) {
+            1.5
+        } else {
+            50.
+        }
+    };
+    let went = films(mbit, 20., 6e6, 80000.);
+    let during = usual(&went, 14000., 20000.);
+    assert!(during.1 < 1.2, "{during:?}");
+    let after = usual(&went, 60000., 80000.);
+    assert!(after.0 < 60. && after.1 > 5.9, "{after:?}");
 }

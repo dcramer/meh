@@ -9,6 +9,7 @@ import { createInterface } from "node:readline";
 import { after, before, test } from "node:test";
 import { crc32, deflateSync } from "node:zlib";
 import { until as comes } from "../../../scripts/until.mjs";
+import { films } from "../film.mjs";
 
 const FOLDER = process.env.PRETEND_FOLDER;
 const notes = (what) => appendFileSync(join(FOLDER, "log"), `${JSON.stringify(what)}\n`);
@@ -249,8 +250,9 @@ const pretendAdb = (...args) => {
     return;
   }
   if (cmd === "exec-out" && more[0] === "screenrecord") {
+    if (existsSync(join(FOLDER, "no-film"))) return void setInterval(() => {}, 1000);
     process.stdout.write(Buffer.concat([H264_SPS, H264_PPS, H264_IDR, H264_SLICE]));
-    setInterval(() => {}, 1000);
+    setInterval(() => existsSync(join(FOLDER, "film-ends")) && process.exit(), 20);
     return;
   }
   if (cmd === "shell") {
@@ -582,8 +584,32 @@ const tests = () => {
     assert.equal(vids()[1].video, H264_SLICE.toString("base64"), "the last thing that changed is there, though nothing comes after it");
     const beforeWhole = vids().length;
     tell({ do: "whole" });
-    await until(() => vids().length > beforeWhole);
+    await until(() => vids().length === beforeWhole + 2);
     assert.equal(vids()[beforeWhole].whole, true);
+
+    const asked = () => log().flatMap(({ adb = [] }) => (adb.includes("screenrecord") ? [adb.at(-2)] : []));
+    const [starts, shown] = [asked().length, vids().length];
+    writeFileSync(join(folder, "no-film"), "");
+    tell({ do: "fits", video: true, bits: 1_200_000 });
+    tell({ do: "whole" });
+    await until(() => asked().length > starts);
+    rmSync(join(folder, "no-film"));
+    tell({ do: "fits", video: true, bits: 300_000 });
+    await until(() => vids().length === shown + 2);
+    assert.deepEqual(asked().slice(starts), ["1000000", "500000"], "the first had no whole picture yet");
+    assert.equal(vids()[shown].whole, true);
+
+    const again = asked().length;
+    writeFileSync(join(folder, "no-film"), "");
+    tell({ do: "whole" });
+    await until(() => asked().length > again);
+    writeFileSync(join(folder, "film-ends"), "");
+    await until(() => asked().length > again + 1);
+    rmSync(join(folder, "film-ends"));
+    rmSync(join(folder, "no-film"));
+    tell({ do: "fits", video: true });
+    await until(() => vids().length === shown + 4);
+    assert.equal(vids()[shown + 2].whole, true, "a new one that shows nothing doesn't keep the video off");
     tell({ do: "unwatch", video: true });
 
     const beforeInput = log().length;
@@ -600,6 +626,31 @@ const tests = () => {
     const beforeCopy = said.length;
     tell({ do: "copy" });
     await until(() => said.slice(beforeCopy).some((it) => it.copied !== undefined));
+  });
+
+  test("a video that never shows anything is started again, later each time", async ({ mock }) => {
+    const adb = join(folder, "silent");
+    const starts = `${adb}.log`;
+    writeFileSync(adb, `#!/bin/sh\necho >> '${starts}'\nexec sleep 60\n`);
+    chmodSync(adb, 0o755);
+    const count = () => (existsSync(starts) ? readFileSync(starts, "utf8").length : 0);
+    const later = setTimeout;
+    const comesTo = async (many) => {
+      for (let looks = 0; looks < 500 && count() < many; looks += 1) await new Promise((done) => later(done, 10));
+      assert.equal(count(), many);
+    };
+    mock.timers.enable({ apis: ["setTimeout"] });
+    const its = films({ adb, serial: "a", width: 400, height: 800 }, { shows: assert.fail });
+    await comesTo(1);
+    mock.timers.tick(5_000);
+    await comesTo(2);
+    mock.timers.tick(5_000);
+    await comesTo(2);
+    mock.timers.tick(5_000);
+    await comesTo(3);
+    its.stop();
+    mock.timers.tick(60_000);
+    await comesTo(3);
   });
 
   test("a clean-up leaves an emulator alone that took over the port of an old one", () => {

@@ -17,11 +17,26 @@ const TRIES_AGAIN_BY: Duration = Duration::from_secs(8);
 const LEAVES_FREE: f64 = 0.8;
 const HEAVIER_AFTER: Duration = Duration::from_secs(4);
 const HEAVIER_BY: Duration = Duration::from_secs(60);
-const HEAVIER_EACH: Duration = Duration::from_millis(500);
-const HEAVIER: f64 = 1.12;
 const ANYTHING_FITS: f64 = 8. * 1024. * 1024.;
 pub const STALLS_AFTER: Duration = Duration::from_secs(10);
 const SLOWEST: f64 = 16. * 1024.;
+
+#[derive(Clone, Copy)]
+pub struct Heavier {
+    each: Duration,
+    by: f64,
+}
+
+impl Heavier {
+    pub const PICTURES: Self = Self {
+        each: Duration::from_millis(500),
+        by: 1.12,
+    };
+    pub const VIDEO: Self = Self {
+        each: Duration::from_secs(2),
+        by: 1.25,
+    };
+}
 
 struct Out {
     number: u64,
@@ -74,6 +89,7 @@ pub struct Pace {
     room: usize,
     was_full: bool,
     judged: u64,
+    got_less: u64,
     more: Tries,
     arrived: u64,
     last_arrived: Instant,
@@ -83,6 +99,8 @@ pub struct Pace {
     late: f64,
     fits: Option<f64>,
     heavier: Tries,
+    steps: Heavier,
+    got_heavier: bool,
     sent: u64,
     drawn: u64,
     most_late: f64,
@@ -105,12 +123,13 @@ fn forget<T>(all: &mut VecDeque<T>, before: Option<Instant>, at: impl Fn(&T) -> 
 }
 
 impl Pace {
-    pub fn new(now: Instant) -> Self {
+    pub fn new(now: Instant, steps: Heavier) -> Self {
         Self {
             out: VecDeque::new(),
             room: 0,
             was_full: false,
             judged: 0,
+            got_less: 0,
             more: Tries::new(TRIES_AGAIN_AFTER, TRIES_AGAIN_BY, now),
             arrived: 0,
             last_arrived: now,
@@ -120,6 +139,8 @@ impl Pace {
             late: 0.,
             fits: None,
             heavier: Tries::new(HEAVIER_AFTER, HEAVIER_BY, now),
+            steps,
+            got_heavier: true,
             sent: 0,
             drawn: 0,
             most_late: 0.,
@@ -209,26 +230,34 @@ impl Pace {
         self.late = seconds - usually;
         self.most_late = self.most_late.max(self.late);
         self.drawn += 1;
-        if newest.number > self.judged {
-            self.judges(&newest, usually, now);
-        }
+        self.judges(&newest, usually, now);
         true
     }
 
     fn judges(&mut self, newest: &Out, usually: f64, now: Instant) {
         let slack = LEAST_LATE.as_secs_f64().max(usually * LATE_BY);
+        let last = self.out.back().map_or(newest.number, |last| last.number);
         let is_late = newest.is_behind && self.late > slack * 2.;
-        let is_quick = self.late < slack;
+        let is_quick = self.late < slack && newest.number > self.judged;
         if is_late {
+            if newest.number <= self.got_less {
+                return;
+            }
+            self.got_less = last;
             let less = newest.bytes.max(self.room / 4);
             self.room = self.room.saturating_sub(less).max(newest.bytes);
             self.more.was_wrong(now);
-            self.fits = self.gets(now).or(self.fits).map(|it| it * LEAVES_FREE);
-            self.heavier.was_wrong(now);
+            let gets = self.gets(now).or(self.fits).unwrap_or(self.speed());
+            self.fits = Some(gets * LEAVES_FREE);
+            match std::mem::take(&mut self.got_heavier) {
+                true => self.heavier.was_wrong(now),
+                false => self.heavier.again = self.heavier.again.max(now + HEAVIER_AFTER),
+            }
         } else if is_quick {
             if let Some(fits) = self.fits.filter(|_| now >= self.heavier.again) {
-                self.heavier.again = now + HEAVIER_EACH;
-                self.fits = Some(fits * HEAVIER).filter(|it| *it < ANYTHING_FITS);
+                self.heavier.again = now + self.steps.each;
+                self.got_heavier = true;
+                self.fits = Some(fits * self.steps.by).filter(|it| *it < ANYTHING_FITS);
             }
             if !self.was_full || now < self.more.again {
                 return;
@@ -239,7 +268,7 @@ impl Pace {
             return;
         }
         self.was_full = false;
-        self.judged = self.out.back().map_or(newest.number, |last| last.number);
+        self.judged = last;
     }
 
     fn speed(&self) -> f64 {
@@ -251,8 +280,8 @@ impl Pace {
         let its = self
             .took
             .iter()
-            .map(|it| it.seconds - it.bytes as f64 / speed);
-        its.fold(f64::INFINITY, f64::min).max(0.) + bytes as f64 / speed
+            .map(|it| it.seconds + bytes.saturating_sub(it.bytes) as f64 / speed);
+        its.fold(f64::INFINITY, f64::min)
     }
 
     fn gets(&self, now: Instant) -> Option<f64> {
@@ -260,6 +289,24 @@ impl Pace {
         let seconds = now.saturating_duration_since(since).as_secs_f64();
         let is_enough = seconds > ARRIVED_IN_THE_LAST.as_secs_f64() / 3.;
         is_enough.then(|| (self.arrived - before) as f64 / seconds)
+    }
+
+    pub fn is_clear(&self) -> bool {
+        self.out.is_empty()
+    }
+
+    pub fn is_out(&self, number: u64) -> bool {
+        self.out.iter().any(|out| out.number == number)
+    }
+
+    pub fn waits_since(&self, number: u64, now: Instant) -> Duration {
+        let mut since = self.out.iter().filter(|out| out.number > number);
+        let bytes: usize = since.clone().map(|out| out.bytes).sum();
+        let (Some(first), Some((_, speed))) = (since.next(), self.speeds.back()) else {
+            return Duration::ZERO;
+        };
+        let needs = Duration::from_secs_f64(bytes as f64 / speed.max(SLOWEST));
+        needs.min(now.saturating_duration_since(first.sent))
     }
 
     pub fn fits(&self) -> Option<f64> {

@@ -9,6 +9,8 @@ import { homedir, tmpdir, totalmem } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
+import { films, isWideFilm, isWidePicture } from "./film.mjs";
+import { asks, double, fieldsOf, message, text, whole } from "./idb.mjs";
 
 const IDLE_MS = 10 * 60 * 1000;
 const ANSWERS_WITHIN_MS = 50_000;
@@ -26,7 +28,6 @@ const HOLDS_FOR_S = 0.8;
 const TAPS_FOR_S = 0.05;
 const COPIES_WITHIN_MS = 200;
 const FINGER_RESTS_AFTER_MS = 120;
-const TURNS_WITHIN_MS = 300;
 const MEMORY_FOR_EACH = 8 * 1024 ** 3;
 const DISK_TO_LEAVE = 10 * 1000 ** 3;
 const MOST_LINES = 150;
@@ -144,90 +145,7 @@ if (MEH_CLEAN_UP) {
   process.exit();
 }
 
-const varint = (value) => {
-  const bytes = [];
-  let rest = BigInt(value);
-  for (; rest > 127n; rest >>= 7n) bytes.push(Number(rest & 127n) | 128);
-  return Buffer.from([...bytes, Number(rest)]);
-};
-const bytes = (field, its) => Buffer.concat([varint((field << 3) | 2), varint(its.length), its]);
-const message = (field, ...parts) => bytes(field, Buffer.concat(parts));
-const text = (field, its) => bytes(field, Buffer.from(its));
-const whole = (field, its) => Buffer.concat([varint(field << 3), varint(its)]);
-const double = (field, its) => {
-  const eight = Buffer.alloc(8);
-  eight.writeDoubleLE(its);
-  return Buffer.concat([varint((field << 3) | 1), eight]);
-};
 const point = (field, { x, y }) => message(field, double(1, x), double(2, y));
-
-const fieldsOf = (from) => {
-  const all = {};
-  let at = 0;
-  const number = () => {
-    let value = 0n;
-    for (let shift = 0n; ; shift += 7n) {
-      const byte = from[at++];
-      value |= BigInt(byte & 127) << shift;
-      if (byte < 128) return Number(value);
-    }
-  };
-  while (at < from.length) {
-    const key = number();
-    const kind = key & 7;
-    let value;
-    if (kind === 0) value = number();
-    else if (kind === 1) value = from.readDoubleLE((at += 8) - 8);
-    else if (kind === 2) {
-      const length = number();
-      value = from.subarray(at, (at += length));
-    } else if (kind === 5) value = from.readFloatLE((at += 4) - 4);
-    else throw new Error("idb said something odd");
-    all[key >> 3] = value;
-  }
-  return all;
-};
-
-const framed = (its) => {
-  const head = Buffer.alloc(5);
-  head.writeUInt32BE(its.length, 1);
-  return Buffer.concat([head, its]);
-};
-
-const asks = (link, method, hears = () => {}) => {
-  const stream = link.request({
-    ":method": "POST",
-    ":path": `/idb.CompanionService/${method}`,
-    "content-type": "application/grpc",
-    te: "trailers",
-  });
-  let waiting = Buffer.alloc(0);
-  let last = Buffer.alloc(0);
-  let status;
-  const reads = (headers) => {
-    if (headers["grpc-status"] === undefined) return;
-    status = { code: Number(headers["grpc-status"]), why: decodeURIComponent(headers["grpc-message"] ?? "") };
-  };
-  stream.on("response", reads).on("trailers", reads);
-  stream.on("data", (more) => {
-    waiting = Buffer.concat([waiting, more]);
-    while (waiting.length >= 5 && waiting.length >= 5 + waiting.readUInt32BE(1)) {
-      const end = 5 + waiting.readUInt32BE(1);
-      last = waiting.subarray(5, end);
-      waiting = waiting.subarray(end);
-      hears(last);
-    }
-  });
-  const answer = new Promise((done, failed) => {
-    stream.once("error", failed);
-    stream.once("close", () => {
-      if (status?.code === 0) done(last);
-      else failed(Object.assign(new Error(status?.why || "idb stopped answering"), { code: status?.code }));
-    });
-  });
-  quietly(answer);
-  return { answer, send: (its) => stream.write(framed(its)), end: () => stream.end(), stop: () => stream.close() };
-};
 
 const ask = (method, ...parts) => {
   const asked = asks(phone.link, method);
@@ -503,11 +421,6 @@ const turns = (isWide) => {
   if (isWide === phone.width > phone.height) return;
   [phone.width, phone.height] = [phone.height, phone.width];
 };
-const SIZE_OF_JPEG = Buffer.from([0xff, 0xc0]);
-const isWidePicture = (picture) => {
-  const size = picture.indexOf(SIZE_OF_JPEG);
-  return size < 0 ? undefined : picture.readUInt16BE(size + 7) > picture.readUInt16BE(size + 5);
-};
 const sends = () => {
   const { picture, sent } = phone;
   if (!phone.wantsNext || !picture || (sent && picture.equals(sent))) return;
@@ -519,112 +432,32 @@ const sends = () => {
   show({ screen: phone.id, picture: picture.toString("base64"), width, height });
 };
 
-const END_OF_JPEG = Buffer.from([0xff, 0xd9]);
-const START_OF_JPEG = Buffer.from([0xff, 0xd8, 0xff]);
-const pictures = (its) => {
-  let waiting = Buffer.alloc(0);
-  its.wantsNext = true;
-  its.picture = undefined;
-  its.sent = undefined;
-  return (more) => {
-    const all = [];
-    waiting = Buffer.concat([waiting, more]);
-    for (;;) {
-      const start = waiting.indexOf(START_OF_JPEG);
-      const end = start < 0 ? -1 : waiting.indexOf(END_OF_JPEG, start);
-      if (end < 0) return all;
-      all.push(waiting.subarray(start, end + 2));
-      waiting = waiting.subarray(end + 2);
-    }
-  };
-};
-const showsPicture = (its, picture) => {
-  its.picture = picture;
-  sends();
-};
-
-const START_CODE = Buffer.from([0, 0, 0, 1]);
-const SEQUENCE = 7;
-const HIGH = 100;
-const isWideIn = (sequence) => {
-  const its = sequence.filter((byte, at) => byte !== 3 || at < 2 || sequence[at - 1] || sequence[at - 2]);
-  let at = 8 * 4;
-  const bit = () => ((its[at >> 3] ?? 255) >> (7 - (at++ & 7))) & 1;
-  const number = () => {
-    let zeros = 0;
-    while (!bit()) zeros += 1;
-    let value = 1;
-    for (; zeros > 0; zeros -= 1) value = value * 2 + bit();
-    return value - 1;
-  };
-  const skips = (count) => Array.from({ length: count }, number);
-  skips(1);
-  if (its[1] >= HIGH) {
-    skips(3);
-    at += 2;
-  }
-  skips(1);
-  if (number() === 0) skips(1);
-  skips(1);
-  at += 1;
-  return number() > number();
-};
-const isWideFilm = (more) => {
-  const isWhole = more.indexOf(START_CODE) === 0 && (more[4] & 31) === SEQUENCE;
-  return isWhole ? isWideIn(more.subarray(4, more.indexOf(START_CODE, 4))) : undefined;
-};
-const film = () => (more) => [more];
-const showsFilm = (its, more) => {
-  const isWide = isWideFilm(more);
-  const isWhole = isWide !== undefined;
-  if (isWhole) turns(isWide);
-  const { id, width, height } = its;
-  show({ screen: id, video: more.toString("base64"), whole: isWhole, width, height });
-};
-
 const SHOWS = {
-  pictures: { starts: message(1, whole(3, 2), double(4, 0.7), double(5, 0.5)), reads: pictures, isWide: isWidePicture, shows: showsPicture },
-  video: { starts: message(1, double(5, 0.66)), reads: film, isWide: isWideFilm, shows: showsFilm },
-};
-const ends = (stream) => {
-  stream?.send(message(2));
-  stream?.end();
+  pictures: (its, _, picture) => {
+    its.picture = picture;
+    sends();
+  },
+  video: (its, isWhole, more) => {
+    if (isWhole) turns(isWideFilm(more));
+    const { id, width, height } = its;
+    show({ screen: id, video: more.toString("base64"), whole: isWhole, width, height });
+  },
 };
 const watches = (its, kind) => {
-  const { starts, reads, isWide, shows } = SHOWS[kind];
-  const framesIn = reads(its);
-  let uprightFirst = its.width > its.height ? [] : undefined;
-  const before = its.streams[kind];
-  const isCurrent = () => phone === its && its.streams[kind] === stream;
-  const begins = (...all) => {
-    uprightFirst = undefined;
-    stream.hasBegun = true;
-    all.forEach((frame) => shows(its, frame));
-  };
-  const takes = (frame) => {
-    if (!uprightFirst || isWide(frame)) return begins(frame);
-    if (uprightFirst.push(frame) === 1) setTimeout(() => uprightFirst && isCurrent() && begins(...uprightFirst), TURNS_WITHIN_MS);
-  };
-  const stream = asks(its.link, "video_stream", (told) => {
-    const { 2: payload } = fieldsOf(told);
-    const { 2: more } = payload ? fieldsOf(payload) : {};
-    if (more && isCurrent()) framesIn(more).forEach(takes);
+  if (kind === "pictures") {
+    its.wantsNext = true;
+    its.picture = undefined;
+    its.sent = undefined;
+  }
+  its.streams[kind] = films(its.link, kind, {
+    fits: its.fits,
+    isWide: () => its.width > its.height,
+    shows: (...frame) => phone === its && SHOWS[kind](its, ...frame),
   });
-  its.streams[kind] = stream;
-  stream.send(starts);
-  ends(before);
-  const again = async () => {
-    if (its.streams[kind] !== stream) return;
-    its.streams[kind] = undefined;
-    await pause(1000);
-    if (phone === its && its.watched.has(kind) && !its.streams[kind]) watches(its, kind);
-  };
-  stream.answer.then(again, again);
 };
 const looksAway = (its, kind) => {
-  const stream = its.streams[kind];
+  its.streams[kind]?.stop();
   its.streams[kind] = undefined;
-  ends(stream);
 };
 
 createInterface({ input: screen }).on("line", (told) => {
@@ -645,7 +478,11 @@ createInterface({ input: screen }).on("line", (told) => {
       if (phone.isReady && !phone.streams[kind]) watches(phone, kind);
     }
   } else if (what === "whole") {
-    if (phone.streams.video?.hasBegun) watches(phone, "video");
+    phone.streams.video?.startsWhole();
+  } else if (what === "fits") {
+    if (!about.video) return;
+    phone.fits = about.bits;
+    phone.streams.video?.fits(about.bits);
   } else if (what === "point") {
     quietly(points(phone, about));
   } else if (what === "press") {
@@ -1134,6 +971,8 @@ const gone = (its) => {
   if (its.isGone) return;
   its.isGone = true;
   closing = its.isOff;
+  looksAway(its, "pictures");
+  looksAway(its, "video");
   its.link?.destroy();
   its.serves?.kill();
   its.boots.kill();
