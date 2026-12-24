@@ -164,6 +164,8 @@ pub struct Check {
     pub url: Option<String>,
     #[serde(default)]
     pub took_ms: Option<u64>,
+    #[serde(default)]
+    pub was_cancelled: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -321,11 +323,19 @@ pub(crate) fn all_passed(checks: usize) -> String {
     }
 }
 
-pub fn failed_of(checks: &[Check]) -> Vec<&str> {
+fn that_failed(checks: &[Check], was_cancelled: bool) -> Vec<&str> {
     let failed = checks
         .iter()
-        .filter(|check| check.state == CheckState::Failed);
+        .filter(|check| check.state == CheckState::Failed && check.was_cancelled == was_cancelled);
     failed.map(|check| check.name.as_str()).collect()
+}
+
+pub fn failed_of(checks: &[Check]) -> Vec<&str> {
+    that_failed(checks, false)
+}
+
+pub fn cancelled_of(checks: &[Check]) -> Vec<&str> {
+    that_failed(checks, true)
 }
 
 pub fn state_of(checks: &[Check]) -> Checks {
@@ -437,6 +447,17 @@ impl PrDetail {
         failed_of(&self.checks)
     }
 
+    pub fn says_what_failed(&self) -> String {
+        let number = self.number;
+        match self.failed_checks().as_slice() {
+            [] => {
+                let cancelled = cancelled_of(&self.checks).join(", ");
+                format!("Checks were cancelled on #{number}: {cancelled}.")
+            }
+            failed => format!("Checks failed on #{number}: {}.", failed.join(", ")),
+        }
+    }
+
     pub fn has_new_results_since(&self, old: &Self) -> bool {
         let (before, now) = (old.checks_state(), self.checks_state());
         let has_results = matches!(now, Checks::Passing | Checks::Failing);
@@ -539,10 +560,7 @@ impl PrDetail {
                 .filter(|check| check.state == CheckState::Passed)
                 .count();
             match self.checks_state() {
-                Checks::Failing => {
-                    let failed = self.failed_checks().join(", ");
-                    news.push(format!("Checks failed on #{number}: {failed}."));
-                }
+                Checks::Failing => news.push(self.says_what_failed()),
                 Checks::Passing => {
                     let passed = all_passed(passed);
                     news.push(format!("{} on #{number}.", passed.trim_end_matches('.')));
@@ -627,6 +645,7 @@ mod tests {
             state,
             url: None,
             took_ms: None,
+            was_cancelled: false,
         }
     }
 
@@ -681,6 +700,21 @@ mod tests {
         assert_eq!(new.short().checks, Checks::Failing);
         new.checks = vec![check("lint", CheckState::Skipped)];
         assert_eq!(new.short().checks, Checks::None);
+    }
+
+    #[test]
+    fn a_cancelled_check_didnt_fail() {
+        let cancelled = |name: &str| Check {
+            was_cancelled: true,
+            ..check(name, CheckState::Failed)
+        };
+        let mut new = pr();
+        new.checks = vec![cancelled("build")];
+        let news = new.news(Some(&pr()));
+        assert_eq!(news, ["Checks were cancelled on #482: build."]);
+        new.checks.push(check("test", CheckState::Failed));
+        let news = new.news(Some(&pr()));
+        assert_eq!(news, ["Checks failed on #482: test."]);
     }
 
     #[test]

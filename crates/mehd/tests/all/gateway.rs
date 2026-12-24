@@ -3799,6 +3799,7 @@ fn pull_request(test: CheckState) -> PrDetail {
             state: test,
             url: None,
             took_ms: None,
+            was_cancelled: false,
         }],
         reviews: vec![],
         comments: vec![],

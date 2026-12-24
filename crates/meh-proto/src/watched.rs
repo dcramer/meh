@@ -1,6 +1,6 @@
 use crate::{
     event::Checks,
-    pr::{Check, CheckState, PrId, all_passed, failed_of, state_of},
+    pr::{Check, CheckState, PrId, all_passed, cancelled_of, failed_of, state_of},
     remote::{is_plain, parts_of_a_link},
 };
 use serde::{Deserialize, Serialize};
@@ -135,8 +135,11 @@ impl Built {
             }
             None => {}
         }
-        let failed = failed_of(&self.checks);
+        let [failed, cancelled] = [failed_of, cancelled_of].map(|named| named(&self.checks));
         match (self.state(), &self.of) {
+            (Checks::Failing, _) if failed.is_empty() && !cancelled.is_empty() => {
+                format!("{of} was cancelled: {}.", cancelled.join(", "))
+            }
             (Checks::Failing, _) if failed.is_empty() => format!("{of} failed."),
             (Checks::Failing, _) => format!("{of} failed: {}.", failed.join(", ")),
             (Checks::Passing, Watched::Run { .. }) => format!("{of} passed."),
@@ -174,6 +177,7 @@ mod tests {
             state,
             url: None,
             took_ms: None,
+            was_cancelled: false,
         }
     }
 

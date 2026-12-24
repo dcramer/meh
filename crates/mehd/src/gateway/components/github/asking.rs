@@ -624,6 +624,7 @@ fn failed_job(job: &Value) -> Check {
         state: CheckState::Failed,
         url: job["html_url"].as_str().map(str::to_owned),
         took_ms: None,
+        was_cancelled: false,
     }
 }
 
@@ -796,6 +797,7 @@ fn check(node: &Value) -> Option<Check> {
             state,
             url,
             took_ms: None,
+            was_cancelled: false,
         });
     }
     let state = match (node["status"].as_str()?, node["conclusion"].as_str()) {
@@ -810,6 +812,7 @@ fn check(node: &Value) -> Option<Check> {
         state,
         url,
         took_ms: took_ms(node),
+        was_cancelled: node["conclusion"] == "CANCELLED",
     })
 }
 
@@ -823,6 +826,27 @@ fn took_ms(check: &Value) -> Option<u64> {
 mod tests {
     use super::*;
     use meh_proto::event::Checks;
+
+    #[test]
+    fn a_cancelled_check_isnt_one_that_failed() {
+        for (conclusion, state, was_cancelled) in [
+            ("CANCELLED", CheckState::Failed, true),
+            ("FAILURE", CheckState::Failed, false),
+            ("TIMED_OUT", CheckState::Failed, false),
+            ("SKIPPED", CheckState::Skipped, false),
+        ] {
+            let node = json!({
+                "__typename": "CheckRun", "name": "build", "status": "COMPLETED",
+                "conclusion": conclusion,
+            });
+            let check = check(&node).unwrap();
+            assert_eq!(
+                (check.state, check.was_cancelled),
+                (state, was_cancelled),
+                "{conclusion}"
+            );
+        }
+    }
 
     #[test]
     fn reads_what_github_says() {

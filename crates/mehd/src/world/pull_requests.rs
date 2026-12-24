@@ -66,6 +66,7 @@ fn checked(state: CheckState, pr: PrDetail) -> PrDetail {
         state,
         url: None,
         took_ms: None,
+        was_cancelled: false,
     };
     PrDetail {
         checks: vec![check],

@@ -275,7 +275,12 @@ fn fix_it(pr: &PrDetail) -> String {
             let failed = failed.filter(|check| check.state == CheckState::Failed);
             let list = failed.map(|check| {
                 let url = check.url.as_deref().unwrap_or("no link");
-                format!("- {}: {url}", check.name)
+                let how = if check.was_cancelled {
+                    " (cancelled)"
+                } else {
+                    ""
+                };
+                format!("- {}{how}: {url}", check.name)
             });
             let list = list.collect::<Vec<_>>().join("\n");
             format!("These checks failed on #{number}:\n{list}\n\nFind out why. {ONLY_ITS_OWN}")
@@ -440,6 +445,7 @@ fn headline(pr: &PrDetail) -> String {
     match status {
         PrStatus::Conflicts => format!("Conflicts with {}", pr.goes_into()),
         PrStatus::ChecksFail => match pr.failed_checks().as_slice() {
+            [] => "Checks were cancelled".into(),
             [name] => format!("{name} failed"),
             failed => format!("{} failed", plural(failed.len(), "check")),
         },
@@ -528,6 +534,9 @@ fn about_the_checks(pr: &PrDetail) -> Gate {
             Standing::Running,
             format!("{} of {all} passed", passed.len()),
         ),
+        (cancelled, ..) if pr.failed_checks().is_empty() => {
+            (Standing::Failed, format!("{cancelled} of {all} cancelled"))
+        }
         (failed, ..) => (Standing::Failed, format!("{failed} of {all} failed")),
     };
     let rest_says = match (passed.len(), skipped.len()) {
@@ -715,6 +724,7 @@ mod tests {
                 state: CheckState::Failed,
                 url: None,
                 took_ms: None,
+                was_cancelled: false,
             }],
             reviews: vec![],
             comments: vec![],
@@ -787,6 +797,7 @@ mod tests {
                 state: *state,
                 url: None,
                 took_ms: None,
+                was_cancelled: false,
             };
             let checks = states.iter().enumerate().map(check).collect();
             about_the_checks(&with(|it| it.checks = checks))
@@ -1002,6 +1013,7 @@ mod tests {
             state,
             url: None,
             took_ms: None,
+            was_cancelled: false,
         };
         let mut pr = open();
         pr.checks = vec![
@@ -1013,6 +1025,11 @@ mod tests {
         assert_eq!(seen.more, "windows failed");
         pr.checks.push(check("macos", CheckState::Failed));
         assert_eq!(glance(&pr).more, "2 checks failed");
+        for check in &mut pr.checks {
+            check.was_cancelled = check.state == CheckState::Failed;
+        }
+        assert_eq!(glance(&pr).more, "Checks were cancelled");
+        assert_eq!(about_the_checks(&pr).says, "2 of 3 cancelled");
         pr.state = PrState::Merged;
         assert_eq!(glance(&pr), Glance::new("#1", "Merged"));
     }

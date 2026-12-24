@@ -351,6 +351,7 @@ mod tests {
                 state: CheckState::Failed,
                 url: None,
                 took_ms: None,
+                was_cancelled: false,
             };
             let built = Built {
                 of: of.clone(),
