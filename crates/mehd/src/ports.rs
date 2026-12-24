@@ -341,8 +341,8 @@ mod tests {
     async fn only_ports_of_the_block_are_listened_on_until_it_is_full() {
         let free = |first: &u16| {
             (*first..first + 3).all(|port| {
-                let its_own = TcpListener::bind((Ipv4Addr::LOCALHOST, port));
-                its_own.is_ok() && !is_served_everywhere(port)
+                let is_free = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok();
+                is_free && !is_served_everywhere(port)
             })
         };
         let begins = rand::random_range(20_000..28_000);
