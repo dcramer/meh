@@ -179,6 +179,29 @@ impl Sandbox {
         )))
     }
 
+    async fn brings_home_whats_left(&self) -> Outcome<()> {
+        let git = self.lodging.room.git();
+        let mut its = self.clone();
+        if !self.is_there() {
+            if !git.exists() || self.lodging.room.has_nothing_else().exists() {
+                return Ok(());
+            }
+            its.tree.path = git;
+        }
+        let Err(error) = its.brings_home().await else {
+            return Ok(());
+        };
+        tracing::warn!("exception.message" = %error, "a sandbox's last commits get a branch of their own");
+        let known = self.in_repo(|_, its| store::tips(&its.lodging.store));
+        let known = known.await?;
+        let packed: Packed = its.inside(Inside::Pack { known }).await?;
+        self.in_repo(move |repo, its| {
+            let (store, branch) = (&its.lodging.store, &its.tree.branch);
+            commits::take_in_beside(store, repo, branch, &packed).map_err(agent)
+        })
+        .await
+    }
+
     async fn asks_what_was_pushed(&self, way: Option<Way>) -> Outcome<Option<String>> {
         let passage = match way {
             Some(way) => {
@@ -459,6 +482,7 @@ impl Habitat for Sandbox {
     fn restore(&self) -> Reply<'_, Restored> {
         Box::pin(async move {
             self.lodging.room.make().map_err(agent)?;
+            remove(&self.lodging.room.has_nothing_else()).map_err(agent)?;
             let git = self.lodging.room.git();
             let () = self.inside(Inside::Restore { git }).await?;
             Ok(Restored::AsItWas)
@@ -481,7 +505,7 @@ impl Habitat for Sandbox {
 
     fn discard(&self) -> Reply<'_, ()> {
         Box::pin(async move {
-            if let Err(error) = self.comes_home().await {
+            if let Err(error) = self.brings_home_whats_left().await {
                 tracing::warn!("exception.message" = %error, "a sandbox goes with commits that didn't come home");
             }
             let ended = self.runtime.end_room(self.thread).await;
@@ -494,3 +518,6 @@ impl Habitat for Sandbox {
         })
     }
 }
+
+#[cfg(test)]
+mod tests;

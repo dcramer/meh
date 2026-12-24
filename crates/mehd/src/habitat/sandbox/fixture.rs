@@ -6,11 +6,62 @@ use super::{
     store::{bring_up_to_date, tips},
 };
 use crate::{
+    adapter::Reply,
     git::{commit_at, git},
-    habitat::worktree::Worktree,
+    habitat::{
+        sandbox::{Asked, asked::Inside},
+        worktree::Worktree,
+    },
     repository::fixture::Repo,
+    runner::{
+        NoAnswer, ProgramMatch, RunningScript, Runtime, StartResult, StartScript, StartSession,
+        Uses,
+    },
 };
+use meh_proto::id::ThreadId;
+use serde_json::Value;
 use std::{fs, os::unix::fs::PermissionsExt as _, path::PathBuf};
+
+pub type Lies = Box<dyn Fn(&mut Value) + Send + Sync>;
+
+pub struct Inhabited {
+    pub is_older: bool,
+    pub lies: Lies,
+}
+
+impl Runtime for Inhabited {
+    fn start_session(&self, _: StartSession, _: Option<ProgramMatch>) -> Reply<'_, StartResult> {
+        unreachable!()
+    }
+    fn start_script(&self, _: StartScript) -> Reply<'_, RunningScript> {
+        unreachable!()
+    }
+    fn stop_processes<'a>(&'a self, _: &'a [ThreadId], _: Option<ProgramMatch>) -> Reply<'a, ()> {
+        unreachable!()
+    }
+    fn runners(&self) -> Vec<u32> {
+        vec![]
+    }
+    fn uses(&self) -> Reply<'_, Uses> {
+        unreachable!()
+    }
+    fn end_room(&self, _: ThreadId) -> Reply<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+    fn ask_room(&self, _: ThreadId, asked: Asked) -> Reply<'_, Value, NoAnswer> {
+        Box::pin(async move {
+            let is_listing = matches!(asked.what, Inside::List { .. });
+            if self.is_older && is_listing {
+                return Err(NoAnswer::IsOlder);
+            }
+            let mut said = asked.answer().map_err(|error| error.to_string())?;
+            if is_listing {
+                (self.lies)(&mut said);
+            }
+            Ok(said)
+        })
+    }
+}
 
 pub struct Project {
     pub fixture: Repo,

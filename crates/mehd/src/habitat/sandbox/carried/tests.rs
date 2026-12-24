@@ -1,53 +1,11 @@
-use super::{super::fixture::Project, *};
-use crate::{
-    adapter::Reply,
-    habitat::{
-        Habitat as _, Lodging, Repo, Repos,
-        sandbox::{Asked, room::Room},
-    },
-    runner::{ProgramMatch, RunningScript, Runtime, StartResult, StartScript, StartSession, Uses},
+use super::{
+    super::fixture::{Inhabited, Project},
+    *,
 };
+use crate::habitat::{Habitat as _, Lodging, Repo, Repos, sandbox::room::Room};
 use meh_proto::id::ThreadId;
 use serde_json::{Value, json};
 use std::{fs, os::unix::fs::PermissionsExt as _, sync::Arc};
-
-type Lies = Box<dyn Fn(&mut Value) + Send + Sync>;
-
-struct Inhabited {
-    is_older: bool,
-    lies: Lies,
-}
-
-impl Runtime for Inhabited {
-    fn start_session(&self, _: StartSession, _: Option<ProgramMatch>) -> Reply<'_, StartResult> {
-        unreachable!()
-    }
-    fn start_script(&self, _: StartScript) -> Reply<'_, RunningScript> {
-        unreachable!()
-    }
-    fn stop_processes<'a>(&'a self, _: &'a [ThreadId], _: Option<ProgramMatch>) -> Reply<'a, ()> {
-        unreachable!()
-    }
-    fn runners(&self) -> Vec<u32> {
-        vec![]
-    }
-    fn uses(&self) -> Reply<'_, Uses> {
-        unreachable!()
-    }
-    fn ask_room(&self, _: ThreadId, asked: Asked) -> Reply<'_, Value, NoAnswer> {
-        Box::pin(async move {
-            let is_listing = matches!(asked.what, Inside::List { .. });
-            if self.is_older && is_listing {
-                return Err(NoAnswer::IsOlder);
-            }
-            let mut said = asked.answer().map_err(|error| error.to_string())?;
-            if is_listing {
-                (self.lies)(&mut said);
-            }
-            Ok(said)
-        })
-    }
-}
 
 struct Nowhere;
 

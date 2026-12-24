@@ -17,6 +17,7 @@ use std::{
 
 pub use super::objects::MOST_PACKED;
 
+const MOST_NAMES_TRIED: usize = 20;
 const CHECKED_WITHIN: Duration = Duration::from_secs(5 * 60);
 const HOME: &str = "refs/heads/home";
 
@@ -48,17 +49,42 @@ pub fn last_home(repo: &Path, branch: &str) -> Result<String> {
 }
 
 pub fn take_in(store: &Path, repo: &Path, branch: &str, was: &str, packed: &Packed) -> Result<()> {
+    let home = last_home(repo, branch)?;
+    let is_home = home == packed.commit && commit_at(repo, &own_branch(branch)) == Some(home);
+    if is_home {
+        return Ok(());
+    }
+    check_and_bring_over(store, repo, branch, packed)?;
+    one_at_a_time(repo, || move_branch(repo, branch, was, &packed.commit))
+}
+
+pub fn take_in_beside(store: &Path, repo: &Path, branch: &str, packed: &Packed) -> Result<()> {
+    check_and_bring_over(store, repo, branch, packed)?;
+    let commit = &packed.commit;
+    one_at_a_time(repo, || {
+        let has_it = ["for-each-ref", "--contains", commit, "refs/heads"];
+        if !git(repo, has_it)?.is_empty() {
+            return Ok(());
+        }
+        let mut made = Ok(());
+        for at in 1..=MOST_NAMES_TRIED {
+            let name = own_branch(&format!("{branch}-sandbox-{at}"));
+            made = change_refs(exact(), repo, &[format!("create {name}\0{commit}\0")]);
+            if made.is_ok() {
+                break;
+            }
+        }
+        Ok(made?)
+    })
+}
+
+fn check_and_bring_over(store: &Path, repo: &Path, branch: &str, packed: &Packed) -> Result<()> {
     let Packed { commit, objects } = packed;
     if !is_full_id(commit) {
         return Err(NotTaken::NotACommit);
     }
     if objects.0.len() > MOST_PACKED {
         return Err(NotTaken::TooBig(branch.to_owned()));
-    }
-    let home = last_home(repo, branch)?;
-    let is_home = home == *commit && commit_at(repo, &own_branch(branch)) == Some(home);
-    if is_home {
-        return Ok(());
     }
     let scratch = Scratch::new().map_err(GitError::from)?;
     let private = private_beside(store, &scratch)?;
@@ -75,8 +101,7 @@ pub fn take_in(store: &Path, repo: &Path, branch: &str, was: &str, packed: &Pack
         Err(_) => return Err(NotTaken::Missing),
     }
     run(without_settings(), &private, ["update-ref", HOME, commit])?;
-    bring_over(repo, &private)?;
-    one_at_a_time(repo, || move_branch(repo, branch, was, commit))
+    bring_over(repo, &private)
 }
 
 fn private_beside(store: &Path, scratch: &Scratch) -> git::Result<PathBuf> {
