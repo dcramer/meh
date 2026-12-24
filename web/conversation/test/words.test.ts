@@ -17,7 +17,7 @@ const names: Names = {
 };
 const at = (hours: number, minutes: number) => new Date(2026, 2, 4, hours, minutes).getTime();
 const today = at(9, 0);
-const calm = { trouble: "", isAway: false };
+const calm = { trouble: "", isAway: false, cutOff: null };
 
 const placed = (action: Step["action"], subject: string, more: Partial<PlacedStep> = {}): PlacedStep => ({ id: "1", action, subject, status: "done", seq: 1, began: null, took: null, pictures: [], its: [], ...more });
 const line = (...step: Parameters<typeof placed>) => words(stepLine(placed(...step)));
@@ -113,6 +113,7 @@ test("a turn that's going says for how long", () => {
 
 test("on a device that's offline, a turn says only that", () => {
   assert.equal(status(turnsOf(...work).last!, { ...calm, isAway: true }), "Offline.");
+  assert.equal(status(turnsOf(...work).last!, { ...calm, isAway: true, cutOff: "Can't reach atlas" }), "Can't reach atlas.");
 });
 
 test("what it does between steps is thinking, writing, or trying again", () => {

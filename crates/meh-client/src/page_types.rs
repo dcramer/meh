@@ -7,7 +7,7 @@ use crate::{
     holds::Held,
     look::{Look, Theme},
     names::{Names, ProfileName},
-    on_page::OnPage,
+    on_page::{OnPage, OutOfReach},
     outbox::{Item, Row},
     printed::{Printed, Says, tests::every as every_printed},
     pull_request::{Drawn, Together, Tone, icon, tests::every as every_pull_request, tone},
@@ -230,9 +230,13 @@ fn on_page() -> Vec<OnPage> {
         text: "text".into(),
         at_ms: Some(1),
     }];
+    let cut_off = OutOfReach {
+        says: "text".into(),
+        since_ms: 1,
+    };
     vec![
-        OnPage::new(&has_pr, None, false),
-        OnPage::new(&summary("Compare phones"), Some(1), true),
+        OnPage::new(&has_pr, None, None, false),
+        OnPage::new(&summary("Compare phones"), Some(1), Some(&cut_off), true),
     ]
 }
 
@@ -692,6 +696,7 @@ fn types() -> String {
         .with::<Event>()
         .with::<Live>()
         .with::<OnPage>()
+        .with::<OutOfReach>()
         .with::<PrCard>()
         .with::<subthreads::Now>()
         .with::<Tone>()

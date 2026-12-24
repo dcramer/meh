@@ -132,7 +132,7 @@ const text = (words: string): Block[] => [{ type: "text", text: words }];
 
 export const idle: Summary = {
   seq: 0, title: "", profile: PROFILE, pr: null,
-  away_since_ms: null,
+  away_since_ms: null, cut_off: null,
   is_about_to_start: false,
   asks_nothing: false,
   background: [], waits: [], wake_ups: [],

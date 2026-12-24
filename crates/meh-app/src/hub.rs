@@ -17,6 +17,7 @@ use meh_client::{
     look::Theme,
     mock::{Mock, Pacing, Scenario},
     notifications::{self, History},
+    on_page::OutOfReach,
     reach::Reach,
     settings::Wanted,
     sign_ins,
@@ -363,6 +364,21 @@ impl Hub {
             Status::Online => "refused",
             _ => "away",
         }
+    }
+
+    pub fn trouble(&self) -> Option<String> {
+        let name = self.gateway_name();
+        matches!(self.status, Status::Offline(_)).then(|| match self.is_gateway_updating() {
+            true => format!("Updating {name}"),
+            false => format!("Can't reach {name}"),
+        })
+    }
+
+    pub fn cut_off(&self) -> Option<OutOfReach> {
+        Some(OutOfReach {
+            says: self.trouble()?,
+            since_ms: self.board.cut_off_since_ms()?,
+        })
     }
 
     pub fn is_gateway_updating(&self) -> bool {

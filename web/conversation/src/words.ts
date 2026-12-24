@@ -311,11 +311,13 @@ function picksUp({ auto, tries, cutOff, until }: Paused, now: number): string {
 export interface Mood {
   trouble: string;
   isAway: boolean;
+  cutOff: string | null;
 }
 
-export function status({ state, workingSince, items }: Turn, { trouble, isAway }: Mood, running?: Step, isHelper = false): string {
+export function status({ state, workingSince, items }: Turn, { trouble, isAway, cutOff }: Mood, running?: Step, isHelper = false): string {
   if (state === "paused") return "Starting again.";
   if (workingSince === null) return "Waiting for your answer.";
+  if (cutOff) return `${cutOff}.`;
   if (isAway) return "Offline.";
   if (trouble) return trouble;
   if (running) return `${initial(`${isHelper ? "a helper is " : ""}${DOING[running.action]}`)}.`;

@@ -117,7 +117,6 @@ impl Shell {
             return ui::nothing_found(cx);
         }
         let columns = Columns::in_a(width);
-        let as_of = hub.as_of();
         let mut rows = vec![];
         for home in devices::by_pc(&hub.index, &all) {
             match home {
@@ -138,7 +137,7 @@ impl Shell {
             .flex()
             .flex_col()
             .gap(px(6.))
-            .child(titles(columns, as_of, cx))
+            .child(titles(columns, cx))
             .child(group(rows))
             .into_any_element()
     }
@@ -447,7 +446,7 @@ impl Shell {
     }
 }
 
-fn titles(columns: Columns, as_of: Option<String>, cx: &App) -> Div {
+fn titles(columns: Columns, cx: &App) -> Div {
     let title =
         |words: &'static str, width| small(words, cx).flex_none().whitespace_nowrap().w(width);
     div()
@@ -456,7 +455,7 @@ fn titles(columns: Columns, as_of: Option<String>, cx: &App) -> Div {
         .pl(px(16.))
         .pr(px(14.))
         .gap_x(columns.gap)
-        .child(small(as_of.unwrap_or_default(), cx).flex_1().min_w_0())
+        .child(div().flex_1().min_w_0())
         .child(title("CPU", columns.cpu))
         .child(title("Memory", columns.memory))
         .child(title("Disk", columns.disk))

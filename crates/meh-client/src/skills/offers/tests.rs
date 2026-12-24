@@ -132,9 +132,12 @@ async fn whats_been_offered_before_is_there_without_a_gateway() {
     after.board.is_cut_off();
     after.names(&one);
     assert_eq!(after.offered(&one).unwrap(), "/ship ");
+    assert_eq!(after.offers.why_none(&one), None);
     let two = thread(2);
     after.names(&two);
     assert_eq!(after.offered(&two), None);
+    let why = after.offers.why_none(&two).unwrap();
+    assert!(why.starts_with("Can't reach "), "{why}");
 }
 
 #[tokio::test]

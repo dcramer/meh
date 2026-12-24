@@ -161,7 +161,7 @@ function draws(turns: Turns, background: readonly BackgroundTask[]) {
   for (const { helper } of background) if (helper !== undefined) turns.latestOf(helper);
   for (const turn of turns.all) {
     const now = runningNow(turn);
-    status(turn, { trouble: "", isAway: false }, now?.steps[0]);
+    status(turn, { trouble: "", isAway: false, cutOff: null }, now?.steps[0]);
     stepsOf(turn).forEach(stepLine);
     for (const stretch of stretches(turn)) {
       worked(stretch, turn, 0);

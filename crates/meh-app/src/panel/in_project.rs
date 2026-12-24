@@ -7,7 +7,7 @@ use crate::{
     ui::{self, Hangs as _, sentence},
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::*;
+use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
     extensions::{Id, Page, PageOfAccount, Pages},
     query::{LiveQuery, Shows},
@@ -140,6 +140,11 @@ impl Shell {
         cx.notify();
     }
 
+    pub(super) fn why_in_project_is_old(&self) -> Option<String> {
+        let now = self.in_projects.now();
+        now.here().and_then(|_| now.why_not())
+    }
+
     pub fn render_in_project(
         &mut self,
         project: ProjectId,
@@ -191,6 +196,9 @@ impl Shell {
                 };
                 body.into_any_element()
             }
+            (None, None) if matches!(now, Shows::NotYet { is_slow: true }) => {
+                ui::busy("Loading", cx)
+            }
             (None, None) => div().into_any_element(),
         };
         on_a_page(format!("page-{project}-{id:?}"), back, body, &scroll)
@@ -237,7 +245,13 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let Some(Rendered { view, row, up }) = self.drawn_page(id, cx) else {
+        let Some(Rendered {
+            view,
+            row,
+            says,
+            up,
+        }) = self.drawn_page(id, cx)
+        else {
             return div().into_any_element();
         };
         let back = up.map(|up| self.back_to(up, cx));
@@ -256,6 +270,8 @@ impl Shell {
             .flex()
             .flex_col()
             .gap(px(12.))
+            .when(self.fields.its_view.is_slow(), |body| body.opacity(ui::OLD))
+            .children(says.map(|says| ui::quiet(says, cx)))
             .children(view)
             .children(row.map(|row| group([row])));
         let scroll = self.fields.scroll.clone();

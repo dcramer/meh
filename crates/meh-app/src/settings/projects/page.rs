@@ -161,8 +161,7 @@ impl Shell {
             self.line_of_guide(of, it.headings.join(", "), width, cx)
         });
         let rows = group(rows.collect::<Vec<_>>());
-        let as_of = read.as_of().map(|as_of| ui::quiet(as_of, cx));
-        section_of(title, div().children(as_of), rows)
+        section_of(title, div(), rows)
     }
 
     fn not_read(&self, read: &Shows<ProjectGuide>, cx: &App) -> AnyElement {

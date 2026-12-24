@@ -374,6 +374,10 @@ test("the subthread that needs you is first and says what it asks, until it's an
   await tab.run(`meh.hear({ tell: "summary", summary: ${JSON.stringify({ ...scene.summary, away_since_ms: scene.events[0]!.at_ms })} }); ${frame}`);
   assert.deepEqual(await rows(), ["Running Install on macOS mac-mini, 9m", linux], "only the thread's own device is offline");
   assert.equal(await flashing(), 1);
+  const cutOff = { says: "Can't reach atlas", since_ms: NOW - 120_000 };
+  await tab.run(`meh.hear({ tell: "summary", summary: ${JSON.stringify({ ...scene.summary, away_since_ms: scene.events[0]!.at_ms, cut_off: cutOff })} }); ${frame}`);
+  assert.deepEqual(await rows(), ["Running Install on macOS mac-mini, 7m", linux.replace("9m", "7m")], "it stands still since the gateway is away, not since its parent is");
+  assert.equal(await flashing(), 0);
 });
 
 test("a message from a thread names it and opens it, and stays out of the tray while queued", async () => {

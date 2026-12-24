@@ -649,6 +649,15 @@ pub fn quiet(text: impl Into<SharedString>, cx: &App) -> Div {
         .child(text.into())
 }
 
+pub fn why_old(why: String, holes: &Holes, cx: &App) -> Stateful<Div> {
+    quiet(why.clone(), cx)
+        .id("why-old")
+        .min_w_0()
+        .truncate()
+        .text_size(px(12.))
+        .tooltip(tip(why, holes))
+}
+
 pub fn nothing_found(cx: &App) -> AnyElement {
     quiet(say(Moment::NothingFound, meh_client::now_ms()), cx).into_any_element()
 }

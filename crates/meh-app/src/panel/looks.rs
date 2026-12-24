@@ -81,6 +81,17 @@ impl Side {
         std::mem::replace(&mut self.tries, tries) != tries && tries.is_some()
     }
 
+    pub(super) fn is_slow(&self) -> bool {
+        let now = self.look.as_ref().map(|its| its.without_drawing());
+        matches!(now, Some(Shows::NotYet { is_slow: true }))
+    }
+
+    pub(super) fn why_old(&self) -> Option<String> {
+        self.view.as_ref()?;
+        let now = self.look.as_ref()?.without_drawing();
+        now.here().and_then(|_| now.why_not())
+    }
+
     fn takes(&mut self, now: Shows<Looked>) -> Came {
         let (view, trouble) = match now {
             Shows::Before { .. } => return Came::Nothing,

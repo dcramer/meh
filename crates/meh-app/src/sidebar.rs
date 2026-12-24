@@ -249,7 +249,8 @@ impl Shell {
             return None;
         }
         let words = self.trouble(cx)?;
-        let line = line("trouble", "unplug", words, "", self.shows_trouble, cx)
+        let since = self.trouble_since(cx).unwrap_or_default();
+        let line = line("trouble", "unplug", words, &since, self.shows_trouble, cx)
             .on_click(cx.listener(|shell, _, window, cx| shell.show_trouble(window, cx)));
         Some(div().px(px(8.)).pt(px(6.)).child(line).into_any_element())
     }
@@ -315,9 +316,10 @@ impl Shell {
         let says = hides.map(|hidden| format!(", {}", hidden.says));
         let says = says.unwrap_or_default();
         let is_for_you = hides.is_some_and(|hidden| hidden.state.is_for_you());
+        let is_cut_off = self.hub.read(cx).board.cut_off_since_ms().is_some();
         let mark = hides.map(|hidden| {
             let id = format!("mark-{id}");
-            let (state, is_working) = (hidden.state, hidden.is_working);
+            let (state, is_working) = (hidden.state, hidden.is_working && !is_cut_off);
             in_marks(ui::live_mark(state, is_working, id, &self.news, &look, cx)).ml_auto()
         });
         let name = |arrow: Option<&'static str>| {
@@ -469,7 +471,15 @@ impl Shell {
                 .into_any_element()
         } else {
             let id = format!("mark-{key}");
-            ui::live_mark(row.state, row.is_working, id, &self.news, &look, cx)
+            let is_cut_off = self.hub.read(cx).board.cut_off_since_ms().is_some();
+            ui::live_mark(
+                row.state,
+                row.is_working && !is_cut_off,
+                id,
+                &self.news,
+                &look,
+                cx,
+            )
         };
         let has_mark = is_pin || row.state != State::Quiet;
         let mark = has_mark.then(|| in_marks(mark));

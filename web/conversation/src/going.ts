@@ -1,4 +1,4 @@
-import { clock } from "./clock.ts";
+import { clock, clockElsewhere } from "./clock.ts";
 import { el } from "./dom.ts";
 import { TaskRow } from "./going/task-row.ts";
 import type { ViewContext } from "./item-view.ts";
@@ -52,7 +52,7 @@ export class GoingBox {
   tick(now: number) {
     for (const { now: one, row } of this.#subthreads) {
       const isWaiting = one.state === "needs_you";
-      const time = one.is_away ? "offline" : isWaiting ? "" : running(Date.now() - one.began_ms);
+      const time = one.is_away ? "offline" : isWaiting ? "" : running(clockElsewhere() - one.began_ms);
       row.show({ title: one.title, mark: markOf(one), said: (isWaiting && one.asks) || "", device: one.device ?? "", facts: beside(one, time), pr: one.pr, isAway: one.is_away });
     }
     for (const row of this.#tasks) row.tick(now);

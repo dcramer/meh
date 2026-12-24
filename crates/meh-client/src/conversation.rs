@@ -11,7 +11,7 @@ use crate::{
     look::Look,
     names::Names,
     now_ms,
-    on_page::OnPage,
+    on_page::{OnPage, OutOfReach},
     opening::{Opening, Screen},
     outbox::is_starting,
     printed::Printed,
@@ -383,6 +383,7 @@ pub struct Conversation<V> {
     started: Option<ThreadId>,
     listed: Option<Listed>,
     away_since_ms: Option<u64>,
+    cut_off: Option<OutOfReach>,
     told: Option<OnPage>,
     opened: u64,
     comes: UnboundedSender<Came>,
@@ -476,6 +477,7 @@ impl<V: View> Conversation<V> {
             started: None,
             listed: None,
             away_since_ms: None,
+            cut_off: None,
             told: None,
             opened: 0,
             comes,
@@ -701,6 +703,13 @@ impl<V: View> Conversation<V> {
 
     pub fn has_started(&mut self) -> Option<ThreadId> {
         self.started.take()
+    }
+
+    pub fn stands_still(&mut self, cut_off: Option<OutOfReach>) {
+        if self.cut_off != cut_off {
+            self.cut_off = cut_off;
+            self.tell_summary();
+        }
     }
 
     pub fn shows(&mut self, board: &Board) {
@@ -1008,6 +1017,7 @@ impl<V: View> Conversation<V> {
         (self.finds, self.asked_before, self.brings_older) = (None, None, None);
         self.brings_media.clear();
         (self.listed, self.away_since_ms, self.told) = (None, None, None);
+        self.cut_off = None;
         self.shown = false;
         self.waiting = Waiting::No;
         self.printed.clear();
@@ -1268,7 +1278,10 @@ impl<V: View> Conversation<V> {
     fn on_page(&self) -> Option<OnPage> {
         let starts = |listed: &Listed| listed.status.does == Does::Starting;
         let is_about_to_start = self.listed.as_ref().is_some_and(starts);
-        self.read(|copy| OnPage::new(&copy.summary, self.away_since_ms, is_about_to_start))
+        self.read(|copy| {
+            let (away, cut_off) = (self.away_since_ms, self.cut_off.as_ref());
+            OnPage::new(&copy.summary, away, cut_off, is_about_to_start)
+        })
     }
 
     fn bring_older(&mut self) {

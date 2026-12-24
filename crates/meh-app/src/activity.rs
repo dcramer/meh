@@ -106,10 +106,8 @@ impl Shell {
         });
         let only: Vec<_> = only.collect();
         let shown = self.activity_shown();
-        let as_of = shown
-            .here()
-            .and_then(|_| shown.as_of().or_else(|| shown.why_not()));
-        let as_of = as_of.map(|when| ui::quiet(when, cx).whitespace_nowrap());
+        let why_old = shown.here().and_then(|_| shown.why_not());
+        let why_old = why_old.map(|why| ui::quiet(why, cx).whitespace_nowrap());
         let range = asked.range;
         let ranges =
             Range::ALL.map(|it| {
@@ -132,7 +130,7 @@ impl Shell {
                     .gap(px(10.))
                     .child(heading("Activity"))
                     .children(only)
-                    .children(as_of),
+                    .children(why_old),
             )
             .child(segments(ranges, cx))
     }

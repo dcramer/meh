@@ -37,7 +37,8 @@ impl Shell {
         let hub = self.hub.read(cx);
         let used = self.side.used.all().next().map(LiveQuery::now);
         let used = used.as_ref().and_then(Shows::here);
-        let used = used.and_then(|used| of_thread(&hub.index, used, now_ms()));
+        let now = hub.board.cut_off_since_ms().unwrap_or_else(now_ms);
+        let used = used.and_then(|used| of_thread(&hub.index, used, now));
         let is_open = self.kept.details_open;
         if used.is_none() && self.side.view.is_none() {
             return None;

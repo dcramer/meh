@@ -42,6 +42,15 @@ impl Shell {
         offers.menu(&self.whose_skills()?, &field.value(), field.cursor())
     }
 
+    pub fn why_no_skills(&self, cx: &App) -> Option<String> {
+        let (of, _) = self.being_typed(cx)?;
+        self.composer.skills.offers.why_none(&of)
+    }
+
+    fn has_a_skill_menu(&self, cx: &App) -> bool {
+        self.skill_menu(cx).is_some() || self.why_no_skills(cx).is_some()
+    }
+
     pub fn skill_lines(&self, cx: &App) -> Vec<Line> {
         let Some(menu) = self.skill_menu(cx) else {
             return vec![];
@@ -123,7 +132,7 @@ impl Shell {
             let left = &mut self.composer.skills.left;
             left.take_if(|left| Some(&*left) != typed.as_ref());
         }
-        if self.is_offering_skills() && self.skill_menu(cx).is_none() {
+        if self.is_offering_skills() && !self.has_a_skill_menu(cx) {
             self.over = None;
             cx.notify();
         }
@@ -141,7 +150,13 @@ impl Shell {
         let board = &self.hub.read(cx).board;
         if let Some(there) = self.composer.skills.offers.keeps_up(board) {
             self.know_skills(there, window, cx);
+        } else if self.why_no_skills(cx).is_some() != self.says_why_no_skills(cx) {
+            self.show_skills(window, cx);
         }
+    }
+
+    fn says_why_no_skills(&self, cx: &App) -> bool {
+        self.is_offering_skills() && self.skill_menu(cx).is_none()
     }
 
     fn likely_skill(&self, cx: &App) -> usize {
@@ -162,7 +177,7 @@ impl Shell {
             && self.setup.is_none()
             && self.composer.skills.left.is_none()
             && is_typing;
-        if may_open && self.skill_menu(cx).is_some() {
+        if may_open && self.has_a_skill_menu(cx) {
             self.put_over(Kind::Skills, None);
             cx.notify();
         }

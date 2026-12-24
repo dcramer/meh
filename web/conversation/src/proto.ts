@@ -186,6 +186,8 @@ export type Offer = { title: string, prompt: string };
 
 export type Opens = "changes" | "thread" | "file" | "page" | "attachment";
 
+export type OutOfReach = { says: string, since_ms: number };
+
 export type Place = { key: string, offset: number };
 
 export type PlanItem = { text: string, status: PlanStatus };
@@ -318,6 +320,7 @@ export type Summary = {
   profile: Id;
   pr: PullRequest | null;
   away_since_ms: number | null;
+  cut_off: OutOfReach | null;
   is_about_to_start: boolean;
   asks_nothing: boolean;
   background: Array<BackgroundTask>;

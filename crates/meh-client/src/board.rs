@@ -648,8 +648,12 @@ impl Board {
     }
 
     pub fn as_of(&self) -> Option<String> {
+        self.cut_off_since_ms().map(query::as_of)
+    }
+
+    pub fn cut_off_since_ms(&self) -> Option<u64> {
         let is_old = self.is_away && self.heard_ms > 0;
-        is_old.then(|| query::as_of(self.heard_ms))
+        is_old.then_some(self.heard_ms)
     }
 
     pub fn shows<K: Query>(&self, its: K) -> LiveQuery<K> {

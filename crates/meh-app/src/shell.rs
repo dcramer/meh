@@ -68,6 +68,7 @@ use meh_proto::{
 };
 use std::{cell::Cell, collections::BTreeSet, rc::Rc, time::Duration};
 
+const MINUTE_MS: u64 = 60_000;
 const SPACE_BELOW_TO_ABOVE: f32 = 1.4;
 const PAUSE: Duration = Duration::from_millis(200);
 
@@ -1221,12 +1222,14 @@ impl Shell {
     }
 
     pub fn trouble(&self, cx: &App) -> Option<String> {
-        let hub = self.hub.read(cx);
-        let name = hub.gateway_name();
-        matches!(hub.status, Status::Offline(_)).then(|| match hub.is_gateway_updating() {
-            true => format!("Updating {name}"),
-            false => format!("Can't reach {name}"),
-        })
+        self.hub.read(cx).trouble()
+    }
+
+    pub fn trouble_since(&self, cx: &App) -> Option<String> {
+        let since = self.hub.read(cx).board.cut_off_since_ms()?;
+        let now = meh_client::now_ms();
+        let is_worth_saying = now.saturating_sub(since) >= MINUTE_MS;
+        is_worth_saying.then(|| meh_client::words::age(since, now))
     }
 
     pub fn show_trouble(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1299,6 +1302,8 @@ impl Shell {
         let title = thread.and_then(|thread| index.threads.get(&thread));
         let title = title.map(|listed| listed.summary.title.clone());
         let whose_page = page.is_some().then_some(self.at);
+        let why_old = whose_page.and_then(|_| self.why_page_is_old());
+        let why_old = why_old.map(|why| ui::why_old(why, &self.holes, cx));
         let title = title.or(page);
         let unread = || {
             let unread = sidebar::unread(index);
@@ -1364,11 +1369,19 @@ impl Shell {
                                     .min_w_0()
                                     .child(
                                         div()
-                                            .truncate()
-                                            .text_size(px(15.))
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(10.))
                                             .line_height(px(20.))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .children(title),
+                                            .child(
+                                                div()
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .text_size(px(15.))
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .children(title),
+                                            )
+                                            .children(why_old),
                                     )
                                     .children(
                                         thread.and_then(|thread| self.render_place(thread, cx)),
@@ -1381,9 +1394,12 @@ impl Shell {
                     ),
                 )
                 .children(self.trouble(cx).filter(|_| hidden).map(|words| {
+                    let since = self.trouble_since(cx);
+                    let since = since.map(|since| div().text_color(look.faint).child(since));
                     ui::button("trouble", words, Weight::Quiet, cx)
                         .occlude()
                         .text_color(look.quiet)
+                        .children(since)
                         .on_click(
                             cx.listener(|shell, _, window, cx| shell.show_trouble(window, cx)),
                         )

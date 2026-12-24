@@ -123,7 +123,7 @@ impl Good {
     }
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Picked {
     key: String,
     value: Option<Value>,
@@ -133,6 +133,7 @@ struct Picked {
 struct Trouble {
     why: String,
     at: Option<Value>,
+    picked: Option<Picked>,
 }
 
 #[derive(Default)]
@@ -157,6 +158,7 @@ pub struct ItsView {
 pub(super) struct Rendered {
     pub view: Option<View>,
     pub row: Option<Stateful<Div>>,
+    pub says: Option<String>,
     pub up: Option<Value>,
 }
 
@@ -207,7 +209,9 @@ impl ItsView {
     }
 
     pub fn picked_in(&self, key: &str) -> Option<Option<&Value>> {
-        let picked = self.picked.as_ref().filter(|picked| picked.key == key);
+        let failed = || self.trouble.as_ref()?.picked.as_ref();
+        let picked = self.picked.as_ref().or_else(failed);
+        let picked = picked.filter(|picked| picked.key == key);
         picked.map(|picked| picked.value.as_ref())
     }
 
@@ -242,6 +246,7 @@ impl ItsView {
             had.is_none_or(|had| !Arc::ptr_eq(had, its))
         };
         match (its, now.is()) {
+            (None, Fresh::Failed(why)) if !self.is_awaited => self.fails_otherwise(&why),
             (its, Fresh::Failed(why)) if self.is_awaited => {
                 if let Some(last) = its {
                     self.shows_the_last(last);
@@ -258,6 +263,19 @@ impl ItsView {
         }
     }
 
+    fn fails_otherwise(&mut self, why: &str) -> bool {
+        let trouble = self.trouble.as_mut().filter(|its| its.why != why);
+        trouble.is_some_and(|its| {
+            its.why = why.to_owned();
+            true
+        })
+    }
+
+    fn is_coming_again(&self) -> bool {
+        let now = self.look.as_ref().map(Look::without_drawing);
+        !self.is_awaited && now.is_some_and(|now| now.is() == Fresh::Coming)
+    }
+
     fn takes_a_new_one(&mut self, its: Arc<Looked>) -> bool {
         self.drawn = Some(its.clone());
         match (&its.is, &self.trouble) {
@@ -266,7 +284,7 @@ impl ItsView {
                 if is_awaited {
                     self.drew(Err(why.clone()));
                 }
-                return is_awaited;
+                return is_awaited || self.fails_otherwise(why);
             }
             (Saw::View(_), _) if self.is_awaited => {}
             (Saw::View(_), Some(trouble)) => self.looking = trouble.at.clone(),
@@ -324,7 +342,25 @@ impl ItsView {
         }
     }
 
+    fn failed_elsewhere(&self) -> bool {
+        let both = self.good.as_ref().zip(self.trouble.as_ref());
+        both.is_some_and(|(good, trouble)| good.at != trouble.at)
+    }
+
+    fn why_old(&self) -> Option<String> {
+        self.good.as_ref()?;
+        match &self.trouble {
+            Some(_) if self.failed_elsewhere() => None,
+            Some(trouble) => Some(trouble.why.clone()),
+            None => {
+                let now = self.look.as_ref()?.without_drawing();
+                now.here().and_then(|_| now.why_not())
+            }
+        }
+    }
+
     fn drew(&mut self, drawn: Result<Arc<Looked>, String>) {
+        let picked = self.picked.take();
         self.has_ended();
         self.is_awaited = false;
         let Some(now) = &self.drawn_for else { return };
@@ -347,8 +383,10 @@ impl ItsView {
                 });
             }
             Err(why) => {
+                let before = self.trouble.take().filter(|its| its.at == at);
+                let picked = picked.or_else(|| before?.picked);
                 self.good.take_if(|good| good.its.from != now.from);
-                self.trouble = Some(Trouble { why, at });
+                self.trouble = Some(Trouble { why, at, picked });
                 if let Some(good) = &self.good {
                     self.looking = good.at.clone();
                     self.takes_a_step = good.is_a_step;
@@ -636,17 +674,40 @@ impl Shell {
         if let Some(look) = &its.look {
             drop(look.now());
         }
-        let view = its.view().cloned();
-        let row = match its.trouble.clone() {
+        let is_instead = of.part == Part::Page && its.failed_elsewhere();
+        let view = its.view().filter(|_| !is_instead).cloned();
+        let is_cut_off = self.hub.read(cx).board.cut_off_since_ms().is_some();
+        let trouble = its.trouble.clone();
+        let (says, trouble) = match trouble {
+            Some(trouble) if is_instead && (is_cut_off || its.is_coming_again()) => {
+                (Some(sentence(&trouble.why)), None)
+            }
+            trouble => (None, trouble),
+        };
+        let row = match trouble {
             Some(trouble) => Some(self.couldnt_draw(trouble, view.is_none(), cx)),
-            None if view.is_none() => {
+            None if view.is_none() && says.is_none() => {
                 let row = Row::new("Loading").lead(ui::spinner(&look(cx)));
                 Some(row.render(cx))
             }
             None => None,
         };
         let up = its.up();
-        Some(Rendered { view, row, up })
+        Some(Rendered {
+            view,
+            row,
+            says,
+            up,
+        })
+    }
+
+    pub fn why_page_is_old(&self) -> Option<String> {
+        let why = match self.at {
+            At::PageOfAccount(_) => self.fields.its_view.why_old(),
+            At::Extension(..) => self.why_in_project_is_old(),
+            _ => None,
+        };
+        why.map(|why| sentence(&why))
     }
 
     pub(super) fn drawn_page(&self, id: ExtensionId, cx: &mut Context<Self>) -> Option<Rendered> {
@@ -684,7 +745,7 @@ impl Shell {
 
     fn couldnt_draw(
         &self,
-        Trouble { why, at }: Trouble,
+        Trouble { why, at, .. }: Trouble,
         is_all_there_is: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -931,6 +992,47 @@ mod tests {
         its.drew(Err("it answered 503".to_owned()));
         assert_eq!(its.up(), before, "it still shows what was there");
         assert_eq!(its.takes_a_step, its.good.as_ref().unwrap().is_a_step);
+    }
+
+    #[test]
+    fn what_was_picked_stays_picked_when_it_couldnt_be_drawn() {
+        let mut its = view_for("a");
+        its.drew(Ok(drawn(text("30 days"))));
+        let is_picked = |its: &ItsView| its.picked_in("range").flatten().cloned();
+        let months = Some(json!("3 months"));
+        its.picked = Some(Picked {
+            key: "range".to_owned(),
+            value: months.clone(),
+        });
+        its.looking = months.clone();
+        its.awaits();
+        assert!(its.takes(Shows::Not {
+            why: "Can't reach atlas.".to_owned()
+        }));
+        assert_eq!(is_picked(&its), months);
+        assert!(its.failed_elsewhere());
+        assert_eq!(its.why_old(), None, "what's shown isn't what failed");
+        assert!(!its.waits(), "something else can be picked");
+
+        let refused = || Shows::Not {
+            why: "It answered 503.".to_owned(),
+        };
+        assert!(its.takes(refused()), "the gateway is back, and says no");
+        assert_eq!(its.trouble.as_ref().unwrap().why, "It answered 503.");
+        assert!(!its.takes(refused()));
+        its.looking = months.clone();
+        its.awaits();
+        assert!(its.takes(refused()), "it was tried again");
+        assert_eq!(is_picked(&its), months);
+
+        assert!(its.takes(shows("3 months", Fresh::Now)));
+        assert_eq!(is_picked(&its), None);
+        assert!(!its.failed_elsewhere());
+
+        its.awaits();
+        its.drew(Err("it answered 503".to_owned()));
+        assert!(!its.failed_elsewhere());
+        assert_eq!(its.why_old().unwrap(), "it answered 503");
     }
 
     #[test]

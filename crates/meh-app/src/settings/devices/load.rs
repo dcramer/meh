@@ -146,14 +146,12 @@ impl Shell {
         let hub = self.hub.read(cx);
         let report = self.load_of(id);
         let load = load::last_load(&hub.index, id, report.here().map(|its| &**its))?.clone();
-        let as_of = hub.as_of();
         let numbers = match hub.index.loads.contains_key(&id) {
             false => Numbers::Unknown,
-            true if as_of.is_some() => Numbers::Old,
+            true if hub.as_of().is_some() => Numbers::Old,
             true => Numbers::Live,
         };
         let turns = (numbers == Numbers::Live).then(|| load::agents_running(&hub.index, id, &load));
-        let beside = as_of.filter(|_| numbers == Numbers::Old).or(turns);
         let shown = self.meter_of(id);
         let meters = [Short::Cpu, Short::Memory, Short::Disk];
         let meters = meters.map(|what| self.meter(id, what, &load, numbers, cx));
@@ -165,7 +163,7 @@ impl Shell {
             .p(px(6.))
             .child(segments(meters, cx).w_full())
             .child(self.render_pane(&report, shown, &load, numbers, cx));
-        let beside = ui::quiet(beside.unwrap_or_default(), cx);
+        let beside = ui::quiet(turns.unwrap_or_default(), cx);
         Some(section_with("Load", beside, [card]))
     }
 

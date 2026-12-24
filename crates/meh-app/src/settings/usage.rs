@@ -58,9 +58,6 @@ impl Shell {
         if let Some(without) = usage::without(&uncounted) {
             all = format!("{all}, without {without}");
         }
-        if let Some(as_of) = its.as_of() {
-            all = format!("{as_of}: {all}");
-        }
         let look = look(cx);
         let chart = panel(cx)
             .p(px(16.))

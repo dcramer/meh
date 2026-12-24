@@ -580,6 +580,33 @@ async fn the_page_hears_from_the_gateway_that_a_running_threads_device_is_offlin
 }
 
 #[tokio::test]
+async fn a_thread_stands_still_and_says_why_until_the_gateway_is_back() {
+    let mut threads = Threads::new();
+    let thread = threads.thread("a", |summary| summary.pretend("running", true));
+    let mut bench = bench(threads);
+    bench.ready();
+    bench.shows(thread, vec![skips(1, 1)]);
+    let cut_off = OutOfReach {
+        says: "Can't reach atlas".to_owned(),
+        since_ms: 7_000,
+    };
+    for now in [Some(cut_off.clone()), Some(cut_off), None] {
+        bench.page.stands_still(now);
+        bench.page.shows(&bench.board);
+    }
+    let told = bench.told("summary").into_iter();
+    let told: Vec<_> = told
+        .map(|mut told| {
+            let summary = &mut told["summary"];
+            (summary["away_since_ms"].take(), summary["cut_off"].take())
+        })
+        .collect();
+    let cut_off = json!({"says": "Can't reach atlas", "since_ms": 7_000});
+    let still = (Value::Null, cut_off);
+    assert_eq!(told, [still, (Value::Null, Value::Null)]);
+}
+
+#[tokio::test]
 async fn the_page_hears_from_the_gateway_that_a_turn_is_about_to_start_until_it_does() {
     let mut threads = Threads::new();
     let thread = threads.thread("a", |_| {});

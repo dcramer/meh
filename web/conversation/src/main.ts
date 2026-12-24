@@ -110,7 +110,7 @@ const menu = new MessageMenu(send, tellClosable, () => host.platform !== "mobile
 const opened = new Set<string>();
 const wholeSteps = new WholeSteps((seq) => send({ call: "needStep", seq }));
 const wholeTurns = new Asks<true>((seq) => send({ call: "needTurn", seq }));
-const mood: Mood = { trouble: "", isAway: false };
+const mood: Mood = { trouble: "", isAway: false, cutOff: null };
 let answered: Id | null = null;
 const answer = (call: Call) => {
   if (call.call === "answer") answered = call.question;
@@ -443,11 +443,14 @@ function moodChanged() {
 }
 
 function setAway() {
-  const was = mood.isAway;
-  mood.isAway = summary!.away_since_ms !== null;
-  stopClock(summary!.away_since_ms);
-  if (mood.isAway !== was) moodChanged();
+  const { isAway, cutOff } = mood;
+  const { away_since_ms: awaySince, cut_off: now } = summary!;
+  mood.isAway = awaySince !== null || now !== null;
+  mood.cutOff = now?.says ?? null;
+  stopClock(awaySince, now?.since_ms ?? null);
+  if (mood.isAway !== isAway || mood.cutOff !== cutOff) moodChanged();
   root.toggleAttribute("data-away", mood.isAway);
+  root.toggleAttribute("data-cut-off", mood.cutOff !== null);
 }
 
 function setLook(next: Look) {

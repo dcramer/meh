@@ -480,7 +480,12 @@ impl Shell {
                 .pb(px(20.))
                 .child(self.render_view(view, key, window, cx))
                 .into_any_element(),
-            (None, _) => div().into_any_element(),
+            (None, _) => div()
+                .px(px(16.))
+                .text_color(look.quiet)
+                .text_size(ui::CONTROL)
+                .children(self.side.is_slow().then(|| ui::busy("Loading", cx)))
+                .into_any_element(),
         };
         div()
             .relative()

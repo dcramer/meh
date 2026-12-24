@@ -126,6 +126,15 @@ impl Offers {
         (**there != *self.there).then(|| there.clone())
     }
 
+    pub fn why_none(&self, of: &Whose) -> Option<String> {
+        let is_its = self.of.as_ref() == Some(of) && *self.there == SkillsThere::default();
+        let at_once = self.at_once.as_ref().filter(|_| is_its)?.now();
+        match at_once {
+            Shows::Not { why } => Some(why),
+            _ => None,
+        }
+    }
+
     pub fn knows(&mut self, there: Arc<SkillsThere>) {
         self.there = there;
     }

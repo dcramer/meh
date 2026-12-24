@@ -36,7 +36,7 @@
 .opens, .latest, .asking-line, .warning, .viewer[open] { animation: arrive var(--quick) var(--curve) backwards; }
 .arrives .needs-you::after { content: ""; position: absolute; inset: 0; border: 1px solid var(--needs-you); border-radius: 50%; opacity: 0; animation: ripple var(--slow) var(--curve); }
 :is(.icon.is-running, .is-working) { animation: flash var(--flash) ease-in-out infinite; }
-:is([data-away] :is(.icon.is-running, .is-working):not(.subthread *), .subthread.is-away .icon) { animation: none; }
+:is([data-away] :is(.icon.is-running, .is-working):not(.subthread *), .subthread.is-away .icon, [data-cut-off] .subthread .icon) { animation: none; }
 button, .link { transition: background-color var(--quick), color var(--quick), opacity var(--quick), text-decoration-color var(--quick), scale var(--quick) var(--curve); }
 :is(.option, .button, .icon-button, .latest, .asking-line):active:enabled { scale: 0.98; }
 

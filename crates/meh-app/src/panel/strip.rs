@@ -70,6 +70,8 @@ impl Shell {
         let hide = ui::icon_button("side", "panel-right", hide, &self.holes, cx)
             .occlude()
             .on_click(cx.listener(|shell, _, window, cx| shell.close_side(window, cx)));
+        let why_old = self.side.why_old();
+        let why_old = why_old.map(|why| ui::why_old(why, &self.holes, cx).pl(px(6.)));
         div()
             .flex()
             .flex_1()
@@ -89,7 +91,7 @@ impl Shell {
                     .track_scroll(&self.side.strip.scroll)
                     .children(tabs),
             )
-            .child(div().flex_1())
+            .child(div().flex_1().min_w_0().children(why_old))
             .child(wide)
             .child(hide)
             .into_any_element()
