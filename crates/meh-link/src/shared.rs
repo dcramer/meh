@@ -2,6 +2,7 @@ pub mod advanced;
 mod asked_skill;
 mod facts;
 mod newer_command;
+mod pages;
 mod provider_key;
 pub(crate) mod said;
 pub use said::some_of;
@@ -94,6 +95,7 @@ impl State {
         self.make_room_for_chats(now_ms);
         self.share_connectors();
         self.settle_asked_skills();
+        self.settle_pages();
     }
 
     fn make_room_for_chats(&mut self, now_ms: u64) {
@@ -635,6 +637,12 @@ pub struct State {
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub destinations: BTreeMap<ExtensionId, Destination>,
+    #[serde(
+        default,
+        deserialize_with = "in_an_app::known",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub pages_pinned: BTreeMap<ExtensionId, bool>,
     #[serde(
         default,
         deserialize_with = "in_an_app::known",

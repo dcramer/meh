@@ -1,3 +1,5 @@
+mod pages;
+
 use crate::{
     edge::Edge,
     hub::Status,
@@ -169,6 +171,7 @@ impl Shell {
             .overflow_y_scrollbar()
             .px(px(8.))
             .pb(px(12.));
+        list = list.children(self.render_pages_of_extensions(cx));
         if !has_pinned && cx.has_active_drag() && self.held_edge(cx).is_none() {
             let drop = div().child(self.render_drop_to_pin(cx));
             list = list.child(self.places.label("drop", drop, cx));
@@ -854,7 +857,7 @@ fn bent_line(row: &Row, look: &Look) -> Option<Div> {
 }
 
 fn line(
-    id: &'static str,
+    id: impl Into<ElementId>,
     icon: &'static str,
     title: impl Into<SharedString>,
     right: &str,

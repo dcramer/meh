@@ -60,10 +60,13 @@ impl Shell {
                 icon: ui::known_icon(&its.icon),
             })
         });
-        let all = places(index, Inside::Project).map(|its| Page {
-            id: Id::of(&its.extension),
-            name: its.name.clone(),
-            icon: ui::known_icon(&its.icon),
+        let all = places(index, Inside::Project).filter_map(|its| {
+            Some(Page {
+                id: Id::of(&its.extension),
+                extension: its.extension.parse().ok()?,
+                name: its.name.clone(),
+                icon: ui::known_icon(&its.icon),
+            })
         });
         let threads = &index.threads;
         let here = match self.at {

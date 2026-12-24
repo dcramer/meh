@@ -1988,8 +1988,8 @@ impl Render for Shell {
                     cx.stop_propagation();
                 }
             }))
-            .on_action(cx.listener(|shell, _: &Up, _, cx| shell.move_choice(-1, cx)))
-            .on_action(cx.listener(|shell, _: &Down, _, cx| shell.move_choice(1, cx)))
+            .on_action(cx.listener(|shell, _: &Up, window, cx| shell.move_choice(-1, window, cx)))
+            .on_action(cx.listener(|shell, _: &Down, window, cx| shell.move_choice(1, window, cx)))
             .on_action(cx.listener(|shell, _: &GoIn, _, cx| shell.go_in(cx)))
             .on_action(cx.listener(|shell, _: &GoOut, _, cx| shell.go_out(cx)))
             .on_action(cx.listener(|shell, Pick(key): &Pick, window, cx| {

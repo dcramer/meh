@@ -185,6 +185,7 @@ fn a_page_is_found_once_for_each_project_and_yours_is_first() {
     bench.thread("Fix the race", |s| s.last_active_ms = NOW);
     let graph = Page {
         id: extensions::Id::of("graph"),
+        extension: "graph".parse().unwrap(),
         name: "Graph".into(),
         icon: "network",
     };

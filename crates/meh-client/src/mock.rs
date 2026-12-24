@@ -36,7 +36,7 @@ use meh_link::{
         connectors::{FinishSignIn, SignInStarted, StartSignIn},
         devices::{GetIndex, GetLoad},
         endpoint::File,
-        extensions::GetDrawing,
+        extensions::{GetDrawing, PinPage},
         family,
         files::GetFile,
         flags::FlagEntry,
@@ -718,6 +718,13 @@ impl Mock {
             }
             TurnKeysModels::NAME => {
                 let asked: TurnKeysModels = parse(body)?;
+                let at_ms = self.advance_clock(&mut world);
+                let _ = world.index.state.show(&asked, at_ms);
+                world.says_settings();
+                reply(&())
+            }
+            PinPage::NAME => {
+                let asked: PinPage = parse(body)?;
                 let at_ms = self.advance_clock(&mut world);
                 let _ = world.index.state.show(&asked, at_ms);
                 world.says_settings();

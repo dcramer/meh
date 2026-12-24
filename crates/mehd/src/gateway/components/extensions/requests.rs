@@ -12,6 +12,7 @@ use crate::gateway::{
         access::Caller,
         account,
         api::{DeviceRelay, Routes},
+        settings::set,
     },
 };
 use meh_extensions::Extension;
@@ -21,7 +22,7 @@ use meh_link::{
         extensions::{
             AccountAnswer, AccountUser, AddExtension, CheckExtension, ExtensionFrom,
             GetAccountUser, GetDrawing, GetExtension, GetExtensionPackage, GetExtensions,
-            GetOfferedExtensions, OfferedExtensions, ReadAccount, WriteToAccount, Written,
+            GetOfferedExtensions, OfferedExtensions, PinPage, ReadAccount, WriteToAccount, Written,
             shown::{Another, Extensions, Page},
         },
         for_worker,
@@ -38,6 +39,7 @@ pub fn routes() -> Routes {
         .on(get_extension)
         .on(get_offers)
         .on(add_extension)
+        .on(set::<PinPage>)
         .file(get_package)
         .file(get_drawing)
         .on(read_account)

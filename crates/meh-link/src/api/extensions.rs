@@ -133,6 +133,32 @@ pub struct GetExtension {
 
 endpoint!(GetExtension: GET "/v2/extensions/{extension}" (extension), Read => shown::Page);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PinPage {
+    pub extension: ExtensionId,
+    pub pinned: bool,
+}
+
+endpoint!(PinPage: PUT "/v2/extensions/{extension}/page/pinned" (extension), Operate => ());
+
+impl Setting for PinPage {
+    fn apply(&self, state: &mut State, _: u64) -> Result<(), CantSet> {
+        let is_there = state.has_on(self.extension.as_str());
+        match (is_there, self.pinned) {
+            (true, pinned) => drop(state.pages_pinned.insert(self.extension, pinned)),
+            (false, true) => return Err(CantSet::Gone("extension")),
+            (false, false) => {}
+        }
+        Ok(())
+    }
+
+    fn describe(&self, state: &State) -> String {
+        let did = if self.pinned { "pinned" } else { "unpinned" };
+        let name = state.extension_name(self.extension.as_str());
+        format!("{did} the page of {name}")
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AddExtension {
     pub from: ExtensionFrom,

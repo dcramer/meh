@@ -25,7 +25,7 @@ macro_rules! logos {
     };
 }
 
-const LOGOS: [(&str, &[u8]); 13] = logos![
+const LOGOS: [(&str, &[u8]); 14] = logos![
     "agent-antigravity" from "antigravity",
     "agent-claude" from "claude",
     "agent-codex" from "codex",
@@ -33,6 +33,7 @@ const LOGOS: [(&str, &[u8]); 13] = logos![
     "dot",
     "github" from "github",
     "meh-face",
+    "pinned",
     "ring",
     "ring-later",
     "system-linux",

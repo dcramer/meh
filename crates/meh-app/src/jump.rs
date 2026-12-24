@@ -189,7 +189,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn go_to_found(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn go_to_found(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
         match place {
             Place::Thread(thread) => self.go(At::Thread(thread), window, cx),
             Place::Project(project) => self.go(At::New(Some(project)), window, cx),

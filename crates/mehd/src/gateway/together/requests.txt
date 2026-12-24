@@ -63,6 +63,7 @@ GET    /v2/extensions/{extension}/account/user admin    GetAccountUser
 DELETE /v2/extensions/{extension}/destination admin    EndDestination
 PUT    /v2/extensions/{extension}/destination admin    SendThreadsTo
 POST   /v2/extensions/{extension}/page/look read     LookAtPage 1 MB
+PUT    /v2/extensions/{extension}/page/pinned operate  PinPage
 POST   /v2/extensions/{extension}/settings/click admin    ClickInSettings 1 MB
 POST   /v2/extensions/{extension}/settings/look admin    LookAtSettings 1 MB
 POST   /v2/extensions/{extension}/setup admin    SetUpExtension

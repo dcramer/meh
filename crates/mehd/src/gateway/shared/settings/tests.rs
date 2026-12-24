@@ -143,6 +143,9 @@ fn some_of_each(state: &mut State) {
     };
     let sends = "own:off".parse().unwrap();
     state.destinations.insert(sends, destination);
+    state
+        .pages_pinned
+        .insert("own:agent".parse().unwrap(), false);
     state.diagnostics.share = Some(true);
     state.no_updates = true;
     state.no_basic_telemetry = true;
@@ -166,6 +169,7 @@ fn each_is_a_row_and_what_goes_back_to_the_usual_has_none() {
         "which agents are wanted",
         "where one runs",
         "where it sends threads",
+        "that one's page isn't pinned",
         "diagnostics",
         "updates",
         "basic telemetry",

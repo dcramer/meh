@@ -1,4 +1,8 @@
-use meh_link::{api::Index, shared::State};
+use crate::{compose, sidebar::Place};
+use meh_link::{
+    api::{Index, views::Inside},
+    shared::State,
+};
 use meh_proto::{extension::ExtensionId, id::ProjectId};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -16,6 +20,7 @@ impl Id {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Page {
     pub id: Id,
+    pub extension: ExtensionId,
     pub name: String,
     pub icon: &'static str,
 }
@@ -45,6 +50,77 @@ impl Pages {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listed {
+    pub extension: ExtensionId,
+    pub place: Place,
+    pub name: String,
+    pub by: String,
+    pub icon: &'static str,
+    pub is_pinned: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct InSidebar {
+    pub of_accounts: Vec<Listed>,
+    pub of_a_project: Vec<Listed>,
+    pub project: Option<ProjectId>,
+}
+
+impl InSidebar {
+    pub fn new(index: &Index, pages: &Pages, last: Option<ProjectId>) -> Self {
+        let state = &index.state;
+        let is_real = |id: &ProjectId| state.real_projects().any(|(its, _)| its == id);
+        let project = pages.here.filter(is_real).or(last.filter(is_real));
+        let project = project.or_else(|| Some(compose::projects(index).first()?.id));
+        let listed = |extension: ExtensionId, place, name: &String, icon| {
+            let by = state.extension_name(extension.as_str());
+            Listed {
+                extension,
+                place,
+                name: name.clone(),
+                by: if by == *name { String::new() } else { by },
+                icon,
+                is_pinned: state.pages_pinned.get(&extension) == Some(&true),
+            }
+        };
+        let of_accounts = pages.of_accounts.iter();
+        let of_accounts =
+            of_accounts.filter(|its| state.has_use_for_a_page(its.id, Inside::Account));
+        let of_accounts = of_accounts
+            .map(|its| listed(its.id, Place::PageOfAccount(its.id), &its.name, its.icon));
+        let of_a_project = project.into_iter().flat_map(|project| {
+            let all = pages.all.iter();
+            all.map(move |its| (its, Place::Extension(project, its.id)))
+        });
+        let of_a_project =
+            of_a_project.map(|(its, place)| listed(its.extension, place, &its.name, its.icon));
+        Self {
+            of_accounts: by_name(of_accounts),
+            of_a_project: by_name(of_a_project),
+            project,
+        }
+    }
+
+    pub fn all(&self) -> impl Iterator<Item = &Listed> {
+        self.of_accounts.iter().chain(&self.of_a_project)
+    }
+
+    pub fn pinned(&self) -> impl Iterator<Item = &Listed> {
+        self.all().filter(|its| its.is_pinned)
+    }
+
+    pub fn has_more(&self) -> bool {
+        self.all().any(|its| !its.is_pinned)
+    }
+}
+
+fn by_name(all: impl Iterator<Item = Listed>) -> Vec<Listed> {
+    let mut all: Vec<_> = all.collect();
+    all.sort_by_cached_key(|its| (its.name.to_lowercase(), its.extension));
+    all
+}
+
 pub fn icon_of(state: &State, id: &str) -> String {
     let icon = state.about(id).and_then(|its| its.icon.clone());
     icon.unwrap_or_else(|| "puzzle".to_owned())
@@ -67,7 +143,7 @@ mod tests {
         },
         keys::DeviceKey,
         pairing::DeviceKind,
-        shared::Device,
+        shared::{Device, SignedIn},
     };
     use meh_proto::{
         event::Archived,
@@ -155,5 +231,53 @@ mod tests {
         assert_eq!(threads_below(&index.threads, old), [cart, load]);
         assert_eq!(threads_below(&index.threads, over), [], "it isn't archived");
         assert_eq!(threads_below(&index.threads, new), []);
+    }
+
+    #[test]
+    fn the_sidebar_lists_each_page_once_and_only_those_of_use() {
+        let mut bench = Bench::new();
+        let (api, web) = (bench.project, bench.another_project("web"));
+        let (graph, errors) = ("graph".parse().unwrap(), "errors".parse().unwrap());
+        let pages = |here| Pages {
+            all: vec![Page {
+                id: Id::of("graph"),
+                extension: graph,
+                name: "Graph".to_owned(),
+                icon: "network",
+            }],
+            of_accounts: vec![PageOfAccount {
+                id: errors,
+                by: "Acme".to_owned(),
+                name: "Errors".to_owned(),
+                icon: "bug",
+            }],
+            here,
+        };
+        let shown = |index: &Index, here, last| {
+            let all = InSidebar::new(index, &pages(here), last);
+            all.all().map(|its| its.place).collect::<Vec<_>>()
+        };
+        let of = |project| Place::Extension(project, Id::of("graph"));
+        assert_eq!(shown(&bench.index, Some(web), Some(api)), [of(web)]);
+        assert_eq!(shown(&bench.index, None, Some(api)), [of(api)]);
+        assert_eq!(shown(&bench.index, None, Some(web)), [of(web)]);
+        let gone = ProjectId::made_at(9);
+        assert_eq!(shown(&bench.index, None, Some(gone)).len(), 1);
+        bench.chats_in(None);
+        let chats = bench.index.state.chats().next();
+        assert_eq!(shown(&bench.index, chats, Some(web)), [of(web)]);
+
+        let kept = Kept::without_files(&Package::new("{}", ""));
+        let state = &mut bench.index.state;
+        state.extensions.insert("errors".to_owned(), kept);
+        state.accounts.insert(errors, SignedIn::default());
+        state.pages_pinned.insert(errors, true);
+        let all = InSidebar::new(&bench.index, &pages(None), Some(web));
+        let pinned: Vec<_> = all.pinned().map(|its| its.place).collect();
+        assert_eq!(pinned, [Place::PageOfAccount(errors)]);
+        assert!(all.has_more());
+        bench.index.state.pages_pinned.insert(graph, true);
+        let all = InSidebar::new(&bench.index, &pages(None), Some(web));
+        assert!(!all.has_more(), "nothing is left for the list");
     }
 }

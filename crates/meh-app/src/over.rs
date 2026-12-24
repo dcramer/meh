@@ -27,7 +27,7 @@ use meh_link::{
     client::ClientError,
     find::score,
 };
-use meh_proto::{id::ThreadId, profile::Harness, thread::State};
+use meh_proto::{extension::ExtensionId, id::ThreadId, profile::Harness, thread::State};
 use std::{
     cmp::Reverse,
     pin::Pin,
@@ -171,6 +171,7 @@ pub struct Line {
     pub also: String,
     pub key: Option<char>,
     pub tail: Option<Tail>,
+    pub pin: Option<(ExtensionId, bool)>,
     pub sits: Sits,
     pub inside: Vec<Line>,
     pub then: Option<Then>,
@@ -283,6 +284,7 @@ pub enum Kind {
     Channels,
     Themes,
     Skills,
+    Pages(Point<Pixels>),
 }
 
 pub struct List {
@@ -388,16 +390,25 @@ impl Shell {
         self.let_go_of_page(cx);
         let search = kind.search(&self.all_lines(&kind, "", cx));
         let field = search.map(|placeholder| self.new_field(placeholder, "", window, cx));
-        match &field {
-            Some(field) => field.update(cx, |field, cx| field.focus(window, cx)),
-            None => self.list_focus.focus(window, cx),
-        }
+        self.focus_list(field.as_ref(), window, cx);
         self.put_over(kind, field);
         self.follow_models(cx);
         let lines = self.lines(cx);
         let start = first_on(&lines);
         self.choose(start.or_else(|| next(&lines, None, 1)).unwrap_or(0));
         cx.notify();
+    }
+
+    fn focus_list(
+        &self,
+        field: Option<&Entity<InputState>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match field {
+            Some(field) => field.update(cx, |field, cx| field.focus(window, cx)),
+            None => self.list_focus.focus(window, cx),
+        }
     }
 
     pub fn leave_over(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -910,7 +921,7 @@ impl Shell {
             return lines;
         }
         let mut lines = match typed.trim() {
-            "" if matches!(list.kind, Kind::Picker(_)) => lines,
+            "" if matches!(list.kind, Kind::Picker(_) | Kind::Pages(_)) => lines,
             "" => only_likely(lines),
             typed => found(lines, typed),
         };
@@ -935,10 +946,11 @@ impl Shell {
             Kind::Channels => self.channel_lines(cx),
             Kind::Themes => self.theme_lines(cx),
             Kind::Skills => self.skill_lines(cx),
+            Kind::Pages(_) => self.page_lines(cx),
         }
     }
 
-    pub fn move_choice(&mut self, by: isize, cx: &mut Context<Self>) {
+    pub fn move_choice(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.over, Some(Over::Notifications(_))) {
             return self.step_notification(by, cx);
         }
@@ -956,7 +968,12 @@ impl Shell {
                 cx.notify();
             }
         } else if let Some(to) = next(&lines, Some(list.chosen).filter(|at| *at != NOTHING), by) {
+            let of_pages = matches!(list.kind, Kind::Pages(_));
+            let field = list.field.clone();
             self.choose(to);
+            if of_pages {
+                self.focus_list(field.as_ref(), window, cx);
+            }
             cx.notify();
         }
     }
@@ -1165,7 +1182,7 @@ impl Shell {
             Kind::Profiles if !lines.is_empty() => (px(400.), px(420.)),
             Kind::Profiles | Kind::Device => (px(320.), px(420.)),
             Kind::Projects | Kind::Computers => (px(340.), px(420.)),
-            Kind::Choices => (px(300.), px(420.)),
+            Kind::Choices | Kind::Pages(_) => (px(300.), px(420.)),
             Kind::Listeners => (px(380.), px(420.)),
             Kind::Habitats(_) | Kind::Channels => (px(310.), px(420.)),
             Kind::Themes => (themes::WIDTH, px(420.)),
@@ -1307,6 +1324,11 @@ impl Shell {
                         _ => "speech",
                     }) + point(ui::MENU, px(0.)),
                 )
+                .snap_to_window_with_margin(px(8.))
+                .child(box_)
+                .into_any_element(),
+            Kind::Pages(at) => anchored()
+                .position(*at)
                 .snap_to_window_with_margin(px(8.))
                 .child(box_)
                 .into_any_element(),
@@ -1560,7 +1582,7 @@ impl Shell {
                 row.child(
                     div()
                         .flex_none()
-                        .max_w(px(190.))
+                        .max_w(px(if line.pin.is_some() { 96. } else { 190. }))
                         .truncate()
                         .text_color(if line.off { look.faint } else { look.quiet })
                         .text_size(px(12.))
@@ -1588,6 +1610,10 @@ impl Shell {
                     .when(two, |tail| tail.h(px(18.)))
                     .child(tail)
             }))
+            .children(
+                line.pin
+                    .map(|pin| self.render_pin(at, &line.title, pin, chosen, cx)),
+            )
             .on_mouse_move(cx.listener(move |shell, event: &MouseMoveEvent, _, cx| {
                 shell.point_at(level, at, event.position.x, cx)
             }))
@@ -1786,6 +1812,7 @@ impl Kind {
             Self::Computers => "devices",
             Self::Profiles => "profiles",
             Self::Themes => "themes",
+            Self::Pages(_) => "pages",
             Self::Menu { of, .. } => (*of)?,
             Self::Picker(its) => return its.searches(),
             Self::Device
