@@ -85,6 +85,7 @@ actions!(
         ThreadAbove,
         ThreadBelow,
         ToggleTerminal,
+        ClearTerminal,
         ShowKeys,
         ZoomIn,
         ZoomOut,
