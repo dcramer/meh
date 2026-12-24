@@ -198,7 +198,7 @@ let lastUsed = Date.now();
 
 const tell = () => {
   const about = blender?.about;
-  const words = about && [seenAs(about.side), about.unsaved && "Unsaved", about.slow && (blender.lacksCard ? "Drawing without the graphics card" : "Drawing")];
+  const words = about && [seenAs(about.side), about.unsaved && "Unsaved", blender.lacksCard && "Without the graphics card", about.slow && "Drawing"];
   const open = about?.file
     ? [
         {

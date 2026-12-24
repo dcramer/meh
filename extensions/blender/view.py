@@ -32,6 +32,10 @@ NEARLY = 1e-4
 SHARP_TAKES = 8
 SHARPENS_WITHIN = 1.5
 STILL_AFTER = 0.15
+STILL_AT_MOST = 0.6
+SMOOTH = 1 / 20
+TOO_SLOW_TO_TRY = 0.2
+LIGHTER = 2
 SLOW = 1
 GLIDES_FOR = 0.22
 GLIDES_UNDER = 0.1
@@ -45,6 +49,7 @@ STRAIGHT = 1
 SPECK = 8
 HAS_A_SHAPE = {"MESH", "CURVE", "SURFACE", "META", "FONT", "CURVES", "POINTCLOUD", "VOLUME", "GREASEPENCIL"}
 SHADINGS = {"solid": "SOLID", "materials": "MATERIAL"}
+LIKE_MATERIALS = ("TEXTURE", "paint.sl")
 SIDES = {
     "around": (62, 0, 40),
     "front": (90, 0, 0),
@@ -164,13 +169,14 @@ def knob_at(look, x, y):
 
 
 def paint_ball(pixels, look):
-    left, top = BALL_AT[0] - BALL, BALL_AT[1] - BALL
-    part = pixels[::-1][top : top + 2 * BALL, left : left + 2 * BALL, :3]
-    down, across = np.mgrid[0 : 2 * BALL, 0 : 2 * BALL] - BALL + 0.5
+    smaller = WIDE // pixels.shape[1]
+    left, top, wide = (BALL_AT[0] - BALL) // smaller, (BALL_AT[1] - BALL) // smaller, 2 * BALL // smaller
+    part = pixels[::-1][top : top + wide, left : left + wide, :3]
+    down, across = (np.mgrid[0:wide, 0:wide] + 0.5) * smaller - BALL
     whole = part.astype(np.float32)
 
     def paint(away, reach, color, opacity=1):
-        cover = (np.clip(reach - away + 0.5, 0, 1) * opacity)[..., None]
+        cover = (np.clip((reach - away) / smaller + 0.5, 0, 1) * opacity)[..., None]
         whole[:] = whole * (1 - cover) + np.array(color, dtype=np.float32) * cover
 
     def from_line(ax, ay, bx, by):
@@ -195,8 +201,10 @@ def paint_ball(pixels, look):
 
 
 def paint_outline(pixels, mask):
+    smaller = WIDE // pixels.shape[1]
+    mask = mask[::smaller, ::smaller]
     grown = mask.copy()
-    for _ in range(OUTLINE):
+    for _ in range(OUTLINE // smaller):
         was = grown.copy()
         grown[1:] |= was[:-1]
         grown[:-1] |= was[1:]
@@ -287,6 +295,7 @@ class Studio:
     def __init__(self):
         gpu.init()
         self.off = gpu.types.GPUOffScreen(WIDE, HIGH)
+        self.light = gpu.types.GPUOffScreen(WIDE // LIGHTER, HIGH // LIGHTER)
         self.mask = gpu.types.GPUOffScreen(WIDE, HIGH)
         self.fills = gpu.shader.from_builtin("UNIFORM_COLOR")
         self.took = {"materials": math.inf}
@@ -302,23 +311,26 @@ class Studio:
         quick = self.draw(look, shading)
         return self.draw(look, shading, is_sharp=True) if self.can_sharpen(shading) else quick
 
-    def draw(self, look, shading, is_sharp=False):
+    def draw(self, look, shading, is_sharp=False, is_light=False):
         began = time.monotonic()
+        off = self.light if is_light else self.off
         bpy.context.preferences.system.viewport_aa = "8" if is_sharp else "FXAA"
         space, region = space_and_region()
         space.overlay.show_overlays = False
-        space.shading.type = SHADINGS[shading]
-        space.shading.color_type = "MATERIAL"
+        space.shading.type = "SOLID" if is_light else SHADINGS[shading]
+        if space.shading.type == "SOLID":
+            space.shading.light = "STUDIO"
+            space.shading.color_type, space.shading.studio_light = LIKE_MATERIALS if shading == "materials" else ("MATERIAL", "Default")
         context = bpy.context
-        self.off.draw_view3d(
+        off.draw_view3d(
             context.scene, context.view_layer, space, region, *look.matrices(), do_color_management=True
         )
-        with self.off.bind():
-            pixels = gpu.state.active_framebuffer_get().read_color(0, 0, WIDE, HIGH, 4, 0, "UBYTE")
-        pixels.dimensions = WIDE * HIGH * 4
-        if not is_sharp:
+        with off.bind():
+            pixels = gpu.state.active_framebuffer_get().read_color(0, 0, off.width, off.height, 4, 0, "UBYTE")
+        pixels.dimensions = off.width * off.height * 4
+        if not is_sharp and not is_light:
             self.took[shading] = time.monotonic() - began
-        return np.array(pixels, dtype=np.uint8).reshape(HIGH, WIDE, 4)
+        return np.array(pixels, dtype=np.uint8).reshape(off.height, off.width, 4)
 
     def covers(self, batch, place, look):
         eye, lens = look.matrices()
@@ -336,6 +348,7 @@ class Studio:
 
     def close(self):
         self.off.free()
+        self.light.free()
         self.mask.free()
 
 
@@ -371,7 +384,8 @@ class Picked:
 
 
 def jpeg(pixels):
-    picture = imbuf.new((WIDE, HIGH))
+    high, wide = pixels.shape[:2]
+    picture = imbuf.new((wide, high))
     with picture.with_buffer(write=True) as buffer:
         np.asarray(buffer)[:, :, :3] = pixels[:, :, :3]
         np.asarray(buffer)[:, :, 3] = 255
@@ -403,7 +417,10 @@ class View:
         self.wants_next = False
         self.is_news = True
         self.is_drawing = self.is_slow = self.is_copying = False
-        self.may_sharpen = False
+        self.may_sharpen = self.is_light = self.has_moved = False
+        self.pace = {}
+        self.said = None
+        self.moved_at = -math.inf
         self.may_draw_at = 0
         self.dragged = None
         self.picked = self.over = None
@@ -442,29 +459,46 @@ class View:
             return 0
         if not (self.is_watched and self.wants_next):
             return None
-        return 0 if self.is_news else STILL_AFTER if self.may_sharpen else None
+        if self.is_news:
+            return 0
+        if self.dragged or not self.may_sharpen:
+            return None
+        return max(STILL_AFTER, min(self.pace_now(), STILL_AT_MOST)) if self.is_light else STILL_AFTER
+
+    def pace_now(self):
+        return self.pace.get(self.sees()[1], math.inf)
+
+    def moves(self):
+        return self.dragged or self.glides or time.monotonic() - self.moved_at < STILL_AFTER
 
     def shows(self, is_whole, is_still=False):
         self.tell()
-        is_sharp = is_still and self.may_sharpen and not self.is_news
-        if not (self.is_watched and self.wants_next and (self.is_news or is_sharp)) or self.is_drawing:
+        is_better = is_still and self.may_sharpen and not self.is_news
+        if not (self.is_watched and self.wants_next and (self.is_news or is_better)) or self.is_drawing:
             return
         began = time.monotonic()
         if not is_whole and began < self.may_draw_at:
             return
         look, shading = self.sees()
-        self.is_slow = self.studio.is_slow(shading)
+        moves = bool(not is_better and self.moves())
+        too_slow = SMOOTH if self.has_moved else TOO_SLOW_TO_TRY
+        was_light = self.is_light
+        self.is_light = moves and (self.is_light or self.pace_now() > too_slow)
+        self.has_moved = moves
+        is_sharp = is_better and not was_light and self.studio.can_sharpen(shading)
+        self.is_slow = not self.is_light and self.studio.is_slow(shading)
         self.tell()
         self.is_drawing = True
         try:
             goes_on = self.glide(look, shading)
-            pixels = self.studio.draw(look, shading, is_sharp)
+            pixels = self.studio.draw(look, shading, is_sharp, self.is_light)
             self.paint(pixels, look)
             picture = jpeg(pixels)
         finally:
             self.is_drawing = self.is_slow = False
         self.wants_next, self.is_news = False, goes_on
-        self.may_sharpen = not is_sharp and self.studio.can_sharpen(shading)
+        self.may_sharpen = self.is_light or not is_sharp and self.studio.can_sharpen(shading)
+        self.said = None if self.is_light or is_sharp else (began, shading)
         say(picture=picture, width=WIDE, height=HIGH)
         took = time.monotonic() - began
         self.may_draw_at = time.monotonic() + max(1 / MOST_A_SECOND, took / DRAWS_AT_MOST - took)
@@ -490,7 +524,8 @@ class View:
             return False
         began, (turn, target, away), ends = self.glides
         done = min(1, (time.monotonic() - began) / GLIDES_FOR)
-        if done == 1 or self.studio.took.get(shading, math.inf) > GLIDES_UNDER:
+        is_quick = self.is_light or self.studio.took.get(shading, math.inf) <= GLIDES_UNDER
+        if done == 1 or not is_quick:
             look.turn, look.target, look.away = ends
             self.glides = None
             return False
@@ -527,10 +562,14 @@ class View:
         self.is_watched = self.wants_next = self.is_news = True
 
     def on_unwatch(self, **_):
-        self.is_watched = False
+        self.settle()
+        self.is_watched, self.said = False, None
 
     def on_next(self, **_):
         self.wants_next = True
+        if self.said:
+            began, shading = self.said
+            self.pace[shading], self.said = time.monotonic() - began, None
 
     def on_mouse(self, x, y, button=None, held=None, **which):
         what = which["is"]
@@ -543,6 +582,7 @@ class View:
         was_x, was_y, button = self.dragged
         self.dragged = (x, y, button)
         look = self.takes_over()
+        self.moved_at = time.monotonic()
         if button == "middle" or (held or {}).get("shift"):
             pixel = 2 * look.away * math.tan(SEES / 2) / WIDE
             look.target = look.target + look.turn @ Vector((was_x - x, y - was_y, 0)) * pixel
@@ -551,8 +591,13 @@ class View:
             over = Quaternion((1, 0, 0), (was_y - y) * TURNS)
             look.turn = around @ look.turn @ over
 
+    def is_let_go(self):
+        self.settle()
+        self.dragged, self.moved_at = None, -math.inf
+
     def on_wheel(self, dy, **_):
         self.takes_over().away *= math.exp(max(-1, min(1, dy * ZOOMS)))
+        self.moved_at = time.monotonic()
 
     def takes_over(self):
         self.settle()
@@ -562,6 +607,7 @@ class View:
         return self.own
 
     def on_press(self, button, **_):
+        self.is_let_go()
         if button in SHADINGS:
             self.own_shading = button
         elif button == "follow" and self.own:
@@ -659,6 +705,7 @@ class View:
         bpy.ops.wm.open_mainfile(filepath=file, load_ui=False, use_scripts=False)
 
     def was_loaded(self):
+        self.is_let_go()
         self.is_saved()
         bpy.context.view_layer.update()
         self.own = self.picked = self.over = self.glides = None

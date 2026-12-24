@@ -46,6 +46,7 @@ const ANY_FREE = 0;
 let blender;
 let port;
 let last = 0;
+let takesThem = (goesOn) => goesOn();
 
 const until = (what) => comes(what, { goesOn: () => blender.exitCode === null, last: () => said.at(-1) });
 const tell = (what) => blender.stdio[3].write(`${JSON.stringify(what)}\n`);
@@ -77,7 +78,7 @@ before(async () => {
   createInterface({ input: blender.stdio[4] }).on("line", (line) => {
     const it = JSON.parse(line);
     said.push(it);
-    if (it.picture && !it.answer) tell({ do: "next" });
+    if (it.picture && !it.answer) takesThem(() => tell({ do: "next" }));
   });
   await until(() => said.some((it) => it.ready));
   port = Number(readFileSync(join(folder, "blender_mcp_addon/port"), "utf8"));
@@ -140,6 +141,115 @@ const followsFrom = async (side) => {
   if (about().side !== "agent") tell({ do: "press", button: "follow" });
   await until(() => about().side === "agent");
 };
+
+const wide = (picture) => {
+  const bytes = Buffer.from(picture, "base64");
+  let at = 2;
+  while (![0xc0, 0xc2].includes(bytes[at + 1])) at += 2 + bytes.readUInt16BE(at + 2);
+  return bytes.readUInt16BE(at + 7);
+};
+const ON_A_SLOW_LINE_MS = 100;
+
+test("a picture that takes long is lighter while it moves, and whole once it's still", { skip }, async (context) => {
+  const drag = (is, x) => tell({ do: "mouse", is, x, y: 300, button: "left" });
+  const seenSince = (from) => said.slice(from).filter((it) => it.picture && !it.answer).map((it) => wide(it.picture));
+  takesThem = (goesOn) => setTimeout(goesOn, ON_A_SLOW_LINE_MS);
+  context.after(() => (takesThem = (goesOn) => goesOn()));
+  const began = said.length;
+  tell({ do: "press", button: "all" });
+  await until(() => seenSince(began).includes(1280));
+  const before = said.length;
+  drag("down", 300);
+  for (let at = 0; at < 10 && !seenSince(before).includes(640); at += 1) {
+    const seen = seenSince(before).length;
+    drag("moved", at % 2 ? 320 : 310);
+    await until(() => seenSince(before).length > seen);
+  }
+  assert.ok(seenSince(before).includes(640), "never lighter");
+  const { width, height } = said.findLast((it) => it.picture && !it.answer);
+  assert.deepEqual([width, height], [1280, 800], "clicks land where they did");
+  takesThem = (goesOn) => goesOn();
+  const moved = said.length;
+  drag("moved", 330);
+  await until(() => seenSince(moved).includes(640));
+  const still = said.length;
+  drag("up", 330);
+  await until(() => seenSince(still).includes(1280));
+});
+
+const PACED = `
+import json, types, numpy, __main__ as its
+drawn, now = [], [100.0]
+def draw(look, shading, is_sharp=False, is_light=False):
+    drawn.append("light" if is_light else "sharp" if is_sharp else "whole")
+    by = 2 if is_light else 1
+    return numpy.zeros((800 // by, 1280 // by, 4), dtype=numpy.uint8)
+kept = its.say, its.time
+its.say, its.time = lambda **_: None, types.SimpleNamespace(monotonic=lambda: now[0])
+view = its.View()
+view.studio.close()
+view.studio = types.SimpleNamespace(draw=draw, has_card=True, took={"solid": 0.01}, is_slow=lambda _: False, can_sharpen=lambda _: True)
+def shows(taken_after, is_still=False):
+    view.shows(is_whole=True, is_still=is_still)
+    now[0] += taken_after
+    view.on_next()
+def moves(x):
+    view.on_mouse(x, 300, **{"is": "moved"})
+def rests():
+    now[0] += 1
+try:
+    view.on_watch()
+    shows(0.3)
+    view.on_mouse(300, 300, button="left", **{"is": "down"})
+    moves(310)
+    shows(0.01)
+    view.on_mouse(310, 300, **{"is": "up"})
+    for _ in range(2):
+        rests()
+        shows(0.01, is_still=True)
+    view.on_mouse(300, 300, button="left", **{"is": "down"})
+    moves(320)
+    shows(0.3)
+    moves(330)
+    shows(0.01)
+    view.on_press("solid")
+    shows(0.3)
+    view.glides_to(target=view.own.target)
+    view.on_press("follow")
+    shows(0.01)
+finally:
+    its.say, its.time = kept
+open(${JSON.stringify(join(folder, "paced"))}, "w").write(json.dumps(drawn))
+`;
+
+test("one slow picture is forgotten, and nothing stays lighter once it's let go", { skip }, async () => {
+  await runs(PACED, false);
+  const drawn = JSON.parse(readFileSync(join(folder, "paced"), "utf8"));
+  assert.deepEqual(drawn, ["whole", "light", "whole", "sharp", "whole", "light", "whole", "whole"]);
+});
+
+test("a script that changes how the view is lit doesn't end it", { skip }, async () => {
+  await runs('import __main__ as its\nits.space_and_region()[0].shading.light = "MATCAP"', false);
+  assert.ok((await ask("look", { side: "front" })).picture);
+});
+
+const BALLS = `
+import json, numpy, __main__ as its
+def seen(by):
+    pixels = numpy.zeros((800 // by, 1280 // by, 4), dtype=numpy.uint8)
+    its.paint_ball(pixels, its.Look("front"))
+    ball = pixels[::-1][20 // by : 212 // by, 1068 // by : 1260 // by, :3].max(axis=2)
+    return {"corner": int(ball[: 20 // by, : 20 // by].max()), "between": int(ball[60 // by, 60 // by]), "knob": int(ball[18 // by, 96 // by]), "beside": int(pixels.any(axis=2).sum() - (ball > 0).sum())}
+open(${JSON.stringify(join(folder, "balls"))}, "w").write(json.dumps([seen(1), seen(2)]))
+`;
+
+test("the axis ball is round, also on a lighter picture", { skip }, async () => {
+  await runs(BALLS, false);
+  for (const { corner, between, knob, beside } of JSON.parse(readFileSync(join(folder, "balls"), "utf8"))) {
+    assert.deepEqual([corner, beside], [0, 0]);
+    assert.ok(between > 0 && between < 60 && knob > 150, JSON.stringify({ between, knob }));
+  }
+});
 
 test("the axis ball turns to a side, and all the way around when it's there already", { skip }, async () => {
   await followsFrom("front");
