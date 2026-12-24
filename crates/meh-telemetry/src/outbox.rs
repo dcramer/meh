@@ -2,8 +2,11 @@ use crate::{Ours, Receiver, Setting, clean, developing::Developing, shape};
 use sentry::{Envelope, Transport, types::Dsn};
 use serde_json::{Value, json};
 use std::{
-    sync::{Arc, OnceLock, RwLock},
-    time::{Duration, SystemTime},
+    sync::{
+        Arc, OnceLock, RwLock,
+        mpsc::{self, Receiver as Receives},
+    },
+    time::{Duration, Instant, SystemTime},
 };
 
 static OUTBOX: OnceLock<Arc<Outbox>> = OnceLock::new();
@@ -99,9 +102,24 @@ impl Transport for Outbox {
         let to = to.and_then(|to| to.as_ref().map(|to| to.transport.clone()));
         let developing = self.developing.to().map(|(_, transport)| transport);
         let all = to.into_iter().chain(developing);
-        let unsent = all.filter(|transport| !transport.flush(timeout)).count();
-        unsent == 0
+        let all: Vec<_> = all.map(|transport| flushes(transport, timeout)).collect();
+        let until = Instant::now() + timeout;
+        let is_sent = |sent: Receives<bool>| {
+            let left = until.saturating_duration_since(Instant::now());
+            sent.recv_timeout(left).unwrap_or(false)
+        };
+        let unsent = all
+            .into_iter()
+            .filter_map(|sent| (!is_sent(sent)).then_some(()));
+        unsent.count() == 0
     }
+}
+
+fn flushes(transport: Arc<dyn Transport>, timeout: Duration) -> Receives<bool> {
+    let (tells, sent) = mpsc::channel();
+    let flush = move || tells.send(transport.flush(timeout));
+    let _ = std::thread::Builder::new().spawn(flush);
+    sent
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -191,15 +209,8 @@ fn address(about: &mut Value, dsn: &Dsn) {
 
 pub(crate) async fn post(receiver: &Receiver, body: Vec<u8>) -> Result<(), String> {
     let dsn = receiver.dsn();
-    let client = reqwest::Client::builder();
-    let client = if receiver.is_here() {
-        client.no_proxy()
-    } else {
-        client
-    };
-    let sent = client
-        .timeout(Duration::from_secs(20))
-        .build()
+    let sent = receiver
+        .client()
         .map_err(|error| error.to_string())?
         .post(dsn.envelope_api_url())
         .header("x-sentry-auth", dsn.to_auth(Some("meh")).to_string())
@@ -237,6 +248,27 @@ mod tests {
         let mut receiver = Receiver::at("https://key@example.com/7").unwrap();
         receiver.is_for(Uuid::from_u128(7));
         receiver
+    }
+
+    #[test]
+    fn a_receiver_that_never_answers_doesnt_keep_a_program_from_stopping() {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://key@{}/7", silent.local_addr().unwrap());
+        let receiver = Receiver::at(&address).unwrap();
+        let transport = receiver.transport().unwrap();
+        let to = To {
+            receiver,
+            transport,
+        };
+        let outbox = Outbox {
+            to: RwLock::new(Some(to)),
+            ..Outbox::default()
+        };
+        for _ in 0..100 {
+            outbox.send_envelope(Event::default().into());
+        }
+        assert!(!outbox.flush(Duration::from_millis(100)));
     }
 
     #[test]
