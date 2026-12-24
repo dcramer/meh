@@ -821,6 +821,22 @@ async fn a_pull_request_goes_through_the_gateway_from_start_to_end() {
     git(&tree, &format!("switch --quiet {branch}"));
     let again = desk.open_pr(thread, "Another", "", true).await.unwrap();
     assert_eq!((again.0.number, again.1), (482, Opened::Before));
+    let look_again = || {
+        let of = GetPullRequest::of(&number(482));
+        app.ask(GetPullRequest { at_most: 0, ..of })
+    };
+    github.set(|how| how.is_down = true);
+    look_again().await.unwrap();
+    let unsure = desk.open_pr(thread, "Another", "", true).await.unwrap_err();
+    assert!(unsure.words.contains("can't tell if #482"), "{unsure}");
+    github.set(|how| how.is_down = false);
+    github.change(482, json!({"state": "CLOSED"}));
+    let mut old_news = look_again().await.unwrap();
+    until(&mut news, &mut index, is(PrState::Closed)).await;
+    old_news.is.state = PrState::Open;
+    desk.take_pr(thread, &old_news).await.unwrap();
+    let anew = desk.open_pr(thread, "Fix it", "Why", true).await.unwrap();
+    assert_eq!((anew.0.state, anew.1), (PrState::Draft, Opened::Now));
 
     let by_itself = desk
         .change_pr(thread, number(482), PrChange::Ready)
@@ -856,8 +872,9 @@ async fn a_pull_request_goes_through_the_gateway_from_start_to_end() {
     until(&mut news, &mut index, is(PrState::Merged)).await;
     let told = github.told();
     assert_eq!(
-        told[..3],
+        told[..4],
         [
+            "createPullRequest",
             "createPullRequest",
             "markPullRequestReadyForReview",
             "addComment"

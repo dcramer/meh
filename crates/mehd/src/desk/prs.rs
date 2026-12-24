@@ -133,7 +133,17 @@ impl Desk {
         if let Some(known) = self.open_pr_from(thread, &pushed.branch) {
             let id = known.id().ok_or("this thread has no pull request")?;
             let known = self.pr_at_most(thread, id, Duration::ZERO).await?;
-            return Ok((known.is, Opened::Before));
+            if let Some(trouble) = known.trouble {
+                let number = known.is.number;
+                return Err(format!(
+                    "Your commits were pushed, but meh can't tell if #{number} is still open: \
+                     {trouble}. Call pr_open again later."
+                )
+                .into());
+            }
+            if known.is.is_open() {
+                return Ok((known.is, Opened::Before));
+            }
         }
         let from = pushed.origin;
         let from = from.ok_or("this project's origin isn't on GitHub")?;
