@@ -121,6 +121,10 @@ final class Phone {
         tap("New thread", file: file, line: line)
         tap("Project", file: file, line: line)
         pick(project, in: "Project", file: file, line: line)
+        startsIn(project, file: file, line: line)
+    }
+
+    func startsIn(_ project: String, file: StaticString = #filePath, line: UInt = #line) {
         let its = NSPredicate(format: "identifier == 'Project' AND label BEGINSWITH %@", project)
         see(app.buttons.matching(its).firstMatch, "a new thread in \(project)", file: file, line: line)
     }

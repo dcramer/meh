@@ -21,6 +21,7 @@ struct Found: Identifiable, Equatable, Sendable {
     let state: RowState
     let working: Bool
     let place: Place?
+    let project: String?
 
     var said: String {
         [title, isArchived ? "Archived" : "", detail, age].filter { !$0.isEmpty }.joined(separator: ", ")
@@ -182,9 +183,7 @@ struct Sidebar: View {
         VStack(alignment: .leading, spacing: Size.betweenThreads) {
             heading(group.name)
             ForEach(group.found) { found in
-                FoundRow(found: found) {
-                    if let place = found.place { go(place) }
-                }
+                FoundRow(found: found) { open(found) }
             }
         }
         .padding(.top, Size.aboveProject)
@@ -198,6 +197,15 @@ struct Sidebar: View {
             .padding(.horizontal, Self.toIcon)
             .frame(height: Size.project)
             .accessibilityAddTraits(.isHeader)
+    }
+
+    private func open(_ found: Found) {
+        guard let place = found.place else { return }
+        if let project = found.project {
+            UserDefaults.standard.set(project, forKey: NewThreadScreen.lastProject)
+            gateway.tell(["ask": "compose", "project": project])
+        }
+        go(place)
     }
 
     private func go(_ chosen: Place) {
@@ -244,7 +252,7 @@ struct Sidebar: View {
         let place = one["place"] as? [String: Any] ?? [:]
         let goes: Place? =
             if let thread = place["thread"] as? String { .thread(thread) }
-            else if place["new_thread"] != nil { .newThread }
+            else if place["new_thread"] != nil || place["project"] != nil { .newThread }
             else if place["usage"] != nil { .usage }
             else if let profile = place["profile"] as? String { .profile(profile) }
             else if let settings = place["settings"] as? String {
@@ -265,7 +273,8 @@ struct Sidebar: View {
             isArchived: one["archived"] as? Bool ?? false,
             state: (one["state"] as? String).flatMap(RowState.init(rawValue:)) ?? .quiet,
             working: one["working"] as? Bool ?? false,
-            place: goes
+            place: goes,
+            project: place["project"] as? String
         )
     }
 
@@ -303,7 +312,7 @@ struct Sidebar: View {
                 .autocorrectionDisabled()
                 .submitLabel(.go)
                 .onSubmit {
-                    if let first = found.first?.found.first?.place { go(first) }
+                    if let first = found.first?.found.first { open(first) }
                 }
                 .focused($searching)
                 .named("Jump to anything")
