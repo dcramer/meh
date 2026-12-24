@@ -29,6 +29,7 @@ use crate::{
     todos,
     usage::Usage,
     view,
+    writing::{self, Writing},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use jiff::tz::TimeZone;
@@ -345,7 +346,7 @@ struct Actor {
     offers: Offers,
     standing: Standing,
     last_heard_ms: Option<u64>,
-    drafts_set: u64,
+    writing: Writing,
     told_outbox: usize,
     has_synced: bool,
     news: Option<Following<Told>>,
@@ -501,7 +502,7 @@ impl Actor {
             offers: Offers::default(),
             standing: Standing::Unpaired,
             last_heard_ms: None,
-            drafts_set: 0,
+            writing: Writing::default(),
             told_outbox: 0,
             has_synced: false,
             news: None,
@@ -624,23 +625,9 @@ impl Actor {
         }
     }
 
-    fn attached_to(&self, of: &Of) -> Value {
-        let all = self.board.drafts().attached(of).iter();
-        all.map(|file| json!({"id": file.id, "name": file.name, "path": file.path()}))
-            .collect()
-    }
-
-    fn tell_attached(&self, of: &Of) {
-        self.tell(json!({"heard": "attached", "key": of.key(), "attached": self.attached_to(of)}));
-    }
-
     fn tell_drafts(&mut self) {
-        self.drafts_set += 1;
-        let drafts = self.board.drafts();
-        let all = || drafts.iter().filter_map(|(of, _)| Some((of.key()?, of)));
-        let typed: BTreeMap<_, _> = all().map(|(key, of)| (key, drafts.text(of))).collect();
-        let attached: BTreeMap<_, _> = all().map(|(key, of)| (key, self.attached_to(of))).collect();
-        self.tell(json!({"heard": "drafts", "drafts": typed, "attached": attached, "set": self.drafts_set}));
+        let said = self.writing.starts_over(&self.board);
+        self.tell(said);
     }
 
     fn forgets_older_drafts(&self) {
@@ -661,16 +648,7 @@ impl Actor {
 
     fn put_back(&mut self, thread: ThreadId, words: &str) {
         self.board.puts_back(&Of::Thread(thread), words);
-        self.tell_back(&Of::Thread(thread), words);
-    }
-
-    fn tell_back(&self, of: &Of, words: &str) {
-        self.tell(json!({"heard": "put_back", "key": of.key(), "words": words}));
-    }
-
-    fn tell_taken(&self, of: &Of, words: &str) {
-        self.tell(json!({"heard": "take", "key": of.key(), "words": words}));
-        self.tell_attached(of);
+        self.tell(writing::back(&Of::Thread(thread), words));
     }
 
     fn answered(&mut self, answer: &Answer) {
@@ -682,7 +660,7 @@ impl Actor {
 
     fn not_answered(&mut self, answer: &Answer, Problem { what, why, .. }: &Problem) {
         if let Some(words) = &answer.typed {
-            self.tell_back(&Of::Thread(answer.thread), words);
+            self.tell(writing::back(&Of::Thread(answer.thread), words));
         }
         let id = self.outside.remove(&answer.question);
         self.reply(id, Err(format!("{what}: {why}")));
@@ -748,7 +726,7 @@ impl Actor {
             return self.reply(id, Err(why.into()));
         }
         if is_in_the_composer {
-            self.tell_taken(&of, &text);
+            self.tell_each(writing::taken(&self.board, &of, &text));
         }
         self.outside.extend(id.map(|id| (question, id)));
     }
@@ -1418,7 +1396,7 @@ impl Actor {
             Done::Attached(id, of, kept) => {
                 let kept = kept.map(|file| {
                     self.board.attaches(&of, file);
-                    self.tell_attached(&of);
+                    self.tell(writing::attached(&self.board, &of));
                     Value::Null
                 });
                 self.reply(id, kept);
@@ -1681,7 +1659,7 @@ impl Actor {
             };
         }
         if let Ask::Draft { key, text, set } = ask {
-            let of = Of::keyed(&key).filter(|_| set == self.drafts_set);
+            let of = Of::keyed(&key).filter(|_| set == self.writing.set());
             if let Some(of) = of {
                 let is_new = self.board.drafts().text(&of) != text;
                 if let Of::Thread(thread) = of
@@ -1700,7 +1678,7 @@ impl Actor {
             set,
         } = ask
         {
-            if set != self.drafts_set {
+            if set != self.writing.set() {
                 let _ = std::fs::remove_file(path);
                 return self.reply(id, Ok(Value::Null));
             }
@@ -1712,7 +1690,7 @@ impl Actor {
         if let Ask::Detach { key, file } = ask {
             if let Some(of) = Of::keyed(&key) {
                 self.board.detaches(&of, file);
-                self.tell_attached(&of);
+                self.tell(writing::attached(&self.board, &of));
             }
             return self.reply(id, Ok(Value::Null));
         }
@@ -2326,7 +2304,9 @@ impl Actor {
     fn wants(&mut self, thread: ThreadId, wants: Wants, of: Option<At>) {
         match wants {
             Wants::Unsent(changed) => self.unsent_changed(changed),
-            Wants::Answers { typed, .. } => self.tell_taken(&Of::Thread(thread), &typed),
+            Wants::Answers { typed, .. } => {
+                self.tell_each(writing::taken(&self.board, &Of::Thread(thread), &typed))
+            }
             Wants::Thread(thread) => self.go(thread),
             Wants::Link(url) => {
                 self.open_link(&url);
@@ -2579,8 +2559,8 @@ impl Actor {
             return;
         };
         self.starting.again(back.project, back.start);
-        self.tell_back(&Of::New, &back.text);
-        self.tell_attached(&Of::New);
+        self.tell(writing::back(&Of::New, &back.text));
+        self.tell(writing::attached(&self.board, &Of::New));
         self.start_over(back.project);
     }
 
@@ -2639,7 +2619,7 @@ impl Actor {
         if self.page.write(&mut self.board, thread, written).is_none() {
             return self.reply(id, Err("That thread isn't there any more".into()));
         }
-        self.tell_taken(&of, text);
+        self.tell_each(writing::taken(&self.board, &of, text));
         self.flush();
         self.reply(id, Ok(json!({"answered": false})));
     }
@@ -2687,7 +2667,7 @@ impl Actor {
         self.starting = Starting::default();
         let started = self.page.start(&mut self.board, start, origin);
         if started.is_some() {
-            self.tell_taken(&Of::New, text);
+            self.tell_each(writing::taken(&self.board, &Of::New, text));
             self.flush();
         }
         self.reply(id, Ok(json!(thread)));
@@ -3015,7 +2995,7 @@ mod tests {
             let mut ask = ask;
             ask["id"] = json!(1);
             if ask["ask"] == "draft" && ask["set"].is_null() {
-                ask["set"] = json!(self.actor.drafts_set);
+                ask["set"] = json!(self.actor.writing.set());
             }
             self.actor.ask(serde_json::from_value(ask).expect("an ask"));
             self.actor.settle();
@@ -3572,74 +3552,6 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_goes_along_with_or_without_words() {
-        let mut bench = bench();
-        let thread = bench.thread(None);
-        bench.show(thread);
-        let photo = bench.attach(&thread.to_string(), "photo.jpg", &[0xff, 0xd8, 0xff]);
-        let photo = &photo[0]["id"];
-        bench.ask(json!({"ask": "say", "thread": thread, "text": " ", "files": [photo]}));
-        let sending = bench.last_told("sending");
-        let content = &sending["messages"][0]["content"];
-        assert_eq!(content[0]["mime"], "image/jpeg", "{sending}");
-        let message = bench.actor.board.unsent(thread)[0].id;
-        let sent = bench.actor.board.outbox().get(message).expect("it's sent");
-        assert_eq!(sent.content.len(), 1, "no empty words beside it");
-    }
-
-    #[test]
-    fn a_file_comes_back_with_the_words_of_a_thread_that_never_started() {
-        let mut bench = bench();
-        let project = bench.can_start();
-        let file = bench.attach("new", "notes.md", b"hi")[0]["id"].clone();
-        bench.ask(json!({"ask": "draft", "key": "new", "text": "Read this"}));
-        bench
-            .ask(json!({"ask": "start", "project": project, "text": "Read this", "files": [file]}));
-        assert_eq!(bench.typed("new"), None);
-        assert!(bench.actor.board.drafts().attached(&Of::New).is_empty());
-        let heard = bench.heard();
-        let thread = heard.last().expect("a reply")["ok"].clone();
-        let thread: ThreadId = serde_json::from_value(thread).expect("a thread");
-        bench.is_ready();
-        bench.ask(json!({"ask": "open", "thread": thread}));
-        bench.actor.flush();
-        let message = bench.actor.board.unsent(thread)[0].id;
-        bench.isnt_going(message);
-        says(
-            &mut bench,
-            thread,
-            json!({"call": "takeBack", "message": message}),
-        );
-        let heard = bench.heard();
-        let back = heard.iter().find(|said| said["heard"] == "attached");
-        let back = &back.expect("it's back")["attached"][0];
-        assert_eq!(back["name"], "notes.md");
-        let path = back["path"].as_str().expect("a path");
-        assert_eq!(std::fs::read(path).expect("it's there"), b"hi");
-        assert_eq!(bench.typed("new"), Some("Read this"));
-    }
-
-    #[test]
-    fn words_stay_on_disk_when_the_message_couldnt_be_kept() {
-        let mut bench = bench();
-        let thread = bench.thread(None);
-        bench.show(thread);
-        let folder = outbox::folder(&bench.home);
-        std::fs::write(&folder, "a file, so nothing can be kept in it").expect("a file");
-        bench.say(thread, "One");
-        assert_eq!(bench.typed(&thread.to_string()), None);
-        let kept = bench.on_disk(&thread.to_string());
-        assert_eq!(kept.as_deref(), Some("One"));
-        bench.happens();
-        bench.happens();
-        let trouble = bench.trouble();
-        assert!(
-            trouble.starts_with("Couldn't keep your message"),
-            "{trouble}"
-        );
-    }
-
-    #[test]
     fn skills_come_from_the_gateway_for_a_new_thread_and_for_an_open_one() {
         let mut bench = bench();
         let project = bench.can_start();
@@ -3822,54 +3734,6 @@ mod tests {
         assert_eq!(bench.on_disk("new").as_deref(), Some("Then this"));
         Outbox::open(folder).forget_all();
         assert_eq!(waits(&bench.home).0, 0, "it's taken over only once");
-    }
-
-    #[test]
-    fn an_answer_leaves_the_composer_once_the_page_sends_it_and_is_back_if_its_refused() {
-        let mut bench = bench();
-        let question = QuestionId::made_at(1);
-        let thread = bench.thread(Some(question));
-        let key = thread.to_string();
-        bench.show(thread);
-        let on_disk = |bench: &Bench| bench.on_disk(&key);
-        bench.say(thread, "Yes");
-        let replies = |said: &Value| said["js"].as_str().is_some_and(|js| js.contains("reply"));
-        assert!(bench.heard().iter().any(replies));
-        assert_eq!(bench.typed(&key), Some("Yes"), "the page hasn't sent it");
-        let answers =
-            json!({"call": "answer", "question": question, "text": "Yes", "typed": "Yes"});
-        says(&mut bench, thread, answers);
-        assert_eq!((bench.typed(&key), on_disk(&bench)), (None, None));
-        let its =
-            std::fs::read_to_string(meh_client::answers::file(&bench.home)).expect("it's kept");
-        assert!(its.contains("Yes"));
-        let take = json!({"heard": "take", "key": key, "words": "Yes"});
-        assert!(bench.heard().contains(&take));
-
-        bench.say(thread, "And this");
-        assert!(!bench.heard().iter().any(replies), "one at a time");
-        bench.happens();
-        assert_eq!(bench.typed(&key), Some("And this"), "it can wait");
-        bench.cant_answer(thread);
-        assert_eq!(bench.typed(&key), Some("Yes\n\nAnd this"));
-        assert_eq!(on_disk(&bench).as_deref(), Some("Yes\n\nAnd this"));
-        let heard = bench.heard();
-        let back = json!({"heard": "put_back", "key": key, "words": "Yes"});
-        assert!(heard.contains(&back));
-        assert!(heard.iter().any(|said| said["heard"] == "trouble"));
-    }
-
-    #[test]
-    fn a_choice_leaves_what_was_typed_in_the_composer() {
-        let mut bench = bench();
-        let question = QuestionId::made_at(1);
-        let thread = bench.thread(Some(question));
-        bench.show(thread);
-        bench.say(thread, "the password is hunter2");
-        let tapped = json!({"call": "answer", "question": question, "text": "Yes"});
-        says(&mut bench, thread, tapped);
-        let typed = bench.typed(&thread.to_string());
-        assert_eq!(typed, Some("the password is hunter2"));
     }
 
     #[test]
@@ -4823,32 +4687,6 @@ mod tests {
     }
 
     #[test]
-    fn a_file_picked_before_the_words_were_replaced_never_gets_in() {
-        let mut bench = bench();
-        let picks = |bench: &mut Bench, set: u64| {
-            let path = bench.home.join("picked.txt");
-            std::fs::write(&path, b"private").expect("a file");
-            bench.ask(json!({
-                "ask": "attach", "key": "new", "name": "picked.txt", "path": path, "set": set
-            }));
-            path
-        };
-        bench.actor.tell_drafts();
-        let set = bench.actor.drafts_set;
-        bench.ask(json!({"ask": "draft", "key": "new", "text": "Private"}));
-        bench.actor.told(Told::Refused("it was removed".into()));
-        let heard = bench.heard();
-        let drafts = heard.iter().rfind(|said| said["heard"] == "drafts");
-        let drafts = drafts.expect("the app hears that they're gone");
-        assert_eq!(drafts["drafts"], json!({}));
-        assert_eq!(drafts["set"], json!(set + 1));
-        let path = picks(&mut bench, set);
-        assert!(!path.exists());
-        bench.ask(json!({"ask": "draft", "key": "new", "text": "Private", "set": set}));
-        assert!(bench.actor.board.drafts().of(&Of::New).is_none());
-    }
-
-    #[test]
     fn what_an_older_app_kept_is_asked_for_again_if_it_cant_be_read() {
         let home = meh_testing::Folder::new();
         let file = older_drafts::file(&home);
@@ -4867,4 +4705,5 @@ mod tests {
     mod notifications;
     mod panel;
     mod sign_ins;
+    mod writing;
 }
