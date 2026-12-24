@@ -1,11 +1,11 @@
 use super::{
     Index, News,
     devices::{DeviceState, TagState},
-    extensions::{self, ExtensionState},
+    extensions::{self, ExtensionOn, ExtensionState},
     profiles::ProfileState,
 };
 use crate::shared::State;
-use meh_proto::id::{DeviceId, ProfileId};
+use meh_proto::id::{DeviceId, ProfileId, ThreadId};
 use serde::{Deserialize, Serialize};
 use std::{
     borrow::Cow,
@@ -201,6 +201,14 @@ impl Index {
             self.states.as_ref().map(|all| all.extensions.get(id)),
             || Some(ExtensionState::of(self, id)),
         )
+    }
+
+    pub fn what_a_screen_lacks(&self, thread: ThreadId, by: &str) -> Option<String> {
+        let device = self.threads.get(&thread)?.worker;
+        match self.extension(by).is_on(device) {
+            ExtensionOn::Ready { but } => but.as_ref().map(|but| but.what.clone()),
+            _ => None,
+        }
     }
 
     pub fn tags(&self) -> Cow<'_, BTreeMap<String, TagState>> {

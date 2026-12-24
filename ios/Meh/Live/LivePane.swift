@@ -29,6 +29,7 @@ struct OnScreen: Decodable, Equatable, Sendable {
     let about: String
     let address: String?
     let buttons: [Button]?
+    let lacks: String?
 
     var ref: ScreenRef { ScreenRef(by: by, id: id) }
 }
@@ -221,8 +222,30 @@ private struct LiveBar: View {
 
     private var buttons: some View {
         HStack(spacing: 0) {
+            if let lacks = its?.lacks { WhatItLacks(words: lacks) }
             ForEach((its?.buttons ?? []).filter { above.contains($0.id) }) { LiveButton(button: $0, presses: presses) }
         }
+    }
+}
+
+private struct WhatItLacks: View {
+    let words: String
+    @Environment(\.look) private var look
+
+    var body: some View {
+        Menu {
+            SwiftUI.Button(words) {}
+        } label: {
+            Icon(name: "triangle-alert", size: Size.iconAlone)
+                .foregroundStyle(look.needsYou)
+                .frame(width: Size.row, height: Size.row)
+                .contentShape(Rectangle())
+        }
+        .menuIndicator(.hidden)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .accessibilityLabel(words)
+        .named(words)
     }
 }
 

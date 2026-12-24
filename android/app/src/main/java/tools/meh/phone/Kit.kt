@@ -122,7 +122,13 @@ fun Icon(
 }
 
 @Composable
-fun IconButton(icon: String, name: String, isOn: Boolean = false, action: () -> Unit) {
+fun IconButton(
+    icon: String,
+    name: String,
+    isOn: Boolean = false,
+    color: Color = LocalLook.current.quiet,
+    action: () -> Unit
+) {
     val look = LocalLook.current
     Box(
         Modifier.size(Size.row).press(action = action).semantics {
@@ -132,7 +138,7 @@ fun IconButton(icon: String, name: String, isOn: Boolean = false, action: () -> 
         contentAlignment = Alignment.Center
     ) {
         if (isOn) Spacer(Modifier.size(30.dp).background(look.pick, RoundedCornerShape(Rounded.control)))
-        Icon(icon, Size.iconAlone, if (isOn) look.text else look.quiet)
+        Icon(icon, Size.iconAlone, if (isOn) look.text else color)
     }
 }
 

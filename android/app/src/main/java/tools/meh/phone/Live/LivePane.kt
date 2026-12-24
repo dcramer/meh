@@ -184,14 +184,17 @@ private fun LiveBar(
 ) {
     val buttons = screen?.rows("buttons").orEmpty().filter { it.str("id") in above }
     val address = screen?.takeUnless { it.isNull("address") }?.str("address")
+    val lacks = screen?.str("lacks").orEmpty()
+    val signs = if (lacks.isEmpty()) 0 else 1
     BoxWithConstraints(Modifier.fillMaxWidth().padding(6.dp)) {
-        val separate = address != null && maxWidth < Size.row * minOf(buttons.size, 3) + 128.dp
+        val separate = address != null && maxWidth < Size.row * (signs + minOf(buttons.size, 3)) + 128.dp
         val space = if (address == null || separate) maxWidth else maxWidth - 128.dp
-        val slots = (space / Size.row).toInt().coerceAtLeast(1)
+        val slots = ((space / Size.row).toInt() - signs).coerceAtLeast(1)
         val shown = if (buttons.size <= slots) buttons.size else slots - 1
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(Modifier.fillMaxWidth().heightIn(min = Size.row), verticalAlignment = Alignment.CenterVertically) {
                 if (address == null) Spacer(Modifier.weight(1f))
+                if (lacks.isNotEmpty()) WhatItLacks(lacks)
                 buttons.take(shown).forEach { button ->
                     key(button.str("id")) { LiveButton(button, press) }
                 }
@@ -227,6 +230,15 @@ private fun ButtonOptions(button: JSONObject, choose: (JSONObject?) -> Unit) {
     } else {
         MenuTitle(button.str("name"))
         MenuChoices(choices, choose)
+    }
+}
+
+@Composable
+private fun WhatItLacks(words: String) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton("triangle-alert", words, color = LocalLook.current.needsYou) { expanded = true }
+        Menu(expanded, { expanded = false }) { MenuTitle(words) }
     }
 }
 

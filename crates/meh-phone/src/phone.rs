@@ -679,6 +679,7 @@ impl Phone {
             ear: ear.clone(),
             eye,
             screens: Screens::seen_through(glass.clone()),
+            lacks: vec![],
             runtime: network.handle(),
             board,
             starting: Starting::default(),
@@ -872,6 +873,7 @@ struct Actor {
     ear: Ear,
     eye: Eye,
     screens: Screens,
+    lacks: Vec<Option<String>>,
     runtime: Handle,
     board: Board,
     starting: Starting,
@@ -1301,8 +1303,40 @@ impl Actor {
         self.screens.glass().has_open(thread, &open);
         self.tell(json!({"heard": "glass"}));
         self.dirty = true;
-        self.tell(json!({"heard": "screens", "thread": thread, "open": open}));
         self.screens.are(thread, open);
+        self.lacks = self.what_screens_lack();
+        self.tell_screens();
+    }
+
+    fn open_screens(&self) -> Option<(ThreadId, &[OnScreen])> {
+        let thread = self.screens.of()?;
+        Some((thread, self.screens.on(thread)?))
+    }
+
+    fn what_screens_lack(&self) -> Vec<Option<String>> {
+        let index = &self.board.index;
+        let (thread, all) = self.open_screens().unzip();
+        let lacks = |its: &OnScreen| index.what_a_screen_lacks(thread?, &its.by);
+        all.into_iter().flatten().map(lacks).collect()
+    }
+
+    fn tell_screens(&self) {
+        #[derive(serde::Serialize)]
+        struct Shown<'a> {
+            #[serde(flatten)]
+            its: &'a OnScreen,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            lacks: &'a Option<String>,
+        }
+        let Some((thread, all)) = self.open_screens() else {
+            return;
+        };
+        let shown = all
+            .iter()
+            .zip(&self.lacks)
+            .map(|(its, lacks)| Shown { its, lacks });
+        let open: Vec<_> = shown.collect();
+        self.tell(json!({"heard": "screens", "thread": thread, "open": open}));
     }
 
     fn follow_screens(&mut self) {
@@ -1361,6 +1395,11 @@ impl Actor {
         self.says_where_you_are();
         self.dirty |= self.board.has_changed() || self.board.waiting() != self.told_outbox;
         self.follow_screens();
+        let lacks = self.what_screens_lack();
+        if self.lacks != lacks {
+            self.lacks = lacks;
+            self.tell_screens();
+        }
         self.panel.follows(&self.board, self.is_looked_at());
         self.tell_lock();
         let can_dismiss = self.page.has_something_open();
@@ -3710,6 +3749,7 @@ mod tests {
             ear: ear.clone(),
             eye: Arc::new(|_, _| {}),
             screens: Screens::default(),
+            lacks: vec![],
             runtime: runtime.handle().clone(),
             board,
             starting: Starting::default(),
@@ -5590,6 +5630,31 @@ mod tests {
         let heard = bench.heard();
         let told = json!({"heard": "screens", "thread": thread, "open": [open]});
         assert!(heard.contains(&told), "{heard:?}");
+
+        let device = bench.actor.board.index.threads[&thread].worker;
+        let works = |but: Value| News::ExtensionIs {
+            extension: "browser".to_owned(),
+            state: serde_json::from_value(
+                json!({"on": {device.to_string(): {"is": "ready", "but": but}}}),
+            )
+            .unwrap(),
+        };
+        for (but, lacks) in [
+            (json!({"what": "Slow"}), json!("Slow")),
+            (Value::Null, Value::Null),
+        ] {
+            bench
+                .actor
+                .board
+                .index
+                .beneath(|index| index.apply(works(but)));
+            bench.actor.settle();
+            let heard = bench.heard();
+            let told = heard.iter().find(|it| it["heard"] == "screens").unwrap();
+            assert_eq!(told["open"][0]["lacks"], lacks);
+            bench.actor.settle();
+            assert!(bench.heard().iter().all(|it| it["heard"] != "screens"));
+        }
 
         let screen = json!({"by": "browser", "id": "a"});
         says(

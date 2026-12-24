@@ -1,4 +1,10 @@
-use crate::{names, over::Line, shell::Shell, ui};
+use crate::{
+    look::look,
+    names,
+    over::Line,
+    shell::{At, Shell},
+    ui,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_link::api::{Button, ICON_OF_SCREENS, OnScreen};
@@ -77,8 +83,9 @@ impl Shell {
         let buttons = its.map(|it| it.buttons.clone()).unwrap_or_default();
         let is_above = |button: &Button| its.is_some_and(|its| !is_below(its, &button.id));
         let above = buttons.into_iter().filter(is_above);
+        let lacks = its.and_then(|it| self.render_what_it_lacks(it, cx));
         let icons = above.map(|it| self.render_press(it, cx));
-        let icons: Vec<_> = icons.collect();
+        let icons: Vec<_> = lacks.into_iter().chain(icons).collect();
         let about = its.map(|it| it.about.clone()).unwrap_or_default();
         let address = self.side.screen.as_ref();
         let address = address.and_then(|it| it.read(cx).address_field.clone());
@@ -108,6 +115,18 @@ impl Shell {
             .child(bar)
             .child(div().flex_1().min_h_0().children(self.side.screen.clone()))
             .into_any_element()
+    }
+
+    fn render_what_it_lacks(&self, its: &OnScreen, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let index = &self.hub.read(cx).index;
+        let words = index.what_a_screen_lacks(self.side.thread?, &its.by)?;
+        let id = its.by.parse().ok()?;
+        let sign = ui::icon("triangle-alert").text_color(look(cx).needs_you);
+        let opens = cx.listener(move |shell, _, window, cx| {
+            shell.go(At::ExtensionSettings(id), window, cx);
+        });
+        let button = ui::icon_button_with(sign, "screen-lacks", words, &self.holes, cx);
+        Some(button.on_click(opens).into_any_element())
     }
 
     fn does_on_screen(

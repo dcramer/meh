@@ -910,7 +910,7 @@ async fn a_device_is_tagged_for_as_long_as_what_one_needs_is_there() {
     change(&remote.app, [is_removed()]).await;
     let is_gone = |there: &ExtensionThere| *there == ExtensionThere::default();
     meh_testing::until(async || remote.there(), is_gone).await;
-    remote.answers(r#"{"ready": true}"#);
+    remote.answers(r#"{"ready": true, "but": "Slow"}"#);
     change(&remote.app, [Asks::Extension(checking(code))]).await;
     remote.is_tagged(true).await;
     let again = remote.there().installation;
@@ -920,6 +920,12 @@ async fn a_device_is_tagged_for_as_long_as_what_one_needs_is_there() {
     let data = remote.calls(thread, "show", show).await.unwrap();
     let its = format!("toy.{}", again.unwrap());
     assert!(data.ends_with(&its), "{data}");
+    let index = remote.net.gateway.index();
+    let lacks = |by| index.what_a_screen_lacks(thread, by);
+    assert_eq!(
+        (lacks(TOY).as_deref(), lacks("other")),
+        (Some("Slow"), None)
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
