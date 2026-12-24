@@ -108,7 +108,7 @@ async fn a_chat_that_was_forgotten_starts_over_where_it_was() {
     let (tree, _) = make(&new, None).unwrap();
     let its = lives(fixture, tree.clone(), repo.clone(), true);
     fs::write(its.habitat.runs_in().join("notes"), "n").unwrap();
-    its.habitat.discard().await.unwrap();
+    its.habitat.discard(true).await.unwrap();
     fs::remove_dir_all(&repo).unwrap();
 
     let Restored::StartedOver(again) = its.habitat.restore().await.unwrap() else {
@@ -160,7 +160,7 @@ async fn a_deleted_thread_leaves_nothing_saved() {
     let its = a_thread();
     fs::write(its.habitat.runs_in().join("untracked"), "u").unwrap();
     assert!(its.is_put_away(OnUnsaved::Save).await);
-    its.habitat.discard().await.unwrap();
+    its.habitat.discard(false).await.unwrap();
     let saved = ["for-each-ref", "refs/meh", "refs/meh-uncommitted"];
     assert_eq!(git(&its.fixture.repo(), saved).unwrap(), "");
 }

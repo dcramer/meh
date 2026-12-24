@@ -1166,7 +1166,8 @@ impl Actor {
             .extend(self.summary.as_stored().running.then(stopped));
         self.happened(ends);
         self.forget_secrets();
-        self.habitat().discard().await?;
+        let has_folder = !self.has_no_folder().await;
+        self.habitat().discard(has_folder).await?;
         let delete = |store: &mut Store| store.delete(self.thread, now_ms());
         let told = self.shared.store.with(delete)?;
         self.shared.tell(told);

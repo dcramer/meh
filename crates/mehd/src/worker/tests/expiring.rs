@@ -175,6 +175,8 @@ async fn someone_elses_worktree_where_an_archives_was_stays() {
     assert_eq!(clean.unwrap(), Cleanup::Removed);
     worker.forget_folder(thread).await.unwrap();
     assert!(folder.join("notes").exists());
+    worker.delete(thread).await.unwrap();
+    assert!(folder.join("notes").exists());
 }
 
 #[tokio::test]

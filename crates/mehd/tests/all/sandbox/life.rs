@@ -253,7 +253,7 @@ async fn a_sandboxed_thread_works_rests_and_comes_back() {
 
     fs::write(its.at().join("last"), "word\n").unwrap();
     habitat.commit_all("Last word").await.unwrap();
-    habitat.discard().await.unwrap();
+    habitat.discard(true).await.unwrap();
     let left = git(&its.repo, &["log", "-1", "--format=%s", &named]);
     assert_eq!(left, "Last word", "its commits outlive it");
     assert!(!its.at().exists());

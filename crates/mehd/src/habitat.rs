@@ -60,7 +60,7 @@ pub trait Habitat: Send + Sync {
     fn put_away(&self, on_unsaved: OnUnsaved) -> Reply<'_, Option<Leaving>>;
     fn restore(&self) -> Reply<'_, Restored>;
     fn expire(&self) -> Reply<'_, ()>;
-    fn discard(&self) -> Reply<'_, ()>;
+    fn discard(&self, has_folder: bool) -> Reply<'_, ()>;
 }
 
 impl dyn Habitat {

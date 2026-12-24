@@ -184,8 +184,8 @@ impl Habitat for Host {
         self.in_repo(|repo, host| worktree::forget(repo, &host.tree))
     }
 
-    fn discard(&self) -> Reply<'_, ()> {
-        self.in_repo(|repo, host| worktree::discard(repo, &host.tree))
+    fn discard(&self, has_folder: bool) -> Reply<'_, ()> {
+        self.in_repo(move |repo, host| worktree::discard(repo, &host.tree, has_folder))
     }
 }
 

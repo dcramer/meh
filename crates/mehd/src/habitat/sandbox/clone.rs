@@ -127,11 +127,13 @@ pub fn put_away(repo: &Path, tree: &Worktree) -> Result<Leaving> {
     })
 }
 
-pub fn discard(repo: &Path, tree: &Worktree) -> Result<()> {
+pub fn discard(repo: &Path, tree: &Worktree, has_folder: bool) -> Result<()> {
     for name in [kept(&tree.branch), came_home(&tree.branch)] {
         let _ = git_bytes(repo, ["update-ref", "-d", &name]);
     }
-    one_at_a_time(repo, || move_aside(tree))?.delete_or_leave();
+    if has_folder {
+        one_at_a_time(repo, || move_aside(tree))?.delete_or_leave();
+    }
     Ok(())
 }
 

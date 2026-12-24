@@ -192,15 +192,19 @@ pub fn forget(repo: &Path, tree: &Worktree) -> Result<()> {
     git(repo, ["update-ref", "-d", &kept(&tree.branch)]).map(drop)
 }
 
-pub fn discard(repo: &Path, tree: &Worktree) -> Result<()> {
+pub fn discard(repo: &Path, tree: &Worktree, has_folder: bool) -> Result<()> {
     let leaving = one_at_a_time(repo, || {
+        let is_there = tree.path.exists();
+        let is_anothers = is_there && !has_folder;
         if repo.exists()
+            && !is_anothers
             && let Err(error) = give_branches(repo, tree)
         {
             tracing::warn!("exception.message" = %error, "a worktree is deleted with commits that may be on no branch");
         }
         let _ = forget(repo, tree);
-        tree.path.exists().then(|| take_out(repo, tree)).transpose()
+        let goes = is_there && has_folder;
+        goes.then(|| take_out(repo, tree)).transpose()
     })?;
     if let Some(leaving) = leaving {
         leaving.delete_or_leave();
@@ -282,14 +286,14 @@ mod tests {
         let repo = Repo::new();
         let (tree, old) = (repo.thread("Work"), repo.thread("Old"));
         fs::write(tree.path.join("new"), "x").unwrap();
-        discard(&repo.repo(), &tree).unwrap();
+        discard(&repo.repo(), &tree, true).unwrap();
         assert!(repo.puts_away(&old, OnUnsaved::Save));
         assert!(
             !git(&repo.repo(), ["for-each-ref", "refs/meh"])
                 .unwrap()
                 .is_empty()
         );
-        discard(&repo.repo(), &old).unwrap();
+        discard(&repo.repo(), &old, true).unwrap();
         for tree in [tree, old] {
             assert!(!tree.path.exists());
             assert!(git(&repo.repo(), ["rev-parse", "--verify", &tree.branch]).is_ok());
@@ -450,10 +454,12 @@ mod tests {
         let repo = Repo::new();
         type Goes = fn(&Repo, &Worktree);
         let goes: [(&str, Goes); 3] = [
-            ("Deleted", |repo, tree| discard(&repo.repo(), tree).unwrap()),
+            ("Deleted", |repo, tree| {
+                discard(&repo.repo(), tree, true).unwrap()
+            }),
             ("Gone before", |repo, tree| {
                 fs::remove_dir_all(&tree.path).unwrap();
-                discard(&repo.repo(), tree).unwrap();
+                discard(&repo.repo(), tree, true).unwrap();
             }),
             ("Given up", |repo, tree| {
                 fs::remove_dir_all(&tree.path).unwrap();

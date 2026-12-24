@@ -318,7 +318,7 @@ mod tests {
         assert!(has_its_own());
         git(&repo.repo(), ["branch", "-D", &tree.branch]).unwrap();
         assert!(has_its_own(), "also once its branch is gone");
-        discard(&repo.repo(), &tree).unwrap();
+        discard(&repo.repo(), &tree, true).unwrap();
         assert!(comes_back_at(&repo.repo(), &tree).is_err());
     }
 }

@@ -29,13 +29,13 @@ impl Actor {
         if !is_that_archive || self.unpacking.is_some() || self.is_running() {
             return Err(WorkerError::ArchivedAgain);
         }
-        let came_back = self.local.is_wanted_back && self.has_its_folder().await;
+        let has_no_folder = self.has_no_folder().await;
         self.halt().await;
         self.happened(self.what_it_leaves(None));
         self.write_unsaved()?;
         let mut local = self.next_local();
         local.leave_session();
-        local.removed &= !came_back;
+        local.removed = has_no_folder;
         local.is_wanted_back = false;
         local.forgotten = false;
         self.commit(Change {
@@ -47,6 +47,10 @@ impl Actor {
         self.forget_secrets();
         self.facts.clear();
         Ok(())
+    }
+
+    pub(super) async fn has_no_folder(&mut self) -> bool {
+        self.local.removed && !(self.local.is_wanted_back && self.has_its_folder().await)
     }
 
     async fn has_its_folder(&mut self) -> bool {

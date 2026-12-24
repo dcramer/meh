@@ -86,9 +86,23 @@ async fn commits_that_couldnt_come_home_do_before_a_sandbox_is_deleted() {
     let (its, head) = is_put_away_with_commits_that_cant_come_home(&project).await;
     let remove = ["worktree", "remove", &elsewhere(&project)];
     git(&project.repo(), remove).unwrap();
-    its.discard().await.unwrap();
+    its.discard(false).await.unwrap();
     assert_eq!(branches_with(&project, &head), its.tree.branch);
     assert!(!its.lodging.room.is_made());
+}
+
+#[tokio::test]
+async fn a_worktree_where_a_sandboxs_was_stays_and_its_own_commits_come_home() {
+    let project = Project::new();
+    let (its, head) = is_put_away_with_commits_that_cant_come_home(&project).await;
+    let remove = ["worktree", "remove", &elsewhere(&project)];
+    git(&project.repo(), remove).unwrap();
+    let path = its.tree.path.to_str().unwrap();
+    git(&project.repo(), ["worktree", "add", "-q", "-b", "other", path]).unwrap();
+    std::fs::write(its.tree.path.join("notes"), "not committed").unwrap();
+    its.discard(false).await.unwrap();
+    assert_eq!(branches_with(&project, &head), its.tree.branch);
+    assert!(its.tree.path.join("notes").exists() && !its.lodging.room.is_made());
 }
 
 #[tokio::test]
@@ -97,7 +111,7 @@ async fn commits_that_still_cant_come_home_get_a_branch_of_their_own() {
     let (its, head) = is_put_away_with_commits_that_cant_come_home(&project).await;
     let taken = format!("{}-sandbox-1/topic", its.tree.branch);
     git(&project.repo(), ["branch", &taken]).unwrap();
-    its.discard().await.unwrap();
+    its.discard(false).await.unwrap();
     let own = format!("{}-sandbox-2", its.tree.branch);
     assert_eq!(branches_with(&project, &head), own);
 }
@@ -112,7 +126,7 @@ async fn a_sandbox_that_came_back_may_have_new_commits() {
     commit(&its.tree.path, "later");
     let head = git(&its.tree.path, ["rev-parse", "HEAD"]).unwrap();
     std::fs::remove_dir_all(&its.tree.path).unwrap();
-    its.discard().await.unwrap();
+    its.discard(true).await.unwrap();
     assert_eq!(branches_with(&project, &head), its.tree.branch);
 }
 
@@ -139,7 +153,7 @@ async fn an_expired_sandbox_goes_whole_once_the_repository_has_all_its_commits()
         assert!(!its.lodging.room.is_made());
     }
     assert_eq!(branches_with(&project, &head), its.tree.branch);
-    its.discard().await.unwrap();
+    its.discard(false).await.unwrap();
 }
 
 #[tokio::test]

@@ -180,7 +180,7 @@ mod tests {
         assert_eq!(branches.len(), 12);
         std::thread::scope(|scope| {
             for tree in &trees {
-                scope.spawn(|| discard(&from, tree).unwrap());
+                scope.spawn(|| discard(&from, tree, true).unwrap());
             }
         });
         assert!(trees.iter().all(|tree| !tree.path.exists()));

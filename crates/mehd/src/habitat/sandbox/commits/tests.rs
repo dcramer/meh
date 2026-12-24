@@ -375,7 +375,7 @@ fn nothing_an_agent_planted_runs_outside() {
         .unwrap()
         .delete()
         .unwrap();
-    discard(&project.repo(), &room.tree).unwrap();
+    discard(&project.repo(), &room.tree, true).unwrap();
     assert!(!ran.exists());
 }
 

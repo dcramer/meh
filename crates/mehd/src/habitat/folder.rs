@@ -135,7 +135,7 @@ impl Habitat for Folder {
         Box::pin(async { Ok(()) })
     }
 
-    fn discard(&self) -> Reply<'_, ()> {
+    fn discard(&self, _has_folder: bool) -> Reply<'_, ()> {
         Box::pin(async { Ok(()) })
     }
 }
