@@ -2,8 +2,7 @@ use crate::{
     desk::Desk,
     habitat::{LivesIn, measured, sandbox::room::Room},
     home::Home,
-    log_error,
-    store::output::letting_go::sizes_in,
+    store::{StoreError, output::letting_go::sizes_in},
     worker::WorkerError,
 };
 use meh_link::disk::{Own, Taken, drop_the_smallest_records};
@@ -101,11 +100,10 @@ impl Desk {
         };
         let measuring = move || {
             owners.extend(find());
-            let output = log_error("couldn't measure what threads printed", sizes_in(&home.0));
-            records.output = output.unwrap_or_default();
-            measure(&home, &owners, &records)
+            records.output = sizes_in(&home.0).map_err(StoreError::Output)?;
+            Ok::<_, StoreError>(measure(&home, &owners, &records))
         };
-        let (each, own) = meh_telemetry::blocking(measuring).await?;
+        let (each, own) = meh_telemetry::blocking(measuring).await??;
         self.has_measured_folders(each, own);
         Ok(())
     }

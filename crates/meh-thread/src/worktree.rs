@@ -34,10 +34,13 @@ pub fn when_it_goes(
 ) -> Goes {
     if let Some(archived_at_ms) = summary.archived.and(summary.archived_at_ms) {
         let after_a_while = archived_at_ms.saturating_add(STAYS_ARCHIVED_MS);
-        let at_ms = summary.expired_at_ms.or(Some(after_a_while));
+        let at_ms = match summary.has_expired() {
+            true => 0,
+            false => after_a_while,
+        };
         return Goes {
-            at_ms,
-            for_room_at_ms: at_ms,
+            at_ms: Some(at_ms),
+            for_room_at_ms: Some(at_ms),
         };
     }
     if !is_finished(summary) {
@@ -118,7 +121,10 @@ mod tests {
     fn an_expired_ones_goes_at_once() {
         let mut expired = archived_at(DAY);
         expired.expired_at_ms = Some(DAY + 1);
-        assert_eq!(goes(&expired, None), (Some(DAY + 1), Some(DAY + 1)));
+        assert!(
+            when_it_goes(&expired, None, None).is_due(0),
+            "its clock was ahead"
+        );
     }
 
     #[test]

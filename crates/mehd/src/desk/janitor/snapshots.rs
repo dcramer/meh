@@ -1,5 +1,5 @@
 use super::Tried;
-use crate::{desk::Desk, log_error, now_ms, worker::WorkerError};
+use crate::{desk::Desk, log_error, now_ms, update::trial, worker::WorkerError};
 use meh_proto::id::ThreadId;
 use meh_thread::Due;
 use std::{collections::BTreeSet, time::Instant};
@@ -10,6 +10,9 @@ impl Desk {
         due: &mut Due,
         tried: &mut Tried<ThreadId>,
     ) -> Result<(), WorkerError> {
+        if trial::is_on(self.home()) {
+            return Ok(());
+        }
         let (now, worker) = (now_ms(), self.worker());
         let stays_ms = worker.advanced().archived_stays_ms();
         let by = stays_ms.map(|stays| now.saturating_sub(stays));
