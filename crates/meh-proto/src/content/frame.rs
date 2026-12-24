@@ -1,19 +1,36 @@
-pub fn policy(domains: &[String]) -> String {
-    let domains: Vec<_> = domains
-        .iter()
-        .filter(|domain| is_domain(domain))
-        .map(String::as_str)
-        .collect();
-    let allowed = domains.join(" ");
-    let also = if allowed.is_empty() {
-        String::new()
-    } else {
-        format!(" {allowed}")
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+pub struct Hosts {
+    pub asks: Vec<String>,
+    pub loads: Vec<String>,
+}
+
+impl Hosts {
+    pub fn all(&self) -> Vec<String> {
+        let mut all = [&*self.asks, &self.loads].concat();
+        all.sort();
+        all.dedup();
+        all
+    }
+}
+
+fn allowed(domains: &[String]) -> String {
+    let domains = domains.iter().filter(|domain| is_domain(domain));
+    let domains: Vec<_> = domains.map(String::as_str).collect();
+    domains.join(" ")
+}
+
+pub fn policy(hosts: &Hosts) -> String {
+    let (asks, loads) = (allowed(&hosts.asks), allowed(&hosts.loads));
+    let also = match &*loads {
+        "" => String::new(),
+        loads => format!(" {loads}"),
     };
-    let connect = if allowed.is_empty() {
-        "'none'"
-    } else {
-        &allowed
+    let connect = match &*asks {
+        "" => "'none'",
+        asks => asks,
     };
     [
         "default-src 'none'".to_owned(),
@@ -103,12 +120,32 @@ mod tests {
         }
     }
 
+    fn asks(host: &str) -> Hosts {
+        Hosts {
+            asks: vec![host.into()],
+            loads: vec![],
+        }
+    }
+
     #[test]
     fn a_frame_with_no_domains_reaches_nothing() {
-        let policy = policy(&["https://x.dev; connect-src *".into()]);
+        let policy = policy(&asks("https://x.dev; connect-src *"));
         assert!(policy.contains("connect-src 'none'"), "{policy}");
         assert!(policy.contains("sandbox allow-scripts allow-forms"));
         assert!(!policy.contains("allow-same-origin"));
-        assert!(super::policy(&["https://x.dev".into()]).contains("connect-src https://x.dev;"));
+    }
+
+    #[test]
+    fn a_host_is_only_used_for_what_it_was_named_for() {
+        let both = policy(&Hosts {
+            loads: vec!["https://cdn.dev".into()],
+            ..asks("https://api.dev")
+        });
+        assert!(both.contains("connect-src https://api.dev;"), "{both}");
+        assert_eq!(both.matches("https://api.dev").count(), 1, "{both}");
+        for kind in ["script", "style", "img", "media", "font"] {
+            let its = both.split("; ").find(|its| its.starts_with(kind));
+            assert!(its.unwrap().ends_with(" https://cdn.dev"), "{both}");
+        }
     }
 }

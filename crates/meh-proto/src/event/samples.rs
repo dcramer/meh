@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     brief::Tests,
-    content::{Data, Looks, Size},
+    content::{Data, Looks, Size, frame::Hosts},
     id::BlobId,
 };
 use serde_json::json;
@@ -59,6 +59,10 @@ pub fn every_block() -> Vec<Block> {
             uri: text(),
             html: Data::Text(text()),
             domains: vec![text()],
+            hosts: Some(Hosts {
+                asks: vec![text()],
+                loads: vec![text()],
+            }),
             input: json!({ "a": 1 }),
             result: json!([1]),
             given: Some(Data::Text(text()).into()),

@@ -1,6 +1,7 @@
 pub mod frame;
 
 use crate::id::BlobId;
+use frame::Hosts;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -197,6 +198,9 @@ pub enum Block {
         html: Data,
         #[serde(default)]
         domains: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "typescript", ts(optional))]
+        hosts: Option<Hosts>,
         #[cfg_attr(feature = "typescript", ts(type = "unknown"))]
         input: Value,
         #[cfg_attr(feature = "typescript", ts(type = "unknown"))]
@@ -490,6 +494,7 @@ mod tests {
             uri: "ui://board/task-list.html".into(),
             html: Data::Text(String::new()),
             domains: vec![],
+            hosts: None,
             input: serde_json::Value::Null,
             result: serde_json::Value::Null,
             given: None,

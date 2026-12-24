@@ -1,6 +1,9 @@
 use crate::files::safe;
 use meh_proto::{
-    content::{Block, Data, MODEL, frame::is_domain},
+    content::{
+        Block, Data, MODEL,
+        frame::{Hosts, is_domain},
+    },
     event::{Event, EventKind},
     id::ThreadId,
 };
@@ -8,7 +11,7 @@ use meh_proto::{
 #[derive(Debug, PartialEq)]
 pub struct Frame<'a> {
     pub data: &'a Data,
-    pub domains: &'a [String],
+    pub hosts: Hosts,
     pub mark: Option<&'a str>,
     pub is_shown: bool,
 }
@@ -62,9 +65,17 @@ pub fn block(events: &[Event], seq: u64, index: usize) -> Option<&Block> {
 
 fn frame(block: &Block) -> Option<Frame<'_>> {
     match block {
-        Block::App { html, domains, .. } => Some(Frame {
-            data: html,
+        Block::App {
+            html,
             domains,
+            hosts,
+            ..
+        } => Some(Frame {
+            data: html,
+            hosts: hosts.clone().unwrap_or_else(|| Hosts {
+                asks: domains.clone(),
+                loads: domains.clone(),
+            }),
             mark: None,
             is_shown: false,
         }),
@@ -72,7 +83,7 @@ fn frame(block: &Block) -> Option<Frame<'_>> {
             mime, data, looks, ..
         } if mime.split(';').next() == Some("text/html") => Some(Frame {
             data,
-            domains: &[],
+            hosts: Hosts::default(),
             mark: looks.mark.as_deref(),
             is_shown: true,
         }),
@@ -170,6 +181,7 @@ mod tests {
                 uri: "ui://board/a".into(),
                 html: html(),
                 domains: vec!["https://api.acme.dev".into()],
+                hosts: None,
                 input: serde_json::Value::Null,
                 result: serde_json::Value::Null,
                 given: None,
@@ -185,10 +197,14 @@ mod tests {
         }];
         let (open, other) = (ThreadId::made_at(1), ThreadId::made_at(2));
         let made = at(&format!("/{open}/4/1"), open, &events).unwrap();
-        assert!(made.is_shown && made.domains.is_empty());
+        assert!(made.is_shown && made.hosts == Hosts::default());
         let app = at(&format!("/{open}/4/2"), open, &events).unwrap();
         assert!(!app.is_shown);
-        assert_eq!(app.domains, ["https://api.acme.dev"]);
+        let before = ["https://api.acme.dev"];
+        assert_eq!(
+            (&*app.hosts.asks, &*app.hosts.loads),
+            (&before.map(String::from)[..], &before.map(String::from)[..])
+        );
         for path in [
             format!("/{other}/4/1"),
             format!("/{open}/4/0"),

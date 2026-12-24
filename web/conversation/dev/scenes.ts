@@ -113,6 +113,7 @@ const app = (html: string, domains: string[] = []): Block => ({
   uri: "ui://bench-tools/refresh-calls.html",
   html: { text: html },
   domains,
+  hosts: { asks: domains, loads: domains },
   ...GIVEN,
 });
 

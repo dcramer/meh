@@ -7,7 +7,7 @@ use crate::{
     words::say,
 };
 use meh_proto::{
-    content::frame::policy,
+    content::frame::{Hosts, policy},
     extension::{Needed, ours_in},
 };
 use serde_json::{Value, json};
@@ -147,7 +147,7 @@ impl Page {
             "responseCode": 200,
             "responseHeaders": [
                 header("Content-Type", "text/html; charset=utf-8".to_owned()),
-                header("Content-Security-Policy", policy(&[])),
+                header("Content-Security-Policy", policy(&Hosts::default())),
             ],
             "body": STANDARD.encode([BEFORE, &self.html].concat()),
         })

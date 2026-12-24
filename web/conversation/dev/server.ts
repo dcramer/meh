@@ -6,6 +6,7 @@ import esbuild from "esbuild";
 import { bundleShown } from "../build.mjs";
 import { isPage } from "../src/items.ts";
 import { framePolicy } from "../src/frame-policy.ts";
+import type { Hosts } from "../src/proto.ts";
 import { blobs, scenes } from "./scenes.ts";
 
 const TIMING = `<script>
@@ -45,8 +46,8 @@ export async function serve({ port = 0 } = {}) {
       response.writeHead(status, { "content-type": type, "cache-control": "no-store", ...headers });
       response.end(body);
     };
-    const framed = (html: string, domains: string[] = []) =>
-      reply(200, "text/html; charset=utf-8", html, { "content-security-policy": framePolicy(domains), "x-content-type-options": "nosniff" });
+    const framed = (html: string, hosts: Hosts = { asks: [], loads: [] }) =>
+      reply(200, "text/html; charset=utf-8", html, { "content-security-policy": framePolicy(hosts), "x-content-type-options": "nosniff" });
     const url = new URL(request.url!, "http://localhost");
     if (url.pathname === "/leak") {
       leaks.push(url.search);
@@ -60,7 +61,7 @@ export async function serve({ port = 0 } = {}) {
       const block = blocks?.[Number(index)];
       const html = block?.type === "app" ? block.html : block && isPage(block) ? block.data : null;
       if (!html || !("text" in html)) return reply(404, "text/plain", "No such frame");
-      return framed(block?.type === "resource" ? beforeShown + html.text : html.text, (block?.type === "app" && block.domains) || []);
+      return framed(block?.type === "resource" ? beforeShown + html.text : html.text, (block?.type === "app" && block.hosts) || undefined);
     }
     if (/^\/(?:blob|preview|light)\//.test(url.pathname)) {
       const isPreview = url.pathname.startsWith("/preview/");

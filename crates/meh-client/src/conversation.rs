@@ -34,7 +34,11 @@ use meh_link::{
     client::ClientError,
 };
 use meh_proto::{
-    content::{Block, Data, frame::policy, is_picture},
+    content::{
+        Block, Data,
+        frame::{Hosts, policy},
+        is_picture,
+    },
     event::{Event, EventKind, Live, Step},
     id::{DeviceId, EditId, MessageId, QuestionId, SecretRequestId, ThreadId},
     outline::Turn,
@@ -310,7 +314,7 @@ impl Serves {
         if path == frames::MODEL_VIEWER {
             open_to(&[]);
             return then(Ok(Framed {
-                policy: policy(&[]),
+                policy: policy(&Hosts::default()),
                 html: self.model_viewer.into(),
             }));
         }
@@ -319,7 +323,7 @@ impl Serves {
             let from = open.link.clone().zip(open.thread);
             from.and_then(|(link, thread)| {
                 let frame = frames::at(path, thread, open.events())?;
-                open_to(frame.domains);
+                open_to(&frame.hosts.all());
                 let before = match frame.is_shown {
                     true => self.before_a_shown_page,
                     false => "",
@@ -337,7 +341,7 @@ impl Serves {
                         Err(open.copies.whole(&link, which))
                     }
                 };
-                Some((link, policy(frame.domains), before, data))
+                Some((link, policy(&frame.hosts), before, data))
             })
         };
         let Some((link, policy, before, data)) = found else {

@@ -24,7 +24,7 @@ use meh_link::{
     shared::McpServer,
 };
 use meh_proto::{
-    content::{Block, Data},
+    content::{Block, Data, frame::Hosts},
     event::EventKind,
     id::{DeviceId, ThreadId},
 };
@@ -296,7 +296,7 @@ struct Server {
 #[derive(Clone)]
 struct Page {
     html: String,
-    domains: Vec<String>,
+    hosts: Hosts,
 }
 
 impl Proxy {
@@ -994,14 +994,15 @@ async fn show(
 ) -> Result<bool, String> {
     let ShownApp { call, server, uri } = app;
     let at = call.at;
-    let Page { html, domains } = server.page(desk, thread, at, uri).await?;
+    let Page { html, hosts } = server.page(desk, thread, at, uri).await?;
     let (uri, input, raw_result) = (uri.to_owned(), params["arguments"].clone(), result.clone());
     let app = Block::App {
         server: at.name.clone(),
         leads: at.leads.clone(),
         uri,
         html: Data::Text(html),
-        domains,
+        domains: hosts.all(),
+        hosts: Some(hosts),
         input,
         result: raw_result,
         given: None,
@@ -1085,17 +1086,15 @@ fn read_page(reply: &Value) -> Result<Page, String> {
         return Err("its page is too large".to_owned());
     }
     let csp = &page["_meta"]["ui"]["csp"];
-    let listed = [&csp["connectDomains"], &csp["resourceDomains"]]
-        .into_iter()
-        .filter_map(Value::as_array)
-        .flatten();
-    let mut domains: Vec<_> = listed
-        .filter_map(Value::as_str)
-        .map(str::to_owned)
-        .collect();
-    domains.sort();
-    domains.dedup();
-    Ok(Page { html, domains })
+    let listed = |name: &str| {
+        let all = csp[name].as_array().into_iter().flatten();
+        all.filter_map(Value::as_str).map(str::to_owned).collect()
+    };
+    let hosts = Hosts {
+        asks: listed("connectDomains"),
+        loads: listed("resourceDomains"),
+    };
+    Ok(Page { html, hosts })
 }
 
 impl Server {
@@ -1321,13 +1320,11 @@ mod tests {
             "_meta": {"ui": {"csp": {"connectDomains": ["https://b.dev"], "resourceDomains": ["https://a.dev", "https://b.dev"]}}},
         }]});
         let page = read_page(&reply).unwrap();
-        assert_eq!(
-            (page.html.as_str(), page.domains),
-            (
-                "<p>hi",
-                vec!["https://a.dev".into(), "https://b.dev".into()]
-            )
-        );
+        let all = |hosts: &[&str]| hosts.iter().map(ToString::to_string).collect::<Vec<_>>();
+        assert_eq!(page.html, "<p>hi");
+        assert_eq!(page.hosts.asks, all(&["https://b.dev"]));
+        assert_eq!(page.hosts.loads, all(&["https://a.dev", "https://b.dev"]));
+        assert_eq!(page.hosts.all(), all(&["https://a.dev", "https://b.dev"]));
         assert!(
             read_page(&json!({"contents": [{"mimeType": "text/plain", "text": "x"}]})).is_err()
         );

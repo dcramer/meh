@@ -1,6 +1,8 @@
-export function framePolicy(domains: readonly string[]): string {
-  const allowed = domains.filter(isDomain).join(" ");
-  const also = allowed && ` ${allowed}`;
+import type { Hosts } from "./proto.ts";
+
+export function framePolicy({ asks, loads }: Hosts): string {
+  const allowed = (domains: readonly string[]) => domains.filter(isDomain).join(" ");
+  const also = allowed(loads) && ` ${allowed(loads)}`;
   return [
     "default-src 'none'",
     `script-src 'unsafe-inline'${also}`,
@@ -8,7 +10,7 @@ export function framePolicy(domains: readonly string[]): string {
     `img-src data: blob:${also}`,
     `media-src data: blob:${also}`,
     `font-src data:${also}`,
-    `connect-src ${allowed || "'none'"}`,
+    `connect-src ${allowed(asks) || "'none'"}`,
     "frame-src 'none'",
     "form-action 'none'",
     "base-uri 'none'",

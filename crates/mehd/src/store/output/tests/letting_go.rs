@@ -280,6 +280,7 @@ fn an_app_that_shows(rows: &str) -> Vec<Block> {
         uri: "ui://board/a".into(),
         html: Data::Text("<p>Board</p>".into()),
         domains: vec![],
+        hosts: None,
         input: serde_json::json!({"sort": "name"}),
         result: serde_json::json!({"rows": rows}),
         given: None,
