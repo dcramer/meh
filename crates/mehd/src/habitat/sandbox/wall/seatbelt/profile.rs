@@ -15,7 +15,7 @@ const ALWAYS: &str = include_str!("always.sb");
 const READ: &str = "file-read* file-map-executable";
 const WRITE: &str = "file-read* file-write* file-map-executable";
 const MOST_LINKS: usize = 32;
-const OF_THE_SYSTEM: [&str; 24] = [
+const OF_THE_SYSTEM: [&str; 25] = [
     "/System",
     "/bin",
     "/sbin",
@@ -26,6 +26,7 @@ const OF_THE_SYSTEM: [&str; 24] = [
     "/usr/share",
     "/Library/Apple",
     "/Library/Developer",
+    "/Library/Frameworks/Python.framework",
     "/opt/homebrew/bin",
     "/opt/homebrew/Cellar",
     "/opt/homebrew/Frameworks",
