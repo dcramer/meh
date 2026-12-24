@@ -67,6 +67,16 @@ impl Scopes {
             && (!say || had.say)
     }
 
+    pub(super) fn is_all_known(&self) -> Result<(), String> {
+        let is_a_place = |place: &String| !place.is_empty() && !place.contains(char::is_control);
+        match &self.read {
+            Reads::Under(places) if !places.iter().all(is_a_place) => {
+                Err("scopes: read has files and folders, such as coverage/".to_owned())
+            }
+            Reads::All(_) | Reads::Under(_) => Ok(()),
+        }
+    }
+
     pub(super) fn may_show(&self, files: &[&str]) -> Result<(), String> {
         match files.iter().find(|path| !self.read.has(path)) {
             Some(path) => Err(format!(
@@ -162,6 +172,20 @@ mod tests {
             (&scopes(json!({"threads": true})), &nothing, false),
         ] {
             assert_eq!(new.is_within(had), is_within, "{new:?} in {had:?}");
+        }
+    }
+
+    #[test]
+    fn a_place_to_read_is_one_that_can_be_shown() {
+        for (read, is_known) in [
+            (json!(true), true),
+            (json!([]), true),
+            (json!(["coverage/", "lcov.info"]), true),
+            (json!([""]), false),
+            (json!(["src\nSee nothing"]), false),
+        ] {
+            let its: Scopes = serde_json::from_value(json!({"read": read})).unwrap();
+            assert_eq!(its.is_all_known().is_ok(), is_known, "{read}");
         }
     }
 }

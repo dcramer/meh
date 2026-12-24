@@ -376,7 +376,7 @@ async fn one_on_the_device_gets_paths_from_the_worktree_and_is_no_part_of_it() {
     let kept = state.extensions.get_mut(TOY).unwrap();
     let its = Package {
         manifest:
-            json!({"name": "toy", "extensions": {"tools.meh": {"api": 11, "server": {"runs_on": "host"}}}})
+            json!({"name": "toy", "description": "A toy", "extensions": {"tools.meh": {"api": 11, "name": "Toy", "server": {"runs_on": "host"}}}})
                 .to_string()
                 .into(),
         ..kept.package().unwrap()
@@ -781,7 +781,7 @@ async fn what_an_extension_kept_goes_when_its_removed_and_only_then() {
 async fn one_that_needs_a_mac_only_brings_its_tools_there() {
     let remote = remote().await;
     remote.ready().await;
-    let needs = json!({"name": "toy", "extensions": {"tools.meh": {"api": 11, "server": {"platform": "mac"}}}});
+    let needs = json!({"name": "toy", "description": "A toy", "extensions": {"tools.meh": {"api": 11, "name": "Toy", "server": {"platform": "mac"}}}});
     let toy = Package {
         manifest: needs.to_string().into(),
         ..package(include_str!("toy.mjs"))
@@ -794,8 +794,7 @@ async fn one_that_needs_a_mac_only_brings_its_tools_there() {
 }
 
 fn checking(code: &str) -> Package {
-    let its =
-        json!({"name": "toy", "extensions": {"tools.meh": {"api": 11, "server": {"check": true}}}});
+    let its = json!({"name": "toy", "description": "A toy", "extensions": {"tools.meh": {"api": 11, "name": "Toy", "server": {"check": true}}}});
     Package {
         manifest: its.to_string().into(),
         ..package(code)

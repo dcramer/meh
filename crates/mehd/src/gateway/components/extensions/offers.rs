@@ -1,10 +1,12 @@
-use super::{State, known_to, shipped::comes_with_meh};
+use super::{State, known_to, shipped::comes_with_meh, shown::Wants};
 use meh_link::{
     api::extensions::{InPieces, OfferedExtension, Yours},
     release::Version,
     shared,
 };
-use meh_proto::extension::{ONE_SHAPE, Package, as_written, is_experimental, ours_in, own_id};
+use meh_proto::extension::{
+    Kept, ONE_SHAPE, Package, as_written, is_experimental, ours_in, own_id,
+};
 use serde::Deserialize as _;
 use serde_json::Value;
 
@@ -136,22 +138,12 @@ pub(super) fn is_within(offered: &Package, had: &Package) -> bool {
         (Ok(new), Ok(had)) => new == had,
         _ => false,
     };
-    let (Ok(new), Ok(had)) = (ours_in(&offered.manifest), ours_in(&had.manifest)) else {
-        return false;
+    let wants = |package: &Package| Wants::of(&package.name().ok()?, &Kept::without_files(package));
+    let asks_no_more = match (wants(offered), wants(had)) {
+        (Some(new), Some(had)) => new.is_within(&had),
+        _ => false,
     };
-    let is_had = |(name, command)| had.commands.get(name) == Some(command);
-    let has_no_other_command = new.commands.iter().all(is_had);
-    let signs_in_nowhere_else = match (&new.account, &had.account) {
-        (None, _) => true,
-        (Some(new), Some(had)) => new.is_within(had),
-        (Some(_), None) => false,
-    };
-    has_no_other_server
-        && has_no_other_command
-        && signs_in_nowhere_else
-        && (!new.exports_threads() || had.exports_threads())
-        && (!new.settings_write() || had.settings_write())
-        && new.scopes.is_within(&had.scopes)
+    has_no_other_server && asks_no_more
 }
 
 #[cfg(test)]

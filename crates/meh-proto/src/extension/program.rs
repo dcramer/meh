@@ -177,8 +177,9 @@ impl Program {
     }
 
     pub fn files(&self) -> impl Iterator<Item = &str> {
-        let its = self.all().filter_map(|word| word.strip_prefix(ROOT));
-        its.map(|file| file.trim_start_matches('/'))
+        let its = self.all().filter_map(|word| word.split_once(ROOT));
+        let its = its.map(|(_, file)| file.trim_matches('/'));
+        its.filter(|file| !file.is_empty())
     }
 
     pub fn words(&self) -> String {
@@ -199,7 +200,7 @@ pub fn in_root(word: &str, root: &str) -> String {
     word.replacen(ROOT, root, 1)
 }
 
-fn is_file(path: &str) -> bool {
+pub(super) fn is_file(path: &str) -> bool {
     let is_plain = |c: char| c.is_ascii_alphanumeric() || "._-".contains(c);
     path.split('/')
         .all(|part| !part.is_empty() && !part.starts_with('.') && part.chars().all(is_plain))
@@ -263,6 +264,12 @@ mod tests {
         assert_eq!(it.words(), "node server.mjs npx -y @playwright/mcp@0.0.88");
         assert_eq!(it.files().collect::<Vec<_>>(), ["server.mjs"]);
         assert_eq!(in_root(&it.args[0], "/x"), "/x/server.mjs");
+        let within = json!({"command": "node", "args": ["--config=${PLUGIN_ROOT}/a.json"]});
+        let within = read(within).unwrap();
+        assert_eq!(within.files().collect::<Vec<_>>(), ["a.json"]);
+        let folders = json!(["--in=${PLUGIN_ROOT}/", "--in=${PLUGIN_ROOT}/lib/"]);
+        let folders = read(json!({"command": "uv", "args": folders})).unwrap();
+        assert_eq!(folders.files().collect::<Vec<_>>(), ["lib"]);
         let odd = read(json!({"command": "sh", "args": ["-c", "a b\n\u{202e}"]})).unwrap();
         assert_eq!(odd.words(), r#"sh -c "a b\n\u{202e}""#);
     }
@@ -294,6 +301,10 @@ mod tests {
             ),
             (
                 json!({"command": "node", "args": ["${PLUGIN_ROOT}/plugin.json"]}),
+                "a file of its own",
+            ),
+            (
+                json!({"command": "node", "args": ["--from=${PLUGIN_ROOT}/../a"]}),
                 "a file of its own",
             ),
             (

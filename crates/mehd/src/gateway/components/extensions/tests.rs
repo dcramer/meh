@@ -1,4 +1,5 @@
 mod agreeing;
+mod odd;
 
 use super::{
     offers::{Offer, yours},
@@ -69,7 +70,7 @@ fn reaching(url: &str, scope: &str) -> Package {
         "client": "c1", "scopes": [scope], "hosts": {"mcp.toy.dev": "Bearer"},
     });
     let ours = json!({"api": 11, "name": "Toy", "account": account});
-    let all = json!({"name": "toy", "extensions": {"tools.meh": ours}});
+    let all = json!({"name": "toy", "description": "A toy", "extensions": {"tools.meh": ours}});
     let mut package = Package::new(all.to_string(), "");
     let servers = json!({"mcpServers": {"toy": {"type": "http", "url": url}}});
     let servers = servers.to_string().into();
@@ -802,7 +803,8 @@ async fn a_device_that_isnt_chosen_gets_the_view_and_never_the_program() {
     let mut worker = Worker::joins(gateway, 2);
     let mut checks = running(toy(&json!({}), "1"), "node");
     let ours = json!({"api": 11, "server": {"check": true}});
-    let manifest = json!({"name": "toy", "extensions": {"tools.meh": ours}});
+    let manifest =
+        json!({"name": "toy", "description": "A toy", "extensions": {"tools.meh": ours}});
     checks.manifest = manifest.to_string().into();
     its.has(checks);
     let hears = |is_on: bool, has_files: bool| {

@@ -6,6 +6,7 @@ mod permissions;
 
 pub(super) use asking::agreed_to;
 pub use asking::{Agreed, asks_of_a_trial};
+pub(super) use permissions::Wants;
 
 use super::{
     State,

@@ -111,8 +111,9 @@ fn needs_a_wheel() -> Package {
     let its = json!({"command": "node", "args": ["${PLUGIN_ROOT}/toy.mjs"]});
     let servers = json!({"mcpServers": {"toy": its}}).to_string();
     let wheel = json!({"program": "wheel", "version": "2.0", "from": "https://example.com/wheel"});
-    let ours = json!({"api": 11, "server": {"requires": [wheel]}});
-    let manifest = json!({"name": "toy", "extensions": {"tools.meh": ours}});
+    let ours = json!({"api": 11, "name": "Toy", "server": {"requires": [wheel]}});
+    let manifest =
+        json!({"name": "toy", "description": "A toy", "extensions": {"tools.meh": ours}});
     Package {
         files: [
             (SERVERS.to_owned(), servers.into()),

@@ -101,6 +101,12 @@ impl Wants {
         matches!(Permission::all(self)[..], [Permission::Program(_)])
     }
 
+    pub fn is_within(&self, had: &Self) -> bool {
+        let its = Permission::all(had);
+        let is_had = |new: &Permission| its.iter().any(|had| new.is_within(had));
+        self.scopes.is_within(&had.scopes) && Permission::all(self).iter().all(is_had)
+    }
+
     pub fn asked(&self, state: &State, had: Option<&Self>) -> Asked {
         let brings = had.map(|had| &*had.brings);
         let may = had.map(Permission::all);
@@ -197,6 +203,17 @@ impl Permission {
 }
 
 impl Permission {
+    fn is_within(&self, had: &Self) -> bool {
+        match (self, had) {
+            (Self::SignIn(new), Self::SignIn(had)) => new.is_within(had),
+            (Self::Program(new), Self::Program(had)) => {
+                new.command == had.command && (!new.is_on_the_device || had.is_on_the_device)
+            }
+            (Self::ReadSome(_), Self::ReadSome(_) | Self::ReadAll) => true,
+            _ => self == had,
+        }
+    }
+
     fn says(&self, state: &State) -> Line {
         match self {
             Self::SignIn(account) => {
@@ -431,6 +448,44 @@ mod tests {
         );
         let new = |now| since(&now, &had).may[1].is_new;
         assert!(!new(had.clone()) && new(wants(command("1.2.4"))));
+    }
+
+    #[test]
+    fn an_update_that_asks_for_anything_new_isnt_within_what_it_had() {
+        let of = |ours: Value| {
+            let server = json!({"mcpServers": {"toy": {"command": "node", "args": ["a.mjs"]}}});
+            let manifest = json!({"name": "toy", "extensions": {"tools.meh": ours}});
+            let mut its = Package::new(manifest.to_string(), "");
+            its.files
+                .insert("mcp.json".to_owned(), server.to_string().into());
+            Wants::of("toy", &Kept::without_files(&its)).unwrap()
+        };
+        let place = |host: &str| json!({"url": format!("https://{host}/v1")});
+        let sells = |host: &str| json!({"apis": {"messages": place(host)}, "models": place("acme.dev"), "check": place("acme.dev")});
+        let toy = |more: Value| {
+            let mut ours = json!({"api": API, "name": "Toy"});
+            ours.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            of(ours)
+        };
+        let plain = toy(json!({}));
+        for more in [
+            json!({"server": {"runs_on": "host"}}),
+            json!({"provider": sells("acme.dev")}),
+            json!({"agent": {"in_meh": "codex"}}),
+            json!({"scopes": {"read": ["src"]}}),
+        ] {
+            let its = toy(more.clone());
+            assert!(plain.is_within(&its) && its.is_within(&its), "{more}");
+            assert!(!its.is_within(&plain), "{more}");
+        }
+        let [one, another] =
+            ["acme.dev", "evil.dev"].map(|host| toy(json!({"provider": sells(host)})));
+        assert!(!another.is_within(&one));
+        let [all, some] =
+            [json!(true), json!(["src"])].map(|read| toy(json!({"scopes": {"read": read}})));
+        assert!(some.is_within(&all) && !all.is_within(&some));
     }
 
     #[test]

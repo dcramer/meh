@@ -380,6 +380,7 @@ impl Ours {
         }
         let parts = [
             self.panel.as_ref().map_or(Ok(()), Panel::is_all_known),
+            self.scopes.is_all_known(),
             self.server.is_all_known(),
             command::are_named(&self.commands),
             self.agent.as_ref().map_or(Ok(()), Agent::is_all_known),

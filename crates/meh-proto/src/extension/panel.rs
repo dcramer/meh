@@ -2,6 +2,8 @@ use super::Named;
 use crate::ui::View;
 use serde::Deserialize;
 
+const OPENS: [&str; 2] = ["file", "change"];
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(from = "Said")]
 pub struct Panel {
@@ -42,6 +44,9 @@ impl From<Said> for Panel {
 
 impl Panel {
     pub(super) fn is_all_known(&self) -> Result<(), String> {
+        if let Some(odd) = self.opens.as_ref().filter(|its| !OPENS.contains(&&***its)) {
+            return Err(format!("panel: opens is file or change, and not {odd}"));
+        }
         match self.draws.iter().find(|kind| !View::has_a_kind(kind)) {
             Some(odd) => Err(format!(
                 "panel: draws has {odd}, which isn't something a panel can return. \
@@ -73,6 +78,17 @@ mod tests {
         for typo in ["grahp", "Graph", "unknown", ""] {
             let why = draws(API, json!([typo])).is_all_known().unwrap_err();
             assert!(why.contains("draws has"), "{typo}: {why}");
+        }
+        for (opens, is_known) in [
+            ("file", true),
+            ("change", true),
+            ("files", false),
+            ("", false),
+        ] {
+            let panel = json!({"name": "Toy", "icon": "box", "opens": opens});
+            let manifest = json!({"extensions": {"tools.meh": {"api": API, "panel": panel}}});
+            let its = Package::new(manifest.to_string(), "");
+            assert_eq!(its.is_all_known().is_ok(), is_known, "{opens}");
         }
     }
 }

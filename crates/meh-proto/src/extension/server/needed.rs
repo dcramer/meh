@@ -115,7 +115,7 @@ impl Needed {
         let names = [self.programs(), self.apps()].concat();
         let is_plain = |name: &String| {
             let is_fine = |it: char| it.is_ascii_alphanumeric() || " ._+-".contains(it);
-            !name.is_empty() && !name.starts_with(['.', '-']) && name.chars().all(is_fine)
+            !name.trim().is_empty() && !name.starts_with(['.', '-']) && name.chars().all(is_fine)
         };
         if self.programs().is_empty() || names.len() > MOST_NAMES || !names.iter().all(is_plain) {
             return Err("program and app are names, not paths".to_owned());
@@ -127,12 +127,8 @@ impl Needed {
         if !self.version.as_ref().is_none_or(is_a_number) {
             return Err("version is a number such as 5.2".to_owned());
         }
-        if self
-            .name
-            .as_ref()
-            .is_some_and(|name| name.trim().is_empty())
-        {
-            return Err("name is empty".to_owned());
+        if !self.name.as_ref().is_none_or(is_plain) {
+            return Err("name is one a person reads, such as Blender".to_owned());
         }
         let is_an_address = self.from.starts_with("https://");
         match is_an_address
@@ -225,6 +221,7 @@ mod tests {
             json!({"app": "a/b"}),
             json!({"version": "new"}),
             json!({"name": " "}),
+            json!({"name": "Blender\nand more"}),
             json!({"from": "http://blender.org"}),
             json!({"from": "https://blender.org and more"}),
         ] {

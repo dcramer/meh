@@ -20,7 +20,7 @@ use crate::{
 };
 use meh_proto::{
     extension::{
-        Checked, Kept, Needed, Ours, PROGRAMS, Package, SERVERS, Server, Works, in_root, lacking,
+        Checked, Needed, Ours, PROGRAMS, Package, SERVERS, Server, Works, in_root, lacking,
         name_of, ours_in,
     },
     hlc::Stamp,
@@ -290,19 +290,10 @@ fn unpack(package: &Package, root: &Path) -> io::Result<()> {
     if root.is_dir() {
         return Ok(());
     }
-    let program = package.program().map_err(io::Error::other)?;
+    let all = package.unpacked().map_err(io::Error::other)?;
     let partial = root.with_extension("partial");
     let _ = fs::remove_dir_all(&partial);
-    if let Some(servers) = package.files.get(SERVERS) {
-        fs::create_dir_all(&partial)?;
-        fs::write(partial.join(SERVERS), &**servers)?;
-    }
-    let is_an_agents = Kept::without_files(package)
-        .agent_with_an_adapter()
-        .is_some();
-    let named = program.iter().flat_map(|program| program.files());
-    let all = package.files.keys().map(String::as_str);
-    for file in named.chain(all.filter(|_| is_an_agents)) {
+    for file in all {
         let to = partial.join(file);
         fs::create_dir_all(to.parent().unwrap_or(&partial))?;
         fs::write(to, &*package.files[file])?;

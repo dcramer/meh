@@ -1,9 +1,14 @@
 use super::{
-    MANIFEST, Ours, Program, SERVERS, SINCE_ACCOUNTS, Server, Service, is_name, needs_api, ours_in,
+    Kept, MANIFEST, Ours, Program, SERVERS, SINCE_ACCOUNTS, Server, Service, is_name, needs_api,
+    ours_in, program::is_file,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
-use std::{collections::BTreeMap, fmt::Write as _, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write as _,
+    sync::Arc,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Package {
@@ -13,6 +18,11 @@ pub struct Package {
     pub files: BTreeMap<String, Arc<str>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release: Option<String>,
+}
+
+fn is_in(path: &str, file_or_folder: &str) -> bool {
+    let rest = path.strip_prefix(file_or_folder);
+    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
 impl Package {
@@ -43,6 +53,7 @@ impl Package {
 
     pub fn is_all_known(&self) -> Result<(), String> {
         let ours = self.fits_its_api()?;
+        self.unpacked()?;
         match ours.account {
             Some(account) if !account.can_sign_in() => {
                 Err(format!("{MANIFEST}: account: client is empty"))
@@ -110,13 +121,17 @@ impl Package {
         self.manifest.len() + self.code.len() + files <= Self::LARGEST
     }
 
+    fn has(&self, file_or_folder: &str) -> bool {
+        self.files.keys().any(|path| is_in(path, file_or_folder))
+    }
+
     pub fn server(&self) -> Result<Option<Server>, String> {
         let Some(servers) = self.files.get(SERVERS) else {
             return Ok(None);
         };
         let it = Server::read(servers).map_err(|why| format!("{SERVERS}: {why}"))?;
         if let Server::Program(program) = &it
-            && let Some(file) = program.files().find(|file| !self.files.contains_key(*file))
+            && let Some(file) = program.files().find(|file| !self.has(file))
         {
             return Err(format!("{SERVERS}: there's no {file}"));
         }
@@ -129,6 +144,21 @@ impl Package {
 
     pub fn service(&self) -> Result<Option<Service>, String> {
         Ok(self.server()?.and_then(Server::service))
+    }
+
+    pub fn unpacked(&self) -> Result<Vec<&str>, String> {
+        let program = self.program()?;
+        let named = program.iter().flat_map(Program::files);
+        let named: BTreeSet<_> = named.chain([SERVERS]).collect();
+        let kept = Kept::without_files(self);
+        let is_an_agents = kept.agent_with_an_adapter().is_some();
+        let all = self.files.keys().map(String::as_str);
+        let all = all.filter(|path| is_an_agents || named.iter().any(|its| is_in(path, its)));
+        all.map(|path| match is_file(path) {
+            true => Ok(path),
+            false => Err(format!("{path} can't be a file of its own")),
+        })
+        .collect()
     }
 
     pub fn mark(&self) -> String {
@@ -205,8 +235,37 @@ mod tests {
         it.files.insert("server.mjs".to_owned(), "1".into());
         assert_eq!(it.program().unwrap().unwrap().words(), "node server.mjs");
         assert!(it.fits());
+        let within = json!({"command": "uv", "args": ["--in=${PLUGIN_ROOT}/lib", "${PLUGIN_ROOT}/lib/a.py"]});
+        let servers = json!({"mcpServers": {"browser": within}}).to_string();
+        let mut other = Package::new("{}", "");
+        other.files.insert(SERVERS.to_owned(), servers.into());
+        assert!(other.program().is_err());
+        other.files.insert("lib/a.py".to_owned(), "1".into());
+        assert_eq!(other.unpacked().unwrap(), ["lib/a.py", SERVERS]);
         let big = "x".repeat(Package::LARGEST);
         it.files.insert("server.mjs".to_owned(), big.into());
         assert!(!it.fits());
+    }
+
+    #[test]
+    fn an_agents_files_stay_in_its_folder() {
+        let with = |file: &str| {
+            let adapter =
+                json!({"protocol": 1, "command": "node", "args": ["${PLUGIN_ROOT}/adapter.mjs"]});
+            let agent = json!({"speaks": ["messages"], "adapter": adapter,
+                "program": {"npm": "@acme/agent", "since": "1.2.0"}});
+            let ours = json!({"api": crate::extension::API, "name": "Acme", "agent": agent});
+            let manifest = json!({"name": "acme", "extensions": {"tools.meh": ours}});
+            let mut its = Package::new(manifest.to_string(), "");
+            its.files.insert("adapter.mjs".to_owned(), "1".into());
+            its.files.insert(file.to_owned(), "2".into());
+            let unpacked = its.unpacked().map(|all| all.len());
+            assert_eq!(its.is_all_known().is_ok(), unpacked.is_ok(), "{file}");
+            unpacked
+        };
+        assert_eq!(with("lib/steps.mjs"), Ok(2));
+        for odd in ["../../.bashrc", "/etc/passwd", "a//b", ".hidden", ""] {
+            assert!(with(odd).is_err(), "{odd}");
+        }
     }
 }

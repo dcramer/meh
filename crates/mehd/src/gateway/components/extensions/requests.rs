@@ -14,13 +14,14 @@ use crate::gateway::{
         api::{DeviceRelay, Routes},
     },
 };
+use meh_extensions::Extension;
 use meh_link::{
     api::{
         endpoint::File,
         extensions::{
-            AccountAnswer, AccountUser, AddExtension, CheckExtension, GetAccountUser, GetDrawing,
-            GetExtension, GetExtensionPackage, GetExtensions, GetOfferedExtensions,
-            OfferedExtensions, ReadAccount, WriteToAccount, Written,
+            AccountAnswer, AccountUser, AddExtension, CheckExtension, ExtensionFrom,
+            GetAccountUser, GetDrawing, GetExtension, GetExtensionPackage, GetExtensions,
+            GetOfferedExtensions, OfferedExtensions, ReadAccount, WriteToAccount, Written,
             shown::{Another, Extensions, Page},
         },
         for_worker,
@@ -121,6 +122,9 @@ pub async fn add_extension(
     asked: AddExtension,
 ) -> Result<Option<Another>> {
     let extension = asked.extension();
+    if let ExtensionFrom::Tried { package } = &asked.from {
+        Extension::tried(package).map_err(|why| refused(&why))?;
+    }
     gateway.with(|core| {
         let agreed = core.act(&caller, Keep::ForSure, |step| add(step, asked))?;
         if agreed == Agreed::Yes {
