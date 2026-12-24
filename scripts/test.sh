@@ -19,5 +19,4 @@ unset GIT_COMMON_DIR GIT_DIR GIT_INDEX_FILE GIT_PREFIX GIT_WORK_TREE
 command -v cargo-nextest > /dev/null || fail 'run it with mise: mise test'
 scripts/packages.sh
 [ "$(uname -s)" = Darwin ] || pkg-config --exists webkit2gtk-4.1 || fail "the app's tests need this first: mise setup"
-node scripts/traces.mjs --receive
 exec node scripts/checks.mjs $staged

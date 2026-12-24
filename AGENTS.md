@@ -20,7 +20,7 @@
 | Test one module | `mise test worker::` |
 | Lint | `mise lint` |
 | Build the Android app, or see it on a throwaway emulator | `mise android` |
-| See what it did, and why it's slow, stuck or flaky | `mise trace` |
+| See what a build you ran did, and why it's slow or stuck | `mise trace` |
 
 Put `mise x --` before any other `cargo`, `node`, `npm` or script, or it may lack our tools and build cache. Never test or lint with `-p`: it compiles `mehd` again, for 5 minutes. Use `--workspace`, and choose tests with `-E`.
 
@@ -59,7 +59,7 @@ Put `mise x --` before any other `cargo`, `node`, `npm` or script, or it may lac
   that needs one. `#[ignore = "why"]` is only for what needs an account, the network, a real agent or Windows, or gives a number.
 - **Zero tolerance for flaky tests.** Fix the cause before you land anything else, whoever's test it is, and suspect the product
   first. Never only file it. No retries, longer limits or `#[ignore]`.
-- When something fails, read its trace before you guess or repeat it. Never run tests in a loop: others share this computer.
+- When a test fails, read the logs it prints before you guess or repeat it. Never run tests in a loop: others share this computer.
 - To search another repository, clone it with `--depth 1` to a temporary directory. Never use GitHub's code search.
 - The app and `mehd` can be different versions: a new field between them needs `#[serde(default)]`. Say so when a change
   needs both updated.

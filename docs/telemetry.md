@@ -6,15 +6,16 @@ is what people are promised. **No report is sent until they say yes,** except
 
 ## While working on meh
 
-Every build that isn't for release traces itself in full to `sentry local`, on this computer only. `mise run`, `look` and
-`test` start that, and write its address to `target/traces-to`. Each folder has its own.
+Every build that isn't for release traces itself in full to `sentry local`, on this computer only. `mise run` and
+`look` start that, and write its address to `target/traces-to`. Each folder has its own. Tests send nothing, unless you set
+`MEH_TRACES_TO` to that address, and a failed one prints the log of each `mehd` it started.
 
 ```
 mise trace                              the latest, one line each
 mise trace git fetch                    those with both words, from start to finish, with their logs
 mise trace --slow                       the slowest last
 mise trace --log slow to show           what took too long to show
-mise trace --home meh-moving-2a0100c6   what one device in a test did
+mise trace --home meh-moving-2a0100c6   what one mehd did
 ```
 
 ## Adding to it

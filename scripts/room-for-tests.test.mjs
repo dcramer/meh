@@ -38,9 +38,9 @@ test('a run gets an empty room, and only the rooms of runs that ended over an ho
   const said = join(folder, 'env');
   t.after(() => rmSync(justEnded, { recursive: true, force: true }));
 
-  execFileSync(SCRIPT, { env: { ...process.env, NEXTEST_ENV: said } });
+  execFileSync(SCRIPT, { env: { ...process.env, NEXTEST_ENV: said, MEH_TRACES_TO: undefined } });
 
-  assert.equal(readFileSync(said, 'utf8'), `TMPDIR=${own}\nGIT_CONFIG_GLOBAL=${own}/gitconfig\nSHELL=/bin/sh\n`);
+  assert.equal(readFileSync(said, 'utf8'), `TMPDIR=${own}\nGIT_CONFIG_GLOBAL=${own}/gitconfig\nSHELL=/bin/sh\nMEH_TRACES_TO=\n`);
   const tidiesUp = (key) => execFileSync('git', ['config', '--file', join(own, 'gitconfig'), '--type=bool', key], { encoding: 'utf8' }).trim();
   assert.deepEqual(['gc.auto', 'maintenance.auto'].map(tidiesUp), ['false', 'false']);
   assert.ok(existsSync(own) && !existsSync(join(own, 'left')));

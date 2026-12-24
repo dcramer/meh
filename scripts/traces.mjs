@@ -192,11 +192,11 @@ async function main(args) {
   if (args[0] === '--receive') return receive();
   if (args.some((arg) => ['--help', '-h'].includes(arg))) return console.log(USAGE);
   const wanted = read(args);
-  if (!fs.existsSync(addressOf(root))) throw new Error('nothing has been traced here yet. mise run, look and test start it');
+  if (!fs.existsSync(addressOf(root))) throw new Error('nothing has been traced here yet. mise run and look start it');
   const address = fs.readFileSync(addressOf(root), 'utf8').trim();
   if (wanted.open) return console.log(`https://local.sentry.dev/?url=${encodeURIComponent(address.replace(/\/\/[^@]*@/, '//').replace(/\/[^/]*$/, ''))}`);
   const stream = await received(address).catch((error) => {
-    throw new Error(`couldn't read the traces: ${(error.cause?.code ?? error.message).replace(/^Error: |\.$/g, '')}. If sentry local stopped, they're gone, and mise run, look and test start it again`);
+    throw new Error(`couldn't read the traces: ${(error.cause?.code ?? error.message).replace(/^Error: |\.$/g, '')}. If sentry local stopped, they're gone, and mise run and look start it again`);
   });
   const { traces, logs } = collect(parse(stream));
   if (wanted.log) {

@@ -23,3 +23,4 @@ printf '[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n' > "$all/$PPID/gitconf
 echo "TMPDIR=$all/$PPID" >> "$NEXTEST_ENV"
 echo "GIT_CONFIG_GLOBAL=$all/$PPID/gitconfig" >> "$NEXTEST_ENV"
 echo "SHELL=/bin/sh" >> "$NEXTEST_ENV"
+echo "MEH_TRACES_TO=${MEH_TRACES_TO:-}" >> "$NEXTEST_ENV"

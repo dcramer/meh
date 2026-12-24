@@ -81,5 +81,4 @@ fn say_what_happened(home: &Path, logs: &[PathBuf]) {
             log.display()
         );
     }
-    eprintln!("--- its traces: mise trace --home {home}");
 }
