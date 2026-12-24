@@ -118,7 +118,7 @@ async function serveGitHub() {
 
 function fetchBrowserTools() {
   const { mcpServers } = JSON.parse(fs.readFileSync(join(repo, 'extensions/browser/mcp.json'), 'utf8'));
-  const [, command, ...args] = mcpServers.browser.args;
+  const [command, ...args] = mcpServers.browser.args.slice(mcpServers.browser.args.indexOf('npx'));
   const env = { ...environment(home), npm_config_cache: join(home, '.meh/extensions/cache/browser/npm') };
   try {
     execFileSync(command, [...args, '--version'], { cwd: home, env, stdio: ['ignore', 'ignore', 'inherit'] });
