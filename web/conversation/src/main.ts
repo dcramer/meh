@@ -17,7 +17,7 @@ import { messageNear } from "./message-view.ts";
 import { onSystemMotion } from "./motion.ts";
 import { openAround } from "./markdown-view.ts";
 import { setComputer } from "./computer.ts";
-import { redrawsWith, setThread, triesAgain } from "./missing.ts";
+import { redrawsWith, setExpired, setThread, triesAgain } from "./missing.ts";
 import type { AppReply, BlockRef, Call, Event, Held, Host, Id, Look, Names, Place, PrCard, ScreenRef, Sending, SubthreadNow, Summary, Tell } from "./proto.ts";
 import { lineWith, pointOut } from "./found.ts";
 import { Scroll } from "./scroll.ts";
@@ -472,6 +472,24 @@ function whenStill(change: () => void) {
 
 let returning: Place | null = null;
 
+function showAll(place: Place | null | undefined) {
+  conversation.show(turns);
+  seen = turns.news;
+  opening = true;
+  drawNow();
+  opening = false;
+  openAt(place);
+}
+
+function drawNext() {
+  if (!setExpired(summary!.has_expired)) return draw();
+  menu.close();
+  if (viewer.open) viewer.close();
+  frames.clear();
+  leaveAll();
+  showAll(scroll.place);
+}
+
 function openAt(place: Place | null | undefined) {
   scroll.toBottom();
   startAtQuestion();
@@ -569,19 +587,16 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     hasLanded = false;
     setTrouble();
     setAway();
-    conversation.show(turns);
-    seen = turns.news;
-    opening = true;
-    drawNow();
-    opening = false;
-    openAt(place);
+    setExpired(next.has_expired);
+    showAll(place);
     tellMotion();
     tellDrawn(began);
   },
-  only({ thread: id, at, block }) {
+  only({ thread: id, hasExpired, at, block }) {
     const began = performance.now();
     thread = id;
     setThread(id);
+    setExpired(hasExpired);
     areHere([]);
     frames.clear();
     leaveAll();
@@ -604,14 +619,14 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     if (!thread || !summary) return;
     add([event], next, true);
     dropWhatLanded();
-    draw();
+    drawNext();
   },
   summary({ summary: next }) {
     if (!summary) return;
     summary = next;
     setAway();
     tick();
-    draw();
+    drawNext();
   },
   sending({ messages }) {
     if (!thread) return;

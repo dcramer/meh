@@ -2,7 +2,7 @@ use crate::shell::{At, Shell};
 use gpui_kit::*;
 use meh_client::{
     answers::Answer,
-    board::{Changed, Problem, TakenBack},
+    board::{Changed, FilledIn, Problem},
 };
 use meh_proto::id::{MessageId, ProjectId, ThreadId};
 
@@ -63,7 +63,7 @@ impl Shell {
 
     fn change_start(&mut self, message: MessageId, window: &mut Window, cx: &mut Context<Self>) {
         let back = self.hub.update(cx, |hub, cx| hub.takes_back(message, cx));
-        let Some(TakenBack {
+        let Some(FilledIn {
             thread,
             project,
             start,

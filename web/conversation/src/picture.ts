@@ -1,6 +1,6 @@
 import { thumbHashToDataURL } from "thumbhash";
 import { el } from "./dom.ts";
-import { address, ask, blobUrl, isCleared, wasCleared } from "./missing.ts";
+import { address, ask, blobUrl, isCleared, wasCleared, wentWithThread } from "./missing.ts";
 import type { Block, MediaIs, Size } from "./proto.ts";
 import { bytes } from "./words.ts";
 
@@ -45,7 +45,7 @@ export function comesFromHere(block: Block) {
 
 export function isPictureCleared(block: Block): boolean {
   const its = apart(block);
-  return !!its && isCleared(its.original);
+  return wentWithThread(block) || (!!its && isCleared(its.original));
 }
 
 const seen = new WeakMap<Element, () => void>();
@@ -73,7 +73,7 @@ function askOnce(its: Apart): Promise<Came> {
 }
 
 export async function findsIfCleared(block: Block): Promise<boolean> {
-  const its = apart(block);
+  const its = wentWithThread(block) ? null : apart(block);
   if (its && !here.has(its.key)) await askOnce(its);
   return isPictureCleared(block);
 }

@@ -685,10 +685,11 @@ impl Shell {
         let Some(listed) = hub.index.threads.get(&thread) else {
             return;
         };
-        let (title, pinned, archived) = (
+        let (title, pinned, archived, has_expired) = (
             listed.summary.title.clone(),
             listed.summary.pinned,
             listed.summary.archived.is_some(),
+            listed.summary.has_expired(),
         );
         let online = sidebar::is_online(&hub.index, listed);
         let worker = hub.device_name(listed.worker);
@@ -753,7 +754,9 @@ impl Shell {
                 shell.archive_or_ask(thread, window, cx);
             })
         };
-        lines.push(away.by_key('a'));
+        if !has_expired {
+            lines.push(away.by_key('a'));
+        }
         let below = meh_link::api::family(&hub.index.threads, thread).len() as u64;
         let is_chat = hub.index.state.is_for_chats(listed.project);
         let (what, branch) = match below {
@@ -769,7 +772,9 @@ impl Shell {
         } else {
             format!(", once {worker} is back online")
         };
-        lines.push(Line::default());
+        if !has_expired {
+            lines.push(Line::default());
+        }
         lines.push(Line {
             danger: true,
             key: Some('d'),

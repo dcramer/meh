@@ -90,6 +90,7 @@ struct ThreadInfo: Codable, Equatable, Sendable {
     let modelName: String
     let pinned: Bool
     let archived: Bool
+    let expired: Bool
     let question: Bool
     let stoppable: Bool
     let marks: Marks?

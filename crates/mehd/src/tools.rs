@@ -835,6 +835,11 @@ async fn name_threads(desk: &Desk, own: ThreadId, arguments: &mut Value) -> prob
             _ => {}
         }
     }
+    for value in &mut names {
+        if let Some(id) = value.as_str().and_then(names::linked) {
+            **value = json!(id);
+        }
+    }
     let is_name = |value: &Value| {
         let text = value.as_str();
         text.is_some_and(|text| text.parse::<ThreadId>().is_err())

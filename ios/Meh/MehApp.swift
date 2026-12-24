@@ -186,9 +186,12 @@ struct Root: View {
         guard gateway.hasView, !placed || trail.place == .nothing else { return }
         placed = true
         let rows = gateway.sections.flatMap(\.rows)
-        let named = shot?.thread.flatMap { wanted in rows.first { $0.title.localizedCaseInsensitiveContains(wanted) } }
+        let named = shot?.thread.flatMap { wanted in
+            rows.first { $0.title.localizedCaseInsensitiveContains(wanted) }?.thread
+                ?? gateway.threads.first { $0.value.title.localizedCaseInsensitiveContains(wanted) }?.key
+        }
         let last = shot == nil ? gateway.last : nil
-        let first = named?.thread ?? (last == nil ? gateway.needsYou.first ?? rows.first?.thread : last?.thread)
+        let first = named ?? (last == nil ? gateway.needsYou.first ?? rows.first?.thread : last?.thread)
         switch shot?.screen {
         case .new: trail.place = .newThread
         case .usage: trail.place = .usage

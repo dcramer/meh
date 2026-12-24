@@ -75,7 +75,14 @@ fun ThreadScreen(gateway: Gateway, choosing: Choosing, thread: String, trail: Tr
                 if (info != null && !info.isNull("usage_says")) {
                     UsageLine(info.str("usage_says"), column) { gateway.showsUsage = info.str("profile") }
                 }
-                key(thread) { ThreadComposer(gateway, thread, column) }
+                if (info?.bool("expired") == true) {
+                    Box(Modifier.padding(horizontal = column.margin, vertical = column.besideGround)) {
+                        PlainButton("Continue in a new thread") {
+                            gateway.keepDrafts()
+                            gateway.ask("continue", "thread" to thread)
+                        }
+                    }
+                } else key(thread) { ThreadComposer(gateway, thread, column) }
             }
         }
     }

@@ -402,6 +402,7 @@ pub struct Conversation<V> {
     subthreads: Option<(ThreadId, BTreeMap<ThreadId, subthreads::Now>)>,
     held: Option<(ThreadId, Option<Held>)>,
     only: Option<(BlockRef, Block)>,
+    has_expired: bool,
     cant_show: Option<String>,
     answering: Option<Answering>,
     opening: Option<Opening>,
@@ -496,6 +497,7 @@ impl<V: View> Conversation<V> {
             subthreads: None,
             held: None,
             only: None,
+            has_expired: false,
             cant_show: None,
             answering: None,
             opening: None,
@@ -580,6 +582,13 @@ impl<V: View> Conversation<V> {
             self.tell(&Tells::Names { names });
         }
         self.names_the_computer(board);
+        let listed = self.thread().and_then(|id| board.index.threads.get(&id));
+        let has_expired = listed.is_some_and(|listed| listed.summary.has_expired());
+        if std::mem::replace(&mut self.has_expired, has_expired) != has_expired
+            && self.shows_only_one()
+        {
+            self.load();
+        }
     }
 
     fn begin(&self) {
@@ -941,6 +950,10 @@ impl<V: View> Conversation<V> {
         self.only.as_ref().map(|(_, block)| block)
     }
 
+    pub fn went_with_its_thread(&self) -> bool {
+        self.has_expired && !self.only().is_some_and(blocks::is_pasted)
+    }
+
     pub fn cant_show(&self) -> Option<&str> {
         self.cant_show.as_deref()
     }
@@ -1031,7 +1044,13 @@ impl<V: View> Conversation<V> {
         };
         if let (Some((at, block)), Some(thread)) = (&self.only, self.thread()) {
             let at = *at;
-            self.tell(&Tells::Only { thread, at, block });
+            let has_expired = self.has_expired;
+            self.tell(&Tells::Only {
+                thread,
+                has_expired,
+                at,
+                block,
+            });
             self.drawing = step(DRAW);
             return;
         }
@@ -1268,9 +1287,13 @@ impl<V: View> Conversation<V> {
     fn on_page(&self) -> Option<OnPage> {
         let starts = |listed: &Listed| listed.status.does == Does::Starting;
         let is_about_to_start = self.listed.as_ref().is_some_and(starts);
+        let expired = |listed: &Listed| listed.summary.has_expired();
+        let listed_expired = self.listed.as_ref().is_some_and(expired);
         self.read(|copy| {
             let (away, cut_off) = (self.away_since_ms, self.cut_off.as_ref());
-            OnPage::new(&copy.summary, away, cut_off, is_about_to_start)
+            let mut now = OnPage::new(&copy.summary, away, cut_off, is_about_to_start);
+            now.has_expired |= listed_expired;
+            now
         })
     }
 

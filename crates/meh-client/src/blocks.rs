@@ -5,7 +5,7 @@ use crate::{
 use base64::{Engine as _, prelude::BASE64_STANDARD_NO_PAD};
 use meh_proto::{
     cards::Kind,
-    content::{Block, Data, Looks},
+    content::{Block, Data, Looks, PASTED},
     id::ThreadId,
 };
 
@@ -42,6 +42,15 @@ pub fn copied(block: &Block) -> Whole {
         Block::ResourceLink { uri, .. } => Data::Text(uri.clone()),
     };
     Whole { data, mark: None }
+}
+
+pub fn is_pasted(block: &Block) -> bool {
+    match block {
+        Block::Resource { uri, data, .. } => {
+            data.is_words() && uri.strip_prefix("file:///") == Some(PASTED)
+        }
+        _ => false,
+    }
 }
 
 pub fn saved(block: &Block) -> Option<Whole> {

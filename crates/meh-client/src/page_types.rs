@@ -585,6 +585,7 @@ fn tells() -> String {
         },
         Tells::Only {
             thread,
+            has_expired: false,
             at: BlockRef { seq, index: 0 },
             block: &content[0],
         },

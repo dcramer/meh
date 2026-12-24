@@ -30,6 +30,8 @@ fn generate(now_ms: u64) -> u128 {
     (now_ms as u128 & 0xFFFF_FFFF_FFFF) << 80 | rand::random::<u128>() >> 48
 }
 
+pub const THREAD_LINK: &str = "meh://thread/";
+
 macro_rules! ids {
     ($($(#[$doc:meta])* $name:ident),+ $(,)?) => {$(
         $(#[$doc])*

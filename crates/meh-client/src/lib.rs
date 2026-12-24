@@ -95,7 +95,7 @@ use meh_link::{
 };
 use meh_proto::{
     extension::ExtensionId,
-    id::{ProjectId, ThreadId},
+    id::{ProjectId, THREAD_LINK, ThreadId},
     ui::EXTENSION_PAGE,
 };
 use std::{
@@ -183,11 +183,11 @@ pub fn project_name(index: &Index, project: ProjectId) -> String {
 }
 
 pub fn link_to(thread: ThreadId) -> String {
-    format!("meh://thread/{thread}")
+    format!("{THREAD_LINK}{thread}")
 }
 
 pub fn read_link(link: &str) -> Option<ThreadId> {
-    read_after("meh://thread/", link)
+    read_after(THREAD_LINK, link)
 }
 
 pub fn read_extension_page(link: &str) -> Option<ExtensionId> {

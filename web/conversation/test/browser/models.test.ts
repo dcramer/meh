@@ -70,7 +70,7 @@ test("a model that was cleared says so once it's pressed", async () => {
   const { tab } = await host.open("models", { before: NOTES, height: 1200 });
   await tab.run(`${atRest} window.brings = ({ file }) => meh.hear({ tell: "media", file, comes: { is: "cleared" } }); ${PRESS}`);
   await tab.until("return document.querySelector('.gone')");
-  assert.equal(await tab.run("return document.querySelector('.gone').textContent"), "pawn.glb cleared");
+  assert.equal(await tab.run("return document.querySelector('.gone').textContent"), "pawn.glb expired");
 });
 
 test("the still is what the viewer shows first", async () => {

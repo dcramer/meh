@@ -41,7 +41,7 @@ use meh_client::{
     answers::Answer,
     asks::how_to_resume,
     blocks::{self, Clip},
-    board::{Board, Changed, Happened, Notice, Problem, Stores},
+    board::{Board, Changed, FilledIn, Happened, Notice, Problem, Stores},
     compose,
     conversation::{Around, Came, Conversation, Own, View, Waiting, Wants},
     copies::Copies,
@@ -1620,6 +1620,11 @@ impl Actor {
                 self.starting.go_to(&self.board.index, project);
                 self.dirty = true;
             }
+            Ask::Continue { thread } => {
+                if let Some(its) = self.board.continues(thread) {
+                    self.fills_in(its);
+                }
+            }
             Ask::Pick { pick } => {
                 self.starting.pick(&self.board.index, pick);
                 self.dirty = true;
@@ -2274,13 +2279,17 @@ impl Actor {
     }
 
     fn takes_back(&mut self, message: MessageId) {
-        let Some(back) = self.board.takes_back(message) else {
-            return;
-        };
-        self.starting.again(back.project, back.start);
-        self.tell(writing::back(&Of::New, &back.text));
+        if let Some(back) = self.board.takes_back(message) {
+            self.fills_in(back);
+        }
+    }
+
+    fn fills_in(&mut self, its: FilledIn) {
+        self.starting.again(its.project, its.start);
+        self.dirty = true;
+        self.tell(writing::back(&Of::New, &its.text));
         self.tell(writing::attached(&self.board, &Of::New));
-        self.start_over(back.project);
+        self.start_over(its.project);
     }
 
     fn can_write_to(&self, thread: ThreadId) -> Result<(), String> {

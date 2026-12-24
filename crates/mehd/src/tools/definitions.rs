@@ -113,7 +113,7 @@ impl Tool {
 
 const THREAD: Argument = text(
     "thread",
-    "Its name, the start of its ID, or its pull request, such as #482",
+    "Its name, its link, the start of its ID, or its pull request, such as #482",
 )
 .required();
 

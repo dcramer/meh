@@ -41,8 +41,12 @@ sealed interface Place {
                 rows.find { it.str("thread") == wanted || it.str("title").contains(wanted, ignoreCase = true) }
             }
             val last = gateway.last
-            if (match == null && last != null) return if (last.isNull("thread")) New else Thread(last.str("thread"))
-            val first = match?.str("thread") ?: gateway.needsYou.firstOrNull() ?: rows.firstOrNull()?.str("thread")
+            val anywhere = title?.takeIf { match == null }?.let { wanted ->
+                val threads = gateway.state.obj("threads")
+                threads?.keys()?.asSequence()?.find { threads.obj(it)?.str("title").orEmpty().contains(wanted, ignoreCase = true) }
+            }
+            if (match == null && anywhere == null && last != null) return if (last.isNull("thread")) New else Thread(last.str("thread"))
+            val first = match?.str("thread") ?: anywhere ?: gateway.needsYou.firstOrNull() ?: rows.firstOrNull()?.str("thread")
             return first?.let(::Thread) ?: Empty
         }
     }

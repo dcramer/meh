@@ -1,7 +1,7 @@
 import { type IconName, el, icon, iconButton } from "../dom.ts";
 import { copyButton, type Send } from "../markdown-view.ts";
 import { target } from "../markdown.ts";
-import { blobUrl, drawCleared, isCleared } from "../missing.ts";
+import { blobUrl, drawCleared, isCleared, wentWithThread } from "../missing.ts";
 import type { Block, BlockRef, Data } from "../proto.ts";
 import { app } from "./app.ts";
 import { chart } from "./chart.ts";
@@ -47,8 +47,8 @@ export function drawCard(block: Block, ref: BlockRef, by: Node[], context: CardC
   const about = el("span", { class: "about" }, el("span", { class: "name" }, name), by.length > 0 && el("span", { class: "by" }, ...by));
   const opens: Opens | null = openItself ? (context.hasPanel ? { icon: "opens", act: openItself } : null) : canOpen(block, context) ? openingOf(block, ref, context) : null;
   const isLink = block.type === "resource_link";
-  if (isLink && opens) return cardThatOpens(opens, about);
   if (isGone(block)) return clearedCard(block);
+  if (isLink && opens) return cardThatOpens(opens, about);
   const { has, draws } = COMPONENTS[kindOf(block)];
   const [hasLine, hasMore] = [has?.(block) === "line", has?.(block) === "more"];
   const more = hasMore ? el("button", { class: "link", hidden: true, onclick: () => context.keep(card, () => frames.unfold(ref)) }) : undefined;
@@ -99,7 +99,9 @@ function appCard(block: App, ref: BlockRef, context: CardContext): HTMLElement {
 export function drawWhole(block: Block, ref: BlockRef, { send, frames }: Draws): HTMLElement {
   const name = nameOf(block);
   const { draws, whole } = COMPONENTS[kindOf(block)];
-  const cleared = () => all.replaceChildren(el("div", { class: "still" }, clearedCard(block)));
+  const inPlace = () => el("div", { class: "still" }, clearedCard(block));
+  if (wentWithThread(block)) return el("div", { class: "whole", label: name }, inPlace());
+  const cleared = () => all.replaceChildren(inPlace());
   const its: Its = { ref, name, isWhole: true, most: WHOLE, send, frames, cleared };
   if (whole) return whole(block, its);
   const all = el(
@@ -118,7 +120,7 @@ function filesOf(block: Block): Data[] {
 }
 
 function isGone(block: Block): boolean {
-  return filesOf(block).some((data) => "blob" in data && isCleared(blobUrl(data)));
+  return wentWithThread(block) || filesOf(block).some((data) => "blob" in data && isCleared(blobUrl(data)));
 }
 
 const clearedCard = (block: Block) => drawCleared(nameOf(block), kindOf(block) === "picture" ? "noPicture" : "noFile");

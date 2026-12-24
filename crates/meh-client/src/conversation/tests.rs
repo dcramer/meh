@@ -915,6 +915,37 @@ async fn one_block_shows_from_what_is_known_or_once_it_comes_or_says_why_not() {
 }
 
 #[tokio::test]
+async fn an_attachment_thats_open_goes_when_its_thread_expires_unless_it_was_pasted() {
+    for (uri, stays) in [("file:///pasted.txt", true), ("file:///report.csv", false)] {
+        let mut threads = Threads::new();
+        let thread = threads.thread("a", |_| {});
+        let mut bench = bench(threads);
+        let mock = Mock::new(Scenario::Typical, Pacing::Instant);
+        let link = mock.link(Handle::current());
+        let block =
+            json!({"type": "resource", "uri": uri, "mime": "text/plain", "data": {"text": "a"}});
+        let shown = event(
+            4,
+            json!({"kind": "user_message", "id": MessageId::made_at(1), "content": [block]}),
+        );
+        let at = BlockRef { seq: 4, index: 0 };
+        bench.page.open_only(&link, thread, at, Some(shown));
+        bench.ready();
+        bench.is_in(around());
+        assert!(!bench.page.went_with_its_thread());
+        bench.told_all();
+
+        bench.lists(thread, |summary| summary.expired_at_ms = Some(1));
+        bench.is_in(around());
+        bench.is_in(around());
+        let told = bench.told("only");
+        assert_eq!(told.len(), 1, "once");
+        assert_eq!(told[0]["hasExpired"], true);
+        assert_eq!(bench.page.went_with_its_thread(), !stays, "{uri}");
+    }
+}
+
+#[tokio::test]
 async fn a_stop_sends_whats_waiting_only_in_the_thread_whose_messages_wait() {
     let mut threads = Threads::new();
     let [here, elsewhere] = ["a", "b"].map(|title| threads.thread(title, |_| {}));

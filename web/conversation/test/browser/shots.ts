@@ -171,6 +171,7 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "gallery", scene: "gallery", height: 1700 },
   { name: "cleared", scene: "cleared", height: 1500 },
   { name: "cleared-open", scene: "cleared", height: 2600, do: openAll },
+  { name: "expired", scene: "expired", height: 1100 },
   { name: "cleared-partly", scene: "partlyCleared", height: 640 },
   { name: "offline", scene: "offline", height: 900, do: OFF },
   { name: "offline-open", scene: "offline", height: 1000, do: `${OFF} window.steps = {}; ${openAll}` },

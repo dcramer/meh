@@ -118,6 +118,9 @@ pub enum Ask {
     Compose {
         project: ProjectId,
     },
+    Continue {
+        thread: ThreadId,
+    },
     Pick {
         pick: Pick,
     },
@@ -377,6 +380,7 @@ impl Ask {
             | Self::SaveFile { .. }
             | Self::SaveThing(_)
             | Self::Compose { .. }
+            | Self::Continue { .. }
             | Self::FindChoices { .. }
             | Self::Jump { .. }
             | Self::Skills { .. }

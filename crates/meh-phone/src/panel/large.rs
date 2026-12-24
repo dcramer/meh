@@ -68,7 +68,7 @@ impl<V: View> Large<V> {
             "heard": "thing",
             "thread": self.its.thread,
             "thing": self.its.thing,
-            "saves": self.page.only().is_some_and(saves),
+            "saves": !self.page.went_with_its_thread() && self.page.only().is_some_and(saves),
             "trouble": trouble,
             "is_loading": is_slow,
         });

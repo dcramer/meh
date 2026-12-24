@@ -37,6 +37,7 @@ private struct ThreadChoices: View, Equatable {
         let model: Model?
         let modelName: String
         let archived: Bool
+        let expired: Bool
         let asksToArchive: Bool
 
         init(_ info: ThreadInfo, hasOnlyPull: Bool, model: ChoiceList?, canOpenProfile: Bool) {
@@ -53,6 +54,7 @@ private struct ThreadChoices: View, Equatable {
             self.model = model.map { Model(name: $0.name, says: $0.says) }
             modelName = info.modelName
             archived = info.archived
+            expired = info.expired
             asksToArchive = info.asksToArchive != nil
         }
     }
@@ -118,7 +120,14 @@ private struct ThreadChoices: View, Equatable {
             .disabled(true)
             .named("Model")
         }
-        Divider()
+        if !shows.expired {
+            Divider()
+            putAway
+        }
+    }
+
+    @ViewBuilder
+    private var putAway: some View {
         if shows.archived {
             Button("Restore") { acts.restore(thread) }
                 .named("Restore")

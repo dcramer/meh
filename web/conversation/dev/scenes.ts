@@ -138,6 +138,7 @@ export const idle: Summary = {
   away_since_ms: null, cut_off: null,
   is_about_to_start: false,
   asks_nothing: false,
+  has_expired: false,
   background: [], waits: [], wake_ups: [],
 };
 
@@ -159,6 +160,8 @@ export function summaryAfter(before: Summary, event: Event): Summary {
       return { ...now, waits: before.waits.filter(({ id }) => id !== event.id) };
     case "wake_ups":
       return { ...now, wake_ups: event.wake_ups };
+    case "expired":
+      return { ...now, has_expired: true };
     default:
       return now;
   }
@@ -915,6 +918,26 @@ export function scenes(now: number): Record<string, Scene> {
       [4, { kind: "shown", by: "show", content: [shot(0)] }],
       [4, { kind: "agent_message", id: "m6", content: text("It does.") }],
       [4, { kind: "turn_finished", outcome: "finished", usage }],
+    ] as Line[], now),
+
+    expired: scene("Compare the exports", [
+      [60 * DAY, { kind: "user_message", id: "m1", device: DESK, content: [
+        ...text("Make the list look like this. The numbers are in the report."),
+        shot(1),
+        { type: "resource", uri: "file:///pasted.txt", mime: "text/plain", data: { text: "week,exports\n48,1204\n49,1377\n" } },
+        { type: "resource", uri: "file:///report.pdf", mime: "application/pdf", data: { blob: { id: "plain-report", bytes: 2_400_000 } } },
+        { type: "resource", uri: "file:///rows.csv", mime: "text/csv", data: { text: "week,exports\n48,1204\n" } },
+        file("recording.mov", 310_000_000),
+      ] }],
+      [60 * DAY, { kind: "turn_started" }],
+      [60 * DAY, cleared("s1", "npm run check")],
+      [60 * DAY, { kind: "shown", by: "show", content: [chart("Exports by week", { type: "bar", labels: ["48", "49"], series: [{ name: "Exports", values: [1204, 1377] }] })] }],
+      [60 * DAY, { kind: "shown", by: "show", content: [{ type: "resource_link", uri: "https://example.com/exports", name: "Exports" }] }],
+      [60 * DAY, { kind: "shown", by: "preview", content: [shot(2), shot(3)] }],
+      [60 * DAY, { kind: "agent_message", id: "m2", content: text("The list has the new layout, and exports went up by 14% in a week.") }],
+      [60 * DAY, { kind: "turn_finished", outcome: "finished", usage }],
+      [59 * DAY, { kind: "archived", why: "merged" }],
+      [29 * DAY, { kind: "expired" }],
     ] as Line[], now),
 
     partlyCleared: scene("Some went, some stay", [

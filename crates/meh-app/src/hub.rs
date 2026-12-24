@@ -7,7 +7,7 @@ use meh_client::acts::{Act, Doing};
 use meh_client::{
     answers::Answer,
     asks::{self, About, Ask},
-    board::{Board, Happened, Notice, Problem, Stores, TakenBack},
+    board::{Board, FilledIn, Happened, Notice, Problem, Stores},
     changes::Change,
     copies::Copies,
     crowd::Crowd,
@@ -703,9 +703,14 @@ impl Hub {
         self.board.finish_keeping();
     }
 
-    pub fn takes_back(&mut self, message: MessageId, cx: &mut Context<Self>) -> Option<TakenBack> {
+    pub fn takes_back(&mut self, message: MessageId, cx: &mut Context<Self>) -> Option<FilledIn> {
         cx.notify();
         self.board.takes_back(message)
+    }
+
+    pub fn continues(&mut self, thread: ThreadId, cx: &mut Context<Self>) -> Option<FilledIn> {
+        cx.notify();
+        self.board.continues(thread)
     }
 
     fn follow_settings(&mut self, cx: &mut Context<Self>) {

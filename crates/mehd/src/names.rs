@@ -1,6 +1,9 @@
 use crate::problem::Problem;
 use meh_link::api::Listed;
-use meh_proto::{id::ThreadId, thread::Summary};
+use meh_proto::{
+    id::{THREAD_LINK, ThreadId},
+    thread::Summary,
+};
 
 const LIST: &str = "thread_list";
 const SHORT: usize = 10;
@@ -13,6 +16,11 @@ pub struct Named {
     pub project: String,
     pub computer: String,
     pub listed: Listed,
+}
+
+pub fn linked(wanted: &str) -> Option<ThreadId> {
+    let id = wanted.trim().strip_prefix(THREAD_LINK)?;
+    id.trim_end_matches('/').to_uppercase().parse().ok()
 }
 
 pub fn without_prefix(branch: &str) -> &str {
@@ -199,6 +207,14 @@ pub mod tests {
         }
         assert_eq!(name(&all, &all[0]), "fix-login");
         assert_eq!(name(&all, &all[2]), id(2)[..10]);
+    }
+
+    #[test]
+    fn a_threads_link_is_its_id() {
+        let thread = ThreadId::made_at(1);
+        assert_eq!(linked(&format!("meh://thread/{thread}")), Some(thread));
+        assert_eq!(linked("meh://thread/fix-login"), None);
+        assert_eq!(linked(&thread.to_string()), None);
     }
 
     #[test]

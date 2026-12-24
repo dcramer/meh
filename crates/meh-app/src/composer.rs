@@ -18,6 +18,7 @@ use gpui_kit::{
 use meh_client::{
     agents::turning_on,
     attached,
+    board::FilledIn,
     column::Column,
     compose::{self, Start},
     drafts::{Attached, Of, Origin, Written},
@@ -873,6 +874,9 @@ impl Shell {
     }
 
     pub fn render_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(thread) = self.expired(cx) {
+            return self.render_goes_on(thread, cx);
+        }
         let look = look(cx);
         self.update_placeholder(window, cx);
         let running = self.running(cx);
@@ -1104,6 +1108,48 @@ impl Shell {
             })
             .child(box_.flex_none())
             .into_any_element()
+    }
+
+    pub fn expired(&self, cx: &App) -> Option<ThreadId> {
+        let At::Thread(thread) = self.at else {
+            return None;
+        };
+        let listed = self.hub.read(cx).index.threads.get(&thread)?;
+        listed.summary.has_expired().then_some(thread)
+    }
+
+    fn render_goes_on(&self, thread: ThreadId, cx: &mut Context<Self>) -> AnyElement {
+        let column = self.column();
+        let goes_on = cx.listener(move |shell, _, window, cx| {
+            shell.goes_on_after(thread, window, cx);
+        });
+        div()
+            .flex()
+            .justify_center()
+            .px(px(column.beside_ground()))
+            .pb(px(column.beside_ground()))
+            .child(
+                div()
+                    .flex()
+                    .w_full()
+                    .max_w(px(column.widest_ground()))
+                    .px(px(column.bleed))
+                    .child(
+                        ui::button("continue", "Continue in a new thread", Weight::Plain, cx)
+                            .on_click(goes_on),
+                    )
+                    .child(self.holes.record()),
+            )
+            .into_any_element()
+    }
+
+    fn goes_on_after(&mut self, thread: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
+        let filled = self.hub.update(cx, |hub, cx| hub.continues(thread, cx));
+        let Some(FilledIn { project, start, .. }) = filled else {
+            return;
+        };
+        self.go(At::New(Some(project)), window, cx);
+        self.start_with(|its| *its = start, window, cx);
     }
 
     pub fn render_tip(&self) -> Div {

@@ -254,6 +254,7 @@ pub fn build(
                     "model_name": crate::models::says(index, summary.profile, &summary.choice),
                     "pinned": summary.pinned,
                     "archived": summary.archived.is_some(),
+                    "expired": summary.has_expired(),
                     "question": summary.question.is_some(),
                     "stoppable": listed.status.can_stop,
                     "marks": sidebar::Marks::of(listed).map(marks),

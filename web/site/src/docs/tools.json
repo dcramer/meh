@@ -186,7 +186,7 @@
           "name": "thread",
           "kind": "string",
           "required": true,
-          "about": "Its name, the start of its ID, or its pull request, such as #482"
+          "about": "Its name, its link, the start of its ID, or its pull request, such as #482"
         },
         {
           "name": "message",
@@ -234,7 +234,7 @@
           "name": "thread",
           "kind": "string",
           "required": true,
-          "about": "Its name, the start of its ID, or its pull request, such as #482"
+          "about": "Its name, its link, the start of its ID, or its pull request, such as #482"
         },
         {
           "name": "limit",
@@ -292,7 +292,7 @@
           "name": "thread",
           "kind": "string",
           "required": true,
-          "about": "Its name, the start of its ID, or its pull request, such as #482"
+          "about": "Its name, its link, the start of its ID, or its pull request, such as #482"
         }
       ]
     },
@@ -304,7 +304,7 @@
           "name": "thread",
           "kind": "string",
           "required": true,
-          "about": "Its name, the start of its ID, or its pull request, such as #482"
+          "about": "Its name, its link, the start of its ID, or its pull request, such as #482"
         },
         {
           "name": "question",

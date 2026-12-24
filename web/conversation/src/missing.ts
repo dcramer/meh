@@ -1,10 +1,15 @@
 import { whyNot } from "./computer.ts";
 import { type IconName, el, icon } from "./dom.ts";
-import type { Data, Id } from "./proto.ts";
+import { isWords } from "./cards/kinds.ts";
+import { target } from "./markdown.ts";
+import type { Block, Data, Id } from "./proto.ts";
+
+const PASTED = "file:///pasted.txt";
 
 const cleared = new Set<string>();
 const waiting = new Map<HTMLElement, () => void>();
 let thread: Id | null = null;
+let hasExpired = false;
 let resize = (change: () => void) => change();
 
 export const blobUrl = ({ blob }: Extract<Data, { blob: unknown }>, mark?: string) => `/blob/${thread}/${encodeURIComponent(blob.id)}${mark ? `/${mark}` : ""}`;
@@ -12,6 +17,32 @@ export const blobUrl = ({ blob }: Extract<Data, { blob: unknown }>, mark?: strin
 export function setThread(next: Id) {
   thread = next;
   waiting.clear();
+}
+
+export function setExpired(next: boolean): boolean {
+  const isNews = next !== hasExpired;
+  hasExpired = next;
+  return isNews;
+}
+
+export function wentWithThread(block: Block): boolean {
+  if (!hasExpired) return false;
+  switch (block.type) {
+    case "text":
+    case "structured":
+      return false;
+    case "resource":
+      return block.uri !== PASTED || !isWords(block.data);
+    case "resource_link":
+      return !leadsToTheWeb(block.uri);
+    default:
+      return true;
+  }
+}
+
+function leadsToTheWeb(address: string): boolean {
+  const to = target(address);
+  return to !== null && "url" in to;
 }
 
 export function redrawsWith(how: typeof resize) {
@@ -45,7 +76,7 @@ export function ask(from: string): Promise<{ status: number; body: Blob | null }
 }
 
 export function drawCleared(what: string, kind: Extract<IconName, "noPicture" | "noFile">): HTMLElement {
-  return el("p", { class: "gone" }, icon(kind), el("span", {}, `${what} cleared`));
+  return el("p", { class: "gone" }, icon(kind), el("span", {}, `${what} expired`));
 }
 
 export const whenBack = (node: HTMLElement, again: () => void) => void waiting.set(node, again);

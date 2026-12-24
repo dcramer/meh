@@ -3,6 +3,7 @@ mod bullets;
 pub use bullets::{Edit, ListMarker, MarkerKind, after_newline, list_markers, newline};
 
 use crate::{
+    link_to,
     outbox::{To, Unsent},
     provider_keys,
     words::sentence,
@@ -25,6 +26,10 @@ use meh_proto::{
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const NEW: &str = "new";
+
+pub fn continues(thread: ThreadId, title: &str) -> String {
+    format!("Continue “{title}”: {}", link_to(thread))
+}
 
 pub fn above(words: &str, typed: &str) -> String {
     match (words.trim().is_empty(), typed.trim().is_empty()) {
@@ -92,6 +97,20 @@ impl Start {
             profile,
             ..Self::default()
         }
+    }
+
+    pub fn after(index: &Index, thread: ThreadId) -> Option<(ProjectId, Self)> {
+        let listed = index.threads.get(&thread)?;
+        let its = Self {
+            on: Some(Where::Computer { id: listed.worker }),
+            profile: Some(listed.summary.profile),
+            model: Some(listed.summary.choice.clone()),
+            picked: Picked {
+                on: true,
+                profile: true,
+            },
+        };
+        Some((listed.project, its.for_project(index, listed.project, None)))
     }
 
     pub fn again(unsent: &Unsent) -> Option<Self> {
@@ -778,6 +797,34 @@ mod tests {
         let its = bench.index.state.devices.get_mut(&studio).unwrap();
         its.no_threads = true;
         assert_eq!(offered(&bench), [], "only atlas takes threads");
+    }
+
+    #[test]
+    fn a_thread_that_continues_another_starts_as_that_one_was() {
+        let mut bench = Bench::new();
+        let project = bench.project;
+        let claude = add_profile(&mut bench, 1, "Claude");
+        let mut info = WorkerInfo {
+            online: true,
+            ..WorkerInfo::default()
+        };
+        info.projects.has.insert(project);
+        info.agents.profiles.insert(claude);
+        info.agents.installed = vec![Harness::ClaudeCode.name().into()];
+        add_computer(&mut bench, "lab", info.clone());
+        bench.worker = add_computer(&mut bench, "atlas", info);
+        let worker = bench.worker;
+        let thread = bench.thread("Fix the race", |summary| {
+            summary.profile = claude;
+            summary.archived = Some(meh_proto::event::Archived::Merged);
+            summary.expired_at_ms = Some(1);
+        });
+        let (its, start) = Start::after(&bench.index, thread).unwrap();
+        assert_eq!(its, project);
+        let summary = &bench.index.threads[&thread].summary;
+        assert_eq!(start.profile, Some(summary.profile));
+        assert_eq!(start.model.as_ref(), Some(&summary.choice));
+        assert_eq!(start.on, Some(Where::Computer { id: worker }));
     }
 
     #[test]

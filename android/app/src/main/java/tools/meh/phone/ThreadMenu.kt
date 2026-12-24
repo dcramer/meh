@@ -90,8 +90,9 @@ fun ThreadMenu(
         } else if (modelName.isNotEmpty()) {
             MenuChoice("Model", modelName, enabled = false) {}
         }
-        Spacer(Modifier.fillMaxWidth().height(1.dp).background(LocalLook.current.line))
-        if (info.bool("archived")) {
+        val hasExpired = info.bool("expired")
+        if (!hasExpired) Spacer(Modifier.fillMaxWidth().height(1.dp).background(LocalLook.current.line))
+        if (hasExpired) Unit else if (info.bool("archived")) {
             MenuChoice("Restore") {
                 dismiss()
                 gateway.act(thread, "restore")

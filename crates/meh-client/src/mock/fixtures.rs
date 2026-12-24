@@ -30,8 +30,8 @@ use meh_link::{
 use meh_proto::{
     content::{Block, Data, Looks, Size as ImageSize},
     event::{
-        Checks, Event, EventKind, FileChange, ModelChoice, PlanItem, PlanStatus, PrState, PrStatus,
-        PullRequest, Sender, Step, StepKind, StepStatus, SubthreadEnd, TurnEnd, Usage,
+        Archived, Checks, Event, EventKind, FileChange, ModelChoice, PlanItem, PlanStatus, PrState,
+        PrStatus, PullRequest, Sender, Step, StepKind, StepStatus, SubthreadEnd, TurnEnd, Usage,
     },
     id::{BlobId, ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
     pr::{PrCard, PrId, Size as PrSize},
@@ -582,6 +582,56 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
     );
     index.threads.insert(work_thread, work_log.listed());
     threads.insert(work_thread, work_log);
+
+    let old = now.saturating_sub(60 * DAY);
+    let old_thread = ThreadId::made_at(old);
+    let mut old_log = start_log(
+        studio_id,
+        api_id,
+        "Compare the invoice exports",
+        primary_profile,
+        primary_choice.clone(),
+        None,
+        old,
+    );
+    let attached = |uri: &str, mime: &str| Block::Resource {
+        uri: uri.into(),
+        mime: mime.into(),
+        data: Data::Blob {
+            id: BlobId::made_at(old),
+            bytes: 2_400_000,
+            text: false,
+        },
+        card: None,
+        looks: Looks::default(),
+    };
+    let kinds = [
+        EventKind::UserMessage {
+            id: MessageId::made_at(old),
+            content: vec![
+                Block::text("Which export is slower? The numbers are in the report."),
+                attached("file:///report.pdf", "application/pdf"),
+            ],
+            device: Some(app_id),
+            queued: false,
+            from: None,
+        },
+        EventKind::TurnStarted,
+        EventKind::AgentMessage {
+            id: MessageId::made_at(old + MINUTE),
+            content: vec![Block::text(
+                "The monthly export is slower: 12 seconds, against 3 for the weekly one. It reads every line item one at a time.",
+            )],
+        },
+        EventKind::turn_finished(TurnEnd::Finished, Usage::default()),
+        EventKind::archived(Archived::ByHand),
+        EventKind::Expired,
+    ];
+    for (kind, days) in kinds.into_iter().zip([60, 60, 60, 60, 59, 29]) {
+        old_log.push(now.saturating_sub(days * DAY), kind);
+    }
+    index.threads.insert(old_thread, old_log.listed());
+    threads.insert(old_thread, old_log);
 
     let pr_thread = ThreadId::made_at(now.saturating_sub(3 * HOUR));
     let chart_blob = BlobId::made_at(now.saturating_sub(2 * HOUR));

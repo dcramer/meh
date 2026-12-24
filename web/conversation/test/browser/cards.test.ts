@@ -99,7 +99,7 @@ test("a card is cleared once its file is, and not if only its preview or origina
   const { tab } = await host.open("board", { height: 1200, edit: without("drawn") });
   await tab.run(`${atRest} ${press(0)}`);
   await tab.until("return document.querySelector('.gone')");
-  assert.equal(await tab.run("return document.querySelector('.gone').textContent"), "sensor-hub.kicad_pcb cleared");
+  assert.equal(await tab.run("return document.querySelector('.gone').textContent"), "sensor-hub.kicad_pcb expired");
 });
 
 test("only what has a file can be saved", async () => {

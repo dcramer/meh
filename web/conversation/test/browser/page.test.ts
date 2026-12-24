@@ -601,7 +601,7 @@ test("an app gets a big input and result that are kept apart, and makes way once
   const { tab: later } = await host.open("finished", givenApart("cleared-given"));
   await later.until("return document.querySelector('.gone')");
   assert.equal(await later.run("return document.querySelectorAll('iframe').length"), 0);
-  assert.match(await later.run<string>("return document.querySelector('.gone').textContent"), / cleared$/);
+  assert.match(await later.run<string>("return document.querySelector('.gone').textContent"), / expired$/);
 });
 
 test("an app hears of another theme only once it's ready", async () => {
@@ -630,7 +630,7 @@ test("one block on its own fills the page, and an app knows it", async () => {
   const seq = seqOf(scene, (event) => event.kind === "step");
   const step = scene.events.find((event) => event.seq === seq) as unknown as { result: { type: string }[] };
   assert.equal(step.result[0]!.type, "app");
-  await tab.run(`meh.hear({ tell: "only", thread: ${JSON.stringify(scene.thread)}, at: { seq: ${seq}, index: 0 }, block: ${JSON.stringify(step.result[0])} })`);
+  await tab.run(`meh.hear({ tell: "only", thread: ${JSON.stringify(scene.thread)}, hasExpired: false, at: { seq: ${seq}, index: 0 }, block: ${JSON.stringify(step.result[0])} })`);
   const [width, height, inside] = await tab.until<number[]>(
     "const f = document.querySelector('.whole iframe'); return f && [f.clientWidth, f.clientHeight, innerWidth, innerHeight]",
   );

@@ -149,8 +149,8 @@ export function output(step: Step): string {
 export function missing(step: Step): string | null {
   const { is_gone: isGone, is_cut: isCut } = step.brief ?? {};
   const printed = step.result?.some((block) => block.type === "text" || block.type === "structured");
-  if (isGone && isCut) return printed ? "The rest and its output were cleared" : "The rest was cleared";
-  if (isGone) return "Output cleared";
+  if (isGone && isCut) return printed ? "The rest and its output expired" : "The rest expired";
+  if (isGone) return "Output expired";
   const isOver = step.action === "run" && step.status !== "running";
   return isOver && !withoutColours(output(step)).trim() && !step.result?.some((block) => block.type !== "text") ? "No output" : null;
 }

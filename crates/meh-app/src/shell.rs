@@ -976,6 +976,7 @@ impl Shell {
         }
         match self.at {
             _ if self.focus_extension_dialog(window, cx) => {}
+            At::Thread(_) if self.expired(cx).is_some() => self.focus.focus(window, cx),
             At::Thread(_) | At::New(_) if self.setup.is_none() && !self.shows_trouble => {
                 self.composer.focus(window, cx)
             }

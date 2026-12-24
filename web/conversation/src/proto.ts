@@ -332,6 +332,7 @@ export type Summary = {
   cut_off: OutOfReach | null;
   is_about_to_start: boolean;
   asks_nothing: boolean;
+  has_expired: boolean;
   background: Array<BackgroundTask>;
   waits: Array<Wait>;
   wake_ups: Array<WakeUp>;
@@ -340,7 +341,7 @@ export type Summary = {
 export type Tell =
   | { "tell": "start", token: string, host: Host, look: Look, pace: number, names: Names }
   | { "tell": "load", thread: Id, summary: Summary, events: Array<Event>, place: Place | null, sending: Array<Sending>, picturesHere: Array<string> }
-  | { "tell": "only", thread: Id, at: BlockRef, block: Block }
+  | { "tell": "only", thread: Id, hasExpired: boolean, at: BlockRef, block: Block }
   | { "tell": "append", event: Event, summary: Summary }
   | { "tell": "older", events: Array<Event> }
   | { "tell": "turn", seq: number, events: Array<Event> | null }

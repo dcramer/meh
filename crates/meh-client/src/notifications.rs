@@ -203,7 +203,9 @@ fn line(named: Named, is: &Notification, when: String) -> Option<Line> {
         state,
         can_read: state != State::Quiet && !needs_you,
         can_put_back: state == State::Quiet && !needs_you,
-        can_restore: is_archived && matches!(is.what, Happened::Archived { .. }),
+        can_restore: is_archived
+            && !summary.has_expired()
+            && matches!(is.what, Happened::Archived { .. }),
         security: None,
     })
 }

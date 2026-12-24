@@ -14,6 +14,8 @@ struct ThreadScreen: View {
     @Environment(Acts.self) private var acts
     @Environment(Choosing.self) private var choosing
     @Environment(\.column) private var column
+    @Environment(\.bottomLine) private var bottomLine
+    @Environment(\.talkSize) private var talkSize
     @Environment(\.look) private var look
     @Environment(\.hasSideButtons) private var hasSideButtons
 
@@ -42,7 +44,7 @@ struct ThreadScreen: View {
                     if let info, let says = info.usageSays {
                         UsageLine(words: says) { gateway.showsUsage = info.profile }
                     }
-                    composer
+                    if info?.expired == true { goesOn } else { composer }
                 }
                 .frame(maxWidth: Column.reading + column.margin * 2)
             }
@@ -147,6 +149,17 @@ struct ThreadScreen: View {
             stop: info?.stoppable == true && !sending
                 ? .init(hasQueue: gateway.hasQueue, isOff: justSent || stopping, act: stop) : nil,
             send: send)
+    }
+
+    private var goesOn: some View {
+        PlainButton(words: "Continue in a new thread") {
+            gateway.keepDrafts()
+            gateway.tell(["ask": "continue", "thread": thread])
+        }
+        .frame(maxWidth: .infinity, minHeight: talkSize.height, alignment: .leading)
+        .padding(.horizontal, column.margin)
+        .padding(.top, 6)
+        .padding(.bottom, bottomLine ?? column.besideGround)
     }
 
     private func openForShot() async {

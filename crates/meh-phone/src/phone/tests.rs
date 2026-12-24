@@ -515,6 +515,21 @@ fn a_new_thread_is_there_at_once_and_its_words_come_back() {
 }
 
 #[test]
+fn an_expired_thread_continues_in_a_new_one_that_names_it() {
+    let mut bench = bench();
+    let project = bench.can_start();
+    let old = bench.thread(None);
+    bench.actor.board.index.beneath(|index| {
+        index.threads.get_mut(&old).expect("it").project = project;
+    });
+    bench.ask(json!({"ask": "continue", "thread": old}));
+    let typed = bench.typed("new").expect("a prompt");
+    assert!(typed.contains(&meh_client::link_to(old)), "{typed}");
+    let over = json!({"heard": "start_over", "project": project});
+    assert!(bench.heard().contains(&over));
+}
+
+#[test]
 fn a_model_that_isnt_there_is_refused_and_nothing_you_typed_or_chose_is_lost() {
     let mut bench = bench();
     let project = bench.can_start();

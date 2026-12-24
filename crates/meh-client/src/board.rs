@@ -7,7 +7,7 @@ use crate::{
     acts::{Acts, may_have_arrived},
     answers::{self, Answer, Answers, Writing},
     changes::{Change, Shown},
-    compose::Start,
+    compose::{self, Start},
     drafts::{self, Arrived, Back, Drafts, Of, Origin, Posted, Returned, Written, Wrote},
     drawings::{Drawings, Pictures},
     link::{Link, needs_a_newer_mehd},
@@ -222,7 +222,7 @@ impl Problem {
 }
 
 #[derive(Debug, PartialEq)]
-pub struct TakenBack {
+pub struct FilledIn {
     pub thread: ThreadId,
     pub project: ProjectId,
     pub start: Start,
@@ -1144,7 +1144,7 @@ impl Board {
         self.outbox.has_arrived(message, now_ms());
     }
 
-    pub fn takes_back(&mut self, message: MessageId) -> Option<TakenBack> {
+    pub fn takes_back(&mut self, message: MessageId) -> Option<FilledIn> {
         let unsent = self.outbox.get(message)?;
         let (To::NewThread(start), Some(again)) = (&unsent.to, Start::again(unsent)) else {
             return None;
@@ -1153,7 +1153,7 @@ impl Board {
             Block::Text { text } => Some(&**text),
             _ => None,
         });
-        let back = TakenBack {
+        let back = FilledIn {
             thread: start.id,
             project: start.project,
             start: again,
@@ -1175,6 +1175,22 @@ impl Board {
         self.has_changed = true;
         self.send_what_waits();
         Some(back)
+    }
+
+    pub fn continues(&mut self, thread: ThreadId) -> Option<FilledIn> {
+        let (project, start) = Start::after(&self.index, thread)?;
+        let title = &self.index.threads.get(&thread)?.summary.title;
+        let mut text = compose::continues(thread, title);
+        match self.drafts.text(&Of::New).contains(&text) {
+            true => text.clear(),
+            false => self.puts_back(&Of::New, &text),
+        }
+        Some(FilledIn {
+            thread,
+            project,
+            start,
+            text,
+        })
     }
 
     fn notice(&self, notice: Notice) {
@@ -1491,6 +1507,22 @@ pub(crate) mod tests {
         assert_eq!(left, [Of::New]);
         board.was_refused();
         assert_eq!(board.drafts().iter().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn continuing_a_thread_names_it_once_above_what_you_typed() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("Fix the race", |_| {});
+        let (mut board, _happened) = board(bench);
+        board.types(&Of::New, "And test it");
+        let its = board.continues(thread).unwrap();
+        let words = format!("Continue “Fix the race”: {}", crate::link_to(thread));
+        assert_eq!(its.text, words);
+        let both = format!("{words}\n\nAnd test it");
+        assert_eq!(board.drafts().text(&Of::New), both);
+        assert_eq!(board.continues(thread).unwrap().text, "");
+        assert_eq!(board.drafts().text(&Of::New), both);
+        assert!(board.continues(ThreadId::made_at(99)).is_none());
     }
 
     fn refused() -> Result<(), ClientError> {

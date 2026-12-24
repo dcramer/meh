@@ -75,7 +75,7 @@ export class Tiles {
 
   get cleared(): string {
     const gone = this.#pictures.filter(({ block }) => isPictureCleared(block));
-    return gone.length ? `${words.pictures(gone, nameOf(gone[0]!))} cleared` : "";
+    return gone.length ? `${words.pictures(gone, nameOf(gone[0]!))} expired` : "";
   }
 
   update(pictures: Picture[]) {

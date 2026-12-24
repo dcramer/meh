@@ -91,6 +91,7 @@ pub enum Tells<'a> {
     },
     Only {
         thread: ThreadId,
+        has_expired: bool,
         at: BlockRef,
         block: &'a Block,
     },
