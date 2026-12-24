@@ -1,7 +1,7 @@
 use super::{super::Desk, NotChecked, locked};
 use crate::{
     connectors::{self, Serving, Source},
-    log_error, search_path,
+    let_in, log_error, search_path,
     worker::{Worker, WorkerError},
 };
 use meh_link::{
@@ -12,7 +12,7 @@ use meh_proto::extension::{Checked, Ours, Package, Works, is_own, name_of, ours_
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Mutex,
 };
 use tokio::sync::Notify;
@@ -26,6 +26,8 @@ struct Record {
     works: Works,
     #[serde(default)]
     reads: Vec<PathBuf>,
+    #[serde(default)]
+    opens: Option<PathBuf>,
 }
 
 type Records = BTreeMap<String, Record>;
@@ -109,6 +111,10 @@ impl Here {
         on.collect()
     }
 
+    pub fn opens(&self, state: &State, id: &str) -> Option<PathBuf> {
+        self.record(state, id)?.opens
+    }
+
     pub fn read_in_sandboxes(&self, state: &State) -> Vec<PathBuf> {
         let used = self.in_use(state).into_iter();
         used.filter(|(_, package)| !package.runs_on_the_device())
@@ -174,7 +180,7 @@ impl Desk {
         loop {
             tokio::select! {
                 () = self.0.here.changed.notified() => self.check_new_extensions().await,
-                (id, works) = self.0.runtime.extension_works() => self.hear_if_it_works(&id, works),
+                (id, works) = self.0.runtime.extension_works() => self.hear_if_it_works(&id, works).await,
             }
         }
     }
@@ -311,7 +317,7 @@ impl Desk {
         &self,
         wanted: &Wanted,
         package: Package,
-        Checked { works, reads }: Checked,
+        (Checked { works, reads }, opens): (Checked, Option<PathBuf>),
     ) -> Result<(), String> {
         let works = locked::with_a_way_in(works);
         let state = self.state();
@@ -323,23 +329,36 @@ impl Desk {
             package,
             works,
             reads,
+            opens,
         };
         let id = wanted.id.clone();
         let kept = self.change_records(|records| drop(records.insert(id, record)));
         kept.map_err(|why| why.to_string())
     }
 
-    fn hear_if_it_works(&self, id: &str, works: Works) {
+    async fn hear_if_it_works(&self, id: &str, works: Works) {
         let state = self.state();
         if !state.has_on(id) || self.0.here.record(&state, id).is_none() {
             return;
         }
-        let changed = self.change_records(|records| {
-            if let Some(record) = records.get_mut(id) {
-                record.works = after_a_run(&record.works, works);
+        let locked = works.locked().map(Path::to_owned);
+        let lets_in = match &locked {
+            Some(path) => {
+                let environment = search_path::now().await.into_iter().collect();
+                let_in::through(path, &environment).await.is_some()
             }
+            None => false,
+        };
+        let opens = locked.filter(|_| lets_in);
+        let changed = self.change_records(|records| match (records.get_mut(id), opens) {
+            (Some(record), Some(path)) => record.opens = Some(path),
+            (Some(record), None) => record.works = after_a_run(&record.works, works),
+            (None, _) => {}
         });
         log_error("couldn't keep if an extension works here", changed);
+        if lets_in {
+            return self.check_extension(id, true).await;
+        }
         self.is_checked(id, Check::Over);
     }
 

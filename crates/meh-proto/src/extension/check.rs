@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub(super) const LONGEST_LACK: usize = 80;
 const MOST_READS: usize = 16;
@@ -35,6 +35,14 @@ impl Works {
 
     pub fn is_ready(&self) -> bool {
         matches!(self, Self::Ready { .. })
+    }
+
+    pub fn locked(&self) -> Option<&Path> {
+        match self {
+            Self::Missing { fix, .. } => fix.locked.as_deref(),
+            Self::Ready { but } => but.as_ref()?.fix.locked.as_deref(),
+            Self::Unknown => None,
+        }
     }
 }
 

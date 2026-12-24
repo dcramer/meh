@@ -1,11 +1,10 @@
 import { execFile, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { freemem } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, delimiter, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
-import { cards, isLocked, kills, wayIn } from "./card.mjs";
 
 const IDLE_MS = 10 * 60 * 1000;
 const STARTS_WITHIN_MS = 60_000;
@@ -35,24 +34,42 @@ const within = (ms, asked, why) => {
 
 const { blender: BLENDER, uv: UV } = JSON.parse(process.env.MEH_PROGRAMS);
 
+const CARDS = "/dev/dri";
+const MAKERS_OF_CARDS = ["0x1002", "0x10de", "0x8086"];
+
+const isACard = (name) => {
+  const maker = `/sys/class/drm/${name}/device/vendor`;
+  return name.startsWith("renderD") && existsSync(maker) && MAKERS_OF_CARDS.includes(readFileSync(maker, "utf8").trim());
+};
+const cardsHere = () => (process.platform === "linux" && existsSync(CARDS) ? readdirSync(CARDS).filter(isACard).map((name) => join(CARDS, name)) : []);
+const cards = process.env.MEH_BLENDER_CARDS?.split(delimiter).filter(Boolean) ?? cardsHere();
+
+const isLocked = (card) => {
+  try {
+    accessSync(card, constants.R_OK | constants.W_OK);
+    return false;
+  } catch {
+    return true;
+  }
+};
+
 const DRAWS_WITH = "import gpu; gpu.init(); print('DRAWS WITH', gpu.platform.device_type_get())";
-const drawsWithout = async (letsIn) => {
-  const command = [BLENDER, "--background", "--factory-startup", "--offline-mode", "--python-expr", DRAWS_WITH];
-  const [program, ...args] = letsIn?.(command) ?? command;
-  const { stdout } = await run(program, args, {
+const drawsWithout = async () => {
+  const { stdout } = await run(BLENDER, ["--background", "--factory-startup", "--offline-mode", "--python-expr", DRAWS_WITH], {
     env: { ...process.env, BLENDER_USER_RESOURCES: join(data, "blender") },
     timeout: LOOKS_FOR_A_CARD_MS,
   });
   return stdout.includes("DRAWS WITH SOFTWARE");
 };
 const couldBeFaster = async () => {
-  const letsIn = await wayIn();
-  if (!cards.length || !(await quietly(drawsWithout(letsIn)))) return {};
+  const isWithout = cards.length ? await quietly(drawsWithout()) : false;
+  if (isWithout === false) return {};
   const but = "Slow without its graphics card";
-  if (!letsIn && cards.every(isLocked)) return { but, locked: cards[0], setup: `The user can't open ${cards[0]}. Find out what would let it.` };
+  if (cards.every(isLocked)) return { but, locked: cards[0], setup: `The user can't open ${cards[0]}. Find out what would let it.` };
+  if (!isWithout) return {};
   return {
     but,
-    setup: `The user may open ${cards.find((card) => !isLocked(card)) ?? cards[0]}, and still Blender draws without the graphics card. Find out why, such as a driver that's missing.`,
+    setup: `The user may open ${cards.find((card) => !isLocked(card))}, and still Blender draws without the graphics card. Find out why, such as a driver that's missing.`,
   };
 };
 
@@ -228,11 +245,9 @@ const startBlender = async () => {
   const temporary = join(data, "tmp");
   mkdirSync(temporary, { recursive: true });
   const how = ["--background", "--factory-startup", "--disable-autoexec", "--offline-mode", "--python-exit-code", "1"];
-  const starts = [BLENDER, ...how, "--python", VIEW, "--", join(folder, "addon"), `${port}`];
-  const [command, ...args] = (await wayIn())?.(starts) ?? starts;
   const { its, why, isGone } = program(
-    command,
-    args,
+    BLENDER,
+    [...how, "--python", VIEW, "--", join(folder, "addon"), `${port}`],
     {
       stdio: ["ignore", "pipe", "pipe", "pipe", "pipe"],
       env: { ...process.env, BLENDER_USER_RESOURCES: join(data, "blender"), TMPDIR: temporary },
@@ -266,7 +281,7 @@ const startBlender = async () => {
     } else show({ screen: ID, ...more });
   });
   const works = await within(STARTS_WITHIN_MS, Promise.race([isReady, isGone]), "Blender didn't start within a minute.").catch((error) => {
-    kills(its);
+    its.kill("SIGKILL");
     throw error;
   });
   if (works !== true) throw new Error(`${why()}${process.platform === "darwin" ? " On a Mac, it can't run in a sandbox yet." : ""}`);
@@ -404,7 +419,7 @@ const ours = {
     does: async ({ drop }) => {
       if (blender) {
         const { its, isGone } = blender;
-        if (drop) kills(its);
+        if (drop) its.kill("SIGKILL");
         else await asksBlender({ do: "close" });
         await isGone;
       }
@@ -515,7 +530,7 @@ const answers = async (method, params) => {
 };
 
 const end = () => {
-  if (running) kills(running);
+  running?.kill("SIGKILL");
   tools?.its.kill();
   process.exit();
 };

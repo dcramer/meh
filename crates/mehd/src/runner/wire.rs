@@ -374,6 +374,8 @@ pub struct LocalServerSpec {
     pub folder: PathBuf,
     #[serde(default)]
     pub environment: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opens: Option<PathBuf>,
     #[serde(default)]
     pub secret_values: Vec<String>,
     #[serde(default)]
@@ -1297,7 +1299,7 @@ mod tests {
         assert_wire_json(r#"{"op":"shutdown"}"#, &RunnerRequest::Shutdown);
         assert_wire_json(r#"{"frame":"cancel","id":7}"#, &Frame::Cancel { id: 7 });
         assert_wire_json(
-            r#"{"op":"start_local_server","spec":{"slot":"one:01ARZ3NDEKTSV4RRFFQ69G5FAV:gh","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","config_hash":"abc","name":"gh","command":"/bin/gh","args":["serve"],"folder":"/work","environment":{"A":"1"},"secret_values":["s"],"era":"e1","screen_by":"own:gh"}}"#,
+            r#"{"op":"start_local_server","spec":{"slot":"one:01ARZ3NDEKTSV4RRFFQ69G5FAV:gh","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","config_hash":"abc","name":"gh","command":"/bin/gh","args":["serve"],"folder":"/work","environment":{"A":"1"},"opens":"/dev/kvm","secret_values":["s"],"era":"e1","screen_by":"own:gh"}}"#,
             &RunnerRequest::StartLocalServer {
                 spec: Box::new(LocalServerSpec {
                     slot: "one:01ARZ3NDEKTSV4RRFFQ69G5FAV:gh".to_owned(),
@@ -1308,6 +1310,7 @@ mod tests {
                     args: vec!["serve".to_owned()],
                     folder: PathBuf::from("/work"),
                     environment: BTreeMap::from([("A".to_owned(), "1".to_owned())]),
+                    opens: Some(PathBuf::from("/dev/kvm")),
                     secret_values: vec!["s".to_owned()],
                     era: Some("e1".to_owned()),
                     screen_by: Some("own:gh".to_owned()),

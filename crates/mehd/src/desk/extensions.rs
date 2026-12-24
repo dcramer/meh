@@ -10,6 +10,7 @@ pub(in crate::desk) use tidying::keep_only;
 use super::Desk;
 use crate::{
     habitat::{LivesIn, Lodging},
+    let_in::{WayIn, way_into},
     mcp::{self, Start},
     process::Process,
     processes::{self, Environment},
@@ -35,7 +36,7 @@ use std::{
     sync::{Mutex, PoisonError},
     time::Duration,
 };
-use tokio::{io::AsyncReadExt, process::Command, time::timeout};
+use tokio::{io::AsyncReadExt, time::timeout};
 
 pub const FOR: &str = "MEH_FOR";
 pub const WORKTREE_NAME: &str = "MEH_WORKTREE_NAME";
@@ -63,6 +64,7 @@ pub struct Ready {
     pub cache: PathBuf,
     pub node: PathBuf,
     pub programs: Vec<Needed>,
+    pub opens: Option<PathBuf>,
 }
 
 impl Ready {
@@ -93,6 +95,7 @@ impl Ready {
             args: program.args,
             folder: self.data.clone(),
             environment,
+            opens: None,
             run: mcp::Run::default(),
         };
         self.fill(&mut start);
@@ -139,15 +142,12 @@ impl Ready {
     async fn run_with(&self, name: &str, path: Option<Variable>) -> Result<Checked, String> {
         let why = [(FOR.to_owned(), "check".to_owned())];
         let start = self.starts(name, path, why.into())?;
-        let mut child = Command::new(&start.command)
-            .args(&start.args)
-            .current_dir(&start.folder)
-            .envs(&start.environment)
+        let mut child = start
+            .command()
+            .await
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
-            .process_group(0)
-            .kill_on_drop(true)
             .spawn()
             .map_err(|error| format!("{} couldn't start: {error}", start.command))?;
         processes::started(child.id(), &start.environment);
@@ -171,7 +171,9 @@ impl Ready {
         let mut more = more;
         more.insert("MEH_CLEAN_UP".to_owned(), "1".to_owned());
         let start = self.starts(name, search_path::now().await, more)?;
-        let running = mcp::Program::start(&start).map_err(|why| why.message)?;
+        let running = mcp::Program::start(&start)
+            .await
+            .map_err(|why| why.message)?;
         let is_done = timeout(IS_DONE_WITHIN, running.exits()).await.is_ok();
         running.end().await;
         match is_done {
@@ -181,6 +183,7 @@ impl Ready {
     }
 
     pub fn fill(&self, start: &mut Start) {
+        start.opens.clone_from(&self.opens);
         let root = self.root.to_string_lossy();
         start.command = in_root(&start.command, &root);
         start
@@ -218,6 +221,7 @@ impl Desk {
         let state = self.state();
         let kept = self.0.here.in_use(&state).remove(id);
         let kept = kept.filter(|package| package.mark() == mark);
+        let opens = kept.as_ref().and_then(|_| self.0.here.opens(&state, id));
         let package = kept.or_else(|| self.0.trials.package(thread, mark));
         let package = package.ok_or("that extension was replaced")?;
         let node = self.0.catalog.node().await?;
@@ -227,13 +231,13 @@ impl Desk {
             .code_of_extensions()
             .join(here::code_of(id))
             .join(mark);
-        let (data, cache) = match self.worker().local(thread).map_err(say)?.lives_in {
+        let (data, cache, opens) = match self.worker().local(thread).map_err(say)?.lives_in {
             LivesIn::Sandbox(Lodging { room, .. }) if !package.runs_on_the_device() => {
-                (room.data_of(&folder), room.cache_of(&folder))
+                (room.data_of(&folder), room.cache_of(&folder), None)
             }
             LivesIn::Host | LivesIn::Folder | LivesIn::Sandbox(_) => {
                 let data = all.join(DATA).join(thread.to_string()).join(&folder);
-                (data, all.join(CACHE).join(folder))
+                (data, all.join(CACHE).join(folder), opens)
             }
         };
         let programs = ours_in(&package.manifest)?.server.requires;
@@ -243,6 +247,7 @@ impl Desk {
             cache,
             node,
             programs,
+            opens,
         };
         ready.unpack(package).await?;
         Ok(ready)
@@ -265,11 +270,12 @@ impl Desk {
         wanted: &here::Wanted,
         package: &Package,
         ours: Ours,
-    ) -> Result<Checked, NotChecked> {
+    ) -> Result<(Checked, Option<PathBuf>), NotChecked> {
         let (id, mark) = (&*wanted.id, &*wanted.mark);
         let (all, name) = (self.home().extensions(), name_of(id));
         let cache = all.join(CACHE).join(here::folder_of(&self.state(), id));
-        let ready = Ready {
+        let opens = self.0.here.opens(&self.state(), id);
+        let mut ready = Ready {
             root: self
                 .home()
                 .code_of_extensions()
@@ -279,9 +285,24 @@ impl Desk {
             cache,
             node: self.0.catalog.node().await?,
             programs: ours.server.requires.clone(),
+            opens: opens.clone(),
         };
         ready.unpack(package.clone()).await?;
-        ready.check(name, &ours).await
+        let checked = ready.check(name, &ours).await?;
+        let locked = checked.works.locked();
+        let is_news = |path: &&Path| opens.as_deref() != Some(*path);
+        if let Some(path) = locked.filter(is_news).map(Path::to_owned)
+            && matches!(way_into(&path), WayIn::Joined(_))
+        {
+            ready.opens = Some(path);
+            if let Ok(again) = ready.check(name, &ours).await
+                && again.works.locked() != ready.opens.as_deref()
+            {
+                return Ok((again, ready.opens));
+            }
+        }
+        let opens = opens.filter(|path| checked.works.locked() != Some(path));
+        Ok((checked, opens))
     }
 }
 
@@ -360,6 +381,7 @@ mod tests {
             cache,
             node,
             programs: vec![],
+            opens: None,
         };
         let start = ready.starts("toy", None, Environment::new()).unwrap();
         let its = Path::new(&start.environment["npm_config_cache"]);

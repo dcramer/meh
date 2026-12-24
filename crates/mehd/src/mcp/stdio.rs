@@ -4,6 +4,7 @@ use super::{
     values,
 };
 use crate::{
+    let_in,
     process::{Process, Programs},
     processes::{self, Environment},
     rpc::{self, Incoming, Peer, RpcError},
@@ -26,7 +27,33 @@ pub struct Start {
     pub args: Vec<String>,
     pub folder: PathBuf,
     pub environment: Environment,
+    pub opens: Option<PathBuf>,
     pub run: Run,
+}
+
+impl Start {
+    pub async fn command(&self) -> Command {
+        let through = match &self.opens {
+            Some(path) => let_in::through(path, &self.environment).await,
+            None => None,
+        };
+        let mut command = match through {
+            Some(through) => through
+                .starts(&self.command, &self.args, &self.environment)
+                .into(),
+            None => {
+                let mut command = Command::new(&self.command);
+                command.args(&self.args);
+                command
+            }
+        };
+        command
+            .current_dir(&self.folder)
+            .envs(&self.environment)
+            .process_group(0)
+            .kill_on_drop(true);
+        command
+    }
 }
 
 #[derive(Clone, Default)]
@@ -64,16 +91,13 @@ impl Drop for Waiting<'_> {
 }
 
 impl Program {
-    pub fn start(start: &Start) -> Result<Self, Refusal> {
-        let mut child = Command::new(&start.command)
-            .args(&start.args)
-            .current_dir(&start.folder)
-            .envs(&start.environment)
+    pub async fn start(start: &Start) -> Result<Self, Refusal> {
+        let mut child = start
+            .command()
+            .await
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .process_group(0)
-            .kill_on_drop(true)
             .spawn()
             .map_err(|error| match error.kind() {
                 std::io::ErrorKind::NotFound => Refusal::because(

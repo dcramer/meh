@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { createServer, Socket } from "node:net";
-import { tmpdir, userInfo } from "node:os";
+import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { createInterface } from "node:readline";
 import { after, before, test } from "node:test";
-import { kills, wayIn } from "../card.mjs";
 import { until as comes } from "../../../scripts/until.mjs";
 
 const FOLDER = process.env.PRETEND_FOLDER;
@@ -15,6 +14,7 @@ const PLACE = { at: [1, 2, 3], turn: [90, 0, 45], sees: 40 };
 
 const pretendBlender = (...args) => {
   if (args[0] === "--version") return console.log("Blender 5.2.6 LTS");
+  if (args.includes("--python-expr") && process.env.PRETEND_CARD === "broken") process.exit(1);
   if (args.includes("--python-expr")) return console.log(`DRAWS WITH ${process.env.PRETEND_CARD ?? "SOFTWARE"}`);
   notes("blender");
   const say = (what) => writeSync(4, `${JSON.stringify(what)}\n`);
@@ -270,40 +270,10 @@ const tests = () => {
     assert.deepEqual([unused.ready, unused.but, unused.locked], [true, "Slow without its graphics card", undefined]);
     assert.match(unused.setup, /such as a driver/);
     chmodSync(card, 0o000);
-    if (process.getuid() !== 0) assert.equal(withACard({}).locked, card);
-  });
-
-  test("a card opens to who joined its group since they signed in", { skip: process.platform !== "linux" || process.getuid() === 0 }, async () => {
-    const card = join(folder, "render");
-    writeFileSync(card, "", { mode: 0o000 });
-    const { username, gid } = userInfo();
-    const words = ["printf", "%s", "it's $HOME"];
-    const groups = join(folder, "groups");
-    const startsFor = async (members) => {
-      writeFileSync(groups, `own:x:${gid}:${members}\n`);
-      return (await wayIn([card], groups))?.(words);
-    };
-    assert.equal(await wayIn([join(folder, "unplugged")], groups), undefined);
-    assert.equal(await startsFor(""), undefined);
-    assert.equal(await startsFor(username), undefined, "it stays locked");
-    writeFileSync(join(programs, "sg"), `#!/bin/sh\nchmod 600 '${card}'\nexec sh -c "$3"\n`, { mode: 0o755 });
-    const before = process.env.PATH;
-    process.env.PATH = `${programs}${delimiter}${before}`;
-    try {
-      const [program, ...args] = await startsFor(username);
-      assert.equal(program, "sg");
-      assert.equal(execFileSync(program, args, { encoding: "utf8" }), words[2]);
-    } finally {
-      process.env.PATH = before;
-    }
-  });
-
-  test("ending a program also ends what it started", { skip: process.platform !== "linux" }, async () => {
-    const its = spawn("sh", ["-c", `'${process.execPath}' -e 'console.log(1); setInterval(() => {}, 1000)'; true`]);
-    const isOver = new Promise((done) => its.stdout.once("close", done));
-    await new Promise((done) => its.stdout.once("data", done));
-    kills(its);
-    await isOver;
+    if (process.getuid() === 0) return;
+    assert.equal(withACard({}).locked, card);
+    assert.equal(withACard({ PRETEND_CARD: "broken" }).locked, card, "it can't even look");
+    assert.deepEqual(withACard({ PRETEND_CARD: "NVIDIA" }), { ready: true }, "it has another way");
   });
 };
 

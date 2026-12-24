@@ -216,9 +216,9 @@ enum Link {
 }
 
 impl Link {
-    fn open(place: &Place) -> Result<Self, Refusal> {
+    async fn open(place: &Place) -> Result<Self, Refusal> {
         Ok(match place {
-            Place::Program(start) => Self::Program(stdio::Program::start(start)?),
+            Place::Program(start) => Self::Program(stdio::Program::start(start).await?),
             Place::Web(address) => Self::Web(http::Web::new(address)?),
         })
     }

@@ -32,6 +32,7 @@ impl Program {
                 heard,
             ],
             folder: folder.to_path_buf(),
+            opens: None,
             run: Default::default(),
             environment: Default::default(),
         });

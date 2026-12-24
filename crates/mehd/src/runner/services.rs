@@ -153,6 +153,7 @@ impl LocalServices {
             args: spec.args,
             folder: spec.folder,
             environment,
+            opens: spec.opens,
             run,
         };
         let known_era = spec.era.as_deref().and_then(parse_era);

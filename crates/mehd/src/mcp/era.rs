@@ -56,7 +56,7 @@ pub async fn greet(place: &Place, known: Option<Era>) -> Result<(Link, Greeted),
     if known == Some(Era::Handshake) {
         return greet_before_asking(place).await;
     }
-    let link = Link::open(place)?;
+    let link = Link::open(place).await?;
     let why = match ask_before_greeting(&link).await {
         Greeting::Done(greeted) => return Ok((link, greeted)),
         Greeting::Refused(why) => return Err(link.end_after(why).await),
@@ -72,7 +72,7 @@ pub async fn greet(place: &Place, known: Option<Era>) -> Result<(Link, Greeted),
 }
 
 async fn greet_before_asking(place: &Place) -> Result<(Link, Greeted), Trouble> {
-    let link = Link::open(place)?;
+    let link = Link::open(place).await?;
     let greeted = timeout(STARTING, greet_and_only_ask_if_refused(&link)).await;
     match greeted.unwrap_or_else(|_| Err(TOO_LONG.into())) {
         Ok(greeted) => Ok((link, greeted)),

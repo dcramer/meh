@@ -30,7 +30,7 @@ macro_rules! from {
 const ALL: &[Folder] = folders![
     "android-emulator" ["film.mjs", "mcp.json", "server.mjs"],
     "antigravity" with "icon.svg" [],
-    "blender" ["card.mjs", "mcp.json", "server.mjs", "view.py"],
+    "blender" ["mcp.json", "server.mjs", "view.py"],
     "browser" ["film.mjs", "mcp.json", "server.mjs"],
     "changes" ["tools.meh/main.ts"],
     "claude" with "icon.svg" [],

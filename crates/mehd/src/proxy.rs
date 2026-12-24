@@ -123,6 +123,7 @@ impl Setup {
             args: args.clone(),
             folder: self.folder.clone(),
             environment,
+            opens: None,
             run,
         };
         if let Source::Extension { id, mark } = &self.serving.source {
@@ -186,6 +187,7 @@ impl Setup {
             args: start.args,
             folder: start.folder,
             environment: start.environment,
+            opens: start.opens,
             secret_values: self.secrets.values().cloned().collect(),
             era: desk
                 .connectors()

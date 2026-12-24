@@ -527,7 +527,7 @@ without an error:
 | `missing` | Agents there don't get the tools, and its page says "Needs an iOS runtime" beside the device. So it has to fit after "needs". 80 characters at most |
 | `setup` | What the agent that **Set up** starts should know to get it. 2,000 characters at most |
 | `command` | One line that needs a password, so the agent asks the person to run it. 200 characters at most |
-| `locked` | The full path of something this user may not open, such as a device. meh finds the command that lets them, or says that only a restart is missing |
+| `locked` | The full path of something this user may not open, such as a device. meh starts yours through the group that may, if they're in it, or finds the command that lets them |
 
 If a program notices later that this changed, it sends the same line to `MEH_SCREEN`.
 

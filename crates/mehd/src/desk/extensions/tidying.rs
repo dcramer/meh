@@ -136,6 +136,7 @@ impl Desk {
             cache: all.join(CACHE).join(folder),
             node: self.0.catalog.node().await?,
             programs: vec![],
+            opens: None,
         };
         let made = made_by(&ready.data, &home.0);
         let marked = processes::environment(left.thread.parse().map_err(say)?, None);

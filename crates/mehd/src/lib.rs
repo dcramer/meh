@@ -18,6 +18,7 @@ pub mod harness;
 pub mod home;
 pub mod install;
 pub mod internet;
+mod let_in;
 mod lifted;
 pub mod link;
 mod load;
