@@ -61,6 +61,18 @@ pub enum Limit {
     FromAnOlderApp(u32),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Expiry {
+    pub days: Option<u32>,
+    pub bytes: Option<u64>,
+}
+
+impl Expiry {
+    pub fn stays_ms(self) -> Option<u64> {
+        self.days.map(|days| u64::from(days) * DAY_MS)
+    }
+}
+
 impl Advanced {
     pub const USUAL: Self = Self {
         finished_days: Some(1),
@@ -82,8 +94,11 @@ impl Advanced {
         self.unused_days.map(|days| u64::from(days) * DAY_MS)
     }
 
-    pub fn archived_stays_ms(&self) -> Option<u64> {
-        self.archived_days.map(|days| u64::from(days) * DAY_MS)
+    pub fn expiry(&self) -> Expiry {
+        Expiry {
+            days: self.archived_days,
+            bytes: self.archived_bytes,
+        }
     }
 
     pub fn set(&mut self, limit: Limit) -> Result<(), String> {
@@ -155,22 +170,23 @@ impl Limit {
     pub fn describe(self) -> String {
         match self {
             Self::FinishedDays(Some(1)) => {
-                "kept finished threads' temporary work for 1 day".to_owned()
+                "let unused worktrees and sandboxes be removed after 1 day".to_owned()
             }
             Self::FinishedDays(Some(days)) => {
-                format!("kept finished threads' temporary work for {days} days")
+                format!("let unused worktrees and sandboxes be removed after {days} days")
             }
             Self::FinishedDays(None) => {
-                "kept finished threads' temporary work until they're archived".to_owned()
+                "let unused worktrees and sandboxes be removed once archived".to_owned()
             }
             Self::Temporary(TemporaryLimit::Automatic) => {
-                "let temporary work be cleaned up when a disk is low".to_owned()
+                "let worktrees and sandboxes be removed sooner when a disk is low".to_owned()
             }
             Self::Temporary(TemporaryLimit::Bytes(bytes)) => {
-                format!("limited each device's temporary work to {}", words(bytes))
+                let size = words(bytes);
+                format!("limited worktrees and sandboxes to {size} on each device")
             }
             Self::Temporary(TemporaryLimit::Unlimited) => {
-                "took the limit off temporary work".to_owned()
+                "let no worktrees and sandboxes be removed sooner".to_owned()
             }
             Self::UnusedDays(Some(1)) => {
                 "let threads be archived after 1 day without use".to_owned()
@@ -178,16 +194,21 @@ impl Limit {
             Self::UnusedDays(Some(days)) => {
                 format!("let threads be archived after {days} days without use")
             }
-            Self::UnusedDays(None) => "kept unused threads until someone archives them".to_owned(),
-            Self::ArchivedDays(Some(1)) => "kept archived work for 1 day".to_owned(),
-            Self::ArchivedDays(Some(days)) => format!("kept archived work for {days} days"),
-            Self::ArchivedDays(None) => "kept archived work forever".to_owned(),
+            Self::UnusedDays(None) => "turned off archiving unused threads".to_owned(),
+            Self::ArchivedDays(Some(1)) => {
+                "let threads expire 1 day after they're archived".to_owned()
+            }
+            Self::ArchivedDays(Some(days)) => {
+                format!("let threads expire {days} days after they're archived")
+            }
+            Self::ArchivedDays(None) => "turned off expiring threads by age".to_owned(),
             Self::ArchivedBytes(Some(bytes)) => {
-                format!("limited each device's archived work to {}", words(bytes))
+                format!(
+                    "limited archived threads to {} on each device",
+                    words(bytes)
+                )
             }
-            Self::ArchivedBytes(None) => {
-                "took the limit off how big archived work can get".to_owned()
-            }
+            Self::ArchivedBytes(None) => "took the size limit off archived threads".to_owned(),
             Self::AppCacheBytes(bytes) => format!("limited the app's cache to {}", words(bytes)),
             Self::Subthreads(most) => format!("let a thread run {most} subthreads at once"),
             Self::ParcelBytes(bytes) => {
@@ -208,10 +229,10 @@ mod tests {
         let read = |json| serde_json::from_value::<Advanced>(json).unwrap();
         assert_eq!(read(json!({})), Advanced::default());
         let forever = read(json!({ "archived_days": null }));
-        assert_eq!(forever.archived_stays_ms(), None);
+        assert_eq!(forever.expiry().stays_ms(), None);
         let some = read(json!({ "worktrees": { "bytes": 5 }, "archived_days": 7 }));
         assert_eq!(some.temporary, TemporaryLimit::Bytes(5));
-        assert_eq!(some.archived_stays_ms(), Some(7 * DAY_MS));
+        assert_eq!(some.expiry().stays_ms(), Some(7 * DAY_MS));
         let limited = read(json!({ "turns_alone": 32, "subthreads": 4 }));
         assert_eq!(limited.subthreads, 4);
         let turns = json!(limited)["turns_alone"].clone();

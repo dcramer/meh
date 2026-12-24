@@ -23,7 +23,7 @@ pub use changing::{
 pub use clicked::does_whats_clicked;
 pub use deleting::{delete_thread, delete_threads};
 pub use delivering::starts_what_waits;
-pub use expiring::expire_threads;
+pub use expiring::{by_itself::count_expiring, expire_threads};
 pub use marking::{Unheard, hear, read, read_thread, see_in_panel};
 pub use reported::{
     folders_are, follow_their_pull_requests, happened, has_folders, is_gone, left_a_trail, says,
@@ -74,6 +74,7 @@ pub fn routes() -> Routes {
         .on(delete_thread)
         .on(delete_threads)
         .on(expire_threads)
+        .on(count_expiring)
         .live::<SearchThreads, _, _, _>(search_threads)
 }
 

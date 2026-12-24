@@ -69,7 +69,6 @@ pub mod sending;
 pub mod settings;
 pub mod sidebar;
 pub mod sign_ins;
-pub mod size_field;
 pub mod skills;
 pub mod sky;
 pub mod speech;

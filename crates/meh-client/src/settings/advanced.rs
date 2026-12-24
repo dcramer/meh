@@ -1,24 +1,19 @@
-use crate::{
-    questions::Question,
-    size_field::{Size, SizeField},
-    words,
-};
+use crate::{archived::Asks, words};
 use meh_link::{
+    api::{settings::Change, threads::CountExpiring},
     shared::advanced::{Advanced, Limit, TemporaryLimit},
-    size::{GB, MB},
+    size::{GB, MB, typed, words as size},
+    words::sentence,
 };
 
 const FINISHED_DAYS: [u32; 3] = [1, 3, 7];
 const UNUSED_DAYS: [u32; 3] = [7, 30, 90];
 const ARCHIVED_DAYS: [u32; 4] = [7, 30, 90, 365];
 const SUBTHREADS: [u32; 5] = [2, 4, 6, 12, 24];
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Choice {
-    pub words: String,
-    pub limit: Limit,
-    pub is_on: bool,
-}
+const TEMPORARY: [u64; 3] = [50 * GB, 100 * GB, 200 * GB];
+const ARCHIVED: [u64; 3] = [5 * GB, 10 * GB, 50 * GB];
+const APP_CACHE: [u64; 3] = [200 * MB, GB, 5 * GB];
+const PARCEL: [u64; 3] = [GB, 10 * GB, 50 * GB];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sized {
@@ -28,10 +23,17 @@ pub enum Sized {
     Parcel,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pick {
-    Among(Vec<Choice>),
-    Typed(Sized),
+    Set(Limit),
+    Custom(Sized),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Choice {
+    pub words: String,
+    pub pick: Pick,
+    pub is_on: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,117 +42,97 @@ pub struct Row {
     pub name: &'static str,
     pub detail: &'static str,
     pub now: String,
-    pub pick: Pick,
+    pub choices: Vec<Choice>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Section {
+    pub name: &'static str,
+    pub rows: Vec<Row>,
 }
 
 impl Row {
-    fn among(
+    fn new(
         [id, name, detail]: [&'static str; 3],
         now: Limit,
-        all: impl IntoIterator<Item = Limit>,
+        all: impl IntoIterator<Item = Pick>,
     ) -> Self {
-        let choice = |limit| Choice {
-            words: said(limit),
-            limit,
-            is_on: limit == now,
+        let choice = |pick| Choice {
+            words: match pick {
+                Pick::Set(limit) => said(limit),
+                Pick::Custom(_) => "Custom…".to_owned(),
+            },
+            pick,
+            is_on: pick == Pick::Set(now),
         };
         Self {
             id,
             name,
             detail,
             now: said(now),
-            pick: Pick::Among(all.into_iter().map(choice).collect()),
-        }
-    }
-
-    fn typed([id, name, detail]: [&'static str; 3], now: Limit, what: Sized) -> Self {
-        Self {
-            id,
-            name,
-            detail,
-            now: said(now),
-            pick: Pick::Typed(what),
+            choices: all.into_iter().map(choice).collect(),
         }
     }
 }
 
 fn said(limit: Limit) -> String {
+    let days = |days: u32| match days {
+        365 => "1 year".to_owned(),
+        days => words::count(u64::from(days), "day"),
+    };
     match limit {
-        Limit::Temporary(most) => size_of(most).words(),
-        Limit::ArchivedBytes(most) => most.map_or(Size::NoLimit, Size::Bytes).words(),
-        Limit::AppCacheBytes(bytes) | Limit::ParcelBytes(bytes) => Size::Bytes(bytes).words(),
-        Limit::FinishedDays(None) => "Until archived".to_owned(),
-        Limit::UnusedDays(None) => "Never".to_owned(),
-        Limit::ArchivedDays(None) => "Forever".to_owned(),
-        Limit::ArchivedDays(Some(365)) => "1 year".to_owned(),
-        Limit::FinishedDays(Some(days))
-        | Limit::UnusedDays(Some(days))
-        | Limit::ArchivedDays(Some(days)) => words::count(u64::from(days), "day"),
-        Limit::Subthreads(most) | Limit::FromAnOlderApp(most) => most.to_string(),
-    }
-}
-
-fn size_of(most: TemporaryLimit) -> Size {
-    match most {
-        TemporaryLimit::Automatic => Size::Automatic,
-        TemporaryLimit::Unlimited => Size::NoLimit,
-        TemporaryLimit::Bytes(bytes) => Size::Bytes(bytes),
+        Limit::UnusedDays(Some(most)) | Limit::FinishedDays(Some(most)) => {
+            format!("After {} idle", days(most))
+        }
+        Limit::ArchivedDays(Some(most)) => format!("{} after archiving", days(most)),
+        Limit::FinishedDays(None) => "When archived".to_owned(),
+        Limit::Temporary(TemporaryLimit::Automatic) => "When disk is low".to_owned(),
+        Limit::Temporary(TemporaryLimit::Bytes(bytes)) => {
+            format!("Over {} on a device", size(bytes))
+        }
+        Limit::UnusedDays(None)
+        | Limit::ArchivedDays(None)
+        | Limit::Temporary(TemporaryLimit::Unlimited) => "Never".to_owned(),
+        Limit::ArchivedBytes(Some(bytes)) => format!("{} on a device", size(bytes)),
+        Limit::ArchivedBytes(None) => "No limit".to_owned(),
+        Limit::AppCacheBytes(bytes) => format!("{} per computer", size(bytes)),
+        Limit::ParcelBytes(bytes) => format!("Up to {}", size(bytes)),
+        Limit::Subthreads(most) => format!("{most} per thread"),
+        Limit::FromAnOlderApp(most) => most.to_string(),
     }
 }
 
 impl Sized {
-    pub fn field(self) -> SizeField {
-        let usual = Advanced::USUAL;
+    fn example(self) -> u64 {
         match self {
-            Self::Temporary => SizeField {
-                usual: Size::Automatic,
-                also: &[Size::Automatic, Size::NoLimit],
-                example: 200 * GB,
-            },
-            Self::Archived => SizeField {
-                usual: Size::NoLimit,
-                also: &[Size::NoLimit],
-                example: 5 * GB,
-            },
-            Self::AppCache => SizeField {
-                usual: Size::Bytes(usual.app_cache_bytes),
-                also: &[],
-                example: 500 * MB,
-            },
-            Self::Parcel => SizeField {
-                usual: Size::Bytes(usual.parcel_bytes),
-                also: &[],
-                example: 50 * GB,
-            },
+            Self::Temporary | Self::Archived => 100 * GB,
+            Self::AppCache => 500 * MB,
+            Self::Parcel => 20 * GB,
         }
     }
 
-    pub fn now(self, now: &Advanced) -> Size {
+    fn limit(self, bytes: u64) -> Limit {
         match self {
-            Self::Temporary => size_of(now.temporary),
-            Self::Archived => now.archived_bytes.map_or(Size::NoLimit, Size::Bytes),
-            Self::AppCache => Size::Bytes(now.app_cache_bytes),
-            Self::Parcel => Size::Bytes(now.parcel_bytes),
+            Self::Temporary => Limit::Temporary(TemporaryLimit::Bytes(bytes)),
+            Self::Archived => Limit::ArchivedBytes(Some(bytes)),
+            Self::AppCache => Limit::AppCacheBytes(bytes),
+            Self::Parcel => Limit::ParcelBytes(bytes),
         }
     }
 
-    pub fn limit(self, size: Size) -> Limit {
-        let bytes = match size {
-            Size::Bytes(bytes) => Some(bytes),
-            Size::Automatic | Size::NoLimit => None,
-        };
-        match self {
-            Self::Temporary => Limit::Temporary(match size {
-                Size::Automatic => TemporaryLimit::Automatic,
-                Size::NoLimit => TemporaryLimit::Unlimited,
-                Size::Bytes(bytes) => TemporaryLimit::Bytes(bytes),
-            }),
-            Self::Archived => Limit::ArchivedBytes(bytes),
-            Self::AppCache => {
-                Limit::AppCacheBytes(bytes.unwrap_or(Advanced::USUAL.app_cache_bytes))
-            }
-            Self::Parcel => Limit::ParcelBytes(bytes.unwrap_or(Advanced::USUAL.parcel_bytes)),
-        }
+    pub fn placeholder(self) -> String {
+        size(self.example())
+    }
+
+    pub fn read(self, words: &str) -> Result<Limit, String> {
+        let why = || format!("That isn't a size, such as {}.", self.placeholder());
+        typed(words).map(|bytes| self.limit(bytes)).ok_or_else(why)
+    }
+
+    fn among(self, usual: &[u64], now: Option<u64>) -> impl Iterator<Item = Pick> {
+        let sizes = among(usual, now).into_iter();
+        let sizes = sizes.map(move |bytes| Pick::Set(self.limit(bytes)));
+        sizes.chain([Pick::Custom(self)])
     }
 }
 
@@ -161,143 +143,193 @@ fn among<T: Ord + Copy>(usual: &[T], now: Option<T>) -> Vec<T> {
     all
 }
 
-pub fn storage(now: &Advanced) -> [Row; 6] {
-    let about_finished = match now.finished_days {
-        Some(_) => {
-            "After this long without use, a finished thread's worktree goes, and what extensions made for it, such as a simulator. Your next message brings the worktree back, without files git ignores."
-        }
-        None => {
-            "A finished thread keeps its worktree, and what extensions made for it, until you archive it or the limit below is reached."
-        }
-    };
-    let about_limit = match now.temporary {
-        TemporaryLimit::Automatic => {
-            "Counts all of it on each device. When a disk is low, or past a size you type, archived threads' goes first, then finished ones', least recently used first."
-        }
-        TemporaryLimit::Bytes(_) => {
-            "The most on each device. Past it, archived threads' goes first, then finished ones', least recently used first."
-        }
-        TemporaryLimit::Unlimited => {
-            "Nothing goes sooner, even when the disk is full. Or type a size, or Automatic."
-        }
-    };
-    let about_archived = match now.archived_bytes {
-        None => {
-            "Type a size, and past it the least recently used go first, one whole thread at a time."
-        }
-        Some(_) => {
-            "The most on each device. Past it, the least recently used go first, one whole thread at a time."
-        }
-    };
-    let days = among(&ARCHIVED_DAYS, now.archived_days).into_iter();
-    let days = days.map(Some).chain([None]);
-    let unused = among(&UNUSED_DAYS, now.unused_days).into_iter();
-    let unused = unused.map(Some).chain([None]);
-    let finished = among(&FINISHED_DAYS, now.finished_days).into_iter();
-    let finished = finished.map(Some).chain([None]);
+fn days(
+    usual: &[u32],
+    now: Option<u32>,
+    limit: impl Fn(Option<u32>) -> Limit,
+) -> impl Iterator<Item = Pick> {
+    let days = among(usual, now).into_iter().map(Some).chain([None]);
+    days.map(move |days| Pick::Set(limit(days)))
+}
+
+pub fn sections(now: &Advanced) -> [Section; 4] {
     [
-        Row::among(
-            ["temporary-work", "Keep temporary work", about_finished],
-            Limit::FinishedDays(now.finished_days),
-            finished.map(Limit::FinishedDays),
-        ),
-        Row::typed(
-            ["temporary-limit", "Temporary work limit", about_limit],
-            Limit::Temporary(now.temporary),
-            Sized::Temporary,
-        ),
-        Row::among(
-            [
-                "unused-threads",
-                "Archive unused threads",
-                "After this long without use. Pinned and unread ones stay, and those with an open pull request.",
+        Section {
+            name: "Old threads",
+            rows: vec![
+                Row::new(
+                    [
+                        "archives",
+                        "Archive threads",
+                        "Except pinned, unread, or with an open pull request.",
+                    ],
+                    Limit::UnusedDays(now.unused_days),
+                    days(&UNUSED_DAYS, now.unused_days, Limit::UnusedDays),
+                ),
+                Row::new(
+                    [
+                        "expires",
+                        "Expire archived threads",
+                        "You can still read them, but not continue them. Attachments, output and uncommitted changes are deleted.",
+                    ],
+                    Limit::ArchivedDays(now.archived_days),
+                    days(&ARCHIVED_DAYS, now.archived_days, Limit::ArchivedDays),
+                ),
+                Row::new(
+                    [
+                        "archived-limit",
+                        "Size limit for archived threads",
+                        "Over it, the least recently used expire early.",
+                    ],
+                    Limit::ArchivedBytes(now.archived_bytes),
+                    Sized::Archived
+                        .among(&ARCHIVED, now.archived_bytes)
+                        .chain([Pick::Set(Limit::ArchivedBytes(None))]),
+                ),
             ],
-            Limit::UnusedDays(now.unused_days),
-            unused.map(Limit::UnusedDays),
-        ),
-        Row::among(
-            [
-                "archived-work",
-                "Keep archived work",
-                "Output, pictures and uncommitted changes. After this, only the conversation and unmerged branches stay.",
+        },
+        Section {
+            name: "Habitats",
+            rows: vec![
+                Row::new(
+                    [
+                        "removes",
+                        "Remove unused worktrees and sandboxes",
+                        "Your next message brings one back with its uncommitted changes, but not files Git ignores.",
+                    ],
+                    Limit::FinishedDays(now.finished_days),
+                    days(&FINISHED_DAYS, now.finished_days, Limit::FinishedDays),
+                ),
+                Row::new(
+                    [
+                        "removes-sooner",
+                        "Remove sooner",
+                        "Starts with the least recently used.",
+                    ],
+                    Limit::Temporary(now.temporary),
+                    [Pick::Set(Limit::Temporary(TemporaryLimit::Automatic))]
+                        .into_iter()
+                        .chain(Sized::Temporary.among(
+                            &TEMPORARY,
+                            match now.temporary {
+                                TemporaryLimit::Bytes(bytes) => Some(bytes),
+                                TemporaryLimit::Automatic | TemporaryLimit::Unlimited => None,
+                            },
+                        ))
+                        .chain([Pick::Set(Limit::Temporary(TemporaryLimit::Unlimited))]),
+                ),
             ],
-            Limit::ArchivedDays(now.archived_days),
-            days.map(Limit::ArchivedDays),
-        ),
-        Row::typed(
-            ["archived-limit", "Archived work limit", about_archived],
-            Limit::ArchivedBytes(now.archived_bytes),
-            Sized::Archived,
-        ),
-        Row::typed(
-            [
-                "app-cache",
-                "App cache limit",
-                "Threads and pictures you've seen, so they open at once in the desktop app.",
+        },
+        Section {
+            name: "Agents",
+            rows: vec![
+                Row::new(
+                    ["subthreads", "Subthreads at once", ""],
+                    Limit::Subthreads(now.subthreads),
+                    among(&SUBTHREADS, Some(now.subthreads))
+                        .into_iter()
+                        .map(|most| Pick::Set(Limit::Subthreads(most))),
+                ),
+                Row::new(
+                    [
+                        "parcel-size",
+                        "Files between devices",
+                        "The most an agent can send with one message.",
+                    ],
+                    Limit::ParcelBytes(now.parcel_bytes),
+                    Sized::Parcel.among(&PARCEL, Some(now.parcel_bytes)),
+                ),
             ],
-            Limit::AppCacheBytes(now.app_cache_bytes),
-            Sized::AppCache,
-        ),
+        },
+        Section {
+            name: "Desktop app",
+            rows: vec![Row::new(
+                [
+                    "app-cache",
+                    "App cache limit",
+                    "Threads and pictures you've seen open at once.",
+                ],
+                Limit::AppCacheBytes(now.app_cache_bytes),
+                Sized::AppCache.among(&APP_CACHE, Some(now.app_cache_bytes)),
+            )],
+        },
     ]
 }
 
-pub fn agents(now: &Advanced) -> [Row; 2] {
-    let subthreads = among(&SUBTHREADS, Some(now.subthreads)).into_iter();
-    [
-        Row::among(
-            [
-                "subthreads",
-                "Subthreads at once",
-                "How many a thread can have running.",
-            ],
-            Limit::Subthreads(now.subthreads),
-            subthreads.map(Limit::Subthreads),
-        ),
-        Row::typed(
-            [
-                "parcel-size",
-                "Files between devices",
-                "The most an agent can send with one message.",
-            ],
-            Limit::ParcelBytes(now.parcel_bytes),
-            Sized::Parcel,
-        ),
-    ]
-}
-
-pub fn asks_first(now: &Advanced, limit: Limit) -> Option<Question> {
-    match limit {
-        Limit::ArchivedDays(Some(days)) if now.archived_days.is_none_or(|now| days < now) => {
-            Some(Question {
-                title: format!("Keep archived work for only {}?", said(limit)),
-                text: "Output, pictures and uncommitted changes of threads archived longer ago are deleted for good.".to_owned(),
-                button: "Delete them",
-            })
-        }
-        Limit::ArchivedBytes(Some(most)) if now.archived_bytes.is_none_or(|now| most < now) => {
-            Some(Question {
-                title: format!("Keep at most {} of archived work?", said(limit)),
-                text: "Past that, each device deletes the output, pictures and uncommitted changes of its least recently used archived threads for good.".to_owned(),
-                button: "Set limit",
-            })
-        }
-        _ => None,
+pub fn change(now: &Advanced, limit: Limit) -> Change {
+    let may_expire = matches!(
+        limit,
+        Limit::ArchivedDays(Some(_)) | Limit::ArchivedBytes(Some(_))
+    );
+    Change::Advanced {
+        limit,
+        from: may_expire.then(|| now.expiry()),
     }
+}
+
+pub fn expires_sooner(now: &Advanced, limit: Limit) -> Option<CountExpiring> {
+    let is_sooner = match limit {
+        Limit::ArchivedDays(Some(days)) => now.archived_days.is_none_or(|now| days < now),
+        Limit::ArchivedBytes(Some(most)) => now.archived_bytes.is_none_or(|now| most < now),
+        _ => false,
+    };
+    let mut wanted = *now;
+    wanted.set(limit).ok()?;
+    is_sooner.then_some(CountExpiring {
+        from_days: now.archived_days,
+        from_bytes: now.archived_bytes,
+        days: wanted.archived_days,
+        bytes: wanted.archived_bytes,
+    })
+}
+
+pub fn asks_to_expire(limit: Limit, threads: Option<usize>) -> Option<Asks> {
+    let title = match limit {
+        Limit::ArchivedDays(_) => format!("Expire threads {}?", said(limit)),
+        _ => format!("Limit archived threads to {}?", said(limit)),
+    };
+    let counted = threads.map(|threads| words::count(threads as u64, "thread"));
+    let (which, button) = match (counted, limit) {
+        (Some(counted), _) => (counted.clone(), format!("Expire {counted}")),
+        (None, Limit::ArchivedDays(_)) => {
+            let which = "threads archived longer ago".to_owned();
+            (which, "Expire them".to_owned())
+        }
+        (None, _) => {
+            let which = "the least recently used ones".to_owned();
+            (which, "Expire them".to_owned())
+        }
+    };
+    let (them, their) = match threads {
+        Some(1) => ("it", "Its"),
+        _ => ("them", "Their"),
+    };
+    let which = sentence(&format!("{which} will expire"));
+    (threads != Some(0)).then(|| Asks {
+        title,
+        text: format!(
+            "{which} You can still read {them}, but not continue {them}. {their} attachments, output and uncommitted changes are deleted for good."
+        ),
+        button,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn choices(row: &Row) -> Vec<&str> {
-        match &row.pick {
-            Pick::Among(all) => all.iter().map(|it| &*it.words).collect(),
-            Pick::Typed(_) => vec![],
-        }
-    }
+    use meh_link::shared::{State, setting::Setting as _};
 
     fn rows(now: &Advanced) -> Vec<Row> {
-        storage(now).into_iter().chain(agents(now)).collect()
+        sections(now).into_iter().flat_map(|its| its.rows).collect()
+    }
+
+    fn row(now: &Advanced, id: &str) -> Row {
+        rows(now).into_iter().find(|it| it.id == id).unwrap()
+    }
+
+    fn choices(now: &Advanced, id: &str) -> Vec<String> {
+        let all = row(now, id).choices.into_iter();
+        all.map(|it| it.words).collect()
     }
 
     #[test]
@@ -307,82 +339,154 @@ mod tests {
             .map(|it| it.now)
             .collect();
         let wanted = [
-            "1 day",
-            "Automatic",
-            "30 days",
-            "30 days",
+            "After 30 days idle",
+            "30 days after archiving",
             "No limit",
-            "200 MB",
-            "6",
-            "10 GB",
+            "After 1 day idle",
+            "When disk is low",
+            "6 per thread",
+            "Up to 10 GB",
+            "200 MB per computer",
         ];
         assert_eq!(now, wanted);
-        let days = ["7 days", "30 days", "90 days", "1 year", "Forever"];
-        assert_eq!(choices(&storage(&Advanced::USUAL)[3]), days);
+    }
+
+    #[test]
+    fn whats_set_now_is_among_the_choices_in_its_place() {
         let own = Advanced {
+            archived_days: Some(1),
+            archived_bytes: Some(7 * GB),
             subthreads: 9,
             ..Advanced::USUAL
         };
-        let numbers = ["2", "4", "6", "9", "12", "24"];
-        assert_eq!(choices(&agents(&own)[0]), numbers);
+        let days = [
+            "1 day after archiving",
+            "7 days after archiving",
+            "30 days after archiving",
+            "90 days after archiving",
+            "1 year after archiving",
+            "Never",
+        ];
+        assert_eq!(choices(&own, "expires"), days);
+        let sizes = [
+            "5 GB on a device",
+            "7 GB on a device",
+            "10 GB on a device",
+            "50 GB on a device",
+            "Custom…",
+            "No limit",
+        ];
+        assert_eq!(choices(&own, "archived-limit"), sizes);
+        for row in rows(&own) {
+            let on: Vec<_> = row.choices.iter().filter(|it| it.is_on).collect();
+            assert!(matches!(&*on, [on] if on.words == row.now), "{}", row.id);
+        }
     }
 
     #[test]
     fn every_choice_can_be_saved() {
-        for row in rows(&Advanced::USUAL) {
-            let Pick::Among(all) = row.pick else { continue };
-            for choice in all {
+        for its in rows(&Advanced::USUAL) {
+            for choice in its.choices {
+                let limit = match choice.pick {
+                    Pick::Set(limit) => limit,
+                    Pick::Custom(what) => what.read(&what.placeholder()).unwrap(),
+                };
                 let mut advanced = Advanced::USUAL;
-                advanced.set(choice.limit).unwrap();
-                let now = rows(&advanced);
-                let its = now.iter().find(|it| it.id == row.id).unwrap();
-                assert_eq!(its.now, choice.words);
+                advanced.set(limit).unwrap();
+                assert_eq!(row(&advanced, its.id).now, said(limit));
             }
         }
     }
 
     #[test]
-    fn every_size_can_be_saved_and_left_empty_its_the_usual_one() {
-        for what in [
-            Sized::Temporary,
-            Sized::Archived,
-            Sized::AppCache,
-            Sized::Parcel,
-        ] {
-            let field = what.field();
-            let mut advanced = Advanced::USUAL;
-            for size in [Size::Bytes(field.example)].iter().chain(field.also) {
-                advanced.set(what.limit(*size)).unwrap();
-                assert_eq!(what.now(&advanced), *size, "{what:?}");
-            }
-            let usual = what.limit(field.read("").unwrap());
-            advanced.set(usual).unwrap();
-            assert_eq!(advanced, Advanced::USUAL, "{what:?}");
+    fn a_custom_size_is_read_however_its_typed() {
+        let read = |typed| Sized::AppCache.read(typed);
+        assert_eq!(read(" 1500 mb"), Ok(Limit::AppCacheBytes(1500 * MB)));
+        for typed in ["lots", ""] {
+            let why = read(typed).unwrap_err();
+            assert_eq!(why, "That isn't a size, such as 500 MB.");
         }
     }
 
     #[test]
-    fn only_keeping_less_archived_work_asks_first() {
+    fn only_what_expires_threads_sooner_is_counted_first() {
         let usual = Advanced::USUAL;
         let forever = Advanced {
             archived_days: None,
             archived_bytes: Some(5 * GB),
             ..usual
         };
-        let days = |now, days| asks_first(now, Limit::ArchivedDays(days));
-        let title = days(&usual, Some(7)).unwrap().title;
-        assert_eq!(title, "Keep archived work for only 7 days?");
-        assert!(days(&forever, Some(365)).is_some());
+        let counts = |now: &Advanced, days, bytes| {
+            Some(CountExpiring {
+                from_days: now.archived_days,
+                from_bytes: now.archived_bytes,
+                days,
+                bytes,
+            })
+        };
+        let days = |now, days| expires_sooner(now, Limit::ArchivedDays(days));
+        assert_eq!(days(&usual, Some(7)), counts(&usual, Some(7), None));
+        assert_eq!(
+            days(&forever, Some(365)),
+            counts(&forever, Some(365), Some(5 * GB))
+        );
         for more in [Some(30), Some(90), None] {
             assert_eq!(days(&usual, more), None);
         }
-        let size = |now, most| asks_first(now, Limit::ArchivedBytes(most));
-        let title = size(&usual, Some(5 * GB)).unwrap().title;
-        assert_eq!(title, "Keep at most 5 GB of archived work?");
-        assert!(size(&forever, Some(GB)).is_some());
+        let size = |now, most| expires_sooner(now, Limit::ArchivedBytes(most));
+        assert_eq!(
+            size(&usual, Some(5 * GB)),
+            counts(&usual, Some(30), Some(5 * GB))
+        );
+        assert_eq!(size(&forever, Some(GB)), counts(&forever, None, Some(GB)));
         for more in [Some(5 * GB), Some(9 * GB), None] {
             assert_eq!(size(&forever, more), None);
         }
-        assert_eq!(asks_first(&usual, Limit::Subthreads(2)), None);
+        assert_eq!(expires_sooner(&usual, Limit::Subthreads(2)), None);
+    }
+
+    #[test]
+    fn what_may_expire_threads_is_saved_only_if_nobody_else_changed_when() {
+        let mut state = State::default();
+        let (seen, week) = (state.advanced, Limit::ArchivedDays(Some(7)));
+        let wanted = change(&seen, week);
+        state.advanced.archived_days = None;
+        assert!(wanted.apply(&mut state, 1).is_err());
+        assert_eq!(state.advanced.archived_days, None);
+        let more = change(&seen, Limit::ArchivedDays(Some(90)));
+        assert!(more.apply(&mut state, 1).is_err(), "it was more there");
+        let wanted = change(&state.advanced, week);
+        wanted.apply(&mut state, 1).unwrap();
+        wanted.apply(&mut state, 1).unwrap();
+        assert_eq!(state.advanced.archived_days, Some(7));
+        let never = change(&seen, Limit::ArchivedDays(None));
+        never.apply(&mut state, 1).unwrap();
+        assert_eq!(state.advanced.archived_days, None);
+    }
+
+    #[test]
+    fn it_asks_with_how_many_and_not_at_all_for_none() {
+        let days = Limit::ArchivedDays(Some(7));
+        let asks = asks_to_expire(days, Some(14)).unwrap();
+        assert_eq!(asks.title, "Expire threads 7 days after archiving?");
+        assert_eq!(
+            asks.text,
+            "14 threads will expire. You can still read them, but not continue them. Their attachments, output and uncommitted changes are deleted for good."
+        );
+        assert_eq!(asks.button, "Expire 14 threads");
+        let one = asks_to_expire(days, Some(1)).unwrap();
+        assert!(one.text.starts_with(
+            "1 thread will expire. You can still read it, but not continue it. Its attachments"
+        ));
+        assert_eq!(asks_to_expire(days, Some(0)), None);
+        let unknown = asks_to_expire(days, None).unwrap();
+        let which = "Threads archived longer ago will expire.";
+        assert!(unknown.text.starts_with(which));
+        let size = asks_to_expire(Limit::ArchivedBytes(Some(5 * GB)), None).unwrap();
+        assert_eq!(size.title, "Limit archived threads to 5 GB on a device?");
+        assert!(
+            size.text
+                .starts_with("The least recently used ones will expire.")
+        );
     }
 }

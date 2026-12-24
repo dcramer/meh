@@ -937,6 +937,26 @@ pub struct ArchivedThreads {
 endpoint!(ListArchived:
     GET "/v2/devices/{device}/archived-threads" (device), Read => ArchivedThreads);
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CountExpiring {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from_days: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub days: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Expiring {
+    pub threads: usize,
+}
+
+endpoint!(CountExpiring: GET "/v2/expiring-threads" (), Read => Expiring);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeleteThread {
     pub thread: ThreadId,

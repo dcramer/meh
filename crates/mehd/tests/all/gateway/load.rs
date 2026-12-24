@@ -165,7 +165,8 @@ async fn worktrees_over_the_limit_you_set_go_least_recently_used_first() {
     };
     let limit = async |limit| {
         let limit = Limit::Temporary(limit);
-        change(&remote.app, [Asks::Set(Change::Advanced { limit })]).await;
+        let from = None;
+        change(&remote.app, [Asks::Set(Change::Advanced { limit, from })]).await;
         let is_known = async || worker.advanced().temporary;
         let Limit::Temporary(wanted) = limit else {
             unreachable!()

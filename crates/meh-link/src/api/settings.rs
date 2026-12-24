@@ -9,7 +9,7 @@ use crate::{
     seen::on_one_line,
     shared::{
         State, Telemetry, UsedIn, Whose,
-        advanced::Limit,
+        advanced::{Expiry, Limit},
         setting::{CantSet, Setting, has_room, named, put_in, there},
         used_in::group_named,
     },
@@ -144,6 +144,8 @@ pub enum Change {
     },
     Advanced {
         limit: Limit,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<Expiry>,
     },
     Habitat {
         habitat: HabitatKind,
@@ -375,8 +377,14 @@ impl Setting for Change {
             }
             Self::AutomaticUpdates { on } => state.no_updates = !on,
             Self::PushRelay { on } => state.no_push_relay = !on,
-            Self::Advanced { limit } => {
-                state.advanced.set(*limit).map_err(CantSet::Refused)?;
+            Self::Advanced { limit, from } => {
+                let mut wanted = state.advanced;
+                wanted.set(*limit).map_err(CantSet::Refused)?;
+                let is_as_seen = from.is_none_or(|from| state.advanced.expiry() == from);
+                if wanted != state.advanced && !is_as_seen {
+                    return Err(CantSet::because("when threads expire was just changed"));
+                }
+                state.advanced = wanted;
             }
             Self::Habitat { habitat } => state.habitat = known_one(*habitat)?,
             Self::ProjectHabitat { project, habitat } => {
@@ -495,7 +503,7 @@ impl Setting for Change {
                 let did = if *on { "on" } else { "off" };
                 format!("turned push relay {did}")
             }
-            Self::Advanced { limit } => limit.describe(),
+            Self::Advanced { limit, .. } => limit.describe(),
             Self::Habitat { habitat } => match habitat {
                 HabitatKind::Sandbox => "had new threads run in a sandbox".to_owned(),
                 _ => "had new threads run in a worktree".to_owned(),

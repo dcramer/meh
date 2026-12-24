@@ -1,10 +1,5 @@
 use super::load::{PANE, thread_list};
-use crate::{
-    look::look,
-    rows::{Row, section_with},
-    shell::{At, Shell},
-    ui,
-};
+use crate::{look::look, rows::section_with, shell::Shell, ui};
 use gpui_kit::*;
 use meh_client::{
     disk::{self, Breakdown, NAMED},
@@ -70,23 +65,5 @@ impl Shell {
         let freed = ui::quiet(its.freed, cx);
         let rows = thread_list("cleaned-up", its.newest, cx);
         Some(section_with("Cleaned up", freed, rows))
-    }
-
-    pub(in crate::settings) fn temporary_work_rows(
-        &self,
-        cx: &mut Context<Self>,
-    ) -> Vec<Stateful<Div>> {
-        let devices = disk::on_devices(&self.hub.read(cx).index).into_iter();
-        let rows = devices.enumerate().map(|(at, (id, name, taken))| {
-            Row::new(name)
-                .state(taken, cx)
-                .opens(
-                    ("taken", at),
-                    cx.listener(move |shell, _, window, cx| shell.go(At::Device(id), window, cx)),
-                )
-                .plain()
-                .render(cx)
-        });
-        rows.collect()
     }
 }

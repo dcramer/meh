@@ -7,7 +7,7 @@ use crate::{
             devices::measured::sizes_on,
             threads::{Expires, expires_later, is_due_for_long},
         },
-        shared::api::Reached,
+        shared::{access::Caller, api::Reached},
     },
     now_ms,
 };
@@ -15,14 +15,16 @@ use meh_link::{
     answer::read,
     api::{
         ThreadCommand, order,
+        threads::{CountExpiring, Expiring},
         work::{Key, Kind},
     },
     disk::Taken,
+    shared::advanced::Expiry,
 };
 use meh_proto::id::{DeviceId, ThreadId};
 use meh_thread::{AsArchived, Rules, what_expires};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     time::{Duration, Instant},
 };
 
@@ -62,7 +64,7 @@ fn next(
     at: Instant,
 ) -> Result<Option<(ThreadId, Expires)>> {
     let mut view = core.view();
-    let due = whats_due(&view, now_ms)?;
+    let due = whats_due(&view, view.index().state.advanced.expiry(), now_ms)?;
     let due = is_due_for_long(&mut view, due, at);
     let may_go = |on: &DeviceId| {
         let has_room = asked.get(on).is_none_or(|asked| *asked < MOST_ON_ONE);
@@ -71,11 +73,24 @@ fn next(
     Ok(due.into_iter().find(|(_, its)| may_go(&its.on)))
 }
 
-fn whats_due(view: &View, now_ms: u64) -> Result<Vec<(ThreadId, Expires)>> {
-    let advanced = view.index().state.advanced;
+pub async fn count_expiring(gateway: Gateway, _: Caller, asked: CountExpiring) -> Result<Expiring> {
+    gateway.with(|core| {
+        let (view, now_ms) = (core.view(), now_ms());
+        let due = |days, bytes| -> Result<BTreeSet<ThreadId>> {
+            let due = whats_due(&view, Expiry { days, bytes }, now_ms)?;
+            Ok(due.into_iter().map(|(thread, _)| thread).collect())
+        };
+        let already = due(asked.from_days, asked.from_bytes)?;
+        let wanted = due(asked.days, asked.bytes)?;
+        let threads = wanted.difference(&already).count();
+        Ok(Expiring { threads })
+    })
+}
+
+fn whats_due(view: &View, expiry: Expiry, now_ms: u64) -> Result<Vec<(ThreadId, Expires)>> {
     let rules = Rules {
-        stays_ms: advanced.archived_stays_ms(),
-        most_bytes: advanced.archived_bytes,
+        stays_ms: expiry.stays_ms(),
+        most_bytes: expiry.bytes,
     };
     let mut on_each: BTreeMap<DeviceId, Vec<_>> = BTreeMap::new();
     for (thread, listed) in &view.index().threads {

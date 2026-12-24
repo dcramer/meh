@@ -85,6 +85,11 @@ impl Shell {
             self.dismiss(window, cx);
             return true;
         }
+        if self.fields.stops_typing() {
+            self.focus_main(window, cx);
+            cx.notify();
+            return true;
+        }
         if self.talk.is_some() {
             self.take_back_what_you_said(window, cx);
             return true;

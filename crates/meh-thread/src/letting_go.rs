@@ -44,17 +44,18 @@ pub fn what_expires(
     now_ms: u64,
 ) -> Vec<(ThreadId, AsArchived)> {
     let mut all: Vec<_> = archived.into_iter().collect();
-    all.retain(|(_, seen, _)| seen.is_unused_for(JUST_ARCHIVED_MS, now_ms));
     all.sort_by_key(|(thread, seen, _)| (seen.used_ms(), *thread));
+    let may_go = |seen: AsArchived| seen.is_unused_for(JUST_ARCHIVED_MS, now_ms);
     let is_over = |seen: AsArchived| {
         let stays_ms = rules.stays_ms;
-        stays_ms.is_some_and(|ms| seen.is_unused_for(ms, now_ms))
+        may_go(seen) && stays_ms.is_some_and(|ms| seen.is_unused_for(ms, now_ms))
     };
     let (mut goes, stays): (Vec<_>, Vec<_>) =
         all.into_iter().partition(|(_, seen, _)| is_over(*seen));
     let mut left: u64 = stays.iter().map(|(_, _, bytes)| bytes).sum();
     let is_too_much = |left: u64| rules.most_bytes.is_some_and(|most| left > most);
-    for its in stays.into_iter().filter(|(_, _, bytes)| *bytes > 0) {
+    let has_some = |(_, seen, bytes): &(_, AsArchived, u64)| *bytes > 0 && may_go(*seen);
+    for its in stays.into_iter().filter(has_some) {
         if !is_too_much(left) {
             break;
         }
@@ -198,6 +199,30 @@ mod tests {
         assert_eq!(goes(None, 5, 9), [old, newer], "that was archived just now");
         assert_eq!(goes(Some(16 * DAY), 20, 20), [empty, old], "time made room");
         assert_eq!(goes(Some(16 * DAY), 10, 20), [empty, old, newer]);
+    }
+
+    #[test]
+    fn one_archived_just_now_stays_but_takes_room() {
+        let seen = |hour: u64| AsArchived {
+            archived_at_ms: hour * JUST_ARCHIVED_MS,
+            last_active_ms: 0,
+        };
+        let (old, new) = (ThreadId::made_at(1), ThreadId::made_at(2));
+        let goes = |stays_ms, most_bytes| {
+            let rules = Rules {
+                stays_ms,
+                most_bytes,
+            };
+            let all = [(old, seen(1), 4), (new, seen(9), 4)];
+            let goes = what_expires(all, rules, 9 * JUST_ARCHIVED_MS + 1);
+            goes.into_iter()
+                .map(|(thread, _)| thread)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(goes(None, Some(8)), []);
+        assert_eq!(goes(None, Some(5)), [old]);
+        assert_eq!(goes(None, Some(1)), [old]);
+        assert_eq!(goes(Some(0), None), [old]);
     }
 
     #[test]

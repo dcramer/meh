@@ -275,14 +275,16 @@ fn each_change_says_how_it_should_be_and_what_it_did() {
         (
             Change::Advanced {
                 limit: Limit::ArchivedDays(None),
+                from: None,
             },
-            "kept archived work forever",
+            "turned off expiring threads by age",
         ),
         (
             Change::Advanced {
                 limit: Limit::Temporary(TemporaryLimit::Bytes(100_000_000_000)),
+                from: None,
             },
-            "limited each device's temporary work to 100 GB",
+            "limited worktrees and sandboxes to 100 GB on each device",
         ),
         (
             Change::Habitat {

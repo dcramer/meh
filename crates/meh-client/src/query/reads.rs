@@ -36,7 +36,7 @@ use meh_link::{
         guide::GetProjectGuide,
         notifications::ListNotifications,
         provider_keys::{GetKeysCredit, GetKeysModels},
-        threads::{ListArchived, ListThings, ReadTrail},
+        threads::{CountExpiring, ListArchived, ListThings, ReadTrail},
         tools::GetConnectorTools,
         usage::{GetThreadUsage, GetUsage},
     },
@@ -163,6 +163,7 @@ macro_rules! reads {
 reads!(
     GetProjectOffers,
     CheckGateway,
+    CountExpiring,
     GetActivity,
     GetBuildPart,
     GetBuildsToJoin,

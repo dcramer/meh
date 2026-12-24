@@ -8,7 +8,7 @@ use meh_link::{
     disk::Why,
     load::{LoadReport, ThreadLoad},
 };
-use meh_proto::{id::DeviceId, thread::Does};
+use meh_proto::thread::Does;
 use std::{cmp::Reverse, collections::BTreeMap};
 
 const DAYS: i32 = 14;
@@ -200,20 +200,6 @@ pub fn cleaned_up(index: &Index, report: &LoadReport, now_ms: u64) -> Option<Cle
         freed: format!("{freed} in {DAYS} days"),
         newest,
     })
-}
-
-pub fn on_devices(index: &Index) -> Vec<(DeviceId, String, String)> {
-    let devices = index.state.devices.iter().filter_map(|(id, device)| {
-        let taken = index.workers.get(id)?.threads.disk_bytes;
-        let is_some = taken >= WORTH_SAYING;
-        is_some.then(|| (*id, device.name.clone(), taken))
-    });
-    let mut devices: Vec<_> = devices.collect();
-    devices.sort_by_key(|(_, _, taken)| Reverse(*taken));
-    let devices = devices.into_iter();
-    devices
-        .map(|(id, name, taken)| (id, name, bytes(taken)))
-        .collect()
 }
 
 #[cfg(test)]

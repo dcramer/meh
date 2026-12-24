@@ -55,13 +55,13 @@ use meh_link::{
         terminals::TerminalNews,
         threads::{
             ActOnSuggestion, AnswerQuestion, ArchiveThread, AsksAThread as _, BeginEdit,
-            CancelWait, ChooseModel, DeleteThread, DeleteThreads, DismissQuestion, DontResume,
-            EditMessage, EventList, ExpireThreads, GetBlob, GetThread, GetVersion, GiveSecret,
-            InterruptThread, KeepNote, KeepThread, LeaveEdit, LeftAlone, LetTrialRun, ListArchived,
-            ListEvents, ListScreens, ListThings, ListTurns, LookInFolder, MarkUnread, MoveMessage,
-            PinThread, ReadThread, ReadTurn, RemoveMessage, RenameThread, RestoreThread,
-            SearchThreads, SearchTitles, SendMessage, SendPaused, StartedThread, StopTask,
-            StopThread, StopTrial, ThingPage, ThreadsFound, UseScreen,
+            CancelWait, ChooseModel, CountExpiring, DeleteThread, DeleteThreads, DismissQuestion,
+            DontResume, EditMessage, EventList, ExpireThreads, Expiring, GetBlob, GetThread,
+            GetVersion, GiveSecret, InterruptThread, KeepNote, KeepThread, LeaveEdit, LeftAlone,
+            LetTrialRun, ListArchived, ListEvents, ListScreens, ListThings, ListTurns,
+            LookInFolder, MarkUnread, MoveMessage, PinThread, ReadThread, ReadTurn, RemoveMessage,
+            RenameThread, RestoreThread, SearchThreads, SearchTitles, SendMessage, SendPaused,
+            StartedThread, StopTask, StopThread, StopTrial, ThingPage, ThreadsFound, UseScreen,
         },
         todos::{PutOff, What},
         usage::{GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
@@ -540,6 +540,22 @@ impl Mock {
                 let sizes = report.into_iter().flat_map(|its| &its.threads);
                 let sizes = sizes.map(|its| (its.thread, its.taken.clone())).collect();
                 reply(&archived(&world.index, &sizes, &asked))
+            }
+            CountExpiring::NAME => {
+                let asked: CountExpiring = parse(body)?;
+                let now_ms = world.clock_ms;
+                let all = world.index.threads.values().map(|its| &its.summary);
+                let ages = all.filter(|its| !its.has_expired()).filter_map(|its| {
+                    let its = its.archived.and(its.archived_at_ms)?;
+                    Some(now_ms.saturating_sub(its) / (24 * 60 * 60 * 1000))
+                });
+                let is_over = |age: &u64| match asked.bytes {
+                    Some(_) => true,
+                    None => asked.days.is_some_and(|days| *age >= days.into()),
+                };
+                reply(&Expiring {
+                    threads: ages.filter(is_over).count(),
+                })
             }
             ExpireThreads::NAME => {
                 let asked: ExpireThreads = parse(body)?;

@@ -27,7 +27,7 @@ use std::rc::Rc;
 
 const HIDDEN: &str = "••••••••";
 const SENDS_THREADS: &str = "sends-threads";
-const WHAT_IS_SENT: &str = "All of each turn, once it's done.";
+const WHAT_IS_SENT: &str = "Prompts, replies and output, sent after each turn.";
 
 enum TestReport {
     Sending,
@@ -278,8 +278,8 @@ impl Shell {
             icon.into_any_element()
         });
         ui::select(SENDS_THREADS, icon, words.clone(), &self.spots, cx)
-            .aria_label(format!("Send threads to: {words}"))
-            .named(format!("Send threads to: {words}"))
+            .aria_label(format!("Export threads: {words}"))
+            .named(format!("Export threads: {words}"))
             .on_click(cx.listener(move |shell, _, window, cx| {
                 let at = shell.spots.menu(SENDS_THREADS);
                 let lines = shell.lines_of_your_threads(chosen, cx);
@@ -315,7 +315,7 @@ impl Shell {
         let older = is_older.then(|| needs_a_newer_mehd(&hub.gateway_name()));
         let trouble = doing.and_then(|doing| doing.trouble.as_deref());
         let trouble = trouble.or(older.as_deref());
-        let to = Row::new("Send threads to")
+        let to = Row::new("Export threads")
             .detail(says(needs, chosen, now.as_ref(), trouble))
             .refused(trouble.is_some())
             .control(self.pick_of_your_threads(chosen, cx));

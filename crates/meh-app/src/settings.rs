@@ -16,7 +16,6 @@ mod profiles;
 mod projects;
 mod search;
 mod shown;
-mod size_row;
 mod skills;
 mod speech;
 pub mod themes;
@@ -43,7 +42,6 @@ use meh_link::load::Short;
 use meh_proto::id::DeviceId;
 use page::page;
 use shown::Shown;
-use size_row::Saves;
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
@@ -66,7 +64,8 @@ pub struct Fields {
     pub manages: Option<devices::Manages>,
     pub check: Option<devices::Check>,
     pub turned: BTreeSet<String>,
-    refused_sizes: BTreeMap<&'static str, (String, String)>,
+    typing: Option<advanced::Typing>,
+    counting: Option<Task<()>>,
     searches: search::Searches,
     pub models: profiles::Unfolded,
     pub unfolded: BTreeSet<&'static str>,
@@ -91,25 +90,6 @@ impl Fields {
             searches: self.searches,
             ..Self::default()
         }
-    }
-
-    fn shows_whats_shared(&mut self, key: &str, saves: Saves) {
-        if let Some(held) = self.held.get_mut(key) {
-            held.last_shared.clear();
-            held.just_saved.set(saves == Saves::Now);
-        }
-    }
-
-    fn has_saved(&self, key: &str) {
-        if let Some(held) = self.held.get(key) {
-            held.just_saved.set(true);
-        }
-    }
-
-    fn why_refused(&self, key: &str) -> Option<String> {
-        let (typed, why) = self.refused_sizes.get(key)?;
-        let is_still_there = *self.held.get(key)?.last_saved.borrow() == *typed;
-        is_still_there.then(|| why.clone())
     }
 
     pub fn standing(&self, key: &str, window: &Window, cx: &App) -> Option<Standing> {

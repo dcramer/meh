@@ -1,7 +1,10 @@
 use super::*;
 use crate::{
     gateway::{
-        together::{reports::has_measured, threads::expiring::by_itself::looks},
+        together::{
+            reports::has_measured,
+            threads::expiring::by_itself::{count_expiring, looks},
+        },
         {Core, base::work::Next},
     },
     now_ms,
@@ -10,6 +13,7 @@ use meh_link::{
     api::{
         PutAway,
         ask::Measured,
+        threads::CountExpiring,
         work::{Key, Kind},
     },
     disk::Taken,
@@ -46,6 +50,20 @@ impl Clock {
         its.archived_at_ms = Some(now_ms() - days * DAY);
         self.home.says(on, thread, its.clone());
         (thread, its)
+    }
+
+    fn takes(&self, on: DeviceId, taken: Vec<(ThreadId, Taken)>) {
+        let measured = Measured {
+            load: Load::default(),
+            moments: vec![],
+            memory: Default::default(),
+            cpu: None,
+            taken: Some(taken.into_iter().collect()),
+            own: None,
+            cleaned: None,
+        };
+        let says = |core: &mut Core| has_measured(core, on, &measured);
+        self.home.gateway.with(says).unwrap();
     }
 
     fn looks(&self) -> JoinHandle<()> {
@@ -91,6 +109,14 @@ fn expires((thread, its): &(ThreadId, Summary)) -> impl Fn(&What) -> bool + use<
     move |what| matches!(what, What::Thread(its) if its.thread == thread && its.command == command)
 }
 
+fn taken(sessions_bytes: u64, worktree_bytes: u64) -> Taken {
+    Taken {
+        sessions_bytes,
+        worktree_bytes,
+        ..Taken::default()
+    }
+}
+
 fn yes() -> PutAway {
     PutAway {
         expired_at_ms: Some(now_ms()),
@@ -123,41 +149,55 @@ async fn past_the_size_you_set_the_least_recently_used_on_that_device_go() {
     let old = clock.archived(&clock.home.near, 1, 9);
     let new = clock.archived(&clock.home.near, 2, 2);
     let elsewhere = clock.archived(&clock.home.far, 3, 20);
-    let takes = |sessions_bytes, worktree_bytes| Taken {
-        sessions_bytes,
-        worktree_bytes,
-        ..Taken::default()
-    };
-    let measured = |taken: Vec<(ThreadId, Taken)>| Measured {
-        load: Load::default(),
-        moments: vec![],
-        memory: Default::default(),
-        cpu: None,
-        taken: Some(taken.into_iter().collect()),
-        own: None,
-        cleaned: None,
-    };
     let (near, far) = (clock.home.near.id, clock.home.far.id);
-    let says = |on: DeviceId, taken: Vec<(ThreadId, Taken)>| {
-        let says = |core: &mut Core| has_measured(core, on, &measured(taken));
-        clock.home.gateway.with(says).unwrap();
-    };
-    says(near, vec![(old.0, takes(40, 900)), (new.0, takes(40, 0))]);
-    says(far, vec![(elsewhere.0, takes(90, 0))]);
+    clock.takes(near, vec![(old.0, taken(40, 900)), (new.0, taken(40, 0))]);
+    clock.takes(far, vec![(elsewhere.0, taken(90, 0))]);
     clock.an_hour_later().await;
     clock.asks_for_nothing().await;
 
-    let says = |core: &mut Core| {
-        let taken = vec![(old.0, takes(61, 0)), (new.0, takes(40, 0))];
-        has_measured(core, near, &measured(taken))
-    };
-    clock.home.gateway.with(says).unwrap();
+    clock.takes(near, vec![(old.0, taken(61, 0)), (new.0, taken(40, 0))]);
     clock.an_hour_later().await;
     let looks = clock.looks();
     let order = clock.home.near.is_asked(expires(&old)).await;
     clock.home.near.answers(&clock.home.gateway, order, &yes());
     soon(looks).await.unwrap();
     assert!(clock.has_expired(old.0) && !clock.has_expired(new.0));
+}
+
+#[tokio::test]
+async fn a_shorter_time_or_a_size_says_how_many_more_would_expire() {
+    let clock = Clock::with(Some(30), None);
+    let old: Vec<_> = [40, 20, 10, 3]
+        .into_iter()
+        .zip(1..)
+        .map(|(days, n)| (clock.archived(&clock.home.near, n, days).0, taken(10, 0)))
+        .collect();
+    let counts = async |days, bytes| {
+        let asked = CountExpiring {
+            from_days: Some(30),
+            from_bytes: None,
+            days,
+            bytes,
+        };
+        let gateway = clock.home.gateway.clone();
+        let caller = clock.home.someone();
+        let answer = count_expiring(gateway, caller, asked).await;
+        answer.unwrap().threads
+    };
+    assert_eq!(counts(Some(7), None).await, 2);
+    assert_eq!(counts(Some(1), None).await, 3);
+    assert_eq!(counts(Some(30), None).await, 0);
+    assert_eq!(counts(None, None).await, 0);
+    assert_eq!(
+        counts(Some(30), Some(20)).await,
+        0,
+        "nothing is measured yet"
+    );
+    clock.takes(clock.home.near.id, old);
+    assert_eq!(counts(Some(30), Some(30)).await, 0);
+    assert_eq!(counts(Some(30), Some(29)).await, 1);
+    assert_eq!(counts(Some(30), Some(5)).await, 3);
+    assert_eq!(counts(None, Some(35)).await, 0, "the oldest goes already");
 }
 
 #[tokio::test]

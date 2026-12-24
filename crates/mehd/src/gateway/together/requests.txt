@@ -49,6 +49,7 @@ GET    /v2/devices/{device}/terminals/{terminal} admin    FollowTerminal
 POST   /v2/devices/{device}/terminals/{terminal}/input admin    TypeInTerminal 1 MB
 PUT    /v2/devices/{device}/terminals/{terminal}/size admin    ResizeTerminal
 POST   /v2/expired-threads              admin    ExpireThreads
+GET    /v2/expiring-threads             read     CountExpiring
 DELETE /v2/export                       admin    RemoveExport
 PUT    /v2/export                       admin    SetExport
 POST   /v2/export/try                   admin    TryExport
