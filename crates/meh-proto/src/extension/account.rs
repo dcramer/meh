@@ -8,7 +8,7 @@ const LONGEST_WORD: usize = 40;
 const LONGEST_HOST: usize = 253;
 const LONGEST_LABEL: usize = 63;
 const MOST_SCOPES: usize = 100;
-const MOST_HOSTS: usize = 16;
+pub(super) const MOST_HOSTS: usize = 16;
 const BASIC: &str = "Basic ";
 const NEVER_PUBLIC: [&str; 4] = ["localhost", "local", "internal", "arpa"];
 

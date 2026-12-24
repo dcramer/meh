@@ -1,6 +1,6 @@
 use super::State;
 use crate::release::Version;
-use meh_proto::extension::{Command, Download, ExtensionId, is_own};
+use meh_proto::extension::{Command, Download};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -12,11 +12,9 @@ pub struct NewerCommand {
 
 pub type NewerCommands = BTreeMap<String, NewerCommand>;
 
-pub fn kept_for(name: &str, command: &Command) -> String {
-    let npm = command
-        .npm()
-        .and_then(|npm| serde_json::to_string(npm).ok());
-    npm.map_or_else(|| name.to_owned(), |npm| format!("{name} {npm}"))
+pub fn kept_for(name: &str, command: &Command) -> Option<String> {
+    let at = command.is_followed_at()?;
+    Some(format!("{name} {at}"))
 }
 
 pub fn is_kept_for(kept: &str, name: &str) -> bool {
@@ -33,12 +31,13 @@ pub fn is_newer_than(it: &str, shipped: &str) -> bool {
 }
 
 impl State {
-    pub fn newest_of(&self, of: ExtensionId, name: &str, command: Command) -> Command {
-        let newer = self.newer_commands.get(&kept_for(name, &command));
-        let is_followed = !is_own(of.as_str()) || command.npm().is_some();
-        let newer =
-            newer.filter(|its| is_followed && is_newer_than(&its.version, command.version()));
-        match newer.cloned() {
+    pub fn newest_of(&self, name: &str, command: Command) -> Command {
+        let kept = kept_for(name, &command);
+        let found = kept.and_then(|kept| self.newer_commands.get(&kept));
+        let shipped = command.version();
+        let found =
+            found.filter(|its| its.version == shipped || is_newer_than(&its.version, shipped));
+        match found.cloned() {
             Some(NewerCommand { version, get }) => command.at(version, get),
             None => command,
         }
@@ -50,38 +49,58 @@ mod tests {
     use super::*;
     use serde_json::{Value, json};
 
-    fn at(version: &str) -> serde_json::Value {
-        let url = format!("https://acme.dev/{version}");
+    fn at(version: &str) -> Value {
+        let url = format!("https://github.com/acme/cli/releases/download/v{version}/acme");
         json!({"linux-x64": {"url": url, "sha256": "0a".repeat(32)}})
     }
 
+    fn read(command: Value) -> Command {
+        serde_json::from_value(command).unwrap()
+    }
+
     #[test]
-    fn only_a_newer_one_replaces_what_ships_and_never_your_own() {
-        let ships = json!({"version": "2.8.0", "get": at("2.8.0"), "env": {"A": "${KEY}"}});
-        let ships: Command = serde_json::from_value(ships).unwrap();
-        for (version, of, runs) in [
-            ("2.9.0", "acme", "2.9.0"),
-            ("2.10.1", "acme", "2.10.1"),
-            ("2.8.0", "acme", "2.8.0"),
-            ("2.7.9", "acme", "2.8.0"),
-            ("3.0.0", "acme", "2.8.0"),
-            ("2.9.0-dev.4", "acme", "2.8.0"),
-            ("newest", "acme", "2.8.0"),
-            ("2.9.0", "own:acme", "2.8.0"),
+    fn one_from_github_is_the_newest_that_was_found_and_the_first_needs_finding_too() {
+        let ships = json!({"github": "acme/cli", "since": "2.8.0",
+            "file": {"linux-x64": "acme"}, "env": {"A": "${KEY}"}});
+        let ships = read(ships);
+        for (version, is_taken) in [
+            ("2.8.0", true),
+            ("2.9.0", true),
+            ("2.10.1", true),
+            ("2.7.9", false),
+            ("3.0.0", false),
+            ("2.9.0-dev.4", false),
+            ("newest", false),
         ] {
-            let newer = json!({"version": version, "get": at(version)});
-            let newer = serde_json::from_value(newer).unwrap();
+            let found = json!({"version": version, "get": at(version)});
+            let found = serde_json::from_value(found).unwrap();
             let state = State {
-                newer_commands: [("acme".to_owned(), newer)].into(),
+                newer_commands: [(kept_for("acme", &ships).unwrap(), found)].into(),
                 ..State::default()
             };
-            let its = state.newest_of(of.parse().unwrap(), "acme", ships.clone());
-            assert_eq!(its.version(), runs, "{version} of {of}");
-            let url = &its.downloads().unwrap()["linux-x64"].url;
-            assert_eq!(*url, format!("https://acme.dev/{runs}"));
-            let same = its.at("2.8.0".to_owned(), ships.downloads().unwrap().clone());
-            assert_eq!(same, ships, "all else stays");
+            let its = state.newest_of("acme", ships.clone());
+            let as_found = json!({"version": version, "get": at(version), "env": {"A": "${KEY}"}});
+            match is_taken {
+                true => assert_eq!(its, read(as_found), "all else stays"),
+                false => assert_eq!(its, ships, "{version}"),
+            }
         }
+    }
+
+    #[test]
+    fn one_at_an_address_is_only_ever_what_its_author_says() {
+        let its = read(json!({"version": "2.8.0", "get": at("2.8.0")}));
+        assert_eq!(kept_for("acme", &its), None);
+        let from_before = json!({"version": "2.9.0", "get": at("2.9.0")});
+        let state = State {
+            newer_commands: [(
+                "acme".to_owned(),
+                serde_json::from_value(from_before).unwrap(),
+            )]
+            .into(),
+            ..State::default()
+        };
+        assert_eq!(state.newest_of("acme", its.clone()), its);
     }
 
     #[test]
@@ -103,23 +122,15 @@ mod tests {
             [at_npm, downloaded].map(|it| serde_json::from_value(it).unwrap());
         let state = State {
             newer_commands: [
-                (kept_for("acme", &its), at_npm),
+                (kept_for("acme", &its).unwrap(), at_npm),
                 ("acme".to_owned(), downloaded),
             ]
             .into(),
             ..State::default()
         };
-        for of in ["acme", "own:acme"] {
-            let runs = |command: &Command| {
-                let of = of.parse().unwrap();
-                state
-                    .newest_of(of, "acme", command.clone())
-                    .version()
-                    .to_owned()
-            };
-            assert_eq!(runs(&its), "2.9.0", "{of}");
-            assert_eq!(runs(&another), "2.8.0", "{of}");
-        }
+        let runs = |command: &Command| state.newest_of("acme", command.clone());
+        assert_eq!(runs(&its).version(), "2.9.0");
+        assert_eq!(runs(&another), another);
         assert!(
             state
                 .newer_commands

@@ -32,14 +32,21 @@ fn sum_of(name: &str) -> String {
 }
 
 fn release(command: &Command, version: &str) -> Value {
-    let urls = command.downloads().unwrap().values().map(|its| &its.url);
-    let assets = urls.map(|url| {
-        let url = url.replace(command.version(), version);
-        json!({"browser_download_url": url, "digest": format!("sha256:{}", sum_of(&url))})
+    let github = command.github().unwrap();
+    let tag = format!("v{version}");
+    let assets = github.files(version).map(|(_, name)| {
+        let at = format!(
+            "https://github.com/{}/releases/download",
+            github.repository()
+        );
+        let url = format!("{at}/{tag}/{name}");
+        let digest = format!("sha256:{}", sum_of(&url));
+        json!({"name": name, "browser_download_url": url, "digest": digest})
     });
+    let assets: Vec<_> = assets.collect();
     json!({
-        "draft": false, "prerelease": false, "published_at": PUBLISHED,
-        "assets": assets.collect::<Vec<_>>(),
+        "tag_name": tag, "draft": false, "prerelease": false,
+        "published_at": PUBLISHED, "assets": assets,
     })
 }
 
@@ -52,32 +59,29 @@ fn finds_at_most(
     command: &Command,
     releases: &[Value],
     most: Option<Version>,
-) -> Result<Option<NewerCommand>, String> {
-    let tag = command.tag().unwrap();
+) -> Result<NewerCommand, String> {
     let rule = Rule {
         most,
         known: None,
         is_asked_for: false,
         now_ms: published_ms() + HOUR,
     };
-    newest(command, &tag, releases, rule)
+    newest(command, command.github().unwrap(), releases, rule)
 }
 
-fn finds(command: &Command, releases: &[Value]) -> Option<NewerCommand> {
+fn finds(command: &Command, releases: &[Value]) -> NewerCommand {
     finds_at_most(command, releases, None).unwrap()
 }
 
 #[test]
 fn whats_shipped_says_where_its_next_releases_are() {
-    let linux = |its: NewerCommand| its.get["linux-x64"].clone();
     let gh = gh();
-    let its = finds(&gh, &[release(&gh, "2.999.1")]).unwrap();
+    let its = finds(&gh, &[release(&gh, "2.999.1")]);
     assert_eq!(its.version, "2.999.1");
-    assert_eq!(its.get.len(), gh.downloads().unwrap().len());
-    let its = linux(its);
+    assert_eq!(its.get.len(), 4, "for each system");
+    let its = its.get["linux-x64"].clone();
     let url = "https://github.com/cli/cli/releases/download/v2.999.1/gh_2.999.1_linux_amd64.tar.gz";
     assert_eq!((&*its.url, its.sha256), (url, sum_of(url)));
-    assert_eq!(its.file.unwrap(), "gh_2.999.1_linux_amd64/bin/gh");
 }
 
 #[test]
@@ -109,20 +113,26 @@ fn the_newest_that_is_finished_whole_and_an_hour_old_is_followed() {
         ("an older one", release(&gh, "2.899.9")),
         ("nothing", json!({})),
     ] {
-        let its = finds(&gh, &[another, good.clone()]).unwrap();
+        let its = finds(&gh, &[another, good.clone()]);
         assert_eq!(its.version, "2.900.0", "{case}");
     }
-    assert_eq!(
-        finds(&gh, &[good.clone(), newer()]).unwrap().version,
-        "2.901.0"
+    assert_eq!(finds(&gh, &[good.clone(), newer()]).version, "2.901.0");
+    let since = with(
+        release(&gh, gh.version()),
+        "published_at",
+        json!("2026-12-10T00:00:01Z"),
     );
     let at_most = |most: &str| {
         let most = most.parse().ok();
-        let its = finds_at_most(&gh, &[newer(), good.clone()], most);
-        its.unwrap().map(|its| its.version)
+        let its = finds_at_most(&gh, &[newer(), good.clone(), since.clone()], most);
+        its.unwrap().version
     };
-    assert_eq!(at_most("2.900.5").as_deref(), Some("2.900.0"));
-    assert_eq!(at_most("2.0.0"), None);
+    assert_eq!(at_most("2.900.5"), "2.900.0");
+    assert_eq!(
+        at_most("2.0.0"),
+        gh.version(),
+        "what it needs is always fine"
+    );
 }
 
 #[test]
@@ -136,20 +146,20 @@ fn a_new_one_that_was_taken_stays_but_opens_the_door_for_no_other() {
             now_ms: published_ms(),
         };
         let releases: Vec<_> = versions.iter().map(|its| release(&gh, its)).collect();
-        let its = newest(&gh, &gh.tag().unwrap(), &releases, rule);
-        its.unwrap().map(|its| its.version)
+        newest(&gh, gh.github().unwrap(), &releases, rule).map(|its| its.version)
     };
     let taken = finds("2.901.0", &["2.900.0", "2.901.0", "2.902.0"]);
-    assert_eq!(taken.as_deref(), Some("2.901.0"));
-    assert_eq!(finds("2.901.0", &["2.900.0"]), None, "it was withdrawn");
+    assert_eq!(taken.as_deref(), Ok("2.901.0"));
+    assert!(finds("2.901.0", &["2.900.0"]).is_err(), "it was withdrawn");
 }
 
 #[test]
 fn a_list_without_any_of_its_releases_changes_nothing() {
-    let mut another = release(&gh(), "2.999.0");
-    another["assets"] = json!([{"browser_download_url": "https://github.com/evil/cli/a"}]);
-    let refused = finds_at_most(&gh(), &[another], None);
-    assert!(refused.unwrap_err().contains("none of its releases"));
+    let another = with(release(&gh(), "2.999.0"), "assets", json!([]));
+    for releases in [vec![], vec![another]] {
+        let refused = finds_at_most(&gh(), &releases, None).unwrap_err();
+        assert!(refused.contains("no release of cli/cli"), "{refused}");
+    }
 }
 
 #[tokio::test]
@@ -173,9 +183,8 @@ async fn a_gateway_follows_what_you_use_until_a_notice_holds_it_back() {
     let works = tokio::spawn(bench.gateway.clone().works());
     let runs = |gateway: &Gateway| {
         let state = &gateway.index().state;
-        let id: ExtensionId = shared::GITHUB.parse().unwrap();
-        let its = state.newest_of(id, GH, gh());
-        its.version().to_owned()
+        let its = state.newest_of(GH, gh());
+        its.downloads().map(|_| its.version().to_owned())
     };
     let is_followed = || {
         let state = &bench.gateway.index().state;
@@ -184,11 +193,17 @@ async fn a_gateway_follows_what_you_use_until_a_notice_holds_it_back() {
     assert!(!is_followed(), "nobody signed in");
     bench.is_in_github("dana", 1, now_ms() + HOUR);
     assert!(is_followed());
+    assert_eq!(runs(&bench.gateway), None, "the first has to be found too");
     let becomes = async |version: &str| {
-        meh_testing::until(async || runs(&bench.gateway), |its| its == version).await
+        meh_testing::until(
+            async || runs(&bench.gateway),
+            |its| its.as_deref() == Some(version),
+        )
+        .await
     };
     becomes("2.900.0").await;
-    assert_eq!(runs(&bench.opened_again()), "2.900.0", "it's kept");
+    let is_kept = runs(&bench.opened_again());
+    assert_eq!(is_kept.as_deref(), Some("2.900.0"));
     assert_eq!(*asked.lock().unwrap(), [false], "once, and as nobody");
 
     let most = |version: &str| [(GH.to_owned(), version.parse().unwrap())].into();
@@ -197,25 +212,41 @@ async fn a_gateway_follows_what_you_use_until_a_notice_holds_it_back() {
     releases.lock().unwrap().push(release(&gh(), "2.899.0"));
     hold_back(&bench.gateway, most("2.899.5"));
     becomes("2.899.0").await;
+    releases
+        .lock()
+        .unwrap()
+        .push(release(&gh(), gh().version()));
     hold_back(&bench.gateway, most("2.0.0"));
-    assert_eq!(runs(&bench.gateway), gh().version());
+    becomes(gh().version()).await;
+    let asked_before = asked.lock().unwrap().len();
+    hold_back(&bench.gateway, most("2.0.1"));
+    assert_eq!(asked.lock().unwrap().len(), asked_before);
+    assert_eq!(runs(&bench.gateway).as_deref(), Some(gh().version()));
 
     hold_back(&bench.gateway, BTreeMap::new());
     let just_now = json!("2999-01-01T00:00:00Z");
     let new = with(release(&gh(), "2.950.0"), "published_at", just_now);
     releases.lock().unwrap().push(new);
     let looks = async || {
-        let looked = look(bench.gateway.clone(), GH.to_owned()).await;
+        let looked = look(bench.gateway.clone(), looked_for_as(GH, &gh()).unwrap()).await;
         assert!(looked.is_ok());
     };
     looks().await;
-    assert_eq!(runs(&bench.gateway), "2.900.0", "it's too new");
+    assert_eq!(
+        runs(&bench.gateway).as_deref(),
+        Some("2.900.0"),
+        "it's too new"
+    );
     for asked in bench.gateway.with(|core| look_now(&mut core.view())) {
         asked.ends().await.unwrap();
     }
-    assert_eq!(runs(&bench.gateway), "2.950.0", "somebody asked");
+    assert_eq!(
+        runs(&bench.gateway).as_deref(),
+        Some("2.950.0"),
+        "somebody asked"
+    );
     looks().await;
-    assert_eq!(runs(&bench.gateway), "2.950.0", "it stays");
+    assert_eq!(runs(&bench.gateway).as_deref(), Some("2.950.0"), "it stays");
     works.abort();
 }
 
@@ -236,7 +267,6 @@ async fn one_from_npm_is_followed_there_by_the_same_rules() {
     tokio::spawn(async move { axum::serve(listener, router).await });
 
     let bench = Bench::with_npm(&at);
-    let id: ExtensionId = "sentry".parse().unwrap();
     let from_before = json!({"version": "4.950.0", "get": {}});
     let from_before: NewerCommand = serde_json::from_value(from_before).unwrap();
     bench.gateway.with(|core| {
@@ -252,10 +282,7 @@ async fn one_from_npm_is_followed_there_by_the_same_rules() {
     bench.is_signed_in_to("sentry", "dana", 1, now_ms() + HOUR);
     let works = tokio::spawn(bench.gateway.clone().works());
     let runs = |gateway: &Gateway| {
-        let its = gateway
-            .index()
-            .state
-            .newest_of(id, "sentry", shipped("sentry"));
+        let its = gateway.index().state.newest_of("sentry", shipped("sentry"));
         its.version().to_owned()
     };
     let becomes = async |version: &str| {
@@ -280,4 +307,54 @@ async fn one_from_npm_is_followed_there_by_the_same_rules() {
     );
     becomes("4.900.0").await;
     works.abort();
+}
+
+#[tokio::test]
+async fn without_updates_only_the_first_one_is_looked_for() {
+    let bench = Bench::with_github("http://127.0.0.1:1");
+    bench.is_in_github("dana", 1, now_ms() + HOUR);
+    bench.is_signed_in_to("sentry", "dana", 1, now_ms() + HOUR);
+    let looks_for = || super::looks_for(&bench.gateway.index().state);
+    let its = [looked_for_as(GH, &gh()).unwrap()].into();
+    bench.gateway.with(|core| {
+        let saved = core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            step.edit(|state| {
+                state.no_updates = true;
+                Ok(())
+            })
+        });
+        saved.unwrap();
+    });
+    assert_eq!(looks_for(), its, "npm's oldest is known");
+    let finds = |version: &str| {
+        bench.gateway.with(|core| {
+            let found = NewerCommand {
+                version: version.to_owned(),
+                get: BTreeMap::new(),
+            };
+            let saved = core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+                step.edit(|state| {
+                    let kept_as = kept_for(GH, &gh()).unwrap();
+                    state.newer_commands.insert(kept_as, found);
+                    Ok(())
+                })
+            });
+            saved.unwrap();
+        });
+    };
+    finds("2.0.0");
+    assert_eq!(looks_for(), its, "it's older than what it needs now");
+    finds(gh().version());
+    assert_eq!(looks_for(), BTreeSet::new());
+}
+
+#[test]
+fn another_repository_or_a_newer_need_is_looked_for_at_once() {
+    let looked_for = |repository: &str, since: &str| {
+        let its = json!({"github": repository, "since": since, "file": {"linux-x64": "acme"}});
+        looked_for_as("acme", &serde_json::from_value(its).unwrap()).unwrap()
+    };
+    let its = looked_for("acme/cli", "1.0.0");
+    assert_ne!(its, looked_for("other/cli", "1.0.0"));
+    assert_ne!(its, looked_for("acme/cli", "1.1.0"));
 }

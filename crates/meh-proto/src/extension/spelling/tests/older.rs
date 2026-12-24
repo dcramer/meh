@@ -264,19 +264,36 @@ fn an_older_meh_gets_one_without_its_command_and_keeps_the_rest() {
     its["api"] = json!(API);
     let at_npm = json!({"npm": "acme", "since": "1.2.3"});
     its["commands"]["acme-too"] = at_npm;
+    its["commands"]["acme-three"] =
+        json!({"github": "acme/cli", "since": "1.2.3", "file": {"linux-x64": "acme"}});
     let commands = its.as_object_mut().unwrap().remove("commands");
     its["account"]["commands"] = commands.unwrap();
     let mut both = package.clone();
     both.manifest = json!({"extensions": {"tools.meh": its}}).to_string().into();
     assert_eq!(both.is_all_known(), Ok(()));
     let both = Kept::without_files(&both).with_files_of(&both);
-    for (api, has) in [(API, 2), (13, 1), (3, 1), (2, 0)] {
+    for (api, has) in [(API, 3), (14, 2), (13, 1), (3, 1), (2, 0)] {
         assert_eq!(both.as_known_to(api).unwrap().commands().len(), has);
     }
 
     let only_a_command = Package::new(package.manifest.clone(), "");
     let kept = Kept::without_files(&only_a_command).with_files_of(&only_a_command);
     assert_eq!(kept.as_known_to(2), None, "nothing is left of it");
+
+    let mut its = with_a_command("acme");
+    its["api"] = json!(API);
+    let commands = its.as_object_mut().unwrap().remove("commands");
+    its["account"]["commands"] = commands.unwrap();
+    its["account"]["commands"]["acme"] =
+        json!({"github": "acme/cli", "since": "1.2.3", "file": {"linux-x64": "acme"}});
+    let its = Package::new(json!({"extensions": {"tools.meh": its}}).to_string(), "");
+    let kept = Kept::without_files(&its).with_files_of(&its);
+    let older = kept.as_known_to(14).unwrap();
+    assert!(
+        older.commands().is_empty(),
+        "its account stays for what else uses it"
+    );
+    assert_eq!(older.account(), kept.account());
 }
 
 #[test]

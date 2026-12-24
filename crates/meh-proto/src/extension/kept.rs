@@ -1,7 +1,7 @@
 use super::{
     API, Account, Agent, Api, Commands, Ours, Package, Provider, Runs, SINCE_ACCOUNT_PAGES,
-    SINCE_ACCOUNTS, SINCE_COMMANDS, SINCE_COMMANDS_AT_NPM, SINCE_FILES, SINCE_NAMED_PROVIDERS,
-    SINCE_NPM, SINCE_PROGRAMS_OF_OURS, SINCE_WRITES, Service, ours_in,
+    SINCE_ACCOUNTS, SINCE_COMMANDS, SINCE_FILES, SINCE_NAMED_PROVIDERS, SINCE_NPM,
+    SINCE_PROGRAMS_OF_OURS, SINCE_WRITES, Service, ours_in,
     spelling::{
         Manifest, ONE_SHAPE, Spelled, as_an_older_engine_loads_it, as_written, first_that_says,
         its_provider_says,
@@ -92,10 +92,11 @@ fn leaves_out_what_is_newer(said: &mut Spelled, api: u32) -> Option<()> {
     }
     let account = all.get_mut("account");
     let commands = account.and_then(|its| its.get_mut("commands"));
-    if api < SINCE_COMMANDS_AT_NPM
-        && let Some(commands) = commands.and_then(Value::as_object_mut)
-    {
-        commands.retain(|_, its| its.get("npm").is_none());
+    if let Some(commands) = commands.and_then(Value::as_object_mut) {
+        commands.retain(|name, _| {
+            let its = ours.commands.get(name);
+            its.is_some_and(|its| its.since() <= api)
+        });
     }
     let program = ours.agent.as_ref().and_then(Agent::program_before_npm);
     if api < SINCE_NPM
@@ -292,7 +293,7 @@ impl Kept {
         };
         let package = kept.package()?;
         package.fits_its_api().ok()?;
-        if !package.uses_its_account().ok()? {
+        if api < SINCE_COMMANDS && !package.uses_its_account().ok()? {
             return None;
         }
         kept.mark = package.mark();

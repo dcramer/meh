@@ -45,6 +45,7 @@ const FOR_ONE_RUN: &str = "run/commands";
 const ITS_FILES: &str = "files";
 const ITS_SOCKET: &str = "door";
 const CHANGED: &str = "that changed in meh meanwhile. Run it again";
+const NOT_FOUND_YET: &str = "meh couldn't find out so far which one to get, and keeps trying";
 const KEEP_UNUSED: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 type Running = Arc<Mutex<BTreeMap<PathBuf, usize>>>;
@@ -74,7 +75,7 @@ struct Brought {
     extension: ExtensionId,
     command: Command,
     mark: String,
-    from: From,
+    from: Option<From>,
 }
 
 #[derive(Clone)]
@@ -171,13 +172,13 @@ fn all_brought(state: &State) -> BTreeMap<String, Brought> {
         for (name, command) in ours.commands {
             let is_its = state.whose_command(&name) == Some(extension);
             let mark = command.mark();
-            let command = state.newest_of(extension, &name, command);
-            if let Some(from) = From::of(&command, system).filter(|_| is_its) {
+            let command = state.newest_of(&name, command);
+            if is_its && command.is_there_for(system) {
                 let brought = Brought {
                     extension,
-                    command,
                     mark,
-                    from,
+                    from: From::of(&command, system),
+                    command,
                 };
                 all.insert(name, brought);
             }
@@ -209,12 +210,12 @@ fn named(name: &str, command: &Command, from: &From) -> String {
     }
 }
 
-fn unpacks(download: &Download, coming: PathBuf) -> io::Result<PathBuf> {
+fn unpacks(download: &Download, name: &str, coming: PathBuf) -> io::Result<PathBuf> {
     let Some(how) = download.packed() else {
         return Ok(coming);
     };
     let unpacked = coming.with_extension("unpacked");
-    unpacking::takes_out(how, &coming, &unpacked)?;
+    unpacking::takes_out(how, name, &coming, &unpacked)?;
     fs::remove_file(coming)?;
     Ok(unpacked)
 }
@@ -250,8 +251,8 @@ async fn downloads(from: Download, name: &str, root: &Path) -> Result<PathBuf, S
     let got = download(&from.url, &from.sha256, &coming).await;
     let got = match got.map_err(|why| why.to_string()) {
         Ok(()) => {
-            let to = program.clone();
-            let kept = meh_telemetry::blocking(move || keeps(&unpacks(&from, coming)?, &to));
+            let (name, to) = (name.to_owned(), program.clone());
+            let kept = meh_telemetry::blocking(move || keeps(&unpacks(&from, &name, coming)?, &to));
             kept.await.map_err(say)?.map_err(say)
         }
         Err(why) => Err(why),
@@ -306,6 +307,8 @@ impl Commands {
         runs: &Path,
     ) -> Result<Runs, String> {
         let Brought { command, from, .. } = brought;
+        let from = from.as_ref();
+        let from = from.ok_or_else(|| format!("{name} isn't there yet: {NOT_FOUND_YET}"))?;
         let root = root.join(named(name, command, from));
         let (getting, running) = (self.getting.clone(), self.running.clone());
         let installer = self.installer.get().cloned();
@@ -352,9 +355,9 @@ impl Commands {
 
 pub fn all_wanted(state: &State) -> BTreeSet<(String, String)> {
     let all = all_brought(state).into_iter();
-    let all = all.map(|(name, its)| {
+    let all = all.filter_map(|(name, its)| {
         let folder = folder_of(state, its.extension.as_str());
-        (folder, named(&name, &its.command, &its.from))
+        Some((folder, named(&name, &its.command, its.from.as_ref()?)))
     });
     all.collect()
 }
@@ -398,7 +401,8 @@ impl Desk {
     pub(super) fn has_commands_that_need_node(&self) -> bool {
         let state = self.state();
         all_brought(&state).into_iter().any(|(name, its)| {
-            let needs_node = matches!(&its.from, From::Npm(npm) if !npm.is_made_for_a_system());
+            let needs_node =
+                matches!(&its.from, Some(From::Npm(npm)) if !npm.is_made_for_a_system());
             needs_node && opened_for(&state, self.own(), its.extension, &name).is_ok()
         })
     }
@@ -550,7 +554,7 @@ mod tests {
             extension: "own:acme".parse().unwrap(),
             command: serde_json::from_value(command).unwrap(),
             mark: String::new(),
-            from: From::Address(at(url, sha256, None)),
+            from: Some(From::Address(at(url, sha256, None))),
         }
     }
 
@@ -648,7 +652,7 @@ mod tests {
         Brought {
             extension: "own:acme".parse().unwrap(),
             mark: String::new(),
-            from: From::of(&command, System::OF_THE_MEHD_HERE).unwrap(),
+            from: From::of(&command, System::OF_THE_MEHD_HERE),
             command,
         }
     }
@@ -683,7 +687,7 @@ mod tests {
         shop.signs("acme-agent", SignedBy::Npm);
 
         let its = from_npm("1.2.0");
-        let its = root.join(named("acme", &its.command, &its.from));
+        let its = root.join(named("acme", &its.command, its.from.as_ref().unwrap()));
         let interrupted = its.with_added_extension("coming");
         fs::create_dir_all(interrupted.join("node_modules")).unwrap();
         fs::create_dir_all(&its).unwrap();
@@ -734,7 +738,10 @@ mod tests {
         }
         let removes = commands.remove_unused(&all.join("acme"), &runs, &BTreeSet::new());
         removes.unwrap();
-        assert!(root.join(named("slow", &slow.command, &slow.from)).exists());
+        assert!(
+            root.join(named("slow", &slow.command, slow.from.as_ref().unwrap()))
+                .exists()
+        );
     }
 
     #[tokio::test]
@@ -743,6 +750,7 @@ mod tests {
         for (path, text) in [("acme_1/README", "read me"), ("acme_1/bin/acme", ITS)] {
             let mut header = tar::Header::new_gnu();
             header.set_size(text.len() as u64);
+            header.set_mode(0o755);
             packed
                 .append_data(&mut header, path, text.as_bytes())
                 .unwrap();
@@ -751,18 +759,24 @@ mod tests {
         let sum = sum_of(&packed);
         let (url, _) = listens_with("acme.tar.gz", packed).await;
         let (all, commands) = (meh_testing::Folder::new(), Commands::default());
-        let from_its = |file| From::Address(at(&url, sum.clone(), Some(file)));
+        let from_its = |file| Some(From::Address(at(&url, sum.clone(), file)));
         let mut from = brought(&url, sum.clone());
         let (root, runs) = (all.join("acme"), all.join("runs"));
         let ready = async |from: &Brought| commands.ready("acme", from, &root, &runs).await;
-        from.from = from_its("bin/acme");
+        from.from = from_its(Some("bin/acme"));
         let why = ready(&from).await.err().unwrap();
         assert!(why.contains("bin/acme isn't in it"), "{why}");
         assert_eq!(fs::read_dir(all.join("acme")).unwrap().count(), 0);
-        from.from = from_its("acme_1/bin/acme");
+        from.from = None;
+        let why = ready(&from).await.err().unwrap();
+        assert!(why.contains("keeps trying"), "{why}");
+        from.from = from_its(None);
+        let by_name = ready(&from).await.unwrap();
+        assert_eq!(fs::read(&by_name.program).unwrap(), ITS.as_bytes());
+        from.from = from_its(Some("acme_1/bin/acme"));
         let one = ready(&from).await.unwrap();
-        let named = |its: &From| named("acme", &from.command, its);
-        assert_ne!(named(&from_its("acme_1-bin/acme")), named(&from.from));
+        let named = |its: &Option<From>| named("acme", &from.command, its.as_ref().unwrap());
+        assert_ne!(named(&from_its(Some("acme_1-bin/acme"))), named(&from.from));
         let said = std::process::Command::new(&one.program).output();
         assert_eq!(said.unwrap().stdout, b"acme\n");
         let left = fs::read_dir(&one.root).unwrap();

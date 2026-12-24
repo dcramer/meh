@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { basename, resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '..');
 const [all] = process.argv.slice(2);
@@ -23,12 +23,16 @@ const readJson = async (url) => {
   return answer.json();
 };
 
+const emptied = (folder) => {
+  rmSync(folder, { recursive: true, force: true });
+  mkdirSync(folder, { recursive: true });
+  return folder;
+};
+
 const installFromNpm = async (name, npm, since, folder) => {
   const { time } = await readJson(`https://registry.npmjs.org/${npm.replace('/', '%2f')}`);
   const settledBy = new Date(Date.parse(time[since]) + 10 * 60_000).toISOString();
-  const coming = `${folder}.coming`;
-  rmSync(coming, { recursive: true, force: true });
-  mkdirSync(coming, { recursive: true });
+  const coming = emptied(`${folder}.coming`);
   writeFileSync(resolve(coming, 'package.json'), '{"private":true}');
   const quietly = ['--ignore-scripts', '--no-audit', '--no-fund', '--omit=dev', '--registry=https://registry.npmjs.org'];
   execFileSync('npm', ['install', ...quietly, '--before', settledBy, `${npm}@${since}`], { cwd: coming });
@@ -38,39 +42,36 @@ const installFromNpm = async (name, npm, since, folder) => {
   renameSync(coming, folder);
 };
 
-for (const [name, { npm, since, version, get }] of ['sentry', 'github', 'pi'].flatMap(programsOf)) {
-  if (npm) {
-    const folder = resolve(all, `${name}-${since}-npm-${process.version}`);
-    const program = resolve(folder, 'start');
-    if (!existsSync(program)) {
-      console.log(`getting ${name} ${since}, once for all worktrees`);
-      await installFromNpm(name, npm, since, folder);
-    }
-    const now = new Date();
-    utimesSync(folder, now, now);
-    symlinkSync(program, resolve(here, name));
-    continue;
-  }
-  const { url, sha256, file } = get[system];
-  const folder = resolve(all, `${name}-${version}-${sha256.slice(0, 12)}`);
-  const program = resolve(folder, name);
+const getFromGitHub = async (name, repository, since, file, folder) => {
+  const named = file[system].replaceAll('${VERSION}', since);
+  const releases = await readJson(`https://api.github.com/repos/${repository}/releases?per_page=100`);
+  const asset = releases.flatMap(({ assets }) => assets).find((its) => its.name === named);
+  if (!asset) throw new Error(`no release of ${repository} has ${named}`);
+  const answer = await fetch(asset.browser_download_url);
+  if (!answer.ok) throw new Error(`${asset.browser_download_url} answered ${answer.status}`);
+  const bytes = Buffer.from(await answer.arrayBuffer());
+  const found = `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
+  if (found !== asset.digest) throw new Error(`${named} is ${found}`);
+  const coming = emptied(`${folder}.coming`);
+  const got = resolve(coming, named);
+  writeFileSync(got, bytes);
+  const unpacked = emptied(resolve(coming, 'unpacked'));
+  execFileSync('tar', ['-xf', got, '-C', unpacked]);
+  const all = readdirSync(unpacked, { recursive: true }).map((path) => resolve(unpacked, path));
+  const isIt = (path) => basename(path) === name && statSync(path).isFile() && statSync(path).mode & 0o111;
+  renameSync(all.find(isIt), resolve(coming, 'start'));
+  rmSync(unpacked, { recursive: true });
+  rmSync(got);
+  rmSync(folder, { recursive: true, force: true });
+  renameSync(coming, folder);
+};
+
+for (const [name, { npm, github, since, file }] of ['sentry', 'github', 'pi'].flatMap(programsOf)) {
+  const folder = resolve(all, `${name}-${since}-${npm ? `npm-${process.version}` : 'github'}`);
+  const program = resolve(folder, 'start');
   if (!existsSync(program)) {
-    console.log(`getting ${name} ${version}, once for all worktrees`);
-    const answer = await fetch(url);
-    if (!answer.ok) throw new Error(`${url} answered ${answer.status}`);
-    const bytes = Buffer.from(await answer.arrayBuffer());
-    const found = createHash('sha256').update(bytes).digest('hex');
-    if (found !== sha256) throw new Error(`${url} is ${found}`);
-    const coming = resolve(folder, 'coming');
-    rmSync(coming, { recursive: true, force: true });
-    mkdirSync(coming, { recursive: true });
-    const got = resolve(coming, 'got');
-    writeFileSync(got, bytes);
-    if (file) execFileSync('tar', ['-xf', got, '-C', coming, file]);
-    const its = file ? resolve(coming, file) : got;
-    chmodSync(its, 0o755);
-    renameSync(its, program);
-    rmSync(coming, { recursive: true });
+    console.log(`getting ${name} ${since}, once for all worktrees`);
+    await (npm ? installFromNpm(name, npm, since, folder) : getFromGitHub(name, github, since, file, folder));
   }
   const now = new Date();
   utimesSync(folder, now, now);

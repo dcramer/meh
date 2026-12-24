@@ -4,6 +4,7 @@ use super::{
 };
 use crate::harness::network::{listen, without_the_internet};
 use axum::http::request::Parts;
+use meh_proto::extension::ours_in;
 use mehd::commands::{door::hold, stand_in};
 use std::{io::Write as _, ops::Deref, os::unix::fs::PermissionsExt, path::Path, process::Stdio};
 use tokio::{
@@ -37,6 +38,21 @@ impl Deref for Runs {
     fn deref(&self) -> &Commanding {
         &self.its
     }
+}
+
+pub fn release() -> Value {
+    let manifest = meh_bundle::package(GITHUB).manifest;
+    let command = ours_in(&manifest).unwrap().commands.remove(GH).unwrap();
+    let (github, version) = (command.github().unwrap(), command.version());
+    let assets = github.files(version).map(|(_, name)| {
+        let url = format!("https://github.com/cli/cli/releases/download/v{version}/{name}");
+        let digest = format!("sha256:{}", "0a".repeat(32));
+        json!({"name": name, "browser_download_url": url, "digest": digest})
+    });
+    json!({
+        "tag_name": format!("v{version}"), "draft": false, "prerelease": false,
+        "published_at": "2026-12-16T21:45:37Z", "assets": assets.collect::<Vec<_>>(),
+    })
 }
 
 fn pull_request() -> Value {
@@ -585,7 +601,10 @@ async fn a_run_is_cut_off_once_it_may_not_any_more() {
             "group" => change(&app, put_in(None).into_iter().rev()).await,
             _ => sign_in(&runs.github, &app, &mut runs.news, &mut runs.index).await,
         }
-        let may = async || runs.asks_to_run().await.is_ok();
+        let may = async || {
+            runs.is_fetched().await;
+            runs.asks_to_run().await.is_ok()
+        };
         meh_testing::until(may, |may| *may).await;
     }
 }

@@ -19,7 +19,7 @@ use meh_link::{
     release::Version,
     shared::{self, NewerCommand, is_kept_for, kept_for},
 };
-use meh_proto::extension::{AtNpm, Command, ExtensionId, is_own, ours_in};
+use meh_proto::extension::{AtNpm, Command, ExtensionId, ours_in};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -32,8 +32,18 @@ const EVERY: Every = Every {
 };
 const LONGEST_LOOK: Duration = Duration::from_secs(2 * 60);
 
-fn key(command: &str) -> Key {
-    Key::new(Kind::NewerCommands, command)
+fn looked_for_as(name: &str, command: &Command) -> Option<String> {
+    let kept_as = kept_for(name, command)?;
+    Some(format!("{kept_as} {}", command.version()))
+}
+
+fn key(which: &str) -> Key {
+    Key::new(Kind::NewerCommands, which)
+}
+
+fn is_found(state: &shared::State, name: &str, command: &Command) -> bool {
+    let its = state.newest_of(name, command.clone());
+    its.github().is_none()
 }
 
 fn followed(state: &shared::State) -> BTreeMap<String, Command> {
@@ -45,39 +55,36 @@ fn followed(state: &shared::State) -> BTreeMap<String, Command> {
             continue;
         };
         let its = ours.commands.into_iter().filter(|(name, command)| {
-            let is_published = !is_own(id) && command.tag().is_some();
-            let is_followed = is_published || command.npm().is_some();
-            state.whose_command(name) == Some(extension) && is_followed
+            state.whose_command(name) == Some(extension) && command.is_followed_at().is_some()
         });
         all.extend(its);
     }
     all
 }
 
+fn looks_for(state: &shared::State) -> BTreeSet<String> {
+    let all = followed(state).into_iter();
+    let all = all.filter(|(name, its)| !state.no_updates || !is_found(state, name, its));
+    all.filter_map(|(name, its)| looked_for_as(&name, &its))
+        .collect()
+}
+
 pub(super) fn look_now(view: &mut View) -> Vec<Asking> {
-    let state = &view.index().state;
-    let names = match state.no_updates {
-        true => vec![],
-        false => followed(state).into_keys().collect(),
-    };
+    let all = looks_for(&view.index().state);
     view.work(|work| {
-        let asked = names.iter().map(|name| work.now(&key(name), now_ms()));
+        let asked = all.iter().map(|which| work.now(&key(which), now_ms()));
         asked.collect()
     })
 }
 
 pub(super) fn follow(view: &mut View) {
-    let state = &view.index().state;
-    let followed: BTreeSet<_> = match state.no_updates {
-        true => BTreeSet::new(),
-        false => followed(state).into_keys().collect(),
-    };
+    let all = looks_for(&view.index().state);
     view.work(|work| {
-        let keys = followed.iter().map(|name| key(name)).collect();
+        let keys = all.iter().map(|which| key(which)).collect();
         work.keep_only(Kind::NewerCommands, &keys);
-        for name in followed {
+        for key in keys {
             let job = Job {
-                key: key(&name),
+                key,
                 every: EVERY,
                 last_ms: None,
                 limit: LONGEST_LOOK,
@@ -96,7 +103,7 @@ enum Said {
 impl Said {
     fn newest(&self, command: &Command, rule: Rule) -> Result<Option<NewerCommand>, String> {
         let at_npm = command.npm().map(AtNpm::packages);
-        match (self, at_npm, command.tag()) {
+        match (self, at_npm, command.github()) {
             (Self::ByNpm(lists), Some(packages), _) => {
                 let newest = lists.newest(&packages, command.version(), rule);
                 Ok(newest.map(|version| NewerCommand {
@@ -104,38 +111,43 @@ impl Said {
                     get: BTreeMap::new(),
                 }))
             }
-            (Self::ByGitHub(releases), _, Some(tag)) => newest(command, &tag, releases, rule),
+            (Self::ByGitHub(releases), _, Some(github)) => {
+                newest(command, github, releases, rule).map(Some)
+            }
             _ => Ok(None),
         }
     }
 }
 
-async fn look(gateway: Gateway, name: String) -> Did {
-    let (command, github, npm) = gateway.with(|core| {
+async fn look(gateway: Gateway, which: String) -> Did {
+    let (its, github, npm) = gateway.with(|core| {
         let view = core.view();
-        let command = followed(&view.index().state).remove(&name);
+        let mut all = followed(&view.index().state).into_iter();
+        let its = all.find(|(name, its)| looked_for_as(name, its).as_ref() == Some(&which));
         let npm = view.mine::<State>().npm.clone();
-        (command, view.github().clone(), npm)
+        (its, view.github().clone(), npm)
     });
-    let Some(command) = command else {
+    let Some((name, command)) = its else {
         return Ok(Next::Usual);
     };
-    let said = match (command.npm(), command.tag()) {
+    let said = match (command.npm(), command.github()) {
         (Some(at_npm), _) => {
             let lists = npm.lists(&at_npm.packages()).await;
             Said::ByNpm(lists.map_err(|error| Trouble::Refused(error.to_string()))?)
         }
-        (None, Some(tag)) => Said::ByGitHub(github.releases(tag.repository).await?),
+        (None, Some(its)) => Said::ByGitHub(github.releases(its.repository()).await?),
         (None, None) => return Ok(Next::Usual),
     };
     gateway.with(|core| {
         let mut view = core.view();
-        let is_asked_for = view.work(|work| work.is_asked_for(&key(&name)));
+        let is_asked_for = view.work(|work| work.is_asked_for(&key(&which)));
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
             if followed(step.settings()).get(&name) != Some(&command) {
                 return Ok(());
             }
-            let kept_as = kept_for(&name, &command);
+            let Some(kept_as) = kept_for(&name, &command) else {
+                return Ok(());
+            };
             let known = step.settings().newer_commands.get(&kept_as);
             let rule = Rule {
                 most: step.mine::<State>().newest_commands.get(&name).copied(),
@@ -158,13 +170,15 @@ async fn look(gateway: Gateway, name: String) -> Did {
 pub fn hold_back(gateway: &Gateway, most: BTreeMap<String, Version>) {
     gateway.with(|core| {
         let mut view = core.view();
-        let newer = view.index().state.newer_commands.iter();
-        let past = newer.filter_map(|(kept, its)| {
+        let state = &view.index().state;
+        let followed = followed(state);
+        let past = state.newer_commands.iter().filter_map(|(kept, its)| {
             let version = its.version.parse::<Version>().ok();
             let (name, _) = most
                 .iter()
                 .find(|(name, most)| is_kept_for(kept, name) && version > Some(**most))?;
-            Some(name.clone())
+            let shipped = followed.get(name).map(Command::version);
+            (shipped != Some(&*its.version)).then(|| name.clone())
         });
         let past: BTreeSet<_> = past.collect();
         view.mine_mut::<State>().newest_commands = most;
@@ -180,6 +194,11 @@ pub fn hold_back(gateway: &Gateway, most: BTreeMap<String, Version>) {
         });
         log_error("couldn't hold back a command", taken_back);
         let mut view = core.view();
-        view.work(|work| past.iter().for_each(|name| work.again(&key(name))));
+        let again = past.iter().filter_map(|name| {
+            let command = followed.get(name)?;
+            looked_for_as(name, command)
+        });
+        let again: Vec<_> = again.collect();
+        view.work(|work| again.iter().for_each(|which| work.again(&key(which))));
     });
 }

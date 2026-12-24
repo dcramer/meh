@@ -3,22 +3,13 @@ use meh_link::{
     shared::{NewerCommand, is_newer_than},
 };
 use meh_proto::{
-    extension::{Command, Download, Tag},
+    extension::{AtGitHub, Command, Download, version_of},
     words::read_time,
 };
 use serde_json::Value;
 use std::{collections::BTreeMap, time::Duration};
 
 const OLD_ENOUGH: Duration = Duration::from_secs(60 * 60);
-
-fn at_version(its: &Download, shipped: &str, version: &str) -> Download {
-    let now = |text: &str| text.replace(shipped, version);
-    Download {
-        url: now(&its.url),
-        sha256: String::new(),
-        file: its.file.as_deref().map(now),
-    }
-}
 
 #[derive(Clone, Copy)]
 pub struct Rule {
@@ -40,52 +31,48 @@ impl Rule {
     }
 }
 
-fn sums(release: &Value) -> BTreeMap<&str, &str> {
-    let assets = release["assets"].as_array().into_iter().flatten();
-    let sums = assets.filter_map(|asset| {
-        let sum = asset["digest"].as_str()?.strip_prefix("sha256:")?;
-        Some((asset["browser_download_url"].as_str()?, sum))
-    });
-    sums.collect()
-}
-
 fn downloads(
-    shipped: &Command,
+    github: &AtGitHub,
     version: &str,
     release: &Value,
 ) -> Option<BTreeMap<String, Download>> {
-    let sums = sums(release);
-    let all = shipped.downloads()?.iter().map(|(system, its)| {
-        let its = at_version(its, shipped.version(), version);
-        let sha256 = (*sums.get(&*its.url)?).to_owned();
-        Some((system.clone(), Download { sha256, ..its }))
+    let assets = release["assets"].as_array()?;
+    let all = github.files(version).map(|(system, name)| {
+        let its = assets.iter().find(|asset| asset["name"] == *name)?;
+        let url = its["browser_download_url"].as_str()?;
+        let sha256 = its["digest"].as_str()?.strip_prefix("sha256:")?;
+        let download = Download {
+            url: url.to_owned(),
+            sha256: sha256.to_owned(),
+            file: None,
+        };
+        github.has(url).then(|| (system.to_owned(), download))
     });
     all.collect()
 }
 
 pub fn newest(
-    shipped: &Command,
-    tag: &Tag,
+    command: &Command,
+    github: &AtGitHub,
     releases: &[Value],
     rule: Rule,
-) -> Result<Option<NewerCommand>, String> {
-    let its = releases.iter().filter_map(|release| {
-        let first = release["assets"].as_array()?.first()?;
-        let url = first["browser_download_url"].as_str()?;
-        Some((tag.version_at(url)?, release))
-    });
-    let its: Vec<_> = its.collect();
-    if its.is_empty() {
-        return Err("none of its releases are where this meh looks for them".to_owned());
-    }
-    let newer = its.into_iter().filter_map(|(version, release)| {
+) -> Result<NewerCommand, String> {
+    let shipped = command.version();
+    let all = releases.iter().filter_map(|release| {
         let is_finished = release["draft"] == false && release["prerelease"] == false;
-        let published = release["published_at"].as_str().filter(|_| is_finished);
-        let its = rule.takes(version, shipped.version(), published)?;
-        let get = downloads(shipped, version, release)?;
+        let version = version_of(release["tag_name"].as_str().filter(|_| is_finished)?)?;
+        let its = match version == shipped {
+            true => version.parse().ok()?,
+            false => rule.takes(version, shipped, release["published_at"].as_str())?,
+        };
+        let get = downloads(github, version, release)?;
         let version = version.to_owned();
         Some((its, NewerCommand { version, get }))
     });
-    let newest = newer.max_by_key(|(version, _)| *version);
-    Ok(newest.map(|(_, newest)| newest))
+    let newest = all.max_by_key(|(version, _)| *version);
+    let newest = newest.map(|(_, newest)| newest);
+    newest.ok_or_else(|| {
+        let repository = github.repository();
+        format!("no release of {repository} has all of its files since {shipped}")
+    })
 }

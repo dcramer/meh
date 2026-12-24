@@ -966,9 +966,11 @@ has the sign-in. Commands go in `account`, beside its `hosts`:
 | --- | --- |
 | **Its name** | What agents type. Lowercase letters, digits and hyphens |
 | `npm`, `since` | A package on npm that has the command, and the oldest version that works: `"npm": "acme", "since": "2.4.1"`. meh installs it with a Node of its own, never runs its install scripts, and keeps it up to date within the same first number |
-| `version` | Without `npm`: an exact one. A new version waits for a yes, unless the extension comes from meh |
+| `github`, `since`, `file` | A repository whose releases have the command, the oldest version that works, and the release's file for each of `linux-x64`, `linux-arm64`, `darwin-x64` and `darwin-arm64` it has: `"github": "acme/cli", "since": "2.4.1", "file": { "linux-x64": "acme_${VERSION}_linux.tar.gz" }`. meh keeps it up to date in the same way, by the checksums that GitHub gives. From a `.tar.gz`, `.tgz` or `.zip`, it takes the one program called like the command |
+| `version` | Without `npm` or `github`: an exact one. A new version waits for a yes, unless the extension comes from meh |
 | `get` | With `version`: one file that runs as it is, for each of `linux-x64`, `linux-arm64`, `darwin-x64` and `darwin-arm64` it has. `https`, with the SHA-256 of what's downloaded. Agents on other systems don't have the command |
-| `file` | The program's path in a `.tar.gz`, `.tgz` or `.zip`. Only that one is taken out |
+| `file` | In `get`: the program's path in a `.tar.gz`, `.tgz` or `.zip`. Only that one is taken out |
+| `git` | If it runs git: which of the account's `hosts` that's for, such as `["acme.dev"]`. git then goes through the door too, however an address is written. Add `*.acme.app` for hosts that must never see `${KEY}` |
 | `files` | Text files to put in `${FILES}` before it starts, each with its path there |
 | `env` | What it's started with. The device's own proxy settings are taken out first. It can't set `MEH_*` or `no_proxy` |
 

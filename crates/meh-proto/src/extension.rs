@@ -10,6 +10,8 @@ mod check;
 mod command;
 mod display;
 mod folder;
+mod git;
+mod github;
 mod id;
 mod kept;
 mod notes;
@@ -20,7 +22,6 @@ mod page;
 mod panel;
 mod program;
 mod provider;
-mod published;
 mod scopes;
 mod server;
 mod settings;
@@ -34,6 +35,7 @@ pub use check::{Answer, Checked, Fix, Lack, Works};
 pub use command::{Command, Commands, Download, FilledIn, Packed};
 pub use display::{display, is_experimental};
 pub use folder::{InFolder, Tried};
+pub use github::{AtGitHub, version_of};
 pub use id::{
     ExtensionId, NotAnExtension, is_from_an_extension, is_name, is_own, name_of, own_id, ready_tag,
     tags_which,
@@ -47,7 +49,6 @@ pub use page::{Page, PageOf};
 pub use panel::Panel;
 pub use program::{Program, Runs, Server, Service, in_root};
 pub use provider::{Api, Credit, Limits, Place, Provider};
-pub use published::Tag;
 pub use scopes::{Reads, Scopes, scopes_in};
 pub use server::{AroundServer, FoundPrograms, Needed, Needs, PROGRAMS, RunsOn, lacking};
 pub use settings::{Exports, Settings};
@@ -60,7 +61,7 @@ pub const MANIFEST: &str = "plugin.json";
 pub const CODE: &str = "tools.meh/main.ts";
 pub const TYPES: &str = "tools.meh/meh.d.ts";
 pub const SERVERS: &str = "mcp.json";
-pub const API: u32 = 14;
+pub const API: u32 = 15;
 const FOR_A_NEWER_MEH: &str = "it's made for a newer meh";
 
 const SINCE_ACCOUNTS: u32 = 2;
@@ -81,6 +82,7 @@ const SINCE_FILES: u32 = 10;
 const SINCE_PROGRAMS_OF_OURS: u32 = 13;
 pub const SINCE_NPM: u32 = 13;
 const SINCE_COMMANDS_AT_NPM: u32 = 14;
+const SINCE_COMMANDS_AT_GITHUB: u32 = 15;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ours {
@@ -293,6 +295,7 @@ impl Ours {
         let account = self.account.as_ref();
         let has_an_account = self.is_named || account.is_some() || self.settings.is_some();
         let newest_kind = self.kinds_of_api().map(Api::since).max();
+        let newest_command = self.commands.values().map(Command::since).max();
         let all = [
             (
                 has_an_account,
@@ -304,11 +307,10 @@ impl Ours {
                 "who, and Basic with a name,",
                 SINCE_WHO,
             ),
-            (!self.commands.is_empty(), "commands", SINCE_COMMANDS),
             (
-                self.commands.values().any(|its| its.npm().is_some()),
-                "a command from npm",
-                SINCE_COMMANDS_AT_NPM,
+                newest_command.is_some(),
+                "one of its commands",
+                newest_command.unwrap_or_default(),
             ),
             (self.settings_write(), "settings_writes", SINCE_WRITES),
             (
@@ -389,11 +391,23 @@ impl Ours {
             self.scopes.is_all_known(),
             self.server.is_all_known(),
             command::are_named(&self.commands),
+            self.use_git_of_their_account(),
             self.agent.as_ref().map_or(Ok(()), Agent::is_all_known),
         ];
         let is_known = parts.into_iter().collect::<Result<Vec<_>, _>>();
         is_known.map_err(|why| format!("{MANIFEST}: {why}"))?;
         Ok(())
+    }
+
+    fn use_git_of_their_account(&self) -> Result<(), String> {
+        let Some(account) = &self.account else {
+            return Ok(());
+        };
+        let mut all = self.commands.values();
+        let are_its = all.all(|command| command.uses_git_of(account));
+        let why =
+            || "commands: git needs hosts of the account, or all below one, such as *.acme.dev";
+        are_its.then_some(()).ok_or_else(|| why().to_owned())
     }
 }
 

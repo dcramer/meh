@@ -683,7 +683,7 @@ async fn an_older_device_and_app_keep_all_that_ours_bring() {
     assert_eq!(now.extensions.len(), meh_bundle::names().count());
     let brings = |kept: &Kept| {
         let mut ours = ours_in(&kept.manifest).unwrap();
-        ours.commands.retain(|_, its| its.npm().is_none());
+        ours.commands.retain(|_, its| its.downloads().is_some());
         let drawn = ours.drawn_parts();
         let of_an_account = (ours.settings_write(), ours.exports_threads());
         let adapted = ours.agent.filter(|its| its.adapter.is_some());
@@ -795,7 +795,7 @@ async fn a_device_that_doesnt_know_what_one_is_made_for_hears_that_its_off_but_t
     assert!(gateway.index().state.has_on(TOY), "it's on for the others");
     let from_before: Links = serde_json::from_value(json!({"asks_for_tools": true})).unwrap();
     assert_eq!(from_before, as_one_that);
-    let path = "/link/orders?asks_for_tools=true&knows_extensions=14&knows_mixed_choices=true&asks_for_views=true";
+    let path = "/link/orders?asks_for_tools=true&knows_extensions=15&knows_mixed_choices=true&asks_for_views=true";
     assert_eq!(Links::OURS.path(), path);
 }
 
@@ -1142,7 +1142,7 @@ fn a_device_that_doesnt_know_commands_never_hears_of_gh() {
         let commands = state.extensions[GITHUB].commands();
         state.has_on(GITHUB) && commands.contains_key("gh")
     };
-    assert_eq!([1, 2, 3, API].map(hears), [false, false, true, true]);
+    assert_eq!([1, 2, 14, API].map(hears), [false, false, false, true]);
 }
 
 #[test]

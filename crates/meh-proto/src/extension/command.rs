@@ -1,5 +1,8 @@
 use super::{
+    Account, SINCE_COMMANDS, SINCE_COMMANDS_AT_GITHUB, SINCE_COMMANDS_AT_NPM,
     account::host_of,
+    git,
+    github::AtGitHub,
     is_name,
     npm::{AtNpm, Inside},
     program::is_exact_version,
@@ -25,6 +28,8 @@ pub type Commands = BTreeMap<String, Command>;
 pub struct Command {
     #[serde(flatten)]
     comes: Comes,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    git: Vec<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     files: BTreeMap<String, String>,
     env: BTreeMap<String, String>,
@@ -36,6 +41,11 @@ enum Comes {
     FromNpm {
         #[serde(flatten)]
         npm: AtNpm,
+        since: String,
+    },
+    FromGitHub {
+        #[serde(flatten)]
+        github: AtGitHub,
         since: String,
     },
     Downloaded {
@@ -55,8 +65,8 @@ pub struct Download {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Packed<'a> {
-    TarGz(&'a str),
-    Zip(&'a str),
+    TarGz(Option<&'a str>),
+    Zip(Option<&'a str>),
     Gz,
 }
 
@@ -64,8 +74,8 @@ impl Download {
     pub fn packed(&self) -> Option<Packed<'_>> {
         let file = self.file.as_deref();
         match &self.url {
-            url if is_a_tar(url) => file.map(Packed::TarGz),
-            url if url.ends_with(".zip") => file.map(Packed::Zip),
+            url if is_a_tar(url) => Some(Packed::TarGz(file)),
+            url if url.ends_with(".zip") => Some(Packed::Zip(file)),
             url if url.ends_with(".gz") => Some(Packed::Gz),
             _ => None,
         }
@@ -100,6 +110,8 @@ struct Said {
     #[serde(default)]
     npm: Option<String>,
     #[serde(default)]
+    github: Option<String>,
+    #[serde(default)]
     since: Option<String>,
     #[serde(default)]
     file: Option<Inside>,
@@ -107,6 +119,8 @@ struct Said {
     version: Option<String>,
     #[serde(default)]
     get: Option<BTreeMap<String, Download>>,
+    #[serde(default)]
+    git: Vec<String>,
     #[serde(default)]
     files: BTreeMap<String, String>,
     #[serde(default)]
@@ -139,20 +153,42 @@ impl TryFrom<Said> for Command {
     fn try_from(said: Said) -> Result<Self, String> {
         let Said {
             npm,
+            github,
             since,
             file,
             version,
             get,
+            git,
             files,
             env,
         } = said;
         let refused = |why: String| Err(format!("commands: {why}"));
-        let comes = match (npm, since, file, version, get) {
-            (Some(npm), Some(since), file, None, None) => Comes::from_npm(npm, file, since),
-            (None, None, None, Some(version), Some(get)) => Comes::downloaded(version, get),
-            _ => Err("each needs either npm and since, or version and get".to_owned()),
+        let comes = match (npm, github, since, file, version, get) {
+            (Some(npm), None, Some(since), file, None, None) => Comes::from_npm(npm, file, since),
+            (None, Some(github), Some(since), Some(Inside::By(file)), None, None) => {
+                Comes::from_github(github, file, since)
+            }
+            (None, None, None, None, Some(version), Some(get)) => Comes::downloaded(version, get),
+            _ => Err("each needs npm and since, or github, since and file, \
+                      or version and get"
+                .to_owned()),
         };
         let comes = comes.map_err(|why| format!("commands: {why}"))?;
+        if !git.is_empty() && !git::are_hosts(&git) {
+            return refused(
+                "git needs a host, such as acme.dev, and then maybe *.acme.dev".to_owned(),
+            );
+        }
+        let is_its_file = |path: &String| path.split('/').next() == Some(git::FILE);
+        let sets_it_too = files.keys().any(is_its_file)
+            || env.keys().any(|name| name.starts_with(git::VARIABLES));
+        if !git.is_empty() && sets_it_too {
+            return refused(format!(
+                "git already makes {} and {}*",
+                git::FILE,
+                git::VARIABLES
+            ));
+        }
         for (name, text) in &files {
             if !is_a_path(name) {
                 return refused(format!("files: {name:?} isn't a path in ${{FILES}}"));
@@ -177,7 +213,12 @@ impl TryFrom<Said> for Command {
             }
             is_all_filled_in(value)?;
         }
-        Ok(Self { comes, files, env })
+        Ok(Self {
+            comes,
+            git,
+            files,
+            env,
+        })
     }
 }
 
@@ -186,6 +227,16 @@ impl Comes {
         let npm = AtNpm::new(npm, file);
         npm.is_whole(&since)?;
         Ok(Self::FromNpm { npm, since })
+    }
+
+    fn from_github(
+        repository: String,
+        file: BTreeMap<String, String>,
+        since: String,
+    ) -> Result<Self, String> {
+        let github = AtGitHub::new(repository, file);
+        github.is_whole(&since)?;
+        Ok(Self::FromGitHub { github, since })
     }
 
     fn downloaded(version: String, get: BTreeMap<String, Download>) -> Result<Self, String> {
@@ -200,21 +251,57 @@ impl Comes {
 impl Command {
     pub fn version(&self) -> &str {
         match &self.comes {
-            Comes::FromNpm { since, .. } => since,
+            Comes::FromNpm { since, .. } | Comes::FromGitHub { since, .. } => since,
             Comes::Downloaded { version, .. } => version,
         }
     }
 
     pub fn npm(&self) -> Option<&AtNpm> {
         match &self.comes {
+            Comes::Downloaded { .. } | Comes::FromGitHub { .. } => None,
             Comes::FromNpm { npm, .. } => Some(npm),
+        }
+    }
+
+    pub fn github(&self) -> Option<&AtGitHub> {
+        match &self.comes {
+            Comes::Downloaded { .. } | Comes::FromNpm { .. } => None,
+            Comes::FromGitHub { github, .. } => Some(github),
+        }
+    }
+
+    pub(super) fn since(&self) -> u32 {
+        match &self.comes {
+            _ if !self.git.is_empty() => SINCE_COMMANDS_AT_GITHUB,
+            Comes::FromGitHub { .. } => SINCE_COMMANDS_AT_GITHUB,
+            Comes::FromNpm { .. } => SINCE_COMMANDS_AT_NPM,
+            Comes::Downloaded { .. } => SINCE_COMMANDS,
+        }
+    }
+
+    pub fn is_there_for(&self, system: System) -> bool {
+        match &self.comes {
+            Comes::FromNpm { npm, .. } => npm.package(system).is_some(),
+            Comes::FromGitHub { github, .. } => github.is_there_for(system),
+            Comes::Downloaded { get, .. } => get.contains_key(system.name()),
+        }
+    }
+
+    pub fn is_followed_at(&self) -> Option<String> {
+        match &self.comes {
+            Comes::FromNpm { npm, .. } => serde_json::to_string(npm).ok(),
+            Comes::FromGitHub { github, .. } => serde_json::to_string(github).ok(),
             Comes::Downloaded { .. } => None,
         }
     }
 
+    pub fn uses_git_of(&self, account: &Account) -> bool {
+        git::are_of(&self.git, account)
+    }
+
     pub fn downloads(&self) -> Option<&BTreeMap<String, Download>> {
         match &self.comes {
-            Comes::FromNpm { .. } => None,
+            Comes::FromNpm { .. } | Comes::FromGitHub { .. } => None,
             Comes::Downloaded { get, .. } => Some(get),
         }
     }
@@ -225,17 +312,27 @@ impl Command {
                 npm,
                 since: version,
             },
-            Comes::Downloaded { .. } => Comes::Downloaded { version, get },
+            Comes::Downloaded { .. } | Comes::FromGitHub { .. } => {
+                Comes::Downloaded { version, get }
+            }
         };
         Self { comes, ..self }
     }
 
     pub fn env(&self, with: &FilledIn) -> BTreeMap<String, String> {
-        with.fills_in(&self.env)
+        let mut env = with.fills_in(&self.env);
+        if !self.git.is_empty() {
+            env.extend(git::env(&self.git, with.door, with.files));
+        }
+        env
     }
 
     pub fn files(&self, with: &FilledIn) -> BTreeMap<String, String> {
-        with.fills_in(&self.files)
+        let mut files = with.fills_in(&self.files);
+        if !self.git.is_empty() {
+            files.insert(git::FILE.to_owned(), git::file(&self.git));
+        }
+        files
     }
 
     pub fn takes_a_socket(&self) -> bool {
@@ -376,17 +473,17 @@ mod tests {
         }
         let get = said()["get"].clone();
         for (its, why) in [
-            (json!({}), "either npm and since"),
-            (json!({"npm": "acme"}), "either npm and since"),
-            (json!({"npm": "acme", "version": "4.9.0"}), "either npm"),
-            (json!({"since": "4.9.0", "get": get}), "either npm"),
+            (json!({}), "needs npm and since"),
+            (json!({"npm": "acme"}), "needs npm and since"),
+            (json!({"npm": "acme", "version": "4.9.0"}), "needs npm"),
+            (json!({"since": "4.9.0", "get": get}), "needs npm"),
             (
                 json!({"npm": "acme", "since": "4.9.0", "get": get}),
-                "either npm",
+                "needs npm",
             ),
             (
                 json!({"version": "4.9.0", "get": get, "file": "a"}),
-                "either npm",
+                "needs npm",
             ),
             (json!({"npm": "acme", "since": "latest"}), "exact"),
             (json!({"npm": "acme@4", "since": "4.9.0"}), "name of a"),
@@ -397,6 +494,102 @@ mod tests {
         ] {
             let refused = read(its.clone()).unwrap_err();
             assert!(refused.contains(why), "{its}: {refused}");
+        }
+    }
+
+    #[test]
+    fn it_can_come_from_the_releases_of_a_repository() {
+        let its = json!({"github": "acme/cli", "since": "2.8.0",
+            "file": {"linux-x64": "acme-${VERSION}.tar.gz"}, "env": {}});
+        let read = |its: &Value| serde_json::from_value::<Command>(its.clone());
+        let it = read(&its).unwrap();
+        assert_eq!(serde_json::to_value(&it).unwrap(), its);
+        assert_eq!((it.version(), it.downloads()), ("2.8.0", None));
+        let there = [System::LinuxX64, System::LinuxArm64].map(|its| it.is_there_for(its));
+        assert_eq!(there, [true, false]);
+        let get: BTreeMap<_, _> = serde_json::from_value(said()["get"].clone()).unwrap();
+        let found = it.at("2.9.0".to_owned(), get.clone());
+        assert_eq!((found.version(), found.downloads()), ("2.9.0", Some(&get)));
+        for (field, value, why) in [
+            ("file", Value::Null, "needs npm and since"),
+            ("file", json!("acme"), "needs npm and since"),
+            ("file", json!({}), "for each system"),
+            ("since", json!("latest"), "exact"),
+            (
+                "github",
+                json!("https://github.com/acme/cli"),
+                "a repository",
+            ),
+            ("npm", json!("acme"), "needs npm and since"),
+            ("version", json!("2.8.0"), "needs npm and since"),
+        ] {
+            let mut odd = its.clone();
+            odd[field] = value;
+            let refused = read(&odd).unwrap_err().to_string();
+            assert!(refused.contains(why), "{odd}: {refused}");
+        }
+    }
+
+    #[test]
+    fn git_of_its_hosts_goes_through_the_door_and_keeps_no_sign_in() {
+        let it = with("git", json!(["acme.dev", "*.acme.app"])).unwrap();
+        assert_ne!(it.mark(), with("git", json!([])).unwrap().mark());
+        let files = it.files(&FILLED_IN);
+        assert_eq!(
+            files["gitconfig"],
+            "[url \"http://acme.dev/\"]\n\
+             \tinsteadOf = https://acme.dev/\n\
+             \tinsteadOf = git@acme.dev:\n\
+             \tinsteadOf = ssh://git@acme.dev/\n\
+             \tpushInsteadOf = https://acme.dev/\n\
+             \tpushInsteadOf = git@acme.dev:\n\
+             \tpushInsteadOf = ssh://git@acme.dev/\n\
+             [http \"http://acme.dev/\"]\n\textraHeader = Authorization:\n\
+             [http \"https://acme.dev/\"]\n\textraHeader = Authorization:\n\
+             [http \"https://*.acme.dev/\"]\n\textraHeader = Authorization:\n\
+             [http \"https://*.acme.app/\"]\n\textraHeader = Authorization:\n\
+             [include]\n\tpath = /etc/gitconfig\n"
+        );
+        let env = it.env(&FILLED_IN);
+        let its = env.iter().filter(|(name, _)| name.starts_with("GIT_"));
+        let its: Vec<_> = its.map(|(name, value)| (&**name, &**value)).collect();
+        assert_eq!(
+            its,
+            [
+                ("GIT_CONFIG_COUNT", "3"),
+                (
+                    "GIT_CONFIG_KEY_0",
+                    "credential.http://meh:k@127.0.0.1:1.helper"
+                ),
+                ("GIT_CONFIG_KEY_1", "http.http://acme.dev/.proxy"),
+                ("GIT_CONFIG_KEY_2", "http.http://acme.dev/.proxyAuthMethod"),
+                ("GIT_CONFIG_NOSYSTEM", "0"),
+                ("GIT_CONFIG_SYSTEM", "/f/gitconfig"),
+                ("GIT_CONFIG_VALUE_0", ""),
+                ("GIT_CONFIG_VALUE_1", "http://meh:k@127.0.0.1:1"),
+                ("GIT_CONFIG_VALUE_2", "basic"),
+            ]
+        );
+        for hosts in [
+            json!(["*.acme.dev"]),
+            json!(["localhost"]),
+            json!(["acme.dev/a"]),
+            json!(vec!["acme.dev"; 17]),
+            json!(["a\"]\n.dev"]),
+        ] {
+            let refused = with("git", hosts.clone()).unwrap_err();
+            assert!(refused.contains("git needs a host"), "{hosts}: {refused}");
+        }
+        for (field, value) in [
+            ("files", json!({"gitconfig": "a"})),
+            ("files", json!({"gitconfig/a": "a"})),
+            ("env", json!({"GIT_CONFIG_COUNT": "1"})),
+        ] {
+            let mut its = said();
+            its["git"] = json!(["acme.dev"]);
+            its[field] = value;
+            let refused = serde_json::from_value::<Command>(its).unwrap_err();
+            assert!(refused.to_string().contains("git already makes"));
         }
     }
 
@@ -429,9 +622,9 @@ mod tests {
         };
         let deep = "acme_1/bin/acme";
         for (name, file, packed) in [
-            ("a.tar.gz", Some(deep), Some(Packed::TarGz(deep))),
-            ("a.tgz", Some("acme"), Some(Packed::TarGz("acme"))),
-            ("a.zip", Some("acme"), Some(Packed::Zip("acme"))),
+            ("a.tar.gz", Some(deep), Some(Packed::TarGz(Some(deep)))),
+            ("a.tgz", Some("acme"), Some(Packed::TarGz(Some("acme")))),
+            ("a.zip", Some("acme"), Some(Packed::Zip(Some("acme")))),
             ("a.gz", None, Some(Packed::Gz)),
             ("a", None, None),
         ] {
@@ -503,16 +696,21 @@ mod tests {
 
     #[test]
     fn each_command_of_an_account_has_a_name() {
-        let known = |name: &str| {
+        let with_git_of = |name: &str, host: &str| {
+            let mut said = said();
+            said["git"] = json!([host]);
             let account = json!({"authorize": "https://acme.dev/a", "token": "https://acme.dev/t",
-                "client": "1", "hosts": {"acme.dev": "Bearer"}, "commands": {name: said()}});
+                "client": "1", "hosts": {"acme.dev": "Bearer"}, "commands": {name: said}});
             let its = json!({"api": API, "name": "Acme", "account": account});
             let its = Package::new(json!({"extensions": {"tools.meh": its}}).to_string(), "");
             let named: Vec<_> = Kept::without_files(&its).commands().into_keys().collect();
             its.can_be_yours().map(|()| named)
         };
-        assert_eq!(known("acme").unwrap(), ["acme"], "it needs no server");
-        let odd = known("a/b").unwrap_err();
+        let its = with_git_of("acme", "acme.dev").unwrap();
+        assert_eq!(its, ["acme"], "it needs no server");
+        let odd = with_git_of("acme", "evil.dev").unwrap_err();
+        assert!(odd.contains("hosts of the account"), "{odd}");
+        let odd = with_git_of("a/b", "acme.dev").unwrap_err();
         assert!(odd.contains("lowercase"), "{odd}");
     }
 }

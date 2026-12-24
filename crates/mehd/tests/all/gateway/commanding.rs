@@ -31,6 +31,7 @@ pub struct Commanding {
     name: &'static str,
     never_says: &'static str,
     door: Arc<Door>,
+    program: PathBuf,
 }
 
 pub fn fetched(name: &str) -> PathBuf {
@@ -47,17 +48,6 @@ impl Commanding {
     ) -> Self {
         let thread = remote.start("One").await;
         let folder = meh_testing::Folder::new();
-        let wanted = commands_wanted(&remote.desk.state());
-        let its = format!("{name}-");
-        let (extension, root) = wanted
-            .iter()
-            .find(|(_, root)| root.starts_with(&its))
-            .unwrap();
-        let all = remote.desk.home().extensions().join("commands");
-        let root = all.join(extension).join(root);
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::copy(program, root.join(name)).unwrap();
-        std::fs::write(root.join("program"), name).unwrap();
         let door = Door::new(&folder.join("run"), env!("CARGO_BIN_EXE_mehd").into());
         let desk = remote.desk.clone();
         let agent: AgentDoor = Arc::new(move |thread, method, params| {
@@ -75,14 +65,33 @@ impl Commanding {
         for tool in ["basename", "cat", "env", "git", "sed", "sh", "uname"] {
             symlink(Path::new("/usr/bin").join(tool), tools.join(tool)).unwrap();
         }
-        Self {
+        let its = Self {
             remote,
             thread,
             folder,
             name,
             never_says,
             door,
-        }
+            program,
+        };
+        its.is_fetched().await;
+        its
+    }
+
+    pub async fn is_fetched(&self) {
+        let its = format!("{}-", self.name);
+        let desk = &self.remote.desk;
+        let wanted = async || {
+            let mut all = commands_wanted(&desk.state()).into_iter();
+            all.find(|(_, root)| root.starts_with(&its))
+        };
+        let wanted = meh_testing::until(wanted, Option::is_some).await;
+        let (extension, root) = wanted.unwrap();
+        let all = desk.home().extensions().join("commands");
+        let root = all.join(extension).join(root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::copy(&self.program, root.join(self.name)).unwrap();
+        std::fs::write(root.join("program"), self.name).unwrap();
     }
 
     pub fn command(&self, args: &[&str], own: &[(&str, &str)]) -> tokio::process::Command {
