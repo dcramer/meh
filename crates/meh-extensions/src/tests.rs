@@ -1295,13 +1295,12 @@ async fn what_fails_counts_too_and_all_of_a_drawing_shares_its_seconds() {
     assert!(within.is_sorted_by(|one, next| one >= next), "{within:?}");
 
     let mut half_over = SoFar {
-        began: Instant::now().checked_sub(READS_WITHIN / 2),
+        has_read_for: READS_WITHIN / 2,
         ..SoFar::default()
     };
-    let (_, left) = half_over.may_still_read(0, 1).unwrap();
-    assert!(left <= 15_000, "{left}");
+    assert_eq!(half_over.may_still_read(0, 1), Ok((20, 15_000)));
     let mut over = SoFar {
-        began: Instant::now().checked_sub(READS_WITHIN),
+        has_read_for: READS_WITHIN,
         ..SoFar::default()
     };
     assert!(

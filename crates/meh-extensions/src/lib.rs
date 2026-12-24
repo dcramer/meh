@@ -291,7 +291,7 @@ struct Its<'a> {
 struct SoFar {
     asked: usize,
     requests: u32,
-    began: Option<Instant>,
+    has_read_for: Duration,
     has_told_an_agent: bool,
     has_posted: bool,
 }
@@ -303,8 +303,7 @@ impl SoFar {
             return Err(format!("it can ask {MOST_REQUESTS} times for each drawing"));
         }
         let most_requests = (requests / at_once).max(1);
-        let began = self.began.get_or_insert_with(Instant::now);
-        let left = READS_WITHIN.saturating_sub(began.elapsed()).as_millis();
+        let left = READS_WITHIN.saturating_sub(self.has_read_for).as_millis();
         if left == 0 {
             let most = READS_WITHIN.as_secs();
             return Err(format!("it can read for {most} seconds for each drawing"));
@@ -720,7 +719,9 @@ impl Extension {
             at += 1;
         }
         let going = may.into_iter().map(async |ask| Ok(host(ask?).await));
+        let began = Instant::now();
         let got = together(going).await.into_iter();
+        so_far.has_read_for += began.elapsed();
         got.map(|got: Result<_, String>| so_far.has_read(got?))
             .collect()
     }
