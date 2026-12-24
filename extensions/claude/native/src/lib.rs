@@ -6,16 +6,15 @@ mod translator;
 use self::session::Sidecar;
 use axum::http::Method;
 use meh_harness::{
-    Asks, Inspected, KeyCheck, LiveEnv, LiveHarness, LiveStart, Native, NotStarted, Package,
-    Probes as ProbesTrait, Reply, Setup, Shop, SignInSpec, SignOfASignIn, Source, StartSession,
-    Work, folder_from, given_in,
+    Asks, Inspected, KeyCheck, LiveEnv, LiveHarness, LiveStart, Native, NotStarted,
+    Probes as ProbesTrait, Reply, Setup, Shop, SignInSpec, SignOfASignIn, StartSession, Work,
+    folder_from, given_in,
     model_service::{GetsToItsModels, KeyIn, ModelService, Told},
     processes::Environment,
     servers::{self, Known, OwnSettings},
     sessions::{Files, Search, name, starts_with},
     shell,
 };
-use meh_link::release::Version;
 use meh_proto::{
     extension::{Agent, Api, Provider},
     profile::{Account, Harness, Organization},
@@ -39,7 +38,6 @@ pub const AGENT: Native = Native {
     live: || Box::new(Live::default()),
 };
 
-const KEEPS_TO_ONE_ACCOUNT_AND_SAYS_A_SESSION_IS_GONE: Version = Version::new(2, 1, 334);
 const HOME: &str = "CLAUDE_CONFIG_DIR";
 const BEFORE_EACH_COMMAND: &str = "CLAUDE_ENV_FILE";
 const ONE_SHOT_IDLE: Duration = Duration::from_secs(15);
@@ -71,15 +69,10 @@ const OTHER_WAYS_IN: [&str; 12] = [
     "CLAUDE_CODE_USE_GATEWAY",
 ];
 
-static PACKAGE: Package = Package {
-    name: "@anthropic-ai/claude-code",
-    for_system: |name, version, system| (format!("{name}-{system}"), version.to_string()),
-    program: |folder| Some(folder.join("claude")),
-    setup: Setup {
-        scope: "@anthropic-ai",
-        about: "claude-agent-sdk/package.json",
-        version: "claudeCodeVersion",
-    },
+const AMONG_PACKAGES: Setup = Setup {
+    scope: "@anthropic-ai",
+    about: "claude-agent-sdk/package.json",
+    version: "claudeCodeVersion",
 };
 
 const ITS_API: &str = "api.anthropic.com";
@@ -131,12 +124,8 @@ fn whose(folder: &Path) -> Value {
 pub struct OnDevice;
 
 impl meh_harness::OnDevice for OnDevice {
-    fn oldest(&self) -> Version {
-        KEEPS_TO_ONE_ACCOUNT_AND_SAYS_A_SESSION_IS_GONE
-    }
-
-    fn source(&self) -> Source {
-        Source::Npm(&PACKAGE)
+    fn among_packages(&self) -> Option<Setup> {
+        Some(AMONG_PACKAGES)
     }
 
     fn needs_sidecar(&self) -> bool {

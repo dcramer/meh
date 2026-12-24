@@ -8,130 +8,31 @@ use crate::{
         base::work::{Asking, Did, Every, Job, Next},
         shared::trouble::Trouble,
     },
+    install::published::{Rule, newest},
     log_error, now_ms,
 };
 use meh_link::{
     api::work::{Key, Kind},
     release::Version,
-    shared::{self, NewerCommand, is_newer_than},
+    shared::{self, NewerCommand},
 };
-use meh_proto::{
-    extension::{Command, Download, ExtensionId, is_own, ours_in},
-    words::read_time,
-};
-use serde_json::Value;
+use meh_proto::extension::{Command, ExtensionId, Published, Tag, is_own, ours_in};
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Duration,
 };
 
-const EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+const EVERY: Every = Every {
+    open: Some(Duration::from_secs(60 * 60)),
+    closed: Some(Duration::from_secs(6 * 60 * 60)),
+};
 const LONGEST_LOOK: Duration = Duration::from_secs(2 * 60);
-const OLD_ENOUGH: Duration = Duration::from_secs(3 * 24 * 60 * 60);
-const GITHUB: &str = "https://github.com/";
-const DOWNLOADS: &str = "/releases/download/";
-const PACKED: &str = ".gz";
 
-type Releases<'a> = &'a [Value];
-
-struct Published<'a> {
-    repository: &'a str,
-    before: &'a str,
-    after: &'a str,
-}
-
-fn tag_in<'a>(url: &'a str, repository: &str) -> Option<&'a str> {
-    let its = url.strip_prefix(GITHUB)?.strip_prefix(repository)?;
-    let (tag, _) = its.strip_prefix(DOWNLOADS)?.split_once('/')?;
-    Some(tag)
-}
-
-impl<'a> Published<'a> {
-    fn of(command: &'a Command) -> Option<Self> {
-        let mut all = command.downloads().values().map(|its| {
-            let at = its.url.strip_prefix(GITHUB)?;
-            let (repository, _) = at.split_once(DOWNLOADS)?;
-            let tag = tag_in(&its.url, repository)?;
-            Some((repository, tag))
-        });
-        let (repository, tag) = all.next()??;
-        let is_there_too = all.all(|its| its == Some((repository, tag)));
-        let (before, after) = tag.split_once(command.version())?;
-        is_there_too.then_some(Self {
-            repository,
-            before,
-            after,
-        })
+fn tag_of(command: &Command) -> Option<Tag<'_>> {
+    match command.published()? {
+        Published::AtGitHub(tag) => Some(tag),
+        Published::AtNpm(_) => None,
     }
-
-    fn version_of(&self, release: &'a Value) -> Option<&'a str> {
-        let mut assets = release["assets"].as_array()?.iter();
-        let url = assets.next()?["browser_download_url"].as_str()?;
-        let tag = tag_in(url, self.repository)?;
-        tag.strip_prefix(self.before)?.strip_suffix(self.after)
-    }
-}
-
-fn sums(release: &Value) -> BTreeMap<&str, &str> {
-    let assets = release["assets"].as_array().into_iter().flatten();
-    let sums = assets.filter_map(|asset| {
-        let sum = asset["digest"].as_str()?.strip_prefix("sha256:")?;
-        Some((asset["browser_download_url"].as_str()?, sum))
-    });
-    sums.collect()
-}
-
-fn downloads(
-    command: &Command,
-    version: &str,
-    release: &Value,
-) -> Option<BTreeMap<String, Download>> {
-    let sums = sums(release);
-    let all = command.downloads().iter().map(|(system, shipped)| {
-        let now = |text: &str| text.replace(command.version(), version);
-        let whole = now(&shipped.url);
-        let packed = format!("{whole}{PACKED}");
-        let is_smaller = shipped.packed().is_none() && sums.contains_key(&*packed);
-        let url = if is_smaller { packed } else { whole };
-        let sha256 = (*sums.get(&*url)?).to_owned();
-        let file = shipped.file.as_deref().map(now);
-        Some((system.clone(), Download { url, sha256, file }))
-    });
-    all.collect()
-}
-
-fn newest(
-    command: &Command,
-    releases: Releases,
-    most: Option<Version>,
-    now_ms: u64,
-) -> Result<Option<NewerCommand>, Trouble> {
-    let published = Published::of(command);
-    let its = published.iter().flat_map(|published| {
-        let all = releases.iter();
-        all.filter_map(|release| Some((published.version_of(release)?, release)))
-    });
-    let its: Vec<_> = its.collect();
-    if its.is_empty() {
-        let why = "none of its releases are where this meh looks for them";
-        return Err(Trouble::Refused(why.to_owned()));
-    }
-    let oldest_ms = now_ms.saturating_sub(OLD_ENOUGH.as_millis() as u64);
-    let is_ready = |release: &Value| {
-        let published = release["published_at"].as_str().and_then(read_time);
-        let is_finished = release["draft"] == false && release["prerelease"] == false;
-        is_finished && published.is_some_and(|at| at <= oldest_ms)
-    };
-    let newer = its.into_iter().filter_map(|(version, release)| {
-        let its: Version = version.parse().ok()?;
-        let is_held_back = most.is_some_and(|most| its > most);
-        let may = is_newer_than(version, command.version()) && !is_held_back && is_ready(release);
-        let get = downloads(command, version, release).filter(|_| may)?;
-        let version = version.to_owned();
-        Some((its, NewerCommand { version, get }))
-    });
-    let newest = newer.max_by_key(|(version, _)| *version);
-    Ok(newest.map(|(_, newest)| newest))
 }
 
 fn key(command: &str) -> Key {
@@ -147,7 +48,7 @@ fn followed(state: &shared::State) -> BTreeMap<String, Command> {
             continue;
         };
         let its = ours.commands.into_iter().filter(|(name, command)| {
-            state.whose_command(name) == Some(extension) && Published::of(command).is_some()
+            state.whose_command(name) == Some(extension) && tag_of(command).is_some()
         });
         all.extend(its);
     }
@@ -178,10 +79,7 @@ pub(super) fn follow(view: &mut View) {
         for name in followed {
             let job = Job {
                 key: key(&name),
-                every: Every {
-                    open: Some(EVERY),
-                    closed: Some(EVERY),
-                },
+                every: EVERY,
                 last_ms: None,
                 limit: LONGEST_LOOK,
                 is_shown: false,
@@ -200,14 +98,23 @@ async fn look(gateway: Gateway, name: String) -> Did {
     let Some(command) = command else {
         return Ok(Next::Usual);
     };
-    let Some(published) = Published::of(&command) else {
+    let Some(tag) = tag_of(&command) else {
         return Ok(Next::Usual);
     };
-    let releases = github.releases(published.repository).await?;
+    let releases = github.releases(tag.repository).await?;
     gateway.with(|core| {
+        let mut view = core.view();
+        let is_asked_for = view.work(|work| work.is_asked_for(&key(&name)));
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-            let most = step.mine::<State>().newest_commands.get(&name).copied();
-            let newest = newest(&command, &releases, most, step.now_ms())?;
+            let known = step.settings().newer_commands.get(&name);
+            let rule = Rule {
+                most: step.mine::<State>().newest_commands.get(&name).copied(),
+                known: known.and_then(|its| its.version.parse().ok()),
+                is_asked_for,
+                now_ms: step.now_ms(),
+            };
+            let newest = newest(&command, &tag, &releases, rule);
+            let newest = newest.map_err(Trouble::Refused)?;
             step.edit(|state| {
                 match newest {
                     Some(newest) => drop(state.newer_commands.insert(name, newest)),
@@ -215,9 +122,9 @@ async fn look(gateway: Gateway, name: String) -> Did {
                 }
                 Ok(())
             })
-        })
-    })?;
-    Ok(Next::Usual)
+        })?;
+        Ok(Next::Usual)
+    })
 }
 
 pub fn hold_back(gateway: &Gateway, most: BTreeMap<String, Version>) {

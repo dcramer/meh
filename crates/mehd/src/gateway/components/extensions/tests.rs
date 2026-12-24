@@ -652,6 +652,7 @@ async fn an_older_client_gets_the_newest_and_only_what_doesnt_draw() {
 
 const KNOWN_TO_0_2_0: u32 = 8;
 const KNOWN_TO_THE_NIGHTLY_AFTER: u32 = 9;
+const KNOWN_SINCE_THE_NEW_SHAPE: u32 = 11;
 
 fn as_an_older_one_gets_it(gateway: &Gateway, api: u32) -> [shared::State; 2] {
     let state = gateway.index().state;
@@ -681,10 +682,16 @@ async fn an_older_device_and_app_keep_all_that_ours_bring() {
         let ours = ours_in(&kept.manifest).unwrap();
         let drawn = ours.drawn_parts();
         let of_an_account = (ours.settings_write(), ours.exports_threads());
-        let installed = ours.agent.and_then(|its| its.program);
+        let adapted = ours.agent.filter(|its| its.adapter.is_some());
+        let installed = adapted.and_then(|its| its.program);
+        let installed = installed.map(|its| (its.version, its.get));
         (drawn, of_an_account, ours.commands, installed)
     };
-    for api in [KNOWN_TO_0_2_0, KNOWN_TO_THE_NIGHTLY_AFTER] {
+    for api in [
+        KNOWN_TO_0_2_0,
+        KNOWN_TO_THE_NIGHTLY_AFTER,
+        KNOWN_SINCE_THE_NEW_SHAPE,
+    ] {
         let [device, app] = as_an_older_one_gets_it(gateway, api);
         for (id, kept) in &now.extensions {
             for gets in [&device, &app] {
@@ -699,9 +706,11 @@ async fn an_older_device_and_app_keep_all_that_ours_bring() {
                 if older.is_an_agent() && older.agent_with_an_adapter().is_none() {
                     let its = &as_written(&older.manifest)["agent"];
                     let mut all = its.as_object().unwrap().keys();
-                    let is_known =
-                        |field: &String| ["in_meh", "makers", "speaks"].contains(&&**field);
-                    assert!(all.all(is_known), "{its}");
+                    let mut known = vec!["in_meh", "makers", "speaks"];
+                    if api >= KNOWN_SINCE_THE_NEW_SHAPE {
+                        known.extend(["sandbox", "sign_in", "local"]);
+                    }
+                    assert!(all.all(|field| known.contains(&&**field)), "{its}");
                 }
                 if id != "pi" {
                     assert_eq!(older.provider(), kept.provider(), "{id}");
@@ -782,7 +791,7 @@ async fn a_device_that_doesnt_know_what_one_is_made_for_hears_that_its_off_but_t
     assert!(gateway.index().state.has_on(TOY), "it's on for the others");
     let from_before: Links = serde_json::from_value(json!({"asks_for_tools": true})).unwrap();
     assert_eq!(from_before, as_one_that);
-    let path = "/link/orders?asks_for_tools=true&knows_extensions=11&knows_mixed_choices=true&asks_for_views=true";
+    let path = "/link/orders?asks_for_tools=true&knows_extensions=12&knows_mixed_choices=true&asks_for_views=true";
     assert_eq!(Links::OURS.path(), path);
 }
 

@@ -1,7 +1,6 @@
 use super::{Accounts, NATIVE, adapted, has_an_adapter, model_service::GetsToItsModels, on_device};
-use meh_link::release::Version;
 use meh_proto::{
-    extension::{Agent, Provider},
+    extension::{Agent, Installed, Provider},
     profile::{Account, Harness},
 };
 use std::{collections::BTreeMap, sync::Arc};
@@ -55,9 +54,9 @@ impl Described {
         all.map(|(of, _)| *of)
     }
 
-    pub fn made_for(&self) -> BTreeMap<Harness, Version> {
+    pub fn programs(&self) -> BTreeMap<Harness, Installed> {
         let all = self.0.iter();
-        all.filter_map(|(of, its)| Some((*of, its.program.as_ref()?.version.parse().ok()?)))
+        all.filter_map(|(of, its)| Some((*of, its.program.clone()?)))
             .collect()
     }
 }

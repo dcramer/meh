@@ -6,8 +6,8 @@ mod translator;
 use axum::http::Method;
 use meh_harness::{
     AlsoTakes, Asks, Inspected, KeyCheck, LiveEnv, LiveHarness, LiveStart, Native, NotStarted,
-    Package, Probes as ProbesTrait, ProgramSpec, Reply, Setup, Shop, SignInSpec, SignOfASignIn,
-    Source, StartSession, folder_from, given_in,
+    Probes as ProbesTrait, ProgramSpec, Reply, Setup, Shop, SignInSpec, SignOfASignIn,
+    StartSession, folder_from, given_in,
     model_service::{GetsToItsModels, KeyIn, ModelService, ToTell, Told},
     process::{Process, pipes},
     processes::Environment,
@@ -43,18 +43,10 @@ pub const AGENT: Native = Native {
 const HOME: &str = "CODEX_HOME";
 const OTHER_WAYS_IN: [&str; 2] = ["model_provider", "cli_auth_credentials_store"];
 
-static PACKAGE: Package = Package {
-    name: "@openai/codex",
-    for_system: |name, version, system| (name.to_owned(), format!("{version}-{system}")),
-    program: |folder| {
-        let mut systems = std::fs::read_dir(folder.join("vendor")).ok()?.flatten();
-        Some(systems.next()?.path().join("bin/codex"))
-    },
-    setup: Setup {
-        scope: "@openai",
-        about: "codex/package.json",
-        version: "version",
-    },
+const AMONG_PACKAGES: Setup = Setup {
+    scope: "@openai",
+    about: "codex/package.json",
+    version: "version",
 };
 
 const KEY_INSIDE: &str = "MEH_MODELS_KEY";
@@ -93,12 +85,8 @@ const ASKS_A_PROVIDER: [(Method, &str); 1] = [(Method::POST, "/responses")];
 pub struct OnDevice;
 
 impl meh_harness::OnDevice for OnDevice {
-    fn oldest(&self) -> Version {
-        Version::new(0, 150, 0)
-    }
-
-    fn source(&self) -> Source {
-        Source::Npm(&PACKAGE)
+    fn among_packages(&self) -> Option<Setup> {
+        Some(AMONG_PACKAGES)
     }
 
     fn gets_to_its_models(

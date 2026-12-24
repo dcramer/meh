@@ -390,6 +390,11 @@ impl<G: Clone + 'static> Work<G> {
         slot.is_some_and(|slot| slot.wanted.is_some() && slot.run.is_some() && slot.is_due)
     }
 
+    pub fn is_asked_for(&self, key: &Key) -> bool {
+        let run = self.slots.get(key).and_then(|slot| slot.run.as_ref());
+        run.is_some_and(|run| run.is_asked)
+    }
+
     #[must_use = "it goes on by itself, and ends() waits for it"]
     pub fn now(&mut self, key: &Key, now_ms: u64) -> Asking {
         if let Some(asking) = self.joins(key).filter(|_| !self.runs_again(key)) {

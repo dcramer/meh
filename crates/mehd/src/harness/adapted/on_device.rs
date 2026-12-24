@@ -1,12 +1,11 @@
 use crate::{
     adapter::sessions::Search,
     harness::{
-        OnDevice as OnDeviceTrait, Source,
+        OnDevice as OnDeviceTrait,
         model_service::{GetsToItsModels, ModelService, Told},
     },
     install::kept_as,
 };
-use meh_link::release::Version;
 use meh_proto::{
     extension::Provider,
     profile::{Account, Harness},
@@ -16,14 +15,6 @@ use std::path::{Path, PathBuf};
 pub struct OnDevice(pub Harness);
 
 impl OnDeviceTrait for OnDevice {
-    fn oldest(&self) -> Version {
-        Version::new(0, 0, 0)
-    }
-
-    fn source(&self) -> Source {
-        Source::ItsExtension
-    }
-
     fn waits_for_its_first_use(&self) -> bool {
         true
     }

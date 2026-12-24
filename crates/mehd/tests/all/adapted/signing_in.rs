@@ -67,7 +67,7 @@ fn extension_with(one_a_device: bool) -> Package {
     let mut agent = json!({
         "adapter": {"protocol": 2, "command": "node", "args": ["${PLUGIN_ROOT}/adapter.mjs"]},
         "program": {"version": "1.2.0", "get": {"linux-x64": {
-            "url": "https://acme.dev/it.tar.gz", "sha256": "0".repeat(64), "file": "acme/acme"}}},
+            "url": "https://github.com/acme/agent/releases/download/v1.2.0/it.tar.gz", "sha256": "0".repeat(64), "file": "acme/acme"}}},
         "sign_in": {
             "at": {"name": "Acme", "hosts": ["acme.dev"],
                 "code": {"paste_when_asked": "Paste the code"}},

@@ -104,7 +104,7 @@ fn manifest(ours: &Value) -> String {
 }
 
 fn everything() -> Value {
-    let get = json!({"linux-x64": {"url": "https://acme.dev/it.tar.gz",
+    let get = json!({"linux-x64": {"url": "https://github.com/acme/agent/releases/download/v1.2.0/it.tar.gz",
         "sha256": "0".repeat(64), "file": "acme/acme"}});
     let place = json!({"url": "https://acme.dev/v1", "headers": {"x-acme-key": "${KEY}"}});
     json!({
@@ -199,7 +199,7 @@ fn each_part_goes_to_the_old_spelling_and_back_without_loss() {
         without_empty_parts(ours)
     }));
     for ours in all {
-        let old = written_for(&manifest(&ours), API - 1);
+        let old = written_for(&manifest(&ours), ONE_SHAPE - 1);
         let mut again = read(&old);
         assert_eq!(again.mistake, None, "{old}");
         again.ours["api"] = json!(ONE_SHAPE);
@@ -209,7 +209,7 @@ fn each_part_goes_to_the_old_spelling_and_back_without_loss() {
 
 #[test]
 fn the_example_has_everything_that_moved() {
-    let old = written_for(&manifest(&everything()), API - 1);
+    let old = written_for(&manifest(&everything()), ONE_SHAPE - 1);
     let old: Value = serde_json::from_str(&old).unwrap();
     let said = |fields: &Value, name: &str| fields.get(name).is_some();
     for moved in &MOVED {

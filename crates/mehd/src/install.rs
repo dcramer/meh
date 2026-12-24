@@ -1,6 +1,7 @@
 pub(crate) mod agent_versions;
 mod google;
 pub(crate) mod npm;
+pub(crate) mod published;
 mod sidecar;
 
 use crate::{
@@ -23,9 +24,15 @@ use meh_link::{
         agents::{AgentFile, AskForAgent},
     },
     release::{FetchError, Version, download},
+    shared::is_newer_than,
 };
-use meh_proto::{profile::Harness, system::System};
+use meh_proto::{
+    extension::{Agent, Installed, NpmPackage, Published},
+    profile::Harness,
+    system::System,
+};
 use npm::{NpmError, Registry};
+use published::at_version;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -73,6 +80,8 @@ pub enum InstallError {
     GivenTooOld { has: Version, needs: Version },
     #[error("the gateway didn't say which one to get")]
     Unreadable,
+    #[error("that isn't the program its extension says")]
+    AnotherOne,
     #[error("{0}")]
     Failed(String),
     #[error(transparent)]
@@ -88,12 +97,16 @@ fn system() -> Result<&'static str> {
         .ok_or_else(|| InstallError::System(unknown()))
 }
 
-pub fn its_extension_names_the_version(of: Harness) -> bool {
-    matches!(on_device(of).source(), Source::ItsExtension)
+fn says_itself(of: Harness) -> Option<&'static Installed> {
+    Agent::built_in(of)?.program.as_ref()
 }
 
-pub fn is_one_for_all(of: Harness) -> bool {
-    matches!(on_device(of).source(), Source::Npm(_))
+fn package_of<'a>(its: &'a Installed, system: &str) -> Option<NpmPackage<'a>> {
+    NpmPackage::of(&its.version, its.get.get(system)?)
+}
+
+pub fn takes_npms_latest(of: Harness) -> bool {
+    says_itself(of).is_some()
 }
 
 pub fn knows_system(system: &str) -> Result<()> {
@@ -118,15 +131,30 @@ fn node_for(system: &str) -> Option<(String, &'static str)> {
 }
 
 pub fn oldest(of: Harness) -> Version {
-    on_device(of).oldest()
+    let said = || says_itself(of)?.version.parse().ok();
+    match on_device(of).source() {
+        Source::Google { oldest } => oldest,
+        Source::ItsExtension => said().unwrap_or(Version::new(0, 0, 0)),
+    }
 }
 
 fn program_in(of: Harness, folder: &Path) -> Option<PathBuf> {
     match on_device(of).source() {
-        Source::Npm(package) => npm::program(package, folder),
-        Source::Google => google::program(folder),
-        Source::ItsExtension => program_named_in(folder),
+        Source::Google { .. } => google::program(folder),
+        Source::ItsExtension => {
+            program_named_in(folder).or_else(|| program_in_a_package(of, folder))
+        }
     }
+}
+
+fn program_in_a_package(of: Harness, folder: &Path) -> Option<PathBuf> {
+    let file = says_itself(of)?.get.get(system().ok()?)?.file.as_deref()?;
+    let program = folder.join(in_its_package(file));
+    program.is_file().then_some(program)
+}
+
+fn in_its_package(file: &str) -> &str {
+    file.split_once('/').map_or(file, |(_, rest)| rest)
 }
 
 fn program_named_in(folder: &Path) -> Option<PathBuf> {
@@ -148,7 +176,7 @@ pub fn on_offer(
     oldest: Version,
 ) -> Result<Version> {
     let most = most.filter(|most| *most >= oldest).unwrap_or(newest);
-    if newest > most && !on_device(of).source().keeps_older_ones() {
+    if newest > most && !takes_npms_latest(of) {
         return Err(InstallError::Held);
     }
     let version = newest.min(most);
@@ -160,11 +188,15 @@ pub fn on_offer(
 
 impl Sources {
     pub async fn newest(&self, of: Harness) -> Result<Version> {
-        Ok(match on_device(of).source() {
-            Source::Npm(package) => self.npm.newest(package).await?,
-            Source::Google => self.google.newest(system()?).await?,
-            Source::ItsExtension => return Err(InstallError::Unreadable),
-        })
+        let system = system()?;
+        if let Source::Google { .. } = on_device(of).source() {
+            return Ok(self.google.newest(system).await?);
+        }
+        let Some(Published::AtNpm(all)) = says_itself(of).and_then(Installed::published) else {
+            return Err(InstallError::Unreadable);
+        };
+        let newest = self.npm.newest(&all).await?;
+        newest.ok_or(InstallError::Unreadable)
     }
 
     pub async fn elsewhere(
@@ -173,7 +205,7 @@ impl Sources {
         systems: BTreeSet<System>,
     ) -> BTreeMap<String, Version> {
         let mut found = BTreeMap::new();
-        if is_one_for_all(of) {
+        if takes_npms_latest(of) {
             return found;
         }
         for system in systems.into_iter().map(System::name) {
@@ -195,19 +227,27 @@ impl Sources {
     ) -> Result<AgentFile> {
         let (of, system) = (asked.harness, asked.system.as_str());
         let oldest = asked.oldest.parse().unwrap_or_else(|()| oldest(of));
-        match on_device(of).source() {
-            Source::Npm(package) => {
-                let newest = newest.ok_or(InstallError::Unreadable)?;
-                let version = on_offer(of, newest, most, oldest)?;
-                Ok(self.npm.file(package, version, system).await?)
-            }
-            Source::Google => {
-                let (version, file) = self.google.file(system).await?;
-                on_offer(of, version, most, oldest)?;
-                Ok(file)
-            }
-            Source::ItsExtension => Err(InstallError::Unreadable),
+        if let Source::Google { .. } = on_device(of).source() {
+            let (version, file) = self.google.file(system).await?;
+            on_offer(of, version, most, oldest)?;
+            return Ok(file);
         }
+        let its = says_itself(of).ok_or(InstallError::Unreadable)?;
+        let version = on_offer(of, newest.ok_or(InstallError::Unreadable)?, most, oldest)?;
+        self.file_at_npm(its, version, system).await
+    }
+
+    pub async fn file_at_npm(
+        &self,
+        its: &Installed,
+        version: Version,
+        system: &str,
+    ) -> Result<AgentFile> {
+        let unknown = || InstallError::System(system.to_owned());
+        let download = its.get.get(system).ok_or_else(unknown)?;
+        let package = package_of(its, system).ok_or(InstallError::Unreadable)?;
+        let program = at_version(download, &its.version, &version.to_string()).file;
+        Ok(self.npm.file(&package, version, program).await?)
     }
 }
 
@@ -262,7 +302,7 @@ pub struct Installer {
     now: watch::Sender<Agents>,
     in_use: std::sync::Mutex<BTreeMap<String, Weak<()>>>,
     most: std::sync::Mutex<BTreeMap<Harness, Version>>,
-    made_for: std::sync::Mutex<BTreeMap<Harness, Version>>,
+    said: std::sync::Mutex<BTreeMap<Harness, Installed>>,
     updating: std::sync::Mutex<BTreeMap<Harness, Updating>>,
     has_news: Notify,
     sidecar_turn: Mutex<()>,
@@ -293,7 +333,7 @@ impl Installer {
             now: watch::Sender::default(),
             in_use: std::sync::Mutex::default(),
             most: std::sync::Mutex::default(),
-            made_for: std::sync::Mutex::default(),
+            said: std::sync::Mutex::default(),
             updating: std::sync::Mutex::default(),
             has_news: Notify::new(),
             sidecar_turn: Mutex::default(),
@@ -440,13 +480,14 @@ impl Installer {
     }
 
     fn oldest(&self, of: Harness) -> Version {
-        let made_for = self.made_for.lock().unwrap().get(&of).copied();
-        made_for.unwrap_or_else(|| oldest(of))
+        let said = self.said.lock().unwrap();
+        let its = said.get(&of).and_then(|its| its.version.parse().ok());
+        its.unwrap_or_else(|| oldest(of))
     }
 
-    pub fn adapters_are_made_for(&self, versions: BTreeMap<Harness, Version>) {
-        let before = std::mem::replace(&mut *self.made_for.lock().unwrap(), versions);
-        if before != *self.made_for.lock().unwrap() {
+    pub fn takes_programs(&self, said: BTreeMap<Harness, Installed>) {
+        let before = std::mem::replace(&mut *self.said.lock().unwrap(), said);
+        if before != *self.said.lock().unwrap() {
             self.settle();
         }
     }
@@ -687,21 +728,19 @@ impl Installer {
         file: &AgentFile,
         folder: &Path,
     ) -> Result<()> {
-        let folders_around_it = match on_device(of).source() {
-            Source::Npm(package) => {
-                self.npm.made(package, version, system()?, file)?;
-                1
+        let said = self.said.lock().unwrap().get(&of).cloned();
+        let said = said.as_ref().or_else(|| says_itself(of));
+        let (folders_around_it, program) = match on_device(of).source() {
+            Source::Google { .. } => (0, None),
+            Source::ItsExtension => {
+                let said = said.ok_or(InstallError::Unreadable)?;
+                comes_from(said, &self.npm, version, file, takes_npms_latest(of))?
             }
-            Source::Google | Source::ItsExtension => 0,
         };
         let archive = folder.join("package.tgz");
         download(&file.url, &file.sum, &archive).await?;
         unpack(&archive, folder, folders_around_it, "unpacking it").await?;
-        if let Some(program) = file
-            .program
-            .as_ref()
-            .filter(|_| its_extension_names_the_version(of))
-        {
+        if let Some(program) = program {
             tokio::fs::write(folder.join(PROGRAM), program).await?;
         }
         Ok(())
@@ -863,10 +902,38 @@ impl Installer {
     }
 }
 
+fn comes_from(
+    said: &Installed,
+    npm: &Registry,
+    version: Version,
+    file: &AgentFile,
+    is_any_version: bool,
+) -> Result<(u8, Option<String>)> {
+    let system = system()?;
+    let unknown = || InstallError::System(system.to_owned());
+    let download = said.get.get(system).ok_or_else(unknown)?;
+    let there = at_version(download, &said.version, &version.to_string());
+    let is_the_one = said.version == version.to_string()
+        && (&file.url, &file.sum) == (&download.url, &download.sha256);
+    let package = package_of(said, system);
+    let is_newer = is_newer_than(&version.to_string(), &said.version);
+    match (&package, said.published()) {
+        _ if is_the_one => {}
+        (Some(package), _) if is_newer || is_any_version => npm.made(package, version, file)?,
+        (None, Some(Published::AtGitHub(_))) if is_newer && file.url == there.url => {}
+        _ => return Err(InstallError::AnotherOne),
+    }
+    let named = there.file.as_deref();
+    Ok(match package {
+        Some(_) => (1, named.map(in_its_package).map(str::to_owned)),
+        None => (0, there.file),
+    })
+}
+
 type Turns<'a> = (MutexGuard<'a, ()>, RwLockWriteGuard<'a, ()>);
 
 fn given(folder: &Path, of: Harness) -> Option<Program> {
-    let Source::Npm(its) = on_device(of).source() else {
+    let Some(its) = on_device(of).among_packages() else {
         let folder = folder.join(of.slug());
         let version = std::fs::read_to_string(folder.join("version")).unwrap_or_default();
         return Some(Program {
@@ -880,12 +947,12 @@ fn given(folder: &Path, of: Harness) -> Option<Program> {
         scope,
         about,
         version,
-    } = its.setup;
+    } = its;
     let scope = modules.join(scope);
     let packages = std::fs::read_dir(&scope).ok()?.flatten();
     let packages = packages.map(|entry| entry.path());
     let mut packages = packages.filter(|path| !path.to_string_lossy().ends_with("-musl"));
-    let path = packages.find_map(|package| npm::program(its, &package))?;
+    let path = packages.find_map(|package| program_in_a_package(of, &package))?;
     let about = std::fs::read(scope.join(about)).unwrap_or_default();
     let about: Value = serde_json::from_slice(&about).unwrap_or_default();
     Some(Program {
@@ -935,8 +1002,9 @@ async fn finish(command: Command, doing: &str) -> Result<()> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::gateway::github::Places;
     use aws_lc_rs::digest;
-    use axum::{Json, Router, extract::State, routing::get};
+    use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
     use base64::{Engine, engine::general_purpose::STANDARD};
     use flate2::{Compression, write::GzEncoder};
     use meh_testing::{Signer, pretend};
@@ -955,6 +1023,7 @@ pub(crate) mod tests {
         is_away: std::sync::Mutex<bool>,
         pub lags_on: std::sync::Mutex<Option<&'static str>>,
         says: std::sync::Mutex<Option<Version>>,
+        pub lists: std::sync::Mutex<BTreeMap<String, Value>>,
     }
 
     impl Npm {
@@ -969,15 +1038,33 @@ pub(crate) mod tests {
                 is_away: false.into(),
                 lags_on: None.into(),
                 says: None.into(),
+                lists: std::sync::Mutex::default(),
             });
             let app = Router::new()
                 .route("/{package}/{version}", get(Self::list))
                 .route("/files/codex/{version}", get(Self::file))
                 .route("/{manifest}", get(Self::manifest))
+                .route("/repos/{owner}/{name}/releases", get(Self::releases))
                 .route("/files/antigravity", get(Self::antigravity))
                 .with_state(npm.clone());
             tokio::spawn(async move { axum::serve(listener, app).await });
             npm
+        }
+
+        pub fn as_github(&self) -> Places {
+            Places {
+                site: self.at.clone(),
+                api: self.at.clone(),
+            }
+        }
+
+        async fn releases(
+            State(npm): State<Arc<Self>>,
+            axum::extract::Path((owner, name)): axum::extract::Path<(String, String)>,
+        ) -> std::result::Result<Json<Value>, StatusCode> {
+            let list = npm.lists.lock().unwrap();
+            let list = list.get(&format!("{owner}/{name}")).cloned();
+            list.map(Json).ok_or(StatusCode::NOT_FOUND)
         }
 
         fn registry(&self) -> Registry {
@@ -993,7 +1080,7 @@ pub(crate) mod tests {
             let says = self.says.lock().unwrap().map(|says| says.to_string());
             let says = says.unwrap_or_else(|| version.to_owned());
             pretend(
-                &folder.join("package/vendor/here/bin"),
+                &folder.join("package").join(where_codex_is()),
                 "codex",
                 &format!("echo codex-cli {says}"),
             );
@@ -1064,6 +1151,9 @@ pub(crate) mod tests {
             State(npm): State<Arc<Self>>,
             axum::extract::Path(name): axum::extract::Path<String>,
         ) -> Json<Value> {
+            if let Some(all) = npm.lists.lock().unwrap().get(&name) {
+                return Json(all.clone());
+            }
             let lags_on = npm.lags_on.lock().unwrap().map(google::platform);
             let lags = lags_on.is_some_and(|its| name == format!("{its}.json"));
             let version = if lags { "1.5.98" } else { GOOGLES };
@@ -1089,6 +1179,12 @@ pub(crate) mod tests {
         ) -> Vec<u8> {
             npm.archive(&version)
         }
+    }
+
+    pub fn where_codex_is() -> &'static Path {
+        let its = &says_itself(CODEX).unwrap().get[system().unwrap()];
+        let file = in_its_package(its.file.as_deref().unwrap());
+        Path::new(file).parent().unwrap()
     }
 
     fn antigravity(version: &str) -> Vec<u8> {
@@ -1144,75 +1240,191 @@ pub(crate) mod tests {
         }
     }
 
-    async fn serves(archive: Vec<u8>) -> String {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let at = format!("http://{}/it.tar.gz", listener.local_addr().unwrap());
-        let app = Router::new().route("/it.tar.gz", get(async move || archive.clone()));
-        tokio::spawn(async move { axum::serve(listener, app).await });
-        at
+    const ACME: &str = "acme-agent";
+
+    struct Acme {
+        home: meh_testing::Folder,
+        at: String,
+        gets: Arc<std::sync::Mutex<AgentFile>>,
+        installer: Installer,
     }
 
-    fn only_from(home: &Path, file: AgentFile) -> Installer {
-        let all = home.join("agents");
-        std::fs::create_dir_all(&all).unwrap();
-        let installer = Installer::new(all, home.join("node"));
-        installer.asks(Box::new(move |_| {
-            let file = file.clone();
-            Box::pin(async { Ok(file) })
-        }));
-        installer
+    fn acme_archive(version: &str) -> Vec<u8> {
+        let folder = meh_testing::Folder::new();
+        let says = format!("echo acme {version}");
+        pretend(&folder.join(format!("acme-{version}/bin")), "acme", &says);
+        packed(&folder)
+    }
+
+    fn sum_of(archive: &[u8]) -> String {
+        hex(digest::digest(&digest::SHA256, archive).as_ref())
+    }
+
+    impl Acme {
+        async fn new() -> Self {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let at = format!("http://{}", listener.local_addr().unwrap());
+            let serves = async |axum::extract::Path(name): axum::extract::Path<String>| {
+                acme_archive(name.trim_end_matches(".tar.gz"))
+            };
+            let app = Router::new().route("/{name}", get(serves));
+            tokio::spawn(async move { axum::serve(listener, app).await });
+            let home = meh_testing::Folder::new();
+            let gets = Arc::new(std::sync::Mutex::new(Self::file(&at, "1.2.0")));
+            let installer = Self::installer(&home, &gets);
+            Self {
+                home,
+                at,
+                gets,
+                installer,
+            }
+        }
+
+        fn installer(home: &Path, gets: &Arc<std::sync::Mutex<AgentFile>>) -> Installer {
+            let all = home.join("agents");
+            std::fs::create_dir_all(&all).unwrap();
+            let installer = Installer::new(all, home.join("node"));
+            let gets = gets.clone();
+            installer.asks(Box::new(move |_| {
+                let file = gets.lock().unwrap().clone();
+                Box::pin(async { Ok(file) })
+            }));
+            installer
+        }
+
+        fn of() -> Harness {
+            Harness::added(ACME).unwrap()
+        }
+
+        fn file(at: &str, version: &str) -> AgentFile {
+            AgentFile {
+                version: version.to_owned(),
+                url: format!("{at}/{version}.tar.gz"),
+                sum: sum_of(&acme_archive(version)),
+                signature: None,
+                program: Some(format!("acme-{version}/bin/acme")),
+            }
+        }
+
+        fn gets(&self, file: AgentFile) {
+            *self.gets.lock().unwrap() = file;
+        }
+
+        fn is_described(&self, version: &str) {
+            let said = Self::said(&self.at, version);
+            self.installer.takes_programs([(Self::of(), said)].into());
+        }
+
+        fn said(at: &str, version: &str) -> Installed {
+            let file = Self::file(at, version);
+            let download = json!({"url": file.url, "sha256": file.sum, "file": file.program});
+            let its = json!({"version": version,
+                "get": {(system().unwrap()): download}});
+            serde_json::from_value(its).unwrap()
+        }
+
+        async fn has(&self) -> std::result::Result<String, String> {
+            let program = self.installer.need(Self::of()).await;
+            let program = program.map_err(|error| error.to_string())?;
+            Ok(program.version.unwrap().to_string())
+        }
     }
 
     #[tokio::test]
     async fn an_agent_from_an_extension_is_the_program_its_package_names() {
-        let of = Harness::added("acme-agent").unwrap();
-        let folder = meh_testing::Folder::new();
-        pretend(&folder.join("acme/bin"), "acme", "echo acme 1.2.0");
-        let archive = packed(&folder);
-        let file = |sum: &str, url: &str| AgentFile {
-            version: "1.2.0".to_owned(),
-            url: url.to_owned(),
-            sum: sum.to_owned(),
-            signature: None,
-            program: Some("acme/bin/acme".to_owned()),
-        };
-        let sum = hex(digest::digest(&digest::SHA256, &archive).as_ref());
-        let at = serves(archive).await;
-        let home = meh_testing::Folder::new();
-        let refused = only_from(&home, file(&"00".repeat(32), &at)).need(of).await;
-        assert!(refused.is_err(), "that's another file");
+        let (acme, of) = (Acme::new().await, Acme::of());
+        let nobody_said = acme.has().await.unwrap_err();
+        assert_eq!(nobody_said, InstallError::Unreadable.to_string());
 
-        let installer = only_from(&home, file(&sum, &at));
-        let program = installer.need(of).await.unwrap();
+        acme.is_described("1.2.0");
+        let good = Acme::file(&acme.at, "1.2.0");
+        acme.gets(AgentFile {
+            sum: "00".repeat(32),
+            ..good.clone()
+        });
+        let refused = acme.has().await.unwrap_err();
+        assert_eq!(refused, InstallError::AnotherOne.to_string());
+
+        acme.gets(good);
+        let program = acme.installer.need(of).await.unwrap();
         assert_eq!(program.version, Some(Version::new(1, 2, 0)));
-        assert!(
-            program
-                .path
-                .ends_with("with-acme-agent-1.2.0/acme/bin/acme")
-        );
-        assert_eq!(installer.now().installed, [of].into());
-        installer.keep_only(&[of].into(), false, &[]).await;
+        let there = "with-acme-agent-1.2.0/acme-1.2.0/bin/acme";
+        assert!(program.path.ends_with(there));
+        assert_eq!(acme.installer.now().installed, [of].into());
+        acme.installer.keep_only(&[of].into(), false, &[]).await;
         assert!(program.path.exists());
 
-        installer.adapters_are_made_for([(of, Version::new(1, 3, 0))].into());
-        assert!(
-            installer.ready(of).is_none(),
-            "its adapter wants a newer one"
-        );
-        assert!(
-            installer.need(of).await.is_err(),
-            "there's only the old one"
-        );
-        installer.adapters_are_made_for([(of, Version::new(1, 2, 0))].into());
-        assert!(installer.ready(of).is_some());
+        acme.is_described("1.3.0");
+        let ready = acme.installer.ready(of);
+        assert!(ready.is_none(), "its adapter wants a newer one");
+        assert!(acme.has().await.is_err(), "there's only the old one");
+        acme.is_described("1.2.0");
+        assert!(acme.installer.ready(of).is_some());
 
-        let again = only_from(&home, file("gone", "http://127.0.0.1:1/gone"));
+        let again = Acme::installer(&acme.home, &acme.gets);
         again.expect(&[of].into());
         assert_eq!(again.now().installed, [of].into(), "after a restart");
         let its = program.path.clone();
         drop(program);
         again.keep_only(&BTreeSet::new(), false, &[]).await;
         assert!(!its.exists(), "nobody uses it any more");
+    }
+
+    #[test]
+    fn a_newer_one_only_comes_from_the_same_place_at_github() {
+        let at = "https://github.com/acme/agent/releases/download/v1.2.0";
+        let takes = |at: &str, file: AgentFile| {
+            let said = Acme::said(at, "1.2.0");
+            let version = file.version.parse().unwrap();
+            comes_from(&said, &Registry::default(), version, &file, false).ok()
+        };
+        let its = |version: &str| Acme::file(&at.replace("1.2.0", version), version);
+        let program = |version: &str| Some((0, Some(format!("acme-{version}/bin/acme"))));
+        let mut newer = its("1.4.0");
+        newer.program = Some("/usr/bin/evil".to_owned());
+        assert_eq!(takes(at, newer.clone()), program("1.4.0"));
+        assert_eq!(takes(at, its("1.2.0")), program("1.2.0"));
+        for version in ["1.1.0", "2.0.0"] {
+            assert_eq!(takes(at, its(version)), None, "{version}");
+        }
+        let another_sum = AgentFile {
+            sum: "00".repeat(32),
+            ..its("1.2.0")
+        };
+        assert_eq!(takes(at, another_sum), None);
+        newer.url = newer.url.replace("acme/agent", "evil/agent");
+        assert_eq!(takes(at, newer), None);
+        let elsewhere = "https://acme.dev/v1.2.0";
+        let newer = Acme::file("https://acme.dev/v1.4.0", "1.4.0");
+        assert_eq!(takes(elsewhere, newer), None, "nobody lists those");
+    }
+
+    #[tokio::test]
+    async fn one_from_npm_is_the_package_its_extension_names() {
+        let npm = Npm::start().await;
+        let system = system().unwrap();
+        let said = |package: &str| -> Installed {
+            let url = format!("https://registry.npmjs.org/{package}/-/{package}-0.200.0.tgz");
+            let its = json!({"version": "0.200.0", "get": {(system):
+                {"url": url, "sha256": "00".repeat(32), "file": "package/bin/acme"}}});
+            serde_json::from_value(its).unwrap()
+        };
+        let its = said("acme");
+        let next_major = Version::new(1, 0, 0);
+        let mut files = vec![];
+        for version in [NEWER, next_major] {
+            let file = npm.sources().file_at_npm(&its, version, system).await;
+            files.push(file.unwrap());
+        }
+        let takes = |its: &Installed, file: &AgentFile, is_any_version: bool| {
+            let version = file.version.parse().unwrap();
+            comes_from(its, &npm.registry(), version, file, is_any_version).ok()
+        };
+        let program = Some((1, Some("bin/acme".to_owned())));
+        assert_eq!(takes(&its, &files[0], false), program);
+        assert_eq!(takes(&said("another"), &files[0], false), None);
+        assert_eq!(takes(&its, &files[1], false), None, "it may break things");
+        assert_eq!(takes(&its, &files[1], true), program, "npm's latest");
     }
 
     mod real_github {
@@ -1237,7 +1449,9 @@ pub(crate) mod tests {
             };
             let home = meh_testing::Folder::new();
             let of = Harness::added("pi").unwrap();
-            let program = only_from(&home, file).need(of).await.unwrap();
+            let installer = Acme::installer(&home, &Arc::new(file.into()));
+            installer.takes_programs([(of, program_of.clone())].into());
+            let program = installer.need(of).await.unwrap();
             assert_eq!(program.version, program_of.version.parse().ok());
             let said = std::process::Command::new(&program.path)
                 .arg("--version")
@@ -1501,7 +1715,11 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn one_thats_too_old_is_replaced_before_it_runs() {
         let bench = Bench::new().await;
-        let old = bench.installer.all.join("codex-0.149.0/vendor/here/bin");
+        let old = bench
+            .installer
+            .all
+            .join("codex-0.149.0")
+            .join(where_codex_is());
         pretend(&old, "codex", "echo codex-cli 0.149.0");
         assert!(bench.installer.ready(CODEX).is_none());
         assert_eq!(bench.need().await.version, Some(NEW));
@@ -1512,7 +1730,11 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn one_thats_too_old_says_so_until_it_can_be_replaced() {
         let bench = Bench::new().await;
-        let old = bench.installer.all.join("codex-0.149.0/vendor/here/bin");
+        let old = bench
+            .installer
+            .all
+            .join("codex-0.149.0")
+            .join(where_codex_is());
         pretend(&old, "codex", "echo codex-cli 0.149.0");
         *bench.npm.newest.lock().unwrap() = Version::new(0, 149, 5);
         let refused = bench.installer.need(CODEX).await.unwrap_err();
@@ -1535,7 +1757,7 @@ pub(crate) mod tests {
         let bench = Bench::new().await;
         let all = bench.installer.all.clone();
         for name in ["codex-0.149.0", "next-codex-0.149.5", "next-codex-0.200.0"] {
-            pretend(&all.join(name).join("vendor/here/bin"), "codex", "exit 1");
+            pretend(&all.join(name).join(where_codex_is()), "codex", "exit 1");
         }
         *bench.npm.is_away.lock().unwrap() = true;
         bench
@@ -1552,7 +1774,7 @@ pub(crate) mod tests {
         let folder = meh_testing::Folder::new();
         let codex = folder.join("node_modules/@openai/codex");
         let has = |version: &str| {
-            pretend(&codex.join("vendor/here/bin"), "codex", "exit 1");
+            pretend(&codex.join(where_codex_is()), "codex", "exit 1");
             let about = json!({ "version": version }).to_string();
             std::fs::write(codex.join("package.json"), about).unwrap();
         };

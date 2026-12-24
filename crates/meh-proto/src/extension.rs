@@ -19,6 +19,7 @@ mod page;
 mod panel;
 mod program;
 mod provider;
+mod published;
 mod scopes;
 mod server;
 mod settings;
@@ -26,7 +27,7 @@ mod spelling;
 
 pub use account::{Account, Who, name_in, saved_with_a_sign_in};
 pub(crate) use agent::may_be_an_agents;
-pub use agent::{Agent, Local, PROTOCOL, SignIn};
+pub use agent::{Agent, Installed, Local, PROTOCOL, SignIn};
 pub use brings::{Brings, Tools};
 pub use check::{Answer, Checked, Fix, Lack, Works};
 pub use command::{Command, Commands, Download, FilledIn, Packed};
@@ -44,6 +45,7 @@ pub use page::{Page, PageOf};
 pub use panel::Panel;
 pub use program::{Program, Runs, Server, Service, in_root};
 pub use provider::{Api, Credit, Limits, Place, Provider};
+pub use published::{NpmPackage, Published, Tag};
 pub use scopes::{Reads, Scopes, scopes_in};
 pub use server::{AroundServer, FoundPrograms, Needed, Needs, PROGRAMS, RunsOn, lacking};
 pub use settings::{Exports, Settings};
@@ -56,7 +58,7 @@ pub const MANIFEST: &str = "plugin.json";
 pub const CODE: &str = "tools.meh/main.ts";
 pub const TYPES: &str = "tools.meh/meh.d.ts";
 pub const SERVERS: &str = "mcp.json";
-pub const API: u32 = 11;
+pub const API: u32 = 12;
 const FOR_A_NEWER_MEH: &str = "it's made for a newer meh";
 
 const SINCE_ACCOUNTS: u32 = 2;
@@ -74,6 +76,7 @@ const SINCE_NAMED_PROVIDERS: u32 = 9;
 const SINCE_ACCOUNTS_OF_AGENTS: u32 = 9;
 const SINCE_PLANS_IN_SANDBOXES: u32 = 10;
 const SINCE_FILES: u32 = 10;
+const SINCE_PROGRAMS_OF_OURS: u32 = 12;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ours {
@@ -337,6 +340,11 @@ impl Ours {
                 agent(Agent::says_more_than_before),
                 "sandbox, and sign_in and local of an agent that's in meh,",
                 ONE_SHAPE,
+            ),
+            (
+                agent(Agent::says_where_ours_comes_from),
+                "program of an agent that's in meh,",
+                SINCE_PROGRAMS_OF_OURS,
             ),
             (
                 agent(Agent::has_an_adapter),

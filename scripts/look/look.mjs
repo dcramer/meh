@@ -137,6 +137,12 @@ case "$1 $2" in
 esac
 `;
 
+function whereCodexIs() {
+  const manifest = JSON.parse(fs.readFileSync(join(here, '../../extensions/codex/plugin.json'), 'utf8'));
+  const { get } = manifest.extensions['tools.meh'].agent.program;
+  return get[`${process.platform}-${process.arch}`].file.replace('package/', '');
+}
+
 function furnish({ agents, theme, wsl, ssh, signedIn, projects, found, connectors: hasConnectors, github: isOnGitHub, size: [width, height] }) {
   if (wsl) {
     put(join(base, 'wsl/running'), `${wsl[0]}\n`);
@@ -150,7 +156,7 @@ function furnish({ agents, theme, wsl, ssh, signedIn, projects, found, connector
   const program = (folder, script) =>
     put(join(base, 'agents', folder), `#!/bin/sh\nexec ${node} "${agent(script)}" "$@"\n`, 0o755);
   program('node_modules/@anthropic-ai/claude/claude', 'claude.mjs');
-  program('node_modules/@openai/codex/vendor/here/bin/codex', 'codex.mjs');
+  program(join('node_modules/@openai/codex', whereCodexIs()), 'codex.mjs');
   const about = (folder, content) => put(join(base, 'agents/node_modules', folder, 'package.json'), JSON.stringify(content));
   about('@anthropic-ai/claude-agent-sdk', { claudeCodeVersion: process.env.LOOK_CLAUDE ?? '2.1.348' });
   about('@openai/codex', { version: '0.178.0' });

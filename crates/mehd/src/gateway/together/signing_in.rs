@@ -19,7 +19,7 @@ mod tests {
     use crate::gateway::bench::{Bench, Laptop, Worker};
     use meh_link::api::{Report, Scope, What, WorkerCommand, WorkerInfo, mcp::Links};
     use meh_proto::{
-        extension::{API, Kept, Package},
+        extension::{API, Kept, ONE_SHAPE, Package},
         id::ProfileId,
         profile::Harness,
     };
@@ -49,7 +49,7 @@ mod tests {
         assert_eq!(package.is_all_known(), Ok(()));
         gateway.keeps("pi", package.clone());
         let harness = Harness::added("pi").unwrap();
-        for (at, knows_extensions) in [(1, API), (2, API - 1)] {
+        for (at, knows_extensions) in [(1, API), (2, ONE_SHAPE - 1)] {
             let links = Links {
                 knows_extensions,
                 ..Links::OURS

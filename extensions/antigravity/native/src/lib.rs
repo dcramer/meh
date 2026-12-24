@@ -38,12 +38,10 @@ const ONE_PROCESS_LEAVES_ANOTHERS_THREADS_ALONE: Version = Version::new(1, 5, 28
 pub struct OnDevice;
 
 impl OnDeviceTrait for OnDevice {
-    fn oldest(&self) -> Version {
-        ONE_PROCESS_LEAVES_ANOTHERS_THREADS_ALONE
-    }
-
     fn source(&self) -> Source {
-        Source::Google
+        Source::Google {
+            oldest: ONE_PROCESS_LEAVES_ANOTHERS_THREADS_ALONE,
+        }
     }
 
     fn instructions_in_a_project(&self) -> Option<&'static str> {

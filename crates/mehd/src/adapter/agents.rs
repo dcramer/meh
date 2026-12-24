@@ -519,9 +519,9 @@ impl Catalog for Agents {
     }
 
     fn hears_of_agents(&self, described: Described) {
-        let made_for = described.made_for();
+        let programs = described.programs();
         *self.described.lock().unwrap() = described;
-        self.shop.programs.installer.adapters_are_made_for(made_for);
+        self.shop.programs.installer.takes_programs(programs);
     }
 
     fn hear_newest(&self, newest: BTreeMap<String, String>) {
@@ -578,6 +578,7 @@ fn for_a_shell(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::install::tests::where_codex_is;
     use meh_testing::pretend;
 
     #[tokio::test]
@@ -596,7 +597,7 @@ mod tests {
             why().await,
             "couldn't install Codex: couldn't reach 127.0.0.1"
         );
-        let old = folder.join("codex-0.149.0/vendor/here/bin");
+        let old = folder.join("codex-0.149.0").join(where_codex_is());
         pretend(&old, "codex", "exit 1");
         assert_eq!(
             why().await,

@@ -1,6 +1,9 @@
 use super::*;
 use meh_link::api::WorkerInfo;
-use meh_proto::{extension::Package, id::DeviceId};
+use meh_proto::{
+    extension::{API, Package},
+    id::DeviceId,
+};
 use serde_json::json;
 use std::collections::BTreeSet;
 
@@ -232,7 +235,7 @@ fn one_that_doesnt_work_is_still_known_by_its_name_and_says_what_it_needs() {
         ("own:toy", toy("Toy", 11, json!({})), "Toy", Stands::Works),
         (
             "own:newer",
-            toy("Newer", 12, json!({})),
+            toy("Newer", API + 1, json!({})),
             "Newer",
             Stands::NeedsANewerMeh,
         ),

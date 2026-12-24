@@ -144,6 +144,34 @@ fn a_key_runs_once_at_a_time_and_once_more_if_asked_meanwhile() {
 }
 
 #[test]
+fn a_run_knows_if_somebody_asked_for_it() {
+    let mut office = Office::new();
+    let asks = |office: &mut Office| drop(office.work.now(&key("a"), office.now_ms));
+    let is_asked_for = |office: &Office| office.work.is_asked_for(&key("a"));
+    office.wants("a", None);
+    assert_eq!(office.begins(), ["a"]);
+    assert!(!is_asked_for(&office), "it was due");
+    asks(&mut office);
+    assert!(is_asked_for(&office), "they joined it");
+    office.ends("a", Ok(Next::Usual));
+
+    office.work.again(&key("a"));
+    assert_eq!(office.begins(), ["a"]);
+    office.work.again(&key("a"));
+    asks(&mut office);
+    assert!(!is_asked_for(&office), "they wait for the next one");
+    office.ends("a", Ok(Next::Usual));
+    assert_eq!(office.begins(), ["a"]);
+    assert!(is_asked_for(&office));
+
+    office.work.stop(&key("a"));
+    office.ends("a", Ok(Next::Usual));
+    office.wants("a", None);
+    assert_eq!(office.begins(), ["a"]);
+    assert!(!is_asked_for(&office), "the one they asked for was stopped");
+}
+
+#[test]
 fn a_few_run_at_once_and_a_slow_one_doesnt_hold_up_others() {
     let mut office = Office::new();
     let all = ["a", "b", "c", "d", "e", "f"];

@@ -4,11 +4,12 @@ use super::{
 };
 use crate::{gateway::bench::Bench, now_ms};
 use axum::{Json, Router, routing::get};
-use serde_json::json;
+use meh_proto::words::read_time;
+use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 use tokio::net::TcpListener;
 
-const DAY: u64 = 24 * 60 * 60 * 1000;
+const HOUR: u64 = 60 * 60 * 1000;
 const PUBLISHED: &str = "2026-12-10T00:00:00Z";
 const GH: &str = "gh";
 
@@ -51,8 +52,23 @@ fn with(mut release: Value, field: &str, value: Value) -> Value {
     release
 }
 
+fn finds_at_most(
+    command: &Command,
+    releases: &[Value],
+    most: Option<Version>,
+) -> Result<Option<NewerCommand>, String> {
+    let tag = tag_of(command).unwrap();
+    let rule = Rule {
+        most,
+        known: None,
+        is_asked_for: false,
+        now_ms: published_ms() + HOUR,
+    };
+    newest(command, &tag, releases, rule)
+}
+
 fn finds(command: &Command, releases: &[Value]) -> Option<NewerCommand> {
-    newest(command, releases, None, published_ms() + 3 * DAY).unwrap()
+    finds_at_most(command, releases, None).unwrap()
 }
 
 #[test]
@@ -81,7 +97,7 @@ fn whats_shipped_says_where_its_next_releases_are() {
 }
 
 #[test]
-fn the_newest_that_is_finished_whole_and_three_days_old_is_followed() {
+fn the_newest_that_is_finished_whole_and_an_hour_old_is_followed() {
     let gh = gh();
     let good = release(&gh, "2.900.0");
     let newer = || release(&gh, "2.901.0");
@@ -118,12 +134,7 @@ fn the_newest_that_is_finished_whole_and_three_days_old_is_followed() {
     );
     let at_most = |most: &str| {
         let most = most.parse().ok();
-        let its = newest(
-            &gh,
-            &[newer(), good.clone()],
-            most,
-            published_ms() + 3 * DAY,
-        );
+        let its = finds_at_most(&gh, &[newer(), good.clone()], most);
         its.unwrap().map(|its| its.version)
     };
     assert_eq!(at_most("2.900.5").as_deref(), Some("2.900.0"));
@@ -131,14 +142,28 @@ fn the_newest_that_is_finished_whole_and_three_days_old_is_followed() {
 }
 
 #[test]
+fn a_new_one_that_was_taken_stays_but_opens_the_door_for_no_other() {
+    let gh = gh();
+    let finds = |known: &str, versions: &[&str]| {
+        let rule = Rule {
+            most: None,
+            known: known.parse().ok(),
+            is_asked_for: false,
+            now_ms: published_ms(),
+        };
+        let releases: Vec<_> = versions.iter().map(|its| release(&gh, its)).collect();
+        let its = newest(&gh, &tag_of(&gh).unwrap(), &releases, rule);
+        its.unwrap().map(|its| its.version)
+    };
+    let taken = finds("2.901.0", &["2.900.0", "2.901.0", "2.902.0"]);
+    assert_eq!(taken.as_deref(), Some("2.901.0"));
+    assert_eq!(finds("2.901.0", &["2.900.0"]), None, "it was withdrawn");
+}
+
+#[test]
 fn a_list_without_any_of_its_releases_changes_nothing() {
-    let refused = newest(&gh(), &[release(&sentry(), "4.999.0")], None, now_ms());
-    assert!(
-        refused
-            .unwrap_err()
-            .to_string()
-            .contains("none of its releases")
-    );
+    let refused = finds_at_most(&gh(), &[release(&sentry(), "4.999.0")], None);
+    assert!(refused.unwrap_err().contains("none of its releases"));
 }
 
 #[tokio::test]
@@ -171,7 +196,7 @@ async fn a_gateway_follows_what_you_use_until_a_notice_holds_it_back() {
         followed(state).contains_key(GH)
     };
     assert!(!is_followed(), "nobody signed in");
-    bench.is_in_github("dana", 1, now_ms() + DAY);
+    bench.is_in_github("dana", 1, now_ms() + HOUR);
     assert!(is_followed());
     let becomes = async |version: &str| {
         meh_testing::until(async || runs(&bench.gateway), |its| its == version).await
@@ -188,5 +213,22 @@ async fn a_gateway_follows_what_you_use_until_a_notice_holds_it_back() {
     becomes("2.899.0").await;
     hold_back(&bench.gateway, most("2.0.0"));
     assert_eq!(runs(&bench.gateway), gh().version());
+
+    hold_back(&bench.gateway, BTreeMap::new());
+    let just_now = json!("2999-01-01T00:00:00Z");
+    let new = with(release(&gh(), "2.950.0"), "published_at", just_now);
+    releases.lock().unwrap().push(new);
+    let looks = async || {
+        let looked = look(bench.gateway.clone(), GH.to_owned()).await;
+        assert!(looked.is_ok());
+    };
+    looks().await;
+    assert_eq!(runs(&bench.gateway), "2.900.0", "it's too new");
+    for asked in bench.gateway.with(|core| look_now(&mut core.view())) {
+        asked.ends().await.unwrap();
+    }
+    assert_eq!(runs(&bench.gateway), "2.950.0", "somebody asked");
+    looks().await;
+    assert_eq!(runs(&bench.gateway), "2.950.0", "it stays");
     works.abort();
 }

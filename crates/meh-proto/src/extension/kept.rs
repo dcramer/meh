@@ -1,7 +1,7 @@
 use super::{
     API, Account, Agent, Api, Commands, Ours, Package, Provider, Runs, SINCE_ACCOUNT_PAGES,
-    SINCE_ACCOUNTS, SINCE_COMMANDS, SINCE_FILES, SINCE_NAMED_PROVIDERS, SINCE_WRITES, Service,
-    ours_in,
+    SINCE_ACCOUNTS, SINCE_COMMANDS, SINCE_FILES, SINCE_NAMED_PROVIDERS, SINCE_PROGRAMS_OF_OURS,
+    SINCE_WRITES, Service, ours_in,
     spelling::{
         Manifest, ONE_SHAPE, Spelled, as_an_older_engine_loads_it, as_written, first_that_says,
         its_provider_says,
@@ -86,6 +86,9 @@ fn leaves_out_what_is_newer(said: &mut Spelled, api: u32) -> Option<()> {
         for field in ["sign_in", "local", "sandbox"] {
             leaves_out("agent", field);
         }
+    }
+    if api < SINCE_PROGRAMS_OF_OURS && ours.agent.as_ref().is_some_and(is_in_meh) {
+        leaves_out("agent", "program");
     }
     if api < SINCE_ACCOUNT_PAGES && ours.page_of_its_account().is_some() {
         all.remove("page");

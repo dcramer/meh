@@ -81,13 +81,7 @@ pub trait Host: Send + Sync {
     }
 }
 
-pub struct Package {
-    pub name: &'static str,
-    pub for_system: fn(&str, Version, &str) -> (String, String),
-    pub program: fn(&Path) -> Option<PathBuf>,
-    pub setup: Setup,
-}
-
+#[derive(Clone, Copy)]
 pub struct Setup {
     pub scope: &'static str,
     pub about: &'static str,
@@ -234,8 +228,14 @@ pub fn shown(server: &str, tool: &str) -> String {
 }
 
 pub trait OnDevice: Send + Sync {
-    fn oldest(&self) -> Version;
-    fn source(&self) -> Source;
+    fn source(&self) -> Source {
+        Source::ItsExtension
+    }
+
+    fn among_packages(&self) -> Option<Setup> {
+        None
+    }
+
     fn needs_sidecar(&self) -> bool {
         false
     }
@@ -327,15 +327,8 @@ pub trait Accounts: Send + Sync {
 
 #[derive(Clone, Copy)]
 pub enum Source {
-    Npm(&'static Package),
-    Google,
+    Google { oldest: Version },
     ItsExtension,
-}
-
-impl Source {
-    pub fn keeps_older_ones(self) -> bool {
-        matches!(self, Self::Npm(_))
-    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

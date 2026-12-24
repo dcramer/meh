@@ -1,8 +1,5 @@
 use super::{NODE, Result, finish, hex};
-use crate::{
-    harness::{Source, on_device},
-    search_path,
-};
+use crate::{harness::on_device, search_path};
 use meh_proto::profile::Harness;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -17,10 +14,7 @@ pub const PROGRAM: &str = "claude.mjs";
 fn scopes_of_the_others() -> impl Iterator<Item = String> {
     let all = Harness::IN_MEH.into_iter().map(on_device);
     let others = all.filter(|its| !its.needs_sidecar());
-    others.filter_map(|its| match its.source() {
-        Source::Npm(package) => Some(format!("{}/", package.setup.scope)),
-        Source::Google | Source::ItsExtension => None,
-    })
+    others.filter_map(|its| Some(format!("{}/", its.among_packages()?.scope)))
 }
 
 fn packages() -> (String, String) {

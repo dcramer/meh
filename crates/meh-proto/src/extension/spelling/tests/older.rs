@@ -292,7 +292,7 @@ fn only_one_from_meh_brings_an_agent_and_only_one_that_meh_has() {
 
 #[test]
 fn an_older_meh_doesnt_get_one_that_brings_an_agent_with_an_adapter() {
-    let system = json!({"url": "https://acme.dev/it.tar.gz", "sha256": "0".repeat(64),
+    let system = json!({"url": "https://github.com/acme/agent/releases/download/v1.2.0/it.tar.gz", "sha256": "0".repeat(64),
         "file": "acme/acme"});
     let brings = |api: u32, without: &str| {
         let mut agent = json!({"speaks": ["messages"], "protocol": 1, "command": "node",
@@ -375,8 +375,7 @@ fn a_provider_with_a_plan_needs_the_api_that_knows_plans() {
 
 #[test]
 fn an_older_meh_gets_an_agent_without_the_kinds_of_api_it_doesnt_know() {
-    let system =
-        json!({"url": "https://acme.dev/acme.tar.gz", "sha256": "0".repeat(64), "file": "acme"});
+    let system = json!({"url": "https://github.com/acme/agent/releases/download/v1.0.0/acme.tar.gz", "sha256": "0".repeat(64), "file": "acme"});
     let agent = json!({"protocol": 1, "command": "node", "version": "1.0.0",
         "speaks": ["messages", "pi_messages"], "get": {"linux-x64": system}});
     let at = json!({"at": "https://acme.dev/v1"});
@@ -487,7 +486,7 @@ fn one_that_signs_in() -> Value {
     json!({
         "protocol": 2, "command": "node", "args": ["${PLUGIN_ROOT}/adapter.mjs"],
         "version": "1.2.0",
-        "get": {"linux-x64": {"url": "https://acme.dev/it.tar.gz", "sha256": "0".repeat(64),
+        "get": {"linux-x64": {"url": "https://github.com/acme/agent/releases/download/v1.2.0/it.tar.gz", "sha256": "0".repeat(64),
             "file": "acme/acme"}},
         "signs_in": {
             "at": {"name": "Acme", "hosts": ["acme.dev"],

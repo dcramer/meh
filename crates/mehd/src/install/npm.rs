@@ -1,13 +1,23 @@
+use super::published::Rule;
 use base64::{Engine, engine::general_purpose::STANDARD};
-use meh_harness::Package;
+use flate2::read::GzDecoder;
 use meh_link::{
     api::agents::AgentFile,
     release::{FetchError, Version, fetch, is_signed},
 };
+use meh_proto::extension::NpmPackage;
 use serde::Deserialize;
-use std::path::{Path, PathBuf};
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::Read,
+    time::Duration,
+};
 
 const REGISTRY: &str = "https://registry.npmjs.org";
+const LARGEST: usize = 32 * 1024 * 1024;
+const LARGEST_UNPACKED: u64 = 512 * 1024 * 1024;
+const LONGEST: Duration = Duration::from_secs(60);
 const KEY_NAME: &str = "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U";
 const KEY: &str = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEY6Ya7W++7aUPzvMTrezH6Ycx3c+HOKYCcNGybJZSCJq/fd7Qa8uuAKtdIkUQtQiEKERhAmE5lMMJhP8OkDOa2g==";
 
@@ -19,6 +29,54 @@ pub enum NpmError {
     Signature(String),
     #[error("npm didn't say what {0} is")]
     Unreadable(String),
+    #[error("couldn't ask npm about {0}")]
+    Unreachable(String),
+}
+
+pub struct Lists(BTreeMap<String, Whole>);
+
+impl Lists {
+    fn has(&self, of: &NpmPackage, version: Version, shipped: &str, rule: Rule) -> Option<Version> {
+        let list = self.0.get(of.name)?;
+        let name = of.at(&version.to_string());
+        let its = list.versions.get(&name);
+        its.filter(|its| !its.is_deprecated())?;
+        let published = list.time.get(&name).and_then(Value::as_str);
+        rule.takes(&version.to_string(), shipped, published)
+    }
+
+    pub fn newest(&self, packages: &[NpmPackage], shipped: &str, rule: Rule) -> Option<Version> {
+        let first = packages.first()?;
+        let all = self.0.get(first.name)?.versions.keys();
+        let all = all.filter_map(|name| first.version_in(name)?.parse().ok());
+        let is_everywhere = |version: &Version| {
+            let mut all = packages.iter();
+            all.all(|of| self.has(of, *version, shipped, rule).is_some())
+        };
+        all.filter(is_everywhere).max()
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct Whole {
+    name: String,
+    versions: BTreeMap<String, OneOfThem>,
+    time: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Deserialize)]
+struct OneOfThem {
+    #[serde(default)]
+    deprecated: Value,
+}
+
+impl OneOfThem {
+    fn is_deprecated(&self) -> bool {
+        match &self.deprecated {
+            Value::String(why) => !why.is_empty(),
+            its => *its == true,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -98,35 +156,83 @@ impl Registry {
 
     pub fn made(
         &self,
-        of: &Package,
+        of: &NpmPackage,
         version: Version,
-        system: &str,
         file: &AgentFile,
     ) -> Result<(), NpmError> {
-        let (name, version) = (of.for_system)(of.name, version, system);
         let sum = Sum {
             integrity: &file.sum,
             signature: file.signature.as_deref(),
         };
-        self.vouches(&name, &version, &sum)
+        self.vouches(of.name, &of.at(&version.to_string()), &sum)
     }
 
-    pub async fn newest(&self, of: &Package) -> Result<Version, NpmError> {
-        let listing = self.listing(of.name, "latest").await?;
-        let version = listing.version.parse();
-        version.map_err(|()| NpmError::Unreadable(listing.name))
+    pub async fn newest(&self, all: &[NpmPackage<'_>]) -> Result<Option<Version>, NpmError> {
+        let names: BTreeSet<_> = all.iter().map(|of| of.name).collect();
+        let mut newest = None;
+        for name in names {
+            let listing = self.listing(name, "latest").await?;
+            let version: Result<Version, ()> = listing.version.parse();
+            let version = version.map_err(|()| NpmError::Unreadable(listing.name))?;
+            newest = Some(newest.map_or(version, |its: Version| its.min(version)));
+        }
+        Ok(newest)
+    }
+
+    async fn whole(&self, name: &str) -> Result<Whole, NpmError> {
+        let unreachable = |_| NpmError::Unreachable(name.to_owned());
+        let unreadable = || NpmError::Unreadable(name.to_owned());
+        let http = meh_link::tls::internet().timeout(LONGEST).build();
+        let asked = http
+            .map_err(unreachable)?
+            .get(format!("{}/{}", self.at, name.replace('/', "%2f")))
+            .header("accept-encoding", "gzip");
+        let reply = asked.send().await.and_then(|its| its.error_for_status());
+        let mut reply = reply.map_err(unreachable)?;
+        let is_packed = reply.headers().get("content-encoding");
+        let is_packed = is_packed.is_some_and(|its| its == "gzip");
+        let mut bytes = vec![];
+        while let Some(more) = reply.chunk().await.map_err(unreachable)? {
+            bytes.extend_from_slice(&more);
+            if bytes.len() > LARGEST {
+                return Err(unreadable());
+            }
+        }
+        let read = move || match is_packed {
+            true => serde_json::from_reader(std::io::BufReader::new(
+                GzDecoder::new(&*bytes).take(LARGEST_UNPACKED),
+            )),
+            false => serde_json::from_slice(&bytes),
+        };
+        let whole = meh_telemetry::blocking(read)
+            .await
+            .map_err(|_| unreadable())?;
+        whole
+            .ok()
+            .filter(|its: &Whole| its.name == name)
+            .ok_or_else(unreadable)
+    }
+
+    pub async fn lists(&self, all: &[NpmPackage<'_>]) -> Result<Lists, NpmError> {
+        let mut lists = BTreeMap::new();
+        for of in all {
+            if !lists.contains_key(of.name) {
+                lists.insert(of.name.to_owned(), self.whole(of.name).await?);
+            }
+        }
+        Ok(Lists(lists))
     }
 
     pub async fn file(
         &self,
-        of: &Package,
+        of: &NpmPackage<'_>,
         version: Version,
-        system: &str,
+        program: Option<String>,
     ) -> Result<AgentFile, NpmError> {
-        let (name, its) = (of.for_system)(of.name, version, system);
-        let listing = self.listing(&name, &its).await?;
+        let its = of.at(&version.to_string());
+        let listing = self.listing(of.name, &its).await?;
         if listing.version != its {
-            return Err(NpmError::Unreadable(name));
+            return Err(NpmError::Unreadable(of.name.to_owned()));
         }
         let signature = listing.dist.sum().signature.map(str::to_owned);
         Ok(AgentFile {
@@ -134,11 +240,7 @@ impl Registry {
             url: listing.dist.tarball,
             sum: listing.dist.integrity,
             signature,
-            program: None,
+            program,
         })
     }
-}
-
-pub fn program(of: &Package, folder: &Path) -> Option<PathBuf> {
-    (of.program)(folder).filter(|program| program.is_file())
 }

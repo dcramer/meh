@@ -9,7 +9,7 @@ fn agent() -> Value {
     json!({
         "adapter": {"protocol": 2, "command": "node", "args": ["${PLUGIN_ROOT}/adapter.mjs"]},
         "program": {"version": "1.2.0", "get": {"linux-x64": {
-            "url": "https://acme.dev/it.tar.gz", "sha256": "0".repeat(64), "file": "acme/acme"}}},
+            "url": "https://github.com/acme/agent/releases/download/v1.2.0/it.tar.gz", "sha256": "0".repeat(64), "file": "acme/acme"}}},
         "sign_in": {
             "at": {"name": "Acme", "hosts": ["acme.dev"],
                 "code": {"paste_when_asked": "Paste the code"}, "refuses_with": ["Refused: "]},
@@ -276,4 +276,44 @@ fn what_is_new_for_agents_in_meh_needs_the_new_shape() {
     let its = json!({"extensions": {"tools.meh": its}}).to_string();
     let why = Package::new(its, "").is_all_known().unwrap_err();
     assert!(why.contains("11"), "{why}");
+}
+
+#[test]
+fn where_an_agent_in_meh_comes_from_needs_a_newer_api() {
+    let program = agent()["program"].clone();
+    let made_for = |api: u32| {
+        let its = json!({"in_meh": "codex", "speaks": ["responses"], "program": program});
+        let its = json!({"api": api, "name": "Codex", "agent": its});
+        let its = json!({"extensions": {"tools.meh": its}}).to_string();
+        Package::new(its, "").is_all_known()
+    };
+    assert_eq!(made_for(12), Ok(()));
+    let why = made_for(11).unwrap_err();
+    assert!(why.contains(r#""api": 12"#), "{why}");
+}
+
+#[test]
+fn a_program_that_meh_cant_find_newer_ones_of_is_refused() {
+    let at = |urls: &[(&str, &str)]| {
+        let all = urls.iter().map(|(system, url)| {
+            let its = json!({"url": url, "sha256": "0".repeat(64), "file": "acme/acme"});
+            ((*system).to_owned(), its)
+        });
+        with("/program/get", Value::Object(all.collect()))
+    };
+    let github = "https://github.com/acme/agent/releases/download/v1.2.0/it.tar.gz";
+    let npm = "https://registry.npmjs.org/@acme/agent-mac/-/agent-mac-1.2.0.tgz";
+    assert_eq!(at(&[("linux-x64", github)]), Ok(()));
+    assert_eq!(at(&[("darwin-x64", npm), ("darwin-arm64", npm)]), Ok(()));
+    for odd in [
+        "https://acme.dev/v1.2.0/it.tar.gz",
+        "https://github.com/acme/agent/releases/download/latest/it.tar.gz",
+        "https://github.com/acme/agent/releases/download/v1.1.0/it.tar.gz",
+        "https://github.com/acme/agent/archive/v1.2.0.tar.gz",
+        "https://registry.npmjs.org/@acme/agent/-/agent-1.1.0.tgz",
+    ] {
+        let why = at(&[("linux-x64", odd)]).unwrap_err();
+        assert!(why.contains("at GitHub or npm"), "{why}");
+    }
+    assert!(at(&[("linux-x64", github), ("darwin-x64", npm)]).is_err());
 }

@@ -180,7 +180,7 @@ mod tests {
         let (first, spare, other) = (Signer::new(), Signer::new(), Signer::new());
         let keys = format!("{} {}", first.public(), spare.public());
         let said = "meh notice 20\nversion 0.4.2\nbuild 7\nsomething from later 7\n\
-                    agent codex 0.200.3\nagent from_later 1.0.0\nagent claude_code\n\
+                    agent codex 0.200.3\nagent pi 1.10.5\nagent from_later 1.0.0\nagent claude_code\n\
                     command gh 2.108.0\ncommand sentry newest\n";
         let expected = |text: &str| Notice {
             text: text.to_owned(),
@@ -188,7 +188,11 @@ mod tests {
             version: Version::new(0, 4, 2),
             build: BuildNumber::new(7),
             no_nightlies: false,
-            newest_agents: [(Harness::Codex, Version::new(0, 200, 3))].into(),
+            newest_agents: [
+                (Harness::Codex, Version::new(0, 200, 3)),
+                (Harness::added("pi").unwrap(), Version::new(1, 10, 5)),
+            ]
+            .into(),
             newest_commands: [("gh".to_owned(), Version::new(2, 108, 0))].into(),
             reports: Ours::BuiltIn,
         };

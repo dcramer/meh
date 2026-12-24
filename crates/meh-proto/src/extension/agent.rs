@@ -12,6 +12,9 @@ pub use accounts::{Local, SignIn};
 pub const PROTOCOL: u32 = 2;
 const PROTOCOL_WITH_KEYS_ONLY: u32 = 1;
 
+const CANT_BE_UPDATED: &str =
+    "get needs addresses at GitHub or npm with the version in them, so meh can find newer ones";
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Agent {
@@ -47,6 +50,23 @@ pub struct Adapter {
 pub struct Installed {
     pub version: String,
     pub get: BTreeMap<String, Download>,
+}
+
+impl Installed {
+    fn is_whole(&self) -> Result<(), String> {
+        if !is_exact_version(&self.version) {
+            return Err("version needs an exact one, such as 1.2.3".to_owned());
+        }
+        are_downloads(&self.get)?;
+        let is_whole = |its: &Download| matches!(its.packed(), Some(Packed::TarGz(_)));
+        if !self.get.values().all(is_whole) {
+            return Err("get needs a .tar.gz, with file for its program".to_owned());
+        }
+        match self.published() {
+            Some(_) => Ok(()),
+            None => Err(CANT_BE_UPDATED.to_owned()),
+        }
+    }
 }
 
 fn it_can() -> bool {
@@ -89,6 +109,10 @@ impl Agent {
         !self.sandbox || self.in_meh.is_some() && self.has_accounts()
     }
 
+    pub(super) fn says_where_ours_comes_from(&self) -> bool {
+        self.in_meh.is_some() && self.program.is_some()
+    }
+
     pub(super) fn needs_a_newer_api(&self) -> bool {
         self.protocol() > PROTOCOL_WITH_KEYS_ONLY || self.has_accounts()
     }
@@ -126,11 +150,15 @@ impl Agent {
     fn is_whole(&self) -> Result<(), String> {
         let speaks_nothing = || Err("speaks says which kinds of API it can use".to_owned());
         if let Some(slug) = &self.in_meh {
-            let brings_its_own = self.adapter.is_some() || self.program.is_some();
             return match self.harness(slug) {
                 Some(_) if self.speaks.is_empty() => speaks_nothing(),
-                Some(_) if !brings_its_own => self.are_accounts_known(),
-                Some(_) => Err("one that's in meh brings no program".to_owned()),
+                Some(_) if self.adapter.is_some() => {
+                    Err("one that's in meh brings no adapter".to_owned())
+                }
+                Some(_) => {
+                    let program = self.program.as_ref().map_or(Ok(()), Installed::is_whole);
+                    program.and_then(|()| self.are_accounts_known())
+                }
                 None => Err("this meh has no such agent".to_owned()),
             };
         }
@@ -151,17 +179,9 @@ impl Agent {
         if adapter.command.is_empty() {
             return Err("command says how its adapter starts".to_owned());
         }
-        let Some(Installed { version, get }) = &self.program else {
-            return Err("program says which version of it to get, and where".to_owned());
-        };
-        if !is_exact_version(version) {
-            return Err("version needs an exact one, such as 1.2.3".to_owned());
-        }
-        are_downloads(get)?;
-        let is_whole = |its: &Download| matches!(its.packed(), Some(Packed::TarGz(_)));
-        match get.values().all(is_whole) {
-            true => Ok(()),
-            false => Err("get needs a .tar.gz, with file for its program".to_owned()),
+        match &self.program {
+            Some(program) => program.is_whole(),
+            None => Err("program says which version of it to get, and where".to_owned()),
         }
     }
 }
@@ -201,7 +221,7 @@ mod tests {
         let said = json!({"speaks": ["messages"],
             "adapter": {"protocol": 1, "command": "node", "args": ["${PLUGIN_ROOT}/adapter.mjs"]},
             "program": {"version": "1.2.0", "get": {"linux-x64": {"file": "acme/acme",
-                "url": "https://acme.dev/it.tar.gz", "sha256": "0".repeat(64)}}}});
+                "url": "https://github.com/acme/agent/releases/download/v1.2.0/it.tar.gz", "sha256": "0".repeat(64)}}}});
         let acme = brings(&said);
         assert_eq!(acme.is_all_known(), Ok(()));
         assert!(acme.can_be_yours().unwrap_err().contains("come with meh"));
@@ -218,6 +238,18 @@ mod tests {
             let above = said.pointer_mut(above).unwrap().as_object_mut().unwrap();
             above.remove(name);
             assert!(brings(&said).is_all_known().is_err(), "without {needed}");
+        }
+        for at in [
+            "https://acme.dev/v1.2.0/it.tar.gz",
+            "https://github.com/acme/agent/releases/download/latest/it.tar.gz",
+            "https://github.com/acme/agent/releases/download/v1.2.0-1.2.0/it.tar.gz",
+            "https://github.com/acme/agent-1.2.0/releases/download/v1.2.0/it.tar.gz",
+            "https://registry.npmjs.org/acme/-/acme-1.2.0-1.2.0.tgz",
+        ] {
+            let mut said = said.clone();
+            said["program"]["get"]["linux-x64"]["url"] = json!(at);
+            let refused = brings(&said).is_all_known().unwrap_err();
+            assert!(refused.contains(CANT_BE_UPDATED), "{at}: {refused}");
         }
         let kept = Kept::without_files(&acme);
         assert_eq!(kept.agent("acme"), Harness::added("acme"));
