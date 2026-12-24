@@ -657,7 +657,10 @@ pub fn start_over_with(own: &Path, goes_back: Option<&str>, reserved: &[TcpListe
         None => command.env_remove(GOES_BACK),
     };
     match ports::hand_on(&mut command, reserved) {
-        Ok(()) => command.exec(),
+        Ok(()) => {
+            tracing::info!("replacing itself");
+            command.exec()
+        }
         Err(error) => error,
     }
 }

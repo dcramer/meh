@@ -94,6 +94,7 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let log = Log::of(&home);
     log.swap_when_full();
     let telemetry = meh_telemetry::start_logging_to("mehd", log);
+    tracing::info!("starting");
     if let Err(error) = holds {
         tracing::warn!("exception.message" = %error, "couldn't take its port yet");
     }
