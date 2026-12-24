@@ -1,5 +1,7 @@
+use crate::ask::Asked;
 use meh_link::keys::replace_private;
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::{
     io,
     path::{Path, PathBuf},
@@ -41,6 +43,8 @@ pub struct Lock {
     choice: Choice,
     is_locked: bool,
     away_since: Option<Moment>,
+    pub waits: Vec<Asked>,
+    told: Option<Value>,
 }
 
 pub fn file(home: &Path) -> PathBuf {
@@ -59,6 +63,8 @@ impl Lock {
             choice,
             is_locked: choice == Choice::On,
             away_since: None,
+            waits: Vec::new(),
+            told: None,
         }
     }
 
@@ -68,11 +74,28 @@ impl Lock {
             choice: Choice::Unasked,
             is_locked: false,
             away_since: None,
+            waits: Vec::new(),
+            told: None,
         }
     }
 
-    pub fn choice(&self) -> Choice {
-        self.choice
+    pub fn turns_into(&mut self, other: Self) {
+        let told = self.told.take();
+        *self = Self { told, ..other };
+    }
+
+    pub fn news(&mut self, now: Moment, could_ask: bool) -> Option<Value> {
+        let said = json!({
+            "heard": "lock",
+            "is_on": self.choice == Choice::On,
+            "is_locked": self.is_locked(now),
+            "is_unasked": self.choice == Choice::Unasked && could_ask,
+        });
+        if self.told.as_ref() == Some(&said) {
+            return None;
+        }
+        self.told = Some(said.clone());
+        Some(said)
     }
 
     pub fn is_locked(&self, now: Moment) -> bool {
@@ -209,16 +232,16 @@ mod tests {
     #[test]
     fn it_starts_locked_and_a_choice_it_cant_read_counts_as_on() {
         let home = meh_testing::Folder::new();
-        assert_eq!(Lock::load(file(&home)).choice(), Choice::Unasked);
+        assert_eq!(Lock::load(file(&home)).choice, Choice::Unasked);
         let mut lock = Lock::load(file(&home));
         lock.choose(true).expect("it's kept");
         assert!(!lock.is_locked(at(0)));
         assert!(Lock::load(file(&home)).is_locked(at(0)));
         lock.choose(false).expect("it's kept");
-        assert_eq!(Lock::load(file(&home)).choice(), Choice::Off);
+        assert_eq!(Lock::load(file(&home)).choice, Choice::Off);
         std::fs::write(file(&home), "?").expect("it's written");
         assert!(Lock::load(file(&home)).is_locked(at(0)));
         lock.forget();
-        assert_eq!(Lock::load(file(&home)).choice(), Choice::Unasked);
+        assert_eq!(Lock::load(file(&home)).choice, Choice::Unasked);
     }
 }

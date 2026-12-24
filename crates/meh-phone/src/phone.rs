@@ -5,7 +5,7 @@ use crate::{
     keys::{self, Keys},
     last::{self, Last},
     load::DeviceLoad,
-    lock::{self, Choice, Lock, Moment},
+    lock::{self, Lock, Moment},
     models::Models,
     naming::name_to_pair_with,
     notifications::{self, Notifications},
@@ -326,8 +326,6 @@ struct Actor {
     brings: Option<ThreadId>,
     told_new: Option<Value>,
     large: Option<Large<ToApp>>,
-    told_lock: Option<Value>,
-    asked_while_locked: Vec<Asked>,
     answered_early: Vec<FromOutside>,
     home: PathBuf,
     mock: Option<Mock>,
@@ -482,8 +480,6 @@ impl Actor {
             brings: None,
             told_new: None,
             large: None,
-            told_lock: None,
-            asked_while_locked: Vec::new(),
             answered_early: Vec::new(),
             savings: Savings::new(&home),
             handed: AllHanded::new(&home),
@@ -605,23 +601,14 @@ impl Actor {
     }
 
     fn tell_lock(&mut self) {
-        let choice = self.lock.choice();
         let could_ask = self.board.link.is_some() && self.mock.is_none();
-        let said = json!({
-            "heard": "lock",
-            "is_on": choice == Choice::On,
-            "is_locked": self.is_locked(),
-            "is_unasked": choice == Choice::Unasked && could_ask,
-        });
-        if self.told_lock.as_ref() != Some(&said) {
-            self.tell(said.clone());
-            self.told_lock = Some(said);
-        }
+        let said = self.lock.news(Moment::now(), could_ask);
+        self.tell_each(said);
     }
 
     fn unlock(&mut self) {
         self.lock.unlock();
-        for asked in std::mem::take(&mut self.asked_while_locked) {
+        for asked in std::mem::take(&mut self.lock.waits) {
             self.ask(asked);
         }
         self.dirty = true;
@@ -1234,7 +1221,7 @@ impl Actor {
         self.told_new = None;
         self.savings.forgets();
         self.tell(self.savings.said());
-        let locked = std::mem::take(&mut self.asked_while_locked).into_iter();
+        let locked = std::mem::take(&mut self.lock.waits).into_iter();
         let early = std::mem::take(&mut self.answered_early).into_iter();
         let ids = locked.map(|it| it.id).chain(early.map(|it| it.id));
         for id in ids.filter(Option::is_some) {
@@ -1257,7 +1244,7 @@ impl Actor {
         };
         let mock = Mock::new(scenario, pacing);
         self.leaves_its_gateway();
-        self.lock = Lock::memory();
+        self.lock.turns_into(Lock::memory());
         self.folded = Folded::default();
         self.last = Last::default();
         self.board.swap_stores(Stores::memory());
@@ -1280,7 +1267,7 @@ impl Actor {
         };
         self.board.swap_stores(stores);
         self.copies.moves_to(self.board.local());
-        self.lock = Lock::load(lock::file(&self.home));
+        self.lock.turns_into(Lock::load(lock::file(&self.home)));
         self.folded = Folded::load(folded::file(&self.home));
         self.last = Last::load(last::file(&self.home));
         self.tell_drafts();
@@ -1648,7 +1635,7 @@ impl Actor {
         if self.is_locked() {
             match ask.while_locked() {
                 WhileLocked::Works => {}
-                WhileLocked::Waits => return self.asked_while_locked.push(Asked { id, ask }),
+                WhileLocked::Waits => return self.lock.waits.push(Asked { id, ask }),
                 WhileLocked::IsRefused if id.is_none() => return,
                 WhileLocked::IsRefused => return self.reply(id, Err("meh is locked".into())),
             }
@@ -3136,58 +3123,6 @@ mod tests {
     }
 
     #[test]
-    fn a_locked_phone_sends_answers_and_shows_nothing_until_its_you() {
-        let (mut bench, thread, question) = locked();
-        let answer = json!({
-            "ask": "answer", "thread": thread, "question": question, "text": "Yes",
-        });
-        for ask in [
-            answer.clone(),
-            json!({"ask": "say", "thread": thread, "text": "Delete it"}),
-            json!({"ask": "tell", "thread": thread, "command": {"do": "archive"}}),
-            json!({"ask": "choose_lock", "on": false}),
-            json!({"ask": "forget"}),
-        ] {
-            bench.ask(ask.clone());
-            let heard = bench.heard();
-            let reply = heard.iter().find(|said| said["heard"] == "reply");
-            assert_eq!(reply.expect("a reply")["error"], "meh is locked", "{ask}");
-        }
-        assert_eq!(bench.actor.board.waiting(), 0);
-        assert!(!bench.actor.board.answers().is_going(question));
-
-        bench.ask(json!({"ask": "unlock"}));
-        bench.ask(answer);
-        assert!(bench.actor.board.answers().is_going(question));
-    }
-
-    #[test]
-    fn what_someone_taps_in_a_locked_conversation_isnt_done_once_its_you() {
-        let (mut bench, thread, question) = locked();
-        let answer = json!({"call": "answer", "question": question, "text": "Yes"});
-        says(&mut bench, thread, answer.clone());
-        bench.ask(json!({"ask": "unlock"}));
-        assert!(!bench.actor.board.answers().is_going(question));
-        says(&mut bench, thread, answer);
-        assert!(bench.actor.board.answers().is_going(question));
-    }
-
-    #[test]
-    fn what_waits_for_you_is_answered_if_the_phone_leaves_its_gateway_first() {
-        let (mut bench, thread, _) = locked();
-        bench.ask(json!({"ask": "open", "thread": thread}));
-        bench.ask(json!({"ask": "served", "path": "/nothing"}));
-        assert!(bench.heard().is_empty());
-        bench.actor.finished(Done::Forgot(None));
-        let heard = bench.heard().into_iter();
-        let replies: Vec<_> = heard.filter(|said| said["heard"] == "reply").collect();
-        let left = json!("This phone left its gateway");
-        assert_eq!(replies.len(), 2);
-        assert!(replies.iter().all(|said| said["error"] == left));
-        assert!(bench.actor.asked_while_locked.is_empty());
-    }
-
-    #[test]
     fn nothing_of_a_gateway_is_left_once_the_phone_leaves_it() {
         let paired = |bench: &Bench| {
             let link = bench.actor.board.link.as_ref().expect("a link");
@@ -3218,91 +3153,6 @@ mod tests {
             assert!(actor.outside.is_empty(), "{at}");
             assert!(!actor.has_synced, "{at}");
         }
-    }
-
-    #[test]
-    fn a_page_that_loads_while_its_locked_is_ready_once_its_you() {
-        let (mut bench, ..) = locked();
-        bench.ask(json!({"ask": "page_said", "said": {"call": "ready"}}));
-        assert!(!bench.heard().iter().any(|said| said["heard"] == "page"));
-        bench.ask(json!({"ask": "unlock"}));
-        bench.last_told("start");
-    }
-
-    #[test]
-    fn a_thread_opened_while_its_locked_shows_once_its_you() {
-        let (mut bench, shown, _) = locked();
-        let wanted = bench.thread(None);
-        bench.ask(json!({"ask": "open", "thread": wanted}));
-        assert_eq!(bench.actor.page.thread(), Some(shown));
-        bench.ask(json!({"ask": "unlock"}));
-        assert_eq!(bench.actor.page.thread(), Some(wanted));
-    }
-
-    #[test]
-    fn a_link_and_a_search_from_while_its_locked_go_on_once_its_you() {
-        let (mut bench, ..) = locked();
-        let old = ThreadId::made_at(9);
-        bench.ask(json!({"ask": "open_link", "url": meh_client::link_to(old)}));
-        bench.ask(json!({"ask": "jump", "typed": "login"}));
-        let went_on = |bench: &Bench| {
-            let heard = bench.heard().into_iter();
-            let heard = heard.map(|said| said["heard"].clone());
-            let mut of_them = heard.filter(|what| what == "go" || what == "found");
-            [of_them.next(), of_them.next()]
-        };
-        assert_eq!(went_on(&bench), [None, None]);
-        bench.ask(json!({"ask": "unlock"}));
-        assert_eq!(went_on(&bench), [Some(json!("go")), Some(json!("found"))]);
-    }
-
-    #[test]
-    fn a_sign_in_you_left_meh_for_and_what_loads_meanwhile_wait_until_its_you() {
-        let (mut bench, thread, _) = locked();
-        let on = bench.gateway();
-        let asks = [
-            json!({"ask": "start_agent_sign_in", "device": on, "harness": "nothing"}),
-            json!({"ask": "end_agent_sign_in"}),
-            json!({"ask": "finish_chat_gpt_sign_in", "device": on, "back": "?code=1"}),
-            json!({"ask": "picture", "thread": thread, "path": "a.png"}),
-            json!({"ask": "frame", "path": "/nothing"}),
-            json!({"ask": "served", "path": "/nothing"}),
-        ];
-        for ask in &asks {
-            bench.ask(ask.clone());
-        }
-        assert_eq!(bench.heard(), [json!(null); 0], "nothing is refused");
-        assert_eq!(bench.actor.asked_while_locked.len(), asks.len());
-        bench.ask(json!({"ask": "unlock"}));
-        assert!(bench.actor.asked_while_locked.is_empty());
-        let replies = |said: &Value| said["heard"] == "reply" && said["error"] != "meh is locked";
-        assert!(bench.heard().iter().filter(|said| replies(said)).count() > 1);
-    }
-
-    #[test]
-    fn a_locked_phone_in_front_reads_nothing_for_you() {
-        let (mut bench, ..) = locked();
-        bench.ask(json!({"ask": "in_front"}));
-        assert!(!bench.actor.is_looked_at());
-        bench.ask(json!({"ask": "unlock"}));
-        assert!(bench.actor.is_looked_at());
-    }
-
-    #[test]
-    fn a_lock_is_offered_once_its_paired_and_only_until_you_choose() {
-        let last = |bench: &Bench| {
-            let heard = bench.heard();
-            heard.into_iter().rfind(|said| said["heard"] == "lock")
-        };
-        let mut bench = bench();
-        let told = bench.actor.told_lock.as_ref();
-        assert_eq!(told.expect("it's told")["is_unasked"], true);
-        bench.ask(json!({"ask": "choose_lock", "on": false}));
-        let chosen =
-            json!({"heard": "lock", "is_on": false, "is_locked": false, "is_unasked": false});
-        assert_eq!(last(&bench), Some(chosen));
-        bench.ask(json!({"ask": "covered", "on": false}));
-        assert_eq!(last(&bench), None, "it's only told when it changes");
     }
 
     #[test]
@@ -5013,6 +4863,7 @@ mod tests {
         assert!(!file.exists());
     }
 
+    mod lock;
     mod notifications;
     mod panel;
     mod sign_ins;
