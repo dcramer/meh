@@ -126,9 +126,7 @@ fn a_lock_is_offered_once_its_paired_and_only_until_you_choose() {
         let heard = bench.heard();
         heard.into_iter().rfind(|said| said["heard"] == "lock")
     };
-    let mut bench = bench();
-    bench.actor.lock = Lock::load(crate::lock::file(&bench.home));
-    bench.actor.tell_lock();
+    let mut bench = just_paired();
     assert_eq!(last(&bench).expect("it's told")["is_unasked"], true);
     bench.ask(json!({"ask": "choose_lock", "on": false}));
     let chosen = json!({"heard": "lock", "is_on": false, "is_locked": false, "is_unasked": false});

@@ -192,7 +192,7 @@ fn days(used: &[Used]) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_client::{board::Stores, query::Fresh};
+    use meh_client::query::Fresh;
     use meh_link::api::usage::{self as kept, UsageKept};
     use meh_proto::{
         event,
@@ -255,21 +255,6 @@ mod tests {
     fn away() -> Shows<UsageKept> {
         let why = "Can't reach atlas.".to_owned();
         Shows::Not { why }
-    }
-
-    #[test]
-    fn usage_is_followed_until_neither_its_page_nor_the_sheet_shows_it() {
-        let (board, _) = Board::new(Stores::memory());
-        let mut usage = Usage::default();
-        let mut shows = |by: &str, on| {
-            let by = serde_json::from_value(json!(by)).unwrap();
-            usage.is_shown(&board, by, on);
-            usage.news(&board.index, true, NOW).is_some()
-        };
-        assert!(shows("page", true));
-        assert!(shows("sheet", true));
-        assert!(shows("sheet", false), "the page is still there");
-        assert!(!shows("page", false));
     }
 
     #[test]

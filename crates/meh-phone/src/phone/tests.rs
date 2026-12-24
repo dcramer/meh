@@ -158,7 +158,7 @@ struct Bench {
 
 const NOBODY_LISTENS: &str = "https://127.0.0.1:9/";
 
-fn bench() -> Bench {
+fn just_paired() -> Bench {
     let home = meh_testing::Folder::new();
     let runtime = tokio::runtime::Runtime::new().expect("a runtime");
     let (ear, heard) = channel();
@@ -197,6 +197,11 @@ fn bench() -> Bench {
         _runtime: runtime,
     };
     bench.actor.tell_lock();
+    bench
+}
+
+fn bench() -> Bench {
+    let bench = just_paired();
     bench.heard();
     bench
 }
@@ -384,8 +389,13 @@ fn nothing_of_a_gateway_is_left_once_the_phone_leaves_it() {
     for (at, leave) in leaves.into_iter().enumerate() {
         let mut bench = bench();
         let _inside = bench._runtime.handle().clone();
-        let thread = bench.thread(None);
+        let question = QuestionId::made_at(1);
+        let thread = bench.thread(Some(question));
         bench.show(thread);
+        bench.ask(json!({
+            "id": 1, "ask": "answer", "thread": thread, "question": question, "text": "Yes",
+        }));
+        assert!(bench.actor.board.answers().is_going(question), "{at}");
         let actor = &mut bench.actor;
         actor.notifications.shows(true, false);
         actor.outside.waits(FromOutside {
@@ -400,6 +410,7 @@ fn nothing_of_a_gateway_is_left_once_the_phone_leaves_it() {
         assert_eq!(actor.page.thread(), None, "{at}");
         assert!(actor.notifications.history().is_none(), "{at}");
         assert!(actor.outside.waited().is_empty(), "{at}");
+        assert_eq!(actor.outside.ended(question), None, "{at}");
         assert!(!actor.has_synced, "{at}");
     }
 }
@@ -1566,5 +1577,6 @@ mod notifications;
 mod outside;
 mod panel;
 mod sign_ins;
+mod usage;
 mod writing;
 mod you;

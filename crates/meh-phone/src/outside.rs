@@ -65,24 +65,3 @@ impl Outside {
         self.waited().into_iter().map(|its| its.id)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn nothing_goes_on_once_the_phone_leaves_its_gateway() {
-        let (thread, question) = (ThreadId::made_at(1), QuestionId::made_at(1));
-        let mut outside = Outside::default();
-        outside.going.insert(question, 1);
-        outside.waits(FromOutside {
-            id: Some(2),
-            thread,
-            question: Some(question),
-            text: "Yes".into(),
-        });
-        assert_eq!(outside.leaves().collect::<Vec<_>>(), [Some(2)]);
-        assert_eq!(outside.ended(question), None);
-        assert!(outside.waited().is_empty());
-    }
-}
