@@ -44,6 +44,7 @@ pub use meh_link::problem;
 mod no_agents;
 mod private;
 mod programs;
+mod proxied;
 mod proxy;
 mod repository;
 pub mod runner;

@@ -1,6 +1,7 @@
-use super::{After, ENCRYPTED, Inside, Next, QUIET_FOR, Why, is_it};
+use super::{After, Inside, Next, QUIET_FOR, Why};
 use crate::{
     harness::model_service::ModelService,
+    proxied::{ENCRYPTED, is_key},
     streamed::Moved,
     swapping::{Asks, RealOne, is_plain, passed_on_if_any},
     way::said,
@@ -43,7 +44,7 @@ impl Inside {
         }
         let expected = service.shown_in.value(&self.placeholder);
         let shown = service.shown_in.the_one_in(request.headers());
-        if !shown.is_some_and(|shown| is_it(shown, &expected)) {
+        if !shown.is_some_and(|shown| is_key(shown, &expected)) {
             let why = "this sandbox has another key for its models";
             return said(StatusCode::UNAUTHORIZED, why);
         }

@@ -1,4 +1,5 @@
 use super::*;
+use base64::engine::general_purpose::STANDARD;
 use meh_proto::id::ThreadId;
 use std::collections::BTreeMap;
 use tokio::{io::AsyncWriteExt, net::UnixStream};
@@ -69,7 +70,10 @@ async fn asks(opened: &Opened, head: &str, headers: BTreeMap<&str, String>) -> S
     let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, opened.port))
         .await
         .unwrap();
-    let mut asked = format!("{head} HTTP/1.1\r\nHost: acme.dev\r\nConnection: close\r\n");
+    let to = head.split(' ').nth(1).unwrap();
+    let to = to.split_once("://").map_or(to, |(_, to)| to);
+    let host = to.split('/').next().unwrap();
+    let mut asked = format!("{head} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n");
     for (name, value) in headers {
         asked += &format!("{name}: {value}\r\n");
     }
@@ -360,18 +364,80 @@ async fn a_folder_thats_too_deep_for_a_socket_says_so() {
     assert!(why.contains("is too long a path"), "{why}");
 }
 
-#[tokio::test]
-async fn a_run_thats_interrupted_before_it_has_the_door_closes_it() {
+fn door() -> Door {
     let around = Around::default();
-    let door = Door {
+    Door {
         key: String::new(),
         outside: Outside::new(&around).unwrap(),
         leads: leads(around),
-        over_http: Replacing::over_http([]),
+        over_http: Replacing::over_http(["acme.dev".to_owned()]),
         held: watch::Sender::new(Held::NotYet),
+    }
+}
+
+#[test]
+fn every_link_to_its_own_hosts_leads_back_here() {
+    let mut headers = HeaderMap::new();
+    for (name, value) in [
+        (LINK, "<https://acme.dev/a?page=2>; rel=next"),
+        (LINK, "<https://acme.dev/a?page=9>; rel=last"),
+        (LINK, "<https://acme.dev>; rel=home"),
+        (LINK, "<https://other.dev/a>; rel=help"),
+        (LOCATION, "https://acme.dev/b"),
+    ] {
+        headers.append(name, HeaderValue::from_static(value));
+    }
+    door().leads_back_here(&mut headers);
+    let links: Vec<_> = headers.get_all(LINK).iter().collect();
+    let expected = [
+        "<http://acme.dev/a?page=2>; rel=next",
+        "<http://acme.dev/a?page=9>; rel=last",
+        "<http://acme.dev>; rel=home",
+        "<https://other.dev/a>; rel=help",
+    ];
+    assert_eq!(links, expected);
+    assert_eq!(headers[LOCATION], "http://acme.dev/b");
+}
+
+#[tokio::test]
+async fn a_request_that_names_two_hosts_goes_nowhere() {
+    let folder = meh_testing::Folder::new();
+    let (door, there) = (
+        opened_at(Some(&folder.join("door")), Around::default()).await,
+        Seen::listens(FINE).await,
+    );
+    let at = format!("127.0.0.1:{}", there.port);
+    let key = key_for(&door.key);
+    for (address, hosts) in [
+        ("http://acme.dev/", vec![&*at]),
+        (&format!("http://{at}/"), vec!["acme.dev"]),
+        (&format!("http://{at}/"), vec![&at, &at]),
+    ] {
+        let hosts: String = hosts.iter().map(|it| format!("Host: {it}\r\n")).collect();
+        let asked = format!(
+            "GET {address} HTTP/1.1\r\n{hosts}Proxy-Authorization: {key}\r\nConnection: close\r\n\r\n"
+        );
+        let here = (Ipv4Addr::LOCALHOST, door.port);
+        let mut stream = TcpStream::connect(here).await.unwrap();
+        stream.write_all(asked.as_bytes()).await.unwrap();
+        let mut said = String::new();
+        let read = stream.read_to_string(&mut said);
+        meh_testing::soon(read).await.unwrap();
+        assert!(said.starts_with("HTTP/1.1 400 "), "{address}: {said}");
+        assert!(said.contains("names two hosts"), "{address}: {said}");
+    }
+    assert_eq!(there.said(), [""; 0]);
+}
+
+#[tokio::test]
+async fn a_run_thats_interrupted_before_it_has_the_door_closes_it() {
+    let door = door();
+    let itself = Target {
+        host: ITSELF.to_owned(),
+        port: 80,
+        is_encrypted: false,
     };
-    let itself = format!("{ITSELF}:80").parse().unwrap();
-    let after = door.leads_to(&itself).await;
+    let after = door.leads_to(itself).await;
     assert!(*door.held.borrow() == Held::Is);
     drop(after);
     assert!(*door.held.borrow() == Held::Over);

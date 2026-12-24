@@ -1,5 +1,5 @@
-use super::{ENCRYPTED, Inside, Keeper, Why, decisions::GITHUB};
-use crate::passage::Errand;
+use super::{Inside, Keeper, Why, decisions::GITHUB};
+use crate::{passage::Errand, proxied::ENCRYPTED};
 use axum::{
     body::{Body, BodyDataStream, Bytes},
     http::{Method, Request, Uri, header::CONTENT_TYPE},

@@ -4,25 +4,25 @@ mod tests;
 use super::{Around, outside::Outside};
 use crate::{
     door::bind_unix,
+    proxied::{self, Asked, Target, is_key, key_for},
     streamed::{Moved, Replacing, passed_on},
     way::{ThroughDoor, Way},
 };
 use axum::{
     body::Body,
     http::{
-        HeaderMap, HeaderName, HeaderValue, Method, Request, Response, StatusCode, Uri,
+        HeaderMap, HeaderName, HeaderValue, Method, Request, Response, StatusCode,
         header::{
             AUTHORIZATION, CONNECTION, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, HOST, LINK,
             LOCATION, PROXY_AUTHENTICATE, PROXY_AUTHORIZATION, TRANSFER_ENCODING,
         },
-        uri::Authority,
     },
 };
 use base64::{
     Engine, alphabet,
-    engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig, general_purpose::STANDARD},
+    engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig},
 };
-use hyper::{body::Incoming, server::conn::http1, service::service_fn, upgrade::OnUpgrade};
+use hyper::{body::Incoming, service::service_fn, upgrade::OnUpgrade};
 use hyper_util::rt::TokioIo;
 use meh_link::api::door::{AskThroughDoor, FROM_THE_SERVICE};
 use serde_json::json;
@@ -45,7 +45,6 @@ use tokio::{
 };
 
 pub const ITSELF: &str = "run.meh";
-const NAMES_NO_HOST: &str = "that names no host";
 const IS_HELD_WITHIN: Duration = Duration::from_secs(30);
 const AFTER_A_FAILED_ACCEPT: Duration = Duration::from_millis(200);
 const READS_CODED: GeneralPurpose = GeneralPurpose::new(
@@ -112,10 +111,6 @@ enum After {
 
 type Next = Arc<Mutex<Option<(OnUpgrade, After)>>>;
 
-pub fn key_for(key: &str) -> String {
-    format!("Basic {}", STANDARD.encode(format!("meh:{key}")))
-}
-
 pub async fn open(
     leads: Leads,
     socket: Option<&Path>,
@@ -171,10 +166,6 @@ async fn accepts(socket: Option<&UnixListener>) -> io::Result<tokio::net::UnixSt
     }
 }
 
-fn names_somebody(host: &Authority) -> bool {
-    host.as_str().contains('@')
-}
-
 fn is_json(headers: &HeaderMap) -> bool {
     let kind = headers.get(CONTENT_TYPE).and_then(|it| it.to_str().ok());
     let kind = kind.and_then(|it| it.split(';').next()).unwrap_or_default();
@@ -225,7 +216,7 @@ impl Door {
                 let (door, over, next) = (self.clone(), over.clone(), next.clone());
                 async move { Ok::<_, Infallible>(door.answers(over, &next, request).await) }
             });
-            let served = http1::Builder::new().serve_connection(io, answers);
+            let served = proxied::server().serve_connection(io, answers);
             if served.with_upgrades().await.is_err() {
                 return;
             }
@@ -257,19 +248,24 @@ impl Door {
         next: &Next,
         mut request: Request<Incoming>,
     ) -> Response<Body> {
-        if over == Over::TheSocket {
-            return self.answers_over_the_socket(request).await;
-        }
         if over == Over::ThePort {
             match request.headers().get(PROXY_AUTHORIZATION) {
                 None => return wants_the_key(),
-                Some(key) if *key == *key_for(&self.key) => {}
+                Some(key) if is_key(key.as_bytes(), &key_for(&self.key)) => {}
                 Some(_) => return no("that command isn't running any more"),
             }
         }
+        let asked = match &over {
+            Over::ThePort => Asked::OfAProxy,
+            Over::ATunnel(host) => Asked::Within(host),
+            Over::TheSocket => Asked::OverASocket,
+        };
+        let to = match Target::of(&request, asked) {
+            Ok(to) => to,
+            Err(why) => return refused(StatusCode::BAD_REQUEST, why),
+        };
         if request.method() == Method::CONNECT {
-            let to = self.leads_to(request.uri()).await;
-            return match to {
+            return match self.leads_to(to).await {
                 Ok(after) => {
                     let upgrades = hyper::upgrade::on(&mut request);
                     *next.lock().unwrap() = Some((upgrades, after));
@@ -278,62 +274,44 @@ impl Door {
                 Err(refused) => refused,
             };
         }
-        let uri = request.uri();
-        if uri.authority().is_some_and(names_somebody) {
-            return refused(StatusCode::BAD_REQUEST, NAMES_NO_HOST);
+        let host = &to.host;
+        let is_its_own = self.leads.hosts.contains(host);
+        if over == Over::TheSocket {
+            return match is_its_own {
+                true => self.asks_with_the_key(&to, request).await,
+                false => {
+                    let named = request.headers()[HOST].to_str().unwrap_or_default();
+                    let path = request.uri().path_and_query();
+                    let path = path.map_or("/", |path| path.as_str());
+                    let url = format!("https://{named}{path}");
+                    self.asks_from_here(host, &url, request).await
+                }
+            };
         }
-        let host = match over {
-            Over::ATunnel(host) => Some(host),
-            Over::ThePort | Over::TheSocket => uri.host().map(str::to_ascii_lowercase),
-        };
-        let Some(host) = host else {
-            return refused(StatusCode::BAD_REQUEST, NAMES_NO_HOST);
-        };
-        let is_plain = matches!(uri.scheme_str(), None | Some("http"));
-        match self.leads.hosts.contains(&host) {
-            true if is_plain && matches!(uri.port_u16(), None | Some(80)) => {
-                self.asks_over_http(&host, request).await
-            }
+        match is_its_own {
+            true if !to.is_encrypted && to.port == 80 => self.asks_over_http(host, request).await,
             true => no(&format!("{host} is only behind this at http://{host}")),
             false => {
-                let url = uri.to_string();
-                self.asks_from_here(&host, &url, request).await
+                let url = request.uri().to_string();
+                self.asks_from_here(host, &url, request).await
             }
         }
     }
 
-    async fn answers_over_the_socket(&self, request: Request<Incoming>) -> Response<Body> {
-        let headers = request.headers();
-        let named = headers.get(HOST).and_then(|host| host.to_str().ok());
-        let named = named.and_then(|host| host.parse::<Authority>().ok());
-        let named = named.filter(|host| !names_somebody(host));
-        let path = request.uri().path_and_query();
-        let Some((to, path)) = named
-            .zip(path)
-            .filter(|_| *request.method() != Method::CONNECT)
-        else {
-            return refused(StatusCode::BAD_REQUEST, NAMES_NO_HOST);
-        };
-        let host = to.host().to_ascii_lowercase();
-        if !self.leads.hosts.contains(&host) {
-            let url = format!("https://{to}{path}");
-            return self.asks_from_here(&host, &url, request).await;
-        }
-        let mut keys = headers.get_all(AUTHORIZATION).iter();
+    async fn asks_with_the_key(&self, to: &Target, request: Request<Incoming>) -> Response<Body> {
+        let mut keys = request.headers().get_all(AUTHORIZATION).iter();
         if !keys.any(|key| self.has_the_key(key)) {
             return no("this needs the key of the command that runs");
         }
-        match to.port_u16() {
-            None | Some(443) => self.asks_the_gateway(&host, request).await,
-            Some(_) => no(&format!("{host} is only behind this at its usual port")),
+        let host = &to.host;
+        match to.port {
+            443 => self.asks_the_gateway(host, request).await,
+            _ => no(&format!("{host} is only behind this at its usual port")),
         }
     }
 
-    async fn leads_to(&self, to: &Uri) -> Result<After, Response<Body>> {
-        let named = to.host().map(str::to_ascii_lowercase).zip(to.port_u16());
-        let Some((host, port)) = named else {
-            return Err(refused(StatusCode::BAD_REQUEST, NAMES_NO_HOST));
-        };
+    async fn leads_to(&self, to: Target) -> Result<After, Response<Body>> {
+        let Target { host, port, .. } = to;
         if host == ITSELF {
             let is_first = self.held.send_if_modified(|held| {
                 let is_first = *held == Held::NotYet;
@@ -359,17 +337,21 @@ impl Door {
         }
     }
 
-    async fn asks_over_http(&self, host: &str, request: Request<Incoming>) -> Response<Body> {
-        let is_a_head = request.method() == Method::HEAD;
-        let answer = self.asks_the_gateway(host, request).await;
-        let (mut parts, body) = answer.into_parts();
-        for name in [LINK, LOCATION] {
-            if let Some(value) = parts.headers.get_mut(&name)
+    fn leads_back_here(&self, headers: &mut HeaderMap) {
+        for (name, value) in headers {
+            if [LINK, LOCATION].contains(name)
                 && let Ok(over_http) = self.over_http.whole(value.as_bytes()).try_into()
             {
                 *value = over_http;
             }
         }
+    }
+
+    async fn asks_over_http(&self, host: &str, request: Request<Incoming>) -> Response<Body> {
+        let is_a_head = request.method() == Method::HEAD;
+        let answer = self.asks_the_gateway(host, request).await;
+        let (mut parts, body) = answer.into_parts();
+        self.leads_back_here(&mut parts.headers);
         let is_readable = is_json(&parts.headers) && !parts.headers.contains_key(CONTENT_ENCODING);
         if is_a_head || !is_readable {
             return Response::from_parts(parts, body);
@@ -453,7 +435,7 @@ impl Door {
     fn has_the_key(&self, value: &HeaderValue) -> bool {
         let has_it = |text: &[u8]| {
             let mut parts = text.windows(self.key.len());
-            parts.any(|part| part == self.key.as_bytes())
+            parts.any(|part| is_key(part, &self.key))
         };
         let words = value.as_bytes().split(u8::is_ascii_whitespace);
         let mut coded = words.filter_map(|word| READS_CODED.decode(word).ok());

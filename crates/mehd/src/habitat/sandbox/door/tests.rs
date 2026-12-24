@@ -4,7 +4,7 @@ mod outside;
 
 use super::*;
 use crate::{harness::on_device, open_files::lets_a_mac_open_enough, processes::Environment};
-use axum::Router;
+use axum::{Router, http::header::HOST};
 use meh_link::{listen::encrypt, tls::GatewayCertificate};
 use meh_proto::profile::{Account, Harness};
 use meh_testing::{soon, until};

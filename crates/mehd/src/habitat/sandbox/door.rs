@@ -10,28 +10,24 @@ mod tunnel;
 
 use crate::{
     adapter::Reply,
-    commands::door::key_for,
     harness::model_service::{GetsToItsModels, ModelService},
     internet::{Internet, Unreached},
     passage::Errand,
+    proxied::{self, Asked, ODD, Target, is_key, key_for},
     way::{Way, said},
 };
-use aws_lc_rs::constant_time::verify_slices_are_equal;
 use axum::{
     body::Body,
     http::{
         HeaderValue, Method, Request, StatusCode,
-        header::{
-            CONTENT_LENGTH, HOST, PROXY_AUTHENTICATE, PROXY_AUTHORIZATION, TRANSFER_ENCODING,
-        },
-        uri::Authority,
+        header::{PROXY_AUTHENTICATE, PROXY_AUTHORIZATION},
     },
     response::Response,
 };
 use decisions::GITHUB;
 pub use decisions::{Refused, Why};
-use hyper::{body::Incoming, server::conn::http1, service::service_fn, upgrade::OnUpgrade};
-use hyper_util::rt::{TokioIo, TokioTimer};
+use hyper::{body::Incoming, service::service_fn, upgrade::OnUpgrade};
+use hyper_util::rt::TokioIo;
 pub use keys::Keys;
 use meh_link::names;
 use meh_proto::id::{ProfileId, ThreadId};
@@ -56,12 +52,9 @@ use tokio::{
 const MOST_AT_ONCE: usize = 128;
 const FULL: &[u8] =
     b"HTTP/1.1 503 Service Unavailable\r\nconnection: close\r\ncontent-length: 0\r\n\r\n";
-const LONGEST_HEAD: usize = 64 * 1024;
-const SAYS_WHAT_IT_WANTS_WITHIN: Duration = Duration::from_secs(2 * 60);
 const QUIET_FOR: Duration = Duration::from_secs(15 * 60);
 const AFTER_A_FAILED_ACCEPT: Duration = Duration::from_millis(200);
 const OVER_HTTP: u16 = 80;
-const ENCRYPTED: u16 = 443;
 
 pub trait Keeper: Send + Sync {
     fn way(&self) -> Option<Way> {
@@ -162,77 +155,9 @@ enum After {
 
 type Next = Mutex<Option<(OnUpgrade, After)>>;
 
-#[derive(Debug)]
-struct Target {
-    host: String,
-    port: u16,
-}
-
 enum Handler<'a> {
     Git,
     Models(&'a ModelService),
-}
-
-fn is_it(one: &[u8], other: &str) -> bool {
-    verify_slices_are_equal(one, other.as_bytes()).is_ok()
-}
-
-const NOT_A_PROXY_REQUEST: &str = "this is a proxy, and that names no host";
-const TWO_HOSTS: &str = "that names two hosts";
-const ODD: &str = "meh can't tell what that asks for";
-
-fn read(authority: &Authority, usual: Option<u16>) -> Result<Target, &'static str> {
-    let (host, port) = (authority.host(), authority.port_u16());
-    let is_only_a_host = authority.as_str() == host;
-    let port = port.or(usual.filter(|_| is_only_a_host)).ok_or(ODD)?;
-    if authority.as_str().contains('@') {
-        return Err(ODD);
-    }
-    let host = host.to_ascii_lowercase();
-    Ok(Target { host, port })
-}
-
-impl Target {
-    fn of<B>(request: &Request<B>, within: Option<&str>) -> Result<Self, &'static str> {
-        let (uri, headers) = (request.uri(), request.headers());
-        let is_connect = request.method() == Method::CONNECT;
-        if is_connect && within.is_some() || uri.scheme_str().is_some_and(|it| it != "http") {
-            return Err(ODD);
-        }
-        let usual = (!is_connect).then_some(OVER_HTTP);
-        let named = uri
-            .authority()
-            .map(|named| read(named, usual))
-            .transpose()?;
-        let within = within.map(|host| Self {
-            host: host.to_owned(),
-            port: OVER_HTTP,
-        });
-        let to = match (named, within) {
-            (Some(named), Some(within)) if !named.is(&within) => return Err(TWO_HOSTS),
-            (Some(to), _) | (None, Some(to)) => to,
-            (None, None) => return Err(NOT_A_PROXY_REQUEST),
-        };
-        let has_a_body = headers.contains_key(TRANSFER_ENCODING)
-            || headers.get_all(CONTENT_LENGTH).iter().any(|it| it != "0");
-        if is_connect && has_a_body {
-            return Err(ODD);
-        }
-        let mut hosts = headers.get_all(HOST).iter();
-        let said = hosts.next().map(|it| {
-            let it = it.to_str().ok().and_then(|it| it.parse().ok());
-            read(&it.ok_or(ODD)?, Some(to.port))
-        });
-        match (said.transpose()?, hosts.next()) {
-            (None, None) => Ok(to),
-            (Some(said), None) if said.is(&to) => Ok(to),
-            _ => Err(TWO_HOSTS),
-        }
-    }
-
-    fn is(&self, other: &Self) -> bool {
-        self.host == other.host && self.port == other.port
-    }
 }
 
 impl RoomDoor {
@@ -316,11 +241,7 @@ impl Inside {
                     Ok::<_, Infallible>(answer)
                 }
             });
-            let served = http1::Builder::new()
-                .timer(TokioTimer::new())
-                .header_read_timeout(SAYS_WHAT_IT_WANTS_WITHIN)
-                .max_buf_size(LONGEST_HEAD)
-                .serve_connection(TokioIo::new(stream), answers);
+            let served = proxied::server().serve_connection(TokioIo::new(stream), answers);
             if served.with_upgrades().await.is_err() {
                 return;
             }
@@ -343,7 +264,7 @@ impl Inside {
             return true;
         };
         let said = request.headers().get(PROXY_AUTHORIZATION);
-        said.is_some_and(|said| is_it(said.as_bytes(), &key_for(secret)))
+        said.is_some_and(|said| is_key(said.as_bytes(), &key_for(secret)))
     }
 
     async fn answers(
@@ -355,7 +276,9 @@ impl Inside {
         if within.is_none() && !self.may_ask(&request) {
             return wants_the_secret();
         }
-        let to = match Target::of(&request, within) {
+        let asked = within.map_or(Asked::OfAProxy, Asked::Within);
+        let to = match Target::of(&request, asked) {
+            Ok(to) if to.is_encrypted => return said(StatusCode::BAD_REQUEST, ODD),
             Ok(to) => to,
             Err(why) => return said(StatusCode::BAD_REQUEST, why),
         };
