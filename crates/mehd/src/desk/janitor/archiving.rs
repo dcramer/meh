@@ -64,7 +64,7 @@ fn stale(summary: &Summary, kept_ms: u64, now_ms: u64) -> bool {
 fn keeps_its_family(summary: &Summary) -> bool {
     let now = summary.now();
     let wakes_up = matches!(now.doing, Doing::Later(Later::WakeUp { .. }));
-    let is_kept = summary.pinned && summary.archived.is_none();
+    let is_kept = (summary.pinned || summary.restored) && summary.archived.is_none();
     let has_open = summary.archived.is_none() && summary.open_pull_requests().next().is_some();
     is_kept || has_open || now.is_running() || wakes_up || summary.goes_on_by_itself()
 }
@@ -471,6 +471,7 @@ pub mod tests {
         assert_eq!(below(|s| s.pretend("due", true)), [true, true, false]);
         assert_eq!(below(|s| s.waits = vec![a_wait()]), [true, true, false]);
         assert_eq!(below(|s| s.pinned = true), [true, true, false]);
+        assert_eq!(below(|s| s.restored = true), [true, true, false]);
         let put_away = |s: &mut Summary| {
             (s.pinned, s.archived) = (true, Some(Archived::ByHand));
         };
