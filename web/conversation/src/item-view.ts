@@ -131,7 +131,7 @@ export class LineView implements ItemView {
         const files = item.files.length ? [drawFiles(item.files, this.#context)] : [];
         if (item.did === "told") return ["told", "Told ", open, ", ", ...drawSaid(words.quoted(item.message), send), ...files];
         if (item.did === "began") return ["told", "Started ", open, ...files];
-        if (item.did === "started") return ["told", "Started ", open, " in its own thread"];
+        if (item.did === "started") return ["told", "Started ", open, ` in ${item.project ?? "its own thread"}`];
         return item.did === "read" ? ["steps", "Read ", open] : ["stopped", "Stopped ", open];
       }
       case "stopped":

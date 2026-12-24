@@ -129,6 +129,12 @@ const PAGE_FILE: Argument = text(
     "Its path, instead of html, so you write it only once",
 );
 
+const OTHER_PROJECT: Argument = text(
+    "project",
+    "The project it belongs in, by name or repository, if that isn't yours. Check project_list \
+     first. It starts from that project's default branch",
+);
+
 pub const INSTRUCTIONS: &str = "You're working in meh, in a git worktree made for this thread. \
 Nobody is watching live, so carry on by yourself. Commit your work to its branch as you go, unless \
 you're told not to. How it lands is up to the person and the project's instructions. If they don't \
@@ -140,7 +146,8 @@ to `user_ask` comes as a message. `wait` is for checks, GitHub runs, a review, o
 some time: call it and end your turn, and never poll or sleep.\n\n\
 Whenever you'll edit files or run more than one command, send `plan_update` with your first tool \
 call. If the person asks for something unrelated to this thread, call `thread_offer` first and \
-nothing else.";
+nothing else. Also if it belongs in another project: find that with `project_list`, not by looking \
+for its files on this computer.";
 
 pub const CHAT_INSTRUCTIONS: &str = "You're working in meh, in a chat: a thread that belongs to no \
 project. It has a folder of its own, which starts empty. Nobody is watching live, so carry on by \
@@ -151,8 +158,8 @@ use `wait`.\n\n\
 The answer to `user_ask` comes as a message. `wait` is for other threads or some time: call it and \
 end your turn, and never poll or sleep.\n\n\
 Whenever you'll edit files or run more than one command, send `plan_update` with your first tool \
-call. In a chat the person can change the subject, so just go along with it: `thread_offer` isn't \
-for chats.";
+call. In a chat the person can change the subject, so just go along with it. `thread_offer` is \
+only for work that belongs in one of their projects, which `project_list` has.";
 
 const LONGEST_ABOUT: usize = 219;
 
@@ -199,9 +206,9 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "thread_offer",
-        about: "Ask if a new, unrelated task gets its own thread. Call it before anything else \
-                when a request is a new_task, or they ask you to split one off. Returns at once: \
-                then end your turn.",
+        about: "Ask if a task gets its own thread. Call it before anything else when a request is \
+                a new_task or belongs in another project, or they ask you to split one off. \
+                Returns at once: then end your turn.",
         arguments: &[
             text("title", "The task in a few words, starting with a verb").required(),
             text(
@@ -210,6 +217,7 @@ pub const TOOLS: &[Tool] = &[
                  if you know them, and what done looks like. It can't see this conversation",
             )
             .required(),
+            OTHER_PROJECT,
         ],
         before: &[],
     },
@@ -231,6 +239,7 @@ pub const TOOLS: &[Tool] = &[
                  It can't see this conversation",
             )
             .required(),
+            OTHER_PROJECT,
         ],
         before: &[],
     },
@@ -273,6 +282,13 @@ pub const TOOLS: &[Tool] = &[
             ),
             FILES,
         ],
+        before: &[],
+    },
+    Tool {
+        name: "project_list",
+        about: "List the person's projects that a thread could be offered or suggested in, with \
+                their repositories. Check it when work seems to belong somewhere else than here.",
+        arguments: &[],
         before: &[],
     },
     Tool {

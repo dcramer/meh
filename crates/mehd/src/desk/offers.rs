@@ -7,11 +7,12 @@ use meh_link::{
     answer::Failure,
     api::{StartThread, SuggestionAct},
     habitat::{HabitatKind, Wanted},
+    place,
     shared::Where,
 };
 use meh_proto::{
     content::Block,
-    event::{EventKind, Offer, SuggestionEnd},
+    event::{EventKind, Offer, Suggestion, SuggestionEnd},
     extension::Notes,
     id::{DeviceId, QuestionId, SuggestionId, ThreadId},
 };
@@ -30,10 +31,14 @@ impl Desk {
         let offer = worker.open_offer(thread, question)?;
         let offer = offer.filter(|_| answer == Offer::NEW_THREAD);
         let splits_off = match offer {
-            Some(Offer { title, prompt }) => {
+            Some(offer) => {
                 let id = the_same(question)?;
-                self.split_off(thread, id, &title, prompt, person).await?;
-                Some(EventKind::ThreadSplitOff { thread: id, title })
+                self.split_off(thread, id, offer.clone(), person).await?;
+                Some(EventKind::ThreadSplitOff {
+                    thread: id,
+                    title: offer.title,
+                    project: offer.project,
+                })
             }
             None => None,
         };
@@ -60,8 +65,7 @@ impl Desk {
             };
         };
         if act == SuggestionAct::Here {
-            let text = format!("{}\n\n{}", suggestion.title, suggestion.prompt);
-            let content = vec![Block::text(text)];
+            let content = vec![Block::text(to_do_here(&suggestion))];
             let said = Said {
                 id: Some(the_same(id)?),
                 ..Said::new(content, Some(person))
@@ -70,9 +74,13 @@ impl Desk {
         }
         let end = match act {
             SuggestionAct::Start => {
-                let (new, title) = (the_same(id)?, &suggestion.title);
-                let prompt = suggestion.prompt.clone();
-                self.split_off(thread, new, title, prompt, person).await?;
+                let new = the_same(id)?;
+                let task = Offer {
+                    title: suggestion.title,
+                    prompt: suggestion.prompt,
+                    project: suggestion.project,
+                };
+                self.split_off(thread, new, task, person).await?;
                 SuggestionEnd::Started { thread: new }
             }
             SuggestionAct::Here => SuggestionEnd::Here,
@@ -85,12 +93,21 @@ impl Desk {
         &self,
         thread: ThreadId,
         id: ThreadId,
-        title: &str,
-        prompt: String,
+        task: Offer,
         person: DeviceId,
     ) -> Result<(), String> {
         let own = self.worker().summary(thread).map_err(say)?;
-        let project = self.worker().project(thread).map_err(say)?;
+        let its_own = self.worker().project(thread).map_err(say)?;
+        let project = match task.project {
+            Some(other) if !place::is_beside(&self.state(), its_own, other.id) => {
+                let name = other.name;
+                return Err(format!(
+                    "{name} was removed, or isn't in this project's group anymore"
+                ));
+            }
+            Some(other) => other.id,
+            None => its_own,
+        };
         let least = match self.worker().is_sandboxed(thread).map_err(say)? {
             true => HabitatKind::Sandbox,
             false => HabitatKind::Worktree,
@@ -102,10 +119,10 @@ impl Desk {
             project,
             profile: own.profile,
             choice: own.choice,
-            content: vec![Block::text(prompt)],
+            content: vec![Block::text(task.prompt)],
             parent: None,
             sender: None,
-            title: Some(title.to_owned()),
+            title: Some(task.title),
             notes: Notes::new(),
             message: None,
             may_wait: false,
@@ -113,6 +130,19 @@ impl Desk {
         };
         let started = self.start(new, None, None, Some(person)).await;
         started.map(drop).map_err(say)
+    }
+}
+
+fn to_do_here(suggestion: &Suggestion) -> String {
+    let Suggestion { title, prompt, .. } = suggestion;
+    let text = format!("{title}\n\n{prompt}");
+    match &suggestion.project {
+        Some(project) => format!(
+            "{text}\n\nThis is work in the project {}, not in this one. Do it from this thread \
+             anyway.",
+            project.name
+        ),
+        None => text,
     }
 }
 
@@ -126,4 +156,27 @@ fn is_what_came_of(act: SuggestionAct, end: &SuggestionEnd) -> bool {
 
 fn the_same<Id: FromStr<Err: Display>>(id: impl ToString) -> Result<Id, String> {
     id.to_string().parse().map_err(say)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meh_proto::{event::OtherProject, id::ProjectId};
+
+    #[test]
+    fn what_was_for_another_project_says_so_when_its_done_here() {
+        let mut suggestion = Suggestion {
+            id: SuggestionId::made_at(1),
+            title: "Fix the footer".into(),
+            why: "It's broken.".into(),
+            prompt: "Fix it".into(),
+            project: None,
+        };
+        assert_eq!(to_do_here(&suggestion), "Fix the footer\n\nFix it");
+        suggestion.project = Some(OtherProject {
+            id: ProjectId::made_at(1),
+            name: "web".into(),
+        });
+        assert!(to_do_here(&suggestion).contains("work in the project web, not in this one"));
+    }
 }

@@ -30,7 +30,7 @@ export type Item = { key: string; at: number; rev: number; workedMs: number } & 
   | { is: "note"; text: string; by?: Sender; isDone?: boolean; isWork?: boolean }
   | { is: "waited"; text: string; isTimer: boolean }
   | { is: "yourTurn"; text: string }
-  | { is: "contact"; did: "told" | "began" | "read" | "stopped" | "started"; thread: Id; title: string; message: string; files: FileLink[] }
+  | { is: "contact"; did: "told" | "began" | "read" | "stopped" | "started"; thread: Id; title: string; message: string; files: FileLink[]; project?: string }
   | { is: "away"; seq: number }
   | { is: "stopped"; canResume: boolean }
   | { is: "failed"; error: string }

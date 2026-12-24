@@ -54,19 +54,25 @@ class Row {
   isOpen = true;
   #one: Suggested;
   #send: Send;
-  #start = el("button", { class: "button", onclick: () => this.start() }, "Start thread");
+  #start = el("button", { class: "button", onclick: () => this.start() });
   #here = el("button", { class: "button", onclick: () => this.#act("here") }, "Do it here");
   #dismiss = iconButton("close", "Dismiss", () => this.#act("dismiss"));
 
   constructor(one: Suggested, send: Send) {
     this.#one = one;
     this.#send = send;
+    this.#start.textContent = this.#starts;
+    if (one.project) this.#start.title = this.#starts;
     this.el = el(
       "li",
       {},
       el("div", { class: "noticed" }, el("span", { class: "title" }, one.title), el("p", {}, ...drawSaid(one.why, send))),
-      el("div", { class: "acts" }, this.#start, this.#here, this.#dismiss),
+      el("div", { class: "acts" }, this.#start, ...(one.project ? [] : [this.#here]), this.#dismiss),
     );
+  }
+
+  get #starts(): string {
+    return this.#one.project ? `Start in ${this.#one.project.name}` : "Start thread";
   }
 
   start() {
@@ -77,7 +83,7 @@ class Row {
     if (!this.isOpen) return;
     this.isOpen = false;
     this.el.className = "started";
-    this.el.replaceChildren(icon("told"), el("span", {}, "Started ", drawThread({ thread, title: this.#one.title }, this.#send)));
+    this.el.replaceChildren(icon("told"), el("span", {}, "Started ", drawThread({ thread, title: this.#one.title }, this.#send), this.#one.project ? ` in ${this.#one.project.name}` : ""));
   }
 
   #act(act: "start" | "here" | "dismiss") {
@@ -89,6 +95,6 @@ class Row {
 
   #busy(on: boolean, act: "start" | "here" | "dismiss") {
     for (const button of [this.#start, this.#here, this.#dismiss]) button.disabled = on;
-    if (act === "start") this.#start.textContent = on ? "Starting" : "Start thread";
+    if (act === "start") this.#start.textContent = on ? "Starting" : this.#starts;
   }
 }

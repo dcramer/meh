@@ -1,6 +1,7 @@
-use super::{Answer, saved_call};
+use super::{Answer, projects, saved_call};
 use crate::{
     desk::Desk,
+    now_ms,
     problem::Problem,
     words::say,
     worker::{
@@ -9,8 +10,8 @@ use crate::{
     },
 };
 use meh_proto::{
-    event::{EventKind, Offer, PlanItem, PlanStatus, SuggestionEnd},
-    id::ThreadId,
+    event::{EventKind, Offer, OtherProject, PlanItem, PlanStatus, Suggestion, SuggestionEnd},
+    id::{SuggestionId, ThreadId},
 };
 use serde::Deserialize;
 
@@ -53,6 +54,7 @@ pub struct Update {
 pub struct NewTask {
     title: String,
     prompt: String,
+    project: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -60,6 +62,7 @@ pub struct Noticed {
     title: String,
     why: String,
     prompt: String,
+    project: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -175,25 +178,35 @@ pub async fn update(
     Ok(reply)
 }
 
+fn not_asked(why: &str, project: Option<&OtherProject>) -> String {
+    match project {
+        Some(OtherProject { name, .. }) => format!(
+            "{why} It belongs in {name}, so don't do it here: call thread_suggest with the same \
+             project."
+        ),
+        None => format!(
+            "{why} Do the task here: plan_update with the scope new_task, and then the work."
+        ),
+    }
+}
+
 pub async fn offer(desk: &Desk, thread: ThreadId, task: NewTask, call_id: Option<&str>) -> Answer {
     let worker = desk.worker();
     let offer = Offer {
         title: filled(&task.title, "title")?,
         prompt: filled(&task.prompt, "prompt")?,
+        project: projects::other(desk, thread, task.project.as_deref()).await?,
     };
-    let here = "Do the task here: plan_update with the scope new_task, and then the work.";
-    match worker.may_offer(thread).map_err(say)? {
-        MayOffer::NobodyAsked => {
-            return Ok(format!(
-                "Not asked, because no person started this turn. {here}"
-            ));
-        }
-        MayOffer::Settled => {
-            return Ok(format!(
-                "Not asked again: the person already answered. {here}"
-            ));
-        }
-        MayOffer::Yes => {}
+    if worker.is_chat(thread) && offer.project.is_none() {
+        return Err(Problem::refused("a chat can be about anything. Do it here"));
+    }
+    let why_not = match worker.may_offer(thread).map_err(say)? {
+        MayOffer::NobodyAsked => Some("Not asked, because no person started this turn."),
+        MayOffer::Settled => Some("Not asked again: the person already answered."),
+        MayOffer::Yes => None,
+    };
+    if let Some(why_not) = why_not {
+        return Ok(not_asked(why_not, offer.project.as_ref()));
     }
     let reply = "Asked. Don't start the task. End your turn now, without repeating the question. \
                  If they choose to do it here, that comes as a message."
@@ -215,11 +228,17 @@ pub async fn suggest(
     let title = filled(&noticed.title, "title")?;
     let why = filled(&noticed.why, "why")?;
     let prompt = filled(&noticed.prompt, "prompt")?;
+    let project = projects::other(desk, thread, noticed.project.as_deref()).await?;
     let open = worker.suggestions(thread).map_err(say)?;
-    if open
+    let same = open
         .iter()
-        .any(|its| its.title.eq_ignore_ascii_case(&title))
-    {
+        .find(|its| its.title.eq_ignore_ascii_case(&title));
+    if let Some(same) = same {
+        let place = |its: &Option<OtherProject>| its.as_ref().map(|its| its.id);
+        if place(&same.project) != place(&project) {
+            let why = "you suggested something with that title for another project";
+            return Err(Problem::refused(why).hint("a title that says which project it's for"));
+        }
         return Ok("You suggested that already, and it's still there. Carry on.".to_owned());
     }
     if worker.suggested_in_this_turn(thread).map_err(say)? >= MOST_SUGGESTIONS {
@@ -229,8 +248,15 @@ pub async fn suggest(
     let reply =
         "Suggested. Nothing starts until the person says so. Don't wait for it, and carry on."
             .to_owned();
+    let suggestion = Suggestion {
+        id: SuggestionId::made_at(now_ms()),
+        title,
+        why,
+        prompt,
+        project,
+    };
     let suggested = worker
-        .suggest_tool(thread, title, why, prompt, saved_call(call_id, &reply))
+        .suggest_tool(thread, suggestion, saved_call(call_id, &reply))
         .await;
     suggested.map_err(say)?;
     Ok(reply)
@@ -264,6 +290,7 @@ pub async fn unsuggest(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_proto::id::ProjectId;
     use serde_json::{Value, json};
 
     fn read(update: Value) -> Update {
@@ -284,6 +311,20 @@ mod tests {
         steps
             .map(|steps| standing(&steps))
             .map_err(|problem| problem.text)
+    }
+
+    #[test]
+    fn what_belongs_in_another_project_is_never_sent_back_to_this_one() {
+        assert!(not_asked("Not asked.", None).contains("Do the task here"));
+        let web = OtherProject {
+            id: ProjectId::made_at(1),
+            name: "web".into(),
+        };
+        let said = not_asked("Not asked.", Some(&web));
+        assert!(
+            said.contains("don't do it here: call thread_suggest"),
+            "{said}"
+        );
     }
 
     #[test]

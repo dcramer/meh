@@ -2,7 +2,8 @@ use crate::{
     brief::Brief,
     content::Block,
     id::{
-        DeviceId, MessageId, ProfileId, QuestionId, SecretRequestId, SuggestionId, ThreadId, WaitId,
+        DeviceId, MessageId, ProfileId, ProjectId, QuestionId, SecretRequestId, SuggestionId,
+        ThreadId, WaitId,
     },
     outline::Skipped,
     tally::Tally,
@@ -238,6 +239,16 @@ pub struct PlanItem {
 pub struct Offer {
     pub title: String,
     pub prompt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub project: Option<OtherProject>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+pub struct OtherProject {
+    pub id: ProjectId,
+    pub name: String,
 }
 
 const LONGEST_NAME: usize = 200;
@@ -326,6 +337,9 @@ pub struct Suggestion {
     pub title: String,
     pub why: String,
     pub prompt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub project: Option<OtherProject>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -758,6 +772,9 @@ pub enum EventKind {
     ThreadSplitOff {
         thread: ThreadId,
         title: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "typescript", ts(optional))]
+        project: Option<OtherProject>,
     },
     SubthreadStarted {
         thread: ThreadId,

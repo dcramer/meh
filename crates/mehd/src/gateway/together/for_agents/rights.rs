@@ -97,6 +97,7 @@ impl Rights<'_> {
         match what {
             Ask::Computers(its) => self.may_have(its.project),
             Ask::Profiles(its) => self.may_have(its.project),
+            Ask::Projects(its) => self.may_have(its.project),
             Ask::Threads(its) => self.may_have(its.project),
             Ask::Search(its) => match its.search.project {
                 Some(project) => self.may_have(project),

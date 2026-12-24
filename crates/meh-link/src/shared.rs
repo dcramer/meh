@@ -289,6 +289,11 @@ impl Project {
     pub fn on_github(&self) -> Option<String> {
         github_repository(self.remote.as_deref()?)
     }
+
+    pub fn repository(&self) -> Option<String> {
+        self.on_github()
+            .or_else(|| self.remote.as_deref().map(plain_remote))
+    }
 }
 
 impl Default for Archiving {

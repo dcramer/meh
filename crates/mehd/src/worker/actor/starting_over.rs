@@ -3,7 +3,8 @@ use crate::{adapter::Launch, store::Local};
 use meh_proto::{
     content::Block,
     event::{
-        EventKind, PlanStatus, SETUP_STEP, SecretRequest, Step, StepKind, StepStatus, TurnEnd,
+        EventKind, OtherProject, PlanStatus, SETUP_STEP, SecretRequest, Step, StepKind, StepStatus,
+        TurnEnd,
     },
     id::{MessageId, QuestionId},
 };
@@ -136,6 +137,10 @@ fn words(content: &[Block]) -> String {
         Block::Structured { .. } | Block::App { .. } => None,
     });
     words.collect::<Vec<_>>().join("\n")
+}
+
+fn in_its_project(project: Option<&OtherProject>) -> String {
+    project.map_or_else(String::new, |its| format!(" in the project {}", its.name))
 }
 
 fn doing(step: &Step) -> Option<String> {
@@ -299,10 +304,17 @@ impl Actor {
                 }
             }
             EventKind::Suggested(suggestion) => {
-                record.done(seq, "You suggested a thread", &suggestion.title);
+                let place = in_its_project(suggestion.project.as_ref());
+                let did = format!("You suggested a thread{place}");
+                record.done(seq, did, &suggestion.title);
             }
-            EventKind::ThreadSplitOff { thread, title } => {
-                let who = format!("That task runs in its own thread, not here ({thread})");
+            EventKind::ThreadSplitOff {
+                thread,
+                title,
+                project,
+            } => {
+                let place = in_its_project(project.as_ref());
+                let who = format!("That task runs in its own thread{place}, not here ({thread})");
                 record.done(seq, who, &title);
             }
             EventKind::SubthreadStarted { thread, title, .. } => {

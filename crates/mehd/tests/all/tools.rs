@@ -1,15 +1,21 @@
 use crate::{
-    asks::{Asks, change},
+    asks::{Asks, change, checks_out},
     place::{Place, until_heard},
 };
 use meh_link::{
-    api::{terminals::TypeInTerminal, threads::UsePanel},
+    api::{
+        SuggestionAct,
+        settings::{Change, Grouped},
+        terminals::TypeInTerminal,
+        threads::{ActOnSuggestion, UsePanel},
+    },
     pairing::Bytes,
 };
 use meh_proto::{
     content::{Block, Data, Looks},
     event::{EventKind, SubthreadEnd},
     extension::Package,
+    id::ProjectId,
     thread::Mark,
     ui::View,
 };
@@ -161,6 +167,108 @@ async fn a_new_task_gets_its_own_thread_when_the_person_says_so() {
     let events = place.until_event(race, is_split_off).await;
     let its = events.iter().filter(|event| is_split_off(&event.kind));
     assert_eq!(its.count(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_for_another_project_starts_there_when_the_person_says_so() {
+    let place = Place::with_a_gateway().await.with_a_project().await;
+    let race = place.start_a_thread("Fix the race", "Race").await;
+    place.until_in_a_turn(race).await;
+    let own = place.key_of_the_last_thread();
+    let web = ProjectId::made_at(u64::from(u32::MAX));
+    let added = Asks::Cloned {
+        id: web,
+        name: "web".into(),
+        remote: "https://git.invalid/acme/web.git".into(),
+    };
+    change(place.person(), [added]).await;
+    let device = *place.index().await.workers.keys().next().unwrap();
+    let repo = place.folder.repository("home/web");
+    checks_out(place.person(), device, web, &repo).await;
+
+    let listed = place.use_tool(&own, "project_list", json!({}));
+    assert!(listed.contains("web (git.invalid/acme/web)"), "{listed}");
+    assert!(listed.contains(", yours"), "{listed}");
+    let header = |project: &str| json!({"title": "Fix the header", "why": "It's broken.", "prompt": "Fix the header there", "project": project});
+    let refused = place.use_tool(&own, "thread_suggest", header("app"));
+    assert!(
+        refused.contains("no project here is called app"),
+        "{refused}"
+    );
+    let suggested = place.use_tool(&own, "thread_suggest", header("acme/web"));
+    assert!(
+        suggested.contains("no project here"),
+        "only its whole address: {suggested}"
+    );
+    let suggested = place.use_tool(&own, "thread_suggest", header("Web"));
+    assert!(suggested.starts_with("Suggested."), "{suggested}");
+    let again = place.use_tool(&own, "thread_suggest", header("api"));
+    assert!(again.contains("for another project"), "{again}");
+    let is_suggested = |kind: &EventKind| matches!(kind, EventKind::Suggested(_));
+    let events = place.until_event(race, is_suggested).await;
+    let its = events.into_iter().find_map(|event| match event.kind {
+        EventKind::Suggested(its) => Some(its),
+        _ => None,
+    });
+    let suggestion = its.unwrap();
+    assert_eq!(suggestion.project.unwrap().name, "web");
+    let starts = ActOnSuggestion {
+        thread: race,
+        suggestion: suggestion.id,
+        act: SuggestionAct::Start,
+    };
+    place.person().ask(starts).await.unwrap();
+
+    let menu = json!({"title": "Fix the menu", "why": "It's broken.", "prompt": "Fix the menu there", "project": "web"});
+    let suggested = place.use_tool(&own, "thread_suggest", menu);
+    assert!(suggested.starts_with("Suggested."), "{suggested}");
+    let moves = async |group: Option<&str>| {
+        let (of, group) = (Grouped::Project(web), group.map(str::to_owned));
+        change(place.person(), [Asks::Set(Change::Group { of, group })]).await;
+    };
+    moves(Some("Work")).await;
+    let events = place.events(race).await;
+    let its = events.into_iter().find_map(|event| match event.kind {
+        EventKind::Suggested(its) if its.title == "Fix the menu" => Some(its.id),
+        _ => None,
+    });
+    let starts = ActOnSuggestion {
+        thread: race,
+        suggestion: its.unwrap(),
+        act: SuggestionAct::Start,
+    };
+    let refused = place.person().ask(starts).await.unwrap_err().to_string();
+    assert!(
+        refused.contains("isn't in this project's group"),
+        "{refused}"
+    );
+    let listed = place.use_tool(&own, "project_list", json!({}));
+    assert!(!listed.contains("web"), "{listed}");
+    moves(None).await;
+
+    let task =
+        json!({"title": "Fix the footer", "prompt": "Fix the footer there", "project": "web"});
+    let asked = place.use_tool(&own, "thread_offer", task);
+    assert!(asked.starts_with("Asked."), "{asked}");
+    place.ends_its_turn(race, &own).await;
+    let (question, ..) = place.until_it_asks(race).await;
+    place.answer(race, question, "New thread").await;
+    for prompt in ["Fix the header there", "Fix the footer there"] {
+        until_heard(&place, prompt, 1).await;
+    }
+    let threads = place.index().await.threads;
+    for title in ["Fix the header", "Fix the footer"] {
+        let its = threads.values().find(|its| its.summary.title == title);
+        let its = its.unwrap();
+        assert_eq!((its.project, its.summary.parent), (web, None), "{title}");
+    }
+    let names_it = |kind: &EventKind| match kind {
+        EventKind::ThreadSplitOff { project, .. } => {
+            project.as_ref().is_some_and(|its| its.name == "web")
+        }
+        _ => false,
+    };
+    place.until_event(race, names_it).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

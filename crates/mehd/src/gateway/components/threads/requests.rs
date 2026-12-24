@@ -60,6 +60,8 @@ impl ThreadRelay for GiveSecret {
 }
 
 impl ThreadRelay for ActOnSuggestion {
+    const WAITS: Duration = FOR_LONG_WORK;
+
     fn needs_its_agent(&self) -> bool {
         self.act != SuggestionAct::Dismiss
     }

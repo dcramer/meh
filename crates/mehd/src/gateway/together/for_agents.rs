@@ -89,6 +89,10 @@ pub async fn answers(gateway: &Gateway, device: DeviceId, what: Ask) -> Answer {
             let index = |view: &View| usable_profiles(view.index(), device, &its).into();
             fine(gateway.with(|core| index(&core.view())))
         }),
+        Ask::Projects(projects) => answer_now(projects, |its| {
+            let beside = |index: &Index| place::projects_beside(index, device, its.project);
+            fine(gateway.with(|core| beside(core.view().index())))
+        }),
         Ask::Threads(threads) => answer_now(threads, |its| {
             fine(gateway.with(|core| known_threads(core.view().index(), &its)))
         }),

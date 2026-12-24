@@ -4,6 +4,7 @@ mod html;
 mod images;
 mod plan;
 mod profiles;
+mod projects;
 mod search;
 
 use crate::{
@@ -244,6 +245,7 @@ impl Tools {
         name_threads(desk, thread, &mut arguments).await?;
         match name {
             "thread_start" => start(desk, thread, read(arguments)?, call_id).await,
+            "project_list" => projects::list(desk, thread).await,
             "profile_list" => profiles::list(desk, thread).await,
             "device_list" => devices::list(desk, thread, arguments["tag"].as_str()).await,
             "thread_send" => {
@@ -482,9 +484,6 @@ impl Tools {
                 Ok(reply)
             }
             "plan_update" => plan::update(desk, thread, read(arguments)?, call_id).await,
-            "thread_offer" if worker.is_chat(thread) => {
-                Err(Problem::refused("a chat can be about anything. Do it here"))
-            }
             "thread_offer" => plan::offer(desk, thread, read(arguments)?, call_id).await,
             "thread_suggest" => plan::suggest(desk, thread, read(arguments)?, call_id).await,
             "thread_unsuggest" => plan::unsuggest(desk, thread, read(arguments)?, call_id).await,

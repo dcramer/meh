@@ -159,11 +159,14 @@ pub(super) fn meh_tool(kind: &EventKind) -> Option<(&str, Value, Option<ThreadId
         }
         EventKind::Waiting(wait) => ("wait", json!({"for": wait.what, "text": wait.text}), None),
         EventKind::Suggested(its) => {
-            let its = json!({"title": its.title, "why": its.why, "prompt": its.prompt});
-            ("thread_suggest", its, None)
+            let mut said = json!({"title": its.title, "why": its.why, "prompt": its.prompt});
+            if let Some(project) = &its.project {
+                said["project"] = json!(project.name);
+            }
+            ("thread_suggest", said, None)
         }
         EventKind::SubthreadStarted { thread, title, .. }
-        | EventKind::ThreadSplitOff { thread, title } => {
+        | EventKind::ThreadSplitOff { thread, title, .. } => {
             let its = json!({"thread": thread, "title": title});
             ("thread_start", its, Some(*thread))
         }

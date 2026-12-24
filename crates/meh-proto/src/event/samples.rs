@@ -148,6 +148,10 @@ pub fn every_kind() -> Vec<EventKind> {
         effort: Some("high".into()),
     };
     let text = || String::from("text");
+    let project = || OtherProject {
+        id: id::<ProjectId>(1),
+        name: text(),
+    };
     let content = every_block;
     let step = Step {
         id: text(),
@@ -314,6 +318,7 @@ pub fn every_kind() -> Vec<EventKind> {
             offer: Some(Offer {
                 title: text(),
                 prompt: text(),
+                project: Some(project()),
             }),
         },
         EventKind::QuestionWithdrawn {
@@ -348,6 +353,7 @@ pub fn every_kind() -> Vec<EventKind> {
             title: text(),
             why: text(),
             prompt: text(),
+            project: Some(project()),
         }),
         EventKind::SuggestionOver {
             id: suggestion,
@@ -360,6 +366,7 @@ pub fn every_kind() -> Vec<EventKind> {
         EventKind::ThreadSplitOff {
             thread,
             title: text(),
+            project: Some(project()),
         },
         EventKind::Answered {
             id: question,

@@ -4375,6 +4375,7 @@ async fn offered(bench: &mut Bench) -> (ThreadId, QuestionId) {
     let offer = Offer {
         title: "Fix the footer".into(),
         prompt: "Fix it".into(),
+        project: None,
     };
     bench.worker.offer(thread, offer).await.unwrap();
     let asked = bench.finish().await;
@@ -4413,6 +4414,7 @@ async fn a_new_session_leaves_alone_what_went_to_its_own_thread() {
     let split_off = EventKind::ThreadSplitOff {
         thread: other,
         title,
+        project: None,
     };
     bench.records(thread, split_off).await;
     let past = bench.is_told_so_far(thread, "And the door.").await;

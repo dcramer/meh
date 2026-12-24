@@ -146,7 +146,15 @@ test("a task that got its own thread leaves a line, and no message for this one"
   assert.equal(turns.all.length, 1);
   assert.deepEqual(is(shown(turns.last!)), ["message", "question", "contact"]);
   const line = only(turns.last!.items, "contact");
-  assert.deepEqual([line.did, line.thread, line.title], ["started", "t", "Fix the footer"]);
+  assert.deepEqual([line.did, line.thread, line.title, line.project], ["started", "t", "Fix the footer", undefined]);
+});
+
+test("a task for another project says which, on its card and once it started", () => {
+  const project = { id: "p", name: "web" };
+  const split: EventKind = { kind: "thread_split_off", thread: "t", title: "Fix the footer", project };
+  const turns = turnsOf(you("a"), started, { ...suggested("x"), project } as EventKind, offered, finished, chose("New thread"), split);
+  assert.equal(only(turns.last!.items, "contact").project, "web");
+  assert.equal(only(turns.last!.items, "suggestions").all[0]!.project?.name, "web");
 });
 
 test("a task to do here is an answer like any other", () => {

@@ -3,6 +3,7 @@ use crate::{
     api::{
         ConnectorUse, Index, StartThread, WorkerInfo,
         agents::{self, EVERY_DEVICE_TAKES, Has, Presence, has},
+        ask::ProjectBeside,
         devices::DeviceIs,
         extensions::{ExtensionThere, Known, RunsOn},
     },
@@ -935,6 +936,26 @@ pub fn computers(index: &Index, project: ProjectId) -> Vec<Computer> {
         .collect();
     all.sort_by_key(|computer| (!computer.online, computer.name.clone()));
     all
+}
+
+pub fn is_beside(state: &State, own: ProjectId, other: ProjectId) -> bool {
+    let both = state.projects.get(&own).zip(state.projects.get(&other));
+    both.is_some_and(|(own, other)| own.group == other.group && !other.is_for_chats)
+}
+
+pub fn projects_beside(index: &Index, device: DeviceId, own: ProjectId) -> Vec<ProjectBeside> {
+    let state = &index.state;
+    let its = state.real_projects();
+    let its = its.filter(|(id, _)| {
+        let runs_here = runs(index, device, **id).is_ok() && can_start(index, device, **id).is_ok();
+        is_beside(state, own, **id) && (**id == own || runs_here)
+    });
+    let known = its.map(|(id, project)| ProjectBeside {
+        id: *id,
+        name: project.name.clone(),
+        repository: project.repository(),
+    });
+    known.collect()
 }
 
 pub fn profiles(index: &Index, project: ProjectId) -> BTreeMap<ProfileId, Vec<DeviceId>> {
@@ -2033,5 +2054,61 @@ mod tests {
         its.used_in = UsedIn::default();
         assert!(could_get_connector(device, its));
         assert_eq!(tries(&bench), [true, true]);
+    }
+
+    #[test]
+    fn projects_beside_are_only_those_of_exactly_its_group_that_run_here() {
+        let mut bench = Bench::new();
+        let (here, own) = (bench.computer("here", &[]), bench.project);
+        let mut project = |at: u64, name: &str, group: Option<&str>, remote: Option<&str>| {
+            let shared = Project {
+                name: name.into(),
+                group: group.map(str::to_owned),
+                remote: remote.map(str::to_owned),
+                ..Project::default()
+            };
+            let id = ProjectId::made_at(at);
+            bench.index.state.projects.insert(id, shared);
+            id
+        };
+        project(
+            1001,
+            "web",
+            None,
+            Some("https://dana:k1@git.acme.dev/Web.git"),
+        );
+        let elsewhere = project(1002, "notes", None, None);
+        let work = project(
+            1003,
+            "billing",
+            Some("Work"),
+            Some("git@github.com:acme/pay.git"),
+        );
+        let chats = project(1004, "Chats", None, None);
+        bench
+            .index
+            .state
+            .projects
+            .get_mut(&chats)
+            .unwrap()
+            .is_for_chats = true;
+        let names = |bench: &Bench, own| {
+            let all = projects_beside(&bench.index, here, own).into_iter();
+            all.map(|its| (its.name, its.repository.unwrap_or_default()))
+                .collect::<Vec<_>>()
+        };
+        let is = |all: &[(&str, &str)]| -> Vec<(String, String)> {
+            let all = all.iter();
+            all.map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
+                .collect()
+        };
+        let web = ("web", "git.acme.dev/web");
+        assert_eq!(names(&bench, own), is(&[("api", "acme/api"), web]));
+        assert_eq!(names(&bench, chats), is(&[("api", "acme/api"), web]));
+        assert_eq!(names(&bench, work), is(&[("billing", "acme/pay")]));
+        assert_eq!(names(&bench, ProjectId::made_at(9)), []);
+        bench.info(here).projects.has.insert(elsewhere);
+        let all = is(&[("api", "acme/api"), web, ("notes", "")]);
+        assert_eq!(names(&bench, own), all);
     }
 }

@@ -77,7 +77,8 @@ watches and wakes it when the condition is met. Every wait has a deadline of at 
 
 If you ask an agent in a project thread for something unrelated to its current work, it calls `thread_offer` (and marks the plan
 as `new_task`) instead of mixing changes together. You choose **New thread** to start fresh with the same profile and model, or
-**Do it here** to keep going. Agents never ask this in a [chat](/docs/new-thread/#without-a-project).
+**Do it here** to keep going. In a
+[chat](/docs/new-thread/#without-a-project), agents only ask this for work that belongs in one of your projects.
 
 ### `thread_offer`
 
@@ -197,6 +198,10 @@ Agents load enabled [skills](/docs/skills/#how-an-agent-loads-a-skill) on demand
 
 <Tool name="skill_list" />
 
+### `project_list`
+
+<Tool name="project_list" />
+
 ### `device_list`
 
 <Tool name="device_list" />
@@ -213,7 +218,8 @@ Built-in limits stop accidental mistakes:
   once**), nested at most **2 levels deep** (fixed: a thread can start a subthread, and that subthread can start one more level
   beneath it).
 - All thread tools stay inside the thread's own project, or inside the same group's chats when running in a
-  [chat](/docs/new-thread/#without-a-project).
+  [chat](/docs/new-thread/#without-a-project). Only a thread you start from an offer or a suggestion can be in another project of
+  the same group.
 - A thread inside a [sandbox](/docs/sandbox/) can reach only other sandboxed threads in its project and can start subthreads only
   on its own device.
 - Every thread authenticates with its own per-thread key, messages from other threads identify their sender, and no built-in tool

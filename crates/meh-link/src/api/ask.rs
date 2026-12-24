@@ -41,6 +41,14 @@ pub struct KnownThread {
     pub hears_once: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectBeside {
+    pub id: ProjectId,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository: Option<String>,
+}
+
 requests! {
     #[serde(tag = "ask", rename_all = "snake_case")]
     pub enum Ask {
@@ -50,6 +58,7 @@ requests! {
             #[serde(default)]
             only: Option<ProfileId>,
         } => WithLater<Vec<UsableProfile>>;
+        Projects { project: ProjectId } => Vec<ProjectBeside>;
         Threads {
             project: ProjectId,
             #[serde(default, skip_serializing_if = "Option::is_none")]

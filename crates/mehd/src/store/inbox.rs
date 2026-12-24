@@ -55,7 +55,7 @@ pub enum Body {
         question: QuestionId,
         asked: String,
         #[serde(default)]
-        offer: Option<Offer>,
+        offer: Option<Box<Offer>>,
         answer: String,
         #[serde(default)]
         queued: bool,

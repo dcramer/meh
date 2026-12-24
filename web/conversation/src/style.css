@@ -208,7 +208,8 @@ main:has(> .agent-off:not([hidden])) .resume { display: none; }
 .suggestions li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 6px calc(var(--bleed) - 4px); }
 .suggestions .noticed { flex: 1 1 280px; min-width: 0; }
 .suggestions .title { color: var(--text); font-weight: 600; }
-.suggestions .acts { display: flex; align-items: center; gap: 6px; }
+.suggestions .acts { display: flex; align-items: center; gap: 6px; max-width: 100%; }
+.suggestions .acts .button { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .suggestions .started { flex-wrap: nowrap; gap: 8px; }
 .suggestions code { font-size: 12px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; }

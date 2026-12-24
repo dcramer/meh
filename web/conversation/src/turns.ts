@@ -374,9 +374,9 @@ export class Turns {
       }
       case "suggested": {
         const turn = this.#working();
-        const { id, title, why, prompt } = event;
+        const { id, title, why, prompt, project } = event;
         turn.suggestions ??= this.#push(turn, { key, is: "suggestions", all: [] }, at).item;
-        turn.suggestions.all.push({ id, title, why, prompt, started: null });
+        turn.suggestions.all.push({ id, title, why, prompt, ...(project && { project }), started: null });
         this.#suggestions.set(id, { turn, item: turn.suggestions });
         this.#touch(turn, turn.suggestions);
         break;
@@ -385,7 +385,7 @@ export class Turns {
         this.#endSuggestion(event.id, event.end === "started" ? event.thread : null);
         break;
       case "thread_split_off":
-        this.#say({ key, is: "contact", did: "started", thread: event.thread, title: event.title, message: "", files: [] }, at);
+        this.#say({ key, is: "contact", did: "started", thread: event.thread, title: event.title, message: "", files: [], ...(event.project && { project: event.project.name }) }, at);
         break;
       case "subthread_started": {
         const { thread, title } = event;

@@ -1000,7 +1000,7 @@ impl Actor {
                     body: Body::Answer {
                         question,
                         asked,
-                        offer,
+                        offer: offer.map(Box::new),
                         answer: answer.clone(),
                         queued,
                         from,

@@ -180,6 +180,7 @@ async fn an_offer_that_came_too_early_is_made_again_with_its_own_tool() {
     let offer = Offer {
         title: "Fix the footer".into(),
         prompt: "Fix it".into(),
+        project: None,
     };
     bench.worker.offer(thread, offer).await.unwrap();
     bench.finish().await;

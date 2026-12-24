@@ -9,19 +9,26 @@ pub const MOST_SUGGESTIONS: usize = 3;
 
 pub fn answered(offer: &Offer, answer: &str) -> String {
     let title = &offer.title;
+    let whose = match &offer.project {
+        Some(project) => format!(
+            " It's work in the project {}, not in this one.",
+            project.name
+        ),
+        None => String::new(),
+    };
     match answer {
         Offer::NEW_THREAD => format!(
             "The person chose a new thread for \"{title}\". It runs there now, so don't do it here."
         ),
         Offer::HERE => format!(
             "The person chose to do \"{title}\" here. Do it now, in this thread: plan_update with \
-             the scope new_task, together with your first tool call, and then the work."
+             the scope new_task, together with your first tool call, and then the work.{whose}"
         ),
         words => format!(
             "You asked if \"{title}\" should get a thread of its own. The person didn't choose, \
              and wrote this instead: {words}\n\nThat closes the offer, so don't make it again. \
              What they wrote may change the task or call it off, so deal with it first. Then do \
-             the task here, but only if it still fits."
+             the task here, but only if it still fits.{whose}"
         ),
     }
 }
@@ -56,8 +63,12 @@ impl Worker {
         offer: Offer,
         tool_call: Option<SavedToolCall>,
     ) -> Result<()> {
+        let place = match &offer.project {
+            Some(project) => &project.name,
+            None => "its own thread",
+        };
         let ask = Command::Ask {
-            question: format!("Start “{}” in its own thread?", offer.title),
+            question: format!("Start “{}” in {place}?", offer.title),
             choices: vec![Offer::NEW_THREAD.to_owned(), Offer::HERE.to_owned()],
             pick: None,
             offer: Some(offer),
@@ -109,23 +120,22 @@ impl Worker {
         why: String,
         prompt: String,
     ) -> Result<()> {
-        self.suggest_tool(thread, title, why, prompt, None).await
-    }
-
-    pub async fn suggest_tool(
-        &self,
-        thread: ThreadId,
-        title: String,
-        why: String,
-        prompt: String,
-        tool_call: Option<SavedToolCall>,
-    ) -> Result<()> {
         let suggestion = Suggestion {
             id: SuggestionId::made_at(now_ms()),
             title,
             why,
             prompt,
+            project: None,
         };
+        self.suggest_tool(thread, suggestion, None).await
+    }
+
+    pub async fn suggest_tool(
+        &self,
+        thread: ThreadId,
+        suggestion: Suggestion,
+        tool_call: Option<SavedToolCall>,
+    ) -> Result<()> {
         self.record_tool(thread, EventKind::Suggested(suggestion), tool_call)
             .await
     }
@@ -154,12 +164,29 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_proto::{event::OtherProject, id::ProjectId};
+
+    #[test]
+    fn what_belongs_in_another_project_says_so_when_its_done_here() {
+        let offer = Offer {
+            title: "Fix the footer".into(),
+            prompt: "Fix it".into(),
+            project: Some(OtherProject {
+                id: ProjectId::made_at(1),
+                name: "web".into(),
+            }),
+        };
+        for answer in [Offer::HERE, "Go on"] {
+            assert!(answered(&offer, answer).contains("work in the project web"));
+        }
+    }
 
     #[test]
     fn what_someone_wrote_instead_comes_before_the_task() {
         let offer = Offer {
             title: "Fix the footer".into(),
             prompt: "Fix it".into(),
+            project: None,
         };
         let said = answered(&offer, "Make it blue too");
         assert!(said.contains("wrote this instead: Make it blue too"));
