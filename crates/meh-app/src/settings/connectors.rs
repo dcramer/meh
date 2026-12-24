@@ -239,7 +239,6 @@ impl Shell {
         let way_in = self.way_in_rows(&it, cx);
         let how_it_goes = self.how_it_goes(&it, cx);
         let brings = self.what_it_brings(&it, cx);
-        let skills = self.row_to_skills(id.into(), cx);
         let used_in = self.used_in_row(id.into(), cx).map(|row| group([row]));
         let head = Head::new(it.name)
             .lead(icon)
@@ -251,7 +250,6 @@ impl Shell {
         content.push(group(way_in));
         content.extend(how_it_goes);
         content.extend(used_in);
-        content.extend(skills);
         content.extend(brings);
         content
     }

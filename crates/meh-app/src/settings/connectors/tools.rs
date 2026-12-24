@@ -77,11 +77,19 @@ impl Shell {
         it: &Connector,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let mut rows = self.its_tools(it, cx);
+        rows.extend(self.row_to_skills(it.id, cx));
+        (!rows.is_empty()).then(|| section("What it brings", rows))
+    }
+
+    fn its_tools(&self, it: &Connector, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
         let page = self.page_of_connector(it.id);
-        let page = page.filter(|_| it.has_answered)?;
+        let Some(page) = page.filter(|_| it.has_answered) else {
+            return vec![];
+        };
         let tools = self.fields.connectors.tools.of(&page);
-        Some(match tools.count() {
-            0 => section("What it brings", [Row::new("No tools").render(cx)]),
+        match tools.count() {
+            0 => vec![Row::new("No tools").render(cx)],
             count if is_many(count) => {
                 let can_change = match tools.that_can_change() {
                     0 => None,
@@ -98,16 +106,14 @@ impl Shell {
                             shell.go(At::ConnectorTools(id), window, cx)
                         }),
                     );
-                section("What it brings", [row.render(cx)])
+                vec![row.render(cx)]
             }
             _ => {
                 let rows = tools.all.iter().enumerate();
-                let rows: Vec<_> = rows
-                    .map(|(at, tool)| self.a_tool_row(at, tool, &it.name, None, cx))
-                    .collect();
-                section("Tools", rows)
+                rows.map(|(at, tool)| self.a_tool_row(at, tool, &it.name, None, cx))
+                    .collect()
             }
-        })
+        }
     }
 
     fn a_tool_row(

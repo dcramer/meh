@@ -280,7 +280,11 @@ impl Shell {
         }))
     }
 
-    pub(super) fn row_to_skills(&self, whose: Whose, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn row_to_skills(
+        &self,
+        whose: Whose,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
         let from = SkillsFrom::Connector(whose);
         let its = skills::source(&self.hub.read(cx).index, &from)?;
         let mark = its.source_mark();
@@ -292,7 +296,7 @@ impl Shell {
                 "its-skills",
                 cx.listener(move |shell, _, window, cx| shell.go(At::Skills(mark), window, cx)),
             );
-        Some(group([row.render(cx)]))
+        Some(row.render(cx))
     }
 
     pub fn render_skills_of(

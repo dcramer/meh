@@ -78,7 +78,6 @@ impl Shell {
             content.push(section_of("What it does", div(), does));
         }
         if let Some(its) = &its {
-            content.extend(self.row_to_skills(id.into(), cx));
             content.extend(self.what_it_brings(its, cx));
         }
         content
