@@ -27,8 +27,8 @@ pub use changing::{
     still_changes, waits_with,
 };
 pub use deleting::{
-    Due, delete, deletes_there, forget_start, has_deleted, has_to_delete, is_to_delete,
-    with_all_below,
+    Due, delete, deletes_there, each_with_all_below, forget_start, has_deleted, has_to_delete,
+    is_to_delete, with_all_below,
 };
 #[cfg(test)]
 pub use files::get_blob;

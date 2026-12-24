@@ -1,6 +1,6 @@
 use meh_proto::id::ThreadId;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::{cmp::Reverse, collections::BTreeMap};
 
 pub const CLEAN_UPS_KEPT_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 
@@ -14,14 +14,33 @@ pub struct Held {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Taken {
+    #[serde(skip_serializing_if = "is_nothing")]
     pub worktree_bytes: u64,
+    #[serde(skip_serializing_if = "is_nothing")]
     pub files_bytes: u64,
+    #[serde(skip_serializing_if = "is_nothing")]
     pub output_bytes: u64,
+    #[serde(skip_serializing_if = "is_nothing")]
     pub sessions_bytes: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub worked_in_ms: Option<u64>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub extensions: BTreeMap<String, Held>,
+}
+
+fn is_nothing(bytes: &u64) -> bool {
+    *bytes == 0
+}
+
+pub fn drop_the_smallest_records(all: &mut BTreeMap<ThreadId, Taken>, most: usize) {
+    let just_a_record = all.iter().filter(|(_, its)| its.temporary_bytes() == 0);
+    let mut sizes: Vec<_> = just_a_record
+        .map(|(thread, its)| (Reverse(its.record_bytes()), *thread))
+        .collect();
+    sizes.sort_unstable();
+    for (_, thread) in sizes.iter().skip(most) {
+        all.remove(thread);
+    }
 }
 
 impl Taken {
@@ -111,6 +130,23 @@ pub struct CleanUp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_biggest_records_are_kept_beside_everything_temporary() {
+        let record = |sessions_bytes| Taken {
+            sessions_bytes,
+            ..Taken::default()
+        };
+        let sizes = [record(5), record(9), Taken::by_a_worktree(1), record(7)];
+        let ids = (0..).map(ThreadId::made_at);
+        let mut all: BTreeMap<_, _> = ids.zip(sizes).collect();
+        drop_the_smallest_records(&mut all, 2);
+        let mut left: Vec<_> = all.values().map(Taken::all_bytes).collect();
+        left.sort_unstable();
+        assert_eq!(left, [1, 7, 9]);
+        let sent = serde_json::to_string(&record(5)).unwrap();
+        assert_eq!(sent, r#"{"sessions_bytes":5}"#);
+    }
 
     #[test]
     fn what_an_extension_cant_make_again_stays_after_a_clean_up() {

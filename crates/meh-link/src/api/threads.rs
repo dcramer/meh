@@ -836,6 +836,7 @@ asks_a_thread!(
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExpireThreads {
+    pub device: DeviceId,
     pub archived_at_ms: BTreeMap<ThreadId, u64>,
 }
 
@@ -844,12 +845,75 @@ impl ExpireThreads {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NotExpired {
+pub struct LeftAlone {
     #[serde(default)]
     pub why: BTreeMap<ThreadId, String>,
 }
 
-endpoint!(ExpireThreads: POST "/v2/expired-threads" (), Admin => NotExpired);
+endpoint!(ExpireThreads: POST "/v2/expired-threads" (), Admin => LeftAlone);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeleteThreads {
+    pub device: DeviceId,
+    pub archived_at_ms: BTreeMap<ThreadId, u64>,
+    #[serde(default)]
+    pub below: BTreeMap<ThreadId, u64>,
+}
+
+endpoint!(DeleteThreads: POST "/v2/deleted-threads" (), Admin => LeftAlone {
+    const MOST: usize = 256 * 1024;
+});
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PutAwayAs {
+    #[default]
+    Archived,
+    Expired,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum First {
+    #[default]
+    Biggest,
+    Oldest,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListArchived {
+    pub device: DeviceId,
+    #[serde(default)]
+    pub which: PutAwayAs,
+    #[serde(default)]
+    pub first: First,
+    #[serde(default)]
+    pub words: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArchivedThread {
+    pub thread: ThreadId,
+    pub title: String,
+    pub project: ProjectId,
+    pub archived_at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expired_at_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub below: BTreeMap<ThreadId, u64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ArchivedThreads {
+    pub threads: Vec<ArchivedThread>,
+    pub left_out: usize,
+}
+
+endpoint!(ListArchived:
+    GET "/v2/devices/{device}/archived-threads" (device), Read => ArchivedThreads);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeleteThread {

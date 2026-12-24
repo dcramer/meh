@@ -6,10 +6,9 @@ use crate::{
     store::output::letting_go::sizes_in,
     worker::WorkerError,
 };
-use meh_link::disk::{Own, Taken};
+use meh_link::disk::{Own, Taken, drop_the_smallest_records};
 use meh_proto::id::ThreadId;
 use std::{
-    cmp::Reverse,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     os::unix::fs::MetadataExt as _,
     path::{Path, PathBuf},
@@ -18,7 +17,7 @@ use std::{
 const CONVERSATIONS: &str = "threads.db";
 const OUTPUT: [&str; 2] = ["output.db", "previews.db"];
 const SHORTEST_SESSION: usize = 16;
-const MOST_WITH_JUST_A_RECORD: usize = 20;
+const MOST_WITH_JUST_A_RECORD: usize = 500;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Part {
@@ -112,17 +111,6 @@ impl Desk {
     }
 }
 
-fn drop_the_smallest_records(each: &mut BTreeMap<ThreadId, Taken>) {
-    let just_a_record = each.iter().filter(|(_, its)| its.temporary_bytes() == 0);
-    let mut sizes: Vec<_> = just_a_record
-        .map(|(thread, its)| (Reverse(its.record_bytes()), *thread))
-        .collect();
-    sizes.sort_unstable();
-    for (_, thread) in sizes.iter().skip(MOST_WITH_JUST_A_RECORD) {
-        each.remove(thread);
-    }
-}
-
 fn measure(home: &Home, owners: &Owners, records: &Records) -> (BTreeMap<ThreadId, Taken>, Own) {
     let is_within_another = |path: &PathBuf| {
         let mut above = path.ancestors().skip(1);
@@ -167,7 +155,7 @@ fn measure(home: &Home, owners: &Owners, records: &Records) -> (BTreeMap<ThreadI
     own.conversations_bytes += own.output_bytes;
     own.sessions_bytes = each.values().map(|its| its.sessions_bytes).sum();
     own.accounts_bytes += own.sessions_bytes;
-    drop_the_smallest_records(&mut each);
+    drop_the_smallest_records(&mut each, MOST_WITH_JUST_A_RECORD);
     (each, own)
 }
 
@@ -396,7 +384,8 @@ mod tests {
         assert_eq!(mb(own.repositories_bytes), 32);
         assert_eq!(each[&two].temporary_bytes(), 0);
 
-        let many: Vec<_> = (3..33).map(ThreadId::made_at).collect();
+        let many = 3..13 + MOST_WITH_JUST_A_RECORD as u64;
+        let many: Vec<_> = many.map(ThreadId::made_at).collect();
         let sizes = many.iter().copied().zip(1..);
         records.output = sizes.map(|(it, at)| (it, at * 10_000_000)).collect();
         let owners = [(all.join("repositories"), (one, Part::Worktree))].into();

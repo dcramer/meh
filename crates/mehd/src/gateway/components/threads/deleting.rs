@@ -7,7 +7,7 @@ use super::{
 use crate::gateway::{
     Gateway, Result, Step, View, base::work::Did, shared::devices::others_on_its_computer,
 };
-use meh_link::api::{ThreadCommand, below, order, work::Kind};
+use meh_link::api::{Families, ThreadCommand, order, work::Kind};
 use meh_proto::id::{DeviceId, ThreadId};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -17,15 +17,27 @@ use std::{
 const EACH_WITHIN: Duration = Duration::from_secs(2 * 60);
 
 pub fn with_all_below(view: &View, thread: ThreadId) -> Vec<(ThreadId, DeviceId)> {
+    let its = each_with_all_below(view, [thread]).pop();
+    its.map(|(_, all)| all).unwrap_or_default()
+}
+
+pub fn each_with_all_below(
+    view: &View,
+    of: impl IntoIterator<Item = ThreadId>,
+) -> Vec<(ThreadId, Vec<(ThreadId, DeviceId)>)> {
     let threads = &view.index().threads;
     let listed = threads.iter();
     let listed = listed.map(|(id, its)| (*id, (its.worker, its.summary.parent)));
     let starting = view.mine::<State>().starts.not_deleted();
     let starting = starting.filter(|(id, _)| !threads.contains_key(id));
     let all: BTreeMap<_, _> = listed.chain(starting).collect();
-    let parents = all.iter().map(|(id, (_, parent))| (*id, *parent));
-    let its = [thread].into_iter().chain(below(thread, parents));
-    its.filter_map(|id| Some((id, all.get(&id)?.0))).collect()
+    let families = Families::new(all.iter().map(|(id, (_, parent))| (*id, *parent)));
+    let with_those_below = |thread| {
+        let its = [thread].into_iter().chain(families.below(thread));
+        let its = its.filter_map(|id| Some((id, all.get(&id)?.0)));
+        (thread, its.collect())
+    };
+    of.into_iter().map(with_those_below).collect()
 }
 
 pub fn delete(step: &mut Step, all: &[(ThreadId, DeviceId)]) -> Result<BTreeSet<DeviceId>> {

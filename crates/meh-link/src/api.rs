@@ -257,26 +257,37 @@ pub struct SkillsThere {
 
 pub type Threads = BTreeMap<ThreadId, Listed>;
 
-pub fn below(
-    thread: ThreadId,
-    parents: impl Iterator<Item = (ThreadId, Option<ThreadId>)> + Clone,
-) -> Vec<ThreadId> {
-    let mut found = vec![thread];
-    let mut next = 0;
-    while let Some(&parent) = found.get(next) {
-        next += 1;
-        let its = parents.clone().filter(|(_, above)| *above == Some(parent));
-        found.extend(its.map(|(id, _)| id));
+pub struct Families(BTreeMap<ThreadId, Vec<ThreadId>>);
+
+impl Families {
+    pub fn new(parents: impl IntoIterator<Item = (ThreadId, Option<ThreadId>)>) -> Self {
+        let mut just_below = BTreeMap::<_, Vec<_>>::new();
+        for (thread, parent) in parents {
+            if let Some(parent) = parent {
+                just_below.entry(parent).or_default().push(thread);
+            }
+        }
+        Self(just_below)
     }
-    found.remove(0);
-    found
+
+    pub fn of(all: &Threads) -> Self {
+        Self::new(all.iter().map(|(id, its)| (*id, its.summary.parent)))
+    }
+
+    pub fn below(&self, thread: ThreadId) -> Vec<ThreadId> {
+        let mut found = vec![thread];
+        let mut next = 0;
+        while let Some(parent) = found.get(next) {
+            next += 1;
+            found.extend(self.0.get(parent).into_iter().flatten());
+        }
+        found.remove(0);
+        found
+    }
 }
 
 pub fn family(all: &Threads, thread: ThreadId) -> Vec<ThreadId> {
-    below(
-        thread,
-        all.iter().map(|(id, its)| (*id, its.summary.parent)),
-    )
+    Families::of(all).below(thread)
 }
 
 pub fn threads_in(index: &Index, project: ProjectId) -> Vec<ThreadId> {
@@ -418,6 +429,8 @@ pub struct PutAway {
     pub waits_for_you: Option<WaitsForYou>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub is_held: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expired_at_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

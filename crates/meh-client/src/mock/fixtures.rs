@@ -633,6 +633,33 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
     index.threads.insert(old_thread, old_log.listed());
     threads.insert(old_thread, old_log);
 
+    let put_away = [
+        ("Fix the login redirect", api_id, 12, 1_100),
+        ("Record a demo of the new menu", web_id, 2, 390),
+        ("Try the new query planner", api_id, 20, 310),
+        ("Move the docs to Astro", web_id, 5, 240),
+        ("Cache the exchange rates", api_id, 9, 85),
+        ("Bump the image library", web_id, 27, 12),
+    ];
+    let mut sizes_put_away = vec![];
+    for (title, project, days, megabytes) in put_away {
+        let at = now.saturating_sub(days * DAY + HOUR);
+        let thread = ThreadId::made_at(at);
+        let mut log = start_log(
+            studio_id,
+            project,
+            title,
+            primary_profile,
+            primary_choice.clone(),
+            None,
+            at,
+        );
+        log.push(at + HOUR, EventKind::archived(Archived::ByHand));
+        index.threads.insert(thread, log.listed());
+        threads.insert(thread, log);
+        sizes_put_away.push((thread, megabytes * 1_000_000));
+    }
+
     let pr_thread = ThreadId::made_at(now.saturating_sub(3 * HOUR));
     let chart_blob = BlobId::made_at(now.saturating_sub(2 * HOUR));
     let mut pr_log = start_log(
@@ -1264,6 +1291,21 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
         studio_id,
         sample_load_report(studio_load, &[work_thread, fail_thread], now),
     );
+    let on_the_studio = loads.entry(studio_id).or_default();
+    let put_away = sizes_put_away.into_iter().map(|(thread, sessions_bytes)| {
+        let taken = Taken {
+            sessions_bytes,
+            ..Taken::default()
+        };
+        ThreadLoad {
+            thread,
+            cpu_percent: Some(0),
+            memory_bytes: 0,
+            goes_at_ms: None,
+            taken,
+        }
+    });
+    on_the_studio.threads.extend(put_away);
 
     let usage = sample_usage(
         &index,

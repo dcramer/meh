@@ -152,6 +152,7 @@ struct Inner {
     lent: Mutex<order::Lend>,
     held: Mutex<Held>,
     measured: watch::Sender<load::Measured>,
+    measures_from: Mutex<Option<Instant>>,
     github_is_off: watch::Sender<bool>,
     others: watch::Sender<BTreeMap<ThreadId, order::Others>>,
     reports: broadcast::Sender<Report>,
@@ -391,6 +392,7 @@ impl Desk {
             lent: Mutex::new(order::Lend::nothing()),
             held,
             measured: watch::Sender::default(),
+            measures_from: Mutex::default(),
             github_is_off: watch::Sender::default(),
             others: watch::Sender::default(),
             reports,
@@ -1396,7 +1398,11 @@ impl Desk {
                 }
                 worker.expire(thread, archived_at_ms).await?;
                 self.0.proxy.forget(self, thread);
-                Ok(())
+                self.measures_soon();
+                return Ok(Some(PutAway {
+                    expired_at_ms: worker.summary(thread)?.expired_at_ms,
+                    ..PutAway::default()
+                }));
             }
             ThreadCommand::Restore => worker.restore(thread).await,
             ThreadCommand::Keep => self.keep(thread),
@@ -1420,6 +1426,7 @@ impl Desk {
                 }
                 Ok(()) => {
                     self.0.proxy.forget(self, thread);
+                    self.measures_soon();
                     Ok(())
                 }
                 failed => failed,

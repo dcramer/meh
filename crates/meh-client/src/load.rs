@@ -121,6 +121,9 @@ pub fn lines(index: &Index, report: &LoadReport, what: Short, now_ms: u64) -> Ve
     let named = Named::new(index, &report.not_on_the_list);
     let lines = threads.into_iter().filter_map(|its| {
         let listed = named.get(its.thread)?;
+        if what == Short::Disk && listed.summary.has_expired() {
+            return None;
+        }
         let project = project_name(index, listed.project);
         let about = match what {
             Short::Disk => {
@@ -246,6 +249,29 @@ mod tests {
         assert_eq!(told(Short::Cpu), busiest);
         assert_eq!(told(Short::Disk), [""; 0]);
         assert_eq!(most_lines(&bench.index, &report, 0), 2);
+    }
+
+    #[test]
+    fn what_an_expired_thread_leaves_counts_without_a_line_of_its_own() {
+        let mut bench = Bench::new();
+        let mut takes = |title: &str, expired_at_ms| {
+            let thread = bench.thread(title, |it| {
+                it.archived = Some(Archived::ByHand);
+                it.expired_at_ms = expired_at_ms;
+            });
+            let mut its = uses(thread, 0, 0);
+            its.taken.worktree_bytes = 2 * GIB;
+            its
+        };
+        let threads = vec![takes("Try pnpm", None), takes("Try bun", Some(1))];
+        let report = LoadReport {
+            threads,
+            ..LoadReport::default()
+        };
+        let lines = lines(&bench.index, &report, Short::Disk, 0);
+        let titles: Vec<_> = lines.iter().map(|it| it.title.as_str()).collect();
+        assert_eq!(titles, ["Try pnpm"]);
+        assert_eq!(disk::breakdown(&bench.index, &report).bytes, 4 * GIB);
     }
 
     #[test]

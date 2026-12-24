@@ -92,6 +92,7 @@ pub enum At {
     AddConnector(ProjectId),
     Skills(SourceMark),
     Device(DeviceId),
+    ThreadsOn(DeviceId),
     Project(ProjectId),
     Extension(ProjectId, extensions::Id),
     ExtensionSettings(ExtensionId),
@@ -152,7 +153,7 @@ impl At {
                 Some(Page::Connectors)
             }
             Self::Skills(_) => Some(Page::Skills),
-            Self::Device(_) => Some(Page::Devices),
+            Self::Device(_) | Self::ThreadsOn(_) => Some(Page::Devices),
             Self::Credits | Self::Licenses => Some(Page::General),
             _ => None,
         }
@@ -176,7 +177,7 @@ impl At {
                 .is_some_and(|its| connectors::row_of(index, its).is_some()),
             Self::PageOfAccount(id) => state.has_on(id.as_str()),
             Self::Skills(mark) => skills::marked(index, mark).is_some(),
-            Self::Device(id) => state.devices.contains_key(&id),
+            Self::Device(id) | Self::ThreadsOn(id) => state.devices.contains_key(&id),
             _ => true,
         }
     }

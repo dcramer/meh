@@ -55,18 +55,20 @@ use meh_link::{
         terminals::TerminalNews,
         threads::{
             ActOnSuggestion, AnswerQuestion, ArchiveThread, AsksAThread as _, BeginEdit,
-            CancelWait, ChooseModel, DeleteThread, DismissQuestion, DontResume, EditMessage,
-            EventList, GetBlob, GetThread, GetVersion, GiveSecret, InterruptThread, KeepNote,
-            KeepThread, LeaveEdit, LetTrialRun, ListEvents, ListScreens, ListThings, ListTurns,
-            LookInFolder, MarkUnread, MoveMessage, PinThread, ReadThread, ReadTurn, RemoveMessage,
-            RenameThread, RestoreThread, SearchThreads, SearchTitles, SendMessage, SendPaused,
-            StartedThread, StopTask, StopThread, StopTrial, ThingPage, ThreadsFound, UseScreen,
+            CancelWait, ChooseModel, DeleteThread, DeleteThreads, DismissQuestion, DontResume,
+            EditMessage, EventList, ExpireThreads, GetBlob, GetThread, GetVersion, GiveSecret,
+            InterruptThread, KeepNote, KeepThread, LeaveEdit, LeftAlone, LetTrialRun, ListArchived,
+            ListEvents, ListScreens, ListThings, ListTurns, LookInFolder, MarkUnread, MoveMessage,
+            PinThread, ReadThread, ReadTurn, RemoveMessage, RenameThread, RestoreThread,
+            SearchThreads, SearchTitles, SendMessage, SendPaused, StartedThread, StopTask,
+            StopThread, StopTrial, ThingPage, ThreadsFound, UseScreen,
         },
         todos::{PutOff, What},
         usage::{GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
         views::{ClickInPanel, Clicked, Did, GetPanels, LookAtPanel, WaitForViews},
         whats_new::SeeInPanel,
     },
+    archived::archived,
     client::{ClientError, Paired},
     find::{titles, with_those_above},
     habitat::HabitatKind,
@@ -219,6 +221,14 @@ impl World {
             Told::TooOld => tx.send(Told::TooOld).is_ok(),
             Told::Moved(paired) => tx.send(Told::Moved(paired.clone())).is_ok(),
         });
+    }
+
+    fn deletes(&mut self, thread: ThreadId) {
+        self.threads.remove(&thread);
+        self.index.threads.remove(&thread);
+        self.index.notifications.unread.remove(&thread);
+        self.broadcast_thread(thread, ThreadNews::Gone);
+        self.broadcast(Told::News(News::ThreadGone { thread }));
     }
 
     fn broadcast_thread(&mut self, thread: ThreadId, news: ThreadNews) {
@@ -515,6 +525,28 @@ impl Mock {
                 let asked: GetLoad = parse(body)?;
                 let report = world.loads.get(&asked.device).cloned().unwrap_or_default();
                 reply(&report)
+            }
+            ListArchived::NAME => {
+                let asked: ListArchived = parse(body)?;
+                let report = world.loads.get(&asked.device);
+                let sizes = report.into_iter().flat_map(|its| &its.threads);
+                let sizes = sizes.map(|its| (its.thread, its.taken.clone())).collect();
+                reply(&archived(&world.index, &sizes, &asked))
+            }
+            ExpireThreads::NAME => {
+                let asked: ExpireThreads = parse(body)?;
+                drop(world);
+                for thread in asked.archived_at_ms.into_keys() {
+                    self.append_event(thread, EventKind::Expired);
+                }
+                reply(&LeftAlone::default())
+            }
+            DeleteThreads::NAME => {
+                let asked: DeleteThreads = parse(body)?;
+                for thread in asked.archived_at_ms.into_keys() {
+                    world.deletes(thread);
+                }
+                reply(&LeftAlone::default())
             }
             ListNotifications::NAME => {
                 let asked: ListNotifications = parse(body)?;
@@ -942,12 +974,7 @@ impl Mock {
                 reply(&())
             }
             DeleteThread::NAME => {
-                let mut world = self.lock();
-                world.threads.remove(&thread);
-                world.index.threads.remove(&thread);
-                world.index.notifications.unread.remove(&thread);
-                world.broadcast_thread(thread, ThreadNews::Gone);
-                world.broadcast(Told::News(News::ThreadGone { thread }));
+                self.lock().deletes(thread);
                 reply(&())
             }
             ActOnSuggestion::NAME

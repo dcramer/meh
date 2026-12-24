@@ -4,7 +4,7 @@ use crate::gateway::{
 };
 use meh_link::{
     api::ask,
-    disk::{CleanUp, Own, Taken},
+    disk::{CleanUp, Own, Taken, drop_the_smallest_records},
     load::{DAY_MS, Load, LoadReport, Moment, ThreadLoad, day_until, moment_of},
     pairing::DeviceKind,
 };
@@ -35,6 +35,8 @@ pub const CPU_AND_OWN: &str = "ALTER TABLE measured ADD COLUMN cpu TEXT;
      ALTER TABLE measured ADD COLUMN own TEXT;
      ALTER TABLE moments ADD COLUMN threads_cpu_percent INTEGER;";
 
+const MOST_WITH_JUST_A_RECORD: usize = 20;
+
 struct Measured {
     load: Load,
     memory: BTreeMap<ThreadId, u64>,
@@ -57,9 +59,15 @@ pub fn forget(step: &mut Step, worker: DeviceId) -> Result<()> {
 }
 
 pub fn load_of(view: &View, worker: DeviceId, now_ms: u64) -> Result<LoadReport> {
-    let Some(measured) = view.read(|db| measured(db, worker))? else {
+    let Some(mut measured) = view.read(|db| measured(db, worker))? else {
         return Ok(LoadReport::default());
     };
+    let runs_there = |thread: &ThreadId| {
+        let listed = view.index().threads.get(thread);
+        listed.is_some_and(|listed| listed.worker == worker)
+    };
+    measured.taken.retain(|thread, _| runs_there(thread));
+    drop_the_smallest_records(&mut measured.taken, MOST_WITH_JUST_A_RECORD);
     let (memory, taken) = (&measured.memory, &measured.taken);
     let cpu = measured.cpu.as_ref();
     let threads: BTreeSet<ThreadId> = memory.keys().chain(taken.keys()).copied().collect();
@@ -72,10 +80,6 @@ pub fn load_of(view: &View, worker: DeviceId, now_ms: u64) -> Result<LoadReport>
             return None;
         }
         when_it_goes(&listed.summary, taken.worked_in_ms, stays_ms).at_ms
-    };
-    let runs_there = |thread: &ThreadId| {
-        let listed = view.index().threads.get(thread);
-        listed.is_some_and(|listed| listed.worker == worker)
     };
     let threads = threads.into_iter().filter(runs_there);
     let threads = threads.map(|thread| {
@@ -101,6 +105,14 @@ pub fn load_of(view: &View, worker: DeviceId, now_ms: u64) -> Result<LoadReport>
         own: measured.own,
         cleaned,
     })
+}
+
+pub fn sizes_on(view: &View, worker: DeviceId) -> Result<BTreeMap<ThreadId, Taken>> {
+    let its = "SELECT disk FROM measured WHERE worker = ?1";
+    let read = |(taken,): (String,)| parse(&taken);
+    let its = view.read(|db| those_read(db, "measured", its, [worker.to_string()], read))?;
+    let its: Vec<BTreeMap<ThreadId, Taken>> = its;
+    Ok(its.into_iter().next().unwrap_or_default())
 }
 
 fn put(db: &Connection, worker: DeviceId, its: &ask::Measured, now_ms: u64) -> Stored<()> {

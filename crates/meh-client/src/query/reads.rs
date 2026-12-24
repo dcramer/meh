@@ -36,7 +36,7 @@ use meh_link::{
         guide::GetProjectGuide,
         notifications::ListNotifications,
         provider_keys::{GetKeysCredit, GetKeysModels},
-        threads::{ListThings, ReadTrail},
+        threads::{ListArchived, ListThings, ReadTrail},
         tools::GetConnectorTools,
         usage::{GetThreadUsage, GetUsage},
     },
@@ -126,6 +126,14 @@ known! {
     GetKeysCredit: |it, index| Version::newest_of(ends_of(&index.state, it.key));
     GetKeysModels: |it, index| Version::newest_of(what_models_depend_on(&index.state, it.key));
     GetLoad: |_it, _index| Version::newest();
+    ListArchived: |it, index| {
+        let there = index.threads.iter().filter(|(_, its)| its.worker == it.device);
+        let archived = there.filter_map(|(id, its)| {
+            let summary = &its.summary;
+            Some((id, summary.archived_at_ms?, summary.expired_at_ms))
+        });
+        Version::newest_of(archived.collect::<Vec<_>>())
+    }, kept: false;
     GetExtension: |it, index| Version::newest_of(&index.extension(it.extension.as_str()).mark);
     GetExtensions: |_it, index| {
         let all = index.state.extension_ids();

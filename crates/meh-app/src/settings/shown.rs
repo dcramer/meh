@@ -22,6 +22,7 @@ use meh_link::{
         },
         guide::{GetProjectGuide, ProjectGuide},
         provider_keys::{GetKeysCredit, GetKeysModels, KeysModels},
+        threads::{ArchivedThreads, ListArchived},
         tools::GetConnectorTools,
         usage::UsageKept,
     },
@@ -39,6 +40,7 @@ pub struct Shown {
     usage: LiveQueries<EachDayKept>,
     activity: Option<LiveQuery<Asked>>,
     loads: LiveQueries<GetLoad>,
+    archived: Option<LiveQuery<ListArchived>>,
     guides: LiveQueries<GetProjectGuide>,
     models: LiveQueries<GetKeysModels>,
     credit: LiveQueries<GetKeysCredit>,
@@ -63,7 +65,25 @@ impl Shell {
         shown.chain(self.key_being_added(cx)).collect()
     }
 
+    pub(super) fn follow_archived(&mut self, cx: &App) {
+        let board = &self.hub.read(cx).board;
+        let asked = match (self.at, &self.fields.manages) {
+            (At::ThreadsOn(_), Some(manages)) => Some(&manages.its.shows),
+            _ => None,
+        };
+        let shown = &mut self.fields.shown.archived;
+        match (asked, shown) {
+            (None, shown) => *shown = None,
+            (Some(asked), Some(shown)) if shown.of() == asked => {}
+            (Some(asked), Some(shown)) if shown.of().which == asked.which => {
+                shown.turns_to(asked.clone());
+            }
+            (Some(asked), shown) => *shown = Some(board.shows(asked.clone())),
+        }
+    }
+
     pub fn follow_whats_shown(&mut self, cx: &mut Context<Self>) {
+        self.follow_archived(cx);
         let at = self.at;
         let keys = self.keys_shown(cx);
         let shows_usage = matches!(at, At::Settings(Page::Profiles) | At::Profile(_));
@@ -162,8 +182,16 @@ impl Shell {
         self.fields.shown.loads.now(&GetLoad { device })
     }
 
+    pub(super) fn archived_shown(&self) -> Shows<ArchivedThreads> {
+        let shown = self.fields.shown.archived.as_ref();
+        shown.map_or(Shows::NotYet { is_slow: false }, LiveQuery::now)
+    }
+
     pub(super) fn load_is_old(&self) {
         self.fields.shown.loads.are_old();
+        if let Some(shown) = &self.fields.shown.archived {
+            shown.is_old();
+        }
     }
 
     pub(super) fn guide_of(&self, project: ProjectId) -> Shows<ProjectGuide> {

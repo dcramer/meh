@@ -7,7 +7,7 @@ use crate::{
     },
     settings::meters::bar_on,
     shell::{At, Shell},
-    ui::{self, Ring as _},
+    ui::{self, Hangs as _, Ring as _, Weight},
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
@@ -123,7 +123,7 @@ impl Shell {
             loop {
                 cx.background_executor().timer(AGAIN).await;
                 let is_here = shell.update(cx, |shell, cx| {
-                    let is_here = shell.at == At::Device(id);
+                    let is_here = [At::Device(id), At::ThreadsOn(id)].contains(&shell.at);
                     if is_here {
                         shell.load_is_old();
                         cx.notify();
@@ -354,12 +354,9 @@ impl Shell {
         let (report, now_ms) = (self.load_of(id), meh_client::now_ms());
         let report = &**report.here()?;
         let what = self.meter_of(id);
-        let most = load::most_lines(&hub.index, report, now_ms);
+        let most = load::most_lines(&hub.index, report, now_ms).max(1);
         let lines = load::lines(&hub.index, report, what, now_ms);
         let none = load::says_none(report, what);
-        if most == 0 {
-            return None;
-        }
         let rows = match lines.is_empty() {
             true => vec![
                 panel(cx)
@@ -371,7 +368,15 @@ impl Shell {
         };
         let height = most as f32 * (THREAD_ROW + BETWEEN_ROWS) - BETWEEN_ROWS;
         let rows = div().h(px(height)).child(group(rows));
-        Some(section_of(load::heading(what), div(), rows))
+        let manage = (what == Short::Disk).then(|| {
+            ui::button("manage", "Manage", Weight::Quiet, cx)
+                .hangs_right()
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    shell.go(At::ThreadsOn(id), window, cx);
+                }))
+        });
+        let beside = div().children(manage);
+        Some(section_of(load::heading(what), beside, rows))
     }
 }
 

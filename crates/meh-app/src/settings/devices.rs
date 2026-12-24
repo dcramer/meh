@@ -5,6 +5,7 @@ mod day;
 mod disk;
 mod list;
 mod load;
+mod threads;
 
 use crate::{
     groups::Grouped,
@@ -49,6 +50,8 @@ use meh_link::{
 };
 use meh_proto::id::DeviceId;
 use std::{collections::BTreeSet, time::Instant};
+
+pub use threads::Manages;
 
 const UNINSTALL: &str = "meh setup uninstall";
 const DAY: u64 = 24 * 60 * 60;

@@ -26,6 +26,7 @@ use meh_link::{
         projects::{AddProject, StartProject, UseProjectFolder},
         skill_sources::{SetSkills, SetSource},
         skills::CheckSkills,
+        threads::{DeleteThreads, ExpireThreads, LeftAlone, ListArchived},
         updates::{
             AgentNotAsked, AskedUpdate, CheckAgent, CheckForUpdates, FoundUpdates, LookForRelease,
             UpdateAgent, UpdateAgents, UpdateDevices,
@@ -317,6 +318,65 @@ impl Act for UpdateAgents {
 
     fn but(&self, answer: &Self::Answer, index: &Index) -> Vec<Problem> {
         werent_asked(answer, index)
+    }
+
+    fn go(&self, goes: Goes) -> BoxFuture<Result<Self::Answer>> {
+        let asked = self.clone();
+        Box::pin(async move { goes.tell(asked).await })
+    }
+}
+
+fn were_left_alone(to: &str, answer: &LeftAlone) -> Vec<Problem> {
+    let Some(why) = answer.why.values().next() else {
+        return vec![];
+    };
+    let threads = words::count(answer.why.len() as u64, "thread");
+    vec![Problem::once(
+        format!("Couldn't {to} {threads}"),
+        sentence(why),
+    )]
+}
+
+impl Act for ExpireThreads {
+    type Answer = LeftAlone;
+
+    const NAME: &'static str = <Self as Endpoint>::NAME;
+
+    fn to(&self, _: &Index) -> String {
+        let threads = words::count(self.archived_at_ms.len() as u64, "thread");
+        format!("expire {threads}")
+    }
+
+    fn makes_old(&self, queries: &Queries) {
+        queries.are_old::<ListArchived>();
+    }
+
+    fn but(&self, answer: &Self::Answer, _: &Index) -> Vec<Problem> {
+        were_left_alone("expire", answer)
+    }
+
+    fn go(&self, goes: Goes) -> BoxFuture<Result<Self::Answer>> {
+        let asked = self.clone();
+        Box::pin(async move { goes.tell(asked).await })
+    }
+}
+
+impl Act for DeleteThreads {
+    type Answer = LeftAlone;
+
+    const NAME: &'static str = <Self as Endpoint>::NAME;
+
+    fn to(&self, _: &Index) -> String {
+        let threads = words::count(self.archived_at_ms.len() as u64, "thread");
+        format!("delete {threads}")
+    }
+
+    fn makes_old(&self, queries: &Queries) {
+        queries.are_old::<ListArchived>();
+    }
+
+    fn but(&self, answer: &Self::Answer, _: &Index) -> Vec<Problem> {
+        were_left_alone("delete", answer)
     }
 
     fn go(&self, goes: Goes) -> BoxFuture<Result<Self::Answer>> {

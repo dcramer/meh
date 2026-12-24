@@ -26,6 +26,7 @@ pub use tried::Tried;
 
 const EVERY: Duration = Duration::from_secs(60);
 const MEASURES_EVERY: Duration = Duration::from_secs(60 * 60);
+const MEASURES_AFTER: Duration = Duration::from_secs(8 * 60);
 const DELETES_AGAIN_EVERY: Duration = Duration::from_secs(60 * 60);
 const DROPS_EVERY: Duration = Duration::from_secs(60 * 60);
 
@@ -138,7 +139,8 @@ impl Janitor {
     async fn goes_round(mut self) {
         loop {
             for chore in self.chores {
-                if is_due(*chore, self.began.get(chore).copied(), Instant::now()) {
+                let is_wanted = *chore == Chore::MeasureFolders && self.desk.wants_measuring();
+                if is_wanted || is_due(*chore, self.began.get(chore).copied(), Instant::now()) {
                     self.began.insert(*chore, Instant::now());
                     log_error(chore.if_it_fails(), self.does(*chore).await);
                 }
@@ -190,7 +192,19 @@ fn is_due(chore: Chore, began: Option<Instant>, now: Instant) -> bool {
     began.is_none_or(|began| now.saturating_duration_since(began) >= chore.every())
 }
 
+fn is_time(from: &mut Option<Instant>, now: Instant) -> bool {
+    from.take_if(|from| *from <= now).is_some()
+}
+
 impl Desk {
+    pub(super) fn measures_soon(&self) {
+        *self.0.measures_from.lock().unwrap() = Some(Instant::now() + MEASURES_AFTER);
+    }
+
+    fn wants_measuring(&self) -> bool {
+        is_time(&mut self.0.measures_from.lock().unwrap(), Instant::now())
+    }
+
     pub async fn tidy(self) {
         let janitor = |chores| Janitor::new(self.clone(), chores, Instant::now());
         let (quick, slow) = (janitor(&Chore::QUICK), janitor(&Chore::SLOW));
@@ -211,5 +225,11 @@ mod tests {
         assert!(is_due_after(Chore::MeasureFolders, MEASURES_EVERY));
         assert!(!is_due_after(Chore::ArchiveFinished, EVERY / 2));
         assert!(is_due_after(Chore::ArchiveFinished, EVERY));
+        let mut from = None;
+        assert!(!is_time(&mut from, start));
+        from = Some(start + MEASURES_AFTER);
+        assert!(!is_time(&mut from, start));
+        assert!(is_time(&mut from, start + MEASURES_AFTER));
+        assert!(!is_time(&mut from, start + MEASURES_AFTER), "just once");
     }
 }

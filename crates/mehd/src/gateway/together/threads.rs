@@ -21,7 +21,7 @@ pub use changing::{
     rename_thread,
 };
 pub use clicked::does_whats_clicked;
-pub use deleting::delete_thread;
+pub use deleting::{delete_thread, delete_threads};
 pub use delivering::starts_what_waits;
 pub use expiring::expire_threads;
 pub use marking::{Unheard, hear, read, read_thread, see_in_panel};
@@ -72,6 +72,7 @@ pub fn routes() -> Routes {
         .on(archive_thread)
         .on(restore_thread)
         .on(delete_thread)
+        .on(delete_threads)
         .on(expire_threads)
         .live::<SearchThreads, _, _, _>(search_threads)
 }

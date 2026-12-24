@@ -3,6 +3,7 @@ pub mod acts;
 pub mod agent_sign_in;
 pub mod agents;
 pub mod answers;
+pub mod archived;
 mod asking;
 pub mod asks;
 pub mod attached;

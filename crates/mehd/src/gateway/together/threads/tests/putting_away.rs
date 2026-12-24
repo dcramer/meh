@@ -1,25 +1,33 @@
 use super::{super::follow_their_pull_requests, *};
 use crate::gateway::{
     Core,
+    components::devices::{get_load, list_archived},
     together::{
+        reports::has_measured,
         threads::{
-            archive_thread, expire_threads, mark_unread, restore_thread, searches, start_thread,
+            archive_thread, delete_threads, expire_threads, mark_unread, restore_thread, searches,
+            start_thread,
         },
         tidying::tidies,
     },
 };
 use meh_link::api::{
     News, PutAway,
-    threads::{ArchiveThread, ExpireThreads, MarkUnread, NotExpired, RestoreThread, SearchThreads},
+    ask::Measured,
+    devices::GetLoad,
+    threads::{
+        ArchiveThread, DeleteThreads, ExpireThreads, First, LeftAlone, ListArchived, MarkUnread,
+        PutAwayAs, RestoreThread, SearchThreads,
+    },
     work::{Key, Kind},
 };
-use meh_link::search::Results;
+use meh_link::{disk::Taken, load::Load, search::Results};
 use meh_proto::{
     event::{Checks, PrState, PrStatus, PullRequest},
     pr::{PrCard, PrId},
     thread::Summary,
 };
-use std::sync::LazyLock;
+use std::{collections::BTreeSet, sync::LazyLock};
 
 const PR: &str = "https://github.com/acme/api/pull/7";
 
@@ -140,6 +148,130 @@ async fn deleting_is_one_save_and_its_device_hears_it_once_its_back() {
     assert!(home.gateway.index().threads.is_empty());
     home.near.is_asked(deletes(home.start.id)).await;
     home.far.is_asked(deletes(child())).await;
+}
+
+#[tokio::test]
+async fn a_device_lists_many_sizes_but_its_load_only_the_biggest() {
+    let home = Home::new();
+    let sessions = |sessions_bytes| Taken {
+        sessions_bytes,
+        ..Taken::default()
+    };
+    let ids: Vec<_> = (1..=30).map(ThreadId::made_at).collect();
+    for thread in &ids {
+        home.says(&home.near, *thread, home.was_archived(None));
+    }
+    let sizes = (1..).map(|n| sessions(n * 1_000_000));
+    let measured = Measured {
+        load: Load::default(),
+        moments: vec![],
+        memory: Default::default(),
+        cpu: None,
+        taken: Some(ids.iter().copied().zip(sizes).collect()),
+        own: None,
+        cleaned: None,
+    };
+    let device = home.near.id;
+    let says = |core: &mut Core| has_measured(core, device, &measured);
+    home.gateway.with(says).unwrap();
+    let load = get_load(home.gateway.clone(), home.someone(), GetLoad { device });
+    let load = load.await.unwrap().threads;
+    assert_eq!(load.len(), 20);
+    assert!(load.iter().all(|its| ids[10..].contains(&its.thread)));
+    let asked = ListArchived {
+        device,
+        which: PutAwayAs::Archived,
+        first: First::Biggest,
+        words: String::new(),
+    };
+    let all = list_archived(home.gateway.clone(), home.someone(), asked);
+    let all = all.await.unwrap().threads;
+    assert_eq!((all.len(), all[29].bytes), (30, Some(1_000_000)));
+    assert_eq!(all[0].thread, ids[29]);
+}
+
+#[tokio::test]
+async fn several_go_in_one_save_but_only_as_they_were_seen() {
+    let home = Home::new();
+    home.lists();
+    let (top, other, gone) = (home.start.id, ThreadId::made_at(3), ThreadId::made_at(99));
+    let archived_below = |at_ms: u64| {
+        let mut its = home.below();
+        (its.archived, its.archived_at_ms) = (Some(Archived::WithParent), Some(at_ms));
+        its
+    };
+    home.says(&home.near, top, home.was_archived(None));
+    home.says(&home.near, child(), home.below());
+    home.says(&home.near, other, home.was_archived(Some(30)));
+    let asks = |at_ms: u64, below: &[(ThreadId, u64)]| DeleteThreads {
+        device: home.near.id,
+        archived_at_ms: [(top, at_ms), (other, 20), (gone, 20)].into(),
+        below: below.iter().copied().collect(),
+    };
+    let deletes = |asked| delete_threads(home.gateway.clone(), home.someone(), asked);
+    let elsewhere = DeleteThreads {
+        device: home.far.id,
+        ..asks(20, &[])
+    };
+    let why = deletes(elsewhere).await.unwrap().why;
+    assert_eq!(why.len(), 2, "both run on the near one: {why:?}");
+    let why = deletes(asks(20, &[])).await.unwrap().why;
+    assert_eq!(why.keys().collect::<Vec<_>>(), [&top]);
+    assert!(why[&top].contains("still open"), "{why:?}");
+    assert!(home.is_listed(top) && home.is_listed(child()));
+    assert!(!home.is_listed(other));
+
+    let is_refused = async |asked, says: &str| {
+        let why = deletes(asked).await.unwrap().why;
+        assert!(why[&top].contains(says), "{why:?}");
+        assert!(home.is_listed(top) && home.is_listed(child()));
+    };
+    home.says(&home.near, child(), archived_below(20));
+    is_refused(asks(20, &[]), "again").await;
+    is_refused(asks(19, &[(child(), 20)]), "again").await;
+    home.says(&home.near, child(), archived_below(40));
+    is_refused(asks(20, &[(child(), 20)]), "again").await;
+    let mut both = asks(20, &[(child(), 20)]);
+    both.archived_at_ms.insert(child(), 20);
+    is_refused(both, "again").await;
+
+    home.is_off();
+    home.restores(top).await.unwrap();
+    is_refused(asks(20, &[(child(), 40)]), "still waits").await;
+    at_once(home.archives()).unwrap();
+    let now = home.gateway.index();
+    let at_ms = |id| now.threads[&id].summary.archived_at_ms.unwrap();
+    let asked = asks(at_ms(top), &[(child(), at_ms(child()))]);
+    let all_go = || at_once(deletes(asked.clone())).map(drop);
+    assert!(home.bench.refused_at_each_write(all_go) > 4);
+    assert!(home.gateway.index().threads.is_empty());
+    let left = home.bench.still_to_delete(home.near.id);
+    let left: BTreeSet<_> = left.into_iter().collect();
+    assert_eq!(left, [top, child(), other].into());
+}
+
+#[tokio::test]
+async fn a_thread_stays_if_a_picked_one_below_it_runs_elsewhere() {
+    let home = Home::new();
+    home.lists();
+    let top = home.start.id;
+    let mut below = home.below();
+    (below.archived, below.archived_at_ms) = (Some(Archived::WithParent), Some(20));
+    home.says(&home.near, top, home.was_archived(None));
+    home.says(&home.far, child(), below);
+    let asks = |picked: &[ThreadId]| DeleteThreads {
+        device: home.near.id,
+        archived_at_ms: picked.iter().map(|id| (*id, 20)).collect(),
+        below: [(child(), 20)].into(),
+    };
+    let deletes = |asked| delete_threads(home.gateway.clone(), home.someone(), asked);
+    let why = deletes(asks(&[top, child()])).await.unwrap().why;
+    assert_eq!(why.len(), 2, "{why:?}");
+    assert!(why.values().all(|it| it.contains("another device")));
+    assert!(home.is_listed(top) && home.is_listed(child()));
+    let why = deletes(asks(&[top])).await.unwrap().why;
+    assert!(why.is_empty(), "{why:?}");
+    assert!(!home.is_listed(top) && !home.is_listed(child()));
 }
 
 #[tokio::test]
@@ -587,9 +719,12 @@ impl Home {
     fn expires(
         &self,
         archived_at_ms: u64,
-    ) -> impl Future<Output = Result<NotExpired>> + Send + use<> {
+    ) -> impl Future<Output = Result<LeftAlone>> + Send + use<> {
         let archived_at_ms = [(self.start.id, archived_at_ms)].into();
-        let asked = ExpireThreads { archived_at_ms };
+        let asked = ExpireThreads {
+            device: self.near.id,
+            archived_at_ms,
+        };
         expire_threads(self.gateway.clone(), self.someone(), asked)
     }
 
@@ -630,13 +765,47 @@ async fn a_thread_expires_as_it_was_seen_unless_something_waits_for_it() {
 
     let gone = ThreadId::made_at(99);
     let archived_at_ms = (0..=200).map(|n| (ThreadId::made_at(n), n)).collect();
-    let asked = ExpireThreads { archived_at_ms };
+    let asked = ExpireThreads {
+        device: home.near.id,
+        archived_at_ms,
+    };
     let too_many = expire_threads(home.gateway.clone(), home.someone(), asked);
     assert!(too_many.await.is_err());
     let archived_at_ms = [(gone, 1)].into();
-    let asked = ExpireThreads { archived_at_ms };
+    let asked = ExpireThreads {
+        device: home.near.id,
+        archived_at_ms,
+    };
     let why = expire_threads(home.gateway.clone(), home.someone(), asked);
     assert_eq!(why.await.unwrap().why.len(), 1);
+}
+
+#[tokio::test]
+async fn a_thread_shows_as_expired_as_soon_as_its_device_says_it_is() {
+    let mut home = Home::new();
+    home.lists();
+    let thread = home.start.id;
+    home.says(&home.near, thread, home.was_archived(None));
+    let expires = tokio::spawn(home.expires(20));
+    let asks = is_told(ThreadCommand::Expire { archived_at_ms: 20 });
+    let order = home.near.is_asked(asks).await;
+    let expired_at_ms = Some(30);
+    let answer = PutAway {
+        expired_at_ms,
+        ..PutAway::default()
+    };
+    home.near.answers(&home.gateway, order, &answer);
+    let left = soon(expires).await.unwrap().unwrap();
+    assert_eq!(left, LeftAlone::default());
+    assert_eq!(home.listed().summary.expired_at_ms, expired_at_ms);
+
+    let asked = ExpireThreads {
+        device: home.far.id,
+        archived_at_ms: [(thread, 20)].into(),
+    };
+    let elsewhere = expire_threads(home.gateway.clone(), home.someone(), asked);
+    let why = elsewhere.await.unwrap().why;
+    assert!(why[&thread].contains("another device"), "{why:?}");
 }
 
 #[tokio::test]

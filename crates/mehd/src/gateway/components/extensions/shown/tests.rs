@@ -284,12 +284,12 @@ async fn busy() -> Index {
         };
         index.state.profiles.insert(*id, its);
     }
-    let mut threads = index.threads.values_mut();
+    let threads = index.threads.values_mut();
+    let mut threads = threads.filter(|its| its.summary.archived.is_none());
     for (id, _) in &profiles {
         let its = threads.next().expect("a thread for each profile");
         its.summary.profile = *id;
         its.status.is_running = true;
-        its.summary.archived = None;
     }
     for its in index.workers.values_mut() {
         its.extensions.own_commands.insert("gh".to_owned());

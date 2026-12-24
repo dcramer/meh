@@ -1,6 +1,7 @@
 pub mod agent_words;
 pub mod answer;
 pub mod api;
+pub mod archived;
 pub mod build;
 pub mod client;
 pub mod coming_back;

@@ -27,6 +27,9 @@ impl Desk {
                 left.truncate(MOST_AT_ONCE);
             }
             let gone = gone.unwrap_or_default();
+            if !gone.is_empty() {
+                self.measures_soon();
+            }
             for its in left {
                 match gone.contains(&its) {
                     true => tried.went_well(&its),

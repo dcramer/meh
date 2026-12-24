@@ -1,4 +1,4 @@
-use super::measured::load_of;
+use super::{archived::list_archived, measured::load_of};
 use crate::{
     gateway::{
         Gateway, Result,
@@ -30,6 +30,7 @@ pub const REPORTS_WITHIN: Duration = Duration::from_secs(10);
 pub fn routes() -> Routes {
     Routes::default()
         .on(get_load)
+        .on(list_archived)
         .relay::<GetReport, _>()
         .relay::<GetCloneFolders, _>()
         .relay::<UseCloneFolder, _>()

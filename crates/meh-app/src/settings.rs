@@ -63,6 +63,7 @@ pub struct Fields {
     pub in_view: InputsInView,
     pub asks_load: Option<Task<()>>,
     pub meter: Option<(DeviceId, Short)>,
+    pub manages: Option<devices::Manages>,
     pub check: Option<devices::Check>,
     pub turned: BTreeSet<String>,
     refused_sizes: BTreeMap<&'static str, (String, String)>,
@@ -133,6 +134,7 @@ impl Shell {
                 self.fields.models = profiles::Unfolded::default();
             }
             At::Device(id) if !self.is_a_client(id, cx) => self.follow_load(id, cx),
+            At::ThreadsOn(id) => self.arrive_at_threads_on(id, cx),
             At::Settings(Page::Connectors) | At::FoundConnectors | At::AddConnector(_) => {
                 match self.at {
                     At::AddConnector(project) => self.fields.connectors.adds_only_for(project),
@@ -256,6 +258,9 @@ impl Shell {
         });
         if let At::ConnectorTools(id) = at {
             return self.render_tools_of(id, tabs, window, cx);
+        }
+        if let At::ThreadsOn(id) = at {
+            return self.render_threads_on(id, tabs, window, cx);
         }
         let mut content: Vec<_> = tabs.into_iter().collect();
         content.extend(match at {
