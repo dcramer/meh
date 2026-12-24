@@ -1,3 +1,4 @@
+mod codex;
 mod signing_in;
 
 use crate::{
@@ -20,9 +21,10 @@ use meh_link::{
 use meh_proto::{
     content::Block,
     event::{EventKind, ModelChoice, TurnEnd},
-    extension::Provider,
+    extension::{Api, Provider},
     id::{KeyId, ProfileId, ThreadId},
     profile::{Account, Harness},
+    quota::Reading,
 };
 use mehd::{
     adapter::{Asks, Known, Reply, Work},
@@ -42,9 +44,9 @@ use mehd::{
     home::Home,
     internet::Internet,
     runner::{
-        AdapterSpec, CallContext, CloseOutcome, CloseWhen, DurableOutput, GivenBack, HostCall,
-        InterruptOutcome, ProviderSpec, Runtime, Session, SessionOutput, SignInSpec, StartResult,
-        StartSession, client::Runners, everywhere::ItsRoom,
+        AdapterSpec, CallContext, CloseOutcome, CloseWhen, DurableOutput, EphemeralOutput,
+        GivenBack, HostCall, InterruptOutcome, ProviderSpec, Runtime, Session, SessionOutput,
+        SignInSpec, StartResult, StartSession, client::Runners, everywhere::ItsRoom,
     },
 };
 use serde_json::{Value, json};
@@ -69,6 +71,8 @@ const NOT_ITS_OWN: &str = "ABOVE THE REPOSITORY";
 struct Agent {
     adapter: PathBuf,
     program: PathBuf,
+    api: Api,
+    always_has_tools: bool,
 }
 
 struct Gate(watch::Sender<bool>);
@@ -118,9 +122,16 @@ struct Service {
 }
 
 impl Service {
-    async fn answers(&self, headers: HeaderMap, asked: Value) -> Response {
+    async fn answers(&self, api: Api, headers: HeaderMap, asked: Value) -> Response {
         let key = headers["authorization"].to_str().unwrap().to_owned();
-        let said = answer(&asked);
+        let asked = match api {
+            Api::Responses => as_a_chat(&asked),
+            _ => asked,
+        };
+        let said = match api {
+            Api::Responses => responds(&answer(&asked)),
+            _ => chats(&asked, &answer(&asked)),
+        };
         self.heard.lock().unwrap().push((key, asked));
         let refuses = *self.refuses.lock().unwrap();
         if let Some(why) = refuses {
@@ -156,7 +167,45 @@ fn words(message: &Value) -> String {
     }
 }
 
-fn answer(asked: &Value) -> String {
+enum Answer {
+    Calls {
+        id: String,
+        tool: String,
+        given: String,
+    },
+    Says(String),
+}
+
+fn as_a_chat(asked: &Value) -> Value {
+    let is_from_people = |text: &str| !text.starts_with('<') && !text.starts_with("# AGENTS.md");
+    let input = asked["input"].as_array().unwrap().iter();
+    let messages = input.filter_map(|item| match item["type"].as_str() {
+        Some("function_call_output") => Some(json!({"role": "tool", "content": item["output"]})),
+        Some("message") => {
+            let text = words(item);
+            let is_meant = item["role"] != "user" || is_from_people(&text);
+            is_meant.then(|| json!({"role": item["role"], "content": text}))
+        }
+        _ => None,
+    });
+    let tools = asked["tools"].as_array().into_iter().flatten();
+    let tools = tools.flat_map(|tool| {
+        let name = |its: &Value| its["name"].as_str().unwrap_or_default().to_owned();
+        let within = tool["tools"].as_array().into_iter().flatten();
+        let within: Vec<_> = within
+            .map(|its| format!("{}__{}", name(tool), name(its)))
+            .collect();
+        match within.is_empty() {
+            true => vec![name(tool)],
+            false => within,
+        }
+    });
+    let tools = tools.map(|name| json!({"function": {"name": name}}));
+    json!({"model": asked["model"], "messages": messages.collect::<Vec<_>>(),
+        "tools": tools.collect::<Vec<_>>(), "as_sent": asked})
+}
+
+fn answer(asked: &Value) -> Answer {
     let messages = asked["messages"].as_array().unwrap();
     let people = messages.iter().filter(|it| it["role"] == "user");
     let last = people.clone().next_back().map(words).unwrap_or_default();
@@ -164,19 +213,49 @@ fn answer(asked: &Value) -> String {
     let tools = asked["tools"].as_array().into_iter().flatten();
     let mut tools = tools.filter_map(|tool| tool["function"]["name"].as_str());
     let tells = tools.find(|name| name.ends_with("user_notify"));
-    let (delta, end) = match tells {
-        Some(name) if last.starts_with("tell them") && !is_answered => {
-            let arguments = json!({"message": last}).to_string();
-            let call = json!({"name": name, "arguments": arguments});
-            let id = format!("call_{}", people.count());
+    match tells {
+        Some(tool) if last.starts_with("tell them") && !is_answered => Answer::Calls {
+            id: format!("call_{}", people.count()),
+            tool: tool.to_owned(),
+            given: json!({"message": last}).to_string(),
+        },
+        _ => Answer::Says(format!("heard {}", people.count())),
+    }
+}
+
+fn responds(answer: &Answer) -> String {
+    let said = match answer {
+        Answer::Calls { id, tool, given } => {
+            let (server, name) = tool.rsplit_once("__").unwrap();
+            json!({"type": "function_call", "id": "f", "call_id": id, "namespace": server,
+                "name": name, "arguments": given})
+        }
+        Answer::Says(text) => json!({"type": "message", "role": "assistant", "id": "m",
+            "content": [{"type": "output_text", "text": text}]}),
+    };
+    let usage = json!({"input_tokens": 9, "input_tokens_details": {"cached_tokens": 0},
+        "output_tokens": 2, "output_tokens_details": {"reasoning_tokens": 0}, "total_tokens": 11});
+    let events = [
+        json!({"type": "response.created", "response": {"id": "r"}}),
+        json!({"type": "response.output_item.done", "output_index": 0, "item": said}),
+        json!({"type": "response.completed", "response": {"id": "r", "usage": usage}}),
+    ];
+    let line = |event: &Value| {
+        let kind = event["type"].as_str().unwrap();
+        format!("event: {kind}\ndata: {event}\n\n")
+    };
+    events.iter().map(line).collect()
+}
+
+fn chats(asked: &Value, answer: &Answer) -> String {
+    let (delta, end) = match answer {
+        Answer::Calls { id, tool, given } => {
+            let call = json!({"name": tool, "arguments": given});
             let call = json!({"index": 0, "id": id, "type": "function", "function": call});
             let delta = json!({"role": "assistant", "tool_calls": [call]});
             (delta, "tool_calls")
         }
-        _ => {
-            let text = format!("heard {}", people.count());
-            (json!({"role": "assistant", "content": text}), "stop")
-        }
+        Answer::Says(text) => (json!({"role": "assistant", "content": text}), "stop"),
     };
     let usage = json!({"prompt_tokens": 9, "completion_tokens": 2, "total_tokens": 11});
     let chunk = |delta: Value, end: Value| {
@@ -190,8 +269,13 @@ fn answer(asked: &Value) -> String {
 }
 
 async fn serves(folder: &meh_testing::Folder, service: Arc<Service>) -> (PathBuf, SocketAddr) {
-    let answers = move |headers: HeaderMap, Json(asked): Json<Value>| async move {
-        service.answers(headers, asked).await
+    let answers = |api: Api| {
+        let service = service.clone();
+        post(
+            move |headers: HeaderMap, Json(asked): Json<Value>| async move {
+                service.answers(api, headers, asked).await
+            },
+        )
     };
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let its = folder.join("provider");
@@ -212,12 +296,16 @@ async fn serves(folder: &meh_testing::Folder, service: Arc<Service>) -> (PathBuf
     ];
     let mehd = folder.write("mehd", mehd.join("\n"));
     std::fs::set_permissions(&mehd, Permissions::from_mode(0o700)).unwrap();
-    let router = Router::new().route("/v1/chat/completions", post(answers));
+    let router = Router::new()
+        .route("/v1/chat/completions", answers(Api::ChatCompletions))
+        .route("/v1/responses", answers(Api::Responses));
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     (mehd, at)
 }
 
-struct Owner;
+struct Owner {
+    api: Api,
+}
 
 impl Keeper for Owner {
     fn branch(&self, _: ThreadId) -> Option<String> {
@@ -236,7 +324,7 @@ impl Keeper for Owner {
 impl Landlord for Owner {
     fn lodger(&self, thread: ThreadId) -> Result<Lodger, String> {
         let its = json!({
-            "apis": {"chat_completions": {"url": AT}},
+            "apis": {(named(self.api)): {"url": AT}},
             "models": {"url": format!("{AT}/models")},
             "check": {"url": format!("{AT}/key")},
         });
@@ -254,6 +342,11 @@ impl Landlord for Owner {
     }
 }
 
+fn named(api: Api) -> String {
+    let its = serde_json::to_value(api).unwrap();
+    its.as_str().unwrap().to_owned()
+}
+
 fn small_agent() -> Harness {
     Harness::added("small-agent").unwrap()
 }
@@ -269,7 +362,7 @@ fn in_a_sandbox(folder: &Path, agent: &Agent, internet: SocketAddr) -> Arc<InRoo
             .into(),
         wall: of_this_system(person.clone()),
         person,
-        landlord: Arc::new(Owner),
+        landlord: Arc::new(Owner { api: agent.api }),
         internet: leads_to(internet),
     };
     let thread = ThreadId::made_at(1);
@@ -292,6 +385,7 @@ struct Place<'a> {
     meh: Arc<Meh>,
     runners: Arc<Runners>,
     room: Option<Arc<InRoom>>,
+    account: Option<Account>,
 }
 
 impl Drop for Place<'_> {
@@ -334,20 +428,38 @@ impl<'a> Place<'a> {
             meh,
             runners,
             room,
+            account: None,
         }
     }
 
-    fn provider() -> ProviderSpec {
-        let model = json!({"id": MODEL, "name": "One", "apis": ["chat_completions"]});
+    fn provider(&self) -> ProviderSpec {
+        let api = named(self.agent.api);
+        let model = json!({"id": MODEL, "name": "One", "apis": [api]});
         let spec = json!({
             "id": "acme", "name": "Acme", "key": REAL, "offers": [model],
-            "apis": {"chat_completions": AT},
+            "apis": {(api): AT},
         });
         serde_json::from_value(spec).unwrap()
     }
 
+    fn sign_in(&self) -> SignInSpec {
+        let kept_in = self.folder.join("signed-in");
+        match &self.account {
+            Some(who) => SignInSpec {
+                who: Some(who.clone()),
+                kept_in: Some(kept_in),
+                ..SignInSpec::default()
+            },
+            None => SignInSpec {
+                provider: Some(self.provider()),
+                ..SignInSpec::default()
+            },
+        }
+    }
+
     fn adapter(&self) -> AdapterSpec {
         let spec = json!({
+            "protocol": if self.account.is_some() { 2 } else { 1 },
             "name": "The agent",
             "command": real_node(),
             "args": [self.agent.adapter],
@@ -357,12 +469,27 @@ impl<'a> Place<'a> {
     }
 
     async fn starts(&self, resume: Option<&str>) -> Talks {
+        match self.tries_to_start(resume).await {
+            StartResult::Started(its) => Talks {
+                session: its.session,
+                id: its.id,
+                outputs: its.outputs,
+                said: vec![],
+                left: vec![],
+                between_steps: None,
+            },
+            StartResult::Failed(why) => panic!("{why}"),
+            _ => panic!("it should start"),
+        }
+    }
+
+    async fn tries_to_start(&self, resume: Option<&str>) -> StartResult {
         let spec = json!({
             "thread": self.thread,
             "harness": small_agent(),
             "program": {"path": self.agent.program, "version": null},
             "adapter": self.adapter(),
-            "sign_in": {"provider": Self::provider()},
+            "sign_in": self.sign_in(),
             "folder": self.folder.join("work"),
             "resume": resume,
             "choice": {"model": MODEL},
@@ -375,17 +502,7 @@ impl<'a> Place<'a> {
             spec = room.clone().fits(spec).await.unwrap();
             assert!(!format!("{:?}", spec.sign_in).contains(REAL));
         }
-        match self.runners.start_session(spec, None).await.unwrap() {
-            StartResult::Started(its) => Talks {
-                session: its.session,
-                id: its.id,
-                outputs: its.outputs,
-                said: vec![],
-                between_steps: None,
-            },
-            StartResult::Failed(why) => panic!("{why}"),
-            _ => panic!("it should start"),
-        }
+        self.runners.start_session(spec, None).await.unwrap()
     }
 
     async fn probes(&self) -> Probing {
@@ -402,10 +519,7 @@ impl<'a> Place<'a> {
         let path = std::env::var("PATH").unwrap();
         let environment = BTreeMap::from([("PATH".to_owned(), path)]);
         let adapter = self.adapter();
-        let sign_in = SignInSpec {
-            provider: Some(Self::provider()),
-            ..SignInSpec::default()
-        };
+        let sign_in = self.sign_in();
         let probing = Probing::begin(&adapter, Some(&sign_in), program, internet, &environment);
         probing.await.unwrap()
     }
@@ -445,6 +559,7 @@ struct Talks {
     id: String,
     outputs: mpsc::UnboundedReceiver<SessionOutput>,
     said: Vec<DurableOutput>,
+    left: Vec<Reading>,
     between_steps: Option<(&'static str, &'static str)>,
 }
 
@@ -482,12 +597,16 @@ impl Talks {
                 }
                 self.session.may_go_on();
             }
-            if let SessionOutput::Durable(numbered) = output {
-                let was_it = is_it(&numbered.output);
-                self.said.push(numbered.output);
-                if was_it {
-                    return;
+            match output {
+                SessionOutput::Durable(numbered) => {
+                    let was_it = is_it(&numbered.output);
+                    self.said.push(numbered.output);
+                    if was_it {
+                        return;
+                    }
                 }
+                SessionOutput::Ephemeral(EphemeralOutput::Quota(left)) => self.left = left,
+                SessionOutput::Ephemeral(_) => {}
             }
         }
     }
@@ -504,7 +623,7 @@ impl Talks {
     }
 
     fn times_heard(&self, message: &str) -> usize {
-        let is_it = |it: &&DurableOutput| matches!(it, DurableOutput::Heard { handover, is_saved: true } if handover == message);
+        let is_it = |it: &&DurableOutput| matches!(it, DurableOutput::Heard { handover, .. } if handover == message);
         self.said.iter().filter(is_it).count()
     }
 
@@ -705,7 +824,8 @@ impl Agent {
         let said = probe.answer_once("name this", choice).await.unwrap();
         assert_eq!(said, "heard 1");
         let (_, asked) = place.service.heard.lock().unwrap().last().cloned().unwrap();
-        assert!(asked["tools"].as_array().is_none_or(Vec::is_empty));
+        let has_none = asked["tools"].as_array().is_none_or(Vec::is_empty);
+        assert!(has_none || self.always_has_tools);
 
         let gone = "00000000-0000-4000-8000-000000000000";
         assert!(probe.files(gone).await.unwrap().records.is_empty());
@@ -762,7 +882,13 @@ enum Stage {
 async fn a_small_agent_does_all_that_meh_asks_of_one() {
     let adapter = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/all/adapted/agent.mjs");
     let program = adapter.clone();
-    Agent { adapter, program }.passes().await;
+    let agent = Agent {
+        adapter,
+        program,
+        api: Api::ChatCompletions,
+        always_has_tools: false,
+    };
+    agent.passes().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -775,5 +901,11 @@ async fn pi_does_all_that_meh_asks_of_an_agent() {
     let adapter = shipped.join("adapter.mjs");
     let fetched = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../agents/commands/pi");
     let program = fetched.canonicalize().unwrap();
-    Agent { adapter, program }.passes().await;
+    let agent = Agent {
+        adapter,
+        program,
+        api: Api::ChatCompletions,
+        always_has_tools: false,
+    };
+    agent.passes().await;
 }

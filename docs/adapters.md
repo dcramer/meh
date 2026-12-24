@@ -72,7 +72,8 @@ and `word` are valid only for the lifetime of this adapter process.
 When `pays` is `{"signed_in": ...}`, the account's credentials live in `keeps_in`—unless `pays.signed_in.folder` is set, in which
 case they live in that folder instead (this is how a sandbox receives a separate sign-in). meh does not set the manifest's
 `home_env` variable for the adapter process itself; pass that folder to the agent's own program (through `home_env` or flags) so no
-other login on the device can be picked up.
+other login on the device can be picked up. If the program would keep its conversations there too, link its sign-in file into
+`keeps_in` and pass `keeps_in` instead: meh only finds conversations there.
 
 ### A local device account
 
@@ -287,7 +288,7 @@ the adapter must still handle `open` and answer those requests.
 
 #### models
 
-Returns up to 5,000 models available to pick with this account or key.
+Returns up to 5,000 models available to pick with this account or key. Only `id` and `name` are required.
 
 ```json
 {"method": "models", "params": {}}
@@ -298,8 +299,8 @@ Returns up to 5,000 models available to pick with this account or key.
 
 #### ask
 
-Runs a single prompt with no tools and without saving a conversation. meh uses `ask` for short tasks such as generating a thread's
-title.
+Runs a single prompt without saving a conversation, and with no tools, or none that can change anything. meh uses `ask` for short
+tasks such as generating a thread's title.
 
 ```json
 {"method": "ask", "params": {"text": "A title for: why is the cart empty?", "choice": {"model": "acme-1"}}}
@@ -552,10 +553,11 @@ Any other error code means the request was refused and the agent definitely did 
 
 ## Testing an adapter
 
-`crates/mehd/tests/all/adapted.rs` runs both the minimal test agent and Pi through the same integration suite against a mock model
+`crates/mehd/tests/all/adapted.rs` runs the minimal test agent, Pi and Codex through the same integration suite against a mock model
 service: a full turn, resuming a session, steering, stopping, refusals, sandboxing, and killing the process at every stage without
 losing a message. Register a new adapter and its binary there to run the same suite against it.
-`crates/mehd/tests/all/adapted/signing_in.rs` covers sign-in, local device accounts, and limits.
+`crates/mehd/tests/all/adapted/signing_in.rs` covers sign-in, local device accounts, and limits, and `codex.rs` beside it runs the
+real Codex on a pretend plan until it is used up.
 
 ```sh
 mise test adapted

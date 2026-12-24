@@ -204,9 +204,12 @@ pub enum Account {
 pub struct Model {
     pub id: String,
     pub name: String,
+    #[serde(default)]
     pub description: String,
+    #[serde(default)]
     pub efforts: Vec<String>,
     pub default_effort: Option<String>,
+    #[serde(default)]
     pub is_default: bool,
     #[serde(default)]
     pub is_older: bool,

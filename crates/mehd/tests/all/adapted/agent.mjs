@@ -178,7 +178,7 @@ const FOR = {
     open: (given) => void (at = given),
     who: () => ({ who: whoIs() }),
     limits: () => LIMITS,
-    models: () => ({ models: (at.provider?.models ?? [PLANS]).map(({ id, name, efforts }) => ({ id, name, description: '', efforts, default_effort: null, is_default: false })) }),
+    models: () => ({ models: (at.provider?.models ?? [PLANS]).map(({ id, name, efforts }) => ({ id, name, efforts })) }),
     skills: ({ skills }) => ({ skills: skills.map((path) => ({ name: basename(path) })) }),
     ask: async ({ text, choice }) => ({ text: (await asks([{ role: 'user', content: text }], [], choice)).content }),
     what_it_heard: ({ session, messages }) => {
