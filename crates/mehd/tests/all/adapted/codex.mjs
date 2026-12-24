@@ -92,7 +92,7 @@ const signsInFrom = ({ pays, keeps_in }) => {
 const startCodex = async (at, { folder, settings = [], hears = () => {}, ends = () => {} }) => {
   mkdirSync(at.keeps_in, { recursive: true });
   signsInFrom(at);
-  const all = ['features.plugins=false', 'cli_auth_credentials_store="file"', ...paysWith(at), ...settings].flatMap((setting) => ['-c', setting]);
+  const all = ['features.plugins=false', 'features.shell_snapshot=false', 'cli_auth_credentials_store="file"', ...paysWith(at), ...settings].flatMap((setting) => ['-c', setting]);
   const { OPENAI_API_KEY, CODEX_API_KEY, ...env } = process.env;
   const codex = spawn(at.program, ['app-server', ...all], {
     cwd: folder,
