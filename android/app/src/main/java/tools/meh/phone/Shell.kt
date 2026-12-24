@@ -93,11 +93,18 @@ fun Shell(gateway: Gateway) {
         if (profile != null) AddProfileSheet(gateway, profile, signIn.str("device").ifEmpty { null },
             dismiss = { gateway.signIn = null }, habitat = signIn.str("habitat").ifEmpty { null })
     }
+    if (gateway.shot == "limits") LaunchedEffect(trail.thread) {
+        gateway.showsUsage = trail.thread?.let(gateway::info)?.str("profile")
+    }
+    gateway.showsUsage?.let { profile ->
+        UsageSheet(gateway, profile, { trail.go(Place.Settings("profile:$it")) }) { gateway.showsUsage = null }
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val phone = maxWidth < 600.dp
         val talkSize = if (phone) TalkSize.onItsOwn else TalkSize.besideOthers
         val three = maxWidth >= 1080.dp
-        val covered = phone && (trail.atThreads || trail.panel != null) || !phone && trail.expanded
+        val covered = phone && (trail.atThreads || trail.panel != null) || !phone && trail.expanded ||
+            gateway.showsUsage != null
         DisposableEffect(covered, trail.thread) {
             gateway.notifications.visible = trail.thread.takeUnless { covered }
             onDispose { gateway.notifications.visible = null }
@@ -119,6 +126,7 @@ fun Shell(gateway: Gateway) {
     val ready = when (gateway.shot) {
         "new" -> gateway.start != null || gateway.state.rows("projects").isEmpty()
         "usage" -> gateway.usage?.bool("is_known") == true
+        "limits" -> gateway.usage?.bool("is_known") == true && gateway.showsUsage != null
         "live" -> gateway.liveReady
         "panel" -> gateway.panelReady
         "lock", "locked" -> false

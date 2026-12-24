@@ -1,4 +1,4 @@
-use crate::{profiles, sign_ins, todos};
+use crate::{profiles, sign_ins, todos, usage};
 use meh_client::{
     board::Board,
     devices::{self, Shows},
@@ -13,11 +13,12 @@ use meh_client::{
     underway::{self, Mark, Row},
 };
 use meh_link::{
-    api::{Index, Scope},
+    api::{Index, Scope, profiles::Room},
     shared::Whose,
 };
 use meh_proto::{id::DeviceId, thread::State};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 const WHAT_MANAGES: [&str; 4] = ["act", "button", "sign_in", "sign_in_button"];
 const IF_IT_MANAGES: [&str; 2] = ["can_sign_in", "can_sign_in_again"];
@@ -211,6 +212,7 @@ pub fn build(
         })
         .collect();
     let asks_to_archive = questions::before_archiving_each(index);
+    let can_open: BTreeSet<_> = index.state.once_for_each_key().map(|(id, _)| *id).collect();
     let threads: serde_json::Map<String, Value> = index
         .threads
         .iter()
@@ -218,6 +220,16 @@ pub fn build(
             let summary = &listed.summary;
             let profile = index.state.profiles.get(&summary.profile);
             let device = index.device(listed.worker);
+            let its = index.profile(summary.profile, now);
+            let room = its.room_with(&summary.choice.model);
+            let room = match room.has_reset(now) {
+                true => &Room::Unknown,
+                false => room,
+            };
+            let listed_as = profiles::listed_as(&index.state, summary.profile);
+            let opens = profile.filter(|_| can_open.contains(&listed_as));
+            let of_profile = profile.map(|it| usage::beside_its_name(&it.name, room, now));
+            let low = opens.and_then(|it| usage::above_the_message_box(&it.name, room, now));
             (
                 id.to_string(),
                 json!({
@@ -232,9 +244,11 @@ pub fn build(
                     "is_there": device.is_there(),
                     "online": device.is_online(),
                     "agent": profile.map(|it| it.harness.short_name()),
-                    "profile": profiles::listed_as(&index.state, summary.profile),
+                    "profile": listed_as,
                     "profile_name": profile.map(|it| it.name.clone()),
                     "profile_icon": profile.map(|it| meh_client::harness::agent_icon(it.harness)),
+                    "profile_says": of_profile,
+                    "usage_says": low,
                     "model": summary.choice.model,
                     "model_name": crate::models::says(index, summary.profile, &summary.choice),
                     "pinned": summary.pinned,
@@ -313,7 +327,7 @@ pub fn build(
 mod tests {
     use super::*;
     use meh_client::board::Stores;
-    use meh_link::api::{Listed, WorkerInfo};
+    use meh_link::api::{Listed, States, WorkerInfo, profiles::ProfileState};
     use meh_proto::{
         event::PrStatus,
         id::{ProjectId, ThreadId},
@@ -431,6 +445,33 @@ mod tests {
         let child_info = &view["threads"][child.to_string()];
         assert_eq!(child_info["profile"], json!(profile_id));
         assert_eq!(child_info["profile_name"], "Work Claude");
+        assert_eq!(child_info["profile_says"], "Work Claude");
+        assert_eq!(child_info["usage_says"], Value::Null);
+
+        let mut says = |resets_at_ms: u64| {
+            let room = Room::Left {
+                percent: 9.0,
+                window: "5-hour".into(),
+                as_of_ms: now_ms(),
+                resets_at_ms: Some(resets_at_ms),
+            };
+            let its = ProfileState {
+                room,
+                ..ProfileState::default()
+            };
+            let said_by_the_gateway = States {
+                profiles: [(profile_id, its)].into(),
+                ..States::default()
+            };
+            index.states = Some(said_by_the_gateway);
+            let (own, showing) = (DeviceId::made_at(9), sidebar::Showing::default());
+            let view = build(&board(&index), own, &showing, None, None, true);
+            let its = &view["threads"][child.to_string()];
+            ["profile_says", "usage_says"].map(|what| its[what].clone())
+        };
+        let low = [json!("Work Claude, 9% left"), json!("9% of 5-hour left")];
+        assert_eq!(says(now_ms() + 3_600_000), low);
+        assert_eq!(says(now_ms() - 1), [json!("Work Claude"), Value::Null]);
         assert_eq!(child_info["profile_icon"], "agent-claude");
         assert_eq!(child_info["model_name"], "Opus");
     }

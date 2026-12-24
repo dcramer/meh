@@ -248,7 +248,7 @@ private fun Card(choosing: Choosing, card: ChoiceCard, height: Dp, behind: Int) 
                 for (choice in card.rows) ChoiceRow(choice, look.raise3) { choosing.pick(choice) }
                 card.all?.let { all ->
                     Line()
-                    ChoiceLine(json("icon" to "search"), all.str("name"), all.str("count"), choosing::showAll)
+                    ChoiceLine(json("icon" to "search"), all.str("name"), all.str("count"), action = choosing::showAll)
                 }
                 if (card.hasLine) Line()
                 for (list in card.lists) {

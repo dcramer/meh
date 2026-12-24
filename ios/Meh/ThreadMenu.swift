@@ -4,11 +4,10 @@ struct ThreadMenu: View {
     let thread: String
     var hasOnlyPull = false
     @Environment(Gateway.self) private var gateway
-    @Environment(\.openProfile) private var openProfile
 
     var body: some View {
         if let info = gateway.threads[thread] {
-            let canOpen = openProfile != nil && gateway.profiles.contains { $0.id == info.profile }
+            let canOpen = gateway.profiles.contains { $0.id == info.profile }
             ThreadChoices(
                 thread: thread,
                 shows: ThreadChoices.Shown(
@@ -32,7 +31,7 @@ private struct ThreadChoices: View, Equatable {
         let pinned: Bool
         let marks: Marks?
         let profile: String
-        let profileName: String?
+        let profileSays: String?
         let profileIcon: String?
         let canOpenProfile: Bool
         let model: Model?
@@ -48,7 +47,7 @@ private struct ThreadChoices: View, Equatable {
             pinned = info.pinned
             marks = info.marks
             profile = info.profile
-            profileName = info.profileName
+            profileSays = info.profileSays
             profileIcon = info.profileIcon
             self.canOpenProfile = canOpenProfile
             self.model = model.map { Model(name: $0.name, says: $0.says) }
@@ -63,7 +62,6 @@ private struct ThreadChoices: View, Equatable {
     @Environment(Gateway.self) private var gateway
     @Environment(Acts.self) private var acts
     @Environment(Choosing.self) private var choosing
-    @Environment(\.openProfile) private var openProfile
 
     nonisolated static func == (one: Self, other: Self) -> Bool {
         one.thread == other.thread && one.shows == other.shows
@@ -90,15 +88,15 @@ private struct ThreadChoices: View, Equatable {
         }
         Button("Rename") { acts.askToRename(thread) }
             .named("Rename")
-        if shows.profileName != nil || shows.model != nil || !shows.modelName.isEmpty {
+        if shows.profileSays != nil || shows.model != nil || !shows.modelName.isEmpty {
             Divider()
         }
-        if let name = shows.profileName {
+        if let says = shows.profileSays {
             Button {
-                openProfile?(shows.profile)
+                gateway.showsUsage = shows.profile
             } label: {
                 Text("Profile")
-                Text(name)
+                Text(says)
                 if let icon = shows.profileIcon { Drawings.shared.image(icon) }
             }
             .disabled(!shows.canOpenProfile)

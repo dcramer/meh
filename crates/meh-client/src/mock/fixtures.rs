@@ -270,7 +270,7 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
                         limit: limit.into(),
                         name: None,
                         window: "5-hour".into(),
-                        used_percent: if at == 0 { 34.0 } else { 18.0 },
+                        used_percent: if at == 0 { 34.0 } else { 91.0 },
                         resets_at_ms: Some(now + 2 * HOUR),
                         as_of_ms: now.saturating_sub(3 * MINUTE),
                     },

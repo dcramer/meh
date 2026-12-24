@@ -5,7 +5,7 @@ use crate::{
 use meh_client::{
     compose::{self, Candidate, Place, Start},
     harness::agent_icon,
-    now_ms, project_icon, sign_ins,
+    limits, now_ms, project_icon, sign_ins,
     system::{System, device_icon, place_icon},
     words,
 };
@@ -86,8 +86,19 @@ impl Starting {
             "project": project,
             "title": self.title(index, project, &lists),
             "lists": with_a_choice(lists),
-            "notice": compose::notice(index, project, &self.start),
+            "notice": self.out_of_usage(index, project)
+                .or_else(|| compose::notice(index, project, &self.start)),
         })
+    }
+
+    fn out_of_usage(&self, index: &Index, project: ProjectId) -> Option<String> {
+        let (now, id) = (now_ms(), self.start.profile?);
+        let model = self.start.choice(index, project).map(|its| its.model);
+        let its = index.profile(id, now);
+        let room = its.room_with(model.as_deref().unwrap_or_default());
+        let name = &index.state.profiles.get(&id)?.name;
+        let others = compose::another_has_room(index, project, &self.start, now);
+        limits::notice(name, room, others, now)
     }
 
     fn title(&self, index: &Index, project: ProjectId, lists: &[List]) -> Value {
@@ -217,8 +228,7 @@ impl Starting {
             says: match its.signed_in {
                 false => sign_ins::key_refused(index, its.profile)
                     .unwrap_or_else(|| "Not signed in there".to_owned()),
-                true if its.room.is_out() => words::room(&its.room, now),
-                true => String::new(),
+                true => limits::in_short(&its.room, now),
             },
             is_refused: !its.signed_in,
             is_chosen: its.profile == now_on,
@@ -263,6 +273,7 @@ mod tests {
     use meh_proto::{
         id::{DeviceId, KeyId},
         profile::{Account, Harness},
+        quota::Reading,
     };
 
     const LAPTOP: &str = "DF7";
@@ -443,6 +454,51 @@ mod tests {
         picked.pick(&bench.index, pick(&rows(&said, "Profile")[0]));
         let said = picked.news(&bench.index).expect("it changed");
         assert_eq!(lists(&said), ["Device"]);
+    }
+
+    #[test]
+    fn it_says_whats_left_of_each_profile_and_when_the_picked_one_is_out() {
+        let mut bench = bench();
+        let (work, home) = (bench.profile, ProfileId::made_at(2));
+        let another = bench.index.state.profiles[&work].clone();
+        let another = Profile {
+            name: "Home".into(),
+            ..another
+        };
+        bench.index.state.profiles.insert(home, another);
+        for info in bench.index.workers.values_mut() {
+            info.agents.profiles.insert(home);
+            info.projects.has.insert(bench.project);
+        }
+        let used = |used_percent| Reading {
+            limit: String::new(),
+            name: None,
+            window: "5-hour".into(),
+            used_percent,
+            resets_at_ms: Some(now_ms() + 3_600_000),
+            as_of_ms: now_ms(),
+        };
+        bench.index.quotas.insert(work, vec![used(38.0)]);
+        bench.index.quotas.insert(home, vec![used(100.0)]);
+        let mut starting = Starting::default();
+        starting.go_to(&bench.index, bench.project);
+        starting.pick(&bench.index, Pick::Profile { profile: work });
+        let said = starting.news(&bench.index).expect("it's new");
+        let all = rows(&said, "Profile");
+        assert_eq!(names(all), ["Claude", "Home"]);
+        assert_eq!(all[0]["says"], "62%");
+        let out = all[1]["says"].as_str().expect("words");
+        assert!(out.starts_with("Out until "), "{out}");
+        assert_eq!(said["notice"], Value::Null);
+
+        starting.pick(&bench.index, Pick::Profile { profile: home });
+        let said = starting.news(&bench.index).expect("it changed");
+        let notice = said["notice"].as_str().expect("a notice");
+        assert!(
+            notice.starts_with("Home is out of usage until "),
+            "{notice}"
+        );
+        assert!(notice.ends_with("or pick another profile."), "{notice}");
     }
 
     #[test]

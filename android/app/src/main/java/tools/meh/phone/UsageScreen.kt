@@ -20,10 +20,7 @@ import org.json.JSONObject
 
 @Composable
 internal fun UsageScreen(gateway: Gateway, back: () -> Unit, open: (String) -> Unit) {
-    DisposableEffect(gateway) {
-        gateway.ask("usage", "on" to true)
-        onDispose { gateway.ask("usage", "on" to false) }
-    }
+    FollowUsage(gateway, "page")
     SettingsPage("Usage", back, spacing = 28.dp) {
         val usage = gateway.usage ?: return@SettingsPage
         val profiles = usage.rows("profiles")
@@ -48,18 +45,32 @@ internal fun UsageScreen(gateway: Gateway, back: () -> Unit, open: (String) -> U
 private fun ProfileCard(profile: JSONObject) {
     val look = LocalLook.current
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(profile.str("icon"), 24.dp, look.code)
-            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Text(profile.str("name"), style = Type.heading, color = look.text)
-                Text(profile.str("account"), style = Type.control, color = look.quiet,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
+        ProfileHead(profile)
         val windows = profile.rows("windows")
         if (windows.isNotEmpty()) Meters(windows)
         for (field in listOf("note", "used")) {
             if (!profile.isNull(field)) Text(profile.str(field), style = Type.control, color = look.quiet)
+        }
+    }
+}
+
+@Composable
+fun FollowUsage(gateway: Gateway, by: String) {
+    DisposableEffect(gateway) {
+        gateway.ask("usage", "by" to by, "on" to true)
+        onDispose { gateway.ask("usage", "by" to by, "on" to false) }
+    }
+}
+
+@Composable
+fun ProfileHead(profile: JSONObject, modifier: Modifier = Modifier) {
+    val look = LocalLook.current
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(profile.str("icon"), 24.dp, look.code)
+        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(profile.str("name"), style = Type.heading, color = look.text)
+            Text(profile.str("account"), style = Type.control, color = look.quiet,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

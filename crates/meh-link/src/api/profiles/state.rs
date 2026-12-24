@@ -50,6 +50,14 @@ impl Room {
         matches!(self, Self::Out { .. })
     }
 
+    pub fn has_reset(&self, now_ms: u64) -> bool {
+        match self {
+            Self::Left { resets_at_ms, .. } => resets_at_ms.is_some_and(|at| at <= now_ms),
+            Self::Out { until_ms } => *until_ms <= now_ms,
+            Self::PerUse | Self::Unknown => false,
+        }
+    }
+
     pub fn rank(&self) -> f64 {
         match self {
             Self::Left { percent, .. } => *percent,

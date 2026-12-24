@@ -66,15 +66,16 @@ struct ChoiceLine: View {
     let mark: ChoiceMark
     let name: String
     let says: String
+    let inset: CGFloat
     let action: () -> Void
     @Environment(\.look) private var look
 
-    init(mark: ChoiceMark, name: String, says: String, action: @escaping () -> Void) {
-        (self.mark, self.name, self.says, self.action) = (mark, name, says, action)
+    init(mark: ChoiceMark, name: String, says: String, inset: CGFloat = 12, action: @escaping () -> Void) {
+        (self.mark, self.name, self.says, self.inset, self.action) = (mark, name, says, inset, action)
     }
 
-    init(icon: String, name: String, says: String, action: @escaping () -> Void) {
-        self.init(mark: ChoiceMark(icon: icon, full: nil, of: nil), name: name, says: says, action: action)
+    init(icon: String, name: String, says: String, inset: CGFloat = 12, action: @escaping () -> Void) {
+        self.init(mark: ChoiceMark(icon: icon, full: nil, of: nil), name: name, says: says, inset: inset, action: action)
     }
 
     var body: some View {
@@ -89,10 +90,10 @@ struct ChoiceLine: View {
                 Icon(name: "chevron-right", size: 14).foregroundStyle(look.quiet)
             }
             .lineLimit(1)
-            .inChoiceRow(inset: 12)
+            .inChoiceRow(inset: inset)
         }
         .buttonStyle(Press())
-        .accessibilityLabel("\(name), \(says)")
+        .accessibilityLabel([name, says].filter { !$0.isEmpty }.joined(separator: ", "))
         .named(name)
     }
 }

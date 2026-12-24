@@ -17,7 +17,7 @@ mise android build                  build a debug APK for the emulator
   --abi arm64-v8a                   build for a phone instead
 mise android lint                   check the debug app
 mise android shot <screen> <look>   build it, render a screen to target/android-shots and quit.
-                                    Use pair, sidebar, jump, reachability, thread, new, settings, themes, usage,
+                                    Use pair, sidebar, jump, reachability, thread, new, settings, themes, usage, limits,
                                     profiles, profile, devices, device, notifications, speech, about, credits, licenses,
                                     live, overview, things, thing, changes, files, lock, locked, milestone2 or all.
                                     The look is dark, light or both
@@ -128,7 +128,7 @@ case "$command" in
   shot)
     [ $# -ge 2 ] || fail 'shot takes a screen and a look'
     core="pair sidebar thread new"
-    more="settings themes usage devices device profiles profile notifications speech about credits licenses live overview things thing changes files lock locked"
+    more="settings themes usage limits devices device profiles profile notifications speech about credits licenses live overview things thing changes files lock locked"
     case "$1" in
       all) screens="$core $more" ;;
       milestone2) screens=$more ;;

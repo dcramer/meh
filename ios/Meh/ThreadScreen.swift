@@ -39,6 +39,9 @@ struct ThreadScreen: View {
                         }
                     }
                     if let away { AwayLine(words: away) }
+                    if let info, let says = info.usageSays {
+                        UsageLine(words: says) { gateway.showsUsage = info.profile }
+                    }
                     composer
                 }
                 .frame(maxWidth: Column.reading + column.margin * 2)
@@ -147,6 +150,7 @@ struct ThreadScreen: View {
     }
 
     private func openForShot() async {
+        if Shot.asked?.screen == .limits { gateway.showsUsage = info?.profile }
         guard let shot = Shot.asked, [.live, .panel].contains(shot.screen) else { return }
         if shot.screen == .panel, !showsPanel { turnPanel() }
         var shown: Overview? { gateway.looks.overview(of: thread) }
@@ -243,6 +247,33 @@ private struct AwayLine: View {
         .padding(.vertical, 8)
         .accessibilityElement(children: .combine)
         .named("Unreachable")
+    }
+}
+
+private struct UsageLine: View {
+    let words: String
+    let action: () -> Void
+    @Environment(\.column) private var column
+    @Environment(\.look) private var look
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Icon(name: "gauge")
+                Text(words)
+                    .font(.control)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(look.quiet)
+            .padding(.horizontal, column.margin)
+            .frame(minHeight: Size.row)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(Press())
+        .accessibilityHint("Opens its limits")
+        .named("Usage")
     }
 }
 

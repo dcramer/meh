@@ -151,6 +151,14 @@ pub fn meters(its: &ProfileState, now: u64) -> Vec<(String, f64, bool)> {
     general
 }
 
+pub fn in_short(room: &Room, now: u64) -> String {
+    match room {
+        Room::Left { percent, .. } => format!("{percent:.0}%"),
+        Room::Out { .. } => words::room(room, now),
+        Room::PerUse | Room::Unknown => String::new(),
+    }
+}
+
 pub fn notice(name: &str, room: &Room, others: bool, now: u64) -> Option<String> {
     let Room::Out { until_ms } = room else {
         return None;

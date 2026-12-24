@@ -8,7 +8,7 @@ use meh_client::{
     words,
 };
 use meh_link::{
-    api::{Index, usage::UsageKept},
+    api::{Index, profiles::Room, usage::UsageKept},
     shared::Profile,
 };
 use meh_proto::id::{DeviceId, ProfileId};
@@ -70,7 +70,8 @@ fn card(
 ) -> Value {
     let past = known.and_then(|known| known.readings.get(&id));
     let limits = limits::limits(index, id, past.map_or(&[], Vec::as_slice), now);
-    let waits = index.profile(id, now).needs_sign_in;
+    let its = index.profile(id, now);
+    let waits = its.needs_sign_in;
     let windows = if waits { vec![] } else { windows(&limits) };
     let note = if waits {
         Some("Not signed in.".to_owned())
@@ -94,10 +95,26 @@ fn card(
             Some(provider) => keys::icon(&index.state, provider),
             None => agent_icon(profile.harness),
         },
+        "left": if waits { String::new() } else { limits::in_short(&its.room, now) },
         "windows": windows,
         "note": note,
         "used": used,
     })
+}
+
+pub fn beside_its_name(name: &str, room: &Room, now: u64) -> String {
+    match room {
+        Room::Left { .. } => format!("{name}, {} left", limits::in_short(room, now)),
+        Room::Out { until_ms } => format!("{name}, out until {}", words::when(*until_ms, now)),
+        Room::PerUse | Room::Unknown => name.to_owned(),
+    }
+}
+
+pub fn above_the_message_box(name: &str, room: &Room, now: u64) -> Option<String> {
+    match room {
+        Room::Left { percent, .. } if *percent < LOW => Some(words::room(room, now)),
+        _ => limits::notice(name, room, false, now),
+    }
 }
 
 pub fn windows(limits: &Limits) -> Vec<Value> {
@@ -201,6 +218,34 @@ mod tests {
     }
 
     #[test]
+    fn a_thread_says_whats_left_and_warns_only_once_its_low() {
+        let left = |percent| Room::Left {
+            percent,
+            window: "5-hour".into(),
+            as_of_ms: NOW,
+            resets_at_ms: None,
+        };
+        let until_ms = NOW + 3 * 86_400_000;
+        let until = words::when(until_ms, NOW);
+        let said = |room| {
+            let menu = beside_its_name("Work", &room, NOW);
+            (menu, above_the_message_box("Work", &room, NOW))
+        };
+        assert_eq!(said(left(62.0)), ("Work, 62% left".to_owned(), None));
+        assert_eq!(said(left(25.0)).1, None);
+        let low = Some("9% of 5-hour left".to_owned());
+        assert_eq!(said(left(9.0)), ("Work, 9% left".to_owned(), low));
+        let out = format!("Work is out of usage until {until}. Send it anyway and it'll wait.");
+        assert_eq!(
+            said(Room::Out { until_ms }),
+            (format!("Work, out until {until}"), Some(out))
+        );
+        for room in [Room::PerUse, Room::Unknown] {
+            assert_eq!(said(room), ("Work".to_owned(), None));
+        }
+    }
+
+    #[test]
     fn every_profile_is_there_with_whats_left_and_what_it_used() {
         let mut index = Index::default();
         let (home, work) = (ProfileId::made_at(1), ProfileId::made_at(2));
@@ -213,6 +258,8 @@ mod tests {
         let before = said(&index, &Shows::NotYet { is_slow: false }, NOW);
         assert_eq!(before["says"], "Asking your gateway");
         assert_eq!(before["profiles"][0]["name"], "Home");
+        let left = [0, 1].map(|at| &before["profiles"][at]["left"]);
+        assert_eq!(left, ["", "10%"]);
         assert!(before["profiles"][0]["note"].is_string());
         let windows = &before["profiles"][1]["windows"];
         assert_eq!(

@@ -6,6 +6,7 @@ struct Usage: Codable, Sendable {
         let name: String
         let account: String
         let icon: String
+        let left: String
         let windows: [Window]
         let note: String?
         let used: String?
@@ -86,8 +87,8 @@ struct UsageScreen: View {
         .sheet(isPresented: $addingProfile) {
             AddProfileSheet { added in openProfile(added) }
         }
-        .onAppear { gateway.tell(["ask": "usage", "on": true]) }
-        .onDisappear { gateway.tell(["ask": "usage", "on": false]) }
+        .onAppear { gateway.tell(["ask": "usage", "by": "page", "on": true]) }
+        .onDisappear { gateway.tell(["ask": "usage", "by": "page", "on": false]) }
     }
 }
 
@@ -98,14 +99,8 @@ private struct ProfileCard: View {
     var body: some View {
         Panel {
             VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 12) {
-                    Icon(name: profile.icon, size: 24).foregroundStyle(look.code)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(profile.name).font(.sans(Size.body, .semibold)).foregroundStyle(look.text)
-                        Text(profile.account).font(.control).foregroundStyle(look.quiet).lineLimit(1)
-                    }
-                }
-                .accessibilityElement(children: .combine)
+                ProfileHead(profile: profile)
+                    .accessibilityElement(children: .combine)
                 if !profile.windows.isEmpty { Meters(windows: profile.windows) }
                 if let note = profile.note { quiet(note) }
                 if let used = profile.used { quiet(used) }
@@ -121,6 +116,21 @@ private struct ProfileCard: View {
             .font(.control)
             .foregroundStyle(look.quiet)
             .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+struct ProfileHead: View {
+    let profile: Usage.Profile
+    @Environment(\.look) private var look
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Icon(name: profile.icon, size: 24).foregroundStyle(look.code)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(profile.name).font(.sans(Size.body, .semibold)).foregroundStyle(look.text)
+                Text(profile.account).font(.control).foregroundStyle(look.quiet).lineLimit(1)
+            }
+        }
     }
 }
 

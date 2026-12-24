@@ -224,6 +224,8 @@ struct Root: View {
             return gateway.lock.isUp && !gateway.lock.isChecking
         case .usage:
             return gateway.usage?.isKnown == true
+        case .limits:
+            return gateway.usage?.isKnown == true && gateway.showsUsage != nil
         case .profile:
             if case .profile = trail.place { return gateway.standing == .online && placed }
             return false

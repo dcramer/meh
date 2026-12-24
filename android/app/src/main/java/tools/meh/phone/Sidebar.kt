@@ -133,8 +133,7 @@ fun Sidebar(gateway: Gateway, choosing: Choosing, trail: Trail, hide: (() -> Uni
                     items(section.rows("rows"), key = { section.str("id") + it.str("thread") }) { row ->
                         val place = Place.Thread(row.str("thread"))
                         ThreadRow(
-                            gateway, choosing, row, pins, trail.place == place,
-                            { go(Place.Settings("profile:$it")) }
+                            gateway, choosing, row, pins, trail.place == place
                         ) { go(place) }
                     }
                 } else {
@@ -207,7 +206,6 @@ private fun ThreadRow(
     row: JSONObject,
     pins: Boolean,
     active: Boolean,
-    openProfile: (String) -> Unit,
     choose: () -> Unit
 ) {
     val look = LocalLook.current
@@ -254,7 +252,7 @@ private fun ThreadRow(
             "bent-line", color = look.branch,
             modifier = Modifier.padding(start = Edge.icon + Edge.indent * (depth - 1) + 1.dp, top = (height - Size.icon) / 2)
         )
-        ThreadMenu(gateway, choosing, row.str("thread"), menu, openProfile) { menu = false }
+        ThreadMenu(gateway, choosing, row.str("thread"), menu) { menu = false }
     }
 }
 

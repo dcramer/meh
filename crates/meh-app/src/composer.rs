@@ -901,15 +901,8 @@ impl Shell {
             });
         let now = meh_client::now_ms();
         let left = self.room_left(cx);
-        let others = matches!(self.at, At::New(Some(project)) if {
-            let on = self.composer.start.on.as_ref();
-            let (all, _) = compose::candidates(&hub.index, project, on, now);
-            all.iter().any(|other| {
-                Some(other.profile) != self.composer.start.profile
-                    && other.signed_in
-                    && !other.room.is_out()
-            })
-        });
+        let others = matches!(self.at, At::New(Some(project))
+            if compose::another_has_room(&hub.index, project, &self.composer.start, now));
         let out = left
             .as_ref()
             .and_then(|(name, room)| limits::notice(name, room, others, now));

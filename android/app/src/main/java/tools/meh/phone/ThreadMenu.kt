@@ -28,7 +28,6 @@ fun ThreadMenu(
     choosing: Choosing,
     thread: String,
     expanded: Boolean,
-    openProfile: ((String) -> Unit)? = null,
     dismiss: () -> Unit
 ) {
     val info = gateway.info(thread) ?: return
@@ -68,19 +67,19 @@ fun ThreadMenu(
             renaming = true
         }
         val profileId = info.str("profile")
-        val profileName = info.str("profile_name")
+        val profileSays = info.str("profile_says")
         val profileIcon = info.str("profile_icon")
         val modelMenu = gateway.models.obj(thread)
         val modelName = info.str("model_name")
-        if (profileName.isNotEmpty() || modelMenu != null || modelName.isNotEmpty()) {
+        if (profileSays.isNotEmpty() || modelMenu != null || modelName.isNotEmpty()) {
             Spacer(Modifier.fillMaxWidth().height(1.dp).background(LocalLook.current.line))
         }
-        if (profileName.isNotEmpty()) {
-            val canOpen = openProfile != null && gateway.state.rows("profiles").any { it.str("id") == profileId }
+        if (profileSays.isNotEmpty()) {
+            val canOpen = gateway.state.rows("profiles").any { it.str("id") == profileId }
             val icon: (@Composable () -> Unit)? = profileIcon.takeIf { it.isNotEmpty() }?.let { { Icon(it, 16.dp) } }
-            MenuChoice("Profile", profileName, enabled = canOpen, icon = icon) {
+            MenuChoice("Profile", profileSays, enabled = canOpen, icon = icon) {
                 dismiss()
-                openProfile?.invoke(profileId)
+                gateway.showsUsage = profileId
             }
         }
         if (modelMenu != null) {

@@ -84,6 +84,8 @@ struct ThreadInfo: Codable, Equatable, Sendable {
     let profile: String
     let profileName: String?
     let profileIcon: String?
+    let profileSays: String?
+    let usageSays: String?
     let model: String
     let modelName: String
     let pinned: Bool
@@ -411,6 +413,7 @@ final class Gateway {
     var startOver: String?
     var left: String?
     var usage: Usage?
+    var showsUsage: String?
     var deviceLoad: DeviceLoad?
     var keyPage: KeyPage?
     private(set) var skillsHeard = 0
@@ -876,6 +879,7 @@ final class Gateway {
         (updates, updating) = ([], nil)
         unread = []
         history = nil
+        (usage, showsUsage) = (nil, nil)
         deviceLoad = nil
         keyPage = nil
         (todos, signIns) = ([], [])

@@ -72,6 +72,9 @@ fun ThreadScreen(gateway: Gateway, choosing: Choosing, thread: String, trail: Tr
                         Text(away, style = Type.control, color = look.quiet)
                     }
                 }
+                if (info != null && !info.isNull("usage_says")) {
+                    UsageLine(info.str("usage_says"), column) { gateway.showsUsage = info.str("profile") }
+                }
                 key(thread) { ThreadComposer(gateway, thread, column) }
             }
         }
@@ -202,9 +205,7 @@ private fun TopBar(
         Box {
             var expanded by remember(thread) { mutableStateOf(false) }
             IconButton("ellipsis", "More") { expanded = true }
-            ThreadMenu(gateway, choosing, thread, expanded, { trail.go(Place.Settings("profile:$it")) }) {
-                expanded = false
-            }
+            ThreadMenu(gateway, choosing, thread, expanded) { expanded = false }
         }
     }
 }
@@ -246,6 +247,18 @@ private fun Cover(words: String?) {
                 style = Type.reading, color = look.quiet, textAlign = TextAlign.Center
             )
         }
+    }
+}
+
+@Composable
+private fun UsageLine(words: String, column: ReadingColumn, action: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = Size.row).press(action = action).padding(horizontal = column.margin),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon("gauge")
+        Text(words, style = Type.control, color = LocalLook.current.quiet)
     }
 }
 

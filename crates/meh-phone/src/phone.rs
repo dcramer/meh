@@ -141,6 +141,13 @@ struct Asked {
     ask: Ask,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
+#[serde(rename_all = "snake_case")]
+enum UsageShown {
+    Page,
+    Sheet,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(tag = "ask", rename_all = "snake_case")]
 enum Ask {
@@ -299,6 +306,7 @@ enum Ask {
         skill: skills::ToReview,
     },
     Usage {
+        by: UsageShown,
         on: bool,
     },
     DeviceLoad {
@@ -662,6 +670,7 @@ impl Phone {
             models: Models::default(),
             looking: Looking::default(),
             usage: None,
+            usage_shown: BTreeSet::new(),
             load: None,
             keys: Keys::default(),
             panel: Panel::default(),
@@ -847,6 +856,7 @@ struct Actor {
     models: Models,
     looking: Looking,
     usage: Option<LiveQuery<EachDayKept>>,
+    usage_shown: BTreeSet<UsageShown>,
     load: Option<LiveQuery<GetLoad>>,
     keys: Keys,
     panel: Panel,
@@ -2413,8 +2423,16 @@ impl Actor {
             Ask::LeaveSkillOff { skill } => {
                 self.acts(id, skill.turns_off(), |_| Value::Null);
             }
-            Ask::Usage { on } => {
-                self.usage = on.then(|| self.board.shows(EachDayKept));
+            Ask::Usage { by, on } => {
+                let _ = match on {
+                    true => self.usage_shown.insert(by),
+                    false => self.usage_shown.remove(&by),
+                };
+                if self.usage_shown.is_empty() {
+                    self.usage = None;
+                } else if self.usage.is_none() {
+                    self.usage = Some(self.board.shows(EachDayKept));
+                }
                 self.dirty = true;
                 self.reply(id, Ok(Value::Null));
             }
@@ -3556,6 +3574,7 @@ mod tests {
             models: Models::default(),
             looking: Looking::default(),
             usage: None,
+            usage_shown: BTreeSet::new(),
             load: None,
             keys: Keys::default(),
             panel: Panel::default(),
@@ -4566,6 +4585,19 @@ mod tests {
         let view = heard.iter().find(|said| said["heard"] == "view");
         let words = view.expect("a view")["history"]["ends_with"].as_str();
         assert!(words.is_some_and(|words| words.starts_with("Can't reach ")));
+    }
+
+    #[test]
+    fn usage_is_followed_until_neither_its_page_nor_the_sheet_shows_it() {
+        let mut bench = bench();
+        let mut shows = |by, on| {
+            bench.ask(json!({"ask": "usage", "by": by, "on": on}));
+            bench.actor.usage.is_some()
+        };
+        assert!(shows("page", true));
+        assert!(shows("sheet", true));
+        assert!(shows("sheet", false), "the page is still there");
+        assert!(!shows("page", false));
     }
 
     #[test]

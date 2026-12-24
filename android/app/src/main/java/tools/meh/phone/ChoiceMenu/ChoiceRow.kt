@@ -120,9 +120,9 @@ private fun NameAndMore(name: String, says: String, color: Color, modifier: Modi
 }
 
 @Composable
-fun ChoiceLine(mark: JSONObject?, name: String, says: String, action: () -> Unit) {
+fun ChoiceLine(mark: JSONObject?, name: String, says: String, inset: Dp = besideRow, action: () -> Unit) {
     val look = LocalLook.current
-    ChoiceButton("$name, $says", besideRow, action = action) {
+    ChoiceButton(listOf(name, says).filter { it.isNotEmpty() }.joinToString(), inset, action = action) {
         ChoiceMarkView(mark)
         Text(name, style = Type.threadTitle, color = look.text, maxLines = 1)
         Text(

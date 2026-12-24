@@ -643,6 +643,13 @@ pub fn candidates(
     (candidates, hidden)
 }
 
+pub fn another_has_room(index: &Index, project: ProjectId, start: &Start, now: u64) -> bool {
+    let (all, _) = candidates(index, project, start.on.as_ref(), now);
+    all.iter().any(|other| {
+        Some(other.profile) != start.profile && other.signed_in && !other.room.is_out()
+    })
+}
+
 pub fn is_signed_in_at(index: &Index, project: ProjectId, profile: ProfileId, on: &Where) -> bool {
     let may = place::may(index, project, on).unwrap_or_default();
     may.into_iter()

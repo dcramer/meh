@@ -10,7 +10,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     compose::{self, Place, ProjectChoice},
-    extensions, harness,
+    extensions, harness, limits,
     models::{Effort, Menu, NOT_LISTED_YET, Offer},
     provider_keys::no_model_is_on,
     sidebar::Page,
@@ -178,15 +178,13 @@ impl Shell {
                     ..line
                 }
             } else {
-                let room = words::room(&candidate.room, now);
-                let (right, about) = match &candidate.room {
-                    Room::Left { percent, .. } => (format!("{percent:.0}%"), room),
-                    Room::Out { .. } => (room, String::new()),
-                    Room::PerUse | Room::Unknown => Default::default(),
+                let about = match &candidate.room {
+                    Room::Left { .. } => words::room(&candidate.room, now),
+                    Room::Out { .. } | Room::PerUse | Room::Unknown => String::new(),
                 };
                 Line {
                     title: candidate.name,
-                    right,
+                    right: limits::in_short(&candidate.room, now),
                     about,
                     off: candidate.room.is_out(),
                     then: Some(then(move |shell, window, cx| {
