@@ -10,6 +10,7 @@ use serde_json::{Map, json};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
+    rc::Rc,
 };
 
 const PARTS: [&str; 23] = [
@@ -312,6 +313,7 @@ fn whatever_it_asks_for_only_what_it_may_gets_through() {
         "click_in_settings",
     ];
     let through = RefCell::new(BTreeSet::new());
+    let made = RefCell::new(BTreeMap::new());
     proptest!(alike(1024), |(
         has in vec(any::<bool>(), SCOPES.len()),
         does in select(METHODS.to_vec()),
@@ -319,7 +321,9 @@ fn whatever_it_asks_for_only_what_it_may_gets_through() {
         call in select(CALLS.to_vec()),
     )| {
         let has: BTreeSet<_> = SCOPES.into_iter().zip(has).filter(|(_, on)| *on).map(|(name, _)| name).collect();
-        let it = that_may(&has, if call == "page_of_account" { "account" } else { "project" });
+        let page_of = if call == "page_of_account" { "account" } else { "project" };
+        let makes = || Rc::new(that_may(&has, page_of));
+        let it = made.borrow_mut().entry((has.clone(), page_of)).or_insert_with(makes).clone();
         let asked = RefCell::new(vec![]);
         let host = |ask: Ask| {
             asked.borrow_mut().push(ask);
