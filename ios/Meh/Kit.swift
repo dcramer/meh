@@ -314,6 +314,7 @@ struct StateMark: View {
             }
         }
         .frame(width: 16, height: 16)
+        .geometryGroup()
         .accessibilityHidden(true)
     }
 
