@@ -107,6 +107,9 @@ Opens a new or resumed conversation. `program` is the path to the agent's binary
 own. `servers` lists every MCP server the agent may use (always including meh's own `"meh"` server), and `skills` lists the skill
 directories it may load; do not load any other MCP servers or skills from the machine.
 
+From the project itself, the agent must read `AGENTS.md` and the skills in `.agents/skills`. If it does not do that on its own, the
+adapter has to hand them over. An extension cannot name other files or folders for this.
+
 When `session` is set, resume that conversation or refuse with code `2` if it no longer exists. In protocol 2, a resumed `start`
 also includes `before`. Its `used` is what meh has already counted for this conversation, for an agent that only reports running
 totals: subtract it before you send `used`. Its `plans_nothing` is what the adapter last sent.
