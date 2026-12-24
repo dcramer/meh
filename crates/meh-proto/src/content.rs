@@ -19,6 +19,12 @@ pub enum Data {
     },
 }
 
+impl Data {
+    pub fn is_words(&self) -> bool {
+        matches!(self, Self::Text(_) | Self::Blob { text: true, .. })
+    }
+}
+
 pub const MODEL: &str = "model/gltf-binary";
 pub const INLINE_LIMIT: usize = 16 * 1024;
 

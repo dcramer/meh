@@ -42,7 +42,7 @@ pub fn clip(block: &Block, bytes: Vec<u8>) -> Clip {
             bytes,
         },
         Block::Resource { mime, data, .. }
-            if Kind::of(block) == Kind::Picture && !matches!(data, Data::Text(_)) =>
+            if Kind::of(block) == Kind::Picture && !data.is_words() =>
         {
             Clip::Picture {
                 mime: mime.clone(),
@@ -100,9 +100,14 @@ mod tests {
     #[test]
     fn a_drawing_in_words_and_other_text_are_copied_as_text() {
         for mime in ["image/svg+xml", "text/plain"] {
-            let data = json!({"text": "hi"});
-            let file = json!({"type": "resource", "uri": "a", "mime": mime, "data": data});
-            assert_eq!(copied(file), Clip::Text("hi".into()));
+            let id = meh_proto::id::BlobId::made_at(1);
+            for data in [
+                json!({"text": "hi"}),
+                json!({"blob": {"id": id, "bytes": 90_000, "text": true}}),
+            ] {
+                let file = json!({"type": "resource", "uri": "a", "mime": mime, "data": data});
+                assert_eq!(copied(file), Clip::Text("hi".into()));
+            }
         }
     }
 }

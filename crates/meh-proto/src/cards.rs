@@ -1,7 +1,4 @@
-use crate::{
-    content::{Block, Data},
-    thing,
-};
+use crate::{content::Block, thing};
 use serde::Deserialize;
 use std::sync::LazyLock;
 
@@ -64,10 +61,7 @@ impl Kind {
             Block::Text { .. } => Self::Prose,
             Block::Resource {
                 uri, mime, data, ..
-            } => {
-                let is_words = matches!(data, Data::Text(_) | Data::Blob { text: true, .. });
-                Self::of_file(mime, uri, is_words)
-            }
+            } => Self::of_file(mime, uri, data.is_words()),
         }
     }
 
