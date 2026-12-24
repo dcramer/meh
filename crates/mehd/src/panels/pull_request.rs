@@ -3,7 +3,7 @@ use crate::adapter::Reply;
 use crate::words::{say, whole_sentence};
 use meh_link::{
     answer::Failure,
-    shared::{Archiving, GITHUB, State},
+    shared::{GITHUB, State},
 };
 use meh_proto::{
     content::Block,
@@ -13,7 +13,6 @@ use meh_proto::{
         Check, CheckState, Comment, Dropped, Mergeable, PULL_REQUEST_PANEL, PrChange, PrDetail,
         PrId, Review, Verdict,
     },
-    thread::Summary,
     ui::{
         Button, CheckRow, EXTENSION_PAGE, Gate, Glance, PrGroup, PrRow, PullRequestView, Said,
         Shown, Standing, Tab, View,
@@ -372,27 +371,12 @@ async fn overview(context: &Context<'_>) -> Result<Shown, Failure> {
     let Known {
         is: pr, trouble, ..
     } = desk.read_pr(*thread, id).await?;
-    let summary = desk.worker().summary(*thread).map_err(say)?;
-    let stays = summary.pinned
-        || summary.restored
-        || summary.archived.is_some()
-        || summary.open_pull_requests().next().is_some();
-    let goes = !stays && desk.goes_by_itself(*thread).await?;
-    let after_ms = goes.then(|| archives_after(&summary)).flatten();
+    let after_ms = desk.archives_after(*thread).await?;
     let view = PullRequestView {
         trouble,
         ..pull_request(&pr, after_ms)
     };
     Ok(show(View::PullRequest(Box::new(view))))
-}
-
-fn archives_after(summary: &Summary) -> Option<u64> {
-    let rules = Archiving::default();
-    match summary.stays_for()?.state {
-        PrState::Merged => rules.merged_after_ms,
-        PrState::Closed => rules.closed_after_ms,
-        PrState::Open | PrState::Draft => None,
-    }
 }
 
 fn listed(all: &[&PullRequestIs], known: &[PrDetail]) -> View {
@@ -674,7 +658,7 @@ fn pull_request(pr: &PrDetail, after_ms: Option<u64>) -> PullRequestView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::shared::SignedIn;
+    use meh_link::shared::{Archiving, SignedIn};
     use meh_proto::{
         extension::{Kept, Package},
         pr::{Check, MergeMethod, Merging, Queued},

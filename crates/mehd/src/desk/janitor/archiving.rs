@@ -13,9 +13,22 @@ use std::collections::BTreeMap;
 
 const STALE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
-fn due(summary: &Summary, kept_ms: u64, rules: &Archiving, now_ms: u64) -> Option<Archived> {
+fn may_leave(summary: &Summary) -> bool {
     let wanted = summary.pinned || summary.restored;
-    if wanted || summary.now().doing != Doing::Over {
+    !wanted && summary.now().doing == Doing::Over
+}
+
+fn leaves_after(summary: &Summary, rules: &Archiving) -> Option<u64> {
+    let its = summary.stays_for().filter(|_| may_leave(summary))?;
+    match its.state {
+        PrState::Merged => rules.merged_after_ms,
+        PrState::Closed => rules.closed_after_ms,
+        PrState::Open | PrState::Draft => None,
+    }
+}
+
+fn due(summary: &Summary, kept_ms: u64, rules: &Archiving, now_ms: u64) -> Option<Archived> {
+    if !may_leave(summary) {
         return None;
     }
     let idle = now_ms.saturating_sub(summary.last_active_ms);
@@ -143,10 +156,15 @@ impl Desk {
         Ok(is_busy(thread) || self.family(thread)?.into_iter().any(is_busy))
     }
 
-    pub async fn goes_by_itself(&self, thread: ThreadId) -> Result<bool, Failure> {
+    pub async fn archives_after(&self, thread: ThreadId) -> Result<Option<u64>, Failure> {
+        let summary = self.worker().summary(thread)?;
+        let after = leaves_after(&summary, &Archiving::default());
+        if after.is_none() || summary.archived.is_some() {
+            return Ok(None);
+        }
         let project = self.worker().project(thread)?;
         let all = self.project_threads(project).await?.all()?;
-        Ok(goes_by_itself(&all, thread))
+        Ok(after.filter(|_| goes_by_itself(&all, thread)))
     }
 
     pub(super) async fn find_stale(&self) -> Result<(), WorkerError> {
@@ -317,6 +335,20 @@ pub mod tests {
             over.pretend("failed", true);
             assert!(goes(&over).is_some(), "{pr:?}: it failed, and that's all");
         }
+    }
+
+    #[test]
+    fn it_says_when_a_thread_leaves_only_if_it_would() {
+        let rules = Archiving::default();
+        let mut its = thread(Some(PrState::Merged));
+        assert_eq!(leaves_after(&its, &rules), rules.merged_after_ms);
+        assert_eq!(leaves_after(&thread(Some(PrState::Open)), &rules), None);
+        assert_eq!(leaves_after(&thread(None), &rules), None);
+        its.waits = vec![a_wait()];
+        assert_eq!(leaves_after(&its, &rules), None, "it still waits");
+        its.waits = vec![];
+        its.pinned = true;
+        assert_eq!(leaves_after(&its, &rules), None);
     }
 
     #[test]
