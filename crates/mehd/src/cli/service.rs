@@ -2,7 +2,7 @@ use super::{out::Out, reach::not_set_up};
 use crate::{
     config::{self, Config},
     door,
-    home::Home,
+    home::{Holder, Home},
     log,
     problem::{Exit, Problem, Reason, Result},
     service,
@@ -10,6 +10,11 @@ use crate::{
 use meh_link::release::VERSION;
 use serde_json::{Value, json};
 use std::{cell::LazyCell, time::Duration};
+use tokio::time::Instant;
+
+const ANSWERS_WITHIN: Duration = Duration::from_secs(10);
+const STARTS_WITHIN: Duration = Duration::from_secs(2 * 60);
+const LOOK: Duration = Duration::from_millis(100);
 
 pub async fn start(out: Out) -> Result<()> {
     let home = config::home();
@@ -77,20 +82,32 @@ fn is_worth_keeping(status: &Value) -> bool {
 
 pub async fn wait_for(home: &Home) -> Result<Value> {
     let is_tried_again = LazyCell::new(service::starts_it_again);
-    for _ in 0..100 {
+    let began = Instant::now();
+    let mut last_starting = began;
+    loop {
         match owner(home, "status", Value::Null).await {
             Ok(status) if is_up(&status) => return Ok(status),
             Err(problem) if problem.exit == Exit::TimedOut => break,
             _ => {}
         }
-        if home.last_failure().is_some() && !*is_tried_again {
+        let has_failed = home.last_failure().is_some();
+        if has_failed && !*is_tried_again {
             break;
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        if !has_failed && home.holder() == Some(Holder::Starting) {
+            last_starting = Instant::now();
+        }
+        if last_starting.elapsed() >= ANSWERS_WITHIN || began.elapsed() >= STARTS_WITHIN {
+            break;
+        }
+        tokio::time::sleep(LOOK).await;
     }
-    let runs = || "one runs here already, but it doesn't answer".to_owned();
-    let why = home.last_failure();
-    let why = why.or_else(|| home.is_claimed().then(runs));
+    let why = home.last_failure().or_else(|| {
+        Some(match home.holder()? {
+            Holder::Starting => "it's still starting".to_owned(),
+            Holder::Runs => "one runs here already, but it doesn't answer".to_owned(),
+        })
+    });
     let why = why.map(|why| why.trim_end_matches('.').to_owned());
     let text = why.as_ref().map_or_else(
         || "mehd didn't start".to_owned(),
@@ -136,6 +153,7 @@ mod tests {
     async fn one_that_runs_already_and_doesnt_answer_is_why_another_cant_start() {
         let home = meh_testing::Folder::new().holds(Home);
         let claimed = home.claim().await.unwrap();
+        claimed.is_ready();
         let problem = wait_for(&home).await.unwrap_err();
         assert_eq!(
             problem.text,
@@ -144,6 +162,37 @@ mod tests {
         drop(claimed);
         let problem = wait_for(&home).await.unwrap_err();
         assert_eq!(problem.text, "mehd didn't start");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn one_that_starts_slowly_is_waited_for_and_can_still_say_why_it_ended() {
+        let home = meh_testing::Folder::new().holds(Home);
+        let claimed = home.claim().await.unwrap();
+        let slowly = async {
+            tokio::time::sleep(ANSWERS_WITHIN * 3).await;
+            drop(claimed);
+            tokio::time::sleep(ANSWERS_WITHIN / 2).await;
+            home.keep_failure("another program already uses port 7433")
+                .unwrap();
+        };
+        let (problem, ()) = tokio::join!(wait_for(&home), slowly);
+        assert_eq!(
+            problem.unwrap_err().text,
+            "mehd didn't start: another program already uses port 7433"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn one_that_never_gets_ready_isnt_waited_for_forever() {
+        let home = meh_testing::Folder::new().holds(Home);
+        let claimed = home.claim().await.unwrap();
+        let began = Instant::now();
+        let problem = wait_for(&home).await.unwrap_err();
+        assert_eq!(problem.text, "mehd didn't start: it's still starting");
+        assert!(began.elapsed() >= STARTS_WITHIN);
+
+        claimed.is_forgotten();
+        assert_eq!(home.holder(), Some(Holder::Runs), "an older one took over");
     }
 
     #[tokio::test]

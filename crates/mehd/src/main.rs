@@ -86,7 +86,7 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     service::not_as_root()?;
     ports::take_what_was_handed_on()?;
     let home = config::home();
-    let _only_one = home.claim().await?;
+    let only_one = home.claim().await?;
     trial::finish_going_back(&home)?;
     let trial = Trial::resume(&home);
     let started = Config::load(&home);
@@ -99,6 +99,7 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     }
     let go_back = |did: &str| {
         let trial = trial.as_ref()?;
+        only_one.is_forgotten();
         Some(update::go_back(trial, &home, &own, did))
     };
     let close_and_go_back = |did: &str| {
@@ -146,6 +147,7 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         gateway.offer(code);
     }
     let _ = home.forget_failure();
+    only_one.is_ready();
     tracing::info!("ready");
     service::be_as_fast_as_apps_from_the_next_login(&own, &home);
     meh_telemetry::happened("start mehd").tell();

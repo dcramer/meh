@@ -3,7 +3,7 @@ pub use meh_harness::home_folder;
 use std::{
     error::Error,
     fs::{File, TryLockError},
-    io,
+    io::{self, Read, Seek, Write},
     path::PathBuf,
     time::Duration,
 };
@@ -17,6 +17,41 @@ pub struct Home(pub PathBuf);
 #[derive(Debug, thiserror::Error)]
 #[error("meh is already running here")]
 struct AnotherRuns;
+
+const STARTING: &str = "starting";
+const READY: &str = "ready";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Holder {
+    Starting,
+    Runs,
+}
+
+#[derive(Debug)]
+pub struct Claim(File);
+
+impl Claim {
+    fn starts(lock: File) -> Self {
+        let claim = Self(lock);
+        let _ = claim.says(STARTING);
+        claim
+    }
+
+    pub fn is_ready(&self) {
+        let _ = self.says(READY);
+    }
+
+    pub fn is_forgotten(&self) {
+        let _ = self.says("");
+    }
+
+    fn says(&self, what: &str) -> io::Result<()> {
+        let mut lock = &self.0;
+        lock.set_len(0)?;
+        lock.rewind()?;
+        lock.write_all(what.as_bytes())
+    }
+}
 
 pub fn is_because_another_runs(error: &(dyn Error + 'static)) -> bool {
     let error = error.downcast_ref::<io::Error>();
@@ -81,7 +116,7 @@ impl Home {
             _ => Ok(()),
         }
     }
-    pub async fn claim(&self) -> io::Result<File> {
+    pub async fn claim(&self) -> io::Result<Claim> {
         std::fs::create_dir_all(&self.0)?;
         let options = File::options()
             .create(true)
@@ -92,9 +127,9 @@ impl Home {
         let mut waited = Duration::ZERO;
         loop {
             match lock.try_lock() {
-                Ok(()) => return Ok(lock),
+                Ok(()) => return Ok(Claim::starts(lock)),
                 Err(TryLockError::Error(error)) if error.kind() == io::ErrorKind::Unsupported => {
-                    return Ok(lock);
+                    return Ok(Claim::starts(lock));
                 }
                 Err(TryLockError::Error(error)) => return Err(error),
                 Err(TryLockError::WouldBlock) if waited >= LETS_GO_WITHIN => {
@@ -107,9 +142,18 @@ impl Home {
             }
         }
     }
-    pub fn is_claimed(&self) -> bool {
-        let lock = File::open(self.0.join("mehd.lock"));
-        lock.is_ok_and(|lock| matches!(lock.try_lock(), Err(TryLockError::WouldBlock)))
+    pub fn holder(&self) -> Option<Holder> {
+        let mut lock = File::open(self.0.join("mehd.lock")).ok()?;
+        let Err(TryLockError::WouldBlock) = lock.try_lock() else {
+            return None;
+        };
+        let mut says = String::new();
+        let is_starting = lock.read_to_string(&mut says).is_ok() && says == STARTING;
+        Some(if is_starting {
+            Holder::Starting
+        } else {
+            Holder::Runs
+        })
     }
     pub fn spare(&self) -> Spare {
         Spare::beside(&self.0.join("threads.db"))
