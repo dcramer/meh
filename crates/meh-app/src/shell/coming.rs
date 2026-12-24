@@ -1,9 +1,13 @@
 use super::{At, Shell};
 use crate::hub::Status;
 use gpui_kit::*;
-use meh_client::board::Brought;
+use meh_client::{
+    board::Brought,
+    here::{Left, Returning},
+};
+use meh_desktop::prefs::Prefs;
 use meh_proto::id::ThreadId;
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, time::Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum By {
@@ -17,7 +21,40 @@ pub(super) struct Coming {
     finds: Option<(u64, Vec<String>)>,
 }
 
+pub(super) fn returning_to(prefs: &Prefs) -> Option<Returning> {
+    let used_ms = prefs.used_ms?;
+    let left = Left {
+        at_ms: used_ms,
+        used_ms,
+    };
+    Returning::after(left, meh_client::now_ms())
+}
+
 impl Shell {
+    pub(super) fn chooses(&mut self, at: At, cx: &mut Context<Self>) {
+        self.returning = None;
+        if let At::Thread(thread) = at {
+            self.hub.update(cx, |hub, _| hub.you.chooses(thread));
+        }
+    }
+
+    pub(super) fn follows_you(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let coming = self.coming.as_ref().map(|coming| coming.thread);
+        let open = self.at.thread().or(coming);
+        let Some(returning) = self.returning.as_mut().filter(|_| self.wanted.is_none()) else {
+            return;
+        };
+        let hub = self.hub.read(cx);
+        if hub.board.is_up_to_date() {
+            returning.has_a_fresh_list();
+        }
+        let now = Instant::now();
+        let to = Returning::goes_to(&mut self.returning, &hub.board, hub.device, open, now);
+        if let Some(thread) = to {
+            self.moves_to(At::Thread(thread), window, cx);
+        }
+    }
+
     pub(super) fn waits_for(
         &mut self,
         thread: ThreadId,
@@ -65,10 +102,13 @@ impl Shell {
     }
 
     fn it_came(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Coming { thread, finds, .. }) = self.coming.take() else {
+        let Some(Coming { thread, by, finds }) = self.coming.take() else {
             return;
         };
-        self.go(At::Thread(thread), window, cx);
+        match by {
+            By::Someone => self.go(At::Thread(thread), window, cx),
+            By::Itself => self.moves_to(At::Thread(thread), window, cx),
+        }
         if let Some((seq, words)) = finds {
             self.page
                 .update(cx, |page, _| page.find(thread, seq, words));

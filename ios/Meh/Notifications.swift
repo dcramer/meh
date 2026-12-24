@@ -176,6 +176,7 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
             ask["question"] = question
             _ = try? await gateway.ask(ask, within: .seconds(limit))
         } else {
+            gateway?.chose(threads.count == 1 ? thread : nil)
             wanted = threads.count == 1 ? .thread(thread) : .notifications
         }
     }

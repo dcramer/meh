@@ -61,6 +61,7 @@ fun Sidebar(gateway: Gateway, choosing: Choosing, trail: Trail, hide: (() -> Uni
     }
     fun go(place: Place) {
         stop()
+        gateway.ask("chose", "thread" to (place as? Place.Thread)?.id)
         trail.go(place)
     }
     fun found(row: JSONObject) {

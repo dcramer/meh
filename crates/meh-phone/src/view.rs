@@ -16,7 +16,10 @@ use meh_link::{
     api::{Index, Scope, profiles::Room},
     shared::Whose,
 };
-use meh_proto::{id::DeviceId, thread::State};
+use meh_proto::{
+    id::{DeviceId, ThreadId},
+    thread::State,
+};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
@@ -166,6 +169,7 @@ pub fn build(
     history: Option<&History>,
     in_browser: Option<Whose>,
     synced: bool,
+    last: Option<(ThreadId, bool)>,
 ) -> Value {
     let (index, now) = (&*board.index, now_ms());
     let as_of = board.as_of();
@@ -278,6 +282,11 @@ pub fn build(
     let agent_choices = profiles::agent_choices(&index.state);
     let todos = todos::view(index, own, in_browser, history, now);
     let devices = crate::devices::list(index, own, now);
+    let last = last.filter(|(thread, _)| {
+        let listed = index.threads.get(thread);
+        listed.is_some_and(|listed| listed.summary.archived.is_none())
+    });
+    let last = last.map(|(thread, covered)| json!({"thread": thread, "covered": covered}));
     let [profiles, todos, devices] = [json!(profiles), todos, json!(devices)]
         .map(|all| if manages { all } else { only_to_read(all) });
     json!({
@@ -288,6 +297,7 @@ pub fn build(
         "workers": index.workers.len(),
         "sections": sections,
         "waiting": sidebar::waiting(index),
+        "last": last,
         "threads": threads,
         "projects": projects,
         "devices": devices,
@@ -424,6 +434,7 @@ mod tests {
             None,
             None,
             true,
+            None,
         );
         let rows = &view["sections"][0]["rows"];
         assert_eq!(
@@ -465,7 +476,7 @@ mod tests {
             };
             index.states = Some(said_by_the_gateway);
             let (own, showing) = (DeviceId::made_at(9), sidebar::Showing::default());
-            let view = build(&board(&index), own, &showing, None, None, true);
+            let view = build(&board(&index), own, &showing, None, None, true, None);
             let its = &view["threads"][child.to_string()];
             ["profile_says", "usage_says"].map(|what| its[what].clone())
         };
@@ -492,6 +503,7 @@ mod tests {
                 None,
                 None,
                 true,
+                None,
             );
             let thread = &view["threads"][id.to_string()];
             ["is_there", "worker_state"].map(|what| thread[what].clone())
@@ -521,6 +533,7 @@ mod tests {
                 None,
                 None,
                 true,
+                None,
             );
             view["threads"][id.to_string()]["goes_out_at_ms"].clone()
         };
@@ -639,7 +652,7 @@ mod tests {
         );
         let manages = |index: &Index| {
             let showing = sidebar::Showing::default();
-            let view = build(&board(index), own, &showing, None, None, true);
+            let view = build(&board(index), own, &showing, None, None, true, None);
             view["manages"] == true
         };
         assert!(manages(&index), "an older gateway has no switches");

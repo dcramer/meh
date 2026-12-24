@@ -226,6 +226,7 @@ fn index_with_everything() -> Index {
     all["state"]["no_push_relay"] = json!(true);
     all["state"]["no_basic_telemetry"] = json!(true);
     all["can_share"] = json!(true);
+    all["last_here"] = json!({"thread": ThreadId::made_at(1), "device": meh_proto::id::DeviceId::made_at(1), "at_ms": 1});
     all["state"]["extension_facts"] = facts_of_all();
     let read: Index = serde_json::from_value(all).unwrap();
     are_full!(
@@ -246,6 +247,7 @@ fn index_with_everything() -> Index {
             has_nightlies,
             can_share,
             notifications,
+            last_here,
             newest_agents,
             icons,
             drawings,

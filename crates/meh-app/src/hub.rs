@@ -13,6 +13,7 @@ use meh_client::{
     crowd::Crowd,
     devices::{self, RESTARTS_WITHIN},
     drafts::{self, Arrived, Brings, Of, Wrote},
+    here::Here,
     link::{Link, Network, Told},
     look::Theme,
     mock::{Mock, Pacing, Scenario},
@@ -114,6 +115,8 @@ pub struct Hub {
     saving: Option<Task<()>>,
     notified: BTreeMap<Tag, Vec<ThreadId>>,
     used: Option<Instant>,
+    pub you: Here,
+    saying_here: Option<(Instant, Task<()>)>,
     pub approving: Option<DeviceId>,
     pub signs_in_to: Option<SignInTo>,
     pub last_used: Option<WindowId>,
@@ -202,6 +205,8 @@ impl Hub {
             saving: None,
             notified: BTreeMap::new(),
             used: None,
+            you: Here::default(),
+            saying_here: None,
             approving: None,
             signs_in_to: None,
             last_used: None,
@@ -283,6 +288,8 @@ impl Hub {
             saving: None,
             notified: BTreeMap::new(),
             used: None,
+            you: Here::default(),
+            saying_here: None,
             approving: None,
             signs_in_to: None,
             last_used: None,
@@ -831,12 +838,38 @@ impl Hub {
         cx.notify();
     }
 
-    pub fn is_used(&mut self) {
+    pub fn is_used(&mut self, cx: &mut Context<Self>) {
         let is_known = self.used.is_some_and(|at| at.elapsed() < USED_FOR);
         if self.board.link.is_some() && !is_known {
-            self.board.says(SayHere {});
+            self.board.says(SayHere::default());
             self.used = Some(Instant::now());
+            self.remember(cx, |prefs| prefs.used_ms = Some(meh_client::now_ms()));
         }
+    }
+
+    pub fn says_where_you_are(&mut self, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        if let Some(thread) = self.you.says(now) {
+            self.board.says(SayHere {
+                thread: Some(thread),
+            });
+            self.remember(cx, |prefs| prefs.used_ms = Some(meh_client::now_ms()));
+        }
+        let due = self.you.says_in(now).map(|wait| now + wait);
+        let is_known = |due| self.saying_here.as_ref().is_some_and(|(at, _)| *at <= due);
+        let Some(due) = due.filter(|due| !is_known(*due)) else {
+            return;
+        };
+        let says = cx.spawn(async move |hub, cx| {
+            cx.background_executor()
+                .timer(due.saturating_duration_since(now))
+                .await;
+            let _ = hub.update(cx, |hub, cx| {
+                hub.saying_here = None;
+                hub.says_where_you_are(cx);
+            });
+        });
+        self.saying_here = Some((due, says));
     }
 
     pub fn asks(&self) -> Vec<Ask> {
@@ -1000,6 +1033,13 @@ impl Hub {
     }
 
     pub fn types(&mut self, of: &Of, text: &str, cx: &mut Context<Self>) {
+        let is_new = self.board.drafts().text(of) != text;
+        if let Of::Thread(thread) = of
+            && is_new
+        {
+            self.you.is_written_in(*thread);
+            self.says_where_you_are(cx);
+        }
         if self.board.types(of, text) {
             cx.notify();
         }

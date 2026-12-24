@@ -32,10 +32,11 @@ use crate::{
     ui::{self, Holes, Spots, Weight, heading, sentence},
     zoom,
 };
-use coming::{By, Coming};
+use coming::{By, Coming, returning_to};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::acts::{Act, Ended, NotDone};
+use meh_client::here::Returning;
 use meh_client::live::Live;
 use meh_client::{
     agents::turning_on,
@@ -66,7 +67,12 @@ use meh_proto::{
     id::{ConnectorId, DeviceId, KeyId, ProfileId, ProjectId, ThreadId},
     thread::State,
 };
-use std::{cell::Cell, collections::BTreeSet, rc::Rc, time::Duration};
+use std::{
+    cell::Cell,
+    collections::BTreeSet,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 const MINUTE_MS: u64 = 60_000;
 const SPACE_BELOW_TO_ABOVE: f32 = 1.4;
@@ -217,6 +223,7 @@ pub struct Shell {
     pub can_join: bool,
     pub chips: Rc<Cell<Bounds<Pixels>>>,
     wanted: Option<(At, By)>,
+    returning: Option<Returning>,
     coming: Option<Coming>,
     pub shows_trouble: bool,
     left_unread: Option<ThreadId>,
@@ -412,6 +419,13 @@ impl Shell {
         ));
         let paired = hub.read(cx).link.is_some();
         let last = hub.read(cx).prefs.thread.map(At::Thread);
+        let returning = match at {
+            Some(_) => None,
+            None => hub.update(cx, |hub, _| {
+                hub.you.comes_back();
+                returning_to(&hub.prefs)
+            }),
+        };
         let wanted = at.map(|at| (at, By::Someone));
         let wanted = wanted.or(last.map(|at| (at, By::Itself)));
         let ticking = cx.spawn(async |shell, cx| {
@@ -467,6 +481,7 @@ impl Shell {
             can_join: false,
             chips: Rc::default(),
             wanted,
+            returning,
             coming: None,
             shows_trouble: false,
             left_unread: None,
@@ -531,13 +546,18 @@ impl Shell {
 
     fn see_if_its_front(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.toasts.is_front = window.is_window_active();
-        if self.toasts.is_front {
-            let id = window.window_handle().window_id();
-            let on_screen = self.thread_on_screen();
-            self.hub.update(cx, |hub, _| {
+        let id = window.window_handle().window_id();
+        let on_screen = self.thread_on_screen();
+        let is_front = self.toasts.is_front;
+        self.hub.update(cx, |hub, cx| {
+            if is_front {
                 (hub.last_used, hub.on_screen) = (Some(id), on_screen);
-            });
-        }
+                hub.you.shows(on_screen, Instant::now());
+                hub.says_where_you_are(cx);
+            } else if hub.last_used == Some(id) {
+                hub.you.comes_back();
+            }
+        });
     }
 
     pub fn is_the_last_used(&self, window: &Window, cx: &App) -> bool {
@@ -672,6 +692,7 @@ impl Shell {
                 self.new_thread(window, cx);
             }
         }
+        self.follows_you(window, cx);
         if let At::Thread(thread) = self.at
             && self.hub.read(cx).status == Status::Online
             && !self.hub.read(cx).index.threads.contains_key(&thread)
@@ -727,8 +748,16 @@ impl Shell {
         self.hub.update(cx, |hub, cx| hub.read(thread, cx));
     }
 
-    fn is_used(&self, cx: &mut Context<Self>) {
-        self.hub.update(cx, |hub, _| hub.is_used());
+    fn is_used(&mut self, cx: &mut Context<Self>) {
+        self.returning = None;
+        let is_front = self.toasts.is_front;
+        self.hub.update(cx, |hub, cx| {
+            hub.is_used(cx);
+            if is_front {
+                hub.you.is_used();
+                hub.says_where_you_are(cx);
+            }
+        });
     }
 
     pub fn leave_unread(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
@@ -751,6 +780,11 @@ impl Shell {
     }
 
     pub fn go(&mut self, at: At, window: &mut Window, cx: &mut Context<Self>) {
+        self.chooses(at, cx);
+        self.moves_to(at, window, cx);
+    }
+
+    fn moves_to(&mut self, at: At, window: &mut Window, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.shows_trouble) {
             cx.notify();
         }
@@ -833,6 +867,7 @@ impl Shell {
 
     pub fn go_back_to(&mut self, at: At, window: &mut Window, cx: &mut Context<Self>) {
         self.back.pop_if(|last| *last == at);
+        self.chooses(at, cx);
         self.arrive(at, window, cx);
     }
 
@@ -1030,7 +1065,15 @@ impl Shell {
             wants,
             Wants::Pressed | Wants::Entered | Wants::Place(_) | Wants::Key { .. }
         ) {
+            self.hub.update(cx, Hub::is_used);
+        }
+        if matches!(wants, Wants::Pressed | Wants::Key { .. }) {
             self.is_used(cx);
+        } else if matches!(wants, Wants::Place(_)) && self.toasts.is_front {
+            self.hub.update(cx, |hub, cx| {
+                hub.you.is_scrolled(Instant::now());
+                hub.says_where_you_are(cx);
+            });
         }
         match wants {
             Wants::Unsent(changed) => self.unsent_changed(thread, changed, window, cx),
@@ -1947,8 +1990,8 @@ impl Render for Shell {
                 shell.is_used(cx);
                 shell.let_go_of_page(cx);
             }))
-            .on_mouse_move(cx.listener(|shell, _, _, cx| shell.is_used(cx)))
-            .on_scroll(cx.listener(|shell, _, _, cx| shell.is_used(cx)))
+            .on_mouse_move(cx.listener(|shell, _, _, cx| shell.hub.update(cx, Hub::is_used)))
+            .on_scroll(cx.listener(|shell, _, _, cx| shell.hub.update(cx, Hub::is_used)))
             .children(titlebar::drag_strip(&self.grip, window))
             .when(self.is_covered() && !is_first_run, |shell| {
                 shell.child(self.render_setup_top(window, cx))

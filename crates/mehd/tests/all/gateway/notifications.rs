@@ -345,7 +345,7 @@ async fn leaving_just_before_a_finished_thread_is_listed_still_rings() {
         .summary
         .last_active_ms;
     meh_testing::until(async || now_ms(), |now| *now > finished_ms + 1).await;
-    remote.app.ask(SayHere {}).await.unwrap();
+    remote.app.ask(SayHere::default()).await.unwrap();
     let gateway = &remote.net.gateway;
     gateway.tick(finished_ms + 5 * MINUTE + 1);
     remote.after_minutes(6);
@@ -382,7 +382,7 @@ async fn a_phone_rings_once_you_left_your_computer() {
     let phone = remote.net.join("phone", DeviceKind::Phone).await;
     let mut its = phone.follow(FollowNews::OURS).await.unwrap();
     drop(its.next().await);
-    remote.app.ask(SayHere {}).await.unwrap();
+    remote.app.ask(SayHere::default()).await.unwrap();
     let thread = remote.finished("one").await;
     let worker = remote.desk.worker();
     let ask = |what: &str| worker.ask_user(thread, what.into(), vec![], None);
@@ -400,7 +400,7 @@ async fn notifications_are_seen_read_and_cleared_a_page_at_a_time() {
     let threads = [remote.finished("one").await, remote.finished("two").await];
     remote.after_minutes(6);
     let app = &remote.app;
-    app.ask(SayHere {}).await.unwrap();
+    app.ask(SayHere::default()).await.unwrap();
     app.ask(SeeNotifications {}).await.unwrap();
     assert!(remote.net.gateway.index().notifications.seen_ms > 0);
 
@@ -425,4 +425,37 @@ async fn notifications_are_seen_read_and_cleared_a_page_at_a_time() {
     app.ask(ClearNotifications { ids }).await.unwrap();
     assert!(remote.unread().is_empty());
     assert_eq!(remote.all().await, []);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_gateway_keeps_which_thread_you_used_last_and_where() {
+    let remote = remote().await;
+    let (mut news, mut index) = remote.ready().await;
+    let phone = remote.net.join("phone", DeviceKind::Phone).await;
+    let threads = [remote.finished("one").await, remote.finished("two").await];
+    let own = [&remote.app, &phone].map(|app| app.paired().device);
+    let says = |thread| SayHere {
+        thread: Some(thread),
+    };
+    let last = || remote.net.gateway.index().last_here;
+    let is = || last().map(|last| (last.device, last.thread));
+
+    remote.app.ask(SayHere::default()).await.unwrap();
+    remote.app.ask(says(ThreadId::made_at(1))).await.unwrap();
+    assert_eq!(last(), None, "it names no thread there is");
+    remote.app.ask(says(threads[0])).await.unwrap();
+    let first = last().unwrap();
+    assert_eq!(is(), Some((own[0], threads[0])));
+    let hears = |index: &Index| index.last_here == Some(first);
+    until(&mut news, &mut index, hears).await;
+    remote.app.ask(says(threads[0])).await.unwrap();
+    phone.ask(SayHere::default()).await.unwrap();
+    assert_eq!(last(), Some(first), "nothing changed");
+    phone.ask(says(threads[1])).await.unwrap();
+    assert_eq!(is(), Some((own[1], threads[1])));
+    assert!(last().unwrap().at_ms >= first.at_ms);
+
+    let thread = threads[1];
+    remote.app.ask(DeleteThread { thread }).await.unwrap();
+    assert_eq!(last(), None, "it was deleted");
 }

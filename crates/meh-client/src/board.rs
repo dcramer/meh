@@ -764,6 +764,10 @@ impl Board {
         self.has_heard_from_it && crate::views::needs_a_newer_gateway(&self.index)
     }
 
+    pub fn is_up_to_date(&self) -> bool {
+        self.is_online && self.has_the_list
+    }
+
     pub fn knows_a_list(&self) -> bool {
         self.heard_ms > 0
     }

@@ -52,7 +52,7 @@ pub use error::{ErrorCode, Problem};
 pub use for_thread::{ForThread, ThreadCommand};
 pub use for_worker::WorkerCommand;
 pub use github::{GitHub, GitHubRepository};
-pub use notifications::{Notification, Notifications};
+pub use notifications::{LastHere, Notification, Notifications};
 pub use order::{Order, What};
 pub use projects::ProjectsThere;
 pub use scope::Scope;
@@ -140,6 +140,12 @@ pub struct Index {
     pub can_share: bool,
     #[serde(default)]
     pub notifications: Notifications,
+    #[serde(
+        default,
+        deserialize_with = "meh_proto::readable::if_known",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub last_here: Option<LastHere>,
     #[serde(default)]
     pub newest_agents: NewestAgents,
     #[serde(default)]
@@ -558,6 +564,7 @@ impl Index {
             News::NotificationsCleared { at_ms } => self.notifications.cleared_ms = at_ms,
             News::UpdatesFinished { at_ms } => self.notifications.updated_ms = at_ms,
             News::Flags { unread } => self.notifications.flags = unread,
+            News::LastHere { last_here } => self.last_here = last_here,
             News::NotOnTheList { .. }
             | News::Alert { .. }
             | News::SignInAlert { .. }
@@ -741,6 +748,9 @@ pub enum News {
     Flags {
         #[serde(deserialize_with = "those_known")]
         unread: Vec<flags::FlagEntry>,
+    },
+    LastHere {
+        last_here: Option<LastHere>,
     },
     Moved {
         to: Box<Moved>,

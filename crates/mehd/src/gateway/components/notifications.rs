@@ -1,4 +1,5 @@
 mod flagged;
+mod here;
 mod news;
 pub mod push;
 mod requests;
@@ -127,6 +128,7 @@ pub fn show(view: &mut View, now_ms: u64) {
             meh_telemetry::report!(error, "couldn't read when notifications were cleared");
         }
     }
+    here::show(view);
     match view.read(store::unread_flags) {
         Ok(unread) if unread.is_empty() => {}
         Ok(unread) => view.show(News::Flags { unread }),
@@ -355,6 +357,7 @@ pub fn put_back(step: &mut Step, thread: ThreadId) -> Result<bool> {
 
 pub fn forget(step: &mut Step, thread: ThreadId) -> Result<()> {
     store::forget(step.tx(), thread)?;
+    here::forget(step, |last| last.thread == thread)?;
     isnt_unread(step, thread);
     step.change(move |state: &mut State| {
         state.put_back.remove(&thread);
@@ -390,6 +393,7 @@ pub(super) fn clear_push(step: &mut Step, device: DeviceId) -> Result<()> {
 
 pub fn forget_device(step: &mut Step, device: DeviceId) -> Result<()> {
     flagged::forget_device(step, device)?;
+    here::forget(step, |last| last.device == device)?;
     kept::keep(
         step.tx(),
         KeptKind::PushRegistration,

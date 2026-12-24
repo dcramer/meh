@@ -31,6 +31,7 @@ pub mod found;
 pub mod frames;
 pub mod graph;
 pub mod harness;
+pub mod here;
 pub mod holds;
 pub mod limits;
 pub mod link;

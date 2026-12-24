@@ -156,7 +156,7 @@ struct Shell: View {
         .onChange(of: Notifications.shared.wanted, initial: true) { _, wanted in
             guard let wanted else { return }
             Notifications.shared.wanted = nil
-            go(to: wanted)
+            move(to: wanted)
         }
         .onChange(of: Notifications.shared.wantedSignIn, initial: true) { _, wanted in
             guard let wanted else { return }
@@ -256,6 +256,11 @@ struct Shell: View {
     }
 
     private func go(to place: Place) {
+        gateway.chose(place.thread)
+        move(to: place)
+    }
+
+    private func move(to place: Place) {
         Keyboard.dismiss()
         isLooking = false
         if place == .settings, isPushed { navPath = NavigationPath() }

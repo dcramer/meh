@@ -252,6 +252,16 @@ struct AgentSignInState: Codable, Equatable, Sendable {
     let why: String?
 }
 
+struct LastOpen: Codable, Equatable, Sendable {
+    let thread: String
+    let covered: Bool
+}
+
+struct WentOn: Equatable, Sendable {
+    let thread: String
+    let from: String?
+}
+
 private struct ViewHeard: Codable {
     let synced: Bool
     let greeting: String
@@ -259,6 +269,7 @@ private struct ViewHeard: Codable {
     let workers: Int
     let sections: [SidebarSection]
     let waiting: [String]
+    let last: LastOpen?
     let threads: [String: ThreadInfo]
     let projects: [ProjectInfo]
     let devices: [DeviceInfo]
@@ -371,6 +382,7 @@ final class Gateway {
     private(set) var workers = 0
     var sections: [SidebarSection] = []
     var waiting: [String] = []
+    var last: LastOpen?
     var threads: [String: ThreadInfo] = [:]
     var projects: [ProjectInfo] = []
     var devices: [DeviceInfo] = []
@@ -409,6 +421,7 @@ final class Gateway {
     var invited: String?
     var open: String?
     var goTo: String?
+    var wentOn: WentOn?
     var found: HeardFound?
     var startOver: String?
     var left: String?
@@ -579,6 +592,12 @@ final class Gateway {
         case .tooOld: "Update meh"
         case .starting, .unpaired, .connecting, .online, .removed: nil
         }
+    }
+
+    func chose(_ thread: String? = nil) {
+        var what: [String: Any] = ["ask": "chose"]
+        what["thread"] = thread
+        tell(what)
     }
 
     func tell(_ what: [String: Any]) {
@@ -759,6 +778,8 @@ final class Gateway {
         case "save":
             if let path = said["path"] as? String { exports.save(URL(fileURLWithPath: path)) }
         case "go": goTo = said["thread"] as? String
+        case "went_on":
+            if let thread = said["thread"] as? String { wentOn = WentOn(thread: thread, from: said["from"] as? String) }
         case "found":
             let groups = said["groups"] as? [[String: Any]] ?? []
             found = HeardFound(typed: said["typed"] as? String ?? "", groups: Sidebar.read(groups))
@@ -905,6 +926,7 @@ final class Gateway {
         workers = view.workers
         sections = view.sections
         waiting = view.waiting
+        last = view.last
         threads = view.threads
         projects = view.projects
         devices = view.devices

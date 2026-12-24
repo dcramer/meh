@@ -27,7 +27,9 @@ val LocalCovered = staticCompositionLocalOf { false }
 @Composable
 fun Shell(gateway: Gateway) {
     val trail = rememberSaveable(saver = Trail.saver) {
-        Trail(Place.first(gateway), gateway.shot in listOf(null, "sidebar", "jump", "reachability"))
+        Trail(Place.first(gateway), gateway.shot in listOf(null, "sidebar", "jump", "reachability")).apply {
+            if (gateway.last?.bool("covered") == false) atThreads = false
+        }
     }
     val choosing = remember { Choosing(gateway) }
     val focus = LocalFocusManager.current
@@ -40,6 +42,12 @@ fun Shell(gateway: Gateway) {
                 trail.atThreads = sidebar
             }
         }
+    }
+    LaunchedEffect(gateway.wentOn) {
+        val next = gateway.wentOn ?: return@LaunchedEffect
+        gateway.wentOn = null
+        val isElsewhere = gateway.goTo != null || gateway.panel != null || gateway.notifications.openList
+        if (!isElsewhere && trail.thread.orEmpty() == next.str("from")) trail.open(next.str("thread"))
     }
     LaunchedEffect(gateway.goTo, gateway.startOver, gateway.left, gateway.panel, gateway.notifications.openList) {
         if (gateway.notifications.openList) {
@@ -66,7 +74,10 @@ fun Shell(gateway: Gateway) {
     }
     LaunchedEffect(trail.place) {
         val id = trail.thread
-        if (id == null) gateway.ask("close") else gateway.ask("open", "thread" to id)
+        when {
+            id != null -> gateway.ask("open", "thread" to id)
+            trail.place != Place.Empty -> gateway.ask("close")
+        }
         choosing.close()
         val draft = if (trail.place == Place.New) "new" else id
         if (draft != null && gateway.shot in listOf("new", "thread")) {

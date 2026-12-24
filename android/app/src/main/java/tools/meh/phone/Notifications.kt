@@ -129,6 +129,7 @@ class Notifications(private val gateway: Gateway) {
     fun respond(intent: Intent) {
         val uri = intent.data ?: return
         if (uri.host == "notifications") {
+            gateway.ask("chose")
             openList = true
             return
         }
@@ -140,6 +141,7 @@ class Notifications(private val gateway: Gateway) {
         val text = intent.getStringExtra("text") ?: return
         center.cancel(intent.getStringExtra("notification"), 0)
         pending = json("ask" to "answer", "thread" to thread, "question" to question, "text" to text)
+        gateway.ask("chose", "thread" to thread)
         gateway.goTo = thread
     }
 }

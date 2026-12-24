@@ -52,6 +52,7 @@ pub struct Prefs {
     pub finishes_quietly: bool,
     pub window: Window,
     pub thread: Option<ThreadId>,
+    pub used_ms: Option<u64>,
     pub places: BTreeMap<ThreadId, Place>,
     pub tabs: BTreeMap<ThreadId, Tabs>,
     #[serde(rename = "drafts", skip_serializing_if = "BTreeMap::is_empty")]

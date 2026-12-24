@@ -45,6 +45,7 @@ kinds! {
     Handed "handed" Goes,
     HeldAnswer "held_answer" Goes,
     Icon "icon" Goes,
+    LastHere "last_here" Goes,
     LeftoverAgents "leftover agents" Goes,
     MadeOn "made_on" Stays,
     Notifications "notifications" Goes,

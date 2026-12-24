@@ -40,7 +40,7 @@ sealed interface Place {
             val match = title?.let { wanted ->
                 rows.find { it.str("thread") == wanted || it.str("title").contains(wanted, ignoreCase = true) }
             }
-            val first = match?.str("thread") ?: gateway.needsYou.firstOrNull() ?: rows.firstOrNull()?.str("thread")
+            val first = match?.str("thread") ?: gateway.last?.str("thread") ?: gateway.needsYou.firstOrNull() ?: rows.firstOrNull()?.str("thread")
             return first?.let(::Thread) ?: Empty
         }
     }

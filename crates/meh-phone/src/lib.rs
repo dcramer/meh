@@ -3,6 +3,7 @@ mod devices;
 mod folded;
 mod handed;
 mod keys;
+mod last;
 mod load;
 mod lock;
 mod menu;

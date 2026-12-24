@@ -168,10 +168,20 @@ pub struct SeeNotifications {}
 
 endpoint!(SeeNotifications: POST "/v2/notifications/seen" (), Operate => ());
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SayHere {}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SayHere {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<ThreadId>,
+}
 
 endpoint!(SayHere: POST "/v2/here" (), Read => ());
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LastHere {
+    pub thread: ThreadId,
+    pub device: DeviceId,
+    pub at_ms: u64,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SayWhatRings {

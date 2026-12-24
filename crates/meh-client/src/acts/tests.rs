@@ -373,7 +373,7 @@ async fn hears(all: Vec<Result<()>>, within: Duration) -> (Result<()>, bool, usi
     all.into_iter()
         .for_each(|it| says.will_say(it.map(|()| Value::Null)));
     let goes = Goes::new(says.link(), |_| ());
-    let answer = goes.tell_again(SayHere {}, within).await;
+    let answer = goes.tell_again(SayHere::default(), within).await;
     (answer, goes.is_unsure(), says.asked().len())
 }
 
@@ -397,7 +397,7 @@ async fn what_may_be_told_once_goes_again_only_if_it_wasnt_sent() {
     let all = [away().map(|()| Value::Null), Err(ClientError::Lost), ok()];
     all.into_iter().for_each(|it| says.will_say(it));
     let goes = Goes::new(says.link(), |_| ());
-    let answer = goes.tell(SayHere {}).await;
+    let answer = goes.tell(SayHere::default()).await;
     assert!(matches!(answer, Err(ClientError::Lost)));
     assert!(goes.is_unsure());
     assert_eq!(says.asked().len(), 2);

@@ -127,6 +127,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     val saves = mutableStateListOf<File>()
     var invited by mutableStateOf(extras?.getString("MehPair"))
     var goTo by mutableStateOf<String?>(null)
+    var wentOn by mutableStateOf<JSONObject?>(null)
     var startOver by mutableStateOf<String?>(null)
     var left by mutableStateOf<String?>(null)
     var panel by mutableStateOf<JSONObject?>(null)
@@ -220,6 +221,8 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             val waiting = state.optJSONArray("waiting") ?: return emptyList()
             return List(waiting.length()) { waiting.getString(it) }.filter { info(it) != null }
         }
+
+    val last get() = state.obj("last").takeIf { shot == null }
 
     fun signIn(to: String) = ask("sign_in", "to" to to)
 
@@ -490,6 +493,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             "savings" -> savings = event.rows("savings")
             "save" -> saves.add(File(event.str("path")))
             "go" -> goTo = thread
+            "went_on" -> wentOn = event
             "start_over" -> startOver = event.str("project")
             "left" -> left = event.str("project")
             "found" -> found = event
