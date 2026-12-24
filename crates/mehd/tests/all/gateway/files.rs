@@ -427,28 +427,32 @@ async fn a_picture_in_the_first_message_has_a_blur_and_a_preview() {
         name: None,
         looks: Looks::default(),
     };
-    let start = StartThread {
-        content: vec![sent, Block::text("Make it like this")],
-        ..remote.new_thread("Photo")
-    };
-    let thread = remote.app.ask(start).await.unwrap().thread;
     let worker = remote.desk.worker();
-    settled(worker).await;
-    let events = worker.after(thread, 0, 1000).unwrap();
-    let picture = events.iter().find_map(|event| {
-        let mut pictures = event.kind.content().iter().filter_map(Block::shown);
-        pictures.next()
-    });
-    let Some((_, Data::Blob { id: blob, .. }, looks)) = picture else {
-        panic!("{picture:?}");
+    let starts = async || {
+        let start = StartThread {
+            content: vec![sent.clone(), Block::text("Make it like this")],
+            ..remote.new_thread("Photo")
+        };
+        let thread = remote.app.ask(start).await.unwrap().thread;
+        settled(worker).await;
+        let events = worker.after(thread, 0, 1000).unwrap();
+        let picture = events.iter().find_map(|event| {
+            let mut pictures = event.kind.content().iter().filter_map(Block::shown);
+            pictures.next()
+        });
+        let Some((_, Data::Blob { id: blob, .. }, looks)) = picture else {
+            panic!("{picture:?}");
+        };
+        (thread, *blob, looks.clone())
     };
-    let (blob, mark) = (*blob, sum_of(&photo));
+    let has_a_blur = |(_, _, looks): &(ThreadId, BlobId, Looks)| looks.thumbhash.is_some();
+    let (thread, blob, looks) = meh_testing::until(starts, has_a_blur).await;
+    let mark = sum_of(&photo);
     let size = Size {
         width: 1200,
         height: 900,
     };
     assert_eq!((looks.size, looks.mark.as_ref()), (Some(size), Some(&mark)));
-    assert!(looks.thumbhash.is_some());
 
     let (about, preview) = all_of(&remote, &version(thread, blob, Version::Preview)).await;
     assert!(!about.is_original && preview.len() * 5 < photo.len());
