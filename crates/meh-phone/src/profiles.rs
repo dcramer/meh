@@ -33,6 +33,15 @@ pub fn listed_as(state: &State, id: ProfileId) -> ProfileId {
     state.with_the_same_key(id).first().copied().unwrap_or(id)
 }
 
+pub fn agent(slug: &str) -> Result<Harness, String> {
+    let agent = slug.parse::<Harness>();
+    agent.map_err(|_| "not an agent meh knows".to_owned())
+}
+
+pub fn or_a_new_one(profile: Option<ProfileId>) -> ProfileId {
+    profile.unwrap_or_else(|| ProfileId::made_at(meh_client::now_ms()))
+}
+
 pub fn groups(index: &Index) -> Vec<String> {
     place::groups(&index.state).into_iter().collect()
 }

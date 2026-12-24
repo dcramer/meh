@@ -1,11 +1,267 @@
 use crate::profiles;
-use meh_client::sign_ins;
-use meh_link::{
-    api::{Index, sign_ins::SignInTo},
-    shared::Whose,
+use meh_client::{
+    acts::{Ended, SignsIn},
+    agent_sign_in::AgentSignIn,
+    board::Board,
+    door::Door,
+    sign_ins,
 };
-use meh_proto::id::{DeviceId, ProfileId};
-use serde_json::json;
+use meh_link::{
+    api::{
+        Hidden, Index,
+        profiles::{
+            EndAgentSignIn, FinishChatGptSignIn, GetAccounts, SendAgentSignInCode, SignInToAgent,
+            StartChatGptSignIn,
+        },
+        sign_ins::SignInTo,
+    },
+    client::ClientError,
+    habitat::HabitatKind,
+    shared::{State, Whose},
+};
+use meh_proto::{
+    id::{DeviceId, ProfileId},
+    profile::Account,
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::time::Duration;
+
+const WAITS_FOR_THE_BROWSER: Duration = Duration::from_secs(10 * 60);
+
+pub const ISNT_OPEN: &str = "That sign-in isn't open any more";
+
+#[derive(Default)]
+pub struct SignIns {
+    waits: Option<SignInTo>,
+    in_browser: Option<Whose>,
+    agent: Option<AgentSignIn>,
+}
+
+impl SignIns {
+    pub fn waits_for_the_list(&mut self, to: SignInTo) {
+        self.waits = Some(to);
+    }
+
+    pub fn waited(&mut self) -> Option<SignInTo> {
+        self.waits.take()
+    }
+
+    pub fn in_browser(&self) -> Option<Whose> {
+        self.in_browser
+    }
+
+    pub fn opens_its_page(&mut self, board: &mut Board, connector: Whose) -> Option<Value> {
+        board.stops(|its: &SignsIn| its.connector != connector);
+        let is_it = |its: &SignsIn| its.connector == connector;
+        let url = board.page_of(is_it).map(str::to_owned);
+        let name = None;
+        drop(board.does(SignsIn { connector, name }));
+        self.in_browser = Some(connector);
+        url.map(|url| json!({"heard": "sign_in_page", "url": url}))
+    }
+
+    pub fn follows_the_browser(&mut self, board: &Board) -> Option<Value> {
+        let connector = self.in_browser?;
+        if board.is_doing(|its: &SignsIn| its.connector == connector) {
+            return None;
+        }
+        self.in_browser = None;
+        Some(json!({"heard": "sign_in_page", "url": null}))
+    }
+
+    pub fn stops(&mut self, board: &mut Board) {
+        self.in_browser = None;
+        board.stops(|_: &SignsIn| true);
+    }
+
+    pub fn starts(&mut self, state: &State, asked: &SignInToAgent) -> Option<Value> {
+        self.agent = Some(AgentSignIn::new(asked.profile, asked.harness));
+        self.said(state)
+    }
+
+    pub fn began(
+        &mut self,
+        board: &mut Board,
+        profile: ProfileId,
+        began: Option<Ended<u64>>,
+    ) -> Option<Value> {
+        let Some(its) = self.of(profile) else {
+            if let Some(Ok(run)) = began {
+                board.ends_agent_sign_in(EndAgentSignIn { profile, run: *run });
+            }
+            return None;
+        };
+        match began {
+            Some(Ok(run)) => {
+                its.has_begun(*run);
+                return self.follow(&board.index);
+            }
+            Some(Err(why)) => its.fails(why.words()),
+            None => its.fails(ISNT_OPEN.to_owned()),
+        }
+        self.said(&board.index.state)
+    }
+
+    pub fn is_cut_off(&mut self) {
+        if let Some(its) = &mut self.agent {
+            its.is_cut_off();
+        }
+    }
+
+    pub fn follow(&mut self, index: &Index) -> Option<Value> {
+        let its = self.agent.as_mut()?;
+        its.moves_on(index).then(|| self.said(&index.state))?
+    }
+
+    pub fn sends(&mut self, code: String) -> Option<SendAgentSignInCode> {
+        self.agent.as_mut()?.sends(code)
+    }
+
+    pub fn couldnt_send(&mut self, state: &State, profile: ProfileId) -> Option<Value> {
+        self.of(profile)?.couldnt_send();
+        self.said(state)
+    }
+
+    pub fn ends(&mut self, board: &mut Board) {
+        if let Some(ending) = self.agent.take().and_then(|its| its.ends()) {
+            board.ends_agent_sign_in(ending);
+        }
+    }
+
+    fn of(&mut self, profile: ProfileId) -> Option<&mut AgentSignIn> {
+        let its = self.agent.as_mut();
+        its.filter(|its| its.profile == profile)
+    }
+
+    pub fn said(&mut self, state: &State) -> Option<Value> {
+        let its = self.agent.as_ref()?;
+        let refused = its.refused_the_code(state);
+        let refused = refused.map(|why| format!("{why} Open the page again to get a new one."));
+        let mut said = json!(its.is());
+        (said["heard"], said["refused"]) = (json!("agent_sign_in"), json!(refused));
+        if its.is().is_over() {
+            self.agent = None;
+        }
+        Some(said)
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ToAnAgent {
+    device: DeviceId,
+    harness: String,
+    #[serde(default)]
+    profile: Option<ProfileId>,
+    #[serde(default)]
+    group: Option<String>,
+    #[serde(default)]
+    habitat: Option<HabitatKind>,
+}
+
+impl ToAnAgent {
+    pub fn asks(self, index: &Index) -> Result<SignInToAgent, String> {
+        let harness = profiles::agent(&self.harness)?;
+        let profile = profiles::or_a_new_one(self.profile);
+        let lacks = |kind| sign_ins::lacks(index, kind, self.device, profile);
+        Ok(SignInToAgent {
+            profile,
+            device: self.device,
+            harness,
+            group: self.group,
+            habitat: self.habitat.and_then(lacks),
+        })
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BackFromChatGpt {
+    back: String,
+    device: DeviceId,
+    #[serde(default)]
+    profile: Option<ProfileId>,
+    #[serde(default)]
+    group: Option<String>,
+}
+
+impl BackFromChatGpt {
+    pub fn finishes(self) -> FinishChatGptSignIn {
+        FinishChatGptSignIn {
+            back: Hidden(self.back),
+            device: self.device,
+            profile: profiles::or_a_new_one(self.profile),
+            group: self.group,
+        }
+    }
+}
+
+pub fn to_chatgpt(
+    board: &mut Board,
+    profile: Option<ProfileId>,
+    door: Door,
+    replies: impl Fn(Result<Value, String>) + Send + 'static,
+    tells: impl Fn(Value) + Send + 'static,
+) -> impl Future<Output = ()> + Send + 'static {
+    let is_it = |its: &StartChatGptSignIn| its.profile == profile;
+    let (doing, door) = match board.doing(is_it) {
+        Some(doing) => (doing, None),
+        None => {
+            let redirect = door.redirect();
+            let starts = StartChatGptSignIn { redirect, profile };
+            (board.does(starts), Some(door))
+        }
+    };
+    async move {
+        let started = doing.ended().await;
+        doing.is_heard();
+        let page = match started {
+            Some(Ok(started)) => started.url.clone(),
+            Some(Err(why)) => return replies(Err(why.words())),
+            None => return replies(Err(ISNT_OPEN.to_owned())),
+        };
+        replies(Ok(json!({"url": page})));
+        let Some(door) = door else { return };
+        let back = tokio::time::timeout(WAITS_FOR_THE_BROWSER, door.answer_to(&page));
+        if let Ok(Ok(back)) = back.await {
+            tells(json!({"heard": "chatgpt_callback", "back": back}));
+        }
+    }
+}
+
+pub fn on_the_sheet(
+    index: &Index,
+    profile: ProfileId,
+    device: Option<DeviceId>,
+    habitat: Option<HabitatKind>,
+) -> Value {
+    json!({
+        "heard": "sign_in",
+        "profile": profiles::listed_as(&index.state, profile),
+        "device": device,
+        "habitat": habitat,
+    })
+}
+
+type LooksThere = Result<Option<String>, ClientError>;
+
+pub fn looks_where_its_set_up(
+    board: &Board,
+    profile: ProfileId,
+    device: Option<DeviceId>,
+) -> Option<impl Future<Output = LooksThere> + Send + 'static> {
+    let index = &board.index;
+    let its = index.state.profiles.get(&profile);
+    let its = its.filter(|its| matches!(its.account, Account::OnDevice { .. }));
+    let (its, device) = its.zip(device)?;
+    let link = board.link.as_ref();
+    let asked = link.map(|link| link.ask(GetAccounts { device }));
+    let not_yet = sign_ins::not_set_up(index, its, device);
+    Some(async move {
+        let Some(asked) = asked else { return Ok(None) };
+        let found = asked.await?;
+        Ok((!sign_ins::is_set_up(profile, &found)).then_some(not_yet))
+    })
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Goes {

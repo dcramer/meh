@@ -22,7 +22,7 @@ use crate::{
         glass::{Does as OnGlass, Glass, Wants as FromGlass},
         locked,
     },
-    sign_ins::{self, Goes},
+    sign_ins::{self, BackFromChatGpt, Goes, ISNT_OPEN, SignIns, ToAnAgent},
     skills,
     speech::Speech,
     starting::Starting,
@@ -33,8 +33,7 @@ use crate::{
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use jiff::tz::TimeZone;
 use meh_client::{
-    acts::{Act, Ended, SignsIn},
-    agent_sign_in::AgentSignIn,
+    acts::{Act, Ended},
     answers::Answer,
     asks::how_to_resume,
     blocks::{self, Clip},
@@ -73,8 +72,7 @@ use meh_link::{
         agents::InstallAgent,
         notifications::{PushRegistration, SayHere},
         profiles::{
-            AddProfile, EndAgentSignIn, FinishChatGptSignIn, GetAccounts, GroupProfile,
-            ProfileSource, RemoveProfile, RenameProfile, SignInToAgent, StartChatGptSignIn,
+            AddProfile, GetAccounts, GroupProfile, ProfileSource, RemoveProfile, RenameProfile,
         },
         screen::FollowScreen,
         settings::Change,
@@ -91,7 +89,7 @@ use meh_link::{
     keys::{DeviceKey, replace_private},
     pairing::{Code, DeviceKind, Introduction},
     reporting,
-    shared::{self, Profile, Where},
+    shared::Where,
 };
 use meh_proto::{
     content::Block,
@@ -121,7 +119,6 @@ const EARLY: usize = 50;
 const LOCAL_BYTES: u64 = 100_000_000;
 
 const A_MINUTE: Duration = Duration::from_secs(60);
-const WAITS_FOR_THE_BROWSER: Duration = Duration::from_secs(10 * 60);
 
 pub type Ear = Arc<dyn Fn(String) + Send + Sync>;
 
@@ -389,16 +386,7 @@ enum Ask {
         #[serde(default)]
         group: Option<String>,
     },
-    StartAgentSignIn {
-        device: DeviceId,
-        harness: String,
-        #[serde(default)]
-        profile: Option<ProfileId>,
-        #[serde(default)]
-        group: Option<String>,
-        #[serde(default)]
-        habitat: Option<HabitatKind>,
-    },
+    StartAgentSignIn(ToAnAgent),
     SendAgentSignInCode {
         code: String,
     },
@@ -407,14 +395,7 @@ enum Ask {
         #[serde(default)]
         profile: Option<ProfileId>,
     },
-    FinishChatGptSignIn {
-        back: String,
-        device: DeviceId,
-        #[serde(default)]
-        profile: Option<ProfileId>,
-        #[serde(default)]
-        group: Option<String>,
-    },
+    FinishChatGptSignIn(BackFromChatGpt),
     SignIn {
         to: String,
     },
@@ -533,10 +514,10 @@ impl Ask {
             | Self::OlderHistory
             | Self::TurnSecurity { .. }
             | Self::GetAccounts { .. }
-            | Self::StartAgentSignIn { .. }
+            | Self::StartAgentSignIn(_)
             | Self::EndAgentSignIn
             | Self::StartChatGptSignIn { .. }
-            | Self::FinishChatGptSignIn { .. }
+            | Self::FinishChatGptSignIn(_)
             | Self::SignIn { .. }
             | Self::StopSignIn => WhileLocked::Waits,
             Self::Pair { .. }
@@ -595,7 +576,6 @@ const LEFT: &str = "This phone left its gateway";
 const DOESNT_MANAGE: &str = "Sign in on your computer";
 const ON_YOUR_COMPUTER: &str = "Open that in meh on your computer";
 const ISNT_THERE: &str = "That isn't open any more";
-const ISNT_OPEN: &str = "That sign-in isn't open any more";
 
 enum Done {
     Paired(Result<Box<(Paired, DeviceKey)>, String>, Option<u64>),
@@ -699,9 +679,7 @@ impl Phone {
             covered: false,
             left_unread: None,
             look: Look::of(Theme::System, true),
-            signs_in_to: None,
-            in_browser: None,
-            agent_sign_in: None,
+            sign_ins: SignIns::default(),
             savings,
             handed,
         };
@@ -890,9 +868,7 @@ struct Actor {
     covered: bool,
     left_unread: Option<ThreadId>,
     look: Look,
-    signs_in_to: Option<SignInTo>,
-    in_browser: Option<shared::Whose>,
-    agent_sign_in: Option<AgentSignIn>,
+    sign_ins: SignIns,
     savings: Savings,
     handed: AllHanded,
 }
@@ -983,6 +959,10 @@ fn copied(block: &Block, bytes: Vec<u8>, handed: &Handed) -> io::Result<Value> {
 impl Actor {
     fn tell(&self, said: Value) {
         (self.ear)(said.to_string());
+    }
+
+    fn tell_each(&self, all: impl IntoIterator<Item = Value>) {
+        all.into_iter().for_each(|said| self.tell(said));
     }
 
     fn reply(&self, id: Option<u64>, answer: Result<Value, String>) {
@@ -1359,22 +1339,11 @@ impl Actor {
         });
     }
 
-    fn follows_the_browser(&mut self) {
-        let Some(connector) = self.in_browser else {
-            return;
-        };
-        if !self
-            .board
-            .is_doing(|its: &SignsIn| its.connector == connector)
-        {
-            self.in_browser = None;
-            self.dirty = true;
-            self.tell(json!({"heard": "sign_in_page", "url": null}));
-        }
-    }
-
     fn settle(&mut self) {
-        self.follows_the_browser();
+        if let Some(said) = self.sign_ins.follows_the_browser(&self.board) {
+            self.dirty = true;
+            self.tell(said);
+        }
         self.board
             .has_open(self.page.thread().into_iter().collect());
         self.says_where_you_are();
@@ -1493,7 +1462,7 @@ impl Actor {
             own,
             &showing,
             self.notifications.history(),
-            self.in_browser,
+            self.sign_ins.in_browser(),
             self.has_synced,
             &self.last,
         );
@@ -1506,9 +1475,7 @@ impl Actor {
         let usage = self.usage.news(&self.board.index, is_looked_at, now_ms());
         let load = self.load.news(&self.board, is_looked_at, now_ms());
         let key = self.keys.news(&self.board, is_looked_at, now_ms());
-        for said in usage.into_iter().chain(load).chain(key) {
-            self.tell(said);
-        }
+        self.tell_each([usage, load, key].into_iter().flatten());
         self.tell_panel();
         self.page.set_up(&self.board, around(self.look));
         self.page.shows(&self.board);
@@ -1692,8 +1659,7 @@ impl Actor {
         self.outside.clear();
         (self.here, self.returning, self.brings) = (Here::default(), None, None);
         (self.is_placed, self.chose_ms) = (false, None);
-        (self.signs_in_to, self.in_browser) = (None, None);
-        self.agent_sign_in = None;
+        self.sign_ins = SignIns::default();
         self.offers = Offers::default();
         self.notifications.closes();
         (self.panel, self.large) = (Panel::default(), None);
@@ -1779,9 +1745,7 @@ impl Actor {
         if !matches!(told, Told::Reached | Told::News(_)) {
             self.board.is_cut_off();
             self.dirty = true;
-            if let Some(its) = &mut self.agent_sign_in {
-                its.is_cut_off();
-            }
+            self.sign_ins.is_cut_off();
         }
         match told {
             Told::Reached => {
@@ -1820,7 +1784,8 @@ impl Actor {
                 let learns = matches!(news, News::All { .. } | News::State { .. });
                 let is_back = matches!(news, News::All { .. });
                 self.board.hears(news);
-                self.follow_agent_sign_in();
+                let sign_in = self.sign_ins.follow(&self.board.index);
+                self.tell_each(sign_in);
                 self.keep_up_with_skills();
                 if learns {
                     self.follow_diagnostics();
@@ -1830,7 +1795,7 @@ impl Actor {
                     self.copies.is_back();
                     self.panel.tries_pictures_again();
                     self.send_answered_early();
-                    if let Some(to) = self.signs_in_to.take() {
+                    if let Some(to) = self.sign_ins.waited() {
                         self.sign_in(to);
                     }
                 }
@@ -1932,38 +1897,15 @@ impl Actor {
             Done::Titles(_, Err(error)) => {
                 tracing::warn!("exception.message" = %error, "the gateway didn't search titles");
             }
-            Done::AgentSignInBegan(profile, None) => {
-                if let Some(its) = self.agent_sign_in_of(profile) {
-                    its.fails(ISNT_OPEN.to_owned());
-                    self.tell_agent_sign_in();
-                }
-            }
-            Done::AgentSignInBegan(profile, Some(began)) => {
-                let Some(its) = self.agent_sign_in_of(profile) else {
-                    if let Ok(run) = began {
-                        let run = *run;
-                        self.board
-                            .ends_agent_sign_in(EndAgentSignIn { profile, run });
-                    }
-                    return;
-                };
-                match began {
-                    Ok(run) => {
-                        its.has_begun(*run);
-                        self.follow_agent_sign_in();
-                    }
-                    Err(why) => {
-                        its.fails(why.words());
-                        self.tell_agent_sign_in();
-                    }
-                }
+            Done::AgentSignInBegan(profile, began) => {
+                let said = self.sign_ins.began(&mut self.board, profile, began);
+                self.tell_each(said);
             }
             Done::CodeSent(profile, id, sent) => {
-                if !matches!(sent, Some(Ok(_)))
-                    && let Some(its) = self.agent_sign_in_of(profile)
-                {
-                    its.couldnt_send();
-                    self.tell_agent_sign_in();
+                if !matches!(sent, Some(Ok(_))) {
+                    let state = &self.board.index.state;
+                    let said = self.sign_ins.couldnt_send(state, profile);
+                    self.tell_each(said);
                 }
                 let sent = match sent {
                     Some(sent) => sent.map(|_| Value::Null).map_err(|why| why.words()),
@@ -2013,7 +1955,7 @@ impl Actor {
 
     fn sign_in(&mut self, to: SignInTo) {
         if !self.has_synced {
-            self.signs_in_to = Some(to);
+            self.sign_ins.waits_for_the_list(to);
             return;
         }
         if !self.manages() {
@@ -2022,7 +1964,11 @@ impl Actor {
         match sign_ins::goes(&self.board.index, to) {
             None => {}
             Some(Goes::Asks { profile, device }) => self.asks_to_sign_in(profile, device, None),
-            Some(Goes::ToItsPage(connector)) => self.opens_its_page(connector),
+            Some(Goes::ToItsPage(connector)) => {
+                let page = self.sign_ins.opens_its_page(&mut self.board, connector);
+                self.tell_each(page);
+                self.dirty = true;
+            }
         }
     }
 
@@ -2035,108 +1981,25 @@ impl Actor {
         if !self.manages() {
             return self.says_trouble(DOESNT_MANAGE);
         }
-        let index = &self.board.index;
-        let its = index.state.profiles.get(&profile);
-        let is_set_up_there = |its: &&Profile| matches!(its.account, Account::OnDevice { .. });
-        if let Some((its, device)) = its.filter(is_set_up_there).zip(device) {
-            return self.looks_on(device, (profile, its));
-        }
-        self.tell(json!({
-            "heard": "sign_in",
-            "profile": profiles::listed_as(&index.state, profile),
-            "device": device,
-            "habitat": habitat,
-        }));
-    }
-
-    fn looks_on(&self, device: DeviceId, (id, its): (ProfileId, &Profile)) {
-        let Some(link) = &self.board.link else {
-            return;
+        let Some(looks) = sign_ins::looks_where_its_set_up(&self.board, profile, device) else {
+            let index = &self.board.index;
+            return self.tell(sign_ins::on_the_sheet(index, profile, device, habitat));
         };
-        let asked = link.ask(GetAccounts { device });
-        let not_yet = meh_client::sign_ins::not_set_up(&self.board.index, its, device);
         let ear = self.ear.clone();
         self.runtime.spawn(async move {
-            let why = match asked.await {
-                Ok(found) if meh_client::sign_ins::is_set_up(id, &found) => return,
-                Ok(_) => not_yet,
-                Err(error) => words(&error),
-            };
-            ear(json!({"heard": "trouble", "text": why}).to_string());
+            let why = looks.await.unwrap_or_else(|error| Some(words(&error)));
+            if let Some(why) = why {
+                ear(json!({"heard": "trouble", "text": why}).to_string());
+            }
         });
-    }
-
-    fn starts_agent_sign_in(&mut self, asked: SignInToAgent) {
-        let profile = asked.profile;
-        self.agent_sign_in = Some(AgentSignIn::new(profile, asked.harness));
-        self.tell_agent_sign_in();
-        self.does_then(asked, move |began| Done::AgentSignInBegan(profile, began));
     }
 
     fn starts_chatgpt_sign_in(&mut self, id: Option<u64>, profile: Option<ProfileId>, door: Door) {
-        let is_it = |its: &StartChatGptSignIn| its.profile == profile;
-        let (doing, door) = match self.board.doing(is_it) {
-            Some(doing) => (doing, None),
-            None => {
-                let redirect = door.redirect();
-                let starts = StartChatGptSignIn { redirect, profile };
-                (self.board.does(starts), Some(door))
-            }
-        };
-        let ear = self.ear.clone();
-        self.runtime.spawn(async move {
-            let started = doing.ended().await;
-            doing.is_heard();
-            let page = match started {
-                Some(Ok(started)) => started.url.clone(),
-                Some(Err(why)) => return ear(answer_to(id, Err(why.words())).to_string()),
-                None => return ear(answer_to(id, Err(ISNT_OPEN.to_owned())).to_string()),
-            };
-            ear(answer_to(id, Ok(json!({"url": page}))).to_string());
-            let Some(door) = door else { return };
-            let back = tokio::time::timeout(WAITS_FOR_THE_BROWSER, door.answer_to(&page));
-            if let Ok(Ok(back)) = back.await {
-                ear(json!({"heard": "chatgpt_callback", "back": back}).to_string());
-            }
-        });
-    }
-
-    fn agent_sign_in_of(&mut self, profile: ProfileId) -> Option<&mut AgentSignIn> {
-        let its = self.agent_sign_in.as_mut();
-        its.filter(|its| its.profile == profile)
-    }
-
-    fn follow_agent_sign_in(&mut self) {
-        let its = self.agent_sign_in.as_mut();
-        if its.is_some_and(|its| its.moves_on(&self.board.index)) {
-            self.tell_agent_sign_in();
-        }
-    }
-
-    fn tell_agent_sign_in(&mut self) {
-        let Some(its) = &self.agent_sign_in else {
-            return;
-        };
-        let refused = its.refused_the_code(&self.board.index.state);
-        let refused = refused.map(|why| format!("{why} Open the page again to get a new one."));
-        let mut said = json!(its.is());
-        (said["heard"], said["refused"]) = (json!("agent_sign_in"), json!(refused));
-        self.tell(said);
-        if its.is().is_over() {
-            self.agent_sign_in = None;
-        }
-    }
-
-    fn opens_its_page(&mut self, connector: shared::Whose) {
-        self.board.stops(|its: &SignsIn| its.connector != connector);
-        let is_it = |its: &SignsIn| its.connector == connector;
-        if let Some(url) = self.board.page_of(is_it).map(str::to_owned) {
-            self.tell(json!({"heard": "sign_in_page", "url": url}));
-        }
-        let name = None;
-        drop(self.board.does(SignsIn { connector, name }));
-        self.in_browser = Some(connector);
-        self.dirty = true;
+        let (hears_reply, hears) = (self.ear.clone(), self.ear.clone());
+        let replies = move |said| hears_reply(answer_to(id, said).to_string());
+        let tells = move |said: Value| hears(said.to_string());
+        let goes = sign_ins::to_chatgpt(&mut self.board, profile, door, replies, tells);
+        self.runtime.spawn(goes);
     }
 
     fn keep_up_with_skills(&mut self) {
@@ -2554,8 +2417,7 @@ impl Actor {
                 self.reply(id, Ok(Value::Null));
             }
             Ask::StopSignIn => {
-                self.in_browser = None;
-                self.board.stops(|_: &SignsIn| true);
+                self.sign_ins.stops(&mut self.board);
                 self.dirty = true;
                 self.reply(id, Ok(Value::Null));
             }
@@ -2719,42 +2581,28 @@ impl Actor {
                 };
                 self.acts(id, adds, |profile| json!({"profile": profile}));
             }
-            Ask::StartAgentSignIn {
-                device,
-                harness,
-                profile,
-                group,
-                habitat,
-            } => {
-                let Ok(harness) = harness.parse::<Harness>() else {
-                    return self.reply(id, Err("not an agent meh knows".into()));
+            Ask::StartAgentSignIn(to) => {
+                let asked = match to.asks(&self.board.index) {
+                    Ok(asked) => asked,
+                    Err(why) => return self.reply(id, Err(why)),
                 };
-                let profile = profile.unwrap_or_else(|| ProfileId::made_at(now_ms()));
-                let asked = SignInToAgent {
-                    profile,
-                    device,
-                    harness,
-                    group,
-                    habitat: habitat.and_then(|kind| {
-                        meh_client::sign_ins::lacks(&self.board.index, kind, device, profile)
-                    }),
-                };
-                self.starts_agent_sign_in(asked);
+                let profile = asked.profile;
+                let said = self.sign_ins.starts(&self.board.index.state, &asked);
+                self.tell_each(said);
+                self.does_then(asked, move |began| Done::AgentSignInBegan(profile, began));
                 self.reply(id, Ok(Value::Null));
             }
             Ask::SendAgentSignInCode { code } => {
-                let its = self.agent_sign_in.as_mut();
-                let Some(sends) = its.and_then(|its| its.sends(code)) else {
+                let Some(sends) = self.sign_ins.sends(code) else {
                     return self.reply(id, Err(ISNT_OPEN.into()));
                 };
                 let profile = sends.profile;
                 self.does_then(sends, move |sent| Done::CodeSent(profile, id, sent));
-                self.tell_agent_sign_in();
+                let said = self.sign_ins.said(&self.board.index.state);
+                self.tell_each(said);
             }
             Ask::EndAgentSignIn => {
-                if let Some(ending) = self.agent_sign_in.take().and_then(|its| its.ends()) {
-                    self.board.ends_agent_sign_in(ending);
-                }
+                self.sign_ins.ends(&mut self.board);
                 self.reply(id, Ok(Value::Null));
             }
             Ask::StartChatGptSignIn { profile } => {
@@ -2764,19 +2612,8 @@ impl Actor {
                     let _ = done.send(Done::DoorOpened(id, profile, door));
                 });
             }
-            Ask::FinishChatGptSignIn {
-                back,
-                device,
-                profile,
-                group,
-            } => {
-                let finishes = FinishChatGptSignIn {
-                    back: Hidden(back),
-                    device,
-                    profile: profile.unwrap_or_else(|| ProfileId::made_at(now_ms())),
-                    group,
-                };
-                self.acts(id, finishes, |profile| json!({"profile": profile}));
+            Ask::FinishChatGptSignIn(back) => {
+                self.acts(id, back.finishes(), |profile| json!({"profile": profile}));
             }
             Ask::Look(now) => {
                 self.panel.looks_at(now);
@@ -3684,9 +3521,7 @@ mod tests {
             covered: false,
             left_unread: None,
             look: Look::of(Theme::System, true),
-            signs_in_to: None,
-            in_browser: None,
-            agent_sign_in: None,
+            sign_ins: SignIns::default(),
             savings: Savings::new(&home),
         };
         let mut bench = Bench {
@@ -5567,34 +5402,6 @@ mod tests {
         assert!(sign_in["device"].is_string());
     }
 
-    #[test]
-    fn an_account_set_up_on_its_device_is_looked_for_there_and_never_opens_the_sheet() {
-        let mut bench = bench();
-        let thread = showing(&mut bench, &json!([]));
-        let device = bench.gateway();
-        let mock = Mock::new(Scenario::SignIns, Pacing::Instant);
-        bench.actor.board.link = Some(mock.link(bench.actor.runtime.clone()));
-        bench.actor.board.index.beneath(|index| {
-            let listed = index.threads.get_mut(&thread).expect("it's there");
-            listed.worker = device;
-            let profile = listed.summary.profile;
-            let its = json!({
-                "name": "Bedrock", "harness": "claude_code",
-                "account": {"type": "on_device", "way": "bedrock"},
-            });
-            let its = serde_json::from_value(its).expect("a profile");
-            index.state.profiles.insert(profile, its);
-        });
-        bench.heard();
-        says(&mut bench, thread, json!({"call": "signIn"}));
-        let runtime = bench.actor.runtime.clone();
-        let heard = runtime.block_on(meh_testing::until(
-            async || bench.heard(),
-            |heard| heard.iter().any(|said| said["heard"] == "trouble"),
-        ));
-        assert!(!heard.iter().any(|said| said["heard"] == "sign_in"));
-    }
-
     fn answers(thread: ThreadId, question: QuestionId, text: &str) -> Value {
         json!({"ask": "answer", "thread": thread, "question": question, "text": text})
     }
@@ -5706,161 +5513,6 @@ mod tests {
     }
 
     #[test]
-    fn an_alert_you_tap_while_the_phone_starts_signs_in_once_it_knows_the_account() {
-        let mut bench = bench();
-        let mock = Mock::new(Scenario::SignIns, Pacing::Instant);
-        let link = mock.link(bench.actor.runtime.clone());
-        let index = bench.actor.runtime.block_on(link.index());
-        let index = index.expect("an index");
-        let mut all = meh_client::sign_ins::wanted(&index);
-        let to = all.next().unwrap();
-        let alert = || Told::News(News::SignInAlert { to });
-        let all = || {
-            Told::News(News::All {
-                index: Box::new(index.clone()),
-            })
-        };
-        bench.actor.told(all());
-        bench.actor.told(alert());
-        let heard = bench.heard();
-        let alert = heard.iter().find(|said| said["heard"] == "sign_in_alert");
-        let alert = alert.expect("an alert");
-        assert_eq!(alert["title"], "Sign in to Work Claude on studio");
-
-        bench.actor.has_synced = false;
-        bench.ask(json!({"ask": "sign_in", "to": alert["to"]}));
-        let asks = |bench: &mut Bench| {
-            let heard = bench.heard().into_iter();
-            heard.filter(|said| said["heard"] == "sign_in").count()
-        };
-        assert_eq!(asks(&mut bench), 0);
-        bench.actor.told(all());
-        assert_eq!(asks(&mut bench), 1);
-        bench.actor.told(all());
-        assert_eq!(asks(&mut bench), 0, "it asks once");
-    }
-
-    #[test]
-    fn the_sheet_follows_the_one_sign_in_to_an_agent() {
-        let mut bench = bench();
-        let (profile, device) = (ProfileId::made_at(5), DeviceId::made_at(2));
-        let news = |is: AgentSignInIs| {
-            Told::News(News::AgentSignIn {
-                profile,
-                is: Some(Listed {
-                    run: 7,
-                    device,
-                    harness: Harness::IN_MEH[0],
-                    terminal: None,
-                    is,
-                }),
-            })
-        };
-        let open = |codes_refused| AgentSignInIs::Open {
-            url: "https://claude.ai/oauth".into(),
-            code: None,
-            codes_refused,
-        };
-        let stages = |bench: &mut Bench| -> Vec<Value> {
-            let heard = bench.heard().into_iter();
-            heard
-                .filter(|said| said["heard"] == "agent_sign_in")
-                .collect()
-        };
-        bench.ask(json!({
-            "ask": "start_agent_sign_in", "device": device, "profile": profile,
-            "harness": Harness::IN_MEH[0].slug(),
-        }));
-        assert_eq!(stages(&mut bench)[0]["stage"], "starting");
-        bench
-            .actor
-            .finished(Done::AgentSignInBegan(profile, Some(Ok(Arc::new(7)))));
-        bench.actor.told(news(open(0)));
-        let said = stages(&mut bench);
-        assert_eq!(said[0]["url"], "https://claude.ai/oauth");
-        assert_eq!(said[0]["refused"], Value::Null);
-
-        let sends = json!({"ask": "send_agent_sign_in_code", "code": "abc"});
-        bench.ask(sends.clone());
-        assert_eq!(stages(&mut bench)[0]["stage"], "checking");
-        bench.actor.told(news(open(1)));
-        let said = stages(&mut bench);
-        let refused = "Claude refused that code. Open the page again to get a new one.";
-        assert_eq!(said[0]["refused"], refused);
-
-        bench.actor.told(news(AgentSignInIs::Done { profile }));
-        let said = stages(&mut bench);
-        assert_eq!(said[0]["stage"], "done");
-        assert_eq!(said[0]["profile"], json!(profile));
-        bench.ask(sends);
-        assert_eq!(stages(&mut bench), [Value::Null; 0], "it's over");
-    }
-
-    #[test]
-    fn asking_twice_to_sign_in_to_chatgpt_opens_one_page() {
-        let mut bench = bench();
-        let mock = Mock::new(Scenario::SignIns, Pacing::Instant);
-        let link = mock.link(bench.actor.runtime.clone());
-        bench.actor.board.connects(link);
-        for id in [1, 2] {
-            let door = bench.actor.runtime.block_on(Door::open()).expect("a door");
-            bench
-                .actor
-                .finished(Done::DoorOpened(Some(id), None, Ok(door)));
-        }
-        let is_going = |bench: &Bench| bench.actor.board.is_doing(|_: &StartChatGptSignIn| true);
-        while is_going(&bench) {
-            bench.happens();
-        }
-        let next = || {
-            let said = meh_testing::next_from(&bench.heard);
-            serde_json::from_str::<Value>(&said).expect("JSON")
-        };
-        let mut replies = vec![];
-        while replies.len() < 2 {
-            let said = next();
-            if said["heard"] == "reply" {
-                replies.push((said["ok"].clone(), said["error"].clone()));
-            }
-        }
-        assert_eq!(replies[0], replies[1], "neither ends the other");
-    }
-
-    #[test]
-    fn a_page_you_closed_opens_again_and_goes_with_its_gateway() {
-        let mut bench = bench();
-        let mock = Mock::new(Scenario::SignIns, Pacing::Instant);
-        let link = mock.link(bench.actor.runtime.clone());
-        let index = bench.actor.runtime.block_on(link.index());
-        let index = Box::new(index.expect("an index"));
-        let mut all = meh_client::sign_ins::wanted(&index);
-        let to = all.find(|to| matches!(to, SignInTo::Connector { .. }));
-        let to = sign_ins::id(to.expect("a connector"));
-        drop(all);
-        bench.actor.board.connects(link.clone());
-        bench.actor.told(Told::News(News::All { index }));
-        let pages = |bench: &Bench| -> Vec<Value> {
-            let heard = bench.heard().into_iter();
-            let pages = heard.filter(|said| said["heard"] == "sign_in_page");
-            pages.map(|said| said["url"].clone()).collect()
-        };
-        bench.ask(json!({"ask": "sign_in", "to": to}));
-        let first = loop {
-            bench.happens();
-            if let [page] = &pages(&bench)[..] {
-                break page.clone();
-            }
-        };
-        assert!(first.is_string());
-        bench.ask(json!({"ask": "sign_in", "to": to}));
-        assert_eq!(pages(&bench), [first], "the same page is back");
-        bench.actor.board.connects(link);
-        bench.actor.settle();
-        assert_eq!(pages(&bench), [Value::Null]);
-        assert!(bench.actor.in_browser.is_none());
-    }
-
-    #[test]
     fn mock_mode_connects_in_memory_and_forgets_without_touching_disk() {
         let mut bench = bench();
         bench.ask(json!({"ask": "mock", "scenario": "typical", "instant": true}));
@@ -5931,6 +5583,7 @@ mod tests {
 
     mod notifications;
     mod panel;
+    mod sign_ins;
 
     fn sources(folder: &Path, kind: &str) -> Vec<String> {
         let entries = std::fs::read_dir(folder).expect("a folder").flatten();

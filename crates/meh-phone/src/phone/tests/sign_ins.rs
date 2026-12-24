@@ -1,0 +1,185 @@
+use super::*;
+use meh_link::api::profiles::StartChatGptSignIn;
+
+#[test]
+fn an_account_set_up_on_its_device_is_looked_for_there_and_never_opens_the_sheet() {
+    let mut bench = bench();
+    let thread = showing(&mut bench, &json!([]));
+    let device = bench.gateway();
+    let mock = Mock::new(Scenario::SignIns, Pacing::Instant);
+    bench.actor.board.link = Some(mock.link(bench.actor.runtime.clone()));
+    bench.actor.board.index.beneath(|index| {
+        let listed = index.threads.get_mut(&thread).expect("it's there");
+        listed.worker = device;
+        let profile = listed.summary.profile;
+        let its = json!({
+            "name": "Bedrock", "harness": "claude_code",
+            "account": {"type": "on_device", "way": "bedrock"},
+        });
+        let its = serde_json::from_value(its).expect("a profile");
+        index.state.profiles.insert(profile, its);
+    });
+    bench.heard();
+    says(&mut bench, thread, json!({"call": "signIn"}));
+    let runtime = bench.actor.runtime.clone();
+    let heard = runtime.block_on(meh_testing::until(
+        async || bench.heard(),
+        |heard| heard.iter().any(|said| said["heard"] == "trouble"),
+    ));
+    assert!(!heard.iter().any(|said| said["heard"] == "sign_in"));
+}
+
+#[test]
+fn an_alert_you_tap_while_the_phone_starts_signs_in_once_it_knows_the_account() {
+    let mut bench = bench();
+    let mock = Mock::new(Scenario::SignIns, Pacing::Instant);
+    let link = mock.link(bench.actor.runtime.clone());
+    let index = bench.actor.runtime.block_on(link.index());
+    let index = index.expect("an index");
+    let mut all = meh_client::sign_ins::wanted(&index);
+    let to = all.next().unwrap();
+    let alert = || Told::News(News::SignInAlert { to });
+    let all = || {
+        Told::News(News::All {
+            index: Box::new(index.clone()),
+        })
+    };
+    bench.actor.told(all());
+    bench.actor.told(alert());
+    let heard = bench.heard();
+    let alert = heard.iter().find(|said| said["heard"] == "sign_in_alert");
+    let alert = alert.expect("an alert");
+    assert_eq!(alert["title"], "Sign in to Work Claude on studio");
+
+    bench.actor.has_synced = false;
+    bench.ask(json!({"ask": "sign_in", "to": alert["to"]}));
+    let asks = |bench: &mut Bench| {
+        let heard = bench.heard().into_iter();
+        heard.filter(|said| said["heard"] == "sign_in").count()
+    };
+    assert_eq!(asks(&mut bench), 0);
+    bench.actor.told(all());
+    assert_eq!(asks(&mut bench), 1);
+    bench.actor.told(all());
+    assert_eq!(asks(&mut bench), 0, "it asks once");
+}
+
+#[test]
+fn the_sheet_follows_the_one_sign_in_to_an_agent() {
+    let mut bench = bench();
+    let (profile, device) = (ProfileId::made_at(5), DeviceId::made_at(2));
+    let news = |is: AgentSignInIs| {
+        Told::News(News::AgentSignIn {
+            profile,
+            is: Some(Listed {
+                run: 7,
+                device,
+                harness: Harness::IN_MEH[0],
+                terminal: None,
+                is,
+            }),
+        })
+    };
+    let open = |codes_refused| AgentSignInIs::Open {
+        url: "https://claude.ai/oauth".into(),
+        code: None,
+        codes_refused,
+    };
+    let stages = |bench: &mut Bench| -> Vec<Value> {
+        let heard = bench.heard().into_iter();
+        heard
+            .filter(|said| said["heard"] == "agent_sign_in")
+            .collect()
+    };
+    bench.ask(json!({
+        "ask": "start_agent_sign_in", "device": device, "profile": profile,
+        "harness": Harness::IN_MEH[0].slug(),
+    }));
+    assert_eq!(stages(&mut bench)[0]["stage"], "starting");
+    bench
+        .actor
+        .finished(Done::AgentSignInBegan(profile, Some(Ok(Arc::new(7)))));
+    bench.actor.told(news(open(0)));
+    let said = stages(&mut bench);
+    assert_eq!(said[0]["url"], "https://claude.ai/oauth");
+    assert_eq!(said[0]["refused"], Value::Null);
+
+    let sends = json!({"ask": "send_agent_sign_in_code", "code": "abc"});
+    bench.ask(sends.clone());
+    assert_eq!(stages(&mut bench)[0]["stage"], "checking");
+    bench.actor.told(news(open(1)));
+    let said = stages(&mut bench);
+    let refused = "Claude refused that code. Open the page again to get a new one.";
+    assert_eq!(said[0]["refused"], refused);
+
+    bench.actor.told(news(AgentSignInIs::Done { profile }));
+    let said = stages(&mut bench);
+    assert_eq!(said[0]["stage"], "done");
+    assert_eq!(said[0]["profile"], json!(profile));
+    bench.ask(sends);
+    assert_eq!(stages(&mut bench), [Value::Null; 0], "it's over");
+}
+
+#[test]
+fn asking_twice_to_sign_in_to_chatgpt_opens_one_page() {
+    let mut bench = bench();
+    let mock = Mock::new(Scenario::SignIns, Pacing::Instant);
+    let link = mock.link(bench.actor.runtime.clone());
+    bench.actor.board.connects(link);
+    for id in [1, 2] {
+        let door = bench.actor.runtime.block_on(Door::open()).expect("a door");
+        bench
+            .actor
+            .finished(Done::DoorOpened(Some(id), None, Ok(door)));
+    }
+    let is_going = |bench: &Bench| bench.actor.board.is_doing(|_: &StartChatGptSignIn| true);
+    while is_going(&bench) {
+        bench.happens();
+    }
+    let next = || {
+        let said = meh_testing::next_from(&bench.heard);
+        serde_json::from_str::<Value>(&said).expect("JSON")
+    };
+    let mut replies = vec![];
+    while replies.len() < 2 {
+        let said = next();
+        if said["heard"] == "reply" {
+            replies.push((said["ok"].clone(), said["error"].clone()));
+        }
+    }
+    assert_eq!(replies[0], replies[1], "neither ends the other");
+}
+
+#[test]
+fn a_page_you_closed_opens_again_and_goes_with_its_gateway() {
+    let mut bench = bench();
+    let mock = Mock::new(Scenario::SignIns, Pacing::Instant);
+    let link = mock.link(bench.actor.runtime.clone());
+    let index = bench.actor.runtime.block_on(link.index());
+    let index = Box::new(index.expect("an index"));
+    let mut all = meh_client::sign_ins::wanted(&index);
+    let to = all.find(|to| matches!(to, SignInTo::Connector { .. }));
+    let to = crate::sign_ins::id(to.expect("a connector"));
+    drop(all);
+    bench.actor.board.connects(link.clone());
+    bench.actor.told(Told::News(News::All { index }));
+    let pages = |bench: &Bench| -> Vec<Value> {
+        let heard = bench.heard().into_iter();
+        let pages = heard.filter(|said| said["heard"] == "sign_in_page");
+        pages.map(|said| said["url"].clone()).collect()
+    };
+    bench.ask(json!({"ask": "sign_in", "to": to}));
+    let first = loop {
+        bench.happens();
+        if let [page] = &pages(&bench)[..] {
+            break page.clone();
+        }
+    };
+    assert!(first.is_string());
+    bench.ask(json!({"ask": "sign_in", "to": to}));
+    assert_eq!(pages(&bench), [first], "the same page is back");
+    bench.actor.board.connects(link);
+    bench.actor.settle();
+    assert_eq!(pages(&bench), [Value::Null]);
+    assert!(bench.actor.sign_ins.in_browser().is_none());
+}
