@@ -84,6 +84,24 @@ final class ThreadTests: PhoneTests {
         phone.shown(others, "the limits, from the line")
     }
 
+    func testAProjectYouLookForGetsTheNewThread() {
+        let phone = Phone(paired: true, mock: "typical")
+        let lookFor = { (project: String) in
+            phone.showSidebar()
+            phone.tap("Jump to anything")
+            phone.shown(phone.app.textFields["Jump to anything"], "the field").typeText(project)
+            phone.shown(phone.row("New thread in \(project)"), "the project it found").tap()
+            phone.startsIn(project)
+        }
+        lookFor("acme-web")
+        lookFor("acme-api")
+        phone.tap("Project")
+        phone.pick("calc", in: "Project")
+        phone.startsIn("calc")
+        lookFor("acme-api")
+        phone.shoot("project-looked-for")
+    }
+
     func testOfManyDevicesTheMenuShowsFiveAndAScreenHasThemAll() {
         let phone = Phone(paired: true, mock: "crowd")
         phone.tap("New thread")

@@ -66,7 +66,10 @@ fun Sidebar(gateway: Gateway, choosing: Choosing, trail: Trail, hide: (() -> Uni
     }
     fun found(row: JSONObject) {
         val place = row.obj("place") ?: return
-        if (place.has("project")) gateway.lastProject = place.str("project")
+        if (place.has("project")) {
+            gateway.lastProject = place.str("project")
+            gateway.ask("compose", "project" to place.str("project"))
+        }
         Place.found(place)?.let(::go)
     }
     LaunchedEffect(typed, gateway.standing) {
